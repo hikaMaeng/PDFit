@@ -8,7 +8,9 @@
  * replaced cover, lives for the page session, is bounded by the number of replaced
  * covers in the library, and is replaced wholesale by `loadCoverOverrides`.
  */
-export type BookCoverSource = 'YES24' | 'Open Library';
+import type { BookCoverSource, LocalCoverSource } from '../../common/protocol/covers/index.js';
+
+export type { BookCoverSource };
 
 export interface BookCoverCandidate {
   source: BookCoverSource;
@@ -19,7 +21,7 @@ export interface BookCoverCandidate {
   score: number;
 }
 
-interface CoverOverrideSummary { folder: string; filename: string; version: string; source: BookCoverSource; title: string }
+interface CoverOverrideSummary { folder: string; filename: string; version: string; source: BookCoverSource | LocalCoverSource; title: string }
 
 const key = (folder: string, filename: string) => `${folder}\u0000${filename}`;
 let versions = new Map<string, string>();
@@ -127,6 +129,20 @@ export async function applyCover(folder: string, filename: string, candidate: Bo
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ folder, filename, imageUrl: candidate.imageUrl, source: candidate.source, title: candidate.title, pageUrl: candidate.pageUrl }),
   });
+  return rememberAppliedCover(folder, filename, response);
+}
+
+export async function applyLocalCover(folder: string, filename: string, file: File, source: LocalCoverSource, title: string): Promise<string> {
+  const params = new URLSearchParams({ folder, filename, source, title: title.slice(0, 300) });
+  const response = await fetch(`/api/covers/image?${params}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  });
+  return rememberAppliedCover(folder, filename, response);
+}
+
+async function rememberAppliedCover(folder: string, filename: string, response: Response): Promise<string> {
   if (!response.ok) throw new Error(await errorText(response));
   const record = await response.json() as CoverOverrideSummary;
   versions = new Map(versions).set(key(folder, filename), record.version);

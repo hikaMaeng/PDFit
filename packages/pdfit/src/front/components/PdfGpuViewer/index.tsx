@@ -29,7 +29,7 @@ import { RSC } from './resource.js';
 import PdfOutlineDialog from '../PdfViewer/PdfOutlineDialog.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import type { BookstoreOutlineLookup } from '../../viewer/bookstoreOutline.js';
-import type { PdfOutlineStorage } from '../../viewer/storedOutline.js';
+import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
 import { BookmarkSidebar } from './BookmarkSidebar.js';
 import { BookmarkEditorDialog } from './BookmarkEditorDialog.js';
 import { BookmarkCapturePreview } from './BookmarkOverlayLayer.js';
@@ -153,7 +153,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const openOutline = useCallback(() => setOutlineOpen(true), []);
   const closeOutline = useCallback(() => setOutlineOpen(false), []);
   const outlineId = useId();
-  const readOutline = useCallback((signal: AbortSignal) => readPdfOutlineFromUrl(url, outlineLookup, signal), [url, outlineLookup]);
+  const readOutline = useCallback<OutlineReader>((signal, observer, imported) => (
+    readPdfOutlineFromUrl(url, outlineLookup, signal, observer, imported)
+  ), [url, outlineLookup]);
   const clipPanelId = useId();
   const clipArmed = annotation.tool === 'bookmark';
   const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, onCaptured: onBookmarkCaptured, onSelectionFinished: annotation.finishClipSelection, onUpdated: onBookmarkUpdated, onDeleted: onBookmarkDeleted });

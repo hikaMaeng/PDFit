@@ -1,5 +1,10 @@
 # Constraints
 
+The shared [contents popup](api.md#table-of-contents-endpoints) exposes the named
+**Table of contents** dialog. Use `pdf-outline-progress` for the stage list
+and `pdf-outline-list` for the entries. **Build from text** opens the
+**Outline text** textbox. Imported drafts only enter storage after an explicit save.
+
 The Free [page text popup](usage.md#page-text-popup) exposes a named non-modal
 dialog, a plain textarea named **Page text (Markdown)**, and named page arrows.
 `page-ocr-dialog` anchors the same window across page changes. `page-ocr-scroll`

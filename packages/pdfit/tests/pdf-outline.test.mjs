@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { readPdfOutline } from '../dist/front/viewer/pdfOutline.js';
+import { parseOutlineText } from '../dist/front/viewer/bookstoreOutline.js';
+import { tryReadPdfOutline } from '../dist/front/viewer/storedOutline.js';
 
 import { buildOutlinePdf } from './fixtures/outlinePdf.mjs';
 
@@ -114,5 +116,39 @@ describe('YES24 fallback', () => {
 
   it('does not return scan-volume labels when YES24 has no matching contents', async () => {
     assert.deepEqual(await readPdfOutline(scanSource([[], []]), async () => null), { status: 'failed', reason: 'empty' });
+  });
+
+  it('keeps names and exact matches after a later group of pages stalls', async ({ mock }) => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const source = scanSource(Array.from({ length: 18 }, (_, i) => i === 4 ? [['1.1 Verified heading', 65]] : []));
+    const getPage = source.getPage;
+    let reachedStall;
+    const stalled = new Promise((resolve) => { reachedStall = resolve; });
+    source.getPage = (page) => {
+      if (page !== 13) return getPage(page);
+      reachedStall();
+      return new Promise(() => {});
+    };
+    const reading = tryReadPdfOutline((signal, observer) => readPdfOutline(source, async () => ({
+      title: 'Example Book', contents: '1.1 Verified heading\n1.2 Unmatched heading',
+    }), signal, observer));
+    await stalled;
+    mock.timers.tick(30_000);
+    const result = await reading;
+    assert.equal(result.interrupted, true);
+    assert.equal(result.source, 'yes24');
+    assert.deepEqual(result.entries.map(({ page }) => page), [5, null]);
+  });
+});
+
+describe('Pasted outline', () => {
+  it('separates headings and printed numbers from OCR and Markdown text', () => {
+    const rows = parseOutlineText([
+      '## 목 차', '제1부', '제1장 설계 .... 11', '  - 1.1 핵심 구조', '12',
+      '| 제목 | 쪽수 |', '| --- | --- |', '| 1.2 재검토 | 24 |',
+    ].join('\r\n'));
+    assert.deepEqual(rows.map(({ title, depth, printed }) => [title, depth, printed]), [
+      ['제1부', 0, null], ['제1장 설계', 1, '11'], ['1.1 핵심 구조', 2, '12'], ['1.2 재검토', 2, '24'],
+    ]);
   });
 });

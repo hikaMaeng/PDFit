@@ -1,8 +1,10 @@
 import type { PdfitLanguage } from '../model/languagePreference.js';
 import { homeMessages } from './homeMessages.js';
 import { scanMessages } from './scanMessages.js';
+import { realCoverMessages } from './realCoverMessages.js';
 import { bookBotMessages } from './bookBotMessages.js';
 import { bookIndexMessages } from './bookIndexMessages.js';
+import { outlineMessages } from './outlineMessages.js';
 import { translateEnglishUi } from './uiText.js';
 import { RSC as SidebarRsc } from '../layout/resource.js';
 import { RSC as PageRsc } from '../pages/resource.js';
@@ -18,6 +20,7 @@ const rows = {
   ...homeMessages,
   ...bookBotMessages,
   ...bookIndexMessages,
+  ...outlineMessages,
   [PopupRsc.VIEWER_POPUP_RESIZE_BUTTON]: ['Resize popup', '팝업 크기 조절', '调整弹窗大小', 'Cambiar tamaño de la ventana', 'पॉपअप का आकार बदलें', 'تغيير حجم النافذة المنبثقة', 'Redimensionner la fenêtre', 'Redimensionar janela', 'Изменить размер окна', 'Ubah saiz tetingkap', 'পপআপের আকার বদলান', 'ポップアップのサイズ変更'],
   bookComments: ['Comments', '코멘트', '评论', 'Comentarios', 'टिप्पणियाँ', 'التعليقات', 'Commentaires', 'Comentários', 'Комментарии', 'Ulasan', 'মন্তব্য', 'コメント'],
   bookCommentCount: ['Comments: {count}', '코멘트 {count}개', '评论：{count}', 'Comentarios: {count}', 'टिप्पणियाँ: {count}', 'التعليقات: {count}', 'Commentaires : {count}', 'Comentários: {count}', 'Комментарии: {count}', 'Ulasan: {count}', 'মন্তব্য: {count}', 'コメント：{count}件'],
@@ -47,6 +50,7 @@ const rows = {
   bookFileNameConflict: ['A file with this name already exists in the folder.', '같은 이름의 파일이 이 폴더에 이미 있습니다.', '此文件夹中已有同名文件。', 'Ya existe un archivo con este nombre en la carpeta.', 'इस फ़ोल्डर में इस नाम की फ़ाइल पहले से है।', 'يوجد ملف بهذا الاسم في المجلد بالفعل.', 'Ce dossier contient déjà un fichier portant ce nom.', 'Já existe um arquivo com esse nome na pasta.', 'В папке уже есть файл с таким именем.', 'Fail dengan nama ini sudah ada dalam folder.', 'এই ফোল্ডারে এই নামের ফাইল আগে থেকেই আছে।', 'このフォルダーには同じ名前のファイルがすでにあります。'],
   bookFileRenameError: ['Could not rename the file.', '파일 이름을 바꾸지 못했습니다.', '无法重命名文件。', 'No se pudo cambiar el nombre del archivo.', 'फ़ाइल का नाम नहीं बदला जा सका।', 'تعذّرت إعادة تسمية الملف.', 'Impossible de renommer le fichier.', 'Não foi possível renomear o arquivo.', 'Не удалось переименовать файл.', 'Fail tidak dapat dinamakan semula.', 'ফাইলের নাম পরিবর্তন করা যায়নি।', 'ファイル名を変更できませんでした。'],
   ...scanMessages,
+  ...realCoverMessages,
   backgroundSaving: ['Saving {count} changes…', '{count}개 변경사항 저장 중…', '正在保存 {count} 项更改…', 'Guardando {count} cambios…', '{count} बदलाव सहेजे जा रहे हैं…', 'جارٍ حفظ {count} تغييرات…', 'Enregistrement de {count} modifications…', 'Salvando {count} alterações…'],
   backgroundFailed: ['{count} changes failed', '{count}개 변경사항 저장 실패', '{count} 项更改失败', '{count} cambios fallidos', '{count} बदलाव विफल रहे', 'فشل حفظ {count} تغييرات', '{count} modifications ont échoué', '{count} alterações falharam'],
   language: ['Language', '언어', '语言', 'Idioma', 'भाषा', 'اللغة', 'Langue', 'Idioma'],

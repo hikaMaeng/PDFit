@@ -90,6 +90,26 @@ describe('stored table of contents (viewer side)', () => {
     assert.deepEqual((await loadOutlineWithStorage(async () => ({ status: 'ok', entries: ENTRIES }), storage)).result, { status: 'ok', entries: ENTRIES, source: 'pdf', saved: false });
   });
 
+  it('publishes usable entries before a write settles and keeps them on write failure', async () => {
+    const previews = [];
+    const stages = [];
+    const { storage } = memoryStorage(null);
+    let finish;
+    const write = new Promise((resolve) => { finish = resolve; });
+    let started;
+    const writing = new Promise((resolve) => { started = resolve; });
+    const loading = loadOutlineWithStorage(async () => ({ status: 'ok', entries: ENTRIES }), {
+      ...storage,
+      initialize: () => { started(); return write; },
+    }, { preview: (result) => previews.push(result), stage: (stage) => stages.push(stage) });
+    await writing;
+    assert.deepEqual(previews.at(-1).entries, ENTRIES);
+    assert.deepEqual(stages.at(-1), { stage: 'save', status: 'running' });
+    finish('failed');
+    assert.equal((await loading).result.saved, false);
+    assert.deepEqual(stages.at(-1), { stage: 'save', status: 'failed' });
+  });
+
   it('shows YES24 headings without permanently caching an all-unlinked outline', async () => {
     const { storage, calls } = memoryStorage(null);
     const entries = ENTRIES.map((entry) => ({ ...entry, page: null }));

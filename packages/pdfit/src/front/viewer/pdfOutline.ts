@@ -12,7 +12,8 @@ import {
   BOOK_OUTLINE_MAX_TITLE_LENGTH,
   type BookOutlineEntry,
 } from '../../common/protocol/outlines/index.js';
-import { readBookstoreOutline, type BookstoreOutlineLookup, type OutlinePageSource } from './bookstoreOutline.js';
+import { matchOutlineText, readBookstoreOutline, type BookstoreOutlineLookup, type OutlinePageSource, type OutlineTextRow } from './bookstoreOutline.js';
+import type { OutlineReadObserver } from './outlineProgress.js';
 
 /** Explicit PDF destination: `[pageRef | pageIndex, /XYZ | /Fit ..., ...]`. */
 type ExplicitDestination = readonly unknown[];
@@ -43,9 +44,11 @@ export type PdfOutlineResult =
     status: 'ok';
     entries: PdfOutlineEntry[];
     /** Where the entries came from: the stored copy, or a fresh read of the PDF. Absent from `readPdfOutline`. */
-    source?: 'stored' | 'pdf' | 'yes24';
+    source?: 'stored' | 'pdf' | 'yes24' | 'text';
     /** After a fresh read: whether the server stored it. */
     saved?: boolean;
+    /** A later step failed or timed out. Keep the entries in the viewer. */
+    interrupted?: boolean;
   }
   | { status: 'failed'; reason: PdfOutlineFailureReason };
 
@@ -82,7 +85,7 @@ export async function resolveOutlineDestinationPage(source: PdfOutlineSource, de
  * resolved are still listed with `page: null`. An outline that is missing, empty, or throws
  * while being read is `failed`.
  */
-async function readEmbeddedOutline(source: PdfOutlineSource): Promise<PdfOutlineResult> {
+async function readEmbeddedOutline(source: PdfOutlineSource, signal?: AbortSignal, observer?: OutlineReadObserver): Promise<PdfOutlineResult> {
   let roots: PdfOutlineNode[] | null;
   try {
     roots = await source.getOutline();
@@ -102,26 +105,50 @@ async function readEmbeddedOutline(source: PdfOutlineSource): Promise<PdfOutline
   };
   visit(roots, 0, '');
 
-  const pages = await Promise.all(pending.map(({ node }) => resolveOutlineDestinationPage(source, node.dest)));
-  const entries = pending.map(({ node, depth, key }, index) => ({
+  const entries = pending.map(({ node, depth, key }): PdfOutlineEntry => ({
     key,
     title: (typeof node.title === 'string' ? node.title : '').replace(/\s+/g, ' ').trim().slice(0, BOOK_OUTLINE_MAX_TITLE_LENGTH),
     depth,
-    page: pages[index] ?? null,
+    page: null,
+  }));
+  const named = entries.map(({ title }) => /\p{L}/u.test(title) && !/^[ivx]+$/i.test(title));
+  if (!named.some(Boolean)) return { status: 'failed', reason: 'empty' };
+  const preview = () => observer?.preview({
+    status: 'ok', source: 'pdf', entries: entries.map((entry) => ({ ...entry })),
+  });
+  signal?.throwIfAborted();
+  preview();
+  let linked = 0;
+  await Promise.all(pending.map(async ({ node }, index) => {
+    const page = await resolveOutlineDestinationPage(source, node.dest);
+    if (signal?.aborted || page === null) return;
+    entries[index].page = page;
+    if (named[index] && (++linked === 1 || linked % 32 === 0)) preview();
   }));
   return { status: 'ok', entries };
 }
 
-export async function readPdfOutline(source: PdfOutlineSource, lookup?: BookstoreOutlineLookup, signal?: AbortSignal): Promise<PdfOutlineResult> {
+export async function readPdfOutline(source: PdfOutlineSource, lookup?: BookstoreOutlineLookup, signal?: AbortSignal,
+  observer?: OutlineReadObserver, imported?: OutlineTextRow[]): Promise<PdfOutlineResult> {
   signal?.throwIfAborted();
-  let embedded = await readEmbeddedOutline(source);
-  signal?.throwIfAborted();
-  if (embedded.status === 'ok') {
-    const named = embedded.entries.filter(({ title }) => /\p{L}/u.test(title) && !/^[ivx]+$/i.test(title));
-    if (named.some(({ page }) => page !== null)) return embedded;
-    if (!named.length) embedded = { status: 'failed', reason: 'empty' };
+  if (imported) {
+    if (!source.getPage || !source.getPageLabels) return { status: 'failed', reason: 'error' };
+    const entries = await matchOutlineText(source as OutlinePageSource, imported, 'text', signal, observer);
+    return { status: 'ok', entries, source: 'text' };
   }
-  if (!lookup || !source.getPage || !source.getPageLabels) return embedded;
-  const entries = await readBookstoreOutline(source as OutlinePageSource, lookup, signal);
+  observer?.stage({ stage: 'embedded', status: 'running' });
+  const embedded = await readEmbeddedOutline(source, signal, observer);
+  signal?.throwIfAborted();
+  const navigable = embedded.status === 'ok' && embedded.entries.some(
+    ({ title, page }) => page !== null && /\p{L}/u.test(title) && !/^[ivx]+$/i.test(title),
+  );
+  observer?.stage({
+    stage: 'embedded',
+    status: embedded.status === 'failed' ? (embedded.reason === 'empty' ? 'empty' : 'failed')
+      : embedded.entries.every(({ page }) => page !== null) ? 'done' : 'partial',
+  });
+  if (embedded.status === 'ok') observer?.preview({ ...embedded, source: 'pdf' });
+  if (navigable || !lookup || !source.getPage || !source.getPageLabels) return embedded;
+  const entries = await readBookstoreOutline(source as OutlinePageSource, lookup, signal, observer);
   return entries ? { status: 'ok', entries, source: 'yes24' } : embedded;
 }

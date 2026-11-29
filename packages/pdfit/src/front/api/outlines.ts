@@ -19,7 +19,7 @@ function putOutline(url: string, entries: BookOutlineEntry[], { initialize = fal
     method: 'PUT',
     headers,
     body: JSON.stringify({ entries, generated } satisfies BookOutlinePayload),
-    signal: initialize ? AbortSignal.timeout(OUTLINE_STORAGE_TIMEOUT_MS) : undefined,
+    signal: initialize || generated ? AbortSignal.timeout(OUTLINE_STORAGE_TIMEOUT_MS) : undefined,
   });
 }
 

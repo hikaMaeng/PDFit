@@ -29,7 +29,7 @@
 * `DELETE /api/tags/:tag` — removes a tag and its association from every book
 * `GET /api/search/books?q=` — book title search against the metadata database (substring, titles only)
 * `GET /api/search/content/:scope?q=` — indexed text for one scope (`outline`, `page-ocr`, `clip-ocr`, `clip-memo`). See the [search and index contract](../../../packages/pdfit/docs/content-search.md).
-* `/api/covers` — real-book covers: `GET` list, `GET /candidates?q=`, `GET /preview?url=`, `PUT` apply, `DELETE` restore (contract in `packages/pdfit/docs/api.md`)
+* [`/api/covers`](../../../packages/pdfit/docs/api.md#real-book-cover-endpoints-local-runtime) lists cover overrides. `GET /candidates?q=` finds covers and `GET /preview?url=` returns the preview. `PUT` applies a search result, `PUT /image` applies a pasted or uploaded image, and `DELETE` restores the first page.
 * `POST /api/ocr/page` — text of one page: PDF text layer, else the Settings vision model on a rendering; cached per file state
 * `GET /api/ocr/scan`, `POST /api/ocr/scan`, `POST /api/ocr/scan/cancel`, `GET /api/ocr/scan/pages` — [local document scan](../../../packages/pdfit/docs/api.md#document-scan)
 * `POST /api/bookmarks/:id/ocr` — read a clip's text again; clips are read automatically after they are saved (contract in `packages/pdfit/docs/api.md`, "OCR")

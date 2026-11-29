@@ -4,10 +4,10 @@ import { Box, Button, CircularProgress, Alert, Typography, IconButton } from '@m
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import PdfPage from './PdfPage';
 import PdfOutlineDialog from './PdfOutlineDialog.js';
-import { readPdfOutline, type PdfOutlineResult } from '../../viewer/pdfOutline.js';
+import { readPdfOutline } from '../../viewer/pdfOutline.js';
 import { isTransientPdfOpenError, openPdfWithRetry } from '../../viewer/pdfOpenRetry.js';
 import type { BookstoreOutlineLookup } from '../../viewer/bookstoreOutline.js';
-import type { PdfOutlineStorage } from '../../viewer/storedOutline.js';
+import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
 import type { ViewerStatePayload, ViewerStateReporter } from '../../api/viewerState';
 import {
   createViewerInteractionState,
@@ -508,9 +508,9 @@ export default function PdfViewer({
 
   // ── 목차 ──────────────────────────────────────────────────────
   const outlineDocument = docReady ? docRef.current : null;
-  const readOutline = useCallback((signal: AbortSignal): Promise<PdfOutlineResult> => {
+  const readOutline = useCallback<OutlineReader>((signal, observer, imported) => {
     if (!outlineDocument) return Promise.resolve({ status: 'failed', reason: 'error' });
-    return readPdfOutline(outlineDocument, outlineLookup, signal);
+    return readPdfOutline(outlineDocument, outlineLookup, signal, observer, imported);
   }, [outlineDocument, outlineLookup]);
 
   // ── goToPage (안정적인 ref 기반) ──────────────────────────────
