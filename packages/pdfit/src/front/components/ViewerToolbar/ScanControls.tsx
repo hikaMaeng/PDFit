@@ -7,6 +7,8 @@ import type { OcrScanBook } from '../../api/ocr.js';
 import { usePdfitI18n, type PdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { getOcrScanModel } from '../../model/ocrScanModel.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { scanKeys, toolbarLabels } from './resource.js';
 
 function scanNotice(job: OcrScanJob | null, requestFailed: boolean, t: PdfitI18n['t']) {
@@ -29,6 +31,7 @@ function ScanPagesDialog({ pageCount, pages, failed, notice, failure, onRetry, o
 }) {
   const { t } = usePdfitI18n();
   const title = useId();
+  const { paperRef, titleBarProps } = useViewerPopupOffset(true);
 
   const saved = t(scanKeys.saved);
   const unsaved = t(scanKeys.unsaved);
@@ -43,9 +46,11 @@ function ScanPagesDialog({ pageCount, pages, failed, notice, failure, onRetry, o
   const status = t(scanKeys.status);
   const knownPages = failed ? null : pages;
   return <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby={title} PaperProps={{
+    ref: paperRef,
     sx: { m: { xs: 1.5, sm: 4 }, width: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' } },
   }}>
-    <Box component="header" dir="ltr" sx={{
+    <Box component="header" {...titleBarProps} dir="ltr" sx={{
+      ...viewerPopupTitleBarSx,
       display: 'flex', alignItems: 'center', flexShrink: 0, gap: { xs: 0.5, sm: 0.75 },
       pl: { xs: 1, sm: 2 }, paddingRight: VIEWER_POPUP_CLOSE_INSET, py: 0.5,
     }}>
@@ -99,12 +104,13 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, onClose }: {
 }) {
   const { t, language } = usePdfitI18n();
   const title = useId();
+  const { paperRef, titleBarProps } = useViewerPopupOffset(true);
   const formatNumber = new Intl.NumberFormat(language, { useGrouping: false });
 
-  return <Dialog open onClose={onClose} aria-labelledby={title} PaperProps={{ id, sx: {
+  return <Dialog open onClose={onClose} aria-labelledby={title} PaperProps={{ id, ref: paperRef, sx: {
     width: 272, maxWidth: 'calc(100% - 32px)', maxHeight: 'min(316px, calc(100% - 32px))', m: 2,
   } }}>
-    <DialogTitle id={title} sx={{ px: 2, py: 1.25, fontSize: '1rem' }}>{t(scanKeys.activePages)}</DialogTitle>
+    <DialogTitle id={title} {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, px: 2, py: 1.25, fontSize: '1rem' }}>{t(scanKeys.activePages)}</DialogTitle>
     <DialogContent dividers sx={{ p: 2 }}>
       {notice && <Typography role="status" variant="body2" sx={{ mb: pages.length ? 1 : 0 }}>{notice}</Typography>}
       {modelPages && Object.keys(modelPages).length > 0 && <Box role="status" sx={{ mb: 1 }}>

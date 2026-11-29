@@ -16,6 +16,8 @@ import {
   originalPdfDownloadUrl,
 } from '../export/documentExport.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
+import { useViewerPopupOffset } from './viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from './viewer-popup/viewerPopupTitleBar.js';
 
 interface DocumentExportDialogProps {
   open: boolean;
@@ -30,6 +32,7 @@ interface DocumentExportDialogProps {
 /** Confirms and downloads the active PDF document. */
 export default function DocumentExportDialog(props: DocumentExportDialogProps) {
   const { t } = usePdfitI18n();
+  const { paperRef, titleBarProps } = useViewerPopupOffset(props.open);
   const showMobileSaveHint = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0
     && /Safari/i.test(navigator.userAgent) && !/(CriOS|FxiOS|EdgiOS|Chrome|OPiOS)/i.test(navigator.userAgent)
     && typeof (window as Window & { showSaveFilePicker?: unknown }).showSaveFilePicker !== 'function';
@@ -56,8 +59,9 @@ export default function DocumentExportDialog(props: DocumentExportDialogProps) {
     }
   };
 
-  return <Dialog open={props.open} onClose={busy ? undefined : props.onClose} fullWidth maxWidth="sm" aria-labelledby="document-export-title">
-    <DialogTitle id="document-export-title" sx={{ pb: 1 }}>
+  return <Dialog open={props.open} onClose={busy ? undefined : props.onClose} fullWidth maxWidth="sm" aria-labelledby="document-export-title"
+    PaperProps={{ ref: paperRef }}>
+    <DialogTitle id="document-export-title" {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, pb: 1 }}>
       <Typography component="span" variant="h6" sx={{ display: 'block', fontWeight: 800 }}>{t('exportDocument')}</Typography>
       <Typography component="span" variant="body2" color="text.secondary">{t('exportDocumentCopy')}</Typography>
     </DialogTitle>

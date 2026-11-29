@@ -52,9 +52,12 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
   }, [clamp]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
+    if (!event.isPrimary || event.button !== 0 || dragStartRef.current) return;
     event.stopPropagation();
+    if (event.pointerType !== 'touch') {
+      event.preventDefault();
+      event.currentTarget.focus({ preventScroll: true });
+    }
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Global listeners remain the fallback. */ }
     dragStartRef.current = { ...position, clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId };
   };

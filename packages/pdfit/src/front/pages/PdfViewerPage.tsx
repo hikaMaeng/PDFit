@@ -417,6 +417,7 @@ export default function PdfViewerPage() {
       />
 
       <BookMetadataDialog
+        movableTitle
         target={metadataOpen && driveFileId ? { driveFileId, filename: fileName } : null}
         onClose={() => setMetadataOpen(false)}
         onCoverChanged={() => window.dispatchEvent(new Event('folders-changed'))}

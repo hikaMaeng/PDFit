@@ -7,6 +7,7 @@ import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { OcrUnreachableError } from '../api/ocr.js';
 import { pageOcrModel } from '../model/pageOcr.js';
 import { useViewerPopupGeometry, viewerPopupBookKey } from '../hooks/useViewerPopupGeometry.js';
+import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from './viewer-popup/viewerPopupTitleBar.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from './viewer-popup/ViewerPopupCloseButton.js';
 import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
@@ -71,13 +72,12 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
       event.stopPropagation();
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
     }}>
-    <Box component="header" dir="ltr" sx={{
+    <Box component="header" ref={moveHandleRef} {...viewerPopupTitleBarProps(moveHandleProps, t(RSC.VIEWER_OCR_MOVE_LABEL))} dir="ltr" sx={{
+      ...viewerPopupTitleBarSx,
       display: 'flex', alignItems: 'center', gap: .5, pl: 1, paddingRight: VIEWER_POPUP_CLOSE_INSET,
       py: .75, borderBottom: 1, borderColor: 'divider',
     }}>
-      <Box ref={moveHandleRef} {...moveHandleProps} tabIndex={0} title={t(RSC.VIEWER_OCR_MOVE_LABEL)}
-        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
-        sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', p: .5, cursor: 'grab', touchAction: 'none', userSelect: 'none' }}>
+      <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', p: .5 }}>
         <DragIndicatorIcon fontSize="small" color="action" />
       </Box>
       <Typography id="page-ocr-dialog-title" component="h2" variant="subtitle1" fontWeight={700}

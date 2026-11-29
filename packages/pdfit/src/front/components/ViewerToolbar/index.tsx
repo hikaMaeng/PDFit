@@ -26,6 +26,8 @@ import { ImageAdjustmentPopover } from './ImageAdjustmentPopover.js';
 import { ScanControls } from './ScanControls.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { COMMENT } from '../book-comments/resource.js';
+import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 
 type PageLayout = 'single' | 'double';
 export type RenderViewerDocumentActions = (page?: number, pageCount?: number) => ReactNode;
@@ -126,6 +128,7 @@ function ViewerBackgroundControl() {
   const { subscribe, getColor } = viewerBackgroundPreference;
   const selected = useSyncExternalStore(subscribe, getColor, getColor);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const { paperRef, titleBarProps } = useViewerPopupOffset(anchor !== null);
   const label = t(backgroundKeys.button);
   const dialogId = useId();
   const titleId = useId();
@@ -134,8 +137,9 @@ function ViewerBackgroundControl() {
       aria-expanded={anchor !== null} aria-controls={anchor ? dialogId : undefined} onClick={(event) => setAnchor(event.currentTarget)} />
     <Popover open={anchor !== null} anchorEl={anchor} onClose={() => setAnchor(null)} marginThreshold={12}
       anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-      PaperProps={{ id: dialogId, role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, sx: { mt: 0.5, p: 1.5 } }}>
-      <Typography id={titleId} variant="subtitle2" sx={{ mb: 1 }}>{label}</Typography>
+      slotProps={{ paper: { ref: paperRef, id: dialogId, role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, sx: { mt: 0.5, p: 1.5 } } }}>
+      <Typography id={titleId} component="h2" variant="subtitle2" {...titleBarProps}
+        sx={{ ...viewerPopupTitleBarSx, mx: -1.5, mt: -1.5, px: 1.5, pt: 1.5, pb: 1 }}>{label}</Typography>
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 0.5 }}>
         {viewerBackgroundPalette.map(([name, color]) => {
           const colorLabel = t(backgroundKeys.colors[name]);

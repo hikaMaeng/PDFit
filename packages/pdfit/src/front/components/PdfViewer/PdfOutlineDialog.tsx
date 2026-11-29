@@ -8,6 +8,7 @@ import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH } from '../../../common/protocol/outlines/index.js';
 import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
+import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { getOutlineModel } from '../../viewer/outlineModel.js';
 import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
@@ -96,12 +97,10 @@ export default function PdfOutlineDialog({ id, bookKey, open, readOutline, stora
       bgcolor: 'background.paper', backgroundImage: 'none',
     }}
   >
-    <Box dir="ltr" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, pl: 1, paddingRight: VIEWER_POPUP_CLOSE_INSET,
-      py: 0.75, borderBottom: 1, borderColor: 'divider' }}>
-      <Box ref={headingRef} {...moveHandleProps} dir="auto" tabIndex={0} title={t(RSC.VIEWER_OUTLINE_MOVE_LABEL)}
-        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
-        sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 0.75, p: 0.5, cursor: 'grab', touchAction: 'none', userSelect: 'none' }}
-      >
+    <Box component="header" ref={headingRef} {...viewerPopupTitleBarProps(moveHandleProps, t(RSC.VIEWER_OUTLINE_MOVE_LABEL))}
+      dir="ltr" sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: 0.5, pl: 1,
+        paddingRight: VIEWER_POPUP_CLOSE_INSET, py: 0.75, borderBottom: 1, borderColor: 'divider' }}>
+      <Box dir="auto" sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 0.75, p: 0.5 }}>
         <DragIndicatorIcon fontSize="small" color="action" />
         <Typography id={titleId} component="h2" variant="subtitle2" fontWeight={700}>{t('tableOfContents')}</Typography>
       </Box>

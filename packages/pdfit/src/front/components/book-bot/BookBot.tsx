@@ -11,6 +11,7 @@ import { BOOK_BOT_QUESTION_LIMIT } from '../../../common/protocol/book-bot/index
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 import { ToolbarButton } from '../ViewerToolbar/index.js';
 import type { getBookBotModel } from './model.js';
@@ -65,11 +66,10 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, onPage
       border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden',
       bgcolor: 'background.paper', backgroundImage: 'none',
     }}>
-    <Stack direction="row" alignItems="center" gap={0.25} sx={{ direction: 'ltr', pl: 1, paddingRight: VIEWER_POPUP_CLOSE_INSET,
-      py: 0.75, borderBottom: 1, borderColor: 'divider' }}>
-      <Box ref={headingRef} {...moveHandleProps} tabIndex={0} title={t(BOT.MOVE)}
-        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
-        sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 0.75, cursor: 'grab', touchAction: 'none', userSelect: 'none', p: 0.5 }}>
+    <Stack component="header" ref={headingRef} {...viewerPopupTitleBarProps(moveHandleProps, t(BOT.MOVE))}
+      direction="row" alignItems="center" gap={0.25} sx={{ ...viewerPopupTitleBarSx,
+        direction: 'ltr', pl: 1, paddingRight: VIEWER_POPUP_CLOSE_INSET, py: 0.75, borderBottom: 1, borderColor: 'divider' }}>
+      <Box sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 0.75, p: 0.5 }}>
         <DragIndicatorIcon fontSize="small" color="action" />
         <SmartToyOutlinedIcon fontSize="small" color="primary" />
         <Typography id={titleId} component="h2" variant="subtitle2" fontWeight={700}>{t(BOT.BUTTON)}</Typography>

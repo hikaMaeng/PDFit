@@ -2,6 +2,8 @@ import { useId } from 'react';
 import { Box, Button, FormControlLabel, Popover, Slider, Stack, Switch, Typography } from '@mui/material';
 import { DEFAULT_COLOR_ADJUSTMENTS, sameColorAdjustments, type PdfGpuColorAdjustments, type PdfGpuColorAdjustmentState } from '@pdfgpu/core';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 
 const presets = [
   { label: 'imageNight', colors: { ...DEFAULT_COLOR_ADJUSTMENTS, invert: true, brightness: -0.08, saturation: 0.75 } },
@@ -25,6 +27,7 @@ type Props = {
 export function ImageAdjustmentPopover({ anchor, colors, onChange, onClose }: Props) {
   const { t, language } = usePdfitI18n();
   const titleId = useId();
+  const { paperRef, titleBarProps } = useViewerPopupOffset(anchor !== null);
   const percent = new Intl.NumberFormat(language, { style: 'percent' });
   const formatValue = (value: number) => percent.format(value / 100);
   const atDefaults = sameColorAdjustments(colors, DEFAULT_COLOR_ADJUSTMENTS);
@@ -35,10 +38,11 @@ export function ImageAdjustmentPopover({ anchor, colors, onChange, onClose }: Pr
     onClose={onClose}
     marginThreshold={12}
     anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-    PaperProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, sx: { width: 'min(320px, calc(100vw - 24px))', mt: 0.5, p: 2 } }}
+    slotProps={{ paper: { ref: paperRef, role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, sx: { width: 'min(320px, calc(100vw - 24px))', mt: 0.5, p: 2 } } }}
   >
-    <Stack spacing={1.25}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+    <Stack spacing={1.25} useFlexGap>
+      <Box component="header" {...titleBarProps} sx={{ ...viewerPopupTitleBarSx,
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mx: -2, mt: -2, px: 2, pt: 2 }}>
         <Typography id={titleId} component="h2" variant="subtitle2">{t('imageAdjustments')}</Typography>
         <Button
           size="small"

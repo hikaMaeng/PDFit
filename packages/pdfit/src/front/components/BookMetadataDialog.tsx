@@ -5,6 +5,8 @@ import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { bookMetadataApi, type BookMetadataRecord } from '../api/bookMetadata.js';
+import { useViewerPopupOffset } from './viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from './viewer-popup/viewerPopupTitleBar.js';
 
 export interface BookMetadataTarget { driveFileId: string; filename: string }
 type Editable = Omit<BookMetadataRecord, 'driveFileId' | 'updatedAt'>;
@@ -16,8 +18,9 @@ const editable = ({ driveFileId: _driveFileId, updatedAt: _updatedAt, ...metadat
 const hasBookFields = (metadata: Editable): boolean => Boolean(metadata.isbn || metadata.translator || metadata.tableOfContents || metadata.coverUrl || metadata.sources.length);
 const resolveDocumentType = (metadata: Editable): 'document' | 'book' => metadata.documentType === 'book' ? 'book' : metadata.documentType === 'document' ? 'document' : metadata.provenance === 'ai' || hasBookFields(metadata) ? 'book' : 'document';
 
-export default function BookMetadataDialog({ target, onClose, onCoverChanged, canUseAiResearch, onUpgrade }: { target: BookMetadataTarget | null; onClose: () => void; onCoverChanged: (driveFileId: string) => void; canUseAiResearch: boolean; onUpgrade: () => void }) {
+export default function BookMetadataDialog({ target, onClose, onCoverChanged, canUseAiResearch, onUpgrade, movableTitle = false }: { target: BookMetadataTarget | null; onClose: () => void; onCoverChanged: (driveFileId: string) => void; canUseAiResearch: boolean; onUpgrade: () => void; movableTitle?: boolean }) {
   const { t, ui } = usePdfitI18n();
+  const { paperRef, titleBarProps } = useViewerPopupOffset(movableTitle && Boolean(target));
   const [form, setForm] = useState<Editable | null>(null);
   const [tab, setTab] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -104,8 +107,9 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
     onClose();
   };
 
-  return <Dialog open={Boolean(target)} onClose={working && working !== 'research' ? undefined : requestClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3, minHeight: { sm: bookMode ? 650 : 420 } } }}>
-    <DialogTitle sx={{ pb: 1 }}><Stack direction="row" alignItems="center" spacing={1.5}><Avatar sx={{ bgcolor: 'primary.main' }}><MenuBookOutlinedIcon /></Avatar><Box minWidth={0}><Typography component="div" variant="h6" fontWeight={850}>{ui("파일정보")}</Typography><Typography variant="caption" color="text.secondary" noWrap>{ui("파일명")}: <Box component="span" translate="no">{target?.filename}</Box></Typography></Box></Stack></DialogTitle>
+  return <Dialog open={Boolean(target)} onClose={working && working !== 'research' ? undefined : requestClose} maxWidth="md" fullWidth
+    PaperProps={{ ref: movableTitle ? paperRef : undefined, sx: { borderRadius: 3, minHeight: { sm: bookMode ? 650 : 420 } } }}>
+    <DialogTitle {...(movableTitle && titleBarProps)} sx={{ ...(movableTitle && viewerPopupTitleBarSx), pb: 1 }}><Stack direction="row" alignItems="center" spacing={1.5}><Avatar sx={{ bgcolor: 'primary.main' }}><MenuBookOutlinedIcon /></Avatar><Box minWidth={0}><Typography component="div" variant="h6" fontWeight={850}>{ui("파일정보")}</Typography><Typography variant="caption" color="text.secondary" noWrap>{ui("파일명")}: <Box component="span" translate="no">{target?.filename}</Box></Typography></Box></Stack></DialogTitle>
     <Box sx={{ px: 3, borderBottom: 1, borderColor: 'divider' }}><Tabs value={tab} onChange={(_event, next) => setTab(next)} variant="scrollable"><Tab label={ui("기본 정보")} /><Tab label={ui("설명·요약")} />{bookMode ? <Tab label={ui("목차")} /> : null}{bookMode ? <Tab label={ui("출처 {p0}", { p0: form?.sources.length ?? 0 })} /> : null}</Tabs></Box>
     <DialogContent sx={{ pt: 2.5 }}>
       {!form ? <Box sx={{ minHeight: 360, display: 'grid', placeItems: 'center' }}><CircularProgress /></Box> : <Stack spacing={2.25} aria-busy={loading}>

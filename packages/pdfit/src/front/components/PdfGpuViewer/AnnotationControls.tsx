@@ -31,6 +31,8 @@ import UndoIcon from '@mui/icons-material/Undo';
 import type { AnnotationStyle, AnnotationTool } from '../../../common/protocol/annotations/index.js';
 import type { AnnotationSaveState } from './usePdfAnnotations.js';
 import { useDraggablePalette } from './useDraggablePalette.js';
+import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { PdfitMessageKey } from '../../i18n/messages.js';
 import { RSC } from './resource.js';
@@ -95,8 +97,10 @@ export function AnnotationControls(props: Props) {
   const { t, ui } = usePdfitI18n();
   const { tool, clipPanelOpen, clipPanelId, style, saveState, canUndo, canRedo, canRetry, onToolChange, onStyleChange, onUndo, onRedo, onRetry } = props;
   const [styleAnchor, setStyleAnchor] = useState<HTMLElement | null>(null);
+  const stylePopup = useViewerPopupOffset(Boolean(styleAnchor));
   const [collapsed, setCollapsed] = useState(false);
   const toolsId = useId();
+  const styleTitleId = useId();
   const { paletteRef, position, dragHandleProps } = useDraggablePalette('pdfit.annotationPalette.position');
   const saveLabel = saveState === 'loading' ? ui("주석 불러오는 중") : saveState === 'saving' ? ui("주석 저장 중") : saveState === 'saved' ? ui("주석 저장됨") : ui("주석 저장 실패");
   const SaveIcon = saveState === 'error' ? ErrorOutlineIcon : saveState === 'saved' ? CloudDoneOutlinedIcon : SyncIcon;
@@ -128,7 +132,8 @@ export function AnnotationControls(props: Props) {
         zIndex: 10,
       }}
     >
-      <Box sx={{ display: 'flex', width: '100%', flexShrink: 0, justifyContent: 'space-between' }}>
+      <Box component="header" {...viewerPopupTitleBarProps(dragHandleProps, t(RSC.movePalette))}
+        sx={{ ...viewerPopupTitleBarSx, display: 'flex', width: '100%', flexShrink: 0, justifyContent: 'space-between' }}>
         <IconButton
           size="small"
           aria-label={t(collapsed ? RSC.expandPalette : RSC.collapsePalette)}
@@ -139,14 +144,9 @@ export function AnnotationControls(props: Props) {
         >
           {collapsed ? <KeyboardArrowDownIcon fontSize="small" /> : <KeyboardArrowUpIcon fontSize="small" />}
         </IconButton>
-        <IconButton
-          size="small"
-          aria-label={t(RSC.movePalette)}
-          {...dragHandleProps}
-          sx={{ px: 0.25, cursor: 'grab', touchAction: 'none', '&:active': { cursor: 'grabbing' } }}
-        >
+        <Box sx={{ display: 'grid', placeItems: 'center', flex: 1, color: 'action.active' }}>
           <DragIndicatorIcon fontSize="small" sx={{ transform: 'rotate(90deg)' }} />
-        </IconButton>
+        </Box>
       </Box>
       <Box id={toolsId} hidden={collapsed} sx={{ display: collapsed ? 'none' : 'flex', width: '100%', minHeight: 0, flexDirection: 'column', gap: 0.25, overflowY: 'auto', scrollbarWidth: 'thin' }}>
         {TOOLS.map(({ value, label, caption = label, icon: ToolIcon }) => (
@@ -193,9 +193,11 @@ export function AnnotationControls(props: Props) {
         onClose={() => setStyleAnchor(null)}
         anchorOrigin={{ vertical: 'center', horizontal: 'right' }}
         transformOrigin={{ vertical: 'center', horizontal: 'left' }}
-        slotProps={{ paper: { sx: { ml: 1, width: 248, p: 2 } } }}
+        slotProps={{ paper: { ref: stylePopup.paperRef, role: 'dialog', 'aria-modal': true, 'aria-labelledby': styleTitleId,
+          sx: { ml: 1, width: 248, p: 2 } } }}
       >
-        <Typography variant="subtitle2" sx={{ mb: 1.5 }}>{t('annotationStyle')}</Typography>
+        <Typography id={styleTitleId} component="h2" variant="subtitle2" {...stylePopup.titleBarProps}
+          sx={{ ...viewerPopupTitleBarSx, mx: -2, mt: -2, px: 2, pt: 2, pb: 1.5 }}>{t('annotationStyle')}</Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: '72px 1fr', alignItems: 'center', gap: 1.25 }}>
           <Typography variant="caption">{ui("선 색상")}</Typography>
           <Box component="label" aria-label={t('strokeColor')} title={ui("선 색상")} sx={{ display: 'inline-flex', alignItems: 'center' }}>

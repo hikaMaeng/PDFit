@@ -91,9 +91,9 @@ Select **Deskew** in the toolbar to correct mild tilt in the open scan. New docu
 
 The toolbar below the document title uses small English captions under its icons in both the PDF.js and GPU viewers. On narrow screens, groups of controls wrap onto additional rows. Use **OCR** to open the text dialog on the current page of a local PDF, or **Download** to save the document. Tooltips and accessible button names follow the interface language.
 
-Select **Comments** in the viewer toolbar to open the book's floating comment window. Drag the title to move it or drag the bottom-right corner to resize it. Both handles support touch and arrow keys. The browser saves each book's window size and position. Use the top-right X or press Escape from inside the window to dismiss it. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
+Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
-The annotation tool palette and clip list float above the full-width PDF. Use the chevron at the top of the palette to collapse or expand the tools. Drag the grip at the top of the palette or the clip list's title to move that panel. You can also focus either grip and move it with the arrow keys. The browser remembers both positions.
+The annotation tool palette and clip list float above the full-width PDF. Use the chevron at the top of the palette to collapse or expand the tools. The browser remembers both panel positions.
 
 Select **Clips** to open the document's clip list and enable area selection. Drag a rectangle within one page to save a clip. The button turns off when you release a valid selection, and the list stays open. Press the lit **Clips** button again to cancel before selecting, or use **Close** in the list header to dismiss the list.
 
@@ -117,9 +117,9 @@ with multiple columns or tables can copy in a different reading order.
 
 ## Viewer popups
 
-Bot, Comments, page OCR, and Contents open as floating popups while the viewer remains usable. Drag the header to move a popup or drag the grip at the lower right to resize it. Use the arrow keys when either handle has focus. Hold Shift for larger steps. Close the popup with the X at the upper right or press Escape while it has focus.
+Drag anywhere on a popup or panel's title bar with a mouse or finger, including the title text and the space around it. The buttons in the bar still respond to clicks and taps. To move with the keyboard, focus the title bar and use the arrow keys. Hold Shift for larger steps.
 
-The browser remembers the position and size of each popup for each book. Every popup has a minimum size. If the screen becomes too small, the popup fits the available area and returns to its saved size when there is room again.
+Bot, Comments, page OCR, and Contents keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
 
 ## Viewer Bot
 

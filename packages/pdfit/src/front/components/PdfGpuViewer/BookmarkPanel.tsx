@@ -1,10 +1,11 @@
-import CloseIcon from '@mui/icons-material/Close';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
-import { Box, ButtonBase, IconButton, Typography } from '@mui/material';
+import { Box, Typography } from '@mui/material';
 import type { ReactNode } from 'react';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { RSC } from './resource.js';
 import { useDraggablePalette } from './useDraggablePalette.js';
+import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
+import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 
 type Props = {
   id: string;
@@ -31,16 +32,13 @@ export function BookmarkPanel({ id, armed, empty, onClose, children }: Props) {
         border: '1px solid', borderColor: 'divider', borderRadius: 1, boxShadow: 4,
       }}
     >
-      <Box sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', gap: 0.5, p: 0.5 }}>
-        <ButtonBase
-          aria-label={t(RSC.moveClipPanel)}
-          {...dragHandleProps}
-          sx={{ flex: 1, minWidth: 0, minHeight: 32, justifyContent: 'flex-start', gap: 0.5, px: 0.5, borderRadius: 1, color: 'text.secondary', cursor: 'grab', touchAction: 'none', '&:active': { cursor: 'grabbing' }, '&.Mui-focusVisible': { bgcolor: 'action.focus' } }}
-        >
+      <Box component="header" {...viewerPopupTitleBarProps(dragHandleProps, t(RSC.moveClipPanel))}
+        sx={{ ...viewerPopupTitleBarSx, display: 'flex', flexShrink: 0, alignItems: 'center', gap: 0.5, p: 0.5 }}>
+        <Box sx={{ flex: 1, minWidth: 0, minHeight: 32, display: 'flex', alignItems: 'center', gap: 0.5, px: 0.5, color: 'text.secondary' }}>
           <DragIndicatorIcon fontSize="small" />
           <Typography variant="caption" noWrap>{t(RSC.clipPanel)}</Typography>
-        </ButtonBase>
-        <IconButton size="small" aria-label={t(RSC.close)} onClick={onClose} sx={{ minWidth: 32, minHeight: 32 }}><CloseIcon fontSize="inherit" /></IconButton>
+        </Box>
+        <ViewerPopupCloseButton onClose={onClose} />
       </Box>
       <Box sx={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', px: 1 }}>
         {armed || empty ? <Typography component="p" variant="caption" color="text.secondary" sx={{ px: 0.5, mb: 0.75 }}>{t(armed ? RSC.dragToCapture : RSC.clipsEmpty)}</Typography> : null}

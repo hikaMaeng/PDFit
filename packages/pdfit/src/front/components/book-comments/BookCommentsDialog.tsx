@@ -13,6 +13,7 @@ import { BookCommentMarkdown } from './BookCommentMarkdown.js';
 import { bookCommentsModel, viewerBookCommentsModel } from './model.js';
 import { COMMENT } from './resource.js';
 import { useViewerPopupGeometry, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
+import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 
@@ -52,14 +53,12 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
   useLayoutEffect(() => { if (content.current) content.current.scrollTop = 0; }, [mode, visiblePage]);
 
   return <>
-    <DialogTitle id={`${titleId}-heading`} sx={{ display: 'flex', direction: 'ltr', alignItems: 'center', gap: .5,
+    <DialogTitle id={`${titleId}-heading`} {...(dragHandle && viewerPopupTitleBarProps(dragHandle, t(COMMENT.MOVE)))}
+      data-testid={dragHandle ? 'viewer-comments-drag-handle' : undefined}
+      sx={{ ...(dragHandle && viewerPopupTitleBarSx), display: 'flex', direction: 'ltr', alignItems: 'center', gap: .5,
       pl: { xs: 2, sm: 3 }, paddingRight: VIEWER_POPUP_CLOSE_INSET,
       py: dragHandle ? { xs: 1, sm: 1.5 } : { xs: 1.5, sm: 2 } }}>
-      <Box {...dragHandle} tabIndex={dragHandle ? 0 : undefined} title={dragHandle ? t(COMMENT.MOVE) : undefined}
-        aria-keyshortcuts={dragHandle ? 'ArrowUp ArrowDown ArrowLeft ArrowRight' : undefined}
-        data-testid={dragHandle ? 'viewer-comments-drag-handle' : undefined}
-        sx={{ display: 'flex', alignItems: 'center', gap: .75, flex: 1, minWidth: 0, touchAction: dragHandle ? 'none' : undefined,
-          cursor: dragHandle ? 'grab' : undefined, userSelect: dragHandle ? 'none' : undefined, '&:active': { cursor: dragHandle ? 'grabbing' : undefined } }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: .75, flex: 1, minWidth: 0 }}>
         {dragHandle && <DragIndicatorIcon color="action" fontSize="small" />}
         <Typography noWrap dir="auto" component="span" variant="h6" id={titleId}>{t(COMMENT.BUTTON)}</Typography>
       </Box>
