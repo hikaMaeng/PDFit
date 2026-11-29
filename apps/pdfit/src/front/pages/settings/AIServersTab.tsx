@@ -124,7 +124,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [candidates] = useState(() => new CandidateDraft());
-  useSyncExternalStore(candidates.subscribe, candidates.getVersion);
+  const candidatesValid = useSyncExternalStore(candidates.subscribe, () => candidates.valid);
 
   useEffect(() => {
     if (!open) {
@@ -282,7 +282,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
         <Button onClick={onClose} disabled={saving}>
           {t('cancel')}
         </Button>
-        <Button onClick={() => void handleSave()} variant="contained" disabled={saving || !validLimit || !validRequestTimeout || !validContext || !candidates.valid}>
+        <Button onClick={() => void handleSave()} variant="contained" disabled={saving || !validLimit || !validRequestTimeout || !validContext || !candidatesValid}>
           {saving ? t('saving') : t('save')}
         </Button>
       </DialogActions>
@@ -300,7 +300,6 @@ export default function AIServersTab() {
   const [mutationError, setMutationError] = useState(false);
 
   async function load() {
-    setLoading(true);
     try {
       setServers(await listAiServers());
     } catch {

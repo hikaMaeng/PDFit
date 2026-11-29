@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import type { PdfGpuCaptureResult, PdfGpuViewerController } from '@pdfgpu/core';
 import type { BookmarkRecord, UpdateBookmarkRequest } from '../../../common/protocol/bookmarks/index.js';
 
+type Point = { x: number; y: number };
 type Options = {
   enabled: boolean;
   controller: PdfGpuViewerController | null;
@@ -31,11 +32,11 @@ async function waitForCaptureDetail(controller: PdfGpuViewerController, timeoutM
 
 /** Owns bookmark capture gestures, notices, editing, and deletion state. */
 export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFinished, onUpdated, onDeleted }: Options) {
-  const captureStartRef = useRef<{ x: number; y: number } | null>(null);
+  const captureStartRef = useRef<{ start: Point; origin: Point; pointerId: number } | null>(null);
+  const capturePreviewRef = useRef<HTMLDivElement>(null);
   const suppressClickRef = useRef(false);
   const recentTimerRef = useRef<number | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
-  const [captureDrag, setCaptureDrag] = useState<{ start: { x: number; y: number }; end: { x: number; y: number } } | null>(null);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [captureNotice, setCaptureNotice] = useState<{ message: string; error: boolean } | null>(null);
   const [recentId, setRecentId] = useState<string | null>(null);
@@ -48,11 +49,23 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
   }, []);
 
-  useEffect(() => {
-    if (enabled) return;
+  const cancelCapture = useCallback(() => {
     captureStartRef.current = null;
-    setCaptureDrag(null);
-  }, [enabled]);
+    if (capturePreviewRef.current) capturePreviewRef.current.hidden = true;
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) cancelCapture();
+  }, [cancelCapture, enabled]);
+
+  const updateCapturePreview = useCallback((start: Point, end: Point) => {
+    const preview = capturePreviewRef.current;
+    if (!preview) return;
+    preview.style.transform = `translate(${Math.min(start.x, end.x)}px, ${Math.min(start.y, end.y)}px)`;
+    preview.style.width = `${Math.abs(end.x - start.x)}px`;
+    preview.style.height = `${Math.abs(end.y - start.y)}px`;
+    preview.hidden = false;
+  }, []);
 
   const showNotice = useCallback((message: string, error: boolean) => {
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
@@ -61,32 +74,32 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
   }, []);
 
   const pointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!enabled || !onCaptured || captureBusy || event.button !== 0) return;
+    if (!enabled || !onCaptured || captureBusy || !event.isPrimary || event.button !== 0) return;
     const target = event.target;
     if (target instanceof Element && target.closest('button, input, textarea, select, [role="button"], [role="dialog"]')) return;
     // Focusing the viewport on mouse-down can scroll the page during the drag.
     event.preventDefault();
     const rect = event.currentTarget.getBoundingClientRect();
     const start = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    captureStartRef.current = start;
-    setCaptureDrag({ start, end: start });
+    captureStartRef.current = { start, origin: { x: rect.left, y: rect.top }, pointerId: event.pointerId };
+    updateCapturePreview(start, start);
     event.currentTarget.setPointerCapture(event.pointerId);
-  }, [captureBusy, enabled, onCaptured]);
+  }, [captureBusy, enabled, onCaptured, updateCapturePreview]);
 
   const pointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (!enabled) return;
-    const start = captureStartRef.current;
-    if (!start) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    setCaptureDrag({ start, end: { x: event.clientX - rect.left, y: event.clientY - rect.top } });
-  }, [enabled]);
+    const drag = captureStartRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    updateCapturePreview(drag.start, { x: event.clientX - drag.origin.x, y: event.clientY - drag.origin.y });
+  }, [enabled, updateCapturePreview]);
 
   const pointerUp = useCallback(async (event: ReactPointerEvent<HTMLDivElement>) => {
-    const start = captureStartRef.current;
-    captureStartRef.current = null;
-    setCaptureDrag(null);
-    if (!enabled || !start || !controller) return;
+    const drag = captureStartRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    cancelCapture();
+    if (!enabled || !controller) return;
     const rect = event.currentTarget.getBoundingClientRect();
+    const start = { x: drag.start.x + drag.origin.x - rect.left, y: drag.start.y + drag.origin.y - rect.top };
     const end = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     if (Math.abs(end.x - start.x) < 8 || Math.abs(end.y - start.y) < 8) return;
     const points = [start, end];
@@ -127,7 +140,7 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
     } finally {
       setCaptureBusy(false);
     }
-  }, [controller, enabled, onCaptured, onSelectionFinished, showNotice]);
+  }, [cancelCapture, controller, enabled, onCaptured, onSelectionFinished, showNotice]);
 
   const openEditor = useCallback((bookmark: BookmarkRecord) => {
     setEditing(bookmark);
@@ -146,7 +159,6 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
     try { await onDeleted(id); } finally { setDeletingId(null); }
   }, [deletingId, onDeleted]);
 
-  const cancelCapture = useCallback(() => { captureStartRef.current = null; setCaptureDrag(null); }, []);
   const suppressCaptureClick = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (!suppressClickRef.current) return;
     suppressClickRef.current = false;
@@ -154,5 +166,5 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
     event.stopPropagation();
   }, []);
 
-  return { captureDrag, captureBusy, captureNotice, recentId, editing, setEditing, draft, setDraft, deletingId, pointerDown, pointerMove, pointerUp, cancelCapture, suppressCaptureClick, openEditor, saveEditor, deleteItem };
+  return { capturePreviewRef, captureBusy, captureNotice, recentId, editing, setEditing, draft, setDraft, deletingId, pointerDown, pointerMove, pointerUp, cancelCapture, suppressCaptureClick, openEditor, saveEditor, deleteItem };
 }

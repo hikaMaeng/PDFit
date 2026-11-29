@@ -61,12 +61,13 @@ export default function Layout() {
   const isLibraryList = location.pathname.startsWith('/folder/') || location.pathname.startsWith('/tag/') || location.pathname === UNTAGGED_PATH || location.pathname === FAVORITES_PATH || location.pathname === RECENT_BOOKS_PATH || location.pathname === '/bookmarks';
   const mainBackground = 'background.default';
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const closeMobileMenu = React.useCallback(() => setMobileMenuOpen(false), []);
   const [showScrollTop, setShowScrollTop] = React.useState(false);
   const mainRef = React.useRef<HTMLElement | null>(null);
 
   return (
     <Box sx={{ display: 'flex', height: '100dvh', overflow: 'hidden', backgroundColor: mainBackground }}>
-      <LNB mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} />
+      <LNB mobileOpen={mobileMenuOpen} onMobileClose={closeMobileMenu} />
       <Box
         component="main"
         ref={mainRef}

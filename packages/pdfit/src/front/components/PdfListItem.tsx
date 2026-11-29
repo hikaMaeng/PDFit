@@ -45,9 +45,9 @@ export default function PdfListItem(props: LibraryBookProps) {
   const showComments = hasFileActions || Boolean(props.onManageTags);
   const canReplaceCover = hasLocalServerCover(props) && !pending && Boolean(props.onManageTags);
 
-  return <Box component="li" className="pdfit-pdf-row" sx={{
+  return <Box component="li" role="listitem" className="pdfit-pdf-row" sx={{
     ...PDF_LIST_GRID_SX, position: 'relative', boxSizing: 'border-box', minHeight: 62, py: .5, rowGap: .25,
-    borderBottom: '1px solid', borderColor: 'divider', contentVisibility: 'auto', containIntrinsicSize: 'auto 62px',
+    borderBottom: '1px solid', borderColor: 'divider',
   }}>
     <Box sx={{ gridArea: 'cover', alignSelf: 'stretch', position: 'relative' }}>
       <Box sx={{ position: 'absolute', inset: 0 }}>

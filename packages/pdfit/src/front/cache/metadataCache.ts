@@ -44,15 +44,29 @@ export interface PdfitMetadataCacheOptions {
   bootstrapUrl?: string;
 }
 
+export interface LibraryMetadataChanges {
+  allFolders: boolean;
+  folderSummary: boolean;
+  tagSummary: boolean;
+  files: Set<string>;
+  tags: Set<string>;
+}
+
 const STORE_DEFINITIONS = {
   meta: 'key', folders: 'driveFolderId', pdfs: 'driveFileId', tags: 'tagId',
   pdfTags: 'relationId', bookmarks: 'bookmarkId', progress: 'driveFileId',
   viewerStates: 'driveFileId', syncState: 'key',
 } as const;
 
+const STORE_INDEXES: Record<string, Record<string, string | string[]>> = {
+  folders: { name: 'name' },
+  pdfs: { parentFolderId: 'parentFolderId', folderAndName: ['parentFolderId', 'name'] },
+  pdfTags: { driveFileId: 'driveFileId', fileAndTag: ['driveFileId', 'tagId'] },
+};
+
 let options: PdfitMetadataCacheOptions | null = null;
 const hydrationRequests = new Map<string, Promise<void>>();
-const revalidationRequests = new Map<string, Promise<boolean>>();
+const revalidationRequests = new Map<string, Promise<LibraryMetadataChanges | null>>();
 
 export function configurePdfitMetadataCache(value?: PdfitMetadataCacheOptions): void {
   options = value ?? null;
@@ -68,14 +82,22 @@ function databaseName(scope: string): string {
 
 function openDatabase(scope: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName(scope), 1);
+    const request = indexedDB.open(databaseName(scope), 2);
     request.onupgradeneeded = () => {
       const database = request.result;
       for (const [name, keyPath] of Object.entries(STORE_DEFINITIONS)) {
-        if (!database.objectStoreNames.contains(name)) database.createObjectStore(name, { keyPath });
+        const store = database.objectStoreNames.contains(name)
+          ? request.transaction!.objectStore(name)
+          : database.createObjectStore(name, { keyPath });
+        for (const [index, path] of Object.entries(STORE_INDEXES[name] ?? {})) {
+          if (!store.indexNames.contains(index)) store.createIndex(index, path);
+        }
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
     request.onerror = () => reject(request.error ?? new Error('IndexedDB open failed.'));
   });
 }
@@ -129,25 +151,118 @@ async function replaceSnapshot(scope: string, bootstrap: PdfitMetadataBootstrap)
   } finally { database.close(); }
 }
 
-async function replaceLibrarySnapshot(scope: string, bootstrap: PdfitMetadataBootstrap): Promise<void> {
+function libraryChanges(allFolders = false): LibraryMetadataChanges {
+  return { allFolders, folderSummary: allFolders, tagSummary: allFolders, files: new Set(), tags: new Set() };
+}
+
+function applySnapshotRows<T extends object>(
+  store: IDBObjectStore,
+  previous: T[],
+  next: T[],
+  keyOf: (row: T) => IDBValidKey,
+  changed?: (before: T | undefined, after: T | undefined) => void,
+): void {
+  const byKey = new Map(previous.map((row) => [keyOf(row), row]));
+  for (const row of next) {
+    const key = keyOf(row);
+    const old = byKey.get(key);
+    byKey.delete(key);
+    const fields = Object.keys(row) as Array<keyof T>;
+    if (old && fields.length === Object.keys(old).length
+      && fields.every((name) => Object.prototype.hasOwnProperty.call(old, name) && Object.is(old[name], row[name]))) continue;
+    store.put(row);
+    changed?.(old, row);
+  }
+  for (const [key, row] of byKey) {
+    store.delete(key);
+    changed?.(row, undefined);
+  }
+}
+
+async function updateLibrarySnapshot(scope: string, bootstrap: PdfitMetadataBootstrap): Promise<LibraryMetadataChanges> {
   if (bootstrap.schemaVersion !== PDFIT_METADATA_SOURCE_SCHEMA_VERSION) throw new Error(`Unsupported metadata source schema ${bootstrap.schemaVersion}.`);
   const database = await openDatabase(scope);
+  let transaction: IDBTransaction | undefined;
   try {
-    const transaction = database.transaction(['meta', 'folders', 'pdfs', 'tags', 'pdfTags', 'syncState'], 'readwrite');
-    const rows = {
-      folders: bootstrap.snapshot.folders,
-      pdfs: bootstrap.snapshot.pdfs,
-      tags: bootstrap.snapshot.tags,
-      pdfTags: bootstrap.snapshot.pdf_tags,
-      syncState: bootstrap.snapshot.sync_state,
-    };
-    for (const [storeName, values] of Object.entries(rows)) {
-      const store = transaction.objectStore(storeName);
-      store.clear();
-      for (const value of values) store.put(value);
+    transaction = database.transaction(['meta', 'folders', 'pdfs', 'tags', 'pdfTags', 'syncState'], 'readwrite');
+    const meta = transaction.objectStore('meta');
+    const folders = transaction.objectStore('folders');
+    const pdfs = transaction.objectStore('pdfs');
+    const tags = transaction.objectStore('tags');
+    const relations = transaction.objectStore('pdfTags');
+    const sync = transaction.objectStore('syncState');
+    const [hydration, previousFolders, previousPdfs, previousTags, previousRelations, previousSync] = await Promise.all([
+      requestResult<{ libraryInstanceId: string } | undefined>(meta.get('hydration')),
+      requestResult<CachedFolderRow[]>(folders.getAll()),
+      requestResult<CachedPdfRow[]>(pdfs.getAll()),
+      requestResult<CachedTag[]>(tags.getAll()),
+      requestResult<CachedRelation[]>(relations.getAll()),
+      requestResult<Array<{ key: string }>>(sync.getAll()),
+    ]);
+    const next = bootstrap.snapshot;
+    const changes = libraryChanges(hydration?.libraryInstanceId !== bootstrap.libraryInstanceId);
+    const oldFolderNames = new Map(previousFolders.map((folder) => [folder.driveFolderId, folder.name]));
+    const newFolderNames = new Map(next.folders.map((folder) => [folder.driveFolderId, folder.name]));
+    const oldPdfFolders = new Map(previousPdfs.map((file) => [file.driveFileId, oldFolderNames.get(file.parentFolderId)]));
+    const newPdfFolders = new Map(next.pdfs.map((file) => [file.driveFileId, newFolderNames.get(file.parentFolderId)]));
+
+    applySnapshotRows(folders, previousFolders, next.folders, (folder) => folder.driveFolderId, (old, current) => {
+      if (old && current && old.name === current.name && old.isRoot === current.isRoot
+        && old.color === current.color && old.trashed === current.trashed
+        && old.parentFolderId === current.parentFolderId && old.createdAt === current.createdAt) return;
+      changes.folderSummary = true;
+      if (!old || !current || old.name !== current.name || old.isRoot !== current.isRoot || old.trashed !== current.trashed) {
+        if (old) changes.files.add(old.name);
+        if (current) changes.files.add(current.name);
+      }
+      if (!old || !current || old.trashed !== current.trashed) changes.tagSummary = true;
+    });
+    applySnapshotRows(pdfs, previousPdfs, next.pdfs, (file) => file.driveFileId, (old, current) => {
+      if (old && current && old.parentFolderId === current.parentFolderId && old.name === current.name
+        && old.size === current.size && old.modifiedTime === current.modifiedTime
+        && old.createdTime === current.createdTime && old.trashed === current.trashed
+        && old.driveVersion === current.driveVersion) return;
+      const previous = old && oldFolderNames.get(old.parentFolderId);
+      const updated = current && newFolderNames.get(current.parentFolderId);
+      if (previous !== undefined) changes.files.add(previous);
+      if (updated !== undefined) changes.files.add(updated);
+      if (!old || !current || old.trashed !== current.trashed || old.parentFolderId !== current.parentFolderId) {
+        changes.folderSummary = true;
+        changes.tagSummary = true;
+      }
+    });
+    const modifiedTags = new Set<string>();
+    const nextRelations = next.pdf_tags as CachedRelation[];
+    applySnapshotRows(tags, previousTags, next.tags as CachedTag[], (tag) => tag.tagId, (old, current) => {
+      if (old && current && old.name === current.name && old.color === current.color && old.deletedAt === current.deletedAt) return;
+      changes.tagSummary = true;
+      if (old) modifiedTags.add(old.tagId);
+      if (current) modifiedTags.add(current.tagId);
+    });
+    applySnapshotRows(relations, previousRelations, nextRelations, (row) => row.relationId, (old, current) => {
+      if (old && current && old.tagId === current.tagId && old.driveFileId === current.driveFileId && old.deletedAt === current.deletedAt) return;
+      const previous = old && oldPdfFolders.get(old.driveFileId);
+      const updated = current && newPdfFolders.get(current.driveFileId);
+      if (previous !== undefined) changes.tags.add(previous);
+      if (updated !== undefined) changes.tags.add(updated);
+      changes.tagSummary = true;
+    });
+    if (modifiedTags.size) {
+      for (const [rows, folderByFile] of [[previousRelations, oldPdfFolders], [nextRelations, newPdfFolders]] as const) {
+        for (const row of rows) {
+          if (row.deletedAt || !modifiedTags.has(row.tagId)) continue;
+          const name = folderByFile.get(row.driveFileId);
+          if (name !== undefined) changes.tags.add(name);
+        }
+      }
     }
-    transaction.objectStore('meta').put({ key: 'hydration', schemaVersion: PDFIT_METADATA_CACHE_SCHEMA_VERSION, libraryInstanceId: bootstrap.libraryInstanceId, hydratedAt: bootstrap.hydratedAt });
+    applySnapshotRows(sync, previousSync, next.sync_state as Array<{ key: string }>, (row) => row.key);
+    meta.put({ key: 'hydration', schemaVersion: PDFIT_METADATA_CACHE_SCHEMA_VERSION, libraryInstanceId: bootstrap.libraryInstanceId, hydratedAt: bootstrap.hydratedAt });
     await transactionDone(transaction);
+    return changes;
+  } catch (error) {
+    try { transaction?.abort(); } catch { /* The transaction already settled. */ }
+    throw error;
   } finally { database.close(); }
 }
 
@@ -171,10 +286,13 @@ async function ensureHydrated(): Promise<string | null> {
 }
 
 async function readAll<T>(scope: string, storeName: string): Promise<T[]> {
+  return readCache(scope, [storeName], (transaction) => requestResult<T[]>(transaction.objectStore(storeName).getAll()));
+}
+
+async function readCache<T>(scope: string, stores: string[], read: (transaction: IDBTransaction) => Promise<T>): Promise<T> {
   const database = await openDatabase(scope);
   try {
-    const transaction = database.transaction(storeName, 'readonly');
-    return await requestResult<T[]>(transaction.objectStore(storeName).getAll());
+    return await read(database.transaction(stores, 'readonly'));
   } finally { database.close(); }
 }
 
@@ -186,19 +304,43 @@ async function mutateStores(scope: string, stores: string[], action: (transactio
   finally { database.close(); }
 }
 
-async function cachedFile(scope: string, folderName: string, filename: string, driveFileId?: string | null): Promise<CachedPdfRow | null> {
-  const [folders, pdfs] = await Promise.all([readAll<CachedFolderRow>(scope, 'folders'), readAll<CachedPdfRow>(scope, 'pdfs')]);
+async function cachedFolder(transaction: IDBTransaction, name: string): Promise<CachedFolderRow | undefined> {
+  const folders = await requestResult<CachedFolderRow[]>(transaction.objectStore('folders').index('name').getAll(name));
+  return folders.find((folder) => !folder.trashed);
+}
+
+async function findCachedFile(transaction: IDBTransaction, folderName: string, filename: string, driveFileId?: string | null): Promise<CachedPdfRow | null> {
+  const folders = transaction.objectStore('folders');
+  const pdfs = transaction.objectStore('pdfs');
   if (driveFileId) {
-    const pdf = pdfs.find((row) => !row.trashed && row.driveFileId === driveFileId);
-    const parent = folders.find((row) => !row.trashed && row.driveFolderId === pdf?.parentFolderId);
-    return pdf && parent?.name === folderName && pdf.name === filename ? pdf : null;
+    const pdf = await requestResult<CachedPdfRow | undefined>(pdfs.get(driveFileId));
+    if (!pdf || pdf.trashed || pdf.name !== filename) return null;
+    const parent = await requestResult<CachedFolderRow | undefined>(folders.get(pdf.parentFolderId));
+    return parent && !parent.trashed && parent.name === folderName ? pdf : null;
   }
-  const folder = folders.find((row) => !row.trashed && row.name === folderName);
-  return pdfs.find((row) => !row.trashed && row.parentFolderId === folder?.driveFolderId && row.name === filename) ?? null;
+  const folder = await cachedFolder(transaction, folderName);
+  if (!folder) return null;
+  const matching = await requestResult<CachedPdfRow[]>(pdfs.index('folderAndName').getAll([folder.driveFolderId, filename]));
+  return matching.find((file) => !file.trashed) ?? null;
+}
+
+function cachedFile(scope: string, folderName: string, filename: string, driveFileId?: string | null): Promise<CachedPdfRow | null> {
+  return readCache(scope, ['folders', 'pdfs'], (transaction) => findCachedFile(transaction, folderName, filename, driveFileId));
 }
 
 type CachedTag = { tagId: string; name: string; color: string; createdAt: string; updatedAt: string; deletedAt: string };
 type CachedRelation = { relationId: string; driveFileId: string; tagId: string; createdAt: string; updatedAt: string; deletedAt: string };
+
+function groupFileIdsByTag(relations: CachedRelation[], isActiveFile: (id: string) => boolean): Map<string, Set<string>> {
+  const filesByTag = new Map<string, Set<string>>();
+  for (const relation of relations) {
+    if (relation.deletedAt || !isActiveFile(relation.driveFileId)) continue;
+    let files = filesByTag.get(relation.tagId);
+    if (!files) filesByTag.set(relation.tagId, files = new Set());
+    files.add(relation.driveFileId);
+  }
+  return filesByTag;
+}
 
 /** Projects a tag page entirely from the hydrated browser snapshot. */
 export async function listCachedBooksByTag(tagName: string): Promise<Array<{ folder: string; filename: string; driveFileId: string; size: number; modified_at: string; tags: string[] }> | null> {
@@ -239,13 +381,7 @@ export async function listCachedTagIndex(): Promise<Array<{ name: string; color:
   ]);
   const folderNames = new Map(folders.filter((folder) => !folder.trashed).map((folder) => [folder.driveFolderId, folder.name]));
   const activePdfs = new Map(pdfs.filter((pdf) => !pdf.trashed && folderNames.has(pdf.parentFolderId)).map((pdf) => [pdf.driveFileId, pdf]));
-  const filesByTag = new Map<string, Set<string>>();
-  for (const relation of relations) {
-    if (relation.deletedAt || !activePdfs.has(relation.driveFileId)) continue;
-    const files = filesByTag.get(relation.tagId) ?? new Set<string>();
-    files.add(relation.driveFileId);
-    filesByTag.set(relation.tagId, files);
-  }
+  const filesByTag = groupFileIdsByTag(relations, (id) => activePdfs.has(id));
   return withDistinctTagColors(tags
     .filter((tag) => !tag.deletedAt && filesByTag.has(tag.tagId))
     .map((tag) => ({
@@ -259,8 +395,7 @@ export async function listCachedTagIndex(): Promise<Array<{ name: string; color:
     .sort((left, right) => left.name.localeCompare(right.name, 'ko')));
 }
 
-/** 활성 태그 관계가 하나도 없는 PDF(사이드바 "미분류")를 하이드레이트된 스냅샷에서 투영한다. */
-export async function listCachedUntaggedBooks(): Promise<Array<{ folder: string; filename: string; driveFileId: string; size: number; modified_at: string; tags: string[] }> | null> {
+async function cachedUntaggedRows() {
   const scope = await cachedScope(); if (!scope) return null;
   const [tags, relations, pdfs, folders] = await Promise.all([
     readAll<CachedTag>(scope, 'tags'), readAll<CachedRelation>(scope, 'pdfTags'),
@@ -269,8 +404,23 @@ export async function listCachedUntaggedBooks(): Promise<Array<{ folder: string;
   const activeTagIds = new Set(tags.filter((tag) => !tag.deletedAt).map((tag) => tag.tagId));
   const taggedFileIds = new Set(relations.filter((relation) => !relation.deletedAt && activeTagIds.has(relation.tagId)).map((relation) => relation.driveFileId));
   const folderNames = new Map(folders.filter((folder) => !folder.trashed).map((folder) => [folder.driveFolderId, folder.name]));
+  return {
+    pdfs: pdfs.filter((pdf) => !pdf.trashed && folderNames.has(pdf.parentFolderId) && !taggedFileIds.has(pdf.driveFileId)),
+    folderNames,
+  };
+}
+
+export async function countCachedUntaggedBooks(): Promise<number | null> {
+  const untagged = await cachedUntaggedRows();
+  return untagged?.pdfs.length ?? null;
+}
+
+/** 활성 태그 관계가 하나도 없는 PDF(사이드바 "미분류")를 하이드레이트된 스냅샷에서 투영한다. */
+export async function listCachedUntaggedBooks(): Promise<Array<{ folder: string; filename: string; driveFileId: string; size: number; modified_at: string; tags: string[] }> | null> {
+  const rows = await cachedUntaggedRows();
+  if (!rows) return null;
+  const { pdfs, folderNames } = rows;
   return pdfs
-    .filter((pdf) => !pdf.trashed && folderNames.has(pdf.parentFolderId) && !taggedFileIds.has(pdf.driveFileId))
     .map((pdf) => ({
       folder: folderNames.get(pdf.parentFolderId)!, filename: pdf.name, driveFileId: pdf.driveFileId, size: pdf.size,
       modified_at: pdf.modifiedTime, tags: [] as string[],
@@ -293,7 +443,9 @@ export async function searchCachedBooksByTitle(query: string): Promise<{ total: 
   for (const relation of relations) {
     const name = !relation.deletedAt ? tagNames.get(relation.tagId) : undefined;
     if (!name) continue;
-    tagsByFile.set(relation.driveFileId, [...(tagsByFile.get(relation.driveFileId) ?? []), name]);
+    const current = tagsByFile.get(relation.driveFileId);
+    if (current) current.push(name);
+    else tagsByFile.set(relation.driveFileId, [name]);
   }
   const folderNames = new Map(folders.filter((folder) => !folder.trashed).map((folder) => [folder.driveFolderId, folder.name]));
   const books = pdfs
@@ -314,26 +466,54 @@ export async function listCachedTagSummaries(): Promise<Array<{ name: string; bo
   ]);
   const activeFolderIds = new Set(folders.filter((row) => !row.trashed).map((row) => row.driveFolderId));
   const activePdfIds = new Set(pdfs.filter((row) => !row.trashed && activeFolderIds.has(row.parentFolderId)).map((row) => row.driveFileId));
+  const filesByTag = groupFileIdsByTag(relations, (id) => activePdfIds.has(id));
   return withDistinctTagColors(tags.filter((tag) => !tag.deletedAt).map((tag) => ({
     name: tag.name,
     color: tag.color,
-    bookCount: new Set(relations.filter((row) => !row.deletedAt && row.tagId === tag.tagId && activePdfIds.has(row.driveFileId)).map((row) => row.driveFileId)).size,
+    bookCount: filesByTag.get(tag.tagId)?.size ?? 0,
   })).filter((tag) => tag.bookCount > 0).sort((a, b) => a.name.localeCompare(b.name, 'ko')));
 }
 
 export async function listCachedBookTags(folder: string, filename: string, driveFileId?: string | null): Promise<string[] | null> {
-  const scope = await cachedScope(); if (!scope) return null;
-  const file = await cachedFile(scope, folder, filename, driveFileId); if (!file) return [];
-  const [tags, relations] = await Promise.all([readAll<CachedTag>(scope, 'tags'), readAll<CachedRelation>(scope, 'pdfTags')]);
-  const ids = new Set(relations.filter((row) => row.driveFileId === file.driveFileId && !row.deletedAt).map((row) => row.tagId));
-  return tags.filter((tag) => ids.has(tag.tagId) && !tag.deletedAt).map((tag) => tag.name).sort();
+  const scope = await cachedScope();
+  if (!scope) return null;
+  return readCache(scope, ['folders', 'pdfs', 'tags', 'pdfTags'], async (transaction) => {
+    const file = await findCachedFile(transaction, folder, filename, driveFileId);
+    if (!file) return [];
+    const relations = await requestResult<CachedRelation[]>(transaction.objectStore('pdfTags').index('driveFileId').getAll(file.driveFileId));
+    const ids = new Set(relations.filter((row) => !row.deletedAt).map((row) => row.tagId));
+    const store = transaction.objectStore('tags');
+    const tags = await Promise.all(Array.from(ids, (id) => requestResult<CachedTag | undefined>(store.get(id))));
+    return tags.flatMap((tag) => tag && !tag.deletedAt ? [tag.name] : []).sort();
+  });
+}
+
+async function cachedFilesInFolder(transaction: IDBTransaction, folderName: string): Promise<CachedPdfRow[]> {
+  const folder = await cachedFolder(transaction, folderName);
+  if (!folder) return [];
+  const files = await requestResult<CachedPdfRow[]>(transaction.objectStore('pdfs').index('parentFolderId').getAll(folder.driveFolderId));
+  return files.filter((file) => !file.trashed);
 }
 
 export async function listCachedFolderTags(folder: string): Promise<Record<string, string[]> | null> {
-  const scope = await cachedScope(); if (!scope) return null;
-  const files = await listCachedFiles(folder) ?? []; const result: Record<string, string[]> = {};
-  for (const file of files) result[file.driveFileId ?? file.name] = await listCachedBookTags(folder, file.name, file.driveFileId) ?? [];
-  return result;
+  const scope = await cachedScope();
+  if (!scope) return null;
+  return readCache(scope, ['folders', 'pdfs', 'tags', 'pdfTags'], async (transaction) => {
+    const files = await cachedFilesInFolder(transaction, folder);
+    const relations = transaction.objectStore('pdfTags').index('driveFileId');
+    const idsByFile = await Promise.all(files.map(async (file) => {
+      const rows = await requestResult<CachedRelation[]>(relations.getAll(file.driveFileId));
+      return new Set(rows.filter((row) => !row.deletedAt).map((row) => row.tagId));
+    }));
+    const tagIds = new Set(idsByFile.flatMap((ids) => [...ids]));
+    const store = transaction.objectStore('tags');
+    const tags = await Promise.all(Array.from(tagIds, (id) => requestResult<CachedTag | undefined>(store.get(id))));
+    const tagNames = new Map(tags.flatMap((tag) => tag && !tag.deletedAt ? [[tag.tagId, tag.name]] : []));
+    return Object.fromEntries(files.map((file, index) => [
+      file.driveFileId,
+      [...idsByFile[index]].flatMap((id) => tagNames.has(id) ? [tagNames.get(id)!] : []).sort(),
+    ]));
+  });
 }
 
 export async function mutateCachedTag(folder: string, filename: string, name: string, deleted: boolean, driveFileId?: string | null): Promise<void> {
@@ -344,23 +524,21 @@ export async function mutateCachedTag(folder: string, filename: string, name: st
     const existing = tags.find((tag) => tag.name === name); const timestamp = new Date().toISOString();
     const tag = existing ?? { tagId: crypto.randomUUID(), name, color: distinctTagColor(name, tags.filter((candidate) => !candidate.deletedAt).map((candidate) => candidate.color)), createdAt: timestamp, updatedAt: timestamp, deletedAt: '' };
     transaction.objectStore('tags').put({ ...tag, deletedAt: '' });
-    const relations = await requestResult<CachedRelation[]>(transaction.objectStore('pdfTags').getAll());
-    const relation = relations.find((row) => row.driveFileId === file.driveFileId && row.tagId === tag.tagId);
+    const relation = await requestResult<CachedRelation | undefined>(transaction.objectStore('pdfTags').index('fileAndTag').get([file.driveFileId, tag.tagId]));
     transaction.objectStore('pdfTags').put({ relationId: relation?.relationId ?? crypto.randomUUID(), driveFileId: file.driveFileId, tagId: tag.tagId, createdAt: relation?.createdAt ?? timestamp, updatedAt: timestamp, deletedAt: deleted ? timestamp : '' });
   });
 }
 
 export async function deleteCachedFolderTags(folder: string): Promise<void> {
   const scope = await cachedScope(); if (!scope) return;
-  const files = await listCachedFiles(folder) ?? [];
-  const fileIds = new Set(files.map((file) => file.driveFileId));
-  if (fileIds.size === 0) return;
-  await mutateStores(scope, ['pdfTags'], async (transaction) => {
+  await mutateStores(scope, ['folders', 'pdfs', 'pdfTags'], async (transaction) => {
+    const files = await cachedFilesInFolder(transaction, folder);
     const store = transaction.objectStore('pdfTags');
-    const relations = await requestResult<CachedRelation[]>(store.getAll());
+    const index = store.index('driveFileId');
+    const relations = (await Promise.all(files.map((file) => requestResult<CachedRelation[]>(index.getAll(file.driveFileId))))).flat();
     const timestamp = new Date().toISOString();
     for (const relation of relations) {
-      if (fileIds.has(relation.driveFileId) && !relation.deletedAt) {
+      if (!relation.deletedAt) {
         store.put({ ...relation, updatedAt: timestamp, deletedAt: timestamp });
       }
     }
@@ -397,19 +575,42 @@ export async function updateCachedTagColor(name: string, color: string): Promise
   await mutateStores(scope, ['tags'], async (transaction) => { const store = transaction.objectStore('tags'); const tags = await requestResult<CachedTag[]>(store.getAll()); const tag = tags.find((row) => row.name === name); if (tag) store.put({ ...tag, color, updatedAt: new Date().toISOString(), deletedAt: '' }); });
 }
 
-export async function getCachedProgress(folder: string, filename: string, driveFileId?: string | null): Promise<number | null> { const scope = await cachedScope(); if (!scope) return null; const file = await cachedFile(scope, folder, filename, driveFileId); if (!file) return 1; const rows = await readAll<{ driveFileId: string; lastPage: number }>(scope, 'progress'); return rows.find((row) => row.driveFileId === file.driveFileId)?.lastPage ?? 1; }
+export async function getCachedProgress(folder: string, filename: string, driveFileId?: string | null): Promise<number | null> {
+  const scope = await cachedScope();
+  if (!scope) return null;
+  return readCache(scope, ['folders', 'pdfs', 'progress'], async (transaction) => {
+    const file = await findCachedFile(transaction, folder, filename, driveFileId);
+    if (!file) return 1;
+    const row = await requestResult<{ lastPage: number } | undefined>(transaction.objectStore('progress').get(file.driveFileId));
+    return row?.lastPage ?? 1;
+  });
+}
 export async function saveCachedProgress(folder: string, filename: string, page: number, driveFileId?: string | null): Promise<void> { const scope = await cachedScope(); if (!scope) return; const file = await cachedFile(scope, folder, filename, driveFileId); if (!file) return; await mutateStores(scope, ['progress'], async (transaction) => { transaction.objectStore('progress').put({ driveFileId: file.driveFileId, lastPage: page, updatedAt: new Date().toISOString() }); }); }
-export async function getCachedViewerState(folder: string, filename: string, driveFileId?: string | null): Promise<ViewerStatePayload | null | undefined> { const scope = await cachedScope(); if (!scope) return undefined; const file = await cachedFile(scope, folder, filename, driveFileId); if (!file) return null; const rows = await readAll<ViewerStatePayload & { driveFileId: string }>(scope, 'viewerStates'); const row = rows.find((value) => value.driveFileId === file.driveFileId); if (!row) return null; const { driveFileId: _, ...state } = row; return state; }
+export async function getCachedViewerState(folder: string, filename: string, driveFileId?: string | null): Promise<ViewerStatePayload | null | undefined> {
+  const scope = await cachedScope();
+  if (!scope) return undefined;
+  return readCache(scope, ['folders', 'pdfs', 'viewerStates'], async (transaction) => {
+    const file = await findCachedFile(transaction, folder, filename, driveFileId);
+    if (!file) return null;
+    const row = await requestResult<(ViewerStatePayload & { driveFileId: string }) | undefined>(transaction.objectStore('viewerStates').get(file.driveFileId));
+    if (!row) return null;
+    const { driveFileId: _, ...state } = row;
+    return state;
+  });
+}
 export async function saveCachedViewerState(folder: string, filename: string, state: ViewerStatePayload, driveFileId?: string | null): Promise<void> { const scope = await cachedScope(); if (!scope) return; const file = await cachedFile(scope, folder, filename, driveFileId); if (!file) return; await mutateStores(scope, ['viewerStates'], async (transaction) => { transaction.objectStore('viewerStates').put({ driveFileId: file.driveFileId, ...state, updatedAt: new Date().toISOString() }); }); }
 
 type CachedBookmark = Record<string, unknown> & { bookmarkId: string; driveFileId: string; deletedAt: string };
 export async function listCachedBookmarks(folder?: string, filename?: string): Promise<BookmarkRecord[] | null> {
   const scope = await cachedScope(); if (!scope) return null;
   const [rows, pdfs, folders] = await Promise.all([readAll<CachedBookmark>(scope, 'bookmarks'), readAll<CachedPdfRow>(scope, 'pdfs'), readAll<CachedFolderRow>(scope, 'folders')]);
+  const pdfById = new Map(pdfs.map((pdf) => [pdf.driveFileId, pdf]));
+  const folderById = new Map(folders.map((parent) => [parent.driveFolderId, parent]));
   const result: BookmarkRecord[] = [];
   for (const row of rows) {
     if (row.deletedAt) continue;
-    const pdf = pdfs.find((value) => value.driveFileId === row.driveFileId); const parent = folders.find((value) => value.driveFolderId === pdf?.parentFolderId);
+    const pdf = pdfById.get(row.driveFileId);
+    const parent = pdf && folderById.get(pdf.parentFolderId);
     if (!pdf || !parent || (folder && parent.name !== folder) || (filename && pdf.name !== filename)) continue;
     result.push({ id: row.bookmarkId, folder: parent.name, filename: pdf.name, pageIndex: Number(row.pageIndex), rect: { x: Number(row.x), y: Number(row.y), width: Number(row.width), height: Number(row.height) }, borderColor: String(row.borderColor), fillColor: row.fillColor ? String(row.fillColor) : null, fillOpacity: Number(row.fillOpacity), comment: row.memo ? String(row.memo) : null, imageMimeType: String(row.imageMimeType || 'image/jpeg') as BookmarkRecord['imageMimeType'], imageUrl: typeof row.localImageUrl === 'string' && row.localImageUrl ? row.localImageUrl : `/api/bookmark-assets/${encodeURIComponent(row.bookmarkId)}`, createdAt: String(row.createdAt), updatedAt: String(row.updatedAt) });
   }
@@ -434,11 +635,15 @@ export async function listCachedFolders(): Promise<FolderInfo[] | null> {
 export async function listCachedFiles(folderName: string): Promise<PdfInfo[] | null> {
   const scope = await ensureHydrated();
   if (!scope) return null;
-  const [folders, pdfs] = await Promise.all([readAll<CachedFolderRow>(scope, 'folders'), readAll<CachedPdfRow>(scope, 'pdfs')]);
-  const folder = folders.find((row) => !row.trashed && row.name === folderName);
-  if (!folder) return [];
-  return pdfs.filter((pdf) => !pdf.trashed && pdf.parentFolderId === folder.driveFolderId)
-    .map((pdf) => ({ name: pdf.name, size: pdf.size, modifiedAt: pdf.modifiedTime || pdf.createdTime, uploadedAt: pdf.createdTime, driveFileId: pdf.driveFileId }));
+  const files = await readCache(scope, ['folders', 'pdfs'], (transaction) => cachedFilesInFolder(transaction, folderName));
+  return files.map((pdf) => ({ name: pdf.name, size: pdf.size, modifiedAt: pdf.modifiedTime || pdf.createdTime, uploadedAt: pdf.createdTime, driveFileId: pdf.driveFileId }));
+}
+
+export async function getCachedFolderRoot(folderName: string): Promise<boolean | null> {
+  const scope = await ensureHydrated();
+  if (!scope) return null;
+  const folder = await readCache(scope, ['folders'], (transaction) => cachedFolder(transaction, folderName));
+  return folder?.isRoot ?? false;
 }
 
 async function timedCacheMutation(operation: string, action: (scope: string) => Promise<void>): Promise<void> {
@@ -597,23 +802,22 @@ export async function refreshPdfitMetadataCache(): Promise<void> {
 }
 
 /** Re-reads the signed-in user's canonical metadata without deleting the local database. */
-export async function revalidatePdfitMetadataCache(canApply: () => Promise<boolean> = async () => true): Promise<boolean> {
-  if (!options || typeof indexedDB === 'undefined') return false;
+export async function revalidatePdfitMetadataCache(canApply: () => Promise<boolean> = async () => true): Promise<LibraryMetadataChanges | null> {
+  if (!options || typeof indexedDB === 'undefined') return null;
   const scope = options.scope();
-  if (!scope) return false;
+  if (!scope) return null;
   let pending = revalidationRequests.get(scope);
   if (!pending) {
     pending = (async () => {
       if (!await isHydrated(scope)) {
         await ensureHydrated();
-        return options?.scope() === scope;
+        return options?.scope() === scope ? libraryChanges(true) : null;
       }
       const response = await fetch(options?.bootstrapUrl ?? '/api/folders/cache', { cache: 'no-store' });
       const body = await response.json() as PdfitMetadataBootstrap & { error?: string };
       if (!response.ok) throw new Error(body.error ?? 'Metadata revalidation failed.');
-      if (options?.scope() !== scope || !await canApply()) return false;
-      await replaceLibrarySnapshot(scope, body);
-      return true;
+      if (!await canApply() || options?.scope() !== scope) return null;
+      return updateLibrarySnapshot(scope, body);
     })().finally(() => revalidationRequests.delete(scope));
     revalidationRequests.set(scope, pending);
   }

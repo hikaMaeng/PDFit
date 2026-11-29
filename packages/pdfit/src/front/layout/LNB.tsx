@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Box,
   Button,
@@ -63,7 +63,7 @@ import { tagFoldersModel, type TagDragPayload } from '../model/tagFoldersModel.j
 import { folderLibraryModel } from '../model/folderLibraryModel';
 import { listAllBookmarks } from '../api/bookmarks';
 import { loadCoverOverrides } from '../api/covers';
-import { subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
+import { subscribeBookmarkChanges, type BookmarkChangeTarget } from '../model/bookmarkEvents.js';
 import { bookClipCountModel } from '../model/bookClipCountModel.js';
 import { bookCommentCountModel } from '../components/book-comments/countModel.js';
 import type { PdfitLanguage } from '../model/languagePreference.js';
@@ -81,6 +81,7 @@ import { RSC } from './resource.js';
 import { pdfitAppearancePreferenceModel } from '../model/appearancePreference.js';
 import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
 import { useLibraryPointerDrag } from '../components/LibraryDragHandle.js';
+import { sameSnapshot } from '../model/sameSnapshot.js';
 
 export const LNB_WIDTH = 288;
 
@@ -118,12 +119,160 @@ function DisplayName({ value }: { value: string }) {
   return <>{useTranslatedDisplayText(value)}</>;
 }
 
+function SidebarSearch({ query, contentSearch, onSubmit, sidebarDivider, sidebarHover, sidebarTextSecondary, selectedAccent }: {
+  query: string | null;
+  contentSearch: boolean;
+  onSubmit: (value: string) => void;
+  sidebarDivider: string;
+  sidebarHover: string;
+  sidebarTextSecondary: string;
+  selectedAccent: string;
+}) {
+  const { t } = usePdfitI18n();
+  const [searchText, setSearchText] = useState(query ?? '');
+  useEffect(() => { if (query !== null) setSearchText(query); }, [query]);
+  return (
+    <Box
+      component="form"
+      role="search"
+      data-testid="lnb-search"
+      aria-label={t(contentSearch ? 'searchLibraryPlaceholder' : 'searchBooksPlaceholder')}
+      onSubmit={(event) => {
+        event.preventDefault();
+        const value = searchText.trim();
+        if (value) onSubmit(value);
+      }}
+      sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 1.5, py: 1, flexShrink: 0, borderBottom: '1px solid', borderColor: sidebarDivider }}
+    >
+      <TextField
+        fullWidth
+        size="small"
+        type="search"
+        value={searchText}
+        onChange={(event) => setSearchText(event.target.value)}
+        placeholder={t(contentSearch ? 'searchLibraryPlaceholder' : 'searchBooksPlaceholder')}
+        inputProps={{ 'aria-label': t(contentSearch ? 'searchLibraryPlaceholder' : 'searchBooksPlaceholder'), 'data-testid': 'lnb-search-input', maxLength: 200, enterKeyHint: 'search' }}
+        InputProps={{
+          endAdornment: searchText ? (
+            <IconButton size="small" edge="end" data-testid="lnb-search-clear" aria-label={t('clearPdfSearch')} onClick={() => setSearchText('')} sx={{ color: sidebarTextSecondary }}>
+              <ClearIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+          ) : undefined,
+        }}
+        sx={{
+          '& .MuiOutlinedInput-root': { height: 34, fontSize: '0.85rem' },
+          // 브라우저 기본 검색 지우기 버튼은 위의 지우기 버튼과 겹치므로 숨긴다.
+          '& input[type="search"]::-webkit-search-cancel-button': { display: 'none' },
+        }}
+      />
+      <Tooltip title={t('searchButton')} placement="bottom" arrow>
+        <span>
+          <IconButton type="submit" data-testid="lnb-search-submit" aria-label={t('searchButton')} disabled={!searchText.trim()} size="small" sx={{ width: 34, height: 34, borderRadius: 1, color: selectedAccent, border: '1px solid', borderColor: sidebarDivider, '&:hover': { bgcolor: sidebarHover } }}>
+            <SearchIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+    </Box>
+  );
+}
+
+const getSidebarFavoriteCount = () => favoritesModel.isAvailable() ? favoritesModel.count() : -1;
+
+function SidebarFavorites({ active, onSelect, sidebarTextPrimary, sidebarTextDisabled, sidebarHover, selectedNavigationBackground, selectedAccent }: {
+  active: boolean;
+  onSelect: () => void;
+  sidebarTextPrimary: string;
+  sidebarTextDisabled: string;
+  sidebarHover: string;
+  selectedNavigationBackground: string;
+  selectedAccent: string;
+}) {
+  const { t } = usePdfitI18n();
+  const favoriteCount = useSyncExternalStore(favoritesModel.subscribe, getSidebarFavoriteCount, getSidebarFavoriteCount);
+  if (favoriteCount < 0) return null;
+  return (
+    <List dense disablePadding sx={{ pt: 0.5, pb: 0.25 }}>
+      <ListItemButton
+        data-testid="lnb-favorites"
+        aria-label={t('favorites')}
+        selected={active}
+        onClick={onSelect}
+        sx={{ borderRadius: 1, mx: 1, py: 0.6, color: sidebarTextPrimary, '&:hover': { bgcolor: sidebarHover }, '&.Mui-selected': { color: sidebarTextPrimary, backgroundColor: selectedNavigationBackground, boxShadow: `inset 3px 0 0 ${selectedAccent}`, '&:hover': { backgroundColor: selectedNavigationBackground } } }}
+      >
+        <ListItemIcon sx={{ minWidth: 28 }}><StarRoundedIcon aria-hidden sx={{ fontSize: 18, color: '#fbbf24' }} /></ListItemIcon>
+        <ListItemText primary={<Typography variant="caption" fontWeight={700}>{t('favorites')}</Typography>} />
+        <Typography data-testid="lnb-favorites-count" variant="caption" aria-hidden="true" sx={{ color: sidebarTextDisabled, fontSize: '0.68rem' }}>{favoriteCount}</Typography>
+      </ListItemButton>
+    </List>
+  );
+}
+
+function SidebarSectionContent({ render }: { render: () => React.ReactNode }) {
+  return render();
+}
+
 interface LNBProps {
   mobileOpen: boolean;
   onMobileClose: () => void;
 }
 
-export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
+function SidebarNameDialog({ title, label, submitLabel, pendingLabel, fallbackError, onSubmit, onClose, initialValue = '',
+  normalize = (value) => value.trim(), maxLength, testId, inputTestId, submitTestId }: {
+  title: string;
+  label: string;
+  submitLabel: string;
+  pendingLabel: string;
+  fallbackError: string;
+  onSubmit: (name: string) => Promise<void>;
+  onClose: () => void;
+  initialValue?: string;
+  normalize?: (value: string) => string | null;
+  maxLength?: number;
+  testId?: string;
+  inputTestId?: string;
+  submitTestId?: string;
+}) {
+  const { t } = usePdfitI18n();
+  const titleId = useId();
+  const [value, setValue] = useState(initialValue);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const request = useRef(false);
+  const name = normalize(value);
+  const invalid = !name || name === initialValue;
+  const submit = async () => {
+    if (request.current || !name || invalid) return;
+    request.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      await onSubmit(name);
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : fallbackError);
+    } finally {
+      request.current = false;
+      setPending(false);
+    }
+  };
+  return <Dialog open onClose={() => { if (!pending) onClose(); }} maxWidth="xs" fullWidth data-testid={testId} aria-labelledby={titleId}>
+    <DialogTitle id={titleId}>{title}</DialogTitle>
+    <DialogContent>
+      <TextField autoFocus fullWidth data-testid={inputTestId} label={label} value={value} disabled={pending}
+        onChange={(event) => { setValue(event.target.value); setError(null); }}
+        onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void submit(); }}
+        error={Boolean(error)} helperText={error ?? ''} inputProps={{ maxLength }} sx={{ mt: 1 }} />
+    </DialogContent>
+    <DialogActions>
+      <Button onClick={onClose} disabled={pending}>{t('cancel')}</Button>
+      <Button data-testid={submitTestId} variant="contained" onClick={() => void submit()} disabled={invalid || pending}>
+        {pending ? pendingLabel : submitLabel}
+      </Button>
+    </DialogActions>
+  </Dialog>;
+}
+
+const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const { language, t, ui } = usePdfitI18n();
   const navigate = useNavigate();
   const location = useLocation();
@@ -163,10 +312,21 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const [editTag, setEditTag] = useState<(TagSummary & { id: string }) | null>(null);
   const [untaggedCount, setUntaggedCount] = useState(0);
   const [bookmarkCount, setBookmarkCount] = useState(0);
-  // 즐겨찾기 개수와 사용 가능 여부는 모델이 들고 있다. 한 번만 읽고 나서는 모델 변경(토글·서버 이벤트)을 구독한다.
-  useSyncExternalStore(favoritesModel.subscribe, favoritesModel.getVersion, favoritesModel.getVersion);
-  const favoritesAvailable = favoritesModel.isAvailable();
-  const favoriteCount = favoritesModel.count();
+  const bookmarkIds = useRef<Set<string>>();
+  const bookmarkLoadChanges = useRef<Map<string, boolean>>();
+  const watchBookmarkCount = useCallback((signal: BookmarkChangeTarget) => {
+    if (signal.kind === 'updated') return;
+    const id = signal.id ?? signal.record?.id;
+    if (!id) return;
+    const present = signal.kind === 'created';
+    bookmarkLoadChanges.current?.set(id, present);
+    const keys = bookmarkIds.current;
+    if (!keys) return;
+    if (present) keys.add(id);
+    else keys.delete(id);
+    setBookmarkCount(keys.size);
+  }, []);
+
   // 태그 폴더는 모델이 들고 있다. 한 번 읽고 나서는 모델 변경(생성·삭제·이동·서버 이벤트)을 구독한다.
   useSyncExternalStore(tagFoldersModel.subscribe, tagFoldersModel.getVersion, tagFoldersModel.getVersion);
   const tagFolders = tagFoldersModel.list();
@@ -178,9 +338,6 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const [tagFolderMenu, setTagFolderMenu] = useState<{ anchor: HTMLElement; tag: string } | null>(null);
   const [sidebarError, setSidebarError] = useState<string | null>(null);
   const [tagFolderDialogOpen, setTagFolderDialogOpen] = useState(false);
-  const [newTagFolderName, setNewTagFolderName] = useState('');
-  const [creatingTagFolder, setCreatingTagFolder] = useState(false);
-  const [tagFolderError, setTagFolderError] = useState<string | null>(null);
   const [editTagFolder, setEditTagFolder] = useState<TagFolder | null>(null);
   const [loading, setLoading] = useState(true);
   const [foldersOpen, setFoldersOpen] = useState(true);
@@ -188,14 +345,8 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
   const [dragOverTag, setDragOverTag] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('');
-  const [creating, setCreating] = useState(false);
   const [renameTarget, setRenameTarget] = useState<FolderInfo | null>(null);
-  const [renameName, setRenameName] = useState('');
-  const [renaming, setRenaming] = useState(false);
-  const [renameError, setRenameError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ kind: 'folder' | 'tag' | 'all_tags' | 'tag_folder'; name: string; count?: number } | null>(null);
 
   // 태그는 이름의 유니코드(UTF-16 코드 유닛) 순으로 정렬한다. 로케일 비교나 분류 그룹 순서는 쓰지 않는다.
@@ -205,12 +356,13 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   );
   const tagsByName = useMemo(() => new Map(tags.map((tag) => [tag.name, tag])), [tags]);
   // 폴더에 들어간 태그는 폴더 안에서만 보이고 아래 일반 목록에서는 가린다.
-  const groupedTagNames = tagFoldersModel.groupedTagNames();
-  const rootTags = useMemo(
-    () => orderedTags.filter((tag) => !groupedTagNames.has(tag.name)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [orderedTags, tagFoldersModel.getVersion()],
-  );
+  const rootTags = useMemo(() => {
+    const groupedTagNames = tagFoldersModel.groupedTagNames();
+    return orderedTags.filter((tag) => !groupedTagNames.has(tag.name));
+  }, [orderedTags, tagFolders]);
+  const tagFolderMembers = useMemo(() => new Map(tagFolders.map((folder) => [
+    folder.id, folder.tags.map((name) => tagsByName.get(name)).filter((tag): tag is TagSummary => Boolean(tag)),
+  ])), [tagFolders, tagsByName]);
   const totalTagAssignments = useMemo(
     () => tags.reduce((total, tag) => total + tag.bookCount, 0),
     [tags],
@@ -219,7 +371,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const loadFolders = useCallback(async () => {
     try {
       const data = await foldersApi.list();
-      setFolders(data);
+      setFolders((current) => sameSnapshot(current, data) ? current : data);
     } finally {
       setLoading(false);
     }
@@ -229,7 +381,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     const request = ++tagsRequest.current;
     await Promise.allSettled([
       tagsApi.listSummary().then((data) => {
-        if (request === tagsRequest.current) setTags(data);
+        if (request === tagsRequest.current) setTags((current) => sameSnapshot(current, data) ? current : data);
       }),
       tagsApi.countUntaggedBooks().then((count) => {
         if (request === tagsRequest.current) setUntaggedCount(count);
@@ -249,16 +401,28 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   }), [activeTag, navigate, navigationGuard]);
 
   const loadBookmarkCount = useCallback(async () => {
+    const changes = new Map<string, boolean>();
+    bookmarkLoadChanges.current = changes;
     try {
-      setBookmarkCount((await listAllBookmarks()).length);
+      const rows = await listAllBookmarks();
+      if (bookmarkLoadChanges.current !== changes) return;
+      const ids = new Set(rows.map((bookmark) => bookmark.id));
+      for (const [id, present] of changes) {
+        if (present) ids.add(id);
+        else ids.delete(id);
+      }
+      bookmarkIds.current = ids;
+      setBookmarkCount(ids.size);
     } catch {
-      // retain the last known count if bookmark loading fails
+      // Keep the last known count if bookmark loading fails.
+    } finally {
+      if (bookmarkLoadChanges.current === changes) bookmarkLoadChanges.current = undefined;
     }
   }, []);
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    setError(null);
+    setSidebarError(null);
     try {
       await foldersApi.refresh();
       await synchronizeLibraryMetadata();
@@ -266,7 +430,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       folderLibraryModel.invalidateTags();
       await Promise.all([loadFolders(), loadTags(), loadBookmarkCount(), favoritesModel.load(), tagFoldersModel.load()]);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : ui("새로고침에 실패했습니다."));
+      setSidebarError(caught instanceof Error ? caught.message : ui("새로고침에 실패했습니다."));
     } finally {
       setRefreshing(false);
     }
@@ -293,10 +457,17 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       if (!active || syncing || document.hidden) return;
       syncing = true;
       try {
-        const updated = await synchronizeLibraryMetadata();
-        if (!active || !updated) return;
-        folderLibraryModel.invalidateFiles();
-        await Promise.all([loadFolders(), loadTags(), loadBookmarkCount(), favoritesModel.load(), tagFoldersModel.load()]);
+        const changes = await synchronizeLibraryMetadata();
+        if (!active || !changes) return;
+        if (changes.allFolders) folderLibraryModel.invalidateFiles();
+        else {
+          folderLibraryModel.invalidateFiles(changes.files);
+          folderLibraryModel.invalidateTags([...changes.tags].filter((name) => !changes.files.has(name)));
+        }
+        const refreshes = [loadBookmarkCount(), favoritesModel.load(), tagFoldersModel.load()];
+        if (changes.folderSummary) refreshes.push(loadFolders());
+        if (changes.tagSummary) refreshes.push(loadTags());
+        await Promise.all(refreshes);
       } catch (error) {
         console.warn('[library-sync] Remote metadata refresh failed; keeping the local snapshot.', error);
       } finally {
@@ -336,12 +507,11 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
         return current.map((tag) => tag.name === name ? { ...tag, bookCount } : tag);
       });
     };
-    const onBookmarkChange = () => void loadBookmarkCount();
 
     window.addEventListener('folders-changed', onFolderChange);
     window.addEventListener('tags-changed', onTagChange);
     window.addEventListener(TAG_SUMMARY_OPTIMISTIC_EVENT, onOptimisticTagChange);
-    const unsubscribeBookmarks = subscribeBookmarkChanges(onBookmarkChange);
+    const unsubscribeBookmarks = subscribeBookmarkChanges(watchBookmarkCount);
     const disconnectBookClipCounts = bookClipCountModel.connect();
     const disconnectBookCommentCounts = bookCommentCountModel.connect();
 
@@ -353,7 +523,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       disconnectBookClipCounts();
       disconnectBookCommentCounts();
     };
-  }, [loadBookmarkCount, loadFolders, loadTags]);
+  }, [loadFolders, loadTags, watchBookmarkCount]);
 
   useEffect(() => {
     let source: EventSource | null = null;
@@ -413,38 +583,17 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   const isActive = (path: string) => location.pathname === path;
 
-  // 검색어는 결과 페이지(/search?q=)의 주소와 동기화한다. 다른 페이지에서는 입력하던 값을 그대로 둔다.
   const urlSearchQuery = location.pathname === '/search' ? new URLSearchParams(location.search).get('q') ?? '' : null;
-  const [searchText, setSearchText] = useState(urlSearchQuery ?? '');
-  useEffect(() => { if (urlSearchQuery !== null) setSearchText(urlSearchQuery); }, [urlSearchQuery]);
-  const submitSearch = (event: React.FormEvent) => {
-    event.preventDefault();
-    const query = searchText.trim();
-    if (!query) return;
+  const submitSearch = (query: string) => {
     go(`/search?q=${encodeURIComponent(query)}`);
     onMobileClose();
   };
 
-  const handleCreate = async () => {
-    if (!newFolderName.trim()) {
-      return;
-    }
-
-    setCreating(true);
-    setError(null);
-    try {
-      const name = newFolderName.trim();
-      await foldersApi.create(name);
-      await loadFolders();
-      setDialogOpen(false);
-      setNewFolderName('');
-      go(`/folder/${encodeURIComponent(name)}`);
-      onMobileClose();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Failed to create folder.');
-    } finally {
-      setCreating(false);
-    }
+  const handleCreate = async (name: string) => {
+    await foldersApi.create(name);
+    await loadFolders();
+    go(`/folder/${encodeURIComponent(name)}`);
+    onMobileClose();
   };
 
   const handleDeleteFolder = async (folderName: string, event: React.MouseEvent) => {
@@ -455,31 +604,15 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const openRenameFolder = (folder: FolderInfo, event: React.MouseEvent) => {
     event.stopPropagation();
     setRenameTarget(folder);
-    setRenameName(folder.name);
-    setRenameError(null);
   };
 
-  const handleRenameFolder = async () => {
-    if (!renameTarget || renaming) return;
-    const newName = renameName.trim();
-    if (!newName || newName === renameTarget.name) return;
-    if (folders.some((folder) => folder.name === newName && folder.name !== renameTarget.name)) {
-      setRenameError(ui('이미 사용 중인 폴더 이름입니다.'));
-      return;
-    }
-    setRenaming(true);
-    setRenameError(null);
-    try {
-      await foldersApi.renameConfirmed(renameTarget.name, newName);
-      folderLibraryModel.drop(renameTarget.name);
-      await loadFolders();
-      if (location.pathname === `/folder/${encodeURIComponent(renameTarget.name)}`) go(`/folder/${encodeURIComponent(newName)}`);
-      setRenameTarget(null);
-    } catch (caught) {
-      setRenameError(caught instanceof Error ? caught.message : ui('폴더 이름을 변경하지 못했습니다.'));
-    } finally {
-      setRenaming(false);
-    }
+  const handleRenameFolder = async (newName: string) => {
+    if (!renameTarget) return;
+    if (folders.some((folder) => folder.name === newName)) throw new Error(ui('이미 사용 중인 폴더 이름입니다.'));
+    await foldersApi.renameConfirmed(renameTarget.name, newName);
+    folderLibraryModel.drop(renameTarget.name);
+    await loadFolders();
+    if (location.pathname === `/folder/${encodeURIComponent(renameTarget.name)}`) go(`/folder/${encodeURIComponent(newName)}`);
   };
 
   const confirmDeleteItem = async () => {
@@ -647,22 +780,13 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     });
   };
 
-  const handleCreateTagFolder = async () => {
-    const name = normalizeTagFolderName(newTagFolderName);
-    if (!name || creatingTagFolder) return;
-    if (tagFolders.some((folder) => folder.name === name)) { setTagFolderError(t('tagFolderDuplicate')); return; }
-    setCreatingTagFolder(true);
-    setTagFolderError(null);
+  const handleCreateTagFolder = async (name: string) => {
+    if (tagFolders.some((folder) => folder.name === name)) throw new Error(t('tagFolderDuplicate'));
     try {
       await tagFoldersModel.create(name);
-      setTagFolderDialogOpen(false);
-      setNewTagFolderName('');
     } catch (caught) {
-      setTagFolderError((caught as { status?: number }).status === 409
-        ? t('tagFolderDuplicate')
-        : caught instanceof Error ? caught.message : ui('요청에 실패했습니다.'));
-    } finally {
-      setCreatingTagFolder(false);
+      if ((caught as { status?: number }).status === 409) throw new Error(t('tagFolderDuplicate'));
+      throw caught;
     }
   };
 
@@ -828,7 +952,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     } as const;
     const open = !collapsedTagFolders.ids.has(folder.id) && !collapsedTagFolders.legacyNames?.has(folder.name);
     const dragOver = dragOverTagFolder === folder.name;
-    const members = folder.tags.map((name) => tagsByName.get(name)).filter((tag): tag is TagSummary => Boolean(tag));
+    const members = tagFolderMembers.get(folder.id) ?? [];
     return (
       <Box
         component="li"
@@ -1022,43 +1146,8 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           </Box>
         </Box>
 
-        <Box
-          component="form"
-          role="search"
-          data-testid="lnb-search"
-          aria-label={t(contentSearch ? 'searchLibraryPlaceholder' : 'searchBooksPlaceholder')}
-          onSubmit={submitSearch}
-          sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 1.5, py: 1, flexShrink: 0, borderBottom: '1px solid', borderColor: sidebarDivider }}
-        >
-          <TextField
-            fullWidth
-            size="small"
-            type="search"
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-            placeholder={t(contentSearch ? 'searchLibraryPlaceholder' : 'searchBooksPlaceholder')}
-            inputProps={{ 'aria-label': t(contentSearch ? 'searchLibraryPlaceholder' : 'searchBooksPlaceholder'), 'data-testid': 'lnb-search-input', maxLength: 200, enterKeyHint: 'search' }}
-            InputProps={{
-              endAdornment: searchText ? (
-                <IconButton size="small" edge="end" data-testid="lnb-search-clear" aria-label={t('clearPdfSearch')} onClick={() => setSearchText('')} sx={{ color: sidebarTextSecondary }}>
-                  <ClearIcon sx={{ fontSize: 16 }} />
-                </IconButton>
-              ) : undefined,
-            }}
-            sx={{
-              '& .MuiOutlinedInput-root': { height: 34, fontSize: '0.85rem' },
-              // 브라우저 기본 검색 지우기 버튼은 위의 지우기 버튼과 겹치므로 숨긴다.
-              '& input[type="search"]::-webkit-search-cancel-button': { display: 'none' },
-            }}
-          />
-          <Tooltip title={t('searchButton')} placement="bottom" arrow>
-            <span>
-              <IconButton type="submit" data-testid="lnb-search-submit" aria-label={t('searchButton')} disabled={!searchText.trim()} size="small" sx={{ width: 34, height: 34, borderRadius: 1, color: selectedAccent, border: '1px solid', borderColor: sidebarDivider, '&:hover': { bgcolor: sidebarHover } }}>
-                <SearchIcon fontSize="small" />
-              </IconButton>
-            </span>
-          </Tooltip>
-        </Box>
+        <SidebarSearch query={urlSearchQuery} contentSearch={Boolean(contentSearch)} onSubmit={submitSearch}
+          sidebarDivider={sidebarDivider} sidebarHover={sidebarHover} sidebarTextSecondary={sidebarTextSecondary} selectedAccent={selectedAccent} />
 
         <Box data-library-drop-scroll sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
           {extraSidebarItems.some((item) => item.placement === 'primary') && (
@@ -1077,21 +1166,9 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               ))}
             </List>
           )}
-          {favoritesAvailable && (
-            <List dense disablePadding sx={{ pt: 0.5, pb: 0.25 }}>
-              <ListItemButton
-                data-testid="lnb-favorites"
-                aria-label={t('favorites')}
-                selected={isActive(FAVORITES_PATH)}
-                onClick={() => { go(FAVORITES_PATH); onMobileClose(); }}
-                sx={{ borderRadius: 1, mx: 1, py: 0.6, color: sidebarTextPrimary, '&:hover': { bgcolor: sidebarHover }, '&.Mui-selected': { color: sidebarTextPrimary, backgroundColor: selectedNavigationBackground, boxShadow: `inset 3px 0 0 ${selectedAccent}`, '&:hover': { backgroundColor: selectedNavigationBackground } } }}
-              >
-                <ListItemIcon sx={{ minWidth: 28 }}><StarRoundedIcon aria-hidden sx={{ fontSize: 18, color: '#fbbf24' }} /></ListItemIcon>
-                <ListItemText primary={<Typography variant="caption" fontWeight={700}>{t('favorites')}</Typography>} />
-                <Typography data-testid="lnb-favorites-count" variant="caption" aria-hidden="true" sx={{ color: sidebarTextDisabled, fontSize: '0.68rem' }}>{favoriteCount}</Typography>
-              </ListItemButton>
-            </List>
-          )}
+          <SidebarFavorites active={isActive(FAVORITES_PATH)} onSelect={() => { go(FAVORITES_PATH); onMobileClose(); }}
+            sidebarTextPrimary={sidebarTextPrimary} sidebarTextDisabled={sidebarTextDisabled} sidebarHover={sidebarHover}
+            selectedNavigationBackground={selectedNavigationBackground} selectedAccent={selectedAccent} />
           <Box>
             <Box
               role="button"
@@ -1126,7 +1203,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                     size="small"
                     aria-label={t('createTagFolder')}
                     aria-haspopup="dialog"
-                    onClick={(event) => { event.stopPropagation(); setTagFolderError(null); setNewTagFolderName(''); setTagFolderDialogOpen(true); }}
+                    onClick={(event) => { event.stopPropagation(); setTagFolderDialogOpen(true); }}
                     sx={{ ml: 'auto', mr: 0.5, p: 0.25, color: sidebarTextSecondary, '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}
                   >
                     <CreateNewFolderOutlinedIcon sx={{ fontSize: 18 }} />
@@ -1163,6 +1240,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
             </Box>
 
             <Collapse in={tagsOpen} timeout="auto" unmountOnExit>
+              <SidebarSectionContent render={() => <>
               <List dense disablePadding sx={{ pb: tags.length === 0 ? 0 : undefined }}>
                 <ListItem disablePadding data-testid="lnb-untagged-row">
                   <ListItemButton
@@ -1213,6 +1291,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                   {rootTags.map((tag) => renderTagRow(tag))}
                 </List>
               )}
+              </>} />
             </Collapse>
           </Box>
           <Box>
@@ -1275,6 +1354,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
             </Box>
 
             <Collapse in={foldersOpen} timeout="auto" unmountOnExit>
+              <SidebarSectionContent render={() => <>
               {recentBooks && (
                 <List dense disablePadding>
                   <ListItem disablePadding sx={{ pr: 7 }}>
@@ -1391,6 +1471,7 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                   })}
                 </List>
               )}
+              </>} />
             </Collapse>
           </Box>
 
@@ -1495,111 +1576,17 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
         <DialogActions><Button onClick={() => setPreferencesOpen(false)}>{t('close')}</Button></DialogActions>
       </Dialog>
 
-      <Dialog
-        open={dialogOpen}
-        onClose={() => {
-          setDialogOpen(false);
-          setNewFolderName('');
-          setError(null);
-        }}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle>{t('createFolder')}</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            label={t('folderName')}
-            value={newFolderName}
-            onChange={(event) => setNewFolderName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                void handleCreate();
-              }
-            }}
-            disabled={creating}
-            error={Boolean(error)}
-            helperText={error ?? ''}
-            sx={{ mt: 1 }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button
-            onClick={() => {
-              setDialogOpen(false);
-              setNewFolderName('');
-              setError(null);
-            }}
-            disabled={creating}
-          >
-            {t('cancel')}
-          </Button>
-          <Button variant="contained" onClick={() => void handleCreate()} disabled={!newFolderName.trim() || creating}>
-            {creating ? t('creating') : t('create')}
-          </Button>
-        </DialogActions>
-      </Dialog>
-      <Dialog
-        open={tagFolderDialogOpen}
-        onClose={() => { if (!creatingTagFolder) setTagFolderDialogOpen(false); }}
-        maxWidth="xs"
-        fullWidth
-        data-testid="create-tag-folder-dialog"
-      >
-        <DialogTitle>{t('createTagFolder')}</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            data-testid="create-tag-folder-input"
-            label={t('tagFolderName')}
-            value={newTagFolderName}
-            onChange={(event) => { setNewTagFolderName(event.target.value); setTagFolderError(null); }}
-            onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void handleCreateTagFolder(); }}
-            disabled={creatingTagFolder}
-            error={Boolean(tagFolderError)}
-            helperText={tagFolderError ?? ''}
-            inputProps={{ maxLength: TAG_FOLDER_NAME_MAX }}
-            sx={{ mt: 1 }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setTagFolderDialogOpen(false)} disabled={creatingTagFolder}>{t('cancel')}</Button>
-          <Button data-testid="create-tag-folder-save" variant="contained" onClick={() => void handleCreateTagFolder()} disabled={!normalizeTagFolderName(newTagFolderName) || creatingTagFolder}>
-            {creatingTagFolder ? t('creating') : t('create')}
-          </Button>
-        </DialogActions>
-      </Dialog>
-      <Dialog
-        open={Boolean(renameTarget)}
-        onClose={() => { if (!renaming) setRenameTarget(null); }}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle>{t('renameFolder')}</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            data-testid="rename-folder-input"
-            label={t('folderName')}
-            value={renameName}
-            onChange={(event) => { setRenameName(event.target.value); setRenameError(null); }}
-            onKeyDown={(event) => { if (event.key === 'Enter') void handleRenameFolder(); }}
-            disabled={renaming}
-            error={Boolean(renameError)}
-            helperText={renameError ?? ''}
-            sx={{ mt: 1 }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRenameTarget(null)} disabled={renaming}>{t('cancel')}</Button>
-          <Button data-testid="rename-folder-save" variant="contained" onClick={() => void handleRenameFolder()} disabled={!renameName.trim() || renameName.trim() === renameTarget?.name || renaming}>
-            {renaming ? t('renaming') : t('save')}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {dialogOpen && <SidebarNameDialog title={t('createFolder')} label={t('folderName')} submitLabel={t('create')}
+        pendingLabel={t('creating')} fallbackError={ui('요청에 실패했습니다.')}
+        onSubmit={handleCreate} onClose={() => setDialogOpen(false)} />}
+      {tagFolderDialogOpen && <SidebarNameDialog title={t('createTagFolder')} label={t('tagFolderName')} submitLabel={t('create')}
+        pendingLabel={t('creating')} fallbackError={ui('요청에 실패했습니다.')} normalize={normalizeTagFolderName} maxLength={TAG_FOLDER_NAME_MAX}
+        testId="create-tag-folder-dialog" inputTestId="create-tag-folder-input" submitTestId="create-tag-folder-save"
+        onSubmit={handleCreateTagFolder} onClose={() => setTagFolderDialogOpen(false)} />}
+      {renameTarget && <SidebarNameDialog key={renameTarget.name} title={t('renameFolder')} label={t('folderName')} submitLabel={t('save')}
+        pendingLabel={t('renaming')} fallbackError={ui('폴더 이름을 변경하지 못했습니다.')} initialValue={renameTarget.name}
+        inputTestId="rename-folder-input" submitTestId="rename-folder-save"
+        onSubmit={handleRenameFolder} onClose={() => setRenameTarget(null)} />}
       <Dialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('deleteConfirmation')}</DialogTitle>
         <DialogContent>
@@ -1620,4 +1607,6 @@ export default function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       </Dialog>
     </>
   );
-}
+});
+
+export default LNB;

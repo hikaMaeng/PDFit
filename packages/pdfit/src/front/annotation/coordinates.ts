@@ -40,6 +40,14 @@ export function annotationSvgTransform(projection: AnnotationPageProjection): st
   return `matrix(${a} ${b} ${c} ${d} ${left - a * left - c * top} ${top - b * left - d * top})`;
 }
 
+/** Screen translation and rotation for children measured from the page origin. */
+export function annotationPageTransform(projection: AnnotationPageProjection): string {
+  const { left, top, rotation } = projection;
+  return rotation
+    ? `matrix(${rotation.a} ${rotation.b} ${rotation.c} ${rotation.d} ${left} ${top})`
+    : `translate(${left} ${top})`;
+}
+
 /** Converts a PDF page point to pixels inside its annotation SVG group. */
 export function pagePointToLayerPoint(
   projection: AnnotationPageProjection,

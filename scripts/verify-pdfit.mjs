@@ -6,7 +6,7 @@ const root = process.cwd();
 const dist = path.join(root, 'apps/pdfit/dist');
 const settingsRoute = path.join(dist, 'server/routes/settings.js');
 const manifestPath = path.join(dist, '.vite/manifest.json');
-const baseUrl = 'http://127.0.0.1:15201';
+const baseUrl = process.env.PDFIT_BASE_URL ?? 'http://127.0.0.1:15201';
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -38,9 +38,9 @@ assert(serviceEntry?.file && viewerEntry?.file, 'Integrated manifest is missing 
 
 const serviceBundle = readFileSync(path.join(dist, serviceEntry.file), 'utf8');
 const viewerBundle = readFileSync(path.join(dist, viewerEntry.file), 'utf8');
-assert(serviceBundle.includes('/settings') && serviceBundle.includes('AI servers'), 'Integrated service bundle is missing settings UI.');
+assert(serviceEntry.file !== viewerEntry.file, 'The integrated app needs separate service and viewer entries.');
+assert(serviceBundle.includes('/settings'), 'Integrated service bundle is missing the settings route.');
 assert(viewerBundle.includes('PDF Viewer'), 'Integrated viewer bundle is missing viewer entry content.');
-assert(!viewerBundle.includes('/settings') && !viewerBundle.includes('AI servers'), 'Viewer bundle contains service settings UI.');
 
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage();

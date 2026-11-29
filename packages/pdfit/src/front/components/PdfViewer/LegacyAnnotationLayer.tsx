@@ -15,7 +15,6 @@ type Props = {
   style: AnnotationStyle;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
-  onChange: (annotations: Annotation[]) => void;
   onCommit: (annotations: Annotation[], previous?: Annotation[]) => void;
 };
 
@@ -82,5 +81,5 @@ export function LegacyAnnotationLayer(props: Props) {
     return result;
   }, [layoutVersion, pages, surfaceRef, visiblePages]);
 
-  return <AnnotationLayer controller={null} pageProjections={projections} pageShellSelector={PAGE_SHELL_SELECTOR} annotations={props.annotations} visiblePages={visiblePages} viewportElement={surfaceRef.current} documentId={props.documentId} tool={props.tool} style={props.style} selectedId={props.selectedId} onSelect={props.onSelect} onChange={props.onChange} onCommit={props.onCommit} />;
+  return <AnnotationLayer controller={null} pageProjections={projections} pageShellSelector={PAGE_SHELL_SELECTOR} annotations={props.annotations} visiblePages={visiblePages} viewportElement={surfaceRef.current} documentId={props.documentId} tool={props.tool} style={props.style} selectedId={props.selectedId} onSelect={props.onSelect} onCommit={props.onCommit} />;
 }

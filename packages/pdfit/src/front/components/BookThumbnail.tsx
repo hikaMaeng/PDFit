@@ -114,6 +114,7 @@ function FirstPageThumbnail({ url, thumbnailUrl, title, modifiedAt, driveFileId,
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const autoLookupStarted = useRef(false);
+  const renderedCover = useRef<string>();
   const [visible, setVisible] = useState(false);
   const [state, setState] = useState<'idle' | 'queued' | 'loading' | 'background' | 'ready' | 'error'>('idle');
   const [errorReason, setErrorReason] = useState<'timeout' | 'failed'>('failed');
@@ -159,26 +160,8 @@ function FirstPageThumbnail({ url, thumbnailUrl, title, modifiedAt, driveFileId,
   }, [state]);
 
   useEffect(() => {
-    if (!visible || useDriveThumbnail || !('caches' in window)) return;
-    let cancelled = false;
-    const restore = async () => {
-      const cached = await (await caches.open(COVER_CACHE)).match(coverCacheRequest(url, modifiedAt));
-      const canvas = canvasRef.current;
-      if (!cached || !canvas || cancelled) return;
-      await drawCachedCover(canvas, cached);
-      if (cancelled) return;
-      setState('ready');
-      if (thumbnailUrl) {
-        const jpeg = await canvasBlob(canvas);
-        if (jpeg && !cancelled) void persistCoverThumbnail(thumbnailUrl, jpeg);
-      }
-    };
-    void restore();
-    return () => { cancelled = true; };
-  }, [modifiedAt, thumbnailUrl, url, visible, useDriveThumbnail]);
-
-  useEffect(() => {
-    if (!visible || useDriveThumbnail) return;
+    const renderKey = JSON.stringify([url, modifiedAt, thumbnailUrl]);
+    if (!visible || useDriveThumbnail || renderedCover.current === renderKey) return;
     let cancelled = false;
     let cancelScheduled: (() => void) | null = null;
     let destroyDocument: (() => Promise<void>) | null = null;
@@ -189,18 +172,22 @@ function FirstPageThumbnail({ url, thumbnailUrl, title, modifiedAt, driveFileId,
       try {
         const cacheRequest = coverCacheRequest(url, modifiedAt);
         if ('caches' in window) {
-          const cached = await (await caches.open(COVER_CACHE)).match(cacheRequest);
+          const cache = await caches.open(COVER_CACHE).catch(() => undefined);
+          const cached = await cache?.match(cacheRequest).catch(() => undefined);
           const canvas = canvasRef.current;
           if (cached && canvas && !cancelled) {
-            await drawCachedCover(canvas, cached);
-            if (!cancelled) {
+            const restored = await drawCachedCover(canvas, cached).then(() => true, () => false);
+            if (cancelled) return;
+            if (restored) {
+              renderedCover.current = renderKey;
               setState('ready');
               if (thumbnailUrl) {
                 const jpeg = await canvasBlob(canvas);
                 if (jpeg && !cancelled) void persistCoverThumbnail(thumbnailUrl, jpeg);
               }
+              return;
             }
-            return;
+            await cache?.delete(cacheRequest).catch(() => undefined);
           }
         }
         const scheduled = scheduleCoverRender(async () => {
@@ -235,11 +222,14 @@ function FirstPageThumbnail({ url, thumbnailUrl, title, modifiedAt, driveFileId,
               if ('caches' in window) {
                 const blob = await canvasBlob(canvas);
                 if (blob && !expired) {
-                  await (await caches.open(COVER_CACHE)).put(cacheRequest, new Response(blob, { headers: { 'Content-Type': blob.type } }));
+                  await caches.open(COVER_CACHE).then((cache) => cache.put(cacheRequest, new Response(blob, { headers: { 'Content-Type': blob.type } }))).catch(() => undefined);
                   if (thumbnailUrl) void persistCoverThumbnail(thumbnailUrl, blob);
                 }
               }
-              if (!cancelled && !expired) setState('ready');
+              if (!cancelled && !expired) {
+                renderedCover.current = renderKey;
+                setState('ready');
+              }
             }
             await loadingTask.destroy();
             destroyDocument = null;
@@ -275,7 +265,7 @@ function FirstPageThumbnail({ url, thumbnailUrl, title, modifiedAt, driveFileId,
       cancelRender?.();
       if (destroyDocument) void destroyDocument();
     };
-  }, [attempt, modifiedAt, url, visible, useDriveThumbnail]);
+  }, [attempt, modifiedAt, thumbnailUrl, url, visible, useDriveThumbnail]);
 
   return <Box ref={hostRef} data-testid="pdf-cover-thumbnail" aria-label={ui("{p0} 첫 페이지 표지", { p0: title })} sx={compact ? COMPACT_THUMBNAIL_SX : THUMBNAIL_SX}>
     {useDriveThumbnail && visible && (driveSlot || state === 'ready') ? <Box
@@ -313,6 +303,8 @@ function ServerCoverThumbnail({ thumbnailUrl, title, compact }: { thumbnailUrl: 
   const { t, ui } = usePdfitI18n();
   const hostRef = useRef<HTMLDivElement>(null);
   const currentUrl = useRef(thumbnailUrl);
+  const recoveredUrl = useRef<string>();
+  const statusProbe = useRef<AbortController | null>(null);
   const [visible, setVisible] = useState(false);
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'queued' | 'failed'>('idle');
   const [attempt, setAttempt] = useState(0);
@@ -321,8 +313,10 @@ function ServerCoverThumbnail({ thumbnailUrl, title, compact }: { thumbnailUrl: 
   currentUrl.current = thumbnailUrl;
 
   useEffect(() => {
+    recoveredUrl.current = undefined;
     setState('idle');
     setAttempt(0);
+    return () => { statusProbe.current?.abort(); statusProbe.current = null; };
   }, [thumbnailUrl]);
 
   useEffect(() => {
@@ -347,20 +341,31 @@ function ServerCoverThumbnail({ thumbnailUrl, title, compact }: { thumbnailUrl: 
   // An <img> error carries no status, so ask the server why: 202 means the cover is queued.
   const explainMiss = async () => {
     const url = thumbnailUrl;
-    let next: 'reload' | 'queued' | 'failed' = 'failed';
+    if (statusProbe.current) return;
+    if (recoveredUrl.current === url) {
+      // A ready response can race with the first image GET. A second decode
+      // failure after that response needs a manual retry.
+      setState('failed');
+      return;
+    }
+    const controller = new AbortController();
+    statusProbe.current = controller;
+    let status: number | undefined;
     try {
-      const response = await fetch(url, { cache: 'no-store' });
-      // `response.ok` is also true for 202, which means "still queued", not "ready".
-      next = response.status === 200 ? 'reload' : response.status === 202 ? 'queued' : 'failed';
-    } catch { /* offline or server restarting: shown as unavailable with a retry button */ }
-    if (currentUrl.current !== url) return;
-    if (next === 'reload') setAttempt((value) => value + 1);
-    else setState(next);
+      status = (await fetch(url, { method: 'HEAD', cache: 'no-store', signal: controller.signal })).status;
+    } catch { /* Offline or restarting. The card offers a manual retry. */ }
+    finally { if (statusProbe.current === controller) statusProbe.current = null; }
+    if (controller.signal.aborted || currentUrl.current !== url) return;
+    if (status === 200) {
+      recoveredUrl.current = url;
+      setAttempt((value) => value + 1);
+    } else setState(status === 202 ? 'queued' : 'failed');
   };
 
   const retry = (event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
+    recoveredUrl.current = undefined;
     setAttempt((value) => value + 1);
     setState('loading');
   };
@@ -376,7 +381,7 @@ function ServerCoverThumbnail({ thumbnailUrl, title, compact }: { thumbnailUrl: 
       alt=""
       draggable={false}
       decoding="async"
-      onLoad={() => setState('ready')}
+      onLoad={() => { recoveredUrl.current = undefined; setState('ready'); }}
       onError={() => { void explainMiss(); }}
       sx={{ display: 'block', position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', bgcolor: '#fff', opacity: state === 'ready' ? 1 : 0 }}
     /> : null}

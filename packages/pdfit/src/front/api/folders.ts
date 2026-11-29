@@ -18,7 +18,7 @@ export interface PdfInfo extends Partial<import('../../common/protocol/bookmarks
   driveFileId?: string;
 }
 
-import { deleteCachedFile, deleteCachedFolder, invalidatePdfitMetadataCache, listCachedFiles, listCachedFolders, moveCachedFile, setCachedFileTrashed, setCachedFolderTrashed, updateCachedFolderColor, upsertCachedFile, upsertCachedFolder, upsertCachedSyncState } from '../cache/metadataCache.js';
+import { deleteCachedFile, deleteCachedFolder, getCachedFolderRoot, invalidatePdfitMetadataCache, listCachedFiles, listCachedFolders, moveCachedFile, setCachedFileTrashed, setCachedFolderTrashed, updateCachedFolderColor, upsertCachedFile, upsertCachedFolder, upsertCachedSyncState } from '../cache/metadataCache.js';
 import { isPdfFile, ResumableSessionExpiredError, uploadPdfToResumableSession } from '../upload/resumableUpload.js';
 import { backgroundSyncModel } from '../model/backgroundSyncModel.js';
 import { publishLibraryFileMutation } from '../model/libraryMutationEvents.js';
@@ -381,6 +381,8 @@ async function uploadFilesOptimistically(folder: string, files: File[], onProgre
 
 export const foldersApi = {
   list: async () => (await listCachedFolders()) ?? request<FolderInfo[]>('/folders'),
+  isRoot: async (name: string) => (await getCachedFolderRoot(name))
+    ?? (await request<FolderInfo[]>('/folders')).some((folder) => folder.name === name && folder.isRoot),
   listRecentBooks: () => request<RecentBookRecord[]>('/folders/recent-books'),
 
   refresh: async () => {
@@ -414,8 +416,10 @@ export const foldersApi = {
     if (!cached) return request<PdfInfo[]>(`/folders/${encodeURIComponent(folder)}/files`);
     const activeIds = new Set([...pendingUploads.values()].map((file) => file.driveFileId));
     const stale = cached.filter((file) => file.driveFileId?.startsWith('pending-upload-') && !activeIds.has(file.driveFileId));
+    if (!stale.length) return cached;
+    const staleIds = new Set(stale.map((file) => file.driveFileId));
     await Promise.all(stale.map((file) => deleteCachedFile(file.driveFileId!)));
-    return cached.filter((file) => !stale.includes(file));
+    return cached.filter((file) => !staleIds.has(file.driveFileId));
   },
 
   upload: uploadFilesOptimistically,

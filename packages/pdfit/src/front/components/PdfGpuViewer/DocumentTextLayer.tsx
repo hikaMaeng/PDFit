@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { Box, Button } from '@mui/material';
 import type { PdfGpuViewerController } from '@pdfgpu/core';
 import type { PageTextModel, SelectablePageText } from '../../viewer/text-selection/pageTextModel.js';
@@ -41,13 +41,12 @@ const TextPage = memo(function TextPage({ pageIndex, page }: { pageIndex: number
 type Props = {
   controller: PdfGpuViewerController;
   model: PageTextModel;
-  viewportRef: RefObject<HTMLDivElement>;
   enabled: boolean;
   visiblePages: readonly number[];
   activePageIndex: number;
 };
 
-export function DocumentTextLayer({ controller, model, viewportRef, enabled, visiblePages, activePageIndex }: Props) {
+export const DocumentTextLayer = memo(function DocumentTextLayer({ controller, model, enabled, visiblePages, activePageIndex }: Props) {
   const { t } = usePdfitI18n();
   const rootRef = useRef<HTMLDivElement>(null);
   const { showCopy, copy, ...touch } = useTouchTextSelection(rootRef, enabled);
@@ -64,8 +63,7 @@ export function DocumentTextLayer({ controller, model, viewportRef, enabled, vis
 
   useLayoutEffect(() => {
     const root = rootRef.current;
-    const viewport = viewportRef.current;
-    if (!enabled || !root || !viewport) return;
+    if (!enabled || !root) return;
     const pages = root.querySelectorAll<HTMLElement>('[data-page-index]');
     const project = () => {
       for (const page of pages) {
@@ -76,16 +74,12 @@ export function DocumentTextLayer({ controller, model, viewportRef, enabled, vis
         }
         const { a, b, c, d, e, f } = transform;
         page.style.visibility = '';
-        page.style.transform = `matrix(${a},${b},${c},${d},${e - viewport.scrollLeft},${f})`;
+        page.style.transform = `matrix(${a},${b},${c},${d},${e},${f})`;
       }
     };
-    const unsubscribe = controller.subscribe(project);
-    viewport.addEventListener('scroll', project, { passive: true });
-    return () => {
-      unsubscribe();
-      viewport.removeEventListener('scroll', project);
-    };
-  }, [controller, enabled, pageIndices, version, viewportRef]);
+    project();
+    return controller.subscribeViewport(project);
+  }, [controller, enabled, pageIndices, version]);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -116,4 +110,4 @@ export function DocumentTextLayer({ controller, model, viewportRef, enabled, vis
       {t(RSC.copySelectedText)}
     </Button>}
   </Box>;
-}
+});

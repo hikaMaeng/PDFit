@@ -171,6 +171,11 @@ Hosted IndexedDB changes require a real browser engine. The service browser fixt
 mock authentication and a mock Spreadsheet snapshot to verify first hydration, reload
 without another request, and reconstruction after database deletion without Google API calls.
 
+`node --test apps/pdfit/tests/rendering-metadata-cache-browser.mjs` starts with a version-1
+IndexedDB database. It checks an in-place upgrade, indexed reads for 120 books, and
+row-level writes for a remote move and tag edit. The cached reading position
+survives both the upgrade and the move.
+
 Title-based automatic tagging is covered by `npm run test:ai-tags`. The suite verifies filename-to-title derivation, prompt data isolation, fenced JSON handling, tag bounds and de-duplication, and persistence through the shared Express route.
 
 ## Viewer Bot

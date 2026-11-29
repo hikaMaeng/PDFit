@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Box, CircularProgress, IconButton, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import NotesIcon from '@mui/icons-material/Notes';
@@ -19,7 +20,7 @@ function ClipOcrBadge({ status }: { status: NonNullable<BookmarkRecord['ocr']>['
   </Box>;
 }
 
-export default function ClipCard({ bookmark, onOpen, onDelete }: { bookmark: BookmarkRecord; onOpen: (bookmark: BookmarkRecord) => void; onDelete: (bookmark: BookmarkRecord) => void }) {
+const ClipCard = memo(function ClipCard({ bookmark, onOpen, onDelete }: { bookmark: BookmarkRecord; onOpen: (bookmark: BookmarkRecord) => void; onDelete: (bookmark: BookmarkRecord) => void }) {
   const { language, t } = usePdfitI18n();
   const createdAt = new Date(bookmark.createdAt);
   const createdAtLabel = new Intl.DateTimeFormat(language, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(createdAt);
@@ -74,4 +75,6 @@ export default function ClipCard({ bookmark, onOpen, onDelete }: { bookmark: Boo
       </Box>
     </Box>
   );
-}
+});
+
+export default ClipCard;

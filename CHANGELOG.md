@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Keep annotations and clips aligned while scrolling, panning, or resizing. Show the annotations on both pages of a spread.
+- Mount only nearby books in large libraries. A damaged server thumbnail stops after one automatic retry and offers a manual retry.
+- Use indexed folder reads and write only changed rows when the browser refreshes library metadata.
+- Batch PDF tile completions and limit recovery attempts when a GPU device is repeatedly lost.
+
 ## [0.4.27] - 2026-11-28
 
 - Start mouse text selection up to six pixels beside PDF or OCR text.

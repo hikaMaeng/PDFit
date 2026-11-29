@@ -56,14 +56,28 @@ try {
   await page.waitForURL(/\/search\?q=SQL$/);
   const expectedSql = await api('SQL');
   const rows = page.locator('.pdfit-pdf-row a[href^="/viewer/"]');
-  const waitForMountedResults = () => page.locator('[data-testid="list-mount-sentinel"][data-list-mounted="true"]').waitFor({ state: 'attached' });
-  await waitForMountedResults();
-  const names = await rows.evaluateAll((links) => links.map((a) => a.textContent.trim()));
+  const readResults = async (collection, selector) => {
+    const chunks = collection.locator('[data-library-chunk]');
+    await chunks.first().waitFor();
+    const names = [];
+    for (const chunk of await chunks.all()) {
+      await chunk.scrollIntoViewIfNeeded();
+      const items = chunk.locator(selector);
+      await items.first().waitFor();
+      names.push(...await items.evaluateAll((elements) => elements.map((element) => element.textContent.trim())));
+    }
+    await page.locator('main').evaluate((element) => { element.scrollTop = 0; });
+    await chunks.first().locator(selector).first().waitFor();
+    return names;
+  };
+  const resultList = page.getByTestId('search-results-list');
+  const resultSelector = 'a[href^="/viewer/"]';
+  const names = await readResults(resultList, resultSelector);
   check('결과 건수가 DB 검색 API와 같음', names.length === Math.min(expectedSql.total, expectedSql.books.length), `${names.length} vs ${expectedSql.total}`);
   check('모든 결과의 제목에 검색어가 부분 문자열로 포함됨', names.every((name) => titleOf(name).toLowerCase().includes('sql')));
   check('결과 요약에 검색어와 건수 표시', (await page.getByTestId('search-result-count').innerText()).includes(String(expectedSql.total)));
   check('입력창에 검색어가 유지됨', (await input.inputValue()) === 'SQL');
-  check('결과 행마다 폴더 위치 표시', (await page.getByTestId('pdf-folder-location').count()) === names.length);
+  check('결과 행마다 폴더 위치 표시', (await page.getByTestId('pdf-folder-location').count()) === await rows.count());
   await page.screenshot({ path: path.join(output, '02-results-list.png') });
 
   // 4) 한글 부분 문자열 + Enter 제출(단어 중간에서도 일치)
@@ -72,8 +86,7 @@ try {
   await page.waitForURL(/\/search\?q=%EC%9E%90%EB%B0%94$/);
   await page.getByTestId('search-result-count').filter({ hasText: '자바' }).waitFor();
   const javaExpected = await api('자바');
-  await waitForMountedResults();
-  const javaNames = await rows.evaluateAll((links) => links.map((a) => a.textContent.trim()));
+  const javaNames = await readResults(resultList, resultSelector);
   check('한글 검색 결과 건수가 API와 같음', javaNames.length === javaExpected.books.length);
   check('한글 결과 제목이 모두 검색어를 포함', javaNames.every((name) => titleOf(name).includes('자바')));
   check('검색어가 제목 중간에 있는 책도 포함', javaNames.some((name) => !titleOf(name).startsWith('자바')));
@@ -89,8 +102,7 @@ try {
   await page.waitForURL(/\/search\?q=/);
   await page.getByTestId('search-result-count').filter({ hasText: 'ㅇㅂ' }).waitFor();
   const initialsExpected = await api('ㅇㅂ');
-  await waitForMountedResults();
-  const initialsNames = await rows.evaluateAll((links) => links.map((a) => a.textContent.trim()));
+  const initialsNames = await readResults(resultList, resultSelector);
   check('초성 검색 결과 건수가 API와 같음', initialsNames.length === Math.min(initialsExpected.total, initialsExpected.books.length) && initialsExpected.total > 0, `${initialsNames.length} vs ${initialsExpected.total}`);
   check('초성 결과 제목은 모두 초성에 ㅇㅂ를 포함(독립 계산)', initialsNames.every((name) => initialsOf(titleOf(name)).includes('ㅇㅂ') || titleOf(name).toLowerCase().includes('ㅇㅂ')));
   // 누락 검사: 폴더 파일 목록(검색 API와 별개 경로)에서 전체 파일명을 받아 같은 규칙으로 기대 건수를 센다.
@@ -107,9 +119,8 @@ try {
 
   // 6) 표지 보기 전환 — 결과와 문서 작업 버튼 확인
   await page.getByRole('button', { name: '표지 보기' }).click();
-  await page.getByTestId('pdf-cover-grid').waitFor();
-  await waitForMountedResults();
-  check('표지 보기 카드 수가 결과 수와 같음', (await page.getByTestId('pdf-cover-title-row').count()) === initialsNames.length);
+  const coverTitles = await readResults(page.getByTestId('pdf-cover-grid'), '[data-testid="pdf-cover-title-row"] a');
+  check('표지 보기 카드 수가 결과 수와 같음', coverTitles.length === initialsNames.length);
   const firstCoverActions = page.getByTestId('pdf-cover-file-actions').first();
   await firstCoverActions.getByRole('button', { name: '파일 작업' }).click();
   const fileMenu = page.getByRole('menu');

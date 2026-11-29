@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Box, Chip, CircularProgress, Typography } from '@mui/material';
 import TagGlyph from '../components/TagGlyph.js';
@@ -7,6 +7,7 @@ import ViewQuiltOutlinedIcon from '@mui/icons-material/ViewQuiltOutlined';
 import { tagsApi, type TagIndexEntry } from '../api/tags';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { openViewer, viewerUrl } from '../viewer/openViewer';
+import { sameSnapshot } from '../model/sameSnapshot.js';
 
 /** 카드 안에서 보여 줄 책 제목은 파일명에서 `.pdf`를 뺀 값이다(검색 기능의 "제목"과 같은 규칙). */
 const bookTitle = (filename: string) => filename.replace(/\.pdf$/i, '');
@@ -40,62 +41,79 @@ export default function TagIndexPage() {
   const [entries, setEntries] = useState<TagIndexEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (isCurrent: () => boolean) => {
-    try {
-      const data = await tagsApi.listIndex();
-      if (!isCurrent()) return;
-      setEntries(data);
-      setError(null);
-    } catch (caught) {
-      if (isCurrent()) setError(caught instanceof Error ? caught.message : ui('로드 실패'));
-    }
-  }, [ui]);
-
   useEffect(() => {
-    let current = true;
-    const isCurrent = () => current;
-    void load(isCurrent);
-    // 태그·폴더가 바뀌면(사이드바에서 삭제, 다른 창에서 태그 추가 등) 조용히 다시 읽는다.
-    const refresh = () => void load(isCurrent);
+    let active = true;
+    let pending = false;
+    let request = 0;
+    const refresh = () => {
+      if (pending) return;
+      pending = true;
+      const version = ++request;
+      queueMicrotask(() => {
+        pending = false;
+        if (!active) return;
+        void tagsApi.listIndex().then((next) => {
+          if (!active || version !== request) return;
+          setEntries((current) => {
+            if (sameSnapshot(current, next)) return current;
+            const byName = new Map(current?.map((entry) => [entry.name, entry]));
+            return next.map((entry) => {
+              const previous = byName.get(entry.name);
+              return previous && sameSnapshot(previous, entry) ? previous : entry;
+            });
+          });
+          setError(null);
+        }).catch((caught) => {
+          if (active && version === request) setError(caught instanceof Error ? caught.message : ui('로드 실패'));
+        });
+      });
+    };
+    refresh();
     window.addEventListener('tags-changed', refresh);
     window.addEventListener('folders-changed', refresh);
     return () => {
-      current = false;
+      active = false;
       window.removeEventListener('tags-changed', refresh);
       window.removeEventListener('folders-changed', refresh);
     };
-  }, [load]);
+  }, [ui]);
 
-  // 카드는 사이드바 태그 목록과 같은 순서(이름의 UTF-16 코드 유닛 순), 카드 안 책은 제목 순(숫자는 수 크기 순)이다.
-  const cards = useMemo<IndexCard[]>(() => (entries ?? [])
+  const projected = useRef(new WeakMap<TagIndexEntry, IndexCard>());
+  const cards = useMemo(() => (entries ?? [])
     .filter((entry) => entry.books.length > 0)
-    .map((entry) => ({
-      name: entry.name,
-      color: entry.color,
-      icon: entry.icon,
-      books: entry.books
-        .map((book) => ({ ...book, title: bookTitle(book.filename) }))
-        .sort((left, right) => left.title.localeCompare(right.title, 'ko', { numeric: true }) || left.folder.localeCompare(right.folder, 'ko')),
-    }))
+    .map((entry) => {
+      const previous = projected.current.get(entry);
+      if (previous) return previous;
+      const card = {
+        ...entry,
+        books: entry.books.map((book) => ({ ...book, title: bookTitle(book.filename) }))
+          .sort((left, right) => left.title.localeCompare(right.title, 'ko', { numeric: true }) || left.folder.localeCompare(right.folder, 'ko')),
+      };
+      projected.current.set(entry, card);
+      return card;
+    })
     .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)), [entries]);
   const linkTotal = useMemo(() => cards.reduce((total, card) => total + card.books.length, 0), [cards]);
 
   // ── 핀터레스트 배치: 단 너비는 컨테이너 너비로, 위치는 잰 카드 높이로 정한다 ──
   const gridRef = useRef<HTMLUListElement | null>(null);
-  const cardRefs = useRef<Array<HTMLLIElement | null>>([]);
+  const elements = useRef(new Map<string, HTMLLIElement>());
+  const heights = useRef(new Map<string, number>());
+  const cardObserver = useRef<ResizeObserver>();
+  const previousWidth = useRef(0);
   const [gridWidth, setGridWidth] = useState(0);
   const [layout, setLayout] = useState<MasonryLayout>({ positions: [], height: 0 });
   const columns = Math.max(1, Math.floor((gridWidth + CARD_GAP) / (MIN_COLUMN_WIDTH + CARD_GAP)));
   const columnWidth = gridWidth > 0 ? (gridWidth - CARD_GAP * (columns - 1)) / columns : 0;
 
   const place = useCallback(() => {
-    if (columnWidth <= 0) return;
+    if (columnWidth <= 0 || cards.some((card) => !heights.current.has(card.name))) return;
     const bottoms = new Array<number>(columns).fill(0);
-    const positions = cards.map((_, index) => {
+    const positions = cards.map((card) => {
       let target = 0;
       for (let column = 1; column < columns; column += 1) if (bottoms[column] < bottoms[target]) target = column;
       const top = bottoms[target];
-      bottoms[target] = top + (cardRefs.current[index]?.offsetHeight ?? 0) + CARD_GAP;
+      bottoms[target] = top + (heights.current.get(card.name) ?? 0) + CARD_GAP;
       return { left: target * (columnWidth + CARD_GAP), top };
     });
     const next = { positions, height: Math.max(0, Math.max(...bottoms) - CARD_GAP) };
@@ -112,14 +130,45 @@ export default function TagIndexPage() {
     return () => observer.disconnect();
   }, [gridMounted]);
 
-  useLayoutEffect(() => { place(); }, [place]);
+  const committedPlace = useRef(place);
+  useLayoutEffect(() => { committedPlace.current = place; }, [place]);
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const element = entry.target as HTMLLIElement;
+        const name = element.dataset.tag;
+        if (name && elements.current.get(name) === element) {
+          heights.current.set(name, entry.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight);
+        }
+      }
+      committedPlace.current();
+    });
+    cardObserver.current = observer;
+    for (const element of elements.current.values()) observer.observe(element);
+    return () => { observer.disconnect(); cardObserver.current = undefined; };
+  }, []);
 
-  // 글꼴 로딩 등으로 카드 높이가 바뀌면 다시 놓는다.
-  useEffect(() => {
-    const observer = new ResizeObserver(() => place());
-    for (const element of cardRefs.current) if (element) observer.observe(element);
-    return () => observer.disconnect();
-  }, [place, cards]);
+  const observeCard = useCallback((name: string, element: HTMLLIElement | null) => {
+    const previous = elements.current.get(name);
+    if (previous) cardObserver.current?.unobserve(previous);
+    if (element) {
+      elements.current.set(name, element);
+      cardObserver.current?.observe(element);
+    } else {
+      elements.current.delete(name);
+      heights.current.delete(name);
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (columnWidth <= 0) return;
+    if (previousWidth.current !== columnWidth) {
+      previousWidth.current = columnWidth;
+      // A width change can rewrap every title. Local height changes arrive by observer.
+      for (const [name, element] of elements.current) heights.current.set(name, element.offsetHeight);
+    }
+    place();
+  }, [columnWidth, place]);
 
   const layoutReady = columnWidth > 0 && layout.positions.length === cards.length;
 
@@ -159,93 +208,104 @@ export default function TagIndexPage() {
           // 첫 배치가 끝나기 전에는 카드가 겹쳐 보이지 않도록 숨긴다(보이지 않아도 높이는 잴 수 있다).
           sx={{ listStyle: 'none', m: 0, p: 0, position: 'relative', height: layout.height, visibility: layoutReady ? 'visible' : 'hidden' }}
         >
-          {cards.map((card, index) => (
-            <Box
-              key={card.name}
-              component="li"
-              ref={(element: HTMLLIElement | null) => { cardRefs.current[index] = element; }}
-              data-testid="tag-index-card"
-              data-tag={card.name}
-              sx={{
-                position: 'absolute',
-                boxSizing: 'border-box',
-                width: columnWidth,
-                left: layout.positions[index]?.left ?? 0,
-                top: layout.positions[index]?.top ?? 0,
-                border: '1px solid',
-                borderColor: 'divider',
-                borderTop: `3px solid ${card.color}`,
-                borderRadius: 1,
-                bgcolor: 'background.paper',
-                overflow: 'hidden',
-              }}
-            >
-              <Box
-                component={Link}
-                to={`/tag/${encodeURIComponent(card.name)}`}
-                data-testid="tag-index-card-title"
-                aria-label={t('tagIndexTagBooks', { name: card.name })}
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 0.75,
-                  px: 1.25,
-                  py: 1,
-                  color: 'text.primary',
-                  textDecoration: 'none',
-                  borderBottom: '1px solid',
-                  borderColor: 'divider',
-                  '&:hover': { bgcolor: 'action.hover' },
-                  '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
-                }}
-              >
-                <TagGlyph icon={card.icon} sx={{ fontSize: 16, flexShrink: 0, color: card.color }} />
-                <Typography component="h2" variant="subtitle2" fontWeight={700} translate="no" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', lineHeight: 1.3 }}>
-                  {card.name}
-                </Typography>
-                <Typography data-testid="tag-index-card-count" variant="caption" sx={{ color: 'text.secondary', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                  {card.books.length}
-                </Typography>
-              </Box>
-              <Box component="ul" aria-label={card.name} sx={{ listStyle: 'none', m: 0, p: 0.5 }}>
-                {card.books.map((book) => (
-                  <Box component="li" key={book.driveFileId ?? `${book.folder}/${book.filename}`} sx={{ m: 0, p: 0 }}>
-                    <Box
-                      component="a"
-                      data-testid="tag-index-book"
-                      href={viewerUrl(book)}
-                      title={`${book.folder} / ${book.filename}`}
-                      translate="no"
-                      onClick={(event: ReactMouseEvent<HTMLAnchorElement>) => {
-                        if (event.button !== 0 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                        event.preventDefault();
-                        openViewer(book);
-                      }}
-                      sx={{
-                        display: 'block',
-                        px: 0.75,
-                        py: '3px',
-                        borderRadius: 0.5,
-                        fontSize: '0.72rem',
-                        lineHeight: 1.4,
-                        color: 'text.secondary',
-                        textDecoration: 'none',
-                        overflowWrap: 'anywhere',
-                        cursor: 'pointer',
-                        '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
-                        '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2, color: 'text.primary' },
-                      }}
-                    >
-                      {book.title}
-                    </Box>
-                  </Box>
-                ))}
-              </Box>
-            </Box>
-          ))}
+          {cards.map((card, index) => <TagIndexCard key={card.name} card={card} columnWidth={columnWidth}
+            left={layout.positions[index]?.left ?? 0} top={layout.positions[index]?.top ?? 0} observeCard={observeCard} />)}
         </Box>
         </Box>
       )}
     </Box>
   );
 }
+
+
+const TagIndexCard = memo(function TagIndexCard({ card, columnWidth, left, top, observeCard }: {
+  card: IndexCard;
+  columnWidth: number;
+  left: number;
+  top: number;
+  observeCard: (name: string, element: HTMLLIElement | null) => void;
+}) {
+  const { t } = usePdfitI18n();
+  const attach = useCallback((element: HTMLLIElement | null) => observeCard(card.name, element), [card.name, observeCard]);
+  return <Box
+    component="li"
+    ref={attach}
+    data-testid="tag-index-card"
+    data-tag={card.name}
+    sx={{
+      position: 'absolute',
+      boxSizing: 'border-box',
+      width: columnWidth,
+      left,
+      top,
+      border: '1px solid',
+      borderColor: 'divider',
+      borderTop: `3px solid ${card.color}`,
+      borderRadius: 1,
+      bgcolor: 'background.paper',
+      overflow: 'hidden',
+    }}
+  >
+    <Box
+      component={Link}
+      to={`/tag/${encodeURIComponent(card.name)}`}
+      data-testid="tag-index-card-title"
+      aria-label={t('tagIndexTagBooks', { name: card.name })}
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 0.75,
+        px: 1.25,
+        py: 1,
+        color: 'text.primary',
+        textDecoration: 'none',
+        borderBottom: '1px solid',
+        borderColor: 'divider',
+        '&:hover': { bgcolor: 'action.hover' },
+        '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+      }}
+    >
+      <TagGlyph icon={card.icon} sx={{ fontSize: 16, flexShrink: 0, color: card.color }} />
+      <Typography component="h2" variant="subtitle2" fontWeight={700} translate="no" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', lineHeight: 1.3 }}>
+        {card.name}
+      </Typography>
+      <Typography data-testid="tag-index-card-count" variant="caption" sx={{ color: 'text.secondary', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+        {card.books.length}
+      </Typography>
+    </Box>
+    <Box component="ul" aria-label={card.name} sx={{ listStyle: 'none', m: 0, p: 0.5 }}>
+      {card.books.map((book) => (
+        <Box component="li" key={book.driveFileId ?? `${book.folder}/${book.filename}`} sx={{ m: 0, p: 0 }}>
+          <Box
+            component="a"
+            data-testid="tag-index-book"
+            href={viewerUrl(book)}
+            title={`${book.folder} / ${book.filename}`}
+            translate="no"
+            onClick={(event: ReactMouseEvent<HTMLAnchorElement>) => {
+              if (event.button !== 0 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              openViewer(book);
+            }}
+            sx={{
+              display: 'block',
+              px: 0.75,
+              py: '3px',
+              borderRadius: 0.5,
+              fontSize: '0.72rem',
+              lineHeight: 1.4,
+              color: 'text.secondary',
+              textDecoration: 'none',
+              overflowWrap: 'anywhere',
+              cursor: 'pointer',
+              '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
+              '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2, color: 'text.primary' },
+            }}
+          >
+            {book.title}
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  </Box>;
+});

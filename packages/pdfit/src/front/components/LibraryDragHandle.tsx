@@ -107,8 +107,6 @@ export function useLibraryPointerDrag() {
       drag.transfer.setData(type, JSON.stringify(payload));
       sendDragEvent(window, 'dragstart', drag);
       followPointer(drag);
-    } else {
-      updateTarget(drag);
     }
   }
 

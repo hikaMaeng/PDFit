@@ -37,6 +37,7 @@ import { FloatingBookComments } from '../components/book-comments/BookCommentsDi
 import { viewerBookCommentsModel } from '../components/book-comments/model.js';
 import { BookBotButton, BookBotPanel } from '../components/book-bot/BookBot.js';
 import { getBookBotModel } from '../components/book-bot/model.js';
+import { pdfitMetadataScope } from '../cache/metadataCache.js';
 
 function DisplayFolderName({ value }: { value: string }) {
   return <>{useTranslatedDisplayText(value)}</>;
@@ -100,7 +101,10 @@ export default function PdfViewerPage() {
 
   useEffect(() => {
     let active = true;
-    if (sample || requestedDriveFileId) { setResolvedDriveFileId(requestedDriveFileId); return () => { active = false; }; }
+    if (sample || requestedDriveFileId || !pdfitMetadataScope()) {
+      setResolvedDriveFileId(requestedDriveFileId);
+      return () => { active = false; };
+    }
     setResolvedDriveFileId(null);
     const resolveId = async () => {
       let files = await foldersApi.listFiles(folderName);
@@ -301,7 +305,7 @@ export default function PdfViewerPage() {
     if (target?.folder === folderName && target.filename === fileName) pageOcrModel.close();
   }, [fileName, folderName, localOcr]);
 
-  const scanBook = localOcr ? { folder: folderName, filename: fileName } : undefined;
+  const scanBook = useMemo(() => localOcr ? { folder: folderName, filename: fileName } : undefined, [fileName, folderName, localOcr]);
   const commentsBook = useMemo(() => ({ folder: folderName, filename: fileName, driveFileId: driveFileId ?? undefined }),
     [folderName, fileName, driveFileId]);
   const closeComments = useCallback(() => {
@@ -311,15 +315,15 @@ export default function PdfViewerPage() {
     document.getElementById(commentsButtonId)?.focus();
   }, [commentsButtonId]);
   const onCommentPageChange = commentsOpen ? viewerBookCommentsModel.setViewerPage : undefined;
-  const bot = bookBotEnabled && localOcr && stateLoaded ? {
+  const bot = useMemo(() => bookBotEnabled && localOcr && stateLoaded ? {
     model: getBookBotModel(commentsBook), buttonId: botButtonId, panelId: botPanelId,
-  } : null;
-  const floatingPanel = commentsOpen || bot || localOcr ? (onPage: (page: number) => void, pageCount: number) => <>
+  } : null, [bookBotEnabled, botButtonId, botPanelId, commentsBook, localOcr, stateLoaded]);
+  const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number) => <>
     {commentsOpen && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />}
     {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} onPage={onPage} />}
     {localOcr && <PageOcrDialog folder={folderName} filename={fileName} onPage={onPage} />}
-  </> : undefined;
-  const documentActions: RenderViewerDocumentActions = (page = 1, pageCount = 0) => <><ViewerDocumentActions
+  </>, [bot, closeComments, commentsBook, commentsOpen, commentsPanelId, fileName, folderName, localOcr, pdfUrl]);
+  const documentActions = useCallback<RenderViewerDocumentActions>((page = 1, pageCount = 0) => <><ViewerDocumentActions
     onOcr={localOcr ? () => pageOcrModel.open(folderName, fileName, page, pageCount) : undefined}
     ocrDisabled={pageCount === 0}
     onDownload={() => setExportOpen(true)}
@@ -330,7 +334,8 @@ export default function PdfViewerPage() {
         setOpenCommentsKey(commentsBookKey);
       },
     } : undefined}
-  />{bot && <BookBotButton {...bot} documentUrl={pdfUrl} />}</>;
+  />{bot && <BookBotButton {...bot} documentUrl={pdfUrl} />}</>, [bot, closeComments, commentsBook, commentsBookKey, commentsButtonId, commentsOpen,
+    commentsPanelId, fileName, folderName, localOcr, pdfUrl, pendingUpload, sample, stateLoaded]);
 
   return (
     <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, minHeight: 0, overflow: 'hidden' }}>
