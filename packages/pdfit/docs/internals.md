@@ -71,6 +71,12 @@ The controller snapshot is deliberately immutable-by-reference per emission so
 `useSyncExternalStore` can detect each update without copying domain state into
 React.
 
+The controller publishes viewport geometry separately from its state snapshot.
+[ViewerLayers](../src/front/components/PdfGpuViewer/ViewerLayers.tsx) reads the
+controller's visible page indices and keeps overlays attached to those pages
+during pan, scroll, and resize. Reading-position persistence also subscribes to
+viewport geometry. A status change only updates consumers of the affected fields.
+
 ## Viewer zoom contract
 
 The zoom value stored in `viewer_state.scale` and shown in the viewer toolbar is a
@@ -156,6 +162,12 @@ The optional browser cache owns `meta`, `folders`, `pdfs`, `tags`, `pdfTags`,
 `bookmarks`, `progress`, `viewerStates`, and `syncState`. A schema-versioned hydration
 marker makes subsequent service loads read locally. Cache replacement uses one read-write
 transaction so the UI never observes a partially hydrated snapshot.
+
+[IndexedDB lookup and reconciliation](../src/front/cache/metadataCache.ts) upgrades
+the database in place. Folder reads use the folder-name and parent-folder indexes.
+Tag reads fetch relations by PDF ID and load each referenced tag once. Background
+revalidation writes changed rows in one transaction and returns the folder names
+whose files or tags changed. The rail uses this result to target invalidation.
 
 PDF list projections retain each row's `driveFileId`. Folder navigation places that ID
 in the viewer URL, and the viewer chooses `/api/folders/by-id/:driveFileId` for PDF bytes.
@@ -421,15 +433,12 @@ PDF 페이지 객체와 캔버스 픽셀 크기로 제한해 재사용하고, �
 
 검색·AI 자동태그 사이 간격은 12px, AI 자동태그·보기 전환 사이는 24px이다. 클립 메뉴와 마이클립 제목 아이콘은 같은 색을 사용한다.
 
-### 대규모 목록 장착 (2026-11-13)
+### 대규모 목록의 표시 범위
 
-`FolderPage` · `SearchPage` · `TagPage` 의 목록 보기와 표지 보기는 필터링된 전체 목록을 한 커밋에 장착하지 않는다. PDF 600건 기준으로 수정 전에는 첫 커밋이 3.8초 동안 화면을 멈췄고, 뒤이어 3.1 · 2.8 · 1.9초짜리 멈춤이 더 났다(`apps/pdfit/tests/reports/large-library-progressive/20261113.md`).
+`FolderPage`, `SearchPage`, `TagPage`의 목록과 표지는 [LibraryBookCollection](../src/front/components/LibraryBookCollection.tsx)이 그린다. 큰 목록은 화면 근처 묶음만 붙인다. 나머지는 측정한 높이의 자리만 남긴다. 키보드 포커스 주변과 드래그 시작 지점은 작업 중에 유지한다.
 
-- `useProgressiveItems(all, resetKey)` 가 24개씩 위에서부터 붙인다. 묶음 사이 32ms 디바운스 + `requestIdleCallback`(타임아웃 300ms)이고, 목록 끝 센티넬이 뷰포트 600px 안에 들어오면 72개를 한 번에 붙여 스크롤을 따라잡는다. `resetKey`(폴더·검색어·보기 방식)가 바뀌면 첫 묶음으로 되돌린다. 목록이 빈 상태에서 채워지면 첫 묶음은 유휴 시간을 기다리지 않고 바로 붙인다.
-- 필터링한 목록(`visibleFiles`)을 위에서부터 순차 렌더링한다. 가상 스크롤이 아니므로 한 번 붙은 카드는 사라지지 않는다.
-- 목록 끝 `ListMountProgress` 가 센티넬과 "목록 불러오는 중 n/N"을 그린다. 브라우저 테스트 후크는 `data-testid="list-mount-sentinel"` 의 `data-list-mounted` · `data-list-rendered` · `data-list-total` 이다.
-- `PdfCoverItem` · `PdfListItem` 은 `React.memo(..., cardPropsEqual)` 이다. 페이지가 핸들러를 인라인 화살표로 넘기므로 기본 얕은 비교로는 매번 불일치해 장착된 카드 전부가 다시 그려졌다. `cardPropsEqual` 은 데이터 프로퍼티를 동일성(배열은 원소 동일성)으로, 핸들러는 **유무**로만 비교한다. 따라서 카드가 들고 있는 핸들러는 그 카드의 데이터가 마지막으로 바뀐 렌더의 클로저다. 모든 핸들러가 자기 파일과 상태 설정자만 쓰므로 같은 값으로 동작한다.
-- 표지 이미지는 `thumbnailLoadQueue` 의 슬롯을 받아야 `<img>` 가 붙는다. 동시 6개, 요청한 순서대로다(목록이 위에서부터 장착되므로 위쪽 카드가 먼저 받는다). 20초가 지나면 슬롯을 놓는다. 같은 출처 HTTP/1.1 에서는 브라우저도 호스트당 6개로 묶지만, HTTP/2 에서는 이 큐가 유일한 제한이다.
+- [LibraryBookItem](../src/front/components/LibraryBookItem.tsx)은 그 책에 붙은 태그의 색과 아이콘만 비교한다. 동작 콜백은 마지막 커밋의 값을 읽는다.
+- [BookThumbnail](../src/front/components/BookThumbnail.tsx)은 표시 범위 안에서 최대 6개 요청을 진행한다. 생성 중 표지는 지연 후 다시 읽는다. HTTP 200 응답을 디코딩하지 못하면 한 번만 자동으로 다시 요청하고 실패 시 수동 재시도를 표시한다.
 
 
 ### 태그 입력·기본 색상 (2026-10-02)
@@ -681,7 +690,7 @@ pgvector 기반 동작(폴더·파일 목록, 태그, 검색, 북마크, 진행�
   지운다(감시기 삭제 처리, 파일 삭제, 폴더 삭제, 이동). 이때 `favorites-changed`를 SSE로 알려 열려 있는 화면이
   다시 읽는다. 오프라인 볼륨에서는 감시기가 purge를 건너뛰므로(`isOffline()`) 즐겨찾기도 지워지지 않는다.
 - 프런트: `model/favoritesModel.ts`가 키 집합을 들고 낙관적으로 토글한다. 카드·행의 `FavoriteToggle`은
-  `useSyncExternalStore`로 자기 책의 상태(원시값 `on|off|unavailable`)만 구독하므로 `cardPropsEqual` 메모와 충돌하지 않고,
+  `useSyncExternalStore`로 자기 책의 상태(원시값 `on|off|unavailable`)만 구독하므로 책 단위 메모와 충돌하지 않고,
   한 책을 토글해도 다른 카드는 다시 그려지지 않는다. `load()`는 사이드바 마운트, 새로고침, 주기 동기화, 서버
   이벤트에서 목록을 통째로 교체하되 토글이 진행 중인 책의 낙관 상태는 유지한다. 서버가 501이면 `unavailable`이 되어
   별과 사이드바 항목을 그리지 않는다.

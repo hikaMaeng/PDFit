@@ -1,4 +1,5 @@
 import { Box, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material';
+import { memo } from 'react';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
@@ -19,12 +20,12 @@ type Props = {
 };
 
 /** PDFGPU clip cards shown in the floating clip list. */
-export function BookmarkSidebar({ id, armed, onClose, bookmarks, recentId, deletingId, onEdit, onDelete, onGoToPage }: Props) {
+export const BookmarkSidebar = memo(function BookmarkSidebar({ id, armed, onClose, bookmarks, recentId, deletingId, onEdit, onDelete, onGoToPage }: Props) {
   const { ui } = usePdfitI18n();
   return <BookmarkPanel id={id} armed={armed} empty={bookmarks.length === 0} onClose={onClose}>
-    {bookmarks.map((bookmark) => <Box data-testid="bookmark-card" component="article" role="button" tabIndex={0} key={bookmark.id} onClick={() => onEdit(bookmark)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onEdit(bookmark); } }} sx={{ display: 'block', width: '100%', mb: 1, p: 0, textAlign: 'left', cursor: 'pointer', border: `2px solid ${bookmark.borderColor}`, borderRadius: 1, overflow: 'hidden', bgcolor: (theme) => theme.palette.mode === 'light' ? '#fff' : '#303034' }}>
+    {bookmarks.map((bookmark) => <Box data-testid="bookmark-card" component="article" role="button" tabIndex={0} key={bookmark.id} onClick={() => onEdit(bookmark)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onEdit(bookmark); } }} sx={{ display: 'block', width: '100%', mb: 1, p: 0, textAlign: 'left', cursor: 'pointer', border: `2px solid ${bookmark.borderColor}`, borderRadius: 1, overflow: 'hidden', contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 126px', bgcolor: (theme) => theme.palette.mode === 'light' ? '#fff' : '#303034' }}>
       <Box sx={{ height: 92, bgcolor: bookmark.fillColor ?? '#161618', position: 'relative' }}>
-        <Box component="img" src={bookmark.imageUrl} alt="" sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', bgcolor: '#161618' }} />
+        <Box component="img" src={bookmark.imageUrl} alt="" loading="lazy" decoding="async" sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', bgcolor: '#161618' }} />
         {bookmark.fillColor && <Box sx={{ position: 'absolute', inset: 0, bgcolor: bookmark.fillColor, opacity: bookmark.fillOpacity, pointerEvents: 'none' }} />}
         <IconButton data-testid="viewer-bookmark-card-delete" aria-label={ui("북마크 삭제")} title={ui("북마크 삭제")} size="small" color="error" disabled={deletingId === bookmark.id} onClick={(event) => { event.stopPropagation(); onDelete(bookmark.id); }} sx={{ position: 'absolute', top: 2, right: 2, p: 0.25, opacity: recentId === bookmark.id ? 1 : 0.4, transform: recentId === bookmark.id ? 'scale(1.08)' : 'scale(1)', transition: recentId === bookmark.id ? 'none' : 'opacity 2.4s ease, transform 2.4s ease', bgcolor: 'rgba(10,10,12,.72)', '&:hover': { opacity: 0.9, bgcolor: 'rgba(10,10,12,.92)' } }}>
           {deletingId === bookmark.id ? <CircularProgress size={16} /> : <DeleteOutlineIcon sx={{ fontSize: 18 }} />}
@@ -38,4 +39,4 @@ export function BookmarkSidebar({ id, armed, onClose, bookmarks, recentId, delet
       {bookmark.comment && <Typography variant="caption" noWrap sx={{ display: 'block', px: 0.75, pb: 0.5, color: (theme) => theme.palette.mode === 'light' ? theme.palette.text.secondary : theme.palette.grey[400] }}>{bookmark.comment}</Typography>}
     </Box>)}
   </BookmarkPanel>;
-}
+});

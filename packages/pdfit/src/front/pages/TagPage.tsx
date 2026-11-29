@@ -1,10 +1,8 @@
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import GridViewIcon from '@mui/icons-material/GridView';
-import ListMountProgress from '../components/ListMountProgress';
-import { useProgressiveItems } from '../components/useProgressiveItems';
 import FolderDestinationPicker from '../components/FolderDestinationPicker';
-import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { UNTAGGED_CHANGED_EVENT } from '../model/untagged.js';
 import { RECENT_BOOKS_CHANGED_EVENT } from '../model/recentBooks.js';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -26,7 +24,8 @@ import { foldersApi, FolderInfo } from '../api/folders';
 import { favoritesApi } from '../api/favorites';
 import { favoritesModel } from '../model/favoritesModel';
 import { FAVORITE_COLOR } from '../components/FavoriteToggle';
-import LibraryBookItem, { LibraryBookCollection } from '../components/LibraryBookItem.js';
+import LibraryBookItem from '../components/LibraryBookItem.js';
+import LibraryBookCollection, { libraryRowKeys } from '../components/LibraryBookCollection.js';
 import PdfListHeader from '../components/PdfListHeader';
 import LibraryFixedControls from '../components/LibraryFixedControls';
 import ManualTagInput from '../components/ManualTagInput.js';
@@ -61,6 +60,9 @@ const bookIdentity = (book: Pick<BookRef, 'folder' | 'filename' | 'driveFileId'>
  * `untagged`이면 `/tag/:name` 대신 태그가 하나도 없는 문서를 보여 주는 "미분류" 보기이고,
  * `favorites`와 `recent`는 각각 즐겨찾기와 신규등록 문서를 모아 보여 준다.
  */
+const skipFavoritesSubscription = () => () => {};
+const emptyFavoritesSnapshot = () => 0;
+
 export default function TagPage({ untagged = false, favorites = false, recent = false }: { untagged?: boolean; favorites?: boolean; recent?: boolean } = {}) {
   const { t, ui } = usePdfitI18n();
   const { bookMetadataEnabled, bookResearchAccess, aiAutoTagAccess, onAiTagRemoved, serverThumbnails } = usePdfitFrontConfig();
@@ -81,7 +83,6 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   const [tagIcons, setTagIcons] = useState<Record<string, TagIconName | undefined>>({});
   const booksRequest = useRef(0);
   // 태그에 문서가 아무리 많아도 위에서부터 조금씩 붙여 첫 화면이 멈추지 않게 한다.
-  const { rendered: renderedBooks, done: listFullyMounted, sentinelRef: listSentinelRef } = useProgressiveItems(books, `${pathname}\u0000${libraryView}`);
 
   /** `${folder}/${filename}` → 태그 목록 */
   const [bookTags, setBookTags] = useState<Record<string, string[]>>({});
@@ -106,15 +107,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   const [tagNotice, setTagNotice] = useState<TagNotice | null>(null);
   const [metadataTarget, setMetadataTarget] = useState<BookMetadataTarget | null>(null);
 
-  const rowKeys = new Map<BookRef, string>();
-  const identityOccurrences = new Map<string, number>();
-  for (const book of books) {
-    const identity = bookIdentity(book);
-    const occurrence = identityOccurrences.get(identity) ?? 0;
-    identityOccurrences.set(identity, occurrence + 1);
-    rowKeys.set(book, `${identity}\u0000${occurrence}`);
-  }
-  const rowKey = (book: BookRef) => rowKeys.get(book) ?? bookIdentity(book);
+  const keys = useMemo(() => libraryRowKeys(books, bookIdentity), [books]);
 
   const openDocumentMetadata = async (book: BookRef) => {
     if (isPendingUploadDriveFileId(book.driveFileId)) { setTagNotice({ message: t('pdfStillUploading'), severity: 'info' }); return; }
@@ -192,7 +185,11 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
 
   // 즐겨찾기 보기: 별을 꺼서 즐겨찾기가 아니게 된 책은 바로 목록에서 뺀다. 모델이 서버에서 한 번 받아오기 전에는
   // 모든 책이 '꺼짐'으로 보이므로 그때는 건드리지 않는다.
-  const favoritesVersion = useSyncExternalStore(favoritesModel.subscribe, favoritesModel.getVersion, favoritesModel.getVersion);
+  const favoritesVersion = useSyncExternalStore(
+    favorites ? favoritesModel.subscribe : skipFavoritesSubscription,
+    favorites ? favoritesModel.getVersion : emptyFavoritesSnapshot,
+    emptyFavoritesSnapshot,
+  );
   useEffect(() => {
     if (!favorites || !favoritesModel.isLoaded()) return;
     setBooks((prev) => {
@@ -524,11 +521,11 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           </Box>
           {libraryView === 'list' && <PdfListHeader />}
           </LibraryFixedControls>
-          <LibraryBookCollection view={libraryView} listTestId={recent ? 'recent-book-list' : undefined}>
-            {renderedBooks.map((book) => {
+          <LibraryBookCollection view={libraryView} listTestId={recent ? 'recent-book-list' : undefined} resetKey={pathname} items={books}
+            renderItem={(book, index) => {
               const identity = bookIdentity(book);
               const autoTagging = locks.isAutoTagging(identity);
-              return <LibraryBookItem key={rowKey(book)} view={libraryView}
+              return <LibraryBookItem key={keys[index]} view={libraryView}
                 folder={book.folder} filename={book.filename} driveFileId={book.driveFileId}
                 size={book.size} modifiedAt={book.modified_at} clipCount={book.clipCount} clipCountRevision={book.clipCountRevision}
                 serverCover={serverThumbnails} tags={bookTags[identity] ?? []} tagColors={tagColors} tagIcons={tagIcons}
@@ -542,9 +539,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
                 onManageTags={(folder, filename) => openTagDialog(folder, filename, book.driveFileId)}
                 onEditMetadata={bookMetadataEnabled ? () => void openDocumentMetadata(book) : undefined}
               />;
-            })}
-          </LibraryBookCollection>
-          <ListMountProgress done={listFullyMounted} sentinelRef={listSentinelRef} rendered={renderedBooks.length} total={books.length} />
+            }} />
           </>
         )}
       </Box>

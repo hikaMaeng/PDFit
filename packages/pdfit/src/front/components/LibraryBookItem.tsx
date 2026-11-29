@@ -1,10 +1,8 @@
-import { memo, type ReactNode } from 'react';
-import { Box, List } from '@mui/material';
+import { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import type { BookClipCount } from '../../common/protocol/bookmarks/index.js';
 import type { TagIconName } from '../../shared/tagDetails.js';
 import { foldersApi } from '../api/folders.js';
 import type { BookThumbnailProps } from './BookThumbnail.js';
-import { cardPropsEqual } from './cardPropsEqual.js';
 import PdfCoverItem from './PdfCoverItem.js';
 import PdfListItem from './PdfListItem.js';
 
@@ -30,7 +28,7 @@ export type LibraryBookProps = BookThumbnailProps & Partial<BookClipCount> & {
 
 type Props = Omit<LibraryBookProps, 'url' | 'thumbnailUrl'> & { view: LibraryView; coverVersion?: number };
 
-function LibraryBookItem({ view, coverVersion, ...book }: Props) {
+function LibraryBookSurface({ view, coverVersion, ...book }: Props) {
   const { folder, filename, driveFileId, serverCover, modifiedAt, size } = book;
   const url = foldersApi.fileUrl(folder, filename, driveFileId);
   let thumbnailUrl = serverCover && !driveFileId
@@ -43,11 +41,41 @@ function LibraryBookItem({ view, coverVersion, ...book }: Props) {
   return <Item {...book} url={url} thumbnailUrl={thumbnailUrl} />;
 }
 
-export default memo(LibraryBookItem, cardPropsEqual);
+const MemoizedLibraryBook = memo(LibraryBookSurface, (before, after) => {
+  const keys = Object.keys(after) as (keyof Props)[];
+  if (keys.length !== Object.keys(before).length) return false;
+  for (const key of keys) {
+    if (Object.is(before[key], after[key])) continue;
+    if (key === 'tags' && before.tags.length === after.tags.length && before.tags.every((tag, index) => tag === after.tags[index])) continue;
+    if ((key === 'tagColors' || key === 'tagIcons') && after.tags.every((tag) => before[key][tag] === after[key][tag])) continue;
+    return false;
+  }
+  return true;
+});
 
-export function LibraryBookCollection({ view, listTestId, children }: { view: LibraryView; listTestId?: string; children: ReactNode }) {
-  if (view === 'list') return <List disablePadding data-testid={listTestId}>{children}</List>;
-  return <Box data-testid="pdf-cover-grid" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 2, px: 1, py: 1.5 }}>
-    {children}
-  </Box>;
+type BookActions = Pick<Props, 'onTagDelete' | 'onManageTags' | 'onAutoTag' | 'onEditMetadata' | 'onMove' | 'onDelete' | 'onOpenFolder' | 'onCoverVisible'>;
+
+export default function LibraryBookItem(props: Props) {
+  const committed = useRef(props);
+  useLayoutEffect(() => { committed.current = props; }, [props]);
+  // Keep handlers current even when this card's presentation has not changed.
+  const actions = useMemo<Required<BookActions>>(() => ({
+    onTagDelete: (...args) => committed.current.onTagDelete?.(...args),
+    onManageTags: (...args) => committed.current.onManageTags?.(...args),
+    onAutoTag: (...args) => committed.current.onAutoTag?.(...args),
+    onEditMetadata: (...args) => committed.current.onEditMetadata?.(...args),
+    onMove: (...args) => committed.current.onMove?.(...args),
+    onDelete: (...args) => committed.current.onDelete?.(...args),
+    onOpenFolder: (...args) => committed.current.onOpenFolder?.(...args),
+    onCoverVisible: (...args) => committed.current.onCoverVisible?.(...args),
+  }), []);
+  return <MemoizedLibraryBook {...props}
+    onTagDelete={props.onTagDelete && actions.onTagDelete}
+    onManageTags={props.onManageTags && actions.onManageTags}
+    onAutoTag={props.onAutoTag && actions.onAutoTag}
+    onEditMetadata={props.onEditMetadata && actions.onEditMetadata}
+    onMove={props.onMove && actions.onMove}
+    onDelete={props.onDelete && actions.onDelete}
+    onOpenFolder={props.onOpenFolder && actions.onOpenFolder}
+    onCoverVisible={props.onCoverVisible && actions.onCoverVisible} />;
 }

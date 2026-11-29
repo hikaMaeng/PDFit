@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useSyncExternalStore } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import {
   Alert, AlertTitle, Box, Button, CircularProgress, IconButton, LinearProgress,
   List, ListItem, ListItemButton, ListItemText, Paper, TextField, Typography,
@@ -6,7 +6,7 @@ import {
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
-import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH } from '../../../common/protocol/outlines/index.js';
+import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
 import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -35,7 +35,7 @@ type Props = {
   onClose: () => void;
 };
 
-export default function PdfOutlineDialog({ id, bookKey, open, readOutline, storage, pageCount, currentPage, onSelectPage, onClose }: Props) {
+const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, readOutline, storage, pageCount, currentPage, onSelectPage, onClose }: Props) {
   const { t } = usePdfitI18n();
   const editorId = useId();
   const titleId = useId();
@@ -46,6 +46,11 @@ export default function PdfOutlineDialog({ id, bookKey, open, readOutline, stora
   const model = getOutlineModel(readOutline, storage);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { result, canSave, draft, error, mode, pending } = model;
+  const chapterStarts = useMemo(() => {
+    if (!open || result?.status !== 'ok' || mode !== 'view') return [];
+    return result.entries.filter((entry): entry is BookOutlineEntry & { page: number } => entry.page !== null)
+      .sort((left, right) => left.page - right.page);
+  }, [mode, open, result]);
   const loading = pending === 'load' || !result;
   const changing = pending === 'change';
   const setPageLabel = canSave && currentPage >= 1 && currentPage <= pageCount
@@ -72,16 +77,17 @@ export default function PdfOutlineDialog({ id, bookKey, open, readOutline, stora
     onClose();
   };
 
-  // The current chapter is the last entry that starts at or before the current page.
-  let currentKey: string | null = null;
-  if (result?.status === 'ok' && mode === 'view') {
-    let best = 0;
-    for (const entry of result.entries) {
-      if (entry.page !== null && entry.page <= currentPage && entry.page >= best) { best = entry.page; currentKey = entry.key; }
-    }
-  }
-
   if (!open) return null;
+
+  // Equal starts keep the original outline order, so the last one remains the current chapter.
+  let firstAfterPage = 0;
+  let end = chapterStarts.length;
+  while (firstAfterPage < end) {
+    const middle = Math.floor((firstAfterPage + end) / 2);
+    if (chapterStarts[middle].page <= currentPage) firstAfterPage = middle + 1;
+    else end = middle;
+  }
+  const currentKey = chapterStarts[firstAfterPage - 1]?.key ?? null;
 
   return <Paper ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
     elevation={16}
@@ -125,7 +131,7 @@ export default function PdfOutlineDialog({ id, bookKey, open, readOutline, stora
             {draft.map(({ id, entry }, index) => (
               <Box key={id} data-testid="pdf-outline-edit-row" sx={{
                 display: 'grid', gridTemplateColumns: { xs: '1fr 1fr auto', sm: 'minmax(0, 1fr) 6rem 5rem auto' },
-                alignItems: 'center', gap: 1, mb: 2,
+                alignItems: 'center', gap: 1, mb: 2, contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 84px',
               }}>
                 <TextField name={`title-${id}`} label={t(RSC.VIEWER_OUTLINE_ENTRY_TITLE_LABEL)} size="small" required
                   defaultValue={entry?.title ?? ''} inputProps={{ maxLength: BOOK_OUTLINE_MAX_TITLE_LENGTH }}
@@ -165,7 +171,7 @@ export default function PdfOutlineDialog({ id, bookKey, open, readOutline, stora
           {result.entries.map((entry) => {
             const current = entry.key === currentKey;
             const { page } = entry;
-            return <ListItem key={entry.key} disablePadding sx={{ paddingInlineEnd: setPageLabel ? 1 : 0 }}>
+            return <ListItem key={entry.key} disablePadding sx={{ paddingInlineEnd: setPageLabel ? 1 : 0, contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 34px' }}>
               <ListItemButton
                 component="button"
                 type="button"
@@ -212,4 +218,6 @@ export default function PdfOutlineDialog({ id, bookKey, open, readOutline, stora
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper>;
-}
+});
+
+export default PdfOutlineDialog;

@@ -1,7 +1,7 @@
 import type { TagIconName } from '../../shared/tagDetails.js';
 import { compareUnicode } from '../../shared/unicodeOrder.js';
 import FolderDestinationPicker from '../components/FolderDestinationPicker';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Box, Typography, IconButton, Tooltip, Button, CircularProgress, Alert, LinearProgress, Dialog, DialogTitle, DialogContent, DialogActions, ToggleButton, ToggleButtonGroup, TextField, useTheme, InputAdornment, } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
@@ -21,11 +21,10 @@ import GridViewIcon from '@mui/icons-material/GridView';
 import { foldersApi, FolderInfo, type PdfInfo } from '../api/folders';
 import { prepareDroppedPdfFile } from '../upload/resumableUpload';
 import { tagsApi } from '../api/tags';
-import LibraryBookItem, { LibraryBookCollection } from '../components/LibraryBookItem.js';
+import LibraryBookItem from '../components/LibraryBookItem.js';
+import LibraryBookCollection, { libraryRowKeys } from '../components/LibraryBookCollection.js';
 import PdfListHeader from '../components/PdfListHeader';
 import LibraryFixedControls from '../components/LibraryFixedControls';
-import ListMountProgress from '../components/ListMountProgress';
-import { useProgressiveItems } from '../components/useProgressiveItems.js';
 import BookMetadataDialog, { type BookMetadataTarget } from '../components/BookMetadataDialog';
 import { queueAutomaticCoverLookup } from '../api/bookMetadata';
 import { fileIdentity, folderLibraryModel } from '../model/folderLibraryModel';
@@ -42,6 +41,7 @@ import TagChip from '../components/TagChip';
 import HashTagIcon from '../components/HashTagIcon';
 import { useTagMutationLocks } from '../components/useTagMutationLocks';
 import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
+const folderBookIdentity = (file: PdfInfo) => fileIdentity(file.name, file.driveFileId);
 function normalizePdfSearch(value: string): string { return value.normalize('NFC').toLocaleLowerCase().replace(/\s+/g, ' ').trim(); }
 function DisplayText({ value }: {
     value: string;
@@ -115,20 +115,18 @@ function FolderPage({ folderName: requestedFolderName }: {
     const [libraryView, setLibraryView] = useState<'list' | 'covers'>(() => window.localStorage.getItem('pdfit.library.view') === 'covers' ? 'covers' : 'list');
     const [metadataTarget, setMetadataTarget] = useState<BookMetadataTarget | null>(null);
     const [coverVersions, setCoverVersions] = useState<Record<string, number>>({});
-    const rowKeys = new Map<PdfInfo, string>();
-    const identityOccurrences = new Map<string, number>();
-    for (const file of files) {
-        const identity = fileIdentity(file.name, file.driveFileId);
-        const occurrence = identityOccurrences.get(identity) ?? 0;
-        identityOccurrences.set(identity, occurrence + 1);
-        rowKeys.set(file, `${identity}\u0000${occurrence}`);
-    }
-    const rowKey = (file: PdfInfo) => rowKeys.get(file) ?? fileIdentity(file.name, file.driveFileId);
     const normalizedPdfSearch = normalizePdfSearch(pdfSearch);
-    const searchTerms = normalizedPdfSearch.split(' ').filter(Boolean);
-    const visibleFiles = (normalizedPdfSearch ? files.filter((file) => { const identity = fileIdentity(file.name, file.driveFileId); const tags = fileTags[identity] ?? fileTags[file.name] ?? []; const searchable = normalizePdfSearch(`${file.name} ${tags.join(' ')}`); return searchTerms.every((term) => searchable.includes(term)); }) : files).slice().sort((a, b) => compareUnicode(a.name, b.name));
-    // 큰 폴더는 한 번에 다 그리지 않고 위에서부터 조금씩 붙인다(메인 스레드 블로킹 방지).
-    const { rendered: renderedFiles, done: listFullyMounted, sentinelRef: listSentinelRef } = useProgressiveItems(visibleFiles, `${folderName}\u0000${libraryView}\u0000${normalizedPdfSearch}`);
+    const sortedFiles = useMemo(() => [...files].sort((left, right) => compareUnicode(left.name, right.name)), [files]);
+    const visibleFiles = useMemo(() => {
+        if (!normalizedPdfSearch) return sortedFiles;
+        const terms = normalizedPdfSearch.split(' ');
+        return sortedFiles.filter((file) => {
+            const tags = fileTags[folderBookIdentity(file)] ?? fileTags[file.name] ?? [];
+            const searchable = normalizePdfSearch(`${file.name} ${tags.join(' ')}`);
+            return terms.every((term) => searchable.includes(term));
+        });
+    }, [fileTags, normalizedPdfSearch, sortedFiles]);
+    const keys = useMemo(() => libraryRowKeys(visibleFiles, folderBookIdentity), [visibleFiles]);
     useEffect(() => { setPdfSearch(''); setSearchOpen(false); }, [folderName]);
     useEffect(() => {
         let active = true;
@@ -447,8 +445,17 @@ function FolderPage({ folderName: requestedFolderName }: {
             locks.end('ai', bookKey);
         }
     };
-    const folderTagRelations = files.flatMap((file) => (fileTags[fileIdentity(file.name, file.driveFileId)] ?? fileTags[file.name] ?? []).map((tag) => ({ filename: file.name, driveFileId: file.driveFileId, tag, })));
-    const taggedBookCount = new Set(folderTagRelations.map((relation) => fileIdentity(relation.filename, relation.driveFileId))).size;
+    const { folderTagRelations, taggedBookCount } = useMemo(() => {
+        const relations: { filename: string; driveFileId?: string; tag: string }[] = [];
+        const taggedBooks = new Set<string>();
+        for (const file of files) {
+            const identity = folderBookIdentity(file);
+            const tags = fileTags[identity] ?? fileTags[file.name] ?? [];
+            if (tags.length > 0) taggedBooks.add(identity);
+            for (const tag of tags) relations.push({ filename: file.name, driveFileId: file.driveFileId, tag });
+        }
+        return { folderTagRelations: relations, taggedBookCount: taggedBooks.size };
+    }, [files, fileTags]);
     const handleClearFolderTags = async () => {
         if (folderMutation || locks.anyBusy || folderTagRelations.length === 0)
             return;
@@ -583,12 +590,11 @@ function FolderPage({ folderName: requestedFolderName }: {
         {t('clearPdfSearch')}
         </Button>
         </Box>) : (<>
-        <LibraryBookCollection view={libraryView}>
-            {renderedFiles.map((file) => {
-                const identity = rowKey(file);
+        <LibraryBookCollection view={libraryView} resetKey={folderName} items={visibleFiles}
+            renderItem={(file, index) => {
                 const actionKey = file.driveFileId ?? file.name;
                 const autoTagging = locks.isAutoTagging(actionKey);
-                return <LibraryBookItem key={identity} view={libraryView}
+                return <LibraryBookItem key={keys[index]} view={libraryView}
                     folder={folderName} filename={file.name} driveFileId={file.driveFileId}
                     size={file.size} modifiedAt={file.modifiedAt} clipCount={file.clipCount} clipCountRevision={file.clipCountRevision}
                     serverCover={serverThumbnails} coverVersion={file.driveFileId ? coverVersions[file.driveFileId] : undefined}
@@ -604,9 +610,7 @@ function FolderPage({ folderName: requestedFolderName }: {
                     onMove={(folder, filename) => void openMoveDialog(folder, filename, file.driveFileId)}
                     onDelete={(folder, filename) => handleDelete(folder, filename, file.driveFileId)}
                 />;
-            })}
-        </LibraryBookCollection>
-        <ListMountProgress done={listFullyMounted} sentinelRef={listSentinelRef} rendered={renderedFiles.length} total={visibleFiles.length} />
+            }} />
         </>)}
     </Box>
     <BookMetadataDialog target={metadataTarget} onClose={() => setMetadataTarget(null)} onCoverChanged={(driveFileId) => setCoverVersions((current) => ({ ...current, [driveFileId]: Date.now() }))} canUseAiResearch={bookResearchAccess?.() ?? false} onUpgrade={() => { setMetadataTarget(null); navigate('/pricing'); }}/>

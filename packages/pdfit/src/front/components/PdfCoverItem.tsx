@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Button, IconButton, ThemeProvider, Tooltip, Typography, createTheme } from '@mui/material';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
@@ -28,13 +28,13 @@ function formatBytes(bytes?: number): string {
 
 // Two lines of 1.35em text plus the vertical padding; the overlay keeps this height even for one-line titles.
 const TITLE_BAND_MIN_HEIGHT = 'calc(2.7em + 12px)';
+const OVERLAY_THEME = createTheme({ palette: { mode: 'dark' } });
 const OVERLAY_TEXT_SX = { color: 'rgba(255,255,255,.86)', fontSize: '.75rem', lineHeight: 1.4 } as const;
 
 export default function PdfCoverItem(props: LibraryBookProps) {
   const { language, t } = usePdfitI18n();
   const navigate = useNavigate();
   // Tag colors are chosen per theme mode; the overlay is always dark, so its tags use the dark palette.
-  const overlayTheme = useMemo(() => createTheme({ palette: { mode: 'dark' } }), []);
   const pending = isPendingUploadDriveFileId(props.driveFileId);
   const [infoPinned, setInfoPinned] = useState(false);
   const [infoRequested, setInfoRequested] = useState(false);
@@ -65,7 +65,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
   const requestInfo = () => setInfoRequested(true);
   const dragPayload = { folder: props.folder, filename: props.filename, driveFileId: props.driveFileId };
 
-  return <Box component="article" data-testid="pdf-cover-card" sx={{ position: 'relative', display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden', border: '1px solid', borderColor: 'divider', borderRadius: 1.5, bgcolor: 'background.paper', boxShadow: '0 8px 20px rgba(0,0,0,.10)', transition: 'transform 160ms ease, border-color 160ms ease', '&:hover': { transform: 'translateY(-2px)', borderColor: 'primary.light' } }}>
+  return <Box component="article" role="listitem" data-testid="pdf-cover-card" sx={{ position: 'relative', display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden', border: '1px solid', borderColor: 'divider', borderRadius: 1.5, bgcolor: 'background.paper', boxShadow: '0 8px 20px rgba(0,0,0,.10)', transition: 'transform 160ms ease, border-color 160ms ease', '&:hover': { transform: 'translateY(-2px)', borderColor: 'primary.light' } }}>
     <Box
       data-testid="pdf-cover-media"
       data-info-open={infoPinned ? 'true' : 'false'}
@@ -89,7 +89,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
       </Box>
       {/* Overlay layer: the info panel fills what the title band leaves; both sit on top of the thumbnail. */}
       <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', pointerEvents: 'none' }}>
-        <ThemeProvider theme={overlayTheme}>
+        <ThemeProvider theme={OVERLAY_THEME}>
           <Box
             id={infoId}
             data-cover-info

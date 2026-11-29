@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Link, List, ListItem, Typography } from '@mui/material';
 import type { ContentSearchHit, ContentSearchResult, ContentSearchScope } from '../../common/protocol/search/index.js';
 import { searchApi } from '../api/search.js';
@@ -39,8 +39,20 @@ export default function ContentSearchResults({ scope, query }: { scope: ContentS
     {result.hasMore && <Typography color="text.secondary" variant="body2" sx={{ px: 2, pt: 1 }}>
       {t('searchContentLimited', { count: result.hits.length })}
     </Typography>}
+    <ContentResultsList hits={result.hits} clipScope={clipScope} openClip={setClip} />
+    {clip && <BookClipsDialog book={clip} initialClipId={clip.id} onClose={() => setClip(null)} />}
+  </>;
+}
+
+const ContentResultsList = memo(function ContentResultsList({ hits, clipScope, openClip }: {
+  hits: ContentSearchHit[];
+  clipScope: boolean;
+  openClip: (hit: ContentSearchHit) => void;
+}) {
+  const { t } = usePdfitI18n();
+  return (
     <List data-testid="content-search-results" disablePadding>
-      {result.hits.map((hit) => <ListItem divider key={JSON.stringify([hit.folder, hit.filename, hit.id])} sx={{ alignItems: 'flex-start', gap: 1 }}>
+      {hits.map((hit) => <ListItem divider key={JSON.stringify([hit.folder, hit.filename, hit.id])} sx={{ alignItems: 'flex-start', gap: 1 }}>
         <Box sx={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
           <Link href={viewerUrl(hit)} fontWeight={700} onClick={(event) => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -52,9 +64,8 @@ export default function ContentSearchResults({ scope, query }: { scope: ContentS
           </Typography>
           <Typography variant="body2" sx={{ mt: 0.5 }}>{hit.snippet}</Typography>
         </Box>
-        {clipScope && <Button size="small" onClick={() => setClip(hit)}>{t('searchOpenClip')}</Button>}
+        {clipScope && <Button size="small" onClick={() => openClip(hit)}>{t('searchOpenClip')}</Button>}
       </ListItem>)}
     </List>
-    {clip && <BookClipsDialog book={clip} initialClipId={clip.id} onClose={() => setClip(null)} />}
-  </>;
-}
+  );
+});

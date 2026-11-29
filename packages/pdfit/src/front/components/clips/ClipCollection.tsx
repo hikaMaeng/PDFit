@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { Alert, Box, CircularProgress, Tab, Tabs, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
@@ -26,7 +26,8 @@ export default function ClipCollection({ book, initialClipId }: { book?: ClipBoo
   const [previewId, setPreviewId] = useState<string | null>(initialClipId ?? null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const previewTitleId = useId();
-  const preview = bookmarks.find((record) => record.id === previewId);
+  const preview = previewId === null ? undefined : model.getById(previewId);
+  const open = useCallback((record: BookmarkRecord) => setPreviewId(record.id), []);
 
   const sorted = useMemo(() => [...bookmarks].sort((left, right) =>
     (book && sort === 'page' ? left.pageIndex - right.pageIndex : 0)
@@ -42,24 +43,31 @@ export default function ClipCollection({ book, initialClipId }: { book?: ClipBoo
       if (group) group.push(record);
       else groups.set(key, [record]);
     }
-    return [...groups.values()];
+    return [...groups];
   }, [book, sorted, tab]);
 
-  const remove = (record: BookmarkRecord) => {
+  const remove = useCallback((record: BookmarkRecord) => {
     setDeleteError(null);
-    if (previewId === record.id) setPreviewId(null);
+    setPreviewId((current) => current === record.id ? null : current);
     deleteBookmarkOptimistically(record, {
       upsert: (restored) => model.upsert(restored),
       remove: (id) => model.remove(id),
       failed: setDeleteError,
     });
-  };
+  }, [model]);
 
-  const gallery = (items: BookmarkRecord[]) => (
+  const gallery = useCallback((items: BookmarkRecord[]) => (
     <Box data-testid="clip-gallery" sx={{ display: 'grid', gridTemplateColumns: book ? 'repeat(auto-fill, minmax(min(100%, 140px), 1fr))' : 'repeat(auto-fill, minmax(min(100%, 180px), 1fr))', gap: 1.25 }}>
-      {items.map((item) => <ClipCard key={item.id} bookmark={item} onOpen={() => setPreviewId(item.id)} onDelete={remove} />)}
+      {items.map((item) => <ClipCard key={item.id} bookmark={item} onOpen={open} onDelete={remove} />)}
     </Box>
-  );
+  ), [book, open, remove]);
+
+  const groupedGallery = useMemo(() => book || tab === 'recent' ? gallery(sorted) : <Box sx={{ display: 'grid', gap: 3 }}>
+    {byBook.map(([key, group]) => <Box key={key}>
+      <ClipBookGroup record={group[0]} count={group.length} />
+      {gallery(group)}
+    </Box>)}
+  </Box>, [book, byBook, gallery, sorted, tab]);
 
   return <Box data-testid={book ? undefined : 'bookmark-library-page'} sx={{ py: 0.5 }}>
     {book ? <ToggleButtonGroup size="small" exclusive value={sort} onChange={(_, value: typeof sort | null) => { if (value) setSort(value); }} aria-label={t('clipSort')} sx={{ mb: 1.5 }}>
@@ -84,15 +92,10 @@ export default function ClipCollection({ book, initialClipId }: { book?: ClipBoo
       <Typography color="text.secondary">{t(book ? 'clipBookEmpty' : 'noBookmarks')}</Typography>
       <Typography variant="body2" color="text.disabled" sx={{ mt: 0.5 }}>{t('bookmarkEmptyGuide')}</Typography>
     </Box> : null}
-    {book || tab === 'recent' ? gallery(sorted) : <Box sx={{ display: 'grid', gap: 3 }}>
-      {byBook.map((group) => <Box key={group[0].id}>
-        <ClipBookGroup record={group[0]} count={group.length} />
-        {gallery(group)}
-      </Box>)}
-    </Box>}
+    {groupedGallery}
     {preview && <ClipDetailDialog key={preview.id} titleId={previewTitleId} record={preview} book={book} onClose={() => setPreviewId(null)} onDelete={() => remove(preview)}
       onSaved={(record) => {
-        if (model.getAll().some((current) => current.id === record.id)) {
+        if (model.getById(record.id)) {
           publishBookmarkChange({ folder: record.folder, filename: record.filename, kind: 'updated', record });
         }
       }} refresh={refresh} />}

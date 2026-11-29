@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
 import { listAllBookmarks, listBookmarks } from '../../api/bookmarks.js';
 import { subscribeBookmarkChanges } from '../../model/bookmarkEvents.js';
 import { BookmarkModel, bookmarkLibraryModel } from '../../model/bookmarkModel.js';
@@ -37,23 +38,48 @@ export function useClipCollection(book?: ClipBook) {
     return () => { active = false; unsubscribe(); };
   }, [model, folder, filename, refresh, t]);
 
-  const hasPendingOcr = bookmarks.some((record) => record.ocr?.status === 'pending');
+  const hasPendingOcr = useMemo(() => bookmarks.some((record) => record.ocr?.status === 'pending'), [bookmarks]);
   useEffect(() => {
     if (!hasPendingOcr) return;
-    // The server reads a clip asynchronously. Poll the current scope for up to five minutes.
+    // The server reads clips asynchronously. Only query books with pending work.
+    const poll = () => {
+      if (filename !== undefined) return refresh();
+      return model.refresh(async () => {
+        const scopeOf = (record: ClipBook) => JSON.stringify([record.folder, record.filename]);
+        const pendingBooks = new Map(model.getAll().filter((record) => record.ocr?.status === 'pending')
+          .map((record) => [scopeOf(record), record] as const));
+        const scopes = await Promise.allSettled([...pendingBooks].map(async ([key, record]) => ({
+          key, records: await listBookmarks(record.folder, record.filename),
+        })));
+        const refreshed = new Set<string>();
+        const updates = new Map<string, BookmarkRecord>();
+        for (const scope of scopes) {
+          if (scope.status !== 'fulfilled') continue;
+          refreshed.add(scope.value.key);
+          for (const record of scope.value.records) updates.set(record.id, record);
+        }
+        const next = model.getAll().flatMap((record) => {
+          if (record.id.startsWith('pending-bookmark-') || !refreshed.has(scopeOf(record))) return [record];
+          const update = updates.get(record.id);
+          updates.delete(record.id);
+          return update ? [update] : [];
+        });
+        return [...next, ...updates.values()];
+      });
+    };
     let active = true;
     let timer: number;
     const deadline = Date.now() + 300_000;
     const schedule = () => {
       if (!active || Date.now() >= deadline) return;
       timer = window.setTimeout(async () => {
-        await refresh().catch(() => undefined);
+        if (!document.hidden) await poll().catch(() => undefined);
         schedule();
       }, 5_000);
     };
     schedule();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [hasPendingOcr, refresh]);
+  }, [filename, hasPendingOcr, model, refresh]);
 
   return { bookmarks, loading, error, refresh, model };
 }

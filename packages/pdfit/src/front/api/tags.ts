@@ -19,7 +19,7 @@ export interface AutomaticTagResult {
   addedTags: string[];
   removedTags: string[];
 }
-import { deleteAllCachedTags, deleteCachedFolderTags, deleteCachedTag, listCachedBooksByTag, listCachedTagIndex, listCachedUntaggedBooks, listCachedBookTags, listCachedFolderTags, listCachedTagSummaries, mutateCachedTag, pdfitMetadataScope, restoreCachedTag, updateCachedTagColor } from '../cache/metadataCache.js';
+import { countCachedUntaggedBooks, deleteAllCachedTags, deleteCachedFolderTags, deleteCachedTag, listCachedBooksByTag, listCachedTagIndex, listCachedUntaggedBooks, listCachedBookTags, listCachedFolderTags, listCachedTagSummaries, mutateCachedTag, pdfitMetadataScope, restoreCachedTag, updateCachedTagColor } from '../cache/metadataCache.js';
 import { requestWithMetadataOutbox } from '../cache/metadataOutbox.js';
 import { recentTagsForScope } from '../model/recentTags.js';
 
@@ -86,8 +86,8 @@ export const tagsApi = {
 
   /** 태그가 하나도 없는 PDF 수(사이드바 배지) */
   countUntaggedBooks: async () => {
-    const cached = await listCachedUntaggedBooks();
-    if (cached) return cached.length;
+    const cached = await countCachedUntaggedBooks();
+    if (cached !== null) return cached;
     const { count } = await request<{ count: number }>('/tags/untagged-count');
     return Number.isFinite(count) ? count : 0;
   },

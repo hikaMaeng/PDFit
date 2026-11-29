@@ -25,7 +25,10 @@ export function usePdfAnnotations(documentId: string) {
     try {
       await Promise.all([
         ...next.filter((annotation) => !previousById.has(annotation.id)).map(createAnnotation),
-        ...next.filter((annotation) => previousById.has(annotation.id) && JSON.stringify(previousById.get(annotation.id)) !== JSON.stringify(annotation)).map(updateAnnotation),
+        ...next.filter((annotation) => {
+          const previousAnnotation = previousById.get(annotation.id);
+          return previousAnnotation && previousAnnotation !== annotation && JSON.stringify(previousAnnotation) !== JSON.stringify(annotation);
+        }).map(updateAnnotation),
         ...previous.filter((annotation) => !nextById.has(annotation.id)).map((annotation) => deleteAnnotation(annotation.id)),
       ]);
       retryRef.current = null;
@@ -104,7 +107,6 @@ export function usePdfAnnotations(documentId: string) {
     annotations: history.annotations,
     canUndo: history.canUndo,
     canRedo: history.canRedo,
-    preview: history.preview,
     commit,
     undo,
     redo,

@@ -60,6 +60,11 @@ export const tagFoldersModel = {
     try {
       const rows = await tagFoldersApi.list();
       if (serial !== loadSerial) return;
+      if (available && loaded && rows.length === folders.length && rows.every((row, index) => {
+        const current = folders[index];
+        return row.id === current.id && row.name === current.name && row.color === current.color
+          && row.tags.length === current.tags.length && row.tags.every((tag, position) => tag === current.tags[position]);
+      })) return;
       available = true;
       loaded = true;
       replace(rows);

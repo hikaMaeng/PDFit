@@ -1,4 +1,4 @@
-import { memo, useId, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
@@ -19,6 +19,45 @@ function scanNotice(job: OcrScanJob | null, requestFailed: boolean, t: PdfitI18n
   return null;
 }
 
+const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, title, onSelectPage }: {
+  pageCount: number;
+  pages: ReadonlySet<number> | null;
+  title: string;
+  onSelectPage: (page: number) => void;
+}) {
+  const { t } = usePdfitI18n();
+  const saved = t(scanKeys.saved);
+  const unsaved = t(scanKeys.unsaved);
+  return <Box component="ul" role="list" aria-labelledby={title} sx={{
+    display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(30px, 1fr))', gap: '3px', listStyle: 'none', m: 0, p: 0,
+    fontSize: '10px', lineHeight: '14px', fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere',
+    '& > li': { contentVisibility: 'auto', containIntrinsicBlockSize: '18px' },
+  }}>
+    {Array.from({ length: pageCount }, (_, index) => {
+      const indexed = pages?.has(index);
+      const page = index + 1;
+      const action = t(scanKeys.goToPage, { page });
+      const label = indexed === undefined ? action : t(scanKeys.pageStatus, { page, status: indexed ? saved : unsaved });
+      return <li key={page}>
+        <ButtonBase aria-label={label} title={action} onClick={() => onSelectPage(page)} sx={{
+          ...statusStyle(indexed), width: '100%', borderRadius: 0.5, py: '1px',
+          font: 'inherit', fontVariantNumeric: 'inherit',
+          '&:hover, &.Mui-focusVisible': { borderColor: 'primary.main' },
+        }}>{page}</ButtonBase>
+      </li>;
+    })}
+  </Box>;
+});
+
+const statusStyle = (indexed: boolean | undefined) => ({
+  border: '1px solid', textAlign: 'center',
+  borderColor: indexed ? 'success.main' : 'divider',
+  bgcolor: (theme: import('@mui/material').Theme) => {
+    if (indexed === undefined) return 'transparent';
+    return indexed ? alpha(theme.palette.success.main, 0.16) : theme.palette.action.hover;
+  },
+} as const);
+
 function ScanPagesDialog({ pageCount, pages, failed, notice, failure, onRetry, onClose, onSelectPage }: {
   pageCount: number;
   pages: ReadonlySet<number> | null;
@@ -35,14 +74,6 @@ function ScanPagesDialog({ pageCount, pages, failed, notice, failure, onRetry, o
 
   const saved = t(scanKeys.saved);
   const unsaved = t(scanKeys.unsaved);
-  const statusStyle = (indexed: boolean | undefined) => ({
-    border: '1px solid', textAlign: 'center',
-    borderColor: indexed ? 'success.main' : 'divider',
-    bgcolor: (theme: import('@mui/material').Theme) => {
-      if (indexed === undefined) return 'transparent';
-      return indexed ? alpha(theme.palette.success.main, 0.16) : theme.palette.action.hover;
-    },
-  } as const);
   const status = t(scanKeys.status);
   const knownPages = failed ? null : pages;
   return <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby={title} PaperProps={{
@@ -73,24 +104,7 @@ function ScanPagesDialog({ pageCount, pages, failed, notice, failure, onRetry, o
         {t(scanKeys.requestFailed)}
       </Alert>}
       {!pages && !failed && <Typography role="status" variant="body2" sx={{ mb: 1 }}>{t('loading')}</Typography>}
-      <Box component="ul" role="list" aria-labelledby={title} sx={{
-        display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(30px, 1fr))', gap: '3px', listStyle: 'none', m: 0, p: 0,
-        fontSize: '10px', lineHeight: '14px', fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere',
-      }}>
-        {Array.from({ length: pageCount }, (_, index) => {
-          const indexed = knownPages?.has(index);
-          const page = index + 1;
-          const action = t(scanKeys.goToPage, { page });
-          const label = indexed === undefined ? action : t(scanKeys.pageStatus, { page, status: indexed ? saved : unsaved });
-          return <li key={page}>
-            <ButtonBase aria-label={label} title={action} onClick={() => onSelectPage(page)} sx={{
-              ...statusStyle(indexed), width: '100%', borderRadius: 0.5, py: '1px',
-              font: 'inherit', fontVariantNumeric: 'inherit',
-              '&:hover, &.Mui-focusVisible': { borderColor: 'primary.main' },
-            }}>{page}</ButtonBase>
-          </li>;
-        })}
-      </Box>
+      <ScanPageGrid pageCount={pageCount} pages={knownPages} title={title} onSelectPage={onSelectPage} />
     </DialogContent>
   </Dialog>;
 }
@@ -165,7 +179,9 @@ export const ScanControls = memo(function ScanControls({ folder, filename, pageC
   const progressLabel = notice ?? (cancelling ? t(scanKeys.cancelling) : activePages.length
     ? t(scanKeys.progress, { count: activeCount }) : waitingLabel);
   const progress = job && total && total >= job.startPage ? Math.floor(100 * job.processedPages / (total - job.startPage + 1)) : undefined;
-  const scannedPercent = model.scannedPercent(pageCount);
+  const savedPages = model.pages;
+  const scannedPercent = useMemo(() => model.scannedPercent(pageCount), [model, pageCount, savedPages]);
+  const selectScanPage = useCallback((page: number) => { setDialogOpen(false); onNavigateToPage(page); }, [onNavigateToPage]);
 
   return <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 0.25 }}>
     <Tooltip title={error ? notice : t(scanKeys.status)} arrow describeChild>
@@ -214,7 +230,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, pageC
     </Box>}
     {dialogOpen && <ScanPagesDialog pageCount={pageCount} pages={model.pages} failed={model.pagesFailed} onRetry={model.refreshPages}
       notice={notice ?? (active ? progressLabel : null)} failure={job?.failure} onClose={() => setDialogOpen(false)}
-      onSelectPage={(page) => { setDialogOpen(false); onNavigateToPage(page); }} />}
+      onSelectPage={selectScanPage} />}
     {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={job?.modelPages}
       notice={notice ?? (cancelling || !activePages.length ? progressLabel : null)} onClose={() => setActiveDialogOpen(false)} />}
   </Box>;

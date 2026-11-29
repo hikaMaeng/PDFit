@@ -1,5 +1,5 @@
 import { uiText } from '../i18n/uiText.js';
-import type { FolderInfo, PdfInfo } from '../api/folders.js';
+import type { PdfInfo } from '../api/folders.js';
 import { foldersApi } from '../api/folders.js';
 import { tagsApi } from '../api/tags.js';
 import { subscribeLibraryFileMutations } from './libraryMutationEvents.js';
@@ -21,11 +21,22 @@ export function fileIdentity(filename: string, driveFileId?: string): string {
 
 type Listener = () => void;
 
+function samePdf(left: PdfInfo, right: PdfInfo): boolean {
+  return left.name === right.name && left.size === right.size && left.modifiedAt === right.modifiedAt
+    && left.uploadedAt === right.uploadedAt && left.driveFileId === right.driveFileId
+    && left.clipCount === right.clipCount && left.clipCountRevision === right.clipCountRevision;
+}
+
+function sameTags(left: string[] | undefined, right: string[]): boolean {
+  return left?.length === right.length && right.every((tag, index) => tag === left[index]);
+}
+
 class FolderModel {
   private version = 0;
   private readonly listeners = new Set<Listener>();
   private filesRequest: Promise<void> | null = null;
   private tagsRequest: Promise<void> | null = null;
+  private fileRevision = 0;
   private tagRevision = 0;
 
   readonly state: FolderLibraryState = {
@@ -58,27 +69,29 @@ class FolderModel {
     if (!this.state.filesLoaded && !this.filesRequest) {
       this.filesRequest = this.loadFiles();
     }
-    if (this.state.filesLoaded && !this.state.tagsLoaded && !this.tagsRequest) {
+    if (this.state.filesLoaded && !this.state.error && !this.state.tagsLoaded && !this.tagsRequest) {
       this.tagsRequest = this.loadTags();
     }
     await this.filesRequest;
   }
 
   async refresh(): Promise<void> {
-    this.state.filesLoaded = false;
-    this.state.tagsLoaded = false;
-    this.state.error = null;
-    this.emit();
+    this.invalidateFiles();
+    if (this.filesRequest) await this.filesRequest;
     await this.ensure();
   }
 
   invalidateFiles(): void {
+    if (!this.state.filesLoaded && !this.filesRequest && !this.state.tagsLoaded && !this.tagsRequest) return;
+    this.fileRevision += 1;
+    this.tagRevision += 1;
     this.state.filesLoaded = false;
     this.state.tagsLoaded = false;
     this.emit();
   }
 
   invalidateTags(): void {
+    if (!this.state.tagsLoaded && !this.tagsRequest) return;
     this.tagRevision += 1;
     this.state.tagsLoaded = false;
     this.emit();
@@ -86,14 +99,31 @@ class FolderModel {
 
   removeFile(filename: string, driveFileId?: string): void {
     const identity = fileIdentity(filename, driveFileId);
-    this.state.files = this.state.files.filter((file) => fileIdentity(file.name, file.driveFileId) !== identity);
-    delete this.state.fileTags[identity];
+    const next = this.state.files.filter((file) => fileIdentity(file.name, file.driveFileId) !== identity);
+    const tagged = Object.prototype.hasOwnProperty.call(this.state.fileTags, identity);
+    if (next.length === this.state.files.length && !tagged) return;
+    if (next.length !== this.state.files.length) {
+      if (this.filesRequest) this.fileRevision += 1;
+      this.state.files = next;
+    }
+    if (tagged) {
+      if (this.tagsRequest) this.tagRevision += 1;
+      const tags = { ...this.state.fileTags };
+      delete tags[identity];
+      this.state.fileTags = tags;
+    }
     this.emit();
   }
 
   upsertFile(file: PdfInfo): void {
     const identity = fileIdentity(file.name, file.driveFileId);
-    this.state.files = [...this.state.files.filter((current) => fileIdentity(current.name, current.driveFileId) !== identity), file];
+    const index = this.state.files.findIndex((current) => fileIdentity(current.name, current.driveFileId) === identity);
+    if (index >= 0 && samePdf(this.state.files[index], file)) return;
+    if (this.filesRequest) this.fileRevision += 1;
+    const files = [...this.state.files];
+    if (index < 0) files.push(file);
+    else files[index] = file;
+    this.state.files = files;
     this.emit();
   }
 
@@ -102,9 +132,17 @@ class FolderModel {
     const oldIdentity = fileIdentity(filename, file.driveFileId);
     const newIdentity = fileIdentity(file.name, file.driveFileId);
     const tags = this.state.fileTags[oldIdentity] ?? this.state.fileTags[filename];
-    if (tags) this.state.fileTags[newIdentity] = tags;
-    if (oldIdentity !== newIdentity) delete this.state.fileTags[oldIdentity];
-    this.state.files = this.state.files.map((entry) => entry === previous ? { ...entry, ...file } : entry);
+    if (!previous && !tags) return;
+    if (tags && oldIdentity !== newIdentity) {
+      if (this.tagsRequest) this.tagRevision += 1;
+      const fileTags = { ...this.state.fileTags, [newIdentity]: tags };
+      delete fileTags[oldIdentity];
+      this.state.fileTags = fileTags;
+    }
+    if (previous) {
+      if (this.filesRequest) this.fileRevision += 1;
+      this.state.files = this.state.files.map((entry) => entry === previous ? { ...entry, ...file } : entry);
+    }
     this.emit();
   }
 
@@ -112,23 +150,39 @@ class FolderModel {
     const identity = fileIdentity(filename, driveFileId);
     const current = this.state.fileTags[identity] ?? [];
     if (current.includes(tag)) return;
-    this.state.fileTags[identity] = [...current, tag];
+    if (this.tagsRequest) this.tagRevision += 1;
+    this.state.fileTags = { ...this.state.fileTags, [identity]: [...current, tag] };
     this.emit();
   }
 
   removeTag(filename: string, tag: string, driveFileId?: string): void {
     const identity = fileIdentity(filename, driveFileId);
     const current = this.state.fileTags[identity] ?? [];
-    this.state.fileTags[identity] = current.filter((item) => item !== tag);
+    if (!current.includes(tag)) return;
+    if (this.tagsRequest) this.tagRevision += 1;
+    this.state.fileTags = { ...this.state.fileTags, [identity]: current.filter((item) => item !== tag) };
     this.emit();
   }
 
   private async loadFiles(): Promise<void> {
-    this.state.loading = !this.hasFileSnapshot;
-    this.state.error = null;
-    this.emit();
+    const revision = this.fileRevision;
+    const loading = !this.hasFileSnapshot;
+    if (this.state.loading !== loading || this.state.error !== null) {
+      this.state.loading = loading;
+      this.state.error = null;
+      this.emit();
+    }
     try {
-      this.state.files = await foldersApi.listFiles(this.folderName);
+      const files = await foldersApi.listFiles(this.folderName);
+      if (revision !== this.fileRevision) return;
+      const previous = this.state.files;
+      if (files.length !== previous.length || files.some((file, index) => !samePdf(previous[index], file))) {
+        const byId = new Map(previous.map((file) => [fileIdentity(file.name, file.driveFileId), file]));
+        this.state.files = files.map((file) => {
+          const current = byId.get(fileIdentity(file.name, file.driveFileId));
+          return current && samePdf(current, file) ? current : file;
+        });
+      }
       this.state.filesLoaded = true;
       this.hasFileSnapshot = true;
       this.state.loading = false;
@@ -137,26 +191,39 @@ class FolderModel {
         this.tagsRequest = this.loadTags();
       }
     } catch (error) {
+      if (revision !== this.fileRevision) return;
       this.state.loading = false;
       this.state.error = error instanceof Error ? error.message : uiText("로드 실패");
+      this.state.filesLoaded = true;
       this.emit();
     } finally {
       this.filesRequest = null;
+      if (revision !== this.fileRevision) this.emit();
     }
   }
 
   private async loadTags(): Promise<void> {
     const revision = this.tagRevision;
     try {
-      const [tagMap, folders] = await Promise.all([
+      const [tagMap, isRootFolder] = await Promise.all([
         tagsApi.listForFolder(this.folderName),
-        foldersApi.list(),
+        foldersApi.isRoot(this.folderName),
       ]);
       if (revision !== this.tagRevision) return;
-      this.state.fileTags = tagMap;
-      this.state.isRootFolder = folders.some((folder: FolderInfo) => folder.name === this.folderName && folder.isRoot);
+      const previous = this.state.fileTags;
+      const keys = Object.keys(tagMap);
+      if (keys.length !== Object.keys(previous).length || keys.some((key) => !sameTags(previous[key], tagMap[key]))) {
+        this.state.fileTags = Object.fromEntries(keys.map((key) => [
+          key,
+          sameTags(previous[key], tagMap[key]) ? previous[key] : tagMap[key],
+        ]));
+      }
+      this.state.isRootFolder = isRootFolder;
       this.state.tagsLoaded = true;
       this.emit();
+    } catch {
+      // Keep the current map and retry on the next explicit invalidation.
+      if (revision === this.tagRevision) this.state.tagsLoaded = true;
     } finally {
       this.tagsRequest = null;
       if (revision !== this.tagRevision) this.emit();

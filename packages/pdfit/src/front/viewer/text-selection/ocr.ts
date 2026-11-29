@@ -10,31 +10,46 @@ export class SelectionOcr {
   private readonly lifetime = new AbortController();
 
   async read(canvas: HTMLCanvasElement, pageWidth: number, pageHeight: number, signal: AbortSignal) {
-    const worker = await (this.worker ??= this.create().catch((error) => {
-      this.worker = undefined;
+    const taskSignal = AbortSignal.any([signal, this.lifetime.signal]);
+    taskSignal.throwIfAborted();
+    const generation = this.worker ??= this.create().catch((error) => {
+      if (this.worker === generation) this.worker = undefined;
       throw error;
-    }));
-    signal.throwIfAborted();
-    const { data } = await this.untilClosed(() => worker.recognize(canvas, {}, { blocks: true }));
-    signal.throwIfAborted();
-    return buildOcrRuns(data.blocks ?? [], pageWidth / canvas.width, pageHeight / canvas.height);
+    });
+    // Startup may be shared with the next page. Only terminate an executing recognition job.
+    const worker = await this.untilAborted(generation, taskSignal);
+    taskSignal.throwIfAborted();
+    const cancel = () => this.release(generation);
+    taskSignal.addEventListener('abort', cancel, { once: true });
+    try {
+      const { data } = await this.untilAborted(worker.recognize(canvas, {}, { blocks: true }), taskSignal);
+      taskSignal.throwIfAborted();
+      return buildOcrRuns(data.blocks ?? [], pageWidth / canvas.width, pageHeight / canvas.height);
+    } finally {
+      taskSignal.removeEventListener('abort', cancel);
+    }
   }
 
   dispose() {
     this.lifetime.abort();
-    void this.worker?.then((worker) => worker.terminate()).catch(() => {});
+    if (this.worker) this.release(this.worker);
   }
 
-  private async untilClosed<T>(work: () => Promise<T>) {
-    const signal = this.lifetime.signal;
+  private release(generation: Promise<Worker>) {
+    if (this.worker !== generation) return;
+    this.worker = undefined;
+    void generation.then((worker) => worker.terminate()).catch(() => {});
+  }
+
+  private async untilAborted<T>(work: Promise<T>, signal: AbortSignal) {
     signal.throwIfAborted();
     let abort = () => {};
-    const closed = new Promise<never>((_, reject) => {
+    const aborted = new Promise<never>((_, reject) => {
       abort = () => reject(signal.reason);
       signal.addEventListener('abort', abort, { once: true });
     });
     try {
-      return await Promise.race([closed, work()]);
+      return await Promise.race([aborted, work]);
     } finally {
       signal.removeEventListener('abort', abort);
     }

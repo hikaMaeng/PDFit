@@ -1,6 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, Link, List, ListItem, MenuItem, TextField, Typography } from '@mui/material';
-import { SEMANTIC_SCOPES, isSemanticScope, type SemanticScope } from '../../../common/protocol/embedding-search/index.js';
+import { SEMANTIC_SCOPES, isSemanticScope, type SemanticScope, type SemanticHit } from '../../../common/protocol/embedding-search/index.js';
 import BookClipsDialog from '../../components/clips/BookClipsDialog.js';
 import BookCommentsDialog from '../../components/book-comments/BookCommentsDialog.js';
 import { bookCommentsModel } from '../../components/book-comments/model.js';
@@ -27,8 +27,20 @@ export default function SemanticResults({ q, scope, selectScope }: { q: string; 
     {result?.status === 'indexing' && <Alert severity="info">{t(SEMANTIC.indexing)}</Alert>}
     {result?.status === 'unavailable' && <Alert severity="error">{t('searchContentFailed')}</Alert>}
     {result?.status === 'ready' && !result.hits.length && <Typography color="text.secondary">{t('searchContentEmpty')}</Typography>}
+    <SemanticResultsList hits={result?.hits} select={model.select} />
+    {selected?.scope === 'book-comment' && <BookCommentsDialog book={selected} onClose={() => { bookCommentsModel.close(); model.select(null); }} />}
+    {selected && selected.scope !== 'book-comment' && <BookClipsDialog book={selected} initialClipId={selected.id} onClose={() => model.select(null)} />}
+  </Box>;
+}
+
+const SemanticResultsList = memo(function SemanticResultsList({ hits, select }: {
+  hits: SemanticHit[] | undefined;
+  select: (hit: SemanticHit) => void;
+}) {
+  const { t } = usePdfitI18n();
+  return (
     <List data-testid="semantic-search-results" disablePadding>
-      {result?.hits.map((hit) => <ListItem divider key={`${hit.scope}:${hit.id}`} sx={{ gap: 1, alignItems: 'flex-start' }}>
+      {hits?.map((hit) => <ListItem divider key={`${hit.scope}:${hit.id}`} sx={{ gap: 1, alignItems: 'flex-start' }}>
         <Box sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
           <Link href={viewerUrl(hit)} fontWeight={700} onClick={(event) => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -42,12 +54,10 @@ export default function SemanticResults({ q, scope, selectScope }: { q: string; 
         </Box>
         {hit.scope === 'book-comment' && <Button size="small" onClick={() => {
           bookCommentsModel.open(hit, undefined, hit.id);
-          model.select(hit);
+          select(hit);
         }}>{t(SEMANTIC.openComment)}</Button>}
-        {(hit.scope === 'clip-ocr' || hit.scope === 'clip-memo') && <Button size="small" onClick={() => model.select(hit)}>{t('searchOpenClip')}</Button>}
+        {(hit.scope === 'clip-ocr' || hit.scope === 'clip-memo') && <Button size="small" onClick={() => select(hit)}>{t('searchOpenClip')}</Button>}
       </ListItem>)}
     </List>
-    {selected?.scope === 'book-comment' && <BookCommentsDialog book={selected} onClose={() => { bookCommentsModel.close(); model.select(null); }} />}
-    {selected && selected.scope !== 'book-comment' && <BookClipsDialog book={selected} initialClipId={selected.id} onClose={() => model.select(null)} />}
-  </Box>;
-}
+  );
+});

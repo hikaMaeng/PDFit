@@ -51,6 +51,7 @@ export const favoritesModel = {
       if (serial !== loadSerial) return;
       const next = new Set(rows.map((row) => keyOf(row.folder, row.filename)));
       for (const key of pending.keys()) { if (keys.has(key)) next.add(key); else next.delete(key); }
+      if (loaded && available && keys.size === next.size && [...next].every((key) => keys.has(key))) return;
       keys.clear();
       for (const key of next) keys.add(key);
       available = true;

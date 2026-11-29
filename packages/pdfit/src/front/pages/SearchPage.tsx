@@ -1,14 +1,13 @@
 import type { TagIconName } from '../../shared/tagDetails.js';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Chip, CircularProgress, Tab, Tabs, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import FindInPageOutlinedIcon from '@mui/icons-material/FindInPageOutlined';
 import GridViewIcon from '@mui/icons-material/GridView';
 import SearchIcon from '@mui/icons-material/Search';
 import ViewListIcon from '@mui/icons-material/ViewList';
-import ListMountProgress from '../components/ListMountProgress';
-import { useProgressiveItems } from '../components/useProgressiveItems';
-import LibraryBookItem, { LibraryBookCollection } from '../components/LibraryBookItem.js';
+import LibraryBookItem from '../components/LibraryBookItem.js';
+import LibraryBookCollection, { libraryRowKeys } from '../components/LibraryBookCollection.js';
 import PdfListHeader from '../components/PdfListHeader';
 import LibraryFixedControls from '../components/LibraryFixedControls';
 import { bookActionIdentity, useBookLibraryActions } from '../components/useBookLibraryActions';
@@ -21,8 +20,8 @@ import ContentSearchResults from './ContentSearchResults.js';
 import { isSemanticScope } from '../../common/protocol/embedding-search/index.js';
 import SemanticResults from './semantic-search/Results.js';
 import { SEMANTIC } from './semantic-search/resource.js';
+import { sameSnapshot } from '../model/sameSnapshot.js';
 
-const bookKey = (book: BookRef, index: number) => `${book.driveFileId ?? `${book.folder}/${book.filename}`}\u0000${index}`;
 
 type SearchTab = 'title' | ContentSearchScope | 'semantic';
 const TAB_LABELS = {
@@ -94,8 +93,7 @@ function TitleSearchResults({ query }: { query: string }) {
   const [tagIcons, setTagIcons] = useState<Record<string, TagIconName | undefined>>({});
   const [loading, setLoading] = useState(Boolean(query));
   const [error, setError] = useState<string | null>(null);
-  // 결과가 많아도 한 번에 다 붙이지 않고 위에서부터 조금씩 그린다.
-  const { rendered: renderedBooks, done: listFullyMounted, sentinelRef: listSentinelRef } = useProgressiveItems(books, `${query}\u0000${libraryView}`);
+  const keys = useMemo(() => libraryRowKeys(books, bookActionIdentity), [books]);
 
   const load = useCallback(async (signal: AbortSignal, background: boolean) => {
     if (!query) { setResult(null); setBooks([]); setLoading(false); setError(null); return; }
@@ -104,10 +102,12 @@ function TitleSearchResults({ query }: { query: string }) {
     try {
       const [found, summaries] = await Promise.all([searchApi.booksByTitle(query, signal), tagsApi.listSummary().catch(() => [])]);
       if (signal.aborted) return;
-      setResult(found);
-      setBooks(found.books);
-      setTagColors(Object.fromEntries(summaries.map((item) => [item.name, item.color])));
-      setTagIcons(Object.fromEntries(summaries.map((item) => [item.name, item.icon])));
+      const colors = Object.fromEntries(summaries.map((item) => [item.name, item.color]));
+      const icons = Object.fromEntries(summaries.map((item) => [item.name, item.icon]));
+      setResult((current) => sameSnapshot(current, found) ? current : found);
+      setBooks((current) => sameSnapshot(current, found.books) ? current : found.books);
+      setTagColors((current) => sameSnapshot(current, colors) ? current : colors);
+      setTagIcons((current) => sameSnapshot(current, icons) ? current : icons);
     } catch (caught) {
       if (!signal.aborted) setError(caught instanceof Error ? caught.message : ui("로드 실패"));
     } finally {
@@ -118,16 +118,24 @@ function TitleSearchResults({ query }: { query: string }) {
   useEffect(() => {
     let controller = new AbortController();
     void load(controller.signal, false);
-    // 폴더·태그가 바뀌면 같은 검색어로 조용히 다시 조회한다.
+    let active = true;
+    let pending = false;
     const refresh = () => {
-      controller.abort();
-      controller = new AbortController();
-      void load(controller.signal, true);
+      if (pending) return;
+      pending = true;
+      queueMicrotask(() => {
+        pending = false;
+        if (!active) return;
+        controller.abort();
+        controller = new AbortController();
+        void load(controller.signal, true);
+      });
     };
     window.addEventListener('folders-changed', refresh);
     window.addEventListener('tags-changed', refresh);
     window.addEventListener('tag-added', refresh);
     return () => {
+      active = false;
       controller.abort();
       window.removeEventListener('folders-changed', refresh);
       window.removeEventListener('tags-changed', refresh);
@@ -174,9 +182,9 @@ function TitleSearchResults({ query }: { query: string }) {
             </Box>
             {libraryView === 'list' && <PdfListHeader />}
           </LibraryFixedControls>
-          <LibraryBookCollection view={libraryView} listTestId="search-results-list">
-            {renderedBooks.map((book, index) => (
-              <LibraryBookItem key={bookKey(book, index)} view={libraryView}
+          <LibraryBookCollection view={libraryView} listTestId="search-results-list" resetKey={query} items={books}
+            renderItem={(book, index) => (
+              <LibraryBookItem key={keys[index]} view={libraryView}
                 folder={book.folder} filename={book.filename} driveFileId={book.driveFileId}
                 size={book.size} modifiedAt={book.modified_at} clipCount={book.clipCount} clipCountRevision={book.clipCountRevision}
                 serverCover={serverThumbnails} tags={actions.tagsOf(book)} tagColors={tagColors} tagIcons={tagIcons}
@@ -191,9 +199,7 @@ function TitleSearchResults({ query }: { query: string }) {
                 onMove={(folder, filename) => void actions.openMoveDialog(folder, filename, book.driveFileId)}
                 onDelete={(folder, filename) => actions.requestDelete(folder, filename, book.driveFileId)}
               />
-            ))}
-          </LibraryBookCollection>
-          <ListMountProgress done={listFullyMounted} sentinelRef={listSentinelRef} rendered={renderedBooks.length} total={books.length} />
+            )} />
         </>
       )}
       {actions.dialogs}
