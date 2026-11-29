@@ -21,6 +21,7 @@ export const BookmarkOverlayLayer = memo(function BookmarkOverlayLayer({ control
   const pages = useMemo(() => {
     const index = new Map<number, BookmarkRecord[]>();
     for (const bookmark of bookmarks) {
+      if (bookmark.pageDeleted) continue;
       const list = index.get(bookmark.pageIndex);
       if (list) list.push(bookmark);
       else index.set(bookmark.pageIndex, [bookmark]);

@@ -1,0 +1,94 @@
+import { useEffect, useId, useRef, useSyncExternalStore, type ChangeEvent } from 'react';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
+import { isPdfPageInsertion, PDF_PAGE_IMAGE_TYPES } from '../../../common/protocol/pdf-page-edit/index.js';
+import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import type { PageEditModel } from './model.js';
+import { RSC } from './resource.js';
+
+const errors = {
+  conflict: RSC.VIEWER_PAGE_EDIT_CONFLICT_ALERT,
+  image: RSC.VIEWER_PAGE_EDIT_IMAGE_ALERT,
+  'too-large': RSC.VIEWER_PAGE_EDIT_LIMIT_ALERT,
+  unsupported: RSC.VIEWER_PAGE_EDIT_UNSUPPORTED_ALERT,
+  busy: RSC.VIEWER_PAGE_EDIT_BUSY_ALERT,
+  clipboard: RSC.VIEWER_PAGE_EDIT_CLIPBOARD_ALERT,
+  'last-page': RSC.VIEWER_PAGE_EDIT_LAST_ALERT,
+  failed: RSC.VIEWER_PAGE_EDIT_FAILED_ALERT,
+  invalid: RSC.VIEWER_PAGE_EDIT_FAILED_ALERT,
+  missing: RSC.VIEWER_PAGE_EDIT_FAILED_ALERT,
+} as const;
+
+function ImagePreview({ image }: { image: File }) {
+  const ref = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const url = URL.createObjectURL(image);
+    if (ref.current) ref.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [image]);
+  return <Box component="img" ref={ref} alt={image.name} sx={{ maxWidth: '100%', maxHeight: 180, objectFit: 'contain', alignSelf: 'start' }} />;
+}
+
+export function PageEditDialog({ model, onSaved }: { model: PageEditModel; onSaved: (page: number) => void }) {
+  const { t } = usePdfitI18n();
+  const id = useId();
+  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  const { draft, saving, error } = model;
+  const inserting = draft && isPdfPageInsertion(draft.operation);
+  const replacing = draft?.operation === 'replace';
+  const deleting = draft?.operation === 'delete';
+  const message = error && t(errors[error] ?? errors.failed);
+
+  return <>
+    <Dialog open={!!draft} onClose={() => model.close()} fullWidth maxWidth="xs" aria-labelledby={id}
+      onPaste={(event) => {
+        if (!inserting && !replacing) return;
+        const image = Array.from(event.clipboardData.files).find((file) => file.type.startsWith('image/'));
+        if (image) { event.preventDefault(); model.setImage(image); }
+      }}>
+      {draft && <form onSubmit={(event) => { event.preventDefault(); void model.save(draft, onSaved); }}>
+        <DialogTitle id={id}>{t(inserting ? RSC.VIEWER_PAGE_EDIT_INSERT_TITLE
+          : replacing ? RSC.VIEWER_PAGE_EDIT_REPLACE_TITLE : RSC.VIEWER_PAGE_EDIT_DELETE_TITLE, { page: draft.page })}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            {inserting && <TextField select label={t(RSC.VIEWER_PAGE_EDIT_POSITION_LABEL)} size="small"
+              value={draft.operation} disabled={saving} onChange={(event) => model.setInsertion(event.target.value === 'insert-before' ? 'insert-before' : 'insert-after')}>
+              <MenuItem value="insert-before">{t(RSC.VIEWER_PAGE_EDIT_BEFORE_LABEL)}</MenuItem>
+              <MenuItem value="insert-after">{t(RSC.VIEWER_PAGE_EDIT_AFTER_LABEL)}</MenuItem>
+            </TextField>}
+            {(inserting || replacing) && <>
+              <Stack direction="row" gap={1} flexWrap="wrap">
+                <Button component="label" variant="outlined" disabled={saving}>
+                  {t(RSC.VIEWER_PAGE_EDIT_FILE_LABEL)}
+                  <Box component="input" type="file" aria-label={t(RSC.VIEWER_PAGE_EDIT_FILE_LABEL)}
+                    accept={PDF_PAGE_IMAGE_TYPES.join(',')} disabled={saving}
+                    onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                      const file = event.currentTarget.files?.[0];
+                      if (file) model.setImage(file);
+                      event.currentTarget.value = '';
+                    }}
+                    sx={{ position: 'absolute', width: 1, height: 1, clipPath: 'inset(50%)', overflow: 'hidden', whiteSpace: 'nowrap' }} />
+                </Button>
+                <Button variant="outlined" disabled={saving} onClick={() => void model.readClipboard()}>{t(RSC.VIEWER_PAGE_EDIT_PASTE_BUTTON)}</Button>
+              </Stack>
+              <Typography variant="caption" color="text.secondary">{t(inserting ? RSC.VIEWER_PAGE_EDIT_BLANK_MESSAGE : RSC.VIEWER_PAGE_EDIT_IMAGE_MESSAGE)}</Typography>
+              {draft.image && <>
+                <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{draft.image.name}</Typography>
+                <ImagePreview image={draft.image} />
+              </>}
+            </>}
+            <Typography variant="body2" color="text.secondary">{t(RSC.VIEWER_PAGE_EDIT_OVERWRITE_MESSAGE)}</Typography>
+            {message && <Alert severity="error">{message}</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={saving} onClick={() => model.close()}>{t('cancel')}</Button>
+          <Button type="submit" variant="contained" color={deleting ? 'error' : 'primary'}
+            disabled={saving || (replacing && !draft.image) || error === 'conflict'}>{t(saving ? 'saving' : deleting ? 'delete' : 'save')}</Button>
+        </DialogActions>
+      </form>}
+    </Dialog>
+    <Snackbar open={model.saved || (!draft && !!error)} onClose={model.clearNotice} autoHideDuration={error ? 7000 : 3000}>
+      <Alert severity={error ? 'error' : 'success'} onClose={model.clearNotice}>{message ?? t(RSC.VIEWER_PAGE_EDIT_SAVED_STATUS)}</Alert>
+    </Snackbar>
+  </>;
+}

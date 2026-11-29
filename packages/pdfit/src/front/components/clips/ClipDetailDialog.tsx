@@ -53,10 +53,10 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
       PaperProps={{ sx: { m: { xs: 1.5, sm: 4 }, width: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' }, maxHeight: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' } } }}>
       <DialogTitle id={titleId} sx={{ display: 'flex', alignItems: 'center', gap: { xs: .5, sm: 1 }, px: { xs: 1.5, sm: 3 }, py: 1.5 }}>
         <Typography component="span" noWrap translate="no" title={record.filename} fontWeight={700} sx={{ flex: 1, minWidth: 0 }}>{title}</Typography>
-        <Typography component="span" variant="body2" color="text.secondary" sx={{ flexShrink: 0 }}>{t('clipPage', { page })}</Typography>
+        <Typography component="span" variant="body2" color="text.secondary" sx={{ flexShrink: 0 }}>{record.pageDeleted ? t('clipPageDeleted') : t('clipPage', { page })}</Typography>
         <IconButton data-testid="bookmark-preview-text" aria-label={t('ocrShowText')} aria-haspopup="dialog" title={t('ocrShowText')} size="small" disabled={pending} onClick={() => setOcrOpen(true)}><NotesIcon fontSize="small" /></IconButton>
         <IconButton data-testid="bookmark-preview-delete" aria-label={t('deleteBookmark')} title={t('deleteBookmark')} color="error" size="small" disabled={pending || saving} onClick={onDelete}><DeleteOutlineIcon fontSize="small" /></IconButton>
-        <IconButton data-testid="bookmark-preview-open-viewer" aria-label={t('openPageNewWindow')} title={t('openPageNewWindow')} color="primary" size="small" onClick={() => openViewer({ folder: record.folder, filename: record.filename, driveFileId: book?.driveFileId, page })}><OpenInNewIcon fontSize="small" /></IconButton>
+        {!record.pageDeleted && <IconButton data-testid="bookmark-preview-open-viewer" aria-label={t('openPageNewWindow')} title={t('openPageNewWindow')} color="primary" size="small" onClick={() => openViewer({ folder: record.folder, filename: record.filename, driveFileId: book?.driveFileId, page })}><OpenInNewIcon fontSize="small" /></IconButton>}
         <IconButton aria-label={t('close')} title={t('close')} size="small" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
       </DialogTitle>
       <DialogContent sx={{ display: 'grid', gap: 2, alignContent: 'start', px: { xs: 1.5, sm: 3 } }}>

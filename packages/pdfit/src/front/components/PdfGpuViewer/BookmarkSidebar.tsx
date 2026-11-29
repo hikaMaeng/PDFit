@@ -21,7 +21,7 @@ type Props = {
 
 /** PDFGPU clip cards shown in the floating clip list. */
 export const BookmarkSidebar = memo(function BookmarkSidebar({ id, armed, onClose, bookmarks, recentId, deletingId, onEdit, onDelete, onGoToPage }: Props) {
-  const { ui } = usePdfitI18n();
+  const { t, ui } = usePdfitI18n();
   return <BookmarkPanel id={id} armed={armed} empty={bookmarks.length === 0} onClose={onClose}>
     {bookmarks.map((bookmark) => <Box data-testid="bookmark-card" component="article" role="button" tabIndex={0} key={bookmark.id} onClick={() => onEdit(bookmark)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onEdit(bookmark); } }} sx={{ display: 'block', width: '100%', mb: 1, p: 0, textAlign: 'left', cursor: 'pointer', border: `2px solid ${bookmark.borderColor}`, borderRadius: 1, overflow: 'hidden', contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 126px', bgcolor: (theme) => theme.palette.mode === 'light' ? '#fff' : '#303034' }}>
       <Box sx={{ height: 92, bgcolor: bookmark.fillColor ?? '#161618', position: 'relative' }}>
@@ -33,8 +33,10 @@ export const BookmarkSidebar = memo(function BookmarkSidebar({ id, armed, onClos
       </Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, px: 0.75, py: 0.5 }}>
         {bookmark.fillColor && <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: bookmark.fillColor, flexShrink: 0 }} />}
-        <Typography variant="caption" noWrap sx={{ flex: 1, color: (theme) => theme.palette.mode === 'light' ? theme.palette.text.primary : theme.palette.grey[200] }}>p. {bookmark.pageIndex + 1}</Typography>
-        <Tooltip title={ui("북마크 페이지로 이동")} arrow><IconButton data-testid="bookmark-card-go-to-page" aria-label={ui("북마크 페이지로 이동")} size="small" onClick={(event) => { event.stopPropagation(); onGoToPage(bookmark.pageIndex + 1); }} sx={{ p: 0.25, color: 'text.secondary', '&:hover': { color: 'primary.main', bgcolor: 'action.hover' } }}><ArrowForwardIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+        <Typography variant="caption" noWrap sx={{ flex: 1, color: (theme) => theme.palette.mode === 'light' ? theme.palette.text.primary : theme.palette.grey[200] }}>
+          {bookmark.pageDeleted ? t('clipPageDeleted') : t('clipPage', { page: bookmark.pageIndex + 1 })}
+        </Typography>
+        {!bookmark.pageDeleted && <Tooltip title={ui("북마크 페이지로 이동")} arrow><IconButton data-testid="bookmark-card-go-to-page" aria-label={ui("북마크 페이지로 이동")} size="small" onClick={(event) => { event.stopPropagation(); onGoToPage(bookmark.pageIndex + 1); }} sx={{ p: 0.25, color: 'text.secondary', '&:hover': { color: 'primary.main', bgcolor: 'action.hover' } }}><ArrowForwardIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}
       </Box>
       {bookmark.comment && <Typography variant="caption" noWrap sx={{ display: 'block', px: 0.75, pb: 0.5, color: (theme) => theme.palette.mode === 'light' ? theme.palette.text.secondary : theme.palette.grey[400] }}>{bookmark.comment}</Typography>}
     </Box>)}

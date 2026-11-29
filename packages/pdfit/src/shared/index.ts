@@ -69,6 +69,8 @@ export interface BookTitleSearchResult {
 }
 
 export interface MetadataStore {
+  commitPdfPageEdit?(book: BookRecord, change: import('../common/protocol/pdf-page-edit/index.js').PdfPageEditChange,
+    publish: () => Promise<void>): Promise<void>;
   bookComments?: import('../common/protocol/book-comments/index.js').BookCommentStore;
   relocateBook?(fromFolder: string, filename: string, toFolder: string, file: import('../common/protocol/file-rename/index.js').RenamedPdf): Promise<import('../common/protocol/file-rename/index.js').RenamedPdf>;
   /**

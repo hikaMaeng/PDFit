@@ -46,6 +46,7 @@ export function createBookmarksRouter(storeResolver: MetadataStoreResolver, ocr?
     if (!ocr || !store.getBookmark || !store.setBookmarkOcr) return res.status(501).json({ error: 'Clip OCR is not available in this runtime.' });
     const bookmark = await store.getBookmark(req.params.id);
     if (!bookmark) return res.status(404).json({ error: 'bookmark not found' });
+    if (bookmark.pageDeleted) return res.status(409).json({ error: 'The source page was deleted.' });
     if (!(await ocr.enqueueBookmark(bookmark))) return res.status(404).json({ error: 'The clip\'s PDF is not in the local library.' });
     return res.status(202).json({ status: 'pending' });
   })(req, res, next); });

@@ -220,6 +220,9 @@ export function createPdfitCommonRouterAssembly(options: {
         {
           commitUpload: watcher.commitUpload,
           mutateFiles: watcher.mutateFiles,
+          commitPdfPageEdit: options.metadataStore.commitPdfPageEdit
+            ? (...args) => watcher.mutateIndex(() => options.metadataStore.commitPdfPageEdit!(...args))
+            : undefined,
           purgeFile: (folder, filename) => options.metadataStore.purgeFile(folder, filename),
           purgeFolder: (folder) => options.metadataStore.purgeFolder(folder),
           relocateBook: options.metadataStore.relocateBook?.bind(options.metadataStore),

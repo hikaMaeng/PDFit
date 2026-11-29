@@ -29,6 +29,8 @@ export interface BookmarkRecord {
   folder: string;
   filename: string;
   pageIndex: number;
+  /** The source page was deleted; the saved clip image is still available. */
+  pageDeleted?: boolean;
   rect: BookmarkRect;
   borderColor: string;
   fillColor: string | null;

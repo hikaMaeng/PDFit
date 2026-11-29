@@ -5,6 +5,7 @@ import { realCoverMessages } from './realCoverMessages.js';
 import { bookBotMessages } from './bookBotMessages.js';
 import { bookIndexMessages } from './bookIndexMessages.js';
 import { outlineMessages } from './outlineMessages.js';
+import { pageEditMessages } from './pageEditMessages.js';
 import { translateEnglishUi } from './uiText.js';
 import { RSC as SidebarRsc } from '../layout/resource.js';
 import { RSC as PageRsc } from '../pages/resource.js';
@@ -21,6 +22,8 @@ const rows = {
   ...bookBotMessages,
   ...bookIndexMessages,
   ...outlineMessages,
+  ...pageEditMessages,
+  clipPageDeleted: ['Page deleted', '원본 페이지 삭제됨', '原页面已删除', 'Página eliminada', 'पृष्ठ हटा दिया गया', 'الصفحة محذوفة', 'Page supprimée', 'Página excluída'],
   [PopupRsc.VIEWER_POPUP_RESIZE_BUTTON]: ['Resize popup', '팝업 크기 조절', '调整弹窗大小', 'Cambiar tamaño de la ventana', 'पॉपअप का आकार बदलें', 'تغيير حجم النافذة المنبثقة', 'Redimensionner la fenêtre', 'Redimensionar janela', 'Изменить размер окна', 'Ubah saiz tetingkap', 'পপআপের আকার বদলান', 'ポップアップのサイズ変更'],
   bookComments: ['Comments', '코멘트', '评论', 'Comentarios', 'टिप्पणियाँ', 'التعليقات', 'Commentaires', 'Comentários', 'Комментарии', 'Ulasan', 'মন্তব্য', 'コメント'],
   bookCommentCount: ['Comments: {count}', '코멘트 {count}개', '评论：{count}', 'Comentarios: {count}', 'टिप्पणियाँ: {count}', 'التعليقات: {count}', 'Commentaires : {count}', 'Comentários: {count}', 'Комментарии: {count}', 'Ulasan: {count}', 'মন্তব্য: {count}', 'コメント：{count}件'],

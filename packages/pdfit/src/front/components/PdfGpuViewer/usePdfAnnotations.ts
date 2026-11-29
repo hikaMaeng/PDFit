@@ -8,7 +8,7 @@ import { ViewerToolModel } from '../../viewer/toolModel.js';
 export type AnnotationSaveState = 'loading' | 'saving' | 'saved' | 'error';
 
 /** Owns annotation tools, history, persistence, selection, and keyboard shortcuts. */
-export function usePdfAnnotations(documentId: string) {
+export function usePdfAnnotations(documentId: string, revision = documentId) {
   const history = useAnnotationHistory();
   const toolModel = useMemo(() => new ViewerToolModel(), [documentId]);
   useSyncExternalStore(toolModel.subscribe, toolModel.getVersion, toolModel.getVersion);
@@ -89,7 +89,7 @@ export function usePdfAnnotations(documentId: string) {
       setSaveState('saved');
     }).catch(() => { if (active) setSaveState('error'); });
     return () => { active = false; };
-  }, [documentId, history.reset]);
+  }, [documentId, history.reset, revision]);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {

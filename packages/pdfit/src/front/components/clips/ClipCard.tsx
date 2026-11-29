@@ -64,7 +64,9 @@ const ClipCard = memo(function ClipCard({ bookmark, onOpen, onDelete }: { bookma
       <Box sx={{ display: 'grid', gridTemplateRows: 'repeat(3, 1rem)', gap: 0.35, px: 1, py: 0.75, minWidth: 0 }}>
         <Box data-testid="bookmark-card-title-row" sx={{ display: 'flex', gap: 0.75, alignItems: 'center', minWidth: 0 }}>
           <Typography variant="caption" noWrap translate="no" sx={{ flex: 1, minWidth: 0, color: 'text.primary', lineHeight: '1rem' }}>{clipBookTitle(bookmark.filename)}</Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, lineHeight: '1rem' }}>{t('clipPage', { page: bookmark.pageIndex + 1 })}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, lineHeight: '1rem' }}>
+            {bookmark.pageDeleted ? t('clipPageDeleted') : t('clipPage', { page: bookmark.pageIndex + 1 })}
+          </Typography>
         </Box>
         <Typography data-testid="bookmark-card-created-at" component="time" dateTime={createdAt.toISOString()} variant="caption" noWrap sx={{ display: 'block', color: '#71717a', lineHeight: '1rem' }}>
           {createdAtLabel}

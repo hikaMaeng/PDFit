@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import multer from 'multer';
 import { Router, type Request, type Response } from 'express';
 import { DestinationFileExistsError, sanitizeName, UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
@@ -11,6 +12,10 @@ import type { FilesystemService } from '../services/types.js';
 import type { WatcherController } from '../services/watcher.js';
 import type { BookRecord, MetadataStore } from '../../shared/index.js';
 import type { CoverOverrideStore } from '../covers/coverOverrideStore.js';
+import { editPdfPage, PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
+import { localPdfRevision, localPdfStat, openLocalPdfVersion, readLocalPdf, replaceLocalPdf } from '../pdf-page-edit/localFile.js';
+import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
+import { parsePdfitByteRange } from './remoteFolders.js';
 
 type ReqWithParams = { params: Record<string, string> };
 
@@ -71,9 +76,9 @@ export function createFoldersRouter(
   listFolderBookCounts?: () => Promise<Record<string, number>>,
   listFolderColors?: () => Promise<Record<string, string>>,
   updateFolderColor?: (folder: string, color: string) => Promise<void>,
-  metadataMutation?: Pick<MetadataStore, 'purgeFile' | 'purgeFolder' | 'relocateBook'> & Partial<Pick<WatcherController, 'commitUpload' | 'mutateFiles'>>,
+  metadataMutation?: Pick<MetadataStore, 'purgeFile' | 'purgeFolder' | 'relocateBook' | 'commitPdfPageEdit'> & Partial<Pick<WatcherController, 'commitUpload' | 'mutateFiles'>>,
   maxUploadBytes = DEFAULT_MAX_UPLOAD_BYTES,
-  notifyChange?: (event: 'folders-changed' | 'tags-changed' | 'favorites-changed') => void,
+  notifyChange?: (event: 'folders-changed' | 'tags-changed' | 'favorites-changed' | 'bookmarks-changed') => void,
   thumbnails?: FolderThumbnailProvider,
   /** Real-book covers chosen by the user; they replace the rendered first page. */
   covers?: CoverOverrideStore,
@@ -360,6 +365,54 @@ export function createFoldersRouter(
     }
   });
 
+  mountPdfPageEdit(router, '/:name/files/:filename/page-edit', (req) => {
+    const folder = req.params.name;
+    const filename = req.params.filename;
+    if (!folder || folder === '.' || folder === '..' || folder !== sanitizeName(folder) ||
+      filename !== sanitizeName(filename) || !/\.pdf$/i.test(filename) || /[\\\u0000]/.test(folder + filename)) {
+      throw new PdfPageEditError('invalid');
+    }
+    const source = filesystem.getFilePath(folder, filename);
+    const { volume } = filesystem;
+    return {
+      version: async () => localPdfRevision(await localPdfStat(volume, source)),
+      save: (revision, input) => editPdfPage(
+        () => readLocalPdf(volume, source, revision), input,
+        (bytes, change) => withPaths([{ folder, filename }], async () => {
+          let newRevision: string | undefined;
+          const persist = (updateMetadata: boolean) => replaceLocalPdf(volume, source, revision, bytes, async (stat, publish) => {
+            const book = { folder, filename, size: Number(stat.size), modified_at: new Date(Number(stat.mtimeMs)).toISOString() };
+            const publishPdf = async () => {
+              const published = await publish();
+              newRevision = localPdfRevision(published);
+              book.modified_at = new Date(Number(published.mtimeMs)).toISOString();
+            };
+            if (updateMetadata && metadataMutation?.commitPdfPageEdit) {
+              await metadataMutation.commitPdfPageEdit(book, change, publishPdf);
+            } else {
+              await publishPdf();
+            }
+            return [book];
+          });
+          try {
+            if (metadataMutation?.commitPdfPageEdit) await mutateFiles(() => persist(true));
+            else if (metadataMutation?.commitUpload) await metadataMutation.commitUpload(() => persist(false));
+            else await mutateFiles(() => persist(false));
+          } catch (error) {
+            if (!newRevision) throw error;
+            console.error('[page-edit] PDF saved, metadata transaction failed:', error);
+            void refresh?.().catch((failure) => console.warn('[page-edit] Library refresh failed:', failure));
+          }
+          if (!metadataMutation?.commitUpload || metadataMutation?.commitPdfPageEdit) {
+            notifyChange?.('folders-changed');
+          }
+          if (input.operation !== 'replace') notifyChange?.('bookmarks-changed');
+          return newRevision!;
+        }),
+      ),
+    };
+  }, (res, error) => fail(res, error, 500));
+
   router.get('/:name/files/:filename', async (req: Request, res: Response) => {
     const folder = sanitizeName(decodeRouteParam(req.params.name));
     const filename = sanitizeName(decodeRouteParam(req.params.filename));
@@ -368,6 +421,32 @@ export function createFoldersRouter(
     if (fileOperations) {
       try { filePath = await fileOperations.readablePath({ folder, filename }); }
       catch (error) { fail(res, error, 500); return; }
+    }
+    if (typeof req.query.pageEditRevision === 'string') {
+      try {
+        const { handle, stat } = await openLocalPdfVersion(filesystem.volume, filePath, req.query.pageEditRevision);
+        try {
+          const size = Number(stat.size);
+          const rangeHeader = req.get('Range');
+          const range = parsePdfitByteRange(rangeHeader, size);
+          res.type('application/pdf').set({ 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-cache' });
+          if (rangeHeader && !range) {
+            res.set('Content-Range', `bytes */${size}`).status(416).end();
+          } else {
+            if (range) res.status(206).set('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
+            res.set('Content-Length', String(range ? range.end - range.start + 1 : size));
+            if (req.method === 'HEAD' || !size) res.end();
+            else await pipeline(handle.createReadStream(range ? { start: range.start, end: range.end, autoClose: false } : { autoClose: false }), res);
+          }
+        } finally {
+          await handle.close();
+        }
+      } catch (error) {
+        if (res.headersSent || res.destroyed) return;
+        if (error instanceof PdfPageEditError) res.status(error.code === 'conflict' ? 409 : 404).json({ code: error.code });
+        else fail(res, error, 500);
+      }
+      return;
     }
     // Opening a book needs the volume. The guarded probe answers 503 at once while it is
     // down, so hung reads cannot pile up on the thread pool and starve database-backed routes.

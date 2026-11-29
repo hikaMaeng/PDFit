@@ -40,6 +40,11 @@ import { BookBotButton, BookBotPanel } from '../components/book-bot/BookBot.js';
 import { getBookBotModel } from '../components/book-bot/model.js';
 import { ViewerBookSearchContext } from '../components/book-search/context.js';
 import { pdfitMetadataScope } from '../cache/metadataCache.js';
+import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
+import { PageEditModel } from '../components/page-edit/model.js';
+
+const noSubscription = () => () => undefined;
+const noRevision = () => null;
 
 function DisplayFolderName({ value }: { value: string }) {
   return <>{useTranslatedDisplayText(value)}</>;
@@ -87,9 +92,20 @@ export default function PdfViewerPage() {
     return () => viewerBookCommentsModel.close();
   }, [commentsBookKey]);
   const initialPageFromUrl = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : null;
-  const pdfUrl = pendingUpload ? '' : sample && driveFileId
+  const documentUrl = pendingUpload ? '' : sample && driveFileId
     ? `/api/samples/${encodeURIComponent(driveFileId)}/content`
     : foldersApi.fileUrl(folderName, fileName, driveFileId);
+  const canEditPage = !sample && !driveFileId && !pdfitMetadataScope();
+  const pageEditor = useMemo(() => canEditPage ? new PageEditModel(documentUrl) : null, [canEditPage, documentUrl]);
+  const revision = useSyncExternalStore(pageEditor?.subscribe ?? noSubscription,
+    pageEditor?.getDocumentRevision ?? noRevision);
+  useEffect(() => {
+    if (!pageEditor) return;
+    const controller = new AbortController();
+    void pageEditor.load(controller.signal);
+    return () => controller.abort();
+  }, [pageEditor]);
+  const pdfUrl = revision ? `${documentUrl}?pageEditRevision=${encodeURIComponent(revision)}` : documentUrl;
   const returnToFolder = useCallback(() => {
     // The dedicated viewer is mounted under BrowserRouter basename="/viewer".
     // Leaving through navigate() would keep that basename and reinterpret the
@@ -100,6 +116,9 @@ export default function PdfViewerPage() {
   const navigationModel = getViewerNavigationModel(folderName, fileName);
   useSyncExternalStore(navigationModel.subscribe, navigationModel.getSnapshot, navigationModel.getSnapshot);
   const initialPage = navigationModel.getRequestedPage() ?? initialPageFromUrl;
+  const onPageEditSaved = useCallback((page: number) => navigationModel.requestPage(page), [navigationModel]);
+  const pageEdit = useMemo(() => pageEditor && revision ? { model: pageEditor, onSaved: onPageEditSaved } : undefined,
+    [onPageEditSaved, pageEditor, revision]);
 
   useEffect(() => {
     let active = true;
@@ -226,7 +245,7 @@ export default function PdfViewerPage() {
       cancelled = true;
       unsubscribe();
     };
-  }, [bookmarkModel, driveFileId, fileName, folderName]);
+  }, [bookmarkModel, driveFileId, fileName, folderName, revision]);
 
   useEffect(() => {
     let cancelled = false;
@@ -423,10 +442,11 @@ export default function PdfViewerPage() {
         folder={folderName}
         filename={fileName}
         driveFileId={driveFileId}
-        documentUrl={pdfUrl}
+        documentUrl={documentUrl}
         currentViewerState={latestViewerStateRef.current ?? savedState}
         onClose={() => setExportOpen(false)}
       />
+      {pageEdit && <PageEditDialog {...pageEdit} />}
 
       <BookMetadataDialog
         movableTitle
@@ -452,10 +472,12 @@ export default function PdfViewerPage() {
         <Box sx={{ flex: 1, display: 'grid', placeItems: 'center', p: 3 }}>
           <Alert severity="info">{t('pdfStillUploading')}</Alert>
         </Box>
-      ) : stateLoaded ? (
+      ) : stateLoaded && (!pageEditor || revision !== undefined) ? (
         <ViewerIndexBookContext.Provider value={sample ? null : commentsBook}>
           <PdfGpuViewer
             url={pdfUrl}
+            documentId={documentUrl}
+            pageEdit={pageEdit}
             initialPage={initialPage ?? savedState?.page ?? null}
             initialScale={initialViewerScale}
             initialFitMode={initialViewerFitMode}

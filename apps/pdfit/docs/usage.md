@@ -103,6 +103,14 @@ Open **Image** for live page color adjustments. Choose **Night**, **Grayscale**,
 
 Open **Background** to choose one of 20 colors for the area around and between PDF pages. The default is dark gray. The browser remembers your choice across documents and reloads. **Image** controls the colors on the pages.
 
+## Edit PDF pages
+
+Each page in the local library viewer has five small buttons along its lower-right edge. They stay translucent until hovered or focused and work on touch. In a spread, each set of buttons edits its own page.
+
+Use **Insert page** to add a blank page or an image before or after the selected page. **Delete page** asks you to confirm. The two rotate buttons apply a quarter turn immediately. **Replace with image** accepts a JPEG, PNG, or WebP from a file picker or the clipboard. The dialog shows the image before you save.
+
+Edits overwrite the original PDF at its library path. The editor supports PDFs up to 256 MiB and images up to 20 MiB. Signed and encrypted PDFs require a different workflow. A PDF must keep at least one page. When you delete a page, saved clips from it remain in the clip collection with a deleted-page label.
+
 ## Book index
 
 Open **Index** beside **Contents**. Choose **Paste OCR text**, paste the text from the book’s index, and select **Organize**. The preview joins repeated keywords and expands ranges such as `19–21` into page links. Open **Lines to review** to see text that could not be matched to a page. If OCR mixed the columns, paste one column at a time. Each import adds to the draft.

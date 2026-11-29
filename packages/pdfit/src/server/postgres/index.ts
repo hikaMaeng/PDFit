@@ -24,6 +24,8 @@ import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
 import { bookBotSchema, createPostgresBookBot } from './bookBot.js';
 import type { BookBotStore } from '../book-bot/types.js';
 import { createPostgresLibraryFileOperations, libraryFileOperationsSchema } from './libraryFileOperations.js';
+import { updatePdfPageEdit } from './pdfPageEdit.js';
+import type { PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
 import type { LibraryFileOperationStore } from '../../shared/libraryFileOperations.js';
 import type { RenamedPdf } from '../../common/protocol/file-rename/index.js';
 import { contentSearchSchema, LEGACY_PLACEHOLDER_OUTLINE, listPageOcrSearchIndexes, savePageOcrSearchText, searchBookContent, searchLibraryContent } from './contentSearch.js';
@@ -458,6 +460,20 @@ export class PostgresMetadataStore implements MetadataStore {
     `, [JSON.stringify(books.map((book) => ({ ...book, title_choseong: titleChoseong(book.filename) })))]);
   }
 
+  async commitPdfPageEdit(book: BookRecord, change: PdfPageEditChange, publish: () => Promise<void>) {
+    await this.inTransaction(async (client) => {
+      await updatePdfPageEdit(client, book, change);
+      const stagedTime = book.modified_at;
+      await publish();
+      if (stagedTime !== book.modified_at) {
+        const key = [book.folder, book.filename, book.modified_at, stagedTime, book.size];
+        await client.query(`UPDATE book_outlines SET source_modified_at = $3
+          WHERE (folder, filename, source_modified_at, source_size) = ($1, $2, $4, $5)`, key);
+        await client.query('UPDATE books SET modified_at = $3 WHERE (folder, filename) = ($1, $2)', key.slice(0, 3));
+      }
+    });
+  }
+
   /**
    * `title_choseong`이 아직 NULL인 모든 `books` 행(기존 레코드, book_tags에서 보충된 행)에 초성 필드를 채운다.
    * 스키마 준비 때마다 실행하며, 채울 행이 없으면 조회 한 번으로 끝난다.
@@ -746,12 +762,12 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async listBookmarks(folder: string, filename: string): Promise<BookmarkRecord[]> {
-    const result = await this.db.query('SELECT id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at FROM bookmarks WHERE folder = $1 AND filename = $2 ORDER BY page_index, created_at', [folder, filename]);
+    const result = await this.db.query('SELECT id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at FROM bookmarks WHERE folder = $1 AND filename = $2 ORDER BY page_index, created_at', [folder, filename]);
     return result.rows.map((row) => this.bookmarkFromRow(row));
   }
 
   async listAllBookmarks(): Promise<BookmarkRecord[]> {
-    const result = await this.db.query('SELECT id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at FROM bookmarks ORDER BY created_at DESC');
+    const result = await this.db.query('SELECT id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at FROM bookmarks ORDER BY created_at DESC');
     return result.rows.map((row) => this.bookmarkFromRow(row));
   }
 
@@ -762,14 +778,14 @@ export class PostgresMetadataStore implements MetadataStore {
     const input = Buffer.from(bookmark.imageBase64.replace(/^data:[^,]+,/, ''), 'base64');
     const output = path.join(bookDir, 'capture.jpg');
     await sharp(input).jpeg({ quality: 90 }).toFile(output);
-    const result = await this.db.query('INSERT INTO bookmarks (id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at', [id, folder, filename, bookmark.pageIndex, bookmark.rect.x, bookmark.rect.y, bookmark.rect.width, bookmark.rect.height, bookmark.borderColor, bookmark.fillColor ?? null, bookmark.fillOpacity ?? 0.2, bookmark.comment ?? null, 'image/jpeg', `${id}/capture.jpg`]);
+    const result = await this.db.query('INSERT INTO bookmarks (id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at', [id, folder, filename, bookmark.pageIndex, bookmark.rect.x, bookmark.rect.y, bookmark.rect.width, bookmark.rect.height, bookmark.borderColor, bookmark.fillColor ?? null, bookmark.fillOpacity ?? 0.2, bookmark.comment ?? null, 'image/jpeg', `${id}/capture.jpg`]);
     const record = this.bookmarkFromRow(result.rows[0]);
     const count = await this.readBookClipCount(folder, filename);
     return count ? { ...record, bookClipCount: count } : record;
   }
 
   async updateBookmark(id: string, update: UpdateBookmarkRequest): Promise<BookmarkRecord | null> {
-    const result = await this.db.query('UPDATE bookmarks SET border_color = COALESCE($2, border_color), fill_color = CASE WHEN $3::boolean THEN $4 ELSE fill_color END, fill_opacity = COALESCE($5, fill_opacity), comment = CASE WHEN $6::boolean THEN $7 ELSE comment END, updated_at = NOW() WHERE id = $1 RETURNING id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at', [id, update.borderColor ?? null, update.fillColor !== undefined, update.fillColor ?? null, update.fillOpacity ?? null, update.comment !== undefined, update.comment ?? null]);
+    const result = await this.db.query('UPDATE bookmarks SET border_color = COALESCE($2, border_color), fill_color = CASE WHEN $3::boolean THEN $4 ELSE fill_color END, fill_opacity = COALESCE($5, fill_opacity), comment = CASE WHEN $6::boolean THEN $7 ELSE comment END, updated_at = NOW() WHERE id = $1 RETURNING id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at', [id, update.borderColor ?? null, update.fillColor !== undefined, update.fillColor ?? null, update.fillOpacity ?? null, update.comment !== undefined, update.comment ?? null]);
     return result.rows[0] ? this.bookmarkFromRow(result.rows[0]) : null;
   }
 
@@ -819,7 +835,7 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   private bookmarkFromRow(row: Record<string, unknown>): BookmarkRecord {
-    return { id: String(row.id), folder: String(row.folder), filename: String(row.filename), pageIndex: Number(row.page_index), rect: { x: Number(row.x), y: Number(row.y), width: Number(row.width), height: Number(row.height) }, borderColor: String(row.border_color), fillColor: row.fill_color == null ? null : String(row.fill_color), fillOpacity: Number(row.fill_opacity), comment: row.comment == null ? null : String(row.comment), imageMimeType: 'image/jpeg', imageUrl: `/api/bookmark-assets/${String(row.image_path)}`, createdAt: String(row.created_at), updatedAt: String(row.updated_at), ocr: bookmarkOcrFromRow(row) };
+    return { id: String(row.id), folder: String(row.folder), filename: String(row.filename), pageIndex: Number(row.page_index), ...(row.page_deleted ? { pageDeleted: true } : {}), rect: { x: Number(row.x), y: Number(row.y), width: Number(row.width), height: Number(row.height) }, borderColor: String(row.border_color), fillColor: row.fill_color == null ? null : String(row.fill_color), fillOpacity: Number(row.fill_opacity), comment: row.comment == null ? null : String(row.comment), imageMimeType: 'image/jpeg', imageUrl: `/api/bookmark-assets/${String(row.image_path)}`, createdAt: String(row.created_at), updatedAt: String(row.updated_at), ocr: bookmarkOcrFromRow(row) };
   }
 
   async listAnnotations(documentId: string): Promise<Annotation[]> {
@@ -1000,6 +1016,7 @@ export class PostgresMetadataStore implements MetadataStore {
       END $$;
       ALTER TABLE bookmarks ADD CONSTRAINT bookmarks_absolute_rect_check CHECK (x >= 0 AND y >= 0 AND width > 0 AND height > 0);
       CREATE INDEX IF NOT EXISTS idx_bookmarks_book_page ON bookmarks (folder, filename, page_index);
+      ALTER TABLE bookmarks ADD COLUMN IF NOT EXISTS page_deleted BOOLEAN NOT NULL DEFAULT false;
       ALTER TABLE bookmarks ADD COLUMN IF NOT EXISTS ocr_status TEXT;
       ALTER TABLE bookmarks ADD COLUMN IF NOT EXISTS ocr_text TEXT;
       ALTER TABLE bookmarks ADD COLUMN IF NOT EXISTS ocr_source TEXT;

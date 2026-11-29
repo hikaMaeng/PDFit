@@ -46,6 +46,8 @@ import { forwardPageModeWheel } from '../viewerWheel.js';
 import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
 import { DEFAULT_VIEWER_ZOOM } from '../PdfViewer/pdfDisplayScale.js';
 import { usePageSwipe } from '../usePageSwipe.js';
+import { PageEditLayer } from '../page-edit/PageEditLayer.js';
+import type { PageEditModel } from '../page-edit/model.js';
 import {
   nextSpreadToggleMemory,
   readSpreadCoverPreference,
@@ -59,6 +61,8 @@ import {
 
 type Props = {
   url: string;
+  documentId?: string;
+  pageEdit?: { model: PageEditModel; onSaved: (page: number) => void };
   initialPage?: number | null;
   initialScale?: number;
   initialFitMode?: 'none' | 'width' | 'height';
@@ -125,6 +129,8 @@ function toLegacyViewMode(state: PdfGpuViewerState): ViewerStatePayload['viewMod
 
 const PdfGpuViewer = memo(function PdfGpuViewer({
   url,
+  documentId = url,
+  pageEdit,
   initialPage,
   initialScale,
   initialFitMode,
@@ -149,7 +155,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const { t, ui } = usePdfitI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [controller, setController] = useState<PdfGpuViewerController | null>(null);
-  const annotation = usePdfAnnotations(url);
+  const annotation = usePdfAnnotations(documentId, url);
   const pageText = useMemo(() => new PageTextModel(), [url]);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const openOutline = useCallback(() => setOutlineOpen(true), []);
@@ -172,6 +178,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     else if (annotation.tool === 'select') pan.wheel(event);
   });
   const [initError, setInitError] = useState(false);
+  const previousView = useRef<{ documentId: string; url: string; state: PdfGpuViewerState } | null>(null);
   const initialViewAppliedRef = useRef<{
     controller: PdfGpuViewerController;
     page: number | null | undefined;
@@ -216,6 +223,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     let cancelled = false;
     let nextController: PdfGpuViewerController | null = null;
     let stopPageText: (() => void) | undefined;
+    const previous = previousView.current;
+    const restored = previous?.documentId === documentId && previous.url !== url ? previous.state : null;
 
     const initialize = async () => {
       const viewport = viewportRef.current;
@@ -237,14 +246,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           provider,
           providerKind: 'in-memory',
           transparentBackground: true,
-          initialZoom: initialScale ?? DEFAULT_VIEWER_ZOOM,
+          initialZoom: restored?.zoom ?? initialScale ?? DEFAULT_VIEWER_ZOOM,
           minZoom: 0.25,
           maxZoom: 5,
-          viewMode: initialViewMode === 'double' ? 'spread' : 'single',
+          viewMode: restored?.viewMode ?? (initialViewMode === 'double' ? 'spread' : 'single'),
           // Reader's two-page pairing, shared with the PDF.js viewer (default (1,2),(3,4)).
-          spreadPairing: readSpreadCoverPreference(),
-          fitMode: initialFitMode === 'height' && initialViewMode === 'double' ? 'page' : initialFitMode ?? 'none',
-          scrollMode: initialViewMode === 'scroll' ? 'continuous' : 'page',
+          spreadPairing: restored?.spreadPairing ?? readSpreadCoverPreference(),
+          fitMode: restored?.fitMode ?? (initialFitMode === 'height' && initialViewMode === 'double' ? 'page' : initialFitMode ?? 'none'),
+          scrollMode: restored?.scrollMode ?? (initialViewMode === 'scroll' ? 'continuous' : 'page'),
           overscanPages: 2,
           pageGap: 16,
           spreadGap: 20,
@@ -266,6 +275,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         setController(nextController);
         await nextController.load(url);
         if (cancelled) return;
+        if (restored?.deskew) nextController.setDeskew(true);
         const textSource = new PageTextSource(url, provider);
         const disconnectText = pageText.connect(textSource.read);
         stopPageText = () => {
@@ -287,10 +297,12 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     return () => {
       cancelled = true;
       stopPageText?.();
+      const view = nextController?.getState();
+      if (view?.loadPhase === 'ready') previousView.current = { documentId, url, state: view };
       nextController?.dispose();
       setController(null);
     };
-  }, [initialFitMode, initialScale, initialViewMode, pageText, url]);
+  }, [documentId, initialFitMode, initialScale, initialViewMode, pageText, url]);
 
   useEffect(() => {
     if (activePage !== undefined) onPageChange?.(activePage);
@@ -401,8 +413,10 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           <Box ref={surfaceWheelRef} data-testid="bookmark-capture-surface" sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0, position: 'relative', touchAction: clipArmed || (state.scrollMode === 'page' && (state.fitMode === 'page' || state.fitMode === 'height')) ? 'none' : 'auto', cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default' }} onTouchStart={pageSwipe.touchStart} onTouchEnd={pageSwipe.touchEnd} onTouchCancel={pageSwipe.touchCancel} onPointerDown={annotation.tool === 'bookmark' ? bookmark.pointerDown : annotation.tool === 'select' ? pan.pointerDown : undefined} onPointerMove={annotation.tool === 'bookmark' ? bookmark.pointerMove : annotation.tool === 'select' ? pan.pointerMove : undefined} onPointerUp={annotation.tool === 'bookmark' ? (event) => void bookmark.pointerUp(event) : annotation.tool === 'select' ? pan.pointerUp : undefined} onPointerCancel={annotation.tool === 'bookmark' ? bookmark.cancelCapture : annotation.tool === 'select' ? pan.pointerCancel : undefined} onClickCapture={bookmark.suppressCaptureClick}>
             <Box ref={viewportRef} role="region" aria-label="PDF viewer" data-testid="pdfgpu-scroll-area" sx={{ width: '100%', height: '100%', overflow: 'auto', scrollbarGutter: 'stable', position: 'relative' }} />
             {controller && viewportRef.current && <ViewerLayers controller={controller} viewport={viewportRef.current} pageText={pageText}
-              annotations={annotation.annotations} documentId={url} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId}
+              annotations={annotation.annotations} documentId={documentId} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId}
               onSelect={annotation.setSelectedId} onCommit={annotation.commit} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onDelete={bookmark.deleteItem} />}
+            {!uiHidden && pageEdit && controller && viewportRef.current &&
+              <PageEditLayer controller={controller} viewport={viewportRef.current} {...pageEdit} />}
             <BookmarkCapturePreview previewRef={bookmark.capturePreviewRef} />
           </Box>
         </ViewerBackground>
