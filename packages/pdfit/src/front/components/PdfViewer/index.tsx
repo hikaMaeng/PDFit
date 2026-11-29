@@ -126,6 +126,7 @@ interface Props {
   /** 상위(PdfViewerPage)에서 스페이스바로 토글된 UI 숨김 상태 */
   uiHidden?: boolean;
   documentActions?: RenderViewerDocumentActions;
+  pageOcrAction?: RenderViewerDocumentActions;
   floatingPanel?: (onPage: (page: number) => void, pageCount: number) => React.ReactNode;
   scanBook?: import('../../api/ocr.js').OcrScanBook;
   bookmarks?: BookmarkRecord[];
@@ -150,6 +151,7 @@ export default function PdfViewer({
   onStateChange,
   uiHidden = false,
   documentActions,
+  pageOcrAction,
   floatingPanel,
   scanBook,
   bookmarks = [],
@@ -867,7 +869,7 @@ export default function PdfViewer({
   if (loading) {
     return (
       <>
-        {!uiHidden && documentActions && <ViewerToolbarFrame>{documentActions()}</ViewerToolbarFrame>}
+        {!uiHidden && (documentActions || pageOcrAction) && <ViewerToolbarFrame>{documentActions?.()}{pageOcrAction?.()}</ViewerToolbarFrame>}
         <Box sx={{ position: 'relative', flex: 1, minHeight: 0 }}>
           <PdfLoadingProgress progress={loadProgress} determinate={loadProgressDeterminate && !rangeLoading && !waitingForPdf}
             label={waitingForPdf ? t(RSC.VIEWER_PDF_OPEN_RETRYING_STATUS) : rangeLoading ? ui('첫 페이지를 준비하고 있습니다…') : undefined} />
@@ -879,7 +881,7 @@ export default function PdfViewer({
 
   if (error) {
     return <>
-      {!uiHidden && documentActions && <ViewerToolbarFrame>{documentActions()}</ViewerToolbarFrame>}
+      {!uiHidden && (documentActions || pageOcrAction) && <ViewerToolbarFrame>{documentActions?.()}{pageOcrAction?.()}</ViewerToolbarFrame>}
       <Box sx={{ p: 4, position: 'relative', flex: 1, minHeight: 0 }}><Alert severity="error" action={error.kind === 'temporary' && <Button color="inherit" size="small" onClick={() => setLoadRevision((value) => value + 1)}>{t('retry')}</Button>}>
         {error.kind === 'temporary' ? t(RSC.VIEWER_PDF_OPEN_UNAVAILABLE_ALERT) : error.kind === 'missing' ? t('documentUnavailable') : error.message}
       </Alert>{floatingPanel?.(goToPage, totalPages)}</Box>
@@ -900,6 +902,7 @@ export default function PdfViewer({
           zoomInDisabled={scale >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1]}
           colorAdjustments={colorAdjustments}
           documentActions={documentActions?.(currentPage, totalPages)}
+          pageOcrAction={pageOcrAction?.(currentPage, totalPages)}
           scanBook={scanBook}
           outlineOpen={outlineOpen}
           outlineDisabled={!docReady}

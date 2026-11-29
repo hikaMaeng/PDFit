@@ -70,6 +70,7 @@ type Props = {
   onPageChange?: (page: number) => void;
   uiHidden?: boolean;
   documentActions?: RenderViewerDocumentActions;
+  pageOcrAction?: RenderViewerDocumentActions;
   floatingPanel?: (onPage: (page: number) => void, pageCount: number) => ReactNode;
   scanBook?: import('../../api/ocr.js').OcrScanBook;
   bookmarks?: BookmarkRecord[];
@@ -135,6 +136,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   onPageChange,
   uiHidden = false,
   documentActions,
+  pageOcrAction,
   floatingPanel,
   scanBook,
   bookmarks = NO_BOOKMARKS,
@@ -383,12 +385,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const gpuUnavailable = initError || (controller !== null && state.backend !== 'webgpu');
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-      {gpuUnavailable && !uiHidden && documentActions && <ViewerToolbarFrame>{documentActions()}</ViewerToolbarFrame>}
+      {gpuUnavailable && !uiHidden && (documentActions || pageOcrAction) && <ViewerToolbarFrame>
+        {documentActions?.()}{pageOcrAction?.()}
+      </ViewerToolbarFrame>}
       {gpuUnavailable && <Alert severity="error">{t(isSecureContext ? RSC.webgpuUnavailable : RSC.webgpuInsecure)}</Alert>}
       {!uiHidden && !gpuUnavailable && <ReaderToolbar controller={controller} page={currentPage} pageCount={state.pageCount} zoom={state.zoom}
         deskew={state.deskew === true} viewMode={state.viewMode} scrollMode={state.scrollMode} spreadPairing={state.spreadPairing}
         colorAdjustments={colorAdjustments} onColorAdjustmentsChange={onColorAdjustmentsChange} outlineOpen={outlineOpen} outlineId={outlineId}
-        onOpenOutline={openOutline} documentActions={documentActions} scanBook={scanBook} goToPage={goToPage}
+        onOpenOutline={openOutline} documentActions={documentActions} pageOcrAction={pageOcrAction} scanBook={scanBook} goToPage={goToPage}
         changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll} />}
 
       <ViewerRenderStatus controller={controller} unavailable={gpuUnavailable} />

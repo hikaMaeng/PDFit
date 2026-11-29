@@ -89,7 +89,7 @@ The viewer uses PDFium and WebGPU. Open it over HTTPS or from `http://localhost`
 
 Select **Deskew** in the toolbar to correct mild tilt in the open scan. New documents open with Deskew off. The PDF stays open at the current page when you toggle the button.
 
-The toolbar below the document title uses small English captions under its icons in both the PDF.js and GPU viewers. On narrow screens, groups of controls wrap onto additional rows. Use **OCR** to open the text dialog on the current page of a local PDF, or **Download** to save the document. Tooltips and accessible button names follow the interface language.
+The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot** and marks the **OCR** and **Scan** group. The group stays together when the toolbar wraps. Use **OCR** to open the text dialog for the current page and **Download** to save the document. Tooltips and accessible button names follow the interface language.
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
@@ -169,7 +169,7 @@ An explicit scan keeps running when you browse another page or close the dialog.
 
 ### Document scan
 
-In a local PDF viewer, enter a start page next to **Scan** immediately before **Contents**, then choose **Start**. The scan runs through the last page using the same OCR as **OCR** and skips pages whose text is already in the database. Above the progress bar, a fixed-width button shows up to two in-flight page numbers and the total in flight. Open it to see every in-flight page in a compact grid that updates as the scan runs. The progress bar measures progress through the selected range. You can keep reading, switch documents, or close a viewer while the server runs the scan.
+In a local PDF viewer, enter a start page next to **Scan** in the **OCR** group, then choose **Start**. The scan runs through the last page and skips pages whose text is already in the database. Above the progress bar, a fixed-width button shows up to two in-flight page numbers and the total in flight. Open it to see every in-flight page in a compact grid that updates as the scan runs. The progress bar measures progress through the selected range. You can keep reading, switch documents, or close a viewer while the server runs the scan.
 
 The small percentage beside **Scan** shows the share of all pages in the PDF with saved text. It includes text saved before the current scan and updates as new pages are saved. The display rounds down to a whole percent, reaching 100% when every page has saved text.
 

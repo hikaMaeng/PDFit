@@ -51,6 +51,7 @@ type Props = {
   showBackgroundControl?: boolean;
   deskew?: ViewerDeskewControl;
   documentActions?: ReactNode;
+  pageOcrAction?: ReactNode;
   scanBook?: OcrScanBook;
   outlineOpen: boolean;
   outlineDisabled: boolean;
@@ -104,20 +105,23 @@ export function ViewerToolbarFrame({ children }: { children: ReactNode }) {
 }
 
 // see apps/pdfit/docs/usage.md#viewer-toolbar
-export function ViewerDocumentActions({ onOcr, ocrDisabled, onDownload, comments }: {
-  onOcr?: () => void;
-  ocrDisabled?: boolean;
+export function ViewerDocumentActions({ onDownload, comments }: {
   onDownload: () => void;
   comments?: { buttonId: string; panelId: string; open: boolean; onToggle: () => void };
 }) {
   const { t } = usePdfitI18n();
   return <>
-    {onOcr && <ToolbarButton icon={<TextSnippetOutlinedIcon />} caption={labels.ocr} label={t('ocrPage')} data-testid="page-ocr-open" aria-haspopup="dialog" onClick={onOcr} disabled={ocrDisabled} />}
     <ToolbarButton icon={<FileDownloadOutlinedIcon />} caption={labels.download} label={t('exportDocument')} data-testid="document-export-open" aria-haspopup="dialog" onClick={onDownload} />
     {comments && <ToolbarButton id={comments.buttonId} icon={<ChatBubbleOutlineIcon />} caption={labels.comments} label={t(COMMENT.BUTTON)}
       data-testid="viewer-comments-toggle" aria-haspopup="dialog" aria-expanded={comments.open}
       aria-controls={comments.open ? comments.panelId : undefined} color={comments.open ? 'primary' : 'default'} onClick={comments.onToggle} />}
   </>;
+}
+
+export function PageOcrToolbarButton({ onOpen, disabled }: { onOpen: () => void; disabled: boolean }) {
+  const { t } = usePdfitI18n();
+  return <ToolbarButton icon={<TextSnippetOutlinedIcon />} caption={labels.ocr} label={t('ocrPage')}
+    data-testid="page-ocr-open" aria-haspopup="dialog" onClick={onOpen} disabled={disabled} />;
 }
 
 function ImageAdjustmentControl({ colors, onChange }: { colors: PdfGpuColorAdjustmentState; onChange: Props['onColorAdjustmentsChange'] }) {
@@ -196,6 +200,7 @@ export function ViewerToolbar(props: Props) {
   const { t } = usePdfitI18n();
   const indexBook = useContext(ViewerIndexBookContext);
   const indexKey = indexBook && JSON.stringify([indexBook.folder, indexBook.filename, indexBook.driveFileId]);
+  const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
   return <ViewerToolbarFrame>
     <Box sx={groupStyle}>
       <ToggleButtonGroup size="small" value={props.pageLayout} exclusive onChange={(_, next: PageLayout | null) => { if (next) props.onPageLayoutChange(next); }}>
@@ -241,9 +246,12 @@ export function ViewerToolbar(props: Props) {
         sx={{ ...buttonStyle, '&[aria-pressed="true"]': { bgcolor: 'action.selected' } }} />}
       {props.documentActions}
     </Box>
+    {(props.pageOcrAction || scanBook) && <Box sx={{ ...dividedGroupStyle, borderColor: 'action.disabled' }}>
+      {props.pageOcrAction}
+      {scanBook && <ScanControls key={JSON.stringify([scanBook.folder, scanBook.filename])}
+        {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onScanPageSelect} />}
+    </Box>}
     <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
-      {props.scanBook && props.pageCount > 0 && <ScanControls key={JSON.stringify([props.scanBook.folder, props.scanBook.filename])}
-        {...props.scanBook} pageCount={props.pageCount} onNavigateToPage={props.onScanPageSelect} />}
       <ToolbarButton icon={<TocIcon />} caption={labels.contents} label={t('tableOfContents')}
         id={`${props.outlineId}-trigger`} data-testid="viewer-outline-open" aria-haspopup="dialog"
         aria-expanded={props.outlineOpen} aria-controls={props.outlineOpen ? props.outlineId : undefined}

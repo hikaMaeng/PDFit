@@ -8,7 +8,7 @@ Use an isolated standalone Docker runtime with a fresh database and a host-mount
 
 ## Scenario
 
-Run the same browser script with `PDFIT_TEST_ORIGIN` set to the candidate origin. It seeds OCR for page 1 of each fixture. Open the PDF.js and PDFGPU viewer paths and repeat the following checks.
+Run the same browser script with `PDFIT_TEST_ORIGIN` set to the candidate origin. It seeds OCR for page 1 of each fixture. Repeat the following checks in both themes of the WebGPU viewer.
 
 1. Open OCR from viewer page 2. The dialog shows the unscanned message and the network sees only a cache lookup for page index 1.
 2. Browse to page 1 and read its saved text. Browse through page 2 to page 3. Previous is disabled at page 1 and Next at page 3. Browsing sends only GET requests.

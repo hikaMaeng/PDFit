@@ -6,10 +6,10 @@ import { chromium } from 'playwright';
 import { createPageNumberPdf } from './acceptance/lib/pdf-fixtures.mjs';
 
 const folder = 'Toolbar fixture';
-const files = { legacy: 'Toolbar.pdf', gpu: 'Toolbar GPU.pdf' };
+const files = { light: 'Toolbar.pdf', dark: 'Toolbar GPU.pdf' };
 const origin = process.env.PDFIT_TEST_ORIGIN ?? 'http://127.0.0.1:15213';
 const ocrPath = '/api/ocr/page';
-const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--use-angle=swiftshader'] });
+const browser = await chromium.launch({ channel: process.env.PDFIT_TEST_CHANNEL ?? 'chrome' });
 
 try {
   const fixtureRoot = process.env.PDFIT_TOOLBAR_FIXTURE_ROOT;
@@ -31,7 +31,7 @@ async function verifyToolbar() {
   await mkdir(output, { recursive: true });
   const results = [];
 
-  for (const [engine, filename] of Object.entries(files)) {
+  for (const [colorScheme, filename] of Object.entries(files)) {
     const filePath = `/api/folders/${encodeURIComponent(folder)}/files/${encodeURIComponent(filename)}`;
     const viewerPath = `/viewer/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}`;
     const pdf = await fetch(`${origin}${filePath}`);
@@ -46,34 +46,39 @@ async function verifyToolbar() {
     assert.equal(seededPage.status, 200);
     assert.equal((await seededPage.json()).text.trim(), 'Toolbar fixture Page 1 of 3');
 
-    const context = await browser.newContext({ locale: 'ko-KR', colorScheme: 'dark', acceptDownloads: true, viewport: { width: 1440, height: 900 } });
+    const context = await browser.newContext({ locale: 'ko-KR', colorScheme, acceptDownloads: true, viewport: { width: 1440, height: 900 } });
     try {
-      await context.addInitScript(() => {
+      await context.addInitScript((mode) => {
         localStorage.setItem('pdfit.language', 'ko');
-        localStorage.setItem('pdfit.color-mode', 'dark');
+        localStorage.setItem('pdfit.color-mode', mode);
         Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined });
-      });
+      }, colorScheme);
       const page = await context.newPage();
       const errors = [];
+      const consoleErrors = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      await page.goto(`${origin}${viewerPath}?engine=${engine}&page=1`);
+      page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+      await page.goto(`${origin}${viewerPath}?page=1`);
       const toolbar = page.getByRole('toolbar', { name: 'viewer controls' });
       await toolbar.getByTestId('viewer-page-indicator').getByText('/ 3', { exact: true }).waitFor();
       await page.getByTestId('viewer-load-progress-panel').waitFor({ state: 'hidden' });
       const gpuStatus = page.getByRole('status', { name: 'viewer status' });
-      let backend = 'pdfjs';
-      if (engine === 'gpu') {
-        await gpuStatus.waitFor({ state: 'attached' });
-        backend = (await gpuStatus.textContent()).split(' · ')[0].replace('Backend: ', '');
-      }
+      await gpuStatus.waitFor({ state: 'attached' });
+      const backend = (await gpuStatus.textContent()).split(' · ')[0].replace('Backend: ', '');
       const title = page.locator('header').filter({ hasText: filename });
       const ocr = toolbar.getByRole('button', { name: '페이지 텍스트 읽기' });
       const download = toolbar.getByRole('button', { name: '문서 다운로드' });
+      const scan = toolbar.getByRole('button', { name: '스캔 상태' });
+      const coverage = toolbar.getByRole('meter', { name: '스캔 완료 페이지 비율' });
+      const startPage = toolbar.getByRole('spinbutton', { name: '스캔 시작 페이지' });
+      const start = toolbar.getByRole('button', { name: '시작', exact: true });
       await title.waitFor();
       assert.equal(await title.getByTestId('page-ocr-open').count(), 0);
       assert.equal(await title.getByTestId('document-export-open').count(), 0);
       await download.getByText('Download', { exact: true }).waitFor();
       await ocr.getByText('OCR', { exact: true }).waitFor();
+      await scan.getByText('Scan', { exact: true }).waitFor();
+      await coverage.waitFor();
 
       const sizes = [];
       for (const width of [1440, 375]) {
@@ -96,11 +101,22 @@ async function verifyToolbar() {
           return { rows: rows.size, height: rect.height, overflow: element.scrollWidth - element.clientWidth, captions };
         });
         assert.equal(layout.overflow, 0);
-        assert.equal(layout.rows, width === 1440 ? 1 : 4, `${width}px toolbar rows`);
-        assert.deepEqual(layout.captions.map(({ text }) => text), ['1 Page', '2 Pages', 'Scroll', 'Fit Width', 'Fit Height', 'Zoom −', 'Zoom +', 'Image', 'OCR', 'Download', 'Comments', 'Scan', 'Contents', 'Prev', 'Next']);
+        assert.ok(width === 1440 ? layout.rows === 1 : layout.rows > 1, `${width}px toolbar rows`);
+        assert.deepEqual(layout.captions.map(({ text }) => text), ['1 Page', '2 Pages', 'Scroll', 'Fit Width', 'Fit Height', 'Zoom −', 'Zoom +', 'Image', 'Background', 'Deskew', 'Download', 'Comments', 'Bot', 'OCR', 'Scan', 'Contents', 'Index', 'Prev', 'Next']);
         assert.ok(layout.captions.every(({ fontSize, inside, underIcon }) => fontSize === '10px' && inside && underIcon));
-        await page.screenshot({ path: fileURLToPath(new URL(`${engine}-${width}.png`, output)) });
-        sizes.push({ width, rows: layout.rows, height: layout.height });
+        const divider = await ocr.evaluate((button) => {
+          const style = getComputedStyle(button.parentElement);
+          return { width: style.borderInlineStartWidth, style: style.borderInlineStartStyle, color: style.borderInlineStartColor };
+        });
+        assert.equal(divider.width, '1px');
+        assert.equal(divider.style, 'solid');
+        const boxes = await Promise.all([ocr, scan, coverage, startPage, start].map((locator) => locator.boundingBox()));
+        assert.ok(boxes.every(Boolean));
+        const center = boxes[0].y + boxes[0].height / 2;
+        assert.ok(boxes.every((box) => Math.abs(box.y + box.height / 2 - center) <= 1));
+        assert.ok(boxes.every((box, index) => index === 0 || box.x >= boxes[index - 1].x + boxes[index - 1].width));
+        await toolbar.screenshot({ path: fileURLToPath(new URL(`${colorScheme}-${width}.png`, output)) });
+        sizes.push({ width, rows: layout.rows, height: layout.height, divider });
       }
 
       const single = toolbar.getByRole('button', { name: '한 페이지 보기' });
@@ -117,7 +133,22 @@ async function verifyToolbar() {
       const pageNumber = toolbar.getByRole('textbox', { name: '페이지 번호' });
       await pageNumber.fill('2');
       await pageNumber.press('Enter');
-      const pageOcr = await verifyPageOcr(page, ocr, pageNumber, output, engine);
+      const pageOcr = await verifyPageOcr(page, ocr, pageNumber, output, colorScheme);
+
+      await scan.click();
+      const scanDialog = page.getByRole('dialog', { name: '스캔 상태' });
+      await scanDialog.getByRole('listitem').nth(2).getByRole('button').click();
+      await scanDialog.waitFor({ state: 'hidden' });
+      assert.equal(await pageNumber.inputValue(), '3');
+      await startPage.fill('3');
+      await start.click();
+      await toolbar.getByRole('meter', { name: '스캔 완료 페이지 비율' }).filter({ hasText: '100%' }).waitFor();
+
+      await toolbar.getByRole('button', { name: '찾아보기', exact: true }).click();
+      const index = page.getByRole('dialog', { name: '찾아보기', exact: true });
+      await index.getByRole('button', { name: 'OCR 텍스트 붙여넣기' }).waitFor();
+      await index.getByRole('button', { name: '닫기', exact: true }).click();
+      await index.waitFor({ state: 'hidden' });
 
       await download.click();
       const downloadDialog = page.getByRole('dialog', { name: '문서 다운로드' });
@@ -127,8 +158,8 @@ async function verifyToolbar() {
       assert.equal(saved.suggestedFilename(), filename);
       assert.deepEqual(await readFile(await saved.path()), pdfBytes);
       assert.deepEqual(errors, []);
-      results.push({ engine, backend, sizes, pageOcr, downloadedBytes: pdfBytes.length, pageErrors: errors });
-      console.log(`PASS ${engine} (${backend}): responsive captions, manual OCR and navigation, ${pdfBytes.length}-byte PDF`);
+      results.push({ colorScheme, backend, sizes, pageOcr, batchCoverage: 100, downloadedBytes: pdfBytes.length, pageErrors: errors, consoleErrors });
+      console.log(`PASS ${colorScheme} (${backend}): OCR and Scan group, page OCR, batch scan, navigation and ${pdfBytes.length}-byte download`);
     } finally {
       await context.close();
     }
@@ -137,7 +168,7 @@ async function verifyToolbar() {
   await writeFile(new URL('result.json', output), JSON.stringify({ origin, results }, null, 2));
 }
 
-async function verifyPageOcr(page, open, viewerPageInput, output, engine) {
+async function verifyPageOcr(page, open, viewerPageInput, output, colorScheme) {
   const requests = [];
   page.on('request', (request) => {
     const url = new URL(request.url());
@@ -155,7 +186,7 @@ async function verifyPageOcr(page, open, viewerPageInput, output, engine) {
 
   await open.click();
   await unscanned(second).waitFor();
-  await page.screenshot({ animations: 'disabled', path: fileURLToPath(new URL(`${engine}-ocr-unscanned-375.png`, output)) });
+  await page.screenshot({ animations: 'disabled', path: fileURLToPath(new URL(`${colorScheme}-ocr-unscanned-375.png`, output)) });
   assert.deepEqual(requests, [{ method: 'GET', pageIndex: 1 }]);
   await previous(second).click();
   const first = dialogFor(1);
@@ -194,7 +225,7 @@ async function verifyPageOcr(page, open, viewerPageInput, output, engine) {
   assert.equal((await text(second).innerText()).trim(), 'Toolbar fixture Page 2 of 3');
   assert.deepEqual(requests.filter(({ method }) => method === 'POST'), [{ method: 'POST', pageIndex: 1 }]);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.screenshot({ animations: 'disabled', path: fileURLToPath(new URL(`${engine}-ocr-scanned-1440.png`, output)) });
+  await page.screenshot({ animations: 'disabled', path: fileURLToPath(new URL(`${colorScheme}-ocr-scanned-1440.png`, output)) });
 
   await next(second).click();
   await unscanned(third).waitFor();

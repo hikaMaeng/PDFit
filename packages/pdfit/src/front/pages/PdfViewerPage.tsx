@@ -22,7 +22,7 @@ import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow } fro
 import { usePdfitI18n, useTranslatedDisplayText } from '../i18n/usePdfitI18n';
 import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import PageOcrDialog from '../components/PageOcrDialog.js';
-import { ViewerDocumentActions, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
+import { PageOcrToolbarButton, ViewerDocumentActions, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
 import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageOcrModel } from '../model/pageOcr.js';
 import { addSampleToLibrary, getSampleLibraryStatus } from '../api/samples.js';
@@ -324,9 +324,10 @@ export default function PdfViewerPage() {
     {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} onPage={onPage} />}
     {localOcr && <PageOcrDialog folder={folderName} filename={fileName} onPage={onPage} />}
   </>, [bot, closeComments, commentsBook, commentsOpen, commentsPanelId, fileName, folderName, localOcr, pdfUrl]);
-  const documentActions = useCallback<RenderViewerDocumentActions>((page = 1, pageCount = 0) => <><ViewerDocumentActions
-    onOcr={localOcr ? () => pageOcrModel.open(folderName, fileName, page, pageCount) : undefined}
-    ocrDisabled={pageCount === 0}
+  const pageOcrAction = useCallback<RenderViewerDocumentActions>((page = 1, pageCount = 0) =>
+    <PageOcrToolbarButton disabled={pageCount === 0} onOpen={() => pageOcrModel.open(folderName, fileName, page, pageCount)} />,
+  [folderName, fileName]);
+  const documentActions = useCallback<RenderViewerDocumentActions>((page = 1) => <><ViewerDocumentActions
     onDownload={() => setExportOpen(true)}
     comments={!sample && !pendingUpload && stateLoaded ? {
       buttonId: commentsButtonId, panelId: commentsPanelId, open: commentsOpen, onToggle: () => {
@@ -336,7 +337,7 @@ export default function PdfViewerPage() {
       },
     } : undefined}
   />{bot && <BookBotButton {...bot} documentUrl={pdfUrl} />}</>, [bot, closeComments, commentsBook, commentsBookKey, commentsButtonId, commentsOpen,
-    commentsPanelId, fileName, folderName, localOcr, pdfUrl, pendingUpload, sample, stateLoaded]);
+    commentsPanelId, pdfUrl, pendingUpload, sample, stateLoaded]);
 
   return (
     <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, minHeight: 0, overflow: 'hidden' }}>
@@ -410,7 +411,7 @@ export default function PdfViewerPage() {
           ) : null}
       </Box>
 
-      {(pendingUpload || !stateLoaded) && <ViewerToolbarFrame>{documentActions()}</ViewerToolbarFrame>}
+      {(pendingUpload || !stateLoaded) && <ViewerToolbarFrame>{documentActions()}{localOcr && pageOcrAction()}</ViewerToolbarFrame>}
 
       <DocumentExportDialog
         open={exportOpen}
@@ -466,6 +467,7 @@ export default function PdfViewerPage() {
             outlineStorage={outlineStorage}
             outlineLookup={sample ? undefined : outlineLookup}
             documentActions={documentActions}
+            pageOcrAction={localOcr ? pageOcrAction : undefined}
             onPageChange={onCommentPageChange}
             floatingPanel={floatingPanel}
             scanBook={scanBook}
