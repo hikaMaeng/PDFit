@@ -1,5 +1,7 @@
 import { BOOK_OUTLINE_MAX_ENTRIES, parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import { hasOutlineDestination, loadOutlineWithStorage, tryReadPdfOutline, type OutlineReader, type PdfOutlineStorage, type ViewerOutlineResult } from './storedOutline.js';
+import type { OutlinePreview, OutlineReadObserver, OutlineStage, OutlineStageUpdate } from './outlineProgress.js';
+import { MAX_OUTLINE_TEXT_LENGTH, outlineTextEntries, parseOutlineText, type OutlineTextRow } from './bookstoreOutline.js';
 
 type DraftRow = { id: number; entry?: BookOutlineEntry };
 
@@ -8,11 +10,18 @@ export class OutlineModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private nextRow = 0;
+  private preview: OutlinePreview | null = null;
+  private imported: OutlinePreview | null = null;
+  private importedRows: OutlineTextRow[] = [];
+  private importController: AbortController | null = null;
+  readonly stages = new Map<OutlineStage, OutlineStageUpdate>();
   result: ViewerOutlineResult | null = null;
   canSave = false;
-  pending: 'load' | 'change' | null = null;
-  error: 'empty' | 'read' | 'write' | 'invalid' | null = null;
-  mode: 'view' | 'edit' | 'delete' = 'view';
+  pending: 'load' | 'generate' | 'change' | null = null;
+  retained = false;
+  error: 'empty' | 'read' | 'write' | 'invalid' | 'invalidRaw' | 'invalidOffset' | null = null;
+  mode: 'view' | 'edit' | 'delete' | 'import' | 'review' = 'view';
+  rawText = '';
   readonly draft: DraftRow[] = [];
 
   constructor(private readonly readPdf: OutlineReader, private readonly storage?: PdfOutlineStorage | null) {}
@@ -28,38 +37,140 @@ export class OutlineModel {
     for (const listener of this.listeners) listener();
   }
 
-  load = async () => {
+  get visibleOutline(): ViewerOutlineResult | null {
+    if (this.mode === 'review') return this.preview ?? this.imported;
+    if (this.pending === 'load') return this.preview;
+    if (this.pending === 'generate' && this.result?.status !== 'ok') return this.preview ?? this.result;
+    return this.result;
+  }
+
+  private readonly observer: OutlineReadObserver = {
+    stage: (update) => {
+      this.stages.set(update.stage, update);
+      this.emit();
+    },
+    preview: (result) => {
+      this.preview = result;
+      this.emit();
+    },
+  };
+
+  private async generate(kind: 'load' | 'generate', action: () => Promise<void>) {
     if (this.pending) return;
-    this.pending = 'load';
+    this.pending = kind;
     this.resetView();
+    this.stages.clear();
+    this.retained = false;
+    this.preview = null;
     this.emit();
     try {
-      const { result, canSave } = await loadOutlineWithStorage(this.readPdf, this.storage);
-      this.result = result;
-      this.canSave = canSave;
+      await action();
     } finally {
+      this.preview = null;
       this.pending = null;
       this.emit();
     }
-  };
+  }
+
+  load = () => this.generate('load', async () => {
+    const { result, canSave } = await loadOutlineWithStorage(this.readPdf, this.storage, this.observer);
+    this.result = result;
+    this.canSave = canSave;
+  });
 
   private resetView() {
     this.mode = 'view';
     this.draft.length = 0;
     this.error = null;
+    if (this.imported) {
+      this.imported = null;
+      this.importedRows = [];
+      this.stages.clear();
+    }
   }
 
   cancel = () => {
-    if (this.pending === 'change') return;
+    if (this.pending) return;
+    if (this.mode === 'edit' && this.imported) {
+      this.mode = 'review';
+      this.error = null;
+      this.draft.length = 0;
+      this.emit();
+      return;
+    }
     this.resetView();
     this.emit();
   };
 
-  edit = () => {
+  openImport = () => {
     if (this.pending || !this.canSave) return;
     this.resetView();
+    this.mode = 'import';
+    this.emit();
+  };
+
+  setRawText(text: string) {
+    this.rawText = text;
+    if (this.error === 'invalidRaw') this.error = null;
+    this.emit();
+  }
+
+  extract = () => this.generate('generate', async () => {
+    this.observer.stage({ stage: 'parse', status: 'running' });
+    const rows = this.rawText.length <= MAX_OUTLINE_TEXT_LENGTH ? parseOutlineText(this.rawText) : [];
+    this.observer.stage({ stage: 'parse', status: rows.length ? 'done' : 'empty' });
+    if (!rows.length) {
+      this.mode = 'import';
+      this.error = 'invalidRaw';
+      return;
+    }
+    const initial: OutlinePreview = { status: 'ok', entries: outlineTextEntries(rows), source: 'text' };
+    this.mode = 'review';
+    this.imported = initial;
+    this.importedRows = rows;
+    const controller = new AbortController();
+    this.importController = controller;
+    const result = await tryReadPdfOutline((signal, observer) => {
+      observer?.preview(initial);
+      return this.readPdf(signal, observer, rows);
+    }, this.observer, controller.signal);
+    this.importController = null;
+    if (result.status === 'ok') this.imported = result;
+  });
+
+  finishImportMatching = () => this.importController?.abort();
+
+  get hasUnlinkedPrintedPages() {
+    return this.imported?.entries.some(({ key, page }) => page === null && /^\d+$/.test(this.importedRows[Number(key)]?.printed ?? ''));
+  }
+
+  applyImportOffset(values: FormData, pageCount: number) {
+    if (this.pending || this.mode !== 'review' || !this.imported) return;
+    const printed = Number(values.get('printed'));
+    const physical = Number(values.get('physical'));
+    const entries = this.imported.entries.map((entry) => {
+      const label = Number(this.importedRows[Number(entry.key)]?.printed);
+      const page = label + physical - printed;
+      return entry.page === null && Number.isInteger(label) && label > 0 && page >= 1 && page <= pageCount
+        ? { ...entry, page } : entry;
+    });
+    if (!Number.isInteger(printed) || printed < 1 || !Number.isInteger(physical)
+      || physical < 1 || physical > pageCount || !entries.some((entry, index) => entry !== this.imported?.entries[index])) {
+      this.error = 'invalidOffset';
+    } else {
+      this.error = null;
+      this.imported = { ...this.imported, entries };
+    }
+    this.emit();
+  }
+
+  edit = () => {
+    if (this.pending || !this.canSave) return;
+    const source = this.mode === 'review' ? this.imported : this.result;
+    this.error = null;
+    this.draft.length = 0;
     this.mode = 'edit';
-    const entries = this.result?.status === 'ok' ? this.result.entries : [];
+    const entries = source?.status === 'ok' ? source.entries : [];
     this.draft.push(...entries.map((entry) => ({ id: this.nextRow++, entry })));
     if (!this.draft.length) this.draft.push({ id: this.nextRow++ });
     this.emit();
@@ -99,29 +210,44 @@ export class OutlineModel {
     }
   }
 
-  regenerate = () => this.change(async () => {
-    const result = await tryReadPdfOutline(this.readPdf);
+  regenerate = () => this.generate('generate', async () => {
+    const result = await tryReadPdfOutline(this.readPdf, this.observer);
     if (result.status === 'failed') {
       this.error = result.reason === 'empty' ? 'empty' : 'read';
       return;
     }
-    if (!hasOutlineDestination(result.entries)) {
-      if (this.result?.status === 'ok') { this.error = 'read'; return; }
-    } else if (this.canSave && !await this.storage?.save(result.entries, true)) {
-      throw new Error('Outline write failed');
+    const hasDestination = hasOutlineDestination(result.entries);
+    const previous = this.result;
+    if ((!hasDestination || result.interrupted) && previous?.status === 'ok'
+      && (previous.source === 'stored' || hasOutlineDestination(previous.entries))) {
+      this.retained = true;
+      return;
     }
-    this.result = { ...result, source: result.source ?? 'pdf' };
+    const fresh = { ...result, source: result.source ?? 'pdf' } as const;
+    this.result = fresh;
+    let saved = false;
+    if (this.storage && this.canSave && hasDestination && !result.interrupted) {
+      this.observer.stage({ stage: 'save', status: 'running' });
+      saved = await this.storage.save(result.entries, true).catch(() => false);
+      this.observer.stage({ stage: 'save', status: saved ? 'done' : 'failed' });
+    }
+    this.result = { ...fresh, saved };
   });
 
   remove = () => this.change(async () => {
     if (!await this.storage?.remove()) throw new Error('Outline deletion failed');
     this.result = { status: 'deleted' };
+    this.stages.clear();
+    this.retained = false;
     this.resetView();
   });
 
   private async saveEntries(entries: BookOutlineEntry[]) {
     if (!await this.storage?.save(entries)) throw new Error('Outline write failed');
     this.result = { status: 'ok', entries, source: 'stored' };
+    if (this.imported) this.rawText = '';
+    this.stages.clear();
+    this.retained = false;
     this.resetView();
   }
 

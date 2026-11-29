@@ -1,4 +1,5 @@
 import { BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
+import type { OutlineReadObserver } from './outlineProgress.js';
 
 export interface BookstoreContents {
   title: string;
@@ -25,7 +26,7 @@ interface PageText {
   footer: number | null;
 }
 
-interface ContentsRow {
+export interface OutlineTextRow {
   title: string;
   depth: number;
   printed: string | null;
@@ -33,8 +34,8 @@ interface ContentsRow {
 }
 
 const INDEX = /^(\d{1,3}(?:\s*[.,]\s*\d{1,3})+)\.?\s*(?=\D|$)/;
-const CHAPTER = /^(?:chapter\s+\d+\b|제?\s*\d+\s*장(?=\s|[:|.]))/i;
-const PART = /^(?:part\s+\d+\b|제?\s*\d+\s*부(?=\s|[:|.]))/i;
+const CHAPTER = /^(?:chapter\s+\d+\b|제?\s*\d+\s*장(?=\s|[:.]|$))/i;
+const PART = /^(?:part\s+\d+\b|제?\s*\d+\s*부(?=\s|[:.]|$))/i;
 const APPENDIX = /^(?:부록|appendix)\s*[a-z]\b/i;
 const PAGE_SUFFIX = /\s+(\d{1,4}|[ivxlcdm]{1,7})$/i;
 const BARE_CONTAINER = /^(?:part|chapter)\s+\d+$/i;
@@ -47,23 +48,40 @@ function headingIndex(text: string): string {
   return (INDEX.exec(text.replace(/^[\s_•·]+/, ''))?.[1] ?? '').replace(/\s/g, '').replace(/,/g, '.');
 }
 
-function readContents(book: BookstoreContents): ContentsRow[] {
-  const lines = book.contents.split('\n')
-    .map((line) => line.normalize('NFKC').replace(/^[\s_•·]+/, '').trim())
-    .filter((line) => line && compact(line) !== compact(book.title) && !/^(?:목차|차례|table of contents)$/i.test(line))
+export const MAX_OUTLINE_TEXT_LENGTH = 100_000;
+
+export function parseOutlineText(contents: string, bookTitle?: string): OutlineTextRow[] {
+  const lines = contents.split(/\r?\n/)
+    .map((line) => line.normalize('NFKC').trim()
+      .replace(/^(?:#{1,6}\s+|[-*]\s+|[_•·]+\s*)/, '')
+      .replace(/^\|\s*(.*?)\s*\|\s*(\d{1,4}|[ivxlcdm]{1,7})\s*\|$/i, '$1 ... $2'))
+    .filter((line) => /[\p{L}\p{N}]/u.test(line) && !(bookTitle && compact(line) === compact(bookTitle))
+      && !/^(?:목\s*차|차례|contents|table of contents)$/i.test(line)
+      && !/^\|?\s*(?:제목|항목|title|section)\s*\|\s*(?:쪽|쪽수|페이지|page)\s*\|?$/i.test(line))
     .slice(0, BOOK_OUTLINE_MAX_ENTRIES);
-  const numbers = lines.flatMap((line) => {
+  const body: string[] = [];
+  for (const line of lines) {
+    const previous = body.at(-1);
+    if (previous && /^\d{1,4}$/.test(line) && /\p{L}/u.test(previous)
+      && (!PAGE_SUFFIX.test(previous) || BARE_CONTAINER.test(previous))) {
+      body[body.length - 1] = `${previous} ... ${line}`;
+    } else {
+      body.push(line);
+    }
+  }
+  const numbers = body.flatMap((line) => {
     const number = PAGE_SUFFIX.exec(line)?.[1];
     return number && /^\d+$/.test(number) && !BARE_CONTAINER.test(line) ? [Number(number)] : [];
   });
-  const numbered = numbers.length >= 3 && numbers.length >= lines.length / 2
+  const numbered = numbers.length >= (bookTitle ? 3 : 2) && numbers.length >= body.length / 2
     && numbers.slice(1).filter((page, i) => page >= numbers[i]).length >= (numbers.length - 1) * 0.9;
   let chapterLevel = 0;
   let appendix = false;
-  return lines.map((line) => {
-    const footer = numbered && !BARE_CONTAINER.test(line)
-      ? PAGE_SUFFIX.exec(line) : /[.·…]{3,}\s*(\d{1,4}|[ivxlcdm]{1,7})$/i.exec(line);
-    const title = (footer ? line.slice(0, footer.index) : line).replace(/[\s.·…]+$/, '').slice(0, BOOK_OUTLINE_MAX_TITLE_LENGTH);
+  return body.map((line) => {
+    const explicit = /(?:[.·…]{3,}|\t| {2,})\s*(\d{1,4}|[ivxlcdm]{1,7})$/i.exec(line);
+    const footer = explicit ?? (numbered && !BARE_CONTAINER.test(line) ? PAGE_SUFFIX.exec(line) : null);
+    const title = (footer ? line.slice(0, footer.index) : line).replace(/[\s.·…]+$/, '')
+      .replace(/\s+/g, ' ').slice(0, BOOK_OUTLINE_MAX_TITLE_LENGTH);
     const index = headingIndex(title);
     let depth = 0;
     if (PART.test(title)) chapterLevel = 1;
@@ -73,6 +91,10 @@ function readContents(book: BookstoreContents): ContentsRow[] {
     else if (appendix && APPENDIX.test(title)) depth = 1;
     return { title, depth: Math.min(depth, 31), printed: footer?.[1]?.toLowerCase() ?? null, index };
   }).filter(({ title }) => /\p{L}/u.test(title));
+}
+
+export function outlineTextEntries(rows: OutlineTextRow[]): BookOutlineEntry[] {
+  return rows.map(({ title, depth }, i) => ({ key: String(i), title, depth, page: null }));
 }
 
 async function readPage(source: OutlinePageSource, pageNumber: number): Promise<PageText> {
@@ -169,17 +191,17 @@ function pageLabelIndex(labels: string[] | null, anchors: Map<number, number[]>)
   return matches;
 }
 
-function matchHeadings(rows: ContentsRow[], pages: Map<number, PageText>): Array<number | null> {
+function createHeadingMatcher(rows: OutlineTextRow[], pageCount: number) {
   const matches = rows.map(() => [] as Array<{ page: number; score: number }>);
   const expected = rows.map(({ title }) => compact(title));
   const sectionIndexes = new Set(rows.filter(({ index }) => index).map(({ index }) => index));
-  const frontMatterLimit = Math.min(32, Math.max(4, Math.ceil(pages.size / 4)));
-  for (const [page, { headings, lines }] of pages) {
+  const frontMatterLimit = Math.min(32, Math.max(4, Math.ceil(pageCount / 4)));
+  const addPage = (page: number, { headings, lines }: PageText) => {
     // Published contents have many listed headings spread down the page, below the body
     // heading search area. Exclude them up front to resolve the real first occurrence.
     if (page <= frontMatterLimit) {
       const indices = new Set(lines.map(headingIndex).filter((index) => sectionIndexes.has(index)));
-      if (indices.size >= 4) continue;
+      if (indices.size >= 4) return;
     }
     const candidates = headings.map((heading) => ({ text: compact(heading), index: headingIndex(heading) }));
     const hits = rows.flatMap((row, i) => {
@@ -191,34 +213,32 @@ function matchHeadings(rows: ContentsRow[], pages: Map<number, PageText>): Array
       return score >= (row.index ? 0.65 : 0.84) ? [{ i, page, score }] : [];
     });
     // A printed contents page repeats many adjacent headings together, before the body starts.
-    if (page <= frontMatterLimit && hits.length >= 4) continue;
+    if (page <= frontMatterLimit && hits.length >= 4) return;
     for (const { i, ...match } of hits) matches[i].push(match);
-  }
-  let previous = 0;
-  return matches.map((hits) => {
-    const hit = hits.filter(({ page }) => page >= previous).sort((a, b) => b.score - a.score || a.page - b.page)[0];
-    if (hit) previous = hit.page;
-    return hit?.page ?? null;
-  });
+  };
+  const resolve = (minimumScore: number) => {
+    let previous = 0;
+    return matches.map((hits) => {
+      const hit = hits.filter(({ page, score }) => page >= previous && score >= minimumScore)
+        .sort((a, b) => b.score - a.score || a.page - b.page)[0];
+      if (hit) previous = hit.page;
+      return hit?.page ?? null;
+    });
+  };
+  return { addPage, resolve };
 }
 
-export async function readBookstoreOutline(source: OutlinePageSource, lookup: BookstoreOutlineLookup, signal?: AbortSignal): Promise<BookOutlineEntry[] | null> {
+export async function readBookstoreOutline(source: OutlinePageSource, lookup: BookstoreOutlineLookup, signal?: AbortSignal, observer?: OutlineReadObserver): Promise<BookOutlineEntry[] | null> {
   const pages = new Map<number, PageText>();
-  const readPages = async (numbers: number[]) => {
-    for (let start = 0; start < numbers.length; start += 8) {
-      signal?.throwIfAborted();
-      await Promise.all(numbers.slice(start, start + 8).map(async (number) => {
-        const page = await readPage(source, number).catch(() => null);
-        if (page) pages.set(number, page);
-      }));
-    }
-  };
+  observer?.stage({ stage: 'isbn', status: 'running' });
   const identityPages = [...new Set([1, 2, 3, source.numPages - 1, source.numPages])].filter((page) => page >= 1 && page <= source.numPages);
-  await readPages(identityPages);
+  await readPages(source, pages, identityPages, signal);
   const detectedIsbns = identityPages.flatMap((page) => pages.get(page)?.lines ?? [])
     .flatMap((line) => [...line.matchAll(/\bISBN\b[^\d]*?(97[89](?:[\s-]*\d){10})(?!\d)/gi)].map((match) => match[1].replace(/[^\d]/g, '')))
     .filter(validIsbn);
   const candidates = [...new Set(detectedIsbns)].slice(0, 2);
+  observer?.stage({ stage: 'isbn', status: candidates.length ? 'done' : pages.size ? 'empty' : 'failed' });
+  observer?.stage({ stage: 'catalog', status: 'running' });
   let book: BookstoreContents | null = null;
   for (const isbn of candidates) {
     signal?.throwIfAborted();
@@ -227,20 +247,67 @@ export async function readBookstoreOutline(source: OutlinePageSource, lookup: Bo
   }
   signal?.throwIfAborted();
   if (candidates.length === 0) book = await lookup(undefined, signal);
-  if (!book) return null;
   signal?.throwIfAborted();
-  const rows = readContents(book);
+  const rows = book ? parseOutlineText(book.contents, book.title) : [];
+  observer?.stage({ stage: 'catalog', status: rows.length ? 'done' : 'empty' });
   if (!rows.length) return null;
-  const labels = await source.getPageLabels().catch(() => null);
+  observer?.preview({ status: 'ok', source: 'yes24', entries: outlineTextEntries(rows) });
+  const entries = await matchOutlineText(source, rows, 'yes24', signal, observer, pages);
+  observer?.preview({ status: 'ok', source: 'yes24', entries });
+  return entries;
+}
+
+async function readPages(source: OutlinePageSource, pages: Map<number, PageText>, numbers: number[], signal?: AbortSignal,
+  onBatch?: (checked: number, batch: number[]) => void) {
+  for (let start = 0; start < numbers.length; start += 8) {
+    signal?.throwIfAborted();
+    const batch = numbers.slice(start, start + 8);
+    await Promise.all(batch.map(async (number) => {
+      const page = await readPage(source, number).catch(() => null);
+      if (page) pages.set(number, page);
+    }));
+    signal?.throwIfAborted();
+    onBatch?.(Math.min(start + 8, numbers.length), batch);
+  }
+}
+
+export async function matchOutlineText(source: OutlinePageSource, rows: OutlineTextRow[], origin: 'yes24' | 'text', signal?: AbortSignal,
+  observer?: OutlineReadObserver, pages = new Map<number, PageText>()): Promise<BookOutlineEntry[]> {
   const remaining = Array.from({ length: Math.min(source.numPages, 600) }, (_, i) => i + 1).filter((page) => !pages.has(page));
-  await readPages(remaining);
+  const alreadyRead = pages.size;
+  const total = alreadyRead + remaining.length;
+  const headings = createHeadingMatcher(rows, total);
+  for (const [page, text] of pages) headings.addPage(page, text);
+  const titles = outlineTextEntries(rows);
+  let lastLinked = 0;
+  const reportPages = (checked: number) => observer?.stage({
+    stage: 'match', status: 'running', pages: { checked: alreadyRead + checked, total },
+  });
+  reportPages(0);
+  const labelsPromise = source.getPageLabels().catch(() => null);
+  await readPages(source, pages, remaining, signal, (checked, batch) => {
+    for (const page of batch) {
+      const text = pages.get(page);
+      if (text) headings.addPage(page, text);
+    }
+    reportPages(checked);
+    if (!observer || (checked !== 8 && checked % 32 !== 0 && checked !== remaining.length)) return;
+    const destinations = headings.resolve(1);
+    const linked = destinations.filter((page) => page !== null).length;
+    if (linked <= lastLinked) return;
+    lastLinked = linked;
+    observer.preview({
+      status: 'ok', source: origin, entries: titles.map((entry, i) => ({ ...entry, page: destinations[i] })),
+    });
+  });
+  const labels = await labelsPromise;
   signal?.throwIfAborted();
   const anchors = printedPageNumbers(pages);
   const labelIndex = pageLabelIndex(labels, anchors);
-  const headingPages = matchHeadings(rows, pages);
-  const entries = rows.map((row, i): BookOutlineEntry => ({
-    key: String(i), title: row.title, depth: row.depth,
-    page: resolvePrintedPage(row.printed, anchors, pages) ?? headingPages[i] ?? labelIndex.get(row.printed ?? '') ?? null,
+  const headingPages = headings.resolve(0);
+  const entries = titles.map((entry, i): BookOutlineEntry => ({
+    ...entry,
+    page: resolvePrintedPage(rows[i].printed, anchors, pages) ?? headingPages[i] ?? labelIndex.get(rows[i].printed ?? '') ?? null,
   }));
   // A section heading confirms where an unnumbered container starts. Use only its own descendants.
   for (let i = entries.length - 2; i >= 0; i -= 1) {
@@ -248,5 +315,7 @@ export async function readBookstoreOutline(source: OutlinePageSource, lookup: Bo
     const child = entries[i + 1];
     if (entry.page === null && rows[i].printed === null && child.depth > entry.depth) entry.page = child.page;
   }
+  const linked = entries.filter(({ page }) => page !== null).length;
+  observer?.stage({ stage: 'match', status: linked === entries.length ? 'done' : linked ? 'partial' : 'empty' });
   return entries;
 }
