@@ -1,6 +1,7 @@
 import type { BookOutlineEntry, BookOutlinePayload } from '../../common/protocol/outlines/index.js';
 import { parseBookOutlineEntries } from '../../common/protocol/outlines/index.js';
 import type { BookstoreContents } from '../viewer/bookstoreOutline.js';
+import { pageRevisionHeaders } from './pageRevision.js';
 
 const OUTLINE_STORAGE_TIMEOUT_MS = 5_000;
 
@@ -9,11 +10,12 @@ const outlineUrl = (folder: string, filename: string, driveFileId?: string | nul
   return driveFileId ? `${path}?driveFileId=${encodeURIComponent(driveFileId)}` : path;
 };
 
-function putOutline(url: string, entries: BookOutlineEntry[], { initialize = false, generated }: {
+function putOutline(url: string, entries: BookOutlineEntry[], { initialize = false, generated, revision }: {
   initialize?: boolean;
   generated?: boolean;
+  revision?: string | null;
 } = {}) {
-  const headers = new Headers({ 'Content-Type': 'application/json' });
+  const headers = new Headers({ 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) });
   if (initialize) headers.set('If-None-Match', '*');
   return fetch(url, {
     method: 'PUT',
@@ -48,18 +50,18 @@ export const outlinesApi = {
     return entries;
   },
 
-  async initialize(folder: string, filename: string, entries: BookOutlineEntry[], driveFileId?: string | null): Promise<'saved' | 'exists' | 'failed'> {
-    const response = await putOutline(outlineUrl(folder, filename, driveFileId), entries, { initialize: true });
+  async initialize(folder: string, filename: string, entries: BookOutlineEntry[], driveFileId?: string | null, revision?: string | null): Promise<'saved' | 'exists' | 'failed'> {
+    const response = await putOutline(outlineUrl(folder, filename, driveFileId), entries, { initialize: true, revision });
     if (response.status === 412) return 'exists';
     return response.ok ? 'saved' : 'failed';
   },
 
   /** Stores a successfully read outline. Resolves false when the server did not store it. */
-  async save(folder: string, filename: string, entries: BookOutlineEntry[], driveFileId?: string | null, generated?: boolean): Promise<boolean> {
-    return (await putOutline(outlineUrl(folder, filename, driveFileId), entries, { generated })).ok;
+  async save(folder: string, filename: string, entries: BookOutlineEntry[], driveFileId?: string | null, generated?: boolean, revision?: string | null): Promise<boolean> {
+    return (await putOutline(outlineUrl(folder, filename, driveFileId), entries, { generated, revision })).ok;
   },
 
-  async remove(folder: string, filename: string, driveFileId?: string | null): Promise<boolean> {
-    return (await fetch(outlineUrl(folder, filename, driveFileId), { method: 'DELETE' })).ok;
+  async remove(folder: string, filename: string, driveFileId?: string | null, revision?: string | null): Promise<boolean> {
+    return (await fetch(outlineUrl(folder, filename, driveFileId), { method: 'DELETE', headers: pageRevisionHeaders(revision) })).ok;
   },
 };

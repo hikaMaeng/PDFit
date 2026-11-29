@@ -32,6 +32,7 @@ export function createBookmarkOptimistically(
   input: CreateBookmarkRequest,
   hooks: BookmarkMutationHooks,
   driveFileId?: string | null,
+  revision?: string | null,
 ): BookmarkMutationResult {
   const operationId = input.operationId ?? createBrowserUuid();
   const timestamp = new Date().toISOString();
@@ -51,7 +52,7 @@ export function createBookmarkOptimistically(
     updatedAt: timestamp,
   };
   const timing = beginMutationPerformance('bookmark.create', operationId);
-  const retry = () => { createBookmarkOptimistically(folder, filename, { ...input, operationId }, hooks, driveFileId); };
+  const retry = () => { createBookmarkOptimistically(folder, filename, { ...input, operationId }, hooks, driveFileId, revision); };
   const syncId = backgroundSyncModel.begin('Saving bookmark', retry);
   hooks.upsert(optimistic);
   publishBookmarkChange({ folder, filename, kind: 'created', record: optimistic });
@@ -63,7 +64,7 @@ export function createBookmarkOptimistically(
       timing.mark('indexeddb');
       timing.mark('request-start');
       backgroundSyncModel.syncing(syncId);
-      const saved = await createBookmark(folder, filename, { ...input, operationId }, driveFileId);
+      const saved = await createBookmark(folder, filename, { ...input, operationId }, driveFileId, revision);
       timing.mark('server-response');
       await deleteCachedBookmark(optimistic.id);
       hooks.remove(optimistic.id);

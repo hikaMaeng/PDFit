@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { PDFDocument, rgb } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFString, rgb } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
@@ -20,7 +20,13 @@ const edit = `${file}/page-edit`;
 const outline = `${origin}/api/outlines/${folder}/${filename}`;
 const clips = `${origin}/api/bookmarks/${folder}/${filename}`;
 const annotations = `${origin}/api/annotations`;
+const indexUrl = `${origin}/api/book-index/${folder}/${filename}`;
+const book = { folder, filename };
+const ocr = `${origin}/api/ocr/page`;
+const bookQuery = new URLSearchParams(book);
+const comments = `${origin}/api/book-comments?${bookQuery}&id=${randomUUID()}`;
 const annotationId = randomUUID();
+const addedAnnotationId = randomUUID();
 const image = await sharp({ create: { width: 72, height: 36, channels: 3, background: '#ffbd28' } })
   .composite([{ input: await sharp({ create: { width: 36, height: 36, channels: 3, background: '#105fdb' } }).png().toBuffer(), left: 36, top: 0 }])
   .png().toBuffer();
@@ -28,7 +34,8 @@ const steps = [];
 const pageErrors = [];
 const clipIds = [];
 const record = (step) => { steps.push(step); console.log(`PASS ${step}`); };
-const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const json = (method, body, revision) => ({ method, headers: { 'Content-Type': 'application/json',
+  ...(revision && { 'X-Pdfit-Page-Revision': revision }) }, body: JSON.stringify(body) });
 
 async function expectStatus(response, status) {
   assert.equal(response.status, status, response.status === status ? response.url : await response.text());
@@ -47,7 +54,12 @@ async function pdfState() {
       const content = await page.getTextContent();
       pages.push({ rotation: page.rotate, text: content.items.map((item) => item.str).join('') });
     }
-    return { pages, bytes };
+    const named = {};
+    for (const key of ['first', 'second', 'third']) {
+      const target = await pdf.getDestination(key);
+      named[key] = target?.[0] ? (await pdf.getPageIndex(target[0])) + 1 : null;
+    }
+    return { pages, bytes, named, labels: await pdf.getPageLabels() };
   } finally {
     await task.destroy();
   }
@@ -90,10 +102,25 @@ try {
     page.drawText(label, { x: 30, y: 420, size: 20 });
     page.drawRectangle({ x: 30, y: 335, width: 90, height: 65, color: rgb(0.15, 0.35, (index + 1) / 4) });
   }
+  pdf.catalog.set(PDFName.of('PageLabels'), pdf.context.obj({ Nums: [0, { P: PDFString.of('p-'), S: 'D' }] }));
+  const [first, second, third] = pdf.getPages().map(({ ref }) => ref);
+  pdf.catalog.set(PDFName.of('Dests'), pdf.context.obj({ first: [first, 'Fit'], second: [second, 'Fit'], third: [third, 'Fit'] }));
   const upload = new FormData();
   upload.set('files', new Blob([await pdf.save()], { type: 'application/pdf' }), filename);
   await expectStatus(await fetch(`${origin}/api/folders/${folder}/files`, { method: 'POST', body: upload }), 200);
   const initial = await (await fetch(edit)).json();
+  await expectStatus(await fetch(indexUrl, json('PUT', { expectedRevision: null,
+    index: { firstPdfPage: 1, entries: [{ term: 'fixture', pages: [1, 2, 3] }] } })), 200);
+  const initialIndex = (await (await fetch(indexUrl)).json()).stored;
+  const comment = { body: `Review [two](/viewer/${folder}/${filename}?page=2) and [three](/viewer/${folder}/${filename}?page=3)`, referencePages: [2, 3] };
+  await expectStatus(await fetch(comments, json('POST', comment)), 201);
+  const getComment = async () => (await (await fetch(comments)).json()).comments[0];
+  const ocrPage = (pageIndex) => fetch(`${ocr}?${bookQuery}&pageIndex=${pageIndex}`);
+  const scannedPages = async () => (await (await fetch(`${origin}/api/ocr/scan/pages?${bookQuery}`)).json()).pages;
+  for (const [pageIndex, text] of ['First page', 'Manual correction on second page', 'Manual correction on third page'].entries()) {
+    const recognized = await (await expectStatus(await fetch(ocr, json('POST', { ...book, pageIndex })), 200)).json();
+    if (pageIndex > 0) await expectStatus(await fetch(ocr, json('PUT', { ...book, pageIndex, revision: recognized.revision, text })), 200);
+  }
   const outlineEntries = [1, 2, 3].map((page) => ({ key: String(page - 1), title: `Section ${page}`, depth: 0, page }));
   await expectStatus(await fetch(outline, json('PUT', { entries: outlineEntries })), 200);
   const clip = { rect: { x: 20, y: 35, width: 200, height: 40 }, borderColor: '#ffbd28', imageMimeType: 'image/png', imageBase64: image.toString('base64') };
@@ -102,10 +129,11 @@ try {
     clipIds.push((await response.json()).id);
   }
   const geometry = { start: { x: 24, y: 96 }, end: { x: 64, y: 106 } };
-  await expectStatus(await fetch(annotations, json('POST', {
-    id: annotationId, documentId: filePath, pageIndex: 1, type: 'line', geometry,
+  const annotation = (id, pageIndex) => ({
+    id, documentId: filePath, pageIndex, type: 'line', geometry,
     style: { color: '#ffbd28', strokeWidth: 2, opacity: 1, fillColor: null },
-  })), 201);
+  });
+  await expectStatus(await fetch(annotations, json('POST', annotation(annotationId, 1))), 201);
   const readAnnotations = async () => (await expectStatus(await fetch(`${annotations}?documentId=${encodeURIComponent(filePath)}`), 200)).json();
   const initialRange = await expectStatus(await fetch(`${file}?pageEditRevision=${initial.revision}`, { headers: { Range: 'bytes=0-4' } }), 206);
   assert.equal(await initialRange.text(), '%PDF-');
@@ -140,6 +168,8 @@ try {
     assert.deepEqual((await pdfState()).pages.map((item) => item.rotation), [0, 90, 0]);
     assert.deepEqual((await (await fetch(clips)).json())[0].rect, { x: 405, y: 20, width: 40, height: 200 });
     assert.deepEqual((await readAnnotations())[0].geometry, { start: { x: 384, y: 24 }, end: { x: 374, y: 64 } });
+    assert.equal((await (await ocrPage(1)).json()).text, 'Manual correction on second page');
+    assert.deepEqual(await scannedPages(), [0, 1, 2]);
     await group(page, 1).waitFor();
     await group(page, 2).waitFor();
     await expectStatus(await submitEdit(initial.revision, 'right', 2), 409);
@@ -147,7 +177,16 @@ try {
     const invalid = await expectStatus(await submitEdit(revision, 'replace', 2, Buffer.from('invalid image')), 422);
     assert.equal((await invalid.json()).code, 'image');
     assert.equal((await (await fetch(edit)).json()).revision, revision);
-    record('Clockwise rotation updated page 2 only and retained the spread; stale and invalid edits changed no bytes');
+    await expectStatus(await fetch(annotations, json('POST', annotation(addedAnnotationId, 1), initial.revision)), 409);
+    await expectStatus(await fetch(ocr, json('POST', { ...book, pageIndex: 1 }, initial.revision)), 409);
+    await expectStatus(await fetch(comments, json('PATCH', comment, initial.revision)), 409);
+    await expectStatus(await fetch(indexUrl, json('PUT', { expectedRevision: initialIndex.revision, index: initialIndex.index }, initial.revision)), 409);
+    record('Rotation retained both geometry and OCR corrections, and rejected stale writes');
+    revision = await browserSave(page, () => click(group(page, 2), '반시계 방향으로 회전'), 3);
+    assert.equal((await pdfState()).pages[1].rotation, 0);
+    assert.deepEqual((await (await fetch(clips)).json())[0].rect, clip.rect);
+    assert.deepEqual((await readAnnotations())[0].geometry, geometry);
+    revision = await browserSave(page, () => click(group(page, 2), '시계 방향으로 회전'), 3);
 
     await click(group(page, 2), '이미지로 교체');
     let dialog = page.getByRole('dialog', { name: '2페이지를 이미지로 교체' });
@@ -160,12 +199,15 @@ try {
       { rotation: 0, text: 'First page' }, { rotation: 90, text: '' }, { rotation: 0, text: 'Third page' },
     ]);
     await writeFile(path.join(output, 'rotated-replacement.pdf'), Buffer.from(current.bytes));
-    record('Image upload replaced page 2 content and retained the page rotation and neighboring pages');
+    assert.deepEqual((await (await fetch(clips)).json()).map(({ id }) => id), [clipIds[1]]);
+    assert.deepEqual(await readAnnotations(), []);
+    await expectStatus(await ocrPage(1), 204);
+    assert.deepEqual(await scannedPages(), [0, 2]);
+    assert.equal((await (await ocrPage(2)).json()).text, 'Manual correction on third page');
+    record('Replacement reset only the selected page OCR, clip and graphic annotation');
 
     await browserSave(page, () => click(group(page, 2), '반시계 방향으로 회전'), 3);
     assert.equal((await pdfState()).pages[1].rotation, 0);
-    assert.deepEqual((await (await fetch(clips)).json())[0].rect, clip.rect);
-    assert.deepEqual((await readAnnotations())[0].geometry, geometry);
     await click(group(page, 2), '이미지로 교체');
     dialog = page.getByRole('dialog', { name: '2페이지를 이미지로 교체' });
     await page.evaluate((list) => {
@@ -183,20 +225,40 @@ try {
     }, [...image]);
     await dialog.getByRole('img', { name: 'pasted.png' }).waitFor();
     await page.screenshot({ path: path.join(output, 'replacement-paste.png'), animations: 'disabled' });
-    await browserSave(page, () => click(dialog, '저장'), 3);
+    revision = await browserSave(page, () => click(dialog, '저장'), 3);
     record('Counterclockwise rotation and the clipboard paste event saved to the same PDF path');
+
+    const newClip = await expectStatus(await fetch(clips, json('POST', { ...clip, pageIndex: 1 }, revision)), 201);
+    clipIds.push((await newClip.json()).id);
+    await expectStatus(await fetch(annotations, json('POST', annotation(addedAnnotationId, 1), revision)), 201);
+    const secondTab = await context.newPage();
+    await secondTab.goto(viewer.replace('page=1', 'page=3'));
+    await ready(secondTab, 3);
+    await click(secondTab, '한 페이지 보기');
+    const secondStatus = secondTab.getByRole('status', { name: 'viewer status' });
+    await secondStatus.filter({ hasText: 'Pages: 3 / 3' }).waitFor({ state: 'attached' });
+    const reload = secondTab.waitForResponse((response) => response.url().startsWith(`${file}?pageEditRevision=`) && response.ok());
 
     await click(group(page, 1), '페이지 삽입');
     dialog = page.getByRole('dialog', { name: '1페이지 앞뒤에 삽입' });
     await dialog.getByRole('combobox', { name: '삽입 위치' }).click();
     await page.getByRole('option', { name: '이 페이지 앞' }).click();
     await browserSave(page, () => click(dialog, '저장'), 4);
+    await reload;
+    await secondStatus.filter({ hasText: 'Pages: 4 / 4' }).waitFor({ state: 'attached' });
+    await secondTab.close();
     current = await pdfState();
     assert.deepEqual(current.pages.map((item) => item.text), ['', 'First page', '', 'Third page']);
     assert.deepEqual((await (await fetch(outline)).json()).entries.map((item) => item.page), [2, 3, 4]);
     assert.deepEqual((await (await fetch(clips)).json()).map((item) => item.pageIndex), [2, 3]);
     assert.equal((await readAnnotations())[0].pageIndex, 2);
-    record('Insertion changed the file to four pages and moved the stored outline and clip references');
+    assert.deepEqual(current.labels, ['', 'p-1', 'p-2', 'p-3']);
+    assert.deepEqual(current.named, { first: 2, second: 3, third: 4 });
+    assert.deepEqual((await (await fetch(indexUrl)).json()).stored.index.pageMap, [[1, 1]]);
+    assert.deepEqual((await getComment()).referencePages, [3, 4]);
+    assert.match((await getComment()).body, /\[three\].*page=4/);
+    assert.deepEqual(await scannedPages(), [1, 3]);
+    record('Insertion remapped the open second tab, OCR, bookmarks, outline, index, comments and native PDF destinations');
 
     await page.goto(viewer.replace('page=1', 'page=3'));
     await ready(page, 4);
@@ -207,10 +269,16 @@ try {
     assert.deepEqual(current.pages.map((item) => item.text), ['', 'First page', 'Third page']);
     assert.deepEqual((await (await fetch(outline)).json()).entries.map((item) => item.page), [2, null, 3]);
     const clipsAfter = await (await fetch(clips)).json();
-    assert.ok(clipsAfter.find((item) => item.id === clipIds[0]).pageDeleted);
+    assert.equal(clipsAfter.find((item) => item.id === clipIds[2]), undefined);
     assert.equal(clipsAfter.find((item) => item.id === clipIds[1]).pageIndex, 2);
     assert.deepEqual(await readAnnotations(), []);
-    record('Confirmed deletion removed the exact page, detached its clip, and moved surviving references');
+    assert.deepEqual(current.labels, ['', 'p-1', 'p-3']);
+    assert.deepEqual(current.named, { first: 2, second: null, third: 3 });
+    assert.deepEqual((await (await fetch(indexUrl)).json()).stored.index.pageMap, [[1, 1], [2, null], [3, 0]]);
+    assert.deepEqual((await getComment()).referencePages, [3]);
+    assert.match((await getComment()).body, /\[two\]\(#pdfit-deleted-page\)/);
+    assert.equal((await (await ocrPage(2)).json()).text, 'Manual correction on third page');
+    record('Deletion removed target artifacts and disabled deleted destinations while retaining neighboring corrections');
   } catch (error) {
     await page.screenshot({ path: path.join(output, 'desktop-failure.png') }).catch(() => undefined);
     throw error;
@@ -237,7 +305,7 @@ try {
   assert.deepEqual(pageErrors, []);
 } finally {
   await browser?.close();
-  await expectStatus(await fetch(`${annotations}/${annotationId}`, { method: 'DELETE' }), 204);
+  for (const id of [annotationId, addedAnnotationId]) await expectStatus(await fetch(`${annotations}/${id}`, { method: 'DELETE' }), 204);
   for (const id of clipIds) await expectStatus(await fetch(`${origin}/api/bookmarks/${id}`, { method: 'DELETE' }), 204);
   const cleanup = await fetch(`${origin}/api/folders/${folder}`, { method: 'DELETE' });
   if (!cleanup.ok) console.warn(`Fixture cleanup returned ${cleanup.status}. Check the folder ${folder}.`);

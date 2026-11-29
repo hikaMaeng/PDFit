@@ -2,6 +2,7 @@ import {
   BOOK_INDEX_WRITE_METHOD, bookIndexUrl, parseBookIndexReadResponse, parseBookIndexWriteResponse,
   type BookIndexWriteRequest, type IndexBook,
 } from '../../common/protocol/book-index/index.js';
+import { pageRevisionHeaders } from './pageRevision.js';
 
 export async function loadBookIndex(book: IndexBook) {
   const response = await fetch(bookIndexUrl(book), { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
@@ -12,10 +13,10 @@ export async function loadBookIndex(book: IndexBook) {
   return { status: 'loaded', stored: result.stored } as const;
 }
 
-export async function saveBookIndex(book: IndexBook, body: BookIndexWriteRequest) {
+export async function saveBookIndex(book: IndexBook, body: BookIndexWriteRequest, revision?: string | null) {
   const response = await fetch(bookIndexUrl(book), {
     method: BOOK_INDEX_WRITE_METHOD.toUpperCase(),
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
   });

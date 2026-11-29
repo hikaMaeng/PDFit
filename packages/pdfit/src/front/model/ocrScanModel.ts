@@ -124,11 +124,11 @@ class OcrScanModel {
 
 const models = new Map<string, OcrScanModel>();
 
-export function getOcrScanModel(folder: string, filename: string) {
+export function getOcrScanModel(folder: string, filename: string, revision?: string) {
   const key = JSON.stringify([folder, filename]);
   let model = models.get(key);
-  if (!model) {
-    model = new OcrScanModel({ folder, filename });
+  if (!model || model.book.revision !== revision) {
+    model = new OcrScanModel({ folder, filename, revision });
     models.set(key, model);
   }
   return model;

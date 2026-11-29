@@ -73,8 +73,7 @@ export const embeddingSchema = `
     IF old_key IS DISTINCT FROM new_key THEN
       IF old_key IS NOT NULL THEN PERFORM pdfit_embedding_mark('page-ocr', old_key); END IF;
       IF new_key IS NOT NULL THEN PERFORM pdfit_embedding_mark('page-ocr', new_key); END IF;
-    ELSIF (OLD.body, OLD.embedding_body, OLD.source_size, OLD.source_modified_at)
-        IS DISTINCT FROM (NEW.body, NEW.embedding_body, NEW.source_size, NEW.source_modified_at) THEN
+    ELSIF (OLD.body, OLD.embedding_body) IS DISTINCT FROM (NEW.body, NEW.embedding_body) THEN
       PERFORM pdfit_embedding_mark('page-ocr', new_key);
     END IF;
     RETURN NULL;
@@ -129,7 +128,7 @@ export const lookupSource = `
   SELECT p.folder, p.filename, p.page_index + 1, CASE s.scope WHEN 'clip-ocr' THEN p.ocr_text ELSE p.comment END, false
   FROM bookmarks p JOIN books b USING (folder, filename)
   WHERE s.scope IN ('clip-ocr','clip-memo') AND p.id = (CASE WHEN s.scope IN ('clip-ocr','clip-memo') THEN s.refid END)::uuid
-    AND (s.scope = 'clip-memo' OR p.ocr_status = 'done')
+    AND NOT p.page_deleted AND (s.scope = 'clip-memo' OR p.ocr_status = 'done')
   UNION ALL
   SELECT p.folder, p.filename, p.reference_pages[1], p.body, false
   FROM book_comments p JOIN books b USING (folder, filename)

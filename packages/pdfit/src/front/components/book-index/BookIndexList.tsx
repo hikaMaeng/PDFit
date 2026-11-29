@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Alert, Box, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
-import type { BookIndexEntry } from '../../../common/protocol/book-index/index.js';
+import { bookIndexDestination, type BookIndexEntry, type BookIndexPageMap } from '../../../common/protocol/book-index/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { groupBookIndexEntries } from '../../model/book-index/groups.js';
 import { RSC } from './resource.js';
@@ -12,6 +12,7 @@ type Props = {
   hasEntries: boolean;
   sectionId: string;
   firstPdfPage: number | null;
+  pageMap?: BookIndexPageMap;
   pageCount: number;
   disabled: boolean;
   onEdit?: (entry: BookIndexEntry) => void;
@@ -50,16 +51,17 @@ const indexRowsSx = (theme: Theme) => ({
   },
 });
 
-export const BookIndexList = memo(function BookIndexList({ grouped, hasEntries, sectionId, firstPdfPage, pageCount, disabled, onEdit, onPage }: Props) {
+export const BookIndexList = memo(function BookIndexList({ grouped, hasEntries, sectionId, firstPdfPage, pageMap, pageCount, disabled, onEdit, onPage }: Props) {
   const { t } = usePdfitI18n();
   const { groups, results } = grouped;
+  const toPdfPage = (page: number) => firstPdfPage === null ? null : bookIndexDestination(page, firstPdfPage, pageMap);
 
   if (!results.length) return <Typography color="text.secondary" variant="body2" sx={{ py: 2 }}>
     {t(hasEntries ? RSC.VIEWER_INDEX_NO_MATCH_MESSAGE : RSC.VIEWER_INDEX_EMPTY_MESSAGE)}
   </Typography>;
 
   return <Box sx={indexRowsSx}>
-    {firstPdfPage !== null && results.some(({ pages }) => pages.at(-1)! + firstPdfPage - 1 > pageCount) &&
+    {results.some(({ pages }) => (toPdfPage(pages.at(-1)!) ?? 0) > pageCount) &&
       <Alert severity="warning" sx={{ mb: 1 }}>{t(RSC.VIEWER_INDEX_RANGE_ALERT)}</Alert>}
     {[...groups].map(([group, groupEntries]) => <Box component="section" id={`${sectionId}-${group}`} tabIndex={-1} aria-label={group} key={group}>
       <Typography component="h3" variant="subtitle2" sx={{ px: 1, py: 0.5, mt: 1, bgcolor: 'action.hover', borderRadius: 0.5 }}>{group}</Typography>
@@ -68,7 +70,7 @@ export const BookIndexList = memo(function BookIndexList({ grouped, hasEntries, 
           <span className="book-index-term" dir="auto">{entry.term}</span>
           <div className="book-index-links">
             {entry.pages.map((page) => {
-              const destination = firstPdfPage === null ? null : page + firstPdfPage - 1;
+              const destination = toPdfPage(page);
               const label = destination === null ? null : t(RSC.VIEWER_INDEX_TARGET_LABEL, { pdf: destination, book: page });
               return <button className="book-index-page" key={page} type="button" disabled={disabled || destination === null || destination > pageCount}
                 title={label ?? undefined} aria-label={label ?? undefined} onClick={() => { if (destination !== null) onPage(destination); }}>

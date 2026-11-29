@@ -8,6 +8,7 @@ import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import SendOutlinedIcon from '@mui/icons-material/SendOutlined';
 import Markdown from 'react-markdown';
 import { BOOK_BOT_QUESTION_LIMIT } from '../../../common/protocol/book-bot/index.js';
+import { bookIndexDestination, type BookIndexPageMap } from '../../../common/protocol/book-index/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
@@ -41,6 +42,8 @@ const errorKeys = { load: BOT.LOAD_ERROR, send: BOT.SEND_ERROR, settings: BOT.SE
 
 function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, onPage }: PanelProps) {
   const { t } = usePdfitI18n();
+  const phase = useSyncExternalStore(model.subscribe, () => model.phase, () => model.phase);
+  useEffect(() => { if (phase === 'ready') model.refreshDocument(documentUrl); }, [documentUrl, model, phase]);
   const titleId = useId();
   const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'bot', bookKey: model.popupBookKey, open: true, minWidth: 320, minHeight: 300,
@@ -154,7 +157,7 @@ function Conversation({ model, documentUrl, pageCount, onPage }: PageNavigation 
       {turns.map((turn) => <Stack key={turn.id} gap={1.25}>
         <ChatMessage author={t(BOT.YOU)} text={turn.question} reader />
         {turn.answer
-          ? <ChatMessage author={t(BOT.BUTTON)} text={turn.answer} pageCount={pageCount} onPage={onPage} />
+          ? <ChatMessage author={t(BOT.BUTTON)} text={turn.answer} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
           : <Alert severity="error">{t(BOT.SEND_ERROR)}</Alert>}
       </Stack>)}
       {model.pending && <ChatMessage author={t(BOT.YOU)} text={model.pending} reader />}
@@ -185,8 +188,8 @@ function Conversation({ model, documentUrl, pageCount, onPage }: PageNavigation 
   </>;
 }
 
-const ChatMessage = memo(function ChatMessage({ author, text, reader = false, streaming = false, pageCount = 0, onPage }: {
-  author: string; text: string; reader?: boolean; streaming?: boolean;
+const ChatMessage = memo(function ChatMessage({ author, text, reader = false, streaming = false, pageCount = 0, onPage, pageMap }: {
+  author: string; text: string; reader?: boolean; streaming?: boolean; pageMap?: BookIndexPageMap;
 } & Partial<PageNavigation>) {
   const { t } = usePdfitI18n();
   return <Box aria-live={streaming ? 'off' : undefined} sx={{ alignSelf: reader ? 'end' : 'start', maxWidth: '94%', px: 1.25, py: 0.85, borderRadius: 2,
@@ -197,7 +200,8 @@ const ChatMessage = memo(function ChatMessage({ author, text, reader = false, st
       {reader ? text : <Markdown skipHtml disallowedElements={['img']} unwrapDisallowed remarkPlugins={citationPlugins}
         components={{
           a: ({ href, children }) => {
-            const page = pdfPageFromCitation(href);
+            const original = pdfPageFromCitation(href);
+            const page = original === null ? null : bookIndexDestination(original, 1, pageMap);
             if (href?.startsWith('/viewer/')) {
               const route = new URL(href, 'http://localhost');
               if (/^\/viewer\/[^/?#]+\/[^/?#]+(?:\?page=[1-9]\d*)?$/.test(route.pathname + route.search)) {

@@ -1,4 +1,5 @@
 import { Router, type Request, type RequestHandler, type Response, type Router as ExpressRouter } from 'express';
+import { sendPageRevisionError } from '../../pdf-page-edit/metadata.js';
 import { CLIP_COUNT_HEADER, CLIP_COUNT_REVISION_HEADER, type BookmarkRecord, type CreateBookmarkRequest, type UpdateBookmarkRequest } from '../../../common/protocol/bookmarks/index.js';
 import type { AiModelProgress } from '../../../common/protocol/ai-model/index.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from '../../routes/metadataStoreResolver.js';
@@ -25,7 +26,7 @@ function validRequest(value: unknown): value is CreateBookmarkRequest {
 }
 
 function asyncRoute(handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler {
-  return (req, res, next) => { void handler(req, res).catch(next); };
+  return (req, res, next) => { void handler(req, res).catch((error) => { if (!sendPageRevisionError(res, error)) next(error); }); };
 }
 
 export function createBookmarksRouter(storeResolver: MetadataStoreResolver, ocr?: BookmarkOcrQueue): ExpressRouter {

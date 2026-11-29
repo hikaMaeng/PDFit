@@ -8,7 +8,9 @@ export const BOOK_INDEX_MAX_PAGE = 999_999;
 
 export type IndexBook = { folder: string; filename: string; driveFileId?: string };
 export type BookIndexEntry = { term: string; pages: number[] };
-export type BookIndex = { firstPdfPage: number; entries: BookIndexEntry[] };
+/** Ordered breakpoints in printed pages. A null offset marks removed pages. */
+export type BookIndexPageMap = Array<[start: number, offset: number | null]>;
+export type BookIndex = { firstPdfPage: number; entries: BookIndexEntry[]; pageMap?: BookIndexPageMap };
 export type StoredBookIndex = { index: BookIndex; revision: string };
 export type BookIndexReadResponse = { stored: StoredBookIndex | null };
 export type BookIndexWriteRequest = { index: BookIndex; expectedRevision: string | null };
@@ -25,6 +27,32 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export function isBookIndexPage(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= BOOK_INDEX_MAX_PAGE;
+}
+
+export function bookIndexDestination(page: number, firstPdfPage: number, pageMap?: BookIndexPageMap): number | null {
+  if (!pageMap) return page + firstPdfPage - 1;
+  let start = 0;
+  let end = pageMap.length - 1;
+  while (start < end) {
+    const mid = Math.ceil((start + end) / 2);
+    if (pageMap[mid][0] <= page) start = mid;
+    else end = mid - 1;
+  }
+  const offset = pageMap[start][1];
+  return offset === null ? null : page + offset;
+}
+
+export function parseBookIndexPageMap(value: unknown): BookIndexPageMap | null {
+  if (!Array.isArray(value) || !value.length || value.length > BOOK_INDEX_MAX_PAGE) return null;
+  const pageMap: BookIndexPageMap = [];
+  for (const point of value) {
+    if (!Array.isArray(point) || point.length !== 2 || !isBookIndexPage(point[0]) ||
+      point[0] < (pageMap.at(-1)?.[0] ?? 0) + 1 || (!pageMap.length && point[0] !== 1) ||
+      (point[1] !== null && (!Number.isSafeInteger(point[1]) || Math.abs(point[1]) > BOOK_INDEX_MAX_PAGE ||
+        !isBookIndexPage(point[0] + point[1])))) return null;
+    pageMap.push([point[0], point[1]]);
+  }
+  return pageMap;
 }
 
 export function bookIndexTermKey(term: string): string {
@@ -46,7 +74,9 @@ export function parseBookIndex(value: unknown): BookIndex | null {
     terms.add(key);
     entries.push({ term: entry.term.trim(), pages: [...new Set<number>(entry.pages)].sort((a, b) => a - b) });
   }
-  return { firstPdfPage: value.firstPdfPage, entries };
+  if (value.pageMap === undefined) return { firstPdfPage: value.firstPdfPage, entries };
+  const pageMap = parseBookIndexPageMap(value.pageMap);
+  return pageMap ? { firstPdfPage: value.firstPdfPage, entries, pageMap } : null;
 }
 
 export function parseBookIndexReadResponse(value: unknown): BookIndexReadResponse | null {

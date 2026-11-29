@@ -356,7 +356,7 @@ export class EmbeddingStore {
           UNION ALL
           SELECT kind.scope, p.id::text FROM bookmarks p
           CROSS JOIN (VALUES ('clip-ocr'), ('clip-memo')) kind(scope)
-          WHERE (p.folder, p.filename) = ($1, $2)
+          WHERE (p.folder, p.filename) = ($1, $2) AND NOT p.page_deleted
           UNION ALL
           SELECT 'book-comment', id::text FROM book_comments WHERE (folder, filename) = ($1, $2)
         ), ranked AS (

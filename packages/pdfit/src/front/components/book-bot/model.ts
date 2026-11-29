@@ -9,6 +9,7 @@ import { outlinesApi } from '../../api/outlines.js';
 import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import type { BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
+import { pageRevisionFromUrl, pageRevisionHeaders } from '../../api/pageRevision.js';
 
 type Phase = 'ready' | 'loading' | 'sending';
 type Failure = 'load' | 'send' | 'settings' | 'conflict';
@@ -86,6 +87,14 @@ class BookBotModel {
   close() {
     this.open = false;
     this.emit();
+  }
+
+  refreshDocument(url: string) {
+    if (!this.open || url === this.documentUrl || this.phase !== 'ready') return;
+    this.documentUrl = url;
+    this.outline = null;
+    this.attempted = null;
+    void this.loadSession(this.session?.id ?? 'latest');
   }
 
   openSession(documentUrl: string, id: string): boolean {
@@ -205,7 +214,8 @@ class BookBotModel {
       input.embeddedOutline = await outline;
       const response = await fetch(this.url(BOOK_BOT_TURNS), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: BOOK_BOT_STREAM_TYPE, [BOOK_BOT_PROGRESS_HEADER]: BOOK_BOT_PROGRESS_VERSION },
+        headers: { 'Content-Type': 'application/json', Accept: BOOK_BOT_STREAM_TYPE, [BOOK_BOT_PROGRESS_HEADER]: BOOK_BOT_PROGRESS_VERSION,
+          ...pageRevisionHeaders(pageRevisionFromUrl(documentUrl)) },
         body: JSON.stringify(input),
       });
       if (response.status === 503) { this.error = 'settings'; return; }

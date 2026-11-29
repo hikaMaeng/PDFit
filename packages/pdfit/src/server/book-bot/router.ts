@@ -7,6 +7,9 @@ import { answerBookQuestion } from './answer.js';
 import { openEventStream } from '../services/eventStream.js';
 import { hasBookBotControlText } from './answerText.js';
 import type { BookBotModelConfig, BookBotStore, BookBotStoredSession, BookBotVectorSearch } from './types.js';
+import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
+import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
+import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 
 export interface BookBotOptions {
   store: BookBotStore;
@@ -14,16 +17,17 @@ export interface BookBotOptions {
   searchBook?: BookBotVectorSearch;
   getCachedPageText?: (book: BookBotBook, page: number) => Promise<string | null>;
   request?: typeof fetch;
+  pageEdits?: PageEditCoordinator;
 }
 
 function publicSession({ id, title, createdAt, turns }: BookBotStoredSession): BookBotSession {
-  return { id, title, createdAt, turns: turns.map(({ id, question, answer }) => ({
-    id, question, answer: hasBookBotControlText(answer) ? '' : answer,
+  return { id, title, createdAt, turns: turns.map(({ id, question, answer, pageMap }) => ({
+    id, question, answer: hasBookBotControlText(answer) ? '' : answer, pageMap,
   })) };
 }
 
 export function createBookBotRouter(options: BookBotOptions): Router {
-  const { store, request = fetch } = options;
+  const { store, request = fetch, pageEdits } = options;
   const router = Router();
   const running = new Set<string>();
   router.use((req, res, next) => {
@@ -39,6 +43,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
     const book = parseBookBotBook(req.query);
     if (!book || book.driveFileId) { res.status(400).end(); return; }
     try {
+      await pageEdits?.ready(book);
       const id = req.query.id;
       if (id === undefined) {
         res.json({ sessions: await store.list(book) } satisfies BookBotSessionsPayload);
@@ -93,12 +98,14 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       else if (!res.destroyed) res.status(status).end();
     };
     try {
+      const fileRevision = req.get(PDF_PAGE_REVISION_HEADER);
+      if (pageEdits) await pageEdits.write(book, fileRevision, async () => undefined);
       const existing = await store.get(book, sessionId ?? turnId);
       const replay = existing?.turns.find((turn) => turn.id === turnId);
       if (existing && replay) {
         if (replay.question !== question) { res.status(409).end(); return; }
         if (hasBookBotControlText(replay.answer)) { fail(502); return; }
-        succeed(existing, { id: replay.id, question: replay.question, answer: replay.answer });
+        succeed(existing, { id: replay.id, question: replay.question, answer: replay.answer, pageMap: replay.pageMap });
         return;
       }
       if (sessionId && !existing) { res.status(404).end(); return; }
@@ -125,12 +132,14 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       reportProgress?.({ phase: 'saving' });
       // A closed browser connection may be retried by turn ID. Finish saving upstream success.
       const turn = { id: turnId, question, answer: result.answer };
-      const session = await store.saveTurn(book, sessionId, revision,
+      const save = () => store.saveTurn(book, sessionId, revision,
         { ...turn, outlineKeys: result.outlineKeys, addedPages: result.addedPages }, result.title, result.historySummary);
+      const session = await (pageEdits ? pageEdits.write(book, fileRevision, save) : save());
       if (!session) { fail(409); return; }
       succeed(session, turn);
     } catch (error) {
-      if (stream) {
+      if (error instanceof PdfPageEditError && error.code === 'conflict') fail(409);
+      else if (stream) {
         console.error('[book-bot] turn save failed:', error instanceof Error ? error.name : 'unknown');
         fail(500);
       } else next(error);

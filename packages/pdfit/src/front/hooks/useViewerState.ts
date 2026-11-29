@@ -10,7 +10,7 @@ const DEBOUNCE_MS = 800;
  *   (DEBOUNCE_MS 내 마지막 값만 전송, 이전 전송값과 동일하면 스킵)
  * - 즉시 저장은 대기 중인 상태를 대체하고 저장 결과를 반환
  */
-export function useViewerState(folder: string, filename: string, driveFileId?: string | null) {
+export function useViewerState(folder: string, filename: string, driveFileId?: string | null, revision?: string | null) {
   const [savedState, setSavedState] = useState<ViewerStatePayload | null>(null);
   const [stateLoaded, setStateLoaded] = useState(false);
 
@@ -32,7 +32,7 @@ export function useViewerState(folder: string, filename: string, driveFileId?: s
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [driveFileId, folder, filename]);
+  }, [driveFileId, folder, filename, revision]);
 
   const reportState = useCallback(
     (state: ViewerStatePayload, immediate = false) => {
@@ -41,7 +41,7 @@ export function useViewerState(folder: string, filename: string, driveFileId?: s
       if (immediate) {
         const key = JSON.stringify(state);
         lastSentRef.current = key;
-        return Promise.resolve(viewerStateApi.save(folder, filename, state, driveFileId, true)).catch((error) => {
+        return Promise.resolve(viewerStateApi.save(folder, filename, state, driveFileId, true, revision)).catch((error) => {
           if (lastSentRef.current === key) lastSentRef.current = null;
           throw error;
         });
@@ -51,10 +51,10 @@ export function useViewerState(folder: string, filename: string, driveFileId?: s
         const key = JSON.stringify(state);
         if (lastSentRef.current === key) return; // 이전 전송값과 동일하면 스킵
         lastSentRef.current = key;
-        viewerStateApi.save(folder, filename, state, driveFileId);
+        viewerStateApi.save(folder, filename, state, driveFileId, false, revision);
       }, DEBOUNCE_MS);
     },
-    [driveFileId, folder, filename],
+    [driveFileId, folder, filename, revision],
   );
 
   return { savedState, stateLoaded, reportState };

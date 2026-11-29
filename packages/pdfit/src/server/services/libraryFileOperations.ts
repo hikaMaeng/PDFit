@@ -86,13 +86,15 @@ export function createLibraryFileOperations(
   });
 
   return {
-    async enqueue(source: LibraryFileRef, destination: LibraryFileRef | null) {
+    async enqueue(source: LibraryFileRef, destination: LibraryFileRef | null, recover?: (ref: LibraryFileRef) => Promise<void>) {
       if (!validPath(source) || (destination && !validPath(destination))) {
         throw new LibraryFileOperationError(400, 'The PDF path is invalid.');
       }
-      const result = await watcher.mutateIndex(() => {
+      const result = await watcher.mutateIndex(async () => {
         const busy = [...reservations].some((refs) => refs.some((ref) => overlaps(source, ref) || (destination && overlaps(destination, ref))));
         if (busy) throw new LibraryFileOperationError(409, 'A file operation is already using this path.');
+        await recover?.(source);
+        if (destination && (source.folder !== destination.folder || source.filename !== destination.filename)) await recover?.(destination);
         return store.enqueue(source, destination);
       });
       if (result.operation) scheduler.submit(LIBRARY_FILE_OPERATION_TASK, plannedTask(result.operation));

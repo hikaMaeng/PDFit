@@ -23,7 +23,7 @@ export class BookIndexModel {
   rawText = '';
   review: string[] = [];
 
-  constructor(private readonly book: IndexBook) {}
+  constructor(private readonly book: IndexBook, private readonly pageRevision?: string | null) {}
 
   getVersion = () => this.version;
   subscribe = (listener: () => void) => {
@@ -184,13 +184,14 @@ export class BookIndexModel {
       this.emit();
       return;
     }
-    const index = parseBookIndex({ firstPdfPage, entries: this.draft });
+    const pageMap = firstPdfPage === this.savedIndex.firstPdfPage ? this.savedIndex.pageMap : undefined;
+    const index = parseBookIndex({ firstPdfPage, entries: this.draft, pageMap });
     if (!index) { this.error = 'entry'; this.emit(); return; }
     this.pending = 'save';
     this.error = null;
     this.emit();
     try {
-      const result = await saveBookIndex(this.book, { index, expectedRevision: this.stored?.revision ?? null });
+      const result = await saveBookIndex(this.book, { index, expectedRevision: this.stored?.revision ?? null }, this.pageRevision);
       if (result.status === 'conflict') {
         const current = await loadBookIndex(this.book).catch(() => null);
         if (current?.status === 'loaded' && current.stored &&
@@ -212,10 +213,10 @@ export class BookIndexModel {
 }
 
 const models = new Map<string, BookIndexModel>();
-export function getBookIndexModel(book: IndexBook): BookIndexModel {
-  const bookKey = JSON.stringify([book.folder, book.filename, book.driveFileId]);
+export function getBookIndexModel(book: IndexBook, pageRevision?: string | null): BookIndexModel {
+  const bookKey = JSON.stringify([book.folder, book.filename, book.driveFileId, pageRevision]);
   const current = models.get(bookKey);
-  const model = current ?? new BookIndexModel(book);
+  const model = current ?? new BookIndexModel(book, pageRevision);
   models.delete(bookKey);
   models.set(bookKey, model);
   if (models.size > 20) {

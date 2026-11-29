@@ -1,5 +1,6 @@
 import type { EventEmitter } from 'node:events';
 import { Router, type Request, type Response } from 'express';
+import type { PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
 
 export function createEventsRouter(bus: EventEmitter): Router {
   const router = Router();
@@ -12,6 +13,13 @@ export function createEventsRouter(bus: EventEmitter): Router {
       } catch {
         // ignore broken clients
       }
+    }
+  });
+  bus.on('page-edited', (event: PdfPageEditEvent) => {
+    const message = `event: page-edited\ndata: ${JSON.stringify(event)}\n\n`;
+    for (const client of clients) {
+      try { client.write(message); }
+      catch { /* The close listener removes disconnected clients. */ }
     }
   });
 

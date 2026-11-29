@@ -1,6 +1,7 @@
 import type { OcrScanJob } from '../../common/protocol/ocr/scan.js';
 import { AI_MODEL_PROGRESS_MEDIA_TYPE, type AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { readAiProgressResponse } from './aiProgress.js';
+import { pageRevisionHeaders } from './pageRevision.js';
 
 /** Page OCR (local runtime): the PDF text layer, else the Settings vision model. */
 export interface PageOcrResult {
@@ -70,10 +71,10 @@ export async function getCachedPageText(folder: string, filename: string, pageIn
   return response.status === 204 ? null : response.json() as Promise<PageOcrResult>;
 }
 
-export async function savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult> {
+export async function savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string, fileRevision?: string | null): Promise<PageOcrResult> {
   const response = await requestPageOcr('/api/ocr/page', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(fileRevision) },
     body: JSON.stringify({ folder, filename, pageIndex, revision, text }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -84,12 +85,12 @@ export async function savePageText(folder: string, filename: string, pageIndex: 
  * Text of one page. A request that never reached the server is retried with a backoff,
  * so a page read across a restart recovers on its own instead of failing the dialog.
  */
-export async function recognizePageText(folder: string, filename: string, pageIndex: number, signal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void): Promise<PageOcrResult> {
+export async function recognizePageText(folder: string, filename: string, pageIndex: number, signal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void, fileRevision?: string | null): Promise<PageOcrResult> {
   for (let index = 0; ; index += 1) {
     try {
       const response = await requestPageOcr('/api/ocr/page', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_PROGRESS_MEDIA_TYPE },
+        headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_PROGRESS_MEDIA_TYPE, ...pageRevisionHeaders(fileRevision) },
         body: JSON.stringify({ folder, filename, pageIndex }),
         signal,
       }, onProgress);
@@ -102,7 +103,7 @@ export async function recognizePageText(folder: string, filename: string, pageIn
 }
 
 
-export interface OcrScanBook { folder: string; filename: string }
+export interface OcrScanBook { folder: string; filename: string; revision?: string }
 
 async function requestScan<T>(path: string, init?: RequestInit): Promise<T> {
   const timeout = AbortSignal.timeout(15_000);
@@ -113,17 +114,17 @@ async function requestScan<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export function getOcrScan(book: OcrScanBook) {
-  return requestScan<{ job: OcrScanJob | null }>(`?${new URLSearchParams({ ...book })}`);
+  return requestScan<{ job: OcrScanJob | null }>(`?${new URLSearchParams({ folder: book.folder, filename: book.filename })}`);
 }
 
 export function listOcrScanPages(book: OcrScanBook, signal?: AbortSignal) {
-  return requestScan<{ pages: number[] }>(`/pages?${new URLSearchParams({ ...book })}`, { signal });
+  return requestScan<{ pages: number[] }>(`/pages?${new URLSearchParams({ folder: book.folder, filename: book.filename })}`, { signal });
 }
 
 export function changeOcrScan(book: OcrScanBook, change: { startPage: number } | { id: string }) {
   return requestScan<{ job: OcrScanJob | null }>('id' in change ? '/cancel' : '', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...book, ...change }),
+    headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(book.revision) },
+    body: JSON.stringify({ folder: book.folder, filename: book.filename, ...change }),
   });
 }

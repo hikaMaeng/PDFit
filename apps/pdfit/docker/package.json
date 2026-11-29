@@ -9,6 +9,7 @@
     "cors": "2.8.5",
     "dotenv": "16.4.5",
     "express": "4.22.2",
+    "mdast-util-from-markdown": "2.1.0",
     "multer": "2.2.0",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.2.108",

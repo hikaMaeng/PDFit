@@ -1,0 +1,116 @@
+import { createHash } from 'node:crypto';
+import type { BigIntStats } from 'node:fs';
+import { unlink } from 'node:fs/promises';
+import path from 'node:path';
+import type { PdfPageEditChange, PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
+import type { OcrService } from '../ocr/ocrService.js';
+import { UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
+import type { FilesystemService } from '../services/types.js';
+import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
+import { PdfPageEditError } from './editPdfPage.js';
+import type { PageEditBook, PageEditJournal, PageEditJournalEntry, PageEditSource } from './journal.js';
+import { localPdfRevision, localPdfStat, readLocalPdf, replaceLocalPdf } from './localFile.js';
+
+function sourceOf(stat: BigIntStats): PageEditSource {
+  const size = Number(stat.size);
+  const mtime = Number(stat.mtimeNs) / 1e6;
+  // The library index uses the rounded Date from regular fs.Stats. Cache filenames use mtimeMs.
+  return { revision: localPdfRevision(stat), size, modifiedAt: new Date(Math.round(mtime)).toISOString(), cacheStamp: thumbnailSourceStamp(mtime, size) };
+}
+
+export function createPageEditCoordinator(filesystem: FilesystemService, journal: PageEditJournal,
+  ocr: () => OcrService | undefined, changed: (event: PdfPageEditEvent) => void) {
+  const tails = new Map<string, Promise<unknown>>();
+  const { volume } = filesystem;
+  const file = ({ folder, filename }: PageEditBook) => filesystem.getFilePath(folder, filename);
+  const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+  function serial<T>(book: PageEditBook, work: () => Promise<T>): Promise<T> {
+    const key = JSON.stringify([book.folder, book.filename]);
+    const previous = tails.get(key);
+    const next = (previous ?? Promise.resolve()).catch(() => undefined).then(work);
+    tails.set(key, next);
+    return next.finally(() => { if (tails.get(key) === next) tails.delete(key); });
+  }
+
+  async function finish(entry: PageEditJournalEntry, current: PageEditSource) {
+    await ocr()?.remapPageEdit(entry.book, entry.previous, current, entry.change);
+    await journal.complete(entry, current);
+    await ocr()?.publishPageEdit(entry.book, current).catch((error) => console.warn('[page-edit] Could not prune old OCR files:', error));
+    changed({ ...entry.book, previousRevision: entry.previous.revision, revision: current.revision, change: entry.change });
+    try { await journal.cleanAssets(); }
+    catch (error) { console.warn('[page-edit] Clip asset cleanup will be retried:', error); }
+  }
+
+  async function recover(book: PageEditBook) {
+    const entry = await journal.pending(book);
+    if (!entry) return;
+    const current = sourceOf(await localPdfStat(volume, file(book)));
+    if (current.revision === entry.previous.revision) {
+      if (entry.staged.startsWith(UPLOAD_STAGING_PREFIX) && /^[\w.-]+\.part$/.test(entry.staged)) {
+        const staged = path.join(path.dirname(file(book)), entry.staged);
+        await volume.run(() => unlink(staged)).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+      }
+      await journal.discard(entry);
+      return;
+    }
+    if (digest(await readLocalPdf(volume, file(book), current.revision)) !== entry.digest) {
+      throw new PdfPageEditError('conflict');
+    }
+    const service = ocr();
+    if (service) await service.withPageEdit(() => finish(entry, current));
+    else await finish(entry, current);
+  }
+
+  return {
+    async version(book: PageEditBook) {
+      return serial(book, async () => {
+        await recover(book);
+        return localPdfRevision(await localPdfStat(volume, file(book)));
+      });
+    },
+    async ready(book: PageEditBook) {
+      await serial(book, () => recover(book));
+    },
+    async readyFolder(folder: string) {
+      for (const { book } of await journal.list()) {
+        if (book.folder === folder) await serial(book, () => recover(book));
+      }
+    },
+    async sweep() {
+      for (const { book } of await journal.list()) {
+        try { await serial(book, () => recover(book)); }
+        catch (error) { console.warn('[page-edit] Pending save could not be recovered:', error); }
+      }
+      await journal.cleanAssets();
+    },
+    async write<T>(book: PageEditBook, revision: string | undefined, work: () => Promise<T>): Promise<T> {
+      return serial(book, async () => {
+        await recover(book);
+        if ((revision && localPdfRevision(await localPdfStat(volume, file(book))) !== revision) ||
+          (!revision && await journal.requiresRevision(book))) throw new PdfPageEditError('conflict');
+        return work();
+      });
+    },
+    async save(book: PageEditBook, revision: string, bytes: Uint8Array, change: PdfPageEditChange, viewerHost?: string) {
+      return serial(book, async () => {
+        await recover(book);
+        return replaceLocalPdf(volume, file(book), revision, bytes, async (original, staged, publish) => {
+          const commit = async () => {
+            const entry = { book, previous: sourceOf(original), change, staged, digest: digest(bytes), viewerHost };
+            await journal.begin(entry);
+            const current = sourceOf(await publish());
+            await finish(entry, current);
+            return current.revision;
+          };
+          const service = ocr();
+          return service ? service.withPageEdit(commit) : commit();
+        });
+      });
+    },
+  };
+}
+
+export type PageEditCoordinator = ReturnType<typeof createPageEditCoordinator>;

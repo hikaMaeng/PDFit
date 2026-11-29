@@ -43,6 +43,8 @@ import { BOOK_BOT_PATH } from '../../common/protocol/book-bot/index.js';
 import { createBookBotRouter, type BookBotOptions } from '../book-bot/router.js';
 import { SEMANTIC_SEARCH_PATH } from '../../common/protocol/embedding-search/index.js';
 import type { EmbeddingService } from '../embedding/service.js';
+import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
+import { pageRevisionMetadata } from '../pdf-page-edit/metadata.js';
 
 export interface PdfitServerRouterMount {
   path: string;
@@ -139,6 +141,12 @@ export function createPdfitCommonRouterAssembly(options: {
   let covers: CoverOverrideStore | undefined;
   let ocr: OcrService | undefined;
   let fileOperations: LibraryFileOperations | undefined;
+  const journal = options.metadataStore.pageEditJournal;
+  const pageEdits = journal && createPageEditCoordinator(filesystem, journal, () => ocr, (event) => {
+    watcher.bus.emit('page-edited', event);
+    watcher.bus.emit('change', 'folders-changed');
+    watcher.bus.emit('change', 'bookmarks-changed');
+  });
   if (options.backgroundTasks) {
     const background = options.backgroundTasks;
     const scheduler = createPdfitTaskScheduler(background);
@@ -158,6 +166,7 @@ export function createPdfitCommonRouterAssembly(options: {
     }
     const resolveSourcePath = async (folder: string, filename: string) => {
       try {
+        if (await journal?.pending({ folder, filename })) return null;
         const sourcePath = fileOperations
           ? await fileOperations.readablePath({ folder, filename: path.basename(filename) })
           : path.resolve(filesystem.getFolderPath(folder), path.basename(filename));
@@ -177,6 +186,7 @@ export function createPdfitCommonRouterAssembly(options: {
       resolveVisionServer: background.resolveVisionServer,
       request: background.requestVision,
       onBookmarkModelProgress: () => watcher.bus.emit('change', 'bookmarks-changed'),
+      recoverPageEdits: pageEdits?.sweep,
       cacheRoot: background.ocrCacheRoot ?? path.join(path.dirname(background.thumbnailRoot), 'ocr'),
       pageSearchIndex: store.savePageOcrText ? {
         listBooks: () => store.listTrackedBooks(),
@@ -220,9 +230,6 @@ export function createPdfitCommonRouterAssembly(options: {
         {
           commitUpload: watcher.commitUpload,
           mutateFiles: watcher.mutateFiles,
-          commitPdfPageEdit: options.metadataStore.commitPdfPageEdit
-            ? (...args) => watcher.mutateIndex(() => options.metadataStore.commitPdfPageEdit!(...args))
-            : undefined,
           purgeFile: (folder, filename) => options.metadataStore.purgeFile(folder, filename),
           purgeFolder: (folder) => options.metadataStore.purgeFolder(folder),
           relocateBook: options.metadataStore.relocateBook?.bind(options.metadataStore),
@@ -233,6 +240,7 @@ export function createPdfitCommonRouterAssembly(options: {
         covers,
         fileOperations,
         options.metadataStore.listRecentBooks?.bind(options.metadataStore),
+        pageEdits,
       ) },
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,
@@ -241,9 +249,10 @@ export function createPdfitCommonRouterAssembly(options: {
         notifyChange: (event) => watcher.bus.emit('change', event),
         hasFile: async (folder, filename) => (await options.metadataStore.listBooksByFolder(folder)).some((book) => book.filename === filename),
       }) }] : []),
-      ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr) }] : []),
+      ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
       ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({
         ...options.bookBot,
+        pageEdits,
         getCachedPageText: async ({ folder, filename }, page) =>
           (await ocr?.getCachedPage(folder, filename, page - 1).catch(() => null))?.text ?? null,
       }) }] : []),
@@ -253,7 +262,9 @@ export function createPdfitCommonRouterAssembly(options: {
         ...(fileOperations && { libraryFileOperations: await fileOperations.status() }),
       })) }] : []),
       ...(options.backgroundTasks?.embedding ? [{ path: SEMANTIC_SEARCH_PATH, router: options.backgroundTasks.embedding.router() }] : []),
-      ...createPdfitMetadataRouterMounts(options.metadataStore, watcher.bus, options.suggestBookTags, undefined, ocr),
+      ...createPdfitMetadataRouterMounts(pageEdits
+        ? (req) => pageRevisionMetadata(options.metadataStore, pageEdits, req)
+        : options.metadataStore, watcher.bus, options.suggestBookTags, undefined, ocr),
       { path: '/api/bookmark-assets', router: express.Router().use(express.static(bookmarkAssetRoot)).use(express.static(legacyBookmarkAssetRoot)) },
     ],
   };

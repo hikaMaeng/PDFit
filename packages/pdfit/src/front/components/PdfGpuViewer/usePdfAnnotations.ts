@@ -4,6 +4,7 @@ import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation }
 import { useAnnotationHistory } from '../../annotation/history.js';
 import { DEFAULT_ANNOTATION_STYLE } from '../../annotation/model.js';
 import { ViewerToolModel } from '../../viewer/toolModel.js';
+import { pageRevisionFromUrl } from '../../api/pageRevision.js';
 
 export type AnnotationSaveState = 'loading' | 'saving' | 'saved' | 'error';
 
@@ -18,25 +19,29 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
   const retryRef = useRef<{ previous: Annotation[]; next: Annotation[] } | null>(null);
 
   const persist = useCallback(async (previous: Annotation[], next: Annotation[]) => {
-    retryRef.current = { previous, next };
+    const saving = { previous, next };
+    retryRef.current = saving;
+    const fileRevision = pageRevisionFromUrl(revision);
     setSaveState('saving');
     const previousById = new Map(previous.map((annotation) => [annotation.id, annotation]));
     const nextById = new Map(next.map((annotation) => [annotation.id, annotation]));
     try {
       await Promise.all([
-        ...next.filter((annotation) => !previousById.has(annotation.id)).map(createAnnotation),
+        ...next.filter((annotation) => !previousById.has(annotation.id)).map((annotation) => createAnnotation(annotation, fileRevision)),
         ...next.filter((annotation) => {
           const previousAnnotation = previousById.get(annotation.id);
           return previousAnnotation && previousAnnotation !== annotation && JSON.stringify(previousAnnotation) !== JSON.stringify(annotation);
-        }).map(updateAnnotation),
+        }).map((annotation) => updateAnnotation(annotation, fileRevision)),
         ...previous.filter((annotation) => !nextById.has(annotation.id)).map((annotation) => deleteAnnotation(annotation.id)),
       ]);
-      retryRef.current = null;
-      setSaveState('saved');
+      if (retryRef.current === saving) {
+        retryRef.current = null;
+        setSaveState('saved');
+      }
     } catch {
-      setSaveState('error');
+      if (retryRef.current === saving) setSaveState('error');
     }
-  }, []);
+  }, [revision]);
 
   const commit = useCallback((next: Annotation[], previous?: Annotation[]) => {
     const before = previous ?? history.annotations;
@@ -81,6 +86,8 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
 
   useEffect(() => {
     let active = true;
+    retryRef.current = null;
+    history.reset([]);
     setSaveState('loading');
     setSelectedId(null);
     void listAnnotations(documentId).then((loaded) => {

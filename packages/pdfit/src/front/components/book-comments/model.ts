@@ -5,6 +5,7 @@ import {
 } from '../../../common/protocol/book-comments/index.js';
 import { createBrowserUuid } from '../../browserUuid.js';
 import { publishBookCommentChange } from './countModel.js';
+import { localPageRevision, pageRevisionHeaders } from '../../api/pageRevision.js';
 
 type Mode = 'read' | 'create' | 'edit' | 'delete';
 type ListFilter = 'latest' | 'current';
@@ -37,6 +38,8 @@ class BookCommentsModel {
   private viewerPage: number | undefined;
   private refreshOnRead = false;
   private targetId?: string;
+  private revision?: string | null;
+  private nextRevision?: string | null;
 
   page: BookCommentPage | null = null;
   filter: ListFilter = 'latest';
@@ -61,8 +64,9 @@ class BookCommentsModel {
     this.listeners.forEach((listener) => listener());
   }
 
-  open(book: CommentBook, viewerPage?: number, targetId?: string) {
+  open(book: CommentBook, viewerPage?: number, targetId?: string, revision?: string | null) {
     this.book = book;
+    this.revision = this.nextRevision = revision;
     this.page = null;
     this.viewerPage = viewerPage;
     this.targetId = targetId;
@@ -75,6 +79,13 @@ class BookCommentsModel {
     this.imageError = false;
     this.referencePagesError = false;
     void this.load(1);
+  }
+
+  refreshPageRevision(revision?: string | null) {
+    if (!this.book || this.nextRevision === revision) return;
+    this.nextRevision = revision;
+    if (this.mode === 'read') void this.load(this.requestedPage);
+    else this.refreshOnRead = true;
   }
 
   close() {
@@ -97,10 +108,16 @@ class BookCommentsModel {
       const query = new URLSearchParams({ page: String(page) });
       if (this.targetId) query.set('id', this.targetId);
       if (this.filter === 'current' && this.viewerPage !== undefined) query.set('referencePage', String(this.viewerPage));
-      const response = await fetch(`${bookCommentUrl(this.book)}&${query}`, { signal: request.signal });
+      const book = this.book;
+      const revision = this.nextRevision ?? (book.driveFileId ? undefined :
+        await localPageRevision(book.folder, book.filename, request.signal));
+      const response = await fetch(`${bookCommentUrl(book)}&${query}`, { signal: request.signal });
       const result = response.ok ? parseBookCommentPage(await response.json()) : null;
       if (!result) throw new Error('Unable to load book comments.');
-      if (!request.signal.aborted) this.page = result;
+      if (!request.signal.aborted) {
+        this.revision = revision;
+        this.page = result;
+      }
     } catch {
       if (!request.signal.aborted) this.error = 'load';
     } finally {
@@ -180,6 +197,7 @@ class BookCommentsModel {
   async save(body?: string, pageInput = '') {
     const book = this.book;
     const mode = this.mode;
+    const revision = this.revision;
     if (!book || mode === 'read' || this.saving) return;
     const id = mode === 'create' ? this.draftId : this.selectedId;
     if (!id || (mode !== 'delete' && !body?.trim() && !this.draftImages.length)) return;
@@ -196,7 +214,7 @@ class BookCommentsModel {
       const images = mode === 'delete' ? undefined : await Promise.all(this.draftImages.map(encodeImage));
       const response = await fetch(`${bookCommentUrl(book)}&id=${encodeURIComponent(id)}`, mode === 'delete'
         ? { method: 'DELETE' }
-        : { method: mode === 'create' ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body: body ?? '', images, referencePages }) });
+        : { method: mode === 'create' ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) }, body: JSON.stringify({ body: body ?? '', images, referencePages }) });
       if (!response.ok || (mode !== 'delete' && !parseBookComment(await response.json()))) throw new Error('Unable to save book comment.');
       if (mode !== 'edit') publishBookCommentChange(book);
       if (this.book !== book) return;

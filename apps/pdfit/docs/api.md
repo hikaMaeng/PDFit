@@ -15,7 +15,7 @@
 * `GET /api/folders/recent-books` returns up to 30 indexed book records with tags and ISO 8601 `registeredAt`, newest first. The [catalog query](../../../packages/pdfit/src/server/postgres/index.ts#listRecentBooks) breaks registration-time ties by folder and filename.
 * `PATCH /api/folders/files/rename` and `/api/book-comments` — rename a PDF or manage its posts. [Shared API contract](../../../packages/pdfit/docs/api.md#book-file-actions-and-comments)
 * `POST /api/folders/:name/files` receives multipart PDFs. Each completed file is moved into the library, and the upload succeeds after its records are committed to PostgreSQL. The response contains `name`, `size`, and `modifiedAt`. The commit emits `folders-changed` and `tags-changed` on `/api/events`. See [index commit and scan](../../../packages/pdfit/src/server/services/watcher.ts).
-* `GET /api/folders/:name/files/:filename/page-edit` returns the current PDF revision. `PATCH` to the same route takes multipart fields `revision`, `page` (1-based), and `operation` (`left`, `right`, `replace`, `delete`, `insert-before`, or `insert-after`). Attach `image` for replacement or for inserting an image page. A successful save atomically replaces the library PDF and returns the new revision. A stale revision returns `409`.
+* `GET /api/folders/:name/files/:filename/page-edit` returns the current PDF revision. `PATCH` takes multipart `revision`, `page` (1-based), and `operation` (`left`, `right`, `replace`, `delete`, `insert-before`, or `insert-after`). Attach `image` for replacement or for inserting an image page. The server returns the new revision after replacing the PDF and committing page metadata. A stale revision returns `409`. See [page edit behavior](#page-edit-behavior).
 * `DELETE /api/folders/:name/files/:filename`, `PATCH /api/folders/files/rename` and `POST /api/folders/move` commit the book change and a pending file operation in one PostgreSQL transaction. The response and `folders-changed`, `tags-changed` and `favorites-changed` events follow the commit. A PDF awaiting relocation can be read through its new URL while the old file or the staged file remains available. A repeated pending request reuses the same job. Conflicting requests, including uploads and folder changes on reserved paths, return `409`.
 * The library worker applies pending operations on SMB. Restart, the normal task schedule, or a successful library refresh can pick up unfinished jobs. The scan and watcher skip pending paths, and `/api/tasks/status` reports the count and recent persisted failures under `details.libraryFileOperations`. A confirmed destination conflict restores the original database path when the original file is safe. If the worker confirms the source is a different regular file, it preserves that file and updates the index. Uncertain failures remain eligible for retry. See [library worker](../../../packages/pdfit/src/server/services/libraryFileOperation.worker.ts).
 * `/api/tags/summary` — tag names with the number of books using each tag
@@ -38,6 +38,21 @@
 * `POST /api/settings/translations` returns validated display-name translations as JSON. It uses the default LLM and the deadline of its AI server.
 
 AI server records accept `botContextTokens` on create and update. An integer from 16,384 to 2,097,152 sets the Bot window for that record. `null` returns to automatic chunking. See [Bot context preparation](../../../packages/pdfit/docs/book-bot.md#answer-context).
+
+## Page edit behavior
+
+| Operation | Saved data |
+| --- | --- |
+| Rotate | Keeps OCR results and corrections. Moves clip and graphic coordinates with the page. |
+| Replace | Clears clips, graphics and OCR for the replaced page. Page-number references still lead to that position. |
+| Insert | The new page starts without saved clips, graphics or OCR. References to existing pages follow the moved pages. |
+| Delete | Removes the deleted page's clips, graphics and OCR. Links to the deleted page are disabled. Reading position falls back to the following or last page. |
+
+Insertion and deletion adjust reading position, the table of contents, printed index targets, structured comment references and relative viewer links in Markdown. Absolute viewer links are adjusted for the host that saved the edit. Existing PDF page labels move with surviving pages. Bot citations to surviving pages follow those pages, and citations to deleted or replaced source text lose their navigation targets. Shifted OCR text is immediately available to text search. Semantic indexing refreshes shifted records in the background.
+
+`/api/events` emits a `page-edited` event with the previous revision, new revision, and operation. Page-dependent writes from the viewer carry `X-Pdfit-Page-Revision`. Once a PDF has been edited, an omitted or stale revision returns `409` on these writes.
+
+Before replacing the PDF, the server commits a pending edit record with the expected file hash. If the metadata transaction fails after replacing the file, the edit returns an error. PDF reads retry the pending transaction before serving the file and return `503` if recovery still fails. The normal background task also retries pending edits and clip asset cleanup.
 
 AI server records also accept `requestTimeoutMinutes` on create and update. List responses return the saved whole-minute value. Create requests that omit it and existing records default to 20 minutes. An update that omits it keeps the saved value. Fractional, nonnumeric, or out-of-range values return HTTP 400. The valid range is 1 to 35,791. [Settings routes](../src/server/routes/settings.ts#createSettingsRouter)
 

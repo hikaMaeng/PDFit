@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import { sanitizeName } from '../services/filesystem.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
 
@@ -20,7 +21,7 @@ export function createProgressRouter(metadataStoreResolver: MetadataStoreResolve
       const filename = sanitizeName(req.params.filename);
       res.json({ page: (await metadataStore.getProgress(folder, filename, driveFileId(req))) ?? 1 });
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
     }
   });
 
@@ -38,7 +39,7 @@ export function createProgressRouter(metadataStoreResolver: MetadataStoreResolve
       await metadataStore.setProgress(folder, filename, page, driveFileId(req));
       res.json({ ok: true });
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
     }
   });
 

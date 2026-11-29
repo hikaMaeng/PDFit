@@ -150,12 +150,12 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, onClose }: {
 }
 
 // see apps/pdfit/docs/usage.md#document-scan
-export const ScanControls = memo(function ScanControls({ folder, filename, pageCount, onNavigateToPage }: OcrScanBook & {
+export const ScanControls = memo(function ScanControls({ folder, filename, revision, pageCount, onNavigateToPage }: OcrScanBook & {
   pageCount: number;
   onNavigateToPage: (page: number) => void;
 }) {
   const { t, language } = usePdfitI18n();
-  const model = getOcrScanModel(folder, filename);
+  const model = getOcrScanModel(folder, filename, revision);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [activeDialogOpen, setActiveDialogOpen] = useState(false);

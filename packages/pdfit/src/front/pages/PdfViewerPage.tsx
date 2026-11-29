@@ -42,6 +42,8 @@ import { ViewerBookSearchContext } from '../components/book-search/context.js';
 import { pdfitMetadataScope } from '../cache/metadataCache.js';
 import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
 import { PageEditModel } from '../components/page-edit/model.js';
+import { mapEditedPage, type PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
+import { localPageRevision } from '../api/pageRevision.js';
 
 const noSubscription = () => () => undefined;
 const noRevision = () => null;
@@ -168,7 +170,7 @@ export default function PdfViewerPage() {
     };
   }, [driveFileId, fileName, folderName, navigationModel, sample]);
 
-  const { savedState, stateLoaded, reportState } = useViewerState(folderName, fileName, driveFileId);
+  const { savedState, stateLoaded, reportState } = useViewerState(folderName, fileName, driveFileId, revision);
   const fitRestoredTabletSpread = isTabletTouch && savedState?.viewMode === 'double';
   const initialViewerScale = !fitRestoredTabletSpread && savedState?.fitMode === 'none' ? savedState.scale : undefined;
   const initialViewerFitMode = fitRestoredTabletSpread ? 'height' : 'none';
@@ -183,6 +185,34 @@ export default function PdfViewerPage() {
   const [viewerTags, setViewerTags] = useState<string[]>([]);
   const [viewerTagColors, setViewerTagColors] = useState<Record<string, string>>({});
   const latestViewerStateRef = useRef<ViewerStatePayload | null>(null);
+  useEffect(() => {
+    if (!pageEditor) return;
+    const events = new EventSource('/api/events');
+    const controller = new AbortController();
+    const refresh = () => {
+      const previous = pageEditor.getDocumentRevision();
+      if (!previous) return;
+      void localPageRevision(folderName, fileName, controller.signal).then((current) => {
+        if (current && !controller.signal.aborted) pageEditor.accept(previous, current);
+      }).catch(() => undefined);
+    };
+    events.addEventListener('page-edited', (message: MessageEvent<string>) => {
+      const update = JSON.parse(message.data) as PdfPageEditEvent;
+      if (update.folder !== folderName || update.filename !== fileName) return;
+      pageEditor.accept(update.previousRevision, update.revision, () => {
+        const page = latestViewerStateRef.current?.page ?? initialPageFromUrl ?? 1;
+        navigationModel.requestPage(mapEditedPage(page, update.change) ?? Math.min(page, update.change.pageCount));
+      });
+    });
+    events.addEventListener('open', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      controller.abort();
+      events.close();
+      window.removeEventListener('focus', refresh);
+    };
+  }, [fileName, folderName, initialPageFromUrl, navigationModel, pageEditor]);
+  useEffect(() => { viewerBookCommentsModel.refreshPageRevision(revision); }, [revision]);
   const sessionModelRef = useRef<ViewerSessionModel | null>(null);
   if (!sessionModelRef.current) sessionModelRef.current = new ViewerSessionModel();
   const sessionModel = sessionModelRef.current;
@@ -195,8 +225,8 @@ export default function PdfViewerPage() {
     return createBookmarkOptimistically(folderName, fileName, { pageIndex: capture.pageIndex, rect: capture.rect, borderColor: '#f59e0b', fillColor: null, fillOpacity: 0.2, comment: null, imageMimeType: capture.mimeType, imageBase64: capture.imageBase64 }, {
       upsert: (record) => bookmarkModel.upsert(record),
       remove: (id) => bookmarkModel.remove(id),
-    }, driveFileId).optimistic;
-  }, [bookmarkModel, driveFileId, fileName, folderName]);
+    }, driveFileId, revision).optimistic;
+  }, [bookmarkModel, driveFileId, fileName, folderName, revision]);
   const handleBookmarkUpdated = useCallback(async (id: string, request: UpdateBookmarkRequest) => {
     const current = bookmarkModel.getAll().find((bookmark) => bookmark.id === id);
     if (!current) return;
@@ -290,10 +320,10 @@ export default function PdfViewerPage() {
   // A sample or a still-uploading PDF has no library row to keep a table of contents against.
   const outlineStorage = useMemo<PdfOutlineStorage | null>(() => (sample || pendingUpload ? null : {
     load: () => outlinesApi.getStored(folderName, fileName, driveFileId),
-    initialize: (entries) => outlinesApi.initialize(folderName, fileName, entries, driveFileId),
-    save: (entries, generated) => outlinesApi.save(folderName, fileName, entries, driveFileId, generated),
-    remove: () => outlinesApi.remove(folderName, fileName, driveFileId),
-  }), [driveFileId, fileName, folderName, pendingUpload, sample]);
+    initialize: (entries) => outlinesApi.initialize(folderName, fileName, entries, driveFileId, revision),
+    save: (entries, generated) => outlinesApi.save(folderName, fileName, entries, driveFileId, generated, revision),
+    remove: () => outlinesApi.remove(folderName, fileName, driveFileId, revision),
+  }), [driveFileId, fileName, folderName, pendingUpload, revision, sample]);
   const outlineLookup = useCallback((isbn?: string, signal?: AbortSignal) => outlinesApi.lookupYes24(folderName, fileName, isbn, signal), [folderName, fileName]);
 
   useEffect(() => {
@@ -324,11 +354,13 @@ export default function PdfViewerPage() {
   useEffect(() => () => {
     const { target } = pageOcrModel;
     if (target?.folder === folderName && target.filename === fileName) pageOcrModel.close();
-  }, [fileName, folderName, localOcr]);
+  }, [fileName, folderName, localOcr, revision]);
 
-  const scanBook = useMemo(() => localOcr ? { folder: folderName, filename: fileName } : undefined, [fileName, folderName, localOcr]);
+  const scanBook = useMemo(() => localOcr ? { folder: folderName, filename: fileName, revision: revision ?? undefined } : undefined,
+    [fileName, folderName, localOcr, revision]);
   const commentsBook = useMemo(() => ({ folder: folderName, filename: fileName, driveFileId: driveFileId ?? undefined }),
     [folderName, fileName, driveFileId]);
+  const indexBook = useMemo(() => ({ ...commentsBook, pageRevision: revision }), [commentsBook, revision]);
   const closeComments = useCallback(() => {
     if (viewerBookCommentsModel.saving) return;
     viewerBookCommentsModel.close();
@@ -349,19 +381,19 @@ export default function PdfViewerPage() {
     {localOcr && <PageOcrDialog folder={folderName} filename={fileName} onPage={onPage} />}
   </>, [bot, closeComments, commentsBook, commentsOpen, commentsPanelId, fileName, folderName, localOcr, pdfUrl]);
   const pageOcrAction = useCallback<RenderViewerDocumentActions>((page = 1, pageCount = 0) =>
-    <PageOcrToolbarButton disabled={pageCount === 0} onOpen={() => pageOcrModel.open(folderName, fileName, page, pageCount)} />,
-  [folderName, fileName]);
+    <PageOcrToolbarButton disabled={pageCount === 0} onOpen={() => pageOcrModel.open(folderName, fileName, page, pageCount, revision)} />,
+  [folderName, fileName, revision]);
   const documentActions = useCallback<RenderViewerDocumentActions>((page = 1) => <><ViewerDocumentActions
     onDownload={() => setExportOpen(true)}
     comments={!sample && !pendingUpload && stateLoaded ? {
       buttonId: commentsButtonId, panelId: commentsPanelId, open: commentsOpen, onToggle: () => {
         if (commentsOpen) { closeComments(); return; }
-        viewerBookCommentsModel.open(commentsBook, page);
+        viewerBookCommentsModel.open(commentsBook, page, undefined, revision);
         setOpenCommentsKey(commentsBookKey);
       },
     } : undefined}
   />{bot && <BookBotButton {...bot} documentUrl={pdfUrl} />}</>, [bot, closeComments, commentsBook, commentsBookKey, commentsButtonId, commentsOpen,
-    commentsPanelId, pdfUrl, pendingUpload, sample, stateLoaded]);
+    commentsPanelId, pdfUrl, pendingUpload, revision, sample, stateLoaded]);
 
   return <ViewerBookSearchContext.Provider value={bookSearch}>
     <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, minHeight: 0, overflow: 'hidden' }}>
@@ -473,7 +505,7 @@ export default function PdfViewerPage() {
           <Alert severity="info">{t('pdfStillUploading')}</Alert>
         </Box>
       ) : stateLoaded && (!pageEditor || revision !== undefined) ? (
-        <ViewerIndexBookContext.Provider value={sample ? null : commentsBook}>
+        <ViewerIndexBookContext.Provider value={sample ? null : indexBook}>
           <PdfGpuViewer
             url={pdfUrl}
             documentId={documentUrl}

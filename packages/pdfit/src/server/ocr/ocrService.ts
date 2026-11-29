@@ -12,6 +12,9 @@ import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { thumbnailIdentityHash } from '../thumbnails/thumbnailStore.js';
 import { restorePageOcrSearchIndex, type PageOcrSearchIndex } from './pageOcrSearchIndex.js';
 import { createOcrScan, OcrScanError, type OcrDocument, type OcrScanService, type OcrScanTrace } from './ocrScan.js';
+import { mapEditedPage, type PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
+import type { PageEditBook, PageEditSource } from '../pdf-page-edit/journal.js';
+import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 
 export const PAGE_TEXT_TASK_TYPE = 'page-text';
 export const PAGE_TEXT_TASK_SCRIPT_URL = new URL(import.meta.url.endsWith('.ts') ? './pdfPageTextTask.worker.ts' : './pdfPageTextTask.worker.js', import.meta.url);
@@ -74,6 +77,7 @@ export interface OcrServiceOptions {
   };
   request?: typeof fetch;
   onBookmarkModelProgress?: () => void;
+  recoverPageEdits?: () => Promise<void>;
   log?: (message: string) => void;
 }
 
@@ -83,11 +87,15 @@ export interface PageTextOcrPayload extends PageTextTaskPayload {
   filename: string;
   /** Set for a clip bookmark; the result is written to that bookmark. */
   bookmarkId?: string;
+  bookmarkSource?: { stamp: string; cacheStamp: string };
 }
 
 interface Waiter { resolve(result: PageTextWorkerResult): void; reject(error: Error): void }
 
 export interface OcrService {
+  withPageEdit<T>(work: () => Promise<T>): Promise<T>;
+  remapPageEdit(book: PageEditBook, previous: PageEditSource, current: PageEditSource, change: PdfPageEditChange): Promise<void>;
+  publishPageEdit(book: PageEditBook, current: PageEditSource): Promise<void>;
   definition: PeriodicTaskDefinition<PageTextOcrPayload, PageTextWorkerResult>;
   scan?: OcrScanService;
   bookmarkModelPhase(id: string): AiModelProgress | undefined;
@@ -97,7 +105,8 @@ export interface OcrService {
   getCachedPage(folder: string, filename: string, pageIndex: number): Promise<PageOcrResult | null>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
   /** Text of one page: cache, then text layer, then the vision model on a rendering. */
-  recognizePage(folder: string, filename: string, pageIndex: number, onProgress?: (phase: AiModelProgress) => void): Promise<PageOcrResult>;
+  recognizePage(folder: string, filename: string, pageIndex: number, onProgress?: (phase: AiModelProgress) => void,
+    lockSource?: <T>(work: () => Promise<T>) => Promise<T>): Promise<PageOcrResult>;
 }
 
 export function pageOcrCacheName(folder: string, filename: string, stamp: string, pageIndex: number): string {
@@ -156,13 +165,23 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     const id = payload.bookmarkId;
     if (!store || !id || bookmarkModelPhases.has(id)) return;
     bookmarkModelPhases.set(id, null);
+    const matches = async () => {
+      const bookmark = await store.getBookmark(id);
+      if (!bookmark || bookmark.pageDeleted || bookmark.pageIndex !== payload.pageIndex || !payload.bookmarkSource) return false;
+      const current = await options.sourceStamps(payload.sourcePath);
+      return current.stamp === payload.bookmarkSource.stamp && current.cacheStamp === payload.bookmarkSource.cacheStamp;
+    };
+    const save = (value: Omit<BookmarkOcr, 'updatedAt'>) => persistPage(async () => {
+      if (await matches()) await store.setBookmarkOcr(id, value);
+    });
     try {
+      if (!(await matches())) return;
       if (!outcome.ok) throw new Error(outcome.error.message);
       const result = outcome.result;
       if (!('text' in result)) throw new Error('Missing clip OCR result.');
       const layerText = meaningfulLength(result.text) > 0 ? result.text : null;
       if (layerText !== null && !result.untrusted) {
-        await store.setBookmarkOcr(id, { status: 'done', text: layerText, source: 'text-layer', error: null });
+        await save({ status: 'done', text: layerText, source: 'text-layer', error: null });
         return;
       }
       // No text, or a garbled hidden OCR layer: read the area with the vision model, from a
@@ -180,15 +199,15 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       });
       if (text === null) {
         // Without a vision server a garbled layer still beats nothing.
-        if (layerText !== null) await store.setBookmarkOcr(id, { status: 'done', text: layerText, source: 'text-layer', error: null });
-        else await store.setBookmarkOcr(id, { status: 'unavailable', text: null, source: null, error: 'No AI server with a vision or LLM model is configured.' });
+        if (layerText !== null) await save({ status: 'done', text: layerText, source: 'text-layer', error: null });
+        else await save({ status: 'unavailable', text: null, source: null, error: 'No AI server with a vision or LLM model is configured.' });
         return;
       }
-      await store.setBookmarkOcr(id, { status: 'done', text, source: 'vision', error: null });
+      await save({ status: 'done', text, source: 'vision', error: null });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(`bookmark ${id} OCR failed: ${message}`);
-      await store.setBookmarkOcr(id, { status: 'failed', text: null, source: null, error: message.slice(0, 500) }).catch(() => false);
+      await save({ status: 'failed', text: null, source: null, error: message.slice(0, 500) }).catch(() => false);
     } finally {
       bookmarkModelPhases.delete(id);
     }
@@ -199,6 +218,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     script: PAGE_TEXT_TASK_SCRIPT_URL,
     timeoutMs: 2 * 60 * 1000,
     async plan() {
+      await options.recoverPageEdits?.().catch(() => log('Could not recover pending PDF page edits.'));
       if (pageSearchIndex && !restoringPageIndex) {
         restoringPageIndex = restorePageOcrSearchIndex(options.cacheRoot, PAGE_CACHE_VERSION, pageSearchIndex, persistPage).catch(() => {
           log('Could not restore the page OCR search index. The next plan will retry.');
@@ -231,10 +251,13 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   };
 
   async function bookmarkPayload(bookmark: BookmarkRecord): Promise<PageTextOcrPayload | null> {
+    if (bookmark.pageDeleted) return null;
     const sourcePath = await options.resolveSourcePath(bookmark.folder, bookmark.filename);
     if (!sourcePath) return null;
+    const bookmarkSource = await options.sourceStamps(sourcePath).catch(() => null);
+    if (!bookmarkSource) return null;
     const rect: PageTextRect = { ...bookmark.rect };
-    return { sourcePath, pageIndex: bookmark.pageIndex, rect, render: CLIP_RENDER, folder: bookmark.folder, filename: bookmark.filename, bookmarkId: bookmark.id };
+    return { sourcePath, pageIndex: bookmark.pageIndex, rect, render: CLIP_RENDER, folder: bookmark.folder, filename: bookmark.filename, bookmarkId: bookmark.id, bookmarkSource };
   }
 
   function cachedPagePath(document: OcrDocument, pageIndex: number) {
@@ -361,8 +384,10 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       const { folder, filename, sourcePath, cacheStamp } = document;
       const key = `count:${thumbnailIdentityHash(folder, filename)}:${cacheStamp}`;
       const result = await runPageText(key, { sourcePath, pageIndex: null, folder, filename }, DEFAULT_TASK_PRIORITY);
-      await assertCurrent(document);
-      await clearOldPageCaches(document);
+      await persistPage(async () => {
+        await assertCurrent(document);
+        await clearOldPageCaches(document);
+      });
       return result.pageCount;
     },
     listIndexedPages: ({ folder, filename, stamp }, pageIndex) => queryIndexedPages(folder, filename, stamp, pageIndex),
@@ -389,6 +414,31 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }) : undefined;
 
   return {
+    withPageEdit: persistPage,
+    async remapPageEdit(book, previous, current, change) {
+      const from = { ...book, sourcePath: '', cacheStamp: previous.cacheStamp, stamp: thumbnailSourceStamp(Date.parse(previous.modifiedAt), previous.size) };
+      const to = { ...book, sourcePath: '', cacheStamp: current.cacheStamp, stamp: thumbnailSourceStamp(Date.parse(current.modifiedAt), current.size) };
+      if (from.cacheStamp === to.cacheStamp) throw new Error('Could not distinguish OCR cache generations.');
+      const first = `${thumbnailIdentityHash(book.folder, book.filename)}.${PAGE_CACHE_VERSION}-${from.cacheStamp}.p`;
+      const names = await fs.readdir(options.cacheRoot).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      for (const name of names) {
+        if (!name.startsWith(first)) continue;
+        const index = /^(\d+)\.json$/.exec(name.slice(first.length));
+        if (!index) continue;
+        const page = Number(index[1]) + 1;
+        const target = mapEditedPage(page, change);
+        if (target === null || target > change.pageCount || (change.operation === 'replace' && page === change.page)) continue;
+        const record = await cachedPage(from, page - 1);
+        if (record) await cachePage(to, pageResult({ ...record, pageIndex: target - 1, pageCount: change.pageCount }, to.stamp, false, Date.now()), false);
+      }
+    },
+    async publishPageEdit(book, current) {
+      scan?.invalidate(book.folder, book.filename);
+      await clearOldPageCaches({ ...book, sourcePath: '', cacheStamp: current.cacheStamp, stamp: '' });
+    },
     definition,
     scan,
     bookmarkModelPhase: (id) => bookmarkModelPhases.get(id) ?? undefined,
@@ -426,9 +476,10 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         return { ...result, cached: true, durationMs: Date.now() - started };
       });
     },
-    async recognizePage(folder, filename, pageIndex, onProgress) {
+    async recognizePage(folder, filename, pageIndex, onProgress, lockSource) {
       const started = Date.now();
-      const document = await resolveDocument(folder, filename);
+      const resolve = () => resolveDocument(folder, filename);
+      const document = await (lockSource ? lockSource(resolve) : resolve());
       const result = await readPage(document, pageIndex, false, undefined, undefined, onProgress);
       return persistPage(async () => {
         await assertCurrent(document);

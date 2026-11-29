@@ -147,7 +147,8 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
           {(editing || entries.length > 0) && <TextField size="small" fullWidth label={t(RSC.VIEWER_INDEX_SEARCH_LABEL)}
             value={filter} onChange={(event) => model.setFilter(event.target.value)} inputProps={{ dir: 'auto' }} />}
           <BookIndexList grouped={grouped} hasEntries={entries.length > 0} sectionId={sectionId}
-            firstPdfPage={firstPdfPage} pageCount={pageCount} disabled={Boolean(entry) || pending === 'save'} onPage={onPage}
+            firstPdfPage={firstPdfPage} pageMap={firstPdfPage === savedIndex.firstPdfPage ? savedIndex.pageMap : undefined}
+            pageCount={pageCount} disabled={Boolean(entry) || pending === 'save'} onPage={onPage}
             onEdit={editing ? model.openEntry : undefined} />
         </>}
       </Box>

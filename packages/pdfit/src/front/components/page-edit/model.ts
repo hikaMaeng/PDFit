@@ -25,6 +25,14 @@ export class PageEditModel {
   getVersion = () => this.version;
   getDocumentRevision = () => this.revision;
 
+  accept(previous: string | undefined, revision: string, onChange?: () => void) {
+    if (this.saving || this.revision !== previous || this.revision === revision) return;
+    this.revision = revision;
+    this.draft = null;
+    onChange?.();
+    this.emit();
+  }
+
   private emit() {
     this.version += 1;
     this.listeners.forEach((listener) => listener());

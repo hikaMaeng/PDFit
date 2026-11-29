@@ -177,7 +177,7 @@ function ViewerBackgroundControl() {
 }
 
 function BookIndexControl({ book, bookKey, pageCount, onSubmitPage }: {
-  book: IndexBook; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage'];
+  book: IndexBook & { pageRevision?: string | null }; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage'];
 }) {
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
@@ -194,7 +194,7 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage }: {
         trigger.current = event.currentTarget;
         if (open) close(); else setOpen(true);
       }} />
-    {open && pageCount > 0 && <BookIndexPopup id={id} bookKey={bookKey} model={getBookIndexModel(book)}
+    {open && pageCount > 0 && <BookIndexPopup id={id} bookKey={bookKey} model={getBookIndexModel(book, book.pageRevision)}
       toolbar={trigger.current?.closest<HTMLElement>('[role="toolbar"]') ?? null}
       pageCount={pageCount} onPage={(page) => onSubmitPage(String(page))} close={close} />}
   </>;
@@ -222,7 +222,7 @@ export function ViewerToolbar(props: Props) {
   const { t } = usePdfitI18n();
   const indexBook = useContext(ViewerIndexBookContext);
   const search = useContext(ViewerBookSearchContext);
-  const indexKey = indexBook && JSON.stringify([indexBook.folder, indexBook.filename, indexBook.driveFileId]);
+  const indexKey = indexBook && JSON.stringify([indexBook.folder, indexBook.filename, indexBook.driveFileId, indexBook.pageRevision]);
   const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
   return <ViewerToolbarFrame>
     <Box sx={groupStyle}>
@@ -271,11 +271,11 @@ export function ViewerToolbar(props: Props) {
     </Box>
     {(props.pageOcrAction || scanBook) && <Box sx={{ ...dividedGroupStyle, borderColor: 'action.disabled' }}>
       {props.pageOcrAction}
-      {scanBook && <ScanControls key={JSON.stringify([scanBook.folder, scanBook.filename])}
+      {scanBook && <ScanControls key={JSON.stringify([scanBook.folder, scanBook.filename, scanBook.revision])}
         {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} />}
     </Box>}
     <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
-      {search && <BookSearchControl key={viewerPopupBookKey(search.book)} search={search} pageCount={props.pageCount}
+      {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount}
         navigate={props.onNavigateToPage} openOutline={props.onOpenOutline} />}
       <ToolbarButton icon={<TocIcon />} caption={labels.contents} label={t('tableOfContents')}
         id={`${props.outlineId}-trigger`} data-testid="viewer-outline-open" aria-haspopup="dialog"

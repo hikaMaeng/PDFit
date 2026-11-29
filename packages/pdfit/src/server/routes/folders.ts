@@ -13,7 +13,8 @@ import type { WatcherController } from '../services/watcher.js';
 import type { BookRecord, MetadataStore } from '../../shared/index.js';
 import type { CoverOverrideStore } from '../covers/coverOverrideStore.js';
 import { editPdfPage, PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
-import { localPdfRevision, localPdfStat, openLocalPdfVersion, readLocalPdf, replaceLocalPdf } from '../pdf-page-edit/localFile.js';
+import { openLocalPdfVersion, readLocalPdf } from '../pdf-page-edit/localFile.js';
+import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
 import { parsePdfitByteRange } from './remoteFolders.js';
 
@@ -76,7 +77,7 @@ export function createFoldersRouter(
   listFolderBookCounts?: () => Promise<Record<string, number>>,
   listFolderColors?: () => Promise<Record<string, string>>,
   updateFolderColor?: (folder: string, color: string) => Promise<void>,
-  metadataMutation?: Pick<MetadataStore, 'purgeFile' | 'purgeFolder' | 'relocateBook' | 'commitPdfPageEdit'> & Partial<Pick<WatcherController, 'commitUpload' | 'mutateFiles'>>,
+  metadataMutation?: Pick<MetadataStore, 'purgeFile' | 'purgeFolder' | 'relocateBook'> & Partial<Pick<WatcherController, 'commitUpload' | 'mutateFiles'>>,
   maxUploadBytes = DEFAULT_MAX_UPLOAD_BYTES,
   notifyChange?: (event: 'folders-changed' | 'tags-changed' | 'favorites-changed' | 'bookmarks-changed') => void,
   thumbnails?: FolderThumbnailProvider,
@@ -84,6 +85,7 @@ export function createFoldersRouter(
   covers?: CoverOverrideStore,
   fileOperations?: LibraryFileOperations,
   listRecentBooks?: MetadataStore['listRecentBooks'],
+  pageEdits?: PageEditCoordinator,
 ): Router {
   const router = Router();
   const upload = createUpload(filesystem, (req) => req.params.name, maxUploadBytes);
@@ -116,6 +118,8 @@ export function createFoldersRouter(
   };
 
   const relocateBook = (folder: string, filename: string, destination: string, newName: string) => mutateFiles(async () => {
+    await pageEdits?.ready({ folder, filename });
+    if (folder !== destination || filename !== newName) await pageEdits?.ready({ folder: destination, filename: newName });
     const file = await filesystem.relocateFile(folder, filename, destination, newName);
     if (folder === destination && filename === newName) return file;
     let saved = file;
@@ -139,7 +143,7 @@ export function createFoldersRouter(
     if (!fileOperations && !metadataMutation?.relocateBook) { res.status(501).end(); return; }
     try {
       const saved = fileOperations
-        ? await fileOperations.enqueue({ folder: input.folder, filename: input.filename }, { folder: input.folder, filename: input.newName })
+        ? await fileOperations.enqueue({ folder: input.folder, filename: input.filename }, { folder: input.folder, filename: input.newName }, pageEdits?.ready)
         : await relocateBook(input.folder, input.filename, input.folder, input.newName);
       notifyChange?.('folders-changed');
       notifyChange?.('tags-changed');
@@ -241,8 +245,10 @@ export function createFoldersRouter(
 
     try {
       const safeName = sanitizeName(newName.trim());
-      await withPaths([{ folder: sanitizeName(req.params.name) }, { folder: safeName }],
-        () => mutateFiles(() => filesystem.renameFolder(req.params.name, safeName)));
+      await withPaths([{ folder: sanitizeName(req.params.name) }, { folder: safeName }], () => mutateFiles(async () => {
+        await pageEdits?.readyFolder(sanitizeName(req.params.name));
+        await filesystem.renameFolder(req.params.name, safeName);
+      }));
       notifyChange?.('folders-changed');
       res.json({ name: safeName });
     } catch (error) {
@@ -253,6 +259,7 @@ export function createFoldersRouter(
   router.delete('/:name', async (req: Request, res: Response) => {
     try {
       await withPaths([{ folder: sanitizeName(req.params.name) }], () => mutateFiles(async () => {
+        await pageEdits?.readyFolder(sanitizeName(req.params.name));
         await filesystem.deleteFolder(req.params.name);
         await metadataMutation?.purgeFolder(req.params.name);
       }));
@@ -301,6 +308,7 @@ export function createFoldersRouter(
         const books = new Map<string, BookRecord>();
         for (const file of files) {
           const filename = uploadedFilename(file);
+          await pageEdits?.ready({ folder, filename });
           const stat = await filesystem.volume.run(() => fs.promises.stat(file.path));
           await filesystem.volume.run(() => fs.promises.rename(file.path, filesystem.getFilePath(folder, filename)));
           staged.delete(file.path);
@@ -365,7 +373,7 @@ export function createFoldersRouter(
     }
   });
 
-  mountPdfPageEdit(router, '/:name/files/:filename/page-edit', (req) => {
+  if (pageEdits) mountPdfPageEdit(router, '/:name/files/:filename/page-edit', (req) => {
     const folder = req.params.name;
     const filename = req.params.filename;
     if (!folder || folder === '.' || folder === '..' || folder !== sanitizeName(folder) ||
@@ -375,40 +383,11 @@ export function createFoldersRouter(
     const source = filesystem.getFilePath(folder, filename);
     const { volume } = filesystem;
     return {
-      version: async () => localPdfRevision(await localPdfStat(volume, source)),
+      version: () => pageEdits.version({ folder, filename }),
       save: (revision, input) => editPdfPage(
         () => readLocalPdf(volume, source, revision), input,
-        (bytes, change) => withPaths([{ folder, filename }], async () => {
-          let newRevision: string | undefined;
-          const persist = (updateMetadata: boolean) => replaceLocalPdf(volume, source, revision, bytes, async (stat, publish) => {
-            const book = { folder, filename, size: Number(stat.size), modified_at: new Date(Number(stat.mtimeMs)).toISOString() };
-            const publishPdf = async () => {
-              const published = await publish();
-              newRevision = localPdfRevision(published);
-              book.modified_at = new Date(Number(published.mtimeMs)).toISOString();
-            };
-            if (updateMetadata && metadataMutation?.commitPdfPageEdit) {
-              await metadataMutation.commitPdfPageEdit(book, change, publishPdf);
-            } else {
-              await publishPdf();
-            }
-            return [book];
-          });
-          try {
-            if (metadataMutation?.commitPdfPageEdit) await mutateFiles(() => persist(true));
-            else if (metadataMutation?.commitUpload) await metadataMutation.commitUpload(() => persist(false));
-            else await mutateFiles(() => persist(false));
-          } catch (error) {
-            if (!newRevision) throw error;
-            console.error('[page-edit] PDF saved, metadata transaction failed:', error);
-            void refresh?.().catch((failure) => console.warn('[page-edit] Library refresh failed:', failure));
-          }
-          if (!metadataMutation?.commitUpload || metadataMutation?.commitPdfPageEdit) {
-            notifyChange?.('folders-changed');
-          }
-          if (input.operation !== 'replace') notifyChange?.('bookmarks-changed');
-          return newRevision!;
-        }),
+        (bytes, change) => withPaths([{ folder, filename }],
+          () => mutateFiles(() => pageEdits.save({ folder, filename }, revision, bytes, change, req.get('host')))),
       ),
     };
   }, (res, error) => fail(res, error, 500));
@@ -416,6 +395,8 @@ export function createFoldersRouter(
   router.get('/:name/files/:filename', async (req: Request, res: Response) => {
     const folder = sanitizeName(decodeRouteParam(req.params.name));
     const filename = sanitizeName(decodeRouteParam(req.params.filename));
+    try { await pageEdits?.ready({ folder, filename }); }
+    catch (error) { fail(res, error, 503); return; }
     const requestedPath = path.resolve(filesystem.getFolderPath(folder), filename);
     let filePath = requestedPath;
     if (fileOperations) {
@@ -479,9 +460,10 @@ export function createFoldersRouter(
     try {
       const folder = sanitizeName(decodeRouteParam(req.params.name));
       const filename = sanitizeName(decodeRouteParam(req.params.filename));
-      if (fileOperations) await fileOperations.enqueue({ folder, filename }, null);
+      if (fileOperations) await fileOperations.enqueue({ folder, filename }, null, pageEdits?.ready);
       else {
         await mutateFiles(async () => {
+          await pageEdits?.ready({ folder, filename });
           await filesystem.deleteFile(folder, filename);
           await metadataMutation?.purgeFile(folder, filename);
           await covers?.remove(folder, filename).catch(() => false);
@@ -511,7 +493,7 @@ export function createFoldersRouter(
     try {
       const name = sanitizeName(filename);
       if (fileOperations) {
-        await fileOperations.enqueue({ folder: sanitizeName(fromFolder), filename: name }, { folder: sanitizeName(toFolder), filename: name });
+        await fileOperations.enqueue({ folder: sanitizeName(fromFolder), filename: name }, { folder: sanitizeName(toFolder), filename: name }, pageEdits?.ready);
       } else if (metadataMutation?.relocateBook) {
         await relocateBook(sanitizeName(fromFolder), name, sanitizeName(toFolder), name);
       } else {

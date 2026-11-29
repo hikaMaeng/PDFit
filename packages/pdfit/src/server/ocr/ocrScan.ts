@@ -47,6 +47,7 @@ interface ScanState {
   retryTimer?: ReturnType<typeof setTimeout>;
   startedAt: number;
   queuedPages: AbortController;
+  invalidated?: true;
 }
 
 export type OcrScanService = ReturnType<typeof createOcrScan>;
@@ -104,7 +105,8 @@ export function createOcrScan(options: ScanOptions) {
     clearTimeout(state.retryTimer);
     job.status = job.status === 'stopping' ? 'failed' : job.status === 'cancelling' ? 'cancelled' : 'completed';
     log('job.finished', state, { pageCount: job.pageCount, processedPages: job.processedPages, failure: job.failure, failedPage: job.failedPage });
-    running.delete(state.key);
+    if (running.get(state.key) === state) running.delete(state.key);
+    if (state.invalidated) return;
     recent.set(state.key, job);
     if (recent.size > RECENT_JOB_LIMIT) {
       const oldest = recent.keys().next();
@@ -260,6 +262,17 @@ export function createOcrScan(options: ScanOptions) {
 
   return {
     get,
+    invalidate(folder: string, filename: string) {
+      const key = bookKey(folder, filename);
+      recent.delete(key);
+      const state = running.get(key);
+      if (!state) return;
+      running.delete(key);
+      state.invalidated = true;
+      state.job.status = 'cancelling';
+      stopDispatch(state);
+      finishIfIdle(state);
+    },
     start(folder: string, filename: string, startPage: number): OcrScanJob {
       const key = bookKey(folder, filename);
       const existing = running.get(key);

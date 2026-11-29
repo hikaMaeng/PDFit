@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import sharp from 'sharp';
 import {
   BOOK_COMMENT_COUNTS_LIMIT, BOOK_COMMENT_COUNTS_PATH, BOOK_COMMENT_ID, BOOK_COMMENT_LIMIT,
@@ -58,6 +59,7 @@ export function createBookCommentsRouter(resolver: MetadataStoreResolver): Route
       if (!store) { res.status(501).end(); return; }
       res.set('Cache-Control', 'no-store').json(await store.listBookCommentCounts(books.filter((book) => book !== null)));
     } catch (error) {
+      if (sendPageRevisionError(res, error)) return;
       console.error('[book-comments]', error);
       res.status(500).end();
     }
@@ -132,6 +134,7 @@ export function createBookCommentsRouter(resolver: MetadataStoreResolver): Route
         default: res.sendStatus(405);
       }
     } catch (error) {
+      if (sendPageRevisionError(res, error)) return;
       console.error('[book-comments]', error);
       res.status(500).end();
     }

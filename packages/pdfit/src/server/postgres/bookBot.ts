@@ -140,6 +140,7 @@ export function createPostgresBookBot(db: Pool, metadata: MetadataStore): BookBo
           b.comment, d.body AS "imageDescription"
         FROM bookmarks b LEFT JOIN book_bot_clip_descriptions d ON b.id = d.clip_id
         WHERE (b.folder, b.filename) = ($1, $2)
+          AND NOT b.page_deleted
           AND (cardinality($3::int[]) = 0 OR ${withinRanges})
         ORDER BY b.page_index, b.created_at, b.id
       `, [folder, filename, ...pageRangeBounds(ranges)]);

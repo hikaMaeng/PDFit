@@ -1,5 +1,5 @@
 import { parentPort } from 'node:worker_threads';
-import { degrees, EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRef, PDFStream, type PDFImage, type PDFObject, type PDFPage } from 'pdf-lib';
+import { degrees, EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, PDFString, type PDFImage, type PDFObject, type PDFPage } from 'pdf-lib';
 import sharp from 'sharp';
 import { isPdfPageInsertion, type PdfPageEditChange, type PdfPageEditErrorCode, type PdfPageEditOperation } from '../../common/protocol/pdf-page-edit/index.js';
 
@@ -55,8 +55,54 @@ async function embedPageImage(pdf: PDFDocument, bytes: Uint8Array): Promise<PDFI
 
 const destinationModes = new Set(['XYZ', 'Fit', 'FitH', 'FitV', 'FitR', 'FitB', 'FitBH', 'FitBV'].map(name));
 
+function movePageLabels(pdf: PDFDocument, originalCount: number, index: number, inserting: boolean) {
+  const root = pdf.catalog.lookupMaybe(name('PageLabels'), PDFDict);
+  if (!root) return;
+  const { context } = pdf;
+  const ranges = new Map<number, PDFDict>();
+  const pending = [root];
+  const seen = new Set<PDFDict>();
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    const nums = node.lookupMaybe(name('Nums'), PDFArray);
+    for (let i = 0; nums && i + 1 < nums.size(); i += 2) {
+      const first = nums.lookupMaybe(i, PDFNumber)?.asNumber();
+      const label = nums.lookupMaybe(i + 1, PDFDict);
+      if (first !== undefined && first >= 0 && first < originalCount && Number.isInteger(first) && label) ranges.set(first, label);
+    }
+    for (const child of node.lookupMaybe(name('Kids'), PDFArray)?.asArray() ?? []) {
+      const dict = context.lookupMaybe(child, PDFDict);
+      if (dict) pending.push(dict);
+    }
+  }
+  if (!ranges.size) return;
+  if (!ranges.has(0)) ranges.set(0, context.obj({ S: 'D' }));
+  const keys = [...ranges.keys()].sort((a, b) => a - b);
+  const nums = PDFArray.withContext(context);
+  let range = 0;
+  const add = (target: number, label: PDFDict) => { nums.push(PDFNumber.of(target)); nums.push(label); };
+  for (let source = 0; source < originalCount; source++) {
+    if (keys[range + 1] === source) range++;
+    if (!inserting && source === index) continue;
+    const target = source + (source >= index ? inserting ? 1 : -1 : 0);
+    if (source === keys[range] || (inserting ? source === index : source === index + 1)) {
+      const label = ranges.get(keys[range])!.clone(context);
+      if (label.has(name('S'))) {
+        const start = label.lookupMaybe(name('St'), PDFNumber)?.asNumber() ?? 1;
+        label.set(name('St'), PDFNumber.of(start + source - keys[range]));
+      }
+      if (inserting && source === index) add(index, context.obj({ P: PDFString.of('') }));
+      add(target, label);
+    }
+  }
+  if (inserting && index === originalCount) add(index, context.obj({ P: PDFString.of('') }));
+  pdf.catalog.set(name('PageLabels'), context.obj({ Nums: nums }));
+}
+
 /** Traverse the PDF object graph and leave superseded content out of the rewritten file. */
-function cleanObjects(pdf: PDFDocument, deleted?: { from: PDFRef; to: PDFRef }) {
+function cleanObjects(pdf: PDFDocument, deleted?: PDFRef) {
   const { context } = pdf;
   const seen = new Set<PDFObject>();
   const pending: Array<PDFObject | undefined> = Object.values(context.trailerInfo);
@@ -69,7 +115,7 @@ function cleanObjects(pdf: PDFDocument, deleted?: { from: PDFRef; to: PDFRef }) 
     else if (object instanceof PDFDict) {
       for (const [, value] of object.entries()) pending.push(value);
     } else if (object instanceof PDFArray) {
-      if (deleted && object.get(0) === deleted.from && destinationModes.has(object.get(1) as PDFName)) object.set(0, deleted.to);
+      if (deleted && object.get(0) === deleted && destinationModes.has(object.get(1) as PDFName)) object.set(0, PDFNull);
       for (const value of object.asArray()) pending.push(value);
     }
   }
@@ -112,7 +158,9 @@ async function edit(source: Uint8Array, { page: pageNumber, operation, image }: 
       const quarterTurn = rotation === 90 || rotation === 270;
       const width = quarterTurn ? box.height : box.width;
       const height = quarterTurn ? box.width : box.height;
-      const inserted = pdf.insertPage(operation === 'insert-before' ? pageNumber - 1 : pageNumber, [width, height]);
+      const index = operation === 'insert-before' ? pageNumber - 1 : pageNumber;
+      movePageLabels(pdf, pages.length, index, true);
+      const inserted = pdf.insertPage(index, [width, height]);
       if (picture) drawPageImage(inserted, picture, { left: 0, bottom: 0, width, height }, 0);
     } else {
       const annotations = page.node.lookupMaybe(name('Annots'), PDFArray);
@@ -124,12 +172,13 @@ async function edit(source: Uint8Array, { page: pageNumber, operation, image }: 
       // Keep the page reference for an image replacement so internal links still work.
       for (const key of ['Contents', 'Annots', 'AA', 'Thumb', 'Group', 'StructParents']) page.node.delete(name(key));
       page.node.set(name('Resources'), pdf.context.obj({}));
-      if (operation === 'delete') pdf.removePage(pageNumber - 1);
+      if (operation === 'delete') {
+        movePageLabels(pdf, pages.length, pageNumber - 1, false);
+        pdf.removePage(pageNumber - 1);
+      }
       if (picture && box) drawPageImage(page, picture, box, rotation);
       await pdf.flush();
-      cleanObjects(pdf, operation === 'delete'
-        ? { from: page.ref, to: (pages[pageNumber] ?? pages[pageNumber - 2]).ref }
-        : undefined);
+      cleanObjects(pdf, operation === 'delete' ? page.ref : undefined);
     }
   }
   return {

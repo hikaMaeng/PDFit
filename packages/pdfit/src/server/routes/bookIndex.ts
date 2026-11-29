@@ -1,4 +1,5 @@
 import { Router, type Request } from 'express';
+import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import {
   BOOK_INDEX_ROUTE, BOOK_INDEX_WRITE_METHOD, parseBookIndexWriteRequest,
   type BookIndexReadResponse, type BookIndexWriteResponse, type IndexBook,
@@ -23,7 +24,7 @@ export function createBookIndexRouter(resolver: MetadataStoreResolver): Router {
       const { bookIndex } = await resolveMetadataStore(resolver, req);
       if (!bookIndex) { res.sendStatus(501); return; }
       res.json({ stored: await bookIndex.read(book) } satisfies BookIndexReadResponse);
-    } catch (error) { next(error); }
+    } catch (error) { if (!sendPageRevisionError(res, error)) next(error); }
   });
   router[BOOK_INDEX_WRITE_METHOD](BOOK_INDEX_ROUTE, async (req, res, next) => {
     const book = requestBook(req);
@@ -35,7 +36,7 @@ export function createBookIndexRouter(resolver: MetadataStoreResolver): Router {
       const stored = await bookIndex.write(book, payload);
       if (!stored) { res.sendStatus(409); return; }
       res.json({ stored } satisfies BookIndexWriteResponse);
-    } catch (error) { next(error); }
+    } catch (error) { if (!sendPageRevisionError(res, error)) next(error); }
   });
   return router;
 }

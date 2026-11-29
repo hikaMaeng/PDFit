@@ -1,5 +1,6 @@
 import { getCachedViewerState, saveCachedViewerState } from '../cache/metadataCache.js';
 import { requestWithMetadataOutbox } from '../cache/metadataOutbox.js';
+import { pageRevisionHeaders } from './pageRevision.js';
 
 export interface ViewerStatePayload {
   page: number;
@@ -27,7 +28,7 @@ export const viewerStateApi = {
     return data ?? null;
   },
 
-  save: (folder: string, filename: string, state: ViewerStatePayload, driveFileId?: string | null, immediate = false): void | Promise<void> => {
+  save: (folder: string, filename: string, state: ViewerStatePayload, driveFileId?: string | null, immediate = false, revision?: string | null): void | Promise<void> => {
     const cached = saveCachedViewerState(folder, filename, state, driveFileId).catch(() => {});
     const key = driveFileId ?? `${folder}\0${filename}`;
     const pending = pendingViewerState.get(key);
@@ -40,7 +41,7 @@ export const viewerStateApi = {
           coalesceKey: `viewer:${key}`,
           url: stateUrl(folder, filename, driveFileId),
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) },
           body: JSON.stringify(state),
         }, immediate);
         if (!response.ok) throw new Error(`Viewer state save failed: HTTP ${response.status}`);

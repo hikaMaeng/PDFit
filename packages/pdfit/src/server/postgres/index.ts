@@ -24,8 +24,7 @@ import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
 import { bookBotSchema, createPostgresBookBot } from './bookBot.js';
 import type { BookBotStore } from '../book-bot/types.js';
 import { createPostgresLibraryFileOperations, libraryFileOperationsSchema } from './libraryFileOperations.js';
-import { updatePdfPageEdit } from './pdfPageEdit.js';
-import type { PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
+import { createPdfPageEditJournal, pdfPageEditSchema } from './pdfPageEditJournal.js';
 import type { LibraryFileOperationStore } from '../../shared/libraryFileOperations.js';
 import type { RenamedPdf } from '../../common/protocol/file-rename/index.js';
 import { contentSearchSchema, LEGACY_PLACEHOLDER_OUTLINE, listPageOcrSearchIndexes, savePageOcrSearchText, searchBookContent, searchLibraryContent } from './contentSearch.js';
@@ -74,11 +73,13 @@ export class PostgresMetadataStore implements MetadataStore {
   readonly bookIndex: NonNullable<MetadataStore['bookIndex']>;
   readonly bookBot: BookBotStore;
   readonly libraryFileOperations: LibraryFileOperationStore;
+  readonly pageEditJournal: NonNullable<MetadataStore['pageEditJournal']>;
 
   constructor(private readonly db: Pool, private readonly bookmarkAssetRoot: string) {
     this.bookComments = createPostgresBookComments(db);
     this.bookIndex = createPostgresBookIndex(db);
     this.bookBot = createPostgresBookBot(db, this);
+    this.pageEditJournal = createPdfPageEditJournal(db, bookmarkAssetRoot, (work) => this.inTransaction(work));
     this.libraryFileOperations = createPostgresLibraryFileOperations(db, {
       relocate: (client, source, folder, file) => this.relocateBookInTransaction(client, source.folder, source.filename, folder, file),
       purge: async (client, { folder, filename }) => {
@@ -453,25 +454,13 @@ export class PostgresMetadataStore implements MetadataStore {
         WHERE (snapshot.folder, snapshot.filename) IN (
           (operation.source_folder, operation.source_filename), (operation.destination_folder, operation.destination_filename)
         )
+      ) AND NOT EXISTS (
+        SELECT FROM pdf_page_edit_pending pending WHERE (pending.folder, pending.filename) = (snapshot.folder, snapshot.filename)
       )
       ON CONFLICT (folder, filename)
       DO UPDATE SET size = EXCLUDED.size, modified_at = EXCLUDED.modified_at, title_choseong = EXCLUDED.title_choseong,
         registered_at = COALESCE(books.registered_at, EXCLUDED.registered_at)
     `, [JSON.stringify(books.map((book) => ({ ...book, title_choseong: titleChoseong(book.filename) })))]);
-  }
-
-  async commitPdfPageEdit(book: BookRecord, change: PdfPageEditChange, publish: () => Promise<void>) {
-    await this.inTransaction(async (client) => {
-      await updatePdfPageEdit(client, book, change);
-      const stagedTime = book.modified_at;
-      await publish();
-      if (stagedTime !== book.modified_at) {
-        const key = [book.folder, book.filename, book.modified_at, stagedTime, book.size];
-        await client.query(`UPDATE book_outlines SET source_modified_at = $3
-          WHERE (folder, filename, source_modified_at, source_size) = ($1, $2, $4, $5)`, key);
-        await client.query('UPDATE books SET modified_at = $3 WHERE (folder, filename) = ($1, $2)', key.slice(0, 3));
-      }
-    });
   }
 
   /**
@@ -818,12 +807,12 @@ export class PostgresMetadataStore implements MetadataStore {
 
   async getBookmark(id: string): Promise<BookmarkRecord | null> {
     if (!UUID_PATTERN.test(id)) return null;
-    const result = await this.db.query(`SELECT id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, ${'comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at'} FROM bookmarks WHERE id = $1`, [id]);
+    const result = await this.db.query(`SELECT id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, ${'comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at'} FROM bookmarks WHERE id = $1`, [id]);
     return result.rows[0] ? this.bookmarkFromRow(result.rows[0]) : null;
   }
 
   async listBookmarksWithOcrStatus(status: BookmarkOcr['status'], limit: number): Promise<BookmarkRecord[]> {
-    const result = await this.db.query(`SELECT id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, ${'comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at'} FROM bookmarks WHERE ocr_status = $1 ORDER BY created_at LIMIT $2`, [status, Math.max(1, Math.min(1000, Math.trunc(limit)))]);
+    const result = await this.db.query(`SELECT id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, ${'comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at'} FROM bookmarks WHERE ocr_status = $1 AND NOT page_deleted ORDER BY created_at LIMIT $2`, [status, Math.max(1, Math.min(1000, Math.trunc(limit)))]);
     return result.rows.map((row) => this.bookmarkFromRow(row));
   }
 
@@ -841,6 +830,12 @@ export class PostgresMetadataStore implements MetadataStore {
   async listAnnotations(documentId: string): Promise<Annotation[]> {
     const result = await this.db.query('SELECT id, document_id, page_index, type, geometry, style, created_at, updated_at FROM annotations WHERE document_id = $1 ORDER BY page_index, created_at', [documentId]);
     return result.rows.map((row) => this.annotationFromRow(row));
+  }
+
+  async annotationDocumentId(id: string): Promise<string | null> {
+    if (!UUID_PATTERN.test(id)) return null;
+    const { rows } = await this.db.query<{ document_id: string }>('SELECT document_id FROM annotations WHERE id = $1', [id]);
+    return rows[0]?.document_id ?? null;
   }
 
   async createAnnotation(annotation: CreateAnnotationRequest): Promise<Annotation> {
@@ -1052,6 +1047,7 @@ export class PostgresMetadataStore implements MetadataStore {
       ${bookIndexSchema}
       ${bookBotSchema}
       ${libraryFileOperationsSchema}
+      ${pdfPageEditSchema}
     `);
     // title_choseong 컬럼이 새로 생겼거나 book_tags에서 보충된 행에 초성 필드를 채운다.
     await this.backfillTitleChoseong();

@@ -69,8 +69,7 @@ export interface BookTitleSearchResult {
 }
 
 export interface MetadataStore {
-  commitPdfPageEdit?(book: BookRecord, change: import('../common/protocol/pdf-page-edit/index.js').PdfPageEditChange,
-    publish: () => Promise<void>): Promise<void>;
+  pageEditJournal?: import('../server/pdf-page-edit/journal.js').PageEditJournal;
   bookComments?: import('../common/protocol/book-comments/index.js').BookCommentStore;
   relocateBook?(fromFolder: string, filename: string, toFolder: string, file: import('../common/protocol/file-rename/index.js').RenamedPdf): Promise<import('../common/protocol/file-rename/index.js').RenamedPdf>;
   /**
@@ -160,6 +159,7 @@ export interface MetadataStore {
   listBookmarksWithOcrStatus?(status: import('../common/protocol/bookmarks/index.js').BookmarkOcr['status'], limit: number): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord[]>;
   setBookmarkOcr?(id: string, ocr: Omit<import('../common/protocol/bookmarks/index.js').BookmarkOcr, 'updatedAt'>): Promise<boolean>;
   listAnnotations(documentId: string): Promise<import('../common/protocol/annotations/index.js').Annotation[]>;
+  annotationDocumentId?(id: string): Promise<string | null>;
   createAnnotation(annotation: import('../common/protocol/annotations/index.js').CreateAnnotationRequest): Promise<import('../common/protocol/annotations/index.js').Annotation>;
   updateAnnotation(id: string, update: import('../common/protocol/annotations/index.js').UpdateAnnotationRequest): Promise<import('../common/protocol/annotations/index.js').Annotation | null>;
   deleteAnnotation(id: string): Promise<void>;

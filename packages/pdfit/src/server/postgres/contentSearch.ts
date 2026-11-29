@@ -66,7 +66,8 @@ export const contentSearchSchema = `
   ALTER TABLE book_page_ocr_search ADD COLUMN IF NOT EXISTS embedding_body TEXT;
   CREATE OR REPLACE FUNCTION clear_stale_page_ocr_search() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
-    DELETE FROM book_page_ocr_search WHERE folder = OLD.folder AND filename = OLD.filename;
+    DELETE FROM book_page_ocr_search WHERE (folder, filename) = (OLD.folder, OLD.filename)
+      AND (source_size, source_modified_at) IS DISTINCT FROM (NEW.size, NEW.modified_at);
     RETURN NEW;
   END $$;
   CREATE OR REPLACE TRIGGER page_ocr_search_invalidate AFTER UPDATE OF size, modified_at ON books
@@ -82,7 +83,7 @@ export const contentSearchSchema = `
 function clipSource(column: 'ocr_text' | 'comment', predicate: string) {
   return {
     id: 'c.id::text', page: 'c.page_index + 1', body: `c.${column}`, terms: vector(`c.${column}`),
-    from: 'bookmarks c JOIN books b USING (folder, filename)', predicate,
+    from: 'bookmarks c JOIN books b USING (folder, filename)', predicate: `NOT c.page_deleted AND (${predicate})`,
   };
 }
 
@@ -127,6 +128,7 @@ async function searchText(db: Pool, scope: keyof typeof sources, query: string, 
         ts_rank(${terms}, q, 32) AS rank
       FROM ${from} CROSS JOIN ${searchQuery} AS q
       WHERE ${predicate} AND ${terms} @@ q ${bookFilter}
+        AND NOT EXISTS (SELECT 1 FROM pdf_page_edit_pending e WHERE (e.folder, e.filename) = (b.folder, b.filename))
       ORDER BY rank DESC, b.folder, b.filename, page NULLS LAST, id
       LIMIT $2
     )
@@ -201,6 +203,7 @@ export async function savePageOcrSearchText(
     INSERT INTO book_page_ocr_search AS ocr (folder, filename, page_index, source_size, source_modified_at, body, embedding_body)
     SELECT b.folder, b.filename, $5, b.size, b.modified_at, $6, $7 FROM books b
     WHERE b.folder = $1 AND b.filename = $2 AND b.size = $3 AND b.modified_at = $4
+      AND NOT EXISTS (SELECT 1 FROM pdf_page_edit_pending e WHERE (e.folder, e.filename) = (b.folder, b.filename))
     FOR SHARE OF b
     ON CONFLICT (folder, filename, page_index) DO UPDATE SET body = EXCLUDED.body,
       source_size = EXCLUDED.source_size, source_modified_at = EXCLUDED.source_modified_at, embedding_body = EXCLUDED.embedding_body

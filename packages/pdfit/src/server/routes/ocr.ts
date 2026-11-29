@@ -1,6 +1,10 @@
 import { Router, type Request, type Response } from 'express';
 import type { OcrService } from '../ocr/ocrService.js';
 import { createAiProgressResponse } from '../services/aiProgressResponse.js';
+import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
+import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
+import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
+import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 
 function scanBook(input: Record<string, unknown>) {
   const { folder, filename } = input;
@@ -17,8 +21,10 @@ function scanBook(input: Record<string, unknown>) {
  * `source` is `text-layer` (the PDF's own text), `vision` (AI server, for pages without
  * a text layer) or `none` (no text layer and no vision model configured).
  */
-export function createOcrRouter(ocr: OcrService): Router {
+export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): Router {
   const router = Router();
+  const write = <T>(req: Request, book: { folder: string; filename: string }, work: () => Promise<T>) =>
+    edits ? edits.write(book, req.get(PDF_PAGE_REVISION_HEADER), work) : work();
   const scan = ocr.scan;
   // see packages/pdfit/docs/api.md#document-scan
   if (scan) {
@@ -38,7 +44,7 @@ export function createOcrRouter(ocr: OcrService): Router {
         res.status(code).json({ error: 'Could not load page OCR status.' });
       }
     });
-    router.post('/scan', (req, res) => {
+    router.post('/scan', async (req, res, next) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const book = scanBook(body);
       const startPage = body.startPage;
@@ -46,7 +52,10 @@ export function createOcrRouter(ocr: OcrService): Router {
         res.status(400).json({ error: 'A PDF folder, filename and 1-based start page are required.' });
         return;
       }
-      res.status(202).json({ job: scan.start(book.folder, book.filename, startPage) });
+      try {
+        const job = await write(req, book, async () => scan.start(book.folder, book.filename, startPage));
+        res.status(202).json({ job });
+      } catch (error) { if (!sendPageRevisionError(res, error)) next(error); }
     });
     router.post('/scan/cancel', (req, res) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
@@ -70,15 +79,18 @@ export function createOcrRouter(ocr: OcrService): Router {
     }
     const progress = createAiProgressResponse(req, res);
     try {
+      if (cacheOnly) await edits?.ready({ folder, filename });
       const result = cacheOnly
         ? await ocr.getCachedPage(folder, filename, pageIndex)
-        : await ocr.recognizePage(folder, filename, pageIndex, progress.report);
+        : await ocr.recognizePage(folder, filename, pageIndex, progress.report,
+          (work) => write(req, { folder, filename }, work));
       if (result) progress.send(200, result);
       else res.status(204).end();
     } catch (error) {
       const status = (error as { status?: number }).status;
       const message = error instanceof Error ? error.message : String(error);
-      const code = status === 404 ? 404 : /outside 1\.\./.test(message) ? 400 : 502;
+      const code = status === 409 || (error instanceof PdfPageEditError && error.code === 'conflict') ? 409
+        : status === 404 || (error instanceof PdfPageEditError && error.code === 'missing') ? 404 : /outside 1\.\./.test(message) ? 400 : 502;
       // Without this line a failed read leaves only `ERROR POST /page 502` in the log,
       // which does not say whether the runtime or a gateway in front of it answered.
       if (code === 502) console.log(`[ocr] page ${pageIndex} of ${folder}/${filename} ${cacheOnly ? 'lookup' : 'scan'} failed: ${message}`);
@@ -98,8 +110,10 @@ export function createOcrRouter(ocr: OcrService): Router {
       return;
     }
     try {
-      res.set('Cache-Control', 'no-store').json(await ocr.savePageText(book.folder, book.filename, pageIndex, revision, text));
+      const result = await write(req, book, () => ocr.savePageText(book.folder, book.filename, pageIndex, revision, text));
+      res.set('Cache-Control', 'no-store').json(result);
     } catch (error) {
+      if (sendPageRevisionError(res, error)) return;
       const status = (error as { status?: number }).status;
       if (status === 404 || status === 409) {
         res.status(status).json({ error: status === 409 ? 'The saved page text has changed.' : 'File not found.' });

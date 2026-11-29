@@ -1,5 +1,6 @@
 import { BOOK_COMMENT_ID, parseCommentBook, type CommentBook } from '../book-comments/index.js';
 import { parseBookOutlineEntries, type BookOutlineEntry } from '../outlines/index.js';
+import { parseBookIndexPageMap, type BookIndexPageMap } from '../book-index/index.js';
 
 export const BOOK_BOT_PATH = '/api/book-bot';
 export const BOOK_BOT_SESSIONS = '/sessions';
@@ -28,6 +29,7 @@ export interface BookBotTurn {
   id: string;
   question: string;
   answer: string;
+  pageMap?: BookIndexPageMap;
 }
 
 export interface BookBotSession extends BookBotSessionSummary {
@@ -89,9 +91,10 @@ function parseSummary(value: unknown): BookBotSessionSummary | null {
 
 function parseTurn(value: unknown): BookBotTurn | null {
   if (!value || typeof value !== 'object') return null;
-  const { id, question, answer } = value as Record<string, unknown>;
+  const { id, question, answer, pageMap } = value as Record<string, unknown>;
+  const mapping = parseBookIndexPageMap(pageMap);
   return typeof id === 'string' && BOOK_BOT_ID.test(id) && typeof question === 'string' && typeof answer === 'string'
-    ? { id, question, answer } : null;
+    ? { id, question, answer, ...(mapping && { pageMap: mapping }) } : null;
 }
 
 export function parseBookBotSessions(value: unknown): BookBotSessionsPayload | null {

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
-import { lstat, open, rename, unlink } from 'node:fs/promises';
+import { lstat, open, rename, unlink, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { PDF_PAGE_EDIT_MAX_BYTES } from '../../common/protocol/pdf-page-edit/index.js';
 import { UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
@@ -63,14 +63,14 @@ export async function readLocalPdf(volume: LibraryVolumeGuard, source: string, e
 }
 
 export async function replaceLocalPdf<T>(volume: LibraryVolumeGuard, source: string, expected: string, bytes: Uint8Array,
-  persist: (stat: BigIntStats, publish: () => Promise<BigIntStats>) => Promise<T>): Promise<T> {
+  persist: (original: BigIntStats, staged: string, publish: () => Promise<BigIntStats>) => Promise<T>): Promise<T> {
   const original = await localPdfStat(volume, source);
   if (localPdfRevision(original) !== expected) throw new PdfPageEditError('conflict');
   const staged = path.join(path.dirname(source), `${UPLOAD_STAGING_PREFIX}${randomUUID()}.part`);
   let writing: Promise<BigIntStats> | undefined;
   let publishing: Promise<void> | undefined;
   try {
-    const stagedStat = await volume.run(() => writing = (async () => {
+    await volume.run(() => writing = (async () => {
       const handle = await open(staged, 'wx', Number(original.mode & 0o777n));
       try {
         await handle.writeFile(bytes);
@@ -78,9 +78,17 @@ export async function replaceLocalPdf<T>(volume: LibraryVolumeGuard, source: str
       } finally {
         await handle.close();
       }
+      const oldTime = Number(original.mtimeNs) / 1e6;
+      const freshTime = new Date(Math.max(Date.now(), Math.ceil(oldTime) + 2));
+      await utimes(staged, freshTime, freshTime);
+      const recorded = await lstat(staged, { bigint: true });
+      if (recorded.mtimeMs <= original.mtimeMs) {
+        const coarseTime = new Date(Math.max(Date.now(), Math.ceil(oldTime) + 2000));
+        await utimes(staged, coarseTime, coarseTime);
+      }
       return lstat(staged, { bigint: true });
     })());
-    return await persist(stagedStat, async () => {
+    return await persist(original, path.basename(staged), async () => {
       if (localPdfRevision(await localPdfStat(volume, source)) !== expected) throw new PdfPageEditError('conflict');
       try {
         await volume.run(() => publishing = rename(staged, source));

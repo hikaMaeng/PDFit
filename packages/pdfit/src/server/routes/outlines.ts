@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import { sanitizeName } from '../services/filesystem.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
 import { parseBookOutlineEntries, type BookOutlinePayload } from '../../common/protocol/outlines/index.js';
@@ -49,7 +50,7 @@ export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolve
       const payload: BookOutlinePayload = { entries };
       res.set('Cache-Control', 'no-store').json(payload);
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
     }
   });
 
@@ -71,7 +72,7 @@ export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolve
       }
       res.json({ ok: true });
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
     }
   });
 
@@ -82,7 +83,7 @@ export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolve
       await store.setBookOutline(sanitizeName(req.params.folder), sanitizeName(req.params.filename), [], driveFileId(req));
       res.sendStatus(204);
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
     }
   });
 

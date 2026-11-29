@@ -9,7 +9,7 @@ type PageOcrState =
   | { status: 'editing'; result: PageOcrResult; draft: string; saving: boolean; saveError?: 'failed' | 'conflict' }
   | { status: 'failed'; during: 'lookup' | 'scan'; error: unknown };
 
-type Target = { folder: string; filename: string; page: number; pageCount: number };
+type Target = { folder: string; filename: string; page: number; pageCount: number; revision?: string | null };
 type Scan = { controller: AbortController; slowHint: boolean; modelPhase?: AiModelProgress };
 
 const SLOW_HINT_MS = 4_000;
@@ -34,13 +34,13 @@ class PageOcrModel {
     this.listeners.forEach((listener) => listener());
   }
 
-  open(folder: string, filename: string, page: number, pageCount: number) {
-    if (this.target?.folder === folder && this.target.filename === filename) {
+  open(folder: string, filename: string, page: number, pageCount: number, revision?: string | null) {
+    if (this.target?.folder === folder && this.target.filename === filename && this.target.revision === revision) {
       this.move(page - this.target.page);
       return;
     }
     this.close();
-    this.target = { folder, filename, page, pageCount };
+    this.target = { folder, filename, page, pageCount, revision };
     this.checkPage();
   }
 
@@ -113,7 +113,7 @@ class PageOcrModel {
     const saving = { ...state, saving: true, saveError: undefined };
     this.publish(saving);
     try {
-      const result = await savePageText(target.folder, target.filename, target.page - 1, state.result.revision, state.draft);
+      const result = await savePageText(target.folder, target.filename, target.page - 1, state.result.revision, state.draft, target.revision);
       if (this.state === saving) this.publish({ status: 'ready', result });
     } catch (error) {
       if (this.state === saving) this.publish({ ...state, saveError: error instanceof OcrSaveConflictError ? 'conflict' : 'failed' });
@@ -122,7 +122,7 @@ class PageOcrModel {
 
   scanPage = () => {
     if (!this.target || this.state.status === 'checking' || this.state.status === 'pending' || this.state.status === 'editing') return;
-    const { folder, filename, page } = this.target;
+    const { folder, filename, page, revision } = this.target;
     const controller = new AbortController();
     const scan: Scan = { controller, slowHint: false };
     this.scans.set(page, scan);
@@ -143,7 +143,7 @@ class PageOcrModel {
       if (controller.signal.aborted) return;
       scan.modelPhase = modelPhase;
       if (this.target?.page === page) this.publish({ status: 'pending', slowHint: scan.slowHint, modelPhase });
-    }).then(
+    }, revision).then(
       (result) => finish({ status: 'ready', result }),
       (error: unknown) => finish({ status: 'failed', during: 'scan', error }),
     );

@@ -16,6 +16,23 @@ export function isPdfPageInsertion(operation: PdfPageEditOperation): boolean {
   return operation === 'insert-before' || operation === 'insert-after';
 }
 
+export function mapEditedPage(page: number, change: Pick<PdfPageEditChange, 'page' | 'operation'>): number | null {
+  if (change.operation === 'delete') return page === change.page ? null : page - Number(page > change.page);
+  if (change.operation === 'insert-before') return page + Number(page >= change.page);
+  if (change.operation === 'insert-after') return page + Number(page > change.page);
+  return page;
+}
+
+export const PDF_PAGE_REVISION_HEADER = 'X-Pdfit-Page-Revision';
+export const PDF_DELETED_PAGE_LINK = '#pdfit-deleted-page';
+
+export interface PdfPageEditEvent extends PdfPageEditVersion {
+  folder: string;
+  filename: string;
+  previousRevision: string;
+  change: PdfPageEditChange;
+}
+
 export interface PdfPageEditVersion {
   revision: string;
 }

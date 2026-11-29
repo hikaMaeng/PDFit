@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import { sanitizeName } from '../services/filesystem.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
 
@@ -20,7 +21,7 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
       const filename = sanitizeName(req.params.filename);
       res.json(await metadataStore.getViewerState(folder, filename, driveFileId(req)));
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
     }
   });
 
@@ -63,7 +64,7 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
       }, driveFileId(req));
       res.json({ ok: true });
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
     }
   });
 

@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type Router as ExpressRouter } from 'express';
 import type { AnnotationStyle, CreateAnnotationRequest, UpdateAnnotationRequest } from '../../../common/protocol/annotations/index.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from '../../routes/metadataStoreResolver.js';
+import { sendPageRevisionError } from '../../pdf-page-edit/metadata.js';
 
 const TYPES = new Set(['highlight', 'text', 'ink', 'rectangle', 'circle', 'line', 'arrow']);
 function validStyle(style: unknown): style is AnnotationStyle {
@@ -28,15 +29,18 @@ export function createAnnotationsRouter(storeResolver: MetadataStoreResolver): E
     if (!documentId) return res.status(400).json({ error: 'documentId is required' });
     return res.json(await (await resolveMetadataStore(storeResolver, req)).listAnnotations(documentId));
   });
-  router.post('/', async (req: Request, res: Response) => {
+  router.post('/', async (req: Request, res: Response, next) => {
     if (!validCreate(req.body)) return res.status(400).json({ error: 'invalid annotation' });
-    return res.status(201).json(await (await resolveMetadataStore(storeResolver, req)).createAnnotation(req.body));
+    try { return res.status(201).json(await (await resolveMetadataStore(storeResolver, req)).createAnnotation(req.body)); }
+    catch (error) { if (!sendPageRevisionError(res, error)) next(error); }
   });
-  router.patch('/:id', async (req: Request, res: Response) => {
+  router.patch('/:id', async (req: Request, res: Response, next) => {
     const body = req.body as UpdateAnnotationRequest;
     if (!body || !finiteGeometry(body.geometry) || !validStyle(body.style)) return res.status(400).json({ error: 'invalid annotation update' });
-    const result = await (await resolveMetadataStore(storeResolver, req)).updateAnnotation(req.params.id, body);
-    return result ? res.json(result) : res.status(404).json({ error: 'annotation not found' });
+    try {
+      const result = await (await resolveMetadataStore(storeResolver, req)).updateAnnotation(req.params.id, body);
+      return result ? res.json(result) : res.status(404).json({ error: 'annotation not found' });
+    } catch (error) { if (!sendPageRevisionError(res, error)) next(error); }
   });
   router.delete('/:id', async (req: Request, res: Response) => { await (await resolveMetadataStore(storeResolver, req)).deleteAnnotation(req.params.id); return res.status(204).end(); });
   return router;

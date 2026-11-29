@@ -1,8 +1,64 @@
 import type { PoolClient } from 'pg';
-import { isPdfPageInsertion, type PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
+import { randomUUID } from 'node:crypto';
+import { isPdfPageInsertion, mapEditedPage, type PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
+import { BOOK_INDEX_MAX_PAGE, parseBookIndex, type BookIndexPageMap } from '../../common/protocol/book-index/index.js';
 import type { Annotation, AnnotationPoint } from '../../common/protocol/annotations/index.js';
 import type { BookRecord } from '../../shared/index.js';
 import { titleChoseong } from '../../shared/choseong.js';
+import type { PageEditSource } from '../pdf-page-edit/journal.js';
+import { moveMarkdownPageLinks } from '../pdf-page-edit/markdownLinks.js';
+import type { BookBotStoredTurn } from '../book-bot/types.js';
+
+function moveIndexedPages(current: BookIndexPageMap, change: PdfPageEditChange, invalidateReplacement = false): BookIndexPageMap {
+  const updated: BookIndexPageMap = [];
+  for (let i = 0; i < current.length; i++) {
+    const [start, offset] = current[i];
+    const end = current[i + 1]?.[0] ?? BOOK_INDEX_MAX_PAGE + 1;
+    const cuts = offset === null ? [start] : [start, change.page - offset, change.page + 1 - offset];
+    for (const printed of [...new Set(cuts)].filter((cut) => cut >= start && cut < end)) {
+      const target = offset === null || (invalidateReplacement && change.operation === 'replace' && printed + offset === change.page)
+        ? null : mapEditedPage(printed + offset, change);
+      const nextOffset = target === null ? null : target - printed;
+      if (updated.at(-1)?.[1] !== nextOffset) updated.push([printed, nextOffset]);
+    }
+  }
+  return updated;
+}
+
+async function moveStoredLinks(client: PoolClient, book: BookRecord, change: PdfPageEditChange, viewerHost?: string) {
+  const path = `/viewer/${encodeURIComponent(book.folder)}/${encodeURIComponent(book.filename)}`;
+  const comments = await client.query<{ id: string; body: string }>(
+    'SELECT id, body FROM book_comments WHERE strpos(body, $1) > 0 ORDER BY id FOR UPDATE', [path]);
+  for (const { id, body } of comments.rows) {
+    const updated = await moveMarkdownPageLinks(body, book, change, viewerHost);
+    if (updated !== body) await client.query('UPDATE book_comments SET body = $2 WHERE id = $1', [id, updated]);
+  }
+}
+
+async function moveBotReferences(client: PoolClient, book: BookRecord, change: PdfPageEditChange, viewerHost?: string) {
+  const key = [book.folder, book.filename];
+  const path = `/viewer/${encodeURIComponent(book.folder)}/${encodeURIComponent(book.filename)}`;
+  const sessions = await client.query<{ id: string; folder: string; filename: string; turns: BookBotStoredTurn[] }>(`
+    SELECT id, folder, filename, turns FROM book_bot_sessions
+    WHERE (folder, filename) = ($1, $2) OR strpos(turns::text, $3) > 0 ORDER BY id FOR UPDATE`, [...key, path]);
+  const reset = change.operation === 'replace' || change.operation === 'delete';
+  for (const { id, folder, filename, turns } of sessions.rows) {
+    const sameBook = folder === book.folder && filename === book.filename;
+    const updated = await Promise.all(turns.map(async (turn) => ({ ...turn,
+      answer: await moveMarkdownPageLinks(turn.answer, book, change, viewerHost),
+      ...(sameBook && {
+        pageMap: moveIndexedPages(turn.pageMap ?? [[1, 0]], change, true),
+        addedPages: turn.addedPages?.flatMap((entry) => {
+          const page = mapEditedPage(entry.page, change);
+          return page === null || (reset && entry.page === change.page) ? [] : [{ ...entry, page }];
+        }),
+      }),
+    })));
+    if (JSON.stringify(updated) !== JSON.stringify(turns)) {
+      await client.query('UPDATE book_bot_sessions SET turns = $2, history_summary = NULL WHERE id = $1', [id, JSON.stringify(updated)]);
+    }
+  }
+}
 
 async function rotatePageOverlays(client: PoolClient, book: BookRecord, documentId: string, { page, operation, rotationBasis }: PdfPageEditChange) {
   if (!rotationBasis || (operation !== 'left' && operation !== 'right')) return;
@@ -36,7 +92,7 @@ async function rotatePageOverlays(client: PoolClient, book: BookRecord, document
   }
 }
 
-export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, change: PdfPageEditChange) {
+export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, previous: PageEditSource, change: PdfPageEditChange, viewerHost?: string) {
   const { page, pageCount, operation } = change;
   const { folder, filename, size, modified_at } = book;
   const key = [folder, filename];
@@ -47,6 +103,7 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, ch
   const shift = deleting ? -1 : reordering ? 1 : 0;
   const firstShifted = operation === 'insert-before' ? page : page + 1;
   const deleted = deleting ? page : null;
+  const reset = deleting || operation === 'replace' ? page - 1 : null;
   // Carry forward the outline that matched the original file.
   await client.query(`
     UPDATE book_outlines o
@@ -58,16 +115,48 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, ch
                  ELSE entry END ORDER BY position)
           FROM jsonb_array_elements(o.entries) WITH ORDINALITY AS outline(entry, position)
         ), '[]'::jsonb) END
-    FROM books b
-    WHERE (o.folder, o.filename) = ($1, $2) AND (b.folder, b.filename) = (o.folder, o.filename)
-      AND (o.source_size, o.source_modified_at) IS NOT DISTINCT FROM (b.size, b.modified_at)
-  `, [...key, size, modified_at, shift, firstShifted, deleted]);
+    WHERE (o.folder, o.filename, o.source_size, o.source_modified_at) = ($1, $2, $8, $9)
+  `, [...key, size, modified_at, shift, firstShifted, deleted, previous.size, previous.modifiedAt]);
+
+  if (reset !== null) {
+    await client.query('DELETE FROM annotations WHERE document_id = $1 AND page_index = $2', [documentId, reset]);
+    await client.query(`
+      WITH removed AS (
+        DELETE FROM bookmarks WHERE (folder, filename, page_index) = ($1, $2, $3) AND NOT page_deleted
+        RETURNING image_path
+      )
+      INSERT INTO pdf_page_edit_clip_gc(image_path) SELECT image_path FROM removed ON CONFLICT DO NOTHING
+    `, [...key, reset]);
+  }
+
+  const ocrParams = [...key, previous.size, previous.modifiedAt, reset];
+  await client.query(`
+    DELETE FROM book_page_ocr_search WHERE (folder, filename) = ($1, $2)
+      AND ((source_size, source_modified_at) IS DISTINCT FROM ($3::bigint, $4::text) OR page_index = $5::int)
+  `, ocrParams);
+  if (reordering) {
+    // Vacate the old keys before assigning new ones. Adjacent OCR rows can exchange keys.
+    await client.query(`
+      CREATE TEMP TABLE pdf_page_edit_ocr ON COMMIT DROP AS
+      SELECT folder, filename, page_index, body, embedding_body FROM book_page_ocr_search WITH NO DATA
+    `);
+    await client.query(`
+      WITH moved AS (
+        DELETE FROM book_page_ocr_search WHERE (folder, filename) = ($1, $2) AND page_index >= $3
+        RETURNING folder, filename, page_index, body, embedding_body
+      ) INSERT INTO pdf_page_edit_ocr SELECT * FROM moved
+    `, [...key, firstShifted - 1]);
+    await client.query(`
+      INSERT INTO book_page_ocr_search(folder, filename, page_index, source_size, source_modified_at, body, embedding_body)
+      SELECT folder, filename, page_index + $1::int, $2, $3, body, embedding_body FROM pdf_page_edit_ocr
+    `, [shift, size, modified_at]);
+  }
+  await client.query(`
+    UPDATE book_page_ocr_search SET source_size = $3, source_modified_at = $4
+      WHERE (folder, filename) = ($1, $2) AND (source_size, source_modified_at) IS DISTINCT FROM ($3, $4)
+  `, [...key, size, modified_at]);
 
   if (reordering) {
-    if (deleting) {
-      await client.query('DELETE FROM annotations WHERE document_id = $1 AND page_index = $2', [documentId, page - 1]);
-      await client.query('UPDATE bookmarks SET page_deleted = true WHERE (folder, filename, page_index) = ($1, $2, $3)', [...key, page - 1]);
-    }
     await client.query('UPDATE annotations SET page_index = page_index + $3 WHERE document_id = $1 AND page_index >= $2',
       [documentId, firstShifted - 1, shift]);
     await client.query(`UPDATE bookmarks SET page_index = page_index + $4 WHERE (folder, filename) = ($1, $2)
@@ -85,7 +174,13 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, ch
       )
       WHERE (folder, filename) = ($1, $2) AND reference_pages IS NOT NULL
     `, [...key, firstShifted, shift, deleted]);
+    const stored = await client.query('SELECT payload FROM book_indexes WHERE (folder, filename) = ($1, $2) FOR UPDATE', key);
+    const index = parseBookIndex(stored.rows[0]?.payload);
+    if (index) await client.query('UPDATE book_indexes SET payload = $3, revision = $4 WHERE (folder, filename) = ($1, $2)',
+      [...key, JSON.stringify({ ...index, pageMap: moveIndexedPages(index.pageMap ?? [[1, index.firstPdfPage - 1]], change) }), randomUUID()]);
+    await moveStoredLinks(client, book, change, viewerHost);
   }
+  if (reordering || operation === 'replace') await moveBotReferences(client, book, change, viewerHost);
   await rotatePageOverlays(client, book, documentId, change);
 
   await client.query(`
