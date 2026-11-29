@@ -24,6 +24,10 @@ Once the active dialogue reaches 80% of the model window, a separate model call 
 
 The bundled tokenizer is the [Qwen3.6-35B-A3B release asset](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/tokenizer.json) with its Apache-2.0 license. The SHA-256 of the uncompressed file is `5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42`.
 
+## Related book citations
+
+The [agent loop](../src/server/book-bot/agent.ts#runBookAgent) supplies ready-to-use Markdown citations for the other-book page URLs it returns to the model. Before streaming and saving a final reply, [citation normalization](../src/server/book-bot/answerText.ts#normalizeBookBotOtherCitations) can link a bare URL that matches one of those results. It can also repair a plain page marker when the matching URL makes the book unambiguous in that paragraph. Explicit Markdown links, code and ambiguous page markers retain their original meaning. The viewer's plain PDF page notation still refers to the open book.
+
 ## API
 
 The [wire contract](../src/common/protocol/book-bot/index.ts) identifies each book with the `folder` and `filename` query parameters. These endpoints use the Free runtime's local library.
