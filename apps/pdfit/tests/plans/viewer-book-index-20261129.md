@@ -20,5 +20,3 @@ Set `PDFIT_TEST_ORIGIN` to the published loopback URL and `PDFIT_TEST_OUTPUT` to
 | Open the second PDF, race two first writes, submit invalid data, then rename the file | Separate empty index, one successful write, one 409, a 400 for invalid input, and the saved index at the new filename |
 
 Record the browser console result, trace, desktop editor and view screenshots, mobile screenshot, Docker health, and mounted fixture filenames. Locate the trigger by `viewer-index-open`, the popup by dialog role and name **찾아보기**, rows by keyword within a list item, and page buttons by labels such as **PDF 6쪽 (책 4쪽)**.
-
-Pro uses the same popup and shared API. Run the private service's spreadsheet and metadata mutation tests to check authenticated Drive identity, chunked index storage, and revision conflicts.

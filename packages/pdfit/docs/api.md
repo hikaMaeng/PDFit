@@ -186,7 +186,7 @@ Stored reads and automatic writes have a 5-second request limit. [PDF extraction
 
 * `GET` returns `{ stored: null }` before the first save or `{ stored: { index, revision } }` afterward.
 * `PUT` accepts `{ index: { firstPdfPage, entries }, expectedRevision }` and returns the stored index and a new revision. Use `null` as the expected revision for the first save. Entries are `{ term, pages }` and an empty list clears the index. Invalid payloads return `400`. An outdated revision or missing book returns `409`. Stores without index persistence return `501`.
-* Free uses [PostgreSQL](../src/server/postgres/bookIndex.ts#createPostgresBookIndex). One atomic write compares the revision and updates the index. Its foreign key follows file rekeys and removes rows when the book is deleted. Pro resolves the authenticated Drive library and stores index rows by Drive file ID in its metadata workbook.
+* The [PostgreSQL adapter](../src/server/postgres/bookIndex.ts#createPostgresBookIndex) compares the revision and updates the index in one write. Its foreign key follows file rekeys and removes rows when the book is deleted.
 
 ## Book file actions and comments
 
