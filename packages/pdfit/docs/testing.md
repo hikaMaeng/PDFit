@@ -112,6 +112,7 @@ GPU viewer browser contract:
 * `data-testid="bookmark-capture-surface"`, `bookmark-drag-preview`,
   `bookmark-page-overlay`, `bookmark-card`, `bookmark-card-go-to-page`, and `bookmark-editor`
 * `viewer-index-open` opens the named **Index** dialog. Scope page buttons and search to that dialog. Use the **Index sections** navigation landmark to find the initial buttons. The [browser plan](../../../apps/pdfit/tests/plans/viewer-book-index-20261129.md) covers OCR review, section jumps in a long index, page mapping, and persistence.
+* `viewer-search-open` opens **Search this book**. Use the named dialog, **Search term** textbox, and named tabs. The [browser plan](../../../apps/pdfit/tests/plans/viewer-book-search-20261129.md) covers same-name books in separate folders, page jumps, record previews, and saved Bot conversations.
 
 Scope **Clips** to the **PDF annotation tools** complementary landmark. Initially,
 capture is off and the list is closed. Clicking **Clips** sets `aria-pressed` and

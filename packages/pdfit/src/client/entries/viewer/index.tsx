@@ -35,6 +35,7 @@ export function createPdfitViewerApp(extension: PdfitViewerExtension = {}) {
     bookMetadataEnabled: extension.bookMetadataEnabled,
     bookResearchAccess: extension.bookResearchAccess,
     bookBotEnabled: extension.bookBotEnabled,
+    contentSearch: extension.contentSearch,
   };
 
   return function PdfitViewerApp() {

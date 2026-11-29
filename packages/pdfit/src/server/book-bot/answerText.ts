@@ -1,4 +1,4 @@
-const CONTROL_MARKERS = ['<tool_call>', '</tool_call>', '<function='];
+export const CONTROL_MARKERS = ['<tool_call>', '</tool_call>', '<function='];
 const INLINE_MARKUP = /(`+).*?\1|!?\[(?:\\.|[^\\\]])*\][ \t]*(?:\((?:\\.|[^()\\]|\([^()]*\))*\)|\[[^\]]*\])|<[^>]*>/g;
 const BARE_VIEWER_URL = /(?:^|(?<=[\t (]))\/viewer\/[^\s<>()[\]`"']+\?page=[1-9]\d*(?=$|[\s).,!?;:\]])/g;
 const PDF_PAGE_MARKER = /(?<!\\)\[\s*PDF\s+p\.\s*([1-9]\d*)\s*\]/gi;

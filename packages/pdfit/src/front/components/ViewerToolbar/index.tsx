@@ -15,6 +15,7 @@ import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
 import CheckIcon from '@mui/icons-material/Check';
 import StraightenIcon from '@mui/icons-material/Straighten';
 import TocIcon from '@mui/icons-material/Toc';
+import SearchIcon from '@mui/icons-material/Search';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import TextSnippetOutlinedIcon from '@mui/icons-material/TextSnippetOutlined';
@@ -35,6 +36,9 @@ import { RSC as IndexRsc } from '../book-index/resource.js';
 import { getBookIndexModel } from '../../model/book-index/model.js';
 import type { IndexBook } from '../../../common/protocol/book-index/index.js';
 import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
+import { ViewerBookSearchContext } from '../book-search/context.js';
+import BookSearchDialog from '../book-search/BookSearchDialog.js';
+import { BOOK_SEARCH } from '../book-search/resource.js';
 
 type PageLayout = 'single' | 'double';
 export type RenderViewerDocumentActions = (page?: number, pageCount?: number) => ReactNode;
@@ -75,7 +79,7 @@ type Props = {
   onNext: () => void;
   onPageInputChange: (value: string) => void;
   onSubmitPage: (value: string) => void;
-  onScanPageSelect: (page: number) => void;
+  onNavigateToPage: (page: number) => void;
 };
 
 const buttonStyle = { minWidth: 36, minHeight: 36, px: 0.75, py: 0.25, borderRadius: 1 };
@@ -196,9 +200,28 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage }: {
   </>;
 }
 
+function BookSearchControl({ search, pageCount, navigate, openOutline }: {
+  search: NonNullable<React.ContextType<typeof ViewerBookSearchContext>>;
+  pageCount: number;
+  navigate: (page: number) => void;
+  openOutline: () => void;
+}) {
+  const { t } = usePdfitI18n();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return <>
+    <ToolbarButton icon={<SearchIcon />} caption={labels.search} label={t(BOOK_SEARCH.title)}
+      data-testid="viewer-search-open" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
+      disabled={!pageCount} onClick={() => setOpen(true)} />
+    {open && <BookSearchDialog id={id} {...search} pageCount={pageCount} close={() => setOpen(false)}
+      navigate={navigate} openOutline={openOutline} />}
+  </>;
+}
+
 export function ViewerToolbar(props: Props) {
   const { t } = usePdfitI18n();
   const indexBook = useContext(ViewerIndexBookContext);
+  const search = useContext(ViewerBookSearchContext);
   const indexKey = indexBook && JSON.stringify([indexBook.folder, indexBook.filename, indexBook.driveFileId]);
   const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
   return <ViewerToolbarFrame>
@@ -249,9 +272,11 @@ export function ViewerToolbar(props: Props) {
     {(props.pageOcrAction || scanBook) && <Box sx={{ ...dividedGroupStyle, borderColor: 'action.disabled' }}>
       {props.pageOcrAction}
       {scanBook && <ScanControls key={JSON.stringify([scanBook.folder, scanBook.filename])}
-        {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onScanPageSelect} />}
+        {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} />}
     </Box>}
     <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
+      {search && <BookSearchControl key={viewerPopupBookKey(search.book)} search={search} pageCount={props.pageCount}
+        navigate={props.onNavigateToPage} openOutline={props.onOpenOutline} />}
       <ToolbarButton icon={<TocIcon />} caption={labels.contents} label={t('tableOfContents')}
         id={`${props.outlineId}-trigger`} data-testid="viewer-outline-open" aria-haspopup="dialog"
         aria-expanded={props.outlineOpen} aria-controls={props.outlineOpen ? props.outlineId : undefined}

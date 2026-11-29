@@ -6,6 +6,7 @@ import { createFoldersRouter } from '../api/folders/index.js';
 import { createProgressRouter } from '../api/progress/index.js';
 import { createTagsRouter } from '../api/tags/index.js';
 import { createSearchRouter } from '../api/search/index.js';
+import { SEARCH_PATH } from '../../common/protocol/search/index.js';
 import { createFavoritesRouter } from '../api/favorites/index.js';
 import { createTagFoldersRouter } from '../api/tag-folders/index.js';
 import { TAG_FOLDERS_PATH } from '../../common/protocol/tagFolders/index.js';
@@ -90,7 +91,7 @@ export function createPdfitMetadataRouterMounts(
     { path: '/api/tags', router: createTagsRouter(metadataStore, suggestBookTags, automaticTagUsage) },
     { path: '/api/favorites', router: createFavoritesRouter(metadataStore, eventBus) },
     { path: TAG_FOLDERS_PATH, router: createTagFoldersRouter(metadataStore, eventBus) },
-    { path: '/api/search', router: createSearchRouter(metadataStore) },
+    { path: SEARCH_PATH, router: createSearchRouter(metadataStore) },
     { path: '/api/events', router: createEventsRouter(eventBus) },
     { path: '/api/viewer-state', router: createViewerStateRouter(metadataStore) },
     { path: '/api/outlines', router: createOutlinesRouter(metadataStore) },

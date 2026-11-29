@@ -13,7 +13,7 @@ export { compareUnicode } from './unicodeOrder.js';
 export { BOOKSTORE_TAG_GROUPS, BOOKSTORE_TAG_TAXONOMY, DOCUMENT_TAG_TAXONOMY, bookstoreTagGroupFor, documentTagFromTitle } from './tagTaxonomy.js';
 export type { BookstoreTagGroupId } from './tagTaxonomy.js';
 import type { TagDetailsPatch, TagDetailsUpdateResult, TagIconName } from './tagDetails.js';
-import type { ContentSearchResult, ContentSearchScope } from '../common/protocol/search/index.js';
+import type { BookSearchScope, ContentSearchResult, ContentSearchScope, SearchBook } from '../common/protocol/search/index.js';
 import type { EditTagFolderRequest, MoveTagFolderRequest, TagFolder } from '../common/protocol/tagFolders/index.js';
 
 export type { BookmarkRecord, BookmarkRect, CreateBookmarkRequest, UpdateBookmarkRequest } from '../common/protocol/bookmarks/index.js';
@@ -77,6 +77,7 @@ export interface MetadataStore {
    */
   searchBooksByTitle?(query: string, limit?: number): Promise<BookTitleSearchResult>;
   searchContent?(scope: ContentSearchScope, query: string, limit?: number): Promise<ContentSearchResult>;
+  searchBookContent?(book: SearchBook, scope: BookSearchScope, query: string, limit?: number): Promise<ContentSearchResult>;
   savePageOcrText?(folder: string, filename: string, sourceStamp: string, pageIndex: number, text: string): Promise<void>;
   listPageOcrIndexes?(folder: string, filename: string, sourceStamp: string, pageIndex?: number): Promise<number[]>;
   listTrackedBooks(): Promise<Array<{ folder: string; filename: string }>>;

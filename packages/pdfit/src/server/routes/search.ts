@@ -1,8 +1,9 @@
 import { Router, type Request, type Response } from 'express';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
-import { isContentSearchScope } from '../../common/protocol/search/index.js';
+import { BOOK_CONTENT_SEARCH_SEGMENT, isBookSearchScope, isContentSearchScope, SEARCH_QUERY_MAX_LENGTH } from '../../common/protocol/search/index.js';
+import { parseCommentBook } from '../../common/protocol/book-comments/index.js';
 
-export const SEARCH_QUERY_MAX_LENGTH = 200;
+export { SEARCH_QUERY_MAX_LENGTH };
 
 /** Title and individual content searches use the current library's metadata store. */
 export function createSearchRouter(metadataStoreResolver: MetadataStoreResolver): Router {
@@ -22,13 +23,16 @@ export function createSearchRouter(metadataStoreResolver: MetadataStoreResolver)
     }
   });
 
-  router.get('/content/:scope', async (req: Request, res: Response) => {
+  const content = (scoped: boolean) => async (req: Request, res: Response) => {
     const { scope } = req.params;
     const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    if (!isContentSearchScope(scope) || !query || query.length > SEARCH_QUERY_MAX_LENGTH) {
+    if (!(scoped ? isBookSearchScope(scope) : isContentSearchScope(scope)) ||
+      !query || query.length > SEARCH_QUERY_MAX_LENGTH || query.includes('\0')) {
       res.status(400).json({ error: 'A valid content scope and search query are required.' });
       return;
     }
+    const book = scoped ? parseCommentBook(req.query) : null;
+    if (scoped && (!book || book.driveFileId)) { res.sendStatus(400); return; }
     const limit = req.query.limit === undefined ? undefined : Number(req.query.limit);
     if (limit !== undefined && (typeof req.query.limit !== 'string' || !Number.isInteger(limit) || limit < 1 || limit > 100)) {
       res.status(400).json({ error: 'Search limit must be between 1 and 100.' });
@@ -37,12 +41,17 @@ export function createSearchRouter(metadataStoreResolver: MetadataStoreResolver)
     res.set('Cache-Control', 'no-store');
     try {
       const store = await resolveMetadataStore(metadataStoreResolver, req);
-      if (!store.searchContent) { res.sendStatus(501); return; }
-      res.json(await store.searchContent(scope, query, limit));
+      if (book && isBookSearchScope(scope) && store.searchBookContent) {
+        res.json(await store.searchBookContent({ folder: book.folder, filename: book.filename }, scope, query, limit));
+      } else if (!scoped && isContentSearchScope(scope) && store.searchContent) {
+        res.json(await store.searchContent(scope, query, limit));
+      } else res.sendStatus(501);
     } catch {
       res.sendStatus(500);
     }
-  });
+  };
+  router.get('/content/:scope', content(false));
+  router.get(`${BOOK_CONTENT_SEARCH_SEGMENT}/:scope`, content(true));
 
   return router;
 }

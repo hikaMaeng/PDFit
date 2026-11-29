@@ -1,6 +1,8 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
-import { isSemanticScope, type ModelChoice, type SemanticScope, type SemanticSearchResult } from '../../common/protocol/embedding-search/index.js';
+import { SEMANTIC_BOOK_SEARCH_PATH, isSemanticScope, type ModelChoice, type SemanticScope, type SemanticSearchResult } from '../../common/protocol/embedding-search/index.js';
+import { parseCommentBook } from '../../common/protocol/book-comments/index.js';
+import { SEARCH_QUERY_MAX_LENGTH } from '../../common/protocol/search/index.js';
 import type { TaskScheduler } from '../tasks/taskScheduler.js';
 import type { ChunkBatch, PlannedChunk } from './chunks.worker.js';
 import { EmbeddingClient, EmbeddingUpstreamError, embeddingBatchWidth, type EmbeddingEndpoint } from './client.js';
@@ -212,20 +214,25 @@ export class EmbeddingService {
 
   router(): Router {
     const router = Router();
-    router.post('/', async (req, res) => {
+    const search = (scoped: boolean) => async (req: Request, res: Response) => {
       const { q, limit = 20, scope } = req.body ?? {};
-      if (typeof q !== 'string' || !q.trim() || q.length > 200 || q.includes('\0') || !Number.isInteger(limit) || limit < 1 || limit > 50
-        || (scope !== undefined && !isSemanticScope(scope))) { res.sendStatus(400); return; }
+      const book = scoped ? parseCommentBook(req.body?.book) : undefined;
+      if (typeof q !== 'string' || !q.trim() || q.length > SEARCH_QUERY_MAX_LENGTH || q.includes('\0') || !Number.isInteger(limit) || limit < 1 || limit > 50
+        || (scoped && (!book || book.driveFileId)) || (scope !== undefined && (scoped || !isSemanticScope(scope)))) {
+        res.sendStatus(400); return;
+      }
       const controller = new AbortController();
       res.once('close', () => controller.abort());
       res.set('Cache-Control', 'no-store');
       try {
-        const result = await this.search(q, { limit, scope, signal: controller.signal });
+        const result = await this.search(q, { limit, scope, book: book ?? undefined, signal: controller.signal });
         if (!controller.signal.aborted) res.json(result);
       } catch {
         if (!controller.signal.aborted) res.sendStatus(400);
       }
-    });
+    };
+    router.post('/', search(false));
+    router.post(SEMANTIC_BOOK_SEARCH_PATH, search(true));
     return router;
   }
 }

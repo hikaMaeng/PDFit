@@ -18,6 +18,7 @@ export const toolbarLabels = {
   ocr: 'OCR',
   download: 'Download',
   comments: 'Comments',
+  search: 'Search',
   contents: 'Contents',
   index: 'Index',
   scan: 'Scan',

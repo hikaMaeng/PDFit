@@ -38,6 +38,7 @@ import { FloatingBookComments } from '../components/book-comments/BookCommentsDi
 import { viewerBookCommentsModel } from '../components/book-comments/model.js';
 import { BookBotButton, BookBotPanel } from '../components/book-bot/BookBot.js';
 import { getBookBotModel } from '../components/book-bot/model.js';
+import { ViewerBookSearchContext } from '../components/book-search/context.js';
 import { pdfitMetadataScope } from '../cache/metadataCache.js';
 
 function DisplayFolderName({ value }: { value: string }) {
@@ -61,7 +62,7 @@ function decodeRouteParam(value: string | undefined): string {
 export default function PdfViewerPage() {
   const { t, ui } = usePdfitI18n();
   const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
-  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled } = usePdfitFrontConfig();
+  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch } = usePdfitFrontConfig();
   const { folder, filename } = useParams<{ folder: string; filename: string }>();
   const { search } = useLocation();
 
@@ -319,6 +320,10 @@ export default function PdfViewerPage() {
   const bot = useMemo(() => bookBotEnabled && localOcr && stateLoaded ? {
     model: getBookBotModel(commentsBook), buttonId: botButtonId, panelId: botPanelId,
   } : null, [bookBotEnabled, botButtonId, botPanelId, commentsBook, localOcr, stateLoaded]);
+  const bookSearch = useMemo(() => contentSearch && scanBook ? {
+    book: scanBook,
+    openBotSession: bot ? (id: string) => bot.model.openSession(pdfUrl, id) : undefined,
+  } : null, [bot, contentSearch, pdfUrl, scanBook]);
   const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number) => <>
     {commentsOpen && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />}
     {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} onPage={onPage} />}
@@ -339,7 +344,7 @@ export default function PdfViewerPage() {
   />{bot && <BookBotButton {...bot} documentUrl={pdfUrl} />}</>, [bot, closeComments, commentsBook, commentsBookKey, commentsButtonId, commentsOpen,
     commentsPanelId, pdfUrl, pendingUpload, sample, stateLoaded]);
 
-  return (
+  return <ViewerBookSearchContext.Provider value={bookSearch}>
     <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, minHeight: 0, overflow: 'hidden' }}>
 
       {/* 상단 헤더 */}
@@ -479,5 +484,5 @@ export default function PdfViewerPage() {
         </Box>
       )}
     </Box>
-  );
+  </ViewerBookSearchContext.Provider>;
 }

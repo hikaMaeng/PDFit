@@ -85,6 +85,6 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, page, pag
     onNext={() => goToPage(page + pageStep)}
     onPageInputChange={setPageInput}
     onSubmitPage={submitPage}
-    onScanPageSelect={goToPage}
+    onNavigateToPage={goToPage}
   />;
 });

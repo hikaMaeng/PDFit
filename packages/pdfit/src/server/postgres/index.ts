@@ -26,8 +26,8 @@ import type { BookBotStore } from '../book-bot/types.js';
 import { createPostgresLibraryFileOperations, libraryFileOperationsSchema } from './libraryFileOperations.js';
 import type { LibraryFileOperationStore } from '../../shared/libraryFileOperations.js';
 import type { RenamedPdf } from '../../common/protocol/file-rename/index.js';
-import { contentSearchSchema, LEGACY_PLACEHOLDER_OUTLINE, listPageOcrSearchIndexes, savePageOcrSearchText, searchLibraryContent } from './contentSearch.js';
-import type { ContentSearchScope } from '../../common/protocol/search/index.js';
+import { contentSearchSchema, LEGACY_PLACEHOLDER_OUTLINE, listPageOcrSearchIndexes, savePageOcrSearchText, searchBookContent, searchLibraryContent } from './contentSearch.js';
+import type { BookSearchScope, ContentSearchScope, SearchBook } from '../../common/protocol/search/index.js';
 import type { EditTagFolderRequest, MoveTagFolderRequest, TagFolder } from '../../common/protocol/tagFolders/index.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -389,6 +389,10 @@ export class PostgresMetadataStore implements MetadataStore {
 
   searchContent(scope: ContentSearchScope, query: string, limit?: number) {
     return searchLibraryContent(this.db, scope, query, limit);
+  }
+
+  searchBookContent(book: SearchBook, scope: BookSearchScope, query: string, limit?: number) {
+    return searchBookContent(this.db, book, scope, query, limit);
   }
 
   savePageOcrText(folder: string, filename: string, stamp: string, pageIndex: number, text: string) {

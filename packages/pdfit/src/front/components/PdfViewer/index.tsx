@@ -925,7 +925,7 @@ export default function PdfViewer({
           onPrevious={prevPage}
           onNext={nextPage}
           onPageInputChange={setPageInput}
-          onScanPageSelect={selectScanPage}
+          onNavigateToPage={selectScanPage}
           onSubmitPage={(value) => {
             const page = Number.parseInt(value, 10);
             if (Number.isFinite(page)) goToPage(page);

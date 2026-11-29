@@ -1,0 +1,66 @@
+import { useEffect, useState } from 'react';
+import { Alert, Box, Button, CircularProgress, List, ListItem, ListItemButton, Typography } from '@mui/material';
+import type { BookSearchScope, ContentSearchHit, SearchBook } from '../../../common/protocol/search/index.js';
+import type { SemanticSearchResult } from '../../../common/protocol/embedding-search/index.js';
+import { searchApi } from '../../api/search.js';
+import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { BOT } from '../book-bot/resource.js';
+import { BOOK_SEARCH, type SearchTab } from './resource.js';
+
+export type SearchHit = ContentSearchHit & { scope: BookSearchScope };
+type Response = { hits: SearchHit[]; hasMore?: boolean; status?: SemanticSearchResult['status'] };
+
+export function BookSearchResults({ book, query, tab, pageCount, select }: {
+  book: SearchBook; query: string; tab: SearchTab; pageCount: number; select: (hit: SearchHit) => void;
+}) {
+  const { t } = usePdfitI18n();
+  const [request, setRequest] = useState<Response | 'loading' | 'error'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const result: Promise<Response> = tab === 'semantic'
+      ? searchApi.bookSemantic(book, query, controller.signal)
+      : searchApi.bookContent(book, tab, query, controller.signal).then(({ hits, hasMore }) => ({
+        hits: hits.map((hit) => ({ ...hit, scope: tab })), hasMore,
+      }));
+    void result.then(
+      (response) => { if (!controller.signal.aborted) setRequest(response); },
+      () => { if (!controller.signal.aborted) setRequest('error'); },
+    );
+    return () => controller.abort();
+  }, [attempt, book, query, tab]);
+
+  if (request === 'loading') return <Box sx={{ display: 'grid', justifyContent: 'center', py: 3 }}>
+    <CircularProgress size={24} aria-label={t('loading')} />
+  </Box>;
+  if (request === 'error' || request.status === 'unavailable') return <Alert severity="error"
+    action={<Button color="inherit" onClick={() => { setRequest('loading'); setAttempt(attempt + 1); }}>{t('retry')}</Button>}>
+    {t('searchContentFailed')}
+  </Alert>;
+  if (request.status === 'unconfigured') return <Alert severity="info">{t('semanticNoModel')}</Alert>;
+  return <>
+    {request.status === 'indexing' && <Alert severity="info">{t('semanticIndexing')}</Alert>}
+    {request.hits.length === 0 && request.status !== 'indexing' &&
+      <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>{t('searchContentEmpty')}</Typography>}
+    {request.hasMore && <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, pb: 1 }}>
+      {t('searchContentLimited', { count: request.hits.length })}
+    </Typography>}
+    {request.hits.length > 0 && <List disablePadding>
+      {request.hits.map((hit) => <ListItem key={`${hit.scope}:${hit.id}`} disablePadding divider>
+        <ListItemButton component="button" type="button" onClick={() => select(hit)}
+          disabled={hit.scope === 'page-ocr' && (hit.page === null || hit.page < 1 || hit.page > pageCount)}
+          sx={{ display: 'block', width: '100%', textAlign: 'start', overflowWrap: 'anywhere' }}>
+          {hit.scope === 'bot-session' && <Typography component="span" variant="body2" display="block" fontWeight={700} dir="auto">
+            {hit.title || t(BOT.UNTITLED)}
+          </Typography>}
+          {hit.snippet !== hit.title && <Typography component="span" variant="body2" display="block" dir="auto">{hit.snippet}</Typography>}
+          {(tab === 'semantic' || hit.page !== null) && <Typography component="span" variant="caption" color="text.secondary">
+            {tab === 'semantic' && t(BOOK_SEARCH.tabs[hit.scope])}
+            {tab === 'semantic' && hit.page !== null && ' · '}
+            {hit.page !== null && t('clipPage', { page: hit.page })}
+          </Typography>}
+        </ListItemButton>
+      </ListItem>)}
+    </List>}
+  </>;
+}

@@ -93,6 +93,8 @@ The toolbar below the document title uses small English captions under its icons
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
+Open **Search** to the left of **Contents** and enter a term. Use the tabs to search this book's contents, indexed pages, clips, comments, or saved Bot conversations. Select a result to jump to its page or open the matching clip, comment, or conversation. [Search scopes and indexing](../../../packages/pdfit/docs/content-search.md#search-in-the-viewer)
+
 The annotation tool palette and clip list float above the full-width PDF. Use the chevron at the top of the palette to collapse or expand the tools. The browser remembers both panel positions.
 
 Select **Clips** to open the document's clip list and enable area selection. Drag a rectangle within one page to save a clip. The button turns off when you release a valid selection, and the list stays open. Press the lit **Clips** button again to cancel before selecting, or use **Close** in the list header to dismiss the list.

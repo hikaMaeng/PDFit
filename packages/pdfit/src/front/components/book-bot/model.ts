@@ -88,6 +88,16 @@ class BookBotModel {
     this.emit();
   }
 
+  openSession(documentUrl: string, id: string): boolean {
+    if (this.phase !== 'ready') return false;
+    this.open = true;
+    this.history = false;
+    this.outline = null;
+    this.documentUrl = documentUrl;
+    void this.loadSession(id);
+    return true;
+  }
+
   edit(text: string) {
     if (this.phase !== 'ready') return;
     this.draft = text;

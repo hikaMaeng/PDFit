@@ -9,6 +9,7 @@ export type PdfitServiceExtension = PdfitFrontExtension;
 
 export interface PdfitViewerExtension {
   bookBotEnabled?: boolean;
+  contentSearch?: boolean;
   appName?: string;
   appVersion?: string;
   basename?: string;

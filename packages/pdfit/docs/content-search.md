@@ -32,6 +32,18 @@
 - 탭 전환 · [SearchPage](../src/front/pages/SearchPage.tsx) · [ContentSearchResults](../src/front/pages/ContentSearchResults.tsx)
 - 검증 · [콘텐츠 검색 테스트 계획](../../../apps/pdfit/tests/plans/content-search-20261123.md)
 
+## Search in the viewer
+
+Free 뷰어 툴바에서 **Search**는 **Contents** 왼쪽에 있다. 검색어를 입력하거나 Enter를 누르면 열린 탭이 현재 책의 결과를 불러온다. 목차와 페이지 OCR은 현재 뷰어에서 해당 페이지로 이동한다. 페이지가 연결되지 않은 목차 항목을 누르면 목차 팝업이 열린다. 클립과 일반 코멘트는 선택한 항목을 팝업으로 연다. 봇 대화는 Bot 패널에서 저장한 세션을 불러온다.
+
+`GET /api/search/book-content/:scope`는 `folder`, `filename`, `q`가 필요하다. 목차·페이지 OCR·클립 OCR·클립 메모는 라이브러리와 같은 전문 검색을 사용한다. 코멘트는 본문을 검색한다. 봇 대화는 세션 제목과 저장된 각 질문·답변을 검색해 가장 잘 일치한 문구를 세션마다 한 건 표시한다. 검색 결과는 폴더와 파일명이 모두 같은 책으로 제한한다. 페이지 OCR은 텍스트가 색인된 페이지를 조회한다.
+
+의미 검색은 `POST /api/search/semantic/book`에 `book`과 `q`를 보낸다. 기본 임베딩 모델로 해당 책의 페이지 OCR·클립 OCR·클립 메모·코멘트 벡터를 비교한다. 봇 대화의 키워드 검색은 모델 연결 없이 저장된 대화를 조회한다.
+
+- UI · [BookSearchDialog](../src/front/components/book-search/BookSearchDialog.tsx#BookSearchDialog) · [BookSearchResults](../src/front/components/book-search/BookSearchResults.tsx#BookSearchResults)
+- 서버 · [createSearchRouter](../src/server/routes/search.ts#createSearchRouter) · [searchBookContent](../src/server/postgres/contentSearch.ts#searchBookContent) · [EmbeddingService](../src/server/embedding/service.ts#EmbeddingService)
+- 브라우저 · [뷰어 검색 테스트 계획](../../../apps/pdfit/tests/plans/viewer-book-search-20261129.md)
+
 ## 의미 검색
 
 Free의 의미 검색 탭은 페이지 OCR, 클립 OCR, 클립 메모, 일반 코멘트를 조회한다. 원문은 출처별 레코드와 페이지를 유지한다. 일반 코멘트의 링크는 책과 코멘트 UUID를 함께 확인한다. [검색 화면](../src/front/pages/semantic-search/Results.tsx#SemanticResults) · [API 계약](../src/common/protocol/embedding-search/index.ts)

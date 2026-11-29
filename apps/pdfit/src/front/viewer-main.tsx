@@ -7,6 +7,7 @@ const App = createPdfitViewerApp({
   appVersion: __APP_VERSION__,
   displayTranslation: { translate: translateDisplayTexts },
   bookBotEnabled: true,
+  contentSearch: true,
 });
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<App />);

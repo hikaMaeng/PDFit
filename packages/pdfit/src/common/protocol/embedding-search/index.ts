@@ -1,4 +1,5 @@
 export const SEMANTIC_SEARCH_PATH = '/api/search/semantic';
+export const SEMANTIC_BOOK_SEARCH_PATH = '/book';
 export const SEMANTIC_SCOPES = ['page-ocr', 'clip-ocr', 'clip-memo', 'book-comment'] as const;
 export type SemanticScope = typeof SEMANTIC_SCOPES[number];
 
