@@ -101,6 +101,14 @@ Open **Image** for live page color adjustments. Choose **Night**, **Grayscale**,
 
 Open **Background** to choose one of 20 colors for the area around and between PDF pages. The default is dark gray. The browser remembers your choice across documents and reloads. **Image** controls the colors on the pages.
 
+## Book index
+
+Open **Index** beside **Contents**. Choose **Paste OCR text**, paste the text from the book’s index, and select **Organize**. The preview joins repeated keywords and expands ranges such as `19–21` into page links. Open **Lines to review** to see text that could not be matched to a page. If OCR mixed the columns, paste one column at a time. Each import adds to the draft.
+
+Set **PDF page for book page 1** to the PDF page where the printed numbering begins. If printed page 1 is PDF page 7, the link for printed page 45 opens PDF page 51. The preview updates at once. References outside the PDF remain visible and disabled.
+
+Use **Edit** to add a keyword, change its name or original page numbers, or delete it. **Save** keeps the keywords and page mapping with the book. Search by keyword and select any page link to jump there with the popup still open.
+
 ## Select text on a page
 
 Drag across the text to select and copy it. On a touch screen, press and
@@ -119,7 +127,7 @@ with multiple columns or tables can copy in a different reading order.
 
 Drag anywhere on a popup or panel's title bar with a mouse or finger, including the title text and the space around it. The buttons in the bar still respond to clicks and taps. To move with the keyboard, focus the title bar and use the arrow keys. Hold Shift for larger steps.
 
-Bot, Comments, page OCR, and Contents keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
+Bot, Comments, page OCR, Contents, and Index keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
 
 ## Viewer Bot
 

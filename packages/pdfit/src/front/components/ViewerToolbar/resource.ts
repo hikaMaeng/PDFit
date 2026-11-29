@@ -19,6 +19,7 @@ export const toolbarLabels = {
   download: 'Download',
   comments: 'Comments',
   contents: 'Contents',
+  index: 'Index',
   scan: 'Scan',
   previous: 'Prev',
   next: 'Next',

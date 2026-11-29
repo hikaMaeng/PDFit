@@ -23,6 +23,7 @@ import { usePdfitI18n, useTranslatedDisplayText } from '../i18n/usePdfitI18n';
 import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import PageOcrDialog from '../components/PageOcrDialog.js';
 import { ViewerDocumentActions, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
+import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageOcrModel } from '../model/pageOcr.js';
 import { addSampleToLibrary, getSampleLibraryStatus } from '../api/samples.js';
 import BookMetadataDialog from '../components/BookMetadataDialog.js';
@@ -446,28 +447,30 @@ export default function PdfViewerPage() {
           <Alert severity="info">{t('pdfStillUploading')}</Alert>
         </Box>
       ) : stateLoaded ? (
-        <PdfGpuViewer
-          url={pdfUrl}
-          initialPage={initialPage ?? savedState?.page ?? null}
-          initialScale={initialViewerScale}
-          initialFitMode={initialViewerFitMode}
-          initialViewMode={savedState?.viewMode}
-          colorAdjustments={colorAdjustments}
-          onColorAdjustmentsChange={sessionModel.setColorAdjustments}
-          initialScrollTop={initialScrollTop}
-          onStateChange={handleStateChange}
-          uiHidden={false}
-          bookmarks={bookmarks}
-          onBookmarkCaptured={handleBookmarkCaptured}
-          onBookmarkUpdated={handleBookmarkUpdated}
-          onBookmarkDeleted={handleBookmarkDeleted}
-          outlineStorage={outlineStorage}
-          outlineLookup={sample ? undefined : outlineLookup}
-          documentActions={documentActions}
-          onPageChange={onCommentPageChange}
-          floatingPanel={floatingPanel}
-          scanBook={scanBook}
-        />
+        <ViewerIndexBookContext.Provider value={sample ? null : commentsBook}>
+          <PdfGpuViewer
+            url={pdfUrl}
+            initialPage={initialPage ?? savedState?.page ?? null}
+            initialScale={initialViewerScale}
+            initialFitMode={initialViewerFitMode}
+            initialViewMode={savedState?.viewMode}
+            colorAdjustments={colorAdjustments}
+            onColorAdjustmentsChange={sessionModel.setColorAdjustments}
+            initialScrollTop={initialScrollTop}
+            onStateChange={handleStateChange}
+            uiHidden={false}
+            bookmarks={bookmarks}
+            onBookmarkCaptured={handleBookmarkCaptured}
+            onBookmarkUpdated={handleBookmarkUpdated}
+            onBookmarkDeleted={handleBookmarkDeleted}
+            outlineStorage={outlineStorage}
+            outlineLookup={sample ? undefined : outlineLookup}
+            documentActions={documentActions}
+            onPageChange={onCommentPageChange}
+            floatingPanel={floatingPanel}
+            scanBook={scanBook}
+          />
+        </ViewerIndexBookContext.Provider>
       ) : (
         <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <CircularProgress size={28} />

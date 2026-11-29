@@ -178,6 +178,14 @@ The viewer gives each stored-outline read and initial write 5 seconds. A failed 
 
 [`PdfOutlineDialog`](../src/front/components/PdfViewer/PdfOutlineDialog.tsx) keeps the dialog open after navigation. Its **Set to current page** action passes the toolbar's page and the row key to [`OutlineModel.setEntryPage`](../src/front/viewer/outlineModel.ts#setEntryPage). The model updates the row only after the manual outline write succeeds.
 
+## Book index
+
+[`/api/book-index/:folder/:filename[?driveFileId=]`](../src/server/routes/bookIndex.ts#createBookIndexRouter) keeps the index for one library PDF. The [protocol](../src/common/protocol/book-index/index.ts#parseBookIndex) stores printed pages and the PDF page corresponding to printed page 1. The viewer computes each destination as `printedPage + firstPdfPage - 1`. It sends the structured index on save. OCR text is parsed in the browser.
+
+* `GET` returns `{ stored: null }` before the first save or `{ stored: { index, revision } }` afterward.
+* `PUT` accepts `{ index: { firstPdfPage, entries }, expectedRevision }` and returns the stored index and a new revision. Use `null` as the expected revision for the first save. Entries are `{ term, pages }` and an empty list clears the index. Invalid payloads return `400`. An outdated revision or missing book returns `409`. Stores without index persistence return `501`.
+* Free uses [PostgreSQL](../src/server/postgres/bookIndex.ts#createPostgresBookIndex). One atomic write compares the revision and updates the index. Its foreign key follows file rekeys and removes rows when the book is deleted. Pro resolves the authenticated Drive library and stores index rows by Drive file ID in its metadata workbook.
+
 ## Book file actions and comments
 
 - `PATCH /api/folders/files/rename` takes `{folder, filename, newName, driveFileId?}` and returns the renamed file metadata. It rejects invalid PDF names with `400` and existing destination names with `409`. The Free store relocates path-keyed metadata in one transaction. [Rename protocol](../src/common/protocol/file-rename/index.ts)

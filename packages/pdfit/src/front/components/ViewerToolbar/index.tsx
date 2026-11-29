@@ -1,4 +1,4 @@
-import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useContext, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Box, ButtonBase, IconButton, Popover, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, type IconButtonProps } from '@mui/material';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
@@ -15,6 +15,7 @@ import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
 import CheckIcon from '@mui/icons-material/Check';
 import StraightenIcon from '@mui/icons-material/Straighten';
 import TocIcon from '@mui/icons-material/Toc';
+import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import TextSnippetOutlinedIcon from '@mui/icons-material/TextSnippetOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
@@ -28,6 +29,12 @@ import type { OcrScanBook } from '../../api/ocr.js';
 import { COMMENT } from '../book-comments/resource.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
+import { ViewerIndexBookContext } from '../book-index/context.js';
+import { BookIndexPopup } from '../book-index/BookIndexPopup.js';
+import { RSC as IndexRsc } from '../book-index/resource.js';
+import { getBookIndexModel } from '../../model/book-index/model.js';
+import type { IndexBook } from '../../../common/protocol/book-index/index.js';
+import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 
 type PageLayout = 'single' | 'double';
 export type RenderViewerDocumentActions = (page?: number, pageCount?: number) => ReactNode;
@@ -161,8 +168,34 @@ function ViewerBackgroundControl() {
   </>;
 }
 
+function BookIndexControl({ book, bookKey, pageCount, onSubmitPage }: {
+  book: IndexBook; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage'];
+}) {
+  const { t } = usePdfitI18n();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const id = useId();
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  return <>
+    <ToolbarButton icon={<FormatListBulletedIcon />} caption={labels.index} label={t(IndexRsc.VIEWER_INDEX_OPEN_BUTTON)}
+      data-testid="viewer-index-open" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
+      disabled={!pageCount} color={open ? 'primary' : 'default'} onClick={(event) => {
+        trigger.current = event.currentTarget;
+        if (open) close(); else setOpen(true);
+      }} />
+    {open && pageCount > 0 && <BookIndexPopup id={id} bookKey={bookKey} model={getBookIndexModel(book)}
+      toolbar={trigger.current?.closest<HTMLElement>('[role="toolbar"]') ?? null}
+      pageCount={pageCount} onPage={(page) => onSubmitPage(String(page))} close={close} />}
+  </>;
+}
+
 export function ViewerToolbar(props: Props) {
   const { t } = usePdfitI18n();
+  const indexBook = useContext(ViewerIndexBookContext);
+  const indexKey = indexBook && JSON.stringify([indexBook.folder, indexBook.filename, indexBook.driveFileId]);
   return <ViewerToolbarFrame>
     <Box sx={groupStyle}>
       <ToggleButtonGroup size="small" value={props.pageLayout} exclusive onChange={(_, next: PageLayout | null) => { if (next) props.onPageLayoutChange(next); }}>
@@ -215,6 +248,8 @@ export function ViewerToolbar(props: Props) {
         id={`${props.outlineId}-trigger`} data-testid="viewer-outline-open" aria-haspopup="dialog"
         aria-expanded={props.outlineOpen} aria-controls={props.outlineOpen ? props.outlineId : undefined}
         onClick={props.onOpenOutline} disabled={props.outlineDisabled} color={props.outlineOpen ? 'primary' : 'default'} />
+      {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)}
+        pageCount={props.pageCount} onSubmitPage={props.onSubmitPage} />}
       <ToolbarButton icon={<NavigateBeforeIcon />} caption={labels.previous} label={t('previousPage')} tooltip={`${t('previousPage')} (←/PageUp)`} onClick={props.onPrevious} disabled={props.previousDisabled} />
       <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>
         <TextField

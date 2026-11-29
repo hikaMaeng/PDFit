@@ -20,6 +20,7 @@ import type { BookClipCount, BookmarkOcr, BookmarkRecord, CreateBookmarkRequest,
 import { parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import { bookClipCountsSchema } from './bookClipCounts.js';
 import { bookCommentsSchema, createPostgresBookComments } from './bookComments.js';
+import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
 import { bookBotSchema, createPostgresBookBot } from './bookBot.js';
 import type { BookBotStore } from '../book-bot/types.js';
 import { createPostgresLibraryFileOperations, libraryFileOperationsSchema } from './libraryFileOperations.js';
@@ -68,11 +69,13 @@ import type { Annotation, CreateAnnotationRequest, UpdateAnnotationRequest } fro
 
 export class PostgresMetadataStore implements MetadataStore {
   readonly bookComments: NonNullable<MetadataStore['bookComments']>;
+  readonly bookIndex: NonNullable<MetadataStore['bookIndex']>;
   readonly bookBot: BookBotStore;
   readonly libraryFileOperations: LibraryFileOperationStore;
 
   constructor(private readonly db: Pool, private readonly bookmarkAssetRoot: string) {
     this.bookComments = createPostgresBookComments(db);
+    this.bookIndex = createPostgresBookIndex(db);
     this.bookBot = createPostgresBookBot(db, this);
     this.libraryFileOperations = createPostgresLibraryFileOperations(db, {
       relocate: (client, source, folder, file) => this.relocateBookInTransaction(client, source.folder, source.filename, folder, file),
@@ -1025,6 +1028,7 @@ export class PostgresMetadataStore implements MetadataStore {
       ALTER TABLE book_outlines ADD COLUMN IF NOT EXISTS is_manually_edited BOOLEAN;
       ${contentSearchSchema}
       ${bookCommentsSchema}
+      ${bookIndexSchema}
       ${bookBotSchema}
       ${libraryFileOperationsSchema}
     `);

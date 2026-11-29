@@ -1,0 +1,24 @@
+# Viewer book index test
+
+Created 2026-11-29.
+
+## Setup
+
+Deploy Free with `npm run deploy:standalone` in a separate Compose project. Point `PDFIT_BOOKS_SOURCE` and `PDFIT_DATA_PATH` at disposable directories. Place two eight-page PDFs named `index.pdf` and `second.pdf` under `IndexFixture` in the library. The [PDF fixture helper](../acceptance/lib/pdf-fixtures.mjs#createPageNumberPdf) can generate both files. Start with an empty index for each PDF. Confirm that `/health` returns 200 and both PDFs appear in the mounted library.
+
+Set `PDFIT_TEST_ORIGIN` to the published loopback URL and `PDFIT_TEST_OUTPUT` to a folder under `test/YYYYMMDD`. Set `HEADLESS_BROWSER_EXECUTABLE` to a Chrome or Chromium executable with a working WebGPU adapter. To rerun against a fresh fixture folder, set `PDFIT_TEST_FOLDER` to its name. Run `node apps/pdfit/tests/viewer-book-index-browser.mjs` from the workspace root. The script saves both indexes and renames the second fixture.
+
+## Checks
+
+| Step | Expected result |
+| --- | --- |
+| Open Index next to Contents and dismiss it with Escape | Named non-modal popup, with focus returned to Index |
+| Paste OCR text with repeated terms, a two-column line, a wrapped page list, a page range, and an unpaired line | Merged references and a visible review list |
+| Map printed page 1 to PDF page 3, then edit, add, and remove keywords | Targets change together. Out-of-range references stay disabled. A failed save leaves the draft available. |
+| Search and click two page links, then use the toolbar outside the popup | Each link opens its page and the popup stays open. The viewer toolbar remains usable. |
+| Reload and shrink the viewport to 390 by 844 | The saved mapping reappears. The popup fits below the wrapped toolbar. |
+| Open the second PDF, race two first writes, submit invalid data, then rename the file | Separate empty index, one successful write, one 409, a 400 for invalid input, and the saved index at the new filename |
+
+Record the browser console result, trace, desktop editor and view screenshots, mobile screenshot, Docker health, and mounted fixture filenames. Locate the trigger by `viewer-index-open`, the popup by dialog role and name **찾아보기**, rows by keyword within a list item, and page buttons by labels such as **PDF 6쪽 (책 4쪽)**.
+
+Pro uses the same popup and shared API. Run the private service's spreadsheet and metadata mutation tests to check authenticated Drive identity, chunked index storage, and revision conflicts.
