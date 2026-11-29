@@ -280,7 +280,11 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }
 
   async function assertCurrent(document: OcrDocument): Promise<void> {
-    const current = await options.sourceStamps(document.sourcePath).catch(() => null);
+    const current = await options.sourceStamps(document.sourcePath).catch((error: unknown) => {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+      throw error;
+    });
     if (current?.stamp !== document.stamp || current.cacheStamp !== document.cacheStamp) {
       throw Object.assign(new OcrScanError('source-changed', 'The PDF changed during page OCR.'), { status: 409 });
     }

@@ -12,6 +12,7 @@ import { createOcrService, pageOcrCacheName } from '../dist/server/ocr/ocrServic
 import { cleanOcrOutput } from '../dist/server/ocr/visionOcr.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
 import { createBookmarksRouter } from '../dist/server/api/bookmarks/index.js';
+import { createLibraryVolumeGuard, LibraryOfflineError } from '../dist/server/services/libraryVolume.js';
 
 const AI_URL = 'http://ai.test/v1/chat/completions';
 const visionServer = { baseUrl: 'http://ai.test/v1', model: 'vision-model', timeoutMs: 5_000 };
@@ -166,6 +167,64 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
     await assert.rejects(fs.stat(path.join(base, 'ocr', pageOcrCacheName('A', 'blank.pdf', 'v2-1-1', 0))), 'an unreadable page is not cached');
 
     await assert.rejects(service.recognizePage('A', 'missing.pdf', 0), /File not found/);
+  } finally {
+    await fs.rm(base, { recursive: true, force: true });
+  }
+});
+
+test('twenty admitted scan pages share a fresh volume check and distinguish a busy volume from a changed PDF', async () => {
+  const { base } = await fixture();
+  const sourcePath = path.join(base, 'scan.pdf');
+  const pageCount = 20;
+  await fs.writeFile(sourcePath, buildPdf({ labels: Array(pageCount).fill('Indexed page') }));
+  const volume = createLibraryVolumeGuard({ maxInFlight: 12 });
+  const events = [];
+  let checks = 0;
+  let source = 'current';
+  let service;
+  const { submit } = inlineScheduler(() => service);
+  service = createOcrService({
+    resolveSourcePath: async () => sourcePath,
+    sourceStamps: () => volume.run(async () => {
+      const check = ++checks;
+      await delay(5);
+      if (check > 2 && source === 'busy') throw new LibraryOfflineError('The library volume is busy.');
+      const stamp = check > 2 && source === 'changed' ? '2-1' : '1-1';
+      return { cacheStamp: stamp, stamp };
+    }),
+    submit,
+    cacheRoot: path.join(base, 'ocr'),
+    resolveVisionServer: async () => ({ ...visionServer, ocrConcurrency: pageCount }),
+    log: (line) => { if (line.startsWith('scan ')) events.push(JSON.parse(line.slice(5))); },
+    pageSearchIndex: { listBooks: async () => [], listPages: async () => [0], save: async () => assert.fail('Page was already indexed') },
+  });
+  const scan = service.scan;
+  async function run() {
+    checks = 0;
+    const { id } = scan.start('A', 'scan.pdf', 1);
+    const deadline = Date.now() + 5_000;
+    let job;
+    do {
+      assert.ok(Date.now() < deadline, 'Timed out waiting for the scan');
+      await delay(5);
+      job = scan.get('A', 'scan.pdf');
+    } while (job.status !== 'completed' && job.status !== 'failed');
+    return { job, failure: events.find((event) => event.jobId === id && event.stopsDispatch) };
+  }
+  try {
+    const success = await run();
+    assert.equal(success.job.status, 'completed');
+    assert.equal(success.job.processedPages, pageCount);
+    assert.equal(checks, 3);
+
+    source = 'busy';
+    const busy = await run();
+    assert.equal(busy.job.failure, 'error');
+    assert.equal(busy.failure.errorCode, 'LIBRARY_OFFLINE');
+
+    source = 'changed';
+    const changed = await run();
+    assert.equal(changed.job.failure, 'source-changed');
   } finally {
     await fs.rm(base, { recursive: true, force: true });
   }

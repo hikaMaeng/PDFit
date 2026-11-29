@@ -12,6 +12,8 @@ Set `PDFIT_TEST_ORIGIN` to the instance's loopback URL and `PDFIT_TEST_OUTPUT` t
 
 Run `npm run test:ocr` for the held-vision regression. Two vision calls overlap while the first DB save blocks the scan result listener. A failed save stops further dispatch for that document and releases the listener for the next admitted result.
 
+In the same suite, admit 20 pages for one PDF behind a library volume guard with 12 slots. Verify that all 20 cached pages complete and share one dispatch source check. A busy volume must retain `LIBRARY_OFFLINE` in the scan log. A distinct file stamp must report `source-changed`.
+
 For scan diagnostics, the OCR tests also inject two upstream timeouts and check the recorded queue and request phases, first failure, drain and terminal state. Capture `docker logs --timestamps <fixture-container>` during the browser scenario. Match each `[ocr] scan` record to its job ID. Verify that an HTTP 502 records `vision-response`, that the first error stops dispatch, that admitted work drains, and that cancellation and successful retry produce distinct terminal results.
 
 For the model deadline, build Free and run `node --test apps/pdfit/tests/ai-model-timeout.test.mjs`. Confirm that OCR, Bot, translation, and both automatic-tag configurations use 1,200,000 ms. The delayed HTTP fixture compares the AI transport with a short-deadline dispatcher and checks cancellation.
