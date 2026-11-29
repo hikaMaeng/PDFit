@@ -8,7 +8,6 @@ import { INDEX_OCR_TEXT_LIMIT, mergeIndexEntries, parseIndexPages, parseOcrIndex
 type EntryDraft = { previous?: BookIndexEntry; term: string; pages: string };
 type IndexError = 'load' | 'save' | 'conflict' | 'unsupported' | 'entry' | 'limit' | 'import' | 'offset';
 const emptyIndex: BookIndex = { firstPdfPage: 1, entries: [] };
-const resultBatch = 100;
 
 export class BookIndexModel {
   private readonly listeners = new Set<() => void>();
@@ -18,7 +17,6 @@ export class BookIndexModel {
   pending: 'load' | 'save' | null = null;
   error: IndexError | null = null;
   filter = '';
-  visibleCount = resultBatch;
   firstPdfPage = '1';
   draft: BookIndexEntry[] = [];
   entry: EntryDraft | null = null;
@@ -107,12 +105,6 @@ export class BookIndexModel {
 
   setFilter = (value: string) => {
     this.filter = value;
-    this.visibleCount = resultBatch;
-    this.emit();
-  };
-
-  showMore = () => {
-    this.visibleCount += resultBatch;
     this.emit();
   };
 
@@ -182,7 +174,6 @@ export class BookIndexModel {
     this.review = [];
     this.error = null;
     this.filter = '';
-    this.visibleCount = resultBatch;
   }
 
   save = async (pageCount: number) => {

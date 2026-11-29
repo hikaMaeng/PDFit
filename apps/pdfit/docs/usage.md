@@ -109,6 +109,8 @@ Set **PDF page for book page 1** to the PDF page where the printed numbering beg
 
 Use **Edit** to add a keyword, change its name or original page numbers, or delete it. **Save** keeps the keywords and page mapping with the book. Search by keyword and select any page link to jump there with the popup still open.
 
+The buttons below the title bar stay in place as the index scrolls. Select **#**, **a–z**, or **가–하** to jump to a section. Korean tense initials share their base section, so **가** also includes words beginning with **ㄲ**. The list shows every match, and search disables buttons for sections with no matches.
+
 ## Select text on a page
 
 Drag across the text to select and copy it. On a touch screen, press and

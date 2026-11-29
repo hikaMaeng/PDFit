@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, LinearProgress, Paper, Portal, Stack, TextField, Typography } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { BOOK_INDEX_MAX_ENTRIES, BOOK_INDEX_MAX_TERM_LENGTH } from '../../../common/protocol/book-index/index.js';
 import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { groupBookIndexEntries, indexJumpLabels } from '../../model/book-index/groups.js';
 import type { BookIndexModel } from '../../model/book-index/model.js';
 import { INDEX_OCR_TEXT_LIMIT } from '../../model/book-index/parseOcrIndex.js';
 import { ViewerPopupCloseButton, VIEWER_POPUP_CLOSE_INSET } from '../viewer-popup/ViewerPopupCloseButton.js';
@@ -22,8 +23,9 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
   id: string; bookKey: string; model: BookIndexModel; pageCount: number; onPage: (page: number) => void; close: () => void;
   toolbar: HTMLElement | null;
 }) {
-  const { t } = usePdfitI18n();
+  const { t, language } = usePdfitI18n();
   const titleId = useId();
+  const sectionId = useId();
   const focusHeading = useCallback((heading: HTMLElement | null) => heading?.focus({ preventScroll: true }), []);
   const body = useRef<HTMLDivElement>(null);
   const [toolbarBottom, setToolbarBottom] = useState(() => toolbar?.getBoundingClientRect().bottom ?? 84);
@@ -47,11 +49,14 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
     },
   });
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { mode, pending, error, entry, review, filter, visibleCount, rawText, savedIndex } = model;
+  const { mode, pending, error, entry, review, filter, rawText, savedIndex } = model;
   const editing = mode === 'edit';
   const importing = mode === 'import';
   const available = !pending && error !== 'load' && error !== 'unsupported';
   const firstPdfPage = editing ? model.getDraftFirstPdfPage(pageCount) : savedIndex.firstPdfPage;
+  const entries = editing ? model.draft : savedIndex.entries;
+  const grouped = useMemo(() => groupBookIndexEntries(entries, filter, language), [entries, filter, language]);
+  const showList = !importing && (editing || available);
 
   useEffect(() => {
     void model.load();
@@ -61,6 +66,15 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
   const beginImport = () => {
     if (!editing) model.edit();
     model.importText();
+  };
+
+  const jumpToSection = (id: string) => {
+    const scroller = body.current;
+    const section = scroller?.ownerDocument.getElementById(id);
+    if (!scroller || !section) return;
+    const inset = Number.parseFloat(getComputedStyle(scroller).paddingTop);
+    scroller.scrollTop += section.getBoundingClientRect().top - scroller.getBoundingClientRect().top - inset;
+    section.focus({ preventScroll: true });
   };
 
   return <Portal>
@@ -83,6 +97,19 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
         </Typography>
         <ViewerPopupCloseButton onClose={close} />
       </Box>
+      {showList && entries.length > 0 && <Box component="nav" dir="ltr" aria-label={t(RSC.VIEWER_INDEX_SECTIONS_LABEL)}
+        sx={{ display: 'flex', flexWrap: 'wrap', flexShrink: 0, columnGap: '1px', rowGap: 0.25,
+          px: 1.5, py: 0.5, borderBottom: 1, borderColor: 'divider' }}>
+        {[...indexJumpLabels].map((label) => {
+          const targetId = `${sectionId}-${label}`;
+          const enabled = grouped.groups.has(label);
+          return <Button key={label} size="small" variant="outlined" disabled={!enabled}
+            aria-controls={enabled ? targetId : undefined} onClick={() => jumpToSection(targetId)}
+            sx={{ fontSize: '8px', lineHeight: 1, textTransform: 'none', minWidth: 0, width: 18, height: 18, p: 0 }}>
+            {label}
+          </Button>;
+        })}
+      </Box>}
       {pending === 'save' && <LinearProgress aria-label={t('save')} />}
       <Box ref={body} aria-busy={pending !== null} sx={{ p: 1.5, flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain' }}>
         {error && error !== 'offset' && <Alert severity="error" sx={{ mb: 1 }}
@@ -116,12 +143,12 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
             </Stack>
           </Stack>
         </Box>}
-        {!importing && (editing || available) && <>
-          {(editing || savedIndex.entries.length > 0) && <TextField size="small" fullWidth label={t(RSC.VIEWER_INDEX_SEARCH_LABEL)}
+        {showList && <>
+          {(editing || entries.length > 0) && <TextField size="small" fullWidth label={t(RSC.VIEWER_INDEX_SEARCH_LABEL)}
             value={filter} onChange={(event) => model.setFilter(event.target.value)} inputProps={{ dir: 'auto' }} />}
-          <BookIndexList entries={editing ? model.draft : savedIndex.entries} filter={filter} limit={visibleCount}
+          <BookIndexList grouped={grouped} hasEntries={entries.length > 0} sectionId={sectionId}
             firstPdfPage={firstPdfPage} pageCount={pageCount} disabled={Boolean(entry) || pending === 'save'} onPage={onPage}
-            onEdit={editing ? model.openEntry : undefined} onMore={model.showMore} />
+            onEdit={editing ? model.openEntry : undefined} />
         </>}
       </Box>
       {(mode !== 'view' || available) && <Stack direction="row" gap={0.5} sx={{

@@ -1,53 +1,34 @@
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 import { Alert, Box, Button, IconButton, Stack, Typography } from '@mui/material';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
-import { bookIndexTermKey, type BookIndexEntry } from '../../../common/protocol/book-index/index.js';
+import type { BookIndexEntry } from '../../../common/protocol/book-index/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import type { groupBookIndexEntries } from '../../model/book-index/groups.js';
 import { RSC } from './resource.js';
 
-const initials = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
-
-function indexSection(term: string, language: string) {
-  const initial = term.normalize('NFKC').codePointAt(0) ?? 0;
-  if (initial >= 0xac00 && initial <= 0xd7a3) return initials[Math.floor((initial - 0xac00) / 588)];
-  return term.normalize('NFKD').match(/^[\p{L}]/u)?.[0].toLocaleUpperCase(language) ?? '#';
-}
-
 type Props = {
-  entries: BookIndexEntry[];
-  filter: string;
+  grouped: ReturnType<typeof groupBookIndexEntries>;
+  hasEntries: boolean;
+  sectionId: string;
   firstPdfPage: number | null;
   pageCount: number;
-  limit: number;
   disabled: boolean;
   onEdit?: (entry: BookIndexEntry) => void;
   onPage: (page: number) => void;
-  onMore: () => void;
 };
 
-export const BookIndexList = memo(function BookIndexList({ entries, filter, firstPdfPage, pageCount, limit, disabled, onEdit, onPage, onMore }: Props) {
-  const { t, language } = usePdfitI18n();
-  const results = useMemo(() => {
-    const collator = new Intl.Collator(language, { sensitivity: 'base', numeric: true });
-    const query = bookIndexTermKey(filter);
-    return entries.filter(({ term }) => bookIndexTermKey(term).includes(query))
-      .sort((a, b) => collator.compare(a.term, b.term));
-  }, [entries, filter, language]);
-  const groups = new Map<string, BookIndexEntry[]>();
-  for (const entry of results.slice(0, limit)) {
-    const group = indexSection(entry.term, language);
-    if (!groups.has(group)) groups.set(group, []);
-    groups.get(group)!.push(entry);
-  }
+export const BookIndexList = memo(function BookIndexList({ grouped, hasEntries, sectionId, firstPdfPage, pageCount, disabled, onEdit, onPage }: Props) {
+  const { t } = usePdfitI18n();
+  const { groups, results } = grouped;
 
   if (!results.length) return <Typography color="text.secondary" variant="body2" sx={{ py: 2 }}>
-    {t(entries.length ? RSC.VIEWER_INDEX_NO_MATCH_MESSAGE : RSC.VIEWER_INDEX_EMPTY_MESSAGE)}
+    {t(hasEntries ? RSC.VIEWER_INDEX_NO_MATCH_MESSAGE : RSC.VIEWER_INDEX_EMPTY_MESSAGE)}
   </Typography>;
 
   return <>
     {firstPdfPage !== null && results.some(({ pages }) => pages.at(-1)! + firstPdfPage - 1 > pageCount) &&
       <Alert severity="warning" sx={{ mb: 1 }}>{t(RSC.VIEWER_INDEX_RANGE_ALERT)}</Alert>}
-    {[...groups].map(([group, groupEntries]) => <Box component="section" aria-label={group} key={group}>
+    {[...groups].map(([group, groupEntries]) => <Box component="section" id={`${sectionId}-${group}`} tabIndex={-1} aria-label={group} key={group}>
       <Typography component="h3" variant="subtitle2" sx={{ px: 1, py: 0.5, mt: 1, bgcolor: 'action.hover', borderRadius: 0.5 }}>{group}</Typography>
       <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0 }}>
         {groupEntries.map((entry) => <Stack component="li" key={entry.term} direction="row" alignItems="baseline" gap={1}
@@ -70,6 +51,5 @@ export const BookIndexList = memo(function BookIndexList({ entries, filter, firs
         </Stack>)}
       </Box>
     </Box>)}
-    {results.length > limit && <Button size="small" onClick={onMore} sx={{ mt: 1 }}>{t(RSC.VIEWER_INDEX_MORE_BUTTON)}</Button>}
   </>;
 });

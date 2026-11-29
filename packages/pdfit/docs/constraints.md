@@ -79,6 +79,7 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
   width and use the file name as their accessible name.
 * Consumers: both viewers' **Bot** dialog. The named status region reports generation phases. Page citations are links by visible text and use the active engine's navigation callback. The dialog stays open on a page jump.
 * Consumers: the library PDF viewer and metadata adapters. `viewer-index-open` follows Contents and opens the non-modal **Index** dialog. Scope keyword inputs and page buttons to the dialog. Each page button's accessible name gives the PDF and book page. Store printed pages with the mapping so repeated adjustments never alter the source numbers. [Book index API](api.md#book-index)
+* The **Index sections** navigation landmark is named in the active language. Its buttons use the displayed initial as their accessible name. Each enabled button controls the region with the same name.
 * PDFit must consume the exact `@pdfgpu/core` version recorded by the active
   release contract from the clean sibling `pdfgpu`
   source tree during the build and must

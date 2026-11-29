@@ -149,8 +149,64 @@ try {
   assert.deepEqual(await read(renamed), secondIndex);
   assert.equal(await read(second), null);
   assert.deepEqual(await read(filename), stored);
-  assert.deepEqual(pageErrors, []);
   record('mobile toolbar stays accessible, book isolation, competing writes, server validation and persistence after a rename');
+
+  const labels = [...'#abcdefghijklmnopqrstuvwxyz가나다라마바사아자차카타파하'];
+  const largeIndex = {
+    firstPdfPage: 1,
+    entries: [
+      ...labels.map((label) => ({ term: `${label} index term`, pages: [1] })),
+      ...Array.from({ length: 120 }, (_, index) => ({ term: `가중치 ${index}`, pages: [1] })),
+      { term: '까다로운 항목', pages: [2] },
+      { term: 'Álgebra', pages: [3] },
+    ],
+  };
+  assert.equal((await write(renamed, largeIndex, secondIndex.revision)).status, 200);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(viewer(renamed));
+  await trigger.click();
+  const sections = popup.getByRole('navigation', { name: '찾아보기 구간' });
+  const jump = (label) => sections.getByRole('button', { name: label, exact: true });
+  await sections.waitFor();
+  assert.equal(await sections.evaluate((nav) => nav.previousElementSibling?.tagName), 'HEADER');
+  assert.deepEqual(await sections.getByRole('button').allTextContents(), labels);
+  assert.equal(await jump('#').evaluate((button) => getComputedStyle(button).fontSize), '8px');
+  assert.equal(await popup.getByRole('listitem').count(), largeIndex.entries.length);
+  assert.equal(await action('더 보기').count(), 0);
+  assert.equal(await popup.getByRole('region', { name: '가', exact: true }).getByText('까다로운 항목', { exact: true }).count(), 1);
+  assert.equal(await popup.getByRole('region', { name: 'a', exact: true }).getByText('Álgebra', { exact: true }).count(), 1);
+
+  async function checkJump(label, key) {
+    const bar = await sections.boundingBox();
+    if (key) await jump(label).press(key);
+    else await jump(label).click();
+    const heading = await popup.getByRole('heading', { name: label, exact: true }).boundingBox();
+    const footer = await action('수정').boundingBox();
+    assert.ok(bar && heading && footer && heading.y >= bar.y + bar.height && heading.y + heading.height < footer.y);
+    const section = popup.getByRole('region', { name: label, exact: true });
+    assert.equal(await section.evaluate((region) => region === document.activeElement), true);
+    assert.deepEqual(await sections.boundingBox(), bar);
+  }
+
+  await pageIs(1);
+  for (const label of ['#', 'a', 'z', '가', '하']) await checkJump(label, label === 'z' ? 'Enter' : undefined);
+  await pageIs(1);
+  await page.screenshot({ path: join(output, 'index-jump-desktop.png') });
+  await field('키워드 검색').fill('까다로운');
+  assert.equal(await jump('가').isEnabled(), true);
+  assert.equal(await jump('하').isDisabled(), true);
+  assert.equal(await popup.getByRole('listitem').count(), 1);
+  await checkJump('가');
+  await field('키워드 검색').fill('');
+  await action('수정').click();
+  assert.equal(await popup.getByRole('listitem').count(), largeIndex.entries.length);
+  assert.equal(await action('더 보기').count(), 0);
+  await action('취소').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await checkJump('z');
+  await page.screenshot({ path: join(output, 'index-jump-mobile.png') });
+  assert.deepEqual(pageErrors, []);
+  record('fixed 8px section buttons on desktop and mobile, keyboard jump, search-aware targets and all 163 entries in view and edit');
 } catch (error) {
   await page.screenshot({ path: join(output, 'failure.png') }).catch(() => undefined);
   throw error;
