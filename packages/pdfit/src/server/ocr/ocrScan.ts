@@ -31,6 +31,7 @@ interface ScanState {
   filename: string;
   job: OcrScanJob & { modelPages: NonNullable<OcrScanJob['modelPages']> };
   document: OcrDocument | null;
+  sourceCheck?: Promise<void>;
   preparing: boolean;
   nextPage: number;
   startedAt: number;
@@ -61,6 +62,19 @@ export function createOcrScan(options: ScanOptions) {
   const recent = new Map<string, OcrScanJob>();
   let active = 0;
   let pumping = false;
+  let sourceChecks = Promise.resolve();
+
+  function checkSource(state: ScanState, document: OcrDocument): Promise<void> {
+    if (state.sourceCheck) return state.sourceCheck;
+    // Pages admitted together for one PDF share a fresh check. Sequence checks
+    // across PDFs so dispatch cannot flood the library volume guard.
+    const check = sourceChecks.then(() => options.assertCurrent(document)).finally(() => {
+      state.sourceCheck = undefined;
+    });
+    state.sourceCheck = check;
+    sourceChecks = check.catch(() => undefined);
+    return check;
+  }
 
   // Runtime log contract in docs/api.md#document-scan.
   function log(event: string, state: ScanState, details?: Record<string, unknown>) {
@@ -114,7 +128,8 @@ export function createOcrScan(options: ScanOptions) {
       phaseStarted = now;
     };
     try {
-      await options.assertCurrent(document);
+      await checkSource(state, document);
+      if (job.status !== 'running') return;
       trace('index-lookup');
       const indexed = await options.listIndexedPages(document, page - 1);
       if (job.status !== 'running') return;
