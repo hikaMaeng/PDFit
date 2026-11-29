@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Router, type Request, type Response } from 'express';
+import { raw, Router, type ErrorRequestHandler, type Request, type Response } from 'express';
+import sharp from 'sharp';
+import { isLocalCoverSource, MAX_COVER_IMAGE_BYTES, MAX_LOCAL_COVER_PIXELS, sniffCoverImageType, type BookCoverSource } from '../../common/protocol/covers/index.js';
 import { sanitizeName } from '../services/filesystem.js';
 import type { FilesystemService } from '../services/types.js';
 import type { CoverOverrideStore } from '../covers/coverOverrideStore.js';
 import { createCoverImageCache } from '../covers/coverImageCache.js';
-import { downloadCoverImage, findBookCoverCandidates, isAllowedCoverImageUrl, type BookCoverSource } from '../covers/coverSources.js';
+import { downloadCoverImage, findBookCoverCandidates, isAllowedCoverImageUrl } from '../covers/coverSources.js';
 
 export interface CoversRouterOptions {
   filesystem: FilesystemService;
@@ -25,6 +27,13 @@ export interface CoversRouterOptions {
 }
 
 const SOURCES = new Set<BookCoverSource>(['YES24', 'Open Library']);
+const readLocalImage = raw({ type: 'application/octet-stream', limit: MAX_COVER_IMAGE_BYTES, inflate: false });
+const localImageReadError: ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) { next(error); return; }
+  if (error.status === 413) { res.status(413).json({ error: 'Cover image is too large.' }); return; }
+  if (error.status === 415) { res.status(415).json({ error: 'Unsupported cover image encoding.' }); return; }
+  res.status(400).json({ error: 'Could not read the cover image.' });
+};
 
 function textParam(value: unknown, max = 500): string | null {
   return typeof value === 'string' && value.trim() && value.length <= max ? value : null;
@@ -36,6 +45,7 @@ function textParam(value: unknown, max = 500): string | null {
  *   GET    /candidates?q=[&source=] candidates from YES24 and Open Library (or one of them), best title match first
  *   GET    /preview?url=           a candidate image through the server (allowed hosts only)
  *   PUT    /   {folder, filename, imageUrl, source, title, pageUrl?}   download and apply
+ *   PUT    /image?folder=&filename=&source=&title=   apply local image bytes
  *   DELETE /?folder=&filename=     restore the rendered first page
  */
 export function createCoversRouter(options: CoversRouterOptions): Router {
@@ -55,6 +65,12 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     } catch {
       return false;
     }
+  };
+
+  const saveCover = async (res: Response, folder: string, filename: string, image: Parameters<CoverOverrideStore['set']>[2], meta: Parameters<CoverOverrideStore['set']>[3]) => {
+    const record = await store.set(folder, sanitizeName(filename), image, meta);
+    options.notifyChange?.('covers-changed');
+    res.json({ folder: record.folder, filename: record.filename, version: record.version, source: record.source, title: record.title });
   };
 
   router.get('/', async (_req: Request, res: Response) => {
@@ -113,13 +129,36 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     if (!(await fileExists(folder, filename))) { res.status(404).json({ error: 'File not found.' }); return; }
     try {
       const image = await images.get(imageUrl);
-      const record = await store.set(folder, sanitizeName(filename), image, { source, title, imageUrl, pageUrl });
-      options.notifyChange?.('covers-changed');
-      res.json({ folder: record.folder, filename: record.filename, version: record.version, source: record.source, title: record.title });
+      await saveCover(res, folder, filename, image, { source, title, imageUrl, pageUrl });
     } catch (error) {
       res.status(502).json({ error: String(error) });
     }
   });
+
+  // See docs/api.md for the local cover body and validation limits.
+  router.put('/image', readLocalImage, async (req: Request, res: Response) => {
+    const folder = typeof req.query.folder === 'string' ? req.query.folder : null;
+    const filename = textParam(req.query.filename);
+    const title = textParam(req.query.title, 300) ?? '';
+    const source = req.query.source;
+    if (folder === null || !filename || !isLocalCoverSource(source)) { res.status(400).json({ error: 'folder, filename and local image source are required.' }); return; }
+    if (!req.is('application/octet-stream')) { res.status(415).json({ error: 'Send cover image bytes as application/octet-stream.' }); return; }
+    const bytes: unknown = req.body;
+    const type = Buffer.isBuffer(bytes) ? sniffCoverImageType(bytes) : null;
+    if (!Buffer.isBuffer(bytes) || !type) { res.status(400).json({ error: 'Choose a JPEG, PNG or WebP cover image.' }); return; }
+    if (!(await fileExists(folder, filename))) { res.status(404).json({ error: 'File not found.' }); return; }
+    try {
+      await sharp(bytes, { limitInputPixels: MAX_LOCAL_COVER_PIXELS, failOn: 'warning' }).stats();
+    } catch {
+      res.status(400).json({ error: 'The cover image is unreadable or exceeds 24 megapixels.' });
+      return;
+    }
+    try {
+      await saveCover(res, folder, filename, { bytes, type }, { source, title });
+    } catch (error) {
+      res.status(500).json({ error: String(error) });
+    }
+  }, localImageReadError);
 
   router.delete('/', async (req: Request, res: Response) => {
     const folder = typeof req.query.folder === 'string' ? req.query.folder : null;

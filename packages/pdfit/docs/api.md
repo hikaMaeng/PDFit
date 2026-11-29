@@ -236,9 +236,12 @@ moving the file through the folders API deletes or moves its cover.
 | `GET /api/covers/candidates` | `q` (1-200 chars), optional `source` (`YES24` or `Open Library`) | `{ candidates: [{ source, title, authors?, imageUrl, pageUrl, score }], failedSources }`, best `scoreBookTitleMatch` first |
 | `GET /api/covers/preview` | `url` | The candidate image through the server |
 | `PUT /api/covers` | `{ folder, filename, imageUrl, source, title, pageUrl? }` | Downloads and applies; `{ folder, filename, version, source, title }`; emits `covers-changed` (not `folders-changed`) |
+| `PUT /api/covers/image` | Query: `folder`, `filename`, `source` (`clipboard` or `upload`), optional `title`. Body: `application/octet-stream` image bytes | Same response and event as `PUT /api/covers` |
 | `DELETE /api/covers` | `folder`, `filename` | `{ removed }`; the rendered first page returns; emits `covers-changed` |
 
 [`GET /api/covers/candidates`](../src/server/routes/covers.ts) cancels the external lookup when the client disconnects. A completed lookup still reports unavailable sources in `failedSources`. The [cover dialog](../src/front/components/RealCoverDialog.tsx) uses a separate request for each source and cancels any pending search when the user selects a candidate or closes the dialog.
+
+The [local image route](../src/server/routes/covers.ts#createCoversRouter) validates JPEG, PNG and WebP by their bytes and decodes the image before saving. It accepts up to 8 MiB and 24 megapixels per image. An invalid image returns `400` and an oversized body returns `413`. The client sends the bytes when the reader chooses the card.
 
 Sources are the public YES24 book search (`image.yes24.com/goods/<id>/XL`) and Open
 Library `search.json` (`covers.openlibrary.org/b/id/<id>-L.jpg`). A source that fails

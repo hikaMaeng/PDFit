@@ -1,145 +1,80 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore, type ClipboardEvent } from 'react';
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
+import { COVER_IMAGE_TYPES } from '../../common/protocol/covers/index.js';
+import { coverPreviewUrl, coverQueryFromFilename, coverVersion } from '../api/covers.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
-import { applyCover, coverPreviewUrl, coverQueryFromFilename, coverVersion, findCoverCandidates, restoreCover, type BookCoverCandidate, type BookCoverSource } from '../api/covers.js';
+import type { RealCoverDialogModel } from '../model/realCoverDialog.js';
+import { RSC } from './real-cover/resource.js';
 
 type Props = {
-  open: boolean;
-  folder: string;
-  filename: string;
+  model: RealCoverDialogModel;
   onClose: () => void;
 };
 
-/**
- * Picks a real book cover for one local PDF. Searching is deterministic (bookstore and
- * catalogue lookups ordered by title match); the user chooses the image.
- */
-export default function RealCoverDialog({ open, folder, filename, onClose }: Props) {
+export default function RealCoverDialog({ model, onClose }: Props) {
   const { t } = usePdfitI18n();
+  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  const { filename, folder, searching, searched, applying, error, failedSources } = model;
   const [query, setQuery] = useState(() => coverQueryFromFilename(filename));
-  const [state, setState] = useState<'idle' | 'searching' | 'done' | 'applying'>('idle');
-  const [candidates, setCandidates] = useState<BookCoverCandidate[]>([]);
-  const [failedSources, setFailedSources] = useState<BookCoverSource[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const searchRef = useRef<AbortController | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const replaced = Boolean(coverVersion(folder, filename));
+  const busy = searching || applying;
+  const candidates = [...model.local, ...model.found];
 
-  const cancelSearch = useCallback(() => {
-    searchRef.current?.abort();
-    searchRef.current = null;
-  }, []);
-
-  const search = useCallback(async (text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    cancelSearch();
-    const controller = new AbortController();
-    searchRef.current = controller;
-    setState('searching');
-    setError(null);
-    // Each source has its own request so candidates can be used as they arrive.
-    setCandidates([]);
-    setFailedSources([]);
-    const sources: BookCoverSource[] = ['YES24', 'Open Library'];
-    let failure: unknown = null;
-    let succeeded = 0;
-    await Promise.all(sources.map(async (source) => {
-      try {
-        const result = await findCoverCandidates(trimmed, controller.signal, source);
-        if (controller.signal.aborted) return;
-        succeeded += 1;
-        // Ordered by title score across the sources received so far; the sort is stable.
-        setCandidates((current) => [...current, ...result.candidates].sort((left, right) => right.score - left.score));
-        if (result.failedSources.length) setFailedSources((current) => [...new Set([...current, ...result.failedSources])]);
-      } catch (reason) {
-        if (controller.signal.aborted) return;
-        failure = reason;
-        setFailedSources((current) => [...new Set([...current, source])]);
-      }
-    }));
-    if (controller.signal.aborted) return;
-    searchRef.current = null;
-    if (succeeded === 0 && failure) setError(failure instanceof Error ? failure.message : String(failure));
-    setState('done');
-  }, [cancelSearch]);
-
-  useEffect(() => {
-    if (!open) return;
-    const initial = coverQueryFromFilename(filename);
-    setQuery(initial);
-    setState('idle');
-    setCandidates([]);
-    setFailedSources([]);
-    setError(null);
-    void search(initial);
-    return cancelSearch;
-  }, [open, filename, search, cancelSearch]);
-
-  const close = () => {
-    if (state === 'applying') return;
-    cancelSearch();
-    onClose();
+  const paste = (event: ClipboardEvent) => {
+    const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'));
+    if (!images.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void model.addImages(images, 'clipboard');
   };
 
-  const choose = async (candidate: BookCoverCandidate) => {
-    cancelSearch();
-    setState('applying');
-    setError(null);
-    try {
-      await applyCover(folder, filename, candidate);
-      onClose();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      setState('done');
-    }
-  };
-
-  const restore = async () => {
-    setState('applying');
-    setError(null);
-    try {
-      await restoreCover(folder, filename);
-      onClose();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      setState('done');
-    }
-  };
-
-  const applying = state === 'applying';
-  const busy = state === 'searching' || applying;
-
-  return <Dialog open={open} onClose={close} fullWidth maxWidth="md" aria-labelledby="real-cover-dialog-title" data-testid="real-cover-dialog">
+  return <Dialog open onClose={() => { if (!model.applying) onClose(); }} onPaste={paste} fullWidth maxWidth="md" aria-labelledby="real-cover-dialog-title" data-testid="real-cover-dialog">
     <DialogTitle id="real-cover-dialog-title">{t('realCover')}</DialogTitle>
     <DialogContent dividers>
       <Typography variant="body2" color="text.secondary" translate="no" sx={{ mb: 1.5, overflowWrap: 'anywhere' }}>{filename}</Typography>
-      <Box component="form" role="search" onSubmit={(event) => { event.preventDefault(); if (!busy) void search(query); }} sx={{ display: 'flex', gap: 1, mb: 2 }}>
+      <Box component="form" role="search" onSubmit={(event) => { event.preventDefault(); if (!busy) void model.search(query); }} sx={{ display: 'flex', gap: 1, mb: 1.5 }}>
         <TextField size="small" fullWidth label={t('realCoverQuery')} value={query} onChange={(event) => setQuery(event.target.value)} inputProps={{ maxLength: 200, 'data-testid': 'real-cover-query' }} disabled={applying} />
         <Button type="submit" variant="contained" disabled={busy || !query.trim()} data-testid="real-cover-search" sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{t('realCoverSearch')}</Button>
       </Box>
-      {state === 'searching' ? <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 2 }}><CircularProgress size={20} /><Typography variant="body2">{t('realCoverSearching')}</Typography></Box> : null}
+      <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+        <Button variant="outlined" size="small" disabled={applying} onClick={() => fileInput.current?.click()}>{t(RSC.REAL_COVER_IMAGE_UPLOAD_BUTTON)}</Button>
+        <input ref={fileInput} type="file" accept={COVER_IMAGE_TYPES.join(',')} multiple hidden onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = '';
+          if (files.length) void model.addImages(files, 'upload');
+        }} />
+        <Typography variant="body2" color="text.secondary">{t(RSC.REAL_COVER_IMAGE_PASTE_MESSAGE)}</Typography>
+      </Box>
+      {searching ? <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 2 }}><CircularProgress size={20} /><Typography variant="body2">{t('realCoverSearching')}</Typography></Box> : null}
       {applying ? <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 2 }}><CircularProgress size={20} /><Typography variant="body2">{t('realCoverApplying')}</Typography></Box> : null}
       {error !== null ? <Alert severity="error" sx={{ mb: 2 }}>{t('realCoverError', { reason: error })}</Alert> : null}
-      {failedSources.length > 0 && state === 'done' ? <Alert severity="warning" sx={{ mb: 2 }}>{t('realCoverFailedSources', { sources: failedSources.join(', ') })}</Alert> : null}
-      {state === 'done' && !error && candidates.length === 0 ? <Typography role="status" variant="body2" color="text.secondary" sx={{ py: 2 }}>{t('realCoverEmpty')}</Typography> : null}
+      {model.invalidImage ? <Alert severity="warning" sx={{ mb: 2 }}>{t(RSC.REAL_COVER_IMAGE_INVALID_ALERT)}</Alert> : null}
+      {failedSources.size > 0 && searched && !applying ? <Alert severity="warning" sx={{ mb: 2 }}>{t('realCoverFailedSources', { sources: [...failedSources].join(', ') })}</Alert> : null}
+      {searched && !applying && !error && candidates.length === 0 ? <Typography role="status" variant="body2" color="text.secondary" sx={{ py: 2 }}>{t('realCoverEmpty')}</Typography> : null}
       {candidates.length > 0 ? <Box component="ul" aria-label={t('realCover')} data-testid="real-cover-candidates" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))', gap: 1.5 }}>
         {candidates.map((candidate) => {
-          const label = t('realCoverApply', { title: candidate.title, source: candidate.source });
-          return <Box component="li" key={`${candidate.source}:${candidate.imageUrl}`} data-testid="real-cover-candidate" data-source={candidate.source} sx={{ minWidth: 0 }}>
-            <Box component="button" type="button" aria-label={label} title={label} disabled={applying} onClick={() => void choose(candidate)} sx={{ display: 'flex', flexDirection: 'column', gap: .5, width: '100%', p: .75, textAlign: 'left', font: 'inherit', color: 'inherit', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, cursor: applying ? 'wait' : 'pointer', '&:hover:not(:disabled), &:focus-visible': { borderColor: 'primary.main', outline: 'none' } }}>
-              <Box component="img" src={coverPreviewUrl(candidate.imageUrl)} alt="" loading="lazy" sx={{ display: 'block', width: '100%', aspectRatio: '3 / 4', objectFit: 'contain', bgcolor: 'action.hover' }} />
-              <Typography variant="caption" sx={{ fontWeight: 700, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>{candidate.title}</Typography>
-              {candidate.authors ? <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{candidate.authors}</Typography> : null}
-              <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.3 }}>{candidate.source} · {t('realCoverMatch', { score: Math.round(candidate.score * 100) })}</Typography>
+          const local = 'file' in candidate ? candidate : null;
+          const title = 'title' in candidate ? candidate.title : candidate.source === 'upload' ? candidate.file.name : t(RSC.REAL_COVER_IMAGE_CLIPBOARD_TEXT, { number: candidate.number });
+          const source = local ? t(local.source === 'clipboard' ? RSC.REAL_COVER_IMAGE_CLIPBOARD_SOURCE_TEXT : RSC.REAL_COVER_IMAGE_UPLOAD_SOURCE_TEXT) : candidate.source;
+          const detail = 'score' in candidate ? `${source} · ${t('realCoverMatch', { score: Math.round(candidate.score * 100) })}` : source;
+          const preview = 'imageUrl' in candidate ? coverPreviewUrl(candidate.imageUrl) : candidate.preview;
+          const label = t('realCoverApply', { title, source });
+          return <Box component="li" key={local?.preview ?? `${candidate.source}:${preview}`} data-testid="real-cover-candidate" data-source={candidate.source} sx={{ minWidth: 0 }}>
+            <Box component="button" type="button" aria-label={label} title={label} disabled={applying} onClick={async () => { if (await model.choose(candidate, title)) onClose(); }} sx={{ display: 'flex', flexDirection: 'column', gap: .5, width: '100%', p: .75, textAlign: 'left', font: 'inherit', color: 'inherit', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, cursor: applying ? 'wait' : 'pointer', '&:hover:not(:disabled), &:focus-visible': { borderColor: 'primary.main', outline: 'none' } }}>
+              <Box component="img" src={preview} alt="" loading="lazy" sx={{ display: 'block', width: '100%', aspectRatio: '3 / 4', objectFit: 'contain', bgcolor: 'action.hover' }} />
+              <Typography variant="caption" sx={{ fontWeight: 700, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>{title}</Typography>
+              {'authors' in candidate && candidate.authors ? <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{candidate.authors}</Typography> : null}
+              <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.3 }}>{detail}</Typography>
             </Box>
           </Box>;
         })}
       </Box> : null}
     </DialogContent>
     <DialogActions>
-      {replaced ? <Button onClick={() => void restore()} disabled={busy} data-testid="real-cover-restore">{t('realCoverRestore')}</Button> : null}
+      {replaced ? <Button onClick={async () => { if (await model.restore()) onClose(); }} disabled={busy} data-testid="real-cover-restore">{t('realCoverRestore')}</Button> : null}
       <Box sx={{ flex: 1 }} />
-      <Button onClick={close} disabled={applying}>{t('close')}</Button>
+      <Button onClick={onClose} disabled={applying}>{t('close')}</Button>
     </DialogActions>
   </Dialog>;
 }

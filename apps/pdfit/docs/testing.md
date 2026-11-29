@@ -68,6 +68,8 @@ uses an isolated PostgreSQL schema to check migration and registration order.
 
 The [early selection browser scenario](../tests/real-cover-early-selection-browser.mjs) uses the deployed UI, the shared covers router, an isolated store, and controlled source responses. It checks pending lookup cancellation, application, retry, and source warnings. See the [test plan](../tests/plans/real-cover-early-selection-20261123.md) for locators and evidence.
 
+The [local cover scenario](../tests/real-cover-local-image-browser.mjs) runs Chrome against a standalone test library. It checks repeated clipboard paste, the file picker, mixed search and local cards, saving both local sources, reloading and restoring the PDF's first page. See the [test plan](../tests/plans/real-cover-local-image-20261129.md) for setup and locators.
+
 `apps/pdfit/tests/clip-text-pane-browser.mjs` opens **Show text** in My clips at 1440 and 375 px. It checks that the OCR dialog leaves the detail geometry and memo draft in place, exposes selectable text equal to the API's `ocr.text`, and closes back to the detail. A clip without OCR can be read through **Read text**. See the [book clips and memo plan](../tests/plans/book-clips-memo-20261123.md).
 
 `apps/pdfit/tests/folder-unicode-order-browser.mjs` checks that `/folder/:name` shows its PDFs in Unicode order (NFC code points) in the list and the cover view, against `GET /api/folders/:name/files` sorted by its own comparator (`PDFIT_TEST_FOLDER`, `PDFIT_TEST_SAMPLE`, `PDFIT_TEST_CHANNEL=chrome`). `npm run test:sort` covers `compareUnicode`. Plan `tests/plans/folder-unicode-order-20261113.md`; report `tests/reports/folder-unicode-order/20261113.md`.

@@ -22,6 +22,14 @@ The Docker runtime accepts files up to 2048 MB each by default. Set
 override the limit. Files over the configured limit receive HTTP 413 with a
 clear message instead of an internal-server error.
 
+## Replace a book cover
+
+Open [Use a real book cover](../src/front/components/RealCoverDialog.tsx#RealCoverDialog)
+from a library book. Paste screenshots into the open dialog or select **Upload images**
+to add JPEG, PNG or WebP files. Each image appears as a card, and you can keep
+adding images or search again in the same dialog. Select a card to save it as
+the cover. **Restore first page** brings back the PDF's first page.
+
 ## Document export
 
 Open a PDF and use the download action in the document header. The dialog shows

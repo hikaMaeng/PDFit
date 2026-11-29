@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import express from 'express';
+import sharp from 'sharp';
 import {
+  MAX_COVER_IMAGE_BYTES,
   downloadCoverImage,
   isAllowedCoverImageUrl,
   parseOpenLibraryCoverCandidates,
@@ -107,13 +109,16 @@ test('override store keeps one image per file and supports restore and move', as
   try {
     const store = createCoverOverrideStore(root);
     const meta = { source: 'YES24', title: 'T', imageUrl: 'https://image.yes24.com/goods/1/XL' };
-    const first = await store.set('A', 'book.pdf', { bytes: jpeg(0x11), type: 'image/jpeg' }, meta);
-    const second = await store.set('A', 'book.pdf', { bytes: jpeg(0x22), type: 'image/jpeg' }, meta);
+    const [first, second] = await Promise.all([
+      store.set('A', 'book.pdf', { bytes: jpeg(0x11), type: 'image/jpeg' }, meta),
+      store.set('A', 'book.pdf', { bytes: jpeg(0x22), type: 'image/jpeg' }, { source: 'clipboard', title: 'Pasted cover' }),
+    ]);
     assert.notEqual(first.version, second.version);
     const images = (await fs.readdir(root)).filter((name) => name.endsWith('.jpg'));
     assert.equal(images.length, 1, 'replacing deletes the previous image');
     const current = await store.get('A', 'book.pdf');
     assert.equal(current.version, second.version);
+    assert.equal(current.source, 'clipboard');
     assert.equal((await fs.readFile(current.path))[5], 0x22);
     assert.deepEqual((await store.list()).map((item) => [item.folder, item.filename]), [['A', 'book.pdf']]);
 
@@ -215,6 +220,61 @@ test('apply uses the index when the library volume is unreachable and reuses the
     }
   } finally {
     await fs.rm(base, { recursive: true, force: true });
+  }
+});
+
+test('local cover API saves supported bytes and rejects invalid, oversized and missing inputs', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfit-local-cover-'));
+  const store = createCoverOverrideStore(dir);
+  const app = express();
+  const events = [];
+  app.use(express.json({ limit: '20mb' }));
+  app.use('/api/covers', createCoversRouter({
+    filesystem: createFilesystemService(dir, 'Library'),
+    store,
+    hasFile: async (folder, filename) => folder === 'A B&' && filename === '표지 #1.pdf',
+    notifyChange: (event) => events.push(event),
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const endpoint = `http://127.0.0.1:${server.address().port}/api/covers`;
+  const send = (body, overrides = {}, type = 'application/octet-stream') => fetch(`${endpoint}/image?${new URLSearchParams({
+    folder: 'A B&', filename: '표지 #1.pdf', source: 'clipboard', title: '표지 이미지', ...overrides,
+  })}`, { method: 'PUT', body, headers: { 'Content-Type': type } });
+  const create = { width: 12, height: 16, channels: 3, background: '#105faf' };
+  try {
+    const png = await sharp({ create }).png().toBuffer();
+    assert.equal((await send(png, { filename: 'missing.pdf' })).status, 404);
+    assert.equal((await send(png, { source: 'YES24' })).status, 400);
+    assert.equal((await send(png, {}, 'image/png')).status, 415);
+    assert.equal((await send(Buffer.from('<svg/>'))).status, 400);
+    assert.equal((await send(png.subarray(0, 32))).status, 400);
+    assert.equal((await send(Buffer.alloc(MAX_COVER_IMAGE_BYTES + 1))).status, 413);
+    const tooManyPixels = await sharp({ create: { ...create, width: 6001, height: 4000 } }).png().toBuffer();
+    assert.equal((await send(tooManyPixels)).status, 400);
+    assert.deepEqual(events, []);
+    assert.deepEqual(await store.list(), []);
+
+    for (const [format, source] of [['png', 'clipboard'], ['jpeg', 'upload'], ['webp', 'upload']]) {
+      const bytes = await sharp({ create }).toFormat(format).toBuffer();
+      const response = await send(bytes, { source });
+      assert.equal(response.status, 200);
+      const record = await store.get('A B&', '표지 #1.pdf');
+      assert.deepEqual(await response.json(), {
+        folder: 'A B&', filename: '표지 #1.pdf', version: record.version, source, title: '표지 이미지',
+      });
+      assert.equal(record.type, `image/${format}`);
+      assert.equal(record.imageUrl, undefined);
+      assert.deepEqual(await fs.readFile(record.path), bytes);
+    }
+    assert.deepEqual(events, ['covers-changed', 'covers-changed', 'covers-changed']);
+    const listed = await (await fetch(endpoint)).json();
+    assert.equal(listed.overrides.length, 1);
+    assert.equal(listed.overrides[0].source, 'upload');
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
 

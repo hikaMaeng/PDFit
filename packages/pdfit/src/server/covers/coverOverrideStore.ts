@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { thumbnailIdentityHash } from '../thumbnails/thumbnailStore.js';
-import type { BookCoverSource, CoverImageType } from './coverSources.js';
+import type { BookCoverSource, CoverImageType, LocalCoverSource } from '../../common/protocol/covers/index.js';
 
 /**
  * A real-book cover the user chose for one PDF, replacing its rendered first page.
@@ -22,9 +22,9 @@ export interface CoverOverrideRecord {
   /** Changes on every replacement; the client puts it in the thumbnail URL as `c`. */
   version: string;
   type: CoverImageType;
-  source: BookCoverSource;
+  source: BookCoverSource | LocalCoverSource;
   title: string;
-  imageUrl: string;
+  imageUrl?: string;
   pageUrl?: string;
   at: string;
 }
@@ -58,6 +58,15 @@ export function createCoverOverrideStore(root: string): CoverOverrideStore {
   // Monotonic within the process even when two replacements land in the same millisecond.
   let lastVersion = 0;
   const nextVersion = () => { lastVersion = Math.max(Date.now(), lastVersion + 1); return lastVersion.toString(36); };
+  const pendingWrites = new Map<string, Promise<unknown>>();
+
+  function write<T>(hash: string, update: () => Promise<T>): Promise<T> {
+    const pending = (pendingWrites.get(hash) ?? Promise.resolve()).then(update, update);
+    pendingWrites.set(hash, pending);
+    return pending.finally(() => {
+      if (pendingWrites.get(hash) === pending) pendingWrites.delete(hash);
+    });
+  }
 
   async function readRecord(hash: string): Promise<CoverOverrideRecord | null> {
     try {
@@ -103,27 +112,37 @@ export function createCoverOverrideStore(root: string): CoverOverrideStore {
       }
       return records;
     },
-    async set(folder, filename, image, meta) {
-      await fs.mkdir(resolvedRoot, { recursive: true });
+    set(folder, filename, image, meta) {
       const hash = thumbnailIdentityHash(folder, filename);
-      const version = nextVersion();
-      const name = imageName(hash, version, image.type);
-      const temporary = path.join(resolvedRoot, `${name}.tmp`);
-      await fs.writeFile(temporary, image.bytes);
-      await fs.rename(temporary, path.join(resolvedRoot, name));
-      const record: CoverOverrideRecord = { folder, filename, version, type: image.type, source: meta.source, title: meta.title, imageUrl: meta.imageUrl, ...(meta.pageUrl ? { pageUrl: meta.pageUrl } : {}), at: new Date().toISOString() };
-      const recordTemporary = `${recordPath(hash)}.tmp`;
-      await fs.writeFile(recordTemporary, `${JSON.stringify(record)}\n`, 'utf8');
-      await fs.rename(recordTemporary, recordPath(hash));
-      await removeImages(hash, name);
-      return record;
+      return write(hash, async () => {
+        await fs.mkdir(resolvedRoot, { recursive: true });
+        const version = nextVersion();
+        const name = imageName(hash, version, image.type);
+        const imagePath = path.join(resolvedRoot, name);
+        const imageTemporary = `${imagePath}.tmp`;
+        const recordTemporary = `${recordPath(hash)}.tmp`;
+        const record: CoverOverrideRecord = { folder, filename, version, type: image.type, source: meta.source, title: meta.title, ...(meta.imageUrl ? { imageUrl: meta.imageUrl } : {}), ...(meta.pageUrl ? { pageUrl: meta.pageUrl } : {}), at: new Date().toISOString() };
+        try {
+          await fs.writeFile(imageTemporary, image.bytes);
+          await fs.rename(imageTemporary, imagePath);
+          await fs.writeFile(recordTemporary, `${JSON.stringify(record)}\n`, 'utf8');
+          await fs.rename(recordTemporary, recordPath(hash));
+        } catch (error) {
+          await Promise.allSettled([imageTemporary, recordTemporary, imagePath].map((file) => fs.rm(file, { force: true })));
+          throw error;
+        }
+        await removeImages(hash, name);
+        return record;
+      });
     },
-    async remove(folder, filename) {
+    remove(folder, filename) {
       const hash = thumbnailIdentityHash(folder, filename);
-      const record = await readRecord(hash);
-      await fs.rm(recordPath(hash), { force: true });
-      await removeImages(hash);
-      return Boolean(record);
+      return write(hash, async () => {
+        const record = await readRecord(hash);
+        await fs.rm(recordPath(hash), { force: true });
+        await removeImages(hash);
+        return Boolean(record);
+      });
     },
     async move(from, to) {
       const current = await this.get(from.folder, from.filename);
