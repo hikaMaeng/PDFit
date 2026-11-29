@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Alert, AlertTitle, Box, Button, IconButton, LinearProgress,
   List, ListItem, ListItemButton, ListItemText, Paper, TextField, Typography,
@@ -42,7 +42,10 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const editorId = useId();
   const importId = useId();
   const titleId = useId();
+  const logId = useId();
   const headingRef = useRef<HTMLDivElement>(null);
+  const logButtonRef = useRef<HTMLButtonElement>(null);
+  const [logOpen, setLogOpen] = useState(false);
   const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'outline', bookKey, defaultRect: defaultOutlineRect, minWidth: 300, minHeight: 260, open,
   });
@@ -56,8 +59,14 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   }, [mode, open, result]);
   const changing = pending === 'change';
   const busy = pending !== null;
-  const showProgress = (mode === 'view' || mode === 'review') && stages.size > 0
-    && (busy || !(result?.status === 'deleted' || (result?.status === 'ok' && result.source === 'stored' && stages.size === 1)));
+  const logAvailable = stages.size > 0;
+  const logVisible = logOpen && logAvailable && (mode === 'view' || mode === 'review');
+  const logButton = <Button type="button" ref={logButtonRef} disabled={!logAvailable}
+    aria-expanded={logVisible} aria-controls={logVisible ? logId : undefined}
+    onClick={() => setLogOpen((previous) => !previous)}
+    sx={{ '&[aria-expanded="true"]': { bgcolor: 'action.selected' } }}>
+    {t(RSC.VIEWER_OUTLINE_SHOW_LOG_BUTTON)}
+  </Button>;
   const setPageLabel = mode === 'view' && canSave && currentPage >= 1 && currentPage <= pageCount
     ? t(RSC.VIEWER_OUTLINE_SET_CURRENT_PAGE_BUTTON, { page: currentPage })
     : null;
@@ -68,6 +77,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   } as const;
 
   useEffect(() => {
+    setLogOpen(false);
     if (open) {
       if (!model.result) void model.load();
       headingRef.current?.focus({ preventScroll: true });
@@ -99,7 +109,13 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     elevation={16}
     onKeyDown={(event) => {
       event.stopPropagation();
-      if (event.key === 'Escape' && !event.defaultPrevented) close();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (logVisible) {
+        setLogOpen(false);
+        logButtonRef.current?.focus({ preventScroll: true });
+      } else {
+        close();
+      }
     }}
     sx={{
       boxSizing: 'border-box', position: 'absolute', zIndex: 26,
@@ -120,9 +136,8 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     </Box>
     {changing && <LinearProgress aria-label={t('tableOfContents')} />}
     {error && <Alert severity="error" sx={{ m: 2 }}>{t(messages[error])}</Alert>}
-    <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-      {showProgress && <PdfOutlineProgress stages={stages.values()} linked={chapterStarts.length}
-        total={result?.status === 'ok' ? result.entries.length : 0} retained={retained} />}
+    <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
+      <Box sx={{ height: '100%', overflow: 'auto' }}>
       {mode === 'import' ? (
         <Box component="form" id={importId} sx={{ p: 2 }} onSubmit={(event) => {
           event.preventDefault();
@@ -132,7 +147,11 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
             label={t(RSC.VIEWER_OUTLINE_RAW_LABEL)} helperText={t(RSC.VIEWER_OUTLINE_RAW_MESSAGE)}
             inputProps={{ maxLength: MAX_OUTLINE_TEXT_LENGTH }} onChange={(event) => model.setRawText(event.target.value)} />
         </Box>
-      ) : !result || (busy && result.status !== 'ok') ? null : mode === 'delete' ? (
+      ) : !result || (busy && result.status !== 'ok') ? (
+        <Typography role="status" variant="body2" color="text.secondary" sx={{ px: 2, py: 3 }}>
+          {t('tocLoading')}
+        </Typography>
+      ) : mode === 'delete' ? (
         <Alert severity="warning" sx={{ m: 2 }}>{t(RSC.VIEWER_OUTLINE_DELETE_MESSAGE)}</Alert>
       ) : mode === 'edit' ? (
         <Box component="form" id={editorId} sx={{ p: 2 }} onSubmit={(event) => {
@@ -236,10 +255,14 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
           })}
         </List></>
       )}
+      </Box>
+      {logVisible && <PdfOutlineProgress id={logId} stages={stages.values()} linked={chapterStarts.length}
+        total={result?.status === 'ok' ? result.entries.length : 0} retained={retained} />}
     </Box>
     {/* Remount the controls so switching modes cannot submit the newly opened form. */}
     <Box key={mode} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5, py: 0.75, paddingInlineStart: 1, paddingInlineEnd: 3, borderTop: 1, borderColor: 'divider' }}>
       {mode === 'view' ? <>
+        {logButton}
         {!busy && result && <Button onClick={model.regenerate}>{t(RSC.VIEWER_OUTLINE_REGENERATE_BUTTON)}</Button>}
         {!busy && canSave && <Button onClick={model.openImport}>{t(RSC.VIEWER_OUTLINE_IMPORT_BUTTON)}</Button>}
         {!busy && canSave && <Button onClick={model.edit}>{t(RSC.VIEWER_OUTLINE_EDIT_BUTTON)}</Button>}
@@ -247,12 +270,15 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       </> : mode === 'import' ? <>
         <Button onClick={model.cancel}>{t('cancel')}</Button>
         <Button variant="contained" type="submit" form={importId} disabled={!model.rawText.trim()}>{t(RSC.VIEWER_OUTLINE_EXTRACT_BUTTON)}</Button>
-      </> : mode === 'review' ? busy ? (
-        <Button onClick={model.finishImportMatching}>{t(RSC.VIEWER_OUTLINE_STOP_MATCH_BUTTON)}</Button>
-      ) : <>
-        <Button onClick={model.cancel}>{t('cancel')}</Button>
-        <Button onClick={model.openImport}>{t(RSC.VIEWER_OUTLINE_RAW_LABEL)}</Button>
-        <Button variant="contained" onClick={model.edit}>{t(RSC.VIEWER_OUTLINE_REVIEW_BUTTON)}</Button>
+      </> : mode === 'review' ? <>
+        {logButton}
+        {busy ? (
+          <Button onClick={model.finishImportMatching}>{t(RSC.VIEWER_OUTLINE_STOP_MATCH_BUTTON)}</Button>
+        ) : <>
+          <Button onClick={model.cancel}>{t('cancel')}</Button>
+          <Button onClick={model.openImport}>{t(RSC.VIEWER_OUTLINE_RAW_LABEL)}</Button>
+          <Button variant="contained" onClick={model.edit}>{t(RSC.VIEWER_OUTLINE_REVIEW_BUTTON)}</Button>
+        </>}
       </> : <Box key={mode} sx={{ display: 'flex', gap: 0.5, marginInlineStart: 'auto' }}>
         <Button onClick={model.cancel} disabled={changing}>{t('cancel')}</Button>
         {mode === 'edit'

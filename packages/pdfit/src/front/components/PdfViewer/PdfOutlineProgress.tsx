@@ -1,4 +1,4 @@
-import { Box, CircularProgress, Typography } from '@mui/material';
+import { Box, CircularProgress, Paper, Typography } from '@mui/material';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { OutlineStage, OutlineStageUpdate } from '../../viewer/outlineProgress.js';
 import { RSC } from './resource.js';
@@ -22,7 +22,8 @@ const statusLabel = {
   failed: RSC.VIEWER_OUTLINE_FAILED_STATUS,
 } satisfies Record<OutlineStageUpdate['status'], RSC>;
 
-export function PdfOutlineProgress({ stages, linked, total, retained }: {
+export function PdfOutlineProgress({ id, stages, linked, total, retained }: {
+  id: string;
   stages: Iterable<OutlineStageUpdate>;
   linked: number;
   total: number;
@@ -31,8 +32,13 @@ export function PdfOutlineProgress({ stages, linked, total, retained }: {
   const { t } = usePdfitI18n();
   const steps = Array.from(stages);
   const saveFailed = steps.some(({ stage, status }) => stage === 'save' && status === 'failed');
-  return <Box role="status" aria-atomic={false} data-testid="pdf-outline-progress"
-    sx={{ px: 2, py: 1.25, borderBottom: 1, borderColor: 'divider' }}>
+  return <Paper id={id} component="section" aria-label={t(RSC.VIEWER_OUTLINE_SHOW_LOG_BUTTON)}
+    aria-live="polite" data-testid="pdf-outline-progress" elevation={8} tabIndex={0} sx={{
+      position: 'absolute', insetInline: 0, bottom: 0, zIndex: 1,
+      boxSizing: 'border-box', maxHeight: '100%', overflowY: 'auto', overscrollBehavior: 'contain',
+      px: 2, py: 1.25, borderTop: 1, borderColor: 'divider',
+      borderEndStartRadius: 0, borderEndEndRadius: 0, bgcolor: 'background.paper',
+    }}>
     <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 0.25 }}>
       {steps.map(({ stage, status, pages }) => (
         <Box component="li" key={stage} sx={{
@@ -57,5 +63,5 @@ export function PdfOutlineProgress({ stages, linked, total, retained }: {
         {t(retained ? RSC.VIEWER_OUTLINE_RETAINED_STATUS : RSC.VIEWER_OUTLINE_SAVE_FAILED_STATUS)}
       </Typography>
     )}
-  </Box>;
+  </Paper>;
 }

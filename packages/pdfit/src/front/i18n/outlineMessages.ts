@@ -1,4 +1,5 @@
 export const outlineMessages = {
+  'viewer.outline.showLog.button': ["View log","로그 보기","查看日志","Ver registro","लॉग देखें","عرض السجل","Voir le journal","Ver log","Показать журнал","Lihat log","লগ দেখুন","ログを見る"],
   'viewer.outline.storage.text': ["Saved outline","저장된 목차 확인","检查已保存目录","Índice guardado","सहेजी हुई विषय-सूची","جدول المحتويات المحفوظ","Sommaire enregistré","Sumário salvo","Сохранённое оглавление","Isi kandungan tersimpan","সংরক্ষিত সূচি","保存済みの目次"],
   'viewer.outline.openPdf.text': ["Open PDF for reading","목차를 읽을 PDF 열기","打开 PDF 以读取目录","Abrir el PDF para leerlo","PDF खोलना","فتح ملف PDF للقراءة","Ouverture du PDF","Abrir PDF para leitura","Открытие PDF","Buka PDF untuk dibaca","পড়ার জন্য PDF খোলা","読み取り用の PDF を開く"],
   'viewer.outline.embedded.text': ["PDF bookmarks","PDF 북마크 읽기","读取 PDF 书签","Marcadores del PDF","PDF बुकमार्क","إشارات PDF المرجعية","Signets du PDF","Marcadores do PDF","Закладки PDF","Penanda buku PDF","PDF বুকমার্ক","PDF のしおり"],

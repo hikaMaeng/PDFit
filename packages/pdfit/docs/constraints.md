@@ -1,8 +1,8 @@
 # Constraints
 
 The shared [contents popup](api.md#table-of-contents-endpoints) exposes the named
-**Table of contents** dialog. Use `pdf-outline-progress` for the stage list
-and `pdf-outline-list` for the entries. **Build from text** opens the
+**Table of contents** dialog. **View log** toggles the `pdf-outline-progress`
+panel over the bottom of `pdf-outline-list`. **Build from text** opens the
 **Outline text** textbox. Imported drafts only enter storage after an explicit save.
 
 The Free [page text popup](usage.md#page-text-popup) exposes a named non-modal

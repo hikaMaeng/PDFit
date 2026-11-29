@@ -145,7 +145,9 @@ See [context and storage](../../../packages/pdfit/docs/book-bot.md).
 
 ## Table of contents
 
-The contents button opens the saved outline, if present. For a fresh outline, PDFit reads the PDF bookmarks first. If the bookmarks have no usable chapter links, PDFit looks for a YES24 listing by ISBN or filename. The dialog shows each step as it runs and lists the entries as soon as their titles are available. Click a linked entry to go to that page while keeping the dialog open.
+The contents button opens the saved outline, if present. For a fresh outline, PDFit reads the PDF bookmarks first. If the bookmarks have no usable chapter links, PDFit looks for a YES24 listing by ISBN or filename. Entries appear as soon as their titles are available. Click a linked entry to go to that page while keeping the dialog open.
+
+Select **View log** next to **Regenerate** to see the steps in a panel over the bottom of the contents list. Select **View log** again or press **Escape** to close the panel.
 
 In an editable outline, select **Set to current page** beside a row to assign the page shown in the viewer toolbar. This also works for **No page** entries. The reader stays on the same page, and the row updates in the open dialog after the save succeeds. If the save fails, the row keeps its previous destination and the dialog shows an error. Select the icon again to retry.
 
@@ -175,7 +177,7 @@ The small percentage beside **Scan** shows the share of all pages in the PDF wit
 
 **Settings → AI Servers → Concurrent AI requests** sets each model endpoint's shared worker count. The default is 1. Chat and automatic tagging take the next available worker ahead of scan pages. The viewer distinguishes an AI queue wait from active inference, and the model deadline starts with inference. The in-flight scan dialog lists pages in each state. When several documents are scanning, a completed page opens room for one more page and books with fewer in-flight pages get the next admission.
 
-A document has one active scan shared by every viewer of that document. Cancellation or an OCR or storage error stops additional page admissions and removes that book's waiting model calls. An active model call can finish and save its result. A restart clears active jobs, and saved text remains available on the next scan.
+A document has one active scan shared by every viewer of that document. If a page fails, it goes to the back of the queue for up to three retries while the other pages continue. The saved-page grid shows which pages have OCR text when the queue empties. A document error or cancellation stops new pages and removes waiting model calls. Active model calls can finish and save their results. A restart clears active jobs but keeps saved text for the next scan.
 
 Open **Scan** for a compact, color-coded grid of all pages. Select any page number to close the dialog and jump directly to that page. The numbers work during a scan and while the saved-text status is loading or unavailable. The title bar shows the saved-text legend and has an **X** to close the dialog. Green means the database has text for that page in the current file version. A page that produced empty text remains in the other group. See the [scan API](../../../packages/pdfit/docs/api.md#document-scan).
 
