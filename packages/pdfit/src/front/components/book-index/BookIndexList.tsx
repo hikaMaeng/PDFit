@@ -1,5 +1,6 @@
 import { memo } from 'react';
-import { Alert, Box, Button, IconButton, Stack, Typography } from '@mui/material';
+import { Alert, Box, Typography } from '@mui/material';
+import { alpha, type Theme } from '@mui/material/styles';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import type { BookIndexEntry } from '../../../common/protocol/book-index/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -17,6 +18,38 @@ type Props = {
   onPage: (page: number) => void;
 };
 
+const indexRowsSx = (theme: Theme) => ({
+  '& ul': { listStyle: 'none', p: 0, m: 0 },
+  '& li': {
+    display: 'flex', alignItems: 'baseline', gap: 1, p: 0.5, flexWrap: 'wrap', borderBottom: 1, borderColor: 'divider',
+    contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 27px',
+  },
+  '& .book-index-term': {
+    typography: 'body2', minWidth: 0, overflowWrap: 'anywhere', flex: '1 1 8rem',
+  },
+  '& .book-index-links': {
+    display: 'flex', gap: 0.5, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '100%', alignItems: 'center',
+  },
+  '& button': {
+    typography: 'button', backgroundColor: 'transparent', cursor: 'pointer',
+    '&:focus-visible': { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: 1 },
+    '&:disabled': { cursor: 'default', color: 'action.disabled' },
+  },
+  '& .book-index-page': {
+    color: 'primary.main', borderRadius: 1, minWidth: 36, px: 0.75, py: 0.125,
+    border: `1px solid ${alpha(theme.palette.primary.main, 0.5)}`, fontSize: theme.typography.pxToRem(13),
+    fontVariantNumeric: 'tabular-nums',
+    '&:hover:not(:disabled)': {
+      borderColor: 'primary.main', backgroundColor: alpha(theme.palette.primary.main, theme.palette.action.hoverOpacity),
+    },
+    '&:disabled': { borderColor: 'action.disabledBackground' },
+  },
+  '& .book-index-edit': {
+    display: 'inline-grid', placeItems: 'center', border: 0, borderRadius: '50%', p: '5px', color: 'action.active',
+    '&:hover:not(:disabled)': { backgroundColor: 'action.hover' },
+  },
+});
+
 export const BookIndexList = memo(function BookIndexList({ grouped, hasEntries, sectionId, firstPdfPage, pageCount, disabled, onEdit, onPage }: Props) {
   const { t } = usePdfitI18n();
   const { groups, results } = grouped;
@@ -25,31 +58,29 @@ export const BookIndexList = memo(function BookIndexList({ grouped, hasEntries, 
     {t(hasEntries ? RSC.VIEWER_INDEX_NO_MATCH_MESSAGE : RSC.VIEWER_INDEX_EMPTY_MESSAGE)}
   </Typography>;
 
-  return <>
+  return <Box sx={indexRowsSx}>
     {firstPdfPage !== null && results.some(({ pages }) => pages.at(-1)! + firstPdfPage - 1 > pageCount) &&
       <Alert severity="warning" sx={{ mb: 1 }}>{t(RSC.VIEWER_INDEX_RANGE_ALERT)}</Alert>}
     {[...groups].map(([group, groupEntries]) => <Box component="section" id={`${sectionId}-${group}`} tabIndex={-1} aria-label={group} key={group}>
       <Typography component="h3" variant="subtitle2" sx={{ px: 1, py: 0.5, mt: 1, bgcolor: 'action.hover', borderRadius: 0.5 }}>{group}</Typography>
-      <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0 }}>
-        {groupEntries.map((entry) => <Stack component="li" key={entry.term} direction="row" alignItems="baseline" gap={1}
-          sx={{ py: 0.5, px: 0.5, flexWrap: 'wrap', borderBottom: 1, borderColor: 'divider' }}>
-          <Typography variant="body2" dir="auto" sx={{ minWidth: 0, overflowWrap: 'anywhere', flex: '1 1 8rem' }}>{entry.term}</Typography>
-          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '100%', alignItems: 'center' }}>
+      <ul>
+        {groupEntries.map((entry) => <li key={entry.term}>
+          <span className="book-index-term" dir="auto">{entry.term}</span>
+          <div className="book-index-links">
             {entry.pages.map((page) => {
               const destination = firstPdfPage === null ? null : page + firstPdfPage - 1;
               const label = destination === null ? null : t(RSC.VIEWER_INDEX_TARGET_LABEL, { pdf: destination, book: page });
-              return <Button key={page} size="small" variant="outlined" disabled={disabled || destination === null || destination > pageCount}
-                title={label ?? undefined} aria-label={label ?? undefined} onClick={() => { if (destination !== null) onPage(destination); }}
-                sx={{ minWidth: 36, px: 0.75, py: 0.125, fontVariantNumeric: 'tabular-nums' }}>
+              return <button className="book-index-page" key={page} type="button" disabled={disabled || destination === null || destination > pageCount}
+                title={label ?? undefined} aria-label={label ?? undefined} onClick={() => { if (destination !== null) onPage(destination); }}>
                 {destination ?? page}
-              </Button>;
+              </button>;
             })}
-            {onEdit && <IconButton size="small" disabled={disabled} title={t('edit')} aria-label={t('edit')} onClick={() => onEdit(entry)}>
+            {onEdit && <button className="book-index-edit" type="button" disabled={disabled} title={t('edit')} aria-label={t('edit')} onClick={() => onEdit(entry)}>
               <EditOutlinedIcon fontSize="small" />
-            </IconButton>}
-          </Box>
-        </Stack>)}
-      </Box>
+            </button>}
+          </div>
+        </li>)}
+      </ul>
     </Box>)}
-  </>;
+  </Box>;
 });

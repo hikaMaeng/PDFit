@@ -155,7 +155,9 @@ try {
   const largeIndex = {
     firstPdfPage: 1,
     entries: [
-      ...labels.map((label) => ({ term: `${label} index term`, pages: [1] })),
+      ...labels.map((label) => label === 'z'
+        ? { term: `z ${'multi-line keyword '.repeat(8).trim()}`, pages: [1, 2, 3, 4, 5, 6, 7, 8] }
+        : { term: `${label} index term`, pages: [1] }),
       ...Array.from({ length: 120 }, (_, index) => ({ term: `가중치 ${index}`, pages: [1] })),
       { term: '까다로운 항목', pages: [2] },
       { term: 'Álgebra', pages: [3] },
@@ -205,6 +207,9 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await checkJump('z');
   await page.screenshot({ path: join(output, 'index-jump-mobile.png') });
+  await popup.getByRole('region', { name: 'z', exact: true })
+    .getByRole('button', { name: 'PDF 8쪽 (책 8쪽)', exact: true }).click();
+  await pageIs(8);
   assert.deepEqual(pageErrors, []);
   record('fixed 8px section buttons on desktop and mobile, keyboard jump, search-aware targets and all 163 entries in view and edit');
 } catch (error) {
