@@ -15,33 +15,45 @@ function requireFile(stat: BigIntStats): void {
   if (!stat.isFile()) throw new PdfPageEditError('missing');
 }
 
-export async function localPdfStat(volume: LibraryVolumeGuard, source: string): Promise<BigIntStats> {
-  const stat = await volume.run(async () => {
-    if (!(await lstat(path.dirname(source))).isDirectory()) throw new PdfPageEditError('missing');
-    return lstat(source, { bigint: true });
-  }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw new PdfPageEditError('missing');
+async function openRegularPdf(source: string) {
+  if (!(await lstat(path.dirname(source))).isDirectory()) throw new PdfPageEditError('missing');
+  requireFile(await lstat(source, { bigint: true }));
+  const handle = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    // Opening the file refreshes CIFS attributes that lstat can still return from its cache.
+    const stat = await handle.stat({ bigint: true });
+    requireFile(stat);
+    return { handle, stat };
+  } catch (error) {
+    await handle.close();
     throw error;
-  });
-  requireFile(stat);
+  }
+}
+
+async function openedPdfStat(source: string) {
+  const { handle, stat } = await openRegularPdf(source);
+  await handle.close();
   return stat;
 }
 
+function mapLocalError(error: NodeJS.ErrnoException): never {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'ELOOP') throw new PdfPageEditError('missing');
+  throw error;
+}
+
+export function localPdfStat(volume: LibraryVolumeGuard, source: string): Promise<BigIntStats> {
+  return volume.run(() => openedPdfStat(source)).catch(mapLocalError);
+}
+
 export async function openLocalPdfVersion(volume: LibraryVolumeGuard, source: string, expected: string) {
-  const stat = await localPdfStat(volume, source);
-  if (localPdfRevision(stat) !== expected) throw new PdfPageEditError('conflict');
-  let opening: Promise<Awaited<ReturnType<typeof open>>> | undefined;
+  let opening: ReturnType<typeof openRegularPdf> | undefined;
   try {
-    return await volume.run(async () => {
-      const handle = await (opening = open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)));
-      const opened = await handle.stat({ bigint: true });
-      requireFile(opened);
-      if (localPdfRevision(opened) !== expected) throw new PdfPageEditError('conflict');
-      return { handle, stat: opened };
-    });
+    const opened = await volume.run(() => opening = openRegularPdf(source));
+    if (localPdfRevision(opened.stat) !== expected) throw new PdfPageEditError('conflict');
+    return opened;
   } catch (error) {
-    void opening?.then((handle) => handle.close()).catch(() => undefined);
-    throw error;
+    void opening?.then(({ handle }) => handle.close()).catch(() => undefined);
+    return mapLocalError(error as NodeJS.ErrnoException);
   }
 }
 
@@ -78,15 +90,16 @@ export async function replaceLocalPdf<T>(volume: LibraryVolumeGuard, source: str
       } finally {
         await handle.close();
       }
-      const oldTime = Number(original.mtimeNs) / 1e6;
-      const freshTime = new Date(Math.max(Date.now(), Math.ceil(oldTime) + 2));
-      await utimes(staged, freshTime, freshTime);
-      const recorded = await lstat(staged, { bigint: true });
+      let recorded = await openedPdfStat(staged);
       if (recorded.mtimeMs <= original.mtimeMs) {
-        const coarseTime = new Date(Math.max(Date.now(), Math.ceil(oldTime) + 2000));
-        await utimes(staged, coarseTime, coarseTime);
+        // Some SMB servers round file times to whole seconds. Advance the staged
+        // time only when the storage server reports the old cache generation.
+        const distinctTime = new Date(Math.max(Date.now(), Number(original.mtimeMs) + 2000));
+        await utimes(staged, distinctTime, distinctTime);
+        recorded = await openedPdfStat(staged);
+        if (recorded.mtimeMs <= original.mtimeMs) throw new Error('Could not advance the PDF modification time.');
       }
-      return lstat(staged, { bigint: true });
+      return recorded;
     })());
     return await persist(original, path.basename(staged), async () => {
       if (localPdfRevision(await localPdfStat(volume, source)) !== expected) throw new PdfPageEditError('conflict');
