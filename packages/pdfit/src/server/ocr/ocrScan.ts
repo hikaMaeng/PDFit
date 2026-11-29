@@ -25,6 +25,15 @@ interface ScanOptions {
   log(message: string): void;
 }
 
+interface PageAttempt {
+  page: number;
+  attempt: number;
+}
+
+interface PageRetry extends PageAttempt {
+  readyAt: number;
+}
+
 interface ScanState {
   key: string;
   folder: string;
@@ -34,6 +43,8 @@ interface ScanState {
   sourceCheck?: Promise<void>;
   preparing: boolean;
   nextPage: number;
+  retries: PageRetry[];
+  retryTimer?: ReturnType<typeof setTimeout>;
   startedAt: number;
   queuedPages: AbortController;
 }
@@ -42,6 +53,8 @@ export type OcrScanService = ReturnType<typeof createOcrScan>;
 export type OcrScanTrace = (phase: string, details?: Record<string, unknown>) => void;
 
 const RECENT_JOB_LIMIT = 100;
+const PAGE_ATTEMPT_LIMIT = 4;
+const PAGE_RETRY_DELAY_MS = 1_000;
 const bookKey = (folder: string, filename: string) => JSON.stringify([folder, filename]);
 const snapshot = (job: OcrScanJob) => ({ ...job, activePages: [...job.activePages], modelPages: { ...job.modelPages } });
 
@@ -87,7 +100,8 @@ export function createOcrScan(options: ScanOptions) {
 
   function finishIfIdle(state: ScanState) {
     const { job } = state;
-    if (state.preparing || job.activePages.length || ready.has(state)) return;
+    if (state.preparing || job.activePages.length || ready.has(state) || state.retries.length) return;
+    clearTimeout(state.retryTimer);
     job.status = job.status === 'stopping' ? 'failed' : job.status === 'cancelling' ? 'cancelled' : 'completed';
     log('job.finished', state, { pageCount: job.pageCount, processedPages: job.processedPages, failure: job.failure, failedPage: job.failedPage });
     running.delete(state.key);
@@ -98,21 +112,54 @@ export function createOcrScan(options: ScanOptions) {
     }
   }
 
-  function stopOnError(state: ScanState, page: number, phase: string, phaseMs: number, error: unknown) {
+  function scheduleNext(state: ScanState) {
+    if (state.job.status !== 'running') return;
+    const retry = state.retries[0];
+    const delay = retry && retry.readyAt - performance.now();
+    if (state.nextPage <= state.job.pageCount! || (delay !== undefined && delay <= 0)) {
+      ready.add(state);
+    } else if (delay !== undefined && !state.retryTimer) {
+      state.retryTimer = setTimeout(() => {
+        state.retryTimer = undefined;
+        scheduleNext(state);
+        void pump();
+      }, Math.ceil(delay));
+    }
+  }
+
+  function stopDispatch(state: ScanState) {
+    ready.delete(state);
+    state.retries.length = 0;
+    clearTimeout(state.retryTimer);
+    state.retryTimer = undefined;
+    state.queuedPages.abort();
+  }
+
+  function recordFailure(state: ScanState, page: number, phase: string, phaseMs: number, error: unknown, attempt?: number) {
     const { job } = state;
-    const stopsDispatch = job.status === 'running';
     const reason = error instanceof OcrScanError ? error.reason : 'error';
+    const jobFatal = attempt === undefined || phase === 'source-check' || phase === 'verify-source'
+      || reason === 'source-changed' || reason === 'unavailable';
+    const stopsDispatch = job.status === 'running' && jobFatal;
+    let retryScheduled = false;
+    let retryExhausted = false;
     if (stopsDispatch) {
-      ready.delete(state);
       job.status = 'stopping';
       job.failure = reason;
       job.failedPage = page;
-      state.queuedPages.abort();
+      stopDispatch(state);
+    } else if (job.status === 'running' && !jobFatal && attempt !== undefined) {
+      retryExhausted = attempt >= PAGE_ATTEMPT_LIMIT;
+      if (!retryExhausted) {
+        state.retries.push({ page, attempt: attempt + 1, readyAt: performance.now() + PAGE_RETRY_DELAY_MS });
+        retryScheduled = true;
+      }
     }
-    log('work.failed', state, { page, phase, phaseMs, reason, stopsDispatch, activePages: job.activePages, ...errorFields(error) });
+    log('work.failed', state, { page, attempt, phase, phaseMs, reason, stopsDispatch, retryScheduled, retryExhausted, activePages: job.activePages, ...errorFields(error) });
+    return retryScheduled;
   }
 
-  async function runPage(state: ScanState, document: OcrDocument, page: number) {
+  async function runPage(state: ScanState, document: OcrDocument, { page, attempt }: PageAttempt) {
     const { job } = state;
     const started = performance.now();
     let phase = 'source-check';
@@ -123,7 +170,7 @@ export function createOcrScan(options: ScanOptions) {
       else if (next === 'vision-request') job.modelPages[page] = 'running';
       else if (next === 'persist-queued') delete job.modelPages[page];
       const now = performance.now();
-      log('page.phase', state, { page, phase: next, previousPhase: phase, previousPhaseMs: Math.round(now - phaseStarted), ...details });
+      log('page.phase', state, { page, attempt, phase: next, previousPhase: phase, previousPhaseMs: Math.round(now - phaseStarted), ...details });
       phase = next;
       phaseStarted = now;
     };
@@ -138,13 +185,14 @@ export function createOcrScan(options: ScanOptions) {
       outcome = indexed.length ? 'already-indexed' : 'processed';
     } catch (error) {
       if (error === state.queuedPages.signal.reason && state.queuedPages.signal.aborted) return;
-      outcome = 'failed';
-      stopOnError(state, page, phase, Math.round(performance.now() - phaseStarted), error);
+      const retryScheduled = recordFailure(state, page, phase, Math.round(performance.now() - phaseStarted), error, attempt);
+      outcome = retryScheduled ? 'retry-queued' : 'failed';
     } finally {
       delete job.modelPages[page];
       job.activePages.splice(job.activePages.indexOf(page), 1);
       active -= 1;
-      log('page.finished', state, { page, outcome, phase, phaseMs: Math.round(performance.now() - phaseStarted), pageMs: Math.round(performance.now() - started), active });
+      log('page.finished', state, { page, attempt, outcome, phase, phaseMs: Math.round(performance.now() - phaseStarted), pageMs: Math.round(performance.now() - started), active });
+      scheduleNext(state);
       finishIfIdle(state);
       void pump();
     }
@@ -165,12 +213,14 @@ export function createOcrScan(options: ScanOptions) {
         if (!state) break;
         const { job } = state;
         ready.delete(state);
-        const page = state.nextPage++;
-        if (state.nextPage <= job.pageCount!) ready.add(state);
-        job.activePages.push(page);
+        // First attempts precede all retries for this document. Retries take the
+        // same global slot as fresh pages when their delay has passed.
+        const work = state.nextPage <= job.pageCount! ? { page: state.nextPage++, attempt: 1 } : state.retries.shift()!;
+        scheduleNext(state);
+        job.activePages.push(work.page);
         active += 1;
-        log('page.dispatched', state, { page, phase: 'source-check', active, concurrency });
-        void runPage(state, state.document!, page);
+        log('page.dispatched', state, { page: work.page, attempt: work.attempt, phase: 'source-check', active, concurrency });
+        void runPage(state, state.document!, work);
       }
     } finally {
       pumping = false;
@@ -192,9 +242,9 @@ export function createOcrScan(options: ScanOptions) {
       if (job.startPage > job.pageCount) throw new Error(`Start page is outside 1..${job.pageCount}.`);
       state.document = document;
       log('job.ready', state, { pageCount: job.pageCount });
-      ready.add(state);
+      scheduleNext(state);
     } catch (error) {
-      stopOnError(state, job.startPage, phase, Math.round(performance.now() - phaseStarted), error);
+      recordFailure(state, job.startPage, phase, Math.round(performance.now() - phaseStarted), error);
     } finally {
       state.preparing = false;
       finishIfIdle(state);
@@ -217,7 +267,7 @@ export function createOcrScan(options: ScanOptions) {
       const job: ScanState['job'] = {
         id: randomUUID(), status: 'running', startPage, pageCount: null, activePages: [], modelPages: {}, processedPages: 0,
       };
-      const state = { key, folder, filename, job, document: null, preparing: true, nextPage: startPage, startedAt: performance.now(), queuedPages: new AbortController() };
+      const state: ScanState = { key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [], startedAt: performance.now(), queuedPages: new AbortController() };
       recent.delete(key);
       running.set(key, state);
       log('job.started', state, { folder, filename, startPage, phase: 'resolve-document' });
@@ -228,8 +278,7 @@ export function createOcrScan(options: ScanOptions) {
       const state = running.get(bookKey(folder, filename));
       if (state?.job.id === id && state.job.status === 'running') {
         state.job.status = 'cancelling';
-        ready.delete(state);
-        state.queuedPages.abort();
+        stopDispatch(state);
         log('job.cancelling', state, { activePages: state.job.activePages });
         finishIfIdle(state);
       }

@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import { buildPdf } from './fixtures/pdfFixture.mjs';
 import pageTextTask, { joinTextItems, meaningfulLength } from '../dist/server/ocr/pdfPageTextTask.worker.js';
+import { createOcrScan } from '../dist/server/ocr/ocrScan.js';
 import { createOcrService, pageOcrCacheName } from '../dist/server/ocr/ocrService.js';
 import { cleanOcrOutput } from '../dist/server/ocr/visionOcr.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
@@ -230,10 +231,10 @@ test('twenty admitted scan pages share a fresh volume check and distinguish a bu
   }
 });
 
-test('document scan overlaps vision calls and serializes the result listener even when a DB write fails', async () => {
+test('document scan serializes index writes and retries a failed write from cache', async () => {
   const { base } = await fixture();
   const sourcePath = path.join(base, 'scan.pdf');
-  await fs.writeFile(sourcePath, buildPdf({ labels: ['', '', 'Do not dispatch'] }));
+  await fs.writeFile(sourcePath, buildPdf({ labels: ['', '', 'Later page'] }));
   const visionCalls = [];
   const logs = [];
   const allowFirstSave = Promise.withResolvers();
@@ -291,34 +292,41 @@ test('document scan overlaps vision calls and serializes the result listener eve
     await delay(40);
     assert.deepEqual(saves, [failedIndex], 'the second completed result waits for the single DB writer');
     allowFirstSave.resolve();
-    await waitFor(() => service.scan.get('A', 'scan.pdf').status === 'failed');
-    assert.deepEqual(saves, [failedIndex, 1 - failedIndex]);
-    assert.deepEqual([...stored], [1 - failedIndex]);
+    await waitFor(() => service.scan.get('A', 'scan.pdf').status === 'completed');
+    assert.deepEqual(saves.slice(0, 2), [failedIndex, 1 - failedIndex]);
+    assert.equal(saves.filter((index) => index === failedIndex).length, 2);
+    assert.deepEqual([...stored].sort(), [0, 1, 2]);
     assert.equal(maxSaves, 1);
-    assert.equal(service.scan.get('A', 'scan.pdf').failedPage, failedIndex + 1);
-    assert.ok(submitted.every(({ payload }) => payload.pageIndex !== 2));
+    assert.equal(service.scan.get('A', 'scan.pdf').processedPages, 3);
+    assert.equal(visionCalls.length, 2);
+    assert.equal(submitted.filter(({ payload }) => payload.pageIndex === failedIndex).length, 1);
     const cached = await service.getCachedPage('A', 'scan.pdf', 1 - failedIndex);
     assert.equal(cached?.text, 'Scanned fixture text');
     assert.equal(cached?.source, 'vision');
     const events = logs.filter((line) => line.startsWith('scan ')).map((line) => JSON.parse(line.slice(5)));
     assert.ok(events.every((event) => event.jobId === id));
     const failure = events.find(({ event }) => event === 'work.failed');
-    assert.deepEqual([failure.phase, failure.page, failure.stopsDispatch], ['index-write', failedIndex + 1, true]);
-    assert.equal(events.at(-1).status, 'failed');
+    assert.deepEqual([failure.phase, failure.page, failure.stopsDispatch, failure.retryScheduled], ['index-write', failedIndex + 1, false, true]);
+    assert.deepEqual(events.filter(({ event }) => event === 'page.dispatched').map(({ page }) => page), [1, 2, 3, failedIndex + 1]);
+    assert.equal(events.at(-1).status, 'completed');
   } finally {
     allowFirstSave.resolve();
     for (const deliver of visionCalls) deliver(response());
+    const pending = service.scan.get('A', 'scan.pdf');
+    if (pending?.status === 'running') service.scan.cancel('A', 'scan.pdf', pending.id);
     await waitFor(() => service.scan.get('A', 'scan.pdf')?.activePages.length === 0);
     await fs.rm(base, { recursive: true, force: true });
   }
 });
 
-test('scan logs distinguish parallel vision deadlines from queue wait and correlate the stop and drain', async () => {
+test('scan retries vision deadlines three times behind fresh pages and keeps exhausted pages out of the result', async () => {
   const { base } = await fixture();
   const sourcePath = path.join(base, 'scan.pdf');
-  await fs.writeFile(sourcePath, buildPdf({ labels: ['', '', 'Do not dispatch'] }));
+  await fs.writeFile(sourcePath, buildPdf({ labels: ['', '', 'Later page'] }));
   const requests = [];
   const events = [];
+  const stored = new Set();
+  const timeout = () => new DOMException('unlogged upstream details', 'TimeoutError');
   let service;
   const { submit } = inlineScheduler(() => service);
   service = createOcrService({
@@ -328,6 +336,16 @@ test('scan logs distinguish parallel vision deadlines from queue wait and correl
     cacheRoot: path.join(base, 'ocr'),
     resolveVisionServer: async () => ({ ...visionServer, baseUrl: 'http://user:secret@ai.test/private?key=secret', ocrConcurrency: 2 }),
     request: async () => {
+      const { page, attempt } = events.at(-1);
+      if (page === 1 && attempt === 2) {
+        return new Response('data: {"error":{"message":"unlogged upstream details"}}\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
+      if (attempt > 1) {
+        if (page === 1) throw timeout();
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'Recovered text' } }] }));
+      }
       const request = Promise.withResolvers();
       requests.push(request);
       return request.promise;
@@ -335,41 +353,99 @@ test('scan logs distinguish parallel vision deadlines from queue wait and correl
     log: (line) => {
       if (line.startsWith('scan ')) events.push(JSON.parse(line.slice(5)));
     },
-    pageSearchIndex: { listBooks: async () => [], listPages: async () => [], save: async () => {} },
+    pageSearchIndex: {
+      listBooks: async () => [],
+      listPages: async (_folder, _filename, _stamp, pageIndex) => [...stored].filter((page) => pageIndex === undefined || page === pageIndex),
+      async save(_folder, _filename, _stamp, pageIndex) { stored.add(pageIndex); },
+    },
   });
   const waitFor = async (condition) => {
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + 8_000;
     while (!condition()) {
       assert.ok(Date.now() < deadline, 'Timed out waiting for scan diagnostics');
       await delay(10);
     }
   };
-  const timeout = () => new DOMException('unlogged upstream details', 'TimeoutError');
   try {
     const { id } = service.scan.start('A', 'scan.pdf', 1);
     await waitFor(() => requests.length === 2);
-    requests[0].reject(timeout());
-    await waitFor(() => service.scan.get('A', 'scan.pdf').status === 'stopping');
-    requests[1].reject(timeout());
-    await waitFor(() => service.scan.get('A', 'scan.pdf').status === 'failed');
+    for (const request of requests) request.reject(timeout());
+    await waitFor(() => service.scan.get('A', 'scan.pdf').status === 'completed');
+    const job = service.scan.get('A', 'scan.pdf');
+    assert.equal(job.processedPages, 2);
+    assert.equal(job.failedPage, undefined);
+    assert.equal(job.failure, undefined);
+    assert.deepEqual([...stored].sort(), [1, 2]);
 
     assert.ok(events.every((event) => event.jobId === id));
-    assert.deepEqual(events.filter(({ event }) => event === 'page.dispatched').map(({ page }) => page), [1, 2]);
+    const dispatched = events.filter(({ event }) => event === 'page.dispatched');
+    assert.deepEqual(dispatched.slice(0, 3).map(({ page, attempt }) => [page, attempt]), [[1, 1], [2, 1], [3, 1]]);
+    assert.deepEqual(dispatched.filter(({ page }) => page === 1).map(({ attempt }) => attempt), [1, 2, 3, 4]);
+    assert.deepEqual(dispatched.filter(({ page }) => page === 2).map(({ attempt }) => attempt), [1, 2]);
+    assert.ok(dispatched.every(({ active, concurrency }) => active <= concurrency));
     const started = events.filter(({ event, phase }) => event === 'page.phase' && phase === 'vision-request');
-    assert.equal(started.length, 2);
+    assert.equal(started.length, 6);
     assert.ok(started.every(({ endpoint, timeoutMs, previousPhase }) => endpoint === 'http://ai.test' && timeoutMs === 5_000 && previousPhase === 'vision-queued'));
-    assert.deepEqual(started.map(({ visionActive }) => visionActive), [1, 2]);
+    assert.deepEqual(started.slice(0, 2).map(({ visionActive }) => visionActive), [1, 2]);
     const failures = events.filter(({ event }) => event === 'work.failed');
-    assert.deepEqual(failures.map(({ phase, errorName, stopsDispatch }) => [phase, errorName, stopsDispatch]), [
-      ['vision-request', 'TimeoutError', true], ['vision-request', 'TimeoutError', false],
+    assert.equal(failures.length, 5);
+    const streamFailure = failures.find(({ page, attempt }) => page === 1 && attempt === 2);
+    assert.deepEqual([streamFailure.phase, streamFailure.errorName], ['vision-response', 'Error']);
+    assert.ok(failures.filter((failure) => failure !== streamFailure).every(({ phase, errorName }) => phase === 'vision-request' && errorName === 'TimeoutError'));
+    assert.ok(failures.every(({ stopsDispatch }) => !stopsDispatch));
+    assert.deepEqual(failures.filter(({ page }) => page === 1).map(({ attempt, retryScheduled, retryExhausted }) => [attempt, retryScheduled, retryExhausted]), [
+      [1, true, false], [2, true, false], [3, true, false], [4, false, true],
     ]);
+    const firstFailure = failures.find(({ page, attempt }) => page === 1 && attempt === 1);
+    const firstRetry = dispatched.find(({ page, attempt }) => page === 1 && attempt === 2);
+    assert.ok(firstRetry.elapsedMs - firstFailure.elapsedMs >= 900);
     assert.equal(events.at(-1).event, 'job.finished');
-    assert.equal(events.at(-1).failedPage, failures[0].page);
+    assert.equal(events.at(-1).status, 'completed');
     assert.doesNotMatch(JSON.stringify(events), /secret|unlogged upstream details/);
   } finally {
     for (const request of requests) request.reject(timeout());
+    const pending = service.scan.get('A', 'scan.pdf');
+    if (pending?.status === 'running') service.scan.cancel('A', 'scan.pdf', pending.id);
+    await waitFor(() => service.scan.get('A', 'scan.pdf')?.activePages.length === 0);
     await fs.rm(base, { recursive: true, force: true });
   }
+});
+
+test('cancelling a document scan drops its delayed retry without blocking another book', async () => {
+  const retryQueued = Promise.withResolvers();
+  const otherFinished = Promise.withResolvers();
+  const calls = [];
+  let firstId;
+  let otherId;
+  const scan = createOcrScan({
+    resolveDocument: async (folder, filename) => ({ folder, filename, sourcePath: filename, stamp: '1-1', cacheStamp: '1-1' }),
+    assertCurrent: async () => {},
+    prepare: async () => 1,
+    listIndexedPages: async () => [],
+    async recognizePage({ filename }, _pageIndex, trace) {
+      trace('page-text');
+      calls.push(filename);
+      if (filename === 'first.pdf') throw new Error('Page render failed');
+    },
+    concurrency: async () => 1,
+    log(line) {
+      const event = JSON.parse(line.slice(5));
+      if (event.jobId === firstId && event.retryScheduled) retryQueued.resolve();
+      if (event.jobId === otherId && event.event === 'job.finished') otherFinished.resolve();
+    },
+  });
+  firstId = scan.start('A', 'first.pdf', 1).id;
+  await retryQueued.promise;
+  assert.equal(scan.get('A', 'first.pdf').status, 'running');
+  assert.deepEqual(scan.get('A', 'first.pdf').activePages, []);
+  assert.equal(scan.cancel('A', 'first.pdf', firstId).status, 'cancelled');
+
+  otherId = scan.start('A', 'other.pdf', 1).id;
+  await otherFinished.promise;
+  assert.equal(scan.get('A', 'other.pdf').status, 'completed');
+  await delay(1_050);
+  assert.deepEqual(calls, ['first.pdf', 'other.pdf']);
+  assert.equal(scan.get('A', 'first.pdf').processedPages, 0);
 });
 
 test('a waited-for page task is part of every plan, so a periodic plan cannot drop it', async () => {

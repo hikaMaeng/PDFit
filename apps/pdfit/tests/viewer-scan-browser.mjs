@@ -10,7 +10,7 @@ import { buildPdf } from '../../../packages/pdfit/tests/fixtures/pdfFixture.mjs'
 const fixtures = {
   'Mixed.pdf': ['Outside start', 'Seed text', '', '', 'Tail text'],
   'Other.pdf': ['', '', '', 'Finish text'],
-  'Failure.pdf': ['', '', 'Blocked tail'],
+  'Failure.pdf': ['', '', '', 'Embedded tail text'],
   'Priority.pdf': ['', '', 'Second book tail'],
   'Parallel.pdf': Array.from({ length: 40 }, (_, index) => `Page ${index + 1}`),
 };
@@ -333,38 +333,60 @@ async function verifyScan() {
     await shot(mixed, 'page-status.png');
     await button(complete, '닫기').click();
 
+    await api(`${settingsUrl}/${activeServerId}`, 'PATCH', { ocrConcurrency: 1 });
     const failure = await viewer(context, 'Failure.pdf');
+    const firstAttempt = outstanding.length;
     await start(failure, 1);
-    await calls(5);
-    outstanding[3].respond(502);
-    const stopped = await waitJob('Failure.pdf', (value) => value.status === 'stopping');
-    assert.equal(stopped.activePages.length, 1);
-    outstanding[4].respond();
-    const failed = await waitJob('Failure.pdf', (value) => value.status === 'failed');
-    assert.equal(failed.failedPage, stopped.failedPage);
-    const retained = await pages('Failure.pdf');
-    assert.equal(retained.length, 1);
-    assert.equal(retained[0], stopped.activePages[0] - 1);
-    await expectCoverage(failure, 33);
+    const expectedAttempts = [
+      { page: 1, status: 502 },
+      { page: 2, status: 502 },
+      { page: 3, status: 200 },
+      { page: 1, status: 502 },
+      { page: 2, status: 200 },
+      { page: 1, status: 502 },
+      { page: 1, status: 502 },
+    ];
+    for (const [index, { page, status }] of expectedAttempts.entries()) {
+      await calls(firstAttempt + index + 1);
+      const attempting = await job('Failure.pdf');
+      assert.equal(attempting.status, 'running');
+      assert.deepEqual(attempting.activePages, [page], `Page at vision attempt ${index + 1}`);
+      assert.equal(attempting.failure, undefined);
+      if (index === 3) {
+        assert.deepEqual(await pages('Failure.pdf'), [2, 3], 'Both later pages were saved before the first retry.');
+      }
+      outstanding[firstAttempt + index].respond(status);
+    }
+    const partial = await waitJob('Failure.pdf', (value) => value.status === 'completed');
+    assert.equal(partial.processedPages, 3);
+    assert.equal(partial.failedPage, undefined);
+    assert.equal(partial.failure, undefined);
+    assert.deepEqual(await pages('Failure.pdf'), [1, 2, 3]);
+    assert.equal(outstanding.length, firstAttempt + expectedAttempts.length, 'Page 1 exhausted all four attempts.');
+    await expectCoverage(failure, 75);
     await button(failure, '스캔 상태').click();
     const failureDialog = failure.getByRole('dialog', { name: '스캔 상태', exact: true });
-    await failureDialog.getByText(`${failed.failedPage}페이지에서 스캔이 중단됐습니다.`).waitFor();
-    await shot(failure, 'scan-error.png');
+    await button(failureDialog, '1페이지, 저장된 텍스트 없음').waitFor();
+    await button(failureDialog, '2페이지, 텍스트 저장됨').waitFor();
+    assert.equal(await failureDialog.getByText(/스캔이 중단됐습니다/).count(), 0);
+    await shot(failure, 'scan-retry-exhausted.png');
     await button(failureDialog, '닫기').click();
 
-    await api(`${settingsUrl}/${activeServerId}`, 'PATCH', { ocrConcurrency: 1 });
+    const resumeAttempt = outstanding.length;
     await start(failure, 1);
-    await calls(6);
-    const resumed = await waitJob('Failure.pdf', (value) => value.id !== failed.id && value.activePages.length === 1);
-    assert.deepEqual(resumed.activePages, [failed.failedPage]);
-    assert.equal((await api('/api/ocr/scan/cancel', 'POST', { folder: 'Scan', filename: 'Failure.pdf', id: failed.id })).job.status, 'running');
-    outstanding[5].respond();
-    await waitJob('Failure.pdf', (value) => value.id === resumed.id && value.status === 'completed');
-    assert.deepEqual(await pages('Failure.pdf'), [0, 1, 2]);
+    await calls(resumeAttempt + 1);
+    const resumed = await waitJob('Failure.pdf', (value) => value.id !== partial.id && value.activePages.length === 1);
+    assert.deepEqual(resumed.activePages, [1]);
+    assert.equal((await api('/api/ocr/scan/cancel', 'POST', { folder: 'Scan', filename: 'Failure.pdf', id: partial.id })).job.status, 'running');
+    outstanding[resumeAttempt].respond();
+    const full = await waitJob('Failure.pdf', (value) => value.id === resumed.id && value.status === 'completed');
+    assert.equal(full.processedPages, 4);
+    assert.deepEqual(await pages('Failure.pdf'), [0, 1, 2, 3]);
     await expectCoverage(failure, 100);
-    assert.equal(outstanding.length, 6);
+    assert.equal(outstanding.length, resumeAttempt + 1);
     assert.ok(outstanding.every(({ model, image }) => model === 'vision-fixture' && image));
-    steps.push('Vision failure stopped dispatch; one saved page was skipped on retry; stale cancel left the new job running');
+    steps.push('Failed vision pages went to the back of the queue while later pages finished; page 2 recovered and page 1 remained unsaved after four attempts');
+    steps.push('A new scan skipped three indexed pages and saved the remaining page; stale cancel left the new job running');
 
     const failedStatus = await context.newPage();
     failedStatus.on('pageerror', (error) => pageErrors.push(`scan status failed: ${error.message}`));
@@ -398,7 +420,7 @@ async function verifyScan() {
     await mixed.getByRole('toolbar').screenshot({ path: path.join(output, 'scan-toolbar-mobile.png') });
     assert.deepEqual(pageErrors, []);
     steps.push('Scan status put both legend labels and the X on the title row at 1280px and 320px, used 10px page numbers, and restored focus on close; the 320px toolbar fit');
-    steps.push('Small whole-document coverage appears beside Scan before the start page and updates from saved pages at idle, during scans, after cancellation or failure, and at completion');
+    steps.push('Small whole-document coverage appears beside Scan before the start page and updates from saved pages at idle, during scans, after cancellation, and at completion');
 
     const parallel = await context.newPage();
     parallel.on('pageerror', (error) => pageErrors.push(`Parallel.pdf: ${error.message}`));
