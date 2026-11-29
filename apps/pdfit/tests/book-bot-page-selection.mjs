@@ -67,7 +67,10 @@ sql(`
 
 const calls = [];
 const queryInputs = [];
+const otherViewerUrl = '/viewer/Scan/Other.pdf?page=1';
+const otherCitation = `[Other.pdf p. 1](${otherViewerUrl})`;
 let holdBrowserStages = false;
+let browserUsesBareCitation = false;
 const browserPlan = Promise.withResolvers();
 const browserFirstDelta = Promise.withResolvers();
 const browserFinalDelta = Promise.withResolvers();
@@ -115,7 +118,17 @@ const upstream = createServer(async (req, res) => {
     if (last.role === 'user') return call('list_related_books', {}, 'related');
     if (last.tool_call_id === 'related') return call('search_library_book', { book: 'Parallel', query: 'Relevant semantic marker' }, 'ambiguous');
     if (last.tool_call_id === 'ambiguous') return call('search_library_book', { book: 'Other', folder: 'Scan', query: 'Relevant semantic marker' }, 'other');
-    res.end(emit('Compare with [Other, page 1](/viewer/Scan/Other.pdf?page=1).') + done);
+    const answer = browserUsesBareCitation ? [
+      'SYNTHETIC OCR MARKER & OTHER.PDF PAGE 1',
+      '',
+      '- Parallel appears at [PDF p. 1].',
+      `- Other.pdf (Scan). Its text at [PDF p. 1] is listed at ${otherViewerUrl}.`,
+      `- Keep [the existing citation](${otherViewerUrl}) and \`${otherViewerUrl}\`.`,
+      '- Unretrieved path stays plain /viewer/Foreign/Parallel.pdf?page=1.',
+      `- Compare Parallel [PDF p. 1] against Other.pdf using ${otherViewerUrl}.`,
+    ].join('\n') : `Compare with [Other, page 1](${otherViewerUrl}).`;
+    const title = messages[0].content.includes('Start with exactly one line') ? 'TITLE: Other.pdf page 1\n' : '';
+    res.end(emit(title + answer) + done);
     return;
   }
   if (question === 'Simulate tool markup') {
@@ -210,7 +223,9 @@ try {
   assert.equal(calls[2].messages.length, 2);
   assert.equal(queryInputs.length, 1);
 
-  assert.equal((await postTurn({ turnId: randomUUID(), revision: 2, question: 'Continue explaining the design.' })).at(-1).revision, 3);
+  const otherSaved = (await postTurn({ turnId: randomUUID(), revision: 2, question: 'Continue explaining the design.' })).at(-1);
+  assert.equal(otherSaved.revision, 3);
+  assert.equal(otherSaved.turn.answer, `Compare with [Other, page 1](${otherViewerUrl}).`);
   assert.deepEqual(calls[3].context.history.turns.map(({ question }) => question), ['What have we discussed?']);
   const related = JSON.parse(calls[4].messages.at(-1).content);
   assert.deepEqual(related.books.map(({ folder, filename, sharedTags }) => ({ folder, filename, sharedTags })), [
@@ -223,7 +238,7 @@ try {
   const other = JSON.parse(calls[6].messages.at(-1).content);
   assert.deepEqual(other.book, { folder: 'Scan', filename: 'Other.pdf', title: 'Other' });
   assert.deepEqual(other.matches, [{ scope: 'page-ocr', page: 1, text: 'FOREIGN stronger vector',
-    viewerUrl: '/viewer/Scan/Other.pdf?page=1' }]);
+    viewerUrl: otherViewerUrl, citation: otherCitation }]);
   assert.deepEqual(JSON.parse(sql(`SELECT turns->2->'addedPages' FROM book_bot_sessions WHERE id='${sessionId}';`)), []);
   assert.equal(queryInputs.length, 2);
   assert.equal(calls.length, 7);
@@ -281,12 +296,33 @@ try {
     assert.equal(calls.length, 9);
     assert.equal(queryInputs.length, 3);
     holdBrowserStages = false;
+    browserUsesBareCitation = true;
     await dialog.getByRole('textbox', { name: '질문' }).fill('Continue explaining the design.');
     await dialog.getByRole('button', { name: '질문 보내기' }).click();
-    const relatedLink = dialog.getByRole('link', { name: 'Other, page 1' });
+    const chatLog = dialog.getByRole('log');
+    const relatedLink = chatLog.getByRole('link', { name: 'Other.pdf p. 1', exact: true }).first();
+    const namedLink = chatLog.getByRole('link', { name: 'OTHER.PDF PAGE 1', exact: true });
     await relatedLink.waitFor();
-    assert.equal(await relatedLink.getAttribute('href'), '/viewer/Scan/Other.pdf?page=1');
+    assert.equal(await relatedLink.getAttribute('href'), otherViewerUrl);
+    assert.equal(await namedLink.getAttribute('href'), otherViewerUrl);
+    assert.equal(await chatLog.getByRole('link', { name: 'PDF PAGE 1', exact: true }).count(), 0);
+    assert.equal(await chatLog.getByRole('link', { name: 'Other.pdf p. 1', exact: true }).count(), 3);
+    assert.equal(await chatLog.getByRole('link', { name: '[PDF p. 1]', exact: true }).count(), 2);
+    assert.equal(await chatLog.getByRole('link', { name: 'the existing citation', exact: true }).getAttribute('href'), otherViewerUrl);
+    await chatLog.getByText(otherViewerUrl, { exact: true }).waitFor();
+    assert.equal(await chatLog.getByRole('link', { name: /Foreign\/Parallel\.pdf/ }).count(), 0);
+    await chatLog.getByRole('status').waitFor({ state: 'hidden' });
+    const saved = JSON.parse(await send('/api/book-bot/sessions?' + bookQuery + '&id=latest')).session.turns.at(-1).answer;
+    assert.ok(saved.startsWith(`SYNTHETIC OCR MARKER & [OTHER.PDF PAGE 1](${otherViewerUrl})`));
+    assert.ok(saved.includes(`Its text at ${otherCitation} is listed at ${otherCitation}.`));
+    assert.ok(saved.includes(`Compare Parallel [PDF p. 1] against Other.pdf using ${otherCitation}.`));
+    await page.reload();
+    await page.getByRole('button', { name: 'Bot', exact: true }).click();
+    await namedLink.waitFor();
+    assert.equal(await relatedLink.getAttribute('href'), otherViewerUrl);
+    assert.equal(await namedLink.getAttribute('href'), otherViewerUrl);
     await page.screenshot({ path: path.join(output, 'other-book-citation.png') });
+    await Promise.all([page.waitForURL(origin + otherViewerUrl), namedLink.click()]);
     assert.deepEqual(pageErrors, []);
   } finally {
     browserPlan.resolve();
@@ -297,11 +333,17 @@ try {
   assert.deepEqual(badEvents.filter(({ type }) => type !== 'progress'), [{ type: 'error', status: 502 }]);
   assert.equal(JSON.parse(await send(sessions)).session.turns.length, 3);
   assert.equal(calls.length, 14);
-  console.log(JSON.stringify({ apiCalls: 8, browserCalls: 6, wantedPages, firstMatch: matches[0].page, foreignHits: 0, stalePageExcluded: 12,
+  const { session: titled } = JSON.parse(await send('/api/book-bot/turns?' + bookQuery, 'POST', {
+    sessionId: null, turnId: randomUUID(), revision: 0, question: 'Continue explaining the design.',
+  }));
+  assert.equal(titled.title, 'Other.pdf page 1');
+  assert.ok(titled.turns[0].answer.startsWith(`SYNTHETIC OCR MARKER & [OTHER.PDF PAGE 1](${otherViewerUrl})`));
+  assert.equal(calls.length, 18);
+  console.log(JSON.stringify({ apiCalls: 12, browserCalls: 6, wantedPages, firstMatch: matches[0].page, foreignHits: 0, stalePageExcluded: 12,
     related: related.books.map(({ title, sharedTags }) => ({ title, sharedTags })), resolvedOther: other.book.title,
     vectorQueries: queryInputs.length, restoredTurns: 3,
     phases: events.filter(({ type }) => type === 'progress').map(({ phase }) => phase), browserErrors: 0,
-    invalidReply: { leakedDeltas: 0, status: 502, saved: false, historicMarkupHidden: true } }, null, 2));
+    invalidReply: { leakedDeltas: 0, status: 502, saved: false, historicMarkupHidden: true }, relatedTitlePreserved: true }, null, 2));
 } finally {
   try {
     if (serverId) {
