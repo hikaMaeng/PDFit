@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.30] - 2026-11-29
+
+- Search the open book from the viewer. Open the matching page, clip, comment, or saved Bot conversation.
+- Jump to a letter or Korean initial in the book index. Large indexes render fewer rows at a time.
+- Retry failed OCR pages individually without rescanning pages that already finished.
+
 ## [0.4.29] - 2026-11-29
 
 - Show which step is running when building a table of contents. Keep entries available when page matching or saving fails.
