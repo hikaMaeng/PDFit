@@ -1,6 +1,6 @@
 {
   "name": "pdfit-workspace",
-  "version": "0.4.28",
+  "version": "0.4.29",
   "private": true,
   "bin": {
     "pdfit": "bin/pdfit.mjs"

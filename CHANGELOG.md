@@ -1,6 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.29] - 2026-11-29
+
+- Show which step is running when building a table of contents. Keep entries available when page matching or saving fails.
+- Build a table of contents from pasted OCR or text. Check the extracted entries and page links before saving.
+- Search the book index from the viewer and jump to an entry's page.
+- Group OCR and Scan together in the viewer toolbar.
+- Replace book covers with pasted or uploaded images.
+- Share the source file check across each batch of OCR pages.
+
+## [0.4.28] - 2026-11-29
 
 - Keep annotations and clips aligned while scrolling, panning, or resizing. Show the annotations on both pages of a spread.
 - Mount only nearby books in large libraries. A damaged server thumbnail stops after one automatic retry and offers a manual retry.
