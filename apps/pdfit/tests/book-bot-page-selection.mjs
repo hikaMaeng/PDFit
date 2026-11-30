@@ -72,6 +72,7 @@ const otherCitation = `[Other.pdf p. 1](${otherViewerUrl})`;
 let holdBrowserStages = false;
 let browserUsesBareCitation = false;
 const browserPlan = Promise.withResolvers();
+const browserToolFinish = Promise.withResolvers();
 const browserFirstDelta = Promise.withResolvers();
 const browserFinalDelta = Promise.withResolvers();
 const upstream = createServer(async (req, res) => {
@@ -79,6 +80,7 @@ const upstream = createServer(async (req, res) => {
   for await (const chunk of req) data.push(chunk);
   const { messages, input, tools, tool_choice } = JSON.parse(Buffer.concat(data));
   if (req.url === '/v1/embeddings') {
+    if (holdBrowserStages && input.some((text) => text.startsWith('query: '))) await browserToolFinish.promise;
     const vectors = input.map((text, index) => {
       if (text.startsWith('query: ')) queryInputs.push(text);
       const embedding = text.includes('FOREIGN') || text.startsWith('query: ') ? [0, 1, 0, 0]
@@ -178,8 +180,8 @@ try {
   assert.deepEqual(opened.session.turns, []);
   assert.equal(calls.length, 0);
 
-  const postTurn = (data) => send('/api/book-bot/turns?' + bookQuery, 'POST', { ...data, sessionId }, 200,
-    { Accept: 'text/event-stream', 'X-PDFit-Bot-Progress': '3' }).then((stream) =>
+  const postTurn = (data, version = '4') => send('/api/book-bot/turns?' + bookQuery, 'POST', { ...data, sessionId }, 200,
+    { Accept: 'text/event-stream', 'X-PDFit-Bot-Progress': version }).then((stream) =>
     stream.split('\n').filter((line) => line.startsWith('data: ')).map((line) => JSON.parse(line.slice(6))));
 
   const first = { turnId: randomUUID(), revision: 0, question: 'Summarize chapter four' };
@@ -208,7 +210,12 @@ try {
     ['preparing', 'generating', 'loadingPages', 'generating', 'saving']);
   assert.deepEqual(events.filter(({ type }) => type === 'delta').map(({ text }) => text), ['First fragment. ', 'Second fragment.']);
   assert.equal(events.at(-1).revision, 1);
-  assert.deepEqual(Object.keys(events.at(-1).turn), ['id', 'question', 'answer']);
+  assert.deepEqual(events.filter(({ type }) => type === 'tool'), [
+    { type: 'tool', step: 1, name: 'search_current_book', status: 'running' },
+    { type: 'tool', step: 1, name: 'search_current_book', status: 'done', resultCount: 12 },
+  ]);
+  assert.deepEqual(Object.keys(events.at(-1).turn), ['id', 'question', 'answer', 'tools']);
+  assert.deepEqual(events.at(-1).turn.tools, [{ step: 1, name: 'search_current_book', status: 'done', resultCount: 12 }]);
   assert.equal((await postTurn(first)).at(-1).revision, 1);
   assert.equal(calls.length, 2);
   const firstSaved = JSON.parse(sql(`SELECT turns->0 FROM book_bot_sessions WHERE id='${sessionId}';`));
@@ -225,7 +232,10 @@ try {
   assert.equal(calls[2].messages.length, 2);
   assert.equal(queryInputs.length, 1);
 
-  const otherSaved = (await postTurn({ turnId: randomUUID(), revision: 2, question: 'Continue explaining the design.' })).at(-1);
+  const legacyEvents = await postTurn({ turnId: randomUUID(), revision: 2, question: 'Continue explaining the design.' }, '3');
+  assert.ok(legacyEvents.some(({ phase }) => phase === 'loadingPages'));
+  assert.ok(legacyEvents.every(({ type }) => type !== 'tool'));
+  const otherSaved = legacyEvents.at(-1);
   assert.equal(otherSaved.revision, 3);
   assert.equal(otherSaved.turn.answer, `Compare with [Other, page 1](${otherViewerUrl}).`);
   assert.deepEqual(calls[3].context.history.turns.map(({ question }) => question), ['What have we discussed?']);
@@ -285,16 +295,33 @@ try {
     await dialog.getByRole('status').getByText('답변을 생성하는 중…').waitFor();
     await page.screenshot({ path: path.join(output, 'deciding.png') });
     browserPlan.resolve();
+    const toolButton = dialog.getByRole('button', { name: '도구 호출 (1)', exact: true });
+    const toolList = dialog.getByRole('list', { name: '도구 호출', exact: true });
+    await toolList.getByText('실행 중', { exact: true }).waitFor();
+    assert.equal(await toolButton.getAttribute('aria-expanded'), 'true');
+    await page.screenshot({ path: path.join(output, 'tool-running.png') });
+    await toolButton.click();
+    await toolList.waitFor({ state: 'hidden' });
+    browserToolFinish.resolve();
     await browserFirstDelta.promise;
+    await toolButton.click();
+    await toolList.getByText('완료', { exact: true }).waitFor();
+    await toolList.getByText('결과 12건', { exact: true }).waitFor();
+    assert.doesNotMatch(await toolList.innerText(), /Relevant semantic marker|tool_calls/);
+    await page.screenshot({ path: path.join(output, 'tool-complete-before-answer.png') });
     await dialog.getByRole('log').getByText('First fragment.', { exact: true }).waitFor({ state: 'hidden' });
     browserFinalDelta.resolve();
     await dialog.getByRole('log').getByText('First fragment. Second fragment.', { exact: true }).waitFor();
+    assert.equal(await toolButton.getAttribute('aria-expanded'), 'true');
     assert.doesNotMatch(await dialog.getByRole('log').innerText(), /Looking up sources|tool_calls/);
     await page.screenshot({ path: path.join(output, 'final-answer.png') });
     await dialog.getByRole('textbox', { name: '질문' }).fill('');
     await page.reload();
     await page.getByRole('button', { name: 'Bot', exact: true }).click();
     await dialog.getByRole('log').getByText('First fragment. Second fragment.', { exact: true }).waitFor();
+    assert.equal(await toolButton.getAttribute('aria-expanded'), 'false');
+    await toolButton.click();
+    await toolList.getByText('결과 12건', { exact: true }).waitFor();
     assert.equal(calls.length, 9);
     assert.equal(queryInputs.length, 3);
     holdBrowserStages = false;
@@ -328,6 +355,7 @@ try {
     assert.deepEqual(pageErrors, []);
   } finally {
     browserPlan.resolve();
+    browserToolFinish.resolve();
     browserFinalDelta.resolve();
     await browser.close();
   }

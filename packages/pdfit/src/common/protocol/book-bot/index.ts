@@ -2,6 +2,7 @@ import { BOOK_COMMENT_ID, parseCommentBook, type CommentBook } from '../book-com
 import { parseBookOutlineEntries, type BookOutlineEntry } from '../outlines/index.js';
 import { parseBookIndexPageMap, type BookIndexPageMap } from '../book-index/index.js';
 import { parseBookBotEdit, type BookBotEditCard } from './edit.js';
+import { BOOK_BOT_TOOL_LIMIT, parseBookBotToolActivity, type BookBotToolActivity } from './toolActivity.js';
 
 export const BOOK_BOT_PATH = '/api/book-bot';
 export const BOOK_BOT_SESSIONS = '/sessions';
@@ -15,7 +16,7 @@ export type BookBotImage = { name: string; mimeType: typeof BOOK_BOT_IMAGE_TYPES
 export const BOOK_BOT_ID = BOOK_COMMENT_ID;
 export const BOOK_BOT_STREAM_TYPE = 'text/event-stream';
 export const BOOK_BOT_PROGRESS_HEADER = 'X-PDFit-Bot-Progress';
-export const BOOK_BOT_PROGRESS_VERSION = '3';
+export const BOOK_BOT_PROGRESS_VERSION = '4';
 export const BOOK_BOT_MIN_CONTEXT_TOKENS = 16_384;
 export const BOOK_BOT_MAX_CONTEXT_TOKENS = 2_097_152;
 
@@ -38,6 +39,7 @@ export interface BookBotTurn {
   pageMap?: BookIndexPageMap;
   imageNames?: string[];
   edit?: BookBotEditCard;
+  tools?: BookBotToolActivity[];
 }
 
 export interface BookBotSession extends BookBotSessionSummary {
@@ -60,6 +62,7 @@ export interface BookBotContext {
 
 export type BookBotStreamEvent =
   | { type: 'delta'; text: string }
+  | ({ type: 'tool' } & BookBotToolActivity)
   | ({ type: 'progress' } & BookBotProgress)
   | { type: 'saved'; session: BookBotSessionSummary; turn: BookBotTurn; revision: number }
   | { type: 'error'; status: 409 | 500 | 502 };
@@ -127,12 +130,15 @@ function parseSummary(value: unknown): BookBotSessionSummary | null {
 
 function parseTurn(value: unknown): BookBotTurn | null {
   if (!value || typeof value !== 'object') return null;
-  const { id, question, answer, pageMap, edit, imageNames } = value as Record<string, unknown>;
+  const { id, question, answer, pageMap, edit, imageNames, tools } = value as Record<string, unknown>;
   const mapping = parseBookIndexPageMap(pageMap);
   const card = edit && typeof edit === 'object' && 'change' in edit ? parseBookBotEdit(edit.change) : null;
+  const activity = Array.isArray(tools) && tools.length <= BOOK_BOT_TOOL_LIMIT
+    ? tools.map(parseBookBotToolActivity).filter((row): row is BookBotToolActivity => !!row && row.status !== 'running') : [];
   return typeof id === 'string' && BOOK_BOT_ID.test(id) && typeof question === 'string' && typeof answer === 'string'
     ? { id, question, answer, ...(mapping && { pageMap: mapping }),
       ...(card && { edit: { change: card, applied: !!(edit && typeof edit === 'object' && 'applied' in edit && edit.applied === true) } }),
+      ...(activity.length > 0 && { tools: activity }),
       ...(Array.isArray(imageNames) && imageNames.length <= BOOK_BOT_IMAGE_LIMIT && imageNames.every(validImageName) && { imageNames }) } : null;
 }
 
@@ -167,6 +173,10 @@ export function parseBookBotSession(value: unknown): BookBotSessionPayload | nul
 
 export function parseBookBotStreamEvent(value: unknown): BookBotStreamEvent | null {
   if (!value || typeof value !== 'object' || !('type' in value)) return null;
+  if (value.type === 'tool') {
+    const activity = parseBookBotToolActivity(value);
+    return activity && { type: 'tool', ...activity };
+  }
   if (value.type === 'delta' && 'text' in value && typeof value.text === 'string') {
     return { type: 'delta', text: value.text };
   }

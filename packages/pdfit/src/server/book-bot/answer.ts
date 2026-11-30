@@ -8,6 +8,7 @@ import { assertBookBotAnswerText, filterBookBotAnswerDeltas, hasBookBotControlTe
 import { BOOK_AGENT_RULE, BOOK_TOOLS, runBookAgent } from './agent.js';
 import type { BookBotLibraryTools } from './libraryTools.js';
 import type { prepareBookBotImages } from './images.js';
+import type { BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
 
 const SYSTEM = `You are PDFit's reading companion. Answer the latest reader question at the end of the user message. The preceding JSON contains book reference data for the answer. Write the reply as ordinary text or Markdown for the reader. Put the direct answer in the opening sentence. In the absence of a requested format or level of detail, start with a short paragraph in the reader's language and add only the points needed to complete their request.
 
@@ -42,6 +43,7 @@ interface AnswerOptions {
   request: typeof fetch;
   onAnswerDelta?: (text: string) => void;
   onProgress?: (value: BookBotProgress) => void;
+  onToolActivity?: (value: BookBotToolActivity) => void;
 }
 
 function prompt(system: string, context: object): BotPromptMessage[] {
@@ -50,7 +52,7 @@ function prompt(system: string, context: object): BotPromptMessage[] {
 
 // See docs/book-bot.md#answer-context.
 export async function answerBookQuestion({
-  model, book, source, store, searchBook, question, currentPage, images, libraryTools, turns, historySummary, pageText, request, onAnswerDelta, onProgress,
+  model, book, source, store, searchBook, question, currentPage, images, libraryTools, turns, historySummary, pageText, request, onAnswerDelta, onProgress, onToolActivity,
 }: AnswerOptions) {
   // All model rounds share the turn deadline. Queue wait and tool execution run outside it.
   let remainingMs = model.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS;
@@ -199,7 +201,7 @@ export async function answerBookQuestion({
   const material = useAgent
     ? await runBookAgent({
       messages: answerPrompt(dialogue), book, store, searchBook, libraryTools, fits: fitsAnswer, countMaterial,
-      onDelta: answerDeltas?.write, onProgress,
+      onDelta: answerDeltas?.write, onProgress, onToolActivity,
       complete: (messages, canUseTools, onDelta) => runCompletion(streamAiChatCompletion, messages, ANSWER_TOKENS,
         { phase: 'generating' }, onDelta, thinking, { tools, tool_choice: canUseTools ? 'auto' : 'none' }),
     })

@@ -1,4 +1,6 @@
 import type { BookBotBook, BookBotProgress } from '../../common/protocol/book-bot/index.js';
+import { BOOK_BOT_TOOL_LIMIT, bookBotToolName, type BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
+import { isBookCommentReferencePage } from '../../common/protocol/book-comments/index.js';
 import type { AiChatCompletion, AiChatToolCall } from '../services/aiModelRequest.js';
 import { assertBookBotAnswerText, bookBotCitationMarkdown, hasBookBotControlText, normalizeBookBotOtherCitations, type BookBotOtherCitation } from './answerText.js';
 import type { BotPromptMessage } from './promptTokens.js';
@@ -8,7 +10,6 @@ import type { BookBotLibraryTools } from './libraryTools.js';
 const SEARCH_CURRENT = 'search_current_book';
 const RELATED_BOOKS = 'list_related_books';
 const SEARCH_OTHER = 'search_library_book';
-const MAX_TOOL_INVOCATIONS = 6;
 const MAX_QUERY_LENGTH = 200;
 const query = { type: 'string', maxLength: MAX_QUERY_LENGTH, description: 'A short semantic query about the requested passage.' };
 
@@ -35,6 +36,7 @@ type AgentOptions = {
   countMaterial: (entry: object) => number;
   onDelta?: (text: string) => void;
   onProgress?: (value: BookBotProgress) => void;
+  onToolActivity?: (value: BookBotToolActivity) => void;
 };
 
 function argumentsFor(call: AiChatToolCall): Record<string, unknown> | null {
@@ -59,10 +61,20 @@ function sameBook(left: BookBotBook, right: BookBotBook) {
   return left.folder === right.folder && left.filename === right.filename;
 }
 
-export async function runBookAgent({ messages, book, store, searchBook, libraryTools, complete, fits, countMaterial, onDelta, onProgress }: AgentOptions) {
+function toolOutcome(payload: Record<string, unknown>): Pick<Extract<BookBotToolActivity, { resultCount?: number }>, 'status' | 'resultCount'> {
+  if ('error' in payload || payload.retrievalStatus === 'unavailable' || payload.retrievalStatus === 'unconfigured') return { status: 'failed' };
+  if (payload.status === 'ready_for_reader_to_apply') return { status: 'prepared' };
+  if (payload.status === 'no_saved_ocr' || payload.status === 'no_saved_index') return { status: 'empty' };
+  const items = [payload.matches, payload.books, payload.clips, payload.entries].find(Array.isArray);
+  const limited = (typeof payload.omittedMatches === 'number' && payload.omittedMatches > 0) ||
+    (typeof payload.omittedBooks === 'number' && payload.omittedBooks > 0);
+  return { status: limited ? 'limited' : items?.length === 0 ? 'empty' : 'done', ...(items && { resultCount: items.length }) };
+}
+
+export async function runBookAgent({ messages, book, store, searchBook, libraryTools, complete, fits, countMaterial, onDelta, onProgress, onToolActivity }: AgentOptions) {
   const pages = new Map<number, BookBotHistoryPage>();
   const otherCitations = new Map<string, BookBotOtherCitation>();
-  let remaining = MAX_TOOL_INVOCATIONS;
+  let remaining = BOOK_BOT_TOOL_LIMIT;
   for (;;) {
     const deltas: string[] = [];
     const reply = await complete(messages, remaining > 0, onDelta && ((fragment) => deltas.push(fragment)));
@@ -92,80 +104,94 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
       const args = argumentsFor(call);
       const keys = args ? Object.keys(args) : [];
       const name = call.function.name;
-      const write = (payload: object) => {
+      const activity = { step: BOOK_BOT_TOOL_LIMIT - remaining, name: bookBotToolName(name),
+        ...(isBookCommentReferencePage(args?.page) && { page: args.page }) };
+      let outcome: ReturnType<typeof toolOutcome> = { status: 'limited' };
+      const write = (payload: Record<string, unknown>) => {
         const previous = result.content;
         result.content = JSON.stringify(payload);
-        if (fits(messages)) return true;
+        if (fits(messages)) {
+          outcome = toolOutcome(payload);
+          return true;
+        }
         result.content = previous;
         return false;
       };
-      const include = <T>(entries: T[], payload: (included: T[], omitted: number) => object) => {
+      const include = <T>(entries: T[], payload: (included: T[], omitted: number) => Record<string, unknown>) => {
         for (let count = entries.length; count >= 0; count--) {
           if (write(payload(entries.slice(0, count), entries.length - count))) return count;
         }
         return 0;
       };
 
-      if (libraryTools?.tools.some((tool) => tool.function.name === name)) {
-        onProgress?.({ phase: 'loadingPages' });
-        const previousEdit = libraryTools.preparedEdit;
-        const value = await libraryTools.invoke(name, args ?? (!call.function.arguments.trim() ? {} : null));
-        if (!write(value ?? { error: 'unknown_tool' }) && !previousEdit) libraryTools.discardEdit();
-        continue;
-      }
-
-      if (searchBook && name === RELATED_BOOKS && ((args && !keys.length) || !call.function.arguments.trim())) {
-        onProgress?.({ phase: 'loadingPages' });
-        const books = (await store.relatedBooks(book)).map((entry) => ({ ...entry, viewerPath: viewerPath(entry) }));
-        include(books, (books, omittedBooks) => ({ books, omittedBooks }));
-        continue;
-      }
-      const current = name === SEARCH_CURRENT;
-      const other = name === SEARCH_OTHER;
-      if (!searchBook || (!current && !other)) {
-        write({ error: name === RELATED_BOOKS ? 'invalid_arguments' : 'unknown_tool' });
-        continue;
-      }
-      if (!args || !text(args.query, MAX_QUERY_LENGTH) ||
-          (current && keys.length !== 1) || (other && (!text(args.book, 1024) ||
-          (args.folder !== undefined && !text(args.folder, 1024)) || keys.some((key) => !['query', 'book', 'folder'].includes(key))))) {
-        write({ error: 'invalid_arguments' });
-        continue;
-      }
-
-      let target: BookBotBook = book;
-      let matchedBook: BookBotCatalogBook | undefined;
-      if (other) {
-        const candidates = await store.findBooks((args.book as string).trim(), args.folder as string | undefined);
-        if (candidates.length !== 1) {
-          const error = candidates.length ? 'ambiguous_book' : 'book_not_found';
-          include(candidates, (books) => ({ error, books }));
+      onToolActivity?.({ ...activity, status: 'running' });
+      try {
+        if (libraryTools?.tools.some((tool) => tool.function.name === name)) {
+          onProgress?.({ phase: 'loadingPages' });
+          const previousEdit = libraryTools.preparedEdit;
+          const value = await libraryTools.invoke(name, args ?? (!call.function.arguments.trim() ? {} : null));
+          if (!write(value ?? { error: 'unknown_tool' }) && !previousEdit) libraryTools.discardEdit();
           continue;
         }
-        matchedBook = candidates[0];
-        if (sameBook(matchedBook, book)) {
-          write({ error: 'use_current_book_tool' });
+
+        if (searchBook && name === RELATED_BOOKS && ((args && !keys.length) || !call.function.arguments.trim())) {
+          onProgress?.({ phase: 'loadingPages' });
+          const books = (await store.relatedBooks(book)).map((entry) => ({ ...entry, viewerPath: viewerPath(entry) }));
+          include(books, (books, omittedBooks) => ({ books, omittedBooks }));
           continue;
         }
-        target = matchedBook;
-      }
-      const resultSet = await searchBook(target, (args.query as string).trim(), onProgress && ((phase) =>
-        onProgress({ phase: phase === 'queued' ? 'queued' : 'loadingPages' })));
-      const path = matchedBook && viewerPath(matchedBook);
-      const matches = resultSet.hits.filter((hit) => sameBook(hit, target)).map(({ scope, page, snippet }) => {
-        const match = { scope, page, text: snippet };
-        if (!path || !matchedBook || page === null || !Number.isSafeInteger(page) || page < 1) return match;
-        const viewerUrl = `${path}?page=${page}`;
-        return { ...match, viewerUrl, citation: bookBotCitationMarkdown(`${matchedBook.filename} p. ${page}`, viewerUrl) };
-      });
-      const count = include(matches, (matches, omittedMatches) => ({ book: matchedBook, retrievalStatus: resultSet.status, omittedMatches, matches }));
-      for (const match of matches.slice(0, count)) {
-        if (current && match.scope === 'page-ocr' && match.page !== null && !pages.has(match.page)) {
-          pages.set(match.page, { page: match.page, tokens: countMaterial(match) });
+        const current = name === SEARCH_CURRENT;
+        const other = name === SEARCH_OTHER;
+        if (!searchBook || (!current && !other)) {
+          write({ error: name === RELATED_BOOKS ? 'invalid_arguments' : 'unknown_tool' });
+          continue;
         }
-        if (matchedBook && match.page !== null && 'viewerUrl' in match) {
-          otherCitations.set(match.viewerUrl, { filename: matchedBook.filename, page: match.page, markdown: match.citation });
+        if (!args || !text(args.query, MAX_QUERY_LENGTH) ||
+            (current && keys.length !== 1) || (other && (!text(args.book, 1024) ||
+            (args.folder !== undefined && !text(args.folder, 1024)) || keys.some((key) => !['query', 'book', 'folder'].includes(key))))) {
+          write({ error: 'invalid_arguments' });
+          continue;
         }
+
+        let target: BookBotBook = book;
+        let matchedBook: BookBotCatalogBook | undefined;
+        if (other) {
+          const candidates = await store.findBooks((args.book as string).trim(), args.folder as string | undefined);
+          if (candidates.length !== 1) {
+            const error = candidates.length ? 'ambiguous_book' : 'book_not_found';
+            include(candidates, (books) => ({ error, books }));
+            continue;
+          }
+          matchedBook = candidates[0];
+          if (sameBook(matchedBook, book)) {
+            write({ error: 'use_current_book_tool' });
+            continue;
+          }
+          target = matchedBook;
+        }
+        const resultSet = await searchBook(target, (args.query as string).trim(), onProgress && ((phase) =>
+          onProgress({ phase: phase === 'queued' ? 'queued' : 'loadingPages' })));
+        const path = matchedBook && viewerPath(matchedBook);
+        const matches = resultSet.hits.filter((hit) => sameBook(hit, target)).map(({ scope, page, snippet }) => {
+          const match = { scope, page, text: snippet };
+          if (!path || !matchedBook || page === null || !Number.isSafeInteger(page) || page < 1) return match;
+          const viewerUrl = `${path}?page=${page}`;
+          return { ...match, viewerUrl, citation: bookBotCitationMarkdown(`${matchedBook.filename} p. ${page}`, viewerUrl) };
+        });
+        const count = include(matches, (matches, omittedMatches) => ({ book: matchedBook, retrievalStatus: resultSet.status, omittedMatches, matches }));
+        for (const match of matches.slice(0, count)) {
+          if (current && match.scope === 'page-ocr' && match.page !== null && !pages.has(match.page)) {
+            pages.set(match.page, { page: match.page, tokens: countMaterial(match) });
+          }
+          if (matchedBook && match.page !== null && 'viewerUrl' in match) {
+            otherCitations.set(match.viewerUrl, { filename: matchedBook.filename, page: match.page, markdown: match.citation });
+          }
+        }
+      } catch (error) {
+        outcome = { status: 'failed' };
+        throw error;
+      } finally {
+        onToolActivity?.({ ...activity, ...outcome });
       }
     }
   }

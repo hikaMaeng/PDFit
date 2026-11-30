@@ -20,6 +20,7 @@ import { BOT } from './resource.js';
 import { pdfPageFromCitation, remarkPdfPageCitations } from './pageCitations.js';
 import { BookBotAttachments, imagesFromPaste } from './BookBotAttachments.js';
 import { BookBotEditCard } from './BookBotEditCard.js';
+import { BookBotToolActivity } from './BookBotToolActivity.js';
 
 type Model = ReturnType<typeof getBookBotModel>;
 type ToolProps = { model: Model; buttonId: string; panelId: string };
@@ -136,6 +137,7 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
   const followEnd = useRef(true);
   const turns = model.session?.turns ?? [];
   const busy = model.phase !== 'ready';
+  const sending = model.phase === 'sending';
   const send = () => void model.send(documentUrl, pageCount ? currentPage : undefined);
   const progress = model.progress;
   const progressText = progress
@@ -147,7 +149,7 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
   }, [model.pending, model.session?.id]);
   useEffect(() => {
     if (followEnd.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [model.pending, model.pendingAnswer, model.session, progress]);
+  }, [model.pending, model.pendingAnswer, model.session, progress, model.pendingTools.length, model.pendingTools.at(-1)?.status]);
   return <>
     <Stack ref={logRef} role="log" aria-label={t(BOT.CHAT)} gap={1.5}
       onScroll={(event) => {
@@ -157,19 +159,22 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
       sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', px: 1.5, py: 1.5 }}>
       {turns.length === 0 && model.phase === 'ready' &&
         <Typography color="text.secondary" sx={{ px: 0.5 }}>{t(BOT.EMPTY)}</Typography>}
-      {turns.map((turn) => <Stack key={turn.id} gap={1.25}>
+      {[...turns.map((turn) => <Stack key={turn.id} gap={1.25}>
         <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />
+        {!!turn.tools?.length && <BookBotToolActivity model={model} turnId={turn.id} calls={turn.tools} />}
         {turn.answer
           ? <ChatMessage author={t(BOT.BUTTON)} text={turn.answer} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
           : <Alert severity="error">{t(BOT.SEND_ERROR)}</Alert>}
         {turn.edit && <BookBotEditCard turn={turn} model={model} documentUrl={documentUrl} onPage={onPage} />}
-      </Stack>)}
-      {model.phase === 'sending' && <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />}
-      {model.pendingAnswer && <ChatMessage author={t(BOT.BUTTON)} text={model.pendingAnswer} pageCount={pageCount} onPage={onPage} streaming />}
-      {model.phase === 'sending' && <Stack role="status" direction="row" alignItems="center" gap={1} sx={{ color: 'text.secondary' }}>
-        <CircularProgress size={14} aria-hidden="true" />
-        <Typography variant="body2">{progressText}</Typography>
-      </Stack>}
+      </Stack>), model.pendingToolTurnId && (sending || model.pendingTools.length > 0) && <Stack key={model.pendingToolTurnId} gap={1.25}>
+        {sending && <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />}
+        {!!model.pendingTools.length && <BookBotToolActivity model={model} turnId={model.pendingToolTurnId} calls={model.pendingTools} live={sending} />}
+        {model.pendingAnswer && <ChatMessage author={t(BOT.BUTTON)} text={model.pendingAnswer} pageCount={pageCount} onPage={onPage} streaming />}
+        {sending && <Stack role="status" direction="row" alignItems="center" gap={1} sx={{ color: 'text.secondary' }}>
+          <CircularProgress size={14} aria-hidden="true" />
+          <Typography variant="body2">{progressText}</Typography>
+        </Stack>}
+      </Stack>]}
     </Stack>
     <Stack component="form" gap={0.75}
       onSubmit={(event) => { event.preventDefault(); send(); }}

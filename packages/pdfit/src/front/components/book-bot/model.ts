@@ -5,6 +5,7 @@ import {
   type BookBotBook, type BookBotContext, type BookBotProgress, type BookBotQuestion, type BookBotSession, type BookBotSessionSummary,
 } from '../../../common/protocol/book-bot/index.js';
 import { readServerSentData } from '../../../common/protocol/server-sent-data.js';
+import type { BookBotToolActivity } from '../../../common/protocol/book-bot/toolActivity.js';
 import { createBrowserUuid } from '../../browserUuid.js';
 import { outlinesApi } from '../../api/outlines.js';
 import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
@@ -20,13 +21,21 @@ import { publishWindowSyncMessage } from '../../model/windowSync.js';
 type Phase = 'ready' | 'loading' | 'sending' | 'applying';
 type Failure = 'load' | 'send' | 'settings' | 'conflict' | 'image';
 
-async function readTurnStream(response: Response, onDelta: (text: string) => void, onProgress: (progress: BookBotProgress) => void) {
+async function readTurnStream(response: Response, events: {
+  delta(text: string): void;
+  progress(progress: BookBotProgress): void;
+  tool(activity: BookBotToolActivity): void;
+}) {
   if (!response.body) throw new Error('Missing Bot stream');
   for await (const frame of readServerSentData(response.body)) {
     const event = parseBookBotStreamEvent(JSON.parse(frame));
     if (!event) throw new Error('Invalid Bot stream event');
-    if (event.type === 'delta') onDelta(event.text);
-    else if (event.type === 'progress') onProgress(event);
+    if (event.type === 'delta') events.delta(event.text);
+    else if (event.type === 'progress') events.progress(event);
+    else if (event.type === 'tool') {
+      const { type: _, ...activity } = event;
+      events.tool(activity);
+    }
     else return event;
   }
   throw new Error('Bot stream ended before saving');
@@ -41,6 +50,7 @@ class BookBotModel {
   private outline: Promise<BookOutlineEntry[] | undefined> | null = null;
   private context: BookBotContext | undefined;
   private documentUrl = '';
+  private readonly toolDisclosure = new Map<string, boolean>();
   readonly popupBookKey: string;
 
   open = false;
@@ -52,6 +62,8 @@ class BookBotModel {
   draft = '';
   pending = '';
   pendingAnswer = '';
+  pendingToolTurnId: string | null = null;
+  pendingTools: BookBotToolActivity[] = [];
   progress: BookBotProgress | null = null;
   images: BookBotImage[] = [];
   readingImages = false;
@@ -217,6 +229,17 @@ class BookBotModel {
     this.draft = '';
     this.images = [];
     this.imageError = false;
+    this.pendingToolTurnId = null;
+    this.pendingTools.length = 0;
+  }
+
+  isToolActivityOpen(id: string, live: boolean) {
+    return this.toolDisclosure.get(id) ?? live;
+  }
+
+  toggleToolActivity(id: string, live: boolean) {
+    this.toolDisclosure.set(id, !this.isToolActivityOpen(id, live));
+    this.emit();
   }
 
   showChat() {
@@ -310,6 +333,8 @@ class BookBotModel {
     };
     this.attempted = input;
     this.pending = question;
+    this.pendingTools.length = 0;
+    this.pendingToolTurnId = input.turnId;
     this.progress = { phase: 'preparing' };
     this.phase = 'sending';
     this.error = null;
@@ -328,12 +353,15 @@ class BookBotModel {
       if (response.status === 400 && input.images?.length) { this.error = 'image'; return; }
       if (!response.ok) throw new Error('Failed to send Bot message');
       if (response.headers.get('content-type')?.split(';', 1)[0] === BOOK_BOT_STREAM_TYPE) {
-        const event = await readTurnStream(response, (text) => {
-          this.pendingAnswer += text;
-          this.emit();
-        }, (progress) => {
-          this.progress = progress;
-          this.emit();
+        const event = await readTurnStream(response, {
+          delta: (text) => { this.pendingAnswer += text; this.emit(); },
+          progress: (progress) => { this.progress = progress; this.emit(); },
+          tool: (activity) => {
+            const index = this.pendingTools.findIndex(({ step }) => step === activity.step);
+            if (index < 0) this.pendingTools.push(activity);
+            else this.pendingTools[index] = activity;
+            this.emit();
+          },
         });
         if (event.type === 'error') {
           if (event.status === 409) { await this.handleConflict(input); return; }
