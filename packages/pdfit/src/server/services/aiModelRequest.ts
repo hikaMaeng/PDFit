@@ -1,5 +1,8 @@
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
 import { aiModelTimeoutMs, type AiModelProgress } from '../../common/protocol/ai-model/index.js';
+import { AiModelRequestError, modelHttpFailure, modelStreamFailure, modelTransportFailure, safeModelBackend } from './aiModelFailure.js';
+
+export { AiModelRequestError } from './aiModelFailure.js';
 
 export const AI_MODEL_REQUEST_TIMEOUT_MS = aiModelTimeoutMs();
 export const AI_MODEL_PRIORITY = { background: 0, interactive: 1, foreground: 2 } as const;
@@ -55,7 +58,7 @@ type ModelOptions = {
   onStarted?: (stats: QueueStats) => void;
   onProgress?: (phase: AiModelProgress) => void;
   request?: typeof fetch;
-  onHttpStatus?: (status: number) => void;
+  onHttpStatus?: (status: number, backend?: string) => void;
   onDelta?: (text: string) => void;
   onReasoning?: () => void;
 };
@@ -166,16 +169,17 @@ async function readAiCompletion(endpoint: string, payload: object, {
 
   const headers = Object.fromEntries(Object.entries(configuredHeaders ?? {}).filter(([name]) =>
     !/^(accept|content-type)$/i.test(name)));
+  let backend: string | undefined;
+  let httpStatus: number | undefined;
   try {
     const response = await request(endpoint, {
       method: 'POST', headers: { ...headers, Accept: 'text/event-stream, application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...payload, stream: true }), signal,
     });
-    onHttpStatus?.(response.status);
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => undefined);
-      throw new Error(`AI model request failed (${response.status}).`);
-    }
+    backend = safeModelBackend(response.headers.get('x-apibond-backend'));
+    httpStatus = response.status;
+    onHttpStatus?.(httpStatus, backend);
+    if (!response.ok) throw await modelHttpFailure(response, backend);
     if (/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
       if (!response.body) throw new Error('AI model returned no stream');
       let done = false;
@@ -184,7 +188,7 @@ async function readAiCompletion(endpoint: string, payload: object, {
         if (data.trim() === '[DONE]') { done = true; break; }
         if (!data.trim()) continue;
         const frame = JSON.parse(data) as Completion | null;
-        if (!frame || frame.error) throw new Error('AI model returned a stream error');
+        if (!frame || frame.error) throw modelStreamFailure(frame?.error, httpStatus, backend);
         const choice = frame.choices?.find((item) => (item.index ?? 0) === 0);
         if (onReasoning && !sawReasoning && !content && (choice?.delta?.reasoning_content || choice?.delta?.reasoning)) {
           sawReasoning = true;
@@ -194,7 +198,11 @@ async function readAiCompletion(endpoint: string, payload: object, {
         keepToolCalls(choice?.delta?.tool_calls, true);
         if (choice?.finish_reason) finishReason = choice.finish_reason;
       }
-      if (!done && !finishReason) throw new Error('AI stream ended before completion');
+      if (!done && !finishReason) {
+        throw new AiModelRequestError('transient-transport', 'AI stream ended before completion', {
+          backend, httpStatus: response.status, code: 'STREAM_INTERRUPTED',
+        });
+      }
     } else {
       // Some compatible endpoints answer a streaming request with a complete JSON body.
       const frame = await response.json() as Completion | null;
@@ -214,6 +222,6 @@ async function readAiCompletion(endpoint: string, payload: object, {
     return { content, toolCalls };
   } catch (error) {
     signal.throwIfAborted();
-    throw error;
+    throw modelTransportFailure(error, httpStatus, backend) ?? error;
   }
 }

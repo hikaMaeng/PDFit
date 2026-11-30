@@ -6,7 +6,7 @@ import type { PeriodicTaskDefinition, PlannedTask, TaskSubmitOutcome } from '../
 import type { BookmarkOcr, BookmarkRecord } from '../../common/protocol/bookmarks/index.js';
 import type { PageTextRect, PageTextTaskPayload, PageTextWorkerResult } from './pdfPageTextTask.worker.js';
 import { meaningfulLength } from './pdfPageTextTask.worker.js';
-import { recognizeImageText, visionOcrConcurrency, type VisionImageType, type VisionOcrServer } from './visionOcr.js';
+import { createVisionBackoff, recognizeImageText, visionOcrConcurrency, type VisionImageType, type VisionOcrServer } from './visionOcr.js';
 import { AI_MODEL_PRIORITY } from '../services/aiModelRequest.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { thumbnailIdentityHash } from '../thumbnails/thumbnailStore.js';
@@ -153,11 +153,28 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   const bookmarkModelPhases = new Map<string, AiModelProgress | null>();
 
   const resolveVision = () => options.resolveVisionServer?.().catch(() => null) ?? Promise.resolve(null);
+  const visionBackoff = createVisionBackoff();
   const vision = async (image: { bytes: Buffer; type: VisionImageType }, priority: number, trace?: OcrScanTrace, queueSignal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void): Promise<string | null> => {
     trace?.('vision-config');
     const server = await resolveVision();
     if (!server) return null;
-    return recognizeImageText(server, image, request, trace, priority, queueSignal, onProgress);
+    const backoff = visionBackoff(server);
+    await backoff.wait(queueSignal, (providerBackoffMs) => {
+      trace?.('vision-queued', { providerBackoffMs });
+      onProgress?.('queued');
+    });
+    let startedAt: number | undefined;
+    try {
+      const text = await recognizeImageText(server, image, request, (phase, details) => {
+        if (phase === 'vision-request') startedAt = performance.now();
+        trace?.(phase, details);
+      }, priority, queueSignal, onProgress);
+      backoff.settled(startedAt);
+      return text;
+    } catch (error) {
+      backoff.settled(startedAt, error);
+      throw error;
+    }
   };
 
   async function finishBookmark(payload: PageTextOcrPayload, outcome: TaskOutcome<PageTextWorkerResult>) {

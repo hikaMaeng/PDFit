@@ -13,6 +13,7 @@ import { createOcrService, pageOcrCacheName } from '../dist/server/ocr/ocrServic
 import { cleanOcrOutput } from '../dist/server/ocr/visionOcr.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
 import { createBookmarksRouter } from '../dist/server/api/bookmarks/index.js';
+import { AiModelRequestError } from '../dist/server/services/aiModelRequest.js';
 import { createLibraryVolumeGuard, LibraryOfflineError } from '../dist/server/services/libraryVolume.js';
 
 const AI_URL = 'http://ai.test/v1/chat/completions';
@@ -360,7 +361,7 @@ test('scan retries vision deadlines three times behind fresh pages and keeps exh
     },
   });
   const waitFor = async (condition) => {
-    const deadline = Date.now() + 8_000;
+    const deadline = Date.now() + 12_000;
     while (!condition()) {
       assert.ok(Date.now() < deadline, 'Timed out waiting for scan diagnostics');
       await delay(10);
@@ -390,7 +391,7 @@ test('scan retries vision deadlines three times behind fresh pages and keeps exh
     const failures = events.filter(({ event }) => event === 'work.failed');
     assert.equal(failures.length, 5);
     const streamFailure = failures.find(({ page, attempt }) => page === 1 && attempt === 2);
-    assert.deepEqual([streamFailure.phase, streamFailure.errorName], ['vision-response', 'Error']);
+    assert.deepEqual([streamFailure.phase, streamFailure.failureKind, streamFailure.httpStatus], ['vision-response', 'upstream-error', 200]);
     assert.ok(failures.filter((failure) => failure !== streamFailure).every(({ phase, errorName }) => phase === 'vision-request' && errorName === 'TimeoutError'));
     assert.ok(failures.every(({ stopsDispatch }) => !stopsDispatch));
     assert.deepEqual(failures.filter(({ page }) => page === 1).map(({ attempt, retryScheduled, retryExhausted }) => [attempt, retryScheduled, retryExhausted]), [
@@ -411,6 +412,57 @@ test('scan retries vision deadlines three times behind fresh pages and keeps exh
   }
 });
 
+test('scan skips invalid model input and backs off unavailable or interrupted requests', { timeout: 12_000 }, async () => {
+  const finished = Promise.withResolvers();
+  const events = [];
+  const calls = [];
+  const modelErrors = [
+    new AiModelRequestError('model-unavailable', 'Private upstream details', { httpStatus: 400, code: 'model_not_loaded', backend: 'vision.worker-1' }),
+    new AiModelRequestError('transient-transport', 'Private upstream details', { httpStatus: 502, code: 'ECONNRESET', backend: 'vision.worker-1' }),
+    new AiModelRequestError('transient-transport', 'Private upstream details', { backend: 'vision.worker-1' }),
+  ];
+  const scan = createOcrScan({
+    resolveDocument: async (folder, filename) => ({ folder, filename, sourcePath: filename, stamp: '1-1', cacheStamp: '1-1' }),
+    assertCurrent: async () => {},
+    prepare: async () => 3,
+    listIndexedPages: async () => [],
+    async recognizePage(_document, pageIndex, trace) {
+      calls.push(pageIndex);
+      trace('vision-response');
+      if (pageIndex === 0) {
+        throw new AiModelRequestError('request-invalid', 'Private upstream details', { httpStatus: 400, backend: 'https://private.example' });
+      }
+      if (pageIndex === 1 && modelErrors.length) throw modelErrors.shift();
+    },
+    concurrency: async () => 1,
+    log(line) {
+      const event = JSON.parse(line.slice(5));
+      events.push(event);
+      if (event.event === 'job.finished') finished.resolve();
+    },
+  });
+  scan.start('A', 'models.pdf', 1);
+  await finished.promise;
+  const job = scan.get('A', 'models.pdf');
+  assert.equal(job.status, 'completed');
+  assert.equal(job.processedPages, 2);
+  assert.deepEqual(calls, [0, 1, 2, 1, 1, 1]);
+  const failures = events.filter(({ event }) => event === 'work.failed');
+  assert.equal(failures.length, 4);
+  const [invalid, ...retried] = failures;
+  assert.deepEqual([invalid.page, invalid.failureKind, invalid.httpStatus, invalid.retryScheduled, invalid.retryExhausted, invalid.backend], [1, 'request-invalid', 400, false, false, undefined]);
+  assert.deepEqual(retried.map(({ failureKind, httpStatus, errorCode, backend, retryDelayMs }) => [failureKind, httpStatus, errorCode, backend, retryDelayMs]), [
+    ['model-unavailable', 400, 'model_not_loaded', 'vision.worker-1', 1_000],
+    ['transient-transport', 502, 'ECONNRESET', 'vision.worker-1', 2_000],
+    ['transient-transport', undefined, undefined, 'vision.worker-1', 4_000],
+  ]);
+  for (const failure of retried) {
+    const next = events.find(({ event, page, attempt }) => event === 'page.dispatched' && page === 2 && attempt === failure.attempt + 1);
+    assert.ok(next.elapsedMs - failure.elapsedMs >= failure.retryDelayMs - 5);
+  }
+  assert.doesNotMatch(JSON.stringify(events), /Private upstream details|private\.example/);
+});
+
 test('cancelling a document scan drops its delayed retry without blocking another book', async () => {
   const retryQueued = Promise.withResolvers();
   const otherFinished = Promise.withResolvers();
@@ -425,7 +477,7 @@ test('cancelling a document scan drops its delayed retry without blocking anothe
     async recognizePage({ filename }, _pageIndex, trace) {
       trace('page-text');
       calls.push(filename);
-      if (filename === 'first.pdf') throw new Error('Page render failed');
+      if (filename === 'first.pdf') throw new AiModelRequestError('model-unavailable', 'Model is loading');
     },
     concurrency: async () => 1,
     log(line) {

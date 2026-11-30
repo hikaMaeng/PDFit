@@ -16,6 +16,8 @@ In the same suite, admit 20 pages for one PDF behind a library volume guard with
 
 For scan diagnostics, inject upstream timeouts and check the logged queue and request phases. Capture `docker logs --timestamps <fixture-container>` during the browser scenario. Match each `[ocr] scan` record to its job ID. Verify that an HTTP 502 records `vision-response` and schedules a page retry while other pages continue. Verify that a document error still stops dispatch and drains admitted work. Check that cancellation drops queued retries.
 
+Inject HTTP 400 for an unloaded model, confirmed invalid input, and an unclassified provider error. An unloaded model and an interrupted transport should pause new OCR calls for the route and retry the page at most three times. A validation error should skip the page without retries. An unclassified reply should retain normal page retries. Verify that cancellation releases a page waiting on provider backoff and that logs contain only the safe classification, status, backend ID and error codes.
+
 For the model deadline, build Free and run `node --test apps/pdfit/tests/ai-model-timeout.test.mjs`. Confirm that OCR, Bot, translation, and both automatic-tag configurations use 1,200,000 ms. The delayed HTTP fixture compares the AI transport with a short-deadline dispatcher and checks cancellation.
 
 For a live concurrency change after an OCR timeout, read back the saved AI server setting, then resume the failed scan from its original start page. Check `page.dispatched` and `vision-request` for the new limit. Compare `/api/ocr/scan/pages` before and after to verify that previously indexed pages are reused and that the failed page is saved. Record the last observed scan status and the published `/health` result.

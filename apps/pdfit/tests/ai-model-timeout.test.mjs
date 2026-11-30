@@ -7,9 +7,9 @@ import { Agent, fetch as undiciFetch } from 'undici';
 import { answerBookQuestion } from '../../../packages/pdfit/dist/server/book-bot/answer.js';
 import { EmbeddingClient } from '../../../packages/pdfit/dist/server/embedding/client.js';
 import { bookBotPromptTokenCounter } from '../../../packages/pdfit/dist/server/book-bot/promptTokens.js';
-import { recognizeImageText } from '../../../packages/pdfit/dist/server/ocr/visionOcr.js';
+import { createVisionBackoff, recognizeImageText } from '../../../packages/pdfit/dist/server/ocr/visionOcr.js';
 import { createOpenAiCompatibleTagSuggestionProvider, createTagSuggestionProviderFromEnvironment } from '../../../packages/pdfit/dist/server/services/tagSuggestion.js';
-import { streamAiCompletion } from '../../../packages/pdfit/dist/server/services/aiModelRequest.js';
+import { AiModelRequestError, streamAiCompletion } from '../../../packages/pdfit/dist/server/services/aiModelRequest.js';
 import { fetchAiModel } from '../dist/server/services/aiModelFetch.js';
 import { translateDisplayTexts } from '../dist/server/services/displayTranslation.js';
 
@@ -20,6 +20,66 @@ const stop = `data: ${JSON.stringify({ choices: [{ index: 0, finish_reason: 'sto
 function streamReply(...pieces) {
   return new Response(pieces.map(delta).join('') + stop, { headers: { 'content-type': 'text/event-stream' } });
 }
+
+test('model replies distinguish an unloaded model, a rejected request, and a dropped connection', async () => {
+  const endpoint = 'https://model-failure.test/v1/chat/completions';
+  const original = 'response text that must not be exposed';
+  const reply = (error, status, backend) => async () => Response.json({ error }, {
+    status,
+    headers: { 'x-apibond-backend': backend },
+  });
+  await assert.rejects(streamAiCompletion(endpoint, {}, {
+    request: reply({ message: `Invalid model identifier. No matching loaded model. ${original}` }, 400, 'qwen-tuf'),
+    onHttpStatus: (status, backend) => assert.deepEqual([status, backend], [400, 'qwen-tuf']),
+  }), { name: 'AiModelRequestError', failureKind: 'model-unavailable', httpStatus: 400, code: 'MODEL_UNAVAILABLE',
+    backend: 'qwen-tuf', message: 'AI model request failed (400).' });
+  await assert.rejects(streamAiCompletion(endpoint, {}, {
+    request: reply({ message: `Bad image format. ${original}` }, 400, 'bad backend header'),
+  }), { failureKind: 'request-invalid', httpStatus: 400, code: 'REQUEST_INVALID', backend: undefined,
+    message: 'AI model request failed (400).' });
+  await assert.rejects(streamAiCompletion(endpoint, {}, {
+    request: reply({ message: 'Unclassified bad request' }, 400, 'qwen-tuf'),
+  }), { failureKind: 'upstream-error', httpStatus: 400, code: 'UPSTREAM_HTTP', backend: 'qwen-tuf' });
+  await assert.rejects(streamAiCompletion(endpoint, {}, {
+    request: async () => new Response(`data: ${JSON.stringify({ error: { message: 'LM Link connection closed: connector_closed' } })}\n\n`, {
+      headers: { 'content-type': 'text/event-stream', 'x-apibond-backend': 'qwen-28' },
+    }),
+  }), { failureKind: 'transient-transport', httpStatus: 200, code: 'STREAM_INTERRUPTED', backend: 'qwen-28' });
+  const cause = Object.assign(new Error('closed'), { code: 'UND_ERR_SOCKET' });
+  await assert.rejects(streamAiCompletion(endpoint, {}, {
+    request: async () => { throw new TypeError('fetch failed', { cause }); },
+  }), { failureKind: 'transient-transport', code: 'UND_ERR_SOCKET', cause });
+});
+
+test('OCR shares provider backoff and cancellation releases a waiting page immediately', async () => {
+  const backoff = createVisionBackoff();
+  const server = { baseUrl: 'https://vision-backoff.test/v1', model: 'vision' };
+  const route = backoff(server);
+  const error = new AiModelRequestError('model-unavailable', 'fixture');
+  const firstStarted = performance.now();
+  route.settled(firstStarted, error);
+  route.settled(firstStarted, error);
+  assert.equal(backoff({ ...server }), route);
+
+  const canceled = new AbortController();
+  const firstWait = route.wait(canceled.signal, (ms) => {
+    assert.ok(ms > 0 && ms <= 1_000);
+    canceled.abort(new Error('scan canceled'));
+  });
+  await assert.rejects(firstWait, (reason) => reason === canceled.signal.reason);
+  await route.wait(undefined, () => {});
+
+  route.settled(performance.now(), error);
+  const retry = new AbortController();
+  await assert.rejects(route.wait(retry.signal, (ms) => {
+    assert.ok(ms > 1_000 && ms <= 2_000);
+    retry.abort(new Error('retry canceled'));
+  }), (reason) => reason === retry.signal.reason);
+
+  const independent = backoff({ ...server, headers: { 'X-ApiBond-Backend': 'qwen-tuf' } });
+  assert.notEqual(independent, route);
+  await independent.wait(undefined, () => assert.fail('Another OCR route must not inherit the pause'));
+});
 
 function toolReply(name, args, id = 'call_1') {
   const input = JSON.stringify(args);

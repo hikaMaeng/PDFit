@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { OcrScanJob } from '../../common/protocol/ocr/scan.js';
+import { AiModelRequestError, safeModelBackend } from '../services/aiModelFailure.js';
 
 export interface OcrDocument {
   folder: string;
@@ -62,10 +63,15 @@ const snapshot = (job: OcrScanJob) => ({ ...job, activePages: [...job.activePage
 function errorFields(error: unknown) {
   if (!(error instanceof Error)) return { errorName: 'NonError' };
   const safeCode = (code: unknown) => typeof code === 'string' && /^[\w-]{1,80}$/.test(code) ? code : undefined;
+  const modelError = error instanceof AiModelRequestError ? error : undefined;
+  const { httpStatus, backend } = modelError ?? {};
   return {
     errorName: safeCode(error.name) ?? 'Error',
     errorCode: safeCode((error as NodeJS.ErrnoException).code),
     causeCode: safeCode((error.cause as NodeJS.ErrnoException | undefined)?.code),
+    failureKind: modelError?.failureKind,
+    httpStatus: httpStatus !== undefined && Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? httpStatus : undefined,
+    backend: safeModelBackend(backend),
   };
 }
 
@@ -139,11 +145,12 @@ export function createOcrScan(options: ScanOptions) {
 
   function recordFailure(state: ScanState, page: number, phase: string, phaseMs: number, error: unknown, attempt?: number) {
     const { job } = state;
+    const diagnostics = errorFields(error);
     const reason = error instanceof OcrScanError ? error.reason : 'error';
     const jobFatal = attempt === undefined || phase === 'source-check' || phase === 'verify-source'
       || reason === 'source-changed' || reason === 'unavailable';
     const stopsDispatch = job.status === 'running' && jobFatal;
-    let retryScheduled = false;
+    let retryDelayMs: number | undefined;
     let retryExhausted = false;
     if (stopsDispatch) {
       job.status = 'stopping';
@@ -152,12 +159,14 @@ export function createOcrScan(options: ScanOptions) {
       stopDispatch(state);
     } else if (job.status === 'running' && !jobFatal && attempt !== undefined) {
       retryExhausted = attempt >= PAGE_ATTEMPT_LIMIT;
-      if (!retryExhausted) {
-        state.retries.push({ page, attempt: attempt + 1, readyAt: performance.now() + PAGE_RETRY_DELAY_MS });
-        retryScheduled = true;
+      if (!retryExhausted && diagnostics.failureKind !== 'request-invalid') {
+        const backOff = diagnostics.failureKind === 'model-unavailable' || diagnostics.failureKind === 'transient-transport';
+        retryDelayMs = backOff ? PAGE_RETRY_DELAY_MS * 2 ** (attempt - 1) : PAGE_RETRY_DELAY_MS;
+        state.retries.push({ page, attempt: attempt + 1, readyAt: performance.now() + retryDelayMs });
       }
     }
-    log('work.failed', state, { page, attempt, phase, phaseMs, reason, stopsDispatch, retryScheduled, retryExhausted, activePages: job.activePages, ...errorFields(error) });
+    const retryScheduled = retryDelayMs !== undefined;
+    log('work.failed', state, { page, attempt, phase, phaseMs, reason, stopsDispatch, retryScheduled, retryDelayMs, retryExhausted, activePages: job.activePages, ...diagnostics });
     return retryScheduled;
   }
 

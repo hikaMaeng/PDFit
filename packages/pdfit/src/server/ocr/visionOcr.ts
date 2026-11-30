@@ -1,4 +1,6 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { AI_MODEL_PRIORITY, AI_MODEL_REQUEST_TIMEOUT_MS, chatCompletionsUrl, streamAiCompletion } from '../services/aiModelRequest.js';
+import { AiModelRequestError } from '../services/aiModelFailure.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 
 /**
@@ -17,6 +19,56 @@ export interface VisionOcrServer {
 
 export type VisionImageType = 'image/jpeg' | 'image/png' | 'image/webp';
 type VisionOcrTrace = (phase: 'vision-queued' | 'vision-request' | 'vision-response', details: Record<string, unknown>) => void;
+
+const FIRST_BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 16_000;
+const RESET_BACKOFF_MS = 60_000;
+
+export function createVisionBackoff() {
+  let current: { key: string; wait: (signal: AbortSignal | undefined, announce: (ms: number) => void) => Promise<void>;
+    settled: (startedAt: number | undefined, error?: unknown) => void } | undefined;
+
+  return (server: VisionOcrServer) => {
+    const pin = Object.entries(server.headers ?? {}).find(([name]) => name.toLowerCase() === 'x-apibond-backend')?.[1];
+    const key = JSON.stringify([chatCompletionsUrl(server.baseUrl), server.model, pin]);
+    if (current?.key === key) return current;
+
+    let readyAt = 0;
+    let nextDelay = FIRST_BACKOFF_MS;
+    current = {
+      key,
+      async wait(signal, announce) {
+        signal?.throwIfAborted();
+        for (let remaining = Math.ceil(readyAt - performance.now()); remaining > 0;
+          remaining = Math.ceil(readyAt - performance.now())) {
+          announce(remaining);
+          try {
+            await delay(remaining, undefined, { signal });
+          } catch (error) {
+            signal?.throwIfAborted();
+            throw error;
+          }
+        }
+        signal?.throwIfAborted();
+      },
+      settled(startedAt, error) {
+        // Concurrent requests from before the pause share that pause rather than escalating it.
+        if (startedAt === undefined || startedAt < readyAt) return;
+        if (!error) {
+          nextDelay = FIRST_BACKOFF_MS;
+          return;
+        }
+        if (!(error instanceof AiModelRequestError) ||
+            (error.failureKind !== 'model-unavailable' && error.failureKind !== 'transient-transport')) return;
+        const now = performance.now();
+        if (now - readyAt > RESET_BACKOFF_MS) nextDelay = FIRST_BACKOFF_MS;
+        readyAt = now + nextDelay;
+        nextDelay = Math.min(nextDelay * 2, MAX_BACKOFF_MS);
+      },
+    };
+    return current;
+  };
+}
 
 export function visionOcrConcurrency(server: VisionOcrServer | null): number {
   const limit = server?.ocrConcurrency ?? 1;
@@ -64,7 +116,7 @@ export async function recognizeImageText(
     onStarted: trace && (({ active, pending, limit }) =>
       trace('vision-request', { endpoint: new URL(endpoint).origin, model: server.model, timeoutMs,
         visionActive: active, visionPending: pending, visionLimit: limit })),
-    onHttpStatus: (httpStatus) => trace?.('vision-response', { httpStatus }),
+    onHttpStatus: (httpStatus, backend) => trace?.('vision-response', { httpStatus, backend }),
   });
   return cleanOcrOutput(content);
 }
