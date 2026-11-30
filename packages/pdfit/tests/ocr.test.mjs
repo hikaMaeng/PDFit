@@ -14,7 +14,7 @@ import { cleanOcrOutput } from '../dist/server/ocr/visionOcr.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
 import { createBookmarksRouter } from '../dist/server/api/bookmarks/index.js';
 import { AiModelRequestError } from '../dist/server/services/aiModelRequest.js';
-import { createLibraryVolumeGuard, LibraryOfflineError } from '../dist/server/services/libraryVolume.js';
+import { LibraryOfflineError } from '../dist/server/services/libraryVolume.js';
 
 const AI_URL = 'http://ai.test/v1/chat/completions';
 const visionServer = { baseUrl: 'http://ai.test/v1', model: 'vision-model', timeoutMs: 5_000 };
@@ -174,31 +174,39 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
   }
 });
 
-test('twenty admitted scan pages share a fresh volume check and distinguish a busy volume from a changed PDF', async () => {
+test('document scan saves pages under the startup stamp while metadata reads are unavailable', async () => {
   const { base } = await fixture();
   const sourcePath = path.join(base, 'scan.pdf');
   const pageCount = 20;
   await fs.writeFile(sourcePath, buildPdf({ labels: Array(pageCount).fill('Indexed page') }));
-  const volume = createLibraryVolumeGuard({ maxInFlight: 12 });
   const events = [];
+  const initialPages = Array.from({ length: pageCount - 2 }, (_, index) => index);
+  const saved = [];
   let checks = 0;
   let source = 'current';
   let service;
   const { submit } = inlineScheduler(() => service);
   service = createOcrService({
     resolveSourcePath: async () => sourcePath,
-    sourceStamps: () => volume.run(async () => {
+    sourceStamps: async () => {
       const check = ++checks;
-      await delay(5);
-      if (check > 2 && source === 'busy') throw new LibraryOfflineError('The library volume is busy.');
-      const stamp = check > 2 && source === 'changed' ? '2-1' : '1-1';
+      if (check > 2 || (check === 2 && source === 'busy')) throw new LibraryOfflineError();
+      const stamp = check === 2 && source === 'changed' ? '2-1' : '1-1';
       return { cacheStamp: stamp, stamp };
-    }),
+    },
     submit,
     cacheRoot: path.join(base, 'ocr'),
     resolveVisionServer: async () => ({ ...visionServer, ocrConcurrency: pageCount }),
     log: (line) => { if (line.startsWith('scan ')) events.push(JSON.parse(line.slice(5))); },
-    pageSearchIndex: { listBooks: async () => [], listPages: async () => [0], save: async () => assert.fail('Page was already indexed') },
+    pageSearchIndex: {
+      listBooks: async () => [],
+      listPages: async (_folder, _filename, _stamp, pageIndex) =>
+        [...initialPages, ...saved.map(({ page }) => page)].filter((page) => pageIndex === undefined || page === pageIndex),
+      async save(_folder, _filename, stamp, page) {
+        assert.deepEqual(await service.scan.listPages('A', 'scan.pdf'), [...initialPages, ...saved.map(({ page }) => page)]);
+        saved.push({ stamp, page });
+      },
+    },
   });
   const scan = service.scan;
   async function run() {
@@ -217,17 +225,70 @@ test('twenty admitted scan pages share a fresh volume check and distinguish a bu
     const success = await run();
     assert.equal(success.job.status, 'completed');
     assert.equal(success.job.processedPages, pageCount);
-    assert.equal(checks, 3);
+    assert.equal(checks, 2);
+    assert.deepEqual(saved.sort((left, right) => left.page - right.page), [
+      { stamp: '1-1', page: 18 }, { stamp: '1-1', page: 19 },
+    ]);
 
     source = 'busy';
     const busy = await run();
     assert.equal(busy.job.failure, 'error');
     assert.equal(busy.failure.errorCode, 'LIBRARY_OFFLINE');
+    assert.equal(busy.failure.phase, 'prepare-document');
 
     source = 'changed';
     const changed = await run();
     assert.equal(changed.job.failure, 'source-changed');
   } finally {
+    await fs.rm(base, { recursive: true, force: true });
+  }
+});
+
+test('a page edit discards the result of an already running scan call', async () => {
+  const { base } = await fixture();
+  const sourcePath = path.join(base, 'scan.pdf');
+  await fs.writeFile(sourcePath, buildPdf({ labels: [''] }));
+  const called = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const cacheRoot = path.join(base, 'ocr');
+  const saved = [];
+  let service;
+  const { submit } = inlineScheduler(() => service);
+  service = createOcrService({
+    resolveSourcePath: async () => sourcePath,
+    sourceStamps: async () => ({ cacheStamp: '1-1', stamp: '1-1' }),
+    submit,
+    cacheRoot,
+    resolveVisionServer: async () => visionServer,
+    request: async () => { called.resolve(); return response.promise; },
+    log: (line) => {
+      if (!line.startsWith('scan ')) return;
+      const event = JSON.parse(line.slice(5));
+      if (event.event === 'job.finished') finished.resolve(event);
+    },
+    pageSearchIndex: {
+      listBooks: async () => [],
+      listPages: async () => [],
+      save: async (...args) => { saved.push(args); },
+    },
+  });
+  try {
+    service.scan.start('A', 'scan.pdf', 1);
+    await Promise.race([called.promise, delay(5_000, null, { ref: false }).then(() => assert.fail('No model call'))]);
+    await service.withPageEdit(async () => {
+      service.scan.invalidate('A', 'scan.pdf');
+      await service.publishPageEdit({ folder: 'A', filename: 'scan.pdf' }, { cacheStamp: '2-1' });
+    });
+    response.resolve(new Response(JSON.stringify({ choices: [{ message: { content: 'Old text' } }] })));
+    const event = await Promise.race([finished.promise, delay(5_000, null, { ref: false }).then(() => assert.fail('Scan did not stop'))]);
+    assert.equal(event.status, 'cancelled');
+    assert.equal(event.processedPages, 0);
+    assert.equal(service.scan.get('A', 'scan.pdf'), null);
+    assert.deepEqual(saved, []);
+    await assert.rejects(fs.stat(path.join(cacheRoot, pageOcrCacheName('A', 'scan.pdf', 'v2-1-1', 0))), { code: 'ENOENT' });
+  } finally {
+    response.resolve(new Response('{}', { status: 500 }));
     await fs.rm(base, { recursive: true, force: true });
   }
 });
@@ -423,7 +484,6 @@ test('scan skips invalid model input and backs off unavailable or interrupted re
   ];
   const scan = createOcrScan({
     resolveDocument: async (folder, filename) => ({ folder, filename, sourcePath: filename, stamp: '1-1', cacheStamp: '1-1' }),
-    assertCurrent: async () => {},
     prepare: async () => 3,
     listIndexedPages: async () => [],
     async recognizePage(_document, pageIndex, trace) {
@@ -471,7 +531,6 @@ test('cancelling a document scan drops its delayed retry without blocking anothe
   let otherId;
   const scan = createOcrScan({
     resolveDocument: async (folder, filename) => ({ folder, filename, sourcePath: filename, stamp: '1-1', cacheStamp: '1-1' }),
-    assertCurrent: async () => {},
     prepare: async () => 1,
     listIndexedPages: async () => [],
     async recognizePage({ filename }, _pageIndex, trace) {

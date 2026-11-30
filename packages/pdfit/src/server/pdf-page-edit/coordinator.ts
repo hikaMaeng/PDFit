@@ -34,9 +34,11 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
   }
 
   async function finish(entry: PageEditJournalEntry, current: PageEditSource) {
-    await ocr()?.remapPageEdit(entry.book, entry.previous, current, entry.change);
+    const service = ocr();
+    service?.scan?.invalidate(entry.book.folder, entry.book.filename);
+    await service?.remapPageEdit(entry.book, entry.previous, current, entry.change);
     await journal.complete(entry, current);
-    await ocr()?.publishPageEdit(entry.book, current).catch((error) => console.warn('[page-edit] Could not prune old OCR files:', error));
+    await service?.publishPageEdit(entry.book, current).catch((error) => console.warn('[page-edit] Could not prune old OCR files:', error));
     changed({ ...entry.book, previousRevision: entry.previous.revision, revision: current.revision, change: entry.change });
     try { await journal.cleanAssets(); }
     catch (error) { console.warn('[page-edit] Clip asset cleanup will be retried:', error); }
@@ -98,14 +100,16 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
       return serial(book, async () => {
         await recover(book);
         return replaceLocalPdf(volume, file(book), revision, bytes, async (original, staged, publish) => {
+          const service = ocr();
           const commit = async () => {
             const entry = { book, previous: sourceOf(original), change, staged, digest: digest(bytes), viewerHost };
             await journal.begin(entry);
+            // A rename can succeed even if the subsequent stat fails.
+            service?.scan?.invalidate(book.folder, book.filename);
             const current = sourceOf(await publish());
             await finish(entry, current);
             return current.revision;
           };
-          const service = ocr();
           return service ? service.withPageEdit(commit) : commit();
         });
       });

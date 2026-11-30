@@ -10,9 +10,9 @@ Set `PDFIT_TEST_ORIGIN` to the instance's loopback URL and `PDFIT_TEST_OUTPUT` t
 
 ## Steps and expected results
 
-Run `npm run test:ocr` for the held-vision regression. Two vision calls overlap while the first DB save blocks the scan result listener. A failed save stops further dispatch for that document and releases the listener for the next admitted result.
+Run `npm run test:ocr` for the held-vision regression. Two vision calls overlap while the first DB save blocks the scan result listener. A failed save goes to the page retry queue and releases the listener for the next admitted result.
 
-In the same suite, admit 20 pages for one PDF behind a library volume guard with 12 slots. Verify that all 20 cached pages complete and share one dispatch source check. A busy volume must retain `LIBRARY_OFFLINE` in the scan log. A distinct file stamp must report `source-changed`.
+In the same suite, scan 20 pages with metadata reads failing after preparation. Confirm that 18 saved pages are reused, two new pages are stored under the starting file stamp, and the saved-page endpoint still returns coverage during the scan. During preparation, a library access error must log `LIBRARY_OFFLINE` and a different stamp must report `source-changed`. Hold a model reply across a page edit and verify that the old scan cannot write OCR text to disk or the index.
 
 For scan diagnostics, inject upstream timeouts and check the logged queue and request phases. Capture `docker logs --timestamps <fixture-container>` during the browser scenario. Match each `[ocr] scan` record to its job ID. Verify that an HTTP 502 records `vision-response` and schedules a page retry while other pages continue. Verify that a document error still stops dispatch and drains admitted work. Check that cancellation drops queued retries.
 

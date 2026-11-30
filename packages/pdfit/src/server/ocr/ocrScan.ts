@@ -18,10 +18,10 @@ export class OcrScanError extends Error {
 
 interface ScanOptions {
   resolveDocument(folder: string, filename: string): Promise<OcrDocument>;
-  assertCurrent(document: OcrDocument): Promise<void>;
   prepare(document: OcrDocument): Promise<number>;
   listIndexedPages(document: OcrDocument, pageIndex?: number): Promise<number[]>;
-  recognizePage(document: OcrDocument, pageIndex: number, trace: OcrScanTrace, queueSignal: AbortSignal): Promise<void>;
+  recognizePage(document: OcrDocument, pageIndex: number, trace: OcrScanTrace, queueSignal: AbortSignal,
+    throwIfInvalidated: () => void): Promise<void>;
   concurrency(): Promise<number>;
   log(message: string): void;
 }
@@ -41,7 +41,6 @@ interface ScanState {
   filename: string;
   job: OcrScanJob & { modelPages: NonNullable<OcrScanJob['modelPages']> };
   document: OcrDocument | null;
-  sourceCheck?: Promise<void>;
   preparing: boolean;
   nextPage: number;
   retries: PageRetry[];
@@ -82,19 +81,6 @@ export function createOcrScan(options: ScanOptions) {
   const recent = new Map<string, OcrScanJob>();
   let active = 0;
   let pumping = false;
-  let sourceChecks = Promise.resolve();
-
-  function checkSource(state: ScanState, document: OcrDocument): Promise<void> {
-    if (state.sourceCheck) return state.sourceCheck;
-    // Pages admitted together for one PDF share a fresh check. Sequence checks
-    // across PDFs so dispatch cannot flood the library volume guard.
-    const check = sourceChecks.then(() => options.assertCurrent(document)).finally(() => {
-      state.sourceCheck = undefined;
-    });
-    state.sourceCheck = check;
-    sourceChecks = check.catch(() => undefined);
-    return check;
-  }
 
   // Runtime log contract in docs/api.md#document-scan.
   function log(event: string, state: ScanState, details?: Record<string, unknown>) {
@@ -147,8 +133,7 @@ export function createOcrScan(options: ScanOptions) {
     const { job } = state;
     const diagnostics = errorFields(error);
     const reason = error instanceof OcrScanError ? error.reason : 'error';
-    const jobFatal = attempt === undefined || phase === 'source-check' || phase === 'verify-source'
-      || reason === 'source-changed' || reason === 'unavailable';
+    const jobFatal = attempt === undefined || reason === 'source-changed' || reason === 'unavailable';
     const stopsDispatch = job.status === 'running' && jobFatal;
     let retryDelayMs: number | undefined;
     let retryExhausted = false;
@@ -173,7 +158,7 @@ export function createOcrScan(options: ScanOptions) {
   async function runPage(state: ScanState, document: OcrDocument, { page, attempt }: PageAttempt) {
     const { job } = state;
     const started = performance.now();
-    let phase = 'source-check';
+    let phase = 'index-lookup';
     let phaseStarted = started;
     let outcome = 'skipped-after-stop';
     const trace: OcrScanTrace = (next, details) => {
@@ -186,12 +171,14 @@ export function createOcrScan(options: ScanOptions) {
       phaseStarted = now;
     };
     try {
-      await checkSource(state, document);
-      if (job.status !== 'running') return;
-      trace('index-lookup');
       const indexed = await options.listIndexedPages(document, page - 1);
       if (job.status !== 'running') return;
-      if (!indexed.length) await options.recognizePage(document, page - 1, trace, state.queuedPages.signal);
+      if (!indexed.length) {
+        const signal = state.queuedPages.signal;
+        await options.recognizePage(document, page - 1, trace, signal, () => {
+          if (state.invalidated) signal.throwIfAborted();
+        });
+      }
       job.processedPages += 1;
       outcome = indexed.length ? 'already-indexed' : 'processed';
     } catch (error) {
@@ -230,7 +217,7 @@ export function createOcrScan(options: ScanOptions) {
         scheduleNext(state);
         job.activePages.push(work.page);
         active += 1;
-        log('page.dispatched', state, { page: work.page, attempt: work.attempt, phase: 'source-check', active, concurrency });
+        log('page.dispatched', state, { page: work.page, attempt: work.attempt, phase: 'index-lookup', active, concurrency });
         void runPage(state, state.document!, work);
       }
     } finally {
@@ -307,7 +294,8 @@ export function createOcrScan(options: ScanOptions) {
       return get(folder, filename);
     },
     async listPages(folder: string, filename: string): Promise<number[]> {
-      return options.listIndexedPages(await options.resolveDocument(folder, filename));
+      const document = running.get(bookKey(folder, filename))?.document ?? await options.resolveDocument(folder, filename);
+      return options.listIndexedPages(document);
     },
   };
 }

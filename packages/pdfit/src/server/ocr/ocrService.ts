@@ -396,7 +396,6 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }
   const scan = pageSearchIndex && queryIndexedPages ? createOcrScan({
     resolveDocument,
-    assertCurrent,
     async prepare(document) {
       const { folder, filename, sourcePath, cacheStamp } = document;
       const key = `count:${thumbnailIdentityHash(folder, filename)}:${cacheStamp}`;
@@ -408,13 +407,14 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       return result.pageCount;
     },
     listIndexedPages: ({ folder, filename, stamp }, pageIndex) => queryIndexedPages(folder, filename, stamp, pageIndex),
-    async recognizePage(document, pageIndex, trace, queueSignal) {
+    async recognizePage(document, pageIndex, trace, queueSignal, throwIfInvalidated) {
       const result = await readPage(document, pageIndex, true, trace, queueSignal);
       if (result.source === 'none') throw new OcrScanError('unavailable', 'No vision model could read the page.');
       trace('persist-queued', { source: result.source, cached: result.cached });
       await persistPage(async () => {
-        trace('verify-source');
-        await assertCurrent(document);
+        // The scan keeps its startup stamp. Page edits invalidate it under this write queue.
+        // See docs/api.md#document-scan.
+        throwIfInvalidated();
         const current = await preferEditedPage(document, result);
         trace('cache-write');
         await cachePage(document, current, false);
@@ -453,7 +453,6 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       }
     },
     async publishPageEdit(book, current) {
-      scan?.invalidate(book.folder, book.filename);
       await clearOldPageCaches({ ...book, sourcePath: '', cacheStamp: current.cacheStamp, stamp: '' });
     },
     definition,
