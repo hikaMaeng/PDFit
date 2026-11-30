@@ -78,6 +78,11 @@ export class OutlineModel {
     this.canSave = canSave;
   });
 
+  invalidate = () => {
+    this.result = null;
+    this.emit();
+  };
+
   private resetView() {
     this.mode = 'view';
     this.draft.length = 0;

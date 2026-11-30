@@ -1,11 +1,13 @@
 import { AI_MODEL_PRIORITY, AI_MODEL_REQUEST_TIMEOUT_MS, chatCompletionsUrl, streamAiChatCompletion, streamAiCompletion } from '../services/aiModelRequest.js';
 import { BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens, type BookBotBook, type BookBotContext, type BookBotProgress } from '../../common/protocol/book-bot/index.js';
-import { bookBotPromptTokenCounter, type BotPromptMessage } from './promptTokens.js';
+import { bookBotPromptTokenCounter, textOnlyPrompt, type BotPromptMessage } from './promptTokens.js';
 import { HISTORY_SUMMARY_RULE, PLAN_RULE, parseTurnPlan } from './turnPlan.js';
 import type { BookBotHistorySummary, BookBotModelConfig, BookBotStore, BookBotStoredTurn, BookBotVectorSearch } from './types.js';
 import { lookupOutlineMaterial } from './outlineLookup.js';
 import { assertBookBotAnswerText, filterBookBotAnswerDeltas, hasBookBotControlText } from './answerText.js';
 import { BOOK_AGENT_RULE, BOOK_TOOLS, runBookAgent } from './agent.js';
+import type { BookBotLibraryTools } from './libraryTools.js';
+import type { prepareBookBotImages } from './images.js';
 
 const SYSTEM = `You are PDFit's reading companion. Answer the latest reader question at the end of the user message. The preceding JSON contains book reference data for the answer. Write the reply as ordinary text or Markdown for the reader. Put the direct answer in the opening sentence. In the absence of a requested format or level of detail, start with a short paragraph in the reader's language and add only the points needed to complete their request.
 
@@ -31,6 +33,9 @@ interface AnswerOptions {
   store: BookBotStore;
   searchBook?: BookBotVectorSearch;
   question: string;
+  currentPage?: number;
+  images?: Awaited<ReturnType<typeof prepareBookBotImages>>;
+  libraryTools?: BookBotLibraryTools;
   turns: BookBotStoredTurn[];
   historySummary: BookBotHistorySummary | null;
   pageText?: (page: number) => Promise<string | null>;
@@ -45,7 +50,7 @@ function prompt(system: string, context: object): BotPromptMessage[] {
 
 // See docs/book-bot.md#answer-context.
 export async function answerBookQuestion({
-  model, book, source, store, searchBook, question, turns, historySummary, pageText, request, onAnswerDelta, onProgress,
+  model, book, source, store, searchBook, question, currentPage, images, libraryTools, turns, historySummary, pageText, request, onAnswerDelta, onProgress,
 }: AnswerOptions) {
   // All model rounds share the turn deadline. Queue wait and tool execution run outside it.
   let remainingMs = model.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS;
@@ -81,14 +86,16 @@ export async function answerBookQuestion({
 
   const modelWindow = isBookBotContextTokens(model.contextTokens) ? model.contextTokens : BOOK_BOT_MIN_CONTEXT_TOKENS;
   const tokenizer = await bookBotPromptTokenCounter(model.model);
-  const count = tokenizer ?? ((messages) => Math.ceil(Buffer.byteLength(JSON.stringify(messages)) / 2));
+  const count = tokenizer ?? ((messages: BotPromptMessage[]) => Math.ceil(Buffer.byteLength(JSON.stringify(textOnlyPrompt(messages))) / 2));
   const inputLimit = tokenizer ? modelWindow : Math.floor(modelWindow * 0.85);
   const fits = (messages: BotPromptMessage[], outputTokens: number) =>
-    count(messages) + outputTokens + CHAT_TEMPLATE_HEADROOM <= inputLimit;
+    count(messages) + outputTokens + CHAT_TEMPLATE_HEADROOM + (messages.some((message) => Array.isArray(message.content)) ? images?.tokens ?? 0 : 0) <= inputLimit;
   const contextOverflow = () => Object.assign(new Error('The Bot prompt exceeds the configured context limit.'), { code: 'context_limit' });
   const first = turns.length === 0;
-  const bookContext = { title: source.title, outline: source.outline ?? [] };
-  const answerSystem = SYSTEM + (searchBook ? '\n\n' + BOOK_AGENT_RULE : '') + (first ? '\n\n' + TITLE_RULE : '');
+  const bookContext = { title: source.title, outline: source.outline ?? [], currentPage };
+  const tools = [...(searchBook ? BOOK_TOOLS : []), ...(libraryTools?.tools ?? [])];
+  const useAgent = tools.length > 0;
+  const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE : '') + (first ? '\n\n' + TITLE_RULE : '');
   const history = (summary: BookBotHistorySummary | null, tail: BookBotStoredTurn[]) => ({
     summary: summary?.text ?? null,
     turns: tail.map(({ question, answer, outlineKeys, addedPages }) => ({
@@ -96,18 +103,19 @@ export async function answerBookQuestion({
       answer: hasBookBotControlText(answer) ? null : answer,
     })),
   });
-  const answerPrompt = (dialogue: ReturnType<typeof history>, evidence?: object): BotPromptMessage[] => [
-    { role: 'system', content: answerSystem },
-    { role: 'user', content: 'Book reference data (JSON)\n' + JSON.stringify({ book: bookContext, history: dialogue, evidence })
-      + '\n\nLatest reader question\n' + question },
-  ];
+  const answerPrompt = (dialogue: ReturnType<typeof history>, evidence?: object): BotPromptMessage[] => {
+    const text = 'Book reference data (JSON)\n' + JSON.stringify({ book: bookContext, history: dialogue, evidence }) +
+      '\n\nLatest reader question\n' + (question || 'The reader sent images without a written question. Describe what is relevant to the open book, or ask what they want to know.');
+    const user: BotPromptMessage = images ? { role: 'user', content: [{ type: 'text', text }, ...images.parts] } : { role: 'user', content: text };
+    return [{ role: 'system', content: answerSystem }, user];
+  };
   const planPrompt = (dialogue: ReturnType<typeof history>, summarize: boolean) =>
     prompt(summarize ? PLAN_RULE + '\n\n' + HISTORY_SUMMARY_RULE +
       ' Include it in the same JSON object under "historySummary".' : PLAN_RULE,
     { question, book: bookContext, history: dialogue });
   const emptyMaterialTokens = count(prompt('', {}));
   const countMaterial = (entry: object) => count(prompt('', entry)) - emptyMaterialTokens;
-  const toolTokens = searchBook ? countMaterial(BOOK_TOOLS) : 0;
+  const toolTokens = useAgent ? countMaterial(tools) : 0;
   const fitsAnswer = (messages: BotPromptMessage[]) => fits(messages, ANSWER_TOKENS + toolTokens);
   const emptyDialogue = history(null, []);
 
@@ -119,10 +127,10 @@ export async function answerBookQuestion({
   for (;;) {
     const tail = turns.slice(through);
     const historyTokens = count(prompt('', dialogue)) - count(prompt('', emptyDialogue)) +
-      (searchBook ? 0 : tail.flatMap(({ addedPages }) => addedPages ?? []).reduce((total, { tokens }) => total + tokens, 0));
+      (useAgent ? 0 : tail.flatMap(({ addedPages }) => addedPages ?? []).reduce((total, { tokens }) => total + tokens, 0));
     summarize = tail.length > 0 && (historyTokens >= Math.floor(modelWindow * 0.8) ||
-      !fitsAnswer(answerPrompt(dialogue)) || (!searchBook && !fits(planPrompt(dialogue, false), PLAN_TOKENS)));
-    if (searchBook) {
+      !fitsAnswer(answerPrompt(dialogue)) || (!useAgent && !fits(planPrompt(dialogue, false), PLAN_TOKENS)));
+    if (useAgent) {
       if (!fitsAnswer(answerPrompt(emptyDialogue))) throw contextOverflow();
       if (!summarize) {
         if (!fitsAnswer(answerPrompt(dialogue))) throw contextOverflow();
@@ -188,12 +196,12 @@ export async function answerBookQuestion({
   };
   const answerDeltas = onAnswerDelta && filterBookBotAnswerDeltas(forward);
   const thinking = onProgress && (() => onProgress({ phase: 'thinking' }));
-  const material = searchBook
+  const material = useAgent
     ? await runBookAgent({
-      messages: answerPrompt(dialogue), book, store, searchBook, fits: fitsAnswer, countMaterial,
+      messages: answerPrompt(dialogue), book, store, searchBook, libraryTools, fits: fitsAnswer, countMaterial,
       onDelta: answerDeltas?.write, onProgress,
       complete: (messages, canUseTools, onDelta) => runCompletion(streamAiChatCompletion, messages, ANSWER_TOKENS,
-        { phase: 'generating' }, onDelta, thinking, { tools: BOOK_TOOLS, tool_choice: canUseTools ? 'auto' : 'none' }),
+        { phase: 'generating' }, onDelta, thinking, { tools, tool_choice: canUseTools ? 'auto' : 'none' }),
     })
     : await outlineLookup().then(async ({ messages, outlineKeys, addedPages }) => ({
       answer: await complete(messages, ANSWER_TOKENS, { phase: 'generating' }, answerDeltas?.write, thinking), outlineKeys, addedPages,
@@ -207,6 +215,6 @@ export async function answerBookQuestion({
   const answer = titled?.[2].trim() ?? result;
   if (!titled && /^TITLE:/i.test(result)) throw new Error('completion returned a title without an answer');
   if (!displayed) onAnswerDelta?.(answer);
-  const sessionTitle = Array.from((titled?.[1].trim() || question).replace(/\s+/g, ' ').trim()).slice(0, 80).join('');
+  const sessionTitle = Array.from((titled?.[1].trim() || question).replace(/\s+/g, ' ').trim()).slice(0, 80).join('') || null;
   return { answer, title: sessionTitle, ...savedContext };
 }

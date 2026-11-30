@@ -22,7 +22,7 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
 * Do not let viewer composition import service layout, LNB, home, folder, or tag routes.
 * Do not let common server bootstrap import app-owned settings storage.
 * Keep app composition on `client/service`, `client/viewer`, `client/shared`, `server`, and `server/postgres`.
-* The Free AI Settings form and API consume `common/protocol/book-bot` for identical token-window validation. The viewer and router share its progress frame contract.
+* The Free AI Settings form and API consume `common/protocol/book-bot` for identical token-window validation. The viewer and router share its progress frames, attachments and confirmed edit protocol. [Bot API](book-bot.md#api)
 * The Free AI Settings form and API use [`common/protocol/ai-model`](../src/common/protocol/ai-model/index.ts#isAiModelTimeoutMinutes) to validate the whole-minute model deadline. The storage default and the deadline for calls without an override both use the same 20-minute value.
 * Free Settings와 검색 화면은 `common/protocol/embedding-search`의 후보 설정과 검색 결과 형식을 공유한다. `semantic-search-results`는 **의미 검색** 패널의 결과 목록이다. **검색 출처** 콤보박스와 **코멘트 열기** 버튼은 접근 가능한 이름으로 찾아야 한다. [의미 검색](content-search.md#의미-검색)
 * Hosted variants must use `createPdfitServer`,
@@ -77,7 +77,7 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
   [viewer popup geometry](../src/front/hooks/useViewerPopupGeometry.ts#useViewerPopupGeometry).
   Browser preferences are scoped to the book. Attached images occupy the article
   width and use the file name as their accessible name.
-* Consumers: both viewers' **Bot** dialog. The named status region reports generation phases. Page citations are links by visible text and use the active engine's navigation callback. The dialog stays open on a page jump.
+* Consumers: both viewers' **Bot** dialog. Use the named status region for generation and apply results, the **Attach images** dialog for attachment previews, and the **Apply** button for a saved edit. Page citations use the active engine's navigation callback and leave Bot open. [Browser locators](book-bot.md#verification)
 * Consumer: the Free viewer. `viewer-search-open` precedes **Contents** and opens **Search this book**. Scope the **Search term** textbox, tabs, tab panels, and result buttons to this dialog. Search uses the active book's folder and filename together. [Viewer search](content-search.md#search-in-the-viewer)
 * Consumers: the library PDF viewer and metadata adapters. `viewer-index-open` follows Contents and opens the non-modal **Index** dialog. Scope keyword inputs and page buttons to the dialog. Each page button's accessible name gives the PDF and book page. Store printed pages with the mapping so repeated adjustments never alter the source numbers. [Book index API](api.md#book-index)
 * The **Index sections** navigation landmark is named in the active language. Its buttons use the displayed initial as their accessible name. Each enabled button controls the region with the same name.

@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import type { BookBotSessionSummary } from '../../common/protocol/book-bot/index.js';
 import type { MetadataStore } from '../../shared/index.js';
 import { bookTitleFromFilename } from '../services/tagSuggestion.js';
-import type { BookBotClip, BookBotHistorySummary, BookBotPage, BookBotPageRange, BookBotStore, BookBotStoredSession, BookBotStoredTurn } from '../book-bot/types.js';
+import type { BookBotClip, BookBotClipSummary, BookBotHistorySummary, BookBotPage, BookBotPageRange, BookBotStore, BookBotStoredSession, BookBotStoredTurn } from '../book-bot/types.js';
 
 // See docs/book-bot.md#storage.
 export const bookBotSchema = `
@@ -145,6 +145,25 @@ export function createPostgresBookBot(db: Pool, metadata: MetadataStore): BookBo
         ORDER BY b.page_index, b.created_at, b.id
       `, [folder, filename, ...pageRangeBounds(ranges)]);
       return rows;
+    },
+    async listClips({ folder, filename }, page, offset, limit) {
+      const { rows } = await db.query<BookBotClipSummary>(`
+        SELECT id, CASE WHEN page_deleted THEN NULL ELSE page_index + 1 END AS page,
+          created_at::text AS "createdAt", ocr_status AS "ocrStatus", COALESCE(btrim(comment) <> '', false) AS "hasComment"
+        FROM bookmarks WHERE (folder, filename) = ($1, $2)
+          AND ($3::int IS NULL OR (NOT page_deleted AND page_index = $3 - 1))
+        ORDER BY page_deleted, page_index, created_at, id LIMIT $4 OFFSET $5
+      `, [folder, filename, page, limit, offset]);
+      return rows;
+    },
+    async markEditApplied({ folder, filename }, sessionId, turnId) {
+      const { rowCount } = await db.query(`
+        UPDATE book_bot_sessions SET turns = (
+          SELECT jsonb_agg(CASE WHEN item->>'id' = $4 THEN item || '{"editApplied":true}'::jsonb ELSE item END ORDER BY position)
+          FROM jsonb_array_elements(turns) WITH ORDINALITY AS t(item, position)
+        ) WHERE (folder, filename) = ($1, $2) AND id = $3 AND turns @> $5::jsonb
+      `, [folder, filename, sessionId, turnId, JSON.stringify([{ id: turnId }])]);
+      if (!rowCount) throw new Error('Bot edit turn not found');
     },
     async comments({ folder, filename }) {
       const { rows } = await db.query<{ id: string; body: string; created_at: Date }>(`

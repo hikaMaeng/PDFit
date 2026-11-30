@@ -1,6 +1,7 @@
 import type { BookBotBook, BookBotContext, BookBotSession, BookBotSessionSummary, BookBotTurn } from '../../common/protocol/book-bot/index.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import type { SemanticSearchResult } from '../../common/protocol/embedding-search/index.js';
+import type { PreparedBookBotEdit } from './edits.js';
 
 export type BookBotVectorSearch =
   (book: BookBotBook, query: string, onProgress?: (phase: AiModelProgress) => void) => Promise<SemanticSearchResult>;
@@ -9,9 +10,13 @@ export type BookBotRelatedBook = BookBotCatalogBook & { sharedTags: string[] };
 export type BookBotPageRange = { first: number; last: number | null };
 export type BookBotPage = { page: number; text: string };
 export type BookBotClip = { id: string; page: number; createdAt: string; ocr: string | null; comment: string | null; imageDescription: string | null };
+export type BookBotClipSummary = { id: string; page: number | null; createdAt: string; ocrStatus: string | null; hasComment: boolean };
 export type BookBotComment = { id: string; body: string; createdAt: string };
 export type BookBotHistoryPage = { page: number; tokens: number };
-export type BookBotStoredTurn = BookBotTurn & { outlineKeys?: string[]; addedPages?: BookBotHistoryPage[] };
+export type BookBotStoredTurn = Omit<BookBotTurn, 'edit'> & {
+  outlineKeys?: string[]; addedPages?: BookBotHistoryPage[]; preparedEdit?: PreparedBookBotEdit;
+  editApplied?: boolean; imageFingerprint?: string;
+};
 export type BookBotHistorySummary = { through: number; text: string };
 export type BookBotStoredSession = Omit<BookBotSession, 'turns'> & {
   turns: BookBotStoredTurn[];
@@ -30,6 +35,8 @@ export interface BookBotStore {
   pages(book: BookBotBook, ranges: BookBotPageRange[]): Promise<BookBotPage[]>;
   clips(book: BookBotBook, ranges: BookBotPageRange[]): Promise<BookBotClip[]>;
   comments(book: BookBotBook): Promise<BookBotComment[]>;
+  listClips?(book: BookBotBook, page: number | null, offset: number, limit: number): Promise<BookBotClipSummary[]>;
+  markEditApplied?(book: BookBotBook, sessionId: string, turnId: string): Promise<void>;
 }
 
 export interface BookBotModelConfig {

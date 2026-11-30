@@ -75,7 +75,7 @@ type Props = {
   uiHidden?: boolean;
   documentActions?: RenderViewerDocumentActions;
   pageOcrAction?: RenderViewerDocumentActions;
-  floatingPanel?: (onPage: (page: number) => void, pageCount: number) => ReactNode;
+  floatingPanel?: (onPage: (page: number) => void, pageCount: number, currentPage: number) => ReactNode;
   scanBook?: import('../../api/ocr.js').OcrScanBook;
   bookmarks?: BookmarkRecord[];
   onBookmarkCaptured?: (capture: PdfGpuCaptureResult) => Promise<BookmarkRecord | void>;
@@ -422,7 +422,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         </ViewerBackground>
         {!uiHidden && <AnnotationControls tool={annotation.tool} clipPanelOpen={annotation.clipPanelOpen} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry} onToolChange={annotation.selectTool} onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} />}
         {annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} armed={clipArmed} onClose={annotation.closeClipPanel} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
-        {floatingPanel?.(goToPage, state.pageCount)}
+        {floatingPanel?.(goToPage, state.pageCount, currentPage)}
         {outlineOpen && <PdfOutlineDialog id={outlineId} bookKey={url} open={outlineOpen} readOutline={readOutline}
           storage={outlineStorage} pageCount={state.pageCount} currentPage={currentPage}
           onSelectPage={goToPage} onClose={closeOutline} />}

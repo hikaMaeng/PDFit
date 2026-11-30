@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import sharp from 'sharp';
+import { createBookBotLibraryTools } from '../../../packages/pdfit/dist/server/book-bot/libraryTools.js';
+
+const { PDFIT_TEST_ORIGIN: origin, PDFIT_TEST_CONTAINER: container, PDFIT_TEST_PROJECT: project, PDFIT_TEST_OUTPUT: output } = process.env;
+assert.ok(origin && new URL(origin).hostname === '127.0.0.1' && new URL(origin).port !== '15203' && output);
+assert.ok(project?.startsWith('pdfit-bot-pages-') && container === `${project}-pdfit-1`);
+assert.equal(spawnSync('docker', ['inspect', container, '--format', '{{index .Config.Labels "com.docker.compose.project"}}'],
+  { encoding: 'utf8' }).stdout.trim(), project);
+
+const book = { folder: 'Scan', filename: 'Parallel.pdf' };
+const query = new URLSearchParams(book);
+const turnsRoute = `/api/book-bot/turns?${query}`;
+const outlineRoute = '/api/outlines/Scan/Parallel.pdf';
+const indexRoute = '/api/book-index/Scan/Parallel.pdf';
+const commentsRoute = `/api/book-comments?${query}&referencePage=2`;
+const ocrRoute = `/api/ocr/page?${query}&pageIndex=1`;
+const clipId = randomUUID();
+const foreignClip = randomUUID();
+const outline = [{ key: '0', title: 'Bot fixture chapter', depth: 0, page: 2 }];
+
+async function api(route, method = 'GET', body, status = 200) {
+  const response = await fetch(origin + route, { method, signal: AbortSignal.timeout(55_000),
+    headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const content = await response.text();
+  assert.equal(response.status, status, content);
+  return content && response.headers.get('Content-Type')?.includes('json') ? JSON.parse(content) : content;
+}
+
+const seed = spawnSync('docker', ['exec', '-i', container, 'psql', '-XAt', '-U', 'books', '-d', 'books', '-v', 'ON_ERROR_STOP=1'], {
+  encoding: 'utf8', input: `DELETE FROM bookmarks WHERE image_path IN ('bot-tools-example.jpg', 'bot-tools-foreign.jpg');
+  INSERT INTO bookmarks (id, folder, filename, page_index, x, y, width, height, border_color, image_mime_type, image_path, comment, ocr_status, ocr_text, ocr_source)
+  VALUES ('${clipId}', 'Scan', 'Parallel.pdf', 1, 1, 1, 20, 30, '#000', 'image/jpeg', 'bot-tools-example.jpg', 'Clip reader note', 'done', 'Clip OCR text', 'text-layer'),
+         ('${foreignClip}', 'Scan', 'Other.pdf', 1, 1, 1, 20, 30, '#000', 'image/jpeg', 'bot-tools-foreign.jpg', 'Foreign note', 'done', 'Foreign OCR', 'text-layer');`,
+});
+assert.equal(seed.status, 0, seed.stderr);
+const cached = await api('/api/ocr/page', 'POST', { ...book, pageIndex: 1 });
+const initialOcr = cached.text;
+assert.ok(initialOcr);
+await api(outlineRoute, 'PUT', { entries: [{ ...outline[0], title: 'Original fixture chapter' }] });
+
+const mockYes24Calls = [];
+const yes24 = createBookBotLibraryTools({ lookupYes24: async (...input) => {
+  mockYes24Calls.push(input);
+  return { itemId: '12345', matchedTitle: 'Named title', categories: ['Category'], description: 'Fixture description', isbn: '9781234567890' };
+} }, {}, book, 'Parallel', 'Find Named title, ISBN 9781234567890.', null);
+assert.equal((await yes24.invoke('lookup_yes24_book', { title: 'Private OCR text' })).error, 'invalid_arguments');
+assert.equal((await yes24.invoke('lookup_yes24_book', { title: 'Named title', isbn: '9781234567890' })).url, 'https://www.yes24.com/product/goods/12345');
+assert.deepEqual(mockYes24Calls, [['Named title', { isbn: '9781234567890' }]]);
+
+const steps = {
+  'Read book data': [
+    ['get_pdf_info', {}], ['list_book_clips', { page: 2 }], ['get_book_clip', { id: clipId }],
+    ['get_book_clip', { id: foreignClip }], ['get_page_ocr', { page: 2 }], ['get_page_ocr', { page: 9 }],
+  ],
+  'Prepare a comment': [['add_page_comment', { page: 2, body: 'Comment written by the fixture Bot' }]],
+  'Prepare an outline edit': [['edit_book_outline', { entries: outline }]],
+  'Prepare an index edit': [['edit_book_index', { term: 'Bot fixture term', pages: [1, 3] }]],
+  'Read the index': [['get_book_index', { term: 'fixture' }]],
+  'Prepare an OCR edit': [['get_page_ocr', { page: 2 }], ['edit_page_ocr', { page: 2, text: 'Corrected fixture page' }]],
+  'Prepare a stale OCR edit': [['edit_page_ocr', { page: 2, text: 'Stale fixture text' }]],
+  'Prepare an invalid comment': [['add_page_comment', { page: 9999, body: 'Outside book' }]],
+};
+const results = new Map();
+let imageParts;
+let browserPage;
+const upstream = createServer(async (req, res) => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const { messages, tools } = JSON.parse(Buffer.concat(chunks));
+  const user = messages[1].content;
+  const question = (Array.isArray(user) ? user[0].text : user).split('\nLatest reader question\n').at(-1);
+  const script = steps[question];
+  const emit = (delta, finish_reason) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+  res.setHeader('Content-Type', 'text/event-stream');
+  const seen = messages.filter(({ role }) => role === 'tool').map(({ content }) => JSON.parse(content));
+  if (script?.[seen.length]) {
+    const [name, args] = script[seen.length];
+    assert.ok(tools.some(({ function: definition }) => definition.name === name));
+    res.end(emit({ tool_calls: [{ index: 0, id: `call-${seen.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls') + 'data: [DONE]\n\n');
+    return;
+  }
+  if (script) results.set(question, seen);
+  if (question === 'Prepare a comment') browserPage = JSON.parse(user.split('\n')[1]).book.currentPage;
+  if (Array.isArray(user)) imageParts = user;
+  const reply = Array.isArray(user) ? 'Image received by fixture model.' : question === 'Show a bookstore link'
+    ? '[YES24 fixture](https://www.yes24.com/product/goods/12345)' : `Fixture reply for ${question}.`;
+  const title = messages[0].content.includes('Start with exactly one line') ? 'TITLE: Fixture tools\n' : '';
+  res.end(emit({ content: title + reply }, 'stop') + 'data: [DONE]\n\n');
+});
+upstream.listen(0, '0.0.0.0');
+await once(upstream, 'listening');
+let serverId;
+let browser;
+try {
+  assert.deepEqual(await api('/api/settings/ai-servers'), []);
+  const { id } = await api('/api/settings/ai-servers', 'POST', { name: 'Book Bot tools fixture',
+    url: `http://host.docker.internal:${upstream.address().port}/v1`, models: { llm: 'qwen36-35b' }, botContextTokens: 32_768 }, 201);
+  serverId = id;
+  const ask = async (question, extra = {}, status = 200) => {
+    const turnId = randomUUID();
+    const result = await api(turnsRoute, 'POST', { sessionId: null, turnId, revision: 0, question, ...extra }, status);
+    return { turnId, turn: result?.session?.turns[0] };
+  };
+  const apply = (turnId, status = 204) => api(`/api/book-bot/edits?${query}`, 'POST', { sessionId: turnId, turnId }, status);
+
+  await ask('Read book data');
+  const [pdf, clips, clip, foreign, pageOcr, missing] = results.get('Read book data');
+  assert.match(pdf.path, /\/app\/data\/books\/Scan\/Parallel\.pdf$/);
+  assert.ok(pdf.sizeBytes > 0);
+  assert.equal(pdf.pageCount, 40);
+  assert.deepEqual(pdf.firstPage, { widthPoints: 300, heightPoints: 400 });
+  assert.ok(pdf.sampledPages.length === 5 && pdf.sampledPages.every(({ content }) => content === 'visible-text'));
+  assert.ok(clips.clips.some(({ id, page, ocrStatus, hasComment }) => id === clipId && page === 2 && ocrStatus === 'done' && hasComment));
+  assert.equal(clip.ocr.text, 'Clip OCR text');
+  assert.equal(clip.comment.text, 'Clip reader note');
+  assert.equal(foreign.error, 'clip_not_found');
+  assert.equal(pageOcr.text, initialOcr);
+  assert.equal(missing.status, 'no_saved_ocr');
+
+  const proposal = await ask('Prepare an outline edit');
+  assert.equal(proposal.turn.edit.applied, false);
+  assert.equal((await api(outlineRoute)).entries[0].title, 'Original fixture chapter');
+  assert.doesNotMatch(JSON.stringify(proposal), /fileRevision|preparedEdit|expected/);
+  await Promise.all([apply(proposal.turnId), apply(proposal.turnId)]);
+  assert.deepEqual((await api(outlineRoute)).entries, outline);
+  const editedIndex = await ask('Prepare an index edit');
+  assert.deepEqual(editedIndex.turn.edit.change.pages, [1, 3]);
+  await apply(editedIndex.turnId);
+  assert.ok((await api(indexRoute)).stored.index.entries.some(({ term }) => term === 'Bot fixture term'));
+  await ask('Read the index');
+  assert.deepEqual(results.get('Read the index')[0].entries[0], { term: 'Bot fixture term', pages: [1, 3] });
+  const editedOcr = await ask('Prepare an OCR edit');
+  assert.equal((await api(ocrRoute)).text, initialOcr);
+  await apply(editedOcr.turnId);
+  assert.equal((await api(ocrRoute)).text, 'Corrected fixture page');
+  const stale = await ask('Prepare a stale OCR edit');
+  const latestOcr = await api(ocrRoute);
+  await api('/api/ocr/page', 'PUT', { ...book, pageIndex: 1, revision: latestOcr.revision, text: 'Changed in manual editor' });
+  await apply(stale.turnId, 409);
+  assert.equal((await api(ocrRoute)).text, 'Changed in manual editor');
+  assert.equal((await ask('Prepare an invalid comment')).turn.edit, undefined);
+  await ask('Malformed PNG', { images: [{ name: 'bad.png', mimeType: 'image/png', base64: 'YWJj' }] }, 400);
+
+  await mkdir(output, { recursive: true });
+  browser = await chromium.launch({ channel: process.env.PDFIT_TEST_CHANNEL ?? 'chrome', headless: true });
+  const page = await browser.newPage({ locale: 'ko-KR', viewport: { width: 1280, height: 900 } });
+  const browserErrors = [];
+  page.on('pageerror', (error) => browserErrors.push(error.message));
+  await page.addInitScript(() => localStorage.setItem('pdfit.language', 'ko'));
+  await page.goto(`${origin}/viewer/Scan/Parallel.pdf?engine=legacy&page=2`);
+  await page.getByTestId('viewer-page-indicator').getByText('/ 40', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: '페이지 번호' }).inputValue(), '2');
+  await page.getByRole('button', { name: 'Bot', exact: true }).click();
+  const bot = page.getByRole('dialog', { name: 'Bot' });
+  const question = bot.getByRole('textbox', { name: '질문' });
+  const send = bot.getByRole('button', { name: '질문 보내기' });
+  await question.fill('Prepare a comment');
+  await send.click();
+  const applyButton = bot.getByRole('button', { name: '적용', exact: true });
+  await applyButton.waitFor();
+  assert.equal(browserPage, 2);
+  const pendingComment = (await api(`/api/book-bot/sessions?${query}&id=latest`)).session.turns.at(-1);
+  const before = await api(commentsRoute);
+  assert.equal(pendingComment.edit.applied, false);
+  assert.ok(!before.comments.some(({ id }) => id === pendingComment.id));
+  await page.screenshot({ path: path.join(output, 'comment-before-apply.png') });
+  await applyButton.click();
+  await bot.getByRole('status').getByText('적용됨').waitFor();
+  const after = await api(commentsRoute);
+  assert.equal(after.total, before.total + 1);
+  assert.equal(after.comments[0].id, pendingComment.id);
+  assert.equal(after.comments[0].body, 'Comment written by the fixture Bot');
+  await page.reload();
+  await page.getByRole('button', { name: 'Bot', exact: true }).click();
+  await bot.getByRole('status').getByText('적용됨').waitFor();
+
+  const png = await sharp({ create: { width: 96, height: 64, channels: 3, background: '#517599' } }).png().toBuffer();
+  await question.evaluate((input, bytes) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], 'paste.png', { type: 'image/png' }));
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, [...png]);
+  await bot.getByRole('button', { name: '이미지 첨부' }).click();
+  const attachments = page.getByRole('dialog', { name: '이미지 첨부' });
+  await attachments.getByRole('img', { name: 'paste.png' }).waitFor();
+  const file = { name: 'selected.png', mimeType: 'image/png', buffer: png };
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), attachments.getByRole('button', { name: '이미지 파일 선택' }).click()]);
+  await chooser.setFiles(file);
+  await attachments.getByRole('img', { name: 'selected.png' }).waitFor();
+  await attachments.getByRole('button', { name: 'paste.png 삭제' }).click();
+  await page.screenshot({ path: path.join(output, 'image-attachments.png') });
+  await page.keyboard.press('Escape');
+  await attachments.waitFor({ state: 'hidden' });
+  assert.ok(await bot.isVisible());
+  await send.click();
+  await bot.getByRole('log').getByText('Image received by fixture model.', { exact: true }).waitFor();
+  assert.deepEqual(imageParts.map(({ type }) => type), ['text', 'image_url']);
+  assert.match(imageParts[1].image_url.url, /^data:image\/jpeg;base64,/);
+  await bot.getByRole('log').getByText('selected.png', { exact: true }).waitFor();
+  const saved = (await api(`/api/book-bot/sessions?${query}&id=latest`)).session.turns.at(-1);
+  assert.deepEqual(saved.imageNames, ['selected.png']);
+  assert.doesNotMatch(JSON.stringify(saved), /base64|imageFingerprint/);
+  await page.screenshot({ path: path.join(output, 'image-chat.png') });
+  await question.fill('Show a bookstore link');
+  await send.click();
+  const storeLink = bot.getByRole('link', { name: 'YES24 fixture', exact: true });
+  await storeLink.waitFor();
+  assert.equal(await storeLink.getAttribute('href'), 'https://www.yes24.com/product/goods/12345');
+  assert.equal(await storeLink.getAttribute('target'), '_blank');
+  assert.deepEqual(browserErrors, []);
+  console.log(JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
+    applied: ['comment', 'outline', 'index', 'ocr'], staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2));
+} finally {
+  await browser?.close();
+  if (serverId) await api(`/api/settings/ai-servers/${serverId}`, 'DELETE');
+  upstream.closeAllConnections();
+  await new Promise((resolve) => upstream.close(resolve));
+}

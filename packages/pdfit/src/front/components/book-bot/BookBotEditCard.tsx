@@ -1,0 +1,48 @@
+import { Alert, Box, Button, Link, Paper, Stack, Typography } from '@mui/material';
+import type { BookBotTurn } from '../../../common/protocol/book-bot/index.js';
+import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import type { getBookBotModel } from './model.js';
+import { BOT } from './resource.js';
+
+const labels = { comment: BOT.EDIT_COMMENT, outline: BOT.EDIT_OUTLINE, index: BOT.EDIT_INDEX, ocr: BOT.EDIT_OCR } as const;
+
+export function BookBotEditCard({ turn, model, documentUrl, onPage }: {
+  turn: BookBotTurn;
+  model: ReturnType<typeof getBookBotModel>;
+  documentUrl: string;
+  onPage: (page: number) => void;
+}) {
+  const { t } = usePdfitI18n();
+  if (!turn.edit) return null;
+  const { change, applied } = turn.edit;
+  const error = model.editErrors.get(turn.id);
+  const page = 'page' in change ? change.page : null;
+  return <Paper variant="outlined" sx={{ p: 1.25, width: '94%', boxSizing: 'border-box' }}>
+    <Stack spacing={1}>
+      <Stack direction="row" justifyContent="space-between" gap={1}>
+        <Typography variant="subtitle2">{t(labels[change.kind])}</Typography>
+        {page !== null && <Link component="button" variant="body2" onClick={() => onPage(page)}>{t(BOT.PAGE_NUMBER, { page })}</Link>}
+      </Stack>
+      <Box dir="auto" tabIndex={0} aria-label={t(labels[change.kind])}
+        sx={{ maxHeight: 150, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '0.875rem', bgcolor: 'action.hover', borderRadius: 1, p: 1 }}>
+        {change.kind === 'comment' && change.body}
+        {change.kind === 'outline' && (change.entries.length ? change.entries.map(({ key, title, depth, page }) =>
+          <Box key={key} sx={{ paddingInlineStart: `${Math.min(depth, 6) * 0.75}rem` }}>{title}{page === null ? '' : ` · ${page}`}</Box>) : t(BOT.EMPTY_OUTLINE))}
+        {change.kind === 'index' && <>
+          {change.term}{change.pages === null ? ` · ${t(BOT.REMOVE_INDEX)}` : ` · ${change.pages.join(', ')}`}
+          {change.firstPdfPage !== undefined && <div>{t(BOT.INDEX_FIRST_PAGE, { page: change.firstPdfPage })}</div>}
+        </>}
+        {change.kind === 'ocr' && <>
+          {change.match !== undefined && <Box component="del" sx={{ display: 'block', color: 'error.main' }}>{change.match}</Box>}
+          {change.text || t(BOT.EMPTY_OCR)}
+        </>}
+      </Box>
+      {error && <Alert severity="error">{t(error === 'conflict' ? BOT.EDIT_CONFLICT : BOT.EDIT_FAILED)}</Alert>}
+      {applied ? <Typography role="status" variant="body2" color="success.main">{t(BOT.APPLIED)}</Typography> :
+        <Button size="small" variant="contained" sx={{ alignSelf: 'start' }}
+          disabled={model.phase !== 'ready' || model.readingImages || error === 'conflict'} onClick={() => void model.applyEdit(turn, documentUrl)}>
+          {t(model.applyingTurnId === turn.id ? BOT.APPLYING : BOT.APPLY)}
+        </Button>}
+    </Stack>
+  </Paper>;
+}

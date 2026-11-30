@@ -79,10 +79,13 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   useEffect(() => {
     setLogOpen(false);
     if (open) {
-      if (!model.result) void model.load();
       headingRef.current?.focus({ preventScroll: true });
     }
   }, [open, model]);
+  useEffect(() => storage?.subscribeChanges?.(model.invalidate), [storage, model]);
+  useEffect(() => {
+    if (open && !model.result && !pending && mode === 'view') void model.load();
+  }, [open, model, pending, mode, model.result]);
 
   const close = () => {
     if (changing) return;

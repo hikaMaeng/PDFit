@@ -37,6 +37,8 @@ import type { PdfOutlineStorage } from '../viewer/storedOutline.js';
 import { FloatingBookComments } from '../components/book-comments/BookCommentsDialog.js';
 import { viewerBookCommentsModel } from '../components/book-comments/model.js';
 import { BookBotButton, BookBotPanel } from '../components/book-bot/BookBot.js';
+import { parseCommentBook } from '../../common/protocol/book-comments/index.js';
+import { subscribeWindowSyncMessage } from '../model/windowSync.js';
 import { getBookBotModel } from '../components/book-bot/model.js';
 import { ViewerBookSearchContext } from '../components/book-search/context.js';
 import { pdfitMetadataScope } from '../cache/metadataCache.js';
@@ -323,6 +325,10 @@ export default function PdfViewerPage() {
     initialize: (entries) => outlinesApi.initialize(folderName, fileName, entries, driveFileId, revision),
     save: (entries, generated) => outlinesApi.save(folderName, fileName, entries, driveFileId, generated, revision),
     remove: () => outlinesApi.remove(folderName, fileName, driveFileId, revision),
+    subscribeChanges: (listener) => subscribeWindowSyncMessage('book-outline.changed', (payload) => {
+      const book = parseCommentBook(payload);
+      if (book?.folder === folderName && book.filename === fileName && book.driveFileId === (driveFileId ?? undefined)) listener();
+    }),
   }), [driveFileId, fileName, folderName, pendingUpload, revision, sample]);
   const outlineLookup = useCallback((isbn?: string, signal?: AbortSignal) => outlinesApi.lookupYes24(folderName, fileName, isbn, signal), [folderName, fileName]);
 
@@ -375,9 +381,9 @@ export default function PdfViewerPage() {
     book: scanBook,
     openBotSession: bot ? (id: string) => bot.model.openSession(pdfUrl, id) : undefined,
   } : null, [bot, contentSearch, pdfUrl, scanBook]);
-  const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number) => <>
+  const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number, currentPage: number) => <>
     {commentsOpen && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />}
-    {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} onPage={onPage} />}
+    {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} currentPage={currentPage} onPage={onPage} />}
     {localOcr && <PageOcrDialog folder={folderName} filename={fileName} onPage={onPage} />}
   </>, [bot, closeComments, commentsBook, commentsOpen, commentsPanelId, fileName, folderName, localOcr, pdfUrl]);
   const pageOcrAction = useCallback<RenderViewerDocumentActions>((page = 1, pageCount = 0) =>

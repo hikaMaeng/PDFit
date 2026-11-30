@@ -25,6 +25,7 @@ import express from 'express';
 import path from 'node:path';
 import type { MetadataStoreResolver } from '../routes/metadataStoreResolver.js';
 import type { BookTagSuggestionProvider } from '../services/tagSuggestion.js';
+import { createYes24PublicBookLookup } from '../services/tagSuggestion.js';
 import type { AutomaticTagUsage } from '../routes/tags.js';
 import { createTasksRouter } from '../api/tasks/index.js';
 import { createPdfitTaskScheduler, type PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
@@ -45,6 +46,8 @@ import { SEMANTIC_SEARCH_PATH } from '../../common/protocol/embedding-search/ind
 import type { EmbeddingService } from '../embedding/service.js';
 import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { pageRevisionMetadata } from '../pdf-page-edit/metadata.js';
+import { localPdfStat } from '../pdf-page-edit/localFile.js';
+import { createBookBotEdits } from '../book-bot/edits.js';
 
 export interface PdfitServerRouterMount {
   path: string;
@@ -253,6 +256,18 @@ export function createPdfitCommonRouterAssembly(options: {
       ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({
         ...options.bookBot,
         pageEdits,
+        library: {
+          ocr,
+          getClip: options.metadataStore.getBookmark?.bind(options.metadataStore),
+          index: options.metadataStore.bookIndex,
+          edits: createBookBotEdits(options.metadataStore, ocr),
+          lookupYes24: createYes24PublicBookLookup(),
+          getPdfFile: async ({ folder, filename }) => {
+            const file = filesystem.getFilePath(folder, filename);
+            const stat = await localPdfStat(filesystem.volume, file);
+            return { path: file, sizeBytes: Number(stat.size) };
+          },
+        },
         getCachedPageText: async ({ folder, filename }, page) =>
           (await ocr?.getCachedPage(folder, filename, page - 1).catch(() => null))?.text ?? null,
       }) }] : []),

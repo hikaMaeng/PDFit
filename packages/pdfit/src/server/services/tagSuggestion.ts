@@ -104,6 +104,7 @@ export interface Yes24PublicBook {
   categories: string[];
   description?: string;
   tableOfContents?: string;
+  isbn?: string;
 }
 
 /** Characters kept from a YES24 description; a table of contents keeps more because later chapters name most subjects. */
@@ -169,7 +170,8 @@ export function createYes24PublicBookLookup(request: typeof fetch = fetch): (tit
       } catch { /* malformed genre JSON: classify from the text sections */ }
       const description = yes24DetailSection(detailHtml, 'infoset_introduce', YES24_DESCRIPTION_MAX_CHARS);
       const tableOfContents = yes24DetailSection(detailHtml, 'infoset_toc', outline ? 100_000 : YES24_TOC_MAX_CHARS, Boolean(outline));
-      return { itemId: match.itemId, matchedTitle: match.title, categories, ...(description ? { description } : {}), ...(tableOfContents ? { tableOfContents } : {}) };
+      return { itemId: match.itemId, matchedTitle: match.title, categories, ...(isbn ? { isbn } : {}),
+        ...(description ? { description } : {}), ...(tableOfContents ? { tableOfContents } : {}) };
     }
     throw Object.assign(new Error('YES24 공개 검색에서 제목이나 ISBN이 일치하는 도서를 찾지 못했습니다.'), { status: 404 });
   };

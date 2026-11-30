@@ -1,6 +1,7 @@
 import {
-  BOOK_BOT_PATH, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION, BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, parseBookBotSession, parseBookBotSessions,
-  parseBookBotStreamEvent,
+  BOOK_BOT_EDITS, BOOK_BOT_IMAGE_LIMIT, BOOK_BOT_IMAGE_BYTES, BOOK_BOT_PATH, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION,
+  BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, isBookBotImageType, parseBookBotSession, parseBookBotSessions,
+  parseBookBotStreamEvent, type BookBotImage, type BookBotTurn,
   type BookBotBook, type BookBotContext, type BookBotProgress, type BookBotQuestion, type BookBotSession, type BookBotSessionSummary,
 } from '../../../common/protocol/book-bot/index.js';
 import { readServerSentData } from '../../../common/protocol/server-sent-data.js';
@@ -10,9 +11,14 @@ import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import type { BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
 import { pageRevisionFromUrl, pageRevisionHeaders } from '../../api/pageRevision.js';
+import { pageOcrModel } from '../../model/pageOcr.js';
+import { getBookIndexModel } from '../../model/book-index/model.js';
+import { publishBookCommentChange } from '../book-comments/countModel.js';
+import { viewerBookCommentsModel } from '../book-comments/model.js';
+import { publishWindowSyncMessage } from '../../model/windowSync.js';
 
-type Phase = 'ready' | 'loading' | 'sending';
-type Failure = 'load' | 'send' | 'settings' | 'conflict';
+type Phase = 'ready' | 'loading' | 'sending' | 'applying';
+type Failure = 'load' | 'send' | 'settings' | 'conflict' | 'image';
 
 async function readTurnStream(response: Response, onDelta: (text: string) => void, onProgress: (progress: BookBotProgress) => void) {
   if (!response.body) throw new Error('Missing Bot stream');
@@ -47,6 +53,15 @@ class BookBotModel {
   pending = '';
   pendingAnswer = '';
   progress: BookBotProgress | null = null;
+  images: BookBotImage[] = [];
+  readingImages = false;
+  imageError = false;
+  applyingTurnId: string | null = null;
+  editErrors = new Map<string, 'conflict' | 'failed'>();
+
+  get canSend() {
+    return this.phase === 'ready' && !this.readingImages && this.error !== 'load' && (!!this.draft.trim() || this.images.length > 0);
+  }
 
   constructor(private readonly book: BookBotBook) {
     this.popupBookKey = viewerPopupBookKey(book);
@@ -98,7 +113,7 @@ class BookBotModel {
   }
 
   openSession(documentUrl: string, id: string): boolean {
-    if (this.phase !== 'ready') return false;
+    if (this.phase !== 'ready' || this.readingImages) return false;
     this.open = true;
     this.history = false;
     this.outline = null;
@@ -112,6 +127,96 @@ class BookBotModel {
     this.draft = text;
     if (text.trim() !== this.attempted?.question) this.attempted = null;
     this.emit();
+  }
+
+  async addImages(files: File[]) {
+    if (this.phase !== 'ready' || this.readingImages || !files.length) return;
+    this.imageError = false;
+    if (this.error === 'image') this.error = null;
+    this.readingImages = true;
+    this.emit();
+    try {
+      for (const file of files) {
+        const { type } = file;
+        if (!isBookBotImageType(type) || !file.size || file.size > BOOK_BOT_IMAGE_BYTES || this.images.length >= BOOK_BOT_IMAGE_LIMIT) {
+          this.imageError = true;
+          continue;
+        }
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = reader.onabort = () => reject(new Error('Image read failed'));
+            reader.readAsDataURL(file);
+          });
+          this.images.push({ name: file.name.slice(0, 200).trim() || `${this.images.length + 1}.${type.slice(6)}`, mimeType: type,
+            base64: dataUrl.slice(dataUrl.indexOf(',') + 1) });
+          this.attempted = null;
+        } catch { this.imageError = true; }
+      }
+    } finally {
+      this.readingImages = false;
+      this.emit();
+    }
+  }
+
+  removeImage(index: number) {
+    if (this.phase !== 'ready' || this.readingImages) return;
+    this.images.splice(index, 1);
+    this.imageError = false;
+    if (this.error === 'image') this.error = null;
+    this.attempted = null;
+    this.emit();
+  }
+
+  async applyEdit(turn: BookBotTurn, documentUrl: string) {
+    const session = this.session;
+    const edit = turn.edit;
+    if (!session || !edit || edit.applied || this.phase !== 'ready' || this.readingImages) return;
+    this.phase = 'applying';
+    this.applyingTurnId = turn.id;
+    this.editErrors.delete(turn.id);
+    this.emit();
+    try {
+      const response = await fetch(this.url(BOOK_BOT_EDITS), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: session.id, turnId: turn.id }) });
+      if (!response.ok) {
+        this.editErrors.set(turn.id, response.status === 409 ? 'conflict' : 'failed');
+        return;
+      }
+      edit.applied = true;
+      const { folder, filename } = this.book;
+      switch (edit.change.kind) {
+        case 'comment':
+          publishBookCommentChange(this.book);
+          viewerBookCommentsModel.reloadBook(this.book);
+          break;
+        case 'outline':
+          this.outline = Promise.resolve(undefined);
+          if (this.context) this.context.outline = edit.change.entries;
+          publishWindowSyncMessage('book-outline.changed', this.book);
+          break;
+        case 'index':
+          void getBookIndexModel(this.book, pageRevisionFromUrl(documentUrl)).load();
+          break;
+        case 'ocr':
+          if (pageOcrModel.target?.folder === folder && pageOcrModel.target.filename === filename &&
+            pageOcrModel.target.page === edit.change.page) pageOcrModel.checkPage();
+          break;
+      }
+    } catch {
+      this.editErrors.set(turn.id, 'failed');
+    } finally {
+      this.phase = 'ready';
+      this.applyingTurnId = null;
+      this.emit();
+    }
+  }
+
+  private clearDraft() {
+    this.draft = '';
+    this.images = [];
+    this.imageError = false;
   }
 
   showChat() {
@@ -132,7 +237,7 @@ class BookBotModel {
     const response = await fetch(this.url(BOOK_BOT_SESSIONS, id));
     const result = response.ok ? parseBookBotSession(await response.json()) : null;
     if (!result) throw new Error('Failed to load Bot conversation');
-    if (id !== 'latest' || result.session?.id !== this.session?.id) this.draft = '';
+    if (id !== 'latest' || result.session?.id !== this.session?.id) this.clearDraft();
     this.session = result.session;
     this.context = result.context;
     this.outline ??= this.readEmbeddedOutline(this.documentUrl).catch(() => undefined);
@@ -149,7 +254,7 @@ class BookBotModel {
       this.session = result.session;
       this.context = result.context;
       this.outline ??= this.readEmbeddedOutline(this.documentUrl).catch(() => undefined);
-      this.draft = '';
+      this.clearDraft();
       this.attempted = null;
       this.history = false;
     });
@@ -158,7 +263,7 @@ class BookBotModel {
   retry() { void this.retryLoad?.(); }
 
   private async load(action: () => Promise<void>) {
-    if (this.phase !== 'ready') return;
+    if (this.phase !== 'ready' || this.readingImages) return;
     this.phase = 'loading';
     this.error = null;
     this.retryLoad = () => this.load(action);
@@ -192,16 +297,16 @@ class BookBotModel {
     const result = refreshed.ok ? parseBookBotSession(await refreshed.json()) : null;
     if (!result?.session || result.session.turns.length === input.revision) return;
     this.session = result.session;
-    if (result.session.turns.some((turn) => turn.id === input.turnId)) this.draft = '';
+    if (result.session.turns.some((turn) => turn.id === input.turnId)) this.clearDraft();
     this.attempted = null;
   }
 
-  async send(documentUrl: string) {
+  async send(documentUrl: string, currentPage?: number) {
     const question = this.draft.trim();
-    if (!question || this.phase !== 'ready' || this.error === 'load') return;
+    if (!this.canSend) return;
     const input: BookBotQuestion = this.attempted ?? {
       question, sessionId: this.session?.id ?? null, turnId: createBrowserUuid(),
-      revision: this.session?.turns.length ?? 0,
+      revision: this.session?.turns.length ?? 0, currentPage, images: this.images.length ? [...this.images] : undefined,
     };
     this.attempted = input;
     this.pending = question;
@@ -220,6 +325,7 @@ class BookBotModel {
       });
       if (response.status === 503) { this.error = 'settings'; return; }
       if (response.status === 409) { await this.handleConflict(input); return; }
+      if (response.status === 400 && input.images?.length) { this.error = 'image'; return; }
       if (!response.ok) throw new Error('Failed to send Bot message');
       if (response.headers.get('content-type')?.split(';', 1)[0] === BOOK_BOT_STREAM_TYPE) {
         const event = await readTurnStream(response, (text) => {
@@ -249,7 +355,7 @@ class BookBotModel {
         if (!result?.session) throw new Error('Failed to send Bot message');
         this.session = result.session;
       }
-      this.draft = '';
+      this.clearDraft();
       this.attempted = null;
     } catch {
       this.error = 'send';

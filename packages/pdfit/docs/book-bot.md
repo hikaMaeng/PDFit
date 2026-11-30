@@ -6,23 +6,50 @@ Free enables Bot from [the viewer entry](../../../apps/pdfit/src/front/viewer-ma
 
 Opening a chat loads the open book's title and original table of contents. The [viewer model](../src/front/components/book-bot/model.ts) reads the PDF's embedded outline if the server has no stored copy. An empty stored outline records a deletion. The model receives the full available outline, the active dialogue and the reader's question before any search.
 
-Free sends three function definitions with the first model request. [Agent loop](../src/server/book-bot/agent.ts#runBookAgent) · [LM Studio tool use](https://lmstudio.ai/docs/developer/openai-compat/tools)
+Free sends the available function definitions with the first model request. It includes the current viewer page when the viewer has opened the PDF. [Agent loop](../src/server/book-bot/agent.ts#runBookAgent) · [Library tools](../src/server/book-bot/libraryTools.ts#createBookBotLibraryTools)
 
 | Tool | Arguments and result |
 | --- | --- |
 | `search_current_book` | A semantic query. Search the open book for page OCR or reader annotations. |
 | `list_related_books` | No arguments. List up to 10 other books by the number of tags they share with the open book. |
 | `search_library_book` | A title or filename, an optional folder and a semantic query. Resolve one other book before searching it. An ambiguous name returns candidates for the model to disambiguate. Results carry the other book's identity and viewer page links. |
+| `get_page_ocr` | PDF page and optional offset. Read saved scan text and its source. An unscanned page has no saved result. |
+| `list_book_clips` | Optional PDF page and offset. List clips in the open book with their IDs, OCR status and comment presence. |
+| `get_book_clip` | Clip ID and optional OCR and comment offsets. Read the clip's text and reader comment. A clip from another book returns `clip_not_found`. |
+| `get_pdf_info` | Server file path and byte size, total page count, first-page width and height in PDF points, and content types for up to five sampled pages. |
+| `lookup_yes24_book` | YES24 product URL, matched title, ISBN, categories, description and table of contents when available. Uses the open book's title by default. Another title or an ISBN must appear in the latest question. |
+| `get_book_index` | Optional term and offset. Read saved entries, the PDF position of printed page 1, and mapped destinations if the index has page breakpoints. |
 
 For either search tool, PostgreSQL limits candidates to one exact folder and filename before ranking. Each lookup returns up to 12 excerpts with source type, optional PDF page and index status. The [catalog queries](../src/server/postgres/bookBot.ts#createPostgresBookBot) use existing book and tag records. [Book-scoped vector lookup](../src/server/embedding/store.ts#searchBook)
 
-The model may answer directly or return structured tool calls. The server appends the model's calls and one tool result per call ID before asking the model again. Each turn allows six tool invocations, then asks for a final answer. Answer deltas stay buffered until the round is classified so text accompanying tool calls stays out of the chat. The session stores one final reply. The [outline lookup](../src/server/book-bot/outlineLookup.ts) remains available to callers that explicitly use that flow.
+The model may answer directly or return structured tool calls. The server appends the model's calls and one tool result per call ID before asking the model again. Each turn allows six tool invocations, then asks for a final answer. Answer deltas stay buffered until the round is classified so text accompanying tool calls stays out of the chat. The session stores one final reply. The [outline lookup](../src/server/book-bot/outlineLookup.ts) remains available when no tools are registered.
 
 Set **Bot context limit (tokens)** on the LLM server to the available model window. Bot [counts Qwen3.6 and ToolSpace 35B A3B tokens locally](../src/server/book-bot/promptTokens.ts#bookBotPromptTokenCounter). Other models use a byte estimate. The default window is 16,384 tokens. The answer reserves 4,096 output tokens and 128 tokens for chat-template differences. When the matches exceed the space left for evidence, Bot sends the best-ranked matches that fit and reports the omitted count.
 
 Once the active dialogue reaches 80% of the model window, a separate model call updates its hidden summary before the agent starts. The summary combines the previous summary and unsummarized turns. The original outline remains a separate field. Earlier page references remain in dialogue metadata and can inform later searches. Bot compacts sooner when the base context and active conversation cannot fit together. Oversized history is summarized in fitting batches. A model window too small to fit the full outline and question fails the turn.
 
 The bundled tokenizer is the [Qwen3.6-35B-A3B release asset](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/tokenizer.json) with its Apache-2.0 license. The SHA-256 of the uncompressed file is `5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42`.
+
+## PDF and bookstore lookup
+
+The [PDF inspection worker](../src/server/ocr/pdfPageTextTask.worker.ts#inspectDocument) samples evenly from the first page to the last. It reports visible text, hidden text with or without an image, images without text, or pages with neither. These signals describe the sampled pages. The path is the path in the PDFit server, such as `/app/data/books/…` in Docker. Width and height follow the first page's displayed rotation.
+
+The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBookLookup) sends the lookup title or ISBN to the public search page. The Bot sends the resulting product link and excerpts from available sections to the configured model. The viewer opens an HTTPS YES24 product link in a new tab.
+
+## Editing from chat
+
+| Tool | Change shown in the chat |
+| --- | --- |
+| `add_page_comment` | New comment attached to one PDF page. |
+| `edit_book_outline` | Replacement outline, including an empty outline when the reader asks to remove it. |
+| `edit_book_index` | Insert, update or remove one term and its printed page references. The existing page mapping carries forward. |
+| `edit_page_ocr` | Replacement of one exact passage or of the full saved OCR text for a PDF page. |
+
+Bot prepares at most one change per message. The reader reviews the change in the chat and presses **Apply** to save it to the open book. The [server](../src/server/book-bot/edits.ts#createBookBotEdits) checks the PDF revision and the relevant stored outline, index or OCR revision before writing. A conflict leaves the later edit in place. The OCR action also updates the text used by search, using the same service as the page OCR editor.
+
+## Images in chat
+
+Paste an image into **Question** or open **Attach images** to paste, choose files, preview or remove attachments. A message can contain only images. The [image handler](../src/server/book-bot/images.ts#prepareBookBotImages) accepts up to three PNG, JPEG or WebP files of 3 MiB each. The configured Bot LLM receives resized images in OpenAI-compatible `image_url` parts. Choose a model that accepts images and tool calls. The transcript retains attachment names. Image bytes are sent for the current message and removed from the draft after it saves.
 
 ## Related book citations
 
@@ -38,7 +65,8 @@ The [wire contract](../src/common/protocol/book-bot/index.ts) identifies each bo
 | GET `/api/book-bot/sessions?id=latest` | Latest session or a null session, plus the base book context. |
 | GET `/api/book-bot/sessions?id=<uuid>` | Full visible transcript and base book context. |
 | POST `/api/book-bot/sessions?id=<uuid>` | Start an empty session with a retry-safe operation ID and read the base book context. |
-| POST `/api/book-bot/turns` | Send a question with a session ID or null, a turn ID and the known turn count. The first successful answer includes a generated title. |
+| POST `/api/book-bot/turns` | Send the message, `sessionId`, `turnId`, `revision`, and optional `currentPage` and `images`. The saved turn can include an edit card and attachment names. |
+| POST `/api/book-bot/edits` | Apply the saved proposal identified by `sessionId` and `turnId`. Returns 204 on apply or replay, 409 when the source has changed. |
 
 Send `Accept: text/event-stream` to receive `delta` frames for answer text and a `saved` frame for the persisted turn, session metadata and revision. Send `X-PDFit-Bot-Progress: 3` for context preparation, queue wait, query analysis, book evidence lookup, answer generation and saving. Version `2` reports analysis and book evidence lookup as preparation. Version `1` also omits the queue phase. Thinking activity uses a phase event. Keep-alive comments may arrive while the server prepares the answer. After the stream opens, generation or persistence failures arrive as a terminal `error` frame. Without the SSE accept header, the route returns the existing JSON session document.
 
@@ -56,7 +84,9 @@ During generation, the server accumulates the answer in memory while sending vis
 
 The [page selection test plan](../../../apps/pdfit/tests/plans/book-bot-page-selection-20261127.md) checks both model inputs, OCR selection, repeated rollovers and viewer streaming.
 
-Locate the toolbar button and nonmodal dialog by **Bot**. Inside the dialog, locate **Question**, **Send question**, **Chat history**, and **New chat** by label or role. The drag handle is titled **Move Bot window** and accepts arrow keys. History is a named list of buttons with title text and a `time[datetime]` start time.
+Locate the toolbar button and nonmodal dialog by **Bot**. Inside the dialog, locate **Question**, **Send question**, **Chat history**, **New chat**, **Attach images** and **Apply** by label or role. **Attach images** opens a modal of the same name. The drag handle is titled **Move Bot window** and accepts arrow keys. History is a named list of buttons with title text and a `time[datetime]` start time.
+
+The [Bot tools test plan](../../../apps/pdfit/tests/plans/book-bot-tools-20261130.md) covers PDF and clip inspection, confirmed edits, stale OCR and image chat.
 
 The [browser test plan](../../../apps/pdfit/tests/plans/viewer-book-bot-20261126.md) uses the deployed viewer build, PostgreSQL, a synthetic library and an OpenAI-compatible fixture upstream.
 

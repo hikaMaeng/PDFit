@@ -9,6 +9,7 @@ export interface PdfOutlineStorage {
   initialize(entries: BookOutlineEntry[]): Promise<'saved' | 'exists' | 'failed'>;
   save(entries: BookOutlineEntry[], generated?: boolean): Promise<boolean>;
   remove(): Promise<boolean>;
+  subscribeChanges?(listener: () => void): () => void;
 }
 
 export type OutlineReader = (signal: AbortSignal, observer?: OutlineReadObserver, imported?: OutlineTextRow[]) => Promise<PdfOutlineResult>;

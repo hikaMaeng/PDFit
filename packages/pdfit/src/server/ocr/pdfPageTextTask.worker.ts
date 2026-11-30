@@ -20,6 +20,7 @@ export interface PageTextTaskPayload {
   sourcePath: string;
   /** 0-based page index, or null to read only the document's page count. */
   pageIndex: number | null;
+  inspectDocument?: true;
   /** Area in PDF points, top-left origin. Omit for the whole page. */
   rect?: PageTextRect;
   /** Render the area when it has no trusted text: target width in pixels (at most 4x the PDF size). */
@@ -93,7 +94,44 @@ export function joinTextItems(items: PositionedItem[]): string {
   return lines.map((value) => value.replace(/[ \t]+/g, ' ').trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export type PageTextWorkerResult = PageTextTaskResult | { pageCount: number };
+type PdfPageContent = 'visible-text' | 'hidden-text-and-image' | 'hidden-text' | 'image-without-text' | 'no-text-or-image';
+export type PdfInspection = {
+  pageCount: number;
+  firstPage: { widthPoints: number; heightPoints: number };
+  sampledPages: { page: number; content: PdfPageContent }[];
+};
+
+async function inspectDocument(document: Awaited<ReturnType<PdfJs['getDocument']>['promise']>, api: PdfJs): Promise<PdfInspection> {
+  const count = Math.min(5, document.numPages);
+  const first = (await document.getPage(1)).getViewport({ scale: 1 });
+  const sampledPages: PdfInspection['sampledPages'] = [];
+  for (let index = 0; index < count; index++) {
+    const number = 1 + Math.round(index * (document.numPages - 1) / Math.max(1, count - 1));
+    const page = await document.getPage(number);
+    const text = await page.getTextContent();
+    const hasText = text.items.some((item) => 'str' in item && item.str.trim());
+    const operators = await page.getOperatorList();
+    const modes: number[] = [];
+    let mode = 0;
+    let visibleText = false;
+    let image = false;
+    for (const [index, operation] of operators.fnArray.entries()) {
+      if (operation === api.OPS.save) modes.push(mode);
+      if (operation === api.OPS.restore) mode = modes.pop() ?? 0;
+      if (operation === api.OPS.setTextRenderingMode) mode = Number(operators.argsArray[index]?.[0]);
+      if (operation === api.OPS.showText && mode !== 3 && mode !== 7) visibleText = true;
+      if (operation === api.OPS.paintImageXObject || operation === api.OPS.paintImageXObjectRepeat ||
+        operation === api.OPS.paintInlineImageXObject || operation === api.OPS.paintInlineImageXObjectGroup) image = true;
+    }
+    const content = hasText ? (visibleText ? 'visible-text' : image ? 'hidden-text-and-image' : 'hidden-text')
+      : image ? 'image-without-text' : 'no-text-or-image';
+    sampledPages.push({ page: number, content });
+    page.cleanup();
+  }
+  return { pageCount: document.numPages, firstPage: { widthPoints: first.width, heightPoints: first.height }, sampledPages };
+}
+
+export type PageTextWorkerResult = PageTextTaskResult | PdfInspection | { pageCount: number };
 
 export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
   async run(payload) {
@@ -111,6 +149,7 @@ export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
     });
     try {
       const document = await loading.promise;
+      if (payload.inspectDocument) return await inspectDocument(document, api);
       if (payload.pageIndex === null) return { pageCount: document.numPages };
       if (!Number.isInteger(payload.pageIndex) || payload.pageIndex < 0 || payload.pageIndex >= document.numPages) {
         throw new Error(`Page ${payload.pageIndex + 1} is outside 1..${document.numPages}.`);

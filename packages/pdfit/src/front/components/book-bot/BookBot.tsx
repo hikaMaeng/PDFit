@@ -18,11 +18,13 @@ import { ToolbarButton } from '../ViewerToolbar/index.js';
 import type { getBookBotModel } from './model.js';
 import { BOT } from './resource.js';
 import { pdfPageFromCitation, remarkPdfPageCitations } from './pageCitations.js';
+import { BookBotAttachments, imagesFromPaste } from './BookBotAttachments.js';
+import { BookBotEditCard } from './BookBotEditCard.js';
 
 type Model = ReturnType<typeof getBookBotModel>;
 type ToolProps = { model: Model; buttonId: string; panelId: string };
 type PageNavigation = { pageCount: number; onPage: (page: number) => void };
-type PanelProps = ToolProps & PageNavigation & { documentUrl: string };
+type PanelProps = ToolProps & PageNavigation & { documentUrl: string; currentPage: number };
 
 export function BookBotButton({ model, buttonId, panelId, documentUrl }: ToolProps & { documentUrl: string }) {
   const { t } = usePdfitI18n();
@@ -38,9 +40,9 @@ export function BookBotPanel(props: PanelProps) {
   return model.open ? <FloatingChat {...props} /> : null;
 }
 
-const errorKeys = { load: BOT.LOAD_ERROR, send: BOT.SEND_ERROR, settings: BOT.SETTINGS_ERROR, conflict: BOT.CONFLICT };
+const errorKeys = { load: BOT.LOAD_ERROR, send: BOT.SEND_ERROR, settings: BOT.SETTINGS_ERROR, conflict: BOT.CONFLICT, image: BOT.IMAGE_ERROR };
 
-function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, onPage }: PanelProps) {
+function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, currentPage, onPage }: PanelProps) {
   const { t } = usePdfitI18n();
   const phase = useSyncExternalStore(model.subscribe, () => model.phase, () => model.phase);
   useEffect(() => { if (phase === 'ready') model.refreshDocument(documentUrl); }, [documentUrl, model, phase]);
@@ -57,11 +59,11 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, onPage
     model.close();
     document.getElementById(buttonId)?.focus();
   };
-  const busy = model.phase !== 'ready';
+  const busy = model.phase !== 'ready' || model.readingImages;
   return <Paper ref={popupRef} id={panelId} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={16}
     onKeyDown={(event) => {
       event.stopPropagation();
-      if (event.key === 'Escape') close();
+      if (event.key === 'Escape' && !event.defaultPrevented) close();
     }}
     sx={{
       position: 'absolute', left: rect.x, top: rect.y, zIndex: 27, display: 'flex', flexDirection: 'column',
@@ -96,7 +98,7 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, onPage
     {model.error && <Alert severity="error" sx={{ mx: 1, mt: 1 }} action={model.error === 'load'
       ? <Button size="small" onClick={() => model.retry()}>{t('retry')}</Button> : undefined}>{t(errorKeys[model.error])}</Alert>}
     {model.history ? <SessionList model={model} /> :
-      <Conversation model={model} documentUrl={documentUrl} pageCount={pageCount} onPage={onPage} />}
+      <Conversation model={model} documentUrl={documentUrl} pageCount={pageCount} currentPage={currentPage} onPage={onPage} />}
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper>;
 }
@@ -128,12 +130,13 @@ const progressLabels = {
 } as const;
 const citationPlugins = [remarkPdfPageCitations];
 
-function Conversation({ model, documentUrl, pageCount, onPage }: PageNavigation & { model: Model; documentUrl: string }) {
+function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: PageNavigation & { model: Model; documentUrl: string; currentPage: number }) {
   const { t } = usePdfitI18n();
   const logRef = useRef<HTMLDivElement>(null);
   const followEnd = useRef(true);
   const turns = model.session?.turns ?? [];
   const busy = model.phase !== 'ready';
+  const send = () => void model.send(documentUrl, pageCount ? currentPage : undefined);
   const progress = model.progress;
   const progressText = progress
     ? t(progressLabels[progress.phase === 'thinking' && model.pendingAnswer ? 'generating' : progress.phase],
@@ -152,44 +155,55 @@ function Conversation({ model, documentUrl, pageCount, onPage }: PageNavigation 
         followEnd.current = scrollHeight - scrollTop - clientHeight < 48;
       }}
       sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', px: 1.5, py: 1.5 }}>
-      {turns.length === 0 && !model.pending && model.phase !== 'loading' &&
+      {turns.length === 0 && model.phase === 'ready' &&
         <Typography color="text.secondary" sx={{ px: 0.5 }}>{t(BOT.EMPTY)}</Typography>}
       {turns.map((turn) => <Stack key={turn.id} gap={1.25}>
-        <ChatMessage author={t(BOT.YOU)} text={turn.question} reader />
+        <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />
         {turn.answer
           ? <ChatMessage author={t(BOT.BUTTON)} text={turn.answer} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
           : <Alert severity="error">{t(BOT.SEND_ERROR)}</Alert>}
+        {turn.edit && <BookBotEditCard turn={turn} model={model} documentUrl={documentUrl} onPage={onPage} />}
       </Stack>)}
-      {model.pending && <ChatMessage author={t(BOT.YOU)} text={model.pending} reader />}
+      {model.phase === 'sending' && <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />}
       {model.pendingAnswer && <ChatMessage author={t(BOT.BUTTON)} text={model.pendingAnswer} pageCount={pageCount} onPage={onPage} streaming />}
       {model.phase === 'sending' && <Stack role="status" direction="row" alignItems="center" gap={1} sx={{ color: 'text.secondary' }}>
         <CircularProgress size={14} aria-hidden="true" />
         <Typography variant="body2">{progressText}</Typography>
       </Stack>}
     </Stack>
-    <Stack component="form" direction="row" gap={0.75} alignItems="end"
-      onSubmit={(event) => { event.preventDefault(); void model.send(documentUrl); }}
+    <Stack component="form" gap={0.75}
+      onSubmit={(event) => { event.preventDefault(); send(); }}
       sx={{ borderTop: 1, borderColor: 'divider', p: 1, pr: 3, bgcolor: 'background.paper' }}>
+      {model.imageError && <Alert severity="error">{t(BOT.IMAGE_ERROR)}</Alert>}
+      <Stack direction="row" alignItems="end" gap={0.5}>
+      <BookBotAttachments model={model} disabled={busy || model.error === 'load'} />
       <TextField size="small" multiline minRows={2} maxRows={4} fullWidth
         disabled={busy || model.error === 'load'} label={t(BOT.QUESTION)} value={model.draft}
         inputProps={{ maxLength: BOOK_BOT_QUESTION_LIMIT, dir: 'auto' }}
         onChange={(event) => model.edit(event.target.value)}
+        onPaste={(event) => {
+          const files = imagesFromPaste(event.clipboardData);
+          if (!files.length) return;
+          if (!event.clipboardData.getData('text/plain')) event.preventDefault();
+          void model.addImages(files);
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault();
-            void model.send(documentUrl);
+            send();
           }
         }} />
       <Tooltip title={t(BOT.SEND)}>
         <span><IconButton type="submit" color="primary" aria-label={t(BOT.SEND)}
-          disabled={busy || model.error === 'load' || !model.draft.trim()}><SendOutlinedIcon /></IconButton></span>
+          disabled={!model.canSend}><SendOutlinedIcon /></IconButton></span>
       </Tooltip>
+      </Stack>
     </Stack>
   </>;
 }
 
-const ChatMessage = memo(function ChatMessage({ author, text, reader = false, streaming = false, pageCount = 0, onPage, pageMap }: {
-  author: string; text: string; reader?: boolean; streaming?: boolean; pageMap?: BookIndexPageMap;
+const ChatMessage = memo(function ChatMessage({ author, text, imageNames, reader = false, streaming = false, pageCount = 0, onPage, pageMap }: {
+  author: string; text: string; imageNames?: string[]; reader?: boolean; streaming?: boolean; pageMap?: BookIndexPageMap;
 } & Partial<PageNavigation>) {
   const { t } = usePdfitI18n();
   return <Box aria-live={streaming ? 'off' : undefined} sx={{ alignSelf: reader ? 'end' : 'start', maxWidth: '94%', px: 1.25, py: 0.85, borderRadius: 2,
@@ -202,6 +216,9 @@ const ChatMessage = memo(function ChatMessage({ author, text, reader = false, st
           a: ({ href, children }) => {
             const original = pdfPageFromCitation(href);
             const page = original === null ? null : bookIndexDestination(original, 1, pageMap);
+            if (href && /^https:\/\/www\.yes24\.com\/product\/goods\/\d+$/.test(href)) {
+              return <Link href={href} target="_blank" rel="noopener noreferrer">{children}</Link>;
+            }
             if (href?.startsWith('/viewer/')) {
               const route = new URL(href, 'http://localhost');
               if (/^\/viewer\/[^/?#]+\/[^/?#]+(?:\?page=[1-9]\d*)?$/.test(route.pathname + route.search)) {
@@ -216,5 +233,6 @@ const ChatMessage = memo(function ChatMessage({ author, text, reader = false, st
           },
         }}>{text}</Markdown>}
     </Box>
+    {!!imageNames?.length && <Typography variant="caption" dir="auto" color="text.secondary">{imageNames.join(', ')}</Typography>}
   </Box>;
 });

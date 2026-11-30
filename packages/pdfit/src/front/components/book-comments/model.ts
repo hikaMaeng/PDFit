@@ -88,6 +88,12 @@ class BookCommentsModel {
     else this.refreshOnRead = true;
   }
 
+  reloadBook(book: CommentBook) {
+    if (this.book?.folder !== book.folder || this.book.filename !== book.filename || this.book.driveFileId !== book.driveFileId) return;
+    if (this.mode === 'read') void this.load(this.requestedPage);
+    else this.refreshOnRead = true;
+  }
+
   close() {
     this.readRequest?.abort();
     this.book = null;

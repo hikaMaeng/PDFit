@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DEFAULT_TASK_PRIORITY, INTERACTIVE_TASK_PRIORITY, type TaskEnvelope, type TaskOutcome } from '../tasks/taskProtocol.js';
 import type { PeriodicTaskDefinition, PlannedTask, TaskSubmitOutcome } from '../tasks/taskScheduler.js';
 import type { BookmarkOcr, BookmarkRecord } from '../../common/protocol/bookmarks/index.js';
-import type { PageTextRect, PageTextTaskPayload, PageTextWorkerResult } from './pdfPageTextTask.worker.js';
+import type { PageTextRect, PageTextTaskPayload, PageTextWorkerResult, PdfInspection } from './pdfPageTextTask.worker.js';
 import { meaningfulLength } from './pdfPageTextTask.worker.js';
 import { createVisionBackoff, recognizeImageText, visionOcrConcurrency, type VisionImageType, type VisionOcrServer } from './visionOcr.js';
 import { AI_MODEL_PRIORITY } from '../services/aiModelRequest.js';
@@ -103,6 +103,8 @@ export interface OcrService {
   enqueueBookmark(bookmark: BookmarkRecord): Promise<boolean>;
   /** Read an existing result for the current file stamp without starting OCR. */
   getCachedPage(folder: string, filename: string, pageIndex: number): Promise<PageOcrResult | null>;
+  inspectPdf(folder: string, filename: string): Promise<PdfInspection>;
+  pdfPageCount(folder: string, filename: string): Promise<number>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
   /** Text of one page: cache, then text layer, then the vision model on a rendering. */
   recognizePage(folder: string, filename: string, pageIndex: number, onProgress?: (phase: AiModelProgress) => void,
@@ -474,6 +476,23 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       const document = await resolveDocument(folder, filename);
       const cached = await cachedPage(document, pageIndex);
       return cached && pageResult(cached, document.stamp, true, started);
+    },
+    async inspectPdf(folder, filename) {
+      const document = await resolveDocument(folder, filename);
+      const result = await runPageText(JSON.stringify(['pdf-info', folder, filename, document.cacheStamp]), {
+        sourcePath: document.sourcePath, folder, filename, pageIndex: null, inspectDocument: true,
+      }, INTERACTIVE_PRIORITY);
+      await assertCurrent(document);
+      if (!('firstPage' in result)) throw new Error('Missing PDF inspection result.');
+      return result;
+    },
+    async pdfPageCount(folder, filename) {
+      const document = await resolveDocument(folder, filename);
+      const result = await runPageText(JSON.stringify(['pdf-count', folder, filename, document.cacheStamp]), {
+        sourcePath: document.sourcePath, folder, filename, pageIndex: null,
+      }, INTERACTIVE_PRIORITY);
+      await assertCurrent(document);
+      return result.pageCount;
     },
     async savePageText(folder, filename, pageIndex, revision, text) {
       const started = Date.now();

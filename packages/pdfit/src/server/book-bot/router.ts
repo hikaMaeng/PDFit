@@ -1,15 +1,17 @@
 import { Router } from 'express';
 import {
-  BOOK_BOT_ID, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION, BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, parseBookBotBook, parseBookBotQuestion,
+  BOOK_BOT_EDITS, BOOK_BOT_ID, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION, BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, parseBookBotBook, parseBookBotQuestion,
   type BookBotBook, type BookBotProgress, type BookBotSession, type BookBotStreamEvent, type BookBotTurn, type BookBotSessionPayload, type BookBotSessionsPayload,
 } from '../../common/protocol/book-bot/index.js';
 import { answerBookQuestion } from './answer.js';
 import { openEventStream } from '../services/eventStream.js';
 import { hasBookBotControlText } from './answerText.js';
-import type { BookBotModelConfig, BookBotStore, BookBotStoredSession, BookBotVectorSearch } from './types.js';
+import type { BookBotModelConfig, BookBotStore, BookBotStoredSession, BookBotStoredTurn, BookBotVectorSearch } from './types.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
+import { createBookBotLibraryTools, type BookBotLibraryServices } from './libraryTools.js';
+import { bookBotImageFingerprint, prepareBookBotImages } from './images.js';
 
 export interface BookBotOptions {
   store: BookBotStore;
@@ -18,12 +20,16 @@ export interface BookBotOptions {
   getCachedPageText?: (book: BookBotBook, page: number) => Promise<string | null>;
   request?: typeof fetch;
   pageEdits?: PageEditCoordinator;
+  library?: BookBotLibraryServices;
+}
+
+function publicTurn({ id, question, answer, pageMap, imageNames, preparedEdit, editApplied }: BookBotStoredTurn): BookBotTurn {
+  return { id, question, answer: hasBookBotControlText(answer) ? '' : answer, pageMap, imageNames,
+    ...(preparedEdit && { edit: { change: preparedEdit.change, applied: editApplied === true } }) };
 }
 
 function publicSession({ id, title, createdAt, turns }: BookBotStoredSession): BookBotSession {
-  return { id, title, createdAt, turns: turns.map(({ id, question, answer, pageMap }) => ({
-    id, question, answer: hasBookBotControlText(answer) ? '' : answer, pageMap,
-  })) };
+  return { id, title, createdAt, turns: turns.map(publicTurn) };
 }
 
 export function createBookBotRouter(options: BookBotOptions): Router {
@@ -67,11 +73,39 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       res.status(201).json({ session: publicSession(session), context: context ?? undefined } satisfies BookBotSessionPayload);
     } catch (error) { next(error); }
   });
+  router.post(BOOK_BOT_EDITS, async (req, res, next) => {
+    const editor = options.library?.edits;
+    if (!editor || !pageEdits || !store.markEditApplied) { res.sendStatus(501); return; }
+    const book = parseBookBotBook(req.query);
+    const { sessionId, turnId } = req.body ?? {};
+    if (!book || book.driveFileId || typeof sessionId !== 'string' || !BOOK_BOT_ID.test(sessionId) ||
+      typeof turnId !== 'string' || !BOOK_BOT_ID.test(turnId)) { res.sendStatus(400); return; }
+    try {
+      const id = turnId.toLowerCase();
+      const session = await store.get(book, sessionId.toLowerCase());
+      const turn = session?.turns.find((turn) => turn.id === id);
+      if (!session || !turn?.preparedEdit) { res.sendStatus(404); return; }
+      if (turn.editApplied) { res.sendStatus(204); return; }
+      const edit = turn.preparedEdit;
+      const applied = await pageEdits.write(book, edit.fileRevision, async () => {
+        const current = await store.get(book, session.id);
+        const saved = current?.turns.find((turn) => turn.id === id);
+        if (saved?.editApplied) return true;
+        if (!saved?.preparedEdit || !await editor.apply(book, id, edit)) return false;
+        await store.markEditApplied!(book, session.id, id);
+        return true;
+      });
+      res.sendStatus(applied ? 204 : 409);
+    } catch (error) {
+      if (error instanceof PdfPageEditError && error.code === 'conflict' || (error as { status?: number }).status === 409) res.sendStatus(409);
+      else next(error);
+    }
+  });
   router.post(BOOK_BOT_TURNS, async (req, res, next) => {
     const book = parseBookBotBook(req.query);
     const input = parseBookBotQuestion(req.body);
     if (!book || book.driveFileId || !input) { res.status(400).end(); return; }
-    const { sessionId, turnId, revision, question } = input;
+    const { sessionId, turnId, revision, question, images, currentPage } = input;
     const key = JSON.stringify([book.folder, book.filename, sessionId ?? turnId]);
     if (running.has(key)) { res.status(409).end(); return; }
     running.add(key);
@@ -98,27 +132,33 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       else if (!res.destroyed) res.status(status).end();
     };
     try {
-      const fileRevision = req.get(PDF_PAGE_REVISION_HEADER);
+      let fileRevision = req.get(PDF_PAGE_REVISION_HEADER);
       if (pageEdits) await pageEdits.write(book, fileRevision, async () => undefined);
       const existing = await store.get(book, sessionId ?? turnId);
       const replay = existing?.turns.find((turn) => turn.id === turnId);
+      const imageFingerprint = bookBotImageFingerprint(images);
       if (existing && replay) {
-        if (replay.question !== question) { res.status(409).end(); return; }
+        if (replay.question !== question || replay.imageFingerprint !== imageFingerprint) { res.status(409).end(); return; }
         if (hasBookBotControlText(replay.answer)) { fail(502); return; }
-        succeed(existing, { id: replay.id, question: replay.question, answer: replay.answer, pageMap: replay.pageMap });
+        succeed(existing, publicTurn(replay));
         return;
       }
       if (sessionId && !existing) { res.status(404).end(); return; }
       if ((existing?.turns.length ?? 0) !== revision) { res.status(409).end(); return; }
       const model = await options.resolveModel();
       if (!model) { res.status(503).end(); return; }
+      if (!fileRevision && options.library?.edits) fileRevision = await pageEdits?.version(book);
       const source = await store.source(book);
       if (!source) { res.status(404).end(); return; }
+      const attachments = images?.length ? await prepareBookBotImages(images).catch(() => null) : undefined;
+      if (attachments === null) { res.status(400).end(); return; }
+      const libraryTools = options.library && createBookBotLibraryTools(options.library, store, book, source.title, question,
+        source.outline, pageEdits ? fileRevision : undefined);
       if (wantsStream && !res.destroyed) stream = openEventStream(res, BOOK_BOT_STREAM_TYPE);
       reportProgress?.({ phase: 'preparing' });
       const result = await answerBookQuestion({
         model, book, source: { ...source, outline: source.outline ?? input.embeddedOutline ?? null },
-        store, question, turns: existing?.turns ?? [], historySummary: existing?.historySummary ?? null, request,
+        store, question, currentPage, images: attachments, libraryTools, turns: existing?.turns ?? [], historySummary: existing?.historySummary ?? null, request,
         searchBook: options.searchBook,
         pageText: (page) => options.getCachedPageText?.(book, page) ?? Promise.resolve(null),
         onAnswerDelta: stream && ((text) => stream?.write({ type: 'delta', text })),
@@ -131,12 +171,13 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       if (!result) { fail(502); return; }
       reportProgress?.({ phase: 'saving' });
       // A closed browser connection may be retried by turn ID. Finish saving upstream success.
-      const turn = { id: turnId, question, answer: result.answer };
+      const turn: BookBotStoredTurn = { id: turnId, question, answer: result.answer, imageNames: images?.length ? images.map(({ name }) => name) : undefined,
+        imageFingerprint, preparedEdit: libraryTools?.preparedEdit };
       const save = () => store.saveTurn(book, sessionId, revision,
         { ...turn, outlineKeys: result.outlineKeys, addedPages: result.addedPages }, result.title, result.historySummary);
       const session = await (pageEdits ? pageEdits.write(book, fileRevision, save) : save());
       if (!session) { fail(409); return; }
-      succeed(session, turn);
+      succeed(session, publicTurn(turn));
     } catch (error) {
       if (error instanceof PdfPageEditError && error.code === 'conflict') fail(409);
       else if (stream) {

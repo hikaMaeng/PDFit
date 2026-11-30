@@ -6,6 +6,8 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
+import { PDFDocument, TextRenderingMode, setTextRenderingMode } from 'pdf-lib';
+import sharp from 'sharp';
 import { buildPdf } from './fixtures/pdfFixture.mjs';
 import pageTextTask, { joinTextItems, meaningfulLength } from '../dist/server/ocr/pdfPageTextTask.worker.js';
 import { createOcrScan } from '../dist/server/ocr/ocrScan.js';
@@ -62,6 +64,27 @@ test('text items are joined into lines; per-glyph items stay together', () => {
   assert.equal(joinTextItems([at('end', 0, 20, 20, true), at('next', 30, 20, 20)]), 'end\nnext');
   assert.equal(meaningfulLength(' \n\t '), 0);
   assert.equal(cleanOcrOutput('```text\nHello\r\nWorld\n```'), 'Hello\nWorld');
+});
+
+test('the Bot PDF inspection distinguishes a raster scan, an OCR overlay, and visible text', async (t) => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfit-inspection-'));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const sourcePath = path.join(base, 'mixed.pdf');
+  const pdf = await PDFDocument.create();
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#111111' } }).png().toBuffer();
+  const image = await pdf.embedPng(png);
+  pdf.addPage([240, 320]).drawImage(image, { width: 240, height: 320 });
+  const ocr = pdf.addPage([240, 320]);
+  ocr.drawImage(image, { width: 240, height: 320 });
+  ocr.pushOperators(setTextRenderingMode(TextRenderingMode.Invisible));
+  ocr.drawText('Hidden OCR layer');
+  pdf.addPage([240, 320]).drawText('Visible text layer');
+  await fs.writeFile(sourcePath, await pdf.save());
+  assert.deepEqual(await pageTextTask.run({ sourcePath, pageIndex: null, inspectDocument: true }), {
+    pageCount: 3, firstPage: { widthPoints: 240, heightPoints: 320 }, sampledPages: [
+      { page: 1, content: 'image-without-text' }, { page: 2, content: 'hidden-text-and-image' }, { page: 3, content: 'visible-text' },
+    ],
+  });
 });
 
 test('the worker reads the text layer, inside a rectangle, and renders only an area without text', async () => {

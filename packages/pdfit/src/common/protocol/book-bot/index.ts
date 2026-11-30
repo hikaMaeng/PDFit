@@ -1,11 +1,17 @@
 import { BOOK_COMMENT_ID, parseCommentBook, type CommentBook } from '../book-comments/index.js';
 import { parseBookOutlineEntries, type BookOutlineEntry } from '../outlines/index.js';
 import { parseBookIndexPageMap, type BookIndexPageMap } from '../book-index/index.js';
+import { parseBookBotEdit, type BookBotEditCard } from './edit.js';
 
 export const BOOK_BOT_PATH = '/api/book-bot';
 export const BOOK_BOT_SESSIONS = '/sessions';
 export const BOOK_BOT_TURNS = '/turns';
+export const BOOK_BOT_EDITS = '/edits';
 export const BOOK_BOT_QUESTION_LIMIT = 4000;
+export const BOOK_BOT_IMAGE_LIMIT = 3;
+export const BOOK_BOT_IMAGE_BYTES = 3 * 1024 * 1024;
+export const BOOK_BOT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export type BookBotImage = { name: string; mimeType: typeof BOOK_BOT_IMAGE_TYPES[number]; base64: string };
 export const BOOK_BOT_ID = BOOK_COMMENT_ID;
 export const BOOK_BOT_STREAM_TYPE = 'text/event-stream';
 export const BOOK_BOT_PROGRESS_HEADER = 'X-PDFit-Bot-Progress';
@@ -30,6 +36,8 @@ export interface BookBotTurn {
   question: string;
   answer: string;
   pageMap?: BookIndexPageMap;
+  imageNames?: string[];
+  edit?: BookBotEditCard;
 }
 
 export interface BookBotSession extends BookBotSessionSummary {
@@ -62,23 +70,51 @@ export interface BookBotQuestion {
   revision: number;
   question: string;
   embeddedOutline?: BookOutlineEntry[];
+  images?: BookBotImage[];
+  currentPage?: number;
+}
+
+export function isBookBotImageType(value: unknown): value is BookBotImage['mimeType'] {
+  return BOOK_BOT_IMAGE_TYPES.some((type) => type === value);
+}
+
+function validImageName(name: unknown): name is string {
+  return typeof name === 'string' && name.trim().length > 0 && name.length <= 200 && !name.includes('\0');
+}
+
+function parseImages(value: unknown): BookBotImage[] | null {
+  if (!Array.isArray(value) || value.length > BOOK_BOT_IMAGE_LIMIT) return null;
+  const images: BookBotImage[] = [];
+  for (const image of value) {
+    if (!image || typeof image !== 'object') return null;
+    const { name, mimeType, base64 } = image;
+    if (!validImageName(name) || !isBookBotImageType(mimeType) || typeof base64 !== 'string' ||
+      !base64.length || base64.length > Math.ceil(BOOK_BOT_IMAGE_BYTES / 3) * 4 ||
+      base64.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+    images.push({ name, mimeType, base64 });
+  }
+  return images;
 }
 
 export function parseBookBotBook(value: unknown): BookBotBook | null {
   const book = parseCommentBook(value);
-  return book && book.folder.length <= 1024 && book.filename.length <= 1024 ? book : null;
+  return book && book.folder.length <= 1024 && book.filename.length <= 1024 &&
+    book.folder !== '.' && book.folder !== '..' && !/[/\\]/.test(book.folder + book.filename) && /\.pdf$/i.test(book.filename) ? book : null;
 }
 
 export function parseBookBotQuestion(value: unknown): BookBotQuestion | null {
   if (!value || typeof value !== 'object') return null;
-  const { sessionId, turnId, revision, question, embeddedOutline } = value as Record<string, unknown>;
+  const { sessionId, turnId, revision, question, embeddedOutline, images, currentPage } = value as Record<string, unknown>;
   if (sessionId !== null && (typeof sessionId !== 'string' || !BOOK_BOT_ID.test(sessionId))) return null;
   if (typeof turnId !== 'string' || !BOOK_BOT_ID.test(turnId) || typeof revision !== 'number' ||
     !Number.isSafeInteger(revision) || revision < 0 || (sessionId === null && revision !== 0) ||
-    typeof question !== 'string' || !question.trim() || question.length > BOOK_BOT_QUESTION_LIMIT || question.includes('\0')) return null;
+    typeof question !== 'string' || question.length > BOOK_BOT_QUESTION_LIMIT || question.includes('\0')) return null;
   const outline = embeddedOutline === undefined ? undefined : parseBookOutlineEntries(embeddedOutline);
-  if (outline === null) return null;
-  return { sessionId, turnId, revision, question: question.trim(), embeddedOutline: outline };
+  const attachments = images === undefined ? undefined : parseImages(images);
+  if (outline === null || attachments === null || (!question.trim() && !attachments?.length) ||
+    (currentPage !== undefined && (typeof currentPage !== 'number' || !Number.isSafeInteger(currentPage) || currentPage < 1 || currentPage > 2_147_483_647))) return null;
+  return { sessionId: sessionId?.toLowerCase() ?? null, turnId: turnId.toLowerCase(), revision, question: question.trim(),
+    embeddedOutline: outline, images: attachments, currentPage };
 }
 
 function parseSummary(value: unknown): BookBotSessionSummary | null {
@@ -91,10 +127,13 @@ function parseSummary(value: unknown): BookBotSessionSummary | null {
 
 function parseTurn(value: unknown): BookBotTurn | null {
   if (!value || typeof value !== 'object') return null;
-  const { id, question, answer, pageMap } = value as Record<string, unknown>;
+  const { id, question, answer, pageMap, edit, imageNames } = value as Record<string, unknown>;
   const mapping = parseBookIndexPageMap(pageMap);
+  const card = edit && typeof edit === 'object' && 'change' in edit ? parseBookBotEdit(edit.change) : null;
   return typeof id === 'string' && BOOK_BOT_ID.test(id) && typeof question === 'string' && typeof answer === 'string'
-    ? { id, question, answer, ...(mapping && { pageMap: mapping }) } : null;
+    ? { id, question, answer, ...(mapping && { pageMap: mapping }),
+      ...(card && { edit: { change: card, applied: !!(edit && typeof edit === 'object' && 'applied' in edit && edit.applied === true) } }),
+      ...(Array.isArray(imageNames) && imageNames.length <= BOOK_BOT_IMAGE_LIMIT && imageNames.every(validImageName) && { imageNames }) } : null;
 }
 
 export function parseBookBotSessions(value: unknown): BookBotSessionsPayload | null {
