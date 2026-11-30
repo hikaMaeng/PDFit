@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.31] - 2026-11-30
+
+- Follow Bot tool calls as they run. Expand the tool list to see the saved results after the answer.
+- Use Bot to read page OCR, clips, PDF file details, and YES24 book information. Review and apply page comments, outline changes, index edits, and OCR corrections from chat.
+- Paste or attach images to a Bot message.
+- Rotate, insert, replace, or delete pages in the PDF. Keep saved page references aligned after edits.
+- Back off repeated OCR requests while the model is unavailable.
+
 ## [0.4.30] - 2026-11-29
 
 - Search the open book from the viewer. Open the matching page, clip, comment, or saved Bot conversation.

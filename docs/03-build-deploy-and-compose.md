@@ -61,10 +61,6 @@ The `service` container reads the same four variables. Its cover thumbnails are 
 to `/app/data/thumbnails`, a subfolder of the existing `service-data` volume; no
 additional volume is declared for either service.
 
-The `service` container reads the same four variables. Its cover thumbnails are written
-to `/app/data/thumbnails`, a subfolder of the existing `service-data` volume; no
-additional volume is declared for either service.
-
 Two Compose projects must never share one `PDFIT_DATA_PATH`: both containers would
 start PostgreSQL on the same data directory. Use a separate path and
 `COMPOSE_PROJECT_NAME` for test instances.
