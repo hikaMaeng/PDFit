@@ -76,6 +76,8 @@ export const scanKeys = {
   requestFailed: 'scanRequestFailed',
   saved: 'scanSaved',
   unsaved: 'scanUnsaved',
+  pageQueued: 'scanPageQueued',
+  pageInferring: 'scanPageInferring',
   pageStatus: 'scanPageStatus',
   goToPage: 'viewer.ocr.goToPage.button',
 } as const;

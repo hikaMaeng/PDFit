@@ -283,16 +283,30 @@ async function verifyScan() {
     assert.equal(await button(mixed, '시작').count(), 0);
     const mixedJob = await job('Mixed.pdf');
     assert.deepEqual(mixedJob.activePages, [3, 4]);
+    assert.deepEqual(mixedJob.scanQueue, { nextPage: 5, retryPages: [] });
+    assert.deepEqual(mixedJob.modelPages, { 3: 'running', 4: 'running' });
     assert.equal(mixedJob.processedPages, 1);
     const duplicate = await api('/api/ocr/scan', 'POST', { folder: 'Scan', filename: 'Mixed.pdf', startPage: 5 }, 202);
     assert.equal(duplicate.job.id, mixedJob.id);
+    assert.deepEqual(duplicate.job.scanQueue, mixedJob.scanQueue);
     await button(mixed, '스캔 상태').click();
-    await unsaved.click();
+    const pageInferring = button(initial, '3페이지, 인퍼런스 중');
+    const pageQueued = button(initial, '5페이지, 큐 대기 중');
+    await pageInferring.waitFor();
+    await pageQueued.waitFor();
+    assert.equal(await button(initial, '1페이지, 저장된 텍스트 없음').count(), 1);
+    assert.equal(await button(initial, '2페이지, 텍스트 저장됨').count(), 1);
+    for (const [tile, text] of [[pageQueued, '큐 대기 중'], [pageInferring, '인퍼런스 중']]) {
+      const border = (locator) => locator.evaluate((element) => getComputedStyle(element).borderColor);
+      assert.equal(await border(tile), await border(initial.getByText(text, { exact: true })));
+    }
+    await shot(mixed, 'scan-page-live-status.png');
+    await pageInferring.click();
     await initial.waitFor({ state: 'hidden' });
     assert.equal(await pageNumber(mixed).inputValue(), '3');
     assert.deepEqual((await job('Mixed.pdf')).activePages, [3, 4]);
     await shot(mixed, 'parallel-progress.png');
-    steps.push('Two pages displayed together, DB index skipped, viewer navigated while OCR was held');
+    steps.push('The live grid distinguished queued, inferring, saved and unsaved pages, matched the live legend colors and navigated to a page with inference held');
 
     const other = await viewer(context, 'Other.pdf', 'gpu');
     await expectCoverage(other, 0);
@@ -310,9 +324,16 @@ async function verifyScan() {
     await progress(reopened, '1페이지 스캔 중').waitFor();
     assert.equal((await job('Other.pdf')).id, otherJob.id);
     await button(reopened, '취소').click();
-    await waitJob('Other.pdf', (value) => value.status === 'cancelling');
+    const cancelling = await waitJob('Other.pdf', (value) => value.status === 'cancelling');
+    assert.equal(cancelling.scanQueue, undefined);
+    await button(reopened, '스캔 상태').click();
+    const cancellingDialog = reopened.getByRole('dialog', { name: '스캔 상태' });
+    await button(cancellingDialog, '1페이지, 인퍼런스 중').waitFor();
+    await button(cancellingDialog, '2페이지, 저장된 텍스트 없음').waitFor();
     outstanding[2].respond();
     await waitJob('Other.pdf', (value) => value.status === 'cancelled');
+    await button(cancellingDialog, '1페이지, 텍스트 저장됨').waitFor();
+    await button(cancellingDialog, '닫기').click();
     await expectCoverage(reopened, 25);
     await expectCoverage(mixed, 60);
     assert.ok((await pages('Mixed.pdf')).includes(4), 'The text-layer tail saved while the second vision request was held.');
@@ -352,6 +373,7 @@ async function verifyScan() {
       assert.equal(attempting.status, 'running');
       assert.deepEqual(attempting.activePages, [page], `Page at vision attempt ${index + 1}`);
       assert.equal(attempting.failure, undefined);
+      if (index === 1) assert.deepEqual(attempting.scanQueue?.retryPages, [1]);
       if (index === 3) {
         assert.deepEqual(await pages('Failure.pdf'), [2, 3], 'Both later pages were saved before the first retry.');
       }
@@ -361,6 +383,7 @@ async function verifyScan() {
     assert.equal(partial.processedPages, 3);
     assert.equal(partial.failedPage, undefined);
     assert.equal(partial.failure, undefined);
+    assert.equal(partial.scanQueue, undefined);
     assert.deepEqual(await pages('Failure.pdf'), [1, 2, 3]);
     assert.equal(outstanding.length, firstAttempt + expectedAttempts.length, 'Page 1 exhausted all four attempts.');
     await expectCoverage(failure, 75);
@@ -401,6 +424,30 @@ async function verifyScan() {
     await shot(failedStatus, 'scan-navigation-gpu.png');
     await failedStatus.close();
     steps.push('WebGPU jumped to page 38 after a scan status request returned HTTP 503');
+
+    const darkContext = await browser.newContext({ viewport: { width: 320, height: 730 }, locale: 'ko-KR', colorScheme: 'dark' });
+    await darkContext.addInitScript(() => {
+      localStorage.setItem('pdfit.language', 'ko');
+      localStorage.setItem('pdfit.color-mode', 'dark');
+    });
+    const liveMobile = await darkContext.newPage();
+    liveMobile.on('pageerror', (error) => pageErrors.push(`live scan status: ${error.message}`));
+    const liveJob = { id: 'phase-fixture', status: 'running', startPage: 1, pageCount: 40,
+      activePages: [1], scanQueue: { nextPage: 2, retryPages: [] }, modelPages: { 1: 'queued' }, processedPages: 0 };
+    await liveMobile.route('**/api/ocr/scan?*', (route) => route.fulfill({ json: { job: liveJob } }));
+    await liveMobile.goto(`${origin}/viewer/Scan/Parallel.pdf?engine=legacy`);
+    await button(liveMobile, '스캔 상태').click();
+    const liveDialog = liveMobile.getByRole('dialog', { name: '스캔 상태' });
+    await button(liveDialog, '1페이지, 큐 대기 중').waitFor();
+    await liveDialog.getByText('텍스트 저장됨', { exact: true }).waitFor();
+    await verifyStatusHeader(liveDialog);
+    liveJob.modelPages[1] = 'running';
+    await button(liveDialog, '1페이지, 인퍼런스 중').waitFor();
+    await button(liveDialog, '2페이지, 큐 대기 중').waitFor();
+    assert.ok(await liveDialog.evaluate((element) => element.scrollWidth <= element.clientWidth));
+    await shot(liveMobile, 'mobile-scan-page-live-status.png');
+    await darkContext.close();
+    steps.push('At 320px, the grid updated from AI queue wait to inference when only modelPages changed');
 
     await mixed.setViewportSize({ width: 320, height: 730 });
     await button(mixed, '스캔 상태').click();

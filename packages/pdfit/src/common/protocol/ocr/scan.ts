@@ -6,6 +6,7 @@ export interface OcrScanJob {
   startPage: number;
   pageCount: number | null;
   activePages: number[];
+  scanQueue?: { nextPage: number | null; retryPages: number[] };
   modelPages?: Partial<Record<number, AiModelProgress>>;
   processedPages: number;
   failure?: 'unavailable' | 'source-changed' | 'error';

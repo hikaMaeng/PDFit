@@ -69,6 +69,8 @@ class OcrScanModel {
       const previous = this.job;
       if (previous?.processedPages !== job?.processedPages) void this.refreshPages();
       if (previous?.id === job?.id && previous?.status === job?.status && previous?.activePages.join() === job?.activePages.join()
+        && JSON.stringify(previous?.scanQueue) === JSON.stringify(job?.scanQueue)
+        && JSON.stringify(previous?.modelPages) === JSON.stringify(job?.modelPages)
         && previous?.pageCount === job?.pageCount && previous?.processedPages === job?.processedPages && !this.failed) return;
       this.currentJob = job;
       this.requestFailed = false;

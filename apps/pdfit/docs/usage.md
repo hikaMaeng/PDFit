@@ -191,7 +191,7 @@ The small percentage beside **Scan** shows the share of all pages in the PDF wit
 
 A document has one active scan shared by every viewer of that document. A page that can be retried goes to the back of the queue up to three times. When the model is still loading or the connection drops, OCR briefly waits before sending more images to that model. A page rejected for invalid input leaves the queue. The saved-page grid shows which pages have OCR text when the queue empties. A document error or cancellation stops new pages and removes waiting model calls. Active model calls can finish and save their results. A restart clears active jobs but keeps saved text for the next scan.
 
-Open **Scan** for a compact, color-coded grid of all pages. Select any page number to close the dialog and jump directly to that page. The numbers work during a scan and while the saved-text status is loading or unavailable. The title bar shows the saved-text legend and has an **X** to close the dialog. Green means the database has text for that page in the current file version. A page that produced empty text remains in the other group. See the [scan API](../../../packages/pdfit/docs/api.md#document-scan).
+Open **Scan** for a color-coded grid of all pages. Green marks saved text and gray marks pages without saved text. During a scan, amber marks pages waiting for a scan slot, a retry, or an AI worker. Blue marks pages whose model requests are in progress. Select any page number to close the dialog and jump to it, even while its status is loading. The **X** in the title bar closes the dialog. See the [scan API](../../../packages/pdfit/docs/api.md#document-scan).
 
 ## Background tasks
 

@@ -1,6 +1,6 @@
 import { memo, useCallback, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
-import { alpha } from '@mui/material/styles';
+import { alpha, type Theme } from '@mui/material/styles';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
 import { isOcrScanActive, type OcrScanJob } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
@@ -19,28 +19,67 @@ function scanNotice(job: OcrScanJob | null, requestFailed: boolean, t: PdfitI18n
   return null;
 }
 
-const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, title, onSelectPage }: {
+const pageStatusKeys = {
+  saved: scanKeys.saved,
+  unsaved: scanKeys.unsaved,
+  queued: scanKeys.pageQueued,
+  inferring: scanKeys.pageInferring,
+} as const;
+
+const pageStatusColors = { saved: 'success', queued: 'warning', inferring: 'info' } as const;
+type PageStatus = keyof typeof pageStatusKeys;
+
+function statusStyle(status: PageStatus | undefined) {
+  const color = status && status !== 'unsaved' ? pageStatusColors[status] : null;
+  return {
+    border: '1px solid', textAlign: 'center',
+    borderColor: color ? `${color}.main` : 'divider',
+    bgcolor: (theme: Theme) => {
+      if (color) return alpha(theme.palette[color].main, 0.16);
+      return status === 'unsaved' ? theme.palette.action.hover : 'transparent';
+    },
+  } as const;
+}
+
+const legendSx = {
+  display: 'flex', flexWrap: 'wrap', gap: { xs: '3px', sm: 0.5 },
+  '& > span': { borderRadius: 0.5, px: { xs: '3px', sm: 0.5 }, py: '2px', fontSize: { xs: '10px', sm: '12px' }, lineHeight: 1.25 },
+} as const;
+
+const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, onSelectPage }: {
   pageCount: number;
   pages: ReadonlySet<number> | null;
+  job: OcrScanJob | null;
   title: string;
   onSelectPage: (page: number) => void;
 }) {
   const { t } = usePdfitI18n();
-  const saved = t(scanKeys.saved);
-  const unsaved = t(scanKeys.unsaved);
+  const queue = job?.status === 'running' ? job.scanQueue : undefined;
+  const nextPage = queue?.nextPage;
+  const queueEnd = job?.pageCount ?? 0;
+  const retries = new Set(queue?.retryPages);
+
+  function pageStatus(page: number): PageStatus | undefined {
+    const modelPhase = job?.modelPages?.[page];
+    if (modelPhase === 'running') return 'inferring';
+    if (pages?.has(page - 1)) return 'saved';
+    if ((job?.status === 'running' && modelPhase === 'queued') || retries.has(page)
+      || (nextPage != null && page >= nextPage && page <= queueEnd)) return 'queued';
+    return pages ? 'unsaved' : undefined;
+  }
+
   return <Box component="ul" role="list" aria-labelledby={title} sx={{
     display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(30px, 1fr))', gap: '3px', listStyle: 'none', m: 0, p: 0,
     fontSize: '10px', lineHeight: '14px', fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere',
     '& > li': { contentVisibility: 'auto', containIntrinsicBlockSize: '18px' },
   }}>
     {Array.from({ length: pageCount }, (_, index) => {
-      const indexed = pages?.has(index);
       const page = index + 1;
-      const action = t(scanKeys.goToPage, { page });
-      const label = indexed === undefined ? action : t(scanKeys.pageStatus, { page, status: indexed ? saved : unsaved });
+      const status = pageStatus(page);
+      const label = status ? t(scanKeys.pageStatus, { page, status: t(pageStatusKeys[status]) }) : t(scanKeys.goToPage, { page });
       return <li key={page}>
-        <ButtonBase aria-label={label} title={action} onClick={() => onSelectPage(page)} sx={{
-          ...statusStyle(indexed), width: '100%', borderRadius: 0.5, py: '1px',
+        <ButtonBase aria-label={label} title={label} onClick={() => onSelectPage(page)} sx={{
+          ...statusStyle(status), width: '100%', borderRadius: 0.5, py: '1px',
           font: 'inherit', fontVariantNumeric: 'inherit',
           '&:hover, &.Mui-focusVisible': { borderColor: 'primary.main' },
         }}>{page}</ButtonBase>
@@ -49,18 +88,10 @@ const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, title, onSel
   </Box>;
 });
 
-const statusStyle = (indexed: boolean | undefined) => ({
-  border: '1px solid', textAlign: 'center',
-  borderColor: indexed ? 'success.main' : 'divider',
-  bgcolor: (theme: import('@mui/material').Theme) => {
-    if (indexed === undefined) return 'transparent';
-    return indexed ? alpha(theme.palette.success.main, 0.16) : theme.palette.action.hover;
-  },
-} as const);
-
-function ScanPagesDialog({ pageCount, pages, failed, notice, failure, onRetry, onClose, onSelectPage }: {
+function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRetry, onClose, onSelectPage }: {
   pageCount: number;
   pages: ReadonlySet<number> | null;
+  job: OcrScanJob | null;
   failed: boolean;
   notice: string | null;
   failure: OcrScanJob['failure'];
@@ -87,24 +118,27 @@ function ScanPagesDialog({ pageCount, pages, failed, notice, failure, onRetry, o
     }}>
       <Typography id={title} component="h2" variant="h6" noWrap title={status} dir="auto"
         sx={{ flex: 1, textAlign: 'left', fontSize: { xs: '0.8125rem', sm: '1.25rem' } }}>{status}</Typography>
-      {knownPages && <Box sx={{
-        display: 'flex', gap: { xs: '3px', sm: 0.5 }, whiteSpace: 'nowrap',
-        '& > span': { borderRadius: 0.5, px: { xs: '3px', sm: 0.5 }, py: '2px', fontSize: { xs: '10px', sm: '12px' }, lineHeight: 1.25 },
-      }}>
-        <Typography variant="caption" dir="auto" sx={statusStyle(true)}>{saved}</Typography>
-        <Typography variant="caption" dir="auto" sx={statusStyle(false)}>{unsaved}</Typography>
+      {knownPages && <Box sx={{ ...legendSx, flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
+        <Typography variant="caption" dir="auto" sx={statusStyle('saved')}>{saved}</Typography>
+        <Typography variant="caption" dir="auto" sx={statusStyle('unsaved')}>{unsaved}</Typography>
       </Box>}
       <ViewerPopupCloseButton size="medium" onClose={onClose} />
     </Box>
     <DialogContent dividers sx={{ px: { xs: 1.5, sm: 2 }, py: 1, borderBottom: 0 }}>
-      {notice && <Typography variant="body2" sx={{ mb: 1 }} role="status">{notice}</Typography>}
+      {(notice || job) && <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 0.5, mb: 1 }}>
+        {notice && <Typography variant="body2" role="status">{notice}</Typography>}
+        {job && <Box sx={legendSx}>
+          <Typography variant="caption" dir="auto" sx={statusStyle('queued')}>{t(scanKeys.pageQueued)}</Typography>
+          <Typography variant="caption" dir="auto" sx={statusStyle('inferring')}>{t(scanKeys.pageInferring)}</Typography>
+        </Box>}
+      </Box>}
       {failure === 'unavailable' && <Alert severity="warning" sx={{ mb: 1 }}>{t('ocrUnavailable')}</Alert>}
       {failure === 'source-changed' && <Alert severity="warning" sx={{ mb: 1 }}>{t(scanKeys.sourceChanged)}</Alert>}
       {failed && <Alert severity="error" action={<Button color="inherit" size="small" onClick={onRetry}>{t('retry')}</Button>}>
         {t(scanKeys.requestFailed)}
       </Alert>}
       {!pages && !failed && <Typography role="status" variant="body2" sx={{ mb: 1 }}>{t('loading')}</Typography>}
-      <ScanPageGrid pageCount={pageCount} pages={knownPages} title={title} onSelectPage={onSelectPage} />
+      <ScanPageGrid pageCount={pageCount} pages={knownPages} job={job} title={title} onSelectPage={onSelectPage} />
     </DialogContent>
   </Dialog>;
 }
@@ -112,7 +146,7 @@ function ScanPagesDialog({ pageCount, pages, failed, notice, failure, onRetry, o
 function ActiveScanPagesDialog({ id, pages, modelPages, notice, onClose }: {
   id: string;
   pages: readonly number[];
-  modelPages: import('../../../common/protocol/ocr/scan.js').OcrScanJob['modelPages'];
+  modelPages: OcrScanJob['modelPages'];
   notice: string | null;
   onClose: () => void;
 }) {
@@ -229,6 +263,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
       <Button type="submit" size="small" color="inherit" sx={{ minWidth: 0, px: 0.5, textTransform: 'none' }} disabled={!validPage}>{t(scanKeys.start)}</Button>
     </Box>}
     {dialogOpen && <ScanPagesDialog pageCount={pageCount} pages={model.pages} failed={model.pagesFailed} onRetry={model.refreshPages}
+      job={active && !failed ? job : null}
       notice={notice ?? (active ? progressLabel : null)} failure={job?.failure} onClose={() => setDialogOpen(false)}
       onSelectPage={selectScanPage} />}
     {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={job?.modelPages}

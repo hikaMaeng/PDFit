@@ -58,7 +58,13 @@ const RECENT_JOB_LIMIT = 100;
 const PAGE_ATTEMPT_LIMIT = 4;
 const PAGE_RETRY_DELAY_MS = 1_000;
 const bookKey = (folder: string, filename: string) => JSON.stringify([folder, filename]);
-const snapshot = (job: OcrScanJob) => ({ ...job, activePages: [...job.activePages], modelPages: { ...job.modelPages } });
+function snapshot(job: OcrScanJob, state?: ScanState): OcrScanJob {
+  const scanQueue = state && job.status === 'running' && job.pageCount !== null ? {
+    nextPage: state.nextPage <= job.pageCount ? state.nextPage : null,
+    retryPages: state.retries.map(({ page }) => page),
+  } : undefined;
+  return { ...job, activePages: [...job.activePages], modelPages: { ...job.modelPages }, scanQueue };
+}
 
 function errorFields(error: unknown) {
   if (!(error instanceof Error)) return { errorName: 'NonError' };
@@ -265,8 +271,9 @@ export function createOcrScan(options: ScanOptions) {
 
   function get(folder: string, filename: string): OcrScanJob | null {
     const key = bookKey(folder, filename);
-    const job = running.get(key)?.job ?? recent.get(key);
-    return job ? snapshot(job) : null;
+    const state = running.get(key);
+    const job = state?.job ?? recent.get(key);
+    return job ? snapshot(job, state) : null;
   }
 
   return {
@@ -285,7 +292,7 @@ export function createOcrScan(options: ScanOptions) {
     start(folder: string, filename: string, startPage: number): OcrScanJob {
       const key = bookKey(folder, filename);
       const existing = running.get(key);
-      if (existing) return snapshot(existing.job);
+      if (existing) return snapshot(existing.job, existing);
       const job: ScanState['job'] = {
         id: randomUUID(), status: 'running', startPage, pageCount: null, activePages: [], modelPages: {}, processedPages: 0,
       };
