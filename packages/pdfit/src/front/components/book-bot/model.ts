@@ -5,7 +5,8 @@ import {
   type BookBotBook, type BookBotContext, type BookBotProgress, type BookBotQuestion, type BookBotSession, type BookBotSessionSummary,
 } from '../../../common/protocol/book-bot/index.js';
 import { readServerSentData } from '../../../common/protocol/server-sent-data.js';
-import type { BookBotToolActivity } from '../../../common/protocol/book-bot/toolActivity.js';
+import { BOOK_BOT_TOOL_LIMIT, type BookBotToolActivity } from '../../../common/protocol/book-bot/toolActivity.js';
+import type { BookBotTranscriptPart } from '../../../common/protocol/book-bot/transcript.js';
 import { createBrowserUuid } from '../../browserUuid.js';
 import { outlinesApi } from '../../api/outlines.js';
 import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
@@ -25,12 +26,14 @@ async function readTurnStream(response: Response, events: {
   delta(text: string): void;
   progress(progress: BookBotProgress): void;
   tool(activity: BookBotToolActivity): void;
+  part(part: BookBotTranscriptPart): void;
 }) {
   if (!response.body) throw new Error('Missing Bot stream');
   for await (const frame of readServerSentData(response.body)) {
     const event = parseBookBotStreamEvent(JSON.parse(frame));
     if (!event) throw new Error('Invalid Bot stream event');
     if (event.type === 'delta') events.delta(event.text);
+    else if (event.type === 'part') events.part(event.part);
     else if (event.type === 'progress') events.progress(event);
     else if (event.type === 'tool') {
       const { type: _, ...activity } = event;
@@ -50,7 +53,6 @@ class BookBotModel {
   private outline: Promise<BookOutlineEntry[] | undefined> | null = null;
   private context: BookBotContext | undefined;
   private documentUrl = '';
-  private readonly toolDisclosure = new Map<string, boolean>();
   readonly popupBookKey: string;
 
   open = false;
@@ -61,9 +63,9 @@ class BookBotModel {
   sessions: BookBotSessionSummary[] = [];
   draft = '';
   pending = '';
-  pendingAnswer = '';
-  pendingToolTurnId: string | null = null;
-  pendingTools: BookBotToolActivity[] = [];
+  pendingTurnId: string | null = null;
+  readonly pendingParts: BookBotTranscriptPart[] = [];
+  partVersion = 0;
   progress: BookBotProgress | null = null;
   images: BookBotImage[] = [];
   readingImages = false;
@@ -227,18 +229,23 @@ class BookBotModel {
 
   private clearDraft() {
     this.draft = '';
+    this.pending = '';
     this.images = [];
     this.imageError = false;
-    this.pendingToolTurnId = null;
-    this.pendingTools.length = 0;
+    this.pendingTurnId = null;
+    this.pendingParts.length = 0;
   }
 
-  isToolActivityOpen(id: string, live: boolean) {
-    return this.toolDisclosure.get(id) ?? live;
-  }
-
-  toggleToolActivity(id: string, live: boolean) {
-    this.toolDisclosure.set(id, !this.isToolActivityOpen(id, live));
+  private updatePart(part: BookBotTranscriptPart) {
+    const index = this.pendingParts.findIndex((entry) => entry.index >= part.index);
+    if (index === -1) this.pendingParts.push(part);
+    else {
+      const previous = this.pendingParts[index];
+      if (previous.index !== part.index) this.pendingParts.splice(index, 0, part);
+      else if (part.kind !== 'tool' && previous.kind === part.kind) previous.text += part.text;
+      else this.pendingParts[index] = part;
+    }
+    this.partVersion += 1;
     this.emit();
   }
 
@@ -333,8 +340,8 @@ class BookBotModel {
     };
     this.attempted = input;
     this.pending = question;
-    this.pendingTools.length = 0;
-    this.pendingToolTurnId = input.turnId;
+    this.pendingParts.length = 0;
+    this.pendingTurnId = input.turnId;
     this.progress = { phase: 'preparing' };
     this.phase = 'sending';
     this.error = null;
@@ -354,14 +361,10 @@ class BookBotModel {
       if (!response.ok) throw new Error('Failed to send Bot message');
       if (response.headers.get('content-type')?.split(';', 1)[0] === BOOK_BOT_STREAM_TYPE) {
         const event = await readTurnStream(response, {
-          delta: (text) => { this.pendingAnswer += text; this.emit(); },
+          delta: (text) => this.updatePart({ kind: 'text', index: BOOK_BOT_TOOL_LIMIT, text }),
+          part: (part) => this.updatePart(part),
           progress: (progress) => { this.progress = progress; this.emit(); },
-          tool: (activity) => {
-            const index = this.pendingTools.findIndex(({ step }) => step === activity.step);
-            if (index < 0) this.pendingTools.push(activity);
-            else this.pendingTools[index] = activity;
-            this.emit();
-          },
+          tool: (activity) => this.updatePart({ ...activity, kind: 'tool', index: activity.step - 1 }),
         });
         if (event.type === 'error') {
           if (event.status === 409) { await this.handleConflict(input); return; }
@@ -370,7 +373,7 @@ class BookBotModel {
         if (event.turn.id !== input.turnId || (input.sessionId !== null && event.session.id !== input.sessionId)) {
           throw new Error('Bot stream confirmed a different turn');
         }
-        if (event.revision === input.revision + 1) {
+        if (!event.partsDeferred && event.revision === input.revision + 1) {
           this.session = { ...event.session, turns: [...(this.session?.turns ?? []), event.turn] };
         } else {
           const refreshed = await fetch(this.url(BOOK_BOT_SESSIONS, event.session.id));
@@ -388,8 +391,6 @@ class BookBotModel {
     } catch {
       this.error = 'send';
     } finally {
-      this.pending = '';
-      this.pendingAnswer = '';
       this.progress = null;
       this.phase = 'ready';
       this.emit();

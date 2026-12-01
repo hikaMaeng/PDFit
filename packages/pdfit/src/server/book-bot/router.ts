@@ -9,6 +9,7 @@ import { AiModelRequestError } from '../services/aiModelRequest.js';
 import { hasBookBotControlText } from './answerText.js';
 import type { BookBotModelConfig, BookBotStore, BookBotStoredSession, BookBotStoredTurn, BookBotVectorSearch } from './types.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
+import { MAX_SSE_FRAME_LENGTH } from '../../common/protocol/server-sent-data.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { createBookBotLibraryTools, type BookBotLibraryServices } from './libraryTools.js';
@@ -25,8 +26,8 @@ export interface BookBotOptions {
   library?: BookBotLibraryServices;
 }
 
-function publicTurn({ id, question, answer, pageMap, imageNames, preparedEdit, editApplied, tools }: BookBotStoredTurn): BookBotTurn {
-  return { id, question, answer: hasBookBotControlText(answer) ? '' : answer, pageMap, imageNames, tools,
+function publicTurn({ id, question, answer, pageMap, imageNames, preparedEdit, editApplied, tools, parts }: BookBotStoredTurn): BookBotTurn {
+  return { id, question, answer: hasBookBotControlText(answer) ? '' : answer, pageMap, imageNames, tools, parts,
     ...(preparedEdit && { edit: { change: preparedEdit.change, applied: editApplied === true } }) };
 }
 
@@ -114,7 +115,8 @@ export function createBookBotRouter(options: BookBotOptions): Router {
     const wantsStream = req.accepts(['json', BOOK_BOT_STREAM_TYPE]) === BOOK_BOT_STREAM_TYPE;
     let stream: ReturnType<typeof openEventStream<BookBotStreamEvent>> | undefined;
     const progressVersion = req.get(BOOK_BOT_PROGRESS_HEADER);
-    const reportProgress = progressVersion === '1' || progressVersion === '2' || progressVersion === '3' || progressVersion === BOOK_BOT_PROGRESS_VERSION
+    const transcript = progressVersion === BOOK_BOT_PROGRESS_VERSION;
+    const reportProgress = progressVersion === '1' || progressVersion === '2' || progressVersion === '3' || progressVersion === '4' || transcript
       ? (progress: BookBotProgress) => {
         if (progress.phase === 'queued' && progressVersion === '1') return;
         const phase = (progressVersion === '1' || progressVersion === '2') && (progress.phase === 'analyzing' || progress.phase === 'loadingPages')
@@ -126,7 +128,10 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       if (wantsStream && !res.destroyed) {
         stream ??= openEventStream(res, BOOK_BOT_STREAM_TYPE);
         const { id, title, createdAt, turns } = session;
-        stream.write({ type: 'saved', session: { id, title, createdAt }, turn, revision: turns.length });
+        const receipt = { type: 'saved', session: { id, title, createdAt }, turn: transcript ? turn : { ...turn, parts: undefined }, revision: turns.length } as const;
+        stream.write(receipt.turn.parts && `data: ${JSON.stringify(receipt)}`.length > MAX_SSE_FRAME_LENGTH
+          ? { ...receipt, turn: { ...turn, parts: undefined }, partsDeferred: true }
+          : receipt);
       } else if (!res.destroyed) res.json({ session: publicSession(session) } satisfies BookBotSessionPayload);
     };
     const fail = (status: 409 | 500 | 502) => {
@@ -164,11 +169,12 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         store, question, currentPage, images: attachments, libraryTools, turns: existing?.turns ?? [], historySummary: existing?.historySummary ?? null, request,
         searchBook: options.searchBook,
         pageText: (page) => options.getCachedPageText?.(book, page) ?? Promise.resolve(null),
-        onAnswerDelta: stream && ((text) => stream?.write({ type: 'delta', text })),
+        onAnswerDelta: stream && !transcript ? (text) => stream?.write({ type: 'delta', text }) : undefined,
+        onPart: transcript ? (part) => stream?.write({ type: 'part', part }) : undefined,
         onProgress: stream && reportProgress,
         onToolActivity: (event) => {
           if (event.status !== 'running') tools.push(event);
-          if (progressVersion === BOOK_BOT_PROGRESS_VERSION) stream?.write({ type: 'tool', ...event });
+          if (progressVersion === '4') stream?.write({ type: 'tool', ...event });
         },
         onToolFailure: (step, tool, reason) => console.warn('[book-bot] tool failed:', { turnId, step, tool, reason }),
       }).catch((error: unknown) => {
@@ -183,7 +189,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       reportProgress?.({ phase: 'saving' });
       // A closed browser connection may be retried by turn ID. Finish saving upstream success.
       const turn: BookBotStoredTurn = { id: turnId, question, answer: result.answer, imageNames: images?.length ? images.map(({ name }) => name) : undefined,
-        imageFingerprint, preparedEdit: libraryTools?.preparedEdit, tools: tools.length ? tools : undefined };
+        imageFingerprint, preparedEdit: libraryTools?.preparedEdit, tools: tools.length ? tools : undefined, parts: result.parts };
       const save = () => store.saveTurn(book, sessionId, revision,
         { ...turn, outlineKeys: result.outlineKeys, addedPages: result.addedPages }, result.title, result.historySummary);
       const session = await (pageEdits ? pageEdits.write(book, fileRevision, save) : save());

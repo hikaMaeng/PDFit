@@ -9,6 +9,8 @@ import { BOOK_AGENT_RULE, BOOK_TOOLS, runBookAgent, type BookBotToolFailureRepor
 import type { BookBotLibraryTools } from './libraryTools.js';
 import type { prepareBookBotImages } from './images.js';
 import type { BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
+import type { BookBotTranscriptPart } from '../../common/protocol/book-bot/transcript.js';
+import { createBookBotTranscript } from './transcript.js';
 
 const SYSTEM = `You are PDFit's reading companion. Answer the latest reader question at the end of the user message. The preceding JSON contains book reference data for the answer. Write the reply as ordinary text or Markdown for the reader. Put the direct answer in the opening sentence. In the absence of a requested format or level of detail, start with a short paragraph in the reader's language and add only the points needed to complete their request.
 
@@ -45,7 +47,10 @@ interface AnswerOptions {
   onProgress?: (value: BookBotProgress) => void;
   onToolActivity?: (value: BookBotToolActivity) => void;
   onToolFailure?: BookBotToolFailureReporter;
+  onPart?: (part: BookBotTranscriptPart) => void;
 }
+
+type ModelCallbacks = Pick<Parameters<typeof streamAiCompletion>[2], 'onDelta' | 'onReasoning' | 'onReasoningDelta' | 'onToolCallDelta'>;
 
 function prompt(system: string, context: object): BotPromptMessage[] {
   return [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(context) }];
@@ -53,21 +58,21 @@ function prompt(system: string, context: object): BotPromptMessage[] {
 
 // See docs/book-bot.md#answer-context.
 export async function answerBookQuestion({
-  model, book, source, store, searchBook, question, currentPage, images, libraryTools, turns, historySummary, pageText, request, onAnswerDelta, onProgress, onToolActivity, onToolFailure,
+  model, book, source, store, searchBook, question, currentPage, images, libraryTools, turns, historySummary, pageText, request, onAnswerDelta, onProgress, onToolActivity, onToolFailure, onPart,
 }: AnswerOptions) {
   // All model rounds share the turn deadline. Queue wait and tool execution run outside it.
   let remainingMs = model.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS;
   const runCompletion = async <T>(
     send: (endpoint: string, payload: object, options: Parameters<typeof streamAiCompletion>[2]) => Promise<T>,
     messages: BotPromptMessage[], maxTokens: number, progress: BookBotProgress,
-    onDelta?: (text: string) => void, onReasoning?: () => void, extra?: object,
+    callbacks?: ModelCallbacks, extra?: object,
   ) => {
     let startedAt: number | undefined;
     try {
       return await send(chatCompletionsUrl(model.baseUrl), {
         model: model.model, messages, temperature: 0.2, max_tokens: maxTokens, ...extra,
       }, {
-        headers: model.headers, request, onDelta, onReasoning,
+        headers: model.headers, request, ...callbacks,
         priority: AI_MODEL_PRIORITY.foreground, concurrency: model.ocrConcurrency,
         timeoutMs: () => {
           if (remainingMs <= 0) throw new DOMException('The model deadline elapsed.', 'TimeoutError');
@@ -80,9 +85,8 @@ export async function answerBookQuestion({
       if (startedAt !== undefined) remainingMs -= performance.now() - startedAt;
     }
   };
-  const complete = async (messages: BotPromptMessage[], maxTokens: number, progress: BookBotProgress,
-    onDelta?: (text: string) => void, onReasoning?: () => void) => {
-    const content = (await runCompletion(streamAiCompletion, messages, maxTokens, progress, onDelta, onReasoning)).trim();
+  const complete = async (messages: BotPromptMessage[], maxTokens: number, progress: BookBotProgress) => {
+    const content = (await runCompletion(streamAiCompletion, messages, maxTokens, progress)).trim();
     if (!content) throw new Error('completion returned an empty answer');
     return content;
   };
@@ -199,25 +203,40 @@ export async function answerBookQuestion({
   };
   const answerDeltas = onAnswerDelta && filterBookBotAnswerDeltas(forward);
   const thinking = onProgress && (() => onProgress({ phase: 'thinking' }));
+  const transcript = onPart && createBookBotTranscript(onPart, first);
+  let normalizeFinalPart: ((text: string) => string) | undefined;
+  const runAnswer = async <T>(send: (endpoint: string, payload: object, options: Parameters<typeof streamAiCompletion>[2]) => Promise<T>,
+    messages: BotPromptMessage[], onDelta?: (text: string) => void, extra?: object) => {
+    const round = transcript?.round();
+    const response = await runCompletion(send, messages, ANSWER_TOKENS, { phase: 'generating' }, {
+      onReasoning: thinking, onReasoningDelta: round?.onReasoningDelta, onToolCallDelta: round?.onToolCallDelta,
+      onDelta: round ? (text) => { round.onDelta(text); onDelta?.(text); } : onDelta,
+    }, extra);
+    round?.finish();
+    return response;
+  };
   const material = useAgent
     ? await runBookAgent({
       messages: answerPrompt(dialogue), book, store, searchBook, libraryTools, fits: fitsAnswer, countMaterial,
       onDelta: answerDeltas?.write, onProgress, onToolActivity, onToolFailure,
-      complete: (messages, canUseTools, onDelta) => runCompletion(streamAiChatCompletion, messages, ANSWER_TOKENS,
-        { phase: 'generating' }, onDelta, thinking, { tools, tool_choice: canUseTools ? 'auto' : 'none' }),
+      onToolDetail: transcript?.tool,
+      onFinalText: transcript && ((normalize) => { normalizeFinalPart = normalize; }),
+      complete: (messages, canUseTools, onDelta) => runAnswer(streamAiChatCompletion, messages, onDelta,
+        { tools, tool_choice: canUseTools ? 'auto' : 'none' }),
     })
     : await outlineLookup().then(async ({ messages, outlineKeys, addedPages }) => ({
-      answer: await complete(messages, ANSWER_TOKENS, { phase: 'generating' }, answerDeltas?.write, thinking), outlineKeys, addedPages,
+      answer: (await runAnswer(streamAiCompletion, messages, answerDeltas?.write)).trim(), outlineKeys, addedPages,
     }));
   const { answer: result, outlineKeys, addedPages } = material;
   const savedContext = { outlineKeys, addedPages, historySummary: summary === historySummary ? null : summary };
+  if (!result) throw new Error('completion returned an empty answer');
   assertBookBotAnswerText(result);
   answerDeltas?.flush();
-  if (!first) return { answer: result, title: null, ...savedContext };
+  if (!first) return { answer: result, title: null, parts: transcript?.snapshot(result, normalizeFinalPart), ...savedContext };
   const titled = /^TITLE:[ \t]*([^\r\n]*)\r?\n([\s\S]+)$/i.exec(result);
   const answer = titled?.[2].trim() ?? result;
   if (!titled && /^TITLE:/i.test(result)) throw new Error('completion returned a title without an answer');
   if (!displayed) onAnswerDelta?.(answer);
   const sessionTitle = Array.from((titled?.[1].trim() || question).replace(/\s+/g, ' ').trim()).slice(0, 80).join('') || null;
-  return { answer, title: sessionTitle, ...savedContext };
+  return { answer, title: sessionTitle, parts: transcript?.snapshot(answer, normalizeFinalPart), ...savedContext };
 }

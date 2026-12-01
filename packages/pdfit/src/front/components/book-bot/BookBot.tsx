@@ -20,7 +20,9 @@ import { BOT } from './resource.js';
 import { pdfPageFromCitation, remarkPdfPageCitations } from './pageCitations.js';
 import { BookBotAttachments, imagesFromPaste } from './BookBotAttachments.js';
 import { BookBotEditCard } from './BookBotEditCard.js';
-import { BookBotToolActivity } from './BookBotToolActivity.js';
+import { BookBotThinking, BookBotToolActivity } from './BookBotToolActivity.js';
+import type { BookBotTurn } from '../../../common/protocol/book-bot/index.js';
+import type { BookBotTranscriptPart } from '../../../common/protocol/book-bot/transcript.js';
 
 type Model = ReturnType<typeof getBookBotModel>;
 type ToolProps = { model: Model; buttonId: string; panelId: string };
@@ -141,7 +143,7 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
   const send = () => void model.send(documentUrl, pageCount ? currentPage : undefined);
   const progress = model.progress;
   const progressText = progress
-    ? t(progressLabels[progress.phase === 'thinking' && model.pendingAnswer ? 'generating' : progress.phase],
+    ? t(progressLabels[progress.phase === 'thinking' && model.pendingParts.at(-1)?.kind === 'text' ? 'generating' : progress.phase],
       'completed' in progress ? { completed: progress.completed, total: progress.total } : undefined)
     : t(BOT.WAITING);
   useEffect(() => {
@@ -149,7 +151,7 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
   }, [model.pending, model.session?.id]);
   useEffect(() => {
     if (followEnd.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [model.pending, model.pendingAnswer, model.session, progress, model.pendingTools.length, model.pendingTools.at(-1)?.status]);
+  }, [model.pending, model.partVersion, model.session, progress]);
   return <>
     <Stack ref={logRef} role="log" aria-label={t(BOT.CHAT)} gap={1.5}
       onScroll={(event) => {
@@ -161,15 +163,12 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
         <Typography color="text.secondary" sx={{ px: 0.5 }}>{t(BOT.EMPTY)}</Typography>}
       {[...turns.map((turn) => <Stack key={turn.id} gap={1.25}>
         <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />
-        {!!turn.tools?.length && <BookBotToolActivity model={model} turnId={turn.id} calls={turn.tools} />}
-        {turn.answer
-          ? <ChatMessage author={t(BOT.BUTTON)} text={turn.answer} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
-          : <Alert severity="error">{t(BOT.SEND_ERROR)}</Alert>}
+        <BotTranscript parts={savedParts(turn)} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
+        {!turn.answer && <Alert severity="error">{t(BOT.SEND_ERROR)}</Alert>}
         {turn.edit && <BookBotEditCard turn={turn} model={model} documentUrl={documentUrl} onPage={onPage} />}
-      </Stack>), model.pendingToolTurnId && (sending || model.pendingTools.length > 0) && <Stack key={model.pendingToolTurnId} gap={1.25}>
-        {sending && <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />}
-        {!!model.pendingTools.length && <BookBotToolActivity model={model} turnId={model.pendingToolTurnId} calls={model.pendingTools} live={sending} />}
-        {model.pendingAnswer && <ChatMessage author={t(BOT.BUTTON)} text={model.pendingAnswer} pageCount={pageCount} onPage={onPage} streaming />}
+      </Stack>), model.pendingTurnId && (sending || model.pendingParts.length > 0) && <Stack key={model.pendingTurnId} gap={1.25}>
+        <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />
+        <BotTranscript parts={model.pendingParts} pageCount={pageCount} onPage={onPage} live={sending} />
         {sending && <Stack role="status" direction="row" alignItems="center" gap={1} sx={{ color: 'text.secondary' }}>
           <CircularProgress size={14} aria-hidden="true" />
           <Typography variant="body2">{progressText}</Typography>
@@ -205,6 +204,25 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
       </Stack>
     </Stack>
   </>;
+}
+
+function savedParts(turn: BookBotTurn): BookBotTranscriptPart[] {
+  if (turn.parts?.length) return turn.parts;
+  const parts: BookBotTranscriptPart[] = (turn.tools ?? []).map((tool, index) => ({ ...tool, index, kind: 'tool' }));
+  if (turn.answer) parts.push({ kind: 'text', index: parts.length, text: turn.answer });
+  return parts;
+}
+
+function BotTranscript({ parts, live = false, pageCount, onPage, pageMap }: PageNavigation & {
+  parts: BookBotTranscriptPart[]; live?: boolean; pageMap?: BookIndexPageMap;
+}) {
+  const { t } = usePdfitI18n();
+  return <>{parts.map((part) => {
+    if (part.kind === 'tool') return <BookBotToolActivity key={part.index} call={part} live={live} />;
+    if (part.kind === 'thinking') return <BookBotThinking key={part.index} text={part.text} />;
+    return part.text.trim() && <ChatMessage key={part.index} author={t(BOT.BUTTON)} text={part.text}
+      pageCount={pageCount} onPage={onPage} pageMap={pageMap} streaming={live} />;
+  })}</>;
 }
 
 const ChatMessage = memo(function ChatMessage({ author, text, imageNames, reader = false, streaming = false, pageCount = 0, onPage, pageMap }: {

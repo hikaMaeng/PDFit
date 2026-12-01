@@ -6,6 +6,7 @@ import { assertBookBotAnswerText, bookBotCitationMarkdown, hasBookBotControlText
 import type { BotPromptMessage } from './promptTokens.js';
 import type { BookBotCatalogBook, BookBotHistoryPage, BookBotStore, BookBotVectorSearch } from './types.js';
 import type { BookBotLibraryTools } from './libraryTools.js';
+import type { BookBotToolDetail } from './transcript.js';
 
 const SEARCH_CURRENT = 'search_current_book';
 const RELATED_BOOKS = 'list_related_books';
@@ -38,6 +39,8 @@ type AgentOptions = {
   onProgress?: (value: BookBotProgress) => void;
   onToolActivity?: (value: BookBotToolActivity) => void;
   onToolFailure?: BookBotToolFailureReporter;
+  onToolDetail?: (call: AiChatToolCall, detail: BookBotToolDetail) => void;
+  onFinalText?: (normalize: (text: string) => string) => void;
 };
 
 export type BookBotToolFailureReporter = (step: number, name: BookBotToolName, reason: string) => void;
@@ -78,7 +81,7 @@ function toolOutcome(payload: Record<string, unknown>): Pick<Extract<BookBotTool
   return { status: limited ? 'limited' : items?.length === 0 ? 'empty' : 'done', ...(items && { resultCount: items.length }) };
 }
 
-export async function runBookAgent({ messages, book, store, searchBook, libraryTools, complete, fits, countMaterial, onDelta, onProgress, onToolActivity, onToolFailure }: AgentOptions) {
+export async function runBookAgent({ messages, book, store, searchBook, libraryTools, complete, fits, countMaterial, onDelta, onProgress, onToolActivity, onToolFailure, onToolDetail, onFinalText }: AgentOptions) {
   const pages = new Map<number, BookBotHistoryPage>();
   const otherCitations = new Map<string, BookBotOtherCitation>();
   let remaining = BOOK_BOT_TOOL_LIMIT;
@@ -88,8 +91,10 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
     if (!reply.toolCalls.length) {
       const content = reply.content.trim();
       if (!content) throw new Error('The model returned an empty book reply');
-      const answer = normalizeBookBotOtherCitations(content, book.filename, otherCitations);
+      const normalize = (text: string) => normalizeBookBotOtherCitations(text, book.filename, otherCitations);
+      const answer = normalize(content);
       assertBookBotAnswerText(answer);
+      onFinalText?.(normalize);
       if (answer !== content) onDelta?.(answer);
       else {
         for (const fragment of deltas) onDelta?.(fragment);
@@ -103,6 +108,11 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
     messages.push({ role: 'assistant', content: !hasBookBotControlText(reply.content) && reply.content.trim() ? reply.content : null,
       tool_calls: reply.toolCalls }, ...results);
     if (!fits(messages)) throw Object.assign(new Error('The Bot prompt exceeds the configured context limit.'), { code: 'context_limit' });
+    if (onToolDetail) {
+      for (let index = remaining; index < reply.toolCalls.length; index++) {
+        onToolDetail(reply.toolCalls[index], { status: 'limited', result: results[index].content });
+      }
+    }
 
     for (const [index, call] of reply.toolCalls.entries()) {
       if (!remaining) break;
@@ -135,6 +145,7 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
       };
 
       onToolActivity?.({ ...activity, status: 'running' });
+      onToolDetail?.(call, { page: activity.page, status: 'running' });
       try {
         if (libraryTools?.tools.some((tool) => tool.function.name === name)) {
           onProgress?.({ phase: 'loadingPages' });
@@ -203,6 +214,8 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
       } finally {
         if (outcome.status === 'failed') onToolFailure?.(activity.step, activity.name, failureReason);
         onToolActivity?.({ ...activity, ...outcome });
+        onToolDetail?.(call, { page: activity.page, ...outcome, result: outcome.status === 'failed' && failureReason === 'tool_error'
+          ? JSON.stringify({ error: 'tool_error' }) : result.content });
       }
     }
   }

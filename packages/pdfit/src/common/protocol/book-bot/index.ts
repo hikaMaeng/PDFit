@@ -3,6 +3,7 @@ import { parseBookOutlineEntries, type BookOutlineEntry } from '../outlines/inde
 import { parseBookIndexPageMap, type BookIndexPageMap } from '../book-index/index.js';
 import { parseBookBotEdit, type BookBotEditCard } from './edit.js';
 import { BOOK_BOT_TOOL_LIMIT, parseBookBotToolActivity, type BookBotToolActivity } from './toolActivity.js';
+import { parseBookBotTranscriptPart, type BookBotTranscriptPart } from './transcript.js';
 
 export const BOOK_BOT_PATH = '/api/book-bot';
 export const BOOK_BOT_SESSIONS = '/sessions';
@@ -16,7 +17,7 @@ export type BookBotImage = { name: string; mimeType: typeof BOOK_BOT_IMAGE_TYPES
 export const BOOK_BOT_ID = BOOK_COMMENT_ID;
 export const BOOK_BOT_STREAM_TYPE = 'text/event-stream';
 export const BOOK_BOT_PROGRESS_HEADER = 'X-PDFit-Bot-Progress';
-export const BOOK_BOT_PROGRESS_VERSION = '4';
+export const BOOK_BOT_PROGRESS_VERSION = '5';
 export const BOOK_BOT_MIN_CONTEXT_TOKENS = 16_384;
 export const BOOK_BOT_MAX_CONTEXT_TOKENS = 2_097_152;
 
@@ -40,6 +41,7 @@ export interface BookBotTurn {
   imageNames?: string[];
   edit?: BookBotEditCard;
   tools?: BookBotToolActivity[];
+  parts?: BookBotTranscriptPart[];
 }
 
 export interface BookBotSession extends BookBotSessionSummary {
@@ -62,9 +64,10 @@ export interface BookBotContext {
 
 export type BookBotStreamEvent =
   | { type: 'delta'; text: string }
+  | { type: 'part'; part: BookBotTranscriptPart }
   | ({ type: 'tool' } & BookBotToolActivity)
   | ({ type: 'progress' } & BookBotProgress)
-  | { type: 'saved'; session: BookBotSessionSummary; turn: BookBotTurn; revision: number }
+  | { type: 'saved'; session: BookBotSessionSummary; turn: BookBotTurn; revision: number; partsDeferred?: true }
   | { type: 'error'; status: 409 | 500 | 502 };
 
 export interface BookBotQuestion {
@@ -130,15 +133,18 @@ function parseSummary(value: unknown): BookBotSessionSummary | null {
 
 function parseTurn(value: unknown): BookBotTurn | null {
   if (!value || typeof value !== 'object') return null;
-  const { id, question, answer, pageMap, edit, imageNames, tools } = value as Record<string, unknown>;
+  const { id, question, answer, pageMap, edit, imageNames, tools, parts } = value as Record<string, unknown>;
   const mapping = parseBookIndexPageMap(pageMap);
   const card = edit && typeof edit === 'object' && 'change' in edit ? parseBookBotEdit(edit.change) : null;
   const activity = Array.isArray(tools) && tools.length <= BOOK_BOT_TOOL_LIMIT
     ? tools.map(parseBookBotToolActivity).filter((row): row is BookBotToolActivity => !!row && row.status !== 'running') : [];
+  const transcript = Array.isArray(parts) ? parts.map(parseBookBotTranscriptPart) : [];
   return typeof id === 'string' && BOOK_BOT_ID.test(id) && typeof question === 'string' && typeof answer === 'string'
     ? { id, question, answer, ...(mapping && { pageMap: mapping }),
       ...(card && { edit: { change: card, applied: !!(edit && typeof edit === 'object' && 'applied' in edit && edit.applied === true) } }),
       ...(activity.length > 0 && { tools: activity }),
+      ...(transcript.length > 0 && transcript.every((part, at) => part !== null &&
+        (at === 0 || part.index > (transcript[at - 1]?.index ?? -1))) && { parts: transcript as BookBotTranscriptPart[] }),
       ...(Array.isArray(imageNames) && imageNames.length <= BOOK_BOT_IMAGE_LIMIT && imageNames.every(validImageName) && { imageNames }) } : null;
 }
 
@@ -177,6 +183,10 @@ export function parseBookBotStreamEvent(value: unknown): BookBotStreamEvent | nu
     const activity = parseBookBotToolActivity(value);
     return activity && { type: 'tool', ...activity };
   }
+  if (value.type === 'part' && 'part' in value) {
+    const part = parseBookBotTranscriptPart(value.part);
+    return part && { type: 'part', part };
+  }
   if (value.type === 'delta' && 'text' in value && typeof value.text === 'string') {
     return { type: 'delta', text: value.text };
   }
@@ -198,7 +208,7 @@ export function parseBookBotStreamEvent(value: unknown): BookBotStreamEvent | nu
     const turn = 'turn' in value ? parseTurn(value.turn) : null;
     const revision = 'revision' in value ? value.revision : null;
     return session && turn && typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0
-      ? { type: 'saved', session, turn, revision } : null;
+      ? { type: 'saved', session, turn, revision, ...('partsDeferred' in value && value.partsDeferred === true && { partsDeferred: true }) } : null;
   }
   if (value.type === 'error' && 'status' in value && (value.status === 409 || value.status === 500 || value.status === 502)) {
     return { type: 'error', status: value.status };

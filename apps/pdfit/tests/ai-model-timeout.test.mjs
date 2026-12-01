@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import express from 'express';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Agent, fetch as undiciFetch } from 'undici';
 import { answerBookQuestion } from '../../../packages/pdfit/dist/server/book-bot/answer.js';
+import { createBookBotRouter } from '../../../packages/pdfit/dist/server/book-bot/router.js';
+import { parseBookBotStreamEvent } from '../../../packages/pdfit/dist/common/protocol/book-bot/index.js';
+import { readServerSentData } from '../../../packages/pdfit/dist/common/protocol/server-sent-data.js';
 import { EmbeddingClient } from '../../../packages/pdfit/dist/server/embedding/client.js';
 import { bookBotPromptTokenCounter } from '../../../packages/pdfit/dist/server/book-bot/promptTokens.js';
 import { createVisionBackoff, recognizeImageText } from '../../../packages/pdfit/dist/server/ocr/visionOcr.js';
@@ -284,6 +288,68 @@ test('an interrupted model stream after a tool call ends the turn without anothe
   assert.equal(modelCalls, 2);
   assert.equal(toolCalls, 1);
   assert.deepEqual(visible, []);
+});
+
+test('Bot preserves wire order for tool sections and returns results in request index order', async () => {
+  const frame = (delta) => `data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\r\n\r\n`;
+  const call = (index, id, args) => frame({ tool_calls: [{ index, id, function: { name: 'search_current_book', arguments: args } }] });
+  const events = [];
+  const searches = [];
+  let rounds = 0;
+  const result = await answerBookQuestion({
+    model: { baseUrl: 'http://ordered-bot.test/v1', model: 'fixture' },
+    book: botBook, source: { title: 'Fixture', outline: botOutline }, question: 'Explain chapter four',
+    store: {}, turns: [], historySummary: null, onPart: (part) => events.push(part),
+    searchBook: async (_book, query) => { searches.push(query); return { status: 'ready', hits: [] }; },
+    request: async (_url, init) => {
+      if (++rounds === 1) return new Response(
+        call(1, 'later-index', '{"query":') + frame({ content: 'Between calls.' }) + call(0, 'earlier-index', '{"query":"first"}') +
+        frame({ tool_calls: [{ index: 1, function: { arguments: '"second"}' } }] }) +
+        'data: {"choices":[{"index":0,"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+      const { messages } = JSON.parse(init.body);
+      assert.deepEqual(messages.slice(-2).map(({ tool_call_id }) => tool_call_id), ['earlier-index', 'later-index']);
+      return Response.json({ choices: [{ message: { reasoning_content: 'Inspect the results.', content: 'TITLE: Fixture\nFinal.' } }] });
+    },
+  });
+  assert.deepEqual(searches, ['first', 'second']);
+  assert.deepEqual(result.parts.map(({ kind, text, arguments: args }) => [kind, text ?? args]), [
+    ['tool', '{"query":"second"}'], ['text', 'Between calls.'], ['tool', '{"query":"first"}'], ['thinking', 'Inspect the results.'], ['text', 'Final.'],
+  ]);
+  assert.deepEqual(events.filter(({ kind, status }) => kind === 'tool' && status === undefined).map(({ index, arguments: args }) => [index, args]),
+    [[0, undefined], [2, undefined]]);
+});
+
+test('Bot replays a transcript larger than one SSE frame via its saved session', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const question = 'What happened?';
+  const answer = 'A saved reply.';
+  const parts = Array.from({ length: 5 }, (_, index) => ({ index, kind: 'thinking', text: '\n'.repeat(256 * 1024) }));
+  parts.push({ index: parts.length, kind: 'text', text: answer });
+  const turn = { id, question, answer, parts };
+  const session = { id, title: null, createdAt: new Date().toISOString(), turns: [turn] };
+  const app = express();
+  app.use(express.json(), createBookBotRouter({ store: { get: async () => session, source: async () => null },
+    resolveModel: () => assert.fail('replayed turns do not invoke the model') }));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const root = `http://127.0.0.1:${server.address().port}`;
+    const query = new URLSearchParams(botBook);
+    const response = await fetch(`${root}/turns?${query}`, { method: 'POST', body: JSON.stringify({ sessionId: null, turnId: id, revision: 0, question }),
+      headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json', 'X-PDFit-Bot-Progress': '5' } });
+    const events = [];
+    for await (const frame of readServerSentData(response.body)) events.push(parseBookBotStreamEvent(JSON.parse(frame)));
+    assert.equal(events.length, 1);
+    assert.equal(events[0].partsDeferred, true);
+    assert.equal(events[0].turn.parts, undefined);
+    const saved = await (await fetch(`${root}/sessions?${query}&id=${id}`)).json();
+    assert.deepEqual(saved.session.turns[0].parts, parts);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test('a queued embedding starts its deadline when the shared worker takes it', async (t) => {

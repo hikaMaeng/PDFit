@@ -61,14 +61,17 @@ type ModelOptions = {
   onHttpStatus?: (status: number, backend?: string) => void;
   onDelta?: (text: string) => void;
   onReasoning?: () => void;
+  onReasoningDelta?: (text: string) => void;
+  onToolCallDelta?: (call: AiChatToolCall) => void;
 };
 
+type Reasoning = { reasoning_content?: unknown; reasoning?: unknown };
 type Completion = {
   error?: unknown;
   choices?: Array<{
     index?: number;
-    delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown; tool_calls?: unknown };
-    message?: { content?: unknown; tool_calls?: unknown };
+    delta?: { content?: unknown; tool_calls?: unknown } & Reasoning;
+    message?: { content?: unknown; tool_calls?: unknown } & Reasoning;
     finish_reason?: string | null;
   }>;
 };
@@ -133,9 +136,11 @@ async function queueCompletion<T>(endpoint: string, options: ModelOptions,
 }
 
 async function readAiCompletion(endpoint: string, payload: object, {
-  headers: configuredHeaders, signal, request = fetch, onDelta, onHttpStatus, onReasoning,
+  headers: configuredHeaders, signal, request = fetch, onDelta, onHttpStatus, onReasoning, onReasoningDelta, onToolCallDelta,
 }: ModelOptions & { signal: AbortSignal }, allowToolCalls: boolean): Promise<AiChatCompletion> {
   let content = '';
+  let reasoningLength = 0;
+  let sawReasoning = false;
   let finishReason: string | null = null;
   const calls = new Map<number, AiChatToolCall>();
   const invalidToolCall = () => new Error('AI model returned an invalid tool call');
@@ -157,6 +162,7 @@ async function readAiCompletion(endpoint: string, payload: object, {
         throw invalidToolCall();
       }
       calls.set(index, call);
+      onToolCallDelta?.(call);
     }
   };
   const keep = (text: unknown) => {
@@ -165,6 +171,16 @@ async function readAiCompletion(endpoint: string, payload: object, {
     if (content.length + clean.length > MAX_COMPLETION_LENGTH) throw new Error('AI response exceeds the size limit');
     content += clean;
     if (clean) onDelta?.(clean);
+  };
+  const keepReasoning = (value: Reasoning | undefined) => {
+    const text = value?.reasoning_content || value?.reasoning;
+    if (!text) return;
+    if (!sawReasoning && !content) { sawReasoning = true; onReasoning?.(); }
+    if (typeof text !== 'string' || !onReasoningDelta) return;
+    const clean = text.replaceAll('\0', '');
+    reasoningLength += clean.length;
+    if (reasoningLength > MAX_COMPLETION_LENGTH) throw new Error('AI reasoning exceeds the size limit');
+    if (clean) onReasoningDelta(clean);
   };
 
   const headers = Object.fromEntries(Object.entries(configuredHeaders ?? {}).filter(([name]) =>
@@ -183,17 +199,13 @@ async function readAiCompletion(endpoint: string, payload: object, {
     if (/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
       if (!response.body) throw new Error('AI model returned no stream');
       let done = false;
-      let sawReasoning = false;
       for await (const data of readServerSentData(response.body)) {
         if (data.trim() === '[DONE]') { done = true; break; }
         if (!data.trim()) continue;
         const frame = JSON.parse(data) as Completion | null;
         if (!frame || frame.error) throw modelStreamFailure(frame?.error, httpStatus, backend);
         const choice = frame.choices?.find((item) => (item.index ?? 0) === 0);
-        if (onReasoning && !sawReasoning && !content && (choice?.delta?.reasoning_content || choice?.delta?.reasoning)) {
-          sawReasoning = true;
-          onReasoning();
-        }
+        keepReasoning(choice?.delta);
         keep(choice?.delta?.content);
         keepToolCalls(choice?.delta?.tool_calls, true);
         if (choice?.finish_reason) finishReason = choice.finish_reason;
@@ -208,9 +220,10 @@ async function readAiCompletion(endpoint: string, payload: object, {
       const frame = await response.json() as Completion | null;
       const choice = frame?.choices?.[0];
       if (frame?.error || !choice?.message) throw new Error('AI model returned no message');
+      keepReasoning(choice.message);
+      keep(choice.message.content);
       keepToolCalls(choice.message.tool_calls, false);
       if (typeof choice.message.content !== 'string' && !calls.size) throw new Error('AI model returned no message');
-      keep(choice.message.content);
       finishReason = choice.finish_reason ?? null;
     }
     if (finishReason && finishReason !== 'stop' && !(allowToolCalls && finishReason === 'tool_calls' && calls.size)) {

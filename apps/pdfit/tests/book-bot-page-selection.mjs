@@ -72,6 +72,7 @@ const otherCitation = `[Other.pdf p. 1](${otherViewerUrl})`;
 let holdBrowserStages = false;
 let browserUsesBareCitation = false;
 const browserPlan = Promise.withResolvers();
+const browserCloseToolBatch = Promise.withResolvers();
 const browserToolFinish = Promise.withResolvers();
 const browserFirstDelta = Promise.withResolvers();
 const browserFinalDelta = Promise.withResolvers();
@@ -94,8 +95,10 @@ const upstream = createServer(async (req, res) => {
   }
   const content = messages[1].content;
   const context = JSON.parse(content.startsWith('Book reference data (JSON)\n') ? content.split('\n', 2)[1] : content);
-  const emit = (content) => 'data: ' + JSON.stringify({ choices: [{ delta: { content }, index: 0 }] }) + '\n\n';
+  const frame = (delta) => 'data: ' + JSON.stringify({ choices: [{ delta, index: 0 }] }) + '\n\n';
+  const emit = (content) => frame({ content });
   const done = 'data: {"choices":[{"index":0,"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+  const toolsDone = 'data: {"choices":[{"index":0,"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n';
   res.setHeader('Content-Type', 'text/event-stream');
   if (messages[0].content.startsWith('Translate each JSON array item')) {
     res.end(emit(JSON.stringify(context)) + done);
@@ -106,14 +109,24 @@ const upstream = createServer(async (req, res) => {
   const last = messages.at(-1);
   const call = (name, args, id) => {
     const parts = JSON.stringify(args);
-    const frame = (entry) => 'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [entry] }, index: 0 }] }) + '\n\n';
     res.end(emit('Looking up sources.') +
-      frame({ id, type: 'function', index: 0, function: { name, arguments: parts.slice(0, 10) } }) +
-      frame({ index: 0, function: { arguments: parts.slice(10) } }) +
-      'data: {"choices":[{"index":0,"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+      frame({ tool_calls: [{ id, type: 'function', index: 0, function: { name, arguments: parts.slice(0, 10) } }] }) +
+      frame({ tool_calls: [{ index: 0, function: { arguments: parts.slice(10) } }] }) + toolsDone);
   };
   if (question === 'Summarize chapter four' && last.role === 'user') {
-    if (holdBrowserStages) await browserPlan.promise;
+    if (holdBrowserStages) {
+      await browserPlan.promise;
+      res.write(frame({ reasoning_content: 'Inspect the open book.' }));
+      res.write(emit('Looking up sources.'));
+      res.write(frame({ tool_calls: [{ id: 'current-search', type: 'function', index: 0,
+        function: { name: 'search_current_book', arguments: '{"query":' } }] }));
+      res.write(emit('I will also check related books.'));
+      res.write(frame({ tool_calls: [{ id: 'parallel-related', type: 'function', index: 1,
+        function: { name: 'list_related_books', arguments: '{}' } },
+      { index: 0, function: { arguments: '"Relevant semantic marker"}' } }] }));
+      await browserCloseToolBatch.promise;
+      return res.end(toolsDone);
+    }
     return call('search_current_book', { query: 'Relevant semantic marker' }, 'current-search');
   }
   if (question === 'Continue explaining the design.') {
@@ -138,6 +151,7 @@ const upstream = createServer(async (req, res) => {
       res.write(emit(fragment));
     }
   } else {
+    if (holdBrowserStages) res.write(frame({ reasoning: 'Compare the returned results.' }));
     res.write(emit(messages[0].content.includes('Start with exactly one line')
       ? 'TITLE: Fixture\nFirst fragment. ' : 'First fragment. '));
     if (holdBrowserStages) {
@@ -295,33 +309,64 @@ try {
     await dialog.getByRole('status').getByText('답변을 생성하는 중…').waitFor();
     await page.screenshot({ path: path.join(output, 'deciding.png') });
     browserPlan.resolve();
-    const toolButton = dialog.getByRole('button', { name: '도구 호출 (1)', exact: true });
-    const toolList = dialog.getByRole('list', { name: '도구 호출', exact: true });
-    await toolList.getByText('실행 중', { exact: true }).waitFor();
-    assert.equal(await toolButton.getAttribute('aria-expanded'), 'true');
+    const log = dialog.getByRole('log');
+    const dialogs = (name) => log.locator('details').filter({ has: page.getByLabel(name, { exact: true }) });
+    const tool = dialogs('search_current_book');
+    const toolHeader = tool.getByLabel('search_current_book', { exact: true });
+    const relatedTool = dialogs('list_related_books');
+    const think = log.getByLabel('Think', { exact: true }).first();
+    const isOpen = (locator) => locator.evaluate((element) => element.open);
+    await log.getByText('I will also check related books.', { exact: true }).waitFor();
+    await toolHeader.waitFor();
+    await relatedTool.getByLabel('list_related_books', { exact: true }).waitFor();
+    assert.equal(await isOpen(tool), false);
+    assert.equal(await isOpen(relatedTool), false);
+    await think.waitFor();
+    assert.equal(await log.getByText('Inspect the open book.', { exact: true }).isVisible(), false);
+    await think.click();
+    await log.getByText('Inspect the open book.', { exact: true }).waitFor();
+    await think.click();
+    await page.screenshot({ path: path.join(output, 'intermediate-message.png') });
+    browserCloseToolBatch.resolve();
+    await toolHeader.getByText('실행 중', { exact: true }).waitFor();
+    assert.equal(await isOpen(tool), false);
+    assert.equal(await isOpen(relatedTool), false);
+    await toolHeader.click();
+    await tool.getByRole('heading', { name: '인자' }).waitFor();
+    await tool.getByText('{"query":"Relevant semantic marker"}', { exact: true }).waitFor();
+    await tool.getByRole('heading', { name: '응답' }).waitFor();
     await page.screenshot({ path: path.join(output, 'tool-running.png') });
-    await toolButton.click();
-    await toolList.waitFor({ state: 'hidden' });
     browserToolFinish.resolve();
     await browserFirstDelta.promise;
-    await toolButton.click();
-    await toolList.getByText('완료', { exact: true }).waitFor();
-    await toolList.getByText('결과 12건', { exact: true }).waitFor();
-    assert.doesNotMatch(await toolList.innerText(), /Relevant semantic marker|tool_calls/);
-    await page.screenshot({ path: path.join(output, 'tool-complete-before-answer.png') });
-    await dialog.getByRole('log').getByText('First fragment.', { exact: true }).waitFor({ state: 'hidden' });
+    await tool.getByText('결과 12건', { exact: true }).waitFor();
+    await tool.getByText(/Synthetic OCR marker 30/).waitFor();
+    await relatedTool.getByText('완료', { exact: true }).waitFor();
+    await log.getByText('First fragment.', { exact: true }).waitFor();
+    assert.equal(await log.getByText('Compare the returned results.', { exact: true }).isVisible(), false);
+    const transcript = await log.innerText();
+    const anchors = ['Looking up sources.', 'search_current_book', 'I will also check related books.', 'list_related_books', 'First fragment.'];
+    assert.ok(anchors.every((item, at) => transcript.includes(item) && (!at || transcript.indexOf(item) > transcript.indexOf(anchors[at - 1]))));
+    assert.equal(await log.getByRole('button', { name: /도구 호출/ }).count(), 0);
+    await page.screenshot({ path: path.join(output, 'tool-result-and-stream.png') });
     browserFinalDelta.resolve();
     await dialog.getByRole('log').getByText('First fragment. Second fragment.', { exact: true }).waitFor();
-    assert.equal(await toolButton.getAttribute('aria-expanded'), 'true');
-    assert.doesNotMatch(await dialog.getByRole('log').innerText(), /Looking up sources|tool_calls/);
+    assert.equal(await isOpen(tool), true);
+    assert.doesNotMatch(await log.innerText(), /tool_calls|TITLE: Fixture/);
     await page.screenshot({ path: path.join(output, 'final-answer.png') });
     await dialog.getByRole('textbox', { name: '질문' }).fill('');
     await page.reload();
     await page.getByRole('button', { name: 'Bot', exact: true }).click();
     await dialog.getByRole('log').getByText('First fragment. Second fragment.', { exact: true }).waitFor();
-    assert.equal(await toolButton.getAttribute('aria-expanded'), 'false');
-    await toolButton.click();
-    await toolList.getByText('결과 12건', { exact: true }).waitFor();
+    assert.equal(await isOpen(tool), false);
+    assert.equal(await isOpen(relatedTool), false);
+    await toolHeader.click();
+    await tool.getByText(/Synthetic OCR marker 30/).waitFor();
+    const trace = JSON.parse(await send('/api/book-bot/sessions?' + bookQuery + '&id=latest')).session.turns[0].parts;
+    assert.deepEqual(trace.map(({ kind }) => kind), ['thinking', 'text', 'tool', 'text', 'tool', 'thinking', 'text']);
+    assert.deepEqual(calls[8].messages.slice(-2).map(({ tool_call_id }) => tool_call_id), ['current-search', 'parallel-related']);
+    assert.equal(trace[2].arguments, '{"query":"Relevant semantic marker"}');
+    assert.equal(trace[2].result, calls[8].messages.at(-2).content);
+    assert.equal(trace[4].result, calls[8].messages.at(-1).content);
     assert.equal(calls.length, 9);
     assert.equal(queryInputs.length, 3);
     holdBrowserStages = false;
@@ -355,11 +400,12 @@ try {
     assert.deepEqual(pageErrors, []);
   } finally {
     browserPlan.resolve();
+    browserCloseToolBatch.resolve();
     browserToolFinish.resolve();
     browserFinalDelta.resolve();
     await browser.close();
   }
-  const badEvents = await postTurn({ turnId: randomUUID(), revision: 3, question: 'Simulate tool markup' });
+  const badEvents = await postTurn({ turnId: randomUUID(), revision: 3, question: 'Simulate tool markup' }, '5');
   assert.deepEqual(badEvents.filter(({ type }) => type !== 'progress'), [{ type: 'error', status: 502 }]);
   assert.equal(JSON.parse(await send(sessions)).session.turns.length, 3);
   assert.equal(calls.length, 14);

@@ -1,10 +1,9 @@
-import { useId } from 'react';
-import { Box, ButtonBase, CircularProgress, Stack, Typography } from '@mui/material';
+import { memo, type ReactNode } from 'react';
+import { Box, CircularProgress, Stack, Typography } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import BuildOutlinedIcon from '@mui/icons-material/BuildOutlined';
-import type { BookBotToolActivity as Activity } from '../../../common/protocol/book-bot/toolActivity.js';
+import type { BookBotTranscriptPart } from '../../../common/protocol/book-bot/transcript.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import type { getBookBotModel } from './model.js';
 import { BOT } from './resource.js';
 
 const statusLabels = {
@@ -12,45 +11,48 @@ const statusLabels = {
   failed: BOT.TOOL_FAILED, limited: BOT.TOOL_LIMITED, interrupted: BOT.TOOL_INTERRUPTED,
 };
 
-export function BookBotToolActivity({ model, turnId, calls, live = false }: {
-  model: ReturnType<typeof getBookBotModel>;
-  turnId: string;
-  calls: Activity[];
-  live?: boolean;
+function TranscriptSection({ label, summary, children }: { label: string; summary: ReactNode; children: ReactNode }) {
+  return <Box component="details" sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5,
+    '&[open] .bot-disclosure-chevron': { transform: 'rotate(180deg)' } }}>
+    <Box component="summary" aria-label={label} sx={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 0.75,
+      listStyle: 'none', px: 1, py: 0.375, color: 'text.secondary', '&::-webkit-details-marker': { display: 'none' },
+      '&:hover': { bgcolor: 'action.hover' }, '&:focus-visible': { outlineOffset: -2 } }}>
+      {summary}
+      <ExpandMoreIcon className="bot-disclosure-chevron" aria-hidden="true" sx={{ fontSize: 16, marginInlineStart: 'auto' }} />
+    </Box>
+    <Stack gap={0.75} sx={{ borderTop: 1, borderColor: 'divider', px: 1, py: 0.75 }}>{children}</Stack>
+  </Box>;
+}
+
+const plainTextSx = { m: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 240, overflowY: 'auto' } as const;
+
+export const BookBotToolActivity = memo(function BookBotToolActivity({ call, live }: {
+  call: Extract<BookBotTranscriptPart, { kind: 'tool' }>; live: boolean;
 }) {
   const { t } = usePdfitI18n();
-  const contentId = useId();
-  const open = model.isToolActivityOpen(turnId, live);
-  const running = live && calls.some(({ status }) => status === 'running');
-  return <Box sx={{ alignSelf: 'start', width: 'min(100%, 420px)', border: 1, borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
-    <ButtonBase aria-expanded={open} aria-controls={contentId} onClick={() => model.toggleToolActivity(turnId, live)}
-      sx={{ width: '100%', display: 'flex', justifyContent: 'start', gap: 1, px: 1.25, py: 0.6, textAlign: 'start',
-        color: 'text.secondary', '&:hover, &.Mui-focusVisible': { bgcolor: 'action.hover' } }}>
-      <BuildOutlinedIcon sx={{ fontSize: 15 }} />
-      <Typography variant="body2" sx={{ flex: 1 }}>{t(BOT.TOOL_ACTIVITY)} ({calls.length})</Typography>
-      {running && <CircularProgress size={12} aria-hidden="true" />}
-      <ExpandMoreIcon fontSize="small" sx={{ transform: open ? 'rotate(180deg)' : undefined }} />
-    </ButtonBase>
-    <Box id={contentId} hidden={!open}>
-      <Box component="ol" aria-label={t(BOT.TOOL_ACTIVITY)} sx={{ listStyle: 'none', m: 0, px: 1.25, py: 0.25, borderTop: 1, borderColor: 'divider' }}>
-        {calls.map((call) => {
-          const status = call.status === 'running' && !live ? 'interrupted' : call.status;
-          return <Stack component="li" key={call.step} direction="row" alignItems="baseline" justifyContent="space-between" gap={0.75}
-            sx={{ py: 0.5, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
-            <Stack sx={{ minWidth: 0 }}>
-              <Typography variant="caption" component={call.name === 'unknown' ? 'span' : 'code'} dir="ltr" sx={{ overflowWrap: 'anywhere' }}>
-                {call.name === 'unknown' ? t(BOT.TOOL_UNKNOWN) : call.name}
-              </Typography>
-              {call.page !== undefined && <Typography variant="caption" color="text.secondary">{t(BOT.PAGE_NUMBER, { page: call.page })}</Typography>}
-            </Stack>
-            <Stack alignItems="end" sx={{ flexShrink: 0, maxWidth: '42%' }}>
-              <Typography variant="caption" color={status === 'failed' ? 'error.main' : 'text.secondary'}>{t(statusLabels[status])}</Typography>
-              {'resultCount' in call && call.resultCount !== undefined &&
-                <Typography variant="caption" color="text.secondary">{t(BOT.TOOL_RESULTS, { count: call.resultCount })}</Typography>}
-            </Stack>
-          </Stack>;
-        })}
-      </Box>
-    </Box>
-  </Box>;
+  const name = call.name === 'unknown' ? t(BOT.TOOL_UNKNOWN) : call.name;
+  const status = !live && (!call.status || call.status === 'running') ? 'interrupted' : call.status;
+  return <TranscriptSection label={name} summary={<>
+    <BuildOutlinedIcon aria-hidden="true" sx={{ fontSize: 14, flexShrink: 0 }} />
+    <Typography component="code" dir="ltr" variant="caption" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>{name}</Typography>
+    {call.page !== undefined && <Typography variant="caption">{t(BOT.PAGE_NUMBER, { page: call.page })}</Typography>}
+    {status === 'running' && <CircularProgress size={11} aria-hidden="true" />}
+    {status && <Typography variant="caption" color={status === 'failed' ? 'error.main' : 'text.secondary'}>{t(statusLabels[status])}</Typography>}
+    {call.resultCount !== undefined && <Typography variant="caption">{t(BOT.TOOL_RESULTS, { count: call.resultCount })}</Typography>}
+  </>}>
+    {([[BOT.TOOL_ARGUMENTS, call.arguments], [BOT.TOOL_RESPONSE, call.result]] as const).map(([label, value]) => <Box key={label}>
+      <Typography component="h3" variant="caption" fontWeight={600} color="text.secondary">{t(label)}</Typography>
+      {value !== undefined && value.length > 0
+        ? <Box component="pre" dir="auto" sx={{ ...plainTextSx, fontSize: '0.75rem' }}>{value}</Box>
+        : <Typography variant="caption" color="text.secondary">{t(status === 'running' && label === BOT.TOOL_RESPONSE ? BOT.TOOL_RUNNING : BOT.TOOL_NO_DETAIL)}</Typography>}
+    </Box>)}
+  </TranscriptSection>;
+});
+
+export function BookBotThinking({ text }: { text: string }) {
+  const { t } = usePdfitI18n();
+  const label = t(BOT.THINK_SECTION);
+  return <TranscriptSection label={label} summary={<Typography variant="caption">{label}</Typography>}>
+    <Box dir="auto" sx={{ ...plainTextSx, typography: 'caption', color: 'text.secondary' }}>{text}</Box>
+  </TranscriptSection>;
 }

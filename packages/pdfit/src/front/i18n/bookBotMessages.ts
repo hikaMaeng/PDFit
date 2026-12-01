@@ -1,5 +1,8 @@
 export const bookBotMessages = {
-  bookBotToolActivity: ['Tool calls', '도구 호출', '工具调用', 'Llamadas a herramientas', 'टूल कॉल', 'استدعاءات الأدوات', 'Appels d’outils', 'Chamadas de ferramentas', 'Вызовы инструментов', 'Panggilan alat', 'টুল কল', 'ツール呼び出し'],
+  bookBotThinkSection: ['Thinking', 'Think', '思考', 'Razonamiento', 'विचार', 'التفكير', 'Raisonnement', 'Raciocínio', 'Ход рассуждения', 'Pemikiran', 'ভাবনা', '思考'],
+  bookBotToolArguments: ['Arguments', '인자', '参数', 'Argumentos', 'तर्क', 'الوسائط', 'Arguments', 'Argumentos', 'Аргументы', 'Argumen', 'আর্গুমেন্ট', '引数'],
+  bookBotToolResponse: ['Response', '응답', '响应', 'Respuesta', 'जवाब', 'الاستجابة', 'Réponse', 'Resposta', 'Ответ', 'Respons', 'উত্তর', '応答'],
+  bookBotToolNoDetail: ['No data recorded', '기록 없음', '无记录', 'Sin datos registrados', 'कोई रिकॉर्ड नहीं', 'لا بيانات مسجلة', 'Aucune donnée enregistrée', 'Sem dados registrados', 'Нет записанных данных', 'Tiada data direkodkan', 'কোনো তথ্য রেকর্ড করা হয়নি', '記録なし'],
   bookBotToolRunning: ['Running', '실행 중', '运行中', 'En ejecución', 'चल रहा है', 'قيد التشغيل', 'En cours', 'Em execução', 'Выполняется', 'Sedang berjalan', 'চলছে', '実行中'],
   bookBotToolDone: ['Done', '완료', '完成', 'Completada', 'पूरा हुआ', 'تم', 'Terminé', 'Concluída', 'Завершён', 'Selesai', 'সম্পন্ন', '完了'],
   bookBotToolEmpty: ['No results', '결과 없음', '无结果', 'Sin resultados', 'कोई नतीजा नहीं', 'لا نتائج', 'Aucun résultat', 'Sem resultados', 'Нет результатов', 'Tiada hasil', 'ফলাফল নেই', '結果なし'],

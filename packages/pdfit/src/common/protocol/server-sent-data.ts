@@ -1,4 +1,4 @@
-const MAX_FRAME_LENGTH = 2 * 1024 * 1024;
+export const MAX_SSE_FRAME_LENGTH = 2 * 1024 * 1024;
 
 /** Reads SSE data fields, including split UTF-8, CRLF and multi-line events. */
 export async function* readServerSentData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
@@ -20,7 +20,7 @@ export async function* readServerSentData(body: ReadableStream<Uint8Array>): Asy
         if (!ended && match[0] === '\r' && breaks.lastIndex === pending.length) break;
         const line = pending.slice(start, match.index);
         start = breaks.lastIndex;
-        if (line.length > MAX_FRAME_LENGTH) throw new Error('SSE line exceeds the size limit');
+        if (line.length > MAX_SSE_FRAME_LENGTH) throw new Error('SSE line exceeds the size limit');
         if (!line) {
           if (data.length) yield data.join('\n');
           data = [];
@@ -28,12 +28,12 @@ export async function* readServerSentData(body: ReadableStream<Uint8Array>): Asy
         } else if (line === 'data' || line.startsWith('data:')) {
           const value = line.slice(5).replace(/^ /, '');
           dataLength += value.length + 1;
-          if (dataLength > MAX_FRAME_LENGTH) throw new Error('SSE frame exceeds the size limit');
+          if (dataLength > MAX_SSE_FRAME_LENGTH) throw new Error('SSE frame exceeds the size limit');
           data.push(value);
         }
       }
       pending = pending.slice(start);
-      if (pending.length > MAX_FRAME_LENGTH) throw new Error('SSE line exceeds the size limit');
+      if (pending.length > MAX_SSE_FRAME_LENGTH) throw new Error('SSE line exceeds the size limit');
     }
   } finally {
     if (!ended) await reader.cancel().catch(() => undefined);
