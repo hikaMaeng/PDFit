@@ -87,7 +87,8 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
   let remaining = BOOK_BOT_TOOL_LIMIT;
   for (;;) {
     const deltas: string[] = [];
-    const reply = await complete(messages, remaining > 0, onDelta && ((fragment) => deltas.push(fragment)));
+    const canUseTools = remaining > 0 && !libraryTools?.preparedEdit;
+    const reply = await complete(messages, canUseTools, onDelta && ((fragment) => deltas.push(fragment)));
     if (!reply.toolCalls.length) {
       const content = reply.content.trim();
       if (!content) throw new Error('The model returned an empty book reply');
@@ -101,7 +102,7 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
       }
       return { answer, outlineKeys: [], addedPages: Array.from(pages.values()) };
     }
-    if (!remaining) throw new Error('The model requested a tool after the tool limit');
+    if (!canUseTools) throw new Error('The model requested a tool in the final answer round');
     const results = reply.toolCalls.map(({ id }, index) => ({
       role: 'tool' as const, tool_call_id: id, content: JSON.stringify({ error: index < remaining ? 'context_limit' : 'tool_limit' }),
     }));

@@ -2,6 +2,8 @@ import { BOOK_COMMENT_ID, isBookCommentReferencePage } from '../../common/protoc
 import { bookIndexDestination, bookIndexTermKey, type BookIndexStore } from '../../common/protocol/book-index/index.js';
 import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
 import { parseBookBotEdit } from '../../common/protocol/book-bot/edit.js';
+import { parseBookOutlineEntries } from '../../common/protocol/outlines/index.js';
+import { matchSavedOutline } from './outlineOcr.js';
 import type { BookmarkRecord } from '../../common/protocol/bookmarks/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import type { Yes24PublicBook } from '../services/tagSuggestion.js';
@@ -26,6 +28,7 @@ const pdfTool = tool('get_pdf_info', 'Inspect the open PDF: path in the PDFit se
 const yes24Tool = tool('lookup_yes24_book', 'Look up a book on YES24 only when the reader asks for bookstore information. Defaults to the open book. Provide another title or ISBN only if the latest question contains it.',
   { title: { type: 'string', maxLength: 250 }, isbn: { type: 'string', pattern: '^97[89][0-9]{10}$' } });
 const indexTool = tool('get_book_index', 'Read the open book’s stored index and its printed-to-PDF mapping. Filter by term or page through entries using nextOffset.', { term, offset });
+const alignOutline = tool('align_outline_pages_from_ocr', 'When the reader asks to update table-of-contents page numbers using saved OCR, call this once with no arguments. Checks all indexed pages against the existing outline and prepares an edit for the reader to review. Preserves unresolved rows.');
 
 const edits = {
   comment: tool('add_page_comment', 'Prepare a new reader comment for one PDF page. The reader must apply the displayed change before it is saved.',
@@ -64,10 +67,12 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
   const { ocr, getClip, getPdfFile, lookupYes24, index, edits: editor } = services;
   const editTools = fileRevision && editor && store.markEditApplied
     ? Object.entries(edits).filter(([kind]) => editor.supports[kind as keyof typeof edits]) : [];
+  const outline = editTools.some(([kind]) => kind === 'outline') && parseBookOutlineEntries(storedOutline);
   const tools = [
     ...(ocr ? [pageOcrTool] : []), ...(store.listClips ? [clipListTool] : []), ...(getClip ? [clipTool] : []),
     ...(ocr && getPdfFile ? [pdfTool] : []), ...(lookupYes24 ? [yes24Tool] : []), ...(index ? [indexTool] : []),
     ...editTools.map(([, definition]) => definition),
+    ...(outline ? [alignOutline] : []),
   ];
   let preparedEdit: PreparedBookBotEdit | undefined;
   let pageTotal: Promise<number> | undefined;
@@ -83,6 +88,17 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
       const definition = tools.find((entry) => entry.function.name === name);
       if (!definition) return null;
       if (!args || Object.keys(args).some((key) => !Object.hasOwn(definition.function.parameters.properties, key))) return invalid;
+      if (name === alignOutline.function.name && outline && editor && fileRevision) {
+        if (preparedEdit) return { error: 'only_one_edit_per_turn' };
+        try {
+          const { entries, matched, scanned } = await matchSavedOutline(book, outline, await pageCount(), store);
+          const changed = entries.filter((entry, i) => entry.page !== outline[i].page).length;
+          const summary = { scannedPages: scanned, outlineRows: entries.length, matched, changed, unresolved: entries.length - matched };
+          if (!changed) return { status: 'no_changes', ...summary };
+          preparedEdit = await editor.prepare(book, { kind: 'outline', entries }, fileRevision, storedOutline, pageCount, getOcr) ?? undefined;
+          return preparedEdit ? { status: 'ready_for_reader_to_apply', ...summary } : { error: 'invalid_change_or_source_missing' };
+        } catch { return { error: 'source_unavailable' }; }
+      }
       const editKind = editTools.find(([, entry]) => entry.function.name === name)?.[0];
       if (editKind && editor && fileRevision) {
         if (preparedEdit) return { error: 'only_one_edit_per_turn' };
@@ -98,7 +114,9 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
           case pageOcrTool.function.name: {
             if (!isBookCommentReferencePage(args.page) || !validOffset(args.offset)) return invalid;
             const result = await getOcr(args.page);
-            return result ? { page: args.page, source: result.source, edited: !!result.edited, ...section(result.text, args.offset ?? 0) }
+            if (result) return { page: args.page, source: result.source, edited: !!result.edited, ...section(result.text, args.offset ?? 0) };
+            const [indexed] = await store.pages(book, [{ first: args.page, last: args.page }]);
+            return indexed ? { page: args.page, source: 'ocr-search-index', ...section(indexed.text, args.offset ?? 0) }
               : { page: args.page, status: 'no_saved_ocr' };
           }
           case clipListTool.function.name: {

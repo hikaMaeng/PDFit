@@ -13,7 +13,8 @@ Free sends the available function definitions with the first model request. It i
 | `search_current_book` | A semantic query. Search the open book for page OCR or reader annotations. |
 | `list_related_books` | No arguments. List up to 10 other books by the number of tags they share with the open book. |
 | `search_library_book` | A title or filename, an optional folder and a semantic query. Resolve one other book before searching it. An ambiguous name returns candidates for the model to disambiguate. Results carry the other book's identity and viewer page links. |
-| `get_page_ocr` | PDF page and optional offset. Read saved scan text and its source. An unscanned page has no saved result. |
+| `get_page_ocr` | PDF page and optional offset. Reads the saved page cache first. On a cache miss it looks for indexed OCR for the same book, file revision and PDF page. |
+| `align_outline_pages_from_ocr` | No arguments. Checks the saved outline against indexed OCR across the open PDF and prepares revised page numbers for review. |
 | `list_book_clips` | Optional PDF page and offset. List clips in the open book with their IDs, OCR status and comment presence. |
 | `get_book_clip` | Clip ID and optional OCR and comment offsets. Read the clip's text and reader comment. A clip from another book returns `clip_not_found`. |
 | `get_pdf_info` | Server file path and byte size, total page count, first-page width and height in PDF points, and content types for up to five sampled pages. |
@@ -22,7 +23,9 @@ Free sends the available function definitions with the first model request. It i
 
 For either search tool, PostgreSQL limits candidates to one exact folder and filename before ranking. Each lookup returns up to 12 excerpts with source type, optional PDF page and index status. The [catalog queries](../src/server/postgres/bookBot.ts#createPostgresBookBot) use existing book and tag records. [Book-scoped vector lookup](../src/server/embedding/store.ts#searchBook)
 
-The model may answer directly or return structured tool calls. The server appends the model's calls and one tool result per call ID before asking the model again. Each turn allows six tool invocations, then asks for a final answer. The session stores the final reply for conversation context and the ordered transcript for display. The [outline lookup](../src/server/book-bot/outlineLookup.ts) remains available when no tools are registered.
+The model may answer directly or return structured tool calls. The server appends the model's calls and one tool result per call ID before asking the model again. After an edit is prepared or six invocations are used, the next request asks for a final answer with no tools. The session stores the final reply for conversation context and the ordered transcript for display. The [outline lookup](../src/server/book-bot/outlineLookup.ts) remains available when no tools are registered.
+
+For an OCR-based outline edit, the server looks for complete headings, including headings split across lines. A contents page can also supply a printed number when the OCR contains a unique matching footer. Neighbouring matches help distinguish repeated section titles. Unresolved rows keep their existing destinations. The reply receives the match and change counts. The reader can inspect the proposed outline before pressing **Apply**.
 
 ## Tool calls in the viewer
 

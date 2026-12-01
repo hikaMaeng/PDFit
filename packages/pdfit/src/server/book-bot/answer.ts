@@ -102,7 +102,9 @@ export async function answerBookQuestion({
   const bookContext = { title: source.title, outline: source.outline ?? [], currentPage };
   const tools = [...(searchBook ? BOOK_TOOLS : []), ...(libraryTools?.tools ?? [])];
   const useAgent = tools.length > 0;
-  const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE : '') + (first ? '\n\n' + TITLE_RULE : '');
+  const alignRule = tools.some(({ function: fn }) => fn.name === 'align_outline_pages_from_ocr')
+    ? '\nFor a request to update TOC page numbers from OCR, use align_outline_pages_from_ocr once. Report changed as proposed page links. Tell the reader to press the Apply button in the edit card to save them. get_book_index is the subject index.' : '';
+  const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + alignRule : '') + (first ? '\n\n' + TITLE_RULE : '');
   const history = (summary: BookBotHistorySummary | null, tail: BookBotStoredTurn[]) => ({
     summary: summary?.text ?? null,
     turns: tail.map(({ question, answer, outlineKeys, addedPages }) => ({
@@ -222,7 +224,7 @@ export async function answerBookQuestion({
       onToolDetail: transcript?.tool,
       onFinalText: transcript && ((normalize) => { normalizeFinalPart = normalize; }),
       complete: (messages, canUseTools, onDelta) => runAnswer(streamAiChatCompletion, messages, onDelta,
-        { tools, tool_choice: canUseTools ? 'auto' : 'none' }),
+        canUseTools ? { tools, tool_choice: 'auto' } : undefined),
     })
     : await outlineLookup().then(async ({ messages, outlineKeys, addedPages }) => ({
       answer: (await runAnswer(streamAiCompletion, messages, answerDeltas?.write)).trim(), outlineKeys, addedPages,

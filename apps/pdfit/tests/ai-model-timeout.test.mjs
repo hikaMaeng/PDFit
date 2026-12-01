@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Agent, fetch as undiciFetch } from 'undici';
 import { answerBookQuestion } from '../../../packages/pdfit/dist/server/book-bot/answer.js';
 import { createBookBotRouter } from '../../../packages/pdfit/dist/server/book-bot/router.js';
+import { createBookBotLibraryTools } from '../../../packages/pdfit/dist/server/book-bot/libraryTools.js';
 import { parseBookBotStreamEvent } from '../../../packages/pdfit/dist/common/protocol/book-bot/index.js';
 import { readServerSentData } from '../../../packages/pdfit/dist/common/protocol/server-sent-data.js';
 import { EmbeddingClient } from '../../../packages/pdfit/dist/server/embedding/client.js';
@@ -18,6 +19,29 @@ import { fetchAiModel } from '../dist/server/services/aiModelFetch.js';
 import { translateDisplayTexts } from '../dist/server/services/displayTranslation.js';
 
 const completion = (content) => Response.json({ choices: [{ message: { content } }] });
+test('Bot reads indexed OCR after a cache miss and prepares only supported outline destinations', async () => {
+  const book = { folder: 'fixture', filename: 'manual.pdf' };
+  const titles = ['Start here with this chapter', 'Second section', 'Closing remarks', 'Ambiguous', 'Not scanned'];
+  const outline = titles.map((title, i) => ({ key: String(i), title, depth: 0, page: i === 4 ? 8 : null }));
+  const pages = ['Contents\nStart here with this chapter 1\nSecond section 2\nClosing remarks 3', 'Start\nhere\nwith\nthis\nchapter', 'Text on the second printed page\n2',
+    'Closing remarks\n3', 'Ambiguous', 'Ambiguous'];
+  const store = { markEditApplied() {}, pages: async (target, [{ first, last }]) => {
+    assert.deepEqual(target, book);
+    return pages.map((text, i) => ({ page: i + 1, text })).filter(row => row.page >= first && row.page <= last);
+  } };
+  const tools = createBookBotLibraryTools({
+    ocr: { pdfPageCount: async () => 8, getCachedPage: async () => null },
+    edits: { supports: { outline: true }, prepare: async (_book, change) => ({ change }) },
+  }, store, book, 'Manual', 'Update the outline', outline, 'rev');
+  const page = await tools.invoke('get_page_ocr', { page: 2, offset: 6 });
+  assert.equal(page.source, 'ocr-search-index');
+  assert.equal(page.text, 'here\nwith\nthis\nchapter');
+  assert.equal((await tools.invoke('get_page_ocr', { page: 7 })).status, 'no_saved_ocr');
+  const result = await tools.invoke('align_outline_pages_from_ocr', {});
+  assert.deepEqual(result, { status: 'ready_for_reader_to_apply', scannedPages: 6, outlineRows: 5, matched: 3, changed: 3, unresolved: 2 });
+  assert.deepEqual(tools.preparedEdit.change.entries, outline.map((row, i) => ({ ...row, page: [2, 3, 4, null, 8][i] })));
+  assert.equal((await tools.invoke('align_outline_pages_from_ocr', {})).error, 'only_one_edit_per_turn');
+});
 const delta = (content) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\r\n\r\n`;
 const stop = `data: ${JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop' }] })}\r\n\r\ndata: [DONE]\r\n\r\n`;
 
@@ -455,7 +479,8 @@ test('Bot bounds tool calls and accepts standard JSON tool replies', async () =>
       assert.ok(messages.length > previousLength);
       previousLength = messages.length;
       if (++calls === 2) {
-        assert.equal(tool_choice, 'none');
+        assert.equal(tool_choice, undefined);
+        assert.equal(JSON.parse(init.body).tools, undefined);
         assert.equal(JSON.parse(messages.at(-1).content).error, 'tool_limit');
         return completion('TITLE: Fixture\nHere is what I found.');
       }
