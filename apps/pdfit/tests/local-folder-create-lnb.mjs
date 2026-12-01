@@ -111,6 +111,11 @@ try {
     const animations = node.closest('.MuiCollapse-root')?.getAnimations() ?? [];
     await Promise.allSettled(animations.map((animation) => animation.finished));
   });
+  await page.waitForFunction((name) => [...document.querySelectorAll('[data-testid="lnb-folder-row"] [translate="no"]')].some((node) => {
+    if (node.textContent !== name) return false;
+    const row = node.closest('[data-testid="lnb-folder-row"]').getBoundingClientRect();
+    return row.height > 0 && row.top >= 0 && row.bottom <= window.innerHeight;
+  }), firstName, { timeout: 5_000 });
   await page.screenshot({ path: path.join(evidenceDir, 'lnb-after-create.png'), fullPage: true });
   holdLists = false;
   listGate.resolve();

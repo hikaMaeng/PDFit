@@ -4,6 +4,7 @@ import {
   Button,
   CircularProgress,
   Collapse,
+  collapseClasses,
   Dialog,
   DialogActions,
   DialogContent,
@@ -304,6 +305,8 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   const [folders, setFolders] = useState<FolderInfo[]>([]);
   const foldersRequest = useRef(0);
+  const folderToReveal = useRef<string | null>(null);
+  const createdFolderRow = useRef<HTMLLIElement | null>(null);
   const [tags, setTags] = useState<TagSummary[]>([]);
   const tagsRequest = useRef(0);
   const [editTag, setEditTag] = useState<(TagSummary & { id: string }) | null>(null);
@@ -345,6 +348,17 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const [renameTarget, setRenameTarget] = useState<FolderInfo | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<{ kind: 'folder' | 'tag' | 'all_tags' | 'tag_folder'; name: string; count?: number } | null>(null);
+
+  const revealCreatedFolder = useCallback(() => {
+    const row = createdFolderRow.current;
+    if (dialogOpen || (isMobile && !mobileOpen) || !folderToReveal.current || !row?.closest('.' + collapseClasses.entered)) return;
+    row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    folderToReveal.current = null;
+  }, [dialogOpen, isMobile, mobileOpen]);
+
+  useEffect(() => {
+    revealCreatedFolder();
+  }, [folders, foldersOpen, revealCreatedFolder]);
 
   // 태그는 이름의 유니코드(UTF-16 코드 유닛) 순으로 정렬한다. 로케일 비교나 분류 그룹 순서는 쓰지 않는다.
   const orderedTags = useMemo(
@@ -591,6 +605,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   const handleCreate = async (name: string) => {
     const created = await foldersApi.create(name);
+    folderToReveal.current = created.name;
     setFolders((current) => {
       if (current.some((folder) => folder.name === created.name)) return current;
       return [...current, created].sort((left, right) =>
@@ -1360,7 +1375,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               </Box>
             </Box>
 
-            <Collapse in={foldersOpen} timeout="auto" unmountOnExit>
+            <Collapse in={foldersOpen} timeout="auto" unmountOnExit onEntered={revealCreatedFolder}>
               <SidebarSectionContent render={() => <>
               {recentBooks && (
                 <List dense disablePadding>
@@ -1397,6 +1412,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                     return (
                       <ListItem
                         key={folder.name}
+                        ref={folder.name === folderToReveal.current ? createdFolderRow : undefined}
                         data-testid="lnb-folder-row"
                         disablePadding
                         secondaryAction={
