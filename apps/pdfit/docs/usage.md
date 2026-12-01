@@ -21,9 +21,9 @@ to 30 books from across the library, newest registrations first, in list or
 cover view. Use **Refresh** to include PDFs copied directly to the library.
 
 Use **Create folder** in **Folders** to add a directory. PDFit selects it in
-the sidebar as soon as the server confirms creation. Folder names appear as
-saved in the sidebar, folder page, move dialog, document list, clip collection,
-and viewer, regardless of the interface language.
+the sidebar as soon as the server confirms creation and scrolls the row into
+view if needed. Folder names appear as saved in the sidebar, folder page,
+move dialog, document list, clip collection, and viewer in every interface language.
 
 ## npm installation
 

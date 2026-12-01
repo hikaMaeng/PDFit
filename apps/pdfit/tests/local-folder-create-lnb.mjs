@@ -159,12 +159,31 @@ try {
     assert.equal(await picker.getAttribute('aria-checked'), 'true');
     assert.equal(await picker.getByText(firstName, { exact: true }).evaluate((node) => node.closest('[translate]')?.translate), false);
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-    const viewer = await context.newPage();
-    await viewer.goto(`/viewer/${encodeURIComponent(secondName)}/${encodeURIComponent(fileName)}`, { waitUntil: 'domcontentloaded' });
-    const viewerFolder = viewer.locator('[translate="no"]').getByText(secondName, { exact: true });
+    const secondaryPage = await context.newPage();
+    await secondaryPage.goto('/search?q=Folder%20Audit', { waitUntil: 'domcontentloaded' });
+    const location = secondaryPage.getByTestId('pdf-folder-location')
+      .and(secondaryPage.getByRole('button', { name: 'Folder location: ' + secondName, exact: true }));
+    await location.waitFor();
+    assert.equal(await location.getAttribute('translate'), 'no');
+    await secondaryPage.goto(`/viewer/${encodeURIComponent(secondName)}/${encodeURIComponent(fileName)}`, { waitUntil: 'domcontentloaded' });
+    const viewerFolder = secondaryPage.locator('[translate="no"]').getByText(secondName, { exact: true });
     await viewerFolder.waitFor();
-    await viewer.close();
-    results.push('The move picker and viewer breadcrumb show the stored folder names.');
+    await secondaryPage.route('**/api/bookmarks', (route) => route.fulfill({
+      json: [{
+        id: 'folder-audit-clip', folder: secondName, filename: fileName, pageIndex: 0,
+        rect: { x: 0, y: 0, width: 1, height: 1 }, borderColor: '#22c55e', fillColor: null,
+        fillOpacity: 0, comment: null, imageMimeType: 'image/png',
+        imageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      }],
+    }));
+    await secondaryPage.goto('/bookmarks', { waitUntil: 'domcontentloaded' });
+    await secondaryPage.getByRole('tab', { name: 'By book', exact: true }).click();
+    const clipFolder = secondaryPage.getByRole('main').getByText(secondName, { exact: true });
+    await clipFolder.waitFor();
+    assert.equal(await clipFolder.getAttribute('translate'), 'no');
+    await secondaryPage.close();
+    results.push('The move picker, document list, viewer breadcrumb, and clip groups show the stored folder names.');
   }
 
   const korean = await browser.newContext({ baseURL: baseUrl, locale: 'ko-KR', viewport: { width: 414, height: 896 }, isMobile: true, hasTouch: true });
