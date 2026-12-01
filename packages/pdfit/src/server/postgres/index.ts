@@ -681,6 +681,24 @@ export class PostgresMetadataStore implements MetadataStore {
     return this.inTransaction((client) => this.relocateBookInTransaction(client, fromFolder, filename, toFolder, file));
   }
 
+  async relocateFolder(fromFolder: string, toFolder: string): Promise<void> {
+    await this.inTransaction(async (client) => {
+      const { rows } = await client.query<{ filename: string; size: string; modified_at: string }>(`
+        SELECT filename, size, modified_at FROM books WHERE folder = $1 ORDER BY filename
+      `, [fromFolder]);
+      for (const { filename, size, modified_at } of rows) {
+        await this.relocateBookInTransaction(client, fromFolder, filename, toFolder, {
+          name: filename, size: Number(size), modifiedAt: modified_at,
+        });
+      }
+      await client.query(`
+        INSERT INTO folders (name, color) SELECT $2, color FROM folders WHERE name = $1
+        ON CONFLICT (name) DO UPDATE SET color = EXCLUDED.color
+      `, [fromFolder, toFolder]);
+      await client.query('DELETE FROM folders WHERE name = $1', [fromFolder]);
+    });
+  }
+
   private async relocateBookInTransaction(client: PoolClient, fromFolder: string, filename: string, toFolder: string, file: RenamedPdf): Promise<RenamedPdf> {
     const keys = [fromFolder, filename, toFolder, file.name];
     // Match the lock order used by the clip-count triggers.

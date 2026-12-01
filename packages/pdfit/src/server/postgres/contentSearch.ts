@@ -26,7 +26,7 @@ export const contentSearchSchema = `
     title TEXT NOT NULL,
     terms TSVECTOR GENERATED ALWAYS AS (${vector('title')}) STORED,
     PRIMARY KEY (folder, filename, entry_key),
-    FOREIGN KEY (folder, filename) REFERENCES book_outlines (folder, filename) ON DELETE CASCADE
+    FOREIGN KEY (folder, filename) REFERENCES book_outlines (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
   );
   CREATE OR REPLACE FUNCTION sync_book_outline_search() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
@@ -60,13 +60,23 @@ export const contentSearchSchema = `
     body TEXT NOT NULL,
     terms TSVECTOR GENERATED ALWAYS AS (${vector('body')}) STORED,
     PRIMARY KEY (folder, filename, page_index),
-    FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON DELETE CASCADE
+    FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
   );
+  DO $$
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = 'content-search-relocate-v1') THEN
+      ALTER TABLE book_outline_search DROP CONSTRAINT book_outline_search_folder_filename_fkey,
+        ADD FOREIGN KEY (folder, filename) REFERENCES book_outlines (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE;
+      ALTER TABLE book_page_ocr_search DROP CONSTRAINT book_page_ocr_search_folder_filename_fkey,
+        ADD FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE;
+      INSERT INTO schema_migrations (id) VALUES ('content-search-relocate-v1');
+    END IF;
+  END $$;
   CREATE INDEX IF NOT EXISTS idx_page_ocr_search_terms ON book_page_ocr_search USING GIN (terms);
   ALTER TABLE book_page_ocr_search ADD COLUMN IF NOT EXISTS embedding_body TEXT;
   CREATE OR REPLACE FUNCTION clear_stale_page_ocr_search() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
-    DELETE FROM book_page_ocr_search WHERE (folder, filename) = (OLD.folder, OLD.filename)
+    DELETE FROM book_page_ocr_search WHERE (folder, filename) = (NEW.folder, NEW.filename)
       AND (source_size, source_modified_at) IS DISTINCT FROM (NEW.size, NEW.modified_at);
     RETURN NEW;
   END $$;

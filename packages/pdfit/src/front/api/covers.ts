@@ -93,6 +93,10 @@ export function loadCoverOverrides(): Promise<void> {
   return loading;
 }
 
+export function refreshCoverOverrides(): Promise<void> {
+  return loading ? loading.then(loadCoverOverrides) : loadCoverOverrides();
+}
+
 let refreshOnVisible = false;
 /**
  * Loads the replaced-cover versions once per page and again whenever the tab becomes

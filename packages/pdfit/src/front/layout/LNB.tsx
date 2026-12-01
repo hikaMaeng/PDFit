@@ -62,7 +62,7 @@ import { normalizeTagFolderName, TAG_FOLDER_NAME_MAX, type TagFolder, type TagFo
 import { tagFoldersModel, type TagDragPayload } from '../model/tagFoldersModel.js';
 import { folderLibraryModel } from '../model/folderLibraryModel';
 import { listAllBookmarks } from '../api/bookmarks';
-import { loadCoverOverrides } from '../api/covers';
+import { refreshCoverOverrides } from '../api/covers';
 import { subscribeBookmarkChanges, type BookmarkChangeTarget } from '../model/bookmarkEvents.js';
 import { bookClipCountModel } from '../model/bookClipCountModel.js';
 import { bookCommentCountModel } from '../components/book-comments/countModel.js';
@@ -552,7 +552,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
         }
         // A cover replaced elsewhere: reload the small version list only, not the folders.
         if (event.data === 'covers-changed') {
-          void loadCoverOverrides();
+          void refreshCoverOverrides();
         }
       };
       source.onerror = () => {

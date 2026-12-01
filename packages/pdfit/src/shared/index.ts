@@ -72,6 +72,7 @@ export interface MetadataStore {
   pageEditJournal?: import('../server/pdf-page-edit/journal.js').PageEditJournal;
   bookComments?: import('../common/protocol/book-comments/index.js').BookCommentStore;
   relocateBook?(fromFolder: string, filename: string, toFolder: string, file: import('../common/protocol/file-rename/index.js').RenamedPdf): Promise<import('../common/protocol/file-rename/index.js').RenamedPdf>;
+  relocateFolder?(fromFolder: string, toFolder: string): Promise<void>;
   /**
    * 책 제목(파일명에서 `.pdf`를 뺀 값)에 `query`가 부분 문자열로 들어 있는 책을 DB 기준으로 찾는다.
    * 대소문자와 유니코드 정규화(NFC/NFD) 차이는 무시한다. 구현하지 않는 저장소는 라우트가 501로 답한다.

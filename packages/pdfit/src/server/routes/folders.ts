@@ -11,7 +11,7 @@ import { LibraryFileOperationError, type LibraryFileOperations } from '../servic
 import type { FilesystemService } from '../services/types.js';
 import type { WatcherController } from '../services/watcher.js';
 import type { BookRecord, MetadataStore } from '../../shared/index.js';
-import type { CoverOverrideStore } from '../covers/coverOverrideStore.js';
+import type { CoverOverride, CoverOverrideStore } from '../covers/coverOverrideStore.js';
 import { editPdfPage, PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { openLocalPdfVersion, readLocalPdf } from '../pdf-page-edit/localFile.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
@@ -77,9 +77,9 @@ export function createFoldersRouter(
   listFolderBookCounts?: () => Promise<Record<string, number>>,
   listFolderColors?: () => Promise<Record<string, string>>,
   updateFolderColor?: (folder: string, color: string) => Promise<void>,
-  metadataMutation?: Pick<MetadataStore, 'purgeFile' | 'purgeFolder' | 'relocateBook'> & Partial<Pick<WatcherController, 'commitUpload' | 'mutateFiles'>>,
+  metadataMutation?: Pick<MetadataStore, 'purgeFile' | 'purgeFolder' | 'relocateBook' | 'relocateFolder'> & Partial<Pick<WatcherController, 'commitUpload' | 'mutateFiles'>>,
   maxUploadBytes = DEFAULT_MAX_UPLOAD_BYTES,
-  notifyChange?: (event: 'folders-changed' | 'tags-changed' | 'favorites-changed' | 'bookmarks-changed') => void,
+  notifyChange?: (event: 'folders-changed' | 'tags-changed' | 'favorites-changed' | 'bookmarks-changed' | 'covers-changed') => void,
   thumbnails?: FolderThumbnailProvider,
   /** Real-book covers chosen by the user; they replace the rendered first page. */
   covers?: CoverOverrideStore,
@@ -98,15 +98,20 @@ export function createFoldersRouter(
   let diskFolders: string[] = [];
   let diskFoldersReading = false;
   let diskFoldersCheckedAt = 0;
+  let diskFoldersRevision = 0;
   const DISK_FOLDERS_MIN_INTERVAL_MS = 30_000;
   function refreshDiskFolders(): void {
     if (diskFoldersReading || Date.now() - diskFoldersCheckedAt < DISK_FOLDERS_MIN_INTERVAL_MS) return;
     diskFoldersReading = true;
     diskFoldersCheckedAt = Date.now();
+    const revision = diskFoldersRevision;
     // The in-flight flag follows the real read, not the timeout, so a hung mount
     // holds at most one worker thread instead of one per attempt.
     const read = filesystem.listChildFolderNames();
-    read.then((names) => { diskFolders = names; }, () => { /* volume unreachable: keep the last known list */ })
+    read.then((names) => {
+      if (revision === diskFoldersRevision) diskFolders = names;
+      else diskFoldersCheckedAt = 0;
+    }, () => { /* volume unreachable: keep the last known list */ })
       .finally(() => { diskFoldersReading = false; });
   }
 
@@ -131,7 +136,9 @@ export function createFoldersRouter(
       });
       throw error;
     }
-    await covers?.move({ folder, filename }, { folder: destination, filename: newName }).catch((error) => {
+    await covers?.move({ folder, filename }, { folder: destination, filename: newName }).then((changed) => {
+      if (changed) notifyChange?.('covers-changed');
+    }).catch((error) => {
       console.warn('[folders] could not transfer the cover override:', error);
     });
     return saved;
@@ -229,6 +236,8 @@ export function createFoldersRouter(
     try {
       const safeName = sanitizeName(name.trim());
       await filesystem.createFolder(safeName);
+      diskFoldersRevision += 1;
+      diskFolders = [...new Set([...diskFolders, safeName])];
       notifyChange?.('folders-changed');
       res.json({ name: safeName });
     } catch (error) {
@@ -244,12 +253,37 @@ export function createFoldersRouter(
     }
 
     try {
+      const folder = sanitizeName(req.params.name);
       const safeName = sanitizeName(newName.trim());
-      await withPaths([{ folder: sanitizeName(req.params.name) }, { folder: safeName }], () => mutateFiles(async () => {
-        await pageEdits?.readyFolder(sanitizeName(req.params.name));
-        await filesystem.renameFolder(req.params.name, safeName);
+      await withPaths([{ folder }, { folder: safeName }], () => mutateFiles(async () => {
+        await pageEdits?.readyFolder(folder);
+        const records = (await covers?.list())?.filter((record) => record.folder === folder) ?? [];
+        await filesystem.renameFolder(folder, safeName);
+        const moved: string[] = [];
+        try {
+          for (const { filename } of records) {
+            if (await covers?.move({ folder, filename }, { folder: safeName, filename })) moved.push(filename);
+          }
+          await metadataMutation?.relocateFolder?.(folder, safeName);
+        } catch (error) {
+          for (const filename of moved) {
+            await covers?.move({ folder: safeName, filename }, { folder, filename }).catch((failure) => {
+              console.error('[folders] cover relocation rollback failed:', failure);
+            });
+          }
+          await filesystem.renameFolder(safeName, folder).catch((failure) => {
+            console.error('[folders] folder relocation rollback failed:', failure);
+          });
+          throw error;
+        } finally {
+          if (moved.length) notifyChange?.('covers-changed');
+        }
       }));
+      diskFoldersRevision += 1;
+      diskFolders = [...new Set([...diskFolders.filter((name) => name !== folder), safeName])];
       notifyChange?.('folders-changed');
+      notifyChange?.('tags-changed');
+      notifyChange?.('favorites-changed');
       res.json({ name: safeName });
     } catch (error) {
       fail(res, error);
@@ -258,11 +292,20 @@ export function createFoldersRouter(
 
   router.delete('/:name', async (req: Request, res: Response) => {
     try {
-      await withPaths([{ folder: sanitizeName(req.params.name) }], () => mutateFiles(async () => {
-        await pageEdits?.readyFolder(sanitizeName(req.params.name));
-        await filesystem.deleteFolder(req.params.name);
-        await metadataMutation?.purgeFolder(req.params.name);
+      const folder = sanitizeName(req.params.name);
+      await withPaths([{ folder }], () => mutateFiles(async () => {
+        await pageEdits?.readyFolder(folder);
+        const records = (await covers?.list())?.filter((record) => record.folder === folder) ?? [];
+        await filesystem.deleteFolder(folder);
+        await metadataMutation?.purgeFolder(folder);
+        try {
+          for (const { filename } of records) await covers?.remove(folder, filename);
+        } finally {
+          if (records.length) notifyChange?.('covers-changed');
+        }
       }));
+      diskFoldersRevision += 1;
+      diskFolders = diskFolders.filter((name) => name !== folder);
       notifyChange?.('folders-changed');
       notifyChange?.('tags-changed');
       notifyChange?.('favorites-changed');
@@ -342,15 +385,15 @@ export function createFoldersRouter(
     if (!thumbnails) { res.status(404).json({ error: 'Thumbnails are not enabled.' }); return; }
     const folder = decodeRouteParam(req.params.name);
     const filename = decodeRouteParam(req.params.filename);
-    const override = covers ? await covers.get(folder, filename).catch(() => null) : null;
-    if (override) {
+    const sendOverride = (override: CoverOverride, retry?: () => Promise<void>) => {
       res.setHeader('Cache-Control', req.query.c === override.version ? 'public, max-age=31536000, immutable' : 'no-cache');
       res.type(override.type);
       res.sendFile(override.path, (error) => {
-        if (error && !res.headersSent) res.status(404).json({ state: 'missing' });
+        if (!error || res.headersSent || res.destroyed) return;
+        if (retry) void retry().catch(() => res.status(404).json({ state: 'missing' }));
+        else res.status(404).json({ state: 'missing' });
       });
-      return;
-    }
+    };
     const stamp = typeof req.query.v === 'string' && THUMBNAIL_STAMP_PATTERN.test(req.query.v) ? req.query.v : null;
     const send = (filePath: string, cacheControl: string) => {
       res.setHeader('Cache-Control', cacheControl);
@@ -360,10 +403,29 @@ export function createFoldersRouter(
       });
     };
     try {
+      const pending = await fileOperations?.findDestination({ folder, filename });
+      if (covers) {
+        const original = pending && await covers.get(pending.source.folder, pending.source.filename);
+        if (original) {
+          sendOverride(original, async () => {
+            const moved = await covers.get(folder, filename);
+            if (moved) sendOverride(moved);
+            else res.status(404).json({ state: 'missing' });
+          });
+          return;
+        }
+        const override = await covers.get(folder, filename);
+        if (override) { sendOverride(override); return; }
+      }
       // `v` is the source's modification time and size as the client knows them. A hit
       // needs no access to the library volume and can be cached for good under that URL.
       const known = stamp ? await thumbnails.find(folder, filename, stamp) : null;
       if (known) { send(known, 'public, max-age=31536000, immutable'); return; }
+      if (pending) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(202).json({ state: 'queued' });
+        return;
+      }
       const current = await thumbnails.resolve(folder, filename);
       if (current.state === 'ready') { send(current.path, 'no-cache'); return; }
       res.setHeader('Cache-Control', 'no-store');
@@ -466,7 +528,7 @@ export function createFoldersRouter(
           await pageEdits?.ready({ folder, filename });
           await filesystem.deleteFile(folder, filename);
           await metadataMutation?.purgeFile(folder, filename);
-          await covers?.remove(folder, filename).catch(() => false);
+          if (await covers?.remove(folder, filename).catch(() => false)) notifyChange?.('covers-changed');
         });
       }
       notifyChange?.('folders-changed');
@@ -499,7 +561,9 @@ export function createFoldersRouter(
       } else {
         await mutateFiles(async () => {
           await filesystem.moveFile(fromFolder, toFolder, name);
-          await covers?.move({ folder: fromFolder, filename: name }, { folder: toFolder, filename: name }).catch(() => false);
+          if (await covers?.move({ folder: fromFolder, filename: name }, { folder: toFolder, filename: name }).catch(() => false)) {
+            notifyChange?.('covers-changed');
+          }
           await metadataMutation?.purgeFile(fromFolder, name);
         });
         await refresh?.();

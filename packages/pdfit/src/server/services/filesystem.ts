@@ -102,12 +102,14 @@ export function createFilesystemService(booksRoot: string, rootFolderName = path
       await fs.promises.mkdir(target, { recursive: true });
     }),
     deleteFolder: (name: string) => disk(async () => {
+      if (!name || name === '.' || name === '..') throw new Error('Invalid folder name.');
       if (name === normalizedRootFolderName) throw new Error('The library root cannot be deleted.');
       const target = getFolderPath(name);
       if (!(await exists(target))) throw new Error('Folder does not exist.');
       await fs.promises.rm(target, { recursive: true, force: true });
     }),
     renameFolder: (oldName: string, newName: string) => disk(async () => {
+      if ([oldName, newName].some((name) => !name || name === '.' || name === '..')) throw new Error('Invalid folder name.');
       if (oldName === normalizedRootFolderName || newName === normalizedRootFolderName) throw new Error('The library root cannot be renamed.');
       const from = getFolderPath(oldName);
       const to = getFolderPath(newName);

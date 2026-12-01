@@ -236,6 +236,7 @@ export function createPdfitCommonRouterAssembly(options: {
           purgeFile: (folder, filename) => options.metadataStore.purgeFile(folder, filename),
           purgeFolder: (folder) => options.metadataStore.purgeFolder(folder),
           relocateBook: options.metadataStore.relocateBook?.bind(options.metadataStore),
+          relocateFolder: options.metadataStore.relocateFolder?.bind(options.metadataStore),
         },
         options.maxUploadBytes,
         (event) => watcher.bus.emit('change', event),
@@ -248,6 +249,7 @@ export function createPdfitCommonRouterAssembly(options: {
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,
         store: covers,
+        fileOperations,
         stagingDir: options.backgroundTasks ? path.join(options.backgroundTasks.thumbnailRoot, 'covers-staging') : undefined,
         notifyChange: (event) => watcher.bus.emit('change', event),
         hasFile: async (folder, filename) => (await options.metadataStore.listBooksByFolder(folder)).some((book) => book.filename === filename),

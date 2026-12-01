@@ -9,9 +9,9 @@ import type { BookCoverSource, CoverImageType, LocalCoverSource } from '../../co
  * State contract:
  *   key       (folder, filename) of a local library file, hashed exactly like thumbnails
  *   scope     one library (one thumbnail root); `<thumbnailRoot>/covers`
- *   lifetime  until the user restores the first page, or the file is deleted or moved
+ *   lifetime  until the user restores the first page or deletes the file
  *   bound     one image plus one JSON record per library file; replacing deletes the old image
- *   cleared   by `remove` (restore button, file delete) and `move` (file move)
+ *   relocated by `move` on a file or folder rename or move
  *
  * Unlike rendered thumbnails it does not depend on the PDF's modification stamp: an
  * edited PDF keeps the cover the user picked.
@@ -43,6 +43,7 @@ export interface CoverOverrideStore {
 const EXTENSION: Record<CoverImageType, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const IMAGE_NAME = /^([0-9a-f]{40})\.([0-9a-z]{1,16})\.(jpg|png|webp)$/;
 const RECORD_NAME = /^([0-9a-f]{40})\.json$/;
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 function isRecord(value: unknown): value is CoverOverrideRecord {
   const record = value as Partial<CoverOverrideRecord> | null;
@@ -72,8 +73,9 @@ export function createCoverOverrideStore(root: string): CoverOverrideStore {
     try {
       const parsed: unknown = JSON.parse(await fs.readFile(recordPath(hash), 'utf8'));
       return isRecord(parsed) ? parsed : null;
-    } catch {
-      return null;
+    } catch (error) {
+      if (isMissing(error) || error instanceof SyntaxError) return null;
+      throw error;
     }
   }
 
@@ -95,14 +97,16 @@ export function createCoverOverrideStore(root: string): CoverOverrideStore {
       const imagePath = path.join(resolvedRoot, imageName(hash, record.version, record.type));
       try {
         if (!(await fs.stat(imagePath)).isFile()) return null;
-      } catch {
-        return null;
+      } catch (error) {
+        if (isMissing(error)) return null;
+        throw error;
       }
       return { ...record, path: imagePath };
     },
     async list() {
       let names: string[];
-      try { names = await fs.readdir(resolvedRoot); } catch { return []; }
+      try { names = await fs.readdir(resolvedRoot); }
+      catch (error) { if (isMissing(error)) return []; throw error; }
       const records: CoverOverrideRecord[] = [];
       for (const name of names) {
         const match = RECORD_NAME.exec(name);
@@ -145,6 +149,7 @@ export function createCoverOverrideStore(root: string): CoverOverrideStore {
       });
     },
     async move(from, to) {
+      if (from.folder === to.folder && from.filename === to.filename) return false;
       const current = await this.get(from.folder, from.filename);
       if (!current) return false;
       const bytes = await fs.readFile(current.path);

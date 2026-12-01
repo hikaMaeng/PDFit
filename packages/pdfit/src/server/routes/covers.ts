@@ -4,6 +4,7 @@ import { raw, Router, type ErrorRequestHandler, type Request, type Response } fr
 import sharp from 'sharp';
 import { isLocalCoverSource, MAX_COVER_IMAGE_BYTES, MAX_LOCAL_COVER_PIXELS, sniffCoverImageType, type BookCoverSource } from '../../common/protocol/covers/index.js';
 import { sanitizeName } from '../services/filesystem.js';
+import { LibraryFileOperationError, type LibraryFileOperations } from '../services/libraryFileOperations.js';
 import type { FilesystemService } from '../services/types.js';
 import type { CoverOverrideStore } from '../covers/coverOverrideStore.js';
 import { createCoverImageCache } from '../covers/coverImageCache.js';
@@ -12,6 +13,7 @@ import { downloadCoverImage, findBookCoverCandidates, isAllowedCoverImageUrl } f
 export interface CoversRouterOptions {
   filesystem: FilesystemService;
   store: CoverOverrideStore;
+  fileOperations?: Pick<LibraryFileOperations, 'withPaths' | 'listCoverOverrides'>;
   /** `covers-changed` tells other clients to reload the cover version list; it is not a library change. */
   notifyChange?: (event: 'covers-changed') => void;
   /** Injected for tests; defaults to the global fetch. */
@@ -51,6 +53,7 @@ function textParam(value: unknown, max = 500): string | null {
 export function createCoversRouter(options: CoversRouterOptions): Router {
   const router = Router();
   const { filesystem, store } = options;
+  const fileOperations = options.fileOperations;
   const request = options.request ?? fetch;
 
   const images = createCoverImageCache((url) => downloadCoverImage(url, { request }), { dir: options.stagingDir });
@@ -67,15 +70,27 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     }
   };
 
+  const withFile = <T>(folder: string, filename: string, operation: () => Promise<T>) => fileOperations
+    ? fileOperations.withPaths([{ folder, filename }], operation)
+    : operation();
+
+  const fail = (res: Response, error: unknown, status = 500) => {
+    if (error instanceof LibraryFileOperationError) res.status(error.status).json({ error: error.message });
+    else res.status(status).json({ error: String(error) });
+  };
+
   const saveCover = async (res: Response, folder: string, filename: string, image: Parameters<CoverOverrideStore['set']>[2], meta: Parameters<CoverOverrideStore['set']>[3]) => {
-    const record = await store.set(folder, sanitizeName(filename), image, meta);
+    const record = await withFile(folder, sanitizeName(filename), async () => {
+      if (!(await fileExists(folder, filename))) throw new LibraryFileOperationError(404, 'File not found.');
+      return store.set(folder, sanitizeName(filename), image, meta);
+    });
     options.notifyChange?.('covers-changed');
     res.json({ folder: record.folder, filename: record.filename, version: record.version, source: record.source, title: record.title });
   };
 
   router.get('/', async (_req: Request, res: Response) => {
     try {
-      const records = await store.list();
+      const records = fileOperations ? await fileOperations.listCoverOverrides() : await store.list();
       res.json({ overrides: records.map(({ folder, filename, version, source, title }) => ({ folder, filename, version, source, title })) });
     } catch (error) {
       res.status(500).json({ error: String(error) });
@@ -131,7 +146,7 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
       const image = await images.get(imageUrl);
       await saveCover(res, folder, filename, image, { source, title, imageUrl, pageUrl });
     } catch (error) {
-      res.status(502).json({ error: String(error) });
+      fail(res, error, 502);
     }
   });
 
@@ -156,7 +171,7 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     try {
       await saveCover(res, folder, filename, { bytes, type }, { source, title });
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      fail(res, error);
     }
   }, localImageReadError);
 
@@ -165,11 +180,12 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     const filename = textParam(req.query.filename);
     if (folder === null || !filename) { res.status(400).json({ error: 'folder and filename are required.' }); return; }
     try {
-      const removed = await store.remove(folder, sanitizeName(filename));
+      const safeName = sanitizeName(filename);
+      const removed = await withFile(folder, safeName, () => store.remove(folder, safeName));
       if (removed) options.notifyChange?.('covers-changed');
       res.json({ removed });
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      fail(res, error);
     }
   });
 

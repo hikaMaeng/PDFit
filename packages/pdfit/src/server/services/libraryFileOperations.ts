@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LibraryFileOperation, LibraryFileOperationResult, LibraryFileOperationStore, LibraryFileRef } from '../../shared/libraryFileOperations.js';
-import type { CoverOverrideStore } from '../covers/coverOverrideStore.js';
+import type { CoverOverrideRecord, CoverOverrideStore } from '../covers/coverOverrideStore.js';
 import { INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
 import type { TaskScheduler } from '../tasks/taskScheduler.js';
 import { sanitizeName, UPLOAD_STAGING_PREFIX } from './filesystem.js';
@@ -18,6 +18,7 @@ export const LIBRARY_FILE_OPERATION_TASK = 'library-file-operation';
 
 type Reservation = { folder: string; filename?: string };
 const fold = (value: string) => value.normalize('NFC').toLowerCase();
+const coverKey = ({ folder, filename }: LibraryFileRef) => `${folder}\u0000${filename}`;
 
 function validPath({ folder, filename }: LibraryFileRef): boolean {
   return Boolean(folder) && folder !== '.' && folder !== '..' && folder === sanitizeName(folder)
@@ -74,10 +75,16 @@ export function createLibraryFileOperations(
       }
       if (outcome.result.status === 'applied') {
         const { source, destination } = payload;
-        const coverChange = destination ? covers?.move(source, destination) : covers?.remove(source.folder, source.filename);
-        await coverChange?.catch((error: unknown) => console.warn('[library-file-operation] cover update failed:', error));
+        try {
+          if (destination) await covers?.move(source, destination);
+          else await covers?.remove(source.folder, source.filename);
+        } catch (error) {
+          await store.fail(payload.id, String(error));
+          throw error;
+        }
       }
       await watcher.mutateIndex(() => store.finish(payload, outcome.result));
+      if (covers) watcher.bus.emit('change', 'covers-changed');
       if (outcome.result.status !== 'applied') {
         console.warn(`[library-file-operation] ${payload.id}: synchronized the original path (${outcome.result.status})`);
         for (const event of ['folders-changed', 'tags-changed', 'favorites-changed']) watcher.bus.emit('change', event);
@@ -97,11 +104,17 @@ export function createLibraryFileOperations(
         if (destination && (source.folder !== destination.folder || source.filename !== destination.filename)) await recover?.(destination);
         return store.enqueue(source, destination);
       });
-      if (result.operation) scheduler.submit(LIBRARY_FILE_OPERATION_TASK, plannedTask(result.operation));
+      if (result.operation) {
+        if (covers) watcher.bus.emit('change', 'covers-changed');
+        scheduler.submit(LIBRARY_FILE_OPERATION_TASK, plannedTask(result.operation));
+      }
       return result.file;
     },
     async withPaths<T>(refs: Reservation[], operation: () => Promise<T>): Promise<T> {
       await watcher.mutateIndex(async () => {
+        if ([...reservations].some((held) => held.some((ref) => refs.some((candidate) => overlaps(ref, candidate))))) {
+          throw new LibraryFileOperationError(409, 'A file operation is already using this path.');
+        }
         if ((await store.list()).some((pending) => refs.some((ref) => touches(pending, ref)))) {
           throw new LibraryFileOperationError(409, 'A pending file operation is using this path.');
         }
@@ -117,6 +130,18 @@ export function createLibraryFileOperations(
       const operations = await store.list();
       return { pending: operations.length, failures: operations.filter((operation) => operation.lastError)
         .slice(0, 20).map(({ id, lastError }) => ({ id, error: lastError })) };
+    },
+    findDestination: (ref: LibraryFileRef) => store.findDestination(ref),
+    async listCoverOverrides(): Promise<CoverOverrideRecord[]> {
+      if (!covers) return [];
+      const operations = await store.list();
+      const records = new Map((await covers.list()).map((record) => [coverKey(record), record]));
+      for (const { source, destination } of operations) {
+        const original = records.get(coverKey(source));
+        records.delete(coverKey(source));
+        if (original && destination) records.set(coverKey(destination), { ...original, ...destination });
+      }
+      return [...records.values()];
     },
     async readablePath(ref: LibraryFileRef): Promise<string> {
       const operation = await store.findDestination(ref);
