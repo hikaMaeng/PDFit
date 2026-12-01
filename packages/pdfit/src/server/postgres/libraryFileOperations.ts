@@ -78,6 +78,14 @@ export function createPostgresLibraryFileOperations(db: Pool, projection: Projec
       `, [folder, filename]);
       return row ? fromRow(row) : undefined;
     },
+    async findForRead({ folder, filename }) {
+      const { rows: [row] } = await db.query(`
+        SELECT * FROM library_file_operations
+        WHERE (destination_folder, destination_filename) = ($1, $2)
+          OR ((source_folder, source_filename) = ($1, $2) AND destination_folder IS NULL)
+      `, [folder, filename]);
+      return row ? fromRow(row) : undefined;
+    },
     enqueue: (source, destination) => transaction(async (client) => {
       const pending = await list(client);
       const repeated = pending.find((operation) => samePath(operation.source, source) && (

@@ -17,6 +17,8 @@ import { editPdfPage, PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { openLocalPdfVersion, readLocalPdf } from '../pdf-page-edit/localFile.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
+import type { PdfFileCache } from '../services/pdfFileCache.js';
+import { serveCachedPdf } from './cachedPdf.js';
 import { parsePdfitByteRange } from './remoteFolders.js';
 
 type ReqWithParams = { params: Record<string, string> };
@@ -87,6 +89,7 @@ export function createFoldersRouter(
   fileOperations?: LibraryFileOperations,
   listRecentBooks?: MetadataStore['listRecentBooks'],
   pageEdits?: PageEditCoordinator,
+  pdfCache?: PdfFileCache,
 ): Router {
   const router = Router();
   const upload = createUpload(filesystem, (req) => req.params.name, maxUploadBytes);
@@ -147,6 +150,7 @@ export function createFoldersRouter(
       });
       throw error;
     }
+    pdfCache?.relocate(filesystem.getFilePath(folder, filename), filesystem.getFilePath(destination, newName));
     await covers?.move({ folder, filename }, { folder: destination, filename: newName }).then((changed) => {
       if (changed) notifyChange?.('covers-changed');
     }).catch((error) => {
@@ -274,6 +278,7 @@ export function createFoldersRouter(
             if (await covers?.move({ folder, filename }, { folder: safeName, filename })) moved.push(filename);
           }
           await metadataMutation?.relocateFolder?.(folder, safeName);
+          pdfCache?.relocate(filesystem.getFolderPath(folder), filesystem.getFolderPath(safeName), true);
         } catch (error) {
           for (const filename of moved) {
             await covers?.move({ folder: safeName, filename }, { folder, filename }).catch((failure) => {
@@ -306,6 +311,7 @@ export function createFoldersRouter(
         await pageEdits?.readyFolder(folder);
         const records = (await covers?.list())?.filter((record) => record.folder === folder) ?? [];
         await filesystem.deleteFolder(folder);
+        await pdfCache?.invalidateFolder(filesystem.getFolderPath(folder));
         setDiskFolder(folder, false);
         await metadataMutation?.purgeFolder(folder);
         try {
@@ -361,7 +367,9 @@ export function createFoldersRouter(
           const filename = uploadedFilename(file);
           await pageEdits?.ready({ folder, filename });
           const stat = await filesystem.volume.run(() => fs.promises.stat(file.path));
-          await filesystem.volume.run(() => fs.promises.rename(file.path, filesystem.getFilePath(folder, filename)));
+          const destination = filesystem.getFilePath(folder, filename);
+          await filesystem.volume.run(() => fs.promises.rename(file.path, destination));
+          await pdfCache?.invalidate(destination);
           staged.delete(file.path);
           books.set(filename, { folder, filename, size: stat.size, modified_at: stat.mtime.toISOString() });
         }
@@ -468,6 +476,39 @@ export function createFoldersRouter(
     try { await pageEdits?.ready({ folder, filename }); }
     catch (error) { fail(res, error, 503); return; }
     const requestedPath = path.resolve(filesystem.getFolderPath(folder), filename);
+    if (pdfCache && /\.pdf$/i.test(filename)) {
+      const key = filesystem.getFilePath(folder, filename);
+      const revision = typeof req.query.pageEditRevision === 'string' ? req.query.pageEditRevision : undefined;
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const read = pdfCache.trackRead(key);
+          try {
+            let source: string;
+            let opened: Awaited<ReturnType<typeof openLocalPdfVersion>>;
+            try {
+              source = await fileOperations?.readablePath({ folder, filename }) ?? requestedPath;
+              opened = await openLocalPdfVersion(filesystem.volume, source, revision);
+            } catch (error) {
+              if (error instanceof PdfPageEditError && error.code === 'missing' && attempt === 0 && fileOperations) continue;
+              if (!read.isCurrent()) continue;
+              if (error instanceof PdfPageEditError && error.code === 'missing') await pdfCache.invalidate(key);
+              throw error;
+            }
+            try {
+              if (await serveCachedPdf(req, res, pdfCache, key, source, opened.handle, opened.stat, read.isCurrent, filename)) return;
+            } finally { await opened.handle.close(); }
+          } finally { read.close(); }
+        }
+        res.status(503).end();
+      } catch (error) {
+        if (res.headersSent || res.destroyed) return;
+        if (error instanceof PdfPageEditError) {
+          if (revision !== undefined) res.status(error.code === 'conflict' ? 409 : 404).json({ code: error.code });
+          else res.status(404).json({ error: 'File not found.' });
+        } else fail(res, error, 500);
+      }
+      return;
+    }
     let filePath = requestedPath;
     if (fileOperations) {
       try { filePath = await fileOperations.readablePath({ folder, filename }); }
@@ -535,6 +576,7 @@ export function createFoldersRouter(
         await mutateFiles(async () => {
           await pageEdits?.ready({ folder, filename });
           await filesystem.deleteFile(folder, filename);
+          await pdfCache?.invalidate(filesystem.getFilePath(folder, filename));
           await metadataMutation?.purgeFile(folder, filename);
           if (await covers?.remove(folder, filename).catch(() => false)) notifyChange?.('covers-changed');
         });
@@ -569,6 +611,7 @@ export function createFoldersRouter(
       } else {
         await mutateFiles(async () => {
           await filesystem.moveFile(fromFolder, toFolder, name);
+          pdfCache?.relocate(filesystem.getFilePath(fromFolder, name), filesystem.getFilePath(toFolder, name));
           if (await covers?.move({ folder: fromFolder, filename: name }, { folder: toFolder, filename: name }).catch(() => false)) {
             notifyChange?.('covers-changed');
           }

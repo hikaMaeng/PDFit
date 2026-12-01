@@ -40,6 +40,16 @@
 
 AI server records accept `botContextTokens` on create and update. An integer from 16,384 to 2,097,152 sets the Bot window for that record. `null` returns to automatic chunking. See [Bot context preparation](../../../packages/pdfit/docs/book-bot.md#answer-context).
 
+## Local PDF cache
+
+The Free container keeps two full PDFs in memory and twenty on disk, in order of last read. The byte limits are 256 MiB and 8 GiB. Active reads and temporary copies count toward the limits. The first request streams the requested bytes from the library while one background copy runs. Files above a tier's limit skip that tier. The response header `X-Pdfit-Cache` reports `miss`, `disk` or `memory` for a PDF body.
+
+The disk cache lives at `/var/cache/pdfit/pdf-files` in the container's writable layer. The [entrypoint](../docker/entrypoint.sh) empties it at startup. A cache hit still checks the original file's identity and timestamps on SMB. Range responses, downloads and the page-edit revision check use the original's metadata.
+
+App renames move the cache entry to the new path. If SMB reports a different file identity after a move, the cache verifies the contents once. Accepted deletes evict both copies and return `404` while the file worker finishes. Uploads and page edits evict the previous bytes. A successful library scan evicts changed or missing originals and can reuse a renamed entry when the scan identifies the same file. Changes made directly on SMB take effect when the server detects them.
+
+[Cache service](../../../packages/pdfit/src/server/services/pdfFileCache.ts#createPdfFileCache) · [PDF response](../../../packages/pdfit/src/server/routes/cachedPdf.ts#serveCachedPdf) · [Library sync](../../../packages/pdfit/src/server/services/watcher.ts#refreshIndex)
+
 ## Page edit behavior
 
 | Operation | Saved data |

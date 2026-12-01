@@ -24,6 +24,7 @@ export interface PdfitServerOptions {
   viewerIndexFile?: string;
   viewerBasePath?: string;
   maxUploadBytes?: number;
+  pdfCacheRoot?: string;
   suggestBookTags?: import('../services/tagSuggestion.js').BookTagSuggestionProvider;
   /** Local runtime only: periodic background jobs such as thumbnail generation. */
   backgroundTasks?: PdfitBackgroundTaskOptions;
@@ -82,6 +83,7 @@ export function createPdfitServer(options: PdfitServerOptions): Express {
       booksRootName,
       watcherEnabled,
       maxUploadBytes: options.maxUploadBytes,
+      pdfCacheRoot: options.pdfCacheRoot,
       suggestBookTags: options.suggestBookTags,
       backgroundTasks: options.backgroundTasks,
       bookBot: options.bookBot,

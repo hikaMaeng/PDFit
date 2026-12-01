@@ -19,7 +19,8 @@ function sourceOf(stat: BigIntStats): PageEditSource {
 }
 
 export function createPageEditCoordinator(filesystem: FilesystemService, journal: PageEditJournal,
-  ocr: () => OcrService | undefined, changed: (event: PdfPageEditEvent) => void) {
+  ocr: () => OcrService | undefined, changed: (event: PdfPageEditEvent) => void,
+  invalidatePdf?: (path: string) => Promise<void>) {
   const tails = new Map<string, Promise<unknown>>();
   const { volume } = filesystem;
   const file = ({ folder, filename }: PageEditBook) => filesystem.getFilePath(folder, filename);
@@ -34,6 +35,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
   }
 
   async function finish(entry: PageEditJournalEntry, current: PageEditSource) {
+    await invalidatePdf?.(file(entry.book));
     await ocr()?.remapPageEdit(entry.book, entry.previous, current, entry.change);
     await journal.complete(entry, current);
     await ocr()?.publishPageEdit(entry.book, current).catch((error) => console.warn('[page-edit] Could not prune old OCR files:', error));
@@ -97,6 +99,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     async save(book: PageEditBook, revision: string, bytes: Uint8Array, change: PdfPageEditChange, viewerHost?: string) {
       return serial(book, async () => {
         await recover(book);
+        await invalidatePdf?.(file(book));
         return replaceLocalPdf(volume, file(book), revision, bytes, async (original, staged, publish) => {
           const commit = async () => {
             const entry = { book, previous: sourceOf(original), change, staged, digest: digest(bytes), viewerHost };

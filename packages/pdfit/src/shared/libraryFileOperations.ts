@@ -20,6 +20,7 @@ export type LibraryFileOperationResult =
 
 export interface LibraryFileOperationStore {
   list(): Promise<LibraryFileOperation[]>;
+  findForRead?(ref: LibraryFileRef): Promise<LibraryFileOperation | undefined>;
   findDestination(ref: LibraryFileRef): Promise<LibraryFileOperation | undefined>;
   enqueue(source: LibraryFileRef, destination: LibraryFileRef | null): Promise<{ operation: LibraryFileOperation | null; file?: RenamedPdf }>;
   finish(operation: LibraryFileOperation, outcome: LibraryFileOperationResult): Promise<void>;

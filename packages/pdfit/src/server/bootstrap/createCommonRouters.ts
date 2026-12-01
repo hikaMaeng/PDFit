@@ -19,6 +19,7 @@ import { createAnnotationsRouter } from '../api/annotations/index.js';
 import { createBookCommentsRouter } from '../routes/bookComments.js';
 import { BOOK_COMMENTS_PATH } from '../../common/protocol/book-comments/index.js';
 import { createFilesystemService } from '../services/filesystem.js';
+import { createPdfFileCache } from '../services/pdfFileCache.js';
 import { createWatcher } from '../services/watcher.js';
 import { createLibraryFileOperations, type LibraryFileOperations } from '../services/libraryFileOperations.js';
 import express from 'express';
@@ -114,6 +115,7 @@ export function createPdfitCommonRouterAssembly(options: {
   booksRootName?: string;
   watcherEnabled?: boolean;
   maxUploadBytes?: number;
+  pdfCacheRoot?: string;
   suggestBookTags?: BookTagSuggestionProvider;
   backgroundTasks?: PdfitBackgroundTaskOptions;
   bookBot?: BookBotOptions;
@@ -123,6 +125,7 @@ export function createPdfitCommonRouterAssembly(options: {
   const bookmarkAssetRoot = path.resolve(options.bookmarkAssetRoot ?? path.resolve(options.booksRoot, '..', 'bookmarks'));
   const legacyBookmarkAssetRoot = path.resolve(options.booksRoot, '..', '..', 'bookmarks');
 
+  const pdfCache = options.pdfCacheRoot ? createPdfFileCache(options.pdfCacheRoot, filesystem.volume) : undefined;
   const watcher = createWatcher({
     booksRoot: options.booksRoot,
     rootFolderName: filesystem.rootFolderName,
@@ -130,6 +133,7 @@ export function createPdfitCommonRouterAssembly(options: {
     metadataStore: options.metadataStore,
     watchDirectories: options.watcherEnabled,
     volume: filesystem.volume,
+    pdfCache,
   });
 
   if (options.watcherEnabled ?? true) {
@@ -149,7 +153,7 @@ export function createPdfitCommonRouterAssembly(options: {
     watcher.bus.emit('page-edited', event);
     watcher.bus.emit('change', 'folders-changed');
     watcher.bus.emit('change', 'bookmarks-changed');
-  });
+  }, pdfCache?.invalidate);
   if (options.backgroundTasks) {
     const background = options.backgroundTasks;
     const scheduler = createPdfitTaskScheduler(background);
@@ -165,7 +169,7 @@ export function createPdfitCommonRouterAssembly(options: {
     covers = createCoverOverrideStore(path.join(background.thumbnailRoot, 'covers'));
     const store = options.metadataStore;
     if (store.libraryFileOperations) {
-      fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler, covers);
+      fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler, covers, pdfCache);
     }
     const resolveSourcePath = async (folder: string, filename: string) => {
       try {
@@ -245,6 +249,7 @@ export function createPdfitCommonRouterAssembly(options: {
         fileOperations,
         options.metadataStore.listRecentBooks?.bind(options.metadataStore),
         pageEdits,
+        pdfCache,
       ) },
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,

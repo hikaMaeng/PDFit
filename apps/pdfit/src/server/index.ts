@@ -94,6 +94,7 @@ const suggestBookTags = createTagSuggestionProviderFromEnvironment(process.env, 
 const app = createPdfitServer({
   metadataStore,
   booksRoot,
+  pdfCacheRoot: process.env.PDFIT_PDF_CACHE_ROOT,
   bookmarkAssetRoot: bookmarksRoot,
   booksRootName,
   staticDir: path.resolve(__dirname, '..'),
