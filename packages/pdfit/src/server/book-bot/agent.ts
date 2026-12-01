@@ -1,5 +1,5 @@
 import type { BookBotBook, BookBotProgress } from '../../common/protocol/book-bot/index.js';
-import { BOOK_BOT_TOOL_LIMIT, bookBotToolName, type BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
+import { BOOK_BOT_TOOL_LIMIT, bookBotToolName, type BookBotToolActivity, type BookBotToolName } from '../../common/protocol/book-bot/toolActivity.js';
 import { isBookCommentReferencePage } from '../../common/protocol/book-comments/index.js';
 import type { AiChatCompletion, AiChatToolCall } from '../services/aiModelRequest.js';
 import { assertBookBotAnswerText, bookBotCitationMarkdown, hasBookBotControlText, normalizeBookBotOtherCitations, type BookBotOtherCitation } from './answerText.js';
@@ -37,7 +37,10 @@ type AgentOptions = {
   onDelta?: (text: string) => void;
   onProgress?: (value: BookBotProgress) => void;
   onToolActivity?: (value: BookBotToolActivity) => void;
+  onToolFailure?: BookBotToolFailureReporter;
 };
+
+export type BookBotToolFailureReporter = (step: number, name: BookBotToolName, reason: string) => void;
 
 function argumentsFor(call: AiChatToolCall): Record<string, unknown> | null {
   try {
@@ -62,16 +65,20 @@ function sameBook(left: BookBotBook, right: BookBotBook) {
 }
 
 function toolOutcome(payload: Record<string, unknown>): Pick<Extract<BookBotToolActivity, { resultCount?: number }>, 'status' | 'resultCount'> {
-  if ('error' in payload || payload.retrievalStatus === 'unavailable' || payload.retrievalStatus === 'unconfigured') return { status: 'failed' };
+  if ('error' in payload) return { status: 'failed' };
   if (payload.status === 'ready_for_reader_to_apply') return { status: 'prepared' };
   if (payload.status === 'no_saved_ocr' || payload.status === 'no_saved_index') return { status: 'empty' };
   const items = [payload.matches, payload.books, payload.clips, payload.entries].find(Array.isArray);
   const limited = (typeof payload.omittedMatches === 'number' && payload.omittedMatches > 0) ||
     (typeof payload.omittedBooks === 'number' && payload.omittedBooks > 0);
+  // The shared retrieval status also describes background index work. Matches can still be usable.
+  if (!limited && !items?.length && (payload.retrievalStatus === 'unavailable' || payload.retrievalStatus === 'unconfigured')) {
+    return { status: 'failed' };
+  }
   return { status: limited ? 'limited' : items?.length === 0 ? 'empty' : 'done', ...(items && { resultCount: items.length }) };
 }
 
-export async function runBookAgent({ messages, book, store, searchBook, libraryTools, complete, fits, countMaterial, onDelta, onProgress, onToolActivity }: AgentOptions) {
+export async function runBookAgent({ messages, book, store, searchBook, libraryTools, complete, fits, countMaterial, onDelta, onProgress, onToolActivity, onToolFailure }: AgentOptions) {
   const pages = new Map<number, BookBotHistoryPage>();
   const otherCitations = new Map<string, BookBotOtherCitation>();
   let remaining = BOOK_BOT_TOOL_LIMIT;
@@ -107,11 +114,14 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
       const activity = { step: BOOK_BOT_TOOL_LIMIT - remaining, name: bookBotToolName(name),
         ...(isBookCommentReferencePage(args?.page) && { page: args.page }) };
       let outcome: ReturnType<typeof toolOutcome> = { status: 'limited' };
+      let failureReason = 'tool_error';
       const write = (payload: Record<string, unknown>) => {
         const previous = result.content;
         result.content = JSON.stringify(payload);
         if (fits(messages)) {
           outcome = toolOutcome(payload);
+          const reason = payload.error ?? payload.retrievalStatus;
+          if (outcome.status === 'failed' && typeof reason === 'string') failureReason = reason;
           return true;
         }
         result.content = previous;
@@ -191,6 +201,7 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
         outcome = { status: 'failed' };
         throw error;
       } finally {
+        if (outcome.status === 'failed') onToolFailure?.(activity.step, activity.name, failureReason);
         onToolActivity?.({ ...activity, ...outcome });
       }
     }

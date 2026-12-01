@@ -191,6 +191,7 @@ function bookBotReference(messages) {
 
 test('Bot vector evidence uses the current book and skips legacy page loading', async () => {
   const phases = [];
+  const activities = [];
   const calls = [];
   const visible = [];
   const turns = [{ id: 'old', question: 'Summarize chapter four', answer: 'Earlier answer',
@@ -205,12 +206,14 @@ test('Bot vector evidence uses the current book and skips legacy page loading', 
       assert.equal(query, 'section design and dependencies');
       progress('queued');
       progress('running');
-      return { status: 'indexing', hits: [
+      return { status: 'unavailable', hits: [
         { ...book, id: 'match', scope: 'page-ocr', page: 169, snippet: 'Current match' },
         { ...book, folder: 'Foreign', id: 'wrong', scope: 'page-ocr', page: 169, snippet: 'Foreign match' },
       ] };
     },
     onProgress: ({ phase }) => phases.push(phase),
+    onToolActivity: (activity) => activities.push(activity),
+    onToolFailure: () => assert.fail('matches are available even though the index has failed work'),
     onAnswerDelta: (text) => visible.push(text),
     request: async (_url, init) => {
       const { messages, tools, tool_choice } = JSON.parse(init.body);
@@ -221,7 +224,7 @@ test('Bot vector evidence uses the current book and skips legacy page loading', 
       assert.deepEqual(tools.map(({ function: fn }) => fn.name), ['search_current_book', 'list_related_books', 'search_library_book']);
       assert.equal(tool_choice, 'auto');
       if (calls.length === 1) return toolReply('search_current_book', { query: 'section design and dependencies' });
-      assert.deepEqual(JSON.parse(messages.at(-1).content), { retrievalStatus: 'indexing', omittedMatches: 0,
+      assert.deepEqual(JSON.parse(messages.at(-1).content), { retrievalStatus: 'unavailable', omittedMatches: 0,
         matches: [{ scope: 'page-ocr', page: 169, text: 'Current match' }] });
       assert.equal(messages[2].tool_calls[0].function.arguments, '{"query":"section design and dependencies"}');
       assert.equal(messages.at(-1).tool_call_id, 'call_1');
@@ -231,6 +234,10 @@ test('Bot vector evidence uses the current book and skips legacy page loading', 
   });
   assert.equal(calls.length, 2);
   assert.deepEqual(phases, ['generating', 'queued', 'loadingPages', 'generating']);
+  assert.deepEqual(activities, [
+    { name: 'search_current_book', step: 1, status: 'running' },
+    { name: 'search_current_book', step: 1, status: 'done', resultCount: 1 },
+  ]);
   assert.deepEqual(visible, ['The evidence explains it.']);
   assert.deepEqual(result.outlineKeys, []);
   assert.deepEqual(result.addedPages.map(({ page }) => page), [169]);
@@ -239,10 +246,12 @@ test('Bot vector evidence uses the current book and skips legacy page loading', 
 test('an unavailable or empty vector index does not trigger an outline lookup', async () => {
   for (const status of ['unconfigured', 'indexing', 'unavailable', 'ready']) {
     let calls = 0;
+    const failures = [];
     await answerBookQuestion({
       model: { baseUrl: 'http://vector.test/v1', model: 'fixture' },
       book: botBook, source: { title: 'Fixture', outline: botOutline }, question: 'Explain chapter four',
       store: {}, turns: [], historySummary: null, searchBook: async () => ({ status, hits: [] }),
+      onToolFailure: (...failure) => failures.push(failure),
       request: async (_url, init) => {
         const { messages } = JSON.parse(init.body);
         if (++calls === 1) return toolReply('search_current_book', { query: 'chapter four design' });
@@ -252,7 +261,29 @@ test('an unavailable or empty vector index does not trigger an outline lookup', 
       },
     });
     assert.equal(calls, 2);
+    assert.deepEqual(failures, status === 'unconfigured' || status === 'unavailable' ? [[1, 'search_current_book', status]] : []);
   }
+});
+
+test('an interrupted model stream after a tool call ends the turn without another request', async () => {
+  let modelCalls = 0;
+  let toolCalls = 0;
+  const visible = [];
+  await assert.rejects(answerBookQuestion({
+    model: { baseUrl: 'http://interrupted-bot.test/v1', model: 'fixture' },
+    book: botBook, source: { title: 'Fixture', outline: botOutline }, question: 'Explain chapter four',
+    store: {}, turns: [], historySummary: null,
+    searchBook: async () => { toolCalls += 1; return { status: 'ready', hits: [] }; },
+    request: async () => {
+      if (++modelCalls === 1) return toolReply('search_current_book', { query: 'chapter four' });
+      assert.equal(modelCalls, 2);
+      return new Response(delta('Interrupted partial reply'), { headers: { 'content-type': 'text/event-stream' } });
+    },
+    onAnswerDelta: (text) => visible.push(text),
+  }), { code: 'STREAM_INTERRUPTED' });
+  assert.equal(modelCalls, 2);
+  assert.equal(toolCalls, 1);
+  assert.deepEqual(visible, []);
 });
 
 test('a queued embedding starts its deadline when the shared worker takes it', async (t) => {

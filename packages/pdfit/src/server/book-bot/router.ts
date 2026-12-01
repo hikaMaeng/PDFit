@@ -5,6 +5,7 @@ import {
 } from '../../common/protocol/book-bot/index.js';
 import { answerBookQuestion } from './answer.js';
 import { openEventStream } from '../services/eventStream.js';
+import { AiModelRequestError } from '../services/aiModelRequest.js';
 import { hasBookBotControlText } from './answerText.js';
 import type { BookBotModelConfig, BookBotStore, BookBotStoredSession, BookBotStoredTurn, BookBotVectorSearch } from './types.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
@@ -169,9 +170,13 @@ export function createBookBotRouter(options: BookBotOptions): Router {
           if (event.status !== 'running') tools.push(event);
           if (progressVersion === BOOK_BOT_PROGRESS_VERSION) stream?.write({ type: 'tool', ...event });
         },
+        onToolFailure: (step, tool, reason) => console.warn('[book-bot] tool failed:', { turnId, step, tool, reason }),
       }).catch((error: unknown) => {
-        console.warn('[book-bot] generation failed:', error instanceof Error ? error.name : 'unknown',
-          error instanceof Error && 'code' in error ? error.code : '');
+        console.warn('[book-bot] generation failed:', {
+          turnId, name: error instanceof Error ? error.name : 'unknown',
+          code: error instanceof Error && 'code' in error ? error.code : undefined,
+          ...(error instanceof AiModelRequestError && { backend: error.backend, httpStatus: error.httpStatus }),
+        });
         return null;
       });
       if (!result) { fail(502); return; }

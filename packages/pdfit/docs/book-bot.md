@@ -28,7 +28,7 @@ The model may answer directly or return structured tool calls. The server append
 
 The [agent](../src/server/book-bot/agent.ts#runBookAgent) reports each call as it starts and finishes, independently of the final answer. The [Tool calls section](../src/front/components/book-bot/BookBotToolActivity.tsx#BookBotToolActivity) opens during execution and can be collapsed at any time. Saved replies open with the section collapsed. An explicit choice during a live turn carries forward until the chat is reloaded. Replies without calls have no section.
 
-The section shows registered tool names, states, and page numbers or result counts when available. The saved record contains these fields. An edit tool can report **Ready to apply** before any source data changes.
+The section shows registered tool names, states, and page numbers or result counts when available. The saved record contains these fields. A search with matches shows its result count even if background indexing has failed work. A search with no matches and an unavailable index is marked failed. An edit tool can report **Ready to apply** before any source data changes. [Tool outcome](../src/server/book-bot/agent.ts#toolOutcome)
 
 Set **Bot context limit (tokens)** on the LLM server to the available model window. Bot [counts Qwen3.6 and ToolSpace 35B A3B tokens locally](../src/server/book-bot/promptTokens.ts#bookBotPromptTokenCounter). Other models use a byte estimate. The default window is 16,384 tokens. The answer reserves 4,096 output tokens and 128 tokens for chat-template differences. When the matches exceed the space left for evidence, Bot sends the best-ranked matches that fit and reports the omitted count.
 
@@ -78,7 +78,7 @@ Send `Accept: text/event-stream` to receive `delta` frames for answer text and a
 
 Each model call within the turn enters the [shared AI queue](api.md#ai-model-requests) with the same priority as automatic tagging. The viewer shows `queued` while the call waits and resumes the active phase when the worker takes it. All model rounds share a worker-time deadline. Each foreground embedding call uses the embedding queue and starts its own timeout when dispatched.
 
-The [router](../src/server/book-bot/router.ts#createBookBotRouter) returns 409 for a stale revision or a concurrent turn and 503 for missing LLM configuration before opening the stream. An interrupted or incomplete reply or a reply containing raw model tool syntax reports 502. Retrying a valid completed turn ID returns the saved turn without generating it again.
+The [router](../src/server/book-bot/router.ts#createBookBotRouter) returns 409 for a stale revision or a concurrent turn and 503 for missing LLM configuration before opening the stream. An interrupted or incomplete reply or a reply containing raw model tool syntax ends the turn with 502. Logs include the turn ID and tool failure reason or model error code. Retrying a valid completed turn ID returns the saved turn without generating it again.
 
 ## Storage
 
