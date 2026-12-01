@@ -24,8 +24,6 @@ export const RSC = {
   autoTagDescription: 'homeAutoTagDescription',
   scanTitle: 'homeScanTitle',
   scanDescription: 'homeScanDescription',
-  translateTitle: 'homeTranslateTitle',
-  translateDescription: 'homeTranslateDescription',
   aiSettings: 'homeAiSettings',
   readingTitle: 'homeReadingTitle',
   viewerTitle: 'homeViewerTitle',

@@ -12,6 +12,7 @@
 
 * `/health` — runtime health
 * `/api/folders`, `/api/tags`, `/api/progress`, `/api/viewer-state`, `/api/events` — shared library APIs
+* `POST /api/folders` takes `{ name }` and returns the new folder with its saved name and zero PDFs. It trims whitespace and substitutes underscores for `? % * : | " < >` characters. Empty names, dot segments, path separators, and control characters in the trimmed name return `400`. Once the directory exists, `GET /api/folders` includes it and `/api/events` emits `folders-changed`.
 * `GET /api/folders/recent-books` returns up to 30 indexed book records with tags and ISO 8601 `registeredAt`, newest first. The [catalog query](../../../packages/pdfit/src/server/postgres/index.ts#listRecentBooks) breaks registration-time ties by folder and filename.
 * `PATCH /api/folders/files/rename` and `/api/book-comments` — rename a PDF or manage its posts. [Shared API contract](../../../packages/pdfit/docs/api.md#book-file-actions-and-comments)
 * `POST /api/folders/:name/files` receives multipart PDFs. Each completed file is moved into the library, and the upload succeeds after its records are committed to PostgreSQL. The response contains `name`, `size`, and `modifiedAt`. The commit emits `folders-changed` and `tags-changed` on `/api/events`. See [index commit and scan](../../../packages/pdfit/src/server/services/watcher.ts).
@@ -35,7 +36,7 @@
 * `GET /api/ocr/scan`, `POST /api/ocr/scan`, `POST /api/ocr/scan/cancel`, `GET /api/ocr/scan/pages` — [local document scan](../../../packages/pdfit/docs/api.md#document-scan)
 * `POST /api/bookmarks/:id/ocr` — read a clip's text again; clips are read automatically after they are saved (contract in `packages/pdfit/docs/api.md`, "OCR")
 * `/api/settings/ai-servers` — AI server CRUD. `ocrConcurrency` is an optional positive PostgreSQL integer on create or update. List responses include the configured value. Existing entries and creates that omit it use 1.
-* `POST /api/settings/translations` returns validated display-name translations as JSON. It uses the default LLM and the deadline of its AI server.
+* `POST /api/settings/translations` translates texts explicitly submitted to the endpoint. It uses the default LLM and the deadline of its AI server.
 
 AI server records accept `botContextTokens` on create and update. An integer from 16,384 to 2,097,152 sets the Bot window for that record. `null` returns to automatic chunking. See [Bot context preparation](../../../packages/pdfit/docs/book-bot.md#answer-context).
 

@@ -655,12 +655,14 @@ async function timedCacheMutation(operation: string, action: (scope: string) => 
 }
 
 /** Adds or replaces one folder without invalidating the hydrated metadata database. */
-export async function upsertCachedFolder(folder: FolderInfo): Promise<void> {
+export async function upsertCachedFolder(folder: FolderInfo, replaceId?: string): Promise<void> {
   if (!folder.driveFolderId) return;
   const driveFolderId = folder.driveFolderId;
   await timedCacheMutation('folder.upsert', async (scope) => mutateStores(scope, ['folders'], async (transaction) => {
     const timestamp = new Date().toISOString();
-    transaction.objectStore('folders').put({
+    const store = transaction.objectStore('folders');
+    if (replaceId && replaceId !== driveFolderId) store.delete(replaceId);
+    store.put({
       driveFolderId,
       parentFolderId: folder.parentFolderId ?? 'root',
       name: folder.name,

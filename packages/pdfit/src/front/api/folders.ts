@@ -1,4 +1,8 @@
 import { uiText } from '../i18n/uiText.js';
+import { pdfitMessage } from '../i18n/messages.js';
+import { normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
+import { createBrowserUuid } from '../browserUuid.js';
+import { pdfitLanguagePreferenceModel } from '../model/languagePreference.js';
 import type { RecentBookRecord } from '../../shared/index.js';
 export interface FolderInfo {
   name: string;
@@ -154,20 +158,22 @@ function retryMutation(action: () => Promise<unknown>): void {
   void action().catch(() => undefined);
 }
 
-async function createFolderOptimistically(name: string): Promise<FolderInfo> {
+async function createFolderOptimistically(input: string): Promise<FolderInfo> {
+  const name = normalizeNewFolderName(input);
+  if (!name) throw new Error(pdfitMessage(pdfitLanguagePreferenceModel.language, 'folderNameInvalid'));
+  const create = () => request<FolderInfo>('/folders', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+  });
   // The local runtime has no hydrated Drive metadata cache. In that mode the
   // server response is the source of truth, so navigation must wait until the
   // filesystem mutation succeeds. See docs/architecture.md.
-  if ((await listCachedFolders()) === null) {
-    return request<FolderInfo>('/folders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-  }
+  const folders = await listCachedFolders();
+  if (!folders) return create();
+  if (folders.some((folder) => folder.name === name)) throw new Error(uiText('이미 사용 중인 폴더 이름입니다.'));
 
   const timestamp = new Date().toISOString();
-  const optimistic: FolderInfo = { name, pdfCount: 0, createdAt: timestamp, isRoot: false, color: '#3b82f6', driveFolderId: `pending-folder-${crypto.randomUUID()}`, parentFolderId: 'root' };
+  const optimisticId = `pending-folder-${createBrowserUuid()}`;
+  const optimistic: FolderInfo = { name, pdfCount: 0, createdAt: timestamp, isRoot: false, color: '#3b82f6', driveFolderId: optimisticId, parentFolderId: 'root' };
   const timing = beginMutationPerformance('folder.create');
   await upsertCachedFolder(optimistic);
   timing.mark('indexeddb');
@@ -177,14 +183,13 @@ async function createFolderOptimistically(name: string): Promise<FolderInfo> {
   runInBackground('Creating folder', async () => {
     timing.mark('request-start');
     try {
-      const saved = await request<FolderInfo>('/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      const saved = await create();
       timing.mark('server-response');
-      await deleteCachedFolder(optimistic.driveFolderId!);
-      await upsertCachedFolder(saved);
+      await upsertCachedFolder(saved, optimisticId);
       notifyFoldersChanged();
       timing.mark('sync-complete');
     } catch (error) {
-      await deleteCachedFolder(optimistic.driveFolderId!).catch(() => undefined);
+      await deleteCachedFolder(optimisticId).catch(() => undefined);
       notifyFoldersChanged();
       timing.mark('failed');
       throw error;

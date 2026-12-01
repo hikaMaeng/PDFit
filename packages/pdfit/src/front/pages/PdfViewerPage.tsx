@@ -19,7 +19,7 @@ import { getViewerNavigationModel } from '../model/viewerNavigationModel.js';
 import { subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
 import { createBookmarkOptimistically, deleteBookmarkOptimistically, updateBookmarkOptimistically } from '../model/optimisticBookmarks.js';
 import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow } from '../viewer/openViewer.js';
-import { usePdfitI18n, useTranslatedDisplayText } from '../i18n/usePdfitI18n';
+import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import PageOcrDialog from '../components/PageOcrDialog.js';
 import { PageOcrToolbarButton, ViewerDocumentActions, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
@@ -49,10 +49,6 @@ import { localPageRevision } from '../api/pageRevision.js';
 
 const noSubscription = () => () => undefined;
 const noRevision = () => null;
-
-function DisplayFolderName({ value }: { value: string }) {
-  return <>{useTranslatedDisplayText(value)}</>;
-}
 
 function decodeRouteParam(value: string | undefined): string {
   let decoded = value ?? '';
@@ -423,11 +419,11 @@ export default function PdfViewerPage() {
 
           <FolderOpenIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
           <Typography
-            variant="caption" color="text.secondary"
+            variant="caption" color="text.secondary" translate="no"
             sx={{ cursor: 'pointer', '&:hover': { color: 'primary.main' } }}
             onClick={returnToFolder}
           >
-            <DisplayFolderName value={folderName} />
+            {folderName}
           </Typography>
           <Typography variant="caption" color="text.disabled">/</Typography>
           <Typography variant="body2" fontWeight={600} noWrap translate="no" sx={{ minWidth: 0, maxWidth: { xs: '34vw', md: '42vw' } }}>

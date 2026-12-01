@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import multer from 'multer';
 import { Router, type Request, type Response } from 'express';
 import { DestinationFileExistsError, sanitizeName, UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
+import { normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
 import { FILE_RENAME_PATH, parseRenamePdfRequest } from '../../common/protocol/file-rename/index.js';
 import { LibraryOfflineError } from '../services/libraryVolume.js';
 import { LibraryFileOperationError, type LibraryFileOperations } from '../services/libraryFileOperations.js';
@@ -95,24 +96,34 @@ export function createFoldersRouter(
   // Folder names last seen on disk. Key: folder name; scope: this router (one library root);
   // bound: the number of directories directly under the root; replaced wholesale on every
   // successful read and kept as is while the volume is unreachable.
-  let diskFolders: string[] = [];
-  let diskFoldersReading = false;
+  let diskFolders = new Set<string>();
+  let diskFolderChanges: Map<string, boolean> | undefined;
   let diskFoldersCheckedAt = 0;
-  let diskFoldersRevision = 0;
   const DISK_FOLDERS_MIN_INTERVAL_MS = 30_000;
+
+  // Keep confirmed mutations visible even if an older disk read is still running.
+  function setDiskFolder(name: string, present: boolean): void {
+    if (present) diskFolders.add(name);
+    else diskFolders.delete(name);
+    diskFolderChanges?.set(name, present);
+  }
+
   function refreshDiskFolders(): void {
-    if (diskFoldersReading || Date.now() - diskFoldersCheckedAt < DISK_FOLDERS_MIN_INTERVAL_MS) return;
-    diskFoldersReading = true;
+    if (diskFolderChanges || Date.now() - diskFoldersCheckedAt < DISK_FOLDERS_MIN_INTERVAL_MS) return;
+    const changes = new Map<string, boolean>();
+    diskFolderChanges = changes;
     diskFoldersCheckedAt = Date.now();
-    const revision = diskFoldersRevision;
     // The in-flight flag follows the real read, not the timeout, so a hung mount
     // holds at most one worker thread instead of one per attempt.
     const read = filesystem.listChildFolderNames();
     read.then((names) => {
-      if (revision === diskFoldersRevision) diskFolders = names;
-      else diskFoldersCheckedAt = 0;
+      diskFolders = new Set(names);
+      for (const [name, present] of changes) {
+        if (present) diskFolders.add(name);
+        else diskFolders.delete(name);
+      }
     }, () => { /* volume unreachable: keep the last known list */ })
-      .finally(() => { diskFoldersReading = false; });
+      .finally(() => { diskFolderChanges = undefined; });
   }
 
   /** A volume that is down is 503 (retry later); everything else keeps its own status. */
@@ -227,19 +238,17 @@ export function createFoldersRouter(
   });
 
   router.post('/', async (req: Request, res: Response) => {
-    const { name } = req.body as { name?: string };
-    if (!name?.trim()) {
-      res.status(400).json({ error: 'Folder name is required.' });
+    const name = normalizeNewFolderName(req.body?.name);
+    if (!name) {
+      res.status(400).json({ error: 'Invalid folder name.' });
       return;
     }
 
     try {
-      const safeName = sanitizeName(name.trim());
-      await filesystem.createFolder(safeName);
-      diskFoldersRevision += 1;
-      diskFolders = [...new Set([...diskFolders, safeName])];
+      await filesystem.createFolder(name);
+      setDiskFolder(name, true);
       notifyChange?.('folders-changed');
-      res.json({ name: safeName });
+      res.json({ name, pdfCount: 0, createdAt: new Date().toISOString(), isRoot: false, color: '#3b82f6' });
     } catch (error) {
       fail(res, error);
     }
@@ -279,8 +288,8 @@ export function createFoldersRouter(
           if (moved.length) notifyChange?.('covers-changed');
         }
       }));
-      diskFoldersRevision += 1;
-      diskFolders = [...new Set([...diskFolders.filter((name) => name !== folder), safeName])];
+      setDiskFolder(folder, false);
+      setDiskFolder(safeName, true);
       notifyChange?.('folders-changed');
       notifyChange?.('tags-changed');
       notifyChange?.('favorites-changed');
@@ -297,6 +306,7 @@ export function createFoldersRouter(
         await pageEdits?.readyFolder(folder);
         const records = (await covers?.list())?.filter((record) => record.folder === folder) ?? [];
         await filesystem.deleteFolder(folder);
+        setDiskFolder(folder, false);
         await metadataMutation?.purgeFolder(folder);
         try {
           for (const { filename } of records) await covers?.remove(folder, filename);
@@ -304,8 +314,6 @@ export function createFoldersRouter(
           if (records.length) notifyChange?.('covers-changed');
         }
       }));
-      diskFoldersRevision += 1;
-      diskFolders = diskFolders.filter((name) => name !== folder);
       notifyChange?.('folders-changed');
       notifyChange?.('tags-changed');
       notifyChange?.('favorites-changed');

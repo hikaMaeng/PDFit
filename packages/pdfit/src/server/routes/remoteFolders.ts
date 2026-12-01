@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import multer from 'multer';
 import { Router, raw, type Request, type RequestHandler, type Response } from 'express';
 import { DestinationFileExistsError, sanitizeName } from '../services/filesystem.js';
+import { normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
 import { FILE_RENAME_PATH, parseRenamePdfRequest, type RenamePdfRequest, type RenamedPdf } from '../../common/protocol/file-rename/index.js';
 import type { FolderInfo, PdfInfo } from '../services/types.js';
 
@@ -149,8 +150,8 @@ export function createPdfitRemoteFoldersRouter(
     catch (error) { sendError(res, 502, 'Library refresh failed.', error); }
   });
   router.post('/', async (req, res) => {
-    const name = sanitizeName(String(req.body?.name ?? '').trim());
-    if (!name) { res.status(400).json({ error: 'Folder name is required.' }); return; }
+    const name = normalizeNewFolderName(req.body?.name);
+    if (!name) { res.status(400).json({ error: 'Invalid folder name.' }); return; }
     try { res.json(await adapter.createFolder(req, name)); }
     catch (error) { sendError(res, 400, 'Folder could not be created.', error); }
   });

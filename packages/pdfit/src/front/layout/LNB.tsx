@@ -76,7 +76,7 @@ import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import { TAG_INDEX_PATH } from '../model/tagIndex.js';
 import { TAG_SUMMARY_OPTIMISTIC_EVENT, type TagSummaryOptimisticDetail } from '../model/tagSummaryEvents.js';
 import { subscribeTagDetailsChanges, tagNameFromPath, tagPath } from '../model/tagDetailsEvents.js';
-import { usePdfitI18n, useTranslatedDisplayText } from '../i18n/usePdfitI18n.js';
+import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { RSC } from './resource.js';
 import { pdfitAppearancePreferenceModel } from '../model/appearancePreference.js';
 import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
@@ -114,10 +114,6 @@ function writeCollapsedTagFolders(ids: Set<string>): void {
 
 const noopSubscribe = (_listener: () => void) => () => undefined;
 const zeroVersion = () => 0;
-
-function DisplayName({ value }: { value: string }) {
-  return <>{useTranslatedDisplayText(value)}</>;
-}
 
 function SidebarSearch({ query, contentSearch, onSubmit, sidebarDivider, sidebarHover, sidebarTextSecondary, selectedAccent }: {
   query: string | null;
@@ -261,7 +257,7 @@ function SidebarNameDialog({ title, label, submitLabel, pendingLabel, fallbackEr
       <TextField autoFocus fullWidth data-testid={inputTestId} label={label} value={value} disabled={pending}
         onChange={(event) => { setValue(event.target.value); setError(null); }}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void submit(); }}
-        error={Boolean(error)} helperText={error ?? ''} inputProps={{ maxLength }} sx={{ mt: 1 }} />
+        error={Boolean(error)} helperText={error ?? ''} inputProps={{ maxLength, translate: 'no' }} sx={{ mt: 1 }} />
     </DialogContent>
     <DialogActions>
       <Button onClick={onClose} disabled={pending}>{t('cancel')}</Button>
@@ -307,6 +303,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const folderHover = useRef<{ id: string; timer: number }>();
 
   const [folders, setFolders] = useState<FolderInfo[]>([]);
+  const foldersRequest = useRef(0);
   const [tags, setTags] = useState<TagSummary[]>([]);
   const tagsRequest = useRef(0);
   const [editTag, setEditTag] = useState<(TagSummary & { id: string }) | null>(null);
@@ -369,11 +366,14 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   );
 
   const loadFolders = useCallback(async () => {
+    const request = ++foldersRequest.current;
     try {
       const data = await foldersApi.list();
-      setFolders((current) => sameSnapshot(current, data) ? current : data);
+      if (request === foldersRequest.current) setFolders((current) => sameSnapshot(current, data) ? current : data);
+    } catch (error) {
+      console.warn('[folders] Could not load the folder list.', error);
     } finally {
-      setLoading(false);
+      if (request === foldersRequest.current) setLoading(false);
     }
   }, []);
 
@@ -590,9 +590,16 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   };
 
   const handleCreate = async (name: string) => {
-    await foldersApi.create(name);
-    await loadFolders();
-    go(`/folder/${encodeURIComponent(name)}`);
+    const created = await foldersApi.create(name);
+    setFolders((current) => {
+      if (current.some((folder) => folder.name === created.name)) return current;
+      return [...current, created].sort((left, right) =>
+        Number(right.isRoot) - Number(left.isRoot) || left.name.localeCompare(right.name, 'ko'));
+    });
+    setLoading(false);
+    setFoldersOpen(true);
+    void loadFolders();
+    go(`/folder/${encodeURIComponent(created.name)}`);
     onMobileClose();
   };
 
@@ -1431,6 +1438,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                       >
                         <ListItemButton
                           selected={selected}
+                          aria-current={selected ? 'page' : undefined}
                           onClick={() => { go(folderPath); onMobileClose(); }}
                           sx={{
                             borderRadius: 1,
@@ -1452,8 +1460,8 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                           <ListItemText
                             primary={
                               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                                <Typography noWrap variant="body2" sx={{ fontSize: '0.8rem', flex: 1 }}>
-                                  <DisplayName value={folder.name} />
+                                <Typography noWrap variant="body2" translate="no" sx={{ fontSize: '0.8rem', flex: 1 }}>
+                                  {folder.name}
                                 </Typography>
                                 <Typography
                                   variant="caption"

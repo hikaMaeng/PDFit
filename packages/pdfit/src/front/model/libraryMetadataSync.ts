@@ -10,7 +10,8 @@ export async function synchronizeLibraryMetadata(): Promise<LibraryMetadataChang
     if (await hasPendingMetadataOutbox()) return null;
   }
   if (backgroundSyncModel.getEntries().some((entry) => entry.status !== 'synced')) return null;
+  const syncVersion = backgroundSyncModel.getSnapshot();
   return revalidatePdfitMetadataCache(async () =>
     !await hasPendingMetadataOutbox()
-    && !backgroundSyncModel.getEntries().some((entry) => entry.status !== 'synced'));
+    && backgroundSyncModel.getSnapshot() === syncVersion);
 }

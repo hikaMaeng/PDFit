@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
 import { createLibraryVolumeGuard, type LibraryVolumeGuard } from './libraryVolume.js';
 import type { FilesystemService, FolderInfo, PdfInfo } from './types.js';
 
@@ -95,11 +96,17 @@ export function createFilesystemService(booksRoot: string, rootFolderName = path
       return listPdfsInDir(dir);
     },
     createFolder: (name: string) => disk(async () => {
-      const safeName = sanitizeName(name);
+      const safeName = normalizeNewFolderName(name);
+      if (!safeName) throw new Error('Invalid folder name.');
       if (safeName === normalizedRootFolderName) throw new Error('The library root cannot be recreated.');
       const target = getFolderPath(safeName);
-      if (await exists(target)) throw new Error('Folder already exists.');
-      await fs.promises.mkdir(target, { recursive: true });
+      await fs.promises.mkdir(booksRoot, { recursive: true });
+      try {
+        await fs.promises.mkdir(target);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Folder already exists.');
+        throw error;
+      }
     }),
     deleteFolder: (name: string) => disk(async () => {
       if (!name || name === '.' || name === '..') throw new Error('Invalid folder name.');

@@ -13,12 +13,17 @@ the library or browse by topic through the tag index. Use **Untagged** to review
 documents that still need classification, and **Favorites** for frequent reads.
 If the library list fails to load, use **Retry** on the home page to load it again.
 The **Set up AI servers** link opens Settings for the language and vision
-models used by auto-tagging, display-name translation, and scan OCR. **View
+models used by auto-tagging and scan OCR. **View
 bookmarks** opens the library-wide clip collection.
 
 **Recently added** (신규등록) is fixed at the top of **Folders**. It shows up
 to 30 books from across the library, newest registrations first, in list or
 cover view. Use **Refresh** to include PDFs copied directly to the library.
+
+Use **Create folder** in **Folders** to add a directory. PDFit selects it in
+the sidebar as soon as the server confirms creation. Folder names appear as
+saved in the sidebar, folder page, move dialog, document list, clip collection,
+and viewer, regardless of the interface language.
 
 ## npm installation
 
@@ -37,7 +42,7 @@ For source development, clone the repository, run `npm install`, set `PDFIT_LAN_
 
 Open `http://127.0.0.1:15203` (or `PDFIT_STANDALONE_PORT`). The selected host folder is mounted at `/app/data/books` and is the library root, so PDFs already in that directory are visible immediately; folders created in PDFit are real directories below the mounted root.
 
-Use `/settings` for AI server configuration. The URL is the OpenAI-compatible base that ends before `/chat/completions`. For LM Studio or apibond on the Docker host at port 18180, use `http://host.docker.internal:18180/v1` or the host's LAN address. The browser translates library folder display names using the default LLM. Tags, tag folder names, and PDF filenames appear as saved. The browser merges identical folder names and sends at most 50 labels per request, one request at a time. It skips labels already written in the target language's script (Hangul for Korean, plain ASCII for English). Automatic tag classification uses the default LLM unless an environment endpoint is configured. It gives the model the matched YES24 book's description, table of contents and genre path, and falls back to the YES24 genre rule when the model is unavailable or answers outside the category list. The globe icon at the upper left opens the language and light/dark dialog. Use `/viewer` for the dedicated viewer entry.
+Use `/settings` for AI server configuration. The URL is the OpenAI-compatible base that ends before `/chat/completions`. For LM Studio or apibond on the Docker host at port 18180, use `http://host.docker.internal:18180/v1` or the host's LAN address. Automatic tag classification uses the default LLM unless an environment endpoint is configured. It gives the model the matched YES24 book's description, table of contents and genre path, and falls back to the YES24 genre rule when the model is unavailable or answers outside the category list. The globe icon at the upper left opens the language and light/dark dialog. Use `/viewer` for the dedicated viewer entry.
 
 Edit a server under **Settings → AI Servers** and enter a whole number in **AI request timeout (minutes)**. The default is 20. Saving applies the value to new OCR, Bot, translation, and automatic tagging requests that use that server. The timer starts when a worker takes the request and covers the full model response. [AI server settings API](api.md#server-routes)
 

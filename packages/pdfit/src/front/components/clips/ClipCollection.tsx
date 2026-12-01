@@ -2,7 +2,7 @@ import { useCallback, useId, useMemo, useState } from 'react';
 import { Alert, Box, CircularProgress, Tab, Tabs, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
-import { usePdfitI18n, useTranslatedDisplayText } from '../../i18n/usePdfitI18n.js';
+import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { publishBookmarkChange } from '../../model/bookmarkEvents.js';
 import { deleteBookmarkOptimistically } from '../../model/optimisticBookmarks.js';
 import ClipCard, { clipBookTitle } from './ClipCard.js';
@@ -10,10 +10,9 @@ import ClipDetailDialog from './ClipDetailDialog.js';
 import { useClipCollection, type ClipBook } from './useClipCollection.js';
 
 function ClipBookGroup({ record, count }: { record: BookmarkRecord; count: number }) {
-  const folder = useTranslatedDisplayText(record.folder);
   return <>
     <Typography variant="subtitle1" fontWeight={700} noWrap translate="no" sx={{ mb: 1 }}>{clipBookTitle(record.filename)}</Typography>
-    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>{folder} · {count}</Typography>
+    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}><span translate="no">{record.folder}</span> · {count}</Typography>
   </>;
 }
 

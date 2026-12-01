@@ -15,7 +15,6 @@ import MenuBookOutlined from '@mui/icons-material/MenuBookOutlined';
 import OpenInNewOutlined from '@mui/icons-material/OpenInNewOutlined';
 import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import TextSnippetOutlined from '@mui/icons-material/TextSnippetOutlined';
-import TranslateOutlined from '@mui/icons-material/TranslateOutlined';
 import { Link } from 'react-router-dom';
 import { foldersApi } from '../api/folders';
 import { usePdfitFrontConfig } from '../context';
@@ -103,7 +102,7 @@ export default function HomePage() {
   const theme = useTheme();
   const isLight = theme.palette.mode === 'light';
   const { t } = usePdfitI18n();
-  const { extraRoutes, navigationGuard, displayTranslation } = usePdfitFrontConfig();
+  const { extraRoutes, navigationGuard } = usePdfitFrontConfig();
   const [library, setLibrary] = useState<{ rootFolderName: string | null; loadFailed: boolean }>({ rootFolderName: null, loadFailed: false });
   const [libraryRetry, setLibraryRetry] = useState(0);
   const { rootFolderName, loadFailed } = library;
@@ -146,7 +145,6 @@ export default function HomePage() {
   const aiFeatures = [
     { icon: <LabelOutlined fontSize="small" />, title: t(RSC.autoTagTitle), description: t(RSC.autoTagDescription) },
     { icon: <TextSnippetOutlined fontSize="small" />, title: t(RSC.scanTitle), description: t(RSC.scanDescription) },
-    ...(displayTranslation ? [{ icon: <TranslateOutlined fontSize="small" />, title: t(RSC.translateTitle), description: t(RSC.translateDescription) }] : []),
   ];
 
   return (

@@ -2,7 +2,7 @@ import { Box, useTheme } from '@mui/material';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import { useNavigate } from 'react-router-dom';
 import { DEFAULT_TAG_ICON } from '../../shared/tagDetails.js';
-import { usePdfitI18n, useTranslatedDisplayText } from '../i18n/usePdfitI18n.js';
+import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { DRAG_TYPE } from '../layout/LNB.js';
 import { isPendingUploadDriveFileId, openViewer, viewerUrl } from '../viewer/openViewer.js';
 import BookCommentButton from './book-comments/BookCommentButton.js';
@@ -24,13 +24,12 @@ function formatBytes(bytes: number): string {
 
 function FolderLocation({ folder, onClick }: { folder: string; onClick: NonNullable<LibraryBookProps['onOpenFolder']> }) {
   const { t } = usePdfitI18n();
-  const label = useTranslatedDisplayText(folder);
   return <Box component="button" type="button" data-testid="pdf-folder-location"
-    aria-label={`${t('folderLocation')}: ${label}`} onClick={(event) => onClick(folder, event)}
+    translate="no" aria-label={`${t('folderLocation')}: ${folder}`} onClick={(event) => onClick(folder, event)}
     sx={{ display: 'inline-flex', alignItems: 'center', gap: .5, px: .75, border: '1px solid', borderColor: 'divider',
       borderRadius: 1, bgcolor: 'action.hover', color: 'text.secondary', cursor: 'pointer', font: 'inherit' }}>
     <FolderOutlinedIcon sx={{ fontSize: 13, color: 'primary.main' }} />
-    {label}
+    {folder}
   </Box>;
 }
 

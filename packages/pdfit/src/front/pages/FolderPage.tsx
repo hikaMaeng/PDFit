@@ -29,7 +29,7 @@ import BookMetadataDialog, { type BookMetadataTarget } from '../components/BookM
 import { queueAutomaticCoverLookup } from '../api/bookMetadata';
 import { fileIdentity, folderLibraryModel } from '../model/folderLibraryModel';
 import { useFolderLibrary } from '../hooks/useFolderLibrary';
-import { usePdfitI18n, useTranslatedDisplayText } from '../i18n/usePdfitI18n';
+import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { isPendingUploadDriveFileId } from '../viewer/openViewer';
 import { usePdfitFrontConfig } from '../context';
 import { publishTagSummaryOptimistic } from '../model/tagSummaryEvents';
@@ -43,9 +43,6 @@ import { useTagMutationLocks } from '../components/useTagMutationLocks';
 import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
 const folderBookIdentity = (file: PdfInfo) => fileIdentity(file.name, file.driveFileId);
 function normalizePdfSearch(value: string): string { return value.normalize('NFC').toLocaleLowerCase().replace(/\s+/g, ' ').trim(); }
-function DisplayText({ value }: {
-    value: string;
-}) { return <>{useTranslatedDisplayText(value)}</>; }
 interface TagDialogState {
     file: string;
     driveFileId?: string;
@@ -67,7 +64,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     const navigate = useNavigate();
     const fileInputRef = useRef<HTMLInputElement>(null);
     const dragDepthRef = useRef(0);
-    const folderName = requestedFolderName ?? decodeURIComponent(name ?? '');
+    const folderName = requestedFolderName ?? name ?? '';
     const [error, setError] = useState<string | null>(null);
     const folderModel = folderLibraryModel.get(folderName);
     const { files, fileTags, isRootFolder, loading, error: loadError } = useFolderLibrary(folderName);
@@ -518,7 +515,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     <Box data-testid="folder-title-row" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
     <FolderOpenIcon sx={{ fontSize: 32, color: 'primary.main' }}/>
     <Box data-testid="folder-title-summary" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-    <Typography variant="h5" fontWeight={700}><DisplayText value={folderName}/></Typography>
+    <Typography variant="h5" fontWeight={700} translate="no">{folderName}</Typography>
     </Box>
     </Box>
         {searchOpen ? <TextField autoFocus onKeyDown={(event) => {
