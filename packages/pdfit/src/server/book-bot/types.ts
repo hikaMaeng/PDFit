@@ -15,7 +15,7 @@ export type BookBotComment = { id: string; body: string; createdAt: string };
 export type BookBotHistoryPage = { page: number; tokens: number };
 export type BookBotStoredTurn = Omit<BookBotTurn, 'edit'> & {
   outlineKeys?: string[]; addedPages?: BookBotHistoryPage[]; preparedEdit?: PreparedBookBotEdit;
-  editApplied?: boolean; imageFingerprint?: string;
+  autoApply?: boolean; editApplied?: boolean; imageFingerprint?: string;
 };
 export type BookBotHistorySummary = { through: number; text: string };
 export type BookBotStoredSession = Omit<BookBotSession, 'turns'> & {
@@ -24,6 +24,13 @@ export type BookBotStoredSession = Omit<BookBotSession, 'turns'> & {
 };
 
 export interface BookBotStore {
+  scanJobs?: {
+    enqueue(session: string, turn: string, page: number, revision: string, question: string): Promise<BookBotScanJob>;
+    pending(): Promise<BookBotScanJob[]>;
+    completed(id: string, ok: boolean): Promise<void>;
+    saveReply(session: string, id: string, reply: Partial<BookBotStoredTurn>): Promise<void>;
+    finish(id: string): Promise<void>;
+  };
   list(book: BookBotBook): Promise<BookBotSessionSummary[]>;
   get(book: BookBotBook, id?: string): Promise<BookBotStoredSession | null>;
   create(book: BookBotBook, id: string): Promise<BookBotStoredSession | null>;
@@ -38,6 +45,8 @@ export interface BookBotStore {
   listClips?(book: BookBotBook, page: number | null, offset: number, limit: number): Promise<BookBotClipSummary[]>;
   markEditApplied?(book: BookBotBook, sessionId: string, turnId: string): Promise<void>;
 }
+
+export type BookBotScanJob = BookBotBook & { id: string; session: string; page: number; revision: string; question: string; ok: boolean | null };
 
 export interface BookBotModelConfig {
   baseUrl: string;

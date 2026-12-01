@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import type { BookBotSessionSummary } from '../../common/protocol/book-bot/index.js';
 import type { MetadataStore } from '../../shared/index.js';
 import { bookTitleFromFilename } from '../services/tagSuggestion.js';
+import type { BookBotScanJob } from '../book-bot/types.js';
 import type { BookBotClip, BookBotClipSummary, BookBotHistorySummary, BookBotPage, BookBotPageRange, BookBotStore, BookBotStoredSession, BookBotStoredTurn } from '../book-bot/types.js';
 
 // See docs/book-bot.md#storage.
@@ -16,6 +17,11 @@ export const bookBotSchema = `
     FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
   );
   ALTER TABLE book_bot_sessions ADD COLUMN IF NOT EXISTS history_summary JSONB;
+  CREATE TABLE IF NOT EXISTS book_bot_scan_jobs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(), session UUID NOT NULL REFERENCES book_bot_sessions(id) ON DELETE CASCADE,
+    turn UUID NOT NULL, page INTEGER NOT NULL, revision TEXT NOT NULL, question TEXT NOT NULL, ok BOOLEAN,
+    queued_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), UNIQUE(session, turn, page)
+  );
   CREATE INDEX IF NOT EXISTS idx_book_bot_sessions_latest
     ON book_bot_sessions (folder, filename, created_at DESC, id DESC);
   CREATE TABLE IF NOT EXISTS book_bot_clip_descriptions (
@@ -48,6 +54,28 @@ const withinRanges = `EXISTS (
 
 export function createPostgresBookBot(db: Pool, metadata: MetadataStore): BookBotStore {
   return {
+    scanJobs: {
+      async enqueue(session, turn, page, revision, question) {
+        const { rows } = await db.query<BookBotScanJob>(`
+          WITH job AS (INSERT INTO book_bot_scan_jobs(session, turn, page, revision, question) VALUES($1,$2,$3,$4,$5)
+            ON CONFLICT(session, turn, page) DO UPDATE SET turn=EXCLUDED.turn RETURNING *)
+          SELECT job.*, s.folder, s.filename FROM job JOIN book_bot_sessions s ON s.id=job.session`, [session, turn, page, revision, question]);
+        return rows[0];
+      },
+      async pending() {
+        const { rows } = await db.query<BookBotScanJob>(`SELECT j.*, s.folder, s.filename FROM book_bot_scan_jobs j
+          JOIN book_bot_sessions s ON s.id=j.session ORDER BY j.queued_at,j.id`);
+        return rows;
+      },
+      async completed(id, ok) { await db.query('UPDATE book_bot_scan_jobs SET ok=$2 WHERE id=$1', [id, ok]); },
+      async saveReply(session, id, reply) {
+        await db.query(`UPDATE book_bot_sessions SET turns=(
+          SELECT jsonb_agg(CASE WHEN item->>'id'=$2 THEN item || $3::jsonb ELSE item END ORDER BY position)
+          FROM jsonb_array_elements(turns) WITH ORDINALITY AS t(item, position))
+          WHERE id=$1 AND turns @> $4::jsonb`, [session, id, JSON.stringify(reply), JSON.stringify([{ id }])]);
+      },
+      async finish(id) { await db.query('DELETE FROM book_bot_scan_jobs WHERE id=$1', [id]); },
+    },
     async list({ folder, filename }) {
       const { rows } = await db.query<SessionRow>(`
         SELECT ${columns} FROM book_bot_sessions

@@ -34,6 +34,7 @@ export interface BookBotSessionSummary {
 }
 
 export interface BookBotTurn {
+  scanNotice?: { page: number; ok: boolean };
   id: string;
   question: string;
   answer: string;
@@ -133,7 +134,7 @@ function parseSummary(value: unknown): BookBotSessionSummary | null {
 
 function parseTurn(value: unknown): BookBotTurn | null {
   if (!value || typeof value !== 'object') return null;
-  const { id, question, answer, pageMap, edit, imageNames, tools, parts } = value as Record<string, unknown>;
+  const { id, question, answer, pageMap, edit, imageNames, tools, parts, scanNotice } = value as Record<string, unknown>;
   const mapping = parseBookIndexPageMap(pageMap);
   const card = edit && typeof edit === 'object' && 'change' in edit ? parseBookBotEdit(edit.change) : null;
   const activity = Array.isArray(tools) && tools.length <= BOOK_BOT_TOOL_LIMIT
@@ -141,7 +142,10 @@ function parseTurn(value: unknown): BookBotTurn | null {
   const transcript = Array.isArray(parts) ? parts.map(parseBookBotTranscriptPart) : [];
   return typeof id === 'string' && BOOK_BOT_ID.test(id) && typeof question === 'string' && typeof answer === 'string'
     ? { id, question, answer, ...(mapping && { pageMap: mapping }),
-      ...(card && { edit: { change: card, applied: !!(edit && typeof edit === 'object' && 'applied' in edit && edit.applied === true) } }),
+      ...(scanNotice && typeof scanNotice === 'object' && 'page' in scanNotice && typeof scanNotice.page === 'number' &&
+        'ok' in scanNotice && typeof scanNotice.ok === 'boolean' ? { scanNotice: { page: scanNotice.page, ok: scanNotice.ok } } : {}),
+      ...(card && typeof edit === 'object' && edit !== null && { edit: { change: card, applied: 'applied' in edit && edit.applied === true,
+        ...('savePending' in edit && edit.savePending === true && { savePending: true }) } }),
       ...(activity.length > 0 && { tools: activity }),
       ...(transcript.length > 0 && transcript.every((part, at) => part !== null &&
         (at === 0 || part.index > (transcript[at - 1]?.index ?? -1))) && { parts: transcript as BookBotTranscriptPart[] }),

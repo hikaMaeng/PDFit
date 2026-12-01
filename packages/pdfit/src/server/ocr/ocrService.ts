@@ -104,11 +104,12 @@ export interface OcrService {
   /** Read an existing result for the current file stamp without starting OCR. */
   getCachedPage(folder: string, filename: string, pageIndex: number): Promise<PageOcrResult | null>;
   inspectPdf(folder: string, filename: string): Promise<PdfInspection>;
+  renderPageImage(folder: string, filename: string, pageIndex: number): Promise<{ jpegBase64: string; width: number; height: number }>;
   pdfPageCount(folder: string, filename: string): Promise<number>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
   /** Text of one page: cache, then text layer, then the vision model on a rendering. */
   recognizePage(folder: string, filename: string, pageIndex: number, onProgress?: (phase: AiModelProgress) => void,
-    lockSource?: <T>(work: () => Promise<T>) => Promise<T>): Promise<PageOcrResult>;
+    lockSource?: <T>(work: () => Promise<T>) => Promise<T>, rescan?: boolean): Promise<PageOcrResult>;
 }
 
 export function pageOcrCacheName(folder: string, filename: string, stamp: string, pageIndex: number): string {
@@ -340,12 +341,12 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     }
   }
 
-  async function readPage(document: OcrDocument, pageIndex: number, background: boolean, trace?: OcrScanTrace, queueSignal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void): Promise<PageOcrResult> {
+  async function readPage(document: OcrDocument, pageIndex: number, background: boolean, trace?: OcrScanTrace, queueSignal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void, rescan = false): Promise<PageOcrResult> {
     const started = Date.now();
     const { folder, filename, sourcePath, stamp, cacheStamp } = document;
     const cacheName = pageOcrCacheName(folder, filename, `${PAGE_CACHE_VERSION}-${cacheStamp}`, pageIndex);
     trace?.('page-cache-read');
-    const cached = await cachedPage(document, pageIndex).catch(() => null);
+    const cached = !rescan && await cachedPage(document, pageIndex).catch(() => null);
     if (cached && (!background || cached.edited || cached.text.trim())) return pageResult(cached, stamp, true, started);
 
     const key = `page:${cacheName.replace(/\.json$/, '')}`;
@@ -486,6 +487,15 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (!('firstPage' in result)) throw new Error('Missing PDF inspection result.');
       return result;
     },
+    async renderPageImage(folder, filename, pageIndex) {
+      const document = await resolveDocument(folder, filename);
+      const result = await runPageText(JSON.stringify(['bot-image', folder, filename, document.cacheStamp, pageIndex]), {
+        sourcePath: document.sourcePath, folder, filename, pageIndex, render: { width: 2560, quality: 90, fullPageImage: true },
+      }, INTERACTIVE_PRIORITY);
+      await assertCurrent(document);
+      if (!('image' in result) || !result.image) throw new Error('Missing PDF page image');
+      return result.image;
+    },
     async pdfPageCount(folder, filename) {
       const document = await resolveDocument(folder, filename);
       const result = await runPageText(JSON.stringify(['pdf-count', folder, filename, document.cacheStamp]), {
@@ -512,16 +522,25 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         return { ...result, cached: true, durationMs: Date.now() - started };
       });
     },
-    async recognizePage(folder, filename, pageIndex, onProgress, lockSource) {
+    async recognizePage(folder, filename, pageIndex, onProgress, lockSource, rescan = false) {
       const started = Date.now();
       const resolve = () => resolveDocument(folder, filename);
       const document = await (lockSource ? lockSource(resolve) : resolve());
-      const result = await readPage(document, pageIndex, false, undefined, undefined, onProgress);
+      const before = rescan ? await cachedPage(document, pageIndex) : null;
+      const result = await readPage(document, pageIndex, false, undefined, undefined, onProgress, rescan);
       return persistPage(async () => {
         await assertCurrent(document);
-        const current = await preferEditedPage(document, result);
+        if (rescan) {
+          const latest = await cachedPage(document, pageIndex);
+          if (latest?.edited && (!before || pageRevision(before, document.stamp) !== pageRevision(latest, document.stamp))) {
+            throw Object.assign(new Error('Page text changed during OCR'), { status: 409 });
+          }
+        }
+        const current = rescan ? result : await preferEditedPage(document, result);
         await cachePage(document, current, true);
-        await indexPage(folder, filename, document.stamp, current);
+        if (rescan && pageSearchIndex && current.source !== 'none') {
+          await pageSearchIndex.save(folder, filename, document.stamp, pageIndex, current.text);
+        } else await indexPage(folder, filename, document.stamp, current);
         return { ...current, durationMs: Date.now() - started };
       });
     },

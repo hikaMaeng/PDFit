@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Agent, fetch as undiciFetch } from 'undici';
 import { answerBookQuestion } from '../../../packages/pdfit/dist/server/book-bot/answer.js';
 import { createBookBotRouter } from '../../../packages/pdfit/dist/server/book-bot/router.js';
+import { createBotScanQueue, sessionKey } from '../../../packages/pdfit/dist/server/book-bot/scanQueue.js';
 import { createBookBotLibraryTools } from '../../../packages/pdfit/dist/server/book-bot/libraryTools.js';
 import { parseBookBotStreamEvent } from '../../../packages/pdfit/dist/common/protocol/book-bot/index.js';
 import { readServerSentData } from '../../../packages/pdfit/dist/common/protocol/server-sent-data.js';
@@ -19,6 +20,36 @@ import { fetchAiModel } from '../dist/server/services/aiModelFetch.js';
 import { translateDisplayTexts } from '../dist/server/services/displayTranslation.js';
 
 const completion = (content) => Response.json({ choices: [{ message: { content } }] });
+test('restored scan jobs notify their originating sessions, including failed scans behind an active turn', { timeout: 5000 }, async () => {
+  const book = { folder: 'fixture', filename: 'manual.pdf' };
+  const active = { ...book, session: 'active', id: 'first', page: 2, revision: 'before', question: 'Scan page 2', ok: null };
+  const finished = { ...active, session: 'idle', id: 'second', page: 3, ok: true };
+  const turns = new Map([['active', []], ['idle', []]]);
+  const idleDone = Promise.withResolvers();
+  const activeDone = Promise.withResolvers();
+  const completed = [];
+  const busy = new Set([sessionKey(book, active.session)]);
+  const queue = createBotScanQueue({
+    resolveModel: async () => null, pageEdits: {}, library: { ocr: { recognizePage: async () => { throw Error('scan failed'); } } },
+    store: {
+      scanJobs: {
+        pending: async () => [active, finished], completed: async (id, ok) => completed.push([id, ok]),
+        finish: async id => (id === 'first' ? activeDone : idleDone).resolve(),
+      },
+      get: async (_book, id) => ({ id, turns: turns.get(id) }), source: async () => null,
+      saveTurn: async (_book, id, revision, turn) => { assert.equal(turns.get(id).length, revision); turns.get(id).push(turn); return { id }; },
+    },
+  }, busy);
+  await idleDone.promise;
+  assert.deepEqual(completed, [['first', false]]);
+  assert.deepEqual(turns.get('idle').map(t => t.scanNotice), [{ page: 3, ok: true }]);
+  assert.deepEqual(turns.get('active'), []);
+  busy.delete(sessionKey(book, active.session));
+  queue.drain(sessionKey(book, active.session));
+  await activeDone.promise;
+  assert.deepEqual(turns.get('active').map(t => t.scanNotice), [{ page: 2, ok: false }]);
+});
+
 test('Bot reads indexed OCR after a cache miss and prepares only supported outline destinations', async () => {
   const book = { folder: 'fixture', filename: 'manual.pdf' };
   const titles = ['Start here with this chapter', 'Second section', 'Closing remarks', 'Ambiguous', 'Not scanned'];
@@ -38,7 +69,7 @@ test('Bot reads indexed OCR after a cache miss and prepares only supported outli
   assert.equal(page.text, 'here\nwith\nthis\nchapter');
   assert.equal((await tools.invoke('get_page_ocr', { page: 7 })).status, 'no_saved_ocr');
   const result = await tools.invoke('align_outline_pages_from_ocr', {});
-  assert.deepEqual(result, { status: 'ready_for_reader_to_apply', scannedPages: 6, outlineRows: 5, matched: 3, changed: 3, unresolved: 2 });
+  assert.deepEqual(result, { status: 'queued_for_save', scannedPages: 6, outlineRows: 5, matched: 3, changed: 3, unresolved: 2 });
   assert.deepEqual(tools.preparedEdit.change.entries, outline.map((row, i) => ({ ...row, page: [2, 3, 4, null, 8][i] })));
   assert.equal((await tools.invoke('align_outline_pages_from_ocr', {})).error, 'only_one_edit_per_turn');
 });
@@ -373,6 +404,44 @@ test('Bot replays a transcript larger than one SSE frame via its saved session',
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('replaying an interrupted automatic edit completes the saved turn once', async () => {
+  const id = '00000000-0000-4000-8000-000000000002';
+  const question = 'Update this outline';
+  const turn = { id, question, answer: 'Updated.', autoApply: true, preparedEdit: {
+    fileRevision: 'r1', change: { kind: 'outline', entries: [] },
+  } };
+  const session = { id, title: null, createdAt: new Date().toISOString(), turns: [turn] };
+  let applications = 0;
+  const app = express();
+  app.use(express.json(), createBookBotRouter({
+    store: { get: async () => structuredClone(session), source: async () => null, markEditApplied: async () => { turn.editApplied = true; } },
+    pageEdits: { ready: async () => {}, write: async (_book, _rev, save) => save() },
+    library: { edits: { apply: async () => { applications++; return true; } } },
+    resolveModel: () => assert.fail('replay must use the saved edit'),
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const query = new URLSearchParams(botBook);
+    const pending = (await (await fetch(`${origin}/sessions?${query}&id=${id}`)).json()).session.turns[0];
+    assert.equal(pending.answer, '');
+    assert.equal(pending.edit.savePending, true);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await fetch(`${origin}/turns?${query}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: null, turnId: id, revision: 0, question }) });
+      assert.equal(response.status, 200);
+      const saved = (await response.json()).session.turns[0];
+      assert.equal(saved.answer, turn.answer);
+      assert.equal(saved.edit.applied, true);
+    }
+    assert.equal(applications, 1);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
   }
 });
 

@@ -56,6 +56,10 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
   });
   const headingRef = useRef<HTMLDivElement>(null);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  const sessionId = model.session?.id;
+  useEffect(() => {
+    if (phase === 'ready' && sessionId) return model.watchSession(sessionId);
+  }, [model, phase, sessionId]);
   useEffect(() => { headingRef.current?.focus(); }, []);
 
   const close = () => {
@@ -162,9 +166,11 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
       {turns.length === 0 && model.phase === 'ready' &&
         <Typography color="text.secondary" sx={{ px: 0.5 }}>{t(BOT.EMPTY)}</Typography>}
       {[...turns.map((turn) => <Stack key={turn.id} gap={1.25}>
-        <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />
+        {turn.scanNotice ? <Typography variant="body2" role="status">
+          {t(turn.scanNotice.ok ? BOT.SCAN_COMPLETED : BOT.SCAN_FAILED, { page: turn.scanNotice.page })}
+        </Typography> : <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />}
         <BotTranscript parts={savedParts(turn)} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
-        {!turn.answer && <Alert severity="error">{t(BOT.SEND_ERROR)}</Alert>}
+        {!turn.answer && !turn.scanNotice && <Alert severity="error">{t(turn.edit?.savePending ? BOT.EDIT_FAILED : BOT.SEND_ERROR)}</Alert>}
         {turn.edit && <BookBotEditCard turn={turn} model={model} documentUrl={documentUrl} onPage={onPage} />}
       </Stack>), model.pendingTurnId && (sending || model.pendingParts.length > 0) && <Stack key={model.pendingTurnId} gap={1.25}>
         <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />

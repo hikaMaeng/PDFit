@@ -100,6 +100,30 @@ class BookBotModel {
     return `${BOOK_BOT_PATH}${path}?${query}`;
   }
 
+  watchSession(id: string) {
+    const updates = new EventSource(this.url('/updates', id));
+    let latest = 0;
+    updates.onmessage = async () => {
+      const version = ++latest;
+      try {
+        const response = await fetch(this.url(BOOK_BOT_SESSIONS, id));
+        const result = response.ok ? parseBookBotSession(await response.json()) : null;
+        if (latest === version && this.phase === 'ready' && this.session?.id === id && result?.session) {
+          const previous = new Map(this.session.turns.map(turn => [turn.id, turn]));
+          for (const turn of result.session.turns) {
+            if (!turn.scanNotice) continue;
+            if (turn.edit?.applied && !previous.get(turn.id)?.edit?.applied) this.refreshEdit(turn.edit, this.documentUrl);
+            if (turn.scanNotice.ok && !previous.has(turn.id) && pageOcrModel.target?.folder === this.book.folder &&
+              pageOcrModel.target.filename === this.book.filename && pageOcrModel.target.page === turn.scanNotice.page) pageOcrModel.checkPage();
+          }
+          this.session = result.session;
+          this.emit();
+        }
+      } catch { /* The next session update or reopening reloads the conversation. */ }
+    };
+    return () => { latest++; updates.close(); };
+  }
+
   toggle(documentUrl: string) {
     if (this.open) { this.close(); return; }
     this.open = true;
@@ -198,32 +222,40 @@ class BookBotModel {
         this.editErrors.set(turn.id, response.status === 409 ? 'conflict' : 'failed');
         return;
       }
-      edit.applied = true;
-      const { folder, filename } = this.book;
-      switch (edit.change.kind) {
-        case 'comment':
-          publishBookCommentChange(this.book);
-          viewerBookCommentsModel.reloadBook(this.book);
-          break;
-        case 'outline':
-          this.outline = Promise.resolve(undefined);
-          if (this.context) this.context.outline = edit.change.entries;
-          publishWindowSyncMessage('book-outline.changed', this.book);
-          break;
-        case 'index':
-          void getBookIndexModel(this.book, pageRevisionFromUrl(documentUrl)).load();
-          break;
-        case 'ocr':
-          if (pageOcrModel.target?.folder === folder && pageOcrModel.target.filename === filename &&
-            pageOcrModel.target.page === edit.change.page) pageOcrModel.checkPage();
-          break;
-      }
+      const refreshed = await fetch(this.url(BOOK_BOT_SESSIONS, session.id));
+      const result = refreshed.ok ? parseBookBotSession(await refreshed.json()) : null;
+      if (!result?.session) throw new Error('Could not reload the saved Bot edit');
+      this.session = result.session;
+      this.refreshEdit(edit, documentUrl);
     } catch {
       this.editErrors.set(turn.id, 'failed');
     } finally {
       this.phase = 'ready';
       this.applyingTurnId = null;
       this.emit();
+    }
+  }
+
+  private refreshEdit(edit: NonNullable<BookBotTurn['edit']>, documentUrl: string) {
+    const { folder, filename } = this.book;
+    switch (edit.change.kind) {
+      case 'comment':
+        publishBookCommentChange(this.book);
+        viewerBookCommentsModel.reloadBook(this.book);
+        break;
+      case 'outline':
+        this.outline = Promise.resolve(undefined);
+        if (this.context) this.context.outline = edit.change.entries;
+        publishWindowSyncMessage('book-outline.changed', this.book);
+        break;
+      case 'index-import':
+      case 'index':
+        void getBookIndexModel(this.book, pageRevisionFromUrl(documentUrl)).load();
+        break;
+      case 'ocr':
+        if (pageOcrModel.target?.folder === folder && pageOcrModel.target.filename === filename &&
+          pageOcrModel.target.page === edit.change.page) pageOcrModel.checkPage();
+        break;
     }
   }
 
@@ -386,6 +418,8 @@ class BookBotModel {
         if (!result?.session) throw new Error('Failed to send Bot message');
         this.session = result.session;
       }
+      const edit = this.session.turns.find(turn => turn.id === input.turnId)?.edit;
+      if (edit?.applied) this.refreshEdit(edit, documentUrl);
       this.clearDraft();
       this.attempted = null;
     } catch {

@@ -14,24 +14,28 @@ Free sends the available function definitions with the first model request. It i
 | `list_related_books` | No arguments. List up to 10 other books by the number of tags they share with the open book. |
 | `search_library_book` | A title or filename, an optional folder and a semantic query. Resolve one other book before searching it. An ambiguous name returns candidates for the model to disambiguate. Results carry the other book's identity and viewer page links. |
 | `get_page_ocr` | PDF page and optional offset. Reads the saved page cache first. On a cache miss it looks for indexed OCR for the same book, file revision and PDF page. |
-| `align_outline_pages_from_ocr` | No arguments. Checks the saved outline against indexed OCR across the open PDF and prepares revised page numbers for review. |
+| `scan_page_ocr` | Request a fresh scan of one PDF page. Returns a job ID as soon as the request is recorded. The viewer OCR service saves the new text and updates search, including for a previously scanned page. |
+| `read_pdf_page_image` | Render one full PDF page and send the JPEG to the model on its next round. The longest edge is 2560 pixels. The chat records the PDF page and image dimensions. |
+| `align_outline_pages_from_ocr` | No arguments. Checks the saved outline against indexed OCR across the open PDF and saves the revised page numbers with the reply. |
 | `list_book_clips` | Optional PDF page and offset. List clips in the open book with their IDs, OCR status and comment presence. |
 | `get_book_clip` | Clip ID and optional OCR and comment offsets. Read the clip's text and reader comment. A clip from another book returns `clip_not_found`. |
 | `get_pdf_info` | Server file path and byte size, total page count, first-page width and height in PDF points, and content types for up to five sampled pages. |
 | `lookup_yes24_book` | YES24 product URL, matched title, ISBN, categories, description and table of contents when available. Uses the open book's title by default. Another title or an ISBN must appear in the latest question. |
 | `get_book_index` | Optional term and offset. Read saved entries, the PDF position of printed page 1, and mapped destinations if the index has page breakpoints. |
+| `import_book_index_from_ocr` | Create or extend the subject index using saved OCR from ordered PDF pages or supplied OCR text. The viewer's **Paste OCR text** parser merges printed references. The result includes the number of parsed terms and a sample of lines that need review. |
+| `set_book_index_first_page` | Set the PDF destination of printed page 1 for a saved index. Changing the origin replaces the old page mapping, as in the viewer. |
 
 For either search tool, PostgreSQL limits candidates to one exact folder and filename before ranking. Each lookup returns up to 12 excerpts with source type, optional PDF page and index status. The [catalog queries](../src/server/postgres/bookBot.ts#createPostgresBookBot) use existing book and tag records. [Book-scoped vector lookup](../src/server/embedding/store.ts#searchBook)
 
 The model may answer directly or return structured tool calls. The server appends the model's calls and one tool result per call ID before asking the model again. After an edit is prepared or six invocations are used, the next request asks for a final answer with no tools. The session stores the final reply for conversation context and the ordered transcript for display. The [outline lookup](../src/server/book-bot/outlineLookup.ts) remains available when no tools are registered.
 
-For an OCR-based outline edit, the server looks for complete headings, including headings split across lines. A contents page can also supply a printed number when the OCR contains a unique matching footer. Neighbouring matches help distinguish repeated section titles. Unresolved rows keep their existing destinations. The reply receives the match and change counts. The reader can inspect the proposed outline before pressing **Apply**.
+For an OCR-based outline edit, the server looks for complete headings, including headings split across lines. A contents page can also supply a printed number when the OCR contains a unique matching footer. Neighbouring matches help distinguish repeated section titles. Unresolved rows keep their existing destinations. The reply receives the match and change counts. The edit card shows the saved outline.
 
 ## Tool calls in the viewer
 
 The [transcript](../src/server/book-bot/transcript.ts#createBookBotTranscript) orders sections by their first occurrence in the model response. Ordinary model text streams as it arrives, including text before or between tool calls. Text from the provider's `reasoning_content` or `reasoning` field appears in a smaller **Thinking** section. The section starts collapsed.
 
-Each structured call has its own collapsed section named after the tool. Expanding it shows **Arguments** and **Response** as text. The arguments are the assembled function arguments, and the response is the payload sent back to the model after applying context limits. Calls from the same model batch have separate sections and results. The [agent](../src/server/book-bot/agent.ts#runBookAgent) executes them in index order and pairs results with the originating IDs. A search with matches shows its result count even if background indexing has failed work. An edit tool can report **Ready to apply** before any source data changes. Historical turns with tool summaries show the same per-tool sections with the details available in storage. [Viewer disclosure](../src/front/components/book-bot/BookBotToolActivity.tsx)
+Each structured call has its own collapsed section named after the tool. Expanding it shows **Arguments** and **Response** as text. The arguments are the assembled function arguments, and the response is the payload sent back to the model after applying context limits. Calls from the same model batch have separate sections and results. The [agent](../src/server/book-bot/agent.ts#runBookAgent) executes them in index order and pairs results with the originating IDs. A search with matches shows its result count even if background indexing has failed work. The tool result records the staged edit. A successful turn receipt includes the applied change. Historical turns with tool summaries show the same per-tool sections with the details available in storage. [Viewer disclosure](../src/front/components/book-bot/BookBotToolActivity.tsx)
 
 Set **Bot context limit (tokens)** on the LLM server to the available model window. Bot [counts Qwen3.6 and ToolSpace 35B A3B tokens locally](../src/server/book-bot/promptTokens.ts#bookBotPromptTokenCounter). Other models use a byte estimate. The default window is 16,384 tokens. The answer reserves 4,096 output tokens and 128 tokens for chat-template differences. When the matches exceed the space left for evidence, Bot sends the best-ranked matches that fit and reports the omitted count.
 
@@ -51,10 +55,10 @@ The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBoo
 | --- | --- |
 | `add_page_comment` | New comment attached to one PDF page. |
 | `edit_book_outline` | Replacement outline, including an empty outline when the reader asks to remove it. |
-| `edit_book_index` | Insert, update or remove one term and its printed page references. The existing page mapping carries forward. |
+| `edit_book_index` | Add a term, rename it using `previousTerm`, replace its printed references, or delete it with `pages: null`. |
 | `edit_page_ocr` | Replacement of one exact passage or of the full saved OCR text for a PDF page. |
 
-Bot prepares at most one change per message. The reader reviews the change in the chat and presses **Apply** to save it to the open book. The [server](../src/server/book-bot/edits.ts#createBookBotEdits) checks the PDF revision and the relevant stored outline, index or OCR revision before writing. A conflict leaves the later edit in place. The OCR action also updates the text used by search, using the same service as the page OCR editor.
+Bot prepares at most one change per message. The server saves the requested change automatically before sending the success receipt. The edit card shows **Applied**, and the viewer refreshes the affected data. Retrying the same turn ID resumes an interrupted save. The [server](../src/server/book-bot/edits.ts#createBookBotEdits) checks the PDF revision and the relevant stored outline, index or OCR revision before writing. A conflict leaves the later edit in place. The OCR action also updates the text used by search, using the same service as the page OCR editor.
 
 ## Images in chat
 
@@ -72,10 +76,11 @@ The [wire contract](../src/common/protocol/book-bot/index.ts) identifies each bo
 |---|---|
 | GET `/api/book-bot/sessions` | Start times and titles in newest-first order. |
 | GET `/api/book-bot/sessions?id=latest` | Latest session or a null session, plus the base book context. |
+| GET `/api/book-bot/updates?id=<session UUID>` | Session change notifications over SSE. On connection or notification the viewer reloads the session and preserves the reader's draft. |
 | GET `/api/book-bot/sessions?id=<uuid>` | Full visible transcript and base book context. |
 | POST `/api/book-bot/sessions?id=<uuid>` | Start an empty session with a retry-safe operation ID and read the base book context. |
 | POST `/api/book-bot/turns` | Send the message, `sessionId`, `turnId`, `revision`, and optional `currentPage` and `images`. The saved turn can include an edit card and attachment names. |
-| POST `/api/book-bot/edits` | Apply the saved proposal identified by `sessionId` and `turnId`. Returns 204 on apply or replay, 409 when the source has changed. |
+| POST `/api/book-bot/edits` | Apply a pending edit from an earlier chat or client, identified by `sessionId` and `turnId`. Returns 204 on apply or replay, 409 when the source has changed. |
 
 Send `Accept: text/event-stream` and `X-PDFit-Bot-Progress: 5` for `part` frames and the `saved` receipt. The [part format](../src/common/protocol/book-bot/transcript.ts) uses `index` for position and identity within the turn. Append `text` and `thinking` fragments to their part, and replace `tool` parts with their latest snapshot. The `saved` receipt carries the complete `parts` array. If it exceeds the SSE frame limit, the receipt carries `partsDeferred` and the viewer fetches the saved session. Version `4` uses final-answer `delta` frames and `tool` frames for start and finish. Earlier versions retain their prior progress and final-answer formats. After the stream opens, generation or persistence failures arrive as a terminal `error` frame. Without the SSE accept header, the route returns the JSON session document.
 
@@ -93,9 +98,11 @@ The server commits the exchange and transcript together when the upstream model 
 
 The [page selection test plan](../../../apps/pdfit/tests/plans/book-bot-page-selection-20261127.md) checks both model inputs, OCR selection, repeated rollovers and viewer streaming.
 
-Locate the toolbar button and nonmodal dialog by **Bot**. Inside the dialog, locate **Question**, **Send question**, **Chat history**, **New chat**, **Attach images** and **Apply** by label or role. **Attach images** opens a modal of the same name. The drag handle is titled **Move Bot window** and accepts arrow keys. History is a named list of buttons with title text and a `time[datetime]` start time.
+Locate the toolbar button and nonmodal dialog by **Bot**. Inside the dialog, locate **Question**, **Send question**, **Chat history**, **New chat**, and **Attach images** by label or role. Saved edit cards expose **Applied** as a status. **Attach images** opens a modal of the same name. The drag handle is titled **Move Bot window** and accepts arrow keys. History is a named list of buttons with title text and a `time[datetime]` start time.
 
-The [Bot tools test plan](../../../apps/pdfit/tests/plans/book-bot-tools-20261130.md) covers PDF and clip inspection, confirmed edits, stale OCR and image chat.
+PostgreSQL keeps scan requests through server restarts. On completion the server waits for the active turn to finish, writes the notice in the requesting chat, and passes the original request back to the model. A failed scan also gets a notice. Readers can reopen the chat to see the result.
+
+The [Bot tools test plan](../../../apps/pdfit/tests/plans/book-bot-tools-20261130.md) covers automatic edits, OCR index import, scan notifications and page images.
 
 The [browser test plan](../../../apps/pdfit/tests/plans/viewer-book-bot-20261126.md) uses the deployed viewer build, PostgreSQL, a synthetic library and an OpenAI-compatible fixture upstream.
 

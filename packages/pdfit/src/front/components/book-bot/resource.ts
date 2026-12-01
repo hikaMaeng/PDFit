@@ -24,6 +24,8 @@ export const BOT = {
   GO_TO_PAGE: 'bookBotGoToPage',
   LOAD_ERROR: 'bookBotLoadError',
   SEND_ERROR: 'bookBotSendError',
+  SCAN_COMPLETED: 'bookBotScanCompleted',
+  SCAN_FAILED: 'bookBotScanFailed',
   SETTINGS_ERROR: 'bookBotSettingsError',
   CONFLICT: 'bookBotConflict',
   YOU: 'bookBotYou',

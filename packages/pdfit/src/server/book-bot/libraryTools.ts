@@ -4,6 +4,7 @@ import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
 import { parseBookBotEdit } from '../../common/protocol/book-bot/edit.js';
 import { parseBookOutlineEntries } from '../../common/protocol/outlines/index.js';
 import { matchSavedOutline } from './outlineOcr.js';
+import { INDEX_OCR_TEXT_LIMIT, parseOcrIndex } from '../../common/protocol/book-index/parseOcrIndex.js';
 import type { BookmarkRecord } from '../../common/protocol/bookmarks/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import type { Yes24PublicBook } from '../services/tagSuggestion.js';
@@ -21,6 +22,11 @@ function tool(name: string, description: string, properties: Record<string, obje
 }
 
 const pageOcrTool = tool('get_page_ocr', 'Read the existing OCR scan result of a PDF page. Does not start a scan. Follow nextOffset for more text.', { page, offset }, ['page']);
+const scanTool = tool('scan_page_ocr', 'Request a fresh viewer OCR scan of one PDF page, even if already scanned. Returns a receipt immediately. This chat receives a completion or failure message later. Do not poll or repeat the request.', { page }, ['page']);
+const imageTool = tool('read_pdf_page_image', 'See the actual PDF page as a high-resolution image in the next model round, including diagrams, layout and typography.', { page }, ['page']);
+const importIndex = tool('import_book_index_from_ocr', 'Create or extend the subject index (찾아보기) using the viewer OCR-text importer. Supply PDF pages containing the printed index, in order, or actual pasted OCR text. Printed references are preserved. Use get_book_index and edit_book_index for later corrections.',
+  { pdfPages: { type: 'array', items: page, uniqueItems: true }, text: string, firstPdfPage: page });
+const setIndexOrigin = tool('set_book_index_first_page', 'Change the PDF destination of printed page 1 for the saved subject index, using the same offset editor as the viewer.', { firstPdfPage: page }, ['firstPdfPage']);
 const clipListTool = tool('list_book_clips', 'List saved clips in the open book with their IDs, PDF pages, OCR status and whether a reader comment exists.', { page, offset });
 const clipTool = tool('get_book_clip', 'Read saved OCR text and the reader comment of one clip. Use an ID from list_book_clips. Follow each nextOffset for more text.',
   { id: { type: 'string', format: 'uuid' }, ocrOffset: offset, commentOffset: offset }, ['id']);
@@ -28,17 +34,17 @@ const pdfTool = tool('get_pdf_info', 'Inspect the open PDF: path in the PDFit se
 const yes24Tool = tool('lookup_yes24_book', 'Look up a book on YES24 only when the reader asks for bookstore information. Defaults to the open book. Provide another title or ISBN only if the latest question contains it.',
   { title: { type: 'string', maxLength: 250 }, isbn: { type: 'string', pattern: '^97[89][0-9]{10}$' } });
 const indexTool = tool('get_book_index', 'Read the open book’s stored index and its printed-to-PDF mapping. Filter by term or page through entries using nextOffset.', { term, offset });
-const alignOutline = tool('align_outline_pages_from_ocr', 'When the reader asks to update table-of-contents page numbers using saved OCR, call this once with no arguments. Checks all indexed pages against the existing outline and prepares an edit for the reader to review. Preserves unresolved rows.');
+const alignOutline = tool('align_outline_pages_from_ocr', 'When the reader asks to update table-of-contents page numbers using saved OCR, call this once with no arguments. Checks all indexed pages against the existing outline and queues matching page links for automatic saving. Preserves unresolved rows.');
 
 const edits = {
-  comment: tool('add_page_comment', 'Prepare a new reader comment for one PDF page. The reader must apply the displayed change before it is saved.',
+  comment: tool('add_page_comment', 'Add a reader comment to one PDF page. The server saves it with the reply.',
     { page, body: string }, ['page', 'body']),
   outline: tool('edit_book_outline', 'Prepare the complete replacement table of contents. Copy every unchanged row, preserve hierarchy and positions, and use [] only if requested to remove the outline.', {
     entries: { type: 'array', items: { type: 'object', properties: { key: string, title: string, depth: { type: 'integer' }, page: { type: ['integer', 'null'] } },
       required: ['key', 'title', 'depth', 'page'], additionalProperties: false } },
   }, ['entries']),
-  index: tool('edit_book_index', 'Prepare an index entry insertion, update or deletion. Use printed page numbers; use null to delete the term. firstPdfPage is optional only when creating a new index.',
-    { term, pages: { type: ['array', 'null'], items: { type: 'integer', minimum: 1 } }, firstPdfPage: page }, ['term', 'pages']),
+  index: tool('edit_book_index', 'Correct subject-index data: add a term, change printed page numbers, rename previousTerm to term, or delete a term with pages=null.',
+    { term, previousTerm: term, pages: { type: ['array', 'null'], items: { type: 'integer', minimum: 1 } }, firstPdfPage: page }, ['term', 'pages']),
   ocr: tool('edit_page_ocr', 'Prepare a saved page OCR correction. Read get_page_ocr first. Supply a unique verbatim match for a targeted replacement. Omit match only when the entire OCR text should be replaced.',
     { page, text: string, match: string }, ['page', 'text']),
 } as const;
@@ -50,6 +56,7 @@ export type BookBotLibraryServices = {
   lookupYes24?: (title: string, options?: { isbn?: string }) => Promise<Yes24PublicBook>;
   index?: BookIndexStore;
   edits?: BookBotEdits;
+  requestScan?: (page: number) => Promise<string>;
 };
 
 function section(text: string | null, start: number, limit = 2_000) {
@@ -73,8 +80,11 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
     ...(ocr && getPdfFile ? [pdfTool] : []), ...(lookupYes24 ? [yes24Tool] : []), ...(index ? [indexTool] : []),
     ...editTools.map(([, definition]) => definition),
     ...(outline ? [alignOutline] : []),
+    ...(services.requestScan ? [scanTool] : []), ...(ocr?.renderPageImage ? [imageTool] : []),
+    ...(editTools.some(([kind]) => kind === 'index') ? [importIndex, setIndexOrigin] : []),
   ];
   let preparedEdit: PreparedBookBotEdit | undefined;
+  let pageImage: Awaited<ReturnType<OcrService['renderPageImage']>> | undefined;
   let pageTotal: Promise<number> | undefined;
   const pageCount = () => pageTotal ??= ocr!.pdfPageCount(book.folder, book.filename);
   const latestQuestion = question.normalize('NFKC').toLowerCase();
@@ -84,10 +94,39 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
     tools,
     get preparedEdit() { return preparedEdit; },
     discardEdit() { preparedEdit = undefined; },
+    takeImage() { const result = pageImage; pageImage = undefined; return result; },
     async invoke(name: string, args: Record<string, unknown> | null) {
       const definition = tools.find((entry) => entry.function.name === name);
       if (!definition) return null;
       if (!args || Object.keys(args).some((key) => !Object.hasOwn(definition.function.parameters.properties, key))) return invalid;
+      if ((name === importIndex.function.name || name === setIndexOrigin.function.name) && editor && fileRevision) {
+        if (preparedEdit) return { error: 'only_one_edit_per_turn' };
+        try {
+          let raw = '';
+          if (name === importIndex.function.name) {
+            if ((args.text === undefined) === (args.pdfPages === undefined)) return invalid;
+            if (typeof args.text === 'string') raw = args.text;
+            else if (Array.isArray(args.pdfPages) && args.pdfPages.length && args.pdfPages.every(isBookCommentReferencePage) &&
+              new Set(args.pdfPages).size === args.pdfPages.length && args.pdfPages.length <= await pageCount()) {
+              for (const page of args.pdfPages) {
+                const cached = await getOcr(page);
+                const text = cached?.text ?? (await store.pages(book, [{ first: page, last: page }]))[0]?.text;
+                if (!text?.trim()) return { error: 'missing_page_ocr', page };
+                raw += text + '\n';
+                if (raw.length > INDEX_OCR_TEXT_LIMIT) return { error: 'ocr_text_limit' };
+              }
+            } else return invalid;
+            if (!raw.trim() || raw.length > INDEX_OCR_TEXT_LIMIT) return invalid;
+          } else if (!args.firstPdfPage || !await index?.read(book)) return invalid;
+          const parsed = parseOcrIndex(raw);
+          if (raw && !parsed.entries.length) return { error: 'no_index_entries', review: parsed.review.slice(0, 5) };
+          const change = parseBookBotEdit({ kind: 'index-import', entries: parsed.entries, firstPdfPage: args.firstPdfPage });
+          if (!change) return invalid;
+          preparedEdit = await editor.prepare(book, change, fileRevision, storedOutline, pageCount, getOcr) ?? undefined;
+          return preparedEdit ? { status: 'queued_for_save', parsedTerms: parsed.entries.length, reviewCount: parsed.review.length,
+            review: parsed.review.slice(0, 5).map(line => line.slice(0, 250)) } : { error: 'invalid_change' };
+        } catch { return { error: 'source_unavailable' }; }
+      }
       if (name === alignOutline.function.name && outline && editor && fileRevision) {
         if (preparedEdit) return { error: 'only_one_edit_per_turn' };
         try {
@@ -96,7 +135,7 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
           const summary = { scannedPages: scanned, outlineRows: entries.length, matched, changed, unresolved: entries.length - matched };
           if (!changed) return { status: 'no_changes', ...summary };
           preparedEdit = await editor.prepare(book, { kind: 'outline', entries }, fileRevision, storedOutline, pageCount, getOcr) ?? undefined;
-          return preparedEdit ? { status: 'ready_for_reader_to_apply', ...summary } : { error: 'invalid_change_or_source_missing' };
+          return preparedEdit ? { status: 'queued_for_save', ...summary } : { error: 'invalid_change_or_source_missing' };
         } catch { return { error: 'source_unavailable' }; }
       }
       const editKind = editTools.find(([, entry]) => entry.function.name === name)?.[0];
@@ -106,11 +145,18 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
         if (!change) return invalid;
         try {
           preparedEdit = await editor.prepare(book, change, fileRevision, storedOutline, pageCount, getOcr) ?? undefined;
-          return preparedEdit ? { status: 'ready_for_reader_to_apply', kind: change.kind } : { error: 'invalid_change_or_source_missing' };
+          return preparedEdit ? { status: 'queued_for_save', kind: change.kind } : { error: 'invalid_change_or_source_missing' };
         } catch { return { error: 'source_unavailable' }; }
       }
       try {
         switch (name) {
+          case scanTool.function.name:
+            if (!isBookCommentReferencePage(args.page)) return invalid;
+            return { status: 'scan_queued', page: args.page, jobId: await services.requestScan!(args.page) };
+          case imageTool.function.name:
+            if (!isBookCommentReferencePage(args.page)) return invalid;
+            pageImage = await ocr!.renderPageImage(book.folder, book.filename, args.page - 1);
+            return { page: args.page, width: pageImage.width, height: pageImage.height };
           case pageOcrTool.function.name: {
             if (!isBookCommentReferencePage(args.page) || !validOffset(args.offset)) return invalid;
             const result = await getOcr(args.page);

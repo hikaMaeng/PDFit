@@ -4,7 +4,7 @@ import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { getBookBotModel } from './model.js';
 import { BOT } from './resource.js';
 
-const labels = { comment: BOT.EDIT_COMMENT, outline: BOT.EDIT_OUTLINE, index: BOT.EDIT_INDEX, ocr: BOT.EDIT_OCR } as const;
+const labels = { comment: BOT.EDIT_COMMENT, outline: BOT.EDIT_OUTLINE, index: BOT.EDIT_INDEX, 'index-import': BOT.EDIT_INDEX, ocr: BOT.EDIT_OCR } as const;
 
 export function BookBotEditCard({ turn, model, documentUrl, onPage }: {
   turn: BookBotTurn;
@@ -32,16 +32,21 @@ export function BookBotEditCard({ turn, model, documentUrl, onPage }: {
           {change.term}{change.pages === null ? ` · ${t(BOT.REMOVE_INDEX)}` : ` · ${change.pages.join(', ')}`}
           {change.firstPdfPage !== undefined && <div>{t(BOT.INDEX_FIRST_PAGE, { page: change.firstPdfPage })}</div>}
         </>}
+        {change.kind === 'index-import' && <>
+          {change.firstPdfPage !== undefined && <div>{t(BOT.INDEX_FIRST_PAGE, { page: change.firstPdfPage })}</div>}
+          {change.entries.map(entry => <div key={entry.term}>{entry.term} · {entry.pages.join(', ')}</div>)}
+        </>}
         {change.kind === 'ocr' && <>
           {change.match !== undefined && <Box component="del" sx={{ display: 'block', color: 'error.main' }}>{change.match}</Box>}
           {change.text || t(BOT.EMPTY_OCR)}
         </>}
       </Box>
       {error && <Alert severity="error">{t(error === 'conflict' ? BOT.EDIT_CONFLICT : BOT.EDIT_FAILED)}</Alert>}
-      {applied ? <Typography role="status" variant="body2" color="success.main">{t(BOT.APPLIED)}</Typography> :
+      {applied ? <Typography role="status" variant="body2" color="success.main">{t(BOT.APPLIED)}</Typography> : !turn.edit.savePending ?
+        <Typography role="status" variant="body2" color="text.secondary">{t(BOT.TOOL_PREPARED)}</Typography> :
         <Button size="small" variant="contained" sx={{ alignSelf: 'start' }}
           disabled={model.phase !== 'ready' || model.readingImages || error === 'conflict'} onClick={() => void model.applyEdit(turn, documentUrl)}>
-          {t(model.applyingTurnId === turn.id ? BOT.APPLYING : BOT.APPLY)}
+          {t(model.applyingTurnId === turn.id ? BOT.APPLYING : 'retry')}
         </Button>}
     </Stack>
   </Paper>;

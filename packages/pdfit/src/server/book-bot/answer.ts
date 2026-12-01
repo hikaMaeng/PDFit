@@ -103,13 +103,15 @@ export async function answerBookQuestion({
   const tools = [...(searchBook ? BOOK_TOOLS : []), ...(libraryTools?.tools ?? [])];
   const useAgent = tools.length > 0;
   const alignRule = tools.some(({ function: fn }) => fn.name === 'align_outline_pages_from_ocr')
-    ? '\nFor a request to update TOC page numbers from OCR, use align_outline_pages_from_ocr once. Report changed as proposed page links. Tell the reader to press the Apply button in the edit card to save them. get_book_index is the subject index.' : '';
-  const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + alignRule : '') + (first ? '\n\n' + TITLE_RULE : '');
+    ? '\nFor a request to update TOC page numbers from OCR, use align_outline_pages_from_ocr once. Report the changed page count. The server saves the change automatically. get_book_index is the subject index.' : '';
+  const indexRule = tools.some(({ function: fn }) => fn.name === 'import_book_index_from_ocr')
+    ? ' For a subject index (찾아보기), import the printed index pages with import_book_index_from_ocr using their PDF page numbers. Use edit_book_index for corrections and set_book_index_first_page for printed page alignment.' : '';
+  const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + alignRule + indexRule : '') + (first ? '\n\n' + TITLE_RULE : '');
   const history = (summary: BookBotHistorySummary | null, tail: BookBotStoredTurn[]) => ({
     summary: summary?.text ?? null,
-    turns: tail.map(({ question, answer, outlineKeys, addedPages }) => ({
+    turns: tail.map(({ question, answer, outlineKeys, addedPages, autoApply, editApplied }) => ({
       question, addedPages: addedPages?.map(({ page }) => page) ?? [], outlineKeys: outlineKeys ?? [],
-      answer: hasBookBotControlText(answer) ? null : answer,
+      answer: (autoApply && !editApplied) || hasBookBotControlText(answer) ? null : answer,
     })),
   });
   const answerPrompt = (dialogue: ReturnType<typeof history>, evidence?: object): BotPromptMessage[] => {
@@ -125,7 +127,7 @@ export async function answerBookQuestion({
   const emptyMaterialTokens = count(prompt('', {}));
   const countMaterial = (entry: object) => count(prompt('', entry)) - emptyMaterialTokens;
   const toolTokens = useAgent ? countMaterial(tools) : 0;
-  const fitsAnswer = (messages: BotPromptMessage[]) => fits(messages, ANSWER_TOKENS + toolTokens);
+  const fitsAnswer = (messages: BotPromptMessage[], pageImageTokens = 0) => fits(messages, ANSWER_TOKENS + toolTokens + pageImageTokens);
   const emptyDialogue = history(null, []);
 
   let summary = historySummary;

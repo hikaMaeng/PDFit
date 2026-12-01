@@ -56,6 +56,11 @@ assert.equal((await yes24.invoke('lookup_yes24_book', { title: 'Named title', is
 assert.deepEqual(mockYes24Calls, [['Named title', { isbn: '9781234567890' }]]);
 
 const steps = {
+  'Import the printed index': [['import_book_index_from_ocr', { pdfPages: [2] }]],
+  'Correct an index term': [['edit_book_index', { previousTerm: 'Alpha', term: 'Alpha revised', pages: [4, 7] }]],
+  'Set printed page one': [['set_book_index_first_page', { firstPdfPage: 3 }]],
+  'Read a page image': [['read_pdf_page_image', { page: 2 }]],
+  'Rescan the page': [['scan_page_ocr', { page: 2 }]],
   'Read book data': [
     ['get_pdf_info', {}], ['list_book_clips', { page: 2 }], ['get_book_clip', { id: clipId }],
     ['get_book_clip', { id: foreignClip }], ['get_page_ocr', { page: 2 }], ['get_page_ocr', { page: 9 }],
@@ -71,6 +76,9 @@ const steps = {
 const results = new Map();
 let imageParts;
 let browserPage;
+let pageImage;
+const scanReceipt = Promise.withResolvers();
+const finishReaderTurn = Promise.withResolvers();
 const upstream = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -88,6 +96,18 @@ const upstream = createServer(async (req, res) => {
     return;
   }
   if (script) results.set(question, seen);
+  if (question === 'Read a page image') {
+    const image = messages.at(-1).content[1].image_url.url;
+    pageImage = await sharp(Buffer.from(image.split(',')[1], 'base64')).metadata();
+  }
+  if (question === 'Rescan the page') {
+    scanReceipt.resolve(seen[0]);
+    await finishReaderTurn.promise;
+  }
+  if (question === 'Prepare a stale OCR edit' && seen.length) {
+    const latest = await api(ocrRoute);
+    await api('/api/ocr/page', 'PUT', { ...book, pageIndex: 1, revision: latest.revision, text: 'Changed in manual editor' });
+  }
   if (question === 'Prepare a comment') browserPage = JSON.parse(user.split('\n')[1]).book.currentPage;
   if (Array.isArray(user)) imageParts = user;
   const reply = Array.isArray(user) ? 'Image received by fixture model.' : question === 'Show a bookstore link'
@@ -126,26 +146,37 @@ try {
   assert.equal(missing.status, 'no_saved_ocr');
 
   const proposal = await ask('Prepare an outline edit');
-  assert.equal(proposal.turn.edit.applied, false);
-  assert.equal((await api(outlineRoute)).entries[0].title, 'Original fixture chapter');
+  assert.equal(proposal.turn.edit.applied, true);
+  assert.deepEqual((await api(outlineRoute)).entries, outline);
   assert.doesNotMatch(JSON.stringify(proposal), /fileRevision|preparedEdit|expected/);
   await Promise.all([apply(proposal.turnId), apply(proposal.turnId)]);
   assert.deepEqual((await api(outlineRoute)).entries, outline);
   const editedIndex = await ask('Prepare an index edit');
   assert.deepEqual(editedIndex.turn.edit.change.pages, [1, 3]);
-  await apply(editedIndex.turnId);
+  assert.equal(editedIndex.turn.edit.applied, true);
   assert.ok((await api(indexRoute)).stored.index.entries.some(({ term }) => term === 'Bot fixture term'));
   await ask('Read the index');
   assert.deepEqual(results.get('Read the index')[0].entries[0], { term: 'Bot fixture term', pages: [1, 3] });
   const editedOcr = await ask('Prepare an OCR edit');
-  assert.equal((await api(ocrRoute)).text, initialOcr);
-  await apply(editedOcr.turnId);
+  assert.equal(editedOcr.turn.edit.applied, true);
   assert.equal((await api(ocrRoute)).text, 'Corrected fixture page');
-  const stale = await ask('Prepare a stale OCR edit');
-  const latestOcr = await api(ocrRoute);
-  await api('/api/ocr/page', 'PUT', { ...book, pageIndex: 1, revision: latestOcr.revision, text: 'Changed in manual editor' });
-  await apply(stale.turnId, 409);
+  await ask('Prepare a stale OCR edit', {}, 409);
   assert.equal((await api(ocrRoute)).text, 'Changed in manual editor');
+  const edited = await api(ocrRoute);
+  await api('/api/ocr/page', 'PUT', { ...book, pageIndex: 1, revision: edited.revision, text: 'Alpha 2, 3\nBeta 5' });
+  assert.equal((await ask('Import the printed index')).turn.edit.applied, true);
+  assert.equal(results.get('Import the printed index')[0].parsedTerms, 2);
+  assert.equal((await ask('Correct an index term')).turn.edit.applied, true);
+  assert.equal((await ask('Set printed page one')).turn.edit.applied, true);
+  const index = (await api(indexRoute)).stored.index;
+  assert.equal(index.firstPdfPage, 3);
+  assert.ok(index.entries.some(e => e.term === 'Bot fixture term'));
+  assert.ok(index.entries.some(e => e.term === 'Beta' && e.pages.join() === '5'));
+  assert.ok(index.entries.some(e => e.term === 'Alpha revised' && e.pages.join() === '4,7'));
+  assert.ok(!index.entries.some(e => e.term === 'Alpha'));
+  const rendered = await ask('Read a page image');
+  assert.deepEqual([pageImage.format, pageImage.width, pageImage.height], ['jpeg', 1920, 2560]);
+  assert.doesNotMatch(JSON.stringify(rendered), /base64/);
   assert.equal((await ask('Prepare an invalid comment')).turn.edit, undefined);
   await ask('Malformed PNG', { images: [{ name: 'bad.png', mimeType: 'image/png', base64: 'YWJj' }] }, 400);
 
@@ -162,25 +193,23 @@ try {
   const bot = page.getByRole('dialog', { name: 'Bot' });
   const question = bot.getByRole('textbox', { name: '질문' });
   const send = bot.getByRole('button', { name: '질문 보내기' });
+  const before = await api(commentsRoute);
   await question.fill('Prepare a comment');
   await send.click();
-  const applyButton = bot.getByRole('button', { name: '적용', exact: true });
-  await applyButton.waitFor();
-  assert.equal(browserPage, 2);
+  await bot.getByRole('status').getByText('적용됨').last().waitFor();
   const pendingComment = (await api(`/api/book-bot/sessions?${query}&id=latest`)).session.turns.at(-1);
-  const before = await api(commentsRoute);
-  assert.equal(pendingComment.edit.applied, false);
-  assert.ok(!before.comments.some(({ id }) => id === pendingComment.id));
-  await page.screenshot({ path: path.join(output, 'comment-before-apply.png') });
-  await applyButton.click();
-  await bot.getByRole('status').getByText('적용됨').waitFor();
+  assert.equal(browserPage, 2);
+  assert.equal(pendingComment.question, 'Prepare a comment');
+  assert.equal(pendingComment.edit.applied, true);
+  assert.equal(await bot.getByRole('button', { name: '적용', exact: true }).count(), 0);
+  await page.screenshot({ path: path.join(output, 'comment-applied.png') });
   const after = await api(commentsRoute);
   assert.equal(after.total, before.total + 1);
   assert.equal(after.comments[0].id, pendingComment.id);
   assert.equal(after.comments[0].body, 'Comment written by the fixture Bot');
   await page.reload();
   await page.getByRole('button', { name: 'Bot', exact: true }).click();
-  await bot.getByRole('status').getByText('적용됨').waitFor();
+  await bot.getByRole('status').getByText('적용됨').last().waitFor();
 
   const png = await sharp({ create: { width: 96, height: 64, channels: 3, background: '#517599' } }).png().toBuffer();
   await question.evaluate((input, bytes) => {
@@ -215,10 +244,32 @@ try {
   await storeLink.waitFor();
   assert.equal(await storeLink.getAttribute('href'), 'https://www.yes24.com/product/goods/12345');
   assert.equal(await storeLink.getAttribute('target'), '_blank');
+  const active = (await api(`/api/book-bot/sessions?${query}&id=latest`)).session;
+  const getActive = async () => (await api(`/api/book-bot/sessions?${query}&id=${active.id}`)).session;
+  await question.fill('Rescan the page');
+  await send.click();
+  const receipt = await Promise.race([scanReceipt.promise, new Promise((_, reject) => {
+    setTimeout(() => reject(new Error('Missing scan receipt')), 30000).unref();
+  })]);
+  assert.equal(receipt.status, 'scan_queued');
+  await page.waitForFunction(async route => (await (await fetch(route)).json()).text.trim() === 'Page 2', ocrRoute);
+  assert.equal((await getActive()).turns.length, active.turns.length);
+  finishReaderTurn.resolve();
+  await bot.getByText('PDF 2쪽 OCR 스캔을 완료했습니다.', { exact: true }).last().waitFor();
+  await page.waitForFunction(async route => {
+    const { session } = await (await fetch(route)).json();
+    return session.turns.at(-1)?.scanNotice && !!session.turns.at(-1).answer;
+  }, `/api/book-bot/sessions?${query}&id=${active.id}`);
+  const completed = (await getActive()).turns.slice(active.turns.length);
+  assert.deepEqual(completed.map(t => t.id), [completed[0].id, receipt.jobId]);
+  assert.equal(completed[0].question, 'Rescan the page');
+  assert.deepEqual(completed[1].scanNotice, { page: 2, ok: true });
+  await page.screenshot({ path: path.join(output, 'scan-notice.png') });
   assert.deepEqual(browserErrors, []);
   console.log(JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
     applied: ['comment', 'outline', 'index', 'ocr'], staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2));
 } finally {
+  finishReaderTurn.resolve();
   await browser?.close();
   if (serverId) await api(`/api/settings/ai-servers/${serverId}`, 'DELETE');
   upstream.closeAllConnections();

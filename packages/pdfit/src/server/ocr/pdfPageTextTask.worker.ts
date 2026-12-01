@@ -24,7 +24,7 @@ export interface PageTextTaskPayload {
   /** Area in PDF points, top-left origin. Omit for the whole page. */
   rect?: PageTextRect;
   /** Render the area when it has no trusted text: target width in pixels (at most 4x the PDF size). */
-  render?: { width: number; quality: number };
+  render?: { width: number; quality: number; fullPageImage?: true };
 }
 
 export interface PageTextTaskResult {
@@ -187,10 +187,11 @@ export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
       }
       const untrusted = isUntrustedTextLayer(textLayer, text);
       const result: PageTextTaskResult = { text, itemCount, matchedItems: positioned.length, pageCount: document.numPages, pageWidth: viewport.width, pageHeight: viewport.height, textLayer, garble: garbleSignals(text), untrusted };
-      if ((!hasText || untrusted) && payload.render) {
+      if (payload.render && (!hasText || untrusted || payload.render.fullPageImage)) {
         const area = rect ?? { x: 0, y: 0, width: viewport.width, height: viewport.height };
         // At most 4x the PDF size: a small clip still reaches a readable resolution.
-        const scale = Math.min(4, Math.max(0.1, payload.render.width / area.width));
+        const scale = payload.render.fullPageImage ? payload.render.width / Math.max(area.width, area.height)
+          : Math.min(4, Math.max(0.1, payload.render.width / area.width));
         const renderViewport = page.getViewport({ scale, offsetX: -area.x * scale, offsetY: -area.y * scale });
         const width = Math.max(1, Math.ceil(area.width * scale));
         const height = Math.max(1, Math.ceil(area.height * scale));
