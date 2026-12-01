@@ -6,7 +6,7 @@ Free enables Bot from [the viewer entry](../../../apps/pdfit/src/front/viewer-ma
 
 Opening a chat loads the open book's title and original table of contents. The [viewer model](../src/front/components/book-bot/model.ts) reads the PDF's embedded outline if the server has no stored copy. An empty stored outline records a deletion. The model receives the full available outline, the active dialogue and the reader's question before any search.
 
-Free sends the available function definitions with the first model request. It includes the current viewer page when the viewer has opened the PDF. [Agent loop](../src/server/book-bot/agent.ts#runBookAgent) · [Library tools](../src/server/book-bot/libraryTools.ts#createBookBotLibraryTools)
+Free sends the available function definitions with the first model request. It includes the current viewer page when the viewer has opened the PDF. A direct answer runs zero embedding searches. When the model calls a search tool, the server embeds the tool's `query` and returns the matching excerpts in a tool message for the next model round. [Agent loop](../src/server/book-bot/agent.ts#runBookAgent) · [Library tools](../src/server/book-bot/libraryTools.ts#createBookBotLibraryTools)
 
 | Tool | Arguments and result |
 | --- | --- |

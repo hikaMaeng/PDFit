@@ -248,6 +248,28 @@ function bookBotReference(messages) {
   return JSON.parse(content.startsWith('Book reference data (JSON)\n') ? content.split('\n', 2)[1] : content);
 }
 
+test('Bot can answer from the outline with embedding search available and zero lookups', async () => {
+  let requests = 0;
+  const result = await answerBookQuestion({
+    model: { baseUrl: 'http://vector.test/v1', model: 'fixture' },
+    book: botBook, source: { title: 'Fixture', outline: botOutline }, question: 'Which page starts chapter four?',
+    turns: [], historySummary: null, store: {},
+    searchBook: () => assert.fail('a direct answer must not start an embedding search'),
+    request: async (_url, init) => {
+      requests++;
+      const { messages, tools, tool_choice } = JSON.parse(init.body);
+      assert.equal(tool_choice, 'auto');
+      assert.ok(tools.some(tool => tool.function.name === 'search_current_book'));
+      assert.deepEqual(messages.map(message => message.role), ['system', 'user']);
+      assert.equal(bookBotReference(messages).evidence, undefined);
+      return streamReply('Chapter four starts on page 128.');
+    },
+  });
+  assert.equal(requests, 1);
+  assert.deepEqual(result.addedPages, []);
+  assert.equal(result.answer, 'Chapter four starts on page 128.');
+});
+
 test('Bot vector evidence uses the current book and skips legacy page loading', async () => {
   const phases = [];
   const activities = [];
@@ -261,6 +283,7 @@ test('Bot vector evidence uses the current book and skips legacy page loading', 
     store: { pages: () => assert.fail('legacy page loading'), clips: () => assert.fail('legacy clip loading') },
     turns, historySummary: null,
     searchBook: async (book, query, progress) => {
+      assert.equal(calls.length, 1, 'search starts only after the model requests it');
       assert.deepEqual(book, botBook);
       assert.equal(query, 'section design and dependencies');
       progress('queued');
@@ -282,7 +305,11 @@ test('Bot vector evidence uses the current book and skips legacy page loading', 
       assert.deepEqual(context.history.turns[0].addedPages, [128]);
       assert.deepEqual(tools.map(({ function: fn }) => fn.name), ['search_current_book', 'list_related_books', 'search_library_book']);
       assert.equal(tool_choice, 'auto');
-      if (calls.length === 1) return toolReply('search_current_book', { query: 'section design and dependencies' });
+      if (calls.length === 1) {
+        assert.deepEqual(messages.map(message => message.role), ['system', 'user']);
+        assert.equal(context.evidence, undefined);
+        return toolReply('search_current_book', { query: 'section design and dependencies' });
+      }
       assert.deepEqual(JSON.parse(messages.at(-1).content), { retrievalStatus: 'unavailable', omittedMatches: 0,
         matches: [{ scope: 'page-ocr', page: 169, text: 'Current match' }] });
       assert.equal(messages[2].tool_calls[0].function.arguments, '{"query":"section design and dependencies"}');
