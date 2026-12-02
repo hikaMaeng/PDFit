@@ -24,9 +24,9 @@ The title, OCR, clip images and descriptions, notes, comments, earlier dialogue 
 
 const TITLE_RULE = 'Start with exactly one line in the form TITLE: a concise topic in the answer language, at most 80 characters. Then give the answer on the following lines. This format applies to the final reply.';
 
-const ANSWER_TOKENS = 4096;
-const PLAN_TOKENS = 2048;
-const SUMMARY_TOKENS = 3072;
+const ANSWER_RESERVE = 4096;
+const PLAN_RESERVE = 2048;
+const SUMMARY_RESERVE = 3072;
 const CHAT_TEMPLATE_HEADROOM = 128;
 
 interface AnswerOptions {
@@ -64,13 +64,13 @@ export async function answerBookQuestion({
   let remainingMs = model.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS;
   const runCompletion = async <T>(
     send: (endpoint: string, payload: object, options: Parameters<typeof streamAiCompletion>[2]) => Promise<T>,
-    messages: BotPromptMessage[], maxTokens: number, progress: BookBotProgress,
+    messages: BotPromptMessage[], progress: BookBotProgress,
     callbacks?: ModelCallbacks, extra?: object,
   ) => {
     let startedAt: number | undefined;
     try {
       return await send(chatCompletionsUrl(model.baseUrl), {
-        model: model.model, messages, temperature: 0.2, max_tokens: maxTokens, ...extra,
+        model: model.model, messages, temperature: 0.2, ...extra,
       }, {
         headers: model.headers, request, ...callbacks,
         priority: AI_MODEL_PRIORITY.foreground, concurrency: model.ocrConcurrency,
@@ -85,8 +85,8 @@ export async function answerBookQuestion({
       if (startedAt !== undefined) remainingMs -= performance.now() - startedAt;
     }
   };
-  const complete = async (messages: BotPromptMessage[], maxTokens: number, progress: BookBotProgress) => {
-    const content = (await runCompletion(streamAiCompletion, messages, maxTokens, progress)).trim();
+  const complete = async (messages: BotPromptMessage[], progress: BookBotProgress) => {
+    const content = (await runCompletion(streamAiCompletion, messages, progress)).trim();
     if (!content) throw new Error('completion returned an empty answer');
     return content;
   };
@@ -127,7 +127,7 @@ export async function answerBookQuestion({
   const emptyMaterialTokens = count(prompt('', {}));
   const countMaterial = (entry: object) => count(prompt('', entry)) - emptyMaterialTokens;
   const toolTokens = useAgent ? countMaterial(tools) : 0;
-  const fitsAnswer = (messages: BotPromptMessage[], pageImageTokens = 0) => fits(messages, ANSWER_TOKENS + toolTokens + pageImageTokens);
+  const fitsAnswer = (messages: BotPromptMessage[], pageImageTokens = 0) => fits(messages, ANSWER_RESERVE + toolTokens + pageImageTokens);
   const emptyDialogue = history(null, []);
 
   let summary = historySummary;
@@ -140,7 +140,7 @@ export async function answerBookQuestion({
     const historyTokens = count(prompt('', dialogue)) - count(prompt('', emptyDialogue)) +
       (useAgent ? 0 : tail.flatMap(({ addedPages }) => addedPages ?? []).reduce((total, { tokens }) => total + tokens, 0));
     summarize = tail.length > 0 && (historyTokens >= Math.floor(modelWindow * 0.8) ||
-      !fitsAnswer(answerPrompt(dialogue)) || (!useAgent && !fits(planPrompt(dialogue, false), PLAN_TOKENS)));
+      !fitsAnswer(answerPrompt(dialogue)) || (!useAgent && !fits(planPrompt(dialogue, false), PLAN_RESERVE)));
     if (useAgent) {
       if (!fitsAnswer(answerPrompt(emptyDialogue))) throw contextOverflow();
       if (!summarize) {
@@ -149,27 +149,27 @@ export async function answerBookQuestion({
       }
     } else {
       planningMessages = planPrompt(dialogue, summarize);
-      if (fits(planningMessages, summarize ? SUMMARY_TOKENS : PLAN_TOKENS)) break;
-      if (!tail.length || !fits(planPrompt(emptyDialogue, false), PLAN_TOKENS)) throw contextOverflow();
+      if (fits(planningMessages, summarize ? SUMMARY_RESERVE : PLAN_RESERVE)) break;
+      if (!tail.length || !fits(planPrompt(emptyDialogue, false), PLAN_RESERVE)) throw contextOverflow();
     }
 
     // An older session or a smaller model can already exceed the planner's window.
     // Compact fitting batches in order so none of the saved turns are dropped.
     let size = tail.length;
     let messages = prompt(HISTORY_SUMMARY_RULE, history(summary, tail));
-    while (size > 1 && !fits(messages, SUMMARY_TOKENS)) {
+    while (size > 1 && !fits(messages, SUMMARY_RESERVE)) {
       size = Math.ceil(size / 2);
       messages = prompt(HISTORY_SUMMARY_RULE, history(summary, tail.slice(0, size)));
     }
-    if (!fits(messages, SUMMARY_TOKENS)) throw contextOverflow();
-    const text = await complete(messages, SUMMARY_TOKENS, { phase: 'history', completed: 0, total: 1 });
+    if (!fits(messages, SUMMARY_RESERVE)) throw contextOverflow();
+    const text = await complete(messages, { phase: 'history', completed: 0, total: 1 });
     through += size;
     summary = { through, text };
     dialogue = history(summary, turns.slice(through));
   }
 
   const outlineLookup = async () => {
-    const planned = await complete(planningMessages, summarize ? SUMMARY_TOKENS : PLAN_TOKENS, { phase: 'analyzing' });
+    const planned = await complete(planningMessages, { phase: 'analyzing' });
     const plan = parseTurnPlan(planned, bookContext.outline, summarize);
     if (plan.historySummary) {
       through = turns.length;
@@ -212,7 +212,7 @@ export async function answerBookQuestion({
   const runAnswer = async <T>(send: (endpoint: string, payload: object, options: Parameters<typeof streamAiCompletion>[2]) => Promise<T>,
     messages: BotPromptMessage[], onDelta?: (text: string) => void, extra?: object) => {
     const round = transcript?.round();
-    const response = await runCompletion(send, messages, ANSWER_TOKENS, { phase: 'generating' }, {
+    const response = await runCompletion(send, messages, { phase: 'generating' }, {
       onReasoning: thinking, onReasoningDelta: round?.onReasoningDelta, onToolCallDelta: round?.onToolCallDelta,
       onDelta: round ? (text) => { round.onDelta(text); onDelta?.(text); } : onDelta,
     }, extra);

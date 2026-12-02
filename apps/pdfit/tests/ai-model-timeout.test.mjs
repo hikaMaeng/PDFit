@@ -172,7 +172,7 @@ test('Free AI features use the selected server deadline and fall back to 20 minu
   const turn = await answerBookQuestion({
     model: server, book: botBook, source: { title: 'Fixture', outline: null },
     store: {}, question: 'Question', turns: [], historySummary: null,
-    request: (url, init) => (JSON.parse(init.body).max_tokens === 2048
+    request: (url, init) => (!JSON.parse(init.body).messages[1].content.startsWith('Book reference data (JSON)')
       ? modelReply('{"outlineKeys":[]}') : modelReply('TI', 'TLE: Topic\r', '\n', 'An', 'swer'))(url, init),
     onAnswerDelta: (text) => visible.push(text),
   });
@@ -243,6 +243,13 @@ const botOutline = [
   { key: '2', title: '▣ 05장: 컨텍스트 엔진 강화', depth: 0, page: 162 },
 ];
 
+function readBotRequest(init) {
+  const payload = JSON.parse(init.body);
+  assert.ok(!Object.hasOwn(payload, 'max_tokens'));
+  assert.ok(!Object.hasOwn(payload, 'max_completion_tokens'));
+  return payload;
+}
+
 function bookBotReference(messages) {
   const { content } = messages[1];
   return JSON.parse(content.startsWith('Book reference data (JSON)\n') ? content.split('\n', 2)[1] : content);
@@ -298,7 +305,7 @@ test('Bot vector evidence uses the current book and skips legacy page loading', 
     onToolFailure: () => assert.fail('matches are available even though the index has failed work'),
     onAnswerDelta: (text) => visible.push(text),
     request: async (_url, init) => {
-      const { messages, tools, tool_choice } = JSON.parse(init.body);
+      const { messages, tools, tool_choice } = readBotRequest(init);
       const context = bookBotReference(messages);
       calls.push(context);
       assert.deepEqual(context.book.outline, botOutline);
@@ -616,7 +623,7 @@ test('the agent compacts active history and still sends the full outline', async
     book: botBook, source: { title: 'Fixture', outline: botOutline }, question: 'What topics did we discuss?',
     store: {}, turns, historySummary: null, searchBook: async () => assert.fail('conversation-only question'),
     request: async (_url, init) => {
-      const { messages, tools } = JSON.parse(init.body);
+      const { messages, tools } = readBotRequest(init);
       if (++calls === 1) {
         assert.equal(tools, undefined);
         assert.match(messages[0].content, /rolling summary/);
@@ -727,13 +734,14 @@ test('oversized selected OCR fits the Qwen answer window without extra model cal
     model, book: botBook, source: { title: 'Fixture', outline: botOutline },
     store: { pages: async () => pages }, turns: [], historySummary: null, question: '책 전체를 요약해줘',
     request: async (_url, init) => {
-      calls.push(JSON.parse(init.body));
+      calls.push(readBotRequest(init));
       return streamReply(calls.length === 1 ? '{"outlineKeys":["0","1","2"]}' : 'TITLE: Summary\nAnswer');
     },
   });
   assert.equal(calls.length, 2);
   const count = await bookBotPromptTokenCounter(model.model);
-  assert.ok(calls.every((call) => count(call.messages) + call.max_tokens <= model.contextTokens));
+  assert.ok(count(calls[0].messages) + 2048 <= model.contextTokens);
+  assert.ok(count(calls[1].messages) + 4096 <= model.contextTokens);
   const { evidence } = bookBotReference(calls[1].messages);
   assert.ok(evidence.omittedOcrPages > 0);
   assert.ok(evidence.pages.length > 0);
@@ -771,7 +779,7 @@ test('chat and tags overtake waiting scan pages without interrupting occupied mo
   const chat = answerBookQuestion({
     model: { ...upstream, model: 'chat' }, book: botBook, source: { title: 'Fixture', outline: null },
     store: {}, question: 'Question', turns: [], historySummary: null,
-    request: (url, init) => JSON.parse(init.body).max_tokens === 2048
+    request: (url, init) => !JSON.parse(init.body).messages[1].content.startsWith('Book reference data (JSON)')
       ? request('chat plan', '{"outlineKeys":[]}')(url, init)
       : request('chat answer', 'TITLE: Topic\nAnswer')(url, init),
     onProgress: ({ phase }) => {
