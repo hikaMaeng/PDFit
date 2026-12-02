@@ -33,7 +33,8 @@ ranges to PDF rectangles and store the multiple rectangles as one annotation.
 Turn on **Text** in the left toolbar, then click the page to add a box. Click
 outside the editor or press Ctrl+Enter (Command+Enter on macOS) to save.
 With **Text** on, drag an existing box to move it, drag a corner to resize it,
-or double-click to edit its text. Press **Text** again to turn off editing.
+or double-click to edit its text. Press **Text** again to turn off editing and
+clear its blue highlight. Tab still shows a focus outline on the button.
 
 Select a box to open its toolbar at the lower-right corner. The arrows change
 the font size by one point. The font and background palettes each have an

@@ -40,12 +40,21 @@ async function verify(filename) {
   const shape = (id) => page.getByTestId('annotation-text').and(page.locator(`[data-annotation-id="${id}"]`));
   const size = (value) => toolbar.getByText(String(value), { exact: true }).waitFor();
   const click = (name) => toolbar.getByRole('button', { name, exact: true }).click();
+  const textToolDecoration = () => textTool.evaluate((button) => {
+    const { borderTopWidth, boxShadow, outlineStyle } = getComputedStyle(button);
+    return { borderTopWidth, boxShadow, outlineStyle };
+  });
+  const plainButton = { borderTopWidth: '0px', boxShadow: 'none', outlineStyle: 'none' };
 
   try {
-    await page.addInitScript(() => localStorage.setItem('pdfit.language', 'ko'));
+    await page.addInitScript(() => {
+      localStorage.setItem('pdfit.language', 'ko');
+      localStorage.setItem('pdfit.color-mode', 'dark');
+    });
     await page.goto(`${origin}/viewer/${folder}/${filename}`);
     await textTool.waitFor();
     assert.equal(await textTool.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(await textToolDecoration(), plainButton, 'inactive text tool has no decoration');
     const inactiveColor = await textTool.evaluate((button) => getComputedStyle(button).backgroundColor);
     const shell = page.locator('[data-pdfgpu-page-shell][data-page-index="0"]');
     await shell.waitFor();
@@ -54,6 +63,7 @@ async function verify(filename) {
     await textTool.click();
     assert.equal(await textTool.getAttribute('aria-pressed'), 'true');
     assert.notEqual(await textTool.evaluate((button) => getComputedStyle(button).backgroundColor), inactiveColor);
+    assert.notEqual((await textToolDecoration()).boxShadow, 'none', 'pressed state is outlined');
 
     await page.mouse.click(bounds.x + bounds.width * 0.24, bounds.y + bounds.height * 0.24);
     await editor.fill('글자색과 배경색 브라우저 검증');
@@ -157,6 +167,15 @@ async function verify(filename) {
     await textTool.click();
     await toolbar.waitFor({ state: 'hidden' });
     assert.equal(await textTool.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(await textToolDecoration(), plainButton, 'pointer toggle removes the outline');
+    if (screenshots) {
+      await page.mouse.move(100, 90);
+      await page.screenshot({ path: join(screenshots, 'text-toggle-off.png'), animations: 'disabled' });
+    }
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert(await textTool.evaluate((button) => button.matches(':focus-visible')));
+    assert.equal((await textToolDecoration()).outlineStyle, 'solid', 'keyboard focus remains visible');
     await textTool.click();
     await box.click();
     await toolbar.waitFor();

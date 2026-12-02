@@ -103,7 +103,11 @@ const railButtonSx = {
 
 const textToolSx = {
   ...railButtonSx,
-  boxShadow: 'inset 0 0 0 1px',
+  '&.Mui-focusVisible': {
+    outline: '2px solid',
+    outlineColor: 'text.primary',
+    outlineOffset: '-2px',
+  },
   '&.Mui-selected': {
     bgcolor: '#2563eb',
     color: '#fff',
