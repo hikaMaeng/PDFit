@@ -79,6 +79,37 @@ test('Bot uses authoritative indexed OCR, ignores stale catalog rows, and aligns
   assert.deepEqual(tools.preparedEdit.change.entries, outline.map((row, i) => ({ ...row, page: [2, 3, 4, null, 8][i] })));
   assert.equal((await tools.invoke('align_outline_pages_from_ocr', {})).error, 'only_one_edit_per_turn');
 });
+
+test('a standalone request to fix unspecified outline numbers asks which field before any model call', async () => {
+  const book = { folder: 'fixture', filename: 'manual.pdf' };
+  const outline = [{ key: '0', title: 'Example heading', page: 2, depth: 0 }];
+  const store = { markEditApplied() {} };
+  const libraryTools = createBookBotLibraryTools({
+    ocr: {}, edits: { supports: { outline: true } },
+  }, store, book, 'Manual', '', outline, 'rev');
+  const common = {
+    model: { model: 'fixture', baseUrl: 'http://127.0.0.1/v1' },
+    book, source: { title: 'Manual', outline }, store, libraryTools, historySummary: null,
+  };
+  for (const question of ['목차 번호를 고쳐 줘.', '목차 번호가 이상해. 번호를 바로잡아 줘.']) {
+    const parts = [];
+    const reply = await answerBookQuestion({
+      ...common, question, turns: [], onPart: part => parts.push(part),
+      request: () => { throw new Error('A clarification should not call the model.'); },
+    });
+    assert.match(reply.answer, /장·절 번호.*PDF 쪽수/);
+    assert.deepEqual(parts, [{ index: 0, kind: 'text', text: reply.answer }]);
+    assert.deepEqual(reply.parts, parts);
+  }
+  for (const [question, turns] of [
+    ['목차 번호를 고쳐 줘. 제목에 장·절 번호를 붙여 줘.', []],
+    ['목차 번호를 고쳐 줘.', [{ question: '제목의 장·절 번호를 말하는 거야.', answer: '확인했습니다.' }]],
+  ]) {
+    const reply = await answerBookQuestion({ ...common, question, turns, request: modelReply('The model received the qualified request.') });
+    assert.equal(reply.answer, 'The model received the qualified request.');
+  }
+});
+
 const delta = (content) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\r\n\r\n`;
 const stop = `data: ${JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop' }] })}\r\n\r\ndata: [DONE]\r\n\r\n`;
 

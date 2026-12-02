@@ -22,7 +22,7 @@ function tool(name: string, description: string, properties: Record<string, obje
     parameters: { type: 'object', properties, required, additionalProperties: false } } };
 }
 
-const pageOcrTool = tool('get_page_ocr', 'Read the existing OCR scan result of a PDF page. Does not start a scan. Follow nextOffset for more text.', { page, offset }, ['page']);
+const pageOcrTool = tool('get_page_ocr', 'Read raw saved OCR text for one PDF page. Follow nextOffset for more text. For outline edits, the OCR import, title-number recovery, and destination matching tools read their own OCR.', { page, offset }, ['page']);
 const scanTool = tool('scan_page_ocr', 'Request a fresh viewer OCR scan of one PDF page, even if already scanned. Returns a receipt immediately. This chat receives a completion or failure message later. Do not poll or repeat the request.', { page }, ['page']);
 const imageTool = tool('read_pdf_page_image', 'See the actual PDF page as a high-resolution image in the next model round, including diagrams, layout and typography.', { page }, ['page']);
 const importIndex = tool('import_book_index_from_ocr', 'Create or extend the subject index (찾아보기) using the viewer OCR-text importer. Supply PDF pages containing the printed index, in order, or actual pasted OCR text. Printed references are preserved. Use get_book_index and edit_book_index for later corrections.',
@@ -31,24 +31,35 @@ const setIndexOrigin = tool('set_book_index_first_page', 'Change the PDF destina
 const clipListTool = tool('list_book_clips', 'List saved clips in the open book with their IDs, PDF pages, OCR status and whether a reader comment exists.', { page, offset });
 const clipTool = tool('get_book_clip', 'Read saved OCR text and the reader comment of one clip. Use an ID from list_book_clips. Follow each nextOffset for more text.',
   { id: { type: 'string', format: 'uuid' }, ocrOffset: offset, commentOffset: offset }, ['id']);
-const pdfTool = tool('get_pdf_info', 'Inspect the open PDF: path in the PDFit server, byte size, page count, first-page dimensions in points, and sampled text layers and images. Sampling cannot establish how every page was made.');
+const pdfTool = tool('get_pdf_info', 'Read file metadata (server path, byte size, page count, page dimensions, sampled page content types). Use for questions about the file itself. It does not read outline headings, their links, or the page OCR text.');
 const yes24Tool = tool('lookup_yes24_book', 'Look up a book on YES24 only when the reader asks for bookstore information. Defaults to the open book. Provide another title or ISBN only if the latest question contains it.',
   { title: { type: 'string', maxLength: 250 }, isbn: { type: 'string', pattern: '^97[89][0-9]{10}$' } });
-const indexTool = tool('get_book_index', 'Read the open book’s stored index and its printed-to-PDF mapping. Filter by term or page through entries using nextOffset.', { term, offset });
-const alignOutline = tool('align_outline_pages_from_ocr', 'When the reader asks to update table-of-contents page numbers using saved OCR, call this once with no arguments. Checks all indexed pages against the existing outline and queues matching page links for automatic saving. Preserves unresolved rows.');
-const numberOutline = tool('number_outline_titles_from_ocr', 'Restore chapter and section number prefixes in existing table-of-contents titles from saved OCR. Use for missing heading numbers such as 7. and 7.1. Preserves PDF page links, hierarchy, and headings without unambiguous evidence. Supply rootKey to limit the edit to a specific heading and its descendants. Omit it only for the entire table of contents.', { rootKey: string });
-const generateOutline = tool('regenerate_book_outline', 'Run the same Regenerate action as the Contents popup. Read the embedded PDF outline first and try the YES24 fallback if needed. Save only when it has a usable PDF page link. Use when the reader asks to regenerate the outline.');
-const importOutline = tool('build_book_outline_from_text', 'Run Build from text (원문으로 만들기) for the table of contents. Provide either the supplied original contents text or the ordered PDF page numbers that contain it in saved OCR. Replaces the outline and tries to match the entries to PDF pages.',
-  { text: string, pdfPages: { type: 'array', items: page, uniqueItems: true } });
-const deleteOutline = tool('delete_book_outline', 'Delete the book’s entire table of contents and keep it deleted across reloads. Use only when the reader explicitly asks to remove the entire outline.');
-const outlineRowProperties = { key: string, title: string, depth: { type: 'integer' }, page: { type: ['integer', 'null'] } };
+const indexTool = tool('get_book_index', 'Read the stored subject index (찾아보기), its terms and printed-to-PDF mapping. Filter by term or page through entries using nextOffset. The table of contents (목차) is in book.outline.');
+const alignOutline = tool('align_outline_pages_from_ocr', 'Match clickable table-of-contents PDF destinations to body pages using saved OCR. Use only for a destination or page-link correction (이동할 PDF 쪽수, 페이지 링크). Never use it to add or change title text such as 7. or 7.1. Unresolved links keep their existing values.');
+const numberOutline = tool('number_outline_titles_from_ocr', 'Recover missing chapter and section number prefixes such as 7. and 7.1 in table-of-contents titles (제목 번호 복원). The tool searches saved OCR itself. Call it directly for OCR-based numbering of the whole outline or a named chapter and its subheadings. Changes title text only when the OCR supports it.',
+  { rootKey: { type: 'string', description: 'Key of the existing chapter or section in book.outline. Includes its descendants. Omit for the entire outline.' } });
+const generateOutline = tool('regenerate_book_outline', 'Regenerate the entire outline like 재생성 / Regenerate in the Contents popup. Use the PDF bookmarks, then the YES24 fallback. Replaces the outline only if regeneration finds a usable PDF link.');
+const importOutline = tool('build_book_outline_from_text', 'Replace the outline using the reader’s original contents text or saved OCR of the printed contents pages (원문으로 만들기 / Build from text). Supply exactly one source. PDF body pages are used to match links, not as the source of the contents.',
+  { text: { type: 'string', description: 'Contents text supplied by the reader.' },
+    pdfPages: { type: 'array', items: page, uniqueItems: true, description: 'Ordered PDF viewer page numbers that contain the printed table of contents in saved OCR.' } });
+const deleteOutline = tool('delete_book_outline', 'Remove the entire saved table of contents (목차 전체 삭제 / Delete outline). Use only for a request to remove the whole outline. To remove individual rows, use edit_book_outline with removeKeys.');
+const outlineRowProperties = {
+  key: { type: 'string', description: 'Unique dot-separated numeric key, such as 2.1. Copy existing keys from book.outline.' },
+  title: { type: 'string', description: 'Displayed heading text, including any number prefix.' },
+  depth: { type: 'integer', minimum: 0, description: 'Nesting level. Zero is top level.' },
+  page: { type: ['integer', 'null'], minimum: 1, description: '1-based PDF viewer destination. Use null to clear the link.' },
+};
 
 const edits = {
   comment: tool('add_page_comment', 'Add a reader comment to one PDF page. The server saves it with the reply.',
     { page, body: string }, ['page', 'body']),
-  outline: tool('edit_book_outline', 'Edit table-of-contents titles (including heading number prefixes), PDF page links or nesting levels. Supply updates with each existing key and only the fields to change. Supply complete entries instead only to add, remove or reorder rows, or replace the outline.', {
-    updates: { type: 'array', items: { type: 'object', properties: outlineRowProperties, required: ['key'], additionalProperties: false } },
-    entries: { type: 'array', items: { type: 'object', properties: outlineRowProperties,
+  outline: tool('edit_book_outline', 'Make explicit table-of-contents edits, such as a title the reader supplies, a known PDF link, a nesting level, or deletion of specific rows. Supply exactly one of updates, removeKeys or entries. For recovering title numbers from OCR, use number_outline_titles_from_ocr.', {
+    updates: { type: 'array', description: 'Existing keys and only the fields to change.',
+      items: { type: 'object', properties: outlineRowProperties, required: ['key'], additionalProperties: false } },
+    removeKeys: { type: 'array', items: outlineRowProperties.key, uniqueItems: true, minItems: 1,
+      description: 'Only the keys of the individual rows to remove. Unlisted rows are kept.' },
+    entries: { type: 'array', description: 'Complete desired outline in order. Use to add or reorder rows, or to replace the outline with supplied entries.',
+      items: { type: 'object', properties: outlineRowProperties,
       required: ['key', 'title', 'depth', 'page'], additionalProperties: false } },
   }),
   index: tool('edit_book_index', 'Correct subject-index data: add a term, change printed page numbers, rename previousTerm to term, or delete a term with pages=null.',
@@ -87,6 +98,14 @@ function updateOutlineEntries(outline: NonNullable<ReturnType<typeof parseBookOu
     byKey.set(row.key, row);
   }
   return outline.map((row) => ({ ...row, ...byKey.get(row.key) }));
+}
+
+function removeOutlineEntries(outline: NonNullable<ReturnType<typeof parseBookOutlineEntries>>, removeKeys: unknown) {
+  if (!Array.isArray(removeKeys) || !removeKeys.length || removeKeys.length >= outline.length) return null;
+  const keys = new Set(removeKeys);
+  if (keys.size !== removeKeys.length) return null;
+  const entries = outline.filter(({ key }) => !keys.has(key));
+  return outline.length - entries.length === keys.size ? entries : null;
 }
 
 export function createBookBotLibraryTools(services: BookBotLibraryServices, store: BookBotStore, book: BookBotBook, currentTitle: string,
@@ -172,9 +191,9 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
         : { error: 'invalid_change_or_source_missing' };
     }
     const deleting = name === deleteOutline.function.name;
-    if (!deleting && (args.entries === undefined) === (args.updates === undefined)) return invalid;
-    const entries = deleting ? [] : args.updates !== undefined
-      ? outline && updateOutlineEntries(outline, args.updates) : args.entries;
+    if (!deleting && [args.entries, args.updates, args.removeKeys].filter(value => value !== undefined).length !== 1) return invalid;
+    const entries = deleting ? [] : args.updates !== undefined ? outline && updateOutlineEntries(outline, args.updates)
+      : args.removeKeys !== undefined ? outline && removeOutlineEntries(outline, args.removeKeys) : args.entries;
     return await prepareOutline(entries) ? { status: 'queued_for_save', kind: 'outline' } : invalid;
   }
 

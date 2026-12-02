@@ -61,7 +61,7 @@ The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBoo
 | Tool | Change shown in the chat |
 | --- | --- |
 | `add_page_comment` | New comment attached to one PDF page. |
-| `edit_book_outline` | Update a title, page link or nesting level by row key. Send a complete outline to add, remove or reorder rows. |
+| `edit_book_outline` | Update a title, page link or nesting level by row key. Use `removeKeys` to remove individual entries. Send a complete outline to add or reorder rows. |
 | `align_outline_pages_from_ocr` | Update page links matched against saved OCR. Unresolved entries keep their existing page links. |
 | `number_outline_titles_from_ocr` | Add heading numbers found in saved OCR. Titles with ambiguous matches or existing numbers keep their current text. Page links and nesting stay the same. |
 | `regenerate_book_outline` | Regenerate from the PDF's embedded outline or the viewer's YES24 fallback. Bot keeps the current outline if regeneration finds no usable page link. |
@@ -69,6 +69,8 @@ The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBoo
 | `delete_book_outline` | Remove the entire outline. A deleted outline stays empty when the viewer reloads. |
 | `edit_book_index` | Add a term, rename it using `previousTerm`, replace its printed references, or delete it with `pages: null`. |
 | `edit_page_ocr` | Replacement of one exact passage or of the full saved OCR text for a PDF page. |
+
+The [tool guide](../src/server/book-bot/answer.ts#answerBookQuestion) distinguishes the number shown in a title, such as `7.1`, from the PDF page opened by its link. Common standalone Korean requests such as “목차 번호를 고쳐줘” return a clarification before any model or tool call. When the reader gives the PDF pages of the original contents, the importer reads saved OCR for those pages directly.
 
 Bot prepares at most one change per message. The server saves the requested change automatically before sending the success receipt. The edit card shows **Applied**, and the viewer refreshes the affected data. Retrying the same turn ID resumes an interrupted save. The [server](../src/server/book-bot/edits.ts#createBookBotEdits) checks the PDF revision and the relevant stored outline, index or OCR revision before writing. A conflict leaves the later edit in place. The OCR action also updates the text used by search, using the same service as the page OCR editor.
 

@@ -70,6 +70,8 @@ const steps = {
   'Align the outline from OCR': [['align_outline_pages_from_ocr', {}]],
   'Change the outline page': [['edit_book_outline', { entries: [{ ...outline[0], title: 'Page 2', page: 4 }] }]],
   'Rename the outline heading': [['edit_book_outline', { updates: [{ key: '0', title: 'Updated fixture title' }] }]],
+  'Remove one outline heading': [['edit_book_outline', { removeKeys: ['3'] }]],
+  'Reject a mixed outline deletion': [['edit_book_outline', { removeKeys: ['3', '99'] }]],
   'Number this chapter using OCR': [['number_outline_titles_from_ocr', { rootKey: '0' }]],
   'Regenerate the outline': [['regenerate_book_outline', {}]],
   'Build the outline from text': [['build_book_outline_from_text', { text: 'Chapter 8 Imported chapter\n8.1 Imported section' }]],
@@ -102,7 +104,8 @@ const upstream = createServer(async (req, res) => {
     const [name, args] = script[seen.length];
     assert.ok(tools.some(({ function: definition }) => definition.name === name));
     if (name === 'number_outline_titles_from_ocr') {
-      assert.match(messages[0].content, /align_outline_pages_from_ocr changes clickable PDF destinations only/);
+      assert.match(messages[0].content, /use align_outline_pages_from_ocr only when asked to find destinations in saved OCR/);
+      assert.match(messages[0].content, /look up its key in book\.outline and pass rootKey/);
     }
     res.end(emit({ tool_calls: [{ index: 0, id: `call-${seen.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls') + 'data: [DONE]\n\n');
     return;
@@ -375,12 +378,20 @@ try {
 
   await askFromViewer('Rename the outline heading');
   await outlineRow('Updated fixture title').waitFor();
-  assert.deepEqual((await api(outlineRoute)).entries, [{ ...numbered[0], title: 'Updated fixture title' }, ...numbered.slice(1)]);
+  const renamed = [{ ...numbered[0], title: 'Updated fixture title' }, ...numbered.slice(1)];
+  assert.deepEqual((await api(outlineRoute)).entries, renamed);
+  await ask('Reject a mixed outline deletion');
+  assert.equal(results.get('Reject a mixed outline deletion')[0].error, 'invalid_arguments');
+  assert.deepEqual((await api(outlineRoute)).entries, renamed);
+  await askFromViewer('Remove one outline heading');
+  await outlineRow('Next chapter').waitFor({ state: 'hidden' });
+  assert.deepEqual((await api(outlineRoute)).entries, renamed.slice(0, 3));
+  await page.screenshot({ path: path.join(output, 'outline-row-removed.png') });
 
   assert.deepEqual(browserErrors, []);
   console.log(JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
     applied: ['comment', 'outline', 'index', 'ocr'], outlineRefresh: ['open', 'reopen', 'in-flight load'],
-    outlineActions: ['keyed title edit', 'OCR title numbering', 'embedded regeneration', 'pasted text', 'saved OCR text', 'deletion'],
+    outlineActions: ['keyed title edit', 'OCR title numbering', 'embedded regeneration', 'pasted text', 'saved OCR text', 'row deletion', 'whole-outline deletion'],
     staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2));
 } finally {
   finishReaderTurn.resolve();
