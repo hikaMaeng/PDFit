@@ -22,6 +22,7 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
   const dragStartRef = useRef<DragStart | null>(null);
   const dragPositionRef = useRef<PalettePosition | null>(null);
   const [position, setPosition] = useState<PalettePosition>(() => savedPosition(storageKey, initialPosition));
+  const preferred = useRef(position);
 
   const clamp = useCallback((candidate: PalettePosition): PalettePosition => {
     const palette = paletteRef.current;
@@ -34,13 +35,15 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
   }, []);
 
   const save = useCallback((position: PalettePosition) => {
+    preferred.current = position;
     try { window.localStorage.setItem(storageKey, JSON.stringify(position)); } catch { /* Storage is optional. */ }
   }, [storageKey]);
 
   useEffect(() => {
     const reload = () => {
       if (dragStartRef.current) return;
-      const next = clamp(savedPosition(storageKey, initialPosition));
+      preferred.current = savedPosition(storageKey, initialPosition);
+      const next = clamp(preferred.current);
       setPosition((current) => current.x === next.x && current.y === next.y ? current : next);
     };
     const onStorage = (event: StorageEvent) => { if (event.key === null || event.key === storageKey) reload(); };
@@ -54,7 +57,7 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
 
   useLayoutEffect(() => {
     const keepInBounds = () => setPosition((current) => {
-      const next = clamp(current);
+      const next = clamp(dragStartRef.current ? current : preferred.current);
       return next.x === current.x && next.y === current.y ? current : next;
     });
     const observer = new ResizeObserver(keepInBounds);

@@ -11,6 +11,7 @@ type Props = {
   id: string;
   armed: boolean;
   onClose: () => void;
+  onRefresh?: () => void | Promise<unknown>;
   bookmarks: BookmarkRecord[];
   recentId: string | null;
   deletingId: string | null;
@@ -20,9 +21,9 @@ type Props = {
 };
 
 /** PDFGPU clip cards shown in the floating clip list. */
-export const BookmarkSidebar = memo(function BookmarkSidebar({ id, armed, onClose, bookmarks, recentId, deletingId, onEdit, onDelete, onGoToPage }: Props) {
+export const BookmarkSidebar = memo(function BookmarkSidebar({ id, armed, onClose, onRefresh, bookmarks, recentId, deletingId, onEdit, onDelete, onGoToPage }: Props) {
   const { t, ui } = usePdfitI18n();
-  return <BookmarkPanel id={id} armed={armed} empty={bookmarks.length === 0} onClose={onClose}>
+  return <BookmarkPanel id={id} armed={armed} empty={bookmarks.length === 0} onClose={onClose} onRefresh={onRefresh}>
     {bookmarks.map((bookmark) => <Box data-testid="bookmark-card" component="article" role="button" tabIndex={0} key={bookmark.id} onClick={() => onEdit(bookmark)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onEdit(bookmark); } }} sx={{ display: 'block', width: '100%', mb: 1, p: 0, textAlign: 'left', cursor: 'pointer', border: `2px solid ${bookmark.borderColor}`, borderRadius: 1, overflow: 'hidden', contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 126px', bgcolor: (theme) => theme.palette.mode === 'light' ? '#fff' : '#303034' }}>
       <Box sx={{ height: 92, bgcolor: bookmark.fillColor ?? '#161618', position: 'relative' }}>
         <Box component="img" src={bookmark.imageUrl} alt="" loading="lazy" decoding="async" sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', bgcolor: '#161618' }} />

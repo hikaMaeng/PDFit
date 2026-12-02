@@ -6,6 +6,7 @@ import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js
 import { retryBookmarkOcr } from '../../api/bookmarks.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import OcrTextPanel, { type OcrPanelState } from '../OcrTextPanel.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 
 function clipOcrState(ocr: BookmarkRecord['ocr']): OcrPanelState | null {
   if (!ocr) return null;
@@ -14,12 +15,18 @@ function clipOcrState(ocr: BookmarkRecord['ocr']): OcrPanelState | null {
   return ocr.status === 'pending' ? { status: 'pending', modelPhase: ocr.modelPhase } : { status: ocr.status };
 }
 
-export default function ClipOcrDialog({ record, onClose, refresh }: { record: BookmarkRecord; onClose: () => void; refresh: () => Promise<void> }) {
+export default function ClipOcrDialog({ record, onClose, refresh }: { record: BookmarkRecord; onClose: () => void; refresh: (force?: boolean) => Promise<void> }) {
   const { t } = usePdfitI18n();
   const titleId = useId();
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const state = clipOcrState(record.ocr);
+
+  const refreshManually = async () => {
+    setError(null);
+    try { await refresh(true); }
+    catch { setError(t('clipLoadFailed')); }
+  };
 
   const retry = async () => {
     setRetrying(true);
@@ -36,8 +43,9 @@ export default function ClipOcrDialog({ record, onClose, refresh }: { record: Bo
 
   return <Dialog open hideBackdrop fullWidth maxWidth="sm" onClose={onClose} aria-labelledby={titleId} data-testid="clip-text-pane"
     PaperProps={{ sx: { maxWidth: 520, m: { xs: 2, sm: 4 }, width: { xs: 'calc(100% - 32px)', sm: 'calc(100% - 64px)' } } }}>
-    <DialogTitle id={titleId} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-      {t('ocrClipTextTitle')}
+    <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <Box id={titleId} component="span" sx={{ flex: 1 }}>{t('ocrClipTextTitle')}</Box>
+      <ViewerPopupRefreshButton onRefresh={refreshManually} disabled={retrying} />
       <IconButton aria-label={t('ocrHideText')} title={t('ocrHideText')} data-testid="clip-text-pane-close" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
     </DialogTitle>
     <DialogContent>

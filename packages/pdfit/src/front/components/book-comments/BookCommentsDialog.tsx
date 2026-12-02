@@ -15,6 +15,7 @@ import { COMMENT } from './resource.js';
 import { useViewerPopupGeometry, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 
 type BoardProps = { book: CommentBook; onClose: () => void };
@@ -68,6 +69,7 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
         <Button size="small" variant={filter === 'current' ? 'outlined' : 'text'} aria-pressed={filter === 'current'}
           disabled={!reading} onClick={() => model.setFilter('current')} sx={{ minWidth: 0, flexShrink: 0 }}>{t(COMMENT.CURRENT_PAGE)}</Button>
       </>}
+      <ViewerPopupRefreshButton size="medium" onRefresh={model.retry} busy={loading} disabled={saving || !reading} />
       <ViewerPopupCloseButton size="medium" onClose={onClose} disabled={saving} />
     </DialogTitle>
     <DialogContent ref={content} dividers tabIndex={0} data-testid="book-comments-content" aria-busy={loading || saving}

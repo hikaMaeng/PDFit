@@ -127,8 +127,7 @@ class OcrScanModel {
     if (this.scanStart) this.updateWorkload(this.pages ?? this.scanStart.pages);
   }
 
-  async refresh(withPages = false) {
-    if (withPages) void this.refreshPages();
+  refresh = async () => {
     if (this.pending || this.refreshingJob) return;
     clearTimeout(this.timer);
     if ((this.pagesViewers > 0 || isOcrScanActive(this.job)) && !this.pagesPending
@@ -159,7 +158,9 @@ class OcrScanModel {
         this.schedule();
       }
     }
-  }
+  };
+
+  refreshStatus = () => Promise.all([this.refreshPages(), this.refresh()]);
 
   refreshPages = async () => {
     if (this.pagesPending) {
@@ -200,7 +201,8 @@ class OcrScanModel {
     if (!this.listeners.size) return;
     const trackPages = this.pagesViewers > 0 || isOcrScanActive(this.job);
     if (!pagesOnly) {
-      void this.refresh(trackPages);
+      if (trackPages) void this.refreshStatus();
+      else void this.refresh();
     } else if (trackPages && !this.pagesTimer) {
       this.pagesTimer = setTimeout(() => void this.refreshPages(), ACTIVE_POLL_MS);
     }
@@ -208,7 +210,7 @@ class OcrScanModel {
 
   watchPages() {
     this.pagesViewers += 1;
-    void this.refresh(true);
+    void this.refreshStatus();
     return () => { this.pagesViewers -= 1; };
   }
 

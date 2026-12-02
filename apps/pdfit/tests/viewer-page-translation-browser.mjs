@@ -153,6 +153,22 @@ try {
   assert.deepEqual(storedManual.languages, { source: 'ja', target: 'fr' });
   assert.match(modelRequests[1].messages[0].content, /from Japanese into French/);
   assert.deepEqual(await saved(1, anotherBook), { languages: { source: 'en', target: 'ko' }, translation: null });
+  const unsaved = 'Keep this unsaved translation input';
+  await draft.fill(unsaved);
+  const preferencePath = `${route}/languages?${new URLSearchParams(book)}`;
+  const waitForTarget = (value) => page.waitForFunction((code) =>
+    document.querySelector('select[aria-label="도착 언어"]')?.value === code, value);
+  await api(preferencePath, json('PUT', { field: 'target', language: 'pt' }));
+  await waitForTarget('pt');
+  const refreshed = page.waitForResponse((response) => response.url().includes(`${route}?`)
+    && response.request().method() === 'GET' && response.ok());
+  await button('새로고침').click();
+  await refreshed;
+  assert.equal(await draft.inputValue(), unsaved);
+  await api(preferencePath, json('PUT', { field: 'target', language: 'fr' }));
+  await waitForTarget('fr');
+  await draft.fill(manual);
+  steps.push('Open translation reflects a server language change and refresh keeps manual input');
   fail = true;
   await button('번역').click();
   await popup.getByRole('alert').filter({ hasText: '번역에 실패했습니다' }).waitFor();

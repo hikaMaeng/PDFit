@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useSyncExternalStore, type ChangeEvent } from
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
 import { isPdfPageInsertion, PDF_PAGE_IMAGE_TYPES } from '../../../common/protocol/pdf-page-edit/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import type { PageEditModel } from './model.js';
+import type { OnPageEditSaved, PageEditModel } from './model.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { RSC } from './resource.js';
 
 const errors = {
@@ -28,7 +29,7 @@ function ImagePreview({ image }: { image: File }) {
   return <Box component="img" ref={ref} alt={image.name} sx={{ maxWidth: '100%', maxHeight: 180, objectFit: 'contain', alignSelf: 'start' }} />;
 }
 
-export function PageEditDialog({ model, onSaved }: { model: PageEditModel; onSaved: (page: number) => void }) {
+export function PageEditDialog({ model, onSaved }: { model: PageEditModel; onSaved: OnPageEditSaved }) {
   const { t } = usePdfitI18n();
   const id = useId();
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
@@ -46,8 +47,11 @@ export function PageEditDialog({ model, onSaved }: { model: PageEditModel; onSav
         if (image) { event.preventDefault(); model.setImage(image); }
       }}>
       {draft && <form onSubmit={(event) => { event.preventDefault(); void model.save(draft, onSaved); }}>
-        <DialogTitle id={id}>{t(inserting ? RSC.VIEWER_PAGE_EDIT_INSERT_TITLE
-          : replacing ? RSC.VIEWER_PAGE_EDIT_REPLACE_TITLE : RSC.VIEWER_PAGE_EDIT_DELETE_TITLE, { page: draft.page })}</DialogTitle>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+          <span id={id}>{t(inserting ? RSC.VIEWER_PAGE_EDIT_INSERT_TITLE
+            : replacing ? RSC.VIEWER_PAGE_EDIT_REPLACE_TITLE : RSC.VIEWER_PAGE_EDIT_DELETE_TITLE, { page: draft.page })}</span>
+          <ViewerPopupRefreshButton disabled={saving} onRefresh={() => model.refresh()} />
+        </DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             {inserting && <TextField select label={t(RSC.VIEWER_PAGE_EDIT_POSITION_LABEL)} size="small"

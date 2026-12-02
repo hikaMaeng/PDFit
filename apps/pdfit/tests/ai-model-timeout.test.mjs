@@ -50,26 +50,32 @@ test('restored scan jobs notify their originating sessions, including failed sca
   assert.deepEqual(turns.get('active').map(t => t.scanNotice), [{ page: 2, ok: false }]);
 });
 
-test('Bot reads indexed OCR after a cache miss and prepares only supported outline destinations', async () => {
+test('Bot uses authoritative indexed OCR, ignores stale catalog rows, and aligns saved outline destinations', async () => {
   const book = { folder: 'fixture', filename: 'manual.pdf' };
   const titles = ['Start here with this chapter', 'Second section', 'Closing remarks', 'Ambiguous', 'Not scanned'];
   const outline = titles.map((title, i) => ({ key: String(i), title, depth: 0, page: i === 4 ? 8 : null }));
   const pages = ['Contents\nStart here with this chapter 1\nSecond section 2\nClosing remarks 3', 'Start\nhere\nwith\nthis\nchapter', 'Text on the second printed page\n2',
     'Closing remarks\n3', 'Ambiguous', 'Ambiguous'];
+  let catalogReads = 0;
   const store = { markEditApplied() {}, pages: async (target, [{ first, last }]) => {
+    catalogReads += 1;
     assert.deepEqual(target, book);
-    return pages.map((text, i) => ({ page: i + 1, text })).filter(row => row.page >= first && row.page <= last);
+    return [...pages, 'Stale catalog text 14'].map((text, i) => ({ page: i + 1, text })).filter(row => row.page >= first && row.page <= last);
   } };
   const tools = createBookBotLibraryTools({
-    ocr: { pdfPageCount: async () => 8, getCachedPage: async () => null },
-    edits: { supports: { outline: true }, prepare: async (_book, change) => ({ change }) },
+    ocr: { pdfPageCount: async () => 8, getCachedPage: async (_folder, _filename, index) =>
+      pages[index] ? { source: 'ocr-search-index', text: pages[index] } : null },
+    edits: { supports: { outline: true, index: true }, prepare: async (_book, change) => ({ change }) },
   }, store, book, 'Manual', 'Update the outline', outline, 'rev');
   const page = await tools.invoke('get_page_ocr', { page: 2, offset: 6 });
   assert.equal(page.source, 'ocr-search-index');
   assert.equal(page.text, 'here\nwith\nthis\nchapter');
   assert.equal((await tools.invoke('get_page_ocr', { page: 7 })).status, 'no_saved_ocr');
+  assert.deepEqual(await tools.invoke('import_book_index_from_ocr', { pdfPages: [7] }), { error: 'missing_page_ocr', page: 7 });
+  assert.equal(catalogReads, 0, 'a text-source miss must not read the lagging catalog');
+  pages.push('No matching heading here');
   const result = await tools.invoke('align_outline_pages_from_ocr', {});
-  assert.deepEqual(result, { status: 'queued_for_save', scannedPages: 6, outlineRows: 5, matched: 3, changed: 3, unresolved: 2 });
+  assert.deepEqual(result, { status: 'queued_for_save', scannedPages: 8, outlineRows: 5, matched: 3, changed: 3, unresolved: 2 });
   assert.deepEqual(tools.preparedEdit.change.entries, outline.map((row, i) => ({ ...row, page: [2, 3, 4, null, 8][i] })));
   assert.equal((await tools.invoke('align_outline_pages_from_ocr', {})).error, 'only_one_edit_per_turn');
 });

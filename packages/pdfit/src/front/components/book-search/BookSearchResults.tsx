@@ -11,8 +11,9 @@ import { subscribeBookContentChanges } from '../../model/bookContentEvents.js';
 export type SearchHit = ContentSearchHit & { scope: BookSearchScope };
 type Response = { hits: SearchHit[]; hasMore?: boolean; status?: SemanticSearchResult['status'] };
 
-export function BookSearchResults({ book, query, tab, pageCount, select }: {
+export function BookSearchResults({ book, query, tab, pageCount, select, refreshVersion, onSearchingChange }: {
   book: SearchBook; query: string; tab: SearchTab; pageCount: number; select: (hit: SearchHit) => void;
+  refreshVersion: number; onSearchingChange: (searching: boolean) => void;
 }) {
   const { t } = usePdfitI18n();
   const [request, setRequest] = useState<Response | 'loading' | 'error'>('loading');
@@ -25,6 +26,7 @@ export function BookSearchResults({ book, query, tab, pageCount, select }: {
     const search = async () => {
       timer = undefined;
       searching = true;
+      onSearchingChange(true);
       const revision = requestedRevision;
       try {
         const response: Response = tab === 'semantic'
@@ -37,7 +39,10 @@ export function BookSearchResults({ book, query, tab, pageCount, select }: {
         if (!controller.signal.aborted && revision === requestedRevision) setRequest('error');
       } finally {
         searching = false;
-        if (!controller.signal.aborted && revision !== requestedRevision) scheduleSearch();
+        if (!controller.signal.aborted) {
+          if (revision !== requestedRevision) scheduleSearch();
+          else onSearchingChange(false);
+        }
       }
     };
     const scheduleSearch = () => {
@@ -45,18 +50,28 @@ export function BookSearchResults({ book, query, tab, pageCount, select }: {
       timer = window.setTimeout(() => void search(), tab === 'semantic' ? 400 : 150);
     };
     void search();
+    const invalidate = () => {
+      requestedRevision += 1;
+      scheduleSearch();
+    };
     const unsubscribe = subscribeBookContentChanges(book, (kind) => {
       const scope = kind === 'comments' ? 'book-comment' : kind;
       if (scope === 'index' || (tab !== 'semantic' && scope !== tab)) return;
-      requestedRevision += 1;
-      scheduleSearch();
+      invalidate();
     });
+    const onFocus = () => { if (!searching) invalidate(); };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) onFocus(); };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onShow);
     return () => {
       controller.abort();
+      onSearchingChange(false);
       window.clearTimeout(timer);
       unsubscribe();
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onShow);
     };
-  }, [attempt, book, query, tab]);
+  }, [attempt, book, onSearchingChange, query, refreshVersion, tab]);
 
   if (request === 'loading') return <Box sx={{ display: 'grid', justifyContent: 'center', py: 3 }}>
     <CircularProgress size={24} aria-label={t('loading')} />

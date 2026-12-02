@@ -90,6 +90,14 @@ try {
     await render(reader, 'Second page fixture').waitFor();
     await render(writer, 'A newer correction from the other tab').waitFor();
     pass('The document scan updates only the affected open page');
+    const refresh = reader.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/ocr/page' && url.searchParams.get('pageIndex') === '1' && response.request().method() === 'GET';
+    });
+    await button(reader, 'Refresh').click();
+    assert.equal((await refresh).status(), 200);
+    await render(reader, 'Second page fixture').waitFor();
+    pass('Manual refresh reloads the visible saved page without scanning it again');
     assert.deepEqual(pageErrors, []);
     await reader.screenshot({ path: path.join(artifacts, 'ocr-updated-page.png') });
   } catch (error) {

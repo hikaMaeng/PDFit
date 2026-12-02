@@ -25,7 +25,7 @@ export async function updateAnnotation(annotation: Annotation, revision?: string
   return response.json() as Promise<Annotation>;
 }
 
-export async function deleteAnnotation(id: string): Promise<void> {
-  const response = await requestWithMetadataOutbox({ coalesceKey: `annotation:delete:${id}`, url: `/api/annotations/${encodeURIComponent(id)}`, method: 'DELETE' });
+export async function deleteAnnotation(id: string, revision?: string): Promise<void> {
+  const response = await requestWithMetadataOutbox({ coalesceKey: `annotation:delete:${id}`, url: `/api/annotations/${encodeURIComponent(id)}`, method: 'DELETE', headers: pageRevisionHeaders(revision) });
   if (!response.ok) throw new Error(uiText("주석 삭제를 저장하지 못했습니다."));
 }

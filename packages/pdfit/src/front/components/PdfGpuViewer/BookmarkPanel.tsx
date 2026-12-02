@@ -6,16 +6,18 @@ import { RSC } from './resource.js';
 import { useDraggablePalette } from './useDraggablePalette.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 
 type Props = {
   id: string;
   armed: boolean;
   empty: boolean;
   onClose: () => void;
+  onRefresh?: () => void | Promise<unknown>;
   children: ReactNode;
 };
 
-export function BookmarkPanel({ id, armed, empty, onClose, children }: Props) {
+export function BookmarkPanel({ id, armed, empty, onClose, onRefresh, children }: Props) {
   const { t } = usePdfitI18n();
   const { paletteRef, position, dragHandleProps } = useDraggablePalette('pdfit.viewerClipList.position', { x: 80, y: 12 });
   return (
@@ -38,6 +40,7 @@ export function BookmarkPanel({ id, armed, empty, onClose, children }: Props) {
           <DragIndicatorIcon fontSize="small" />
           <Typography variant="caption" noWrap>{t(RSC.clipPanel)}</Typography>
         </Box>
+        {onRefresh && <ViewerPopupRefreshButton onRefresh={onRefresh} />}
         <ViewerPopupCloseButton onClose={onClose} />
       </Box>
       <Box sx={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', px: 1 }}>

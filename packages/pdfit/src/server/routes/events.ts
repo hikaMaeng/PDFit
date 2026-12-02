@@ -3,6 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import type { PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
 import type { ClipOcrChange, PageOcrChange } from '../../common/protocol/ocr/change.js';
 import type { CommentBook } from '../../common/protocol/book-comments/index.js';
+import { PAGE_TRANSLATION_CHANGE_EVENT, type TranslationChange } from '../../common/protocol/page-translation/index.js';
 
 export function createEventsRouter(bus: EventEmitter): Router {
   const router = Router();
@@ -17,7 +18,7 @@ export function createEventsRouter(bus: EventEmitter): Router {
       }
     }
   });
-  function sendEvent(name: string, event: PdfPageEditEvent | PageOcrChange | ClipOcrChange | CommentBook) {
+  function sendEvent(name: string, event: PdfPageEditEvent | PageOcrChange | ClipOcrChange | CommentBook | TranslationChange) {
     const message = `event: ${name}\ndata: ${JSON.stringify(event)}\n\n`;
     for (const client of clients) {
       try { client.write(message); }
@@ -28,6 +29,7 @@ export function createEventsRouter(bus: EventEmitter): Router {
   bus.on('page-ocr.changed', (event: PageOcrChange) => sendEvent('page-ocr.changed', event));
   bus.on('clip-ocr.changed', (event: ClipOcrChange) => sendEvent('clip-ocr.changed', event));
   bus.on('bot-session.changed', (event: CommentBook) => sendEvent('bot-session.changed', event));
+  bus.on(PAGE_TRANSLATION_CHANGE_EVENT, (event: TranslationChange) => sendEvent(PAGE_TRANSLATION_CHANGE_EVENT, event));
 
   router.get('/', (req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/event-stream');

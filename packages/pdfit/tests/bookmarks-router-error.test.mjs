@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
-import { createBookmarksRouter } from '../src/server/api/bookmarks/index.ts';
+import { createBookmarksRouter } from '../dist/server/api/bookmarks/index.js';
 
 test('missing document bookmark lookup reports an HTTP error without crashing the server', async () => {
   const app = express();

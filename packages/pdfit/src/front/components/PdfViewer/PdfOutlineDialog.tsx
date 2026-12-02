@@ -14,6 +14,7 @@ import { getOutlineModel } from '../../viewer/outlineModel.js';
 import { MAX_OUTLINE_TEXT_LENGTH } from '../../viewer/bookstoreOutline.js';
 import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 import { PdfOutlineProgress } from './PdfOutlineProgress.js';
 import { RSC } from './resource.js';
@@ -135,6 +136,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
         <DragIndicatorIcon fontSize="small" color="action" />
         <Typography id={titleId} component="h2" variant="subtitle2" fontWeight={700}>{t('tableOfContents')}</Typography>
       </Box>
+      <ViewerPopupRefreshButton onRefresh={model.load} busy={busy} disabled={mode !== 'view'} />
       <ViewerPopupCloseButton onClose={close} disabled={changing} />
     </Box>
     {changing && <LinearProgress aria-label={t('tableOfContents')} />}

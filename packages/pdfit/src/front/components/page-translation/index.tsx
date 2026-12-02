@@ -14,6 +14,7 @@ import { BookCommentMarkdown } from '../book-comments/BookCommentMarkdown.js';
 import { ToolbarButton } from '../ViewerToolbar/index.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { RSC } from '../resource.js';
 import { TRANSLATION as R } from './resource.js';
@@ -35,8 +36,13 @@ export function PageTranslationButton({ onOpen, disabled }: { onOpen: () => void
 }
 
 // See apps/pdfit/docs/usage.md#page-translation.
-export function PageTranslationDialog({ folder, filename, onPage }: { folder: string; filename: string; onPage: (page: number) => void }) {
+export function PageTranslationDialog({ folder, filename, pageCount, revision, onPage }: {
+  folder: string; filename: string; pageCount: number; revision?: string | null; onPage: (page: number) => void;
+}) {
   useSyncExternalStore(pageTranslationModel.subscribe, pageTranslationModel.getVersion, pageTranslationModel.getVersion);
+  useEffect(() => {
+    pageTranslationModel.updateDocument({ folder, filename }, revision, undefined, pageCount || undefined);
+  }, [folder, filename, pageCount, revision]);
   const { target } = pageTranslationModel;
   if (!target || target.session.book.folder !== folder || target.session.book.filename !== filename) return null;
   const bookKey = viewerPopupBookKey({ folder, filename });
@@ -111,12 +117,19 @@ function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target
             {rtl ? <NavigateBeforeIcon /> : <NavigateNextIcon />}
           </IconButton>
         </Box>
+        <TranslationRefresh page={page} />
         <ViewerPopupCloseButton onClose={close} />
       </Box>
     </Box>
     <TranslationBody key={number} page={page} preferences={session.languages} />
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper></Portal>;
+}
+
+function TranslationRefresh({ page }: { page: TranslationPageModel }) {
+  useSyncExternalStore(page.subscribe, page.getVersion, page.getVersion);
+  return <ViewerPopupRefreshButton busy={page.loading || page.ocr === 'checking'}
+    onRefresh={() => pageTranslationModel.refresh(page.target, page.target.page)} />;
 }
 
 const LanguageSelectors = memo(function LanguageSelectors({ model }: { model: BookLanguages }) {

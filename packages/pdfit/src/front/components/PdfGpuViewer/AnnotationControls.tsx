@@ -37,6 +37,7 @@ import type { AnnotationSaveState } from './usePdfAnnotations.js';
 import { useDraggablePalette } from './useDraggablePalette.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { PdfitMessageKey } from '../../i18n/messages.js';
 import { RSC } from './resource.js';
@@ -66,6 +67,7 @@ type Props = {
   onUndo: () => void;
   onRedo: () => void;
   onRetry: () => void;
+  onRefresh: () => void | Promise<unknown>;
   canvasMove?: {
     enabled: boolean;
     disabled: boolean;
@@ -233,8 +235,11 @@ export function AnnotationControls(props: Props) {
         slotProps={{ paper: { ref: stylePopup.paperRef, role: 'dialog', 'aria-modal': true, 'aria-labelledby': styleTitleId,
           sx: { ml: 1, width: 248, p: 2 } } }}
       >
-        <Typography id={styleTitleId} component="h2" variant="subtitle2" {...stylePopup.titleBarProps}
-          sx={{ ...viewerPopupTitleBarSx, mx: -2, mt: -2, px: 2, pt: 2, pb: 1.5 }}>{t('annotationStyle')}</Typography>
+        <Box {...stylePopup.titleBarProps}
+          sx={{ ...viewerPopupTitleBarSx, mx: -2, mt: -2, px: 2, pt: 2, pb: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Typography id={styleTitleId} component="h2" variant="subtitle2">{t('annotationStyle')}</Typography>
+          <ViewerPopupRefreshButton onRefresh={props.onRefresh} disabled={saveState === 'saving' || canRetry} busy={saveState === 'loading'} />
+        </Box>
         <Box sx={{ display: 'grid', gridTemplateColumns: '72px 1fr', alignItems: 'center', gap: 1.25 }}>
           <Typography variant="caption">{ui("선 색상")}</Typography>
           <Box component="label" aria-label={t('strokeColor')} title={ui("선 색상")} sx={{ display: 'inline-flex', alignItems: 'center' }}>

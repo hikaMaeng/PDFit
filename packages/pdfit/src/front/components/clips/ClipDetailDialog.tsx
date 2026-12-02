@@ -11,6 +11,7 @@ import { openViewer } from '../../viewer/openViewer.js';
 import { clipBookTitle } from './ClipCard.js';
 import ClipOcrDialog from './ClipOcrDialog.js';
 import type { ClipBook } from './useClipCollection.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 
 type Props = {
   titleId: string;
@@ -19,7 +20,7 @@ type Props = {
   onClose: () => void;
   onDelete: () => void;
   onSaved: (record: BookmarkRecord) => void;
-  refresh: () => Promise<void>;
+  refresh: (force?: boolean) => Promise<void>;
 };
 
 export default function ClipDetailDialog({ titleId, record, book, onClose, onDelete, onSaved, refresh }: Props) {
@@ -34,6 +35,12 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
   const page = record.pageIndex + 1;
   const title = clipBookTitle(record.filename);
   const pending = record.id.startsWith('pending-bookmark-');
+
+  const refreshManually = async () => {
+    setError(null);
+    try { await refresh(true); }
+    catch { setError(t('clipLoadFailed')); }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -57,6 +64,7 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
         <IconButton data-testid="bookmark-preview-text" aria-label={t('ocrShowText')} aria-haspopup="dialog" title={t('ocrShowText')} size="small" disabled={pending} onClick={() => setOcrOpen(true)}><NotesIcon fontSize="small" /></IconButton>
         <IconButton data-testid="bookmark-preview-delete" aria-label={t('deleteBookmark')} title={t('deleteBookmark')} color="error" size="small" disabled={pending || saving} onClick={onDelete}><DeleteOutlineIcon fontSize="small" /></IconButton>
         {!record.pageDeleted && <IconButton data-testid="bookmark-preview-open-viewer" aria-label={t('openPageNewWindow')} title={t('openPageNewWindow')} color="primary" size="small" onClick={() => openViewer({ folder: record.folder, filename: record.filename, driveFileId: book?.driveFileId, page })}><OpenInNewIcon fontSize="small" /></IconButton>}
+        <ViewerPopupRefreshButton onRefresh={refreshManually} disabled={saving || pending} />
         <IconButton aria-label={t('close')} title={t('close')} size="small" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
       </DialogTitle>
       <DialogContent sx={{ display: 'grid', gap: 2, alignContent: 'start', px: { xs: 1.5, sm: 3 } }}>

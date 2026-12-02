@@ -9,8 +9,9 @@ import { buildOutlinePdf } from '../../../packages/pdfit/tests/fixtures/outlineP
 const { PDFIT_TEST_ORIGIN: origin, PDFIT_TEST_OUTPUT: output } = process.env;
 assert.ok(origin && output, 'Set PDFIT_TEST_ORIGIN to a disposable Free instance and PDFIT_TEST_OUTPUT to an evidence directory.');
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--use-angle=swiftshader'] });
+const browser = await chromium.launch({ channel: process.env.PDFIT_TEST_CHANNEL ?? 'chrome' });
 const context = await browser.newContext({ baseURL: origin, locale: 'en-US', viewport: { width: 1440, height: 1000 } });
+context.setDefaultTimeout(12_000);
 await context.tracing.start({ screenshots: true, snapshots: true });
 const pages = await Promise.all([context.newPage(), context.newPage()]);
 const [left, right] = pages;
@@ -22,6 +23,7 @@ const filename = 'Popups.pdf';
 const file = `/api/folders/${folder}/files/${filename}`;
 const bookUrl = `/viewer/${folder}/${filename}?page=1`;
 let id;
+let annotationId;
 const pass = (name) => { results.push(name); console.log(`PASS ${name}`); };
 
 async function ok(response) {
@@ -45,7 +47,7 @@ try {
   id = clip.id;
   await Promise.all(pages.map(async (page) => {
     await page.goto(bookUrl);
-    await page.getByTestId('pdfgpu-scroll-area').waitFor();
+    await page.locator('[data-pdfgpu-page-shell="true"][data-page-index="0"]').waitFor();
     await page.getByRole('button', { name: 'Comments', exact: true }).click();
     await page.getByRole('dialog', { name: 'Comments', exact: true }).getByTitle('Move comments window').waitFor();
   }));
@@ -96,12 +98,21 @@ try {
     wait();
   }));
   assert.equal(await editor(left).getByRole('textbox', { name: 'Comment', exact: true }).inputValue(), 'Local draft');
+  await ok(await context.request.patch(`/api/bookmarks/${id}`, { data: { borderColor: '#22c55e' } }));
+  const manualRead = left.waitForResponse((response) => response.url().includes(`/api/bookmarks/${folder}/${filename}`) && response.request().method() === 'GET');
+  await editor(left).getByRole('button', { name: 'Refresh', exact: true }).click();
+  await ok(await manualRead);
+  const green = editor(left).getByTestId('bookmark-border-color-22c55e');
+  await green.waitFor();
+  assert.equal(await green.evaluate((node) => getComputedStyle(node).borderTopWidth), '3px');
+  assert.equal(await editor(left).getByRole('textbox', { name: 'Comment', exact: true }).inputValue(), 'Local draft');
+  pass('Manual bookmark refresh fetches server data while preserving the draft');
   await left.screenshot({ path: path.join(output, 'bookmark-draft.png') });
   const localSave = left.waitForResponse((response) => response.url().endsWith(`/api/bookmarks/${id}`) && response.request().method() === 'PATCH');
   await editor(left).getByRole('button', { name: 'Save', exact: true }).click();
   const saved = await ok(await localSave);
   assert.deepEqual(saved.request().postDataJSON(), { comment: 'Local draft' });
-  assert.equal((await saved.json()).borderColor, '#3b82f6');
+  assert.equal((await saved.json()).borderColor, '#22c55e');
   await right.getByTestId('bookmark-card').filter({ hasText: 'Local draft' }).waitFor();
   pass('Open bookmark editor merges unrelated fields and writes only local edits');
 
@@ -110,12 +121,26 @@ try {
   await editor(left).waitFor({ state: 'hidden' });
   id = undefined;
   pass('Deleted bookmark closes the open editor in the other tab');
+
+  await right.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  const shownPage = right.locator('[data-pdfgpu-page-shell="true"][data-page-index="0"]');
+  const rect = await shownPage.boundingBox();
+  const start = { x: rect.x + rect.width * 0.55, y: rect.y + Math.min(rect.height * 0.20, 120) };
+  const created = right.waitForResponse((response) => response.url().endsWith('/api/annotations') && response.request().method() === 'POST');
+  await right.mouse.move(start.x, start.y);
+  await right.mouse.down();
+  await right.mouse.move(start.x + 70, start.y + 50, { steps: 5 });
+  await right.mouse.up();
+  annotationId = (await (await ok(await created)).json()).id;
+  await left.getByTestId('annotation-rectangle').waitFor({ state: 'attached' });
+  pass('A saved annotation appears in the other viewer without reloading it');
   assert.deepEqual(errors, []);
 } catch (error) {
   await left.screenshot({ path: path.join(output, 'failure.png') }).catch(() => undefined);
   throw error;
 } finally {
   if (id) await context.request.delete(`/api/bookmarks/${id}`).catch(() => undefined);
+  if (annotationId) await context.request.delete(`/api/annotations/${annotationId}`).catch(() => undefined);
   await context.request.delete(`/api/folders/${folder}`).catch(() => undefined);
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ origin, results, errors }, null, 2));
   await context.tracing.stop({ path: path.join(output, 'trace.zip') });

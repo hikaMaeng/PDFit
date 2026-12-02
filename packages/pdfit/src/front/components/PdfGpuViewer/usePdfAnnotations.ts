@@ -8,17 +8,21 @@ import { pageRevisionFromUrl } from '../../api/pageRevision.js';
 import { createBrowserUuid } from '../../browserUuid.js';
 import { pdfitMetadataScope } from '../../cache/metadataCache.js';
 import { publishWindowSyncMessage, subscribeWindowSyncMessage } from '../../model/windowSync.js';
+import { sameSnapshot } from '../../model/sameSnapshot.js';
 
 export type AnnotationSaveState = 'loading' | 'saving' | 'saved' | 'error';
 
 const ANNOTATIONS_CHANGED = 'document-annotations.changed';
 type AnnotationChange = { documentId: string; origin: string; scope: string };
+type AnnotationWrite = { before?: Annotation; after?: Annotation };
 type AnnotationSync = {
   origin: string;
   queue: Promise<void>;
   writes: number;
   generation: number;
+  failed: Map<string, AnnotationWrite>;
   refresh?: () => void;
+  invalidate?: () => Promise<void> | undefined;
 };
 
 /** Owns annotation tools, history, persistence, selection, and keyboard shortcuts. */
@@ -31,7 +35,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
   const [saveState, setSaveState] = useState<AnnotationSaveState>('loading');
   const retryRef = useRef<{ previous: Annotation[]; next: Annotation[] } | null>(null);
   const sync = useMemo<AnnotationSync>(() => ({ origin: createBrowserUuid(), queue: Promise.resolve(),
-    writes: 0, generation: 0 }), [documentId, revision]);
+    writes: 0, generation: 0, failed: new Map() }), [documentId, revision]);
 
   const persist = useCallback((previous: Annotation[], next: Annotation[]) => {
     const saving = { previous, next };
@@ -44,14 +48,22 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
       const previousById = new Map(previous.map((annotation) => [annotation.id, annotation]));
       const nextById = new Map(next.map((annotation) => [annotation.id, annotation]));
       try {
-        const results = await Promise.allSettled([
-          ...next.filter((annotation) => !previousById.has(annotation.id)).map((annotation) => createAnnotation(annotation, fileRevision)),
-          ...next.filter((annotation) => {
-            const previousAnnotation = previousById.get(annotation.id);
-            return previousAnnotation && previousAnnotation !== annotation && JSON.stringify(previousAnnotation) !== JSON.stringify(annotation);
-          }).map((annotation) => updateAnnotation(annotation, fileRevision)),
-          ...previous.filter((annotation) => !nextById.has(annotation.id)).map((annotation) => deleteAnnotation(annotation.id)),
-        ]);
+        const changes = new Map(sync.failed);
+        for (const id of new Set([...previousById.keys(), ...nextById.keys()])) {
+          const before = previousById.get(id);
+          const after = nextById.get(id);
+          if (!sameSnapshot(before, after)) changes.set(id, { before: changes.has(id) ? changes.get(id)?.before : before, after });
+        }
+        const entries = [...changes];
+        const results = await Promise.allSettled(entries.map(([id, { before, after }]) => {
+          if (!after) return deleteAnnotation(id, fileRevision);
+          return before ? updateAnnotation(after, fileRevision) : createAnnotation(after, fileRevision);
+        }));
+        results.forEach((result, index) => {
+          const [id, change] = entries[index];
+          if (result.status === 'rejected') sync.failed.set(id, change);
+          else sync.failed.delete(id);
+        });
         if (results.some((result) => result.status === 'fulfilled')) {
           publishWindowSyncMessage<AnnotationChange>(ANNOTATIONS_CHANGED, { documentId, origin: sync.origin, scope: pdfitMetadataScope() });
         }
@@ -126,7 +138,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
       const generation = sync.generation;
       dirty = false;
       reading = true;
-      void listAnnotations(documentId, controller.signal).then((records) => {
+      return listAnnotations(documentId, controller.signal).then((records) => {
         if (controller.signal.aborted || dirty || generation !== sync.generation) return;
         history.refresh(records);
         loaded = true;
@@ -139,7 +151,8 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
       });
     };
     sync.refresh = refresh;
-    const invalidate = () => { dirty = true; refresh(); };
+    const invalidate = () => { dirty = true; return refresh(); };
+    sync.invalidate = invalidate;
     const unsubscribe = subscribeWindowSyncMessage<AnnotationChange>(ANNOTATIONS_CHANGED, (change) => {
       if (change?.documentId === documentId && change.origin !== sync.origin && change.scope === pdfitMetadataScope()) invalidate();
     });
@@ -151,6 +164,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
     return () => {
       controller.abort();
       sync.refresh = undefined;
+      sync.invalidate = undefined;
       unsubscribe();
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('pageshow', onShow);
@@ -188,6 +202,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
     updateStyle,
     saveState,
     canRetry: saveState === 'error' && retryRef.current !== null,
+    refresh: () => sync.invalidate?.(),
     retry,
   };
 }

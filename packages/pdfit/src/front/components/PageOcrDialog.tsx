@@ -9,6 +9,7 @@ import { pageOcrModel } from '../model/pageOcr.js';
 import { useViewerPopupGeometry, viewerPopupBookKey } from '../hooks/useViewerPopupGeometry.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from './viewer-popup/viewerPopupTitleBar.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from './viewer-popup/ViewerPopupCloseButton.js';
+import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButton.js';
 import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
 import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
@@ -98,6 +99,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
           {rtl ? <NavigateBeforeIcon /> : <NavigateNextIcon />}
         </IconButton>
       </Box>
+      <ViewerPopupRefreshButton onRefresh={pageOcrModel.checkPage} disabled={editing || state.status === 'pending'} busy={state.status === 'checking'} />
       <ViewerPopupCloseButton onClose={close} disabled={editor?.saving} />
     </Box>
     <Box ref={scrollRef} data-testid="page-ocr-scroll" sx={{
@@ -117,7 +119,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
         </Box>
       ) : null}
       {state.status === 'failed' && state.during === 'lookup' ? (
-        <Alert severity="warning" action={<Button color="inherit" onClick={pageOcrModel.checkPage}>{t('retry')}</Button>}>{t('ocrFailed', { reason })}</Alert>
+        <Alert severity="warning">{t('ocrFailed', { reason })}</Alert>
       ) : null}
       {panel ? <OcrTextContent testId="page-ocr" state={panel} maxHeight="none" renderText={renderMarkdown} labelledBy="page-ocr-dialog-title" /> : null}
       {editor ? <>

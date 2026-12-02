@@ -9,16 +9,17 @@ import type { CommentBook } from '../../common/protocol/book-comments/index.js';
 
 const path = (folder: string, filename: string, driveFileId?: string | null) => `/api/bookmarks/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}${driveFileId ? `?driveFileId=${encodeURIComponent(driveFileId)}` : ''}`;
 
-export async function listAllBookmarks(): Promise<BookmarkRecord[]> {
-  const cached = await listCachedBookmarks(); if (cached) return cached;
-  const response = await fetch('/api/bookmarks');
+export async function listAllBookmarks({ force = false }: { force?: boolean } = {}): Promise<BookmarkRecord[]> {
+  if (!force) { const cached = await listCachedBookmarks(); if (cached) return cached; }
+  const response = await fetch('/api/bookmarks', { cache: force ? 'no-store' : undefined });
   if (!response.ok) throw new Error(uiText("북마크를 불러오지 못했습니다."));
   return response.json() as Promise<BookmarkRecord[]>;
 }
 
-export async function listBookmarks(folder: string, filename: string, driveFileId?: string | null, signal?: AbortSignal): Promise<BookmarkRecord[]> {
-  if (!driveFileId) { const cached = await listCachedBookmarks(folder, filename); if (cached) return cached; }
-  const response = await fetch(path(folder, filename, driveFileId), { cache: 'no-cache', signal });
+export async function listBookmarks(folder: string, filename: string, driveFileId?: string | null, signal?: AbortSignal,
+  { force = false }: { force?: boolean } = {}): Promise<BookmarkRecord[]> {
+  if (!force && !driveFileId) { const cached = await listCachedBookmarks(folder, filename); if (cached) return cached; }
+  const response = await fetch(path(folder, filename, driveFileId), { cache: force ? 'no-store' : 'no-cache', signal });
   if (!response.ok) throw new Error(uiText("북마크를 불러오지 못했습니다."));
   return response.json() as Promise<BookmarkRecord[]>;
 }

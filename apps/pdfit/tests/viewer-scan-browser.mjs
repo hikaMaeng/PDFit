@@ -448,20 +448,20 @@ async function verifyScan() {
     await failedStatus.goto(`${origin}/viewer/Scan/Parallel.pdf`);
     await button(failedStatus, '스캔 상태').click();
     const unavailableStatus = failedStatus.getByRole('dialog', { name: '스캔 상태', exact: true });
-    await button(unavailableStatus, '다시 시도').waitFor();
+    await button(unavailableStatus, '새로고침').waitFor();
     await verifyStatusHeader(unavailableStatus, { message: '스캔 서비스에 연결하지 못했습니다.' });
-    assert.equal(await button(unavailableStatus, '다시 시도').evaluate((element) => Boolean(element.closest('header'))), true);
+    assert.equal(await button(unavailableStatus, '새로고침').evaluate((element) => Boolean(element.closest('header'))), true);
     await button(unavailableStatus, '뷰어에서 38페이지로 이동').click();
     await unavailableStatus.waitFor({ state: 'hidden' });
     await until(() => pageNumber(failedStatus).inputValue(), (value) => value === '38', 'WebGPU selected page 38');
     await shot(failedStatus, 'scan-navigation-gpu.png');
     await button(failedStatus, '스캔 상태').click();
-    const retry = button(unavailableStatus, '다시 시도');
-    await retry.waitFor();
+    const refresh = button(unavailableStatus, '새로고침');
+    await refresh.waitFor();
     savedStatusAvailable = true;
-    await retry.click();
+    await refresh.click();
     await button(unavailableStatus, '38페이지, 저장된 텍스트 없음').waitFor();
-    await retry.waitFor({ state: 'hidden' });
+    await refresh.waitFor();
     await failedStatus.close();
     steps.push('The title row showed the HTTP 503 notice and retry action, which recovered page status; page navigation also worked while status was unknown');
 

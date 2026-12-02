@@ -8,6 +8,7 @@ import { bookCommentsModel } from '../book-comments/model.js';
 import BookClipsDialog from '../clips/BookClipsDialog.js';
 import { BookSearchResults, type SearchHit } from './BookSearchResults.js';
 import { BOOK_SEARCH, type SearchTab } from './resource.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 
 type Props = {
   id: string;
@@ -29,7 +30,10 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
   const composingRef = useRef(false);
   const [preview, setPreview] = useState<SearchHit | null>(null);
   const [botBusy, setBotBusy] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const trimmed = input.trim();
+  const activeQuery = !composing && query && query === trimmed ? query : '';
   const tabs: SearchTab[] = [...BOOK_SEARCH_SCOPES.filter((scope) => scope !== 'bot-session' || openBotSession), 'semantic'];
 
   useEffect(() => {
@@ -58,7 +62,11 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
     }}>
       <DialogTitle id={`${titleId}-heading`} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1 }}>
         <span id={titleId}>{t(BOOK_SEARCH.title)}</span>
-        <IconButton size="small" aria-label={t('close')} onClick={close}><CloseIcon fontSize="small" /></IconButton>
+        <Box sx={{ display: 'flex', alignItems: 'center' }}>
+          <ViewerPopupRefreshButton disabled={!activeQuery} busy={Boolean(activeQuery) && searching}
+            onRefresh={() => { setBotBusy(false); setRefreshVersion((version) => version + 1); }} />
+          <IconButton size="small" aria-label={t('close')} onClick={close}><CloseIcon fontSize="small" /></IconButton>
+        </Box>
       </DialogTitle>
       <Box component="form" role="search" sx={{ display: 'flex', gap: 1, px: { xs: 1.5, sm: 3 }, pb: 1.5 }}
         onSubmit={(event) => { event.preventDefault(); if (!composingRef.current) setQuery(trimmed); }}>
@@ -80,8 +88,9 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
         {botBusy && <Alert severity="info" onClose={() => setBotBusy(false)}>{t(BOOK_SEARCH.botBusy)}</Alert>}
         {tabs.map((scope) => <Box hidden={tab !== scope} key={scope} role="tabpanel"
           id={`${id}-results-${scope}`} aria-labelledby={`${id}-tab-${scope}`}>
-          {tab === scope && !composing && query && query === trimmed && <BookSearchResults key={query}
-            book={book} query={query} tab={tab} pageCount={pageCount} select={select} />}
+          {tab === scope && activeQuery && <BookSearchResults key={activeQuery}
+            book={book} query={activeQuery} tab={tab} pageCount={pageCount} select={select}
+            refreshVersion={refreshVersion} onSearchingChange={setSearching} />}
         </Box>)}
       </DialogContent>
     </Dialog>

@@ -24,3 +24,16 @@ Free Docker에 독립 서재와 DB를 연결하고 Chromium에서 같은 PDF를 
 - `PDFIT_TEST_ORIGIN`에 시험 서비스 주소를 지정하고 `viewer-popup-freshness-browser.mjs`, `viewer-content-freshness-browser.mjs`, `viewer-ocr-freshness-browser.mjs`를 실행한다. Bot과 페이지 번역은 별도 픽스처 스크립트로 시험한다.
 - 팝업은 `dialog` 역할과 제목, 버튼은 접근성 이름으로 찾는다. 클립 목록의 `bookmark-card`, 편집 창의 `bookmark-editor`, OCR 및 번역의 전용 테스트 ID는 같은 이름의 버튼이 여러 개일 때 사용한다.
 - 브라우저 결과 JSON, 변경 뒤 스크린샷, 트레이스, 배포 후 Docker health와 `/health` 응답을 남긴다.
+
+## 수동 새로고침
+
+제목 줄의 **새로고침** 버튼으로 새 데이터를 읽는다. 검색어, 열어 둔 쪽과 클립, 편집 중인 메모나 번역 원문을 확인한다. 저장이나 갱신 중에는 버튼을 비활성화한다. Bot은 기존 대화 및 기록 갱신을 사용한다.
+
+## Bot 도구
+
+별도 Free 서재를 만들고 모델 응답을 픽스처로 고정한다. 실제 서버의 도구 목록과 PostgreSQL을 사용한다.
+
+- `get_page_ocr`, `get_book_index`, `list_book_clips`, `get_book_clip`의 결과를 현재 책의 저장값과 대조한다. 이전 PDF의 OCR과 다른 책의 클립은 반환하지 않는다.
+- `get_pdf_info`, `read_pdf_page_image`, `lookup_yes24_book`은 파일 크기와 표본, 이미지 크기, 전달한 검색어를 확인한다.
+- `search_current_book`, `search_library_book`, `list_related_books`는 현재 문서와 서재의 범위, 이전 PDF 버전, 관련 태그를 확인한다.
+- `add_page_comment`, `edit_book_outline`, `align_outline_pages_from_ocr`, `import_book_index_from_ocr`, `edit_book_index`, `set_book_index_first_page`, `edit_page_ocr`, `scan_page_ocr`는 저장값과 열린 팝업을 대조한다. 충돌·범위 밖 요청·중복 적용도 검사한다.

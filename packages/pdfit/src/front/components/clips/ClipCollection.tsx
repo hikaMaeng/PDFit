@@ -17,9 +17,16 @@ function ClipBookGroup({ record, count }: { record: BookmarkRecord; count: numbe
 }
 
 // See docs/usage.md#book-clips.
-export default function ClipCollection({ book, initialClipId }: { book?: ClipBook; initialClipId?: string }) {
+export default function ClipCollection() {
+  const collection = useClipCollection();
+  return <ClipCollectionView collection={collection} />;
+}
+
+export function ClipCollectionView({ book, initialClipId, collection }: {
+  book?: ClipBook; initialClipId?: string; collection: ReturnType<typeof useClipCollection>;
+}) {
   const { t } = usePdfitI18n();
-  const { bookmarks, loading, error, refresh, model } = useClipCollection(book);
+  const { bookmarks, loading, error, refresh, model } = collection;
   const [tab, setTab] = useState<'recent' | 'books'>('recent');
   const [sort, setSort] = useState<'created' | 'page'>('created');
   const [previewId, setPreviewId] = useState<string | null>(initialClipId ?? null);

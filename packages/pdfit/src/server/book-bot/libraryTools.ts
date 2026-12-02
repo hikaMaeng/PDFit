@@ -80,7 +80,7 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
     ...(ocr && getPdfFile ? [pdfTool] : []), ...(lookupYes24 ? [yes24Tool] : []), ...(index ? [indexTool] : []),
     ...editTools.map(([, definition]) => definition),
     ...(outline ? [alignOutline] : []),
-    ...(services.requestScan ? [scanTool] : []), ...(ocr?.renderPageImage ? [imageTool] : []),
+    ...(ocr && services.requestScan ? [scanTool] : []), ...(ocr?.renderPageImage ? [imageTool] : []),
     ...(editTools.some(([kind]) => kind === 'index') ? [importIndex, setIndexOrigin] : []),
   ];
   let preparedEdit: PreparedBookBotEdit | undefined;
@@ -110,7 +110,7 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
               new Set(args.pdfPages).size === args.pdfPages.length && args.pdfPages.length <= await pageCount()) {
               for (const page of args.pdfPages) {
                 const cached = await getOcr(page);
-                const text = cached?.text ?? (await store.pages(book, [{ first: page, last: page }]))[0]?.text;
+                const text = cached?.text;
                 if (!text?.trim()) return { error: 'missing_page_ocr', page };
                 raw += text + '\n';
                 if (raw.length > INDEX_OCR_TEXT_LIMIT) return { error: 'ocr_text_limit' };
@@ -151,7 +151,7 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
       try {
         switch (name) {
           case scanTool.function.name:
-            if (!isBookCommentReferencePage(args.page)) return invalid;
+            if (!isBookCommentReferencePage(args.page) || args.page > await pageCount()) return invalid;
             return { status: 'scan_queued', page: args.page, jobId: await services.requestScan!(args.page) };
           case imageTool.function.name:
             if (!isBookCommentReferencePage(args.page)) return invalid;
@@ -161,9 +161,8 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
             if (!isBookCommentReferencePage(args.page) || !validOffset(args.offset)) return invalid;
             const result = await getOcr(args.page);
             if (result) return { page: args.page, source: result.source, edited: !!result.edited, ...section(result.text, args.offset ?? 0) };
-            const [indexed] = await store.pages(book, [{ first: args.page, last: args.page }]);
-            return indexed ? { page: args.page, source: 'ocr-search-index', ...section(indexed.text, args.offset ?? 0) }
-              : { page: args.page, status: 'no_saved_ocr' };
+            // OcrService checks the current PDF stamp before falling back to its text index.
+            return { page: args.page, status: 'no_saved_ocr' };
           }
           case clipListTool.function.name: {
             if ((args.page !== undefined && !isBookCommentReferencePage(args.page)) || !validOffset(args.offset)) return invalid;

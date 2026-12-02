@@ -150,6 +150,8 @@ Drag anywhere on a popup or panel's title bar with a mouse or finger, including 
 
 An open popup can receive changes made in another tab. For example, a clip editor keeps the comment you are typing while showing a newly saved border color. Comments, Contents, Index, and page OCR keep your draft during a refresh. Close or cancel editing to see the latest saved data.
 
+Use **Refresh** in a popup's title bar to read the latest saved data for that book or page. The button also works in search results, scan status, clips, translation, file information, and annotation style. Wait for a save to finish if the button is disabled.
+
 Bot, Comments, page OCR, Contents, and Index keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
 
 ## Viewer Bot

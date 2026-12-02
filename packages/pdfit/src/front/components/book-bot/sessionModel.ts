@@ -76,6 +76,11 @@ export class BookBotSessionModel {
   private setSession(session: BookBotSession) {
     const previous = this.session;
     this.session = session;
+    if (this.editErrors.size) {
+      for (const turn of session.turns) {
+        if (turn.edit?.applied) this.editErrors.delete(turn.id);
+      }
+    }
     this.emit();
     if (previous?.id !== session.id || previous.title !== session.title) this.owner.sessionChanged();
   }
@@ -225,11 +230,14 @@ export class BookBotSessionModel {
 
   private async handleConflict(input: BookBotQuestion) {
     this.error = 'conflict';
-    if (!input.sessionId) return;
-    const refreshed = await fetch(this.owner.url(BOOK_BOT_SESSIONS, input.sessionId));
+    const sessionId = input.sessionId ?? input.turnId;
+    const refreshed = await fetch(this.owner.url(BOOK_BOT_SESSIONS, sessionId));
     const result = refreshed.ok ? parseBookBotSession(await refreshed.json()) : null;
-    if (result?.session?.id !== input.sessionId || result.session.turns.length === input.revision) return;
-    if (result.session.turns.some((turn) => turn.id === input.turnId)) this.clearDraft();
+    if (result?.session?.id !== sessionId || result.session.turns.length === input.revision) return;
+    if (result.session.turns.some((turn) => turn.id === input.turnId)) {
+      this.clearDraft();
+      this.error = null;
+    }
     this.attempted = null;
     this.setSession(result.session);
   }

@@ -114,7 +114,7 @@ export class TranslationPageModel extends Emitter {
     if (scan) { this.ocr = 'scanning'; this.emit(); }
     try {
       const result = scan ? await recognizePageText(folder, filename, page - 1, signal, undefined, this.revision, true)
-        : await getCachedPageText(folder, filename, page - 1, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+        : await getCachedPageText(folder, filename, page - 1, AbortSignal.any([signal, AbortSignal.timeout(15_000)]), this.revision);
       if (signal.aborted || version !== this.ocrVersion) return;
       this.ocr = result && result.source !== 'none' && result.text.trim() ? 'ready' : scan ? 'failed' : 'missing';
       if (this.ocr === 'ready' && this.error === 'ocr_required') this.error = null;

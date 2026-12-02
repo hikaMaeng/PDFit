@@ -26,6 +26,7 @@ import { PageTranslationButton, PageTranslationDialog } from '../components/page
 import { PageOcrToolbarButton, ViewerDocumentActions, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
 import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageTranslationModel } from '../model/page-translation/index.js';
+import { PAGE_TRANSLATION_CHANGE_EVENT, parseTranslationChange } from '../../common/protocol/page-translation/index.js';
 import { handlePageOcrChange, pageOcrModel, refreshPageOcr } from '../model/pageOcr.js';
 import { parseClipOcrChange, parsePageOcrChange } from '../../common/protocol/ocr/change.js';
 import { addSampleToLibrary, getSampleLibraryStatus } from '../api/samples.js';
@@ -46,7 +47,7 @@ import { getBookBotModel } from '../components/book-bot/model.js';
 import { ViewerBookSearchContext } from '../components/book-search/context.js';
 import { pdfitMetadataScope } from '../cache/metadataCache.js';
 import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
-import { PageEditModel } from '../components/page-edit/model.js';
+import { PageEditModel, type OnPageEditSaved } from '../components/page-edit/model.js';
 import { mapEditedPage, type PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
 import { createBrowserUuid } from '../browserUuid.js';
 import { DocumentLoadSource } from '../viewer/documentLoadSource.js';
@@ -128,7 +129,10 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const navigationModel = getViewerNavigationModel(viewerDocumentKey(folderName, fileName, requestedDriveFileId, sample));
   useSyncExternalStore(navigationModel.subscribe, navigationModel.getSnapshot, navigationModel.getSnapshot);
   const initialPage = navigationModel.getRequestedPage() ?? initialPageFromUrl;
-  const onPageEditSaved = useCallback((page: number) => navigationModel.requestPage(page), [navigationModel]);
+  const onPageEditSaved = useCallback<OnPageEditSaved>((page, revision, change) => {
+    navigationModel.requestPage(page);
+    pageTranslationModel.updateDocument({ folder: folderName, filename: fileName }, revision, change);
+  }, [fileName, folderName, navigationModel]);
   const pageEdit = useMemo(() => pageEditor && revision ? { model: pageEditor, onSaved: onPageEditSaved } : undefined,
     [onPageEditSaved, pageEditor, revision]);
 
@@ -200,15 +204,24 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     if (!pageEditor) return;
     const events = new EventSource('/api/events');
     const controller = new AbortController();
+    const book = { folder: folderName, filename: fileName };
     const refresh = () => {
       void pageEditor.refresh(controller.signal);
-      refreshPageOcr({ folder: folderName, filename: fileName });
+      refreshPageOcr(book);
     };
+    let connected = false;
     events.addEventListener('page-ocr.changed', (message: MessageEvent<string>) => {
       const change = parsePageOcrChange(message.data);
       if (change?.folder !== folderName || change.filename !== fileName) return;
       handlePageOcrChange(change);
+      pageTranslationModel.refreshOcr(book, change.pageIndex);
       notifyBookContentChange(change, 'page-ocr');
+    });
+    events.addEventListener(PAGE_TRANSLATION_CHANGE_EVENT, (message: MessageEvent<string>) => {
+      try {
+        const change = parseTranslationChange(JSON.parse(message.data));
+        if (change) pageTranslationModel.handleChange(change);
+      } catch { /* Ignore invalid event data. */ }
     });
     events.addEventListener('clip-ocr.changed', (message: MessageEvent<string>) => {
       const change = parseClipOcrChange(message.data);
@@ -229,9 +242,14 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       pageEditor.accept(update.previousRevision, update.revision, () => {
         const page = latestViewerStateRef.current?.page ?? initialPageFromUrl ?? 1;
         navigationModel.requestPage(mapEditedPage(page, update.change) ?? Math.min(page, update.change.pageCount));
+        pageTranslationModel.updateDocument(book, update.revision, update.change);
       });
     });
-    events.addEventListener('open', refresh);
+    events.addEventListener('open', () => {
+      refresh();
+      if (connected) pageTranslationModel.refresh(book);
+      connected = true;
+    });
     window.addEventListener('focus', refresh);
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
     window.addEventListener('pageshow', onShow);
@@ -247,6 +265,8 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   if (!sessionModelRef.current) sessionModelRef.current = new ViewerSessionModel();
   const sessionModel = sessionModelRef.current;
   const bookmarkModel = useMemo(() => new BookmarkModel(), [documentUrl, revision]);
+  const bookmarkReload = useRef<((force?: boolean) => Promise<void> | undefined) | undefined>();
+  const refreshBookmarks = useCallback(() => bookmarkReload.current?.(true), []);
   useSyncExternalStore(bookmarkModel.subscribe, bookmarkModel.getSnapshot, bookmarkModel.getSnapshot);
   const bookmarks = bookmarkModel.getAll();
   const handleBookmarkCaptured = useCallback(async (capture: PdfGpuCaptureResult) => {
@@ -288,18 +308,25 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   useEffect(() => {
     if (sample || pendingUpload || (pageEditor && revision === undefined)) return;
     const controller = new AbortController();
-    let reading = false;
+    let reading: Promise<void> | undefined;
     let dirty = false;
-    const reload = () => {
-      if (reading) { dirty = true; return; }
-      reading = true;
+    let forceNext = false;
+    const reload = (force = false): Promise<void> | undefined => {
+      if (reading) {
+        dirty = true;
+        forceNext ||= force;
+        return reading;
+      }
       dirty = false;
-      void bookmarkModel.refresh(() => listBookmarks(folderName, fileName, driveFileId, controller.signal))
-        .catch(() => undefined).finally(() => {
-          reading = false;
-          if (dirty && !controller.signal.aborted) reload();
+      forceNext = false;
+      reading = bookmarkModel.refresh(() => listBookmarks(folderName, fileName, driveFileId, controller.signal, { force }))
+        .catch(() => undefined).then(() => {
+          reading = undefined;
+          return dirty && !controller.signal.aborted ? reload(forceNext) : undefined;
         });
+      return reading;
     };
+    bookmarkReload.current = reload;
     const unsubscribe = subscribeBookmarkChanges((signal) => {
       if (signal.folder !== folderName || signal.filename !== fileName) return;
       if (signal.record) bookmarkModel.upsert(signal.record);
@@ -315,6 +342,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     reload();
     return () => {
       controller.abort();
+      bookmarkReload.current = undefined;
       unsubscribe();
       unsubscribeContent();
       window.removeEventListener('focus', onFocus);
@@ -421,8 +449,14 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   useEffect(() => () => {
     const { target } = pageOcrModel;
     if (target?.folder === folderName && target.filename === fileName) pageOcrModel.close();
-    pageTranslationModel.dispose(folderName, fileName);
   }, [fileName, folderName, localOcr, revision]);
+  useEffect(() => {
+    if (!localOcr || !pageTranslationEnabled) return;
+    return () => pageTranslationModel.dispose(folderName, fileName);
+  }, [fileName, folderName, localOcr, pageTranslationEnabled]);
+  useEffect(() => {
+    if (localOcr && pageTranslationEnabled) pageTranslationModel.updateDocument({ folder: folderName, filename: fileName }, revision);
+  }, [fileName, folderName, localOcr, pageTranslationEnabled, revision]);
 
   const scanBook = useMemo(() => localOcr ? { folder: folderName, filename: fileName, revision: revision ?? undefined } : undefined,
     [fileName, folderName, localOcr, revision]);
@@ -447,8 +481,8 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     {commentsOpen && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />}
     {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} currentPage={currentPage} onPage={onPage} />}
     {localOcr && <PageOcrDialog folder={folderName} filename={fileName} onPage={onPage} />}
-    {localOcr && pageTranslationEnabled && <PageTranslationDialog folder={folderName} filename={fileName} onPage={onPage} />}
-  </>, [bot, closeComments, commentsBook, commentsOpen, commentsPanelId, fileName, folderName, localOcr, pageTranslationEnabled, pdfUrl]);
+    {localOcr && pageTranslationEnabled && <PageTranslationDialog folder={folderName} filename={fileName} pageCount={pageCount} revision={revision} onPage={onPage} />}
+  </>, [bot, closeComments, commentsBook, commentsOpen, commentsPanelId, fileName, folderName, localOcr, pageTranslationEnabled, pdfUrl, revision]);
   const pageOcrAction = useCallback<RenderViewerDocumentActions>((page = 1, pageCount = 0) =>
     <>{pageTranslationEnabled && <PageTranslationButton disabled={pageCount === 0}
       onOpen={() => pageTranslationModel.open({ folder: folderName, filename: fileName }, page, pageCount, revision)} />}
@@ -593,6 +627,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             onStateChange={handleStateChange}
             uiHidden={false}
             bookmarks={bookmarks}
+            onBookmarkRefresh={refreshBookmarks}
             onBookmarkCaptured={handleBookmarkCaptured}
             onBookmarkUpdated={handleBookmarkUpdated}
             onBookmarkDeleted={handleBookmarkDeleted}

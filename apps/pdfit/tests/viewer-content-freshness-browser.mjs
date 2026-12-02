@@ -17,6 +17,12 @@ const viewerState = { page: 1, scale: 1, viewMode: 'single', fitMode: 'page', sc
 const servedFile = { name: filename, size: pdf.length, modifiedAt: now };
 const revision = randomUUID();
 let comment = { id: randomUUID(), body: 'Original comment', createdAt: now, updatedAt: now };
+const clip = {
+  id: randomUUID(), folder, filename, pageIndex: 0, rect: { x: 8, y: 8, width: 20, height: 20 },
+  borderColor: '#f59e0b', fillColor: null, fillOpacity: 0.25, comment: 'Example clip memo',
+  imageMimeType: 'image/png', imageUrl: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+  createdAt: now, updatedAt: now, ocr: { status: 'done', text: 'Original clip text', source: 'text-layer', updatedAt: now },
+};
 let entries = [{ key: '0', title: 'Original chapter', depth: 0, page: 1 }];
 let stored = { index: { firstPdfPage: 1, entries: [{ term: 'Original keyword', pages: [1] }] }, revision: randomUUID() };
 let tags = [];
@@ -43,6 +49,7 @@ await context.route('**/api/**', (route) => {
   }
   if (endpoint.startsWith('/api/viewer-state/')) return json(viewerState);
   if (endpoint === `/api/folders/${folder}/files/${filename}/page-edit`) return json({ revision, pageCount: 3 });
+  if (endpoint === `/api/bookmarks/${folder}/${filename}`) return json([clip]);
   if (endpoint === '/api/favorites' || endpoint === '/api/tag-folders' || endpoint === '/api/annotations'
       || endpoint.startsWith('/api/bookmarks')) return json([]);
   if (endpoint === '/api/tags/summary') return json(tags.map((name) => ({ name, count: 1, color: '#3574a0' })));
@@ -81,6 +88,9 @@ await context.route('**/api/**', (route) => {
     searchReads++;
     return json({ hasMore: false, hits: entries.map(({ key, title, page }) => ({ id: key, folder, filename, page, snippet: title })) });
   }
+  if (endpoint === '/api/search/book-content/clip-memo') {
+    return json({ hasMore: false, hits: [{ id: clip.id, folder, filename, page: 1, snippet: clip.comment }] });
+  }
   return method === 'GET' ? route.continue() : route.fulfill({ status: 204 });
 });
 
@@ -116,6 +126,7 @@ try {
   await outline(reader).getByRole('alert').filter({ hasText: 'The saved outline changed' }).waitFor();
   assert.equal(await outlineTitle(reader).inputValue(), 'Reader outline draft');
   assert.equal(await button(outline(reader), 'Save').isDisabled(), true);
+  assert.equal(await button(outline(reader), 'Refresh').isDisabled(), true);
   await button(outline(reader), 'Cancel').click();
   await text(outline(reader), 'First saved chapter').waitFor();
   await button(outline(reader), 'Close').click();
@@ -123,6 +134,10 @@ try {
   await reader.getByTestId('viewer-outline-open').click();
   await text(outline(reader), 'Second saved chapter').waitFor();
   assert.equal(outlineReads, 4, 'Initial and invalidated outlines each read once.');
+  entries = [{ ...entries[0], title: 'Manually refreshed chapter' }];
+  await button(outline(reader), 'Refresh').click();
+  await text(outline(reader), 'Manually refreshed chapter').waitFor();
+  assert.equal(outlineReads, 5);
   await reader.screenshot({ path: path.join(artifacts, 'updated-outline.png') });
   await button(outline(reader), 'Close').click();
   pass('Outline survives hidden invalidation and preserves an active conflicting draft');
@@ -130,10 +145,14 @@ try {
   await reader.getByTestId('viewer-search-open').click();
   const search = dialog(reader, 'Search this book');
   await search.getByRole('textbox', { name: 'Search term', exact: true }).fill('chapter');
-  await text(search, 'Second saved chapter').waitFor();
+  await text(search, 'Manually refreshed chapter').waitFor();
   await saveOutline('Third saved chapter');
   await text(search, 'Third saved chapter').waitFor();
   assert.equal(searchReads, 2, 'Active search revalidates once after a matching write.');
+  entries = [{ ...entries[0], title: 'Manually refreshed search chapter' }];
+  await button(search, 'Refresh').click();
+  await text(search, 'Manually refreshed search chapter').waitFor();
+  assert.equal(await search.getByRole('textbox', { name: 'Search term', exact: true }).inputValue(), 'chapter');
   await reader.screenshot({ path: path.join(artifacts, 'updated-search.png') });
   await button(search, 'Close').click();
   await button(outline(writer), 'Close').click();
@@ -145,12 +164,16 @@ try {
     await button(comments(page), 'Edit').click();
   }
   await commentBody(reader).fill('Reader comment draft');
+  assert.equal(await button(comments(reader), 'Refresh').isDisabled(), true);
   await commentBody(writer).fill('Updated comment');
   await button(comments(writer), 'Save').click();
   await text(comments(writer), 'Updated comment').waitFor();
   assert.equal(await commentBody(reader).inputValue(), 'Reader comment draft');
   await button(comments(reader), 'Cancel').click();
   await text(comments(reader), 'Updated comment').waitFor();
+  comment = { ...comment, body: 'Refreshed comment' };
+  await button(comments(reader), 'Refresh').click();
+  await text(comments(reader), 'Refreshed comment').waitFor();
   await reader.screenshot({ path: path.join(artifacts, 'updated-comments.png') });
   for (const page of [writer, reader]) await button(comments(page), 'Close').click();
   pass('Comment edit reaches a second window after its draft is closed');
@@ -160,13 +183,50 @@ try {
     await text(index(page), 'Original keyword').waitFor();
   }
   await button(index(writer), 'Edit').click();
+  assert.equal(await button(index(writer), 'Refresh').isDisabled(), true);
   await index(writer).getByRole('listitem').filter({ hasText: 'Original keyword' }).getByRole('button', { name: 'Edit', exact: true }).click();
   await index(writer).getByRole('textbox', { name: 'Keyword', exact: true }).fill('Updated keyword');
   await button(index(writer), 'Apply').click();
   await button(index(writer), 'Save').click();
   await text(index(reader), 'Updated keyword').waitFor();
+  stored = { index: { firstPdfPage: 1, entries: [{ term: 'Refreshed keyword', pages: [2] }] }, revision: randomUUID() };
+  await button(index(reader), 'Refresh').click();
+  await text(index(reader), 'Refreshed keyword').waitFor();
   await reader.screenshot({ path: path.join(artifacts, 'updated-index.png') });
   pass('An open index updates after a peer saves');
+
+  await button(index(reader), 'Close').click();
+  await reader.getByTestId('viewer-search-open').click();
+  await search.getByRole('tab', { name: 'Clip notes', exact: true }).click();
+  await search.getByRole('textbox', { name: 'Search term', exact: true }).fill('memo');
+  await text(search, 'Example clip memo').click();
+  const detail = reader.getByTestId('bookmark-preview-dialog');
+  const memo = detail.getByRole('textbox', { name: 'Memo' });
+  await memo.fill('Keep the memo draft');
+  clip.comment = 'Memo changed on the server';
+  await button(detail, 'Refresh').click();
+  await detail.locator('button[aria-label="Refresh"]:enabled').waitFor();
+  assert.equal(await memo.inputValue(), 'Keep the memo draft');
+  await button(detail, 'Reset').click();
+  assert.equal(await memo.inputValue(), clip.comment);
+
+  await detail.getByTestId('bookmark-preview-text').click();
+  const clipOcr = reader.getByTestId('clip-text-pane');
+  await text(clipOcr, 'Original clip text').waitFor();
+  clip.ocr = { ...clip.ocr, text: 'Refreshed clip text' };
+  await button(clipOcr, 'Refresh').click();
+  await text(clipOcr, 'Refreshed clip text').waitFor();
+  await clipOcr.getByTestId('clip-text-pane-close').click();
+  await button(detail, 'Close').click();
+
+  const gallery = reader.getByTestId('book-clips-dialog');
+  clip.comment = 'Refreshed gallery memo';
+  await button(gallery, 'Refresh').click();
+  await text(gallery, clip.comment).waitFor();
+  await reader.screenshot({ path: path.join(artifacts, 'updated-clips.png') });
+  await button(gallery, 'Close').click();
+  await button(search, 'Close').click();
+  pass('Manual refresh reloads outline, search, comments, index and clip data without discarding drafts');
 
   await writer.goto(`/folder/${folder}`);
   const tagActions = writer.getByTestId('pdf-tag-actions').first();

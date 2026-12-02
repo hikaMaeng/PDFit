@@ -20,9 +20,20 @@ export function useClipCollection(book?: ClipBook) {
   const bookmarks = model.getAll();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(() => model.refresh(() => folder !== undefined && filename !== undefined
-    ? listBookmarks(folder, filename, driveFileId)
-    : listAllBookmarks()), [model, folder, filename, driveFileId]);
+  const refresh = useCallback((force = false) => model.refresh(async () => {
+    const records = await (folder !== undefined && filename !== undefined
+      ? listBookmarks(folder, filename, driveFileId, undefined, { force })
+      : listAllBookmarks({ force }));
+    if (!force) return records;
+    const pending = model.getAll().filter((record) => record.id.startsWith('pending-bookmark-'));
+    return [...records, ...pending];
+  }), [model, folder, filename, driveFileId]);
+
+  const refreshManually = async () => {
+    setError(null);
+    try { await refresh(true); }
+    catch { setError(t('clipLoadFailed')); }
+  };
 
   useEffect(() => {
     let active = true;
@@ -90,5 +101,5 @@ export function useClipCollection(book?: ClipBook) {
     return () => { active = false; window.clearTimeout(timer); };
   }, [filename, hasPendingOcr, model, refresh]);
 
-  return { bookmarks, loading, error, refresh, model };
+  return { bookmarks, loading, error, refresh, refreshManually, model };
 }

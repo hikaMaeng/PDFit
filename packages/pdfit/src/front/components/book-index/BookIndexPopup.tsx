@@ -8,6 +8,7 @@ import { groupBookIndexEntries, indexJumpLabels } from '../../model/book-index/g
 import type { BookIndexModel } from '../../model/book-index/model.js';
 import { INDEX_OCR_TEXT_LIMIT } from '../../model/book-index/parseOcrIndex.js';
 import { ViewerPopupCloseButton, VIEWER_POPUP_CLOSE_INSET } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { BookIndexList } from './BookIndexList.js';
@@ -95,6 +96,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
         <Typography id={titleId} component="h2" dir="auto" variant="subtitle2" fontWeight={700} sx={{ flex: 1 }}>
           {t(RSC.VIEWER_INDEX_OPEN_BUTTON)}
         </Typography>
+        <ViewerPopupRefreshButton onRefresh={model.load} busy={pending === 'load'} disabled={mode !== 'view'} />
         <ViewerPopupCloseButton onClose={close} />
       </Box>
       {showList && entries.length > 0 && <Box component="nav" dir="ltr" aria-label={t(RSC.VIEWER_INDEX_SECTIONS_LABEL)}

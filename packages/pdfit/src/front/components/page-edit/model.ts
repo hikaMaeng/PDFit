@@ -1,8 +1,9 @@
-import { isPdfPageInsertion, PDF_PAGE_IMAGE_MAX_BYTES, PDF_PAGE_IMAGE_TYPES, type PdfPageEditErrorCode, type PdfPageEditOperation, type PdfPageEditVersion } from '../../../common/protocol/pdf-page-edit/index.js';
+import { isPdfPageInsertion, PDF_PAGE_IMAGE_MAX_BYTES, PDF_PAGE_IMAGE_TYPES, type PdfPageEditChange, type PdfPageEditErrorCode, type PdfPageEditOperation, type PdfPageEditVersion } from '../../../common/protocol/pdf-page-edit/index.js';
 
 type Edit = { page: number; pageCount: number; operation: PdfPageEditOperation; image?: File };
 type EditFailure = PdfPageEditErrorCode | 'failed' | 'clipboard';
 type RevisionChange = { previous: string; revision: string; onChange?: () => void };
+export type OnPageEditSaved = (page: number, revision: string, change: PdfPageEditChange) => void;
 
 export class PageEditModel {
   private readonly listeners = new Set<() => void>();
@@ -147,7 +148,7 @@ export class PageEditModel {
     }
   }
 
-  async save(edit: Edit | null, onSaved: (page: number) => void) {
+  async save(edit: Edit | null, onSaved: OnPageEditSaved) {
     if (!edit || !this.revision || this.saving) return;
     const { page, pageCount, operation, image } = edit;
     if (page < 1 || page > pageCount || (operation === 'replace' && !image)) return;
@@ -177,7 +178,8 @@ export class PageEditModel {
       this.revision = revision;
       this.saved = true;
       this.draft = null;
-      onSaved(operation === 'insert-after' ? page + 1 : operation === 'delete' ? Math.min(page, pageCount - 1) : page);
+      const count = pageCount + Number(isPdfPageInsertion(operation)) - Number(operation === 'delete');
+      onSaved(operation === 'insert-after' ? page + 1 : Math.min(page, count), revision, { operation, page, pageCount: count });
       window.dispatchEvent(new Event('folders-changed'));
     } catch {
       this.error = 'failed';

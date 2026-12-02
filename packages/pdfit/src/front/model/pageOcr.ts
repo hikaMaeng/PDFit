@@ -49,7 +49,7 @@ class PageOcrModel {
     }
     this.close();
     this.target = { folder, filename, page, pageCount, revision };
-    this.checkPage();
+    this.loadPage(false);
   }
 
   close = () => {
@@ -69,7 +69,7 @@ class PageOcrModel {
     if (page < 1 || page > this.target.pageCount) return;
     this.target.page = page;
     this.changedRevision = undefined;
-    this.checkPage();
+    this.loadPage(false);
   }
 
   invalidate(change: PageOcrChange) {
@@ -95,7 +95,9 @@ class PageOcrModel {
     this.loadPage(true);
   };
 
-  checkPage = () => this.loadPage(false);
+  checkPage = () => {
+    if (!this.lookup && this.state.status !== 'pending') return this.loadPage(false);
+  };
 
   private loadPage(background: boolean) {
     if (!this.target || this.state.status === 'editing') return;
@@ -112,7 +114,7 @@ class PageOcrModel {
     const changed = this.changedRevision;
     this.changedRevision = undefined;
     if (!background) this.publish({ status: 'checking' });
-    void getCachedPageText(folder, filename, page - 1, controller.signal, revision).then(
+    return getCachedPageText(folder, filename, page - 1, controller.signal, revision).then(
       (result) => {
         if (controller.signal.aborted) return;
         this.lookup = undefined;

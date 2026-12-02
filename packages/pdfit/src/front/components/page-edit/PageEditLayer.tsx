@@ -8,7 +8,7 @@ import RotateRightIcon from '@mui/icons-material/RotateRight';
 import type { PdfGpuViewerController, PdfGpuViewerState } from '@pdfgpu/core';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { useViewerSnapshot } from '../PdfGpuViewer/viewportUpdates.js';
-import type { PageEditModel } from './model.js';
+import type { OnPageEditSaved, PageEditModel } from './model.js';
 import { RSC } from './resource.js';
 
 const actions = [
@@ -29,7 +29,7 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
   controller: PdfGpuViewerController;
   viewport: HTMLDivElement;
   model: PageEditModel;
-  onSaved: (page: number) => void;
+  onSaved: OnPageEditSaved;
 }) {
   const { t } = usePdfitI18n();
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);

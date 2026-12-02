@@ -49,7 +49,7 @@ import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { pageRevisionMetadata } from '../pdf-page-edit/metadata.js';
 import { localPdfStat } from '../pdf-page-edit/localFile.js';
 import { createBookBotEdits } from '../book-bot/edits.js';
-import { PAGE_TRANSLATION_PATH } from '../../common/protocol/page-translation/index.js';
+import { PAGE_TRANSLATION_CHANGE_EVENT, PAGE_TRANSLATION_PATH } from '../../common/protocol/page-translation/index.js';
 import { createPageTranslationRouter, type PageTranslationOptions } from '../page-translation/router.js';
 
 export interface PdfitServerRouterMount {
@@ -267,7 +267,12 @@ export function createPdfitCommonRouterAssembly(options: {
       }) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
       ...(ocr && options.pageTranslation && options.metadataStore.pageTranslation ? [{ path: PAGE_TRANSLATION_PATH,
-        router: createPageTranslationRouter(options.metadataStore.pageTranslation, ocr, options.pageTranslation, pageEdits) }] : []),
+        router: createPageTranslationRouter(options.metadataStore.pageTranslation, ocr, {
+          ...options.pageTranslation, onChange: (change) => {
+            options.pageTranslation?.onChange?.(change);
+            watcher.bus.emit(PAGE_TRANSLATION_CHANGE_EVENT, change);
+          },
+        }, pageEdits) }] : []),
       ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({
         ...options.bookBot,
         onSessionChanged: (book) => watcher.bus.emit('bot-session.changed', book),

@@ -6,7 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { chromium } from 'playwright';
+import { createBookBotEdits } from '../../../packages/pdfit/dist/server/book-bot/edits.js';
 import { createBookBotRouter } from '../../../packages/pdfit/dist/server/book-bot/router.js';
+import { PdfPageEditError } from '../../../packages/pdfit/dist/server/pdf-page-edit/editPdfPage.js';
 import { createPageNumberPdf } from './acceptance/lib/pdf-fixtures.mjs';
 
 const output = process.env.PDFIT_TEST_OUTPUT ?? 'test/20261202/book-bot-freshness';
@@ -17,8 +19,21 @@ const sessions = new Map();
 const connections = new Set();
 let heldSessionRead;
 const source = { title: 'Freshness fixture', outline: [] };
+const originalOutline = [{ key: '0', title: 'Original chapter', page: 1, depth: 0 }];
+const proposedOutline = [{ ...originalOutline[0], title: 'Proposed chapter' }];
+const manualOutline = [{ ...originalOutline[0], title: 'Concurrent manual chapter' }];
+const conflictQuestion = 'Change outline with a concurrent manual edit';
+const revisionQuestion = 'Change outline while the PDF revision advances';
+const invalidScanQuestion = 'Request a scan of an invalid page';
+let invalidScanResult;
+let scanRequests = 0;
+let fileRevision = 'fixture-revision';
 const belongsToBook = (session, target) => session.folder === target.folder && session.filename === target.filename;
 const store = {
+  scanJobs: {
+    async pending() { return []; },
+    async enqueue() { scanRequests += 1; throw new Error('Fixture does not run real OCR'); },
+  },
   async create(target, id) {
     if (!sessions.has(id)) {
       sessions.set(id, { ...target, id, title: null, createdAt: new Date().toISOString(), turns: [], historySummary: null });
@@ -43,7 +58,17 @@ const store = {
     return structuredClone(session);
   },
   async source() { return source; },
+  async markEditApplied(target, sessionId, turnId) {
+    const session = sessions.get(sessionId);
+    assert.ok(session && belongsToBook(session, target));
+    session.turns.find(turn => turn.id === turnId).editApplied = true;
+  },
 };
+const ocr = { async pdfPageCount() { return 2; } };
+const edits = createBookBotEdits({
+  async getBookOutline() { return source.outline; },
+  async setBookOutline(_folder, _filename, entries) { source.outline = entries; },
+}, ocr);
 
 const app = express();
 app.use(express.json());
@@ -63,17 +88,48 @@ app.get('/api/book-bot/sessions', async (req, res, next) => {
 });
 app.use('/api/book-bot', createBookBotRouter({
   store,
+  pageEdits: {
+    async ready() {},
+    async version() { return fileRevision; },
+    async write(_book, revision, work) {
+      if (revision !== undefined && revision !== fileRevision) throw new PdfPageEditError('conflict');
+      return work();
+    },
+  },
+  library: { ocr, edits },
   resolveModel: async () => ({ baseUrl: 'http://model.invalid/v1', model: 'bot-freshness-fixture' }),
   request: async (_url, { body }) => {
     const { messages } = JSON.parse(body);
-    const question = messages.at(-1).content.split('\nLatest reader question\n')[1];
-    const answer = question ? `${messages[0].content.includes('TITLE:') ? 'TITLE: Fixture chat\n' : ''}Reply to ${question}`
+    const question = messages.find(message => message.role === 'user').content.split('\nLatest reader question\n')[1];
+    const results = messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
+    const requestedTool = question === conflictQuestion || question === revisionQuestion
+      ? { name: 'edit_book_outline', args: { entries: proposedOutline } }
+      : question === invalidScanQuestion ? { name: 'scan_page_ocr', args: { page: 9 } } : null;
+    let delta;
+    let finish_reason = 'stop';
+    if (requestedTool && !results.length) {
+      delta = { tool_calls: [{ index: 0, id: 'fixture-tool', type: 'function',
+        function: { name: requestedTool.name, arguments: JSON.stringify(requestedTool.args) } }] };
+      finish_reason = 'tool_calls';
+    } else {
+      if (question === conflictQuestion) {
+        assert.equal(results[0].status, 'queued_for_save');
+        source.outline = manualOutline;
+      }
+      if (question === revisionQuestion) {
+        assert.equal(results[0].status, 'queued_for_save');
+        fileRevision = 'replacement-revision';
+      }
+      if (question === invalidScanQuestion) invalidScanResult = results[0];
+      const answer = question ? `${messages[0].content.includes('TITLE:') ? 'TITLE: Fixture chat\n' : ''}Reply to ${question}`
       : JSON.stringify({ outlineKeys: [], readerClips: false, readerComments: false });
-    const frame = JSON.stringify({ choices: [{ index: 0, delta: { content: answer }, finish_reason: 'stop' }] });
+      delta = { content: answer };
+    }
+    const frame = JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] });
     return new Response(`data: ${frame}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
   },
 }));
-app.get('/api/folders/:folder/files/:filename/page-edit', (_req, res) => res.json({ revision: 'fixture-revision' }));
+app.get('/api/folders/:folder/files/:filename/page-edit', (_req, res) => res.json({ revision: fileRevision }));
 app.get('/api/folders/:folder/files/:filename', (_req, res) => res.type('application/pdf').send(app.locals.pdf));
 app.get('/api/ocr/scan', (_req, res) => res.json({ job: null }));
 app.get('/api/outlines/:folder/:filename', (_req, res) => res.json({ entries: source.outline }));
@@ -92,14 +148,14 @@ let page;
 let releaseRead;
 const pageErrors = [];
 const passed = [];
-async function post(endpoint, input, status = 200) {
+async function post(endpoint, input, status = 200, headers = {}) {
   const response = await fetch(`${origin}/api/book-bot/${endpoint}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(input),
     signal: AbortSignal.timeout(15_000),
   });
   const text = await response.text();
   assert.equal(response.status, status, text);
-  return JSON.parse(text);
+  return text ? JSON.parse(text) : undefined;
 }
 
 try {
@@ -172,6 +228,50 @@ try {
   assert.deepEqual(pageErrors, []);
   passed.push('Reconnected stream refreshes the selected transcript');
   await page.screenshot({ path: path.join(output, 'book-bot-freshness.png') });
+
+  await addTurn(invalidScanQuestion, session.id);
+  assert.deepEqual(invalidScanResult, { error: 'invalid_arguments' });
+  assert.equal(scanRequests, 0);
+  passed.push('A scan outside the PDF is rejected before it enters the queue');
+
+  const conflictPath = new URLSearchParams({ ...book, filename: 'Conflict.pdf' });
+  const conflictNotice = bot.getByText('The PDF or saved data changed. Ask Bot to prepare the edit again.', { exact: true });
+  source.outline = originalOutline;
+  await page.goto(`${origin}/viewer/${book.folder}/Conflict.pdf?engine=legacy&page=1`);
+  await page.getByTestId('viewer-page-indicator').getByText('/ 2', { exact: true }).waitFor();
+  await button.click();
+  await question.fill(conflictQuestion);
+  await bot.getByRole('button', { name: 'Send question' }).click();
+  await bot.getByText('Proposed chapter · 1', { exact: true }).waitFor();
+  assert.deepEqual(source.outline, manualOutline);
+  const savedConflict = [...sessions.values()].find(row => row.filename === 'Conflict.pdf');
+  assert.equal(savedConflict.turns.length, 1);
+  assert.equal(savedConflict.turns[0].editApplied, undefined);
+  await bot.getByRole('button', { name: 'Retry', exact: true }).click();
+  await conflictNotice.waitFor();
+  assert.deepEqual(source.outline, manualOutline);
+  passed.push('A first-chat edit conflicting with newer data stays visible and leaves the manual edit intact');
+  await page.screenshot({ path: path.join(output, 'book-bot-first-chat-conflict.png') });
+
+  source.outline = proposedOutline;
+  const editRequest = { sessionId: savedConflict.id, turnId: savedConflict.turns[0].id };
+  await post(`edits?${conflictPath}`, editRequest, 204);
+  await bot.getByText('Applied', { exact: true }).waitFor();
+  await conflictNotice.waitFor({ state: 'hidden' });
+  await bot.getByRole('button', { name: 'Close', exact: true }).click();
+  await button.click();
+  await bot.getByText('Applied', { exact: true }).waitFor();
+  assert.equal(savedConflict.turns[0].editApplied, true);
+  assert.deepEqual(pageErrors, []);
+  passed.push('An externally applied edit clears the obsolete conflict and persists on reopen');
+
+  source.outline = originalOutline;
+  const staleTurnId = randomUUID();
+  await post(`turns?${bookPath}`, { sessionId: null, revision: 0, turnId: staleTurnId, question: revisionQuestion }, 409,
+    { 'X-Pdfit-Page-Revision': fileRevision });
+  assert.equal(sessions.has(staleTurnId), false);
+  assert.deepEqual(source.outline, originalOutline);
+  passed.push('A changed PDF revision blocks the prepared change before it reaches storage');
   console.log(JSON.stringify({ origin, passed, pageErrors }, null, 2));
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ origin, passed, pageErrors }, null, 2));
 } catch (error) {

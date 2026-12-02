@@ -9,10 +9,11 @@ import { createBrowserUuid } from '../browserUuid.js';
 import { sameSnapshot } from '../model/sameSnapshot.js';
 import { useViewerPopupOffset } from './viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from './viewer-popup/viewerPopupTitleBar.js';
+import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButton.js';
 
 export interface BookMetadataTarget { driveFileId: string; filename: string }
 type Editable = Omit<BookMetadataRecord, 'driveFileId' | 'updatedAt'>;
-type MetadataSession = { origin: string; busy: boolean; drain: () => void };
+type MetadataSession = { origin: string; busy: boolean; drain: () => void; refresh: () => void };
 
 const empty = (target: BookMetadataTarget): Editable => ({
   documentType: 'document', title: target.filename.replace(/\.pdf$/i, ''), subtitle: '', authors: [], translator: '', publisher: '', publishedDate: '', isbn: '', language: '', subjects: [], description: '', summary: '', tableOfContents: '', coverUrl: '', sources: [], provenance: 'manual',
@@ -33,6 +34,7 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
   const [form, setForm] = useState<Editable | null>(null);
   const [tab, setTab] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [working, setWorking] = useState<'save' | 'research' | null>(null);
   const [autoCoverStatus, setAutoCoverStatus] = useState<'idle' | 'applying' | 'applied' | 'skipped' | 'failed'>('idle');
   const [notice, setNotice] = useState<{ severity: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -44,16 +46,17 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
   useEffect(() => {
     if (!target) { setForm(null); savedValue.current = null; return; }
     const initial = empty(target);
-    const current: MetadataSession = { origin: createBrowserUuid(), busy: false, drain: () => undefined };
+    const current: MetadataSession = { origin: createBrowserUuid(), busy: false, drain: () => undefined, refresh: () => undefined };
     session.current = current;
     setForm(initial); savedValue.current = initial;
-    setLoading(true); setWorking(null); setNotice(null); setTab(0); setAutoCoverStatus('idle');
+    setLoading(true); setRefreshing(false); setWorking(null); setNotice(null); setTab(0); setAutoCoverStatus('idle');
     let reading = false;
     let dirty = false;
     const read = (refresh: boolean) => {
       if (session.current !== current || reading || current.busy) return;
       dirty = false;
       reading = true;
+      if (refresh) setRefreshing(true);
       void bookMetadataApi.get(target.driveFileId, refresh).then((metadata) => {
         if (session.current !== current || dirty || current.busy) {
           dirty = true;
@@ -70,11 +73,13 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
         reading = false;
         if (session.current !== current) return;
         setLoading(false);
+        setRefreshing(false);
         current.drain();
       });
     };
     current.drain = () => { if (dirty) read(true); };
     const invalidate = () => { dirty = true; current.drain(); };
+    current.refresh = invalidate;
     const onFocus = () => { if (!reading) invalidate(); };
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) onFocus(); };
     const unsubscribe = subscribeBookMetadataChanges(target.driveFileId, invalidate, current.origin);
@@ -144,10 +149,16 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
   const save = async () => {
     const current = session.current;
     if (!target || !form || !current || current.busy) return;
+    const baseline = savedValue.current ?? empty(target);
     current.busy = true;
     setWorking('save'); setNotice(null);
     try {
-      const saved = editable(await bookMetadataApi.save(target.driveFileId, { ...form, driveFileId: target.driveFileId, updatedAt: new Date().toISOString() }, current.origin));
+      const latest = await bookMetadataApi.get(target.driveFileId, true);
+      if (session.current !== current) return;
+      const next = latest ? editable(latest) : empty(target);
+      next.documentType = resolveDocumentType(next);
+      const merged = mergeMetadataDraft(baseline, form, next);
+      const saved = editable(await bookMetadataApi.save(target.driveFileId, { ...merged, driveFileId: target.driveFileId, updatedAt: new Date().toISOString() }, current.origin));
       if (session.current !== current) return;
       savedValue.current = saved;
       setForm((draft) => draft ? mergeMetadataDraft(form, draft, saved) : saved);
@@ -173,7 +184,7 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
 
   return <Dialog open={Boolean(target)} onClose={working && working !== 'research' ? undefined : requestClose} maxWidth="md" fullWidth
     PaperProps={{ ref: movableTitle ? paperRef : undefined, sx: { borderRadius: 3, minHeight: { sm: bookMode ? 650 : 420 } } }}>
-    <DialogTitle {...(movableTitle && titleBarProps)} sx={{ ...(movableTitle && viewerPopupTitleBarSx), pb: 1 }}><Stack direction="row" alignItems="center" spacing={1.5}><Avatar sx={{ bgcolor: 'primary.main' }}><MenuBookOutlinedIcon /></Avatar><Box minWidth={0}><Typography component="div" variant="h6" fontWeight={850}>{ui("파일정보")}</Typography><Typography variant="caption" color="text.secondary" noWrap>{ui("파일명")}: <Box component="span" translate="no">{target?.filename}</Box></Typography></Box></Stack></DialogTitle>
+    <DialogTitle {...(movableTitle && titleBarProps)} sx={{ ...(movableTitle && viewerPopupTitleBarSx), pb: 1 }}><Stack direction="row" alignItems="center" spacing={1.5}><Avatar sx={{ bgcolor: 'primary.main' }}><MenuBookOutlinedIcon /></Avatar><Box minWidth={0} flex={1}><Typography component="div" variant="h6" fontWeight={850}>{ui("파일정보")}</Typography><Typography variant="caption" color="text.secondary" noWrap>{ui("파일명")}: <Box component="span" translate="no">{target?.filename}</Box></Typography></Box><ViewerPopupRefreshButton busy={loading || refreshing} disabled={!!working} onRefresh={() => session.current?.refresh()} /></Stack></DialogTitle>
     <Box sx={{ px: 3, borderBottom: 1, borderColor: 'divider' }}><Tabs value={tab} onChange={(_event, next) => setTab(next)} variant="scrollable"><Tab label={ui("기본 정보")} /><Tab label={ui("설명·요약")} />{bookMode ? <Tab label={ui("목차")} /> : null}{bookMode ? <Tab label={ui("출처 {p0}", { p0: form?.sources.length ?? 0 })} /> : null}</Tabs></Box>
     <DialogContent sx={{ pt: 2.5 }}>
       {!form ? <Box sx={{ minHeight: 360, display: 'grid', placeItems: 'center' }}><CircularProgress /></Box> : <Stack spacing={2.25} aria-busy={loading}>

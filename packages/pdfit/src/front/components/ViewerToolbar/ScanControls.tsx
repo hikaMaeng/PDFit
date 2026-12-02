@@ -2,12 +2,12 @@ import { memo, useCallback, useEffect, useId, useState, useSyncExternalStore } f
 import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import { isOcrScanActive, type OcrScanJob } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { usePdfitI18n, type PdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { getOcrScanModel } from '../../model/ocrScanModel.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { scanKeys, toolbarLabels } from './resource.js';
@@ -89,14 +89,14 @@ const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, 
   </Box>;
 });
 
-function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRetry, onClose, onSelectPage }: {
+function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRefresh, onClose, onSelectPage }: {
   pageCount: number;
   pages: ReadonlySet<number> | null;
   job: OcrScanJob | null;
   failed: boolean;
   notice: string | null;
   failure: OcrScanJob['failure'];
-  onRetry: () => void;
+  onRefresh: () => Promise<unknown>;
   onClose: () => void;
   onSelectPage: (page: number) => void;
 }) {
@@ -134,9 +134,7 @@ function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRet
         {scanKeys.legend.map(([state, label]) => <Typography key={state} variant="caption" dir="auto"
           sx={statusStyle(state)}>{t(label)}</Typography>)}
       </Box>
-      {failed && <IconButton size="small" aria-label={t(scanKeys.retry)} title={t(scanKeys.retry)} onClick={onRetry} sx={{ flexShrink: 0 }}>
-        <RefreshIcon fontSize="small" />
-      </IconButton>}
+      <ViewerPopupRefreshButton onRefresh={onRefresh} />
       <ViewerPopupCloseButton size="medium" onClose={onClose} />
     </Box>
     <DialogContent dividers sx={{ px: { xs: 1.5, sm: 2 }, py: 1, borderBottom: 0 }}>
@@ -145,11 +143,12 @@ function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRet
   </Dialog>;
 }
 
-function ActiveScanPagesDialog({ id, pages, modelPages, notice, onClose }: {
+function ActiveScanPagesDialog({ id, pages, modelPages, notice, onRefresh, onClose }: {
   id: string;
   pages: readonly number[];
   modelPages: OcrScanJob['modelPages'];
   notice: string | null;
+  onRefresh: () => Promise<unknown>;
   onClose: () => void;
 }) {
   const { t, language } = usePdfitI18n();
@@ -160,7 +159,10 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, onClose }: {
   return <Dialog open onClose={onClose} aria-labelledby={title} PaperProps={{ id, ref: paperRef, sx: {
     width: 272, maxWidth: 'calc(100% - 32px)', maxHeight: 'min(316px, calc(100% - 32px))', m: 2,
   } }}>
-    <DialogTitle id={title} {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, px: 2, py: 1.25, fontSize: '1rem' }}>{t(scanKeys.activePages)}</DialogTitle>
+    <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, px: 2, py: 1.25, fontSize: '1rem' }}>
+      <span id={title}>{t(scanKeys.activePages)}</span>
+      <ViewerPopupRefreshButton onRefresh={onRefresh} />
+    </DialogTitle>
     <DialogContent dividers sx={{ p: 2 }}>
       {notice && <Typography role="status" variant="body2" sx={{ mb: pages.length ? 1 : 0 }}>{notice}</Typography>}
       {modelPages && Object.keys(modelPages).length > 0 && <Box role="status" sx={{ mb: 1 }}>
@@ -268,11 +270,11 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
         sx={{ '& input': { MozAppearance: 'textfield', '&::-webkit-inner-spin-button, &::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 } } }} />
       <Button type="submit" size="small" color="inherit" sx={{ minWidth: 0, px: 0.5, textTransform: 'none' }} disabled={!validPage}>{t(scanKeys.start)}</Button>
     </Box>}
-    {dialogOpen && <ScanPagesDialog pageCount={pageCount} pages={model.pages} failed={model.pagesFailed} onRetry={model.refreshPages}
+    {dialogOpen && <ScanPagesDialog pageCount={pageCount} pages={model.pages} failed={model.pagesFailed} onRefresh={model.refreshStatus}
       job={active && !failed ? job : null}
       notice={notice ?? (active ? progressLabel : null)} failure={job?.failure} onClose={() => setDialogOpen(false)}
       onSelectPage={selectScanPage} />}
-    {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={job?.modelPages}
+    {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={job?.modelPages} onRefresh={model.refresh}
       notice={notice ?? (cancelling || !activePages.length ? progressLabel : null)} onClose={() => setActiveDialogOpen(false)} />}
   </Box>;
 });

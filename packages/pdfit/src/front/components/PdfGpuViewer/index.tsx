@@ -50,7 +50,7 @@ import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
 import { DEFAULT_VIEWER_ZOOM } from '../PdfViewer/pdfDisplayScale.js';
 import { usePageSwipe } from '../usePageSwipe.js';
 import { PageEditLayer } from '../page-edit/PageEditLayer.js';
-import type { PageEditModel } from '../page-edit/model.js';
+import type { OnPageEditSaved, PageEditModel } from '../page-edit/model.js';
 import {
   nextSpreadToggleMemory,
   readSpreadCoverPreference,
@@ -66,7 +66,7 @@ type Props = {
   url: string;
   loadSource?: DocumentLoadSource;
   documentId?: string;
-  pageEdit?: { model: PageEditModel; onSaved: (page: number) => void };
+  pageEdit?: { model: PageEditModel; onSaved: OnPageEditSaved };
   initialPage?: number | null;
   initialScale?: number;
   initialFitMode?: 'none' | 'width' | 'height';
@@ -85,6 +85,7 @@ type Props = {
   onBookmarkCaptured?: (capture: PdfGpuCaptureResult) => Promise<BookmarkRecord | void>;
   onBookmarkUpdated?: (id: string, request: UpdateBookmarkRequest) => Promise<void>;
   onBookmarkDeleted?: (id: string) => Promise<void>;
+  onBookmarkRefresh?: () => void | Promise<unknown>;
   /** Stored table of contents for this book. Without it the outline is read from the PDF each time and not stored. */
   outlineStorage?: PdfOutlineStorage | null;
   outlineLookup?: BookstoreOutlineLookup;
@@ -154,6 +155,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   onBookmarkCaptured,
   onBookmarkUpdated,
   onBookmarkDeleted,
+  onBookmarkRefresh,
   outlineStorage,
   outlineLookup,
 }: Props) {
@@ -444,7 +446,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
             canvasMove.model.setEnabled(false);
             annotation.selectTool(tool);
           }}
-          onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry}
+          onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} onRefresh={annotation.refresh}
           canvasMove={{
             enabled: canvasMove.enabled,
             disabled: state.loadPhase !== 'ready',
@@ -458,14 +460,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
             onReset: canvasMove.reset,
             onAlign: canvasMove.align,
           }} />}
-        {annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} armed={clipArmed} onClose={annotation.closeClipPanel} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
+        {annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} armed={clipArmed} onClose={annotation.closeClipPanel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
         {floatingPanel?.(goToPage, state.pageCount, currentPage)}
         <PdfOutlineDialog id={outlineId} bookKey={url} open={outlineOpen} readOutline={readOutline}
           storage={outlineStorage} pageCount={state.pageCount} currentPage={currentPage}
           onSelectPage={goToPage} onClose={closeOutline} />
       </Box>
       {(bookmark.captureBusy || bookmark.captureNotice) && <Box role={bookmark.captureNotice?.error ? 'alert' : 'status'} sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: 20, px: 1.5, py: 0.75, borderRadius: 1, bgcolor: bookmark.captureNotice?.error ? 'rgba(127,29,29,.95)' : bookmark.captureNotice ? 'rgba(20,83,45,.95)' : 'rgba(30,30,30,.9)', color: 'grey.100', fontSize: 12 }}>{bookmark.captureNotice?.message ?? ui("북마크를 저장하는 중입니다…")}</Box>}
-      <BookmarkEditorDialog bookmark={bookmark.editing} draft={bookmark.draft} onDraftChange={bookmark.patchDraft} onClose={bookmark.closeEditor} onSave={() => void bookmark.saveEditor()} />
+      <BookmarkEditorDialog bookmark={bookmark.editing} draft={bookmark.draft} onDraftChange={bookmark.patchDraft} onClose={bookmark.closeEditor} onRefresh={onBookmarkRefresh} onSave={() => void bookmark.saveEditor()} />
     </Box>
   );
 });
