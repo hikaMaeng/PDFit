@@ -10,7 +10,7 @@ const modelPhaseKeys = { queued: 'aiModelQueued', running: 'aiModelRunning' } as
 
 export type OcrPanelState =
   | { status: 'pending'; slowHint?: boolean; modelPhase?: AiModelProgress }
-  | { status: 'done'; text: string; source: 'text-layer' | 'vision' }
+  | { status: 'done'; text: string; source: 'text-layer' | 'vision' | 'ocr-search-index' }
   | { status: 'unavailable' }
   | { status: 'failed'; error: string };
 
@@ -33,7 +33,7 @@ export default function OcrTextPanel({ state, onRetry, retrying, testId, maxHeig
     {/* A narrow clip dialog moves whole items to the next row. */}
     <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, rowGap: .5, minHeight: 30, '& > *': { flexShrink: 0 }, '& .MuiButton-root': { whiteSpace: 'nowrap' } }}>
       <Typography id={`${testId}-heading`} variant="subtitle2" component="h3" sx={{ whiteSpace: 'nowrap' }}>{t('ocrText')}</Typography>
-      {state.status === 'done' ? <Chip size="small" variant="outlined" label={state.source === 'vision' ? t('ocrSourceVision') : t('ocrSourceTextLayer')} data-testid={`${testId}-source`} data-source={state.source} /> : null}
+      {state.status === 'done' && state.source !== 'ocr-search-index' ? <Chip size="small" variant="outlined" label={state.source === 'vision' ? t('ocrSourceVision') : t('ocrSourceTextLayer')} data-testid={`${testId}-source`} data-source={state.source} /> : null}
       <Box sx={{ flex: '1 0 0' }} />
       <OcrTextActions state={state} testId={testId} onRetry={onRetry} retrying={retrying} />
     </Box>

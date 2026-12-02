@@ -16,10 +16,11 @@ function scanBook(input: Record<string, unknown>) {
 
 /**
  * Page OCR for local library files.
- *   GET /page?folder&filename&pageIndex  ->  cached result or 204
+ *   GET /page?folder&filename&pageIndex  ->  saved result or 204
  *   POST /page  { folder, filename, pageIndex }  ->  { text, source, cached, pageIndex, pageCount, durationMs }
  * `source` is `text-layer` (the PDF's own text), `vision` (AI server, for pages without
- * a text layer) or `none` (no text layer and no vision model configured).
+ * a text layer), `ocr-search-index` (saved text without OCR metadata), or `none`
+ * (no text layer and no vision model configured).
  */
 export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): Router {
   const router = Router();

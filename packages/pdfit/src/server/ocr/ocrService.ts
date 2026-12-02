@@ -29,7 +29,7 @@ const PAGE_CACHE_VERSION = 'v2';
 const PAGE_TEXT_WAIT_MS = 10 * 60 * 1000;
 const PENDING_BOOKMARKS_PER_PLAN = 200;
 
-export type OcrSource = 'text-layer' | 'vision';
+export type OcrSource = 'text-layer' | 'vision' | 'ocr-search-index';
 
 export interface PageOcrResult {
   text: string;
@@ -37,7 +37,8 @@ export interface PageOcrResult {
   source: OcrSource | 'none';
   cached: boolean;
   pageIndex: number;
-  pageCount: number;
+  /** The search index does not store the document page count. */
+  pageCount: number | null;
   durationMs: number;
   edited?: true;
   revision?: string;
@@ -126,7 +127,8 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   async function readCachedPage(cachePath: string, stamp: string, pageIndex: number): Promise<CachedPageOcrRecord | null> {
     try {
       const cached = JSON.parse(await fs.readFile(cachePath, 'utf8')) as (CachedPageOcrRecord & { metadataStamp?: string }) | null;
-      if (typeof cached?.text !== 'string' || (cached.source !== 'text-layer' && cached.source !== 'vision')) return null;
+      if (typeof cached?.text !== 'string' || (cached.source !== 'text-layer' && cached.source !== 'vision'
+        && cached.source !== 'ocr-search-index')) return null;
       if (cached.metadataStamp !== undefined && cached.metadataStamp !== stamp) return null;
       const record = { text: cached.text, source: cached.source, pageCount: cached.pageCount, pageIndex };
       return cached.edited === true ? { ...record, edited: true } : record;
@@ -286,6 +288,16 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
 
   function cachedPage(document: OcrDocument, pageIndex: number) {
     return readCachedPage(cachedPagePath(document, pageIndex), document.stamp, pageIndex);
+  }
+
+  async function savedPage(document: OcrDocument, pageIndex: number): Promise<CachedPageOcrRecord | null> {
+    const cached = await cachedPage(document, pageIndex);
+    if (cached) return cached;
+    const { folder, filename, stamp } = document;
+    const text = await pageSearchIndex?.readPage?.(folder, filename, stamp, pageIndex);
+    if (text == null) return null;
+    await assertCurrent(document);
+    return { text, source: 'ocr-search-index', pageIndex, pageCount: null };
   }
 
   function runPageText(key: string, payload: PageTextOcrPayload, priority: number): Promise<PageTextWorkerResult> {
@@ -475,7 +487,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     async getCachedPage(folder, filename, pageIndex) {
       const started = Date.now();
       const document = await resolveDocument(folder, filename);
-      const cached = await cachedPage(document, pageIndex);
+      const cached = await savedPage(document, pageIndex);
       return cached && pageResult(cached, document.stamp, true, started);
     },
     async inspectPdf(folder, filename) {
@@ -508,7 +520,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       const started = Date.now();
       return persistPage(async () => {
         const document = await resolveDocument(folder, filename);
-        const cached = await cachedPage(document, pageIndex);
+        const cached = await savedPage(document, pageIndex);
         if (!cached || (pageRevision(cached, document.stamp) !== revision && !(cached.edited && cached.text === text))) {
           throw Object.assign(new Error('The saved page text has changed.'), { status: 409 });
         }

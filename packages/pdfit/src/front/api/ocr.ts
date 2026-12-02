@@ -6,10 +6,10 @@ import { pageRevisionHeaders } from './pageRevision.js';
 /** Page OCR (local runtime): the PDF text layer, else the Settings vision model. */
 export interface PageOcrResult {
   text: string;
-  source: 'text-layer' | 'vision' | 'none';
+  source: 'text-layer' | 'vision' | 'ocr-search-index' | 'none';
   cached: boolean;
   pageIndex: number;
-  pageCount: number;
+  pageCount: number | null;
   durationMs: number;
   edited?: true;
   revision?: string;

@@ -319,10 +319,11 @@ Mounted with the thumbnail routes (`backgroundTasks`). Text is read in two steps
    with a 300 s limit. Vision requests run one at a time.
 
 `GET /api/ocr/page?folder=…&filename=…&pageIndex=…` reads the saved result for
-the current file stamp. It returns the same result shape as POST with
-`cached: true`, or `204` when the cache has no result. It sends
-`Cache-Control: no-store` so a later lookup sees a completed scan. Lookups
-only read the cache and leave PDF workers, the vision model, and the search index idle.
+the current file stamp from the local OCR cache or the PostgreSQL row used by scan status.
+An index result returns `source: 'ocr-search-index'` and `pageCount: null`. The index does not store the recognition method or page count.
+Saved results return `cached: true`. If both stores have no result, the endpoint returns `204`.
+It sends `Cache-Control: no-store` so a later lookup sees a completed scan.
+Lookups start no PDF or vision task and perform no writes.
 See [the OCR route](../src/server/routes/ocr.ts).
 
 `POST /api/ocr/page` `{ folder, filename, pageIndex }` (0-based) returns
