@@ -4,6 +4,7 @@ import type { BookmarkRecord, CreateBookmarkRequest, UpdateBookmarkRequest } fro
 import { createBookmark, deleteBookmark, updateBookmark } from '../api/bookmarks.js';
 import { cacheBookmarkRecord, deleteCachedBookmark } from '../cache/metadataCache.js';
 import { publishBookmarkChange } from './bookmarkEvents.js';
+import { publishBookContentChange } from './bookContentEvents.js';
 import { publishBookClipCount } from './bookClipCountModel.js';
 import { beginMutationPerformance } from './mutationPerformance.js';
 import { backgroundSyncModel } from './backgroundSyncModel.js';
@@ -140,6 +141,8 @@ export function deleteBookmarkOptimistically(record: BookmarkRecord, hooks: Book
       timing.mark('request-start');
       backgroundSyncModel.syncing(syncId);
       const count = await deleteBookmark(record.id);
+      if (record.comment) publishBookContentChange(record, 'clip-memo');
+      if (record.ocr) publishBookContentChange(record, 'clip-ocr');
       if (count) publishBookClipCount(record, count);
       timing.mark('server-response');
       timing.mark('sync-complete');

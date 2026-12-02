@@ -80,11 +80,19 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
     }
     const progress = createAiProgressResponse(req, res);
     try {
-      if (cacheOnly) await edits?.ready({ folder, filename });
-      const result = cacheOnly
-        ? await ocr.getCachedPage(folder, filename, pageIndex)
-        : await ocr.recognizePage(folder, filename, pageIndex, progress.report,
-          (work) => write(req, { folder, filename }, work), input.refreshEmpty === true ? 'empty' : false);
+      const book = { folder, filename };
+      let result;
+      if (cacheOnly) {
+        const read = () => ocr.getCachedPage(folder, filename, pageIndex);
+        if (req.get(PDF_PAGE_REVISION_HEADER)) result = await write(req, book, read);
+        else {
+          await edits?.ready(book);
+          result = await read();
+        }
+      } else {
+        result = await ocr.recognizePage(folder, filename, pageIndex, progress.report,
+          (work) => write(req, book, work), input.refreshEmpty === true ? 'empty' : false);
+      }
       if (result) progress.send(200, result);
       else res.status(204).end();
     } catch (error) {

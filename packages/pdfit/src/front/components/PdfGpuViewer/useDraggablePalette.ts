@@ -20,6 +20,7 @@ function savedPosition(storageKey: string, initialPosition: PalettePosition): Pa
 export function useDraggablePalette(storageKey: string, initialPosition = DEFAULT_POSITION) {
   const paletteRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<DragStart | null>(null);
+  const dragPositionRef = useRef<PalettePosition | null>(null);
   const [position, setPosition] = useState<PalettePosition>(() => savedPosition(storageKey, initialPosition));
 
   const clamp = useCallback((candidate: PalettePosition): PalettePosition => {
@@ -32,11 +33,24 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
     };
   }, []);
 
-  const moveTo = useCallback((candidate: PalettePosition) => setPosition(clamp(candidate)), [clamp]);
+  const save = useCallback((position: PalettePosition) => {
+    try { window.localStorage.setItem(storageKey, JSON.stringify(position)); } catch { /* Storage is optional. */ }
+  }, [storageKey]);
 
   useEffect(() => {
-    try { window.localStorage.setItem(storageKey, JSON.stringify(position)); } catch { /* Storage is optional. */ }
-  }, [position, storageKey]);
+    const reload = () => {
+      if (dragStartRef.current) return;
+      const next = clamp(savedPosition(storageKey, initialPosition));
+      setPosition((current) => current.x === next.x && current.y === next.y ? current : next);
+    };
+    const onStorage = (event: StorageEvent) => { if (event.key === null || event.key === storageKey) reload(); };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pageshow', reload);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pageshow', reload);
+    };
+  }, [clamp, initialPosition, storageKey]);
 
   useLayoutEffect(() => {
     const keepInBounds = () => setPosition((current) => {
@@ -63,7 +77,12 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
   };
 
   useEffect(() => {
-    const finish = () => { dragStartRef.current = null; };
+    const finish = () => {
+      if (!dragStartRef.current) return;
+      dragStartRef.current = null;
+      if (dragPositionRef.current) save(dragPositionRef.current);
+      dragPositionRef.current = null;
+    };
     const move = (event: globalThis.PointerEvent) => {
       const start = dragStartRef.current;
       if (!start || start.pointerId !== event.pointerId) return;
@@ -72,7 +91,9 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
         return;
       }
       event.preventDefault();
-      moveTo({ x: start.x + event.clientX - start.clientX, y: start.y + event.clientY - start.clientY });
+      const next = clamp({ x: start.x + event.clientX - start.clientX, y: start.y + event.clientY - start.clientY });
+      dragPositionRef.current = next;
+      setPosition(next);
     };
     window.addEventListener('pointermove', move, { passive: false });
     window.addEventListener('pointerup', finish);
@@ -88,7 +109,7 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
       window.removeEventListener('blur', finish);
       document.removeEventListener('visibilitychange', finish);
     };
-  }, [moveTo]);
+  }, [clamp, save]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const distance = event.shiftKey ? 20 : 5;
@@ -102,7 +123,9 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
     if (!offset) return;
     event.preventDefault();
     event.stopPropagation();
-    moveTo({ x: position.x + offset.x, y: position.y + offset.y });
+    const next = clamp({ x: position.x + offset.x, y: position.y + offset.y });
+    setPosition(next);
+    save(next);
   };
 
   return {

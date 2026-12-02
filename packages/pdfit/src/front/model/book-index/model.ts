@@ -3,6 +3,8 @@ import {
   type BookIndex, type BookIndexEntry, type IndexBook, type StoredBookIndex,
 } from '../../../common/protocol/book-index/index.js';
 import { loadBookIndex, saveBookIndex } from '../../api/bookIndex.js';
+import { createBrowserUuid } from '../../browserUuid.js';
+import { subscribeBookContentChanges } from '../bookContentEvents.js';
 import { INDEX_OCR_TEXT_LIMIT, mergeIndexEntries, parseIndexPages, parseOcrIndex } from './parseOcrIndex.js';
 
 type EntryDraft = { previous?: BookIndexEntry; term: string; pages: string };
@@ -12,6 +14,9 @@ const emptyIndex: BookIndex = { firstPdfPage: 1, entries: [] };
 export class BookIndexModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
+  private reloadNeeded = false;
+  private changeOrigin?: string;
+  private unsubscribeChanges?: () => void;
   private stored: StoredBookIndex | null = null;
   mode: 'view' | 'edit' | 'import' = 'view';
   pending: 'load' | 'save' | null = null;
@@ -28,7 +33,22 @@ export class BookIndexModel {
   getVersion = () => this.version;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
+    if (!this.unsubscribeChanges) {
+      // A retained draft may have missed writes while the popup was closed.
+      if (this.mode !== 'view') this.reloadNeeded = true;
+      this.changeOrigin ??= createBrowserUuid();
+      this.unsubscribeChanges = subscribeBookContentChanges(this.book, (kind) => {
+        if (kind !== 'index') return;
+        this.reloadNeeded = true;
+        this.refreshIfNeeded();
+      }, this.changeOrigin);
+    }
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size) return;
+      this.unsubscribeChanges?.();
+      this.unsubscribeChanges = undefined;
+    };
   };
 
   private emit() {
@@ -44,20 +64,27 @@ export class BookIndexModel {
     return isBookIndexPage(page) && page <= pageCount ? page : null;
   }
 
+  private refreshIfNeeded() {
+    if (this.reloadNeeded && this.listeners.size && !this.pending && this.mode === 'view') void this.load();
+  }
+
   load = async () => {
     if (this.pending || this.mode !== 'view') return;
+    this.reloadNeeded = false;
     this.pending = 'load';
     this.error = null;
     this.emit();
     try {
       const result = await loadBookIndex(this.book);
+      if (this.reloadNeeded) return;
       if (result.status === 'unsupported') this.error = 'unsupported';
       else this.stored = result.stored;
     } catch {
-      this.error = 'load';
+      if (!this.reloadNeeded) this.error = 'load';
     } finally {
       this.pending = null;
-      this.emit();
+      this.refreshIfNeeded();
+      if (!this.pending) this.emit();
     }
   };
 
@@ -160,10 +187,10 @@ export class BookIndexModel {
   };
 
   cancel = () => {
-    const reload = this.error === 'conflict';
+    this.reloadNeeded ||= this.error === 'conflict';
     this.clearDraft();
-    this.emit();
-    if (reload) void this.load();
+    this.refreshIfNeeded();
+    if (!this.pending) this.emit();
   };
 
   private clearDraft() {
@@ -191,7 +218,7 @@ export class BookIndexModel {
     this.error = null;
     this.emit();
     try {
-      const result = await saveBookIndex(this.book, { index, expectedRevision: this.stored?.revision ?? null }, this.pageRevision);
+      const result = await saveBookIndex(this.book, { index, expectedRevision: this.stored?.revision ?? null }, this.pageRevision, this.changeOrigin);
       if (result.status === 'conflict') {
         const current = await loadBookIndex(this.book).catch(() => null);
         if (current?.status === 'loaded' && current.stored &&
@@ -207,7 +234,8 @@ export class BookIndexModel {
       this.error = 'save';
     } finally {
       this.pending = null;
-      this.emit();
+      this.refreshIfNeeded();
+      if (!this.pending) this.emit();
     }
   };
 }

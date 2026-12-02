@@ -1,18 +1,14 @@
 import {
   BOOK_BOT_PATH, BOOK_BOT_SESSIONS, parseBookBotSession, parseBookBotSessions,
-  type BookBotBook, type BookBotContext, type BookBotSession, type BookBotSessionSummary, type BookBotTurn,
+  type BookBotBook, type BookBotSession, type BookBotSessionSummary, type BookBotTurn,
 } from '../../../common/protocol/book-bot/index.js';
 import type { BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
 import { outlinesApi } from '../../api/outlines.js';
-import { pageRevisionFromUrl } from '../../api/pageRevision.js';
 import { createBrowserUuid } from '../../browserUuid.js';
-import { getBookIndexModel } from '../../model/book-index/model.js';
-import { pageOcrModel } from '../../model/pageOcr.js';
+import { notifyBookContentChange, publishBookContentChange, subscribeBookContentChanges } from '../../model/bookContentEvents.js';
 import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
-import { publishWindowSyncMessage } from '../../model/windowSync.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import { publishBookCommentChange } from '../book-comments/countModel.js';
-import { viewerBookCommentsModel } from '../book-comments/model.js';
 import { BookBotSessionModel } from './sessionModel.js';
 
 export class BookBotModel {
@@ -22,9 +18,12 @@ export class BookBotModel {
   private readonly draft: BookBotSessionModel;
   private readonly chats = new Map<string, BookBotSessionModel>();
   private sessions: BookBotSessionSummary[] = [];
+  private historyRequest: Promise<void> | null = null;
+  private historyDirty = false;
+  private refreshAfterLoad = false;
   private retryLoad: (() => Promise<void>) | null = null;
   private outline: Promise<BookOutlineEntry[] | undefined> | null = null;
-  private context: BookBotContext | undefined;
+  private storedOutline: ReturnType<typeof outlinesApi.getStored> | null = null;
   private documentUrl = '';
   readonly popupBookKey: string;
 
@@ -63,6 +62,7 @@ export class BookBotModel {
   toggle(documentUrl: string) {
     if (this.open) { this.close(); return; }
     this.open = true;
+    this.storedOutline = null;
     this.refreshDocument(documentUrl);
     if (!this.active && !this.loading) void this.loadSession('latest');
     else this.emit();
@@ -76,13 +76,14 @@ export class BookBotModel {
   refreshDocument(url: string) {
     if (url === this.documentUrl) return;
     this.documentUrl = url;
-    this.context = undefined;
+    this.storedOutline = null;
     this.outline = null;
   }
 
   openSession(documentUrl: string, id: string): boolean {
     if (this.loading) return false;
     this.open = true;
+    this.storedOutline = null;
     this.refreshDocument(documentUrl);
     void this.loadSession(id);
     return true;
@@ -93,6 +94,7 @@ export class BookBotModel {
     this.loadError = false;
     this.retryLoad = null;
     this.emit();
+    this.active?.refresh();
   }
 
   get historySessions(): BookBotSessionSummary[] {
@@ -107,11 +109,61 @@ export class BookBotModel {
 
   loadHistory = () => this.load(async () => {
     this.history = true;
-    const response = await fetch(this.url(BOOK_BOT_SESSIONS));
-    const result = response.ok ? parseBookBotSessions(await response.json()) : null;
-    if (!result) throw new Error('Failed to load Bot sessions');
-    this.sessions = result.sessions;
+    await this.refreshHistory();
   });
+
+  private refreshHistory() {
+    this.historyDirty = true;
+    return this.historyRequest ??= this.readHistory().finally(() => { this.historyRequest = null; });
+  }
+
+  private async readHistory() {
+    while (this.historyDirty) {
+      this.historyDirty = false;
+      const response = await fetch(this.url(BOOK_BOT_SESSIONS), { signal: AbortSignal.timeout(15_000) });
+      const result = response.ok ? parseBookBotSessions(await response.json()) : null;
+      if (!result) throw new Error('Failed to load Bot sessions');
+      if (!this.historyDirty) {
+        this.sessions = result.sessions;
+        this.emit();
+      }
+    }
+  }
+
+  private refreshView(id?: string) {
+    if (!this.open) return;
+    if (this.loading) { this.refreshAfterLoad = true; return; }
+    if (this.history) void this.refreshHistory().catch(() => {});
+    else if (!id || this.active?.session?.id === id) this.active?.refresh();
+  }
+
+  watchUpdates(documentUrl: string) {
+    this.refreshDocument(documentUrl);
+    const updates = new EventSource(this.url('/updates'));
+    const resume = () => {
+      this.storedOutline = null;
+      this.refreshView();
+    };
+    updates.onmessage = (event: MessageEvent<string>) => {
+      try {
+        const change = JSON.parse(event.data);
+        if (change?.type !== 'changed') return;
+        if (typeof change.id === 'string') this.refreshView(change.id);
+        else resume();
+      } catch { /* A malformed event cannot refresh cached data. */ }
+    };
+    const unsubscribe = subscribeBookContentChanges(this.book, (kind) => {
+      if (kind === 'outline') this.storedOutline = null;
+    });
+    window.addEventListener('focus', resume);
+    window.addEventListener('pageshow', resume);
+    return () => {
+      updates.close();
+      unsubscribe();
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('pageshow', resume);
+    };
+  }
 
   private localSession(id: string) {
     return this.draft.summary?.id === id ? this.draft : this.chats.get(id);
@@ -134,10 +186,9 @@ export class BookBotModel {
       return;
     }
     return this.load(async () => {
-      const response = await fetch(this.url(BOOK_BOT_SESSIONS, id));
+      const response = await fetch(this.url(BOOK_BOT_SESSIONS, id), { signal: AbortSignal.timeout(15_000) });
       const result = response.ok ? parseBookBotSession(await response.json()) : null;
       if (!result || (id !== 'latest' && result.session?.id !== id)) throw new Error('Failed to load Bot conversation');
-      this.context = result.context;
       this.active = result.session ? this.remember(result.session) : this.draft;
       this.history = false;
     });
@@ -150,7 +201,6 @@ export class BookBotModel {
       const response = await fetch(this.url(BOOK_BOT_SESSIONS, id), { method: 'POST' });
       const result = response.ok ? parseBookBotSession(await response.json()) : null;
       if (result?.session?.id !== id) throw new Error('Failed to create Bot session');
-      this.context = result.context;
       this.active = this.remember(result.session);
       this.history = false;
     });
@@ -173,52 +223,58 @@ export class BookBotModel {
     } finally {
       this.loading = false;
       this.emit();
+      if (this.refreshAfterLoad) {
+        this.refreshAfterLoad = false;
+        this.refreshView();
+      }
     }
   }
 
-  embeddedOutline(documentUrl: string) {
+  async embeddedOutline(documentUrl: string) {
     this.refreshDocument(documentUrl);
-    return this.outline ??= this.readEmbeddedOutline(documentUrl).catch(() => undefined);
-  }
-
-  private async readEmbeddedOutline(documentUrl: string) {
-    if (this.context) {
-      if (this.context.outline !== null) return undefined;
-    } else {
-      const { folder, filename, driveFileId } = this.book;
-      if (await outlinesApi.getStored(folder, filename, driveFileId) !== null) return undefined;
+    const { folder, filename, driveFileId } = this.book;
+    while (documentUrl === this.documentUrl) {
+      const lookup = this.storedOutline ??= outlinesApi.getStored(folder, filename, driveFileId);
+      try {
+        const stored = await lookup;
+        if (this.storedOutline !== lookup) continue;
+        if (stored !== null) return undefined;
+        return this.outline ??= this.readEmbeddedOutline(documentUrl);
+      } catch {
+        if (this.storedOutline !== lookup) continue;
+        this.storedOutline = null;
+        return undefined;
+      }
     }
-    const result = await readPdfOutlineFromUrl(documentUrl);
-    return result.status === 'ok' ? result.entries : undefined;
   }
 
-  refreshEdit(edit: NonNullable<BookBotTurn['edit']>, documentUrl: string) {
+  private readEmbeddedOutline(documentUrl: string) {
+    const reading = readPdfOutlineFromUrl(documentUrl).then(result => {
+      if (result.status === 'ok') return result.entries;
+      if (result.reason === 'error' && this.outline === reading) this.outline = null;
+      return undefined;
+    });
+    return reading;
+  }
+
+  refreshEdit(edit: NonNullable<BookBotTurn['edit']>, receivedFromServer = false) {
+    const changed = receivedFromServer ? notifyBookContentChange : publishBookContentChange;
     switch (edit.change.kind) {
       case 'comment':
-        publishBookCommentChange(this.book);
-        viewerBookCommentsModel.reloadBook(this.book);
+        if (receivedFromServer) changed(this.book, 'comments');
+        else publishBookCommentChange(this.book);
         break;
       case 'outline':
-        if (documentUrl === this.documentUrl) {
-          this.outline = Promise.resolve(undefined);
-          if (this.context) this.context.outline = edit.change.entries;
-        }
-        publishWindowSyncMessage('book-outline.changed', this.book);
+        this.storedOutline = null;
+        changed(this.book, 'outline');
         break;
       case 'index-import':
       case 'index':
-        void getBookIndexModel(this.book, pageRevisionFromUrl(documentUrl)).load();
-        break;
-      case 'ocr':
-        this.refreshOcr(edit.change.page);
+        changed(this.book, 'index');
         break;
     }
   }
 
-  refreshOcr(page: number) {
-    if (pageOcrModel.target?.folder === this.book.folder && pageOcrModel.target.filename === this.book.filename &&
-      pageOcrModel.target.page === page) pageOcrModel.checkPage();
-  }
 }
 
 const bookBots = new Map<string, BookBotModel>();

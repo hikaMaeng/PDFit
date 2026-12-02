@@ -52,27 +52,50 @@ class PopupPreference {
   private rect: PopupRect | null = null;
 
   constructor(private readonly storageKey: string) {
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null') as Partial<PopupRect> | null;
-      if (saved && typeof saved.x === 'number' && Number.isFinite(saved.x) &&
-        typeof saved.y === 'number' && Number.isFinite(saved.y) &&
-        typeof saved.width === 'number' && Number.isFinite(saved.width) && saved.width > 0 &&
-        typeof saved.height === 'number' && Number.isFinite(saved.height) && saved.height > 0) {
-        this.rect = { x: saved.x, y: saved.y, width: saved.width, height: saved.height };
-      }
-    } catch { /* Storage is optional. */ }
+    this.reload();
   }
 
+  private reload = () => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(this.storageKey) ?? 'null') as Partial<PopupRect> | null;
+      this.apply(saved && typeof saved.x === 'number' && Number.isFinite(saved.x) &&
+        typeof saved.y === 'number' && Number.isFinite(saved.y) &&
+        typeof saved.width === 'number' && Number.isFinite(saved.width) && saved.width > 0 &&
+        typeof saved.height === 'number' && Number.isFinite(saved.height) && saved.height > 0
+        ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : null);
+    } catch { /* Storage is optional. */ }
+  };
+
+  private onStorage = (event: StorageEvent) => {
+    if (event.key === this.storageKey || event.key === null) this.reload();
+  };
+
   subscribe = (listener: () => void) => {
+    if (!this.listeners.size && typeof window !== 'undefined') {
+      window.addEventListener('storage', this.onStorage);
+      window.addEventListener('pageshow', this.reload);
+      this.reload();
+    }
     this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size || typeof window === 'undefined') return;
+      window.removeEventListener('storage', this.onStorage);
+      window.removeEventListener('pageshow', this.reload);
+    };
   };
 
   getSnapshot = () => this.rect;
 
   save(rect: PopupRect) {
-    this.rect = rect;
     try { window.localStorage.setItem(this.storageKey, JSON.stringify(rect)); } catch { /* Keep this session usable. */ }
+    this.apply(rect);
+  }
+
+  private apply(rect: PopupRect | null) {
+    if (rect === this.rect || (rect && this.rect && rect.x === this.rect.x && rect.y === this.rect.y &&
+      rect.width === this.rect.width && rect.height === this.rect.height)) return;
+    this.rect = rect;
     this.listeners.forEach((listener) => listener());
   }
 }

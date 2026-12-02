@@ -13,6 +13,7 @@ export enum RSC {
   VIEWER_OUTLINE_ENTRY_PAGE_LABEL = "viewer.outline.entryPage.label",
   VIEWER_OUTLINE_ENTRY_LEVEL_LABEL = "viewer.outline.entryLevel.label",
   VIEWER_OUTLINE_INVALID_ALERT = "viewer.outline.invalid.alert",
+  VIEWER_OUTLINE_CONFLICT_ALERT = "viewer.outline.conflict.alert",
   VIEWER_OUTLINE_WRITE_FAILED_ALERT = "viewer.outline.writeFailed.alert",
   VIEWER_OUTLINE_SET_CURRENT_PAGE_BUTTON = "viewer.outline.setCurrentPage.button",
   VIEWER_OUTLINE_MOVE_LABEL = "viewer.outline.move.label",

@@ -25,7 +25,7 @@ export default function ClipOcrDialog({ record, onClose, refresh }: { record: Bo
     setRetrying(true);
     setError(null);
     try {
-      await retryBookmarkOcr(record.id);
+      await retryBookmarkOcr(record.id, record);
       await refresh();
     } catch (caught) {
       setError(t('ocrFailed', { reason: caught instanceof Error ? caught.message : String(caught) }));

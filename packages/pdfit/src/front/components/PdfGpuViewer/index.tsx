@@ -172,7 +172,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   ), [url, outlineLookup]);
   const clipPanelId = useId();
   const clipArmed = annotation.tool === 'bookmark';
-  const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, onCaptured: onBookmarkCaptured, onSelectionFinished: annotation.finishClipSelection, onUpdated: onBookmarkUpdated, onDeleted: onBookmarkDeleted });
+  const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, bookmarks, onCaptured: onBookmarkCaptured, onSelectionFinished: annotation.finishClipSelection, onUpdated: onBookmarkUpdated, onDeleted: onBookmarkDeleted });
   const pan = usePdfPan(viewportRef, annotation.tool === 'select', () => {
     annotation.setSelectedId(null);
     activePdfTextSelection()?.selection.removeAllRanges();
@@ -465,7 +465,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           onSelectPage={goToPage} onClose={closeOutline} />
       </Box>
       {(bookmark.captureBusy || bookmark.captureNotice) && <Box role={bookmark.captureNotice?.error ? 'alert' : 'status'} sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: 20, px: 1.5, py: 0.75, borderRadius: 1, bgcolor: bookmark.captureNotice?.error ? 'rgba(127,29,29,.95)' : bookmark.captureNotice ? 'rgba(20,83,45,.95)' : 'rgba(30,30,30,.9)', color: 'grey.100', fontSize: 12 }}>{bookmark.captureNotice?.message ?? ui("북마크를 저장하는 중입니다…")}</Box>}
-      <BookmarkEditorDialog bookmark={bookmark.editing} draft={bookmark.draft} onDraftChange={bookmark.setDraft} onClose={() => bookmark.setEditing(null)} onSave={() => void bookmark.saveEditor()} />
+      <BookmarkEditorDialog bookmark={bookmark.editing} draft={bookmark.draft} onDraftChange={bookmark.patchDraft} onClose={bookmark.closeEditor} onSave={() => void bookmark.saveEditor()} />
     </Box>
   );
 });

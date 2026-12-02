@@ -48,7 +48,7 @@ const errorKeys = { send: BOT.SEND_ERROR, settings: BOT.SETTINGS_ERROR, conflict
 
 function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, currentPage, onPage }: PanelProps) {
   const { t } = usePdfitI18n();
-  useEffect(() => { model.refreshDocument(documentUrl); }, [documentUrl, model]);
+  useEffect(() => model.watchUpdates(documentUrl), [documentUrl, model]);
   const titleId = useId();
   const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'bot', bookKey: model.popupBookKey, open: true, minWidth: 320, minHeight: 300,
@@ -148,10 +148,6 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
   const turns = model.session?.turns ?? [];
   const busy = model.phase !== 'ready';
   const sending = model.phase === 'sending';
-  const sessionId = model.session?.id;
-  useEffect(() => {
-    if (!busy && sessionId) return model.watchSession(sessionId, documentUrl);
-  }, [model, busy, sessionId, documentUrl]);
   const send = () => void model.send(documentUrl, pageCount ? currentPage : undefined);
   const progress = model.progress;
   const progressText = progress
@@ -180,7 +176,7 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
         </Typography> : <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />}
         <BotTranscript parts={savedParts(turn)} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
         {!turn.answer && !turn.scanNotice && <Alert severity="error">{t(turn.edit?.savePending ? BOT.EDIT_FAILED : BOT.SEND_ERROR)}</Alert>}
-        {turn.edit && <BookBotEditCard turn={turn} model={model} documentUrl={documentUrl} onPage={onPage} />}
+        {turn.edit && <BookBotEditCard turn={turn} model={model} onPage={onPage} />}
       </Stack>), model.pendingTurnId && (sending || model.pendingParts.length > 0) && <Stack key={model.pendingTurnId} gap={1.25}>
         <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />
         <BotTranscript parts={model.pendingParts} pageCount={pageCount} onPage={onPage} live={sending} />

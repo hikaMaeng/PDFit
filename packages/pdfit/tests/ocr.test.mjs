@@ -3,8 +3,8 @@ import test from 'node:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { once } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
+import { EventEmitter, once } from 'node:events';
+import { setImmediate as settle, setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import { PDFDocument, TextRenderingMode, setTextRenderingMode } from 'pdf-lib';
 import sharp from 'sharp';
@@ -14,6 +14,11 @@ import { createOcrScan } from '../dist/server/ocr/ocrScan.js';
 import { createOcrService, pageOcrCacheName } from '../dist/server/ocr/ocrService.js';
 import { cleanOcrOutput } from '../dist/server/ocr/visionOcr.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
+import { createEventsRouter } from '../dist/server/routes/events.js';
+import { parseClipOcrChange, parsePageOcrChange } from '../dist/common/protocol/ocr/change.js';
+import { PDF_PAGE_REVISION_HEADER } from '../dist/common/protocol/pdf-page-edit/index.js';
+import { handlePageOcrChange, pageOcrModel, refreshPageOcr } from '../dist/front/model/pageOcr.js';
+import { getOcrScanModel } from '../dist/front/model/ocrScanModel.js';
 import { createBookmarksRouter } from '../dist/server/api/bookmarks/index.js';
 import { AiModelRequestError } from '../dist/server/services/aiModelRequest.js';
 import { createLibraryVolumeGuard, LibraryOfflineError } from '../dist/server/services/libraryVolume.js';
@@ -57,6 +62,116 @@ async function fixture() {
   await fs.writeFile(blankPdf, buildPdf({ label: '' }));
   return { base, textPdf, blankPdf };
 }
+
+test('open page OCR follows scoped changes without overwriting a draft or a newer page', async (t) => {
+  const book = { folder: 'Popup', filename: 'book.pdf' };
+  const request = [];
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    const response = Promise.withResolvers();
+    request.push({ url, options, reply: response.resolve });
+    return response.promise;
+  });
+  t.after(pageOcrModel.close);
+  const notify = (revision, pageIndex = 0, scope = book) =>
+    handlePageOcrChange({ ...scope, pageIndex, revision, scan: true });
+  const result = (text, revision, pageIndex = 0) => Response.json({ text, revision, pageIndex, source: 'text-layer' });
+
+  pageOcrModel.open(book.folder, book.filename, 1, 3, 'pdf-revision');
+  pageOcrModel.open(book.folder, book.filename, 1, 3, 'pdf-revision');
+  notify('unrelated-page', 1);
+  notify('unrelated-book', 0, { ...book, folder: 'Other' });
+  assert.equal(request.length, 1);
+  assert.equal(request[0].options.headers[PDF_PAGE_REVISION_HEADER], 'pdf-revision');
+  notify('scanned');
+  request[0].reply(new Response(null, { status: 204 }));
+  await settle();
+  assert.equal(request.length, 2, 'a completion observed during lookup triggers a trailing lookup');
+  request[1].reply(result('New scan', 'scanned'));
+  await settle();
+  assert.equal(pageOcrModel.state.result.text, 'New scan');
+
+  const version = pageOcrModel.getVersion();
+  notify('scanned');
+  assert.equal(request.length, 2, 'an already-displayed revision needs no lookup');
+  refreshPageOcr(book);
+  request[2].reply(result('New scan', 'scanned'));
+  await settle();
+  assert.equal(pageOcrModel.getVersion(), version, 'unmodified content does not rerender the popup');
+
+  pageOcrModel.edit();
+  pageOcrModel.changeDraft('Unsaved draft');
+  notify('edited');
+  assert.equal(request.length, 3);
+  assert.equal(pageOcrModel.state.draft, 'Unsaved draft');
+  pageOcrModel.cancelEdit();
+  request[3].reply(result('Saved elsewhere', 'edited'));
+  await settle();
+  assert.equal(pageOcrModel.state.result.text, 'Saved elsewhere');
+
+  pageOcrModel.open(book.folder, book.filename, 1, 3, 'pdf-revision');
+  pageOcrModel.move(1);
+  assert.equal(request[4].options.signal.aborted, true);
+  assert.match(request[5].url, /pageIndex=1$/);
+  request[5].reply(result('Page two', 'second-page', 1));
+  request[4].reply(result('Old page one', 'late'));
+  await settle();
+  assert.equal(pageOcrModel.state.result.text, 'Page two');
+});
+
+test('scan status refreshes again after a terminal job arrives during a page-list request', async (t) => {
+  const requests = { job: [], pages: [] };
+  t.mock.method(globalThis, 'fetch', (url) => {
+    const response = Promise.withResolvers();
+    requests[url.startsWith('/api/ocr/scan/pages') ? 'pages' : 'job'].push(response.resolve);
+    return response.promise;
+  });
+  const model = getOcrScanModel('Popup', 'scan.pdf', 'initial');
+  const unsubscribe = model.subscribe(() => undefined);
+  t.after(unsubscribe);
+  const job = { id: 'scan', status: 'failed', startPage: 1, pageCount: 2, activePages: [], processedPages: 1, failedPage: 2 };
+  requests.job[0](Response.json({ job }));
+  await settle();
+  requests.pages[0](Response.json({ pages: [] }));
+  await settle();
+  assert.equal(requests.pages.length, 2);
+  requests.pages[1](Response.json({ pages: [0] }));
+  await settle();
+  assert.deepEqual([...model.pages], [0]);
+
+  const refresh = model.refresh();
+  requests.job[1](Response.json({ job: { ...job, failure: 'source-changed' } }));
+  await refresh;
+  assert.equal(model.job.failure, 'source-changed');
+  assert.equal(requests.pages.length, 2, 'job diagnostics do not request the same page list');
+});
+
+test('server events carry scoped page OCR freshness without exposing page text', async (t) => {
+  const bus = new EventEmitter();
+  const app = express();
+  app.use('/api/events', createEventsRouter(bus));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await once(server, 'listening');
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/events`);
+  const reader = response.body.getReader();
+  try {
+    const change = { folder: 'Shelf', filename: 'Book.pdf', pageIndex: 3, revision: 'new-ocr', scan: true };
+    bus.emit('page-ocr.changed', change);
+    const { value } = await reader.read();
+    const [event, data] = new TextDecoder().decode(value).trimEnd().split('\n');
+    assert.equal(event, 'event: page-ocr.changed');
+    assert.deepEqual(parsePageOcrChange(data.slice('data: '.length)), change);
+    assert.equal(parsePageOcrChange('{"pageIndex":-1}'), null);
+    const clip = { folder: 'Shelf', filename: 'Book.pdf', id: 'clip' };
+    bus.emit('clip-ocr.changed', clip);
+    const { value: clipValue } = await reader.read();
+    const [clipEvent, clipData] = new TextDecoder().decode(clipValue).trimEnd().split('\n');
+    assert.equal(clipEvent, 'event: clip-ocr.changed');
+    assert.deepEqual(parseClipOcrChange(clipData.slice('data: '.length)), clip);
+  } finally {
+    await reader.cancel();
+  }
+});
 
 test('text items are joined into lines; per-glyph items stay together', () => {
   const at = (str, x, baseline, width, hasEOL = false) => ({ str, x, baseline, top: baseline - 10, width, height: 10, hasEOL });
@@ -127,6 +242,7 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
     let vision = visionServer;
     let sourceStamp = '1-1';
     const indexed = [];
+    const changes = [];
     let service;
     const scheduler = inlineScheduler(() => service);
     service = createOcrService({
@@ -136,6 +252,7 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
       resolveVisionServer: async () => vision,
       cacheRoot: path.join(base, 'ocr'),
       request: network.request,
+      onPageChanged: (change) => changes.push(change),
       pageSearchIndex: { save: async (...entry) => { indexed.push(entry); } },
     });
 
@@ -153,17 +270,20 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
     assert.match(revision, /^[a-f0-9]{64}$/);
     assert.equal(revision, first.revision);
     assert.equal(indexed.length, 1, 'lookup does not write the search index');
+    assert.deepEqual(changes, [{ folder: 'A', filename: 'text.pdf', pageIndex: 0, revision, scan: false }]);
     sourceStamp = '2-1';
     assert.equal(await service.getCachedPage('A', 'text.pdf', 0), null, 'an older metadata stamp is a cache miss even with the same cache filename');
     sourceStamp = '1-1';
     const second = await service.recognizePage('A', 'text.pdf', 0);
     assert.equal(second.cached, true);
+    assert.equal(changes.length, 1, 'cache reads do not notify other readers');
     assert.equal(scheduler.submitted.length, 1, 'the cached result needs no task');
     await fs.stat(path.join(base, 'ocr', pageOcrCacheName('A', 'text.pdf', 'v2-1-1', 0)));
 
     const edited = await service.savePageText('A', 'text.pdf', 0, revision, '# Edited\n\n**Markdown**');
     assert.equal(edited.edited, true);
     assert.notEqual(edited.revision, revision);
+    assert.equal(changes.at(-1).revision, edited.revision);
     assert.equal((await service.recognizePage('A', 'text.pdf', 0)).text, edited.text);
     assert.equal((await service.recognizePage('A', 'text.pdf', 0, undefined, undefined, 'empty')).text, edited.text);
     assert.deepEqual(indexed.at(-1), ['A', 'text.pdf', sourceStamp, 0, edited.text]);
@@ -314,6 +434,7 @@ test('document scan serializes index writes and retries a failed write from cach
   const allowFirstSave = Promise.withResolvers();
   const saves = [];
   const stored = new Set();
+  const changes = [];
   let activeSaves = 0;
   let maxSaves = 0;
   let service;
@@ -336,6 +457,9 @@ test('document scan serializes index writes and retries a failed write from cach
     resolveVisionServer: async () => ({ ...visionServer, ocrConcurrency: 2 }),
     request: () => new Promise((resolve) => visionCalls.push(resolve)),
     log: (line) => logs.push(line),
+    onPageChanged(change) {
+      changes.push({ ...change, indexed: stored.has(change.pageIndex) });
+    },
     pageSearchIndex: {
       listBooks: async () => [],
       listPages: async (_folder, _filename, _stamp, pageIndex) => [...stored].filter((page) => pageIndex === undefined || page === pageIndex),
@@ -370,6 +494,9 @@ test('document scan serializes index writes and retries a failed write from cach
     assert.deepEqual(saves.slice(0, 2), [failedIndex, 1 - failedIndex]);
     assert.equal(saves.filter((index) => index === failedIndex).length, 2);
     assert.deepEqual([...stored].sort(), [0, 1, 2]);
+    assert.deepEqual(changes.filter(({ indexed }) => indexed).map(({ pageIndex }) => pageIndex).sort(), [0, 1, 2]);
+    assert.equal(changes.find(({ indexed }) => !indexed)?.pageIndex, failedIndex, 'persisted page text is readable before the failed index write retries');
+    assert.ok(changes.every(({ folder, filename, scan }) => folder === 'A' && filename === 'scan.pdf' && scan));
     assert.equal(maxSaves, 1);
     assert.equal(service.scan.get('A', 'scan.pdf').processedPages, 3);
     assert.equal(visionCalls.length, 2);
@@ -604,6 +731,7 @@ test('clip OCR: text layer, then the clip image through the vision model, with f
     await fs.writeFile(clipImage, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
     const records = new Map();
     const saved = [];
+    const changes = [];
     const store = {
       listBookmarksWithOcrStatus: async (status) => [...records.values()].filter((record) => record.ocr?.status === status),
       getBookmark: async (id) => records.get(id) ?? null,
@@ -622,6 +750,7 @@ test('clip OCR: text layer, then the clip image through the vision model, with f
       resolveVisionServer: async () => vision,
       cacheRoot: path.join(base, 'ocr'),
       bookmarks: store,
+      onBookmarkChanged: (change) => changes.push(change),
       request: (...args) => network.request(...args),
     });
     const settle = async (id) => { for (let i = 0; i < 200 && records.get(id).ocr?.status === 'pending'; i += 1) await new Promise((resolve) => setTimeout(resolve, 10)); return records.get(id).ocr; };
@@ -630,6 +759,7 @@ test('clip OCR: text layer, then the clip image through the vision model, with f
     assert.equal(await service.enqueueBookmark(records.get('t')), true);
     assert.deepEqual(saved[0], ['t', { status: 'pending', text: null, source: null, error: null }], 'marked pending before it runs');
     assert.deepEqual(await settle('t'), { status: 'done', text: 'PDFit OCR', source: 'text-layer', error: null, updatedAt: 'now' });
+    assert.deepEqual(changes, Array(2).fill({ folder: 'A', filename: 'text.pdf', id: 't' }));
     assert.equal(network.calls.length, 0);
 
     records.set('v', bookmark('v', 'blank.pdf', { x: 0, y: 0, width: 300, height: 100 }));
@@ -684,7 +814,13 @@ test('bookmark and OCR routes: create queues OCR, retry, page endpoint validatio
   const app = express();
   app.use(express.json());
   app.use('/api/bookmarks', createBookmarksRouter(store, ocr));
-  app.use('/api/ocr', createOcrRouter(page));
+  app.use('/api/ocr', createOcrRouter(page, {
+    ready: async () => undefined,
+    write: async (_book, revision, work) => {
+      if (revision === 'stale') throw Object.assign(new Error('The PDF changed.'), { status: 409 });
+      return work();
+    },
+  }));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -698,12 +834,15 @@ test('bookmark and OCR routes: create queues OCR, retry, page endpoint validatio
     assert.equal((await post(`/api/bookmarks/${record.id}/ocr`, {})).status, 202);
     assert.equal((await post('/api/bookmarks/22222222-2222-4222-8222-222222222222/ocr', {})).status, 404);
 
-    const get = (pageIndex) => fetch(`${origin}/api/ocr/page?folder=A&filename=book.pdf&pageIndex=${pageIndex}`);
+    const get = (pageIndex, revision) => fetch(`${origin}/api/ocr/page?folder=A&filename=book.pdf&pageIndex=${pageIndex}`,
+      revision ? { headers: { [PDF_PAGE_REVISION_HEADER]: revision } } : undefined);
     const cachedResponse = await get(4);
     assert.equal(cachedResponse.status, 200);
     assert.deepEqual(await cachedResponse.json(), result(4, true));
     assert.equal(cachedResponse.headers.get('cache-control'), 'no-store');
     assert.equal((await get(1)).status, 204);
+    assert.equal((await get(4, 'current')).status, 200);
+    assert.equal((await get(4, 'stale')).status, 409);
     assert.equal((await get('')).status, 400);
     assert.equal((await get('1.5')).status, 400);
     assert.equal(scans, 0, 'GET never starts recognition');

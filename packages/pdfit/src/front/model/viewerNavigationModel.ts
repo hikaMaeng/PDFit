@@ -20,8 +20,7 @@ class ViewerNavigationModel {
 
 const models = new Map<string, ViewerNavigationModel>();
 
-export function getViewerNavigationModel(folder: string, filename: string) {
-  const key = `${folder}\u0000${filename}`;
+export function getViewerNavigationModel(key: string) {
   let model = models.get(key);
   if (!model) {
     model = new ViewerNavigationModel();

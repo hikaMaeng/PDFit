@@ -1,6 +1,8 @@
 import type { EventEmitter } from 'node:events';
 import { Router, type Request, type Response } from 'express';
 import type { PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
+import type { ClipOcrChange, PageOcrChange } from '../../common/protocol/ocr/change.js';
+import type { CommentBook } from '../../common/protocol/book-comments/index.js';
 
 export function createEventsRouter(bus: EventEmitter): Router {
   const router = Router();
@@ -15,13 +17,17 @@ export function createEventsRouter(bus: EventEmitter): Router {
       }
     }
   });
-  bus.on('page-edited', (event: PdfPageEditEvent) => {
-    const message = `event: page-edited\ndata: ${JSON.stringify(event)}\n\n`;
+  function sendEvent(name: string, event: PdfPageEditEvent | PageOcrChange | ClipOcrChange | CommentBook) {
+    const message = `event: ${name}\ndata: ${JSON.stringify(event)}\n\n`;
     for (const client of clients) {
       try { client.write(message); }
       catch { /* The close listener removes disconnected clients. */ }
     }
-  });
+  }
+  bus.on('page-edited', (event: PdfPageEditEvent) => sendEvent('page-edited', event));
+  bus.on('page-ocr.changed', (event: PageOcrChange) => sendEvent('page-ocr.changed', event));
+  bus.on('clip-ocr.changed', (event: ClipOcrChange) => sendEvent('clip-ocr.changed', event));
+  bus.on('bot-session.changed', (event: CommentBook) => sendEvent('bot-session.changed', event));
 
   router.get('/', (req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/event-stream');

@@ -40,6 +40,8 @@ export class BookBotSessionModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private operation = 0;
+  private refreshing = false;
+  private needsRefresh = false;
   private attempted: { input: BookBotQuestion; documentUrl: string } | null = null;
   private readonly draftCreatedAt = new Date().toISOString();
 
@@ -89,28 +91,35 @@ export class BookBotSessionModel {
     this.listeners.forEach((listener) => listener());
   }
 
-  watchSession(id: string, documentUrl: string) {
-    const updates = new EventSource(this.owner.url('/updates', id));
-    let latest = 0;
-    updates.onmessage = async () => {
-      const version = ++latest;
-      const operation = this.operation;
-      try {
-        const response = await fetch(this.owner.url(BOOK_BOT_SESSIONS, id));
-        const result = response.ok ? parseBookBotSession(await response.json()) : null;
-        if (latest === version && this.operation === operation && this.phase === 'ready' &&
-          this.session?.id === id && result?.session?.id === id) {
-          const previous = new Map(this.session.turns.map(turn => [turn.id, turn]));
-          for (const turn of result.session.turns) {
-            if (!turn.scanNotice) continue;
-            if (turn.edit?.applied && !previous.get(turn.id)?.edit?.applied) this.owner.refreshEdit(turn.edit, documentUrl);
-            if (turn.scanNotice.ok && !previous.has(turn.id)) this.owner.refreshOcr(turn.scanNotice.page);
-          }
+  refresh() {
+    this.needsRefresh = true;
+    void this.flushRefresh();
+  }
+
+  private async flushRefresh() {
+    if (this.refreshing) return;
+    this.refreshing = true;
+    try {
+      while (this.needsRefresh && this.phase === 'ready') {
+        this.needsRefresh = false;
+        const previous = this.session;
+        if (!previous) return;
+        const operation = this.operation;
+        try {
+          const response = await fetch(this.owner.url(BOOK_BOT_SESSIONS, previous.id), { signal: AbortSignal.timeout(15_000) });
+          const result = response.ok ? parseBookBotSession(await response.json()) : null;
+          if (this.operation !== operation) this.needsRefresh = true;
+          if (this.needsRefresh || result?.session?.id !== previous.id) continue;
+          const applied = new Set(previous.turns.filter(turn => turn.edit?.applied).map(turn => turn.id));
           this.setSession(result.session);
-        }
-      } catch { /* The next session update or reopening reloads the conversation. */ }
-    };
-    return () => { latest++; updates.close(); };
+          for (const turn of result.session.turns) {
+            if (turn.edit?.applied && !applied.has(turn.id)) this.owner.refreshEdit(turn.edit, true);
+          }
+        } catch { /* Keep the transcript until the next session update or reopening. */ }
+      }
+    } finally {
+      this.refreshing = false;
+    }
   }
 
   edit(text: string) {
@@ -161,7 +170,7 @@ export class BookBotSessionModel {
     this.emit();
   }
 
-  async applyEdit(turn: BookBotTurn, documentUrl: string) {
+  async applyEdit(turn: BookBotTurn) {
     const session = this.session;
     const edit = turn.edit;
     if (!session || !edit || edit.applied || this.phase !== 'ready' || this.readingImages) return;
@@ -177,17 +186,18 @@ export class BookBotSessionModel {
         this.editErrors.set(turn.id, response.status === 409 ? 'conflict' : 'failed');
         return;
       }
+      this.owner.refreshEdit(edit);
       const refreshed = await fetch(this.owner.url(BOOK_BOT_SESSIONS, session.id));
       const result = refreshed.ok ? parseBookBotSession(await refreshed.json()) : null;
       if (result?.session?.id !== session.id) throw new Error('Could not reload the saved Bot edit');
       this.setSession(result.session);
-      this.owner.refreshEdit(edit, documentUrl);
     } catch {
       this.editErrors.set(turn.id, 'failed');
     } finally {
       this.phase = 'ready';
       this.applyingTurnId = null;
       this.emit();
+      void this.flushRefresh();
     }
   }
 
@@ -283,7 +293,7 @@ export class BookBotSessionModel {
       }
       const turn = saved.turns.find(turn => turn.id === input.turnId);
       if (saved.id !== (input.sessionId ?? input.turnId) || !turn) throw new Error('Bot response confirmed a different turn');
-      if (turn.edit?.applied) this.owner.refreshEdit(turn.edit, documentUrl);
+      if (turn.edit?.applied) this.owner.refreshEdit(turn.edit);
       this.clearDraft();
       this.attempted = null;
       this.setSession(saved);
@@ -293,6 +303,7 @@ export class BookBotSessionModel {
       this.progress = null;
       this.phase = 'ready';
       this.emit();
+      void this.flushRefresh();
     }
   }
 }

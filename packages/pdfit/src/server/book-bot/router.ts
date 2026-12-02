@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { Router } from 'express';
 import {
   BOOK_BOT_EDITS, BOOK_BOT_ID, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION, BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, parseBookBotBook, parseBookBotQuestion,
@@ -25,6 +26,7 @@ export interface BookBotOptions {
   request?: typeof fetch;
   pageEdits?: PageEditCoordinator;
   library?: BookBotLibraryServices;
+  onSessionChanged?: (book: BookBotBook) => void;
 }
 
 function publicTurn({ id, question, answer, pageMap, imageNames, preparedEdit, editApplied, autoApply, tools, parts, scanNotice }: BookBotStoredTurn): BookBotTurn {
@@ -44,7 +46,13 @@ export function createBookBotRouter(options: BookBotOptions): Router {
   const { store, request = fetch, pageEdits } = options;
   const router = Router();
   const running = new Set<string>();
-  const scans = createBotScanQueue(options, running);
+  const updates = new EventEmitter().setMaxListeners(0);
+  const bookKey = ({ folder, filename }: BookBotBook) => JSON.stringify([folder, filename]);
+  const changed = (book: BookBotBook, id: string) => {
+    updates.emit(bookKey(book), id);
+    options.onSessionChanged?.(book);
+  };
+  const scans = createBotScanQueue(options, running, changed);
   // Called under the book write lock. The durable turn ID makes a partial save retryable.
   async function applySaved(book: BookBotBook, session: BookBotStoredSession, turn: BookBotStoredTurn) {
     if (turn.editApplied) return;
@@ -64,17 +72,23 @@ export function createBookBotRouter(options: BookBotOptions): Router {
     next();
   });
   router.get('/updates', async (req, res, next) => {
-    if (!scans) { res.status(204).end(); return; }
     const book = parseBookBotBook(req.query);
     const id = req.query.id;
-    if (!book || book.driveFileId || typeof id !== 'string' || !BOOK_BOT_ID.test(id)) { res.sendStatus(400); return; }
+    if (!book || book.driveFileId || (id !== undefined && (typeof id !== 'string' || !BOOK_BOT_ID.test(id)))) {
+      res.sendStatus(400);
+      return;
+    }
     try {
-      if (!await store.get(book, id)) { res.sendStatus(404); return; }
+      if (id && !await store.get(book, id)) { res.sendStatus(404); return; }
       if (res.destroyed) return;
       const stream = openEventStream(res, 'text/event-stream');
-      const changed = () => stream.write({ type: 'changed' });
-      res.once('close', scans.subscribe(sessionKey(book, id), changed));
-      changed();
+      const key = bookKey(book);
+      const send = (sessionId: string) => {
+        if (!id || id === sessionId) stream.write({ type: 'changed', id: sessionId });
+      };
+      updates.on(key, send);
+      res.once('close', () => { updates.off(key, send); });
+      stream.write({ type: 'changed' });
     } catch (error) { next(error); }
   });
   router.get(BOOK_BOT_SESSIONS, async (req, res, next) => {
@@ -101,6 +115,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
     try {
       const session = await store.create(book, id);
       if (!session) { res.status(404).end(); return; }
+      changed(book, session.id);
       const context = await store.source(book);
       res.status(201).json({ session: publicSession(session), context: context ?? undefined } satisfies BookBotSessionPayload);
     } catch (error) { next(error); }
@@ -126,6 +141,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         await applySaved(book, current, saved);
         return true;
       });
+      if (applied) changed(book, session.id);
       res.sendStatus(applied ? 204 : 409);
     } catch (error) {
       if (error instanceof PdfPageEditError && error.code === 'conflict' || (error as { status?: number }).status === 409) res.sendStatus(409);
@@ -183,6 +199,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
             await applySaved(book, current, saved);
             replay.editApplied = true;
           });
+          changed(book, existing.id);
         }
         succeed(existing, publicTurn(replay));
         return;
@@ -203,6 +220,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
           const session = await store.create(book, turnId);
           if (!session) throw new Error('Missing scan session');
           targetSession = session.id;
+          changed(book, session.id);
         }
         return scans.enqueue(targetSession, turnId, page, scanRevision, question);
       } : undefined;
@@ -241,12 +259,17 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       const save = async () => {
         const session = await store.saveTurn(book, targetSession, revision,
           { ...turn, outlineKeys: result.outlineKeys, addedPages: result.addedPages }, result.title, result.historySummary);
-        if (session && turn.preparedEdit) {
-          const saved = session.turns.find(t => t.id === turnId)!;
-          await applySaved(book, session, saved);
-          turn.editApplied = saved.editApplied;
+        if (!session) return null;
+        try {
+          if (turn.preparedEdit) {
+            const saved = session.turns.find(t => t.id === turnId)!;
+            await applySaved(book, session, saved);
+            turn.editApplied = saved.editApplied;
+          }
+          return session;
+        } finally {
+          changed(book, session.id);
         }
-        return session;
       };
       const session = await (pageEdits ? pageEdits.write(book, fileRevision, save) : save());
       if (!session) { fail(409); return; }

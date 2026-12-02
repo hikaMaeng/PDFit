@@ -4,6 +4,8 @@ import { CLIP_COUNT_HEADER, CLIP_COUNT_REVISION_HEADER, type BookClipCount, type
 import { cacheBookmarkRecord, deleteCachedBookmark, listCachedBookmarks } from '../cache/metadataCache.js';
 import { requestWithMetadataOutbox } from '../cache/metadataOutbox.js';
 import { pageRevisionHeaders } from './pageRevision.js';
+import { publishBookContentChange } from '../model/bookContentEvents.js';
+import type { CommentBook } from '../../common/protocol/book-comments/index.js';
 
 const path = (folder: string, filename: string, driveFileId?: string | null) => `/api/bookmarks/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}${driveFileId ? `?driveFileId=${encodeURIComponent(driveFileId)}` : ''}`;
 
@@ -14,9 +16,9 @@ export async function listAllBookmarks(): Promise<BookmarkRecord[]> {
   return response.json() as Promise<BookmarkRecord[]>;
 }
 
-export async function listBookmarks(folder: string, filename: string, driveFileId?: string | null): Promise<BookmarkRecord[]> {
+export async function listBookmarks(folder: string, filename: string, driveFileId?: string | null, signal?: AbortSignal): Promise<BookmarkRecord[]> {
   if (!driveFileId) { const cached = await listCachedBookmarks(folder, filename); if (cached) return cached; }
-  const response = await fetch(path(folder, filename, driveFileId));
+  const response = await fetch(path(folder, filename, driveFileId), { cache: 'no-cache', signal });
   if (!response.ok) throw new Error(uiText("북마크를 불러오지 못했습니다."));
   return response.json() as Promise<BookmarkRecord[]>;
 }
@@ -28,13 +30,19 @@ export async function createBookmark(folder: string, filename: string, request: 
     const payload = await response.json().catch(() => null) as { error?: string } | null;
     throw new Error(payload?.error ? uiText("북마크를 저장하지 못했습니다: {p0}", { p0: payload.error }) : uiText("북마크를 저장하지 못했습니다 ({p0}).", { p0: response.status }));
   }
-  const record = await response.json() as BookmarkRecord; await cacheBookmarkRecord(record); return record;
+  const record = await response.json() as BookmarkRecord;
+  await cacheBookmarkRecord(record);
+  if (record.comment) publishBookContentChange({ folder, filename, driveFileId: driveFileId ?? undefined }, 'clip-memo');
+  return record;
 }
 
 export async function updateBookmark(id: string, request: UpdateBookmarkRequest): Promise<BookmarkRecord> {
   const response = await requestWithMetadataOutbox({ coalesceKey: `bookmark:update:${id}`, url: `/api/bookmarks/${encodeURIComponent(id)}`, method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
   if (!response.ok) throw new Error(uiText("북마크를 수정하지 못했습니다."));
-  const record = await response.json() as BookmarkRecord; await cacheBookmarkRecord(record); return record;
+  const record = await response.json() as BookmarkRecord;
+  await cacheBookmarkRecord(record);
+  if (request.comment !== undefined) publishBookContentChange(record, 'clip-memo');
+  return record;
 }
 
 export async function deleteBookmark(id: string): Promise<BookClipCount | undefined> {
@@ -47,10 +55,11 @@ export async function deleteBookmark(id: string): Promise<BookClipCount | undefi
 }
 
 /** Queues the clip's text to be read again (local runtime). The record turns `pending`. */
-export async function retryBookmarkOcr(id: string): Promise<void> {
+export async function retryBookmarkOcr(id: string, book?: CommentBook): Promise<void> {
   const response = await fetch(`/api/bookmarks/${encodeURIComponent(id)}/ocr`, { method: 'POST' });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: string } | null;
     throw new Error(payload?.error ?? `HTTP ${response.status}`);
   }
+  if (book) publishBookContentChange(book, 'clip-ocr');
 }

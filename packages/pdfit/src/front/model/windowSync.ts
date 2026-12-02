@@ -25,7 +25,7 @@ class WindowSyncRouter {
   private channel: BroadcastChannel | null = null;
   private listening = false;
 
-  publish<TPayload>(topic: string, payload: TPayload) {
+  publish<TPayload>(topic: string, payload: TPayload, localOnly = false) {
     const message: WindowSyncMessage<TPayload> = {
       id: `${Date.now()}-${Math.random()}`,
       topic,
@@ -33,6 +33,7 @@ class WindowSyncRouter {
     };
     this.ensureTransport();
     this.receive(message);
+    if (localOnly) return;
     this.channel?.postMessage(message);
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(message));
@@ -95,4 +96,8 @@ export function publishWindowSyncMessage<TPayload>(topic: string, payload: TPayl
 
 export function subscribeWindowSyncMessage<TPayload>(topic: string, handler: (payload: TPayload) => void) {
   return router.subscribe(topic, handler);
+}
+
+export function notifyWindowSyncMessage<TPayload>(topic: string, payload: TPayload): void {
+  router.publish(topic, payload, true);
 }

@@ -4,12 +4,15 @@ import { Alert, Avatar, Box, Button, CircularProgress, Dialog, DialogActions, Di
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
-import { bookMetadataApi, type BookMetadataRecord } from '../api/bookMetadata.js';
+import { bookMetadataApi, subscribeBookMetadataChanges, type BookMetadataRecord } from '../api/bookMetadata.js';
+import { createBrowserUuid } from '../browserUuid.js';
+import { sameSnapshot } from '../model/sameSnapshot.js';
 import { useViewerPopupOffset } from './viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from './viewer-popup/viewerPopupTitleBar.js';
 
 export interface BookMetadataTarget { driveFileId: string; filename: string }
 type Editable = Omit<BookMetadataRecord, 'driveFileId' | 'updatedAt'>;
+type MetadataSession = { origin: string; busy: boolean; drain: () => void };
 
 const empty = (target: BookMetadataTarget): Editable => ({
   documentType: 'document', title: target.filename.replace(/\.pdf$/i, ''), subtitle: '', authors: [], translator: '', publisher: '', publishedDate: '', isbn: '', language: '', subjects: [], description: '', summary: '', tableOfContents: '', coverUrl: '', sources: [], provenance: 'manual',
@@ -17,6 +20,12 @@ const empty = (target: BookMetadataTarget): Editable => ({
 const editable = ({ driveFileId: _driveFileId, updatedAt: _updatedAt, ...metadata }: BookMetadataRecord): Editable => metadata;
 const hasBookFields = (metadata: Editable): boolean => Boolean(metadata.isbn || metadata.translator || metadata.tableOfContents || metadata.coverUrl || metadata.sources.length);
 const resolveDocumentType = (metadata: Editable): 'document' | 'book' => metadata.documentType === 'book' ? 'book' : metadata.documentType === 'document' ? 'document' : metadata.provenance === 'ai' || hasBookFields(metadata) ? 'book' : 'document';
+
+function mergeMetadataDraft(saved: Editable, draft: Editable, next: Editable): Editable {
+  const changes = (Object.keys(draft) as Array<keyof Editable>)
+    .filter((key) => !sameSnapshot(draft[key], saved[key]));
+  return { ...next, ...Object.fromEntries(changes.map((key) => [key, draft[key]])) };
+}
 
 export default function BookMetadataDialog({ target, onClose, onCoverChanged, canUseAiResearch, onUpgrade, movableTitle = false }: { target: BookMetadataTarget | null; onClose: () => void; onCoverChanged: (driveFileId: string) => void; canUseAiResearch: boolean; onUpgrade: () => void; movableTitle?: boolean }) {
   const { t, ui } = usePdfitI18n();
@@ -27,38 +36,75 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
   const [working, setWorking] = useState<'save' | 'research' | null>(null);
   const [autoCoverStatus, setAutoCoverStatus] = useState<'idle' | 'applying' | 'applied' | 'skipped' | 'failed'>('idle');
   const [notice, setNotice] = useState<{ severity: 'success' | 'error' | 'info'; text: string } | null>(null);
-  const savedValue = useRef('');
-  const pendingEdits = useRef<Partial<Editable>>({});
-  const fetching = useRef(false);
+  const savedValue = useRef<Editable | null>(null);
+  const session = useRef<MetadataSession | null>(null);
   const researchAbort = useRef<AbortController | null>(null);
   const autoCoverAbort = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (!target) { setForm(null); savedValue.current = ''; pendingEdits.current = {}; fetching.current = false; return; }
-    let active = true;
+    if (!target) { setForm(null); savedValue.current = null; return; }
     const initial = empty(target);
-    setForm(initial); savedValue.current = JSON.stringify(initial);
-    pendingEdits.current = {}; fetching.current = true;
-    setLoading(true); setNotice(null); setTab(0); setAutoCoverStatus('idle');
-    void bookMetadataApi.get(target.driveFileId)
-      .then((metadata) => { if (!active) return; const next = metadata ? editable(metadata) : empty(target); next.documentType = resolveDocumentType(next); setForm({ ...next, ...pendingEdits.current }); savedValue.current = JSON.stringify(next); })
-      .catch((error) => { if (!active) return; const next = empty(target); setForm({ ...next, ...pendingEdits.current }); savedValue.current = JSON.stringify(next); setNotice({ severity: 'error', text: error instanceof Error ? error.message : String(error) }); })
-      .finally(() => { if (active) { fetching.current = false; pendingEdits.current = {}; setLoading(false); } });
-    return () => { active = false; researchAbort.current?.abort(); researchAbort.current = null; autoCoverAbort.current?.abort(); autoCoverAbort.current = null; };
+    const current: MetadataSession = { origin: createBrowserUuid(), busy: false, drain: () => undefined };
+    session.current = current;
+    setForm(initial); savedValue.current = initial;
+    setLoading(true); setWorking(null); setNotice(null); setTab(0); setAutoCoverStatus('idle');
+    let reading = false;
+    let dirty = false;
+    const read = (refresh: boolean) => {
+      if (session.current !== current || reading || current.busy) return;
+      dirty = false;
+      reading = true;
+      void bookMetadataApi.get(target.driveFileId, refresh).then((metadata) => {
+        if (session.current !== current || dirty || current.busy) {
+          dirty = true;
+          return;
+        }
+        const next = metadata ? editable(metadata) : initial;
+        next.documentType = resolveDocumentType(next);
+        const previous = savedValue.current ?? initial;
+        savedValue.current = next;
+        setForm((draft) => draft ? mergeMetadataDraft(previous, draft, next) : next);
+      }).catch((error) => {
+        if (session.current === current && !refresh) setNotice({ severity: 'error', text: error instanceof Error ? error.message : String(error) });
+      }).finally(() => {
+        reading = false;
+        if (session.current !== current) return;
+        setLoading(false);
+        current.drain();
+      });
+    };
+    current.drain = () => { if (dirty) read(true); };
+    const invalidate = () => { dirty = true; current.drain(); };
+    const onFocus = () => { if (!reading) invalidate(); };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) onFocus(); };
+    const unsubscribe = subscribeBookMetadataChanges(target.driveFileId, invalidate, current.origin);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onShow);
+    read(false);
+    return () => {
+      session.current = null;
+      unsubscribe();
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onShow);
+      researchAbort.current?.abort(); researchAbort.current = null;
+      autoCoverAbort.current?.abort(); autoCoverAbort.current = null;
+    };
   }, [target?.driveFileId, target?.filename]);
 
   const value = <K extends keyof Editable>(key: K, next: Editable[K]) => {
-    if (fetching.current) pendingEdits.current[key] = next;
     setForm((current) => current ? { ...current, [key]: next } : current);
   };
   const cancelResearch = () => {
     researchAbort.current?.abort();
     researchAbort.current = null;
     setWorking(null);
+    if (session.current) { session.current.busy = false; session.current.drain(); }
     setNotice({ severity: 'info', text: ui("도서 정보 찾기를 중단했습니다.") });
   };
   const research = async () => {
-    if (!target || !form || researchAbort.current) return;
+    const current = session.current;
+    if (!target || !form || !current || current.busy) return;
+    current.busy = true;
     autoCoverAbort.current?.abort(); autoCoverAbort.current = null; setAutoCoverStatus('idle');
     const controller = new AbortController();
     researchAbort.current = controller;
@@ -88,17 +134,35 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
         : error instanceof Error ? error.message : String(error) });
     } finally {
       window.clearTimeout(timeout);
-      if (researchAbort.current === controller) { researchAbort.current = null; setWorking(null); }
+      if (researchAbort.current === controller) {
+        researchAbort.current = null; setWorking(null);
+        current.busy = false;
+        current.drain();
+      }
     }
   };
   const save = async () => {
-    if (!target || !form) return;
+    const current = session.current;
+    if (!target || !form || !current || current.busy) return;
+    current.busy = true;
     setWorking('save'); setNotice(null);
-    try { const saved = editable(await bookMetadataApi.save(target.driveFileId, { ...form, driveFileId: target.driveFileId, updatedAt: new Date().toISOString() })); setForm(saved); savedValue.current = JSON.stringify(saved); setNotice({ severity: 'success', text: ui("문서 정보를 저장했습니다.") }); }
-    catch (error) { setNotice({ severity: 'error', text: error instanceof Error ? error.message : String(error) }); }
-    finally { setWorking(null); }
+    try {
+      const saved = editable(await bookMetadataApi.save(target.driveFileId, { ...form, driveFileId: target.driveFileId, updatedAt: new Date().toISOString() }, current.origin));
+      if (session.current !== current) return;
+      savedValue.current = saved;
+      setForm((draft) => draft ? mergeMetadataDraft(form, draft, saved) : saved);
+      setNotice({ severity: 'success', text: ui("문서 정보를 저장했습니다.") });
+    } catch (error) {
+      if (session.current === current) setNotice({ severity: 'error', text: error instanceof Error ? error.message : String(error) });
+    } finally {
+      if (session.current === current) {
+        setWorking(null);
+        current.busy = false;
+        current.drain();
+      }
+    }
   };
-  const dirty = Boolean(form) && JSON.stringify(form) !== savedValue.current;
+  const dirty = Boolean(form) && !sameSnapshot(form, savedValue.current);
   const bookMode = form?.documentType === 'book';
   const requestClose = () => {
     if (dirty && !window.confirm(ui("변경사항을 저장하지 않고 닫을까요?"))) return;

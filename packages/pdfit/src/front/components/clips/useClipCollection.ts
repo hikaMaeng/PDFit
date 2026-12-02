@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
 import { listAllBookmarks, listBookmarks } from '../../api/bookmarks.js';
 import { subscribeBookmarkChanges } from '../../model/bookmarkEvents.js';
+import { subscribeBookContentChanges } from '../../model/bookContentEvents.js';
 import { BookmarkModel, bookmarkLibraryModel } from '../../model/bookmarkModel.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 
@@ -29,6 +30,7 @@ export function useClipCollection(book?: ClipBook) {
       if (filename !== undefined && (signal.folder !== folder || signal.filename !== filename)) return;
       if (signal.record) model.upsert(signal.record);
       else if (signal.id) model.remove(signal.id);
+      else void refresh().catch(() => undefined);
     });
     setLoading(true);
     setError(null);
@@ -37,6 +39,13 @@ export function useClipCollection(book?: ClipBook) {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; unsubscribe(); };
   }, [model, folder, filename, refresh, t]);
+
+  useEffect(() => {
+    if (folder === undefined || filename === undefined) return;
+    return subscribeBookContentChanges({ folder, filename, driveFileId }, (kind) => {
+      if (kind === 'clip-ocr') void refresh().catch(() => undefined);
+    });
+  }, [driveFileId, filename, folder, refresh]);
 
   const hasPendingOcr = useMemo(() => bookmarks.some((record) => record.ocr?.status === 'pending'), [bookmarks]);
   useEffect(() => {

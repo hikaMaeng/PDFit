@@ -5,8 +5,8 @@ import { pageRevisionHeaders } from './pageRevision.js';
 
 const collectionPath = (documentId: string) => `/api/annotations?documentId=${encodeURIComponent(documentId)}`;
 
-export async function listAnnotations(documentId: string): Promise<Annotation[]> {
-  const response = await fetch(collectionPath(documentId));
+export async function listAnnotations(documentId: string, signal?: AbortSignal): Promise<Annotation[]> {
+  const response = await fetch(collectionPath(documentId), { cache: 'no-cache', signal });
   if (!response.ok) throw new Error(uiText("주석을 불러오지 못했습니다."));
   return response.json() as Promise<Annotation[]>;
 }

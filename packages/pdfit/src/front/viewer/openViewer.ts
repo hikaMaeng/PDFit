@@ -18,7 +18,7 @@ interface ViewerCommand extends OpenViewerRequest {
   requestId: string;
 }
 
-const REGISTRY_KEY = 'pdfit.open-viewers.v1';
+const REGISTRY_KEY = 'pdfit.open-viewers.v2';
 const TARGET_PREFIX = 'pdfit-viewer-';
 const REUSE_ACK_TIMEOUT_MS = 180;
 const PENDING_UPLOAD_PREFIX = 'pending-upload-';
@@ -27,8 +27,8 @@ export function isPendingUploadDriveFileId(driveFileId: string | null | undefine
   return driveFileId?.startsWith(PENDING_UPLOAD_PREFIX) ?? false;
 }
 
-function bookKey(folder: string, filename: string) {
-  return `${folder}\u0000${filename}`;
+export function viewerDocumentKey(folder: string, filename: string, driveFileId?: string | null, sample = false) {
+  return JSON.stringify([folder, filename, driveFileId ?? null, sample]);
 }
 
 function readRegistry(): Record<string, ViewerWindowRecord> {
@@ -52,8 +52,8 @@ function randomId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-export function viewerWindowName(folder: string, filename: string) {
-  return `${TARGET_PREFIX}${encodeURIComponent(folder)}--${encodeURIComponent(filename)}`;
+export function viewerWindowName(folder: string, filename: string, driveFileId?: string | null, sample?: boolean) {
+  return `${TARGET_PREFIX}${encodeURIComponent(viewerDocumentKey(folder, filename, driveFileId, sample))}`;
 }
 
 export function viewerUrl({ folder, filename, page, driveFileId, sample }: OpenViewerRequest) {
@@ -66,10 +66,10 @@ export function viewerUrl({ folder, filename, page, driveFileId, sample }: OpenV
   return search ? `${path}?${search}` : path;
 }
 
-export function registerViewerWindow(folder: string, filename: string) {
-  const key = bookKey(folder, filename);
+export function registerViewerWindow(folder: string, filename: string, driveFileId?: string | null, sample?: boolean) {
+  const key = viewerDocumentKey(folder, filename, driveFileId, sample);
   const ownerId = randomId();
-  const target = viewerWindowName(folder, filename);
+  const target = viewerWindowName(folder, filename, driveFileId, sample);
   const registry = readRegistry();
   registry[key] = { target, ownerId };
   writeRegistry(registry);
@@ -101,9 +101,10 @@ export function isViewerCommand(value: unknown): value is ViewerCommand {
  */
 export function openViewer(request: OpenViewerRequest) {
   if (isPendingUploadDriveFileId(request.driveFileId)) return;
-  const target = viewerWindowName(request.folder, request.filename);
+  const { folder, filename, driveFileId, sample } = request;
+  const target = viewerWindowName(folder, filename, driveFileId, sample);
   const url = viewerUrl(request);
-  const record = readRegistry()[bookKey(request.folder, request.filename)];
+  const record = readRegistry()[viewerDocumentKey(folder, filename, driveFileId, sample)];
 
   if (!record || record.target !== target) {
     const opened = window.open(url, target);

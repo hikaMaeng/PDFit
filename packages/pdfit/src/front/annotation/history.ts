@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { Annotation } from '../../common/protocol/annotations/index.js';
+import { sameSnapshot } from '../model/sameSnapshot.js';
 
 export type AnnotationHistory = {
   past: Annotation[][];
@@ -13,12 +14,23 @@ export type AnnotationHistoryAction =
   | { type: 'commit-preview'; previous: Annotation[] }
   | { type: 'undo' }
   | { type: 'redo' }
+  | { type: 'refresh'; annotations: Annotation[] }
   | { type: 'reset'; annotations: Annotation[] };
+
+function sameAnnotations(current: Annotation[], next: Annotation[]) {
+  if (current.length !== next.length) return false;
+  const byId = new Map(next.map((record) => [record.id, record]));
+  return current.every((record) => {
+    const incoming = byId.get(record.id);
+    return incoming && sameSnapshot({ ...incoming, updatedAt: record.updatedAt }, record);
+  });
+}
 
 /** Pure snapshot reducer used by toolbar actions and keyboard shortcuts. */
 export function reduceAnnotationHistory(history: AnnotationHistory, action: AnnotationHistoryAction): AnnotationHistory {
   if (action.type === 'preview') return { ...history, present: action.annotations };
-  if (action.type === 'reset') return { past: [], present: action.annotations, future: [] };
+  if (action.type === 'refresh' && sameAnnotations(history.present, action.annotations)) return history;
+  if (action.type === 'reset' || action.type === 'refresh') return { past: [], present: action.annotations, future: [] };
   if (action.type === 'commit') return action.annotations === history.present ? history : { past: [...history.past, history.present], present: action.annotations, future: [] };
   if (action.type === 'commit-preview') return action.previous === history.present ? history : { past: [...history.past, action.previous], present: history.present, future: [] };
   if (action.type === 'undo') {
@@ -43,6 +55,7 @@ export function useAnnotationHistory(initial: Annotation[] = []) {
     commit: useCallback((annotations: Annotation[]) => dispatch({ type: 'commit', annotations }), [dispatch]),
     commitPreview: useCallback((previous: Annotation[]) => dispatch({ type: 'commit-preview', previous }), [dispatch]),
     reset: useCallback((annotations: Annotation[]) => dispatch({ type: 'reset', annotations }), [dispatch]),
+    refresh: useCallback((annotations: Annotation[]) => dispatch({ type: 'refresh', annotations }), [dispatch]),
     undo: useCallback(() => dispatch({ type: 'undo' }), [dispatch]),
     redo: useCallback(() => dispatch({ type: 'redo' }), [dispatch]),
   };

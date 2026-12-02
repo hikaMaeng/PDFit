@@ -45,8 +45,15 @@ export class PdfitLanguagePreferenceModel {
   }
 
   subscribe = (listener: () => void): (() => void) => {
+    if (!this.listeners.size && typeof window !== 'undefined') {
+      window.addEventListener('storage', this.onStorage);
+      this.reloadLanguage();
+    }
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return () => {
+      this.listeners.delete(listener);
+      if (!this.listeners.size && typeof window !== 'undefined') window.removeEventListener('storage', this.onStorage);
+    };
   };
 
   getVersion = (): number => this.version;
@@ -57,10 +64,23 @@ export class PdfitLanguagePreferenceModel {
 
   setLanguage(language: PdfitLanguage): void {
     if (language === this.currentLanguage) return;
-    this.currentLanguage = language;
     if (typeof window !== 'undefined') {
       try { window.localStorage.setItem(PDFIT_LANGUAGE_STORAGE_KEY, language); } catch { /* unavailable storage */ }
     }
+    this.applyLanguage(language);
+  }
+
+  private onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === PDFIT_LANGUAGE_STORAGE_KEY || event.key === LEGACY_LANGUAGE_STORAGE_KEY) this.reloadLanguage();
+  };
+
+  private reloadLanguage() {
+    this.applyLanguage(readStoredLanguage() ?? resolvePdfitLanguage(readBrowserLanguage()));
+  }
+
+  private applyLanguage(language: PdfitLanguage): void {
+    if (language === this.currentLanguage) return;
+    this.currentLanguage = language;
     this.applyDocumentLanguage();
     this.version += 1;
     for (const listener of this.listeners) listener();

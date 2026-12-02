@@ -9,6 +9,7 @@ import { meaningfulLength } from './pdfPageTextTask.worker.js';
 import { createVisionBackoff, recognizeImageText, visionOcrConcurrency, type VisionImageType, type VisionOcrServer } from './visionOcr.js';
 import { AI_MODEL_PRIORITY } from '../services/aiModelRequest.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
+import type { ClipOcrChange, PageOcrChange } from '../../common/protocol/ocr/change.js';
 import { thumbnailIdentityHash } from '../thumbnails/thumbnailStore.js';
 import { restorePageOcrSearchIndex, type PageOcrSearchIndex } from './pageOcrSearchIndex.js';
 import { createOcrScan, OcrScanError, type OcrDocument, type OcrScanService, type OcrScanTrace } from './ocrScan.js';
@@ -78,6 +79,8 @@ export interface OcrServiceOptions {
   };
   request?: typeof fetch;
   onBookmarkModelProgress?: () => void;
+  onBookmarkChanged?: (change: ClipOcrChange) => void;
+  onPageChanged?: (change: PageOcrChange) => void;
   recoverPageEdits?: () => Promise<void>;
   log?: (message: string) => void;
 }
@@ -123,6 +126,14 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   const request = options.request ?? fetch;
   const pageSearchIndex = options.pageSearchIndex;
   let restoringPageIndex: Promise<void> | undefined;
+
+  function pageChanged({ folder, filename }: OcrDocument, { pageIndex, revision }: PageOcrResult, scan = false) {
+    if (revision) options.onPageChanged?.({ folder, filename, pageIndex, revision, scan });
+  }
+
+  async function saveBookmarkOcr(store: BookmarkOcrStore, { id, folder, filename }: BookmarkRecord, value: Omit<BookmarkOcr, 'updatedAt'>) {
+    if (await store.setBookmarkOcr(id, value)) options.onBookmarkChanged?.({ id, folder, filename });
+  }
 
   async function readCachedPage(cachePath: string, stamp: string, pageIndex: number): Promise<CachedPageOcrRecord | null> {
     try {
@@ -187,17 +198,18 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     const id = payload.bookmarkId;
     if (!store || !id || bookmarkModelPhases.has(id)) return;
     bookmarkModelPhases.set(id, null);
-    const matches = async () => {
+    const matchingBookmark = async () => {
       const bookmark = await store.getBookmark(id);
-      if (!bookmark || bookmark.pageDeleted || bookmark.pageIndex !== payload.pageIndex || !payload.bookmarkSource) return false;
+      if (!bookmark || bookmark.pageDeleted || bookmark.pageIndex !== payload.pageIndex || !payload.bookmarkSource) return undefined;
       const current = await options.sourceStamps(payload.sourcePath);
-      return current.stamp === payload.bookmarkSource.stamp && current.cacheStamp === payload.bookmarkSource.cacheStamp;
+      if (current.stamp === payload.bookmarkSource.stamp && current.cacheStamp === payload.bookmarkSource.cacheStamp) return bookmark;
     };
     const save = (value: Omit<BookmarkOcr, 'updatedAt'>) => persistPage(async () => {
-      if (await matches()) await store.setBookmarkOcr(id, value);
+      const bookmark = await matchingBookmark();
+      if (bookmark) await saveBookmarkOcr(store, bookmark, value);
     });
     try {
-      if (!(await matches())) return;
+      if (!(await matchingBookmark())) return;
       if (!outcome.ok) throw new Error(outcome.error.message);
       const result = outcome.result;
       if (!('text' in result)) throw new Error('Missing clip OCR result.');
@@ -433,12 +445,19 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         const current = await preferEditedPage(document, result);
         trace('cache-write');
         await cachePage(document, current, false);
-        if (!current.edited && !current.text.trim()) return;
-        const { folder, filename, stamp } = document;
-        trace('index-write');
-        await pageSearchIndex.save(folder, filename, stamp, pageIndex, current.text);
-        trace('index-confirm');
-        if (!(await queryIndexedPages(folder, filename, stamp, pageIndex)).length) throw new Error('Page OCR text was not saved.');
+        let indexed = false;
+        try {
+          if (!current.edited && !current.text.trim()) return;
+          const { folder, filename, stamp } = document;
+          trace('index-write');
+          await pageSearchIndex.save(folder, filename, stamp, pageIndex, current.text);
+          trace('index-confirm');
+          indexed = (await queryIndexedPages(folder, filename, stamp, pageIndex)).length > 0;
+          if (!indexed) throw new Error('Page OCR text was not saved.');
+        } finally {
+          // The page text is readable from disk even when indexing must retry.
+          if (indexed || !current.cached) pageChanged(document, current, true);
+        }
       });
     },
     concurrency: async () => visionOcrConcurrency(await resolveVision()),
@@ -479,7 +498,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (bookmarkModelPhases.has(bookmark.id)) return true;
       const payload = await bookmarkPayload(bookmark);
       if (!payload) return false;
-      await options.bookmarks.setBookmarkOcr(bookmark.id, { status: 'pending', text: null, source: null, error: null });
+      await saveBookmarkOcr(options.bookmarks, bookmark, { status: 'pending', text: null, source: null, error: null });
       const outcome = options.submit({ key: `bookmark:${bookmark.id}`, payload });
       // 'full' leaves it pending: the next periodic plan picks it up.
       return outcome !== 'unknown-type';
@@ -527,10 +546,14 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         const result = pageResult({ ...cached, text, edited: true }, document.stamp, false, started);
         await assertCurrent(document);
         await cachePage(document, result, false);
-        await pageSearchIndex?.save(folder, filename, document.stamp, pageIndex, text).catch((error) => {
+        try {
+          await pageSearchIndex?.save(folder, filename, document.stamp, pageIndex, text);
+        } catch (error) {
           restoringPageIndex = undefined;
           throw error;
-        });
+        } finally {
+          pageChanged(document, result);
+        }
         return { ...result, cached: true, durationMs: Date.now() - started };
       });
     },
@@ -555,9 +578,13 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         }
         const current = reread ? result : await preferEditedPage(document, result);
         await cachePage(document, current, true);
-        if (reread && pageSearchIndex && current.source !== 'none') {
-          await pageSearchIndex.save(folder, filename, document.stamp, pageIndex, current.text);
-        } else await indexPage(folder, filename, document.stamp, current);
+        try {
+          if (reread && pageSearchIndex && current.source !== 'none') {
+            await pageSearchIndex.save(folder, filename, document.stamp, pageIndex, current.text);
+          } else await indexPage(folder, filename, document.stamp, current);
+        } finally {
+          if (!current.cached) pageChanged(document, current);
+        }
         return { ...current, durationMs: Date.now() - started };
       });
     },

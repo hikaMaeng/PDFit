@@ -9,7 +9,7 @@ type DraftRow = { id: number; entry?: BookOutlineEntry };
 export class OutlineModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
-  private invalidatedWhilePending = false;
+  needsLoad = true;
   private nextRow = 0;
   private preview: OutlinePreview | null = null;
   private imported: OutlinePreview | null = null;
@@ -20,7 +20,7 @@ export class OutlineModel {
   canSave = false;
   pending: 'load' | 'generate' | 'change' | null = null;
   retained = false;
-  error: 'empty' | 'read' | 'write' | 'invalid' | 'invalidRaw' | 'invalidOffset' | null = null;
+  error: 'empty' | 'read' | 'write' | 'conflict' | 'invalid' | 'invalidRaw' | 'invalidOffset' | null = null;
   mode: 'view' | 'edit' | 'delete' | 'import' | 'review' = 'view';
   rawText = '';
   readonly draft: DraftRow[] = [];
@@ -40,7 +40,7 @@ export class OutlineModel {
 
   get visibleOutline(): ViewerOutlineResult | null {
     if (this.mode === 'review') return this.preview ?? this.imported;
-    if (this.pending === 'load') return this.preview;
+    if (this.pending === 'load') return this.preview ?? this.result;
     if (this.pending === 'generate' && this.result?.status !== 'ok') return this.preview ?? this.result;
     return this.result;
   }
@@ -73,21 +73,23 @@ export class OutlineModel {
   }
 
   load = () => this.generate('load', async () => {
+    this.needsLoad = false;
     const { result, canSave } = await loadOutlineWithStorage(this.readPdf, this.storage, this.observer);
-    this.result = result;
-    this.canSave = canSave;
+    if (!this.needsLoad) {
+      this.result = result;
+      this.canSave = canSave;
+    }
   });
 
   invalidate = () => {
-    this.invalidatedWhilePending = this.pending !== null;
-    this.result = null;
+    if (this.needsLoad) return;
+    this.needsLoad = true;
+    if (this.mode !== 'view' && !this.pending) this.error = 'conflict';
     this.emit();
   };
 
   private finishPending() {
-    // A request started before the change notification can still complete with the old outline.
-    if (this.invalidatedWhilePending) this.result = null;
-    this.invalidatedWhilePending = false;
+    if (this.needsLoad && this.mode !== 'view') this.error = 'conflict';
     this.pending = null;
     this.emit();
   }
@@ -211,6 +213,11 @@ export class OutlineModel {
 
   private async change(action: () => Promise<void>) {
     if (this.pending) return;
+    if (this.needsLoad) {
+      this.error = 'conflict';
+      this.emit();
+      return;
+    }
     this.error = null;
     this.pending = 'change';
     this.emit();

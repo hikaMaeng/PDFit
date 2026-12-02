@@ -6,10 +6,9 @@ import { BOT } from './resource.js';
 
 const labels = { comment: BOT.EDIT_COMMENT, outline: BOT.EDIT_OUTLINE, index: BOT.EDIT_INDEX, 'index-import': BOT.EDIT_INDEX, ocr: BOT.EDIT_OCR } as const;
 
-export function BookBotEditCard({ turn, model, documentUrl, onPage }: {
+export function BookBotEditCard({ turn, model, onPage }: {
   turn: BookBotTurn;
   model: BookBotSessionModel;
-  documentUrl: string;
   onPage: (page: number) => void;
 }) {
   const { t } = usePdfitI18n();
@@ -45,7 +44,7 @@ export function BookBotEditCard({ turn, model, documentUrl, onPage }: {
       {applied ? <Typography role="status" variant="body2" color="success.main">{t(BOT.APPLIED)}</Typography> : !turn.edit.savePending ?
         <Typography role="status" variant="body2" color="text.secondary">{t(BOT.TOOL_PREPARED)}</Typography> :
         <Button size="small" variant="contained" sx={{ alignSelf: 'start' }}
-          disabled={model.phase !== 'ready' || model.readingImages || error === 'conflict'} onClick={() => void model.applyEdit(turn, documentUrl)}>
+          disabled={model.phase !== 'ready' || model.readingImages || error === 'conflict'} onClick={() => void model.applyEdit(turn)}>
           {t(model.applyingTurnId === turn.id ? BOT.APPLYING : 'retry')}
         </Button>}
     </Stack>

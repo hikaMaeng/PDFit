@@ -196,6 +196,8 @@ export function createPdfitCommonRouterAssembly(options: {
       resolveVisionServer: background.resolveVisionServer,
       request: background.requestVision,
       onBookmarkModelProgress: () => watcher.bus.emit('change', 'bookmarks-changed'),
+      onBookmarkChanged: (event) => watcher.bus.emit('clip-ocr.changed', event),
+      onPageChanged: (event) => watcher.bus.emit('page-ocr.changed', event),
       recoverPageEdits: pageEdits?.sweep,
       cacheRoot: background.ocrCacheRoot ?? path.join(path.dirname(background.thumbnailRoot), 'ocr'),
       pageSearchIndex: store.savePageOcrText ? {
@@ -268,6 +270,7 @@ export function createPdfitCommonRouterAssembly(options: {
         router: createPageTranslationRouter(options.metadataStore.pageTranslation, ocr, options.pageTranslation, pageEdits) }] : []),
       ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({
         ...options.bookBot,
+        onSessionChanged: (book) => watcher.bus.emit('bot-session.changed', book),
         pageEdits,
         library: {
           ocr,

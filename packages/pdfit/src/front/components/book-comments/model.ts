@@ -5,6 +5,7 @@ import {
 } from '../../../common/protocol/book-comments/index.js';
 import { createBrowserUuid } from '../../browserUuid.js';
 import { publishBookCommentChange } from './countModel.js';
+import { subscribeBookContentChanges } from '../../model/bookContentEvents.js';
 import { localPageRevision, pageRevisionHeaders } from '../../api/pageRevision.js';
 
 type Mode = 'read' | 'create' | 'edit' | 'delete';
@@ -32,6 +33,8 @@ class BookCommentsModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private book: CommentBook | null = null;
+  private changeOrigin: string | undefined;
+  private unsubscribeChanges: (() => void) | undefined;
   private readRequest: AbortController | null = null;
   private draftId = '';
   private requestedPage = 1;
@@ -65,7 +68,14 @@ class BookCommentsModel {
   }
 
   open(book: CommentBook, viewerPage?: number, targetId?: string, revision?: string | null) {
+    this.unsubscribeChanges?.();
+    this.changeOrigin = createBrowserUuid();
     this.book = book;
+    this.unsubscribeChanges = subscribeBookContentChanges(book, (kind) => {
+      if (kind !== 'comments') return;
+      if (this.mode === 'read') void this.load(this.requestedPage);
+      else this.refreshOnRead = true;
+    }, this.changeOrigin);
     this.revision = this.nextRevision = revision;
     this.page = null;
     this.viewerPage = viewerPage;
@@ -88,13 +98,9 @@ class BookCommentsModel {
     else this.refreshOnRead = true;
   }
 
-  reloadBook(book: CommentBook) {
-    if (this.book?.folder !== book.folder || this.book.filename !== book.filename || this.book.driveFileId !== book.driveFileId) return;
-    if (this.mode === 'read') void this.load(this.requestedPage);
-    else this.refreshOnRead = true;
-  }
-
   close() {
+    this.unsubscribeChanges?.();
+    this.unsubscribeChanges = undefined;
     this.readRequest?.abort();
     this.book = null;
     this.page = null;
@@ -166,7 +172,7 @@ class BookCommentsModel {
     if (mode === 'create') this.draftId = createBrowserUuid();
     if (mode === 'read' && this.refreshOnRead) {
       this.refreshOnRead = false;
-      void this.load(1);
+      void this.load(this.requestedPage);
     } else {
       this.emit();
     }
@@ -204,6 +210,7 @@ class BookCommentsModel {
     const book = this.book;
     const mode = this.mode;
     const revision = this.revision;
+    const origin = this.changeOrigin;
     if (!book || mode === 'read' || this.saving) return;
     const id = mode === 'create' ? this.draftId : this.selectedId;
     if (!id || (mode !== 'delete' && !body?.trim() && !this.draftImages.length)) return;
@@ -222,8 +229,8 @@ class BookCommentsModel {
         ? { method: 'DELETE' }
         : { method: mode === 'create' ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) }, body: JSON.stringify({ body: body ?? '', images, referencePages }) });
       if (!response.ok || (mode !== 'delete' && !parseBookComment(await response.json()))) throw new Error('Unable to save book comment.');
-      if (mode !== 'edit') publishBookCommentChange(book);
-      if (this.book !== book) return;
+      publishBookCommentChange(book, mode !== 'edit', origin);
+      if (this.changeOrigin !== origin || this.book !== book) return;
       this.mode = 'read';
       this.selectedId = null;
       this.draftImages = [];
@@ -231,9 +238,9 @@ class BookCommentsModel {
       this.refreshOnRead = false;
       void this.load(mode === 'create' ? 1 : this.requestedPage);
     } catch {
-      if (this.book === book) this.error = 'save';
+      if (this.changeOrigin === origin && this.book === book) this.error = 'save';
     } finally {
-      if (this.book === book) {
+      if (this.changeOrigin === origin && this.book === book) {
         this.saving = false;
         this.emit();
       }

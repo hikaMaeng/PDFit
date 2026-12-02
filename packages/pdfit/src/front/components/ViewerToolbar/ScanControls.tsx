@@ -1,4 +1,4 @@
-import { memo, useCallback, useId, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
@@ -195,6 +195,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [activeDialogOpen, setActiveDialogOpen] = useState(false);
+  useEffect(() => dialogOpen ? model.watchPages() : undefined, [dialogOpen, model]);
   const activeDialogId = useId();
   const [pageInput, setPageInput] = useState('1');
   const { pending, failed } = model;
@@ -226,7 +227,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
   return <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 0.25 }}>
     <Tooltip title={error ? notice : t(scanKeys.status)} arrow describeChild>
       <IconButton size="small" color={error ? 'error' : 'default'} aria-label={t(scanKeys.status)} aria-haspopup="dialog" aria-expanded={dialogOpen}
-        onClick={() => { setDialogOpen(true); void model.refreshPages(); }} sx={{ minWidth: 36, minHeight: 36, px: 0.75, py: 0.25, borderRadius: 1 }}>
+        onClick={() => setDialogOpen(true)} sx={{ minWidth: 36, minHeight: 36, px: 0.75, py: 0.25, borderRadius: 1 }}>
         <Box component="span" sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
           <DocumentScannerOutlinedIcon sx={{ fontSize: 17 }} />
           <Box component="span" lang="en" translate="no" aria-hidden="true" sx={{ fontSize: '0.625rem', lineHeight: 1, fontWeight: 500 }}>{toolbarLabels.scan}</Box>
@@ -242,7 +243,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
       <Box sx={{ width: 82, flexShrink: 0 }}>
         <Tooltip title={progressLabel} arrow describeChild>
           <ButtonBase aria-haspopup="dialog" aria-expanded={activeDialogOpen} aria-controls={activeDialogOpen ? activeDialogId : undefined}
-            onClick={() => setActiveDialogOpen(true)} sx={{
+            onClick={() => { setActiveDialogOpen(true); void model.refresh(); }} sx={{
               width: '100%', minHeight: 24, gap: '3px', borderRadius: 0.5, whiteSpace: 'nowrap',
               fontSize: '0.6875rem', fontVariantNumeric: 'tabular-nums',
               '&:hover, &.Mui-focusVisible': { bgcolor: 'action.hover' },

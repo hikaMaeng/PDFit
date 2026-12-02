@@ -2,12 +2,16 @@ import { isPdfPageInsertion, PDF_PAGE_IMAGE_MAX_BYTES, PDF_PAGE_IMAGE_TYPES, typ
 
 type Edit = { page: number; pageCount: number; operation: PdfPageEditOperation; image?: File };
 type EditFailure = PdfPageEditErrorCode | 'failed' | 'clipboard';
+type RevisionChange = { previous: string; revision: string; onChange?: () => void };
 
 export class PageEditModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private readonly endpoint: string;
   private revision: string | null | undefined;
+  private waitingChanges: RevisionChange[] = [];
+  private reading: Promise<void> | null = null;
+  private refreshAgain = false;
   draft: Edit | null = null;
   saving = false;
   saved = false;
@@ -25,8 +29,16 @@ export class PageEditModel {
   getVersion = () => this.version;
   getDocumentRevision = () => this.revision;
 
-  accept(previous: string | undefined, revision: string, onChange?: () => void) {
-    if (this.saving || this.revision !== previous || this.revision === revision) return;
+  accept(previous: string, revision: string, onChange?: () => void) {
+    if (this.saving || this.revision === undefined) {
+      this.waitingChanges.push({ previous, revision, onChange });
+      return;
+    }
+    if (this.revision === revision) return;
+    if (this.revision !== previous) {
+      void this.refresh(undefined, true);
+      return;
+    }
     this.revision = revision;
     this.draft = null;
     onChange?.();
@@ -38,21 +50,51 @@ export class PageEditModel {
     this.listeners.forEach((listener) => listener());
   }
 
-  async load(signal: AbortSignal) {
-    let revision: string | null = null;
+  private async readRevision(signal?: AbortSignal): Promise<string | undefined> {
     try {
-      const request = await fetch(this.endpoint, { signal });
+      const request = await fetch(this.endpoint, { signal, cache: 'no-store' });
       if (request.ok) {
         const result = await request.json() as PdfPageEditVersion;
-        if (typeof result.revision === 'string' && result.revision) revision = result.revision;
+        if (typeof result.revision === 'string' && result.revision) return result.revision;
       }
     } catch {
       // Let the viewer try its original URL when the edit endpoint is unavailable.
     }
-    if (!signal.aborted) {
-      this.revision = revision;
-      this.emit();
+  }
+
+  async load(signal: AbortSignal) {
+    const revision = await this.readRevision(signal);
+    if (signal.aborted) return;
+    this.revision = revision ?? null;
+    this.emit();
+    this.applyWaitingChanges();
+  }
+
+  refresh(signal?: AbortSignal, afterCurrent = false) {
+    if (this.reading) {
+      this.refreshAgain ||= afterCurrent;
+      return this.reading;
     }
+    if (this.saving || this.revision === undefined) return;
+    const previous = this.revision;
+    const read = this.readRevision(signal).then((revision) => {
+      if (signal?.aborted || this.saving || this.revision !== previous || !revision || revision === previous) return;
+      this.revision = revision;
+      this.draft = null;
+      this.emit();
+    }).finally(() => {
+      this.reading = null;
+      if (this.refreshAgain) {
+        this.refreshAgain = false;
+        void this.refresh();
+      }
+    });
+    this.reading = read;
+    return read;
+  }
+
+  private applyWaitingChanges() {
+    for (const { previous, revision, onChange } of this.waitingChanges.splice(0)) this.accept(previous, revision, onChange);
   }
 
   open(page: number, pageCount: number, operation: PdfPageEditOperation) {
@@ -142,6 +184,8 @@ export class PageEditModel {
     } finally {
       this.saving = false;
       this.emit();
+      this.applyWaitingChanges();
+      if (this.error) void this.refresh(undefined, true);
     }
   }
 }

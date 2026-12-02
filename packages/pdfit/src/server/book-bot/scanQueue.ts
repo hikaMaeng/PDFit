@@ -1,4 +1,3 @@
-import { EventEmitter } from 'node:events';
 import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
 import type { BookBotScanJob, BookBotStoredTurn } from './types.js';
 import type { BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
@@ -9,19 +8,17 @@ import { createBookBotLibraryTools } from './libraryTools.js';
 
 export const sessionKey = (book: BookBotBook, id: string) => JSON.stringify([book.folder, book.filename, id]);
 
-export function createBotScanQueue(options: BookBotOptions, busy: Set<string>) {
+export function createBotScanQueue(options: BookBotOptions, busy: Set<string>, changed: (book: BookBotBook, id: string) => void) {
   const { store, pageEdits, library } = options;
   const jobs = store.scanJobs;
   const ocr = library?.ocr;
   if (!jobs || !ocr || !pageEdits) return;
-  const events = new EventEmitter();
-  events.setMaxListeners(0);
   const known = new Set<string>();
   const waiting: BookBotScanJob[] = [];
   const notices = new Map<string, BookBotScanJob[]>();
   let scanning = false;
 
-  async function deliver(job: BookBotScanJob, key: string) {
+  async function deliver(job: BookBotScanJob) {
     const book = { folder: job.folder, filename: job.filename };
     const session = await store.get(book, job.session);
     if (!session) return;
@@ -33,7 +30,7 @@ export function createBotScanQueue(options: BookBotOptions, busy: Set<string>) {
       }, null, null);
       if (!saved) throw new Error('Scan notice not saved');
     }
-    events.emit(key);
+    changed(book, session.id);
     // The notification is already in history, including when no chat model is available.
     let reply: Partial<BookBotStoredTurn> = turn ?? {};
     try {
@@ -65,7 +62,7 @@ export function createBotScanQueue(options: BookBotOptions, busy: Set<string>) {
       }
     }
     await jobs!.finish(job.id);
-    events.emit(key);
+    changed(book, session.id);
   }
 
   function drain(key: string) {
@@ -73,7 +70,7 @@ export function createBotScanQueue(options: BookBotOptions, busy: Set<string>) {
     if (busy.has(key) || !queue?.length) return;
     const job = queue[0];
     busy.add(key);
-    void deliver(job, key).then(() => {
+    void deliver(job).then(() => {
       queue.shift();
       if (!queue.length) notices.delete(key);
       known.delete(job.id);
@@ -133,9 +130,5 @@ export function createBotScanQueue(options: BookBotOptions, busy: Set<string>) {
       return job.id;
     },
     drain,
-    subscribe(key: string, listener: () => void) {
-      events.on(key, listener);
-      return () => { events.off(key, listener); };
-    },
   };
 }

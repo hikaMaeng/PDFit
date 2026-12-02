@@ -5,8 +5,21 @@ import { useAnnotationHistory } from '../../annotation/history.js';
 import { DEFAULT_ANNOTATION_STYLE } from '../../annotation/model.js';
 import { ViewerToolModel } from '../../viewer/toolModel.js';
 import { pageRevisionFromUrl } from '../../api/pageRevision.js';
+import { createBrowserUuid } from '../../browserUuid.js';
+import { pdfitMetadataScope } from '../../cache/metadataCache.js';
+import { publishWindowSyncMessage, subscribeWindowSyncMessage } from '../../model/windowSync.js';
 
 export type AnnotationSaveState = 'loading' | 'saving' | 'saved' | 'error';
+
+const ANNOTATIONS_CHANGED = 'document-annotations.changed';
+type AnnotationChange = { documentId: string; origin: string; scope: string };
+type AnnotationSync = {
+  origin: string;
+  queue: Promise<void>;
+  writes: number;
+  generation: number;
+  refresh?: () => void;
+};
 
 /** Owns annotation tools, history, persistence, selection, and keyboard shortcuts. */
 export function usePdfAnnotations(documentId: string, revision = documentId) {
@@ -17,31 +30,46 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
   const [style, setStyle] = useState<AnnotationStyle>(DEFAULT_ANNOTATION_STYLE);
   const [saveState, setSaveState] = useState<AnnotationSaveState>('loading');
   const retryRef = useRef<{ previous: Annotation[]; next: Annotation[] } | null>(null);
+  const sync = useMemo<AnnotationSync>(() => ({ origin: createBrowserUuid(), queue: Promise.resolve(),
+    writes: 0, generation: 0 }), [documentId, revision]);
 
-  const persist = useCallback(async (previous: Annotation[], next: Annotation[]) => {
+  const persist = useCallback((previous: Annotation[], next: Annotation[]) => {
     const saving = { previous, next };
     retryRef.current = saving;
-    const fileRevision = pageRevisionFromUrl(revision);
+    sync.writes += 1;
+    sync.generation += 1;
     setSaveState('saving');
-    const previousById = new Map(previous.map((annotation) => [annotation.id, annotation]));
-    const nextById = new Map(next.map((annotation) => [annotation.id, annotation]));
-    try {
-      await Promise.all([
-        ...next.filter((annotation) => !previousById.has(annotation.id)).map((annotation) => createAnnotation(annotation, fileRevision)),
-        ...next.filter((annotation) => {
-          const previousAnnotation = previousById.get(annotation.id);
-          return previousAnnotation && previousAnnotation !== annotation && JSON.stringify(previousAnnotation) !== JSON.stringify(annotation);
-        }).map((annotation) => updateAnnotation(annotation, fileRevision)),
-        ...previous.filter((annotation) => !nextById.has(annotation.id)).map((annotation) => deleteAnnotation(annotation.id)),
-      ]);
-      if (retryRef.current === saving) {
-        retryRef.current = null;
-        setSaveState('saved');
+    sync.queue = sync.queue.then(async () => {
+      const fileRevision = pageRevisionFromUrl(revision);
+      const previousById = new Map(previous.map((annotation) => [annotation.id, annotation]));
+      const nextById = new Map(next.map((annotation) => [annotation.id, annotation]));
+      try {
+        const results = await Promise.allSettled([
+          ...next.filter((annotation) => !previousById.has(annotation.id)).map((annotation) => createAnnotation(annotation, fileRevision)),
+          ...next.filter((annotation) => {
+            const previousAnnotation = previousById.get(annotation.id);
+            return previousAnnotation && previousAnnotation !== annotation && JSON.stringify(previousAnnotation) !== JSON.stringify(annotation);
+          }).map((annotation) => updateAnnotation(annotation, fileRevision)),
+          ...previous.filter((annotation) => !nextById.has(annotation.id)).map((annotation) => deleteAnnotation(annotation.id)),
+        ]);
+        if (results.some((result) => result.status === 'fulfilled')) {
+          publishWindowSyncMessage<AnnotationChange>(ANNOTATIONS_CHANGED, { documentId, origin: sync.origin, scope: pdfitMetadataScope() });
+        }
+        if (sync.refresh && retryRef.current === saving) {
+          if (results.some((result) => result.status === 'rejected')) setSaveState('error');
+          else {
+            retryRef.current = null;
+            setSaveState('saved');
+          }
+        }
+      } catch {
+        if (sync.refresh && retryRef.current === saving) setSaveState('error');
+      } finally {
+        sync.writes -= 1;
+        sync.refresh?.();
       }
-    } catch {
-      if (retryRef.current === saving) setSaveState('error');
-    }
-  }, [revision]);
+    });
+  }, [documentId, revision, sync]);
 
   const commit = useCallback((next: Annotation[], previous?: Annotation[]) => {
     const before = previous ?? history.annotations;
@@ -76,8 +104,8 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
   const updateStyle = useCallback((patch: Partial<AnnotationStyle>) => {
     const nextStyle = { ...displayedStyle, ...patch };
     setStyle(nextStyle);
-    if (selectedId) commit(history.annotations.map((annotation) => annotation.id === selectedId ? { ...annotation, style: nextStyle, updatedAt: new Date().toISOString() } : annotation));
-  }, [commit, displayedStyle, history.annotations, selectedId]);
+    if (selected) commit(history.annotations.map((annotation) => annotation.id === selected.id ? { ...annotation, style: nextStyle, updatedAt: new Date().toISOString() } : annotation));
+  }, [commit, displayedStyle, history.annotations, selected]);
 
   const retry = useCallback(() => {
     const pending = retryRef.current;
@@ -85,18 +113,49 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
   }, [persist]);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    let reading = false;
+    let dirty = true;
+    let loaded = false;
     retryRef.current = null;
     history.reset([]);
     setSaveState('loading');
     setSelectedId(null);
-    void listAnnotations(documentId).then((loaded) => {
-      if (!active) return;
-      history.reset(loaded);
-      setSaveState('saved');
-    }).catch(() => { if (active) setSaveState('error'); });
-    return () => { active = false; };
-  }, [documentId, history.reset, revision]);
+    const refresh = () => {
+      if (!dirty || reading || sync.writes || retryRef.current || controller.signal.aborted) return;
+      const generation = sync.generation;
+      dirty = false;
+      reading = true;
+      void listAnnotations(documentId, controller.signal).then((records) => {
+        if (controller.signal.aborted || dirty || generation !== sync.generation) return;
+        history.refresh(records);
+        loaded = true;
+        setSaveState('saved');
+      }).catch(() => {
+        if (!controller.signal.aborted && !loaded && generation === sync.generation) setSaveState('error');
+      }).finally(() => {
+        reading = false;
+        refresh();
+      });
+    };
+    sync.refresh = refresh;
+    const invalidate = () => { dirty = true; refresh(); };
+    const unsubscribe = subscribeWindowSyncMessage<AnnotationChange>(ANNOTATIONS_CHANGED, (change) => {
+      if (change?.documentId === documentId && change.origin !== sync.origin && change.scope === pdfitMetadataScope()) invalidate();
+    });
+    const onFocus = () => { if (!reading) invalidate(); };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) onFocus(); };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onShow);
+    refresh();
+    return () => {
+      controller.abort();
+      sync.refresh = undefined;
+      unsubscribe();
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, [documentId, history.refresh, history.reset, sync]);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {

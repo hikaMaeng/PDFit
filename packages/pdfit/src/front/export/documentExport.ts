@@ -173,7 +173,7 @@ export async function downloadOriginalPdf(documentUrl: string, filename: string)
     if (error instanceof DOMException && error.name === 'AbortError') return 'cancelled';
     throw error;
   }
-  const response = await fetch(documentUrl);
+  const response = await fetch(documentUrl, { cache: 'no-cache' });
   if (!response.ok) throw new Error(`PDF download failed (${response.status}).`);
   const writable = await handle.createWritable();
   try {

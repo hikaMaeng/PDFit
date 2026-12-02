@@ -1,5 +1,6 @@
 import { uiText } from '../i18n/uiText.js';
 import { pdfitMetadataScope } from '../cache/metadataCache.js';
+import { publishWindowSyncMessage, subscribeWindowSyncMessage } from '../model/windowSync.js';
 export interface BookMetadataRecord {
   driveFileId: string;
   documentType?: 'document' | 'book';
@@ -35,6 +36,24 @@ const METADATA_CACHE_MS = 30_000;
 const METADATA_CACHE_LIMIT = 32;
 const metadataRequests = new Map<string, { expiresAt: number; promise: Promise<BookMetadataRecord | null> }>();
 const metadataKey = (driveFileId: string) => `${pdfitMetadataScope()}\0${driveFileId}`;
+const metadataTopic = 'book-metadata.changed';
+type MetadataChange = { key: string; origin?: string };
+let listening = false;
+
+function listenForMetadataChanges() {
+  if (listening || typeof window === 'undefined') return;
+  listening = true;
+  subscribeWindowSyncMessage<MetadataChange>(metadataTopic, (change) => {
+    if (typeof change?.key === 'string') metadataRequests.delete(change.key);
+  });
+}
+
+export function subscribeBookMetadataChanges(driveFileId: string, listener: () => void, origin?: string) {
+  listenForMetadataChanges();
+  return subscribeWindowSyncMessage<MetadataChange>(metadataTopic, (change) => {
+    if (change?.key === metadataKey(driveFileId) && !(origin && change.origin === origin)) listener();
+  });
+}
 
 function rememberMetadata(key: string, promise: Promise<BookMetadataRecord | null>): Promise<BookMetadataRecord | null> {
   metadataRequests.delete(key);
@@ -44,19 +63,22 @@ function rememberMetadata(key: string, promise: Promise<BookMetadataRecord | nul
   return promise;
 }
 
-function getMetadata(driveFileId: string): Promise<BookMetadataRecord | null> {
+function getMetadata(driveFileId: string, refresh = false): Promise<BookMetadataRecord | null> {
+  listenForMetadataChanges();
   const key = metadataKey(driveFileId);
   const cached = metadataRequests.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.promise;
-  return rememberMetadata(key, request<BookMetadataRecord | null>(`${path(driveFileId)}/metadata`));
+  if (!refresh && cached && cached.expiresAt > Date.now()) return cached.promise;
+  return rememberMetadata(key, request<BookMetadataRecord | null>(`${path(driveFileId)}/metadata`, { cache: 'no-cache' }));
 }
 
 export const bookMetadataApi = {
   get: getMetadata,
   prefetch: (driveFileId: string) => { void getMetadata(driveFileId).catch(() => undefined); },
-  save: async (driveFileId: string, metadata: BookMetadataRecord) => {
+  save: async (driveFileId: string, metadata: BookMetadataRecord, origin?: string) => {
+    const key = metadataKey(driveFileId);
     const saved = await request<BookMetadataRecord>(`${path(driveFileId)}/metadata`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metadata) });
-    rememberMetadata(metadataKey(driveFileId), Promise.resolve(saved));
+    publishWindowSyncMessage<MetadataChange>(metadataTopic, { key, origin });
+    rememberMetadata(key, Promise.resolve(saved));
     return saved;
   },
   research: (driveFileId: string, title: string, signal?: AbortSignal) => request<BookMetadataRecord>(`${path(driveFileId)}/research`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }), signal }),

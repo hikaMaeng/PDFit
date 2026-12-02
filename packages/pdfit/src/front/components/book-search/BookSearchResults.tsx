@@ -6,6 +6,7 @@ import { searchApi } from '../../api/search.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { BOT } from '../book-bot/resource.js';
 import { BOOK_SEARCH, type SearchTab } from './resource.js';
+import { subscribeBookContentChanges } from '../../model/bookContentEvents.js';
 
 export type SearchHit = ContentSearchHit & { scope: BookSearchScope };
 type Response = { hits: SearchHit[]; hasMore?: boolean; status?: SemanticSearchResult['status'] };
@@ -18,16 +19,43 @@ export function BookSearchResults({ book, query, tab, pageCount, select }: {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    const result: Promise<Response> = tab === 'semantic'
-      ? searchApi.bookSemantic(book, query, controller.signal)
-      : searchApi.bookContent(book, tab, query, controller.signal).then(({ hits, hasMore }) => ({
-        hits: hits.map((hit) => ({ ...hit, scope: tab })), hasMore,
-      }));
-    void result.then(
-      (response) => { if (!controller.signal.aborted) setRequest(response); },
-      () => { if (!controller.signal.aborted) setRequest('error'); },
-    );
-    return () => controller.abort();
+    let requestedRevision = 0;
+    let searching = false;
+    let timer: number | undefined;
+    const search = async () => {
+      timer = undefined;
+      searching = true;
+      const revision = requestedRevision;
+      try {
+        const response: Response = tab === 'semantic'
+          ? await searchApi.bookSemantic(book, query, controller.signal)
+          : await searchApi.bookContent(book, tab, query, controller.signal).then(({ hits, hasMore }) => ({
+            hits: hits.map((hit) => ({ ...hit, scope: tab })), hasMore,
+          }));
+        if (!controller.signal.aborted && revision === requestedRevision) setRequest(response);
+      } catch {
+        if (!controller.signal.aborted && revision === requestedRevision) setRequest('error');
+      } finally {
+        searching = false;
+        if (!controller.signal.aborted && revision !== requestedRevision) scheduleSearch();
+      }
+    };
+    const scheduleSearch = () => {
+      if (searching || timer !== undefined) return;
+      timer = window.setTimeout(() => void search(), tab === 'semantic' ? 400 : 150);
+    };
+    void search();
+    const unsubscribe = subscribeBookContentChanges(book, (kind) => {
+      const scope = kind === 'comments' ? 'book-comment' : kind;
+      if (scope === 'index' || (tab !== 'semantic' && scope !== tab)) return;
+      requestedRevision += 1;
+      scheduleSearch();
+    });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
   }, [attempt, book, query, tab]);
 
   if (request === 'loading') return <Box sx={{ display: 'grid', justifyContent: 'center', py: 3 }}>

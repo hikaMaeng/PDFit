@@ -58,7 +58,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       .sort((left, right) => left.page - right.page);
   }, [mode, open, result]);
   const changing = pending === 'change';
-  const busy = pending !== null;
+  const busy = pending !== null || (mode === 'view' && model.needsLoad);
   const logAvailable = stages.size > 0;
   const logVisible = logOpen && logAvailable && (mode === 'view' || mode === 'review');
   const logButton = <Button type="button" ref={logButtonRef} disabled={!logAvailable}
@@ -72,7 +72,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     : null;
   const messages = {
     empty: 'tocFailedEmpty', read: 'tocFailedError',
-    write: RSC.VIEWER_OUTLINE_WRITE_FAILED_ALERT, invalid: RSC.VIEWER_OUTLINE_INVALID_ALERT,
+    conflict: RSC.VIEWER_OUTLINE_CONFLICT_ALERT, write: RSC.VIEWER_OUTLINE_WRITE_FAILED_ALERT, invalid: RSC.VIEWER_OUTLINE_INVALID_ALERT,
     invalidRaw: RSC.VIEWER_OUTLINE_INVALID_RAW_ALERT, invalidOffset: RSC.VIEWER_OUTLINE_INVALID_OFFSET_ALERT,
   } as const;
 
@@ -84,8 +84,8 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   }, [open, model]);
   useEffect(() => storage?.subscribeChanges?.(model.invalidate), [storage, model]);
   useEffect(() => {
-    if (open && !model.result && !pending && mode === 'view') void model.load();
-  }, [open, model, pending, mode, model.result]);
+    if (open && model.needsLoad && !pending && mode === 'view') void model.load();
+  }, [open, model, pending, mode, model.needsLoad]);
 
   const close = () => {
     if (changing) return;
@@ -285,8 +285,8 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       </> : <Box key={mode} sx={{ display: 'flex', gap: 0.5, marginInlineStart: 'auto' }}>
         <Button onClick={model.cancel} disabled={changing}>{t('cancel')}</Button>
         {mode === 'edit'
-          ? <Button variant="contained" type="submit" form={editorId} disabled={changing || !draft.length}>{t('save')}</Button>
-          : <Button variant="contained" color="error" onClick={model.remove} disabled={changing}>{t('delete')}</Button>}
+          ? <Button variant="contained" type="submit" form={editorId} disabled={changing || error === 'conflict' || !draft.length}>{t('save')}</Button>
+          : <Button variant="contained" color="error" onClick={model.remove} disabled={changing || error === 'conflict'}>{t('delete')}</Button>}
       </Box>}
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />

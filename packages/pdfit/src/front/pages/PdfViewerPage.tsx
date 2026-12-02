@@ -18,36 +18,37 @@ import type { UpdateBookmarkRequest } from '../../common/protocol/bookmarks/inde
 import { getViewerNavigationModel } from '../model/viewerNavigationModel.js';
 import { subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
 import { createBookmarkOptimistically, deleteBookmarkOptimistically, updateBookmarkOptimistically } from '../model/optimisticBookmarks.js';
-import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow } from '../viewer/openViewer.js';
+import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow, viewerDocumentKey } from '../viewer/openViewer.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import PageOcrDialog from '../components/PageOcrDialog.js';
 import { PageTranslationButton, PageTranslationDialog } from '../components/page-translation/index.js';
 import { PageOcrToolbarButton, ViewerDocumentActions, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
 import { ViewerIndexBookContext } from '../components/book-index/context.js';
-import { pageOcrModel } from '../model/pageOcr.js';
 import { pageTranslationModel } from '../model/page-translation/index.js';
+import { handlePageOcrChange, pageOcrModel, refreshPageOcr } from '../model/pageOcr.js';
+import { parseClipOcrChange, parsePageOcrChange } from '../../common/protocol/ocr/change.js';
 import { addSampleToLibrary, getSampleLibraryStatus } from '../api/samples.js';
 import BookMetadataDialog from '../components/BookMetadataDialog.js';
 import { usePdfitFrontConfig } from '../context.js';
 import { tagsApi } from '../api/tags.js';
 import TagChip from '../components/TagChip.js';
 import { recordDocumentOpened } from '../model/documentOpenHistory.js';
-import { subscribeTagDetailsChanges } from '../model/tagDetailsEvents.js';
+import { subscribeTagChanges, subscribeTagDetailsChanges } from '../model/tagDetailsEvents.js';
 import { outlinesApi } from '../api/outlines.js';
 import type { PdfOutlineStorage } from '../viewer/storedOutline.js';
 import { FloatingBookComments } from '../components/book-comments/BookCommentsDialog.js';
 import { viewerBookCommentsModel } from '../components/book-comments/model.js';
 import { BookBotButton, BookBotPanel } from '../components/book-bot/BookBot.js';
+import { notifyBookContentChange, subscribeBookContentChanges } from '../model/bookContentEvents.js';
 import { parseCommentBook } from '../../common/protocol/book-comments/index.js';
-import { subscribeWindowSyncMessage } from '../model/windowSync.js';
 import { getBookBotModel } from '../components/book-bot/model.js';
 import { ViewerBookSearchContext } from '../components/book-search/context.js';
 import { pdfitMetadataScope } from '../cache/metadataCache.js';
 import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
 import { PageEditModel } from '../components/page-edit/model.js';
 import { mapEditedPage, type PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
-import { localPageRevision } from '../api/pageRevision.js';
+import { createBrowserUuid } from '../browserUuid.js';
 import { DocumentLoadSource } from '../viewer/documentLoadSource.js';
 import { ViewerLoadSourceIcon } from './ViewerLoadSourceIcon.js';
 
@@ -69,20 +70,26 @@ function decodeRouteParam(value: string | undefined): string {
 }
 
 export default function PdfViewerPage() {
-  const { t, ui } = usePdfitI18n();
-  const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
-  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled } = usePdfitFrontConfig();
   const { folder, filename } = useParams<{ folder: string; filename: string }>();
   const { search } = useLocation();
-
   const folderName = decodeRouteParam(folder);
   const fileName = decodeRouteParam(filename);
   const searchParams = new URLSearchParams(search);
   const requestedPage = Number.parseInt(searchParams.get('page') ?? '', 10);
   const requestedDriveFileId = searchParams.get('driveFileId');
+  const sample = searchParams.get('sample') === '1';
+  return <ViewerDocument key={viewerDocumentKey(folderName, fileName, requestedDriveFileId, sample)}
+    {...{ folderName, fileName, requestedPage, requestedDriveFileId, sample }} />;
+}
+
+function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFileId, sample }: {
+  folderName: string; fileName: string; requestedPage: number; requestedDriveFileId: string | null; sample: boolean;
+}) {
+  const { t, ui } = usePdfitI18n();
+  const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
+  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled } = usePdfitFrontConfig();
   const [resolvedDriveFileId, setResolvedDriveFileId] = useState<string | null>(requestedDriveFileId);
   const driveFileId = requestedDriveFileId ?? resolvedDriveFileId;
-  const sample = searchParams.get('sample') === '1';
   const pendingUpload = isPendingUploadDriveFileId(driveFileId);
   const commentsButtonId = useId();
   const commentsPanelId = useId();
@@ -118,7 +125,7 @@ export default function PdfViewerPage() {
     // service app instead.
     window.location.assign(sample ? '/samples' : `/folder/${encodeURIComponent(folderName)}`);
   }, [folderName, sample]);
-  const navigationModel = getViewerNavigationModel(folderName, fileName);
+  const navigationModel = getViewerNavigationModel(viewerDocumentKey(folderName, fileName, requestedDriveFileId, sample));
   useSyncExternalStore(navigationModel.subscribe, navigationModel.getSnapshot, navigationModel.getSnapshot);
   const initialPage = navigationModel.getRequestedPage() ?? initialPageFromUrl;
   const onPageEditSaved = useCallback((page: number) => navigationModel.requestPage(page), [navigationModel]);
@@ -156,11 +163,12 @@ export default function PdfViewerPage() {
   }, [driveFileId, fileName, folderName, pendingUpload, sample]);
 
   useEffect(() => {
-    const unregister = registerViewerWindow(folderName, fileName);
+    const unregister = registerViewerWindow(folderName, fileName, requestedDriveFileId, sample);
     const onCommand = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || !isViewerCommand(event.data)) return;
       const command = event.data;
-      if (command.folder !== folderName || command.filename !== fileName) return;
+      if (command.folder !== folderName || command.filename !== fileName
+        || (command.driveFileId ?? null) !== requestedDriveFileId || Boolean(command.sample) !== sample) return;
       if (!sample) recordDocumentOpened({ folder: folderName, filename: fileName, driveFileId: command.driveFileId ?? driveFileId });
       navigationModel.requestPage(command.page);
       window.focus();
@@ -171,7 +179,7 @@ export default function PdfViewerPage() {
       window.removeEventListener('message', onCommand);
       unregister();
     };
-  }, [driveFileId, fileName, folderName, navigationModel, sample]);
+  }, [driveFileId, fileName, folderName, navigationModel, requestedDriveFileId, sample]);
 
   const { savedState, stateLoaded, reportState } = useViewerState(folderName, fileName, driveFileId, revision);
   const fitRestoredTabletSpread = isTabletTouch && savedState?.viewMode === 'double';
@@ -193,12 +201,28 @@ export default function PdfViewerPage() {
     const events = new EventSource('/api/events');
     const controller = new AbortController();
     const refresh = () => {
-      const previous = pageEditor.getDocumentRevision();
-      if (!previous) return;
-      void localPageRevision(folderName, fileName, controller.signal).then((current) => {
-        if (current && !controller.signal.aborted) pageEditor.accept(previous, current);
-      }).catch(() => undefined);
+      void pageEditor.refresh(controller.signal);
+      refreshPageOcr({ folder: folderName, filename: fileName });
     };
+    events.addEventListener('page-ocr.changed', (message: MessageEvent<string>) => {
+      const change = parsePageOcrChange(message.data);
+      if (change?.folder !== folderName || change.filename !== fileName) return;
+      handlePageOcrChange(change);
+      notifyBookContentChange(change, 'page-ocr');
+    });
+    events.addEventListener('clip-ocr.changed', (message: MessageEvent<string>) => {
+      const change = parseClipOcrChange(message.data);
+      if (change?.folder === folderName && change.filename === fileName) notifyBookContentChange(change, 'clip-ocr');
+    });
+    events.addEventListener('bot-session.changed', (message: MessageEvent<string>) => {
+      try {
+        const book = parseCommentBook(JSON.parse(message.data));
+        if (book?.folder === folderName && book.filename === fileName) notifyBookContentChange(book, 'bot-session');
+      } catch { /* Ignore invalid event data. */ }
+    });
+    events.addEventListener('message', (message: MessageEvent<string>) => {
+      if (message.data === 'tags-changed') window.dispatchEvent(new Event('tags-changed'));
+    });
     events.addEventListener('page-edited', (message: MessageEvent<string>) => {
       const update = JSON.parse(message.data) as PdfPageEditEvent;
       if (update.folder !== folderName || update.filename !== fileName) return;
@@ -209,19 +233,20 @@ export default function PdfViewerPage() {
     });
     events.addEventListener('open', refresh);
     window.addEventListener('focus', refresh);
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
+    window.addEventListener('pageshow', onShow);
     return () => {
       controller.abort();
       events.close();
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', onShow);
     };
   }, [fileName, folderName, initialPageFromUrl, navigationModel, pageEditor]);
   useEffect(() => { viewerBookCommentsModel.refreshPageRevision(revision); }, [revision]);
   const sessionModelRef = useRef<ViewerSessionModel | null>(null);
   if (!sessionModelRef.current) sessionModelRef.current = new ViewerSessionModel();
   const sessionModel = sessionModelRef.current;
-  const bookmarkModelRef = useRef<BookmarkModel | null>(null);
-  if (!bookmarkModelRef.current) bookmarkModelRef.current = new BookmarkModel();
-  const bookmarkModel = bookmarkModelRef.current;
+  const bookmarkModel = useMemo(() => new BookmarkModel(), [documentUrl, revision]);
   useSyncExternalStore(bookmarkModel.subscribe, bookmarkModel.getSnapshot, bookmarkModel.getSnapshot);
   const bookmarks = bookmarkModel.getAll();
   const handleBookmarkCaptured = useCallback(async (capture: PdfGpuCaptureResult) => {
@@ -261,28 +286,46 @@ export default function PdfViewerPage() {
   }, [savedState, sessionModel]);
 
   useEffect(() => {
-    let cancelled = false;
+    if (sample || pendingUpload || (pageEditor && revision === undefined)) return;
+    const controller = new AbortController();
+    let reading = false;
+    let dirty = false;
     const reload = () => {
-      void listBookmarks(folderName, fileName, driveFileId)
-        .then((items) => { if (!cancelled) bookmarkModel.replace(items); })
-        .catch(() => { if (!cancelled) bookmarkModel.replace([]); });
+      if (reading) { dirty = true; return; }
+      reading = true;
+      dirty = false;
+      void bookmarkModel.refresh(() => listBookmarks(folderName, fileName, driveFileId, controller.signal))
+        .catch(() => undefined).finally(() => {
+          reading = false;
+          if (dirty && !controller.signal.aborted) reload();
+        });
     };
-    reload();
     const unsubscribe = subscribeBookmarkChanges((signal) => {
       if (signal.folder !== folderName || signal.filename !== fileName) return;
       if (signal.record) bookmarkModel.upsert(signal.record);
       else if (signal.id) bookmarkModel.remove(signal.id);
       else reload();
     });
+    const unsubscribeContent = subscribeBookContentChanges({ folder: folderName, filename: fileName,
+      driveFileId: driveFileId ?? undefined }, (kind) => { if (kind === 'clip-ocr') reload(); });
+    const onFocus = () => { if (!reading) reload(); };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) onFocus(); };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onShow);
+    reload();
     return () => {
-      cancelled = true;
+      controller.abort();
       unsubscribe();
+      unsubscribeContent();
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onShow);
     };
-  }, [bookmarkModel, driveFileId, fileName, folderName, revision]);
+  }, [bookmarkModel, driveFileId, fileName, folderName, pageEditor, pendingUpload, revision, sample]);
 
   useEffect(() => {
     let cancelled = false;
     let request = 0;
+    let timer: number | undefined;
     const reload = () => {
       const current = ++request;
       if (sample) {
@@ -297,17 +340,30 @@ export default function PdfViewerPage() {
         if (cancelled || current !== request) return;
         setViewerTags(tags);
         setViewerTagColors(Object.fromEntries(summaries.map((item) => [item.name, item.color])));
-      }).catch(() => {
-        if (!cancelled && current === request) setViewerTags([]);
-      });
+      }).catch(() => undefined);
+    };
+    const scheduleReload = () => {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        reload();
+      }, 0);
     };
     reload();
-    window.addEventListener('tags-changed', reload);
-    const unsubscribe = subscribeTagDetailsChanges(reload);
+    const unsubscribeDetails = subscribeTagDetailsChanges(scheduleReload);
+    const unsubscribeTags = subscribeTagChanges((target) => {
+      if (!target || (target.driveFileId ? target.driveFileId === driveFileId :
+        target.folder === folderName && (!target.filename || target.filename === fileName))) scheduleReload();
+    });
+    window.addEventListener('tags-changed', scheduleReload);
+    window.addEventListener('focus', scheduleReload);
     return () => {
       cancelled = true;
-      unsubscribe();
-      window.removeEventListener('tags-changed', reload);
+      window.clearTimeout(timer);
+      unsubscribeDetails();
+      unsubscribeTags();
+      window.removeEventListener('tags-changed', scheduleReload);
+      window.removeEventListener('focus', scheduleReload);
     };
   }, [driveFileId, fileName, folderName, sample]);
 
@@ -321,16 +377,20 @@ export default function PdfViewerPage() {
   );
 
   // A sample or a still-uploading PDF has no library row to keep a table of contents against.
-  const outlineStorage = useMemo<PdfOutlineStorage | null>(() => (sample || pendingUpload ? null : {
-    load: () => outlinesApi.getStored(folderName, fileName, driveFileId),
-    initialize: (entries) => outlinesApi.initialize(folderName, fileName, entries, driveFileId, revision),
-    save: (entries, generated) => outlinesApi.save(folderName, fileName, entries, driveFileId, generated, revision),
-    remove: () => outlinesApi.remove(folderName, fileName, driveFileId, revision),
-    subscribeChanges: (listener) => subscribeWindowSyncMessage('book-outline.changed', (payload) => {
-      const book = parseCommentBook(payload);
-      if (book?.folder === folderName && book.filename === fileName && book.driveFileId === (driveFileId ?? undefined)) listener();
-    }),
-  }), [driveFileId, fileName, folderName, pendingUpload, revision, sample]);
+  const outlineStorage = useMemo<PdfOutlineStorage | null>(() => {
+    if (sample || pendingUpload) return null;
+    const origin = createBrowserUuid();
+    const book = { folder: folderName, filename: fileName, driveFileId: driveFileId ?? undefined };
+    return {
+      load: () => outlinesApi.getStored(folderName, fileName, driveFileId),
+      initialize: (entries) => outlinesApi.initialize(folderName, fileName, entries, driveFileId, revision, origin),
+      save: (entries, generated) => outlinesApi.save(folderName, fileName, entries, driveFileId, generated, revision, origin),
+      remove: () => outlinesApi.remove(folderName, fileName, driveFileId, revision, origin),
+      subscribeChanges: (listener) => subscribeBookContentChanges(book, (kind) => {
+        if (kind === 'outline') listener();
+      }, origin),
+    };
+  }, [driveFileId, fileName, folderName, pendingUpload, revision, sample]);
   const outlineLookup = useCallback((isbn?: string, signal?: AbortSignal) => outlinesApi.lookupYes24(folderName, fileName, isbn, signal), [folderName, fileName]);
 
   useEffect(() => {

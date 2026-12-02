@@ -22,6 +22,7 @@ export interface AutomaticTagResult {
 import { countCachedUntaggedBooks, deleteAllCachedTags, deleteCachedFolderTags, deleteCachedTag, listCachedBooksByTag, listCachedTagIndex, listCachedUntaggedBooks, listCachedBookTags, listCachedFolderTags, listCachedTagSummaries, mutateCachedTag, pdfitMetadataScope, restoreCachedTag, updateCachedTagColor } from '../cache/metadataCache.js';
 import { requestWithMetadataOutbox } from '../cache/metadataOutbox.js';
 import { recentTagsForScope } from '../model/recentTags.js';
+import { publishTagChange } from '../model/tagDetailsEvents.js';
 
 async function request<T>(url: string, options?: RequestInit, onModelProgress?: (phase: AiModelProgress) => void): Promise<T> {
   const res = await readAiProgressResponse(await fetch('/api' + url, options), onModelProgress);
@@ -46,7 +47,9 @@ export const tagsApi = {
   delete: async (tag: string) => {
     await deleteCachedTag(tag);
     try {
-      return await mutate<{ ok: boolean }>(`/tags/${encodeURIComponent(tag)}`, { method: 'DELETE' }, `tag:delete:${tag}`);
+      const result = await mutate<{ ok: boolean }>(`/tags/${encodeURIComponent(tag)}`, { method: 'DELETE' }, `tag:delete:${tag}`);
+      publishTagChange();
+      return result;
     } catch (error) {
       await restoreCachedTag(tag).catch(() => undefined);
       throw error;
@@ -55,14 +58,17 @@ export const tagsApi = {
   deleteAll: async () => {
     const result = await mutate<{ ok: boolean }>('/tags', { method: 'DELETE' }, 'tag:delete-all');
     await deleteAllCachedTags();
+    publishTagChange();
     return result;
   },
   updateColor: async (tag: string, color: string, previousColor?: string) => {
     await updateCachedTagColor(tag, color);
     try {
-      return await mutate<{ ok: boolean }>(`/tags/${encodeURIComponent(tag)}/color`, {
+      const result = await mutate<{ ok: boolean }>(`/tags/${encodeURIComponent(tag)}/color`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ color }),
       }, `tag:color:${tag}`);
+      publishTagChange();
+      return result;
     } catch (error) {
       if (previousColor) await updateCachedTagColor(tag, previousColor).catch(() => undefined);
       throw error;
@@ -113,7 +119,10 @@ export const tagsApi = {
       },
       `tag:relation:${folder}:${filename}:${tag}`,
     );
-    if (result.ok) history.record(tag);
+    if (result.ok) {
+      history.record(tag);
+      publishTagChange({ folder, filename, driveFileId: driveFileId ?? undefined });
+    }
     return result;
   },
 
@@ -130,6 +139,7 @@ export const tagsApi = {
     );
     await Promise.all(result.addedTags.map((tag) => mutateCachedTag(folder, filename, tag, false, driveFileId)));
     await Promise.all(result.removedTags.map((tag) => mutateCachedTag(folder, filename, tag, true, driveFileId)));
+    if (result.addedTags.length || result.removedTags.length) publishTagChange({ folder, filename, driveFileId: driveFileId ?? undefined });
     return result;
   },
 
@@ -140,15 +150,21 @@ export const tagsApi = {
       `tag:folder:clear:${folder}`,
     );
     await deleteCachedFolderTags(folder);
+    publishTagChange({ folder });
     return result;
   },
 
   /** PDF에서 태그 제거 */
-  removeTag: async (folder: string, filename: string, tag: string, driveFileId?: string | null) => { await mutateCachedTag(folder, filename, tag, true, driveFileId); return mutate<{ ok: boolean }>(
+  removeTag: async (folder: string, filename: string, tag: string, driveFileId?: string | null) => {
+    await mutateCachedTag(folder, filename, tag, true, driveFileId);
+    const result = await mutate<{ ok: boolean }>(
       `/tags/book/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}/${encodeURIComponent(tag)}${driveFileId ? `?driveFileId=${encodeURIComponent(driveFileId)}` : ''}`,
       { method: 'DELETE' },
       `tag:relation:${folder}:${filename}:${tag}`,
-    ); },
+    );
+    if (result.ok) publishTagChange({ folder, filename, driveFileId: driveFileId ?? undefined });
+    return result;
+  },
 
   /** 네트워크 변경 실패 시 로컬 태그 관계만 원상 복구 */
   restoreCachedRelation: (folder: string, filename: string, tag: string, present: boolean, driveFileId?: string | null) =>

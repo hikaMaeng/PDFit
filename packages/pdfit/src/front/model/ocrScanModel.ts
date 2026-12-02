@@ -16,14 +16,18 @@ class OcrScanModel {
   private version = 0;
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private pagesTimer: ReturnType<typeof setTimeout> | undefined;
   private requestVersion = 0;
+  private refreshingJob = false;
   private currentJob: OcrScanJob | null = null;
   private changePending: 'start' | 'cancel' | null = null;
   private requestFailed = false;
   private savedPages: ReadonlySet<number> | null = null;
   private pagesPending = false;
+  private pagesChanged = false;
   private pagesRequestFailed = false;
   private lastPagesRequest = 0;
+  private pagesViewers = 0;
   private scanStart: { jobId: string; startedAt: number; pages: ReadonlySet<number> } | null = null;
   private workload: ScanWorkload | null = null;
 
@@ -62,7 +66,12 @@ class OcrScanModel {
     }
     return () => {
       this.listeners.delete(listener);
-      if (!this.listeners.size) clearTimeout(this.timer);
+      if (!this.listeners.size) {
+        clearTimeout(this.timer);
+        clearTimeout(this.pagesTimer);
+        this.pagesTimer = undefined;
+        this.pagesChanged = false;
+      }
     };
   };
 
@@ -118,25 +127,26 @@ class OcrScanModel {
     if (this.scanStart) this.updateWorkload(this.pages ?? this.scanStart.pages);
   }
 
-  async refresh() {
-    if (this.pending) return;
+  async refresh(withPages = false) {
+    if (withPages) void this.refreshPages();
+    if (this.pending || this.refreshingJob) return;
     clearTimeout(this.timer);
-    if (Date.now() - this.lastPagesRequest >= IDLE_POLL_MS) void this.refreshPages();
+    if ((this.pagesViewers > 0 || isOcrScanActive(this.job)) && !this.pagesPending
+      && Date.now() - this.lastPagesRequest >= IDLE_POLL_MS) void this.refreshPages();
+    this.refreshingJob = true;
     const request = ++this.requestVersion;
     try {
       const { job } = await getOcrScan(this.book);
       if (request !== this.requestVersion) return;
       const previous = this.job;
-      const checkPages = (job?.scanQueue && !this.workload) || previous?.processedPages !== job?.processedPages;
+      const checkPages = previous?.id !== job?.id || previous?.status !== job?.status || previous?.processedPages !== job?.processedPages;
       if (previous?.id === job?.id && previous?.status === job?.status && previous?.activePages.join() === job?.activePages.join()
         && JSON.stringify(previous?.scanQueue) === JSON.stringify(job?.scanQueue)
         && JSON.stringify(previous?.modelPages) === JSON.stringify(job?.modelPages)
-        && previous?.pageCount === job?.pageCount && previous?.processedPages === job?.processedPages && !this.failed) {
-        if (checkPages) void this.refreshPages();
-        return;
-      }
+        && previous?.pageCount === job?.pageCount && previous?.processedPages === job?.processedPages
+        && previous?.startPage === job?.startPage && previous?.failure === job?.failure && previous?.failedPage === job?.failedPage && !this.failed) return;
       this.setJob(job);
-      if (checkPages) void this.refreshPages();
+      if (checkPages || (job?.scanQueue && !this.workload)) void this.refreshPages();
       this.requestFailed = false;
       this.emit();
     } catch {
@@ -144,20 +154,32 @@ class OcrScanModel {
       this.requestFailed = true;
       this.emit();
     } finally {
-      if (request === this.requestVersion) this.schedule();
+      if (request === this.requestVersion) {
+        this.refreshingJob = false;
+        this.schedule();
+      }
     }
   }
 
   refreshPages = async () => {
-    if (this.pagesPending) return;
+    if (this.pagesPending) {
+      this.pagesChanged = true;
+      return;
+    }
+    clearTimeout(this.pagesTimer);
+    this.pagesTimer = undefined;
     this.pagesPending = true;
     this.lastPagesRequest = Date.now();
     try {
       const { pages } = await listOcrScanPages(this.book);
       const saved = new Set(pages);
       const previous = this.pages;
+      const workload = this.workload;
       this.updateWorkload(saved);
-      if (!this.pagesFailed && previous?.size === saved.size && pages.every((page) => previous.has(page))) return;
+      if (!this.pagesFailed && previous?.size === saved.size && pages.every((page) => previous.has(page))) {
+        if (this.workload !== workload) this.emit();
+        return;
+      }
       this.savedPages = saved;
       this.pagesRequestFailed = false;
       this.emit();
@@ -167,13 +189,34 @@ class OcrScanModel {
       this.emit();
     } finally {
       this.pagesPending = false;
+      if (this.pagesChanged) {
+        this.pagesChanged = false;
+        void this.refreshPages();
+      }
     }
   };
+
+  refreshOnActivity(pagesOnly: boolean) {
+    if (!this.listeners.size) return;
+    const trackPages = this.pagesViewers > 0 || isOcrScanActive(this.job);
+    if (!pagesOnly) {
+      void this.refresh(trackPages);
+    } else if (trackPages && !this.pagesTimer) {
+      this.pagesTimer = setTimeout(() => void this.refreshPages(), ACTIVE_POLL_MS);
+    }
+  }
+
+  watchPages() {
+    this.pagesViewers += 1;
+    void this.refresh(true);
+    return () => { this.pagesViewers -= 1; };
+  }
 
   async change(change: { startPage: number } | { id: string }) {
     if (this.pending) return;
     clearTimeout(this.timer);
     this.requestVersion += 1;
+    this.refreshingJob = false;
     this.changePending = 'id' in change ? 'cancel' : 'start';
     this.requestFailed = false;
     this.emit();
@@ -208,4 +251,8 @@ export function getOcrScanModel(folder: string, filename: string, revision?: str
     models.set(key, model);
   }
   return model;
+}
+
+export function refreshExistingOcrScan({ folder, filename }: OcrScanBook, pagesOnly = false) {
+  models.get(JSON.stringify([folder, filename]))?.refreshOnActivity(pagesOnly);
 }

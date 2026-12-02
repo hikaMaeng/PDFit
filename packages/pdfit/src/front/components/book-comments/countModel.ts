@@ -2,6 +2,7 @@ import {
   BOOK_COMMENTS_PATH, BOOK_COMMENT_COUNTS_LIMIT, BOOK_COMMENT_COUNTS_PATH, parseCommentBook, type CommentBook,
 } from '../../../common/protocol/book-comments/index.js';
 import { publishWindowSyncMessage, subscribeWindowSyncMessage } from '../../model/windowSync.js';
+import { publishBookContentChange } from '../../model/bookContentEvents.js';
 
 const topic = 'book-comments.changed';
 const bookKey = (book: CommentBook) => JSON.stringify([book.folder, book.filename, book.driveFileId]);
@@ -87,6 +88,7 @@ export const bookCommentCountModel = {
   },
 };
 
-export function publishBookCommentChange(book: CommentBook) {
-  publishWindowSyncMessage(topic, book);
+export function publishBookCommentChange(book: CommentBook, countChanged = true, origin?: string) {
+  publishBookContentChange(book, 'comments', origin);
+  if (countChanged) publishWindowSyncMessage(topic, book);
 }

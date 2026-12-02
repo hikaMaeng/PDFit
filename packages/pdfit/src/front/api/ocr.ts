@@ -65,9 +65,9 @@ async function requestPageOcr(url: string, init: RequestInit, onProgress?: (phas
   return response;
 }
 
-export async function getCachedPageText(folder: string, filename: string, pageIndex: number, signal: AbortSignal): Promise<PageOcrResult | null> {
+export async function getCachedPageText(folder: string, filename: string, pageIndex: number, signal: AbortSignal, fileRevision?: string | null): Promise<PageOcrResult | null> {
   const query = new URLSearchParams({ folder, filename, pageIndex: String(pageIndex) });
-  const response = await requestPageOcr(`/api/ocr/page?${query}`, { signal });
+  const response = await requestPageOcr(`/api/ocr/page?${query}`, { signal, headers: pageRevisionHeaders(fileRevision) });
   return response.status === 204 ? null : response.json() as Promise<PageOcrResult>;
 }
 

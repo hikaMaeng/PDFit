@@ -7,6 +7,7 @@ type Point = { x: number; y: number };
 type Options = {
   enabled: boolean;
   controller: PdfGpuViewerController | null;
+  bookmarks: BookmarkRecord[];
   onCaptured?: (capture: PdfGpuCaptureResult) => Promise<BookmarkRecord | void>;
   onSelectionFinished: () => void;
   onUpdated?: (id: string, request: UpdateBookmarkRequest) => Promise<void>;
@@ -31,7 +32,7 @@ async function waitForCaptureDetail(controller: PdfGpuViewerController, timeoutM
 }
 
 /** Owns bookmark capture gestures, notices, editing, and deletion state. */
-export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFinished, onUpdated, onDeleted }: Options) {
+export function usePdfBookmarks({ enabled, controller, bookmarks, onCaptured, onSelectionFinished, onUpdated, onDeleted }: Options) {
   const captureStartRef = useRef<{ start: Point; origin: Point; pointerId: number } | null>(null);
   const capturePreviewRef = useRef<HTMLDivElement>(null);
   const suppressClickRef = useRef(false);
@@ -40,9 +41,16 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
   const [captureBusy, setCaptureBusy] = useState(false);
   const [captureNotice, setCaptureNotice] = useState<{ message: string; error: boolean } | null>(null);
   const [recentId, setRecentId] = useState<string | null>(null);
-  const [editing, setEditing] = useState<BookmarkRecord | null>(null);
-  const [draft, setDraft] = useState<UpdateBookmarkRequest>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [changes, setChanges] = useState<UpdateBookmarkRequest>({});
+  const editing = editingId ? bookmarks.find(({ id }) => id === editingId) ?? null : null;
+  const draft = { borderColor: editing?.borderColor, fillColor: editing?.fillColor,
+    fillOpacity: editing?.fillOpacity, comment: editing?.comment, ...changes };
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (editingId && !editing) setEditingId(null);
+  }, [editing, editingId]);
 
   useEffect(() => () => {
     if (recentTimerRef.current !== null) window.clearTimeout(recentTimerRef.current);
@@ -143,15 +151,17 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
   }, [cancelCapture, controller, enabled, onCaptured, onSelectionFinished, showNotice]);
 
   const openEditor = useCallback((bookmark: BookmarkRecord) => {
-    setEditing(bookmark);
-    setDraft({ borderColor: bookmark.borderColor, fillColor: bookmark.fillColor, fillOpacity: bookmark.fillOpacity, comment: bookmark.comment });
+    setEditingId(bookmark.id);
+    setChanges({});
   }, []);
 
+  const patchDraft = (patch: UpdateBookmarkRequest) => setChanges((current) => ({ ...current, ...patch }));
+  const closeEditor = () => setEditingId(null);
   const saveEditor = useCallback(async () => {
-    if (!editing || !onUpdated) return;
-    await onUpdated(editing.id, draft);
-    setEditing(null);
-  }, [draft, editing, onUpdated]);
+    if (!editing) return;
+    if (onUpdated && Object.keys(changes).length) await onUpdated(editing.id, changes);
+    setEditingId((current) => current === editing.id ? null : current);
+  }, [changes, editing, onUpdated]);
 
   const deleteItem = useCallback(async (id: string) => {
     if (!onDeleted || deletingId) return;
@@ -166,5 +176,5 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
     event.stopPropagation();
   }, []);
 
-  return { capturePreviewRef, captureBusy, captureNotice, recentId, editing, setEditing, draft, setDraft, deletingId, pointerDown, pointerMove, pointerUp, cancelCapture, suppressCaptureClick, openEditor, saveEditor, deleteItem };
+  return { capturePreviewRef, captureBusy, captureNotice, recentId, editing, closeEditor, draft, patchDraft, deletingId, pointerDown, pointerMove, pointerUp, cancelCapture, suppressCaptureClick, openEditor, saveEditor, deleteItem };
 }
