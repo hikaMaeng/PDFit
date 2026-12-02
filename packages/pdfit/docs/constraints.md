@@ -65,6 +65,9 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
   belong to the same landmark. **Move clip list** and **Close** belong to the
   clip list landmark. Panel visibility and position leave the PDF viewport width
   and fit zoom intact.
+* Text boxes expose **Add text** as a pressed-state toggle in **PDF annotation
+  tools**. A selected box exposes the **Text box formatting** group only while
+  the text tool is active. [Text box browser locators](testing.md#text-boxes)
 * Consumer: bookmark preview plus folder/tag `PdfListItem` rows. Invariants: a book key is
   exactly `(folder, filename)`; at most one named viewer is reused for that key; an explicit
   bookmark page is delivered as a message rather than by reloading the existing viewer; and

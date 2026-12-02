@@ -15,7 +15,7 @@ export function AnnotationSelection({ annotation, projection }: Props) {
     { key: 'se', x: rect.x + rect.width, y: rect.y + rect.height },
   ] as const;
   return <g data-testid="annotation-selection">
-    <rect x={rect.x} y={rect.y} width={Math.max(rect.width, 1)} height={Math.max(rect.height, 1)} fill="none" stroke="#3b82f6" strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />
+    <rect x={rect.x} y={rect.y} width={Math.max(rect.width, 1)} height={Math.max(rect.height, 1)} fill="none" stroke="#3b82f6" strokeDasharray="5 3" pointerEvents="none" vectorEffect="non-scaling-stroke" />
     {handles.map((handle) => <rect key={handle.key} data-testid={`annotation-resize-${handle.key}`} data-annotation-id={annotation.id} data-resize-handle={handle.key} x={handle.x - 5} y={handle.y - 5} width="10" height="10" fill="#fff" stroke="#2563eb" style={{ pointerEvents: 'all', cursor: `${handle.key}-resize` }} />)}
   </g>;
 }

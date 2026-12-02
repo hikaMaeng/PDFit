@@ -10,6 +10,12 @@ The `url` already passed to `PdfGpuViewer` is the document identifier. Local fil
 
 PostgreSQL table `annotations` stores UUID, document ID, zero-based page index, type, JSONB geometry, JSONB style, and timestamps. PDF bytes are never updated.
 
+[Text boxes][render-text] use `style.color` and `style.opacity` for text. They
+render `style.fillColor` only when `style.fillOpacity` is present. Existing text
+records without `fillOpacity` keep their transparent background.
+
+[render-text]: ../src/front/components/PdfGpuViewer/AnnotationShape.tsx#L33
+
 ## Save flow
 
 Create, update, and delete operations update the local history first, then persist only the changed IDs. The toolbar exposes loading, saving, saved, and failed states. Failed operations remain eligible for retry and the existing metadata outbox can replay queued writes after connectivity returns.

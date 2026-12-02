@@ -4,10 +4,17 @@ import { resolveMetadataStore, type MetadataStoreResolver } from '../../routes/m
 import { sendPageRevisionError } from '../../pdf-page-edit/metadata.js';
 
 const TYPES = new Set(['highlight', 'text', 'ink', 'rectangle', 'circle', 'line', 'arrow']);
+function validOpacity(value: number): boolean {
+  return Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
 function validStyle(style: unknown): style is AnnotationStyle {
   if (!style || typeof style !== 'object') return false;
   const value = style as AnnotationStyle;
-  return /^#[0-9a-f]{6}$/i.test(value.color) && Number.isFinite(value.opacity) && value.opacity >= 0 && value.opacity <= 1 && Number.isFinite(value.strokeWidth) && value.strokeWidth > 0 && (value.fillColor == null || /^#[0-9a-f]{6}$/i.test(value.fillColor));
+  return /^#[0-9a-f]{6}$/i.test(value.color) && validOpacity(value.opacity)
+    && Number.isFinite(value.strokeWidth) && value.strokeWidth > 0
+    && (value.fillColor == null || /^#[0-9a-f]{6}$/i.test(value.fillColor))
+    && (value.fillOpacity === undefined || validOpacity(value.fillOpacity));
 }
 function finiteGeometry(value: unknown): boolean {
   if (typeof value === 'number') return Number.isFinite(value);

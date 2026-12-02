@@ -89,7 +89,7 @@ try {
   const textBeforeCount = await page.getByTestId('annotation-text').count();
   const textResponsePromise = waitForCreate();
   await page.mouse.click(shellBox.x + shellBox.width * 0.15, shellBox.y + shellBox.height * 0.75);
-  const editor = page.getByLabel('annotation text editor');
+  const editor = page.getByTestId('annotation-text-editor').getByRole('textbox');
   await editor.waitFor();
   await editor.fill('PDFit 텍스트 주석 브라우저 검증');
   await editor.press('Tab');

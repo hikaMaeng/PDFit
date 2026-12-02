@@ -101,6 +101,17 @@ const railButtonSx = {
   },
 };
 
+const textToolSx = {
+  ...railButtonSx,
+  boxShadow: 'inset 0 0 0 1px',
+  '&.Mui-selected': {
+    bgcolor: '#2563eb',
+    color: '#fff',
+    boxShadow: 'inset 0 0 0 2px #93c5fd',
+    '&:hover': { bgcolor: '#1d4ed8' },
+  },
+} as const;
+
 function RailCaption({ children }: { children: string }) {
   return <Box component="span" sx={{ maxWidth: '100%', fontSize: '0.625rem', lineHeight: 1.1, fontWeight: 500, textAlign: 'center', textTransform: 'none', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{children}</Box>;
 }
@@ -197,7 +208,7 @@ export function AnnotationControls(props: Props) {
             aria-expanded={value === 'bookmark' ? clipPanelOpen : undefined}
             aria-controls={value === 'bookmark' && clipPanelOpen ? clipPanelId : undefined}
             onClick={() => onToolChange(value)}
-            sx={railButtonSx}
+            sx={value === 'text' ? textToolSx : railButtonSx}
           >
             <ToolIcon />
             <RailCaption>{t(caption)}</RailCaption>

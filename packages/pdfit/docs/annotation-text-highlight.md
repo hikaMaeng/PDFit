@@ -1,4 +1,4 @@
-# Text selection and highlights
+# Text selection, highlights, and text boxes
 
 The viewer shares the left toolbar's `select` state with the annotation
 tools. In that state, a [`DocumentTextLayer`][layer] lets the browser select
@@ -28,6 +28,22 @@ Highlights saved by the palette use the dragged area's existing vector
 geometry. A future text-based highlight would need to convert the selection
 ranges to PDF rectangles and store the multiple rectangles as one annotation.
 
+## Text boxes
+
+Turn on **Text** in the left toolbar, then click the page to add a box. Click
+outside the editor or press Ctrl+Enter (Command+Enter on macOS) to save.
+With **Text** on, drag an existing box to move it, drag a corner to resize it,
+or double-click to edit its text. Press **Text** again to turn off editing.
+
+Select a box to open its toolbar at the lower-right corner. The arrows change
+the font size by one point. The font and background palettes each have an
+opacity slider. Choose **Transparent** in the background palette to clear the
+fill. The trash button deletes the box. Use **Undo** in the left toolbar to
+restore it. [Text box gestures][text-tool] and the [formatting toolbar][text-toolbar]
+share the [annotation save flow](annotation-persistence.md#save-flow).
+
+[text-tool]: ../src/front/components/PdfGpuViewer/AnnotationLayer.tsx#L130
+[text-toolbar]: ../src/front/components/PdfGpuViewer/AnnotationTextToolbar.tsx#L29
 [layer]: ../src/front/components/PdfGpuViewer/DocumentTextLayer.tsx
 [source]: ../src/front/viewer/text-selection/pageTextSource.ts
 [model]: ../src/front/viewer/text-selection/pageTextModel.ts

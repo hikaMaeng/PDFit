@@ -1,3 +1,4 @@
+import { alpha } from '@mui/material/styles';
 import type { Annotation, AnnotationTool } from '../../../common/protocol/annotations/index.js';
 import type { AnnotationPageProjection } from '../../annotation/coordinates.js';
 import { pagePointToLayerPoint, pageRectToLayerRect } from '../../annotation/coordinates.js';
@@ -6,11 +7,10 @@ type Props = {
   annotation: Annotation;
   projection: AnnotationPageProjection;
   tool: AnnotationTool;
-  onEditText: (annotation: Extract<Annotation, { type: 'text' }>) => void;
 };
 
 /** Renders one persisted annotation in projected viewer coordinates. */
-export function AnnotationShape({ annotation, projection, tool, onEditText }: Props) {
+export function AnnotationShape({ annotation, projection, tool }: Props) {
   const common = {
     'data-annotation-id': annotation.id,
     stroke: annotation.style.color,
@@ -31,8 +31,10 @@ export function AnnotationShape({ annotation, projection, tool, onEditText }: Pr
   }
   if (annotation.type === 'text') {
     const rect = pageRectToLayerRect(projection, annotation.geometry);
-    return <foreignObject data-testid="annotation-text" data-annotation-id={annotation.id} x={rect.x} y={rect.y} width={Math.max(rect.width, 1)} height={Math.max(rect.height, 1)} style={{ pointerEvents: tool === 'select' ? 'all' : 'none', overflow: 'visible' }} onDoubleClick={(event) => { if (tool !== 'select') return; event.stopPropagation(); onEditText(annotation); }}>
-      <div style={{ width: '100%', height: '100%', color: annotation.style.color, opacity: annotation.style.opacity, fontSize: `${annotation.geometry.fontSize * projection.scaleY}px`, lineHeight: 1.25, whiteSpace: 'pre-wrap', overflow: 'hidden', overflowWrap: 'anywhere' }}>{annotation.geometry.text}</div>
+    const { color, opacity, fillColor, fillOpacity } = annotation.style;
+    // Older text records may have a shape fill color that was never rendered. See docs/annotation-persistence.md#storage.
+    return <foreignObject data-testid="annotation-text" data-annotation-id={annotation.id} x={rect.x} y={rect.y} width={Math.max(rect.width, 1)} height={Math.max(rect.height, 1)} style={{ pointerEvents: tool === 'text' ? 'all' : 'none', cursor: tool === 'text' ? 'move' : undefined }}>
+      <div style={{ width: '100%', height: '100%', color: alpha(color, opacity), backgroundColor: fillColor && fillOpacity !== undefined ? alpha(fillColor, fillOpacity) : undefined, fontSize: `${annotation.geometry.fontSize * projection.scaleY}px`, lineHeight: 1.25, whiteSpace: 'pre-wrap', overflow: 'hidden', overflowWrap: 'anywhere' }}>{annotation.geometry.text}</div>
     </foreignObject>;
   }
   if (annotation.type === 'ink') {

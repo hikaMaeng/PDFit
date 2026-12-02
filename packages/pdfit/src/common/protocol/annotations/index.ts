@@ -16,6 +16,7 @@ export type AnnotationStyle = {
   opacity: number;
   strokeWidth: number;
   fillColor: string | null;
+  fillOpacity?: number;
 };
 
 type AnnotationBase<TType extends AnnotationType, TGeometry> = {

@@ -1,6 +1,8 @@
 import type { Annotation, AnnotationPoint, AnnotationRect, AnnotationStyle, AnnotationTool } from '../../common/protocol/annotations/index.js';
 
 export const DEFAULT_ANNOTATION_STYLE: AnnotationStyle = { color: '#ef4444', opacity: 0.25, strokeWidth: 3, fillColor: null };
+export const DEFAULT_TEXT_STYLE: AnnotationStyle = { color: '#171717', opacity: 1, strokeWidth: 1, fillColor: null };
+export const DEFAULT_TEXT_SIZE = 16;
 
 /** Returns a normalized rectangle between two PDF page points. */
 export function rectFromPoints(start: AnnotationPoint, end: AnnotationPoint): AnnotationRect {
@@ -52,8 +54,8 @@ export function createTextAnnotation(input: { id: string; documentId: string; pa
     documentId: input.documentId,
     pageIndex: input.pageIndex,
     type: 'text',
-    geometry: { x: input.point.x, y: input.point.y, width: input.width ?? 180, height: input.height ?? 72, text, fontSize: input.fontSize ?? 16 },
-    style: input.style ?? DEFAULT_ANNOTATION_STYLE,
+    geometry: { x: input.point.x, y: input.point.y, width: input.width ?? 180, height: input.height ?? 72, text, fontSize: input.fontSize ?? DEFAULT_TEXT_SIZE },
+    style: input.style ?? DEFAULT_TEXT_STYLE,
     createdAt: timestamp,
     updatedAt: timestamp,
   };

@@ -199,3 +199,11 @@ Title-based automatic tagging is covered by `npm run test:ai-tags`. The suite ve
 ## Viewer Bot
 
 See the [Bot browser contract and fixture coverage](book-bot.md#verification).
+
+## Text boxes
+
+Find **Add text** in the annotation palette and **Text box formatting** beside
+the selected box. Use the named **Font color** and **Background color** dialogs
+and their **Opacity (%)** sliders. Use `annotation-text` for the persisted box
+and `annotation-resize-se` for the lower-right handle.
+[Browser scenario](../../../apps/pdfit/tests/plans/annotation-text-formatting-20261202.md)
