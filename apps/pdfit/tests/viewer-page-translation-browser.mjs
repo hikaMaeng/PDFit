@@ -48,6 +48,12 @@ const model = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const payload = JSON.parse(Buffer.concat(chunks).toString());
+  if (payload.messages?.length < 2) {
+    res.writeHead(200, { 'Content-Type': payload.stream ? 'text/event-stream' : 'application/json' });
+    res.end(payload.stream ? frame('ready', 'stop') + 'data: [DONE]\n\n'
+      : JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ready' }, finish_reason: 'stop' }] }));
+    return;
+  }
   modelRequests.push(payload);
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   if (fail) { res.end(frame('Incomplete replacement')); return; }

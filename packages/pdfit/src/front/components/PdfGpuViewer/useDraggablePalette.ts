@@ -18,6 +18,7 @@ function savedPosition(storageKey: string, initialPosition: PalettePosition): Pa
 
 /** Keeps a floating viewer palette draggable, keyboard-movable, and inside its parent. */
 export function useDraggablePalette(storageKey: string, initialPosition = DEFAULT_POSITION) {
+  const { x: initialX, y: initialY } = initialPosition;
   const paletteRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<DragStart | null>(null);
   const dragPositionRef = useRef<PalettePosition | null>(null);
@@ -42,7 +43,7 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
   useEffect(() => {
     const reload = () => {
       if (dragStartRef.current) return;
-      preferred.current = savedPosition(storageKey, initialPosition);
+      preferred.current = savedPosition(storageKey, { x: initialX, y: initialY });
       const next = clamp(preferred.current);
       setPosition((current) => current.x === next.x && current.y === next.y ? current : next);
     };
@@ -53,7 +54,7 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('pageshow', reload);
     };
-  }, [clamp, initialPosition, storageKey]);
+  }, [clamp, initialX, initialY, storageKey]);
 
   useLayoutEffect(() => {
     const keepInBounds = () => setPosition((current) => {

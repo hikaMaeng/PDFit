@@ -159,7 +159,7 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, onRefresh, onClo
   return <Dialog open onClose={onClose} aria-labelledby={title} PaperProps={{ id, ref: paperRef, sx: {
     width: 272, maxWidth: 'calc(100% - 32px)', maxHeight: 'min(316px, calc(100% - 32px))', m: 2,
   } }}>
-    <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, px: 2, py: 1.25, fontSize: '1rem' }}>
+    <DialogTitle id={`${title}-header`} {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, px: 2, py: 1.25, fontSize: '1rem' }}>
       <span id={title}>{t(scanKeys.activePages)}</span>
       <ViewerPopupRefreshButton onRefresh={onRefresh} />
     </DialogTitle>
