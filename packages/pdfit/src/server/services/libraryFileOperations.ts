@@ -6,6 +6,7 @@ import type { CoverOverrideRecord, CoverOverrideStore } from '../covers/coverOve
 import { INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
 import type { TaskScheduler } from '../tasks/taskScheduler.js';
 import { sanitizeName, UPLOAD_STAGING_PREFIX } from './filesystem.js';
+import { isFolderOrChild, isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
 import { LibraryOfflineError } from './libraryVolume.js';
 import type { FilesystemService } from './types.js';
 import type { WatcherController } from './watcher.js';
@@ -22,13 +23,19 @@ const fold = (value: string) => value.normalize('NFC').toLowerCase();
 const coverKey = ({ folder, filename }: LibraryFileRef) => `${folder}\u0000${filename}`;
 
 function validPath({ folder, filename }: LibraryFileRef): boolean {
-  return Boolean(folder) && folder !== '.' && folder !== '..' && folder === sanitizeName(folder)
+  return isLibraryFolderPath(folder)
     && filename === sanitizeName(filename) && /\.pdf$/i.test(filename) && !/[\\\u0000]/.test(folder + filename);
 }
 
 export function overlaps(left: Reservation, right: Reservation): boolean {
-  return fold(left.folder) === fold(right.folder)
-    && (left.filename === undefined || right.filename === undefined || fold(left.filename) === fold(right.filename));
+  const leftFolder = fold(left.folder);
+  const rightFolder = fold(right.folder);
+  if (left.filename === undefined && right.filename === undefined) {
+    return isFolderOrChild(rightFolder, leftFolder) || isFolderOrChild(leftFolder, rightFolder);
+  }
+  if (left.filename === undefined) return isFolderOrChild(rightFolder, leftFolder);
+  if (right.filename === undefined) return isFolderOrChild(leftFolder, rightFolder);
+  return leftFolder === rightFolder && fold(left.filename) === fold(right.filename);
 }
 
 export function touches(operation: LibraryFileOperation, ref: Reservation): boolean {

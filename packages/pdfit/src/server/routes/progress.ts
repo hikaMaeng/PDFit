@@ -17,7 +17,7 @@ export function createProgressRouter(metadataStoreResolver: MetadataStoreResolve
   router.get('/:folder/:filename', async (req: Request, res: Response) => {
     try {
       const metadataStore = await resolveMetadataStore(metadataStoreResolver, req);
-      const folder = sanitizeName(req.params.folder);
+      const folder = req.params.folder;
       const filename = sanitizeName(req.params.filename);
       res.json({ page: (await metadataStore.getProgress(folder, filename, driveFileId(req))) ?? 1 });
     } catch (error) {
@@ -34,7 +34,7 @@ export function createProgressRouter(metadataStoreResolver: MetadataStoreResolve
 
     try {
       const metadataStore = await resolveMetadataStore(metadataStoreResolver, req);
-      const folder = sanitizeName(req.params.folder);
+      const folder = req.params.folder;
       const filename = sanitizeName(req.params.filename);
       await metadataStore.setProgress(folder, filename, page, driveFileId(req));
       res.json({ ok: true });

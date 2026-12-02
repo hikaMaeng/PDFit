@@ -2,13 +2,14 @@ import { Router, type Request, type Response } from 'express';
 import type { OcrService } from '../ocr/ocrService.js';
 import { createAiProgressResponse } from '../services/aiProgressResponse.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
+import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 
 function scanBook(input: Record<string, unknown>) {
   const { folder, filename } = input;
-  if (typeof folder !== 'string' || folder === '.' || folder === '..' || /[/\\\0]/.test(folder)
+  if (!isLibraryFolderPath(folder)
     || typeof filename !== 'string' || filename.length > 500 || /[/\\\0]/.test(filename)
     || !filename.toLowerCase().endsWith('.pdf')) return null;
   return { folder, filename };

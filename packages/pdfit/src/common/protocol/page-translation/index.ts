@@ -1,4 +1,5 @@
 import { parseCommentBook } from '../book-comments/index.js';
+import { isLibraryFolderPath } from '../library-folder/index.js';
 
 export const PAGE_TRANSLATION_PATH = '/api/page-translation';
 export const PAGE_TRANSLATION_LANGUAGES_PATH = '/languages';
@@ -37,8 +38,7 @@ export function isTranslationLanguage(value: unknown): value is TranslationLangu
 export function parseTranslationBook(value: unknown): TranslationBook | null {
   const book = parseCommentBook(value);
   return book && !book.driveFileId && book.folder.length <= 1024 && book.filename.length <= 1024 &&
-    book.folder !== '.' && book.folder !== '..' &&
-    !/[/\\]/.test(book.folder + book.filename) && /\.pdf$/i.test(book.filename)
+    isLibraryFolderPath(book.folder) && !/[/\\]/.test(book.filename) && /\.pdf$/i.test(book.filename)
     ? { folder: book.folder, filename: book.filename } : null;
 }
 

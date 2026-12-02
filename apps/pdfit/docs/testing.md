@@ -11,6 +11,8 @@ Run:
 
 Current viewer checks use Chrome with WebGPU. Browser scripts that check PDF.js or the Canvas 2D fallback apply to their original release builds.
 
+[Local subfolders](../tests/plans/local-subfolders-20261202.md) checks sidebar indentation, parent and child navigation, index depth, and book metadata after a folder rename in Free.
+
 [Viewer canvas movement](../tests/plans/viewer-canvas-move-20261202.md) checks the Korean **이동** toolbar label, mouse drag, page-edge alignment, reset, and text selection after moving the canvas.
 
 [Viewer background](../tests/plans/viewer-background-20261127.md) compares rendered pixels around and between pages, checks the palette and browser persistence, and verifies opaque paper corners with Deskew enabled.

@@ -5,6 +5,7 @@ import { UPLOAD_STAGING_PREFIX } from './filesystem.js';
 import { createLibraryVolumeGuard, type LibraryVolumeGuard } from './libraryVolume.js';
 import type { PdfFileCache } from './pdfFileCache.js';
 import { touches } from './libraryFileOperations.js';
+import { isLibraryFolderPath, parentLibraryFolder } from '../../common/protocol/library-folder/index.js';
 import type { BookRecord, MetadataStore } from '../../shared/index.js';
 
 export interface WatcherController {
@@ -125,10 +126,14 @@ export function createWatcher(options: {
   }
 
   async function handleChange(dir: string, name: string): Promise<void> {
-    const isRoot = dir === booksRoot;
-    const isPdf = name.toLowerCase().endsWith('.pdf');
-    if (!isRoot && !isPdf) return;
+    const relative = path.relative(booksRoot, dir).split(path.sep).join('/');
+    const folder = relative || rootFolderName;
+    const child = relative ? `${relative}/${name}` : name;
+    const canContainFolder = isLibraryFolderPath(child) && child !== rootFolderName;
     const fullPath = path.join(dir, name);
+    const watchedFolder = dirWatchers.has(fullPath);
+    const isPdf = !watchedFolder && name.toLowerCase().endsWith('.pdf');
+    if (!canContainFolder && !isPdf) return;
     // A volume that cannot answer is not evidence that the file is gone: change events
     // from a flapping mount must never purge database rows.
     if (volume.isOffline()) return;
@@ -136,9 +141,10 @@ export function createWatcher(options: {
     if (volume.isOffline()) return;
 
     if (entry) {
-      if (isRoot && entry.isDirectory()) {
+      if (canContainFolder && entry.isDirectory()) {
         watchDir(fullPath);
         bus.emit('change', 'folders-changed');
+        scheduleRefresh();
       }
       return;
     }
@@ -147,16 +153,17 @@ export function createWatcher(options: {
       // A file can be replaced by a completed upload while this event waits.
       if (volume.isOffline() || await stat(fullPath) || volume.isOffline()) return false;
       return mutateIndex(async () => {
-        const folder = isRoot ? rootFolderName : path.basename(dir);
-        const ref = isPdf ? { folder, filename: name } : { folder: name };
+        const ref = isPdf ? { folder, filename: name } : { folder: child };
         if ((await metadataStore.libraryFileOperations?.list())?.some((operation) => touches(operation, ref))) return false;
         if (isPdf) {
           await pdfCache?.invalidate(fullPath);
           await metadataStore.purgeFile(folder, name);
         } else {
           await pdfCache?.invalidateFolder(fullPath);
-          closeWatcher(fullPath);
-          await metadataStore.purgeFolder(name);
+          for (const watched of dirWatchers.keys()) {
+            if (watched === fullPath || watched.startsWith(fullPath + path.sep)) closeWatcher(watched);
+          }
+          await metadataStore.purgeFolder(child);
         }
         await metadataStore.purgeOrphanTags();
         return true;
@@ -196,14 +203,20 @@ export function createWatcher(options: {
       }
     };
     await collect(rootFolderName, booksRoot, rootEntries);
-    for (const entry of rootEntries) {
-      if (!entry.isDirectory()) continue;
-      const dir = path.join(booksRoot, entry.name);
-      let entries: fs.Dirent[];
-      try { entries = await readDir(dir); }
-      catch (error) { if (isMissing(error)) continue; throw error; }
-      await collect(entry.name, dir, entries);
-    }
+    const collectFolders = async (entries: fs.Dirent[], parent?: string) => {
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const folder = parent ? `${parent}/${entry.name}` : entry.name;
+        if (folder === rootFolderName || !isLibraryFolderPath(folder)) continue;
+        const dir = options.resolveFolderPath(folder);
+        let children: fs.Dirent[];
+        try { children = await readDir(dir); }
+        catch (error) { if (isMissing(error)) continue; throw error; }
+        await collect(folder, dir, children);
+        if (!parentLibraryFolder(folder)) await collectFolders(children, folder);
+      }
+    };
+    await collectFolders(rootEntries);
     signal.throwIfAborted();
     return books;
   }

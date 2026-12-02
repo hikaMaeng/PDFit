@@ -1,12 +1,5 @@
-export interface FolderInfo {
-  name: string;
-  pdfCount: number;
-  createdAt: string;
-  isRoot: boolean;
-  color: string;
-  driveFolderId?: string;
-  parentFolderId?: string;
-}
+import type { FolderInfo } from '../../common/protocol/library-folder/index.js';
+export type { FolderInfo } from '../../common/protocol/library-folder/index.js';
 
 export interface PdfInfo {
   name: string;

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { isFolderOrChild } from '../../common/protocol/library-folder/index.js';
 import type { PdfPageEditChange, PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import { UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
@@ -78,7 +79,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     },
     async readyFolder(folder: string) {
       for (const { book } of await journal.list()) {
-        if (book.folder === folder) await serial(book, () => recover(book));
+        if (isFolderOrChild(book.folder, folder)) await serial(book, () => recover(book));
       }
     },
     async sweep() {

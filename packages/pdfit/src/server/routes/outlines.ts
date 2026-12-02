@@ -45,7 +45,7 @@ export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolve
     try {
       const store = await resolveMetadataStore(metadataStoreResolver, req);
       if (!store.getBookOutline) { res.status(501).json({ error: 'Stored outlines are not supported.' }); return; }
-      const entries = await store.getBookOutline(sanitizeName(req.params.folder), sanitizeName(req.params.filename), driveFileId(req));
+      const entries = await store.getBookOutline(req.params.folder, sanitizeName(req.params.filename), driveFileId(req));
       if (entries === null) { res.status(404).json({ error: 'No stored outline.' }); return; }
       const payload: BookOutlinePayload = { entries };
       res.set('Cache-Control', 'no-store').json(payload);
@@ -59,7 +59,7 @@ export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolve
     if (!entries) { res.status(400).json({ error: 'Invalid outline.' }); return; }
     try {
       const store = await resolveMetadataStore(metadataStoreResolver, req);
-      const folder = sanitizeName(req.params.folder);
+      const folder = req.params.folder;
       const filename = sanitizeName(req.params.filename);
       const id = driveFileId(req);
       if (req.get('If-None-Match') === '*') {
@@ -80,7 +80,7 @@ export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolve
     try {
       const store = await resolveMetadataStore(metadataStoreResolver, req);
       if (!store.setBookOutline) { res.status(501).json({ error: 'Stored outlines are not supported.' }); return; }
-      await store.setBookOutline(sanitizeName(req.params.folder), sanitizeName(req.params.filename), [], driveFileId(req));
+      await store.setBookOutline(req.params.folder, sanitizeName(req.params.filename), [], driveFileId(req));
       res.sendStatus(204);
     } catch (error) {
       if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });

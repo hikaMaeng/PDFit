@@ -17,7 +17,7 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
   router.get('/:folder/:filename', async (req: Request, res: Response) => {
     try {
       const metadataStore = await resolveMetadataStore(metadataStoreResolver, req);
-      const folder = sanitizeName(req.params.folder);
+      const folder = req.params.folder;
       const filename = sanitizeName(req.params.filename);
       res.json(await metadataStore.getViewerState(folder, filename, driveFileId(req)));
     } catch (error) {
@@ -51,7 +51,7 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
 
     try {
       const metadataStore = await resolveMetadataStore(metadataStoreResolver, req);
-      const folder = sanitizeName(req.params.folder);
+      const folder = req.params.folder;
       const filename = sanitizeName(req.params.filename);
       await metadataStore.setViewerState(folder, filename, {
         page,

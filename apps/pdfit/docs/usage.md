@@ -6,6 +6,12 @@ npm run deploy:standalone
 npm run verify:pdfit
 ```
 
+## Local library folders
+
+In the local, USB, or SMB library, use **Create folder** in the sidebar to add a top-level folder. Open that folder and use **Create folder** in its header to add a subfolder. The subfolder appears under its parent in the sidebar and in the parent's folder list. Open it from either place. Select the parent's name in the subfolder header to go back.
+
+PDFit indexes PDFs in the library root, in top-level folders, and one level below them. Each folder's document count includes the PDFs stored directly in that folder. [Folder API](api.md#server-routes)
+
 ## Google Drive folders
 
 Choose **Add Drive** beside **Create folder**, then select **Connect Google account**.

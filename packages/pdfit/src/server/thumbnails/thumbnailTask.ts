@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isLibraryFolderPath, parentLibraryFolder } from '../../common/protocol/library-folder/index.js';
 import { createLibraryVolumeGuard, type LibraryVolumeGuard } from '../services/libraryVolume.js';
 import { INTERACTIVE_TASK_PRIORITY, type TaskEnvelope, type TaskOutcome } from '../tasks/taskProtocol.js';
 import type { PeriodicTaskDefinition, PlannedTask, TaskSubmitOutcome } from '../tasks/taskScheduler.js';
@@ -91,8 +92,8 @@ export function createThumbnailService(options: {
 
   function folderPath(folder: string): string | null {
     if (folder === rootFolderName) return booksRoot;
-    if (!isPlainName(folder)) return null;
-    return path.join(booksRoot, folder);
+    if (!isLibraryFolderPath(folder)) return null;
+    return path.join(booksRoot, ...folder.split('/'));
   }
 
   function planned(source: LibrarySource, priority?: number): PlannedTask<ThumbnailPlanPayload> {
@@ -115,22 +116,22 @@ export function createThumbnailService(options: {
   async function listLibrary(): Promise<{ sources: LibrarySource[]; complete: boolean }> {
     let complete = true;
     const candidates: Array<{ folder: string; filename: string; sourcePath: string }> = [];
-    const rootEntries = await volume.run(() => fs.readdir(booksRoot, { withFileTypes: true }));
-    for (const entry of rootEntries) {
-      if (entry.isFile() && isPdfName(entry.name)) candidates.push({ folder: rootFolderName, filename: entry.name, sourcePath: path.join(booksRoot, entry.name) });
-    }
-    for (const entry of rootEntries) {
-      if (!entry.isDirectory()) continue;
-      const directory = path.join(booksRoot, entry.name);
-      try {
-        for (const child of await volume.run(() => fs.readdir(directory, { withFileTypes: true }))) {
-          if (child.isFile() && isPdfName(child.name)) candidates.push({ folder: entry.name, filename: child.name, sourcePath: path.join(directory, child.name) });
+    async function collect(directory: string, folder?: string): Promise<void> {
+      const entries = await volume.run(() => fs.readdir(directory, { withFileTypes: true }));
+      for (const entry of entries) {
+        const sourcePath = path.join(directory, entry.name);
+        if (entry.isFile() && isPdfName(entry.name)) candidates.push({ folder: folder ?? rootFolderName, filename: entry.name, sourcePath });
+        if (!entry.isDirectory() || (folder && parentLibraryFolder(folder))) continue;
+        const child = folder ? `${folder}/${entry.name}` : entry.name;
+        if (child === rootFolderName || !isLibraryFolderPath(child)) continue;
+        try { await collect(sourcePath, child); }
+        catch (error) {
+          complete = false;
+          log(`thumbnail plan: cannot read folder ${child}: ${error instanceof Error ? error.message : String(error)}`);
         }
-      } catch (error) {
-        complete = false;
-        log(`thumbnail plan: cannot read folder ${entry.name}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    await collect(booksRoot);
 
     const sources: LibrarySource[] = [];
     let next = 0;

@@ -1,18 +1,10 @@
 import { uiText } from '../i18n/uiText.js';
 import { pdfitMessage } from '../i18n/messages.js';
-import { normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
+import { normalizeNewFolderName, type CreateLibraryFolderRequest, type FolderInfo } from '../../common/protocol/library-folder/index.js';
 import { createBrowserUuid } from '../browserUuid.js';
 import { pdfitLanguagePreferenceModel } from '../model/languagePreference.js';
 import type { RecentBookRecord } from '../../shared/index.js';
-export interface FolderInfo {
-  name: string;
-  pdfCount: number;
-  createdAt: string;
-  isRoot: boolean;
-  color: string;
-  driveFolderId?: string;
-  parentFolderId?: string;
-}
+export type { FolderInfo } from '../../common/protocol/library-folder/index.js';
 
 export interface PdfInfo extends Partial<import('../../common/protocol/bookmarks/index.js').BookClipCount> {
   name: string;
@@ -158,15 +150,16 @@ function retryMutation(action: () => Promise<unknown>): void {
   void action().catch(() => undefined);
 }
 
-async function createFolderOptimistically(input: string): Promise<FolderInfo> {
+async function createFolderOptimistically(input: string, parent?: string): Promise<FolderInfo> {
   const name = normalizeNewFolderName(input);
   if (!name) throw new Error(pdfitMessage(pdfitLanguagePreferenceModel.language, 'folderNameInvalid'));
   const create = () => request<FolderInfo>('/folders', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parent } satisfies CreateLibraryFolderRequest),
   });
   // The local runtime has no hydrated Drive metadata cache. In that mode the
   // server response is the source of truth, so navigation must wait until the
   // filesystem mutation succeeds. See docs/architecture.md.
+  if (parent !== undefined) return create();
   const folders = await listCachedFolders();
   if (!folders) return create();
   if (folders.some((folder) => folder.name === name)) throw new Error(uiText('이미 사용 중인 폴더 이름입니다.'));

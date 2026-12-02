@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import multer from 'multer';
 import { Router, type Request, type Response } from 'express';
 import { DestinationFileExistsError, sanitizeName, UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
-import { normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
+import { isFolderOrChild, isLibraryFolderPath, normalizeNewFolderName, parentLibraryFolder, type FolderInfo } from '../../common/protocol/library-folder/index.js';
 import { FILE_RENAME_PATH, parseRenamePdfRequest } from '../../common/protocol/file-rename/index.js';
 import { LibraryOfflineError } from '../services/libraryVolume.js';
 import { LibraryFileOperationError, type LibraryFileOperations } from '../services/libraryFileOperations.js';
@@ -37,8 +37,7 @@ function createUpload(
   return multer({
     storage: multer.diskStorage({
       destination: (req, _file, callback) => {
-        const folder = sanitizeName(getFolderName(req as ReqWithParams));
-        callback(null, filesystem.getFolderPath(folder));
+        callback(null, filesystem.getFolderPath(getFolderName(req as ReqWithParams)));
       },
       filename: (_req, _file, callback) => callback(null, `${UPLOAD_STAGING_PREFIX}${randomUUID()}.part`),
     }),
@@ -92,12 +91,16 @@ export function createFoldersRouter(
   pdfCache?: PdfFileCache,
 ): Router {
   const router = Router();
+  router.param('name', (_req, res, next, name: string) => {
+    if (!isLibraryFolderPath(name)) { res.status(400).json({ error: 'Invalid folder path.' }); return; }
+    next();
+  });
   const upload = createUpload(filesystem, (req) => req.params.name, maxUploadBytes);
   const mutateFiles = metadataMutation?.mutateFiles ?? (<T>(operation: () => Promise<T>) => operation());
   const withPaths = fileOperations?.withPaths ?? (<T>(_refs: Array<{ folder: string; filename?: string }>, operation: () => Promise<T>) => operation());
 
   // Folder names last seen on disk. Key: folder name; scope: this router (one library root);
-  // bound: the number of directories directly under the root; replaced wholesale on every
+  // bound: the number of directories in the first two levels; replaced on every
   // successful read and kept as is while the volume is unreachable.
   let diskFolders = new Set<string>();
   let diskFolderChanges: Map<string, boolean> | undefined;
@@ -120,10 +123,14 @@ export function createFoldersRouter(
     // holds at most one worker thread instead of one per attempt.
     const read = filesystem.listChildFolderNames();
     read.then((names) => {
+      const previous = diskFolders;
       diskFolders = new Set(names);
       for (const [name, present] of changes) {
         if (present) diskFolders.add(name);
         else diskFolders.delete(name);
+      }
+      if (previous.size !== diskFolders.size || [...diskFolders].some((name) => !previous.has(name))) {
+        notifyChange?.('folders-changed');
       }
     }, () => { /* volume unreachable: keep the last known list */ })
       .finally(() => { diskFolderChanges = undefined; });
@@ -180,7 +187,11 @@ export function createFoldersRouter(
     try {
       await refresh?.();
       await fileOperations?.retry();
-      res.json(await filesystem.listFolders());
+      const folders = await filesystem.listFolders();
+      const onDisk = new Set(folders.filter((folder) => !folder.isRoot).map((folder) => folder.name));
+      for (const name of diskFolders) if (!onDisk.has(name)) setDiskFolder(name, false);
+      for (const name of onDisk) setDiskFolder(name, true);
+      res.json(folders);
     } catch (error) {
       fail(res, error, 500);
     }
@@ -209,19 +220,21 @@ export function createFoldersRouter(
       // that is refreshed off the request path (see refreshDiskFolders).
       const [counts, colors] = await Promise.all([listFolderBookCounts(), listFolderColors?.() ?? Promise.resolve({} as Record<string, string>)]);
       refreshDiskFolders();
-      const folders: Array<{ name: string; pdfCount: number; createdAt: string; isRoot: boolean; color: string }> = [
+      const folders: FolderInfo[] = [
         { name: filesystem.rootFolderName, pdfCount: counts[filesystem.rootFolderName] ?? 0, createdAt: '', isRoot: true, color: '#3b82f6' },
       ];
       const known = new Set<string>(folders.map((folder) => folder.name));
-      for (const [name, pdfCount] of Object.entries(counts)) {
-        if (filesystem.isRootFolder(name) || known.has(name)) continue;
-        known.add(name);
-        folders.push({ name, pdfCount, createdAt: '', isRoot: false, color: '#3b82f6' });
-      }
-      for (const name of diskFolders) {
+      for (const name of new Set([...Object.keys(counts), ...diskFolders])) {
+        if (!isLibraryFolderPath(name)) continue;
+        const parent = parentLibraryFolder(name);
+        if (parent && !known.has(parent)) {
+          known.add(parent);
+          folders.push({ name: parent, pdfCount: counts[parent] ?? 0, createdAt: '', isRoot: false, color: '#3b82f6', canCreateSubfolder: true });
+        }
         if (known.has(name)) continue;
         known.add(name);
-        folders.push({ name, pdfCount: 0, createdAt: '', isRoot: false, color: '#3b82f6' });
+        folders.push({ name, pdfCount: counts[name] ?? 0, createdAt: '', isRoot: false, color: '#3b82f6',
+          ...(!parent && { canCreateSubfolder: true as const }) });
       }
       folders.sort((left, right) => {
         if (left.isRoot) return -1;
@@ -242,46 +255,52 @@ export function createFoldersRouter(
   });
 
   router.post('/', async (req: Request, res: Response) => {
-    const name = normalizeNewFolderName(req.body?.name);
-    if (!name) {
+    const leaf = normalizeNewFolderName(req.body?.name);
+    const parent: unknown = req.body?.parent;
+    if (!leaf || (parent !== undefined && (!isLibraryFolderPath(parent) || parentLibraryFolder(parent) || filesystem.isRootFolder(parent)))) {
       res.status(400).json({ error: 'Invalid folder name.' });
       return;
     }
+    const name = parent === undefined ? leaf : `${parent}/${leaf}`;
 
     try {
       await filesystem.createFolder(name);
       setDiskFolder(name, true);
       notifyChange?.('folders-changed');
-      res.json({ name, pdfCount: 0, createdAt: new Date().toISOString(), isRoot: false, color: '#3b82f6' });
+      res.json({ name, pdfCount: 0, createdAt: new Date().toISOString(), isRoot: false, color: '#3b82f6',
+        ...(parent === undefined && { canCreateSubfolder: true }) } satisfies FolderInfo);
     } catch (error) {
       fail(res, error);
     }
   });
 
   router.patch('/:name', async (req: Request, res: Response) => {
-    const { newName } = req.body as { newName?: string };
-    if (!newName?.trim()) {
+    const newName = normalizeNewFolderName(req.body?.newName);
+    if (!newName) {
       res.status(400).json({ error: 'New folder name is required.' });
       return;
     }
 
     try {
-      const folder = sanitizeName(req.params.name);
-      const safeName = sanitizeName(newName.trim());
+      const folder = req.params.name;
+      const parent = parentLibraryFolder(folder);
+      const safeName = parent ? `${parent}/${newName}` : newName;
       await withPaths([{ folder }, { folder: safeName }], () => mutateFiles(async () => {
         await pageEdits?.readyFolder(folder);
-        const records = (await covers?.list())?.filter((record) => record.folder === folder) ?? [];
+        const records = (await covers?.list())?.filter((record) => isFolderOrChild(record.folder, folder)) ?? [];
         await filesystem.renameFolder(folder, safeName);
-        const moved: string[] = [];
+        const moved: Array<{ from: { folder: string; filename: string }; to: { folder: string; filename: string } }> = [];
         try {
-          for (const { filename } of records) {
-            if (await covers?.move({ folder, filename }, { folder: safeName, filename })) moved.push(filename);
+          for (const record of records) {
+            const from = { folder: record.folder, filename: record.filename };
+            const to = { folder: safeName + record.folder.slice(folder.length), filename: record.filename };
+            if (await covers?.move(from, to)) moved.push({ from, to });
           }
           await metadataMutation?.relocateFolder?.(folder, safeName);
           pdfCache?.relocate(filesystem.getFolderPath(folder), filesystem.getFolderPath(safeName), true);
         } catch (error) {
-          for (const filename of moved) {
-            await covers?.move({ folder: safeName, filename }, { folder, filename }).catch((failure) => {
+          for (const { from, to } of moved) {
+            await covers?.move(to, from).catch((failure) => {
               console.error('[folders] cover relocation rollback failed:', failure);
             });
           }
@@ -293,6 +312,11 @@ export function createFoldersRouter(
           if (moved.length) notifyChange?.('covers-changed');
         }
       }));
+      for (const name of [...diskFolders]) {
+        if (!isFolderOrChild(name, folder)) continue;
+        setDiskFolder(name, false);
+        setDiskFolder(safeName + name.slice(folder.length), true);
+      }
       setDiskFolder(folder, false);
       setDiskFolder(safeName, true);
       notifyChange?.('folders-changed');
@@ -306,16 +330,17 @@ export function createFoldersRouter(
 
   router.delete('/:name', async (req: Request, res: Response) => {
     try {
-      const folder = sanitizeName(req.params.name);
+      const folder = req.params.name;
       await withPaths([{ folder }], () => mutateFiles(async () => {
         await pageEdits?.readyFolder(folder);
-        const records = (await covers?.list())?.filter((record) => record.folder === folder) ?? [];
+        const records = (await covers?.list())?.filter((record) => isFolderOrChild(record.folder, folder)) ?? [];
         await filesystem.deleteFolder(folder);
         await pdfCache?.invalidateFolder(filesystem.getFolderPath(folder));
+        for (const name of [...diskFolders]) if (isFolderOrChild(name, folder)) setDiskFolder(name, false);
         setDiskFolder(folder, false);
         await metadataMutation?.purgeFolder(folder);
         try {
-          for (const { filename } of records) await covers?.remove(folder, filename);
+          for (const record of records) await covers?.remove(record.folder, record.filename);
         } finally {
           if (records.length) notifyChange?.('covers-changed');
         }
@@ -359,7 +384,7 @@ export function createFoldersRouter(
         res.status(400).json({ error: 'No PDF files selected.' });
         return;
       }
-      const folder = sanitizeName(req.params.name);
+      const folder = req.params.name;
       const staged = new Set(files.map((file) => file.path));
       const persist = async () => {
         const books = new Map<string, BookRecord>();
@@ -454,7 +479,7 @@ export function createFoldersRouter(
   if (pageEdits) mountPdfPageEdit(router, '/:name/files/:filename/page-edit', (req) => {
     const folder = req.params.name;
     const filename = req.params.filename;
-    if (!folder || folder === '.' || folder === '..' || folder !== sanitizeName(folder) ||
+    if (!isLibraryFolderPath(folder) ||
       filename !== sanitizeName(filename) || !/\.pdf$/i.test(filename) || /[\\\u0000]/.test(folder + filename)) {
       throw new PdfPageEditError('invalid');
     }
@@ -471,7 +496,7 @@ export function createFoldersRouter(
   }, (res, error) => fail(res, error, 500));
 
   router.get('/:name/files/:filename', async (req: Request, res: Response) => {
-    const folder = sanitizeName(decodeRouteParam(req.params.name));
+    const folder = req.params.name;
     const filename = sanitizeName(decodeRouteParam(req.params.filename));
     try { await pageEdits?.ready({ folder, filename }); }
     catch (error) { fail(res, error, 503); return; }
@@ -573,7 +598,7 @@ export function createFoldersRouter(
 
   router.delete('/:name/files/:filename', async (req: Request, res: Response) => {
     try {
-      const folder = sanitizeName(decodeRouteParam(req.params.name));
+      const folder = req.params.name;
       const filename = sanitizeName(decodeRouteParam(req.params.filename));
       if (fileOperations) await fileOperations.enqueue({ folder, filename }, null, pageEdits?.ready);
       else {
@@ -601,7 +626,7 @@ export function createFoldersRouter(
       filename?: string;
     };
 
-    if (!fromFolder || !toFolder || !filename) {
+    if (!isLibraryFolderPath(fromFolder) || !isLibraryFolderPath(toFolder) || !filename) {
       res.status(400).json({ error: 'Required parameters are missing.' });
       return;
     }
@@ -609,9 +634,9 @@ export function createFoldersRouter(
     try {
       const name = sanitizeName(filename);
       if (fileOperations) {
-        await fileOperations.enqueue({ folder: sanitizeName(fromFolder), filename: name }, { folder: sanitizeName(toFolder), filename: name }, pageEdits?.ready);
+        await fileOperations.enqueue({ folder: fromFolder, filename: name }, { folder: toFolder, filename: name }, pageEdits?.ready);
       } else if (metadataMutation?.relocateBook) {
-        await relocateBook(sanitizeName(fromFolder), name, sanitizeName(toFolder), name);
+        await relocateBook(fromFolder, name, toFolder, name);
       } else {
         await mutateFiles(async () => {
           await filesystem.moveFile(fromFolder, toFolder, name);

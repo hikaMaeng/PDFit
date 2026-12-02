@@ -58,6 +58,9 @@ import ClearIcon from '@mui/icons-material/Clear';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { usePdfitFrontConfig } from '../context';
 import { foldersApi, type FolderInfo } from '../api/folders';
+import NameDialog from '../components/NameDialog.js';
+import { isFolderOrChild, libraryFolderLabel, parentLibraryFolder } from '../../common/protocol/library-folder/index.js';
+import { libraryFoldersModel, localFolderParent } from '../model/libraryFoldersModel.js';
 import { tagsApi, type TagSummary } from '../api/tags';
 import { normalizeTagFolderName, TAG_FOLDER_NAME_MAX, type TagFolder, type TagFolderDirection } from '../../common/protocol/tagFolders/index.js';
 import { tagFoldersModel, type TagDragPayload } from '../model/tagFoldersModel.js';
@@ -213,62 +216,6 @@ interface LNBProps {
   onMobileClose: () => void;
 }
 
-function SidebarNameDialog({ title, label, submitLabel, pendingLabel, fallbackError, onSubmit, onClose, initialValue = '',
-  normalize = (value) => value.trim(), maxLength, testId, inputTestId, submitTestId }: {
-  title: string;
-  label: string;
-  submitLabel: string;
-  pendingLabel: string;
-  fallbackError: string;
-  onSubmit: (name: string) => Promise<void>;
-  onClose: () => void;
-  initialValue?: string;
-  normalize?: (value: string) => string | null;
-  maxLength?: number;
-  testId?: string;
-  inputTestId?: string;
-  submitTestId?: string;
-}) {
-  const { t } = usePdfitI18n();
-  const titleId = useId();
-  const [value, setValue] = useState(initialValue);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const request = useRef(false);
-  const name = normalize(value);
-  const invalid = !name || name === initialValue;
-  const submit = async () => {
-    if (request.current || !name || invalid) return;
-    request.current = true;
-    setPending(true);
-    setError(null);
-    try {
-      await onSubmit(name);
-      onClose();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : fallbackError);
-    } finally {
-      request.current = false;
-      setPending(false);
-    }
-  };
-  return <Dialog open onClose={() => { if (!pending) onClose(); }} maxWidth="xs" fullWidth data-testid={testId} aria-labelledby={titleId}>
-    <DialogTitle id={titleId}>{title}</DialogTitle>
-    <DialogContent>
-      <TextField autoFocus fullWidth data-testid={inputTestId} label={label} value={value} disabled={pending}
-        onChange={(event) => { setValue(event.target.value); setError(null); }}
-        onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void submit(); }}
-        error={Boolean(error)} helperText={error ?? ''} inputProps={{ maxLength, translate: 'no' }} sx={{ mt: 1 }} />
-    </DialogContent>
-    <DialogActions>
-      <Button onClick={onClose} disabled={pending}>{t('cancel')}</Button>
-      <Button data-testid={submitTestId} variant="contained" onClick={() => void submit()} disabled={invalid || pending}>
-        {pending ? pendingLabel : submitLabel}
-      </Button>
-    </DialogActions>
-  </Dialog>;
-}
-
 const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const { language, t, ui } = usePdfitI18n();
   const navigate = useNavigate();
@@ -303,8 +250,22 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const [dragDrawerOpen, setDragDrawerOpen] = useState(false);
   const folderHover = useRef<{ id: string; timer: number }>();
 
-  const [folders, setFolders] = useState<FolderInfo[]>([]);
-  const foldersRequest = useRef(0);
+  useSyncExternalStore(libraryFoldersModel.subscribe, libraryFoldersModel.version, libraryFoldersModel.version);
+  const { folders, loading } = libraryFoldersModel;
+  const orderedFolders = useMemo(() => {
+    const children = new Map<string, FolderInfo[]>();
+    const top: FolderInfo[] = [];
+    for (const folder of folders) {
+      const parent = localFolderParent(folder);
+      if (!parent) top.push(folder);
+      else {
+        const siblings = children.get(parent);
+        if (siblings) siblings.push(folder);
+        else children.set(parent, [folder]);
+      }
+    }
+    return top.flatMap((folder) => [folder, ...(children.get(folder.name) ?? [])]);
+  }, [folders]);
   const folderToReveal = useRef<string | null>(null);
   const createdFolderRow = useRef<HTMLLIElement | null>(null);
   const [tags, setTags] = useState<TagSummary[]>([]);
@@ -339,7 +300,6 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const [sidebarError, setSidebarError] = useState<string | null>(null);
   const [tagFolderDialogOpen, setTagFolderDialogOpen] = useState(false);
   const [editTagFolder, setEditTagFolder] = useState<TagFolder | null>(null);
-  const [loading, setLoading] = useState(true);
   const [foldersOpen, setFoldersOpen] = useState(true);
   const [tagsOpen, setTagsOpen] = useState(true);
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
@@ -379,17 +339,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     [tags],
   );
 
-  const loadFolders = useCallback(async () => {
-    const request = ++foldersRequest.current;
-    try {
-      const data = await foldersApi.list();
-      if (request === foldersRequest.current) setFolders((current) => sameSnapshot(current, data) ? current : data);
-    } catch (error) {
-      console.warn('[folders] Could not load the folder list.', error);
-    } finally {
-      if (request === foldersRequest.current) setLoading(false);
-    }
-  }, []);
+  const loadFolders = useCallback(() => libraryFoldersModel.load(), []);
 
   const loadTags = useCallback(async () => {
     const request = ++tagsRequest.current;
@@ -606,12 +556,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const handleCreate = async (name: string) => {
     const created = await foldersApi.create(name);
     folderToReveal.current = created.name;
-    setFolders((current) => {
-      if (current.some((folder) => folder.name === created.name)) return current;
-      return [...current, created].sort((left, right) =>
-        Number(right.isRoot) - Number(left.isRoot) || left.name.localeCompare(right.name, 'ko'));
-    });
-    setLoading(false);
+    libraryFoldersModel.add(created);
     setFoldersOpen(true);
     void loadFolders();
     go(`/folder/${encodeURIComponent(created.name)}`);
@@ -630,11 +575,18 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   const handleRenameFolder = async (newName: string) => {
     if (!renameTarget) return;
-    if (folders.some((folder) => folder.name === newName)) throw new Error(ui('이미 사용 중인 폴더 이름입니다.'));
-    await foldersApi.renameConfirmed(renameTarget.name, newName);
+    const parent = localFolderParent(renameTarget);
+    const destination = parent ? `${parent}/${newName}` : newName;
+    if (folders.some((folder) => folder.name === destination)) throw new Error(ui('이미 사용 중인 폴더 이름입니다.'));
+    const saved = await foldersApi.renameConfirmed(renameTarget.name, newName);
     folderLibraryModel.drop(renameTarget.name);
     await loadFolders();
-    if (location.pathname === `/folder/${encodeURIComponent(renameTarget.name)}`) go(`/folder/${encodeURIComponent(newName)}`);
+    if (location.pathname.startsWith('/folder/')) {
+      const selected = decodeURIComponent(location.pathname.slice('/folder/'.length));
+      if (isFolderOrChild(selected, renameTarget.name)) {
+        go(`/folder/${encodeURIComponent(saved.name + selected.slice(renameTarget.name.length))}`);
+      }
+    }
   };
 
   const confirmDeleteItem = async () => {
@@ -648,6 +600,10 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
         await foldersApi.deleteConfirmed(target.name);
         folderLibraryModel.drop(target.name);
         await loadFolders();
+        if (location.pathname.startsWith('/folder/') && isFolderOrChild(decodeURIComponent(location.pathname.slice('/folder/'.length)), target.name)) {
+          const parent = parentLibraryFolder(target.name);
+          go(parent ? `/folder/${encodeURIComponent(parent)}` : '/');
+        }
       } else if (target.kind === 'tag') {
         setTags((current) => current.filter((item) => item.name !== target.name));
         await tagsApi.delete(target.name);
@@ -1405,16 +1361,19 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                 </Typography>
               ) : (
                 <List dense disablePadding>
-                  {folders.map((folder) => {
+                  {orderedFolders.map((folder) => {
                     const folderPath = `/folder/${encodeURIComponent(folder.name)}`;
                     const selected = location.pathname === folderPath;
                     const dragOver = dragOverFolder === folder.name;
+                    const parent = localFolderParent(folder);
+                    const label = parent ? libraryFolderLabel(folder.name) : folder.name;
 
                     return (
                       <ListItem
                         key={folder.name}
                         ref={folder.name === folderToReveal.current ? createdFolderRow : undefined}
                         data-testid="lnb-folder-row"
+                        data-depth={parent ? 1 : 0}
                         disablePadding
                         secondaryAction={
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
@@ -1422,7 +1381,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                               <IconButton
                                 size="small"
                                 data-testid="lnb-folder-rename"
-                                aria-label={`${folder.name} ${t('renameFolder')}`}
+                                aria-label={`${label} ${t('renameFolder')}`}
                                 onClick={(event) => openRenameFolder(folder, event)}
                                 sx={{ p: 0.5, color: sidebarTextSecondary, opacity: 0.8, '&:hover': { opacity: 1, color: sidebarTextPrimary, bgcolor: sidebarHover } }}
                               >
@@ -1433,7 +1392,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                               <IconButton
                                 size="small"
                                 data-testid="lnb-folder-delete"
-                                aria-label={`${folder.name} ${t('deleteFolder')}`}
+                                  aria-label={`${label} ${t('deleteFolder')}`}
                                 onClick={(event) => void handleDeleteFolder(folder.name, event)}
                                 sx={{ p: 0.5, color: sidebarTextSecondary, opacity: 0.8, '&:hover': { opacity: 1, color: 'error.main', bgcolor: sidebarHover } }}
                               >
@@ -1459,7 +1418,9 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                           onClick={() => { go(folderPath); onMobileClose(); }}
                           sx={{
                             borderRadius: 1,
-                            mx: 1,
+                              mx: 1,
+                              marginInlineStart: parent ? 3 : 1,
+                              ...(parent && { borderInlineStart: '1px solid', borderInlineStartColor: 'divider' }),
                             py: 0.5,
                             outline: dragOver ? '2px solid' : 'none',
                             outlineColor: sidebarAccent,
@@ -1478,7 +1439,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                             primary={
                               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                 <Typography noWrap variant="body2" translate="no" sx={{ fontSize: '0.8rem', flex: 1 }}>
-                                  {folder.name}
+                                    {label}
                                 </Typography>
                                 <Typography
                                   variant="caption"
@@ -1602,15 +1563,15 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
         <DialogActions><Button onClick={() => setPreferencesOpen(false)}>{t('close')}</Button></DialogActions>
       </Dialog>
 
-      {dialogOpen && <SidebarNameDialog title={t('createFolder')} label={t('folderName')} submitLabel={t('create')}
+      {dialogOpen && <NameDialog title={t('createFolder')} label={t('folderName')} submitLabel={t('create')}
         pendingLabel={t('creating')} fallbackError={ui('요청에 실패했습니다.')}
         onSubmit={handleCreate} onClose={() => setDialogOpen(false)} />}
-      {tagFolderDialogOpen && <SidebarNameDialog title={t('createTagFolder')} label={t('tagFolderName')} submitLabel={t('create')}
+      {tagFolderDialogOpen && <NameDialog title={t('createTagFolder')} label={t('tagFolderName')} submitLabel={t('create')}
         pendingLabel={t('creating')} fallbackError={ui('요청에 실패했습니다.')} normalize={normalizeTagFolderName} maxLength={TAG_FOLDER_NAME_MAX}
         testId="create-tag-folder-dialog" inputTestId="create-tag-folder-input" submitTestId="create-tag-folder-save"
         onSubmit={handleCreateTagFolder} onClose={() => setTagFolderDialogOpen(false)} />}
-      {renameTarget && <SidebarNameDialog key={renameTarget.name} title={t('renameFolder')} label={t('folderName')} submitLabel={t('save')}
-        pendingLabel={t('renaming')} fallbackError={ui('폴더 이름을 변경하지 못했습니다.')} initialValue={renameTarget.name}
+      {renameTarget && <NameDialog key={renameTarget.name} title={t('renameFolder')} label={t('folderName')} submitLabel={t('save')}
+        pendingLabel={t('renaming')} fallbackError={ui('폴더 이름을 변경하지 못했습니다.')} initialValue={localFolderParent(renameTarget) ? libraryFolderLabel(renameTarget.name) : renameTarget.name}
         inputTestId="rename-folder-input" submitTestId="rename-folder-save"
         onSubmit={handleRenameFolder} onClose={() => setRenameTarget(null)} />}
       <Dialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>

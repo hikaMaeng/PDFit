@@ -4,6 +4,7 @@ import { foldersApi } from '../api/folders.js';
 import { tagsApi } from '../api/tags.js';
 import { subscribeLibraryFileMutations } from './libraryMutationEvents.js';
 import { subscribeTagDetailsChanges } from './tagDetailsEvents.js';
+import { isFolderOrChild } from '../../common/protocol/library-folder/index.js';
 
 export interface FolderLibraryState {
   files: PdfInfo[];
@@ -273,7 +274,9 @@ class FolderLibraryModel {
   }
 
   drop(folderName: string): void {
-    this.folders.delete(folderName);
+    for (const name of this.folders.keys()) {
+      if (isFolderOrChild(name, folderName)) this.folders.delete(name);
+    }
   }
 }
 

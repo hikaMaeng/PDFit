@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
+import { isLibraryFolderPath, parentLibraryFolder } from '../../common/protocol/library-folder/index.js';
 import { createLibraryVolumeGuard, type LibraryVolumeGuard } from './libraryVolume.js';
 import type { FilesystemService, FolderInfo, PdfInfo } from './types.js';
 
@@ -34,7 +34,9 @@ export function createFilesystemService(booksRoot: string, rootFolderName = path
   }
 
   function getFolderPath(folder: string): string {
-    return folder === normalizedRootFolderName ? booksRoot : path.join(booksRoot, sanitizeName(folder));
+    if (folder === normalizedRootFolderName) return booksRoot;
+    if (!isLibraryFolderPath(folder)) throw new Error('Invalid folder path.');
+    return path.join(booksRoot, ...folder.split('/'));
   }
 
   function getFilePath(folder: string, filename: string): string {
@@ -53,6 +55,21 @@ export function createFilesystemService(booksRoot: string, rootFolderName = path
   }
 
   const readDirectory = (dir: string) => disk(() => fs.promises.readdir(dir, { withFileTypes: true }));
+  const isFolder = (entry: fs.Dirent) => entry.isDirectory() && isLibraryFolderPath(entry.name);
+
+  async function listChildFolderNames(): Promise<string[]> {
+    const names: string[] = [];
+    for (const parent of (await readDirectory(booksRoot)).filter(isFolder)) {
+      if (parent.name === normalizedRootFolderName) continue;
+      names.push(parent.name);
+      const children = await readDirectory(path.join(booksRoot, parent.name)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return [];
+        throw error;
+      });
+      for (const child of children.filter(isFolder)) names.push(`${parent.name}/${child.name}`);
+    }
+    return names;
+  }
 
   return {
     booksRoot,
@@ -64,10 +81,7 @@ export function createFilesystemService(booksRoot: string, rootFolderName = path
     },
     getFolderPath,
     getFilePath,
-    listChildFolderNames: async () => {
-      const entries = await readDirectory(booksRoot);
-      return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-    },
+    listChildFolderNames,
     listFolders: async () => {
       await disk(() => fs.promises.mkdir(booksRoot, { recursive: true }));
       const rootStat = await disk(() => fs.promises.stat(booksRoot));
@@ -80,12 +94,12 @@ export function createFilesystemService(booksRoot: string, rootFolderName = path
         color: '#3b82f6',
       };
       const childFolders: FolderInfo[] = [];
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const folderPath = path.join(booksRoot, entry.name);
+      for (const name of await listChildFolderNames()) {
+        const folderPath = getFolderPath(name);
         const files = await readDirectory(folderPath);
         const stat = await disk(() => fs.promises.stat(folderPath));
-        childFolders.push({ name: entry.name, pdfCount: files.filter(isPdfFile).length, createdAt: stat.birthtime.toISOString(), isRoot: false, color: '#3b82f6' });
+        childFolders.push({ name, pdfCount: files.filter(isPdfFile).length, createdAt: stat.birthtime.toISOString(), isRoot: false, color: '#3b82f6',
+          ...(!parentLibraryFolder(name) && { canCreateSubfolder: true as const }) });
       }
       childFolders.sort((left, right) => left.name.localeCompare(right.name, 'ko'));
       return [rootFolder, ...childFolders];
@@ -96,11 +110,13 @@ export function createFilesystemService(booksRoot: string, rootFolderName = path
       return listPdfsInDir(dir);
     },
     createFolder: (name: string) => disk(async () => {
-      const safeName = normalizeNewFolderName(name);
-      if (!safeName) throw new Error('Invalid folder name.');
-      if (safeName === normalizedRootFolderName) throw new Error('The library root cannot be recreated.');
-      const target = getFolderPath(safeName);
+      if (name === normalizedRootFolderName) throw new Error('The library root cannot be recreated.');
+      const target = getFolderPath(name);
       await fs.promises.mkdir(booksRoot, { recursive: true });
+      const parent = parentLibraryFolder(name);
+      if (parent && (parent === normalizedRootFolderName || !(await fs.promises.lstat(path.dirname(target))).isDirectory())) {
+        throw new Error('Parent folder does not exist.');
+      }
       try {
         await fs.promises.mkdir(target);
       } catch (error) {

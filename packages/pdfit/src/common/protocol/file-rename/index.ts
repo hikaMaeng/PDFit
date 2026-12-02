@@ -1,3 +1,5 @@
+import { isLibraryFolderPath } from '../library-folder/index.js';
+
 export const FILE_RENAME_PATH = '/files/rename';
 
 export interface RenamePdfRequest {
@@ -29,7 +31,7 @@ export function isValidPdfFilename(value: string): boolean {
 export function parseRenamePdfRequest(value: unknown): RenamePdfRequest | null {
   if (!value || typeof value !== 'object' || !('folder' in value) || !('filename' in value) || !('newName' in value) ||
     typeof value.folder !== 'string' || typeof value.filename !== 'string' || typeof value.newName !== 'string' ||
-    !value.folder || value.folder === '.' || value.folder === '..' || invalidFilenameCharacters.test(value.folder) ||
+    !isLibraryFolderPath(value.folder) ||
     !/\.pdf$/i.test(value.filename) || invalidFilenameCharacters.test(value.filename) ||
     !isValidPdfFilename(value.newName)) return null;
   const driveFileId = 'driveFileId' in value ? value.driveFileId : undefined;

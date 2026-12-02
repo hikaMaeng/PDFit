@@ -1,4 +1,5 @@
 import { BOOK_COMMENT_ID, parseCommentBook, type CommentBook } from '../book-comments/index.js';
+import { isLibraryFolderPath } from '../library-folder/index.js';
 import { parseBookOutlineEntries, type BookOutlineEntry } from '../outlines/index.js';
 import { parseBookIndexPageMap, type BookIndexPageMap } from '../book-index/index.js';
 import { parseBookBotEdit, type BookBotEditCard } from './edit.js';
@@ -106,7 +107,7 @@ function parseImages(value: unknown): BookBotImage[] | null {
 export function parseBookBotBook(value: unknown): BookBotBook | null {
   const book = parseCommentBook(value);
   return book && book.folder.length <= 1024 && book.filename.length <= 1024 &&
-    book.folder !== '.' && book.folder !== '..' && !/[/\\]/.test(book.folder + book.filename) && /\.pdf$/i.test(book.filename) ? book : null;
+    isLibraryFolderPath(book.folder) && !/[/\\]/.test(book.filename) && /\.pdf$/i.test(book.filename) ? book : null;
 }
 
 export function parseBookBotQuestion(value: unknown): BookBotQuestion | null {

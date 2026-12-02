@@ -1,15 +1,17 @@
 import type { TagIconName } from '../../shared/tagDetails.js';
 import { compareUnicode } from '../../shared/unicodeOrder.js';
+import { libraryFolderLabel, normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
 import FolderDestinationPicker from '../components/FolderDestinationPicker';
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Box, Typography, IconButton, Tooltip, Button, CircularProgress, Alert, LinearProgress, Dialog, DialogTitle, DialogContent, DialogActions, ToggleButton, ToggleButtonGroup, TextField, useTheme, InputAdornment, } from '@mui/material';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
+import { Link, useParams, useNavigate } from 'react-router-dom';
+import { Box, Typography, IconButton, Tooltip, Button, CircularProgress, Alert, LinearProgress, Dialog, DialogTitle, DialogContent, DialogActions, ToggleButton, ToggleButtonGroup, TextField, useTheme, InputAdornment, List, ListItem, ListItemButton, ListItemIcon, ListItemText } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
+import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
@@ -28,6 +30,8 @@ import LibraryFixedControls from '../components/LibraryFixedControls';
 import BookMetadataDialog, { type BookMetadataTarget } from '../components/BookMetadataDialog';
 import { queueAutomaticCoverLookup } from '../api/bookMetadata';
 import { fileIdentity, folderLibraryModel } from '../model/folderLibraryModel';
+import { libraryFoldersModel, localFolderParent } from '../model/libraryFoldersModel.js';
+import NameDialog from '../components/NameDialog.js';
 import { useFolderLibrary } from '../hooks/useFolderLibrary';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { isPendingUploadDriveFileId } from '../viewer/openViewer';
@@ -65,6 +69,11 @@ function FolderPage({ folderName: requestedFolderName }: {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const dragDepthRef = useRef(0);
     const folderName = requestedFolderName ?? name ?? '';
+    useSyncExternalStore(libraryFoldersModel.subscribe, libraryFoldersModel.version, libraryFoldersModel.version);
+    const folderEntry = libraryFoldersModel.folders.find((folder) => folder.name === folderName);
+    const parent = folderEntry && localFolderParent(folderEntry);
+    const subfolders = libraryFoldersModel.folders.filter((folder) => localFolderParent(folder) === folderName);
+    const [creatingSubfolder, setCreatingSubfolder] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const folderModel = folderLibraryModel.get(folderName);
     const { files, fileTags, isRootFolder, loading, error: loadError } = useFolderLibrary(folderName);
@@ -124,7 +133,7 @@ function FolderPage({ folderName: requestedFolderName }: {
         });
     }, [fileTags, normalizedPdfSearch, sortedFiles]);
     const keys = useMemo(() => libraryRowKeys(visibleFiles, folderBookIdentity), [visibleFiles]);
-    useEffect(() => { setPdfSearch(''); setSearchOpen(false); }, [folderName]);
+    useEffect(() => { setPdfSearch(''); setSearchOpen(false); setCreatingSubfolder(false); }, [folderName]);
     useEffect(() => {
         let active = true;
         let request = 0;
@@ -515,7 +524,8 @@ function FolderPage({ folderName: requestedFolderName }: {
     <Box data-testid="folder-title-row" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
     <FolderOpenIcon sx={{ fontSize: 32, color: 'primary.main' }}/>
     <Box data-testid="folder-title-summary" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-    <Typography variant="h5" fontWeight={700} translate="no">{folderName}</Typography>
+    {parent && <Button component={Link} to={`/folder/${encodeURIComponent(parent)}`} size="small" translate="no">{parent}</Button>}
+    <Typography variant="h5" fontWeight={700} translate="no">{parent ? libraryFolderLabel(folderName) : folderName}</Typography>
     </Box>
     </Box>
         {searchOpen ? <TextField autoFocus onKeyDown={(event) => {
@@ -531,6 +541,7 @@ function FolderPage({ folderName: requestedFolderName }: {
             </IconButton>
             </InputAdornment>), }} sx={{ flex: '1 1 240px', width: { xs: '100%', sm: 'auto' }, minWidth: { sm: 210 }, maxWidth: { xs: 'none', sm: 360 }, '& .MuiOutlinedInput-root': { height: 32, bgcolor: 'background.paper' }, }}/> : <Button data-testid="pdf-search-button" size="small" startIcon={<SearchIcon />} onClick={() => setSearchOpen(true)} sx={{ flexShrink: 0 }}>{t('searchPdfs')}</Button>}
     <Box data-testid="folder-header-actions" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1.5, ml: 'auto' }}>
+    {folderEntry?.canCreateSubfolder && <Button size="small" variant="outlined" startIcon={<CreateNewFolderOutlinedIcon />} onClick={() => setCreatingSubfolder(true)}>{t('createFolder')}</Button>}
     <Button data-testid="upload-pdf" variant="outlined" size="small" startIcon={<UploadFileIcon />} onClick={() => fileInputRef.current?.click()} disabled={uploading} sx={{ transition: 'background-color 160ms ease', '&:hover': { bgcolor: theme.palette.mode === 'light' ? '#edf4ff' : 'rgba(59,130,246,.18)', borderColor: 'primary.main' } }}>
     {t('upload')}
     </Button>
@@ -569,9 +580,18 @@ function FolderPage({ folderName: requestedFolderName }: {
     {files.length > 0 && visibleFiles.length > 0 && libraryView === 'list' && <PdfListHeader />}
     </LibraryFixedControls>
     {(loadError ?? error) && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{loadError ?? error}</Alert>}
+    {subfolders.length > 0 && <List dense aria-label={t('folders')} sx={{ mb: 2 }}>
+      {subfolders.map((folder) => <ListItem key={folder.name} disablePadding>
+        <ListItemButton component={Link} to={`/folder/${encodeURIComponent(folder.name)}`}>
+          <ListItemIcon><FolderOpenIcon fontSize="small" /></ListItemIcon>
+          <ListItemText primary={libraryFolderLabel(folder.name)} primaryTypographyProps={{ translate: 'no' }} />
+          <Typography variant="caption" color="text.secondary">{t('pdfCount', { count: folder.pdfCount })}</Typography>
+        </ListItemButton>
+      </ListItem>)}
+    </List>}
     {/* PDF 목록 */}
     <Box>
-        {files.length === 0 ? (<Box sx={{ py: 6, textAlign: 'center' }}>
+        {files.length === 0 ? (subfolders.length ? null : <Box sx={{ py: 6, textAlign: 'center' }}>
         <DescriptionOutlinedIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }}/>
         <Typography color="text.secondary">{t('noPdfs')}</Typography>
         <Typography variant="body2" color="text.disabled" sx={{ mt: 0.5 }}>
@@ -614,6 +634,12 @@ function FolderPage({ folderName: requestedFolderName }: {
     {/* 숨겨진 파일 input */}
     <input ref={fileInputRef} type="file" accept=".pdf" multiple hidden onChange={handleUpload}/>
     {/* 파일 이동 다이얼로그 */}
+    {creatingSubfolder && folderEntry?.canCreateSubfolder && <NameDialog key={folderName} title={t('createFolder')} label={t('folderName')} submitLabel={t('create')}
+      pendingLabel={t('creating')} fallbackError={ui('요청에 실패했습니다.')} normalize={normalizeNewFolderName}
+      onClose={() => setCreatingSubfolder(false)} onSubmit={async (name) => {
+        libraryFoldersModel.add(await foldersApi.create(name, folderName));
+        void libraryFoldersModel.load();
+      }} />}
     <Dialog open={!!moveDialog} onClose={() => setMoveDialog(null)} maxWidth="xs" fullWidth>
     <DialogTitle>{t('moveToFolder')}</DialogTitle>
     <DialogContent>

@@ -690,19 +690,23 @@ export class PostgresMetadataStore implements MetadataStore {
 
   async relocateFolder(fromFolder: string, toFolder: string): Promise<void> {
     await this.inTransaction(async (client) => {
-      const { rows } = await client.query<{ filename: string; size: string; modified_at: string }>(`
-        SELECT filename, size, modified_at FROM books WHERE folder = $1 ORDER BY filename
+      const { rows } = await client.query<{ folder: string; filename: string; size: string; modified_at: string }>(`
+        SELECT folder, filename, size, modified_at FROM books
+        WHERE folder = $1 OR starts_with(folder, $1 || '/') ORDER BY folder, filename
       `, [fromFolder]);
-      for (const { filename, size, modified_at } of rows) {
-        await this.relocateBookInTransaction(client, fromFolder, filename, toFolder, {
+      for (const { folder, filename, size, modified_at } of rows) {
+        const destination = toFolder + folder.slice(fromFolder.length);
+        await this.relocateBookInTransaction(client, folder, filename, destination, {
           name: filename, size: Number(size), modifiedAt: modified_at,
         });
       }
       await client.query(`
-        INSERT INTO folders (name, color) SELECT $2, color FROM folders WHERE name = $1
+        INSERT INTO folders (name, color)
+        SELECT $2 || substr(name, char_length($1) + 1), color
+        FROM folders WHERE name = $1 OR starts_with(name, $1 || '/')
         ON CONFLICT (name) DO UPDATE SET color = EXCLUDED.color
       `, [fromFolder, toFolder]);
-      await client.query('DELETE FROM folders WHERE name = $1', [fromFolder]);
+      await client.query("DELETE FROM folders WHERE name = $1 OR starts_with(name, $1 || '/')", [fromFolder]);
     });
   }
 
@@ -759,13 +763,12 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async purgeFolder(folder: string): Promise<void> {
-    await this.db.query('DELETE FROM books WHERE folder = $1', [folder]);
-    await this.db.query('DELETE FROM reading_progress WHERE folder = $1', [folder]);
-    await this.db.query('DELETE FROM book_tags WHERE folder = $1', [folder]);
-    await this.db.query('DELETE FROM viewer_state WHERE folder = $1', [folder]);
-    await this.db.query('DELETE FROM bookmarks WHERE folder = $1', [folder]);
-    await this.db.query('DELETE FROM book_outlines WHERE folder = $1', [folder]);
-    await this.db.query('DELETE FROM book_favorites WHERE folder = $1', [folder]);
+    await this.inTransaction(async (client) => {
+      for (const table of ['books', 'reading_progress', 'book_tags', 'viewer_state', 'bookmarks', 'book_outlines', 'book_favorites']) {
+        await client.query(`DELETE FROM ${table} WHERE folder = $1 OR starts_with(folder, $1 || '/')`, [folder]);
+      }
+      await client.query("DELETE FROM folders WHERE name = $1 OR starts_with(name, $1 || '/')", [folder]);
+    });
   }
 
   async purgeOrphanTags(): Promise<void> {

@@ -128,12 +128,12 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
 
   function relocate(from: string, to: string, folder = false): void {
     if (from === to) return;
-    const matches = (key: string) => folder ? path.dirname(key) === from : key === from;
-    const target = (key: string) => folder ? path.dirname(key) === to : key === to;
+    const matches = (key: string) => folder ? key.startsWith(from + path.sep) : key === from;
+    const target = (key: string) => folder ? key.startsWith(to + path.sep) : key === to;
     cancel((key) => matches(key) || target(key));
     for (const entry of [...entries.values()]) {
       if (!matches(entry.key)) continue;
-      const newKey = folder ? path.join(to, path.basename(entry.key)) : to;
+      const newKey = folder ? path.join(to, path.relative(from, entry.key)) : to;
       const previous = entries.get(newKey);
       if (previous) void evict(previous);
       entries.delete(entry.key);
@@ -359,7 +359,7 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
     reconcile,
     relocate,
     invalidate: (key: string) => invalidateMatching((candidate) => key === candidate),
-    invalidateFolder: (folder: string) => invalidateMatching((key) => path.dirname(key) === folder),
+    invalidateFolder: (folder: string) => invalidateMatching((key) => key.startsWith(folder + path.sep)),
   };
 }
 

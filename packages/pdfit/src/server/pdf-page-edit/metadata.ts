@@ -5,6 +5,7 @@ import type { PageEditCoordinator } from './coordinator.js';
 import { PdfPageEditError } from './editPdfPage.js';
 import type { PageEditBook } from './journal.js';
 import { sanitizeName } from '../services/filesystem.js';
+import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
 
 export function sendPageRevisionError(res: Response, error: unknown): boolean {
   if (!(error instanceof PdfPageEditError)) return false;
@@ -17,7 +18,7 @@ function bookFromDocumentId(documentId?: string | null): PageEditBook | null {
   if (!match) return null;
   try {
     const [folder, filename] = match.slice(1).map(decodeURIComponent);
-    if (folder === '.' || folder === '..' || folder !== sanitizeName(folder) || filename !== sanitizeName(filename) ||
+    if (!isLibraryFolderPath(folder) || filename !== sanitizeName(filename) ||
       !/\.pdf$/i.test(filename) || /[\\\0]/.test(folder + filename)) return null;
     return { folder, filename };
   }

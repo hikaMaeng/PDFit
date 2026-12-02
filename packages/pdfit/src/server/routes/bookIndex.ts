@@ -5,12 +5,15 @@ import {
   type BookIndexReadResponse, type BookIndexWriteResponse, type IndexBook,
 } from '../../common/protocol/book-index/index.js';
 import { sanitizeName } from '../services/filesystem.js';
+import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
 
 function requestBook(req: Request): IndexBook | null {
   const { driveFileId } = req.query;
   if (driveFileId !== undefined && (typeof driveFileId !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(driveFileId))) return null;
-  return { folder: sanitizeName(req.params.folder), filename: sanitizeName(req.params.filename), driveFileId };
+  const folder = req.params.folder;
+  if (!isLibraryFolderPath(folder)) return null;
+  return { folder, filename: sanitizeName(req.params.filename), driveFileId };
 }
 
 // See docs/api.md#book-index for the revision and page mapping contract.
