@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, type ReactNode } from 'react';
 import { Alert, Box, CircularProgress, Typography } from '@mui/material';
 import MenuBookIcon from '@mui/icons-material/MenuBook';
 import { Route, Routes } from 'react-router-dom';
+import { usePdfitFrontConfig } from '../../../front/context.js';
 import BackgroundSyncIndicator from '../../../front/components/BackgroundSyncIndicator.js';
 
 const PdfViewerPage = lazy(() => import('../../../front/pages/PdfViewerPage.js'));
@@ -48,6 +49,7 @@ function ViewerLanding() {
 }
 
 export default function PdfitViewerAppRoutes() {
+  const { extraRoutes } = usePdfitFrontConfig();
   return (
     <>
       <BackgroundSyncIndicator />
@@ -56,6 +58,7 @@ export default function PdfitViewerAppRoutes() {
           <Routes>
             <Route path="/" element={<ViewerLanding />} />
             <Route path="/:folder/:filename" element={<PdfViewerPage />} />
+            {extraRoutes.map((route) => <Route key={route.path} path={route.path} element={route.element} />)}
           </Routes>
         </Suspense>
       </ViewerErrorBoundary>

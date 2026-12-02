@@ -29,6 +29,8 @@ export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
     extraRoutes: extension.extraRoutes ?? [],
     extraSidebarItems: extension.extraSidebarItems ?? [],
     extraSidebarFooter: extension.extraSidebarFooter,
+    extraFolderAction: extension.extraFolderAction,
+    extraFolderRows: extension.extraFolderRows,
     navigationGuard: extension.navigationGuard,
     aiAutoTagAccess: extension.aiAutoTagAccess,
     onAiTagRemoved: extension.onAiTagRemoved,

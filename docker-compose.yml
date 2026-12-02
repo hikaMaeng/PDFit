@@ -9,6 +9,7 @@ services:
     # 로컬 PDFit 전용: 호스트 서재 볼륨과 표시 이름만 전달합니다.
     environment:
       BOOKS_ROOT: /app/data/books/${PDFIT_BOOKS_SUBPATH:-}
+      PDFIT_FREE_DRIVE_BRIDGE_ORIGIN: ${PDFIT_FREE_DRIVE_BRIDGE_ORIGIN:-https://pdfit.io}
       BOOKS_ROOT_NAME: ${PDFIT_BOOKS_ROOT_NAME:-PDF library}
       BOOKMARKS_ROOT: /app/data/bookmarks
       THUMBNAILS_ROOT: /app/data/thumbnails
@@ -45,6 +46,10 @@ services:
     # PDFit 서비스 전용: Google Drive, 업로드 제한, Paddle 결제 설정만 전달합니다.
     environment:
       GOOGLE_CLIENT_ID: ${SERVICE_GOOGLE_CLIENT_ID:-}
+      FREE_DRIVE_PUBLIC_ORIGIN: ${SERVICE_FREE_DRIVE_PUBLIC_ORIGIN:-https://pdfit.io}
+      FREE_DRIVE_GOOGLE_CLIENT_ID: ${SERVICE_FREE_DRIVE_GOOGLE_CLIENT_ID:-}
+      FREE_DRIVE_GOOGLE_CLIENT_SECRET: ${SERVICE_FREE_DRIVE_GOOGLE_CLIENT_SECRET:-}
+      FREE_DRIVE_TOKEN_KEY: ${SERVICE_FREE_DRIVE_TOKEN_KEY:-}
       GOOGLE_CLIENT_SECRET: ${SERVICE_GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URI: ${SERVICE_GOOGLE_REDIRECT_URI:-https://pdfit.io/api/auth/callback}
       LOCAL_ORIGIN: ${SERVICE_LOCAL_ORIGIN:-http://127.0.0.1:15201}

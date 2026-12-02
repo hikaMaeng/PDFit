@@ -274,7 +274,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const activeTag = tagNameFromPath(location.pathname);
-  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, navigationGuard, onAiTagRemoved, contentSearch, recentBooks } = usePdfitFrontConfig();
+  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, extraFolderAction, extraFolderRows, navigationGuard, onAiTagRemoved, contentSearch, recentBooks } = usePdfitFrontConfig();
   const go = (path: string) => navigate(navigationGuard?.(path) ?? path);
   const { languagePreference } = usePdfitFrontConfig();
   const sidebarLabel = (item: { path: string; label: string; localizedLabels?: Partial<Record<PdfitLanguage, string>> }) => item.path === '/settings'
@@ -1372,6 +1372,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                     <CreateNewFolderIcon sx={{ fontSize: 16 }} />
                   </IconButton>
                 </Tooltip>
+                {extraFolderAction?.(onMobileClose)}
               </Box>
             </Box>
 
@@ -1495,6 +1496,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                   })}
                 </List>
               )}
+              {extraFolderRows?.(onMobileClose)}
               </>} />
             </Collapse>
           </Box>

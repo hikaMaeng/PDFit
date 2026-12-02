@@ -6,6 +6,30 @@ npm run deploy:standalone
 npm run verify:pdfit
 ```
 
+## Google Drive folders
+
+Choose **Add Drive** beside **Create folder**, then select **Connect Google account**.
+Complete Google consent in the new tab and return to PDFit. Browse the account's
+folders or paste a Drive folder link. Repeat for more folders or Google accounts.
+Each registered folder appears in the sidebar with its account. Open a folder to
+browse its subfolders and PDFs. **Refresh folders** reads the current contents
+from Drive.
+
+The connection belongs to the browser and the PDFit address used during setup.
+Connect again from another browser or after clearing that site's cookies.
+**Remove from PDFit** detaches a folder. **Disconnect account** also detaches its
+folders. Both actions leave the original Drive files intact. The reader opens
+Drive PDFs for reading. Editing, clips, OCR, and library-wide indexing use the
+local library. The reader keeps PDFit's WebGPU requirement. If the browser
+cannot provide WebGPU, use **Download document**.
+
+Free contacts the hosted OAuth bridge at `PDFIT_FREE_DRIVE_BRIDGE_ORIGIN`
+(`https://pdfit.io` by default). Free fetches folders and PDFs directly from
+Google. Use Free on a trusted LAN or serve it through HTTPS. If Google revokes
+the connection, sign back in with the same account to keep its registered folders.
+
+[Drive connection test plan](../tests/plans/free-drive-20261202.md)
+
 ## Home and library tools
 
 On the [home page](../../../packages/pdfit/src/front/pages/HomePage.tsx), open

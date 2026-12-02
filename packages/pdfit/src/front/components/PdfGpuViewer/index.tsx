@@ -64,6 +64,7 @@ import {
 
 type Props = {
   url: string;
+  readOnly?: boolean;
   loadSource?: DocumentLoadSource;
   documentId?: string;
   pageEdit?: { model: PageEditModel; onSaved: OnPageEditSaved };
@@ -148,6 +149,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   onPageChange,
   uiHidden = false,
   documentActions,
+  readOnly = false,
   pageOcrAction,
   floatingPanel,
   scanBook,
@@ -163,7 +165,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const viewportRef = useRef<HTMLDivElement>(null);
   const [controller, setController] = useState<PdfGpuViewerController | null>(null);
   const canvasMove = useCanvasMove(documentId, controller, viewportRef, uiHidden);
-  const annotation = usePdfAnnotations(documentId, url);
+  const annotation = usePdfAnnotations(documentId, url, !readOnly);
   const pageText = useMemo(() => new PageTextModel(), [url]);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const openOutline = useCallback(() => setOutlineOpen(true), []);
@@ -441,7 +443,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
             {!uiHidden && canvasMove.enabled && <CanvasMoveSurface model={canvasMove.model} />}
           </Box>
         </ViewerBackground>
-        {!uiHidden && <AnnotationControls tool={annotation.tool} clipPanelOpen={annotation.clipPanelOpen} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry}
+        {!uiHidden && !readOnly && <AnnotationControls tool={annotation.tool} clipPanelOpen={annotation.clipPanelOpen} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry}
           onToolChange={(tool) => {
             canvasMove.model.setEnabled(false);
             annotation.selectTool(tool);

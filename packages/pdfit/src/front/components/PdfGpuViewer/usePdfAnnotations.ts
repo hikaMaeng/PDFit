@@ -26,7 +26,7 @@ type AnnotationSync = {
 };
 
 /** Owns annotation tools, history, persistence, selection, and keyboard shortcuts. */
-export function usePdfAnnotations(documentId: string, revision = documentId) {
+export function usePdfAnnotations(documentId: string, revision = documentId, enabled = true) {
   const history = useAnnotationHistory();
   const toolModel = useMemo(() => new ViewerToolModel(), [documentId]);
   useSyncExternalStore(toolModel.subscribe, toolModel.getVersion, toolModel.getVersion);
@@ -125,14 +125,15 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
   }, [persist]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    let reading = false;
-    let dirty = true;
-    let loaded = false;
     retryRef.current = null;
     history.reset([]);
     setSaveState('loading');
     setSelectedId(null);
+    if (!enabled) return;
+    const controller = new AbortController();
+    let reading = false;
+    let dirty = true;
+    let loaded = false;
     const refresh = () => {
       if (!dirty || reading || sync.writes || retryRef.current || controller.signal.aborted) return;
       const generation = sync.generation;
@@ -169,9 +170,10 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('pageshow', onShow);
     };
-  }, [documentId, history.refresh, history.reset, sync]);
+  }, [documentId, enabled, history.refresh, history.reset, sync]);
 
   useEffect(() => {
+    if (!enabled) return;
     const handleKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
       const tag = (event.target as HTMLElement | null)?.tagName;
@@ -181,7 +183,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [redo, undo]);
+  }, [enabled, redo, undo]);
 
   return {
     annotations: history.annotations,
