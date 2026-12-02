@@ -303,7 +303,7 @@ The [translation router](../src/server/page-translation/router.ts#createPageTran
 | `PUT /api/page-translation/languages?folder&filename` | Updates one field, `source` or `target`, and returns the saved pair |
 | `POST /api/page-translation` | Accepts the page, language pair, and `input` of mode `ocr` or `manual`. Manual input includes `text`. Returns SSE. |
 
-OCR mode reads the current saved OCR text on the server. The [prompt](../src/server/page-translation/prompt.ts#pageTranslationMessages) receives only the selected languages and source text. The router uses the Settings LLM, foreground model priority, and the shared model deadline. It emits queue progress and Markdown deltas, then either a `saved` or an `error` event. One request per book and page can run at a time. The `saved` event follows the PostgreSQL write. Interrupted completions preserve the previous result.
+OCR mode reads the current saved OCR text on the server. The source limit is 32,000 UTF-16 code units. The [prompt](../src/server/page-translation/prompt.ts#pageTranslationMessages) receives the selected languages and source text. The router uses the Settings LLM, foreground model priority, and the shared model deadline. It emits queue progress and Markdown deltas, then either a `saved` or an `error` event. One request per book and page can run at a time. The `saved` event follows the PostgreSQL write. Interrupted completions preserve the previous result.
 
 The [PostgreSQL adapter](../src/server/postgres/pageTranslation.ts#createPostgresPageTranslation) stores book language preferences and the latest successful translation per page. OCR cache changes leave both tables intact. PDF page edits shift adjacent translation rows and remove the translation for a deleted or replaced page. File moves cascade from the book row. See [viewer usage](../../../apps/pdfit/docs/usage.md#page-translation).
 
@@ -333,16 +333,19 @@ Mounted with the thumbnail routes (`backgroundTasks`). Text is read in two steps
    with a 300 s limit. Vision requests run one at a time.
 
 `GET /api/ocr/page?folder=…&filename=…&pageIndex=…` reads the saved result for
-the current file stamp. It returns the same result shape as POST with
-`cached: true`, or `204` when the cache has no result. It sends
-`Cache-Control: no-store` so a later lookup sees a completed scan. Lookups
-only read the cache and leave PDF workers, the vision model, and the search index idle.
+the current file stamp from the local OCR cache or the PostgreSQL row used by scan status.
+An index result returns `source: 'ocr-search-index'` and `pageCount: null`. The index does not store the recognition method or page count.
+Saved results return `cached: true`. If both stores have no result, the endpoint returns `204`.
+It sends `Cache-Control: no-store` so a later lookup sees a completed scan.
+Lookups start no PDF or vision task and perform no writes.
 See [the OCR route](../src/server/routes/ocr.ts).
 
 `POST /api/ocr/page` `{ folder, filename, pageIndex }` (0-based) returns
 `{ text, source, cached, pageIndex, pageCount, durationMs }`. `source` is `none` when
 the page has no text layer and no vision model is configured. Errors: `400` invalid
 body or page out of range, `404` file not found, `502` task or model failure.
+With `refreshEmpty: true`, **Run OCR** in the translation popup reuses nonblank
+saved text and reruns recognition when the saved text is blank.
 Results are cached in `<ocrCacheRoot>/<sha1(folder NUL filename)>.v2-<mtimeMs-size>.p<index>.json`
 
 Saved text results also include a `revision` token. Send it with

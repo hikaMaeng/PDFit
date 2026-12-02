@@ -205,6 +205,7 @@ export function createPdfitCommonRouterAssembly(options: {
           findCacheBook: (hash: string) => background.embedding!.store.findCacheBook(hash),
         }),
         save: store.savePageOcrText.bind(store),
+        readPage: store.readPageOcrText?.bind(store),
         listPages: store.listPageOcrIndexes?.bind(store),
       } : undefined,
       bookmarks: store.getBookmark && store.listBookmarksWithOcrStatus && store.setBookmarkOcr ? {

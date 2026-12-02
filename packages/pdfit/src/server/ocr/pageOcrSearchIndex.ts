@@ -9,6 +9,7 @@ export interface PageOcrSearchIndex {
   prepareCacheLookup?(): Promise<void>;
   findCacheBook?(hash: string): Promise<BookKey | undefined>;
   save(folder: string, filename: string, stamp: string, pageIndex: number, text: string): Promise<void>;
+  readPage?(folder: string, filename: string, stamp: string, pageIndex: number): Promise<string | null>;
   listPages?(folder: string, filename: string, stamp: string, pageIndex?: number): Promise<number[]>;
 }
 
@@ -49,7 +50,8 @@ export async function restorePageOcrSearchIndex(
       }
       if (!record || typeof record !== 'object') return;
       const { text, source, pageIndex: recordedIndex, metadataStamp, edited } = record as Record<string, unknown>;
-      if (typeof text === 'string' && (edited === true || text.trim()) && recordedIndex === pageIndex && (source === 'text-layer' || source === 'vision')) {
+      if (typeof text === 'string' && (edited === true || text.trim()) && recordedIndex === pageIndex
+        && (source === 'text-layer' || source === 'vision' || (source === 'ocr-search-index' && edited === true))) {
         const indexStamp = typeof metadataStamp === 'string' ? metadataStamp : stamp;
         await index.save(book.folder, book.filename, indexStamp, pageIndex, text);
       }

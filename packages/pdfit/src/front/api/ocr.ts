@@ -6,10 +6,10 @@ import { pageRevisionHeaders } from './pageRevision.js';
 /** Page OCR (local runtime): the PDF text layer, else the Settings vision model. */
 export interface PageOcrResult {
   text: string;
-  source: 'text-layer' | 'vision' | 'none';
+  source: 'text-layer' | 'vision' | 'ocr-search-index' | 'none';
   cached: boolean;
   pageIndex: number;
-  pageCount: number;
+  pageCount: number | null;
   durationMs: number;
   edited?: true;
   revision?: string;
@@ -85,13 +85,13 @@ export async function savePageText(folder: string, filename: string, pageIndex: 
  * Text of one page. A request that never reached the server is retried with a backoff,
  * so a page read across a restart recovers on its own instead of failing the dialog.
  */
-export async function recognizePageText(folder: string, filename: string, pageIndex: number, signal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void, fileRevision?: string | null): Promise<PageOcrResult> {
+export async function recognizePageText(folder: string, filename: string, pageIndex: number, signal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void, fileRevision?: string | null, refreshEmpty = false): Promise<PageOcrResult> {
   for (let index = 0; ; index += 1) {
     try {
       const response = await requestPageOcr('/api/ocr/page', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_PROGRESS_MEDIA_TYPE, ...pageRevisionHeaders(fileRevision) },
-        body: JSON.stringify({ folder, filename, pageIndex }),
+        body: JSON.stringify({ folder, filename, pageIndex, ...(refreshEmpty && { refreshEmpty }) }),
         signal,
       }, onProgress);
       return await response.json() as PageOcrResult;

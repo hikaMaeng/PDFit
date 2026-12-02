@@ -165,6 +165,7 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
     assert.equal(edited.edited, true);
     assert.notEqual(edited.revision, revision);
     assert.equal((await service.recognizePage('A', 'text.pdf', 0)).text, edited.text);
+    assert.equal((await service.recognizePage('A', 'text.pdf', 0, undefined, undefined, 'empty')).text, edited.text);
     assert.deepEqual(indexed.at(-1), ['A', 'text.pdf', sourceStamp, 0, edited.text]);
     assert.equal((await service.savePageText('A', 'text.pdf', 0, revision, edited.text)).revision, edited.revision);
     await assert.rejects(service.savePageText('A', 'text.pdf', 0, revision, 'stale edit'), { status: 409 });
@@ -172,6 +173,9 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
     assert.equal((await service.getCachedPage('A', 'text.pdf', 0)).revision, empty.revision);
     assert.equal((await service.recognizePage('A', 'text.pdf', 0)).text, '');
     assert.deepEqual(indexed.at(-1), ['A', 'text.pdf', sourceStamp, 0, '']);
+    const refreshed = await service.recognizePage('A', 'text.pdf', 0, undefined, undefined, 'empty');
+    assert.equal(refreshed.text, first.text);
+    assert.equal((await service.getCachedPage('A', 'text.pdf', 0)).text, first.text);
 
     const scanned = await service.recognizePage('A', 'blank.pdf', 0);
     assert.equal(scanned.source, 'vision');
@@ -192,6 +196,52 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
     await assert.rejects(fs.stat(path.join(base, 'ocr', pageOcrCacheName('A', 'blank.pdf', 'v2-1-1', 0))), 'an unreadable page is not cached');
 
     await assert.rejects(service.recognizePage('A', 'missing.pdf', 0), /File not found/);
+  } finally {
+    await fs.rm(base, { recursive: true, force: true });
+  }
+});
+
+test('indexed page OCR stays readable and editable after losing the file cache', async () => {
+  const { base, textPdf } = await fixture();
+  try {
+    await fs.writeFile(textPdf, buildPdf({ labels: ['Saved', 'Edited blank', 'Unscanned'] }));
+    let stamp = '1-1';
+    const saved = new Map([['1-1:0', '  # Saved OCR\n\nOriginal Markdown  '], ['1-1:1', '']]);
+    const writes = [];
+    const service = createOcrService({
+      resolveSourcePath: async () => textPdf,
+      sourceStamps: async () => ({ cacheStamp: stamp, stamp }),
+      submit: () => assert.fail('A saved-text lookup or edit must not submit a PDF task'),
+      resolveVisionServer: async () => assert.fail('A saved-text lookup or edit must not resolve a model'),
+      cacheRoot: path.join(base, 'ocr'),
+      pageSearchIndex: {
+        readPage: async (_folder, _filename, source, page) => saved.get(`${source}:${page}`) ?? null,
+        save: async (_folder, _filename, source, page, text) => { writes.push(text); saved.set(`${source}:${page}`, text); },
+      },
+    });
+
+    const result = await service.getCachedPage('A', 'text.pdf', 0);
+    assert.equal(result.text, saved.get('1-1:0'));
+    assert.equal(result.source, 'ocr-search-index');
+    assert.equal(result.pageCount, null);
+    assert.equal(result.cached, true);
+    assert.match(result.revision, /^[a-f0-9]{64}$/);
+    assert.equal((await service.getCachedPage('A', 'text.pdf', 1)).text, '');
+    assert.equal(await service.getCachedPage('A', 'text.pdf', 2), null);
+    assert.deepEqual(writes, []);
+    await assert.rejects(fs.stat(path.join(base, 'ocr')), { code: 'ENOENT' });
+
+    const edited = await service.savePageText('A', 'text.pdf', 0, result.revision, '# Fixed');
+    assert.equal(edited.edited, true);
+    assert.deepEqual(writes, ['# Fixed']);
+    saved.set('1-1:0', 'older index text');
+    const reread = await service.getCachedPage('A', 'text.pdf', 0);
+    assert.equal(reread.text, '# Fixed');
+    assert.equal(reread.revision, edited.revision);
+    await assert.rejects(service.savePageText('A', 'text.pdf', 0, result.revision, 'stale'), { status: 409 });
+    stamp = '2-1';
+    assert.equal(await service.getCachedPage('A', 'text.pdf', 0), null);
+    await assert.rejects(service.savePageText('A', 'text.pdf', 0, edited.revision, 'old PDF'), { status: 409 });
   } finally {
     await fs.rm(base, { recursive: true, force: true });
   }

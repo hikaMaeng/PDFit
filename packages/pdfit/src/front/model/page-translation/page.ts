@@ -83,7 +83,7 @@ export class TranslationPageModel extends Emitter {
     this.emit();
     let result: PageOcrResult | null;
     try {
-      result = scan ? await recognizePageText(folder, filename, page - 1, signal, undefined, this.revision)
+      result = scan ? await recognizePageText(folder, filename, page - 1, signal, undefined, this.revision, true)
         : await getCachedPageText(folder, filename, page - 1, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
     } catch {
       if (!signal.aborted) { this.ocr = 'failed'; this.emit(); }

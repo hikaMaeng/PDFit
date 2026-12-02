@@ -194,7 +194,7 @@ A saved clip is read in the background. The text comes from the PDF itself when 
 
 Open the paperclip beside a cover card's filename to see just that book's clips. Switch between **Date added** and **Page order** above the grid. A clip opens the same detail as **My clips**. Write in **Memo** under the capture and press **Save** to persist the text. **Reset** restores the last saved memo.
 
-In the viewer, **OCR** opens the text dialog on the current page. Use the left and right buttons to browse one page at a time. The PDF viewer keeps its reading position. A previously scanned page shows its saved text. On an unscanned page, select **Scan page** to read the PDF text layer or send the rendered page to the configured AI server. The dialog shows a slow-scan hint after four seconds and a Settings hint if the page has no text and no AI server is configured.
+In the viewer, **OCR** opens the text dialog on the current page. Use the left and right buttons to browse one page at a time. The PDF viewer keeps its reading position. A previously scanned page shows its saved text, including when the scan status lists the page and the local OCR cache is missing. On an unscanned page, select **Scan page** to read the PDF text layer or send the rendered page to the configured AI server. The dialog shows a slow-scan hint after four seconds and a Settings hint if the page has no text and no AI server is configured.
 
 An explicit scan keeps running when you browse another page or close the dialog. Its result stays available until the PDF changes. A scan request that fails to reach the runtime retries for about 30 seconds. Page and clip OCR are available for local library files. See the [page OCR API](../../../packages/pdfit/docs/api.md#ocr-local-runtime).
 
