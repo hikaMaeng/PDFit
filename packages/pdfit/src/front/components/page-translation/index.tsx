@@ -1,10 +1,11 @@
 import { memo, useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, CircularProgress, IconButton, Paper, Portal, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, FormControlLabel, IconButton, Paper, Portal, Radio, Typography } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import TranslateIcon from '@mui/icons-material/Translate';
-import { TRANSLATION_LANGUAGE_NAMES, TRANSLATION_TEXT_LIMIT, isTranslationLanguage,
+import { TRANSLATION_LANGUAGE_NAMES, TRANSLATION_RESULT_LIMIT, TRANSLATION_TEXT_LIMIT, isTranslationLanguage,
   type TranslationError, type TranslationLanguages } from '../../../common/protocol/page-translation/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { useViewerPopupGeometry, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
@@ -156,13 +157,19 @@ const LanguageSelectors = memo(function LanguageSelectors({ model }: { model: Bo
 function SourceOption({ name, label, checked, disabled, onSelect }: {
   name: string; label: string; checked: boolean; disabled: boolean; onSelect: () => void;
 }) {
-  return <Button component="label" size="small" variant={checked ? 'contained' : 'outlined'} disabled={disabled}
-    tabIndex={-1} sx={{ position: 'relative', '&:has(input:focus-visible)': { outline: '2px solid currentColor', outlineOffset: 2 } }}>
-    <Box component="input" type="radio" name={name} checked={checked} disabled={disabled} onChange={onSelect}
-      sx={{ position: 'absolute', width: '1px', height: '1px', opacity: 0, pointerEvents: 'none' }} />
-    {label}
-  </Button>;
+  return <FormControlLabel disabled={disabled} label={label} control={<Radio name={name} size="small" checked={checked} onChange={onSelect}
+    sx={{ p: .5, marginInlineEnd: .25 }} />} sx={{ m: 0, whiteSpace: 'nowrap', '& .MuiFormControlLabel-label': { fontSize: '.8125rem' } }} />;
 }
+
+const textareaSx = {
+  display: 'block', width: '100%', boxSizing: 'border-box', p: 1, resize: 'vertical',
+  font: 'inherit', fontSize: '.875rem', color: 'text.primary', bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1,
+} as const;
+
+const resultEditErrors = {
+  busy: R.VIEWER_TRANSLATION_BUSY_ALERT, result_changed: R.VIEWER_TRANSLATION_CONFLICT_ALERT,
+  page_changed: R.VIEWER_TRANSLATION_CHANGED_ALERT, failed: R.VIEWER_TRANSLATION_SAVE_ALERT,
+} satisfies Record<NonNullable<TranslationPageModel['resultError']>, R>;
 
 function TranslationBody({ page, preferences }: { page: TranslationPageModel; preferences: BookLanguages }) {
   const { t, language } = usePdfitI18n();
@@ -173,20 +180,32 @@ function TranslationBody({ page, preferences }: { page: TranslationPageModel; pr
   const scanBusy = page.ocr === 'checking' || page.ocr === 'scanning';
   const error = page.error === 'ocr_required' && page.mode === 'manual' ? null : page.error;
   return <Box dir={language === 'ar' ? 'rtl' : 'ltr'} sx={{ flex: 1, minHeight: 0, p: 2, overflow: 'auto', overscrollBehavior: 'contain' }}>
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
-      <Box role="radiogroup" aria-label={t(R.VIEWER_TRANSLATION_INPUT_LABEL)} sx={{ display: 'flex', gap: .5, flexWrap: 'wrap' }}>
-        {ocrReady
-          ? <SourceOption name={radioName} label={t(R.VIEWER_TRANSLATION_OCR_TEXT)} checked={page.mode === 'ocr'} disabled={!page.loaded} onSelect={() => page.setMode('ocr')} />
-          : <Button size="small" variant="outlined" disabled={scanBusy || !page.loaded} onClick={page.scanOcr}>{t(R.VIEWER_TRANSLATION_SCAN_BUTTON)}</Button>}
-        <SourceOption name={radioName} label={t(R.VIEWER_TRANSLATION_MANUAL_TEXT)} checked={page.mode === 'manual'} disabled={!page.loaded} onSelect={() => page.setMode('manual')} />
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+        <Box role="radiogroup" aria-label={t(R.VIEWER_TRANSLATION_INPUT_LABEL)} sx={{
+          display: 'flex', alignItems: 'center', gap: 1, paddingInlineEnd: 1,
+          borderInlineEnd: '1px solid', borderColor: 'divider',
+        }}>
+          <SourceOption name={radioName} label={t(R.VIEWER_TRANSLATION_OCR_TEXT)} checked={page.mode === 'ocr'} disabled={!page.loaded} onSelect={() => page.setMode('ocr')} />
+          <SourceOption name={radioName} label={t(R.VIEWER_TRANSLATION_MANUAL_TEXT)} checked={page.mode === 'manual'} disabled={!page.loaded} onSelect={() => page.setMode('manual')} />
+        </Box>
+        {!ocrReady && <Button size="small" disabled={scanBusy || !page.loaded}
+          onClick={page.scanOcr}>{t(R.VIEWER_TRANSLATION_SCAN_BUTTON)}</Button>}
+        <Button size="small" variant="contained" disabled={!page.canTranslate || !preferences.ready}
+          onClick={() => void page.translate(preferences.value)}>{t(R.VIEWER_TRANSLATION_SUBMIT_BUTTON)}</Button>
       </Box>
-      <Button size="small" variant="contained" disabled={!page.canTranslate || !preferences.ready}
-        onClick={() => void page.translate(preferences.value)}>{t(R.VIEWER_TRANSLATION_SUBMIT_BUTTON)}</Button>
+      <Box sx={{ display: 'flex', gap: .5, flexShrink: 0, marginInlineStart: 'auto' }}>
+        {page.resultEdit ? <>
+          <Button size="small" variant="contained" disabled={!page.canSaveResult} aria-busy={page.resultSaving}
+            onClick={() => void page.saveResultEdit()}>{t(R.VIEWER_TRANSLATION_DONE_BUTTON)}</Button>
+          <Button size="small" disabled={page.resultSaving} onClick={page.cancelResultEdit}>{t('cancel')}</Button>
+        </> : <Button size="small" startIcon={<EditOutlinedIcon />} disabled={!page.canEditResult}
+          onClick={page.beginResultEdit}>{t(R.VIEWER_TRANSLATION_EDIT_BUTTON)}</Button>}
+      </Box>
     </Box>
     {page.mode === 'manual' && <Box component="textarea" aria-label={t(R.VIEWER_TRANSLATION_ORIGINAL_LABEL)} dir="auto"
       value={page.draft} maxLength={TRANSLATION_TEXT_LIMIT} readOnly={!page.loaded} onChange={(event) => page.setDraft(event.target.value)}
-      sx={{ display: 'block', mt: 1.25, boxSizing: 'border-box', width: '100%', minHeight: 90, p: 1, resize: 'vertical',
-        font: 'inherit', fontSize: '.875rem', color: 'text.primary', bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1 }} />}
+      sx={{ ...textareaSx, mt: 1.25, minHeight: 90 }} />}
     {(page.loading || page.ocr === 'scanning' || page.phase) && <Box role="status" sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
       <CircularProgress size={14} />
       <Typography variant="body2">{t(page.phase === 'queued' ? R.VIEWER_TRANSLATION_QUEUED_STATUS : page.phase ? R.VIEWER_TRANSLATION_RUNNING_STATUS
@@ -199,7 +218,12 @@ function TranslationBody({ page, preferences }: { page: TranslationPageModel; pr
     {(error || page.ocr === 'failed' && page.mode === 'ocr') && <Alert severity="warning" sx={{ mt: 1 }}>
       {t(error ? errorMessages[error] : R.VIEWER_TRANSLATION_OCR_ALERT)}
     </Alert>}
-    <TranslationResult output={page.output} />
+    {page.resultEdit ? <Box sx={{ mt: 1.5, pt: 1.25, borderTop: 1, borderColor: 'divider' }}>
+      {page.resultError && <Alert severity="warning" sx={{ mb: 1 }}>{t(resultEditErrors[page.resultError])}</Alert>}
+      <Box component="textarea" aria-label={t(R.VIEWER_TRANSLATION_RESULT_LABEL)} dir="auto" autoFocus
+        value={page.resultEdit.markdown} maxLength={TRANSLATION_RESULT_LIMIT} readOnly={page.resultSaving}
+        onChange={(event) => page.setResultMarkdown(event.target.value)} sx={{ ...textareaSx, minHeight: 200 }} />
+    </Box> : <TranslationResult output={page.output} />}
   </Box>;
 }
 

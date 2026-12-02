@@ -302,6 +302,9 @@ The [translation router](../src/server/page-translation/router.ts#createPageTran
 | `GET /api/page-translation?folder&filename&page` | Book language preferences and the page’s saved translation or `null` |
 | `PUT /api/page-translation/languages?folder&filename` | Updates one field, `source` or `target`, and returns the saved pair |
 | `POST /api/page-translation` | Accepts the page, language pair, and `input` of mode `ocr` or `manual`. Manual input includes `text`. Returns SSE. |
+| `PATCH /api/page-translation?folder&filename&page` | Saves `markdown` if `previousMarkdown` matches the stored result. Use `null` when the page has no result. Returns the saved translation. |
+
+Result edits preserve the existing language pair and source. The first result written by hand uses the book’s selected language pair and stores `input: null`. The edit checks the PDF revision and returns HTTP 409 if the page changed, the saved result changed, or work on that page is in progress.
 
 OCR mode reads the current saved OCR text on the server. The source limit is 32,000 UTF-16 code units. The [prompt](../src/server/page-translation/prompt.ts#pageTranslationMessages) receives the selected languages and source text. The router uses the Settings LLM, foreground model priority, and the shared model deadline. It emits queue progress and Markdown deltas, then either a `saved` or an `error` event. One request per book and page can run at a time. The `saved` event follows the PostgreSQL write. Interrupted completions preserve the previous result.
 

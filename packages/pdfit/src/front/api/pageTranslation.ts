@@ -1,7 +1,7 @@
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
-import { PAGE_TRANSLATION_LANGUAGES_PATH, PAGE_TRANSLATION_ORIGIN_HEADER, PAGE_TRANSLATION_PATH, parseTranslationEvent, parseTranslationLanguages,
+import { PAGE_TRANSLATION_LANGUAGES_PATH, PAGE_TRANSLATION_ORIGIN_HEADER, PAGE_TRANSLATION_PATH, parseSavedTranslation, parseTranslationEvent, parseTranslationLanguages,
   parseTranslationPageResponse, type TranslationBook, type TranslationEvent, type TranslationLanguageChange,
-  type TranslationPage, type TranslationRequest } from '../../common/protocol/page-translation/index.js';
+  type TranslationPage, type TranslationRequest, type TranslationResultEdit } from '../../common/protocol/page-translation/index.js';
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
 import { pageRevisionHeaders } from './pageRevision.js';
 
@@ -12,6 +12,24 @@ export async function getPageTranslation({ folder, filename, page }: Translation
   const result = parseTranslationPageResponse(await response.json());
   if (!result) throw new Error('Invalid page translation response.');
   return result;
+}
+
+export async function savePageTranslation({ folder, filename, page }: TranslationPage, edit: TranslationResultEdit,
+  revision: string | null | undefined, signal: AbortSignal, origin: string) {
+  const query = new URLSearchParams({ folder, filename, page: String(page) });
+  const response = await fetch(`${PAGE_TRANSLATION_PATH}?${query}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', [PAGE_TRANSLATION_ORIGIN_HEADER]: origin, ...pageRevisionHeaders(revision) },
+    body: JSON.stringify(edit), signal,
+  });
+  if (response.status === 409) {
+    const { code }: { code?: unknown } = await response.json();
+    return { error: code === 'busy' || code === 'result_changed' ? code : 'page_changed' } as const;
+  }
+  if (!response.ok) throw new Error(`Translation result could not be saved (${response.status}).`);
+  const translation = parseSavedTranslation(await response.json());
+  if (!translation) throw new Error('Invalid saved translation response.');
+  return { translation } as const;
 }
 
 export async function setTranslationLanguage({ folder, filename }: TranslationBook, change: TranslationLanguageChange, origin: string) {

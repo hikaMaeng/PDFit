@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
 import { PAGE_TRANSLATION_LANGUAGES_PATH, PAGE_TRANSLATION_ORIGIN_HEADER, TRANSLATION_TEXT_LIMIT, parseTranslationBook, parseTranslationLanguageChange,
-  parseTranslationOrigin, parseTranslationPage, parseTranslationRequest, type SavedTranslation, type TranslationChange, type TranslationEvent } from '../../common/protocol/page-translation/index.js';
+  parseTranslationOrigin, parseTranslationPage, parseTranslationRequest, parseTranslationResultEdit,
+  type SavedTranslation, type TranslationChange, type TranslationEvent, type TranslationPage } from '../../common/protocol/page-translation/index.js';
 import type { BookBotModelConfig } from '../book-bot/types.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
@@ -18,6 +19,8 @@ export type PageTranslationOptions = {
   request?: typeof fetch;
   onChange?: (change: TranslationChange) => void;
 };
+
+const resultKey = ({ folder, filename, page }: TranslationPage) => JSON.stringify([folder, filename, page]);
 
 // See docs/api.md#page-translation-local-runtime.
 export function createPageTranslationRouter(store: PageTranslationStore, ocr: OcrService,
@@ -64,11 +67,45 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
     } catch (error) { next(error); }
   });
 
+  router.patch('/', async (req, res, next) => {
+    const page = parseTranslationPage(req.query);
+    const edit = parseTranslationResultEdit(req.body);
+    if (!page || !edit) { res.sendStatus(400); return; }
+    const key = resultKey(page);
+    if (running.has(key)) { res.status(409).json({ code: 'busy' }); return; }
+    running.add(key);
+    const revision = req.get(PDF_PAGE_REVISION_HEADER);
+    const save = async () => {
+      const current = await store.get(page);
+      if (!current) throw new PdfPageEditError('missing');
+      if (page.page > await ocr.pdfPageCount(page.folder, page.filename)) throw new PdfPageEditError('conflict');
+      if (current.translation?.markdown === edit.markdown) return current.translation;
+      if ((current.translation?.markdown ?? null) !== edit.previousMarkdown) return null;
+      const result: SavedTranslation = {
+        languages: current.translation?.languages ?? current.languages,
+        input: current.translation?.input ?? null,
+        markdown: edit.markdown,
+      };
+      if (!await store.save(page, result)) throw new PdfPageEditError('missing');
+      changed({ ...page, kind: 'result', revision, origin: parseTranslationOrigin(req.get(PAGE_TRANSLATION_ORIGIN_HEADER)) });
+      return result;
+    };
+    try {
+      const result = edits ? await edits.write(page, revision, save) : await save();
+      if (result) res.json(result);
+      else res.status(409).json({ code: 'result_changed' });
+    } catch (error) {
+      if (!sendPageRevisionError(res, error)) next(error);
+    } finally {
+      running.delete(key);
+    }
+  });
+
   router.post('/', async (req, res) => {
     const translation = parseTranslationRequest(req.body);
     if (!translation) { res.sendStatus(400); return; }
     const { folder, filename, page, input, languages } = translation;
-    const key = JSON.stringify([folder, filename, page]);
+    const key = resultKey(translation);
     const stream = openEventStream<TranslationEvent>(res, AI_MODEL_EVENT_STREAM);
     if (running.has(key)) {
       stream.write({ type: 'error', error: 'busy' });

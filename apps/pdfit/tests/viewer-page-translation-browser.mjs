@@ -27,6 +27,7 @@ const lastChunk = '**번역 본문**\n\n- 항목 하나\n- 항목 둘';
 const steps = [];
 const pageErrors = [];
 const consoleErrors = [];
+const editConflictLogs = [];
 const modelRequests = [];
 let release;
 let hold = new Promise((resolve) => { release = resolve; });
@@ -100,7 +101,12 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   page.on('pageerror', (error) => pageErrors.push(error.message));
-  page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  page.on('console', (message) => {
+    if (message.type() !== 'error') return;
+    const failure = message.text();
+    if (message.location().url.startsWith(origin + route + '?') && /status of 409/.test(failure)) editConflictLogs.push(failure);
+    else consoleErrors.push(failure);
+  });
   const trigger = page.getByRole('button', { name: '번역', exact: true });
   const popup = page.getByRole('dialog', { name: '번역', exact: true });
   const button = (name) => popup.getByRole('button', { name, exact: true });
@@ -124,6 +130,7 @@ try {
   assert.equal(await draft.count(), 0);
   await button('OCR하기').click();
   await popup.getByRole('radio', { name: 'OCR', checked: true }).waitFor();
+  await popup.getByRole('button', { name: '번역', exact: true, disabled: false }).waitFor();
   await button('번역').click();
   await result.getByRole('heading', { name: '첫 페이지' }).waitFor();
   assert.equal(await result.getByText('번역 본문').count(), 0);
@@ -227,7 +234,7 @@ try {
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 375);
     await dialog.getByRole('button', { name: 'OCR하기', exact: true }).click();
     await dialog.getByRole('radio', { name: 'OCR', checked: true }).waitFor();
-    assert.equal(await dialog.getByRole('button', { name: '번역', exact: true }).isEnabled(), true);
+    await dialog.getByRole('button', { name: '번역', exact: true, disabled: false }).waitFor();
     assert.equal(await dialog.getByText('번역 본문', { exact: true }).count(), 1);
     await dialog.getByRole('button', { name: '닫기', exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
@@ -241,8 +248,97 @@ try {
   assert.deepEqual(await saved(1), storedManual);
   assert.equal((await saved(2)).translation, null);
   steps.push('Deleting a physical PDF page removes its translation and shifts the following one');
+
+  const editButton = button('수정');
+  const done = button('완료');
+  const editor = popup.getByRole('textbox', { name: '번역 결과' });
+  const modelCallsBeforeEditing = modelRequests.length;
+  await page.goto(origin + viewer);
+  await page.getByTestId('page-translation-open').click();
+  await result.getByText('Phrase traduite').waitFor();
+  const inputs = popup.getByRole('radiogroup', { name: '번역 원문 선택' });
+  assert.equal(await inputs.getByRole('radio', { name: 'OCR', exact: true }).count(), 1);
+  assert.equal(await inputs.getByRole('radio', { name: '직접 입력', checked: true }).count(), 1);
+  assert.equal(await inputs.getByRole('button', { name: '번역', exact: true }).count(), 0);
+  assert.ok((await editButton.boundingBox()).x > (await button('번역').boundingBox()).x);
+  await shot('result-view');
+
+  await editButton.click();
+  assert.equal(await editor.inputValue(), storedManual.translation.markdown);
+  assert.equal(await editButton.count(), 0);
+  await editor.fill('Cancel this draft');
+  await button('취소').click();
+  await result.getByText('Phrase traduite').waitFor();
+  assert.deepEqual(await saved(1), storedManual);
+
+  const amended = '## 고친 번역\n\n**직접 수정한 문장**';
+  await editButton.click();
+  await editor.fill(amended);
+  await shot('result-editing');
+  await done.click();
+  await result.getByRole('heading', { name: '고친 번역' }).waitFor();
+  assert.deepEqual((await saved(1)).translation, { ...storedManual.translation, markdown: amended });
+  steps.push('Source options are radios, result editing cancels or replaces the Markdown and keeps its original source');
+
+  await button('다음 페이지').click();
+  await editButton.click();
+  assert.equal(await editor.inputValue(), '');
+  assert.ok(await done.isDisabled());
+  const custom = '## 새 번역\n\n원문 선택 없이 작성한 결과';
+  const editRoute = route + '?' + new URLSearchParams({ ...book, page: 2 });
+  const currentRevision = (await (await api(fileEdit)).json()).revision;
+  const revisionHeader = { 'X-Pdfit-Page-Revision': currentRevision };
+  await editor.fill(custom);
+  await done.click();
+  await result.getByRole('heading', { name: '새 번역' }).waitFor();
+  assert.deepEqual((await saved(2)).translation, { input: null, languages: storedManual.languages, markdown: custom });
+  await editButton.click();
+  await editor.fill('Unsaved local draft');
+  await api(editRoute, json('PATCH', { markdown: 'External result', previousMarkdown: custom }, revisionHeader));
+  const conflict = page.waitForResponse((response) => response.url() === origin + editRoute && response.request().method() === 'PATCH');
+  await done.click();
+  const conflictResponse = await conflict;
+  assert.equal(conflictResponse.status(), 409);
+  assert.deepEqual(await conflictResponse.json(), { code: 'result_changed' });
+  await popup.getByRole('alert').filter({ hasText: '저장된 번역이 바뀌었습니다.' }).waitFor();
+  assert.equal(await editor.inputValue(), 'Unsaved local draft');
+  assert.equal((await saved(2)).translation.markdown, 'External result');
+  await button('취소').click();
+  await result.getByText('External result').waitFor();
+  await editButton.click();
+  await editor.fill(custom);
+  await done.click();
+  await result.getByRole('heading', { name: '새 번역' }).waitFor();
+  assert.deepEqual((await saved(2)).translation, { input: null, languages: storedManual.languages, markdown: custom });
+  assert.equal(modelRequests.length, modelCallsBeforeEditing);
+  await page.reload();
+  await page.getByTestId('page-translation-open').click();
+  await result.getByRole('heading', { name: '고친 번역' }).waitFor();
+  await button('다음 페이지').click();
+  await result.getByRole('heading', { name: '새 번역' }).waitFor();
+  steps.push('A blank page can be edited without a model and persists after reload; a competing save preserves the draft and the newer result');
+
+  const editPhone = await newContext(375);
+  try {
+    const mobilePage = await editPhone.newPage();
+    await mobilePage.goto(origin + viewer.replace('page=1', 'page=2'));
+    await mobilePage.getByTestId('page-translation-open').click();
+    const mobileDialog = mobilePage.getByRole('dialog', { name: '번역' });
+    await mobileDialog.getByRole('button', { name: '수정', exact: true }).click();
+    const mobileEditor = mobileDialog.getByRole('textbox', { name: '번역 결과' });
+    assert.equal(await mobileEditor.inputValue(), custom);
+    for (const control of [mobileEditor, mobileDialog.getByRole('button', { name: '완료', exact: true }),
+      mobileDialog.getByRole('button', { name: '취소', exact: true })]) {
+      const bounds = await control.boundingBox();
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 375);
+    }
+    await mobilePage.screenshot({ path: path.join(output, 'result-editing-mobile.png') });
+  } finally { await editPhone.close(); }
+  steps.push('The result editor and both edit actions fit the mobile popup');
+
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(consoleErrors, []);
+  assert.equal(editConflictLogs.length, 1);
 } catch (error) {
   await context?.pages()[0]?.screenshot({ path: path.join(output, 'failure.png') }).catch(() => undefined);
   throw error;
@@ -254,6 +350,7 @@ try {
   await new Promise((resolve) => model.close(resolve));
   if (serverId) await api(`/api/settings/ai-servers/${serverId}`, { method: 'DELETE' });
   if (folderCreated) await api(folderPath, { method: 'DELETE' });
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ origin, viewer, steps, pageErrors, consoleErrors, modelCalls: modelRequests.length }, null, 2));
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ origin, viewer, steps, pageErrors, consoleErrors, editConflictLogs,
+    modelCalls: modelRequests.length }, null, 2));
 }
 for (const step of steps) console.log(`PASS ${step}`);

@@ -149,10 +149,11 @@ test('page translation change messages are scoped and scrubbed', () => {
 ﻿
 test('translation router fences revision reads and notifies only persisted changes', async (t) => {
   const changes = [];
+  let savedTranslation = null;
   const store = {
-    async get() { return { languages: defaultLanguages, translation: null }; },
+    async get() { return { languages: defaultLanguages, translation: savedTranslation }; },
     async setLanguage(_book, { field, language }) { return { ...defaultLanguages, [field]: language }; },
-    async save() { return true; },
+    async save(_page, translation) { savedTranslation = translation; return true; },
   };
   const edits = {
     async ready() {},
@@ -196,4 +197,24 @@ test('translation router fences revision reads and notifies only persisted chang
     { ...book, kind: 'languages', origin },
     { ...page, kind: 'result', origin, revision },
   ]);
+
+  const editUrl = base + '?' + new URLSearchParams(page);
+  const edit = (markdown, previousMarkdown, requestHeaders = headers) => fetch(editUrl, {
+    method: 'PATCH', headers: requestHeaders, body: body({ markdown, previousMarkdown }),
+  });
+  assert.equal((await edit(' ', 'Translated')).status, 400);
+  const staleRevision = await edit('Corrected', 'Translated', { ...headers, 'X-Pdfit-Page-Revision': 'obsolete' });
+  assert.equal(staleRevision.status, 409);
+  assert.deepEqual(await staleRevision.json(), { code: 'conflict' });
+  const outdatedResult = await edit('Corrected', null);
+  assert.equal(outdatedResult.status, 409);
+  assert.deepEqual(await outdatedResult.json(), { code: 'result_changed' });
+  assert.equal(changes.length, 2);
+  const updated = await edit('Corrected', 'Translated');
+  assert.deepEqual(await updated.json(), {
+    languages: defaultLanguages, input: { mode: 'manual', text: 'Source text' }, markdown: 'Corrected',
+  });
+  assert.deepEqual(changes[2], { ...page, kind: 'result', origin, revision });
+  assert.deepEqual(await (await edit('Corrected', 'Translated')).json(), savedTranslation);
+  assert.equal(changes.length, 3);
 });

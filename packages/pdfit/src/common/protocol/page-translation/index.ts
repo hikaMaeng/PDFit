@@ -13,6 +13,7 @@ export type TranslationLanguage = keyof typeof TRANSLATION_LANGUAGE_NAMES;
 export type TranslationLanguages = { source: TranslationLanguage; target: TranslationLanguage };
 export const DEFAULT_TRANSLATION_LANGUAGES: TranslationLanguages = { source: 'en', target: 'ko' };
 export const TRANSLATION_TEXT_LIMIT = 32_000;
+export const TRANSLATION_RESULT_LIMIT = 1_000_000;
 
 export type TranslationBook = { folder: string; filename: string };
 export type TranslationPage = TranslationBook & { page: number };
@@ -22,7 +23,8 @@ export type TranslationChange =
 export type TranslationInput = { mode: 'ocr' } | { mode: 'manual'; text: string };
 export type TranslationRequest = TranslationPage & { languages: TranslationLanguages; input: TranslationInput };
 export type TranslationLanguageChange = { field: keyof TranslationLanguages; language: TranslationLanguage };
-export type SavedTranslation = { languages: TranslationLanguages; input: TranslationInput; markdown: string };
+export type SavedTranslation = { languages: TranslationLanguages; input: TranslationInput | null; markdown: string };
+export type TranslationResultEdit = { markdown: string; previousMarkdown: string | null };
 export type TranslationPageResponse = { languages: TranslationLanguages; translation: SavedTranslation | null };
 export type TranslationError = 'ocr_required' | 'model_missing' | 'input_too_long' | 'busy' | 'page_changed' | 'failed';
 export type TranslationEvent =
@@ -95,12 +97,24 @@ export function parseTranslationRequest(value: unknown): TranslationRequest | nu
   return pair && source ? { ...page, languages: pair, input: source } : null;
 }
 
-function parseSavedTranslation(value: unknown): SavedTranslation | null {
+export function isEditableTranslationMarkdown(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= TRANSLATION_RESULT_LIMIT && !value.includes('\0') && Boolean(value.trim());
+}
+
+export function parseTranslationResultEdit(value: unknown): TranslationResultEdit | null {
+  if (!value || typeof value !== 'object') return null;
+  const { markdown, previousMarkdown } = value as Record<string, unknown>;
+  return isEditableTranslationMarkdown(markdown) && (previousMarkdown === null || typeof previousMarkdown === 'string')
+    ? { markdown, previousMarkdown } : null;
+}
+
+export function parseSavedTranslation(value: unknown): SavedTranslation | null {
   if (!value || typeof value !== 'object') return null;
   const { languages, input, markdown } = value as Record<string, unknown>;
   const pair = parseTranslationLanguages(languages);
   const source = parseTranslationInput(input);
-  return pair && source && typeof markdown === 'string' && markdown.trim() ? { languages: pair, input: source, markdown } : null;
+  return pair && (input === null || source) && typeof markdown === 'string' && markdown.trim()
+    ? { languages: pair, input: source, markdown } : null;
 }
 
 export function parseTranslationPageResponse(value: unknown): TranslationPageResponse | null {

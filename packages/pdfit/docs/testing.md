@@ -23,7 +23,9 @@ Run the [Free browser scenario](../../../apps/pdfit/tests/viewer-page-translatio
 against the isolated runtime in the [test plan](../../../apps/pdfit/tests/plans/viewer-page-translation-20261202.md).
 Use the named **Translation** dialog, language comboboxes, source radios, and
 page controls. Check `page-translation-result` while the fixture holds the
-first stream open and after opening the book in a fresh browser context.
+first stream open and after opening the book in a fresh browser context. Use
+**Edit**, **Done**, and **Cancel** with the **Translation result** textarea to
+check existing and first-time results, conflicts, and the 375px layout.
 
 ## Tag folder editing
 

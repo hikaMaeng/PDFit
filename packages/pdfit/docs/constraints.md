@@ -13,9 +13,11 @@ identifies its scroll container. [Browser scenario](testing.md#page-text-popup)
 The Free [translation popup](api.md#page-translation-local-runtime) exposes the
 **Translation** dialog, **Source language** and **Target language** comboboxes,
 **OCR** and **Manual input** radios, and the **Original text** textarea when
-manual input is selected. **Run OCR** takes the place of the OCR radio when
-the page lacks saved OCR text. `page-translation-open` identifies the toolbar
-button and `page-translation-result` identifies the Markdown output.
+manual input is selected. **Run OCR** appears beside the source choices when
+the page lacks saved OCR text. **Translate** runs the selected source. **Edit**,
+**Done**, and **Cancel** control the **Translation result** textarea.
+`page-translation-open` identifies the toolbar button and `page-translation-result`
+identifies the rendered Markdown.
 [Browser scenario](testing.md#page-translation)
 
 **Move canvas** is a toggle button. While pressed it exposes an action group

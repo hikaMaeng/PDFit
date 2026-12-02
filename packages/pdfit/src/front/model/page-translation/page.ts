@@ -1,6 +1,7 @@
-import { getPageTranslation, translatePage } from '../../api/pageTranslation.js';
+import { getPageTranslation, savePageTranslation, translatePage } from '../../api/pageTranslation.js';
 import { getCachedPageText, recognizePageText } from '../../api/ocr.js';
-import type { SavedTranslation, TranslationError, TranslationInput, TranslationLanguages, TranslationPage } from '../../../common/protocol/page-translation/index.js';
+import { isEditableTranslationMarkdown, type SavedTranslation, type TranslationError, type TranslationInput, type TranslationLanguages,
+  type TranslationPage, type TranslationResultEdit } from '../../../common/protocol/page-translation/index.js';
 import { sameSnapshot } from '../sameSnapshot.js';
 import { Emitter } from './Emitter.js';
 
@@ -35,6 +36,9 @@ export class TranslationPageModel extends Emitter {
   loadFailed = false;
   phase: 'starting' | 'queued' | 'running' | null = null;
   error: TranslationError | null = null;
+  resultEdit: TranslationResultEdit | null = null;
+  resultSaving = false;
+  resultError: 'busy' | 'result_changed' | 'page_changed' | 'failed' | null = null;
   private lookupInFlight = false;
   private lookupVersion = 0;
   private lookupQueued = false;
@@ -76,7 +80,7 @@ export class TranslationPageModel extends Emitter {
       const { languages, translation } = await getPageTranslation(this.target, signal, this.revision);
       if (signal.aborted || version !== this.lookupVersion) return;
       acceptLanguages(languages);
-      if (!this.phase && translationVersion === this.translationVersion) {
+      if (!this.phase && !this.resultSaving && translationVersion === this.translationVersion) {
         this.applyInput(translation);
         if (!sameSnapshot(this.output.saved, translation)) this.error = null;
         this.output.update(translation);
@@ -144,7 +148,7 @@ export class TranslationPageModel extends Emitter {
   setMode(mode: TranslationInput['mode']) {
     if (this.mode === mode) return;
     this.mode = mode;
-    this.modeEdited = mode !== (this.output.saved?.input.mode ?? 'ocr');
+    this.modeEdited = mode !== (this.output.saved?.input?.mode ?? 'ocr');
     this.emit();
   }
 
@@ -157,8 +161,64 @@ export class TranslationPageModel extends Emitter {
   }
 
   get canTranslate() {
-    return this.loaded && !this.loading && !this.phase && (this.mode === 'ocr' ? this.ocr === 'ready' : Boolean(this.draft.trim()));
+    return this.loaded && !this.loading && !this.phase && !this.resultEdit &&
+      (this.mode === 'ocr' ? this.ocr === 'ready' : Boolean(this.draft.trim()));
   }
+
+  get canEditResult() {
+    return this.loaded && !this.phase && !this.resultEdit;
+  }
+
+  get canSaveResult() {
+    return !this.resultSaving && isEditableTranslationMarkdown(this.resultEdit?.markdown);
+  }
+
+  beginResultEdit = () => {
+    if (!this.canEditResult) return;
+    const previousMarkdown = this.output.saved?.markdown ?? null;
+    this.resultEdit = { markdown: previousMarkdown ?? '', previousMarkdown };
+    this.emit();
+  };
+
+  setResultMarkdown(markdown: string) {
+    if (!this.resultEdit || this.resultSaving || this.resultEdit.markdown === markdown) return;
+    this.resultEdit.markdown = markdown;
+    this.emit();
+  }
+
+  cancelResultEdit = () => {
+    if (!this.resultEdit || this.resultSaving) return;
+    this.resultEdit = null;
+    this.resultError = null;
+    this.emit();
+  };
+
+  saveResultEdit = async () => {
+    const edit = this.resultEdit;
+    if (!edit || !this.canSaveResult || this.signal.aborted) return;
+    this.resultSaving = true;
+    this.resultError = null;
+    this.emit();
+    try {
+      const signal = AbortSignal.any([this.signal, AbortSignal.timeout(15_000)]);
+      const result = await savePageTranslation(this.target, edit, this.revision, signal, this.origin);
+      if (this.signal.aborted) return;
+      if (result.translation) {
+        this.error = null;
+        this.output.update(result.translation);
+        this.resultEdit = null;
+      } else this.resultError = result.error;
+    } catch {
+      if (!this.signal.aborted) this.resultError = 'failed';
+    } finally {
+      this.resultSaving = false;
+      this.translationVersion += 1;
+      if (!this.signal.aborted) {
+        this.emit();
+        this.invalidate(true);
+      }
+    }
+  };
 
   async translate(languages: TranslationLanguages) {
     if (!this.canTranslate) return;
