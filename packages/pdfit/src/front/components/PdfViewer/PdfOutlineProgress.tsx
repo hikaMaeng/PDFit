@@ -1,6 +1,6 @@
 import { Box, CircularProgress, Paper, Typography } from '@mui/material';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import type { OutlineStage, OutlineStageUpdate } from '../../viewer/outlineProgress.js';
+import type { OutlineStage, OutlineStageUpdate } from '../../../common/outlines/outlineProgress.js';
 import { RSC } from './resource.js';
 
 const stageLabel = {

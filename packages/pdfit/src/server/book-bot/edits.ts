@@ -69,7 +69,7 @@ export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | un
           return change.page <= await pageCount() ? proposed : null;
         case 'outline': {
           const lastPage = change.entries.length ? await pageCount() : 0;
-          // The source outline contains the embedded fallback when no stored outline exists.
+          // Compare against stored metadata. A missing outline and an explicit deletion are distinct.
           return change.entries.every(({ page }) => page === null || page <= lastPage)
             ? { ...proposed, expected: outlineDigest(sourceOutline), target: outlineDigest(change.entries) } : null;
         }
@@ -104,9 +104,9 @@ export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | un
         }
         case 'outline': {
           const stored = outlineDigest(await outline(book));
-          if (stored === target) return true;
+          if (stored === target && (!change.generated || stored !== expected)) return true;
           if (stored !== expected || !setOutline) return false;
-          await setOutline(book.folder, book.filename, change.entries);
+          await setOutline(book.folder, book.filename, change.entries, undefined, change.generated);
           return true;
         }
         case 'index-import':

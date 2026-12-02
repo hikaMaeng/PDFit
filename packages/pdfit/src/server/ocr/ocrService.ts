@@ -16,6 +16,8 @@ import { createOcrScan, OcrScanError, type OcrDocument, type OcrScanService, typ
 import { mapEditedPage, type PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
 import type { PageEditBook, PageEditSource } from '../pdf-page-edit/journal.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
+import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
+import type { PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
 
 export const PAGE_TEXT_TASK_TYPE = 'page-text';
 export const PAGE_TEXT_TASK_SCRIPT_URL = new URL(import.meta.url.endsWith('.ts') ? './pdfPageTextTask.worker.ts' : './pdfPageTextTask.worker.js', import.meta.url);
@@ -108,6 +110,7 @@ export interface OcrService {
   /** Read an existing result for the current file stamp without starting OCR. */
   getCachedPage(folder: string, filename: string, pageIndex: number): Promise<PageOcrResult | null>;
   inspectPdf(folder: string, filename: string): Promise<PdfInspection>;
+  readPdfOutline?(folder: string, filename: string, rows?: OutlineTextRow[]): Promise<PdfOutlineResult>;
   renderPageImage(folder: string, filename: string, pageIndex: number): Promise<{ jpegBase64: string; width: number; height: number }>;
   pdfPageCount(folder: string, filename: string): Promise<number>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
@@ -517,6 +520,17 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       await assertCurrent(document);
       if (!('firstPage' in result)) throw new Error('Missing PDF inspection result.');
       return result;
+    },
+    async readPdfOutline(folder, filename, rows) {
+      const document = await resolveDocument(folder, filename);
+      const input = rows ? { rows } : { filename };
+      const key = rows ? createHash('sha256').update(JSON.stringify(rows)).digest('hex') : null;
+      const result = await runPageText(JSON.stringify(['pdf-outline', folder, filename, document.cacheStamp, key]), {
+        sourcePath: document.sourcePath, folder, filename, pageIndex: null, outline: input,
+      }, INTERACTIVE_PRIORITY);
+      await assertCurrent(document);
+      if (!('outline' in result) || !result.outline) throw new Error('Missing PDF outline result.');
+      return result.outline;
     },
     async renderPageImage(folder, filename, pageIndex) {
       const document = await resolveDocument(folder, filename);

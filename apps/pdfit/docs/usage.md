@@ -196,6 +196,8 @@ In **Settings → AI Servers**, set an LLM model for chat. The configured AI ser
 
 Set **Bot context limit (tokens)** to the window available on that LLM or gateway. Within the estimated window, Bot sends the book material and conversation directly in one answer request.
 
+Ask Bot to rename contents headings, restore chapter and section numbers from saved OCR, or update PDF page links. Bot also accepts the **Contents** popup actions **Regenerate**, **Build from text**, and **Delete outline**. To build from text, paste the original contents or give the PDF page numbers where it was scanned. The open popup refreshes after the chat shows **Applied**. [Bot editing tools](../../../packages/pdfit/docs/book-bot.md#editing-from-chat)
+
 See [context and storage](../../../packages/pdfit/docs/book-bot.md).
 
 ## Table of contents

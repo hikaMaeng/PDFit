@@ -1,4 +1,4 @@
-import { BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
+import { BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../protocol/outlines/index.js';
 import type { OutlineReadObserver } from './outlineProgress.js';
 
 export interface BookstoreContents {

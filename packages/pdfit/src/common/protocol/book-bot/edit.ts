@@ -4,7 +4,7 @@ import { parseBookOutlineEntries, type BookOutlineEntry } from '../outlines/inde
 
 export type BookBotEdit =
   | { kind: 'comment'; page: number; body: string }
-  | { kind: 'outline'; entries: BookOutlineEntry[] }
+  | { kind: 'outline'; entries: BookOutlineEntry[]; generated?: true }
   | { kind: 'index'; term: string; pages: number[] | null; firstPdfPage?: number; previousTerm?: string }
   | { kind: 'index-import'; entries: BookIndexEntry[]; firstPdfPage?: number }
   | { kind: 'ocr'; page: number; text: string; match?: string };
@@ -13,12 +13,14 @@ export type BookBotEditCard = { change: BookBotEdit; applied?: boolean; savePend
 
 export function parseBookBotEdit(value: unknown): BookBotEdit | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { kind, page, body, entries, term, pages, firstPdfPage, previousTerm, text, match } = value as Record<string, unknown>;
+  const { kind, page, body, entries, generated, term, pages, firstPdfPage, previousTerm, text, match } = value as Record<string, unknown>;
   if (kind === 'comment' && isBookCommentReferencePage(page) && typeof body === 'string' &&
     body.trim() && body.length <= BOOK_COMMENT_LIMIT && !body.includes('\0')) return { kind, page, body };
   if (kind === 'outline') {
     const parsed = parseBookOutlineEntries(entries, { allowEmpty: true });
-    return parsed?.every((entry) => entry.title.trim() && !entry.title.includes('\0')) ? { kind, entries: parsed } : null;
+    return parsed?.every((entry) => entry.title.trim() && !entry.title.includes('\0')) &&
+      (generated === undefined || generated === true && parsed.length > 0)
+      ? { kind, entries: parsed, ...(generated === true && { generated }) } : null;
   }
   if (kind === 'index-import' && (firstPdfPage === undefined || isBookIndexPage(firstPdfPage))) {
     const parsed = parseBookIndex({ entries, firstPdfPage: firstPdfPage ?? 1 });

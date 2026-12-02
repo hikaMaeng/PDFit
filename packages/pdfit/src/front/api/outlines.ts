@@ -1,6 +1,6 @@
 import type { BookOutlineEntry, BookOutlinePayload } from '../../common/protocol/outlines/index.js';
 import { parseBookOutlineEntries } from '../../common/protocol/outlines/index.js';
-import type { BookstoreContents } from '../viewer/bookstoreOutline.js';
+import type { BookstoreContents } from '../../common/outlines/bookstoreOutline.js';
 import { pageRevisionHeaders } from './pageRevision.js';
 import { publishBookContentChange } from '../model/bookContentEvents.js';
 

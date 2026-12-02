@@ -20,7 +20,8 @@ if (process.argv[2] === '--fixtures') {
   await mkdir(folder, { recursive: true });
   for (const [filename, labels] of Object.entries(fixtures)) {
     const target = path.join(folder, filename);
-    await writeFile(target, buildPdf({ labels }));
+    const outline = filename === 'Parallel.pdf' ? { title: 'Embedded fixture chapter', page: 2 } : undefined;
+    await writeFile(target, buildPdf({ labels, outline }));
     const modified = 1_700_000_000.00075;
     await utimes(target, modified, modified);
   }

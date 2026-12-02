@@ -23,6 +23,7 @@ Free sends the available function definitions with the first model request. It i
 | `scan_page_ocr` | Request a fresh scan of one PDF page. Returns a job ID as soon as the request is recorded. The viewer OCR service saves the new text and updates search, including for a previously scanned page. |
 | `read_pdf_page_image` | Render one full PDF page and send the JPEG to the model on its next round. The longest edge is 2560 pixels. The chat records the PDF page and image dimensions. |
 | `align_outline_pages_from_ocr` | No arguments. Checks the saved outline against indexed OCR across the open PDF and saves the revised page numbers with the reply. |
+| `number_outline_titles_from_ocr` | Finds printed chapter and section numbers in saved OCR and adds them to unnumbered titles. An optional `rootKey` limits the edit to one heading and its descendants. |
 | `list_book_clips` | Optional PDF page and offset. List clips in the open book with their IDs, OCR status and comment presence. |
 | `get_book_clip` | Clip ID and optional OCR and comment offsets. Read the clip's text and reader comment. A clip from another book returns `clip_not_found`. |
 | `get_pdf_info` | Server file path and byte size, total page count, first-page width and height in PDF points, and content types for up to five sampled pages. |
@@ -60,8 +61,12 @@ The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBoo
 | Tool | Change shown in the chat |
 | --- | --- |
 | `add_page_comment` | New comment attached to one PDF page. |
-| `edit_book_outline` | Replacement outline, including an empty outline when the reader asks to remove it. |
-| `align_outline_pages_from_ocr` | Page links matched against saved OCR. Unresolved entries keep their existing page links. |
+| `edit_book_outline` | Update a title, page link or nesting level by row key. Send a complete outline to add, remove or reorder rows. |
+| `align_outline_pages_from_ocr` | Update page links matched against saved OCR. Unresolved entries keep their existing page links. |
+| `number_outline_titles_from_ocr` | Add heading numbers found in saved OCR. Titles with ambiguous matches or existing numbers keep their current text. Page links and nesting stay the same. |
+| `regenerate_book_outline` | Regenerate from the PDF's embedded outline or the viewer's YES24 fallback. Bot keeps the current outline if regeneration finds no usable page link. |
+| `build_book_outline_from_text` | Build a replacement using the viewer's text parser and page matcher. Supply pasted contents text or an ordered list of PDF pages containing the original contents in saved OCR. Entries without a reliable match have no page link. |
+| `delete_book_outline` | Remove the entire outline. A deleted outline stays empty when the viewer reloads. |
 | `edit_book_index` | Add a term, rename it using `previousTerm`, replace its printed references, or delete it with `pages: null`. |
 | `edit_page_ocr` | Replacement of one exact passage or of the full saved OCR text for a PDF page. |
 

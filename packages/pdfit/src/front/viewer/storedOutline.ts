@@ -1,7 +1,7 @@
 import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
-import type { PdfOutlineResult } from './pdfOutline.js';
-import type { OutlinePreview, OutlineReadObserver, OutlineStageUpdate } from './outlineProgress.js';
-import type { OutlineTextRow } from './bookstoreOutline.js';
+import type { PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
+import type { OutlinePreview, OutlineReadObserver, OutlineStageUpdate } from '../../common/outlines/outlineProgress.js';
+import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 
 export interface PdfOutlineStorage {
   /** Null means missing, an empty array means deleted, undefined means unsupported. */

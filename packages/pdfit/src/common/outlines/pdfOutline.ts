@@ -11,7 +11,7 @@ import {
   BOOK_OUTLINE_MAX_ENTRIES,
   BOOK_OUTLINE_MAX_TITLE_LENGTH,
   type BookOutlineEntry,
-} from '../../common/protocol/outlines/index.js';
+} from '../protocol/outlines/index.js';
 import { matchOutlineText, readBookstoreOutline, type BookstoreOutlineLookup, type OutlinePageSource, type OutlineTextRow } from './bookstoreOutline.js';
 import type { OutlineReadObserver } from './outlineProgress.js';
 
@@ -128,6 +128,7 @@ async function readEmbeddedOutline(source: PdfOutlineSource, signal?: AbortSigna
   return { status: 'ok', entries };
 }
 
+// The viewer and Bot use the same source selection. See docs/api.md#table-of-contents-endpoints.
 export async function readPdfOutline(source: PdfOutlineSource, lookup?: BookstoreOutlineLookup, signal?: AbortSignal,
   observer?: OutlineReadObserver, imported?: OutlineTextRow[]): Promise<PdfOutlineResult> {
   signal?.throwIfAborted();

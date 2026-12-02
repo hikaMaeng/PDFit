@@ -225,7 +225,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         return scans.enqueue(targetSession, turnId, page, scanRevision, question);
       } : undefined;
       const libraryTools = options.library && createBookBotLibraryTools({ ...options.library, requestScan }, store, book, source.title, question,
-        source.outline, pageEdits ? fileRevision : undefined);
+        source.outline, pageEdits ? fileRevision : undefined, input.embeddedOutline);
       if (wantsStream && !res.destroyed) stream = openEventStream(res, BOOK_BOT_STREAM_TYPE);
       reportProgress?.({ phase: 'preparing' });
       const tools: BookBotToolActivity[] = [];

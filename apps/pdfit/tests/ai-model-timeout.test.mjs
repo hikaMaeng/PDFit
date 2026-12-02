@@ -39,7 +39,7 @@ test('restored scan jobs notify their originating sessions, including failed sca
       get: async (_book, id) => ({ id, turns: turns.get(id) }), source: async () => null,
       saveTurn: async (_book, id, revision, turn) => { assert.equal(turns.get(id).length, revision); turns.get(id).push(turn); return { id }; },
     },
-  }, busy);
+  }, busy, () => {});
   await idleDone.promise;
   assert.deepEqual(completed, [['first', false]]);
   assert.deepEqual(turns.get('idle').map(t => t.scanNotice), [{ page: 3, ok: true }]);

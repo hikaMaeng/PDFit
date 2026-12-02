@@ -28,7 +28,7 @@ import { viewerBackgroundPreference } from '../../model/viewerBackgroundPreferen
 import { RSC } from './resource.js';
 import PdfOutlineDialog from '../PdfViewer/PdfOutlineDialog.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
-import type { BookstoreOutlineLookup } from '../../viewer/bookstoreOutline.js';
+import type { BookstoreOutlineLookup } from '../../../common/outlines/bookstoreOutline.js';
 import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
 import { BookmarkSidebar } from './BookmarkSidebar.js';
 import { BookmarkEditorDialog } from './BookmarkEditorDialog.js';

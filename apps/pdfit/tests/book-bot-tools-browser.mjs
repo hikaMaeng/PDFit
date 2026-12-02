@@ -69,7 +69,13 @@ const steps = {
   'Prepare an outline edit': [['edit_book_outline', { entries: outline }]],
   'Align the outline from OCR': [['align_outline_pages_from_ocr', {}]],
   'Change the outline page': [['edit_book_outline', { entries: [{ ...outline[0], title: 'Page 2', page: 4 }] }]],
-  'Remove the outline': [['edit_book_outline', { entries: [] }]],
+  'Rename the outline heading': [['edit_book_outline', { updates: [{ key: '0', title: 'Updated fixture title' }] }]],
+  'Number this chapter using OCR': [['number_outline_titles_from_ocr', { rootKey: '0' }]],
+  'Regenerate the outline': [['regenerate_book_outline', {}]],
+  'Build the outline from text': [['build_book_outline_from_text', { text: 'Chapter 8 Imported chapter\n8.1 Imported section' }]],
+  'Build the outline from OCR page 2': [['build_book_outline_from_text', { pdfPages: [2] }]],
+  'Reject an unknown outline key': [['edit_book_outline', { updates: [{ key: '99', title: 'Missing' }] }]],
+  'Remove the outline': [['delete_book_outline', {}]],
   'Prepare an index edit': [['edit_book_index', { term: 'Bot fixture term', pages: [1, 3] }]],
   'Read the index': [['get_book_index', { term: 'fixture' }]],
   'Prepare an OCR edit': [['get_page_ocr', { page: 2 }], ['edit_page_ocr', { page: 2, text: 'Corrected fixture page' }]],
@@ -95,6 +101,9 @@ const upstream = createServer(async (req, res) => {
   if (script?.[seen.length]) {
     const [name, args] = script[seen.length];
     assert.ok(tools.some(({ function: definition }) => definition.name === name));
+    if (name === 'number_outline_titles_from_ocr') {
+      assert.match(messages[0].content, /align_outline_pages_from_ocr changes clickable PDF destinations only/);
+    }
     res.end(emit({ tool_calls: [{ index: 0, id: `call-${seen.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls') + 'data: [DONE]\n\n');
     return;
   }
@@ -151,6 +160,9 @@ try {
 
   const proposal = await ask('Prepare an outline edit');
   assert.equal(proposal.turn.edit.applied, true);
+  assert.deepEqual((await api(outlineRoute)).entries, outline);
+  await ask('Reject an unknown outline key');
+  assert.equal(results.get('Reject an unknown outline key')[0].error, 'invalid_arguments');
   assert.deepEqual((await api(outlineRoute)).entries, outline);
   assert.doesNotMatch(JSON.stringify(proposal), /fileRevision|preparedEdit|expected/);
   await Promise.all([apply(proposal.turnId), apply(proposal.turnId)]);
@@ -327,9 +339,48 @@ try {
   await contents.getByTestId('pdf-outline-deleted').waitFor({ timeout: 12_000 });
   await page.screenshot({ path: path.join(output, 'outline-deleted-during-load.png') });
 
+  await askFromViewer('Regenerate the outline');
+  const outlineRow = (title) => contents.getByTestId('pdf-outline-entry').getByText(title, { exact: true });
+  await outlineRow('Embedded fixture chapter').waitFor();
+  assert.deepEqual((await api(outlineRoute)).entries, [{ ...outline[0], title: 'Embedded fixture chapter' }]);
+
+  await askFromViewer('Build the outline from text');
+  await outlineRow('8.1 Imported section').waitFor();
+  assert.deepEqual((await api(outlineRoute)).entries.map(({ title, depth }) => [title, depth]),
+    [['Chapter 8 Imported chapter', 0], ['8.1 Imported section', 1]]);
+  await page.screenshot({ path: path.join(output, 'outline-built-from-text.png') });
+
+  const sourceOcr = await api(ocrRoute);
+  await api('/api/ocr/page', 'PUT', { ...book, pageIndex: 1, revision: sourceOcr.revision,
+    text: 'Chapter 7\nGradients and initialization\n7.1 Problem definitions\n8. Next chapter' });
+  assert.equal((await ask('Build the outline from OCR page 2')).turn.edit.applied, true);
+  assert.ok((await api(outlineRoute)).entries.some(({ title }) => title === '7.1 Problem definitions'));
+  const unnumbered = [
+    { key: '0', title: 'Gradients and initialization', depth: 0, page: 2 },
+    { key: '1', title: 'Problem definitions', depth: 1, page: 3 },
+    { key: '2', title: 'Unmatched heading', depth: 1, page: 4 },
+    { key: '3', title: 'Next chapter', depth: 0, page: 5 },
+  ];
+  await api(outlineRoute, 'PUT', { entries: unnumbered });
+  await askFromViewer('Number this chapter using OCR');
+  const numbered = (await api(outlineRoute)).entries;
+  assert.deepEqual(numbered, [
+    { ...unnumbered[0], title: '7. Gradients and initialization' },
+    { ...unnumbered[1], title: '7.1 Problem definitions' },
+    ...unnumbered.slice(2),
+  ]);
+  assert.equal(results.get('Number this chapter using OCR')[0].unresolved, 1);
+  await outlineRow('7.1 Problem definitions').waitFor();
+  await page.screenshot({ path: path.join(output, 'outline-numbered-from-ocr.png') });
+
+  await askFromViewer('Rename the outline heading');
+  await outlineRow('Updated fixture title').waitFor();
+  assert.deepEqual((await api(outlineRoute)).entries, [{ ...numbered[0], title: 'Updated fixture title' }, ...numbered.slice(1)]);
+
   assert.deepEqual(browserErrors, []);
   console.log(JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
     applied: ['comment', 'outline', 'index', 'ocr'], outlineRefresh: ['open', 'reopen', 'in-flight load'],
+    outlineActions: ['keyed title edit', 'OCR title numbering', 'embedded regeneration', 'pasted text', 'saved OCR text', 'deletion'],
     staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2));
 } finally {
   finishReaderTurn.resolve();

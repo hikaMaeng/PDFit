@@ -13,6 +13,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defineTask } from '../tasks/taskProtocol.js';
 import { garbleSignals, isUntrustedTextLayer, type GarbleSignals } from './textLayerQuality.js';
+import { readPdfOutline, type PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
+import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
+import { bookTitleFromFilename, createYes24PublicBookLookup } from '../services/tagSuggestion.js';
 
 export interface PageTextRect { x: number; y: number; width: number; height: number }
 
@@ -21,6 +24,7 @@ export interface PageTextTaskPayload {
   /** 0-based page index, or null to read only the document's page count. */
   pageIndex: number | null;
   inspectDocument?: true;
+  outline?: { filename: string } | { rows: OutlineTextRow[] };
   /** Area in PDF points, top-left origin. Omit for the whole page. */
   rect?: PageTextRect;
   /** Render the area when it has no trusted text: target width in pixels (at most 4x the PDF size). */
@@ -131,7 +135,21 @@ async function inspectDocument(document: Awaited<ReturnType<PdfJs['getDocument']
   return { pageCount: document.numPages, firstPage: { widthPoints: first.width, heightPoints: first.height }, sampledPages };
 }
 
-export type PageTextWorkerResult = PageTextTaskResult | PdfInspection | { pageCount: number };
+export type PageTextWorkerResult = PageTextTaskResult | PdfInspection | { pageCount: number; outline?: PdfOutlineResult };
+
+async function readOutline(document: Awaited<ReturnType<PdfJs['getDocument']>['promise']>, input: NonNullable<PageTextTaskPayload['outline']>) {
+  const signal = AbortSignal.timeout(30_000);
+  if ('rows' in input) return readPdfOutline(document, undefined, signal, undefined, input.rows);
+  const title = bookTitleFromFilename(input.filename);
+  const lookup = createYes24PublicBookLookup((url, options) => fetch(url, {
+    ...options, signal: options?.signal ? AbortSignal.any([signal, options.signal]) : signal,
+  }));
+  return readPdfOutline(document, async (isbn) => {
+    if (!title || title.length > 250) return null;
+    const book = await lookup(title, { isbn }).catch(() => null);
+    return book?.tableOfContents ? { title: book.matchedTitle, contents: book.tableOfContents } : null;
+  }, signal);
+}
 
 export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
   async run(payload) {
@@ -149,6 +167,7 @@ export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
     });
     try {
       const document = await loading.promise;
+      if (payload.outline) return { pageCount: document.numPages, outline: await readOutline(document, payload.outline) };
       if (payload.inspectDocument) return await inspectDocument(document, api);
       if (payload.pageIndex === null) return { pageCount: document.numPages };
       if (!Number.isInteger(payload.pageIndex) || payload.pageIndex < 0 || payload.pageIndex >= document.numPages) {

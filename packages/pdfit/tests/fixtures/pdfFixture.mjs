@@ -1,7 +1,8 @@
 // Builds a small valid PDF with a filled colour band and one line of text per page.
 // The cross-reference offsets are computed, so PDF.js opens it without recovery.
 // `hiddenText` draws the line with text rendering mode 3 (invisible), like an OCR layer over a scan.
-export function buildPdf({ label = 'PDFit', labels = [label], rgb = [0.1, 0.4, 0.8], width = 300, height = 400, hiddenText = false } = {}) {
+export function buildPdf({ label = 'PDFit', labels = [label], rgb = [0.1, 0.4, 0.8], width = 300, height = 400,
+  hiddenText = false, outline } = {}) {
   const kids = labels.map((_, index) => `${4 + index * 2} 0 R`).join(' ');
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -15,6 +16,15 @@ export function buildPdf({ label = 'PDFit', labels = [label], rgb = [0.1, 0.4, 0
       `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}endstream`,
     );
   });
+  if (outline) {
+    const root = objects.length + 1;
+    const page = 4 + 2 * (outline.page - 1);
+    objects[0] = `<< /Type /Catalog /Pages 2 0 R /Outlines ${root} 0 R >>`;
+    objects.push(
+      `<< /Type /Outlines /First ${root + 1} 0 R /Last ${root + 1} 0 R /Count 1 >>`,
+      `<< /Title (${outline.title.replace(/[()\\]/g, '')}) /Parent ${root} 0 R /Dest [${page} 0 R /Fit] >>`,
+    );
+  }
   let body = '%PDF-1.4\n';
   const offsets = [];
   objects.forEach((object, index) => {

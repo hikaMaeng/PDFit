@@ -1,8 +1,59 @@
-import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
+import { BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
 import type { BookBotStore } from './types.js';
 
 const compact = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const HEADING_NUMBER = /^(?:chapter\s+)?(\d{1,3}(?:\.\d{1,3})*)(?:[.:]\s*|\s+|$)(.*)$/i;
+
+export async function numberOutlineTitlesFromOcr(book: BookBotBook, outline: BookOutlineEntry[], total: number, store: BookBotStore,
+  { firstRow, endRow }: { firstRow: number; endRow: number }) {
+  const keys = outline.map(({ title }) => HEADING_NUMBER.test(title.normalize('NFKC').trim()) ? '' : compact(title));
+  const occurrences = new Map<string, number>();
+  for (const key of keys) if (key) occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
+  const headings = new Map<string, Map<string, Set<number>>>();
+  let scanned = 0;
+  for (let first = 1; first <= total; first += 32) {
+    const pages = await store.pages(book, [{ first, last: Math.min(total, first + 31) }]);
+    for (const { page, text } of pages) {
+      scanned++;
+      const lines = text.normalize('NFKC').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      for (const [index, line] of lines.entries()) {
+        const heading = HEADING_NUMBER.exec(line);
+        if (!heading) continue;
+        const [, number, tail] = heading;
+        const title = tail.replace(/(?:[.·…]{3,}| {2,})\s*\d{1,5}$/, '').trim();
+        const next = lines[index + 1];
+        const candidates = [title];
+        if (next && (title || number.includes('.') || /^chapter\s|^\d+\.$/i.test(line)) &&
+          !HEADING_NUMBER.test(next)) candidates.push(`${title} ${next}`);
+        for (const candidate of candidates) {
+          const key = compact(candidate);
+          if (!occurrences.has(key)) continue;
+          const numbers = headings.get(key) ?? new Map<string, Set<number>>();
+          const pages = numbers.get(number) ?? new Set<number>();
+          pages.add(page);
+          numbers.set(number, pages);
+          headings.set(key, numbers);
+        }
+      }
+    }
+  }
+  let matched = 0;
+  const entries = outline.map((entry, index) => {
+    if (index < firstRow || index >= endRow) return entry;
+    const key = keys[index];
+    const candidates = [...(headings.get(key) ?? [])];
+    const local = candidates.filter(([, pages]) => entry.page !== null && pages.has(entry.page));
+    const matches = local.length || occurrences.get(key) !== 1 ? local : candidates;
+    if (matches.length !== 1) return entry;
+    const [number] = matches[0];
+    const title = `${number}${number.includes('.') ? '' : '.'} ${entry.title}`;
+    if (title.length > BOOK_OUTLINE_MAX_TITLE_LENGTH) return entry;
+    matched++;
+    return { ...entry, title };
+  });
+  return { entries, scanned, matched, eligible: keys.slice(firstRow, endRow).filter(Boolean).length };
+}
 
 // Match whole lines (including wrapped headings), never substrings from a paragraph.
 export async function matchSavedOutline(book: BookBotBook, outline: BookOutlineEntry[], total: number, store: BookBotStore) {

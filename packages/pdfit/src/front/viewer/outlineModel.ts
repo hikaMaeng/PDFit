@@ -1,7 +1,7 @@
 import { BOOK_OUTLINE_MAX_ENTRIES, parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import { hasOutlineDestination, loadOutlineWithStorage, tryReadPdfOutline, type OutlineReader, type PdfOutlineStorage, type ViewerOutlineResult } from './storedOutline.js';
-import type { OutlinePreview, OutlineReadObserver, OutlineStage, OutlineStageUpdate } from './outlineProgress.js';
-import { MAX_OUTLINE_TEXT_LENGTH, outlineTextEntries, parseOutlineText, type OutlineTextRow } from './bookstoreOutline.js';
+import type { OutlinePreview, OutlineReadObserver, OutlineStage, OutlineStageUpdate } from '../../common/outlines/outlineProgress.js';
+import { MAX_OUTLINE_TEXT_LENGTH, outlineTextEntries, parseOutlineText, type OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 
 type DraftRow = { id: number; entry?: BookOutlineEntry };
 

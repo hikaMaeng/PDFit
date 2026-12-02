@@ -4,9 +4,9 @@ import { Box, Button, CircularProgress, Alert, Typography, IconButton } from '@m
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import PdfPage from './PdfPage';
 import PdfOutlineDialog from './PdfOutlineDialog.js';
-import { readPdfOutline } from '../../viewer/pdfOutline.js';
+import { readPdfOutline } from '../../../common/outlines/pdfOutline.js';
 import { isTransientPdfOpenError, openPdfWithRetry } from '../../viewer/pdfOpenRetry.js';
-import type { BookstoreOutlineLookup } from '../../viewer/bookstoreOutline.js';
+import type { BookstoreOutlineLookup } from '../../../common/outlines/bookstoreOutline.js';
 import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
 import type { ViewerStatePayload, ViewerStateReporter } from '../../api/viewerState';
 import {

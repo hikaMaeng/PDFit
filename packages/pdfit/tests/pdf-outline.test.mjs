@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { readPdfOutline } from '../dist/front/viewer/pdfOutline.js';
-import { parseOutlineText } from '../dist/front/viewer/bookstoreOutline.js';
+import { readPdfOutline } from '../dist/common/outlines/pdfOutline.js';
+import { parseOutlineText } from '../dist/common/outlines/bookstoreOutline.js';
 import { tryReadPdfOutline } from '../dist/front/viewer/storedOutline.js';
 
 import { buildOutlinePdf } from './fixtures/outlinePdf.mjs';

@@ -1,7 +1,7 @@
 import { loadPdfJs } from '../pdfjs.js';
-import { readPdfOutline, type PdfOutlineResult, type PdfOutlineSource } from './pdfOutline.js';
-import type { BookstoreOutlineLookup, OutlineTextRow } from './bookstoreOutline.js';
-import type { OutlineReadObserver } from './outlineProgress.js';
+import { readPdfOutline, type PdfOutlineResult, type PdfOutlineSource } from '../../common/outlines/pdfOutline.js';
+import type { BookstoreOutlineLookup, OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
+import type { OutlineReadObserver } from '../../common/outlines/outlineProgress.js';
 
 const OUTLINE_RANGE_CHUNK_SIZE = 256 * 1024;
 
