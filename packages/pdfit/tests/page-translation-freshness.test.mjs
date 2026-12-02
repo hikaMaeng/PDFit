@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import express from 'express';
 import { setImmediate as nextTurn } from 'node:timers/promises';
@@ -197,4 +197,3 @@ test('translation router fences revision reads and notifies only persisted chang
     { ...page, kind: 'result', origin, revision },
   ]);
 });
-
