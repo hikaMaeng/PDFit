@@ -100,19 +100,35 @@ async function verifyScan() {
   const coverage = (page) => page.getByRole('meter', { name: '스캔 완료 페이지 비율' });
   const pageNumber = (page) => page.getByRole('textbox', { name: '페이지 번호', exact: true });
   const shot = (page, filename) => page.screenshot({ path: path.join(output, filename), animations: 'disabled' });
-  async function verifyStatusHeader(dialog) {
+  async function verifyStatusHeader(dialog, { message, truncated = false } = {}) {
     const heading = dialog.getByRole('heading', { name: '스캔 상태', exact: true });
-    const saved = dialog.getByText('텍스트 저장됨', { exact: true });
-    const unsaved = dialog.getByText('저장된 텍스트 없음', { exact: true });
+    const status = dialog.getByRole('status');
+    const legend = ['완료', '큐', '진행', '없음'].map((label) => dialog.getByText(label, { exact: true }));
     const close = button(dialog, '닫기');
-    const [headingBox, savedBox, unsavedBox, closeBox] = await Promise.all(
-      [heading, saved, unsaved, close].map((locator) => locator.boundingBox()),
-    );
-    assert.ok(headingBox && savedBox && unsavedBox && closeBox);
-    assert.ok(headingBox.x + headingBox.width <= savedBox.x && savedBox.x < unsavedBox.x && unsavedBox.x < closeBox.x);
+    const boxes = await Promise.all([heading, status, ...legend, close].map((locator) => locator.boundingBox()));
+    assert.ok(boxes.every(Boolean));
+    const [headingBox, statusBox, ...rightBoxes] = boxes;
+    assert.ok(boxes.every((box, index) => index === 0 || boxes[index - 1].x + boxes[index - 1].width <= box.x));
     assert.ok(await heading.evaluate((element) => element.scrollWidth <= element.clientWidth));
     const centerY = (box) => box.y + box.height / 2;
-    assert.ok([savedBox, unsavedBox, closeBox].every((box) => Math.abs(centerY(box) - centerY(headingBox)) <= 1));
+    assert.ok(rightBoxes.every((box) => Math.abs(centerY(box) - centerY(headingBox)) <= 1));
+    if (message) {
+      assert.equal(await status.textContent(), message);
+      assert.equal(await status.getAttribute('title'), message);
+      assert.ok(Math.abs(centerY(statusBox) - centerY(headingBox)) <= 1);
+      const layout = await status.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const heading = element.closest('header').querySelector('h2');
+        return {
+          overflow: style.textOverflow,
+          whiteSpace: style.whiteSpace,
+          smallerThanHeading: parseFloat(style.fontSize) < parseFloat(getComputedStyle(heading).fontSize),
+          truncated: element.scrollWidth > element.clientWidth,
+        };
+      });
+      assert.deepEqual(layout, { overflow: 'ellipsis', whiteSpace: 'nowrap', smallerThanHeading: true, truncated });
+    }
+    assert.equal(await dialog.getByRole('list').evaluate((element) => element.parentElement.children.length), 1);
     assert.equal(await close.textContent(), '');
     const inset = await close.evaluate((element) => {
       const header = element.closest('header');
@@ -246,7 +262,8 @@ async function verifyScan() {
       if (await continuous.getAttribute('aria-pressed') !== 'true') await continuous.click();
       await button(loadingStatus, '스캔 상태').click();
       const status = loadingStatus.getByRole('dialog', { name: '스캔 상태', exact: true });
-      await status.getByRole('status').waitFor();
+      await status.getByRole('status').getByText('불러오는 중...', { exact: true }).waitFor();
+      await verifyStatusHeader(status, { message: '불러오는 중...' });
       assert.equal(await status.getByRole('listitem').count(), 40);
       await shot(loadingStatus, 'scan-navigation-loading.png');
       await button(status, '뷰어에서 35페이지로 이동').click();
@@ -296,7 +313,8 @@ async function verifyScan() {
     await pageQueued.waitFor();
     assert.equal(await button(initial, '1페이지, 저장된 텍스트 없음').count(), 1);
     assert.equal(await button(initial, '2페이지, 텍스트 저장됨').count(), 1);
-    for (const [tile, text] of [[pageQueued, '큐 대기 중'], [pageInferring, '인퍼런스 중']]) {
+    await verifyStatusHeader(initial, { message: '2페이지 스캔 중' });
+    for (const [tile, text] of [[pageQueued, '큐'], [pageInferring, '진행']]) {
       const border = (locator) => locator.evaluate((element) => getComputedStyle(element).borderColor);
       assert.equal(await border(tile), await border(initial.getByText(text, { exact: true })));
     }
@@ -413,17 +431,29 @@ async function verifyScan() {
 
     const failedStatus = await context.newPage();
     failedStatus.on('pageerror', (error) => pageErrors.push(`scan status failed: ${error.message}`));
-    await failedStatus.route('**/api/ocr/scan/pages?*', (route) => route.fulfill({ status: 503, json: { error: 'Fixture unavailable' } }));
+    let savedStatusAvailable = false;
+    await failedStatus.route('**/api/ocr/scan/pages?*', (route) => savedStatusAvailable
+      ? route.fulfill({ json: { pages: [] } })
+      : route.fulfill({ status: 503, json: { error: 'Fixture unavailable' } }));
     await failedStatus.goto(`${origin}/viewer/Scan/Parallel.pdf`);
     await button(failedStatus, '스캔 상태').click();
     const unavailableStatus = failedStatus.getByRole('dialog', { name: '스캔 상태', exact: true });
     await button(unavailableStatus, '다시 시도').waitFor();
+    await verifyStatusHeader(unavailableStatus, { message: '스캔 서비스에 연결하지 못했습니다.' });
+    assert.equal(await button(unavailableStatus, '다시 시도').evaluate((element) => Boolean(element.closest('header'))), true);
     await button(unavailableStatus, '뷰어에서 38페이지로 이동').click();
     await unavailableStatus.waitFor({ state: 'hidden' });
     await until(() => pageNumber(failedStatus).inputValue(), (value) => value === '38', 'WebGPU selected page 38');
     await shot(failedStatus, 'scan-navigation-gpu.png');
+    await button(failedStatus, '스캔 상태').click();
+    const retry = button(unavailableStatus, '다시 시도');
+    await retry.waitFor();
+    savedStatusAvailable = true;
+    await retry.click();
+    await button(unavailableStatus, '38페이지, 저장된 텍스트 없음').waitFor();
+    await retry.waitFor({ state: 'hidden' });
     await failedStatus.close();
-    steps.push('WebGPU jumped to page 38 after a scan status request returned HTTP 503');
+    steps.push('The title row showed the HTTP 503 notice and retry action, which recovered page status; page navigation also worked while status was unknown');
 
     const darkContext = await browser.newContext({ viewport: { width: 320, height: 730 }, locale: 'ko-KR', colorScheme: 'dark' });
     await darkContext.addInitScript(() => {
@@ -439,13 +469,19 @@ async function verifyScan() {
     await button(liveMobile, '스캔 상태').click();
     const liveDialog = liveMobile.getByRole('dialog', { name: '스캔 상태' });
     await button(liveDialog, '1페이지, 큐 대기 중').waitFor();
-    await liveDialog.getByText('텍스트 저장됨', { exact: true }).waitFor();
-    await verifyStatusHeader(liveDialog);
+    await button(liveDialog, '40페이지, 큐 대기 중').waitFor();
+    await liveDialog.getByRole('status').getByText('1페이지 스캔 중', { exact: true }).waitFor();
+    await verifyStatusHeader(liveDialog, { message: '1페이지 스캔 중' });
     liveJob.modelPages[1] = 'running';
     await button(liveDialog, '1페이지, 인퍼런스 중').waitFor();
     await button(liveDialog, '2페이지, 큐 대기 중').waitFor();
     assert.ok(await liveDialog.evaluate((element) => element.scrollWidth <= element.clientWidth));
     await shot(liveMobile, 'mobile-scan-page-live-status.png');
+    liveJob.status = 'cancelling';
+    const cancellingNotice = '진행 중인 페이지를 마친 뒤 취소합니다…';
+    await liveDialog.getByRole('status').getByText(cancellingNotice, { exact: true }).waitFor();
+    await verifyStatusHeader(liveDialog, { message: cancellingNotice, truncated: true });
+    await shot(liveMobile, 'mobile-scan-page-cancelling.png');
     await darkContext.close();
     steps.push('At 320px, the grid updated from AI queue wait to inference when only modelPages changed');
 
@@ -466,7 +502,7 @@ async function verifyScan() {
     await expectCoverage(mixed, 80);
     await mixed.getByRole('toolbar').screenshot({ path: path.join(output, 'scan-toolbar-mobile.png') });
     assert.deepEqual(pageErrors, []);
-    steps.push('Scan status put both legend labels and the X on the title row at 1280px and 320px, used 10px page numbers, and restored focus on close; the 320px toolbar fit');
+    steps.push('Scan status put the four legend labels, progress text and X on one row at 1280px and 320px, truncated the mobile cancellation notice, and restored focus on close');
     steps.push('Small whole-document coverage appears beside Scan before the start page and updates from saved pages at idle, during scans, after cancellation, and at completion');
 
     const parallel = await context.newPage();

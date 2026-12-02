@@ -1,7 +1,8 @@
 import { memo, useCallback, useId, useMemo, useState, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import { isOcrScanActive, type OcrScanJob } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { usePdfitI18n, type PdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -42,8 +43,8 @@ function statusStyle(status: PageStatus | undefined) {
 }
 
 const legendSx = {
-  display: 'flex', flexWrap: 'wrap', gap: { xs: '3px', sm: 0.5 },
-  '& > span': { borderRadius: 0.5, px: { xs: '3px', sm: 0.5 }, py: '2px', fontSize: { xs: '10px', sm: '12px' }, lineHeight: 1.25 },
+  display: 'flex', flexShrink: 0, whiteSpace: 'nowrap', gap: { xs: '2px', sm: 0.5 },
+  '& > span': { borderRadius: 0.5, px: { xs: '2px', sm: 0.5 }, py: '2px', fontSize: { xs: '10px', sm: '12px' }, lineHeight: 1.25 },
 } as const;
 
 const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, onSelectPage }: {
@@ -103,41 +104,42 @@ function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRet
   const title = useId();
   const { paperRef, titleBarProps } = useViewerPopupOffset(true);
 
-  const saved = t(scanKeys.saved);
-  const unsaved = t(scanKeys.unsaved);
   const status = t(scanKeys.status);
+  const statusText = [...new Set([
+    failed ? t(scanKeys.requestFailed) : null,
+    notice,
+    failure === 'unavailable' ? t(scanKeys.unavailable) : null,
+    failure === 'source-changed' ? t(scanKeys.sourceChanged) : null,
+    !pages && !failed ? t(scanKeys.loading) : null,
+  ].filter(Boolean))].join(' ');
   const knownPages = failed ? null : pages;
-  return <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby={title} PaperProps={{
+  return <Dialog open onClose={onClose} maxWidth={false} aria-labelledby={title} PaperProps={{
     ref: paperRef,
-    sx: { m: { xs: 1.5, sm: 4 }, width: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' } },
+    sx: { m: { xs: 1, sm: 4 }, width: { xs: 'calc(100% - 16px)', sm: 'calc(100% - 64px)' }, maxWidth: 'sm' },
   }}>
     <Box component="header" {...titleBarProps} dir="ltr" sx={{
       ...viewerPopupTitleBarSx,
-      display: 'flex', alignItems: 'center', flexShrink: 0, gap: { xs: 0.5, sm: 0.75 },
+      display: 'flex', alignItems: 'center', flexShrink: 0, gap: { xs: '3px', sm: 0.75 },
       pl: { xs: 1, sm: 2 }, paddingRight: VIEWER_POPUP_CLOSE_INSET, py: 0.5,
     }}>
       <Typography id={title} component="h2" variant="h6" noWrap title={status} dir="auto"
-        sx={{ flex: 1, textAlign: 'left', fontSize: { xs: '0.8125rem', sm: '1.25rem' } }}>{status}</Typography>
-      {knownPages && <Box sx={{ ...legendSx, flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
-        <Typography variant="caption" dir="auto" sx={statusStyle('saved')}>{saved}</Typography>
-        <Typography variant="caption" dir="auto" sx={statusStyle('unsaved')}>{unsaved}</Typography>
-      </Box>}
+        sx={{ minWidth: 0, textAlign: 'left', fontSize: { xs: '0.8125rem', sm: '1.25rem' } }}>{status}</Typography>
+      <Typography component="span" variant="caption" role="status" noWrap dir="auto" title={statusText || undefined}
+        color={failed ? 'error.main' : 'text.secondary'} sx={{
+          flex: '1 1 0', minWidth: 0, textAlign: 'left', fontSize: { xs: '0.6875rem', sm: '0.75rem' },
+        }}>
+        {statusText}
+      </Typography>
+      <Box sx={legendSx}>
+        {scanKeys.legend.map(([state, label]) => <Typography key={state} variant="caption" dir="auto"
+          sx={statusStyle(state)}>{t(label)}</Typography>)}
+      </Box>
+      {failed && <IconButton size="small" aria-label={t(scanKeys.retry)} title={t(scanKeys.retry)} onClick={onRetry} sx={{ flexShrink: 0 }}>
+        <RefreshIcon fontSize="small" />
+      </IconButton>}
       <ViewerPopupCloseButton size="medium" onClose={onClose} />
     </Box>
     <DialogContent dividers sx={{ px: { xs: 1.5, sm: 2 }, py: 1, borderBottom: 0 }}>
-      {(notice || job) && <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 0.5, mb: 1 }}>
-        {notice && <Typography variant="body2" role="status">{notice}</Typography>}
-        {job && <Box sx={legendSx}>
-          <Typography variant="caption" dir="auto" sx={statusStyle('queued')}>{t(scanKeys.pageQueued)}</Typography>
-          <Typography variant="caption" dir="auto" sx={statusStyle('inferring')}>{t(scanKeys.pageInferring)}</Typography>
-        </Box>}
-      </Box>}
-      {failure === 'unavailable' && <Alert severity="warning" sx={{ mb: 1 }}>{t('ocrUnavailable')}</Alert>}
-      {failure === 'source-changed' && <Alert severity="warning" sx={{ mb: 1 }}>{t(scanKeys.sourceChanged)}</Alert>}
-      {failed && <Alert severity="error" action={<Button color="inherit" size="small" onClick={onRetry}>{t('retry')}</Button>}>
-        {t(scanKeys.requestFailed)}
-      </Alert>}
-      {!pages && !failed && <Typography role="status" variant="body2" sx={{ mb: 1 }}>{t('loading')}</Typography>}
       <ScanPageGrid pageCount={pageCount} pages={knownPages} job={job} title={title} onSelectPage={onSelectPage} />
     </DialogContent>
   </Dialog>;
