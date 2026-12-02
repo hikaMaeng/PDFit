@@ -210,7 +210,7 @@ These actions change the viewer’s outline in the database. If a PDF is replace
 
 ## Page translation
 
-Select **Translate** to open the translation popup for the current page. Choose the source and target languages in the title bar. PDFit saves both choices for this book on the server and defaults to English → Korean. The page arrows browse inside the popup. **Move** opens the displayed page in the viewer.
+Select **Translate** to open the translation popup for the current page. Choose the source and target languages in the title bar. PDFit saves both choices for this book on the server and defaults to English → Korean. The open popup follows page changes in the viewer. Use the popup arrows to browse its pages independently, or select **Move** to open the popup’s page in the viewer.
 
 Choose **OCR** to use the saved page text. If the page has no text yet, select **Run OCR** first. **Manual input** opens a text box. Enter some text to enable **Translate**. The default LLM from **Settings → AI Servers** receives the source and streams the Markdown translation below the controls.
 

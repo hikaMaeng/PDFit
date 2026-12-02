@@ -115,11 +115,18 @@ class PageTranslationModel extends Emitter {
   }
 
   move(offset: number) {
-    if (!this.target) return;
-    const { session, page } = this.target;
-    const number = page.target.page + offset;
-    if (number < 1 || number > session.pageCount) return;
-    this.target = { session, page: session.page(number) };
+    const target = this.target;
+    if (target) this.selectPage(target.page.target.page + offset);
+  }
+
+  followViewerPage(book: TranslationBook, number: number) {
+    if (this.target?.session.matches(book)) this.selectPage(number);
+  }
+
+  private selectPage(number: number) {
+    const target = this.target;
+    if (!target || number === target.page.target.page || number < 1 || number > target.session.pageCount) return;
+    this.target = { session: target.session, page: target.session.page(number) };
     this.emit();
   }
 

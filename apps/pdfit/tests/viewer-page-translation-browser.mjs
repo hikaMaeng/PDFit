@@ -108,6 +108,10 @@ try {
   const target = popup.getByRole('combobox', { name: '도착 언어' });
   const draft = popup.getByRole('textbox', { name: '번역할 원문' });
   const result = popup.getByTestId('page-translation-result');
+  const toolbar = page.getByRole('toolbar', { name: 'viewer controls' });
+  const viewerPage = page.getByTestId('viewer-page-indicator').getByRole('textbox');
+  const waitForViewerPage = (number) => page.waitForFunction((expected) =>
+    document.querySelector('[data-testid="viewer-page-indicator"] input')?.value === expected, String(number));
   const shot = (name) => page.screenshot({ path: path.join(output, `${name}.png`) });
   await page.goto(origin + viewer);
   await trigger.click();
@@ -144,7 +148,7 @@ try {
 
   await button('다음 페이지').click();
   await button('뷰어에서 2페이지로 이동').click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="viewer-page-indicator"] input')?.value === '2', null, { timeout: 15_000 });
+  await waitForViewerPage(2);
   const languageWrites = [page.waitForResponse((response) => response.url().includes(`${route}/languages`) && response.request().postDataJSON().field === 'source'),
     page.waitForResponse((response) => response.url().includes(`${route}/languages`) && response.request().postDataJSON().field === 'target')];
   await source.selectOption('ja');
@@ -182,6 +186,19 @@ try {
   assert.deepEqual(await saved(2), storedManual);
   fail = false;
   steps.push('Per-book preference and manual persistence, interrupted SSE preserves the previous result');
+
+  await button('이전 페이지').click();
+  await result.getByText('번역 본문', { exact: true }).waitFor();
+  assert.equal(await viewerPage.inputValue(), '2');
+  await toolbar.getByRole('button', { name: '다음 페이지', exact: true }).click();
+  await waitForViewerPage(3);
+  await button('뷰어에서 3페이지로 이동').waitFor();
+  assert.equal(await result.count(), 0);
+  await toolbar.getByRole('button', { name: '이전 페이지', exact: true }).click();
+  await waitForViewerPage(2);
+  await result.getByText('Phrase traduite').waitFor();
+  await shot('follows-viewer');
+  steps.push('Popup arrows leave the viewer in place and viewer navigation brings the open popup to the same page');
 
   const cached = await (await api(`${ocrRoute}?${new URLSearchParams({ ...book, pageIndex: 0 })}`)).json();
   const fileEdit = `${folderPath}/files/${book.filename}/page-edit`;

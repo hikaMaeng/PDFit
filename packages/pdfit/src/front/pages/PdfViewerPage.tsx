@@ -469,7 +469,10 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     setOpenCommentsKey(null);
     document.getElementById(commentsButtonId)?.focus();
   }, [commentsButtonId]);
-  const onCommentPageChange = commentsOpen ? viewerBookCommentsModel.setViewerPage : undefined;
+  const onViewerPageChange = useCallback((page: number) => {
+    viewerBookCommentsModel.setViewerPage(page);
+    if (localOcr && pageTranslationEnabled) pageTranslationModel.followViewerPage({ folder: folderName, filename: fileName }, page);
+  }, [fileName, folderName, localOcr, pageTranslationEnabled]);
   const bot = useMemo(() => bookBotEnabled && localOcr && stateLoaded ? {
     model: getBookBotModel(commentsBook), buttonId: botButtonId, panelId: botPanelId,
   } : null, [bookBotEnabled, botButtonId, botPanelId, commentsBook, localOcr, stateLoaded]);
@@ -635,7 +638,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             outlineLookup={sample ? undefined : outlineLookup}
             documentActions={documentActions}
             pageOcrAction={localOcr ? pageOcrAction : undefined}
-            onPageChange={onCommentPageChange}
+            onPageChange={onViewerPageChange}
             floatingPanel={floatingPanel}
             scanBook={scanBook}
           />
