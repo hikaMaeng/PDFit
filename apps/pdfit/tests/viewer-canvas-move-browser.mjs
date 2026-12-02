@@ -52,8 +52,8 @@ page.on('pageerror', (error) => result.pageErrors.push(error.message));
 const frame = page.getByTestId('viewer-canvas-frame');
 const shell = (index) => page.getByTestId('pdfgpu-page-shell').and(page.locator(`[data-page-index="${index}"]`));
 const button = (name) => page.getByRole('button', { name, exact: true });
-const mode = button('캔버스 이동');
-const actions = page.getByRole('group', { name: '캔버스 이동', exact: true });
+const mode = button('이동');
+const actions = page.getByRole('group', { name: '이동', exact: true });
 const reset = actions.getByRole('button', { name: '캔버스 위치 초기화' });
 const left = actions.getByRole('button', { name: '캔버스 왼쪽 정렬' });
 const right = actions.getByRole('button', { name: '캔버스 오른쪽 정렬' });
@@ -111,6 +111,8 @@ try {
   const originalText = await bounds(text);
   const originalAnnotation = await bounds(rectangle);
   const originalButton = await bounds(mode);
+  assert.equal((await mode.innerText()).trim(), '이동');
+  await mode.screenshot({ path: resolve(output, 'move-label.png') });
   assert.equal(await mode.getAttribute('aria-pressed'), 'false');
   await actions.waitFor({ state: 'hidden' });
 
