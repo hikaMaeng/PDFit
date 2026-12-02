@@ -69,7 +69,6 @@ async function verifyToolbar() {
       const ocr = toolbar.getByRole('button', { name: '페이지 텍스트 읽기' });
       const download = toolbar.getByRole('button', { name: '문서 다운로드' });
       const scan = toolbar.getByRole('button', { name: '스캔 상태' });
-      const coverage = toolbar.getByRole('meter', { name: '스캔 완료 페이지 비율' });
       const startPage = toolbar.getByRole('spinbutton', { name: '스캔 시작 페이지' });
       const start = toolbar.getByRole('button', { name: '시작', exact: true });
       await title.waitFor();
@@ -78,7 +77,6 @@ async function verifyToolbar() {
       await download.getByText('Download', { exact: true }).waitFor();
       await ocr.getByText('OCR', { exact: true }).waitFor();
       await scan.getByText('Scan', { exact: true }).waitFor();
-      await coverage.waitFor();
 
       const sizes = [];
       for (const width of [1440, 375]) {
@@ -102,7 +100,7 @@ async function verifyToolbar() {
         });
         assert.equal(layout.overflow, 0);
         assert.ok(width === 1440 ? layout.rows === 1 : layout.rows > 1, `${width}px toolbar rows`);
-        assert.deepEqual(layout.captions.map(({ text }) => text), ['1 Page', '2 Pages', 'Scroll', 'Fit Width', 'Fit Height', 'Zoom −', 'Zoom +', 'Image', 'Background', 'Deskew', 'Download', 'Comments', 'Bot', 'OCR', 'Scan', 'Contents', 'Index', 'Prev', 'Next']);
+        assert.deepEqual(layout.captions.map(({ text }) => text), ['1 Page', '2 Pages', 'Scroll', 'Fit Width', 'Fit Height', 'Zoom −', 'Zoom +', 'Image', 'Background', 'Deskew', 'Download', 'Comments', 'Bot', 'OCR', 'Scan', 'Search', 'Contents', 'Index', 'Prev', 'Next']);
         assert.ok(layout.captions.every(({ fontSize, inside, underIcon }) => fontSize === '10px' && inside && underIcon));
         const divider = await ocr.evaluate((button) => {
           const style = getComputedStyle(button.parentElement);
@@ -110,7 +108,7 @@ async function verifyToolbar() {
         });
         assert.equal(divider.width, '1px');
         assert.equal(divider.style, 'solid');
-        const boxes = await Promise.all([ocr, scan, coverage, startPage, start].map((locator) => locator.boundingBox()));
+        const boxes = await Promise.all([ocr, scan, startPage, start].map((locator) => locator.boundingBox()));
         assert.ok(boxes.every(Boolean));
         const center = boxes[0].y + boxes[0].height / 2;
         assert.ok(boxes.every((box) => Math.abs(box.y + box.height / 2 - center) <= 1));
@@ -142,7 +140,7 @@ async function verifyToolbar() {
       assert.equal(await pageNumber.inputValue(), '3');
       await startPage.fill('3');
       await start.click();
-      await toolbar.getByRole('meter', { name: '스캔 완료 페이지 비율' }).filter({ hasText: '100%' }).waitFor();
+      await toolbar.getByTitle('100% 완료, 남은 예상 시간 00:00').waitFor();
 
       await toolbar.getByRole('button', { name: '찾아보기', exact: true }).click();
       const index = page.getByRole('dialog', { name: '찾아보기', exact: true });
@@ -158,7 +156,7 @@ async function verifyToolbar() {
       assert.equal(saved.suggestedFilename(), filename);
       assert.deepEqual(await readFile(await saved.path()), pdfBytes);
       assert.deepEqual(errors, []);
-      results.push({ colorScheme, backend, sizes, pageOcr, batchCoverage: 100, downloadedBytes: pdfBytes.length, pageErrors: errors, consoleErrors });
+      results.push({ colorScheme, backend, sizes, pageOcr, batchProgress: 100, downloadedBytes: pdfBytes.length, pageErrors: errors, consoleErrors });
       console.log(`PASS ${colorScheme} (${backend}): OCR and Scan group, page OCR, batch scan, navigation and ${pdfBytes.length}-byte download`);
     } finally {
       await context.close();

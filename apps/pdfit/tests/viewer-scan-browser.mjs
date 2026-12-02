@@ -97,7 +97,6 @@ async function verifyScan() {
   const button = (page, name) => page.getByRole('button', { name, exact: true });
   const startInput = (page) => page.getByRole('spinbutton', { name: '스캔 시작 페이지' });
   const progress = (page, pattern) => page.getByRole('progressbar', { name: pattern });
-  const coverage = (page) => page.getByRole('meter', { name: '스캔 완료 페이지 비율' });
   const pageNumber = (page) => page.getByRole('textbox', { name: '페이지 번호', exact: true });
   const shot = (page, filename) => page.screenshot({ path: path.join(output, filename), animations: 'disabled' });
   async function verifyStatusHeader(dialog, { message, truncated = false } = {}) {
@@ -139,11 +138,13 @@ async function verifyScan() {
     });
     assert.deepEqual(inset, { padding: '5px', distance: 5 });
   }
-  const expectCoverage = (page, percent) => until(
-    () => coverage(page).filter({ hasText: new RegExp(`^${percent}%$`) }).count(),
-    (count) => count === 1,
-    `Toolbar shows ${percent}%`,
-  );
+  async function expectProgress(page, percent, { estimated = false } = {}) {
+    const summary = page.getByTitle(new RegExp(`^${percent}% 완료, 남은 예상 시간 \\d{2,}:\\d{2}$`));
+    await summary.waitFor();
+    const time = await until(async () => (await summary.getAttribute('title')).split(' ').at(-1),
+      (value) => estimated ? value !== '00:00' : value === '00:00', 'Estimated time left');
+    assert.equal(await summary.textContent(), `${percent}% · ${time}`);
+  }
   async function viewer(context, filename, engine = 'legacy', initialPage = 1) {
     const page = await context.newPage();
     page.on('pageerror', (error) => pageErrors.push(`${engine}/${filename}: ${error.message}`));
@@ -214,18 +215,15 @@ async function verifyScan() {
     assert.deepEqual(await pages('Mixed.pdf'), [1]);
 
     const mixed = await viewer(context, 'Mixed.pdf');
-    await expectCoverage(mixed, 20);
     const scanButton = await button(mixed, '스캔 상태').boundingBox();
-    const scanCoverage = await coverage(mixed).boundingBox();
     const scanInput = await startInput(mixed).boundingBox();
     const scanStart = await button(mixed, '시작').boundingBox();
     const contents = await mixed.getByTestId('viewer-outline-open').boundingBox();
-    assert.ok(scanButton && scanCoverage && scanInput && scanStart && contents);
-    assert.ok(scanButton.x < scanCoverage.x && scanCoverage.x < scanInput.x && scanInput.x < scanStart.x && scanStart.x < contents.x);
+    assert.ok(scanButton && scanInput && scanStart && contents);
+    assert.ok(scanButton.x < scanInput.x && scanInput.x < scanStart.x && scanStart.x < contents.x);
+    assert.equal(await mixed.getByTitle(/남은 예상 시간/).count(), 0);
     assert.ok(Math.abs(scanButton.y - contents.y) < 4);
     const fontSize = (locator) => locator.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
-    assert.ok(await fontSize(coverage(mixed)) < await fontSize(startInput(mixed)));
-    assert.ok(await fontSize(coverage(mixed)) < await fontSize(button(mixed, '시작')));
     await mixed.getByRole('toolbar').screenshot({ path: path.join(output, 'scan-toolbar.png') });
     await button(mixed, '스캔 상태').click();
     const initial = mixed.getByRole('dialog', { name: '스캔 상태', exact: true });
@@ -295,7 +293,8 @@ async function verifyScan() {
     await mixed.keyboard.press('Escape');
     await activeDialog.waitFor({ state: 'hidden' });
     assert.equal(await mixedSummary.evaluate((element) => element === document.activeElement), true);
-    await expectCoverage(mixed, 20);
+    await expectProgress(mixed, 0);
+    assert.equal(await progress(mixed, '2페이지 스캔 중').getAttribute('aria-valuenow'), '0');
     assert.equal(await startInput(mixed).count(), 0);
     assert.equal(await button(mixed, '시작').count(), 0);
     const mixedJob = await job('Mixed.pdf');
@@ -327,16 +326,22 @@ async function verifyScan() {
     steps.push('The live grid distinguished queued, inferring, saved and unsaved pages, matched the live legend colors and navigated to a page with inference held');
 
     const other = await viewer(context, 'Other.pdf', 'gpu');
-    await expectCoverage(other, 0);
     await start(other, 1);
     await progress(other, /스캔 대기 중/).waitFor();
     await other.close();
+    const refreshed = await viewer(context, 'Mixed.pdf');
+    await expectProgress(refreshed, 0);
     assert.equal(outstanding.length, 2);
     outstanding[0].respond();
     await calls(3);
     const savedDuringScan = await pages('Mixed.pdf');
     assert.equal(savedDuringScan.length, 2);
-    await expectCoverage(mixed, 40);
+    await expectProgress(mixed, 33, { estimated: true });
+    await expectProgress(refreshed, 33, { estimated: true });
+    await shot(mixed, 'scan-remaining-time.png');
+    await refreshed.reload();
+    await expectProgress(refreshed, 0);
+    await shot(refreshed, 'scan-remaining-time-reloaded.png');
     const otherJob = await waitJob('Other.pdf', (value) => value.activePages.includes(1));
     const reopened = await viewer(context, 'Other.pdf', 'gpu');
     await progress(reopened, '1페이지 스캔 중').waitFor();
@@ -352,18 +357,22 @@ async function verifyScan() {
     await waitJob('Other.pdf', (value) => value.status === 'cancelled');
     await button(cancellingDialog, '1페이지, 텍스트 저장됨').waitFor();
     await button(cancellingDialog, '닫기').click();
-    await expectCoverage(reopened, 25);
-    await expectCoverage(mixed, 60);
+    await startInput(reopened).waitFor();
+    assert.equal(await reopened.getByTitle(/남은 예상 시간/).count(), 0);
+    await expectProgress(mixed, 66, { estimated: true });
+    await expectProgress(refreshed, 50, { estimated: true });
+    await refreshed.close();
     assert.ok((await pages('Mixed.pdf')).includes(4), 'The text-layer tail saved while the second vision request was held.');
     outstanding[1].respond();
     const completed = await waitJob('Mixed.pdf', (value) => value.status === 'completed');
     assert.equal(completed.processedPages, 4);
     assert.deepEqual(await pages('Mixed.pdf'), [1, 2, 3, 4]);
-    await expectCoverage(mixed, 80);
+    await expectProgress(mixed, 100);
     assert.deepEqual(await pages('Other.pdf'), [0]);
     assert.equal(peak, 2);
     assert.equal(outstanding.length, 3);
     steps.push('Two documents shared two slots; GPU viewer closed/reopened; cancellation drained its admitted page');
+    steps.push('The three missing target pages produced 0%, 33%, 66%, then 100%; a new viewer reset to 0% and reached 50% when one of its two remaining pages was saved');
 
     await button(mixed, '스캔 상태').click();
     const complete = mixed.getByRole('dialog', { name: '스캔 상태', exact: true });
@@ -394,6 +403,7 @@ async function verifyScan() {
       if (index === 1) assert.deepEqual(attempting.scanQueue?.retryPages, [1]);
       if (index === 3) {
         assert.deepEqual(await pages('Failure.pdf'), [2, 3], 'Both later pages were saved before the first retry.');
+        await expectProgress(failure, 50, { estimated: true });
       }
       outstanding[firstAttempt + index].respond(status);
     }
@@ -404,7 +414,7 @@ async function verifyScan() {
     assert.equal(partial.scanQueue, undefined);
     assert.deepEqual(await pages('Failure.pdf'), [1, 2, 3]);
     assert.equal(outstanding.length, firstAttempt + expectedAttempts.length, 'Page 1 exhausted all four attempts.');
-    await expectCoverage(failure, 75);
+    await expectProgress(failure, 75);
     await button(failure, '스캔 상태').click();
     const failureDialog = failure.getByRole('dialog', { name: '스캔 상태', exact: true });
     await button(failureDialog, '1페이지, 저장된 텍스트 없음').waitFor();
@@ -423,7 +433,7 @@ async function verifyScan() {
     const full = await waitJob('Failure.pdf', (value) => value.id === resumed.id && value.status === 'completed');
     assert.equal(full.processedPages, 4);
     assert.deepEqual(await pages('Failure.pdf'), [0, 1, 2, 3]);
-    await expectCoverage(failure, 100);
+    await expectProgress(failure, 100);
     assert.equal(outstanding.length, resumeAttempt + 1);
     assert.ok(outstanding.every(({ model, image }) => model === 'vision-fixture' && image));
     steps.push('Failed vision pages went to the back of the queue while later pages finished; page 2 recovered and page 1 remained unsaved after four attempts');
@@ -499,11 +509,11 @@ async function verifyScan() {
     steps.push('A saved page in the 320px status dialog opened on click');
     const width = await mixed.getByRole('toolbar').evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
     assert.ok(width.scroll <= width.client, JSON.stringify(width));
-    await expectCoverage(mixed, 80);
+    await expectProgress(mixed, 100);
     await mixed.getByRole('toolbar').screenshot({ path: path.join(output, 'scan-toolbar-mobile.png') });
     assert.deepEqual(pageErrors, []);
     steps.push('Scan status put the four legend labels, progress text and X on one row at 1280px and 320px, truncated the mobile cancellation notice, and restored focus on close');
-    steps.push('Small whole-document coverage appears beside Scan before the start page and updates from saved pages at idle, during scans, after cancellation, and at completion');
+    steps.push('The toolbar shows the current scan result and returns to the scan form after cancellation');
 
     const parallel = await context.newPage();
     parallel.on('pageerror', (error) => pageErrors.push(`Parallel.pdf: ${error.message}`));
@@ -597,7 +607,7 @@ async function verifyScan() {
     library.on('pageerror', (error) => pageErrors.push(`Priority tag UI: ${error.message}`));
     await library.goto(`${origin}/folder/Scan`);
     await button(library, '표지 보기').click();
-    const priorityCard = library.getByRole('article').filter({ has: library.getByRole('link', { name: 'Priority.pdf', exact: true }) });
+    const priorityCard = library.getByTestId('pdf-cover-card').filter({ has: library.getByRole('link', { name: 'Priority.pdf', exact: true }) });
     await priorityCard.getByTestId('pdf-cover-info-toggle').click();
     const tag = priorityCard.getByTestId('pdf-ai-auto-tag');
     await tag.click();

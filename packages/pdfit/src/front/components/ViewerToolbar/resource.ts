@@ -58,7 +58,7 @@ export const backgroundKeys = {
 
 export const scanKeys = {
   status: 'scanStatus',
-  coverage: 'scanCoverage',
+  estimate: 'scanEstimate',
   startPage: 'scanStartPage',
   start: 'scanStart',
   preparing: 'scanPreparing',

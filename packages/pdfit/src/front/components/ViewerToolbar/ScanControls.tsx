@@ -1,4 +1,4 @@
-import { memo, useCallback, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useId, useState, useSyncExternalStore } from 'react';
 import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
@@ -214,9 +214,13 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
   const waitingLabel = active ? t(total ? scanKeys.queued : scanKeys.preparing) : countLabel;
   const progressLabel = notice ?? (cancelling ? t(scanKeys.cancelling) : activePages.length
     ? t(scanKeys.progress, { count: activeCount }) : waitingLabel);
-  const progress = job && total && total >= job.startPage ? Math.floor(100 * job.processedPages / (total - job.startPage + 1)) : undefined;
-  const savedPages = model.pages;
-  const scannedPercent = useMemo(() => model.scannedPercent(pageCount), [model, pageCount, savedPages]);
+  const scanProgress = job ? model.scanProgress : null;
+  const percent = scanProgress?.percent ?? 0;
+  const remainingSeconds = scanProgress?.remainingSeconds ?? 0;
+  const percentText = new Intl.NumberFormat(language, { style: 'percent' }).format(percent / 100);
+  const formatTimePart = new Intl.NumberFormat(language, { useGrouping: false, minimumIntegerDigits: 2 });
+  const timeText = `${formatTimePart.format(Math.floor(remainingSeconds / 60))}:${formatTimePart.format(remainingSeconds % 60)}`;
+  const estimateLabel = t(scanKeys.estimate, { percent: percentText, time: timeText });
   const selectScanPage = useCallback((page: number) => { setDialogOpen(false); onNavigateToPage(page); }, [onNavigateToPage]);
 
   return <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 0.25 }}>
@@ -229,10 +233,10 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
         </Box>
       </IconButton>
     </Tooltip>
-    {scannedPercent !== null && <Typography component="span" role="meter" aria-label={t(scanKeys.coverage)}
-      aria-valuemin={0} aria-valuemax={100} aria-valuenow={scannedPercent} color="text.secondary"
+    {(active || (job?.status === 'completed' && scanProgress)) && <Typography component="span" title={estimateLabel}
+      color="text.secondary"
       sx={{ fontSize: '0.6875rem', fontVariantNumeric: 'tabular-nums', minWidth: '4ch', px: 0.25, textAlign: 'center', whiteSpace: 'nowrap' }}>
-      {new Intl.NumberFormat(language, { style: 'percent' }).format(scannedPercent / 100)}
+      {percentText}{' · '}<bdi dir="ltr">{timeText}</bdi>
     </Typography>}
     {active ? <>
       <Box sx={{ width: 82, flexShrink: 0 }}>
@@ -251,8 +255,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
             </> : <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{progressLabel}</Box>}
           </ButtonBase>
         </Tooltip>
-        <LinearProgress variant={progress === undefined ? 'indeterminate' : 'determinate'} value={progress}
-          aria-label={progressLabel} />
+        <LinearProgress variant="determinate" value={percent} aria-label={progressLabel} aria-valuetext={estimateLabel} />
       </Box>
       <Button size="small" color="inherit" sx={{ minWidth: 0, px: 0.5, textTransform: 'none' }} disabled={job?.status !== 'running' || cancelling}
         onClick={() => { if (job) void model.change({ id: job.id }); }}>{t('cancel')}</Button>

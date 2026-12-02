@@ -260,7 +260,7 @@ export function ViewerToolbar(props: Props) {
       </Box>
       <ToolbarButton icon={<ZoomInIcon />} caption={labels.zoomIn} label={t('zoomIn')} onClick={props.onZoomIn} disabled={props.zoomInDisabled} />
     </Box>
-    <Box sx={dividedGroupStyle}>
+    <Box sx={{ ...dividedGroupStyle, maxWidth: '100%', flexWrap: 'wrap' }}>
       <ImageAdjustmentControl colors={props.colorAdjustments} onChange={props.onColorAdjustmentsChange} />
       {props.showBackgroundControl && <ViewerBackgroundControl />}
       {props.deskew && <ToolbarButton icon={<StraightenIcon />} caption={labels.deskew} label={t(deskewKeys.toggle)}

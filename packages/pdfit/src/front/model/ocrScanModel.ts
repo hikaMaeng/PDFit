@@ -1,7 +1,16 @@
 import { isOcrScanActive, type OcrScanJob } from '../../common/protocol/ocr/scan.js';
 import { changeOcrScan, getOcrScan, listOcrScanPages, type OcrScanBook } from '../api/ocr.js';
 
+const ACTIVE_POLL_MS = 750;
 const IDLE_POLL_MS = 5_000;
+
+interface ScanWorkload {
+  jobId: string;
+  startedAt: number;
+  total: number;
+  unfinished: Set<number>;
+  millisecondsPerPage: number;
+}
 
 class OcrScanModel {
   private version = 0;
@@ -15,6 +24,8 @@ class OcrScanModel {
   private pagesPending = false;
   private pagesRequestFailed = false;
   private lastPagesRequest = 0;
+  private scanStart: { jobId: string; startedAt: number; pages: ReadonlySet<number> } | null = null;
+  private workload: ScanWorkload | null = null;
 
   constructor(readonly book: OcrScanBook) {}
 
@@ -25,13 +36,22 @@ class OcrScanModel {
   get pagesFailed() { return this.pagesRequestFailed; }
   getVersion = () => this.version;
 
-  scannedPercent(pageCount: number) {
-    if (!this.pages || pageCount < 1) return null;
-    let count = 0;
-    for (const page of this.pages) {
-      if (page >= 0 && page < pageCount) count += 1;
+  get scanProgress() {
+    const workload = this.workload;
+    if (!workload || workload.total === 0) return null;
+
+    const { total, unfinished, millisecondsPerPage } = workload;
+    const percent = Math.floor(100 * (total - unfinished.size) / total);
+    const job = this.job;
+    const queue = job?.scanQueue;
+    if (job?.status !== 'running' || !queue || millisecondsPerPage === 0) return { percent, remainingSeconds: 0 };
+
+    const inFlight = new Set([...job.activePages, ...queue.retryPages]);
+    let remaining = 0;
+    for (const page of unfinished) {
+      if (inFlight.has(page) || (queue.nextPage !== null && page >= queue.nextPage)) remaining += 1;
     }
-    return Math.floor(100 * count / pageCount);
+    return { percent, remainingSeconds: Math.ceil(millisecondsPerPage * remaining / 1_000) };
   }
 
   subscribe = (listener: () => void) => {
@@ -54,8 +74,48 @@ class OcrScanModel {
   private schedule() {
     clearTimeout(this.timer);
     if (this.listeners.size) {
-      this.timer = setTimeout(() => void this.refresh(), isOcrScanActive(this.job) ? 750 : IDLE_POLL_MS);
+      this.timer = setTimeout(() => void this.refresh(), isOcrScanActive(this.job) ? ACTIVE_POLL_MS : IDLE_POLL_MS);
     }
+  }
+
+  // see apps/pdfit/docs/usage.md#document-scan
+  private updateWorkload(pages: ReadonlySet<number> | null) {
+    const job = this.job;
+    if (!job || job.pageCount === null || !pages) return;
+    const now = performance.now();
+    if (!this.workload) {
+      const start = this.scanStart;
+      const queue = job.scanQueue;
+      if (!start && !queue) return;
+      const indexed = start?.pages ?? pages;
+      const unfinished = new Set<number>();
+      const first = start ? job.startPage : queue?.nextPage;
+      for (let page = first ?? job.pageCount + 1; page <= job.pageCount; page += 1) {
+        if (!indexed.has(page - 1)) unfinished.add(page);
+      }
+      if (!start) {
+        for (const page of [...job.activePages, ...(queue?.retryPages ?? [])]) {
+          if (!indexed.has(page - 1)) unfinished.add(page);
+        }
+      }
+      this.workload = { jobId: job.id, startedAt: start?.startedAt ?? now, total: unfinished.size, unfinished, millisecondsPerPage: 0 };
+      this.scanStart = null;
+    }
+
+    const { unfinished, total, startedAt } = this.workload;
+    const previous = unfinished.size;
+    for (const page of unfinished) {
+      if (pages.has(page - 1)) unfinished.delete(page);
+    }
+    if (previous === unfinished.size) return;
+    this.workload.millisecondsPerPage = (now - startedAt) / (total - unfinished.size);
+  }
+
+  private setJob(job: OcrScanJob | null) {
+    if (this.workload?.jobId !== job?.id) this.workload = null;
+    if (this.scanStart?.jobId !== job?.id) this.scanStart = null;
+    this.currentJob = job;
+    if (this.scanStart) this.updateWorkload(this.pages ?? this.scanStart.pages);
   }
 
   async refresh() {
@@ -67,12 +127,16 @@ class OcrScanModel {
       const { job } = await getOcrScan(this.book);
       if (request !== this.requestVersion) return;
       const previous = this.job;
-      if (previous?.processedPages !== job?.processedPages) void this.refreshPages();
+      const checkPages = (job?.scanQueue && !this.workload) || previous?.processedPages !== job?.processedPages;
       if (previous?.id === job?.id && previous?.status === job?.status && previous?.activePages.join() === job?.activePages.join()
         && JSON.stringify(previous?.scanQueue) === JSON.stringify(job?.scanQueue)
         && JSON.stringify(previous?.modelPages) === JSON.stringify(job?.modelPages)
-        && previous?.pageCount === job?.pageCount && previous?.processedPages === job?.processedPages && !this.failed) return;
-      this.currentJob = job;
+        && previous?.pageCount === job?.pageCount && previous?.processedPages === job?.processedPages && !this.failed) {
+        if (checkPages) void this.refreshPages();
+        return;
+      }
+      this.setJob(job);
+      if (checkPages) void this.refreshPages();
       this.requestFailed = false;
       this.emit();
     } catch {
@@ -92,6 +156,7 @@ class OcrScanModel {
       const { pages } = await listOcrScanPages(this.book);
       const saved = new Set(pages);
       const previous = this.pages;
+      this.updateWorkload(saved);
       if (!this.pagesFailed && previous?.size === saved.size && pages.every((page) => previous.has(page))) return;
       this.savedPages = saved;
       this.pagesRequestFailed = false;
@@ -113,7 +178,16 @@ class OcrScanModel {
     this.requestFailed = false;
     this.emit();
     try {
-      this.currentJob = (await changeOcrScan(this.book, change)).job;
+      // A slow page-status request must not stop the scan from starting.
+      const indexed = 'startPage' in change
+        ? await listOcrScanPages(this.book, AbortSignal.timeout(ACTIVE_POLL_MS)).then(({ pages }) => new Set(pages), () => null)
+        : null;
+      const startedAt = performance.now();
+      const { job } = await changeOcrScan(this.book, change);
+      if ('startPage' in change && job?.pageCount === null && job.id !== this.job?.id && indexed) {
+        this.scanStart = { jobId: job.id, startedAt, pages: indexed };
+      }
+      this.setJob(job);
     } catch {
       this.requestFailed = true;
     } finally {
