@@ -1,6 +1,7 @@
 
 /** HTTP contract for the local library and the hosted OAuth bridge. */
 export const FREE_DRIVE_PATH = '/api/drive';
+export const DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN = 'https://pdfitdrive.neurondev.net';
 export const FREE_DRIVE_BRIDGE_PATH = '/api/free-drive';
 export const FREE_DRIVE_CALLBACK = FREE_DRIVE_BRIDGE_PATH + '/oauth/callback';
 export const FREE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';

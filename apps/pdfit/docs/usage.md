@@ -24,7 +24,7 @@ local library. The reader keeps PDFit's WebGPU requirement. If the browser
 cannot provide WebGPU, use **Download document**.
 
 Free contacts the hosted OAuth bridge at `PDFIT_FREE_DRIVE_BRIDGE_ORIGIN`
-(`https://pdfit.io` by default). Free fetches folders and PDFs directly from
+(`https://pdfitdrive.neurondev.net` by default). Free fetches folders and PDFs directly from
 Google. Use Free on a trusted LAN or serve it through HTTPS. If Google revokes
 the connection, sign back in with the same account to keep its registered folders.
 

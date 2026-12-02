@@ -2,7 +2,7 @@ import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
+import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { createPdfitFreeDriveRouter, createPdfitServer, createTagSuggestionProviderFromEnvironment, EmbeddingService, EmbeddingStore, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
 import { createPostgresMetadataStore, migrateSqliteMetadata } from '@pdfit/pdfit/server/postgres';
 import { aiModelTimeoutMs } from '@pdfit/pdfit/common/protocol/ai-model';
@@ -92,7 +92,7 @@ const suggestBookTags = createTagSuggestionProviderFromEnvironment(process.env, 
     return model ? { ...model, reasoningEffort: 'low' } : null;
   },
 });
-const freeDrive = await createPdfitFreeDriveRouter(pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || 'https://pdfit.io');
+const freeDrive = await createPdfitFreeDriveRouter(pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN);
 const app = createPdfitServer({
   metadataStore,
   booksRoot,

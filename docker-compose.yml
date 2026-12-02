@@ -9,7 +9,7 @@ services:
     # 로컬 PDFit 전용: 호스트 서재 볼륨과 표시 이름만 전달합니다.
     environment:
       BOOKS_ROOT: /app/data/books/${PDFIT_BOOKS_SUBPATH:-}
-      PDFIT_FREE_DRIVE_BRIDGE_ORIGIN: ${PDFIT_FREE_DRIVE_BRIDGE_ORIGIN:-https://pdfit.io}
+      PDFIT_FREE_DRIVE_BRIDGE_ORIGIN: ${PDFIT_FREE_DRIVE_BRIDGE_ORIGIN:-https://pdfitdrive.neurondev.net}
       BOOKS_ROOT_NAME: ${PDFIT_BOOKS_ROOT_NAME:-PDF library}
       BOOKMARKS_ROOT: /app/data/bookmarks
       THUMBNAILS_ROOT: /app/data/thumbnails
