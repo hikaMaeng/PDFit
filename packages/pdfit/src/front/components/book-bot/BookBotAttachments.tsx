@@ -4,7 +4,7 @@ import AddPhotoAlternateOutlinedIcon from '@mui/icons-material/AddPhotoAlternate
 import CloseIcon from '@mui/icons-material/Close';
 import { BOOK_BOT_IMAGE_TYPES } from '../../../common/protocol/book-bot/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import type { getBookBotModel } from './model.js';
+import type { BookBotSessionModel } from './sessionModel.js';
 import { BOT } from './resource.js';
 
 export function imagesFromPaste(data: DataTransfer) {
@@ -13,7 +13,7 @@ export function imagesFromPaste(data: DataTransfer) {
   return items.length ? items : Array.from(data.files).filter((file) => file.type.startsWith('image/'));
 }
 
-export function BookBotAttachments({ model, disabled }: { model: ReturnType<typeof getBookBotModel>; disabled: boolean }) {
+export function BookBotAttachments({ model, disabled }: { model: BookBotSessionModel; disabled: boolean }) {
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);

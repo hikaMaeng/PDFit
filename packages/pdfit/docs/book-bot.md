@@ -2,6 +2,12 @@
 
 Free enables Bot from [the viewer entry](../../../apps/pdfit/src/front/viewer-main.tsx) and mounts its router with the [Settings model resolver](../../../apps/pdfit/src/server/index.ts#resolveChatModel). [The floating view](../src/front/components/book-bot/BookBot.tsx#BookBotPanel) and [book-scoped model](../src/front/components/book-bot/model.ts#getBookBotModel) can be composed into another reading surface. The current PostgreSQL adapter uses the local library's book identity.
 
+## Concurrent chats
+
+Open **Chat history** or **New chat** while Bot is answering. The original reply continues in the background. It appears in its own chat, with any partial reply visible when you return before it finishes. Drafts and attachments stay with their chats while the viewer is open. Closing and reopening the Bot panel restores the selected chat. Reloading the viewer opens the latest saved chat.
+
+Each chat accepts one pending question at a time. Separate chats can submit questions independently. The configured AI server concurrency determines how many model calls run at once. Chat history shows the first question while it waits for a reply and title. PostgreSQL stores the initial chat with its first successful reply, or earlier if a tool schedules a scan in it.
+
 ## Answer context
 
 Opening a chat loads the open book's title and original table of contents. The [viewer model](../src/front/components/book-bot/model.ts) reads the PDF's embedded outline if the server has no stored copy. An empty stored outline records a deletion. The model receives the full available outline, the active dialogue and the reader's question before any search.
@@ -86,7 +92,7 @@ Send `Accept: text/event-stream` and `X-PDFit-Bot-Progress: 5` for `part` frames
 
 Each model call within the turn enters the [shared AI queue](api.md#ai-model-requests) with the same priority as automatic tagging. The viewer shows `queued` while the call waits and resumes the active phase when the worker takes it. All model rounds share a worker-time deadline. Each foreground embedding call uses the embedding queue and starts its own timeout when dispatched.
 
-The [router](../src/server/book-bot/router.ts#createBookBotRouter) returns 409 for a stale revision or a concurrent turn and 503 for missing LLM configuration before opening the stream. An interrupted or incomplete reply or a reply containing raw model tool syntax ends the turn with 502. Logs include the turn ID and tool failure reason or model error code. Retrying a valid completed turn ID returns the saved turn without generating it again.
+The [router](../src/server/book-bot/router.ts#createBookBotRouter) returns 409 for a stale revision or a concurrent turn in the same chat and 503 for missing LLM configuration before opening the stream. An interrupted or incomplete reply or a reply containing raw model tool syntax ends the turn with 502. Logs include the turn ID and tool failure reason or model error code. Retrying a valid completed turn ID returns the saved turn without generating it again.
 
 ## Storage
 
@@ -105,6 +111,8 @@ PostgreSQL keeps scan requests through server restarts. On completion the server
 The [Bot tools test plan](../../../apps/pdfit/tests/plans/book-bot-tools-20261130.md) covers automatic edits, OCR index import, scan notifications and page images.
 
 The [browser test plan](../../../apps/pdfit/tests/plans/viewer-book-bot-20261126.md) uses the deployed viewer build, PostgreSQL, a synthetic library and an OpenAI-compatible fixture upstream.
+
+The [concurrent chats test plan](../../../apps/pdfit/tests/plans/book-bot-multisession-20261202.md) holds two replies open and checks session switches, draft recovery and persistence.
 
 The [streaming test plan](../../../apps/pdfit/tests/plans/ai-streaming-20261126.md) checks early rendering, commit timing, disconnects and retries.
 

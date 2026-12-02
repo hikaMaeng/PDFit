@@ -16,6 +16,7 @@ import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 import { ToolbarButton } from '../ViewerToolbar/index.js';
 import type { getBookBotModel } from './model.js';
+import type { BookBotSessionModel } from './sessionModel.js';
 import { BOT } from './resource.js';
 import { pdfPageFromCitation, remarkPdfPageCitations } from './pageCitations.js';
 import { BookBotAttachments, imagesFromPaste } from './BookBotAttachments.js';
@@ -43,12 +44,11 @@ export function BookBotPanel(props: PanelProps) {
   return model.open ? <FloatingChat {...props} /> : null;
 }
 
-const errorKeys = { load: BOT.LOAD_ERROR, send: BOT.SEND_ERROR, settings: BOT.SETTINGS_ERROR, conflict: BOT.CONFLICT, image: BOT.IMAGE_ERROR };
+const errorKeys = { send: BOT.SEND_ERROR, settings: BOT.SETTINGS_ERROR, conflict: BOT.CONFLICT, image: BOT.IMAGE_ERROR };
 
 function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, currentPage, onPage }: PanelProps) {
   const { t } = usePdfitI18n();
-  const phase = useSyncExternalStore(model.subscribe, () => model.phase, () => model.phase);
-  useEffect(() => { if (phase === 'ready') model.refreshDocument(documentUrl); }, [documentUrl, model, phase]);
+  useEffect(() => { model.refreshDocument(documentUrl); }, [documentUrl, model]);
   const titleId = useId();
   const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'bot', bookKey: model.popupBookKey, open: true, minWidth: 320, minHeight: 300,
@@ -56,17 +56,14 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
   });
   const headingRef = useRef<HTMLDivElement>(null);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const sessionId = model.session?.id;
-  useEffect(() => {
-    if (phase === 'ready' && sessionId) return model.watchSession(sessionId);
-  }, [model, phase, sessionId]);
+  const active = model.active;
+  const title = active?.session?.title;
   useEffect(() => { headingRef.current?.focus(); }, []);
 
   const close = () => {
     model.close();
     document.getElementById(buttonId)?.focus();
   };
-  const busy = model.phase !== 'ready' || model.readingImages;
   return <Paper ref={popupRef} id={panelId} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={16}
     onKeyDown={(event) => {
       event.stopPropagation();
@@ -85,27 +82,28 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
         <DragIndicatorIcon fontSize="small" color="action" />
         <SmartToyOutlinedIcon fontSize="small" color="primary" />
         <Typography id={titleId} component="h2" variant="subtitle2" fontWeight={700}>{t(BOT.BUTTON)}</Typography>
-        {model.session?.title && !model.history &&
-          <Typography variant="caption" color="text.secondary" title={model.session.title} noWrap dir="auto">{model.session.title}</Typography>}
+        {title && !model.history &&
+          <Typography variant="caption" color="text.secondary" title={title} noWrap dir="auto">{title}</Typography>}
       </Box>
       <Tooltip title={t(model.history ? BOT.CHAT : BOT.HISTORY)}>
-        <span><IconButton size="small" disabled={busy} aria-label={t(model.history ? BOT.CHAT : BOT.HISTORY)}
+        <span><IconButton size="small" disabled={model.loading} aria-label={t(model.history ? BOT.CHAT : BOT.HISTORY)}
           onClick={() => model.history ? model.showChat() : void model.loadHistory()}>
           {model.history ? <ArrowBackIcon fontSize="small" /> : <HistoryIcon fontSize="small" />}
         </IconButton></span>
       </Tooltip>
       <Tooltip title={t(BOT.NEW)}>
-        <span><IconButton size="small" disabled={busy} aria-label={t(BOT.NEW)} onClick={() => void model.newSession()}>
+        <span><IconButton size="small" disabled={model.loading} aria-label={t(BOT.NEW)} onClick={() => void model.newSession()}>
           <AddCommentOutlinedIcon fontSize="small" />
         </IconButton></span>
       </Tooltip>
       <ViewerPopupCloseButton onClose={close} />
     </Stack>
-    {model.phase === 'loading' && <Typography role="status" color="text.secondary" sx={{ px: 2, py: 1 }}>{t(BOT.LOADING)}</Typography>}
-    {model.error && <Alert severity="error" sx={{ mx: 1, mt: 1 }} action={model.error === 'load'
-      ? <Button size="small" onClick={() => model.retry()}>{t('retry')}</Button> : undefined}>{t(errorKeys[model.error])}</Alert>}
+    {model.loading && <Typography role="status" color="text.secondary" sx={{ px: 2, py: 1 }}>{t(BOT.LOADING)}</Typography>}
+    {model.loadError && <Alert severity="error" sx={{ mx: 1, mt: 1 }}
+      action={<Button size="small" onClick={() => model.retry()}>{t('retry')}</Button>}>{t(BOT.LOAD_ERROR)}</Alert>}
     {model.history ? <SessionList model={model} /> :
-      <Conversation model={model} documentUrl={documentUrl} pageCount={pageCount} currentPage={currentPage} onPage={onPage} />}
+      active && <Conversation key={active.key} model={active} documentUrl={documentUrl} pageCount={pageCount}
+        currentPage={currentPage} onPage={onPage} />}
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper>;
 }
@@ -113,14 +111,17 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
 function SessionList({ model }: { model: Model }) {
   const { t, language } = usePdfitI18n();
   const format = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' });
+  const sessions = model.historySessions;
   return <Box sx={{ overflowY: 'auto', flex: 1, minHeight: 0, px: 1 }}>
-    {model.phase === 'ready' && !model.error && model.sessions.length === 0 &&
+    {!model.loading && !model.loadError && sessions.length === 0 &&
       <Typography color="text.secondary" sx={{ p: 2 }}>{t(BOT.NO_HISTORY)}</Typography>}
     <List aria-label={t(BOT.HISTORY)} disablePadding>
-      {model.sessions.map((session) => <ListItem key={session.id} disablePadding>
-        <ListItemButton component="button" disabled={model.phase !== 'ready'} selected={session.id === model.session?.id}
+      {sessions.map((session) => <ListItem key={session.id} disablePadding>
+        <ListItemButton component="button" disabled={model.loading} selected={session.id === model.active?.summary?.id}
           onClick={() => void model.loadSession(session.id)} sx={{ alignItems: 'start', flexDirection: 'column', py: 1.25, textAlign: 'start' }}>
-          <Typography variant="body2" fontWeight={600} dir="auto">{session.title ?? t(BOT.UNTITLED)}</Typography>
+          <Typography variant="body2" fontWeight={600} dir="auto" noWrap sx={{ maxWidth: '100%' }}>
+            {session.title ?? t(BOT.UNTITLED)}
+          </Typography>
           <Typography component="time" dateTime={session.createdAt} variant="caption" color="text.secondary">
             {format.format(new Date(session.createdAt))}
           </Typography>
@@ -137,13 +138,20 @@ const progressLabels = {
 } as const;
 const citationPlugins = [remarkPdfPageCitations];
 
-function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: PageNavigation & { model: Model; documentUrl: string; currentPage: number }) {
+function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: PageNavigation & {
+  model: BookBotSessionModel; documentUrl: string; currentPage: number;
+}) {
+  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { t } = usePdfitI18n();
   const logRef = useRef<HTMLDivElement>(null);
   const followEnd = useRef(true);
   const turns = model.session?.turns ?? [];
   const busy = model.phase !== 'ready';
   const sending = model.phase === 'sending';
+  const sessionId = model.session?.id;
+  useEffect(() => {
+    if (!busy && sessionId) return model.watchSession(sessionId, documentUrl);
+  }, [model, busy, sessionId, documentUrl]);
   const send = () => void model.send(documentUrl, pageCount ? currentPage : undefined);
   const progress = model.progress;
   const progressText = progress
@@ -157,6 +165,7 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
     if (followEnd.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [model.pending, model.partVersion, model.session, progress]);
   return <>
+    {model.error && <Alert severity="error" sx={{ mx: 1, mt: 1 }}>{t(errorKeys[model.error])}</Alert>}
     <Stack ref={logRef} role="log" aria-label={t(BOT.CHAT)} gap={1.5}
       onScroll={(event) => {
         const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
@@ -186,9 +195,9 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
       sx={{ borderTop: 1, borderColor: 'divider', p: 1, pr: 3, bgcolor: 'background.paper' }}>
       {model.imageError && <Alert severity="error">{t(BOT.IMAGE_ERROR)}</Alert>}
       <Stack direction="row" alignItems="end" gap={0.5}>
-      <BookBotAttachments model={model} disabled={busy || model.error === 'load'} />
+      <BookBotAttachments model={model} disabled={busy} />
       <TextField size="small" multiline minRows={2} maxRows={4} fullWidth
-        disabled={busy || model.error === 'load'} label={t(BOT.QUESTION)} value={model.draft}
+        disabled={busy} label={t(BOT.QUESTION)} value={model.draft}
         inputProps={{ maxLength: BOOK_BOT_QUESTION_LIMIT, dir: 'auto' }}
         onChange={(event) => model.edit(event.target.value)}
         onPaste={(event) => {

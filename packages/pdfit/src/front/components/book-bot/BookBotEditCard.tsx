@@ -1,14 +1,14 @@
 import { Alert, Box, Button, Link, Paper, Stack, Typography } from '@mui/material';
 import type { BookBotTurn } from '../../../common/protocol/book-bot/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import type { getBookBotModel } from './model.js';
+import type { BookBotSessionModel } from './sessionModel.js';
 import { BOT } from './resource.js';
 
 const labels = { comment: BOT.EDIT_COMMENT, outline: BOT.EDIT_OUTLINE, index: BOT.EDIT_INDEX, 'index-import': BOT.EDIT_INDEX, ocr: BOT.EDIT_OCR } as const;
 
 export function BookBotEditCard({ turn, model, documentUrl, onPage }: {
   turn: BookBotTurn;
-  model: ReturnType<typeof getBookBotModel>;
+  model: BookBotSessionModel;
   documentUrl: string;
   onPage: (page: number) => void;
 }) {
