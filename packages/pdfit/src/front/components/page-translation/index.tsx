@@ -54,9 +54,25 @@ function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target
   const rtl = language === 'ar';
   useEffect(() => { header.current?.focus(); }, []);
   useEffect(() => {
-    window.addEventListener('focus', page.checkOcr);
-    return () => window.removeEventListener('focus', page.checkOcr);
-  }, [page]);
+    let refreshTimer: number | undefined;
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || refreshTimer !== undefined) return;
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = undefined;
+        pageTranslationModel.refresh(session.book, page.target.page);
+      }, 0);
+    };
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', restore);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(refreshTimer);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', restore);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [page, session]);
   const close = () => {
     pageTranslationModel.close();
     document.querySelector<HTMLButtonElement>('[data-testid="page-translation-open"]')?.focus();
@@ -147,15 +163,15 @@ function TranslationBody({ page, preferences }: { page: TranslationPageModel; pr
     <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
       <Box role="radiogroup" aria-label={t(R.VIEWER_TRANSLATION_INPUT_LABEL)} sx={{ display: 'flex', gap: .5, flexWrap: 'wrap' }}>
         {ocrReady
-          ? <SourceOption name={radioName} label={t(R.VIEWER_TRANSLATION_OCR_TEXT)} checked={page.mode === 'ocr'} disabled={page.loading} onSelect={() => page.setMode('ocr')} />
-          : <Button size="small" variant="outlined" disabled={scanBusy || page.loading} onClick={page.scanOcr}>{t(R.VIEWER_TRANSLATION_SCAN_BUTTON)}</Button>}
-        <SourceOption name={radioName} label={t(R.VIEWER_TRANSLATION_MANUAL_TEXT)} checked={page.mode === 'manual'} disabled={page.loading} onSelect={() => page.setMode('manual')} />
+          ? <SourceOption name={radioName} label={t(R.VIEWER_TRANSLATION_OCR_TEXT)} checked={page.mode === 'ocr'} disabled={!page.loaded} onSelect={() => page.setMode('ocr')} />
+          : <Button size="small" variant="outlined" disabled={scanBusy || !page.loaded} onClick={page.scanOcr}>{t(R.VIEWER_TRANSLATION_SCAN_BUTTON)}</Button>}
+        <SourceOption name={radioName} label={t(R.VIEWER_TRANSLATION_MANUAL_TEXT)} checked={page.mode === 'manual'} disabled={!page.loaded} onSelect={() => page.setMode('manual')} />
       </Box>
       <Button size="small" variant="contained" disabled={!page.canTranslate || !preferences.ready}
         onClick={() => void page.translate(preferences.value)}>{t(R.VIEWER_TRANSLATION_SUBMIT_BUTTON)}</Button>
     </Box>
     {page.mode === 'manual' && <Box component="textarea" aria-label={t(R.VIEWER_TRANSLATION_ORIGINAL_LABEL)} dir="auto"
-      value={page.draft} maxLength={TRANSLATION_TEXT_LIMIT} readOnly={page.loading} onChange={(event) => page.setDraft(event.target.value)}
+      value={page.draft} maxLength={TRANSLATION_TEXT_LIMIT} readOnly={!page.loaded} onChange={(event) => page.setDraft(event.target.value)}
       sx={{ display: 'block', mt: 1.25, boxSizing: 'border-box', width: '100%', minHeight: 90, p: 1, resize: 'vertical',
         font: 'inherit', fontSize: '.875rem', color: 'text.primary', bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1 }} />}
     {(page.loading || page.ocr === 'scanning' || page.phase) && <Box role="status" sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -163,7 +179,7 @@ function TranslationBody({ page, preferences }: { page: TranslationPageModel; pr
       <Typography variant="body2">{t(page.phase === 'queued' ? R.VIEWER_TRANSLATION_QUEUED_STATUS : page.phase ? R.VIEWER_TRANSLATION_RUNNING_STATUS
         : page.ocr === 'scanning' ? R.VIEWER_TRANSLATION_SCANNING_STATUS : 'loading')}</Typography>
     </Box>}
-    {!page.loading && !page.loaded && <Alert severity="warning" sx={{ mt: 1 }} action={<Button color="inherit" onClick={() => void page.load()}>{t('retry')}</Button>}>
+    {!page.loading && page.loadFailed && <Alert severity="warning" sx={{ mt: 1 }} action={<Button color="inherit" onClick={() => void page.load()}>{t('retry')}</Button>}>
       {t(R.VIEWER_TRANSLATION_LOAD_ALERT)}
     </Alert>}
     {preferences.failed && <Alert severity="warning" sx={{ mt: 1 }}>{t(R.VIEWER_TRANSLATION_PREFERENCES_ALERT)}</Alert>}

@@ -2,6 +2,8 @@ import { parseCommentBook } from '../book-comments/index.js';
 
 export const PAGE_TRANSLATION_PATH = '/api/page-translation';
 export const PAGE_TRANSLATION_LANGUAGES_PATH = '/languages';
+export const PAGE_TRANSLATION_CHANGE_EVENT = 'page-translation.changed';
+export const PAGE_TRANSLATION_ORIGIN_HEADER = 'X-Pdfit-Translation-Origin';
 export const TRANSLATION_LANGUAGE_NAMES = {
   en: 'English', ko: 'Korean', zh: 'Chinese (Simplified)', es: 'Spanish', hi: 'Hindi', ar: 'Arabic',
   fr: 'French', pt: 'Portuguese', ru: 'Russian', ms: 'Malay', bn: 'Bengali', ja: 'Japanese', de: 'German',
@@ -13,6 +15,9 @@ export const TRANSLATION_TEXT_LIMIT = 32_000;
 
 export type TranslationBook = { folder: string; filename: string };
 export type TranslationPage = TranslationBook & { page: number };
+export type TranslationChange =
+  | (TranslationBook & { kind: 'languages'; origin?: string })
+  | (TranslationPage & { kind: 'result'; origin?: string; revision?: string });
 export type TranslationInput = { mode: 'ocr' } | { mode: 'manual'; text: string };
 export type TranslationRequest = TranslationPage & { languages: TranslationLanguages; input: TranslationInput };
 export type TranslationLanguageChange = { field: keyof TranslationLanguages; language: TranslationLanguage };
@@ -44,6 +49,21 @@ export function parseTranslationPage(value: unknown): TranslationPage | null {
   const page = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
   return typeof page === 'number' && Number.isInteger(page) && page >= 1 && page <= 2_147_483_647
     ? { ...book, page } : null;
+}
+
+export function parseTranslationOrigin(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value) ? value : undefined;
+}
+
+export function parseTranslationChange(value: unknown): TranslationChange | null {
+  const book = parseTranslationBook(value);
+  if (!book) return null;
+  const { kind, origin: rawOrigin, revision } = value as Record<string, unknown>;
+  const origin = parseTranslationOrigin(rawOrigin);
+  if (kind === 'languages') return { ...book, kind, origin };
+  if (kind !== 'result' || (revision !== undefined && (typeof revision !== 'string' || revision.length > 128))) return null;
+  const page = parseTranslationPage(value);
+  return page ? { ...page, kind, origin, revision } : null;
 }
 
 export function parseTranslationLanguages(value: unknown): TranslationLanguages | null {

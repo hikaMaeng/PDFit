@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
-import { PAGE_TRANSLATION_LANGUAGES_PATH, TRANSLATION_TEXT_LIMIT, parseTranslationBook, parseTranslationLanguageChange,
-  parseTranslationPage, parseTranslationRequest, type SavedTranslation, type TranslationEvent } from '../../common/protocol/page-translation/index.js';
+import { PAGE_TRANSLATION_LANGUAGES_PATH, PAGE_TRANSLATION_ORIGIN_HEADER, TRANSLATION_TEXT_LIMIT, parseTranslationBook, parseTranslationLanguageChange,
+  parseTranslationOrigin, parseTranslationPage, parseTranslationRequest, type SavedTranslation, type TranslationChange, type TranslationEvent } from '../../common/protocol/page-translation/index.js';
 import type { BookBotModelConfig } from '../book-bot/types.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
@@ -16,6 +16,7 @@ import { pageTranslationMessages } from './prompt.js';
 export type PageTranslationOptions = {
   resolveModel: () => Promise<Omit<BookBotModelConfig, 'contextTokens'> | null>;
   request?: typeof fetch;
+  onChange?: (change: TranslationChange) => void;
 };
 
 // See docs/api.md#page-translation-local-runtime.
@@ -23,6 +24,10 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
   options: PageTranslationOptions, edits?: PageEditCoordinator) {
   const router = Router();
   const running = new Set<string>();
+  const changed = (change: TranslationChange) => {
+    try { options.onChange?.(change); }
+    catch (error) { console.warn('[page-translation] Could not notify viewers:', error instanceof Error ? error.name : 'Error'); }
+  };
 
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -38,8 +43,9 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
     const page = parseTranslationPage(req.query);
     if (!page) { res.sendStatus(400); return; }
     try {
-      await edits?.ready(page);
-      const result = await store.get(page);
+      const revision = req.get(PDF_PAGE_REVISION_HEADER);
+      if (!revision) await edits?.ready(page);
+      const result = revision && edits ? await edits.write(page, revision, () => store.get(page)) : await store.get(page);
       if (result) res.json(result);
       else res.sendStatus(404);
     } catch (error) { if (!sendPageRevisionError(res, error)) next(error); }
@@ -51,8 +57,10 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
     if (!book || !change) { res.sendStatus(400); return; }
     try {
       const result = await store.setLanguage(book, change);
-      if (result) res.json(result);
-      else res.sendStatus(404);
+      if (result) {
+        changed({ ...book, kind: 'languages', origin: parseTranslationOrigin(req.get(PAGE_TRANSLATION_ORIGIN_HEADER)) });
+        res.json(result);
+      } else res.sendStatus(404);
     } catch (error) { next(error); }
   });
 
@@ -101,6 +109,8 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
       await write(async () => {
         signal.throwIfAborted();
         if (!await store.save(translation, saved)) throw new PdfPageEditError('missing');
+        changed({ folder, filename, page, kind: 'result', revision,
+          origin: parseTranslationOrigin(req.get(PAGE_TRANSLATION_ORIGIN_HEADER)) });
       });
       stream.write({ type: 'saved', translation: saved });
     } catch (error) {
