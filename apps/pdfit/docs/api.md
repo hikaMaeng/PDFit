@@ -46,6 +46,8 @@ The Free container keeps two full PDFs in memory and twenty on disk, in order of
 
 The disk cache lives at `/var/cache/pdfit/pdf-files` in the container's writable layer. The [entrypoint](../docker/entrypoint.sh) empties it at startup. A cache hit still checks the original file's identity and timestamps on SMB. Range responses, downloads and the page-edit revision check use the original's metadata.
 
+The Free viewer reads the cache header from the full PDF response it opens. It bypasses the browser's HTTP cache for that request so the title-bar icon shows the source for this open.
+
 App renames move the cache entry to the new path. If SMB reports a different file identity after a move, the cache verifies the contents once. Accepted deletes evict both copies and return `404` while the file worker finishes. Uploads and page edits evict the previous bytes. A successful library scan evicts changed or missing originals and can reuse a renamed entry when the scan identifies the same file. Changes made directly on SMB take effect when the server detects them.
 
 [Cache service](../../../packages/pdfit/src/server/services/pdfFileCache.ts#createPdfFileCache) · [PDF response](../../../packages/pdfit/src/server/routes/cachedPdf.ts#serveCachedPdf) · [Library sync](../../../packages/pdfit/src/server/services/watcher.ts#refreshIndex)

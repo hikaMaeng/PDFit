@@ -528,7 +528,10 @@ export function createFoldersRouter(
             if (range) res.status(206).set('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
             res.set('Content-Length', String(range ? range.end - range.start + 1 : size));
             if (req.method === 'HEAD' || !size) res.end();
-            else await pipeline(handle.createReadStream(range ? { start: range.start, end: range.end, autoClose: false } : { autoClose: false }), res);
+            else {
+              if (/\.pdf$/i.test(filename)) res.set('X-Pdfit-Cache', 'miss');
+              await pipeline(handle.createReadStream(range ? { start: range.start, end: range.end, autoClose: false } : { autoClose: false }), res);
+            }
           }
         } finally {
           await handle.close();
@@ -561,7 +564,8 @@ export function createFoldersRouter(
         res.download(candidate, filename, onError);
       } else {
         if (candidate !== requestedPath) res.type('application/pdf');
-        res.sendFile(candidate, onError);
+        const options = /\.pdf$/i.test(filename) ? { headers: { 'X-Pdfit-Cache': 'miss' } } : {};
+        res.sendFile(candidate, options, onError);
       }
     };
     send(filePath);

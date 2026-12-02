@@ -92,6 +92,8 @@ Cover view shows a card grid. Open the card's information overlay for the last-o
 
 The viewer uses PDFium and WebGPU. Open it over HTTPS or from `http://localhost` or `http://127.0.0.1` on the server PC. A plain HTTP LAN address can serve the library but cannot open the WebGPU viewer.
 
+The icon at the far right of the title bar shows where the viewer read the PDF. Hover over it or focus it with Tab to see the source. The chip represents the in-memory cache, the storage icon represents the Docker disk cache, and the file icon represents the original file.
+
 Select **Deskew** in the toolbar to correct mild tilt in the open scan. New documents open with Deskew off. The PDF stays open at the current page when you toggle the button.
 
 The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot** and marks the **OCR** and **Scan** group. The group stays together when the toolbar wraps. Use **OCR** to open the text dialog for the current page and **Download** to save the document. Tooltips and accessible button names follow the interface language.

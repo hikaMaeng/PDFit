@@ -86,13 +86,14 @@ await mkdir(output, { recursive: true });
 const bytes = await makePdf('PDFit cache fixture');
 const names = Array.from({ length: sampleCount }, (_, index) => `fixture-${index}.pdf`);
 const last = names.at(-1);
+const unopened = 'viewer-original.pdf';
 let browser;
 let created = false;
 try {
   await expect(await fetch(folders, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: folder }) }), 200);
   created = true;
   const upload = new FormData();
-  for (const name of names) upload.append('files', new Blob([bytes], { type: 'application/pdf' }), name);
+  for (const name of [...names, unopened]) upload.append('files', new Blob([bytes], { type: 'application/pdf' }), name);
   await expect(await fetch(files, { method: 'POST', body: upload }), 200);
 
   for (const name of names) await headRange(name, bytes, 'miss');
@@ -117,28 +118,46 @@ try {
   const page = await context.newPage();
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
-  const pdfBody = page.waitForResponse((response) =>
-    response.url().startsWith(file(renamed)) && response.ok() && response.headers()['x-pdfit-cache'] === 'memory');
-  void pdfBody.catch(() => undefined);
-  const started = performance.now();
-  try {
-    await page.goto(`${origin}/viewer/${folder}/${renamed}?page=1`, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('status', { name: 'viewer status' })
-      .filter({ hasText: /Backend: .*Pages: \d+ \/ 1/ }).waitFor({ state: 'attached' });
-    await page.locator('canvas').filter({ visible: true }).first().waitFor();
-  } catch (error) {
-    await page.screenshot({ path: path.join(output, 'viewer-failure.png') });
-    console.error((await page.locator('body').innerText()).slice(0, 4000), pageErrors);
-    throw error;
+  async function openViewer(name, tier, label) {
+    const pdfPath = new URL(file(name)).pathname;
+    const pdfBody = page.waitForResponse((response) => new URL(response.url()).pathname === pdfPath &&
+      response.request().method() === 'GET' && !response.request().headers().range && response.status() === 200);
+    void pdfBody.catch(() => undefined);
+    const started = performance.now();
+    try {
+      await page.goto(`${origin}/viewer/${folder}/${name}?page=1`, { waitUntil: 'domcontentloaded' });
+      const response = await pdfBody;
+      assert.equal(response.headers()['x-pdfit-cache'], tier);
+      await page.getByRole('status', { name: 'viewer status' })
+        .filter({ hasText: /Backend: webgpu · Quality: detail · Pages: 1 \/ 1 · 100%/ }).waitFor({ state: 'attached' });
+      await page.locator('canvas').filter({ visible: true }).first().waitFor();
+      const viewerMs = Math.round(performance.now() - started);
+      const header = page.locator('main > header');
+      const icon = header.getByRole('img', { name: label, exact: true });
+      await icon.waitFor();
+      const [iconBox, headerBox] = await Promise.all([icon.boundingBox(), header.boundingBox()]);
+      const rightGap = headerBox.x + headerBox.width - iconBox.x - iconBox.width;
+      assert.ok(rightGap >= 0 && rightGap <= 24, `Unexpected gap at right edge: ${rightGap}`);
+      await icon.focus();
+      await page.getByRole('tooltip').filter({ hasText: label }).waitFor();
+      await page.screenshot({ path: path.join(output, `viewer-${tier}.png`) });
+      record(`Chromium displayed ${tier} at the right edge, matching the PDF response (${viewerMs} ms).`);
+      return viewerMs;
+    } catch (error) {
+      await page.screenshot({ path: path.join(output, `viewer-${tier}-failure.png`) });
+      console.error((await page.locator('body').innerText()).slice(0, 4000), pageErrors);
+      throw error;
+    }
   }
-  const viewerMs = Math.round(performance.now() - started);
-  await pdfBody;
+  const viewerMs = await openViewer(renamed, 'memory', '인메모리 캐시에서 PDF를 읽음');
+  await openViewer(unopened, 'miss', '원본 파일에서 PDF를 읽음');
+  await warm(names[1], bytes);
+  await warm(names[2], bytes);
+  await openViewer(names[0], 'disk', 'Docker 디스크 캐시에서 PDF를 읽음');
   assert.deepEqual(pageErrors, []);
-  await page.screenshot({ path: path.join(output, 'viewer-memory.png') });
   await context.close();
   await browser.close();
   browser = undefined;
-  record(`Chromium reached viewer ready in ${viewerMs} ms and received a memory hit.`);
 
   const replacement = await makePdf('PDFit replaced fixture');
   const replace = new FormData();

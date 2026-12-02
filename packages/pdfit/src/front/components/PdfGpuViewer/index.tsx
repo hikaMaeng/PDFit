@@ -41,6 +41,7 @@ import { ReaderToolbar } from './ReaderToolbar.js';
 import { useViewerSnapshot } from './viewportUpdates.js';
 import { PageTextModel } from '../../viewer/text-selection/pageTextModel.js';
 import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
+import type { DocumentLoadSource } from '../../viewer/documentLoadSource.js';
 import { activePdfTextSelection } from '../../viewer/text-selection/selectionDom.js';
 import { forwardPageModeWheel } from '../viewerWheel.js';
 import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
@@ -61,6 +62,7 @@ import {
 
 type Props = {
   url: string;
+  loadSource?: DocumentLoadSource;
   documentId?: string;
   pageEdit?: { model: PageEditModel; onSaved: (page: number) => void };
   initialPage?: number | null;
@@ -129,6 +131,7 @@ function toLegacyViewMode(state: PdfGpuViewerState): ViewerStatePayload['viewMod
 
 const PdfGpuViewer = memo(function PdfGpuViewer({
   url,
+  loadSource,
   documentId = url,
   pageEdit,
   initialPage,
@@ -220,6 +223,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   );
 
   useEffect(() => {
+    const download = new AbortController();
+    loadSource?.clear();
     let cancelled = false;
     let nextController: PdfGpuViewerController | null = null;
     let stopPageText: (() => void) | undefined;
@@ -241,6 +246,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           await provider.dispose();
           return;
         }
+        loadSource?.observeOpen(provider, url, download.signal);
         nextController = await createPdfGpuViewer({
           container: viewport,
           provider,
@@ -296,13 +302,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     void initialize();
     return () => {
       cancelled = true;
+      download.abort();
       stopPageText?.();
       const view = nextController?.getState();
       if (view?.loadPhase === 'ready') previousView.current = { documentId, url, state: view };
       nextController?.dispose();
       setController(null);
     };
-  }, [documentId, initialFitMode, initialScale, initialViewMode, pageText, url]);
+  }, [documentId, initialFitMode, initialScale, initialViewMode, loadSource, pageText, url]);
 
   useEffect(() => {
     if (activePage !== undefined) onPageChange?.(activePage);

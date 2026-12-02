@@ -25,3 +25,5 @@ node apps/pdfit/tests/pdf-file-cache-docker.mjs --restart
 ```
 
 Docker 스크립트는 SMB에 올린 약 2 MiB PDF에서 256 KiB 범위 요청을 반복한다. 응답 헤더와 본문 완료 시간을 계층별 p50·p95로 남긴다. Chromium에서는 `viewer status` 상태 영역의 페이지 수와 보이는 캔버스를 확인한다. `X-Pdfit-Cache`, Docker 상태, 측정값과 뷰어 캡처를 증거로 남긴다. 같은 환경의 페이지 편집 회귀 검증에는 `apps/pdfit/tests/viewer-page-edit-browser.mjs`를 사용한다.
+
+Chromium에서 메모리에 있는 책, 아직 열지 않은 책, 디스크에만 남은 책을 차례대로 연다. PDF 전체 응답의 `X-Pdfit-Cache`와 타이틀바 오른쪽 끝 `img`의 접근성 이름이 일치해야 한다. 이름은 `인메모리 캐시에서 PDF를 읽음`, `원본 파일에서 PDF를 읽음`, `Docker 디스크 캐시에서 PDF를 읽음`이다. 아이콘에 포커스를 주면 같은 이름의 툴팁이 표시된다. 각 화면을 캡처한다. 타이틀바를 확인할 때는 `--restart` 없이 실행해도 된다.

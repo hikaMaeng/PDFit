@@ -46,6 +46,8 @@ import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
 import { PageEditModel } from '../components/page-edit/model.js';
 import { mapEditedPage, type PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
 import { localPageRevision } from '../api/pageRevision.js';
+import { DocumentLoadSource } from '../viewer/documentLoadSource.js';
+import { ViewerLoadSourceIcon } from './ViewerLoadSourceIcon.js';
 
 const noSubscription = () => () => undefined;
 const noRevision = () => null;
@@ -106,6 +108,7 @@ export default function PdfViewerPage() {
     return () => controller.abort();
   }, [pageEditor]);
   const pdfUrl = revision ? `${documentUrl}?pageEditRevision=${encodeURIComponent(revision)}` : documentUrl;
+  const loadSource = useMemo(() => canEditPage ? new DocumentLoadSource() : undefined, [canEditPage, pdfUrl]);
   const returnToFolder = useCallback(() => {
     // The dedicated viewer is mounted under BrowserRouter basename="/viewer".
     // Leaving through navigate() would keep that basename and reinterpret the
@@ -467,6 +470,7 @@ export default function PdfViewerPage() {
             >
               {ui("파일 정보")}</Button>
           ) : null}
+          {loadSource && <ViewerLoadSourceIcon model={loadSource} />}
       </Box>
 
       {(pendingUpload || !stateLoaded) && <ViewerToolbarFrame>{documentActions()}{localOcr && pageOcrAction()}</ViewerToolbarFrame>}
@@ -510,6 +514,7 @@ export default function PdfViewerPage() {
         <ViewerIndexBookContext.Provider value={sample ? null : indexBook}>
           <PdfGpuViewer
             url={pdfUrl}
+            loadSource={loadSource}
             documentId={documentUrl}
             pageEdit={pageEdit}
             initialPage={initialPage ?? savedState?.page ?? null}
