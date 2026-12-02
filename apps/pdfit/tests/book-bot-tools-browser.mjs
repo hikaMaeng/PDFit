@@ -67,6 +67,9 @@ const steps = {
   ],
   'Prepare a comment': [['add_page_comment', { page: 2, body: 'Comment written by the fixture Bot' }]],
   'Prepare an outline edit': [['edit_book_outline', { entries: outline }]],
+  'Align the outline from OCR': [['align_outline_pages_from_ocr', {}]],
+  'Change the outline page': [['edit_book_outline', { entries: [{ ...outline[0], title: 'Page 2', page: 4 }] }]],
+  'Remove the outline': [['edit_book_outline', { entries: [] }]],
   'Prepare an index edit': [['edit_book_index', { term: 'Bot fixture term', pages: [1, 3] }]],
   'Read the index': [['get_book_index', { term: 'fixture' }]],
   'Prepare an OCR edit': [['get_page_ocr', { page: 2 }], ['edit_page_ocr', { page: 2, text: 'Corrected fixture page' }]],
@@ -119,6 +122,7 @@ upstream.listen(0, '0.0.0.0');
 await once(upstream, 'listening');
 let serverId;
 let browser;
+let traceContext;
 try {
   assert.deepEqual(await api('/api/settings/ai-servers'), []);
   const { id } = await api('/api/settings/ai-servers', 'POST', { name: 'Book Bot tools fixture',
@@ -265,11 +269,71 @@ try {
   assert.equal(completed[0].question, 'Rescan the page');
   assert.deepEqual(completed[1].scanNotice, { page: 2, ok: true });
   await page.screenshot({ path: path.join(output, 'scan-notice.png') });
+
+  await api(outlineRoute, 'PUT', { entries: [{ ...outline[0], title: 'Page 2', page: null }] });
+  traceContext = page.context();
+  await traceContext.tracing.start({ screenshots: true, snapshots: true });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(`${origin}/viewer/Scan/Parallel.pdf?engine=gpu&page=2`);
+  await page.getByTestId('pdfgpu-scroll-area').waitFor();
+  await page.getByTestId('viewer-page-indicator').getByText('/ 40', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Bot', exact: true }).click();
+  const contentsButton = page.getByTestId('viewer-outline-open');
+  const contents = page.getByRole('dialog', { name: '목차' });
+  const pageLink = (number) => contents.getByTestId('pdf-outline-entry').filter({ hasText: 'Page 2' })
+    .and(page.locator(`[data-page="${number ?? ''}"]`));
+  const askFromViewer = async (prompt) => {
+    const applied = bot.getByRole('status').getByText('적용됨');
+    const count = await applied.count();
+    await question.fill(prompt);
+    await send.click();
+    await applied.nth(count).waitFor();
+  };
+  await contentsButton.click();
+  await pageLink(null).waitFor();
+  await askFromViewer('Align the outline from OCR');
+  assert.equal((await api(outlineRoute)).entries[0].page, 2);
+  await pageLink(2).waitFor();
+  await page.screenshot({ path: path.join(output, 'outline-aligned-while-open.png') });
+
+  await contents.getByRole('button', { name: '닫기', exact: true }).click();
+  await contents.waitFor({ state: 'hidden' });
+  await askFromViewer('Change the outline page');
+  assert.equal((await api(outlineRoute)).entries[0].page, 4);
+  await contentsButton.click();
+  await pageLink(4).waitFor({ timeout: 12_000 });
+  await page.screenshot({ path: path.join(output, 'outline-updated-after-reopen.png') });
+
+  await page.goto(`${origin}/viewer/Scan/Parallel.pdf?engine=legacy&page=2`);
+  await page.getByTestId('viewer-page-indicator').getByText('/ 40', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Bot', exact: true }).click();
+  await bot.getByText('Change the outline page', { exact: true }).waitFor();
+  const oldResponse = Promise.withResolvers();
+  const deliverOldResponse = Promise.withResolvers();
+  await page.route(origin + outlineRoute, async route => {
+    const response = await route.fetch();
+    oldResponse.resolve((await response.json()).entries);
+    await deliverOldResponse.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await contentsButton.click();
+    assert.equal((await oldResponse.promise)[0].page, 4);
+    await askFromViewer('Remove the outline');
+    assert.deepEqual((await api(outlineRoute)).entries, []);
+  } finally {
+    deliverOldResponse.resolve();
+  }
+  await contents.getByTestId('pdf-outline-deleted').waitFor({ timeout: 12_000 });
+  await page.screenshot({ path: path.join(output, 'outline-deleted-during-load.png') });
+
   assert.deepEqual(browserErrors, []);
   console.log(JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
-    applied: ['comment', 'outline', 'index', 'ocr'], staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2));
+    applied: ['comment', 'outline', 'index', 'ocr'], outlineRefresh: ['open', 'reopen', 'in-flight load'],
+    staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2));
 } finally {
   finishReaderTurn.resolve();
+  await traceContext?.tracing.stop({ path: path.join(output, 'outline-refresh-trace.zip') });
   await browser?.close();
   if (serverId) await api(`/api/settings/ai-servers/${serverId}`, 'DELETE');
   upstream.closeAllConnections();

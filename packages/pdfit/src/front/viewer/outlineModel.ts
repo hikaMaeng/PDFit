@@ -9,6 +9,7 @@ type DraftRow = { id: number; entry?: BookOutlineEntry };
 export class OutlineModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
+  private invalidatedWhilePending = false;
   private nextRow = 0;
   private preview: OutlinePreview | null = null;
   private imported: OutlinePreview | null = null;
@@ -67,8 +68,7 @@ export class OutlineModel {
       await action();
     } finally {
       this.preview = null;
-      this.pending = null;
-      this.emit();
+      this.finishPending();
     }
   }
 
@@ -79,9 +79,18 @@ export class OutlineModel {
   });
 
   invalidate = () => {
+    this.invalidatedWhilePending = this.pending !== null;
     this.result = null;
     this.emit();
   };
+
+  private finishPending() {
+    // A request started before the change notification can still complete with the old outline.
+    if (this.invalidatedWhilePending) this.result = null;
+    this.invalidatedWhilePending = false;
+    this.pending = null;
+    this.emit();
+  }
 
   private resetView() {
     this.mode = 'view';
@@ -210,8 +219,7 @@ export class OutlineModel {
     } catch {
       this.error = 'write';
     } finally {
-      this.pending = null;
-      this.emit();
+      this.finishPending();
     }
   }
 

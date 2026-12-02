@@ -61,10 +61,13 @@ The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBoo
 | --- | --- |
 | `add_page_comment` | New comment attached to one PDF page. |
 | `edit_book_outline` | Replacement outline, including an empty outline when the reader asks to remove it. |
+| `align_outline_pages_from_ocr` | Page links matched against saved OCR. Unresolved entries keep their existing page links. |
 | `edit_book_index` | Add a term, rename it using `previousTerm`, replace its printed references, or delete it with `pages: null`. |
 | `edit_page_ocr` | Replacement of one exact passage or of the full saved OCR text for a PDF page. |
 
 Bot prepares at most one change per message. The server saves the requested change automatically before sending the success receipt. The edit card shows **Applied**, and the viewer refreshes the affected data. Retrying the same turn ID resumes an interrupted save. The [server](../src/server/book-bot/edits.ts#createBookBotEdits) checks the PDF revision and the relevant stored outline, index or OCR revision before writing. A conflict leaves the later edit in place. The OCR action also updates the text used by search, using the same service as the page OCR editor.
+
+When Bot saves an outline change, the viewer invalidates its cached outline for that book. An open **Contents** popup reads the saved outline again. A closed popup reads it on the next open. If an outline request was already in flight, the viewer reads the saved version after that request finishes.
 
 ## Images in chat
 
