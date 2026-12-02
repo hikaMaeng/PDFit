@@ -12,6 +12,8 @@ dist/
 /.claude/
 AGENTS.md
 **/AGENTS.md
+!/AGENTS.md
+/AGENTS.local.md
 /apps/service/
 /packages/service_domain/
 apps/*/.env
