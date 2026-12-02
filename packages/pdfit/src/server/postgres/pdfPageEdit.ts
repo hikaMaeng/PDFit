@@ -8,6 +8,7 @@ import { titleChoseong } from '../../shared/choseong.js';
 import type { PageEditSource } from '../pdf-page-edit/journal.js';
 import { moveMarkdownPageLinks } from '../pdf-page-edit/markdownLinks.js';
 import type { BookBotStoredTurn } from '../book-bot/types.js';
+import { remapPageTranslations } from './pageTranslation.js';
 
 function moveIndexedPages(current: BookIndexPageMap, change: PdfPageEditChange, invalidateReplacement = false): BookIndexPageMap {
   const updated: BookIndexPageMap = [];
@@ -104,6 +105,7 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
   const firstShifted = operation === 'insert-before' ? page : page + 1;
   const deleted = deleting ? page : null;
   const reset = deleting || operation === 'replace' ? page - 1 : null;
+  await remapPageTranslations(client, book, reset === null ? null : page, firstShifted, shift);
   // Carry forward the outline that matched the original file.
   await client.query(`
     UPDATE book_outlines o

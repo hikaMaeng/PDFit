@@ -1,4 +1,4 @@
-export type ViewerPopupKind = 'bot' | 'comments' | 'ocr' | 'outline' | 'index';
+export type ViewerPopupKind = 'bot' | 'comments' | 'ocr' | 'outline' | 'index' | 'translation';
 export type PopupBounds = { width: number; height: number };
 export type PopupRect = PopupBounds & { x: number; y: number };
 export type PopupGesture = 'move' | 'resize';

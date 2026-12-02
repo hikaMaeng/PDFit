@@ -1,0 +1,74 @@
+import type { Pool, PoolClient } from 'pg';
+import { DEFAULT_TRANSLATION_LANGUAGES, type SavedTranslation, type TranslationBook, type TranslationLanguages } from '../../common/protocol/page-translation/index.js';
+import type { PageTranslationStore } from '../../shared/index.js';
+
+export const pageTranslationSchema = `
+  CREATE TABLE IF NOT EXISTS book_translation_languages (
+    folder TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'en',
+    target TEXT NOT NULL DEFAULT 'ko',
+    PRIMARY KEY (folder, filename),
+    FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS book_page_translations (
+    folder TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    page INTEGER NOT NULL,
+    translation JSONB NOT NULL,
+    PRIMARY KEY (folder, filename, page),
+    FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
+  );
+`;
+
+// See docs/api.md#page-translation-local-runtime.
+export function createPostgresPageTranslation(db: Pool): PageTranslationStore {
+  return {
+    async get({ folder, filename, page }) {
+      const { rows: [row] } = await db.query<{ source: TranslationLanguages['source'] | null; target: TranslationLanguages['target'] | null; translation: SavedTranslation | null }>(`
+        SELECT l.source, l.target, t.translation FROM books b
+        LEFT JOIN book_translation_languages l USING (folder, filename)
+        LEFT JOIN book_page_translations t ON (t.folder, t.filename, t.page) = (b.folder, b.filename, $3)
+        WHERE (b.folder, b.filename) = ($1, $2)
+      `, [folder, filename, page]);
+      if (!row) return null;
+      const languages = row.source && row.target ? { source: row.source, target: row.target } : DEFAULT_TRANSLATION_LANGUAGES;
+      return { languages, translation: row.translation };
+    },
+    async setLanguage({ folder, filename }, { field, language }) {
+      const other = DEFAULT_TRANSLATION_LANGUAGES[field === 'source' ? 'target' : 'source'];
+      const source = field === 'source' ? language : other;
+      const target = field === 'target' ? language : other;
+      const column = field === 'source' ? 'source' : 'target';
+      const { rows: [row] } = await db.query<TranslationLanguages>(`
+        INSERT INTO book_translation_languages (folder, filename, source, target)
+        SELECT folder, filename, $3, $4 FROM books WHERE (folder, filename) = ($1, $2)
+        ON CONFLICT (folder, filename) DO UPDATE SET ${column} = EXCLUDED.${column}
+        RETURNING source, target
+      `, [folder, filename, source, target]);
+      return row ?? null;
+    },
+    async save({ folder, filename, page }, translation) {
+      const result = await db.query(`
+        INSERT INTO book_page_translations (folder, filename, page, translation)
+        SELECT folder, filename, $3, $4 FROM books WHERE (folder, filename) = ($1, $2)
+        ON CONFLICT (folder, filename, page) DO UPDATE SET translation = EXCLUDED.translation
+      `, [folder, filename, page, JSON.stringify(translation)]);
+      return result.rowCount === 1;
+    },
+  };
+}
+
+export async function remapPageTranslations(client: PoolClient, { folder, filename }: TranslationBook,
+  reset: number | null, firstShifted: number, shift: number) {
+  if (reset !== null) {
+    await client.query('DELETE FROM book_page_translations WHERE (folder, filename, page) = ($1, $2, $3)', [folder, filename, reset]);
+  }
+  if (shift !== 0) {
+    // Vacate overlapping keys within the same PDF edit transaction.
+    await client.query('UPDATE book_page_translations SET page = -page WHERE (folder, filename) = ($1, $2) AND page >= $3',
+      [folder, filename, firstShifted]);
+    await client.query('UPDATE book_page_translations SET page = -page + $3 WHERE (folder, filename) = ($1, $2) AND page < 0',
+      [folder, filename, shift]);
+  }
+}

@@ -10,7 +10,7 @@ import { PDF_DELETED_PAGE_LINK } from '../../../common/protocol/pdf-page-edit/in
 const remarkPlugins = [remarkGfm, remarkBreaks];
 
 // See docs/usage.md#book-comments-markdown.
-export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body }: { body: string }) {
+export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body, renderImages = true }: { body: string; renderImages?: boolean }) {
   const { t } = usePdfitI18n();
   const prefix = `comment-${useId()}-`;
   const footnoteLabelId = `${prefix}footnote-label`;
@@ -53,7 +53,7 @@ export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body }: {
       a: ({ node: _node, href, 'aria-describedby': describedBy, ...props }) => href === PDF_DELETED_PAGE_LINK
         ? <span>{props.children}</span>
         : <a {...props} href={href || undefined} aria-describedby={describedBy === 'footnote-label' ? footnoteLabelId : describedBy} />,
-      img: ({ node: _node, src, alt, ...props }) => src
+      img: ({ node: _node, src, alt, ...props }) => src && renderImages
         ? <img {...props} src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" />
         : <>{alt}</>,
       table: ({ node: _node, ...props }) => <div className="comment-markdown-table"><table {...props} /></div>,

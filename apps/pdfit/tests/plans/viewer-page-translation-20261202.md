@@ -1,0 +1,12 @@
+# Page translation test plan
+
+Created 2026-12-02.
+
+Use `npm run build:pdfit`, an isolated Free Docker runtime with its own database and library, and headless Chrome. The runtime must be able to reach a temporary model on `host.docker.internal`. The browser scenario uploads two synthetic books and registers the model in Settings. Run it with `PDFIT_TRANSLATION_TEST_ORIGIN` and `PDFIT_TRANSLATION_TEST_OUTPUT` set. Use `PDFIT_TRANSLATION_TEST_ENGINE=legacy` for the PDF.js run. The default is PDFium/WebGPU.
+
+1. Open **Translation** from immediately left of **OCR**. Check English → Korean and the disabled **Translate** button. Select **Run OCR** and confirm **OCR** is selected after the page text is available.
+2. Submit an OCR translation. Hold the upstream response after the first Markdown heading. Verify that the heading appears, the API still has an empty saved result and a simultaneous request for that page reports busy. Move to page 2 before releasing the fixture. Return to page 1 and check the bold text and list after the save.
+3. Use **Move** to open page 2 in the underlying viewer. Choose manual input and enter whitespace, then text. Change both languages and confirm that a fresh book still gets the default pair. Interrupt a replacement stream and read the previous successful result again.
+4. Clear page 1 OCR text. In a fresh 375px browser context, open page 2 and inspect the restored radio, input, language pair, and translation. Browse back to page 1 and check that **Run OCR** and its saved translation are both visible. Delete the physical page and confirm the next page’s translation moves to its new page number.
+
+Scope the controls to the named translation dialog. Use combobox and radio roles, the named **Original text** box, and page buttons by accessible name. `page-translation-result` marks the Markdown region. Capture partial and restored screenshots, a trace, and browser errors. Run the shared OCR and PDF cache regression tests separately.

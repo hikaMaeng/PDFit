@@ -60,6 +60,7 @@ export interface PdfitFrontRuntimeConfig {
   contentSearch?: PdfitFrontExtension['contentSearch'];
   recentBooks?: PdfitFrontExtension['recentBooks'];
   bookBotEnabled?: boolean;
+  pageTranslationEnabled?: boolean;
   bookResearchAccess?: PdfitFrontExtension['bookResearchAccess'];
   themeOptions?: ThemeOptions;
   languagePreference?: PdfitFrontExtension['languagePreference'];

@@ -105,6 +105,7 @@ const app = createPdfitServer({
   viewerIndexFile: path.join('viewer', 'index.html'),
   maxUploadBytes,
   suggestBookTags,
+  pageTranslation: { resolveModel: resolveChatModel, request: fetchAiModel },
   bookBot: {
     store: metadataStore.bookBot,
     resolveModel: resolveChatModel,

@@ -17,6 +17,14 @@ controls, and lower-right footer actions. Use the `page-ocr-scroll` anchor
 to assert overflow. `npm run test:ocr` covers the
 saved text revision, cache, and recognition paths.
 
+## Page translation
+
+Run the [Free browser scenario](../../../apps/pdfit/tests/viewer-page-translation-browser.mjs)
+against the isolated runtime in the [test plan](../../../apps/pdfit/tests/plans/viewer-page-translation-20261202.md).
+Use the named **Translation** dialog, language comboboxes, source radios, and
+page controls. Check `page-translation-result` while the fixture holds the
+first stream open and after opening the book in a fresh browser context.
+
 ## Tag folder editing
 
 Run [tag-folders.test.mjs](../tests/tag-folders.test.mjs) against an isolated PostgreSQL database to verify legacy migration, membership preservation, and concurrent moves.

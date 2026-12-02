@@ -96,7 +96,7 @@ The icon at the far right of the title bar shows where the viewer read the PDF. 
 
 Select **Deskew** in the toolbar to correct mild tilt in the open scan. New documents open with Deskew off. The PDF stays open at the current page when you toggle the button.
 
-The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot** and marks the **OCR** and **Scan** group. The group stays together when the toolbar wraps. Use **OCR** to open the text dialog for the current page and **Download** to save the document. Tooltips and accessible button names follow the interface language.
+The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot** and marks the **Translate**, **OCR**, and **Scan** group. The group stays together when the toolbar wraps. Use **OCR** to open the text dialog for the current page and **Download** to save the document. Tooltips and accessible button names follow the interface language.
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
@@ -179,6 +179,14 @@ For a library book, choose **Build from text** and paste a table of contents cop
 A finished automatic read with a verified destination is saved in the database. **Regenerate** repeats the PDF and YES24 lookup and can replace an older saved numeric outline. A title-only or interrupted attempt keeps an existing usable outline. **Edit outline** lets you add or remove entries and change titles, pages, and levels. **Delete outline** asks for confirmation and keeps the outline empty on later opens.
 
 These actions change the viewer’s outline in the database. If a PDF is replaced, moved, or removed, its saved outline is discarded. Sample books support reading and regenerating the embedded outline during the session.
+
+## Page translation
+
+Select **Translate** to open the translation popup for the current page. Choose the source and target languages in the title bar. PDFit saves both choices for this book on the server and defaults to English → Korean. The page arrows browse inside the popup. **Move** opens the displayed page in the viewer.
+
+Choose **OCR** to use the saved page text. If the page has no text yet, select **Run OCR** first. **Manual input** opens a text box. Enter some text to enable **Translate**. The default LLM from **Settings → AI Servers** receives the source and streams the Markdown translation below the controls.
+
+PDFit reopens each page with its last saved translation and source selection. If the source was manual, it also restores the original text. Clearing OCR leaves the saved translation visible. A new translation replaces it when the model finishes and the server saves the result. [Translation API](../../../packages/pdfit/docs/api.md#page-translation-local-runtime)
 
 ## Clip and page text (OCR)
 

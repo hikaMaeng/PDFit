@@ -49,6 +49,8 @@ import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { pageRevisionMetadata } from '../pdf-page-edit/metadata.js';
 import { localPdfStat } from '../pdf-page-edit/localFile.js';
 import { createBookBotEdits } from '../book-bot/edits.js';
+import { PAGE_TRANSLATION_PATH } from '../../common/protocol/page-translation/index.js';
+import { createPageTranslationRouter, type PageTranslationOptions } from '../page-translation/router.js';
 
 export interface PdfitServerRouterMount {
   path: string;
@@ -119,6 +121,7 @@ export function createPdfitCommonRouterAssembly(options: {
   suggestBookTags?: BookTagSuggestionProvider;
   backgroundTasks?: PdfitBackgroundTaskOptions;
   bookBot?: BookBotOptions;
+  pageTranslation?: PageTranslationOptions;
 }): PdfitCommonRouterAssembly {
   const filesystem = createFilesystemService(options.booksRoot, options.booksRootName);
   filesystem.ensureBooksRoot();
@@ -260,6 +263,8 @@ export function createPdfitCommonRouterAssembly(options: {
         hasFile: async (folder, filename) => (await options.metadataStore.listBooksByFolder(folder)).some((book) => book.filename === filename),
       }) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
+      ...(ocr && options.pageTranslation && options.metadataStore.pageTranslation ? [{ path: PAGE_TRANSLATION_PATH,
+        router: createPageTranslationRouter(options.metadataStore.pageTranslation, ocr, options.pageTranslation, pageEdits) }] : []),
       ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({
         ...options.bookBot,
         pageEdits,

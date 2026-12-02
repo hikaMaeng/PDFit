@@ -5,6 +5,7 @@ const App = createPdfitViewerApp({
   appName: 'PDFit Viewer',
   appVersion: __APP_VERSION__,
   bookBotEnabled: true,
+  pageTranslationEnabled: true,
   contentSearch: true,
 });
 

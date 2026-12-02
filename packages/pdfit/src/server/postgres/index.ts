@@ -20,6 +20,7 @@ import type { BookClipCount, BookmarkOcr, BookmarkRecord, CreateBookmarkRequest,
 import { parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import { bookClipCountsSchema } from './bookClipCounts.js';
 import { bookCommentsSchema, createPostgresBookComments } from './bookComments.js';
+import { createPostgresPageTranslation, pageTranslationSchema } from './pageTranslation.js';
 import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
 import { bookBotSchema, createPostgresBookBot } from './bookBot.js';
 import type { BookBotStore } from '../book-bot/types.js';
@@ -70,6 +71,7 @@ import type { Annotation, CreateAnnotationRequest, UpdateAnnotationRequest } fro
 
 export class PostgresMetadataStore implements MetadataStore {
   readonly bookComments: NonNullable<MetadataStore['bookComments']>;
+  readonly pageTranslation: NonNullable<MetadataStore['pageTranslation']>;
   readonly bookIndex: NonNullable<MetadataStore['bookIndex']>;
   readonly bookBot: BookBotStore;
   readonly libraryFileOperations: LibraryFileOperationStore;
@@ -77,6 +79,7 @@ export class PostgresMetadataStore implements MetadataStore {
 
   constructor(private readonly db: Pool, private readonly bookmarkAssetRoot: string) {
     this.bookComments = createPostgresBookComments(db);
+    this.pageTranslation = createPostgresPageTranslation(db);
     this.bookIndex = createPostgresBookIndex(db);
     this.bookBot = createPostgresBookBot(db, this);
     this.pageEditJournal = createPdfPageEditJournal(db, bookmarkAssetRoot, (work) => this.inTransaction(work));
@@ -1062,6 +1065,7 @@ export class PostgresMetadataStore implements MetadataStore {
       ALTER TABLE book_outlines ADD COLUMN IF NOT EXISTS is_manually_edited BOOLEAN;
       ${contentSearchSchema}
       ${bookCommentsSchema}
+      ${pageTranslationSchema}
       ${bookIndexSchema}
       ${bookBotSchema}
       ${libraryFileOperationsSchema}

@@ -293,6 +293,20 @@ The [model deadline](../src/server/services/aiModelRequest.ts#streamAiCompletion
 
 With `Accept: application/vnd.pdfit.ai-progress+event-stream`, page OCR, automatic tagging and display translation emit SSE [progress frames](../src/common/protocol/ai-model/index.ts) on model queue wait and inference start. A terminal `result` includes the original JSON body and its HTTP status. Bulk tagging identifies the item by its zero-based index after deduplication. Requests that never reach a model and callers using the default response format receive JSON as before. For Bot, see its [progress protocol](book-bot.md#api). Pending clip records expose `ocr.modelPhase`, and document scan jobs report `modelPages` keyed by 1-based PDF page.
 
+## Page translation (local runtime)
+
+The [translation router](../src/server/page-translation/router.ts#createPageTranslationRouter) mounts at `/api/page-translation` in Free. Requests identify a local book by `folder` and `filename`. Page numbers start at 1. The [wire protocol](../src/common/protocol/page-translation/index.ts) defines the language codes, input modes, and stream events.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/page-translation?folder&filename&page` | Book language preferences and the page’s saved translation or `null` |
+| `PUT /api/page-translation/languages?folder&filename` | Updates one field, `source` or `target`, and returns the saved pair |
+| `POST /api/page-translation` | Accepts the page, language pair, and `input` of mode `ocr` or `manual`. Manual input includes `text`. Returns SSE. |
+
+OCR mode reads the current saved OCR text on the server. The [prompt](../src/server/page-translation/prompt.ts#pageTranslationMessages) receives only the selected languages and source text. The router uses the Settings LLM, foreground model priority, and the shared model deadline. It emits queue progress and Markdown deltas, then either a `saved` or an `error` event. One request per book and page can run at a time. The `saved` event follows the PostgreSQL write. Interrupted completions preserve the previous result.
+
+The [PostgreSQL adapter](../src/server/postgres/pageTranslation.ts#createPostgresPageTranslation) stores book language preferences and the latest successful translation per page. OCR cache changes leave both tables intact. PDF page edits shift adjacent translation rows and remove the translation for a deleted or replaced page. File moves cascade from the book row. See [viewer usage](../../../apps/pdfit/docs/usage.md#page-translation).
+
 ## OCR (local runtime)
 
 Mounted with the thumbnail routes (`backgroundTasks`). Text is read in two steps:

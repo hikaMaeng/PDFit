@@ -66,6 +66,7 @@ async function verifyToolbar() {
       await gpuStatus.waitFor({ state: 'attached' });
       const backend = (await gpuStatus.textContent()).split(' · ')[0].replace('Backend: ', '');
       const title = page.locator('header').filter({ hasText: filename });
+      const translate = toolbar.getByRole('button', { name: '번역', exact: true });
       const ocr = toolbar.getByRole('button', { name: '페이지 텍스트 읽기' });
       const download = toolbar.getByRole('button', { name: '문서 다운로드' });
       const scan = toolbar.getByRole('button', { name: '스캔 상태' });
@@ -75,6 +76,7 @@ async function verifyToolbar() {
       assert.equal(await title.getByTestId('page-ocr-open').count(), 0);
       assert.equal(await title.getByTestId('document-export-open').count(), 0);
       await download.getByText('Download', { exact: true }).waitFor();
+      await translate.getByText('Translate', { exact: true }).waitFor();
       await ocr.getByText('OCR', { exact: true }).waitFor();
       await scan.getByText('Scan', { exact: true }).waitFor();
 
@@ -100,7 +102,7 @@ async function verifyToolbar() {
         });
         assert.equal(layout.overflow, 0);
         assert.ok(width === 1440 ? layout.rows === 1 : layout.rows > 1, `${width}px toolbar rows`);
-        assert.deepEqual(layout.captions.map(({ text }) => text), ['1 Page', '2 Pages', 'Scroll', 'Fit Width', 'Fit Height', 'Zoom −', 'Zoom +', 'Image', 'Background', 'Deskew', 'Download', 'Comments', 'Bot', 'OCR', 'Scan', 'Search', 'Contents', 'Index', 'Prev', 'Next']);
+        assert.deepEqual(layout.captions.map(({ text }) => text), ['1 Page', '2 Pages', 'Scroll', 'Fit Width', 'Fit Height', 'Zoom −', 'Zoom +', 'Image', 'Background', 'Deskew', 'Download', 'Comments', 'Bot', 'Translate', 'OCR', 'Scan', 'Search', 'Contents', 'Index', 'Prev', 'Next']);
         assert.ok(layout.captions.every(({ fontSize, inside, underIcon }) => fontSize === '10px' && inside && underIcon));
         const divider = await ocr.evaluate((button) => {
           const style = getComputedStyle(button.parentElement);
@@ -108,7 +110,7 @@ async function verifyToolbar() {
         });
         assert.equal(divider.width, '1px');
         assert.equal(divider.style, 'solid');
-        const boxes = await Promise.all([ocr, scan, startPage, start].map((locator) => locator.boundingBox()));
+        const boxes = await Promise.all([translate, ocr, scan, startPage, start].map((locator) => locator.boundingBox()));
         assert.ok(boxes.every(Boolean));
         const center = boxes[0].y + boxes[0].height / 2;
         assert.ok(boxes.every((box) => Math.abs(box.y + box.height / 2 - center) <= 1));

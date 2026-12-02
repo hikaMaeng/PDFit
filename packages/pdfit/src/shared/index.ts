@@ -15,6 +15,7 @@ export type { BookstoreTagGroupId } from './tagTaxonomy.js';
 import type { TagDetailsPatch, TagDetailsUpdateResult, TagIconName } from './tagDetails.js';
 import type { BookSearchScope, ContentSearchResult, ContentSearchScope, SearchBook } from '../common/protocol/search/index.js';
 import type { EditTagFolderRequest, MoveTagFolderRequest, TagFolder } from '../common/protocol/tagFolders/index.js';
+import type { SavedTranslation, TranslationBook, TranslationLanguageChange, TranslationLanguages, TranslationPage, TranslationPageResponse } from '../common/protocol/page-translation/index.js';
 
 export type { BookmarkRecord, BookmarkRect, CreateBookmarkRequest, UpdateBookmarkRequest } from '../common/protocol/bookmarks/index.js';
 export type { Annotation, CreateAnnotationRequest, UpdateAnnotationRequest } from '../common/protocol/annotations/index.js';
@@ -68,9 +69,16 @@ export interface BookTitleSearchResult {
   books: TaggedBookRecord[];
 }
 
+export interface PageTranslationStore {
+  get(page: TranslationPage): Promise<TranslationPageResponse | null>;
+  setLanguage(book: TranslationBook, change: TranslationLanguageChange): Promise<TranslationLanguages | null>;
+  save(page: TranslationPage, translation: SavedTranslation): Promise<boolean>;
+}
+
 export interface MetadataStore {
   pageEditJournal?: import('../server/pdf-page-edit/journal.js').PageEditJournal;
   bookComments?: import('../common/protocol/book-comments/index.js').BookCommentStore;
+  pageTranslation?: PageTranslationStore;
   relocateBook?(fromFolder: string, filename: string, toFolder: string, file: import('../common/protocol/file-rename/index.js').RenamedPdf): Promise<import('../common/protocol/file-rename/index.js').RenamedPdf>;
   relocateFolder?(fromFolder: string, toFolder: string): Promise<void>;
   /**

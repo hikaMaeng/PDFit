@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import { buildPdf } from '../../../packages/pdfit/tests/fixtures/pdfFixture.mjs';
+import { readServerSentData } from '../../../packages/pdfit/dist/common/protocol/server-sent-data.js';
+
+const origin = process.env.PDFIT_TRANSLATION_TEST_ORIGIN;
+const output = process.env.PDFIT_TRANSLATION_TEST_OUTPUT;
+assert.ok(origin && output, 'Set PDFIT_TRANSLATION_TEST_ORIGIN to an isolated Free runtime and PDFIT_TRANSLATION_TEST_OUTPUT to an evidence directory.');
+await mkdir(output, { recursive: true });
+
+const folder = `Translation-${randomUUID().slice(0, 8)}`;
+const book = { folder, filename: 'Translation.pdf' };
+const anotherBook = { folder, filename: 'Defaults.pdf' };
+const folderPath = `/api/folders/${folder}`;
+const route = '/api/page-translation';
+const ocrRoute = '/api/ocr/page';
+const viewer = `/viewer/${folder}/${book.filename}?page=1&engine=${process.env.PDFIT_TRANSLATION_TEST_ENGINE ?? 'gpu'}`;
+const original = 'First page original text';
+const manual = '## A note\nKeep **this** phrase.\n';
+const firstChunk = '## 첫 페이지\n\n';
+const lastChunk = '**번역 본문**\n\n- 항목 하나\n- 항목 둘';
+const steps = [];
+const pageErrors = [];
+const consoleErrors = [];
+const modelRequests = [];
+let release;
+let hold = new Promise((resolve) => { release = resolve; });
+let fail = false;
+let serverId;
+let browser;
+let context;
+let folderCreated = false;
+
+const json = (method, body, headers = {}) => ({ method, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+async function api(route, init, expected = 200) {
+  const response = await fetch(origin + route, init);
+  assert.equal(response.status, expected, response.status === expected ? route : await response.text());
+  return response;
+}
+const saved = async (page, target = book) => (await api(`${route}?${new URLSearchParams({ ...target, page })}`)).json();
+const frame = (content, finish_reason = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason }] })}\n\n`;
+const model = createServer(async (req, res) => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const payload = JSON.parse(Buffer.concat(chunks).toString());
+  modelRequests.push(payload);
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  if (fail) { res.end(frame('Incomplete replacement')); return; }
+  const text = payload.messages[1].content;
+  res.write(frame(text === manual ? '## Note traduite\n\n' : firstChunk));
+  if (hold) { await hold; hold = null; }
+  res.end(frame(text === manual ? '**Phrase traduite**' : lastChunk, 'stop') + 'data: [DONE]\n\n');
+});
+model.listen(0, '0.0.0.0');
+await once(model, 'listening');
+
+try {
+  assert.deepEqual(await (await api('/api/settings/ai-servers')).json(), []);
+  await api('/api/folders', json('POST', { name: folder }));
+  folderCreated = true;
+  for (const target of [book, anotherBook]) {
+    const pdf = buildPdf({ labels: [original, 'Second page original text', 'Third page original text'] });
+    const form = new FormData();
+    form.set('files', new Blob([pdf], { type: 'application/pdf' }), target.filename);
+    await api(`${folderPath}/files`, { method: 'POST', body: form });
+  }
+  const { id } = await (await api('/api/settings/ai-servers', json('POST', { name: 'Translation fixture',
+    url: `http://host.docker.internal:${model.address().port}/v1`, models: { llm: 'translation-fixture' }, ocrConcurrency: 1 }), 201)).json();
+  serverId = id;
+  assert.deepEqual(await saved(1), { languages: { source: 'en', target: 'ko' }, translation: null });
+  const modelEvents = async (page, input, revision) => {
+    const response = await api(route, json('POST', { ...book, page, languages: { source: 'en', target: 'ko' }, input },
+      revision ? { 'X-Pdfit-Page-Revision': revision } : {}));
+    const events = [];
+    for await (const data of readServerSentData(response.body)) events.push(JSON.parse(data));
+    return events;
+  };
+  assert.deepEqual(await modelEvents(1, { mode: 'ocr' }), [{ type: 'error', error: 'ocr_required' }]);
+  await api(route, json('POST', { ...book, page: 1, languages: { source: 'en', target: 'ko' }, input: { mode: 'manual', text: '  ' } }), 400);
+
+  browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-webgpu'] });
+  const newContext = async (width = 1280) => {
+    const next = await browser.newContext({ locale: 'ko-KR', viewport: { width, height: 880 }, colorScheme: 'dark' });
+    await next.addInitScript(() => { localStorage.setItem('pdfit.language', 'ko'); localStorage.setItem('pdfit.color-mode', 'dark'); });
+    return next;
+  };
+  context = await newContext();
+  await context.tracing.start({ screenshots: true, snapshots: true });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  const trigger = page.getByRole('button', { name: '번역', exact: true });
+  const popup = page.getByRole('dialog', { name: '번역', exact: true });
+  const button = (name) => popup.getByRole('button', { name, exact: true });
+  const source = popup.getByRole('combobox', { name: '출발 언어' });
+  const target = popup.getByRole('combobox', { name: '도착 언어' });
+  const draft = popup.getByRole('textbox', { name: '번역할 원문' });
+  const result = popup.getByTestId('page-translation-result');
+  const shot = (name) => page.screenshot({ path: path.join(output, `${name}.png`) });
+  await page.goto(origin + viewer);
+  await trigger.click();
+  assert.ok(await page.getByTestId('page-translation-open').evaluate((element) => element.nextElementSibling?.getAttribute('data-testid') === 'page-ocr-open'));
+  await popup.getByRole('heading', { name: '번역', exact: true }).waitFor();
+  assert.equal(await popup.getAttribute('aria-modal'), 'false');
+  assert.equal(await source.inputValue(), 'en');
+  assert.equal(await target.inputValue(), 'ko');
+  assert.equal(await button('번역').isDisabled(), true);
+  assert.equal(await draft.count(), 0);
+  await button('OCR하기').click();
+  await popup.getByRole('radio', { name: 'OCR', checked: true }).waitFor();
+  await button('번역').click();
+  await result.getByRole('heading', { name: '첫 페이지' }).waitFor();
+  assert.equal(await result.getByText('번역 본문').count(), 0);
+  assert.equal((await saved(1)).translation, null);
+  assert.deepEqual(await modelEvents(1, { mode: 'ocr' }), [{ type: 'error', error: 'busy' }]);
+  await shot('streaming');
+  await button('다음 페이지').click();
+  const manualRadio = popup.getByRole('radio', { name: '직접 입력' });
+  await manualRadio.press('Space');
+  await draft.fill('  ');
+  assert.equal(await button('번역').isDisabled(), true);
+  release();
+  assert.equal(await result.count(), 0);
+  await button('이전 페이지').click();
+  await result.getByText('번역 본문', { exact: true }).waitFor();
+  assert.equal(await result.getByText('번역 본문', { exact: true }).evaluate((element) => element.tagName), 'STRONG');
+  assert.equal(await result.getByRole('listitem').count(), 2);
+  assert.equal(modelRequests[0].messages[1].content, original);
+  assert.match(modelRequests[0].messages[0].content, /from English into Korean/);
+  steps.push('OCR before translation, visible partial SSE, completion save and page isolation');
+
+  await button('다음 페이지').click();
+  await button('뷰어에서 2페이지로 이동').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="viewer-page-indicator"] input')?.value === '2', null, { timeout: 15_000 });
+  const languageWrites = [page.waitForResponse((response) => response.url().includes(`${route}/languages`) && response.request().postDataJSON().field === 'source'),
+    page.waitForResponse((response) => response.url().includes(`${route}/languages`) && response.request().postDataJSON().field === 'target')];
+  await source.selectOption('ja');
+  await target.selectOption('fr');
+  assert.ok((await Promise.all(languageWrites)).every((response) => response.ok()));
+  await draft.fill(manual);
+  await button('번역').click();
+  await result.getByText('Phrase traduite').waitFor();
+  await popup.getByRole('status').waitFor({ state: 'hidden' });
+  const storedManual = await saved(2);
+  assert.deepEqual(storedManual.translation.input, { mode: 'manual', text: manual });
+  assert.deepEqual(storedManual.languages, { source: 'ja', target: 'fr' });
+  assert.match(modelRequests[1].messages[0].content, /from Japanese into French/);
+  assert.deepEqual(await saved(1, anotherBook), { languages: { source: 'en', target: 'ko' }, translation: null });
+  fail = true;
+  await button('번역').click();
+  await popup.getByRole('alert').filter({ hasText: '번역에 실패했습니다' }).waitFor();
+  assert.equal(await result.getByText('Phrase traduite').count(), 1);
+  assert.deepEqual(await saved(2), storedManual);
+  fail = false;
+  steps.push('Per-book preference and manual persistence, interrupted SSE preserves the previous result');
+
+  const cached = await (await api(`${ocrRoute}?${new URLSearchParams({ ...book, pageIndex: 0 })}`)).json();
+  const fileEdit = `${folderPath}/files/${book.filename}/page-edit`;
+  const revision = (await (await api(fileEdit)).json()).revision;
+  await api(ocrRoute, json('PUT', { ...book, pageIndex: 0, revision: cached.revision, text: '' }, { 'X-Pdfit-Page-Revision': revision }));
+  const fresh = await newContext(375);
+  try {
+    const reopened = await fresh.newPage();
+    reopened.on('pageerror', (error) => pageErrors.push(error.message));
+    await reopened.goto(origin + viewer.replace('page=1', 'page=2'));
+    await reopened.getByTestId('page-translation-open').click();
+    const dialog = reopened.getByRole('dialog', { name: '번역' });
+    await dialog.getByRole('radio', { name: '직접 입력', checked: true }).waitFor();
+    assert.equal(await dialog.getByRole('textbox', { name: '번역할 원문' }).inputValue(), manual);
+    assert.equal(await dialog.getByRole('combobox', { name: '출발 언어' }).inputValue(), 'ja');
+    assert.equal(await dialog.getByRole('combobox', { name: '도착 언어' }).inputValue(), 'fr');
+    await dialog.getByText('Phrase traduite').waitFor();
+    await reopened.screenshot({ path: path.join(output, 'manual-restored-mobile.png') });
+    await dialog.getByRole('button', { name: '이전 페이지' }).click();
+    await dialog.getByText('번역 본문', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'OCR하기', disabled: false }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: '번역', exact: true }).isDisabled(), true);
+    assert.equal(await dialog.getByText('Phrase traduite').count(), 0);
+    await reopened.screenshot({ path: path.join(output, 'ocr-cleared-mobile.png') });
+    const bounds = await dialog.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 375);
+    await dialog.getByRole('button', { name: '닫기', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await reopened.getByTestId('page-translation-open').evaluate((element) => document.activeElement === element), true);
+  } finally { await fresh.close(); }
+  steps.push('New browser restores the saved mode, source and result; clearing OCR leaves saved Markdown visible');
+
+  const removePage = new FormData();
+  for (const [key, value] of Object.entries({ revision, operation: 'delete', page: '1' })) removePage.set(key, value);
+  await api(fileEdit, { method: 'PATCH', body: removePage });
+  assert.deepEqual(await saved(1), storedManual);
+  assert.equal((await saved(2)).translation, null);
+  steps.push('Deleting a physical PDF page removes its translation and shifts the following one');
+  assert.deepEqual(pageErrors, []);
+  assert.deepEqual(consoleErrors, []);
+} catch (error) {
+  await context?.pages()[0]?.screenshot({ path: path.join(output, 'failure.png') }).catch(() => undefined);
+  throw error;
+} finally {
+  release();
+  await context?.tracing.stop({ path: path.join(output, 'trace.zip') });
+  await browser?.close();
+  model.closeAllConnections();
+  await new Promise((resolve) => model.close(resolve));
+  if (serverId) await api(`/api/settings/ai-servers/${serverId}`, { method: 'DELETE' });
+  if (folderCreated) await api(folderPath, { method: 'DELETE' });
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ origin, viewer, steps, pageErrors, consoleErrors, modelCalls: modelRequests.length }, null, 2));
+}
+for (const step of steps) console.log(`PASS ${step}`);

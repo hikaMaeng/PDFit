@@ -29,6 +29,7 @@ export interface PdfitServerOptions {
   /** Local runtime only: periodic background jobs such as thumbnail generation. */
   backgroundTasks?: PdfitBackgroundTaskOptions;
   bookBot?: import('../book-bot/router.js').BookBotOptions;
+  pageTranslation?: import('../page-translation/router.js').PageTranslationOptions;
   commonRouters?: PdfitServerRouterMount[];
   configureApp?: (app: Express) => void;
   defaultMiddlewareEnabled?: boolean;
@@ -87,6 +88,7 @@ export function createPdfitServer(options: PdfitServerOptions): Express {
       suggestBookTags: options.suggestBookTags,
       backgroundTasks: options.backgroundTasks,
       bookBot: options.bookBot,
+      pageTranslation: options.pageTranslation,
     }).routers;
   })();
 

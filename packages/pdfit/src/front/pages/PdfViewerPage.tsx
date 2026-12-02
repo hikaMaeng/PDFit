@@ -22,9 +22,11 @@ import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow } fro
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import PageOcrDialog from '../components/PageOcrDialog.js';
+import { PageTranslationButton, PageTranslationDialog } from '../components/page-translation/index.js';
 import { PageOcrToolbarButton, ViewerDocumentActions, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
 import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageOcrModel } from '../model/pageOcr.js';
+import { pageTranslationModel } from '../model/page-translation/index.js';
 import { addSampleToLibrary, getSampleLibraryStatus } from '../api/samples.js';
 import BookMetadataDialog from '../components/BookMetadataDialog.js';
 import { usePdfitFrontConfig } from '../context.js';
@@ -69,7 +71,7 @@ function decodeRouteParam(value: string | undefined): string {
 export default function PdfViewerPage() {
   const { t, ui } = usePdfitI18n();
   const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
-  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch } = usePdfitFrontConfig();
+  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled } = usePdfitFrontConfig();
   const { folder, filename } = useParams<{ folder: string; filename: string }>();
   const { search } = useLocation();
 
@@ -359,6 +361,7 @@ export default function PdfViewerPage() {
   useEffect(() => () => {
     const { target } = pageOcrModel;
     if (target?.folder === folderName && target.filename === fileName) pageOcrModel.close();
+    pageTranslationModel.dispose(folderName, fileName);
   }, [fileName, folderName, localOcr, revision]);
 
   const scanBook = useMemo(() => localOcr ? { folder: folderName, filename: fileName, revision: revision ?? undefined } : undefined,
@@ -384,10 +387,13 @@ export default function PdfViewerPage() {
     {commentsOpen && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />}
     {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} currentPage={currentPage} onPage={onPage} />}
     {localOcr && <PageOcrDialog folder={folderName} filename={fileName} onPage={onPage} />}
-  </>, [bot, closeComments, commentsBook, commentsOpen, commentsPanelId, fileName, folderName, localOcr, pdfUrl]);
+    {localOcr && pageTranslationEnabled && <PageTranslationDialog folder={folderName} filename={fileName} onPage={onPage} />}
+  </>, [bot, closeComments, commentsBook, commentsOpen, commentsPanelId, fileName, folderName, localOcr, pageTranslationEnabled, pdfUrl]);
   const pageOcrAction = useCallback<RenderViewerDocumentActions>((page = 1, pageCount = 0) =>
-    <PageOcrToolbarButton disabled={pageCount === 0} onOpen={() => pageOcrModel.open(folderName, fileName, page, pageCount, revision)} />,
-  [folderName, fileName, revision]);
+    <>{pageTranslationEnabled && <PageTranslationButton disabled={pageCount === 0}
+      onOpen={() => pageTranslationModel.open({ folder: folderName, filename: fileName }, page, pageCount, revision)} />}
+    <PageOcrToolbarButton disabled={pageCount === 0} onOpen={() => pageOcrModel.open(folderName, fileName, page, pageCount, revision)} /></>,
+  [folderName, fileName, pageTranslationEnabled, revision]);
   const documentActions = useCallback<RenderViewerDocumentActions>((page = 1) => <><ViewerDocumentActions
     onDownload={() => setExportOpen(true)}
     comments={!sample && !pendingUpload && stateLoaded ? {

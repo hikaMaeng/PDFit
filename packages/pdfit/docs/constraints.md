@@ -10,6 +10,14 @@ dialog, a plain textarea named **Page text (Markdown)**, and named page arrows.
 `page-ocr-dialog` anchors the same window across page changes. `page-ocr-scroll`
 identifies its scroll container. [Browser scenario](testing.md#page-text-popup)
 
+The Free [translation popup](api.md#page-translation-local-runtime) exposes the
+**Translation** dialog, **Source language** and **Target language** comboboxes,
+**OCR** and **Manual input** radios, and the **Original text** textarea when
+manual input is selected. **Run OCR** takes the place of the OCR radio when
+the page lacks saved OCR text. `page-translation-open` identifies the toolbar
+button and `page-translation-result` identifies the Markdown output.
+[Browser scenario](testing.md#page-translation)
+
 **Move canvas** is a toggle button. While pressed it exposes an action group
 with the same name and three localized buttons for reset and left and right
 alignment. `viewer-canvas-frame` marks the fixed boundary and
