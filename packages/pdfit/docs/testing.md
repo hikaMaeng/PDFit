@@ -1,5 +1,12 @@
 # Testing
 
+## Canvas movement
+
+The [Free viewer scenario](../../../apps/pdfit/tests/viewer-canvas-move-browser.mjs)
+operates the **Move canvas** toggle and its named action buttons. It compares
+page, text, and annotation positions with `viewer-canvas-frame` and samples
+rendered pixels at both edges. See the [test plan](../../../apps/pdfit/tests/plans/viewer-canvas-move-20261202.md).
+
 ## Page text popup
 
 Run the [Free browser scenario](../../../apps/pdfit/tests/page-ocr-popup-browser.mjs)

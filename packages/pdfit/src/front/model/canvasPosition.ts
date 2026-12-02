@@ -1,0 +1,63 @@
+type Point = { x: number; y: number };
+
+export class CanvasPosition {
+  x = 0;
+  y = 0;
+  private version = 0;
+  private readonly listeners = new Set<() => void>();
+
+  getVersion = () => this.version;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  moveTo(x: number, y: number) {
+    if (x === this.x && y === this.y) return;
+    this.x = x;
+    this.y = y;
+    this.version += 1;
+    this.listeners.forEach((listener) => listener());
+  }
+}
+
+export class CanvasMoveModel {
+  readonly position = new CanvasPosition();
+  private enabled = false;
+  private drag: { pointerId: number; start: Point; offset: Point } | null = null;
+  private readonly listeners = new Set<() => void>();
+
+  isEnabled = () => this.enabled;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  setEnabled(enabled: boolean) {
+    if (enabled === this.enabled) return;
+    this.enabled = enabled;
+    this.drag = null;
+    this.listeners.forEach((listener) => listener());
+  }
+
+  start(pointerId: number, x: number, y: number) {
+    if (!this.enabled || this.drag) return false;
+    this.drag = { pointerId, start: { x, y }, offset: { x: this.position.x, y: this.position.y } };
+    return true;
+  }
+
+  dragTo(pointerId: number, x: number, y: number, maxX: number, maxY: number) {
+    const drag = this.drag;
+    if (drag?.pointerId !== pointerId) return;
+    this.position.moveTo(
+      Math.max(-maxX, Math.min(maxX, drag.offset.x + x - drag.start.x)),
+      Math.max(-maxY, Math.min(maxY, drag.offset.y + y - drag.start.y)),
+    );
+  }
+
+  finish(pointerId: number) {
+    if (this.drag?.pointerId !== pointerId) return false;
+    this.drag = null;
+    return true;
+  }
+}

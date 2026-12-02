@@ -101,6 +101,17 @@ Raster updates and background page loads do not recalculate zoom.
 [PDFGPU](../src/front/components/PdfGpuViewer/index.tsx) reserves the vertical
 gutter and keeps its padding constant across fit modes.
 
+## Canvas movement
+
+[PositionedCanvas](../src/front/components/PdfGpuViewer/CanvasMoveSurface.tsx#PositionedCanvas)
+moves the PDFGPU viewport, text layer, annotations, clips and page-edit controls as one.
+The drag overlay and toolbar sit outside that layer. PDFGPU keeps its viewport size
+and page coordinates. For a page wider than the viewport,
+[useCanvasMove](../src/front/components/PdfGpuViewer/useCanvasMove.ts#useCanvasMove)
+scrolls the requested edge into the composited area before aligning it with the frame.
+The offset lives in the open viewer. Reset removes it and restores any horizontal
+scroll position changed by edge alignment.
+
 ## Reused viewer window contract
 
 `front/viewer/openViewer.ts` assigns a deterministic named browsing context from the

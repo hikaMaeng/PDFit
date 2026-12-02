@@ -165,8 +165,13 @@ uses the same Markdown parser as [book comments](#book-comments-markdown).
 The viewer toolbar orders page navigation before single-page and two-page layout,
 then the independent continuous-scroll toggle, fit-width and fit-height actions,
 and zoom controls. Enter a number in the zoom percentage field to apply an exact
-scale. Fit actions are momentary commands rather than on/off states. The left
-annotation rail labels its cursor tool **선택·이동**.
+scale. Fit actions apply immediately.
+
+Select **Move canvas** on the left toolbar, then drag the PDF in any direction.
+The buttons that appear beside it reset the position or align the outer edge
+of the current page or spread with the chosen side of the viewer. Left and right
+alignment keep the vertical position. Turn the tool off to select text or draw
+at the new position. Opening a different document starts with its default alignment.
 
 In the two-page layout, the **표지 따로 보기** toggle next to the layout buttons
 switches the pairing at any time. Off shows (1,2), (3,4), and so on. On shows the cover

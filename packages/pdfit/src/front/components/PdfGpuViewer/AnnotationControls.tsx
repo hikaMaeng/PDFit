@@ -1,4 +1,4 @@
-import { useId, useState, type MouseEvent } from 'react';
+import { useId, useRef, useState, type MouseEvent } from 'react';
 import {
   Box,
   Button,
@@ -6,12 +6,14 @@ import {
   FormControlLabel,
   IconButton,
   Popover,
+  Popper,
   Slider,
   Switch,
   ToggleButton,
   Typography,
 } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import BorderColorIcon from '@mui/icons-material/BorderColor';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
@@ -22,8 +24,10 @@ import DrawIcon from '@mui/icons-material/Draw';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import HorizontalRuleIcon from '@mui/icons-material/HorizontalRule';
+import OpenWithIcon from '@mui/icons-material/OpenWith';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import RedoIcon from '@mui/icons-material/Redo';
+import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import SyncIcon from '@mui/icons-material/Sync';
 import TextFieldsIcon from '@mui/icons-material/TextFields';
 import TuneIcon from '@mui/icons-material/Tune';
@@ -62,6 +66,13 @@ type Props = {
   onUndo: () => void;
   onRedo: () => void;
   onRetry: () => void;
+  canvasMove?: {
+    enabled: boolean;
+    disabled: boolean;
+    onToggle: () => void;
+    onReset: () => void;
+    onAlign: (side: 'left' | 'right') => void;
+  };
 };
 
 const iconCaptionSx = {
@@ -89,18 +100,20 @@ const railButtonSx = {
 };
 
 function RailCaption({ children }: { children: string }) {
-  return <Box component="span" sx={{ maxWidth: '100%', fontSize: '0.625rem', lineHeight: 1.1, fontWeight: 500, textAlign: 'center', textTransform: 'none', overflowWrap: 'anywhere' }}>{children}</Box>;
+  return <Box component="span" sx={{ maxWidth: '100%', fontSize: '0.625rem', lineHeight: 1.1, fontWeight: 500, textAlign: 'center', textTransform: 'none', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{children}</Box>;
 }
 
 /** Floating PDF annotation palette. See docs/internals.md#bookmark-overlays. */
 export function AnnotationControls(props: Props) {
   const { t, ui } = usePdfitI18n();
-  const { tool, clipPanelOpen, clipPanelId, style, saveState, canUndo, canRedo, canRetry, onToolChange, onStyleChange, onUndo, onRedo, onRetry } = props;
+  const { tool, clipPanelOpen, clipPanelId, style, saveState, canUndo, canRedo, canRetry, onToolChange, onStyleChange, onUndo, onRedo, onRetry, canvasMove } = props;
   const [styleAnchor, setStyleAnchor] = useState<HTMLElement | null>(null);
   const stylePopup = useViewerPopupOffset(Boolean(styleAnchor));
   const [collapsed, setCollapsed] = useState(false);
   const toolsId = useId();
   const styleTitleId = useId();
+  const moveActionsId = useId();
+  const moveButton = useRef<HTMLButtonElement>(null);
   const { paletteRef, position, dragHandleProps } = useDraggablePalette('pdfit.annotationPalette.position');
   const saveLabel = saveState === 'loading' ? ui("주석 불러오는 중") : saveState === 'saving' ? ui("주석 저장 중") : saveState === 'saved' ? ui("주석 저장됨") : ui("주석 저장 실패");
   const SaveIcon = saveState === 'error' ? ErrorOutlineIcon : saveState === 'saved' ? CloudDoneOutlinedIcon : SyncIcon;
@@ -139,7 +152,11 @@ export function AnnotationControls(props: Props) {
           aria-label={t(collapsed ? RSC.expandPalette : RSC.collapsePalette)}
           aria-expanded={!collapsed}
           aria-controls={toolsId}
-          onClick={() => { setCollapsed(!collapsed); setStyleAnchor(null); }}
+          onClick={() => {
+            setCollapsed(!collapsed);
+            setStyleAnchor(null);
+            if (canvasMove?.enabled) canvasMove.onToggle();
+          }}
           sx={{ px: 0.25, minHeight: 28 }}
         >
           {collapsed ? <KeyboardArrowDownIcon fontSize="small" /> : <KeyboardArrowUpIcon fontSize="small" />}
@@ -149,6 +166,26 @@ export function AnnotationControls(props: Props) {
         </Box>
       </Box>
       <Box id={toolsId} hidden={collapsed} sx={{ display: collapsed ? 'none' : 'flex', width: '100%', minHeight: 0, flexDirection: 'column', gap: 0.25, overflowY: 'auto', scrollbarWidth: 'thin' }}>
+        {canvasMove && <>
+          <ToggleButton ref={moveButton} value="canvas-move" selected={canvasMove.enabled} disabled={canvasMove.disabled}
+            aria-label={t(RSC.canvasMove)} aria-expanded={canvasMove.enabled} aria-controls={canvasMove.enabled ? moveActionsId : undefined}
+            onClick={canvasMove.onToggle} sx={railButtonSx}>
+            <OpenWithIcon />
+            <RailCaption>{t(RSC.canvasMove)}</RailCaption>
+          </ToggleButton>
+          <Popper open={canvasMove.enabled && !collapsed} anchorEl={moveButton.current} placement="right"
+            modifiers={[{ name: 'offset', options: { offset: [0, 6] } }]}
+            sx={{ zIndex: 11, '&[data-popper-reference-hidden]': { visibility: 'hidden' } }}>
+            <Box id={moveActionsId} role="group" aria-label={t(RSC.canvasMove)} dir="ltr" sx={{
+              display: 'flex', gap: 0.25, p: 0.25, border: '1px solid', borderColor: 'divider', borderRadius: 1, boxShadow: 4,
+              bgcolor: (theme) => theme.palette.mode === 'light' ? '#f5efe4' : 'background.paper',
+            }}>
+              <IconButton size="small" aria-label={t(RSC.canvasReset)} title={t(RSC.canvasReset)} onClick={canvasMove.onReset}><RestartAltIcon fontSize="small" /></IconButton>
+              <IconButton size="small" aria-label={t(RSC.canvasLeft)} title={t(RSC.canvasLeft)} onClick={() => canvasMove.onAlign('left')}><ArrowBackIcon fontSize="small" /></IconButton>
+              <IconButton size="small" aria-label={t(RSC.canvasRight)} title={t(RSC.canvasRight)} onClick={() => canvasMove.onAlign('right')}><ArrowForwardIcon fontSize="small" /></IconButton>
+            </Box>
+          </Popper>
+        </>}
         {TOOLS.map(({ value, label, caption = label, icon: ToolIcon }) => (
           <ToggleButton
             key={value}
