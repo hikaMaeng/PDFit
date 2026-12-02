@@ -2,7 +2,8 @@ import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { createPdfitServer, createTagSuggestionProviderFromEnvironment, EmbeddingService, EmbeddingStore, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
+import { FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
+import { createPdfitFreeDriveRouter, createPdfitServer, createTagSuggestionProviderFromEnvironment, EmbeddingService, EmbeddingStore, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
 import { createPostgresMetadataStore, migrateSqliteMetadata } from '@pdfit/pdfit/server/postgres';
 import { aiModelTimeoutMs } from '@pdfit/pdfit/common/protocol/ai-model';
 import { createSettingsRouter } from './routes/settings.js';
@@ -91,6 +92,7 @@ const suggestBookTags = createTagSuggestionProviderFromEnvironment(process.env, 
     return model ? { ...model, reasoningEffort: 'low' } : null;
   },
 });
+const freeDrive = await createPdfitFreeDriveRouter(pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || 'https://pdfit.io');
 const app = createPdfitServer({
   metadataStore,
   booksRoot,
@@ -99,7 +101,10 @@ const app = createPdfitServer({
   booksRootName,
   staticDir: path.resolve(__dirname, '..'),
   logLabel: 'pdfit',
-  extraRouters: [{ path: '/api/settings', router: createSettingsRouter(settingsStore, embedding) }],
+  extraRouters: [
+    { path: '/api/settings', router: createSettingsRouter(settingsStore, embedding) },
+    { path: FREE_DRIVE_PATH, router: freeDrive },
+  ],
   watcherEnabled: true,
   viewerBasePath: '/viewer',
   viewerIndexFile: path.join('viewer', 'index.html'),

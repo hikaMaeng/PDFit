@@ -27,7 +27,7 @@ export function createPdfitViewerApp(extension: PdfitViewerExtension = {}) {
   const config = {
     appName: extension.appName ?? 'PDFit',
     appVersion: extension.appVersion ?? '0.0.0',
-    extraRoutes: [],
+    extraRoutes: extension.extraRoutes ?? [],
     extraSidebarItems: [],
     themeOptions: extension.themeOptions,
     languagePreference: extension.languagePreference ?? defaultLanguagePreference,

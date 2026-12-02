@@ -9,7 +9,7 @@ import { pageRevisionFromUrl } from '../../api/pageRevision.js';
 export type AnnotationSaveState = 'loading' | 'saving' | 'saved' | 'error';
 
 /** Owns annotation tools, history, persistence, selection, and keyboard shortcuts. */
-export function usePdfAnnotations(documentId: string, revision = documentId) {
+export function usePdfAnnotations(documentId: string, revision = documentId, enabled = true) {
   const history = useAnnotationHistory();
   const toolModel = useMemo(() => new ViewerToolModel(), [documentId]);
   useSyncExternalStore(toolModel.subscribe, toolModel.getVersion, toolModel.getVersion);
@@ -85,6 +85,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
   }, [persist]);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     retryRef.current = null;
     history.reset([]);
@@ -96,9 +97,10 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
       setSaveState('saved');
     }).catch(() => { if (active) setSaveState('error'); });
     return () => { active = false; };
-  }, [documentId, history.reset, revision]);
+  }, [documentId, enabled, history.reset, revision]);
 
   useEffect(() => {
+    if (!enabled) return;
     const handleKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
       const tag = (event.target as HTMLElement | null)?.tagName;
@@ -108,7 +110,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId) {
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [redo, undo]);
+  }, [enabled, redo, undo]);
 
   return {
     annotations: history.annotations,

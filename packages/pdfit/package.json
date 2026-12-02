@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./common/protocol/free-drive": {
+      "types": "./dist/common/protocol/free-drive/index.d.ts",
+      "default": "./dist/common/protocol/free-drive/index.js"
+    },
     "./common/protocol/ai-model": {
       "types": "./dist/common/protocol/ai-model/index.d.ts",
       "default": "./dist/common/protocol/ai-model/index.js"
@@ -32,6 +36,10 @@
       "types": "./dist/front/index.d.ts",
       "default": "./dist/front/index.js"
     },
+    "./front/model/freeDriveModel": {
+      "types": "./dist/front/model/freeDriveModel.d.ts",
+      "default": "./dist/front/model/freeDriveModel.js"
+    },
     "./front/model/languagePreference": {
       "types": "./dist/front/model/languagePreference.d.ts",
       "default": "./dist/front/model/languagePreference.js"
@@ -39,6 +47,10 @@
     "./front/i18n/uiText": {
       "types": "./dist/front/i18n/uiText.d.ts",
       "default": "./dist/front/i18n/uiText.js"
+    },
+    "./front/pages/FreeDriveReader": {
+      "types": "./dist/front/pages/FreeDriveReader.d.ts",
+      "default": "./dist/front/pages/FreeDriveReader.js"
     },
     "./front/viewer/openViewer": {
       "types": "./dist/front/viewer/openViewer.d.ts",
