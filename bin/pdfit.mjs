@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { networkInterfaces } from 'node:os';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { spawnSync } from 'node:child_process';
@@ -19,19 +18,6 @@ function setting(name) {
     if (match?.[1] === name) return match[2];
   }
   return undefined;
-}
-
-// The standalone service also listens on one LAN address. Docker refuses to bind
-// an address the host does not own, so pick a private IPv4 address of this host.
-function lanAddress() {
-  const candidates = Object.values(networkInterfaces()).flat()
-    .filter((entry) => entry && entry.family === 'IPv4' && !entry.internal)
-    .map((entry) => entry.address);
-  const rank = (address) => address.startsWith('192.168.') ? 0
-    : address.startsWith('10.') ? 1
-    : /^172\.(1[6-9]|2\d|3[01])\./.test(address) ? 2
-    : 3;
-  return candidates.filter((address) => rank(address) < 3).sort((a, b) => rank(a) - rank(b))[0];
 }
 
 const port = setting('PDFIT_STANDALONE_PORT') || '15203';
@@ -79,7 +65,7 @@ if (args.includes('--help') || args.includes('-h')) {
   console.log('사용법: npx pdfit [PDF 문서 루트 폴더] [--no-open]');
   console.log('폴더를 생략하면 실행 중 경로를 직접 입력받습니다.');
   console.log('--no-open: 실행 후 브라우저를 열지 않습니다.');
-  console.log(`포트: PDFIT_STANDALONE_PORT (기본 15203). LAN 주소: PDFIT_LAN_BIND_ADDRESS (기본 자동 감지).`);
+  console.log('로컬 접속 포트는 PDFIT_STANDALONE_PORT로 지정합니다. 기본 포트는 15203입니다.');
   process.exit(0);
 }
 const cliPath = args.find((arg) => !arg.startsWith('-'));
@@ -99,10 +85,8 @@ if (!statSync(booksPath).isDirectory()) fail(`폴더가 아닙니다: ${booksPat
 
 const resolvedBooksPath = realpathSync(booksPath);
 const rootName = basename(resolvedBooksPath) || 'PDF library';
-const bindAddress = setting('PDFIT_LAN_BIND_ADDRESS') || lanAddress();
-if (!bindAddress) fail('LAN IPv4 주소를 찾지 못했습니다. PDFIT_LAN_BIND_ADDRESS에 이 PC의 IPv4 주소를 지정하세요.');
 console.log(`[pdfit] 문서 루트: ${resolvedBooksPath}`);
-console.log(`[pdfit] 접속 주소: ${url} (같은 네트워크: http://${bindAddress}:${port})`);
+console.log(`[pdfit] 접속 주소: ${url}`);
 console.log('[pdfit] 빌드와 Docker Compose 업데이트를 시작합니다.');
 
 // `npm install <git url>` copies only this package, not its workspace and build
@@ -122,7 +106,6 @@ run(npmCommand, npmArgs('run deploy:standalone'), {
   PDFIT_BOOKS_SOURCE: resolvedBooksPath,
   PDFIT_BOOKS_SUBPATH: '',
   PDFIT_BOOKS_ROOT_NAME: rootName,
-  PDFIT_LAN_BIND_ADDRESS: bindAddress,
   PDFIT_STANDALONE_PORT: port,
 });
 

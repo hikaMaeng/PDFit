@@ -53,7 +53,7 @@ npx pdfit
 npx pdfit /path/to/pdfs
 ```
 
-Windows에서는 `D:\\Books`, `S:\\pdf-library`와 같은 경로를 사용하고, macOS/Linux에서는 `/Users/me/Books`, `/mnt/library`와 같은 경로를 사용합니다. Docker는 선택한 호스트 폴더를 컨테이너의 `/app/data/books`에 연결하며, PDF 파일을 복사·업로드·삭제하지 않습니다. 런처는 독립 실행형 `pdfit` 서비스만 시작하며(`npm run deploy:standalone`), 포트는 `15203`(`PDFIT_STANDALONE_PORT`)입니다. 같은 포트로 이 PC의 사설 LAN IPv4 주소에도 연결합니다(자동 감지, 또는 `PDFIT_LAN_BIND_ADDRESS`로 지정). 브라우저를 열지 않으려면 `--no-open`을 붙입니다.
+Windows 경로는 `D:\\Books`나 `S:\\pdf-library`처럼 드라이브를 포함합니다. macOS와 Linux 경로의 예는 `/Users/me/Books`와 `/mnt/library`입니다. Docker는 선택한 호스트 폴더를 컨테이너의 `/app/data/books`에 연결합니다. PDFit은 PDF 파일을 복사·업로드·삭제하지 않습니다. 런처는 `npm run deploy:standalone`으로 Free를 시작하고 `127.0.0.1`에 포트 하나를 엽니다. 기본 포트는 `15203`(`PDFIT_STANDALONE_PORT`)입니다. 브라우저를 자동으로 열지 않으려면 `--no-open`을 붙입니다.
 
 런처가 Docker 서비스를 시작하면 다음 순서로 사용합니다.
 

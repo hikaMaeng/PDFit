@@ -2,7 +2,7 @@
 
 | Surface | Path | Compose service | Host ports |
 | --- | --- | --- | --- |
-| Standalone NAS app (Free) | `apps/pdfit/dist` | `pdfit` (profile `standalone`) | `127.0.0.1` and `${PDFIT_LAN_BIND_ADDRESS}` on `${PDFIT_STANDALONE_PORT:-15203}` |
+| Standalone NAS app (Free) | `apps/pdfit/dist` | `pdfit` (profile `standalone`) | `127.0.0.1:${PDFIT_STANDALONE_PORT:-15203}` |
 | Hosted service (Pro) | `apps/service/dist` | `service` | `127.0.0.1:15201`, `127.0.0.1:15202` |
 | LAN redirect (Pro) | `apps/service/docker` | `service-lan` | `192.168.0.5:15202` |
 
@@ -30,13 +30,11 @@ version change.
 
 Compose uses the module-owned `apps/pdfit/docker/Dockerfile` for `pdfit`.
 
-## Standalone LAN address
+## Standalone port
 
-The `pdfit` service binds `127.0.0.1` and `PDFIT_LAN_BIND_ADDRESS` (default
-`192.168.0.5`). Docker refuses to start when that address is not assigned to the
-host, so set it in the local `.env` to this host's IPv4 address (see `ipconfig`).
-`npx pdfit` uses that value when set and otherwise detects the host's first
-private IPv4 address.
+Free publishes one port on `127.0.0.1`. The default is `15203`. On Docker Desktop,
+Nginx Proxy Manager can use `http://host.docker.internal:15203` as its upstream.
+When `PDFIT_STANDALONE_PORT` changes, use the same port in the proxy.
 
 ## Path variables
 

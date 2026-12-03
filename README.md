@@ -59,7 +59,7 @@ The launcher then asks for the root folder of your PDF library. You can also pro
 npx pdfit /path/to/pdfs
 ```
 
-On Windows, use a Windows path such as `D:\\Books` or `S:\\pdf-library`. On macOS and Linux, use a path such as `/Users/me/Books` or `/mnt/library`. Docker mounts the selected host folder at `/app/data/books`; PDFit does not copy, upload, or delete your PDF files. The launcher starts only the standalone `pdfit` service (`npm run deploy:standalone`) on port `15203` (`PDFIT_STANDALONE_PORT`), and also binds this PC's private LAN IPv4 address on the same port (detected automatically, or set with `PDFIT_LAN_BIND_ADDRESS`). Add `--no-open` to skip opening the browser.
+On Windows, use a Windows path such as `D:\\Books` or `S:\\pdf-library`. On macOS and Linux, use a path such as `/Users/me/Books` or `/mnt/library`. Docker mounts the selected host folder at `/app/data/books`; PDFit does not copy, upload, or delete your PDF files. The launcher starts the standalone `pdfit` service with `npm run deploy:standalone` and publishes one port on `127.0.0.1`. The default is `15203` (`PDFIT_STANDALONE_PORT`). Add `--no-open` to skip opening the browser.
 
 After the launcher starts the Docker service:
 

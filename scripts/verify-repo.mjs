@@ -69,12 +69,16 @@ assert(!compose.stdout.includes('pdfit-free') && !compose.stdout.includes('pdfit
 assert(compose.stdout.includes('service:') && compose.stdout.includes('target: 15202'), 'compose config missing hosted service');
 assert(compose.stdout.includes('published: "15201"') && compose.stdout.includes('published: "15202"'), 'service must expose identical local and diagnostic bindings');
 
-const standaloneCompose = spawnSync('docker', ['compose', '--profile', 'standalone', 'config'], { cwd: root, encoding: 'utf-8' });
+const standaloneCompose = spawnSync('docker', ['compose', '--profile', 'standalone', 'config', '--format', 'json'], { cwd: root, encoding: 'utf-8' });
 assert(standaloneCompose.status === 0, 'docker compose standalone config failed');
-assert(standaloneCompose.stdout.includes('pdfit:'), 'standalone compose config missing legacy pdfit service');
-assert(standaloneCompose.stdout.includes('published: "15203"') && standaloneCompose.stdout.includes('target: 15201'), 'standalone compose config missing isolated port');
-assert(standaloneCompose.stdout.includes('BOOKMARKS_ROOT: /app/data/bookmarks'), 'standalone compose config missing local bookmark root');
-assert(standaloneCompose.stdout.includes('target: /app/data/bookmarks'), 'standalone compose config missing local bookmark bind mount');
+const standalone = JSON.parse(standaloneCompose.stdout).services?.pdfit;
+assert(standalone, 'standalone compose config missing pdfit service');
+const port = standalone.ports?.[0];
+assert(standalone.ports?.length === 1 && port.host_ip === '127.0.0.1' && port.target === 15201 && port.protocol === 'tcp',
+  'standalone service must publish a single loopback TCP port for PDFit');
+assert(standalone.environment?.BOOKMARKS_ROOT === '/app/data/bookmarks', 'standalone compose config missing local bookmark root');
+assert(standalone.volumes?.some(mount => mount.target === '/app/data/bookmarks' && mount.type === 'bind'),
+  'standalone compose config missing local bookmark bind mount');
 
 const parity = spawnSync(process.execPath, ['scripts/verify-service-parity.mjs'], { cwd: root, encoding: 'utf-8' });
 assert(parity.status === 0, parity.stderr || parity.stdout || 'service parity check failed');
