@@ -1,5 +1,7 @@
 # Viewer Bot
 
+The [capability audit](book-bot-capabilities.md) maps viewer actions to model inputs, saved records and tests.
+
 Free enables Bot from [the viewer entry](../../../apps/pdfit/src/front/viewer-main.tsx) and mounts its router with the [Settings model resolver](../../../apps/pdfit/src/server/index.ts#resolveChatModel). [The floating view](../src/front/components/book-bot/BookBot.tsx#BookBotPanel) and [book-scoped model](../src/front/components/book-bot/model.ts#getBookBotModel) can be composed into another reading surface. The current PostgreSQL adapter uses the local library's book identity.
 
 ## Concurrent chats
@@ -19,13 +21,12 @@ Free sends the available function definitions with the first model request. It i
 | `search_current_book` | A semantic query. Search the open book for page OCR or reader annotations. |
 | `list_related_books` | No arguments. List up to 10 other books by the number of tags they share with the open book. |
 | `search_library_book` | A title or filename, an optional folder and a semantic query. Resolve one other book before searching it. An ambiguous name returns candidates for the model to disambiguate. Results carry the other book's identity and viewer page links. |
-| `get_page_ocr` | PDF page and optional offset. Reads the saved page cache first. On a cache miss it looks for indexed OCR for the same book, file revision and PDF page. |
-| `scan_page_ocr` | Request a fresh scan of one PDF page. Returns a job ID as soon as the request is recorded. The viewer OCR service saves the new text and updates search, including for a previously scanned page. |
-| `read_pdf_page_image` | Render one full PDF page and send the JPEG to the model on its next round. The longest edge is 2560 pixels. The chat records the PDF page and image dimensions. |
+| `pdf_page` | `ocr` reads saved OCR and accepts `offset`. `scan` queues a fresh scan and returns a job ID. `edit` stages a correction. `image` sends the model a full-page JPEG with a 1280-pixel longest edge on its next round. |
 | `align_outline_pages_from_ocr` | No arguments. Checks the saved outline against indexed OCR across the open PDF and saves the revised page numbers with the reply. |
 | `number_outline_titles_from_ocr` | Finds printed chapter and section numbers in saved OCR and adds them to unnumbered titles. An optional `rootKey` limits the edit to one heading and its descendants. |
-| `list_book_clips` | Optional PDF page and offset. List clips in the open book with their IDs, OCR status and comment presence. |
-| `get_book_clip` | Clip ID and optional OCR and comment offsets. Read the clip's text and reader comment. A clip from another book returns `clip_not_found`. |
+| `book_clip` | `list` takes an optional page and offset. `get` reads clip OCR and its comment by ID. `create` takes one page, a normalized rectangle, and optional colors and clip comment. A clip from another book returns `clip_not_found`. |
+| `book_comment` | `create` saves a comment on a PDF page. `attachPageImage` adds an image from the same page. `imageRect` limits that attachment to a region. |
+| `page_translation` | `read_saved` reads saved output with an optional offset. `save_new` loads saved OCR and calls the configured translator. An optional `text` supplies a manual original. `source` and `target` use the viewer's language codes and default to the book's choices. |
 | `get_pdf_info` | Server file path and byte size, total page count, first-page width and height in PDF points, and content types for up to five sampled pages. |
 | `lookup_yes24_book` | YES24 product URL, matched title, ISBN, categories, description and table of contents when available. Uses the open book's title by default. Another title or an ISBN must appear in the latest question. |
 | `get_book_index` | Optional term and offset. Read saved entries, the PDF position of printed page 1, and mapped destinations if the index has page breakpoints. |
@@ -34,7 +35,7 @@ Free sends the available function definitions with the first model request. It i
 
 For either search tool, PostgreSQL limits candidates to one exact folder and filename before ranking. Each lookup returns up to 12 excerpts with source type, optional PDF page and index status. The [catalog queries](../src/server/postgres/bookBot.ts#createPostgresBookBot) use existing book and tag records. [Book-scoped vector lookup](../src/server/embedding/store.ts#searchBook)
 
-The model may answer directly or return structured tool calls. The server appends the model's calls and one tool result per call ID before asking the model again. After an edit is prepared or six invocations are used, the next request asks for a final answer with no tools. The session stores the final reply for conversation context and the ordered transcript for display. The [outline lookup](../src/server/book-bot/outlineLookup.ts) remains available when no tools are registered.
+The model can answer directly or return structured tool calls. Free sends at most 19 definitions. Each grouped action has its own server input checks. The server returns one result per call ID. A prepared edit or queued scan stops further calls in that batch. The model then receives a final round without tools. The limit is six calls per turn. The session keeps the final reply and ordered transcript, including any legacy tool names already saved. [Tool registration](../src/server/book-bot/libraryTools.ts#createBookBotLibraryTools)
 
 For an OCR-based outline edit, the server looks for complete headings, including headings split across lines. A contents page can also supply a printed number when the OCR contains a unique matching footer. Neighbouring matches help distinguish repeated section titles. Unresolved rows keep their existing destinations. The reply receives the match and change counts. The edit card shows the saved outline.
 
@@ -60,7 +61,9 @@ The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBoo
 
 | Tool | Change shown in the chat |
 | --- | --- |
-| `add_page_comment` | New comment attached to one PDF page. |
+| `book_comment` with `create` | New comment attached to one PDF page. An optional image is rendered from the same PDF revision and stored with the comment. |
+| `book_clip` with `create` | New clip, with region, border, fill and clip comment saved together. |
+| `page_translation` with `save_new` | New result in the viewer's page translation panel. |
 | `edit_book_outline` | Update a title, page link or nesting level by row key. Use `removeKeys` to remove individual entries. Send a complete outline to add or reorder rows. |
 | `align_outline_pages_from_ocr` | Update page links matched against saved OCR. Unresolved entries keep their existing page links. |
 | `number_outline_titles_from_ocr` | Add heading numbers found in saved OCR. Titles with ambiguous matches or existing numbers keep their current text. Page links and nesting stay the same. |
@@ -68,13 +71,17 @@ The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBoo
 | `build_book_outline_from_text` | Build a replacement using the viewer's text parser and page matcher. Supply pasted contents text or an ordered list of PDF pages containing the original contents in saved OCR. Entries without a reliable match have no page link. |
 | `delete_book_outline` | Remove the entire outline. A deleted outline stays empty when the viewer reloads. |
 | `edit_book_index` | Add a term, rename it using `previousTerm`, replace its printed references, or delete it with `pages: null`. |
-| `edit_page_ocr` | Replacement of one exact passage or of the full saved OCR text for a PDF page. |
+| `pdf_page` with `edit` | Replacement of one exact passage or of the full saved OCR text for a PDF page. |
 
 The [tool guide](../src/server/book-bot/answer.ts#answerBookQuestion) distinguishes the number shown in a title, such as `7.1`, from the PDF page opened by its link. Common standalone Korean requests such as “목차 번호를 고쳐줘” return a clarification before any model or tool call. When the reader gives the PDF pages of the original contents, the importer reads saved OCR for those pages directly.
 
 Bot prepares at most one change per message. The server saves the requested change automatically before sending the success receipt. The edit card shows **Applied**, and the viewer refreshes the affected data. Retrying the same turn ID resumes an interrupted save. The [server](../src/server/book-bot/edits.ts#createBookBotEdits) checks the PDF revision and the relevant stored outline, index or OCR revision before writing. A conflict leaves the later edit in place. The OCR action also updates the text used by search, using the same service as the page OCR editor.
 
 When Bot saves an outline change, the viewer invalidates its cached outline for that book. An open **Contents** popup reads the saved outline again. A closed popup reads it on the next open. If an outline request was already in flight, the viewer reads the saved version after that request finishes.
+
+Clip and comment regions use fractions of the PDF page with a top-left origin. The PDF's displayed rotation and page box define the coordinates. The viewer's temporary deskew and color settings affect the screen. For a region described by its appearance, Bot reads the page image first. When the user supplies coordinates, Bot can submit the clip directly. Assets render outside the book write lock. A revision check precedes the write. Image bytes live in the clip or comment store. [Page asset rendering](../src/server/book-bot/edits.ts#renderBotPageAsset)
+
+The [translation service](../src/server/page-translation/service.ts#createPageTranslationService) serves both the page translation panel and Bot. It compares the original OCR revision and the saved result before writing. The page translation event refreshes the open panel. A fresh OCR scan runs as a separate job. Its follow-up message has read access and reports the result.
 
 ## Images in chat
 

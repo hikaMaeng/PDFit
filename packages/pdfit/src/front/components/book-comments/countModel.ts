@@ -56,6 +56,10 @@ async function loadBatch() {
 }
 
 export const bookCommentCountModel = {
+  invalidate(book: CommentBook) {
+    const entry = entries.get(bookKey(book));
+    if (entry) enqueue(entry);
+  },
   get(book: CommentBook) {
     return entries.get(bookKey(book))?.count;
   },
@@ -82,8 +86,7 @@ export const bookCommentCountModel = {
     return subscribeWindowSyncMessage(topic, (payload) => {
       const book = parseCommentBook(payload);
       if (!book) return;
-      const entry = entries.get(bookKey(book));
-      if (entry) enqueue(entry);
+      bookCommentCountModel.invalidate(book);
     });
   },
 };

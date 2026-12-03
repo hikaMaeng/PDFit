@@ -1,3 +1,5 @@
+import { TRANSLATION } from '../page-translation/resource.js';
+
 export const BOT = {
   BUTTON: 'bookBot',
   MOVE: 'bookBotMove',
@@ -39,6 +41,8 @@ export const BOT = {
   EDIT_OUTLINE: 'bookBotEditOutline',
   EDIT_INDEX: 'bookBotEditIndex',
   EDIT_OCR: 'bookBotEditOcr',
+  EDIT_CLIP: 'bookmarkCapture',
+  EDIT_TRANSLATION: TRANSLATION.VIEWER_TRANSLATION_TITLE_TEXT,
   PAGE_NUMBER: 'bookBotPageNumber',
   EMPTY_OUTLINE: 'bookBotEmptyOutline',
   REMOVE_INDEX: 'bookBotRemoveIndex',

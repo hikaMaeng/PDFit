@@ -104,7 +104,7 @@ app.use('/api/book-bot', createBookBotRouter({
     const results = messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
     const requestedTool = question === conflictQuestion || question === revisionQuestion
       ? { name: 'edit_book_outline', args: { entries: proposedOutline } }
-      : question === invalidScanQuestion ? { name: 'scan_page_ocr', args: { page: 9 } } : null;
+      : question === invalidScanQuestion ? { name: 'pdf_page', args: { action: 'scan', page: 9 } } : null;
     let delta;
     let finish_reason = 'stop';
     if (requestedTool && !results.length) {

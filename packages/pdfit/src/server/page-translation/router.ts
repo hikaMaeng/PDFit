@@ -1,18 +1,17 @@
 import { Router } from 'express';
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
-import { PAGE_TRANSLATION_LANGUAGES_PATH, PAGE_TRANSLATION_ORIGIN_HEADER, TRANSLATION_TEXT_LIMIT, parseTranslationBook, parseTranslationLanguageChange,
+import { PAGE_TRANSLATION_LANGUAGES_PATH, PAGE_TRANSLATION_ORIGIN_HEADER, parseTranslationBook, parseTranslationLanguageChange,
   parseTranslationOrigin, parseTranslationPage, parseTranslationRequest, parseTranslationResultEdit,
-  type SavedTranslation, type TranslationChange, type TranslationEvent, type TranslationPage } from '../../common/protocol/page-translation/index.js';
+  type SavedTranslation, type TranslationChange, type TranslationEvent } from '../../common/protocol/page-translation/index.js';
 import type { BookBotModelConfig } from '../book-bot/types.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import type { PageTranslationStore } from '../../shared/index.js';
-import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../services/aiModelRequest.js';
 import { openEventStream } from '../services/eventStream.js';
-import { pageTranslationMessages } from './prompt.js';
+import { createPageTranslationService, PageTranslationFailure } from './service.js';
 
 export type PageTranslationOptions = {
   resolveModel: () => Promise<Omit<BookBotModelConfig, 'contextTokens'> | null>;
@@ -20,13 +19,10 @@ export type PageTranslationOptions = {
   onChange?: (change: TranslationChange) => void;
 };
 
-const resultKey = ({ folder, filename, page }: TranslationPage) => JSON.stringify([folder, filename, page]);
-
 // See docs/api.md#page-translation-local-runtime.
 export function createPageTranslationRouter(store: PageTranslationStore, ocr: OcrService,
-  options: PageTranslationOptions, edits?: PageEditCoordinator) {
+  options: PageTranslationOptions, edits?: PageEditCoordinator, service = createPageTranslationService(store, ocr, options)) {
   const router = Router();
-  const running = new Set<string>();
   const changed = (change: TranslationChange) => {
     try { options.onChange?.(change); }
     catch (error) { console.warn('[page-translation] Could not notify viewers:', error instanceof Error ? error.name : 'Error'); }
@@ -71,9 +67,8 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
     const page = parseTranslationPage(req.query);
     const edit = parseTranslationResultEdit(req.body);
     if (!page || !edit) { res.sendStatus(400); return; }
-    const key = resultKey(page);
-    if (running.has(key)) { res.status(409).json({ code: 'busy' }); return; }
-    running.add(key);
+    const finish = service.begin(page);
+    if (!finish) { res.status(409).json({ code: 'busy' }); return; }
     const revision = req.get(PDF_PAGE_REVISION_HEADER);
     const save = async () => {
       const current = await store.get(page);
@@ -97,22 +92,21 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
     } catch (error) {
       if (!sendPageRevisionError(res, error)) next(error);
     } finally {
-      running.delete(key);
+      finish();
     }
   });
 
   router.post('/', async (req, res) => {
     const translation = parseTranslationRequest(req.body);
     if (!translation) { res.sendStatus(400); return; }
-    const { folder, filename, page, input, languages } = translation;
-    const key = resultKey(translation);
+    const { input, languages } = translation;
     const stream = openEventStream<TranslationEvent>(res, AI_MODEL_EVENT_STREAM);
-    if (running.has(key)) {
+    const finish = service.begin(translation);
+    if (!finish) {
       stream.write({ type: 'error', error: 'busy' });
       stream.close();
       return;
     }
-    running.add(key);
     const controller = new AbortController();
     const abort = () => controller.abort();
     res.once('close', abort);
@@ -120,45 +114,28 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
     const revision = req.get(PDF_PAGE_REVISION_HEADER);
     const write = <T>(work: () => Promise<T>) => edits ? edits.write(translation, revision, work) : work();
     try {
-      const text = await write(async () => {
-        if (!await store.get(translation)) throw new PdfPageEditError('missing');
-        if (input.mode === 'manual') {
-          if (page > await ocr.pdfPageCount(folder, filename)) throw new PdfPageEditError('conflict');
-          return input.text;
-        }
-        const cached = await ocr.getCachedPage(folder, filename, page - 1);
-        return cached?.source === 'none' ? '' : cached?.text ?? '';
-      });
+      const { text, snapshot } = await write(() => service.source(translation));
       signal.throwIfAborted();
-      if (!text.trim()) { stream.write({ type: 'error', error: 'ocr_required' }); return; }
-      if (text.length > TRANSLATION_TEXT_LIMIT) { stream.write({ type: 'error', error: 'input_too_long' }); return; }
-      const model = await options.resolveModel();
-      if (!model) { stream.write({ type: 'error', error: 'model_missing' }); return; }
-      const markdown = (await streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
-        model: model.model, messages: pageTranslationMessages(languages, text), temperature: 0.2,
-      }, {
-        headers: model.headers, request: options.request, concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
-        priority: AI_MODEL_PRIORITY.foreground, signal, onProgress: (phase) => stream.write({ type: 'progress', phase }),
+      const markdown = await service.generate(translation, text, {
+        signal, onProgress: (phase) => stream.write({ type: 'progress', phase }),
         onDelta: (text) => stream.write({ type: 'delta', text }),
-      })).trim();
-      if (!markdown) throw new Error('AI model returned an empty translation.');
+      });
       const saved: SavedTranslation = { languages, input, markdown };
       await write(async () => {
-        signal.throwIfAborted();
-        if (!await store.save(translation, saved)) throw new PdfPageEditError('missing');
-        changed({ folder, filename, page, kind: 'result', revision,
-          origin: parseTranslationOrigin(req.get(PAGE_TRANSLATION_ORIGIN_HEADER)) });
+        if (!await service.save(translation, saved, snapshot, signal)) throw new PdfPageEditError('conflict');
+        service.changed(translation, revision, parseTranslationOrigin(req.get(PAGE_TRANSLATION_ORIGIN_HEADER)));
       });
       stream.write({ type: 'saved', translation: saved });
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof PdfPageEditError) stream.write({ type: 'error', error: 'page_changed' });
+      else if (error instanceof PageTranslationFailure) stream.write({ type: 'error', error: error.code });
       else {
         console.warn('[page-translation] Request failed:', error instanceof Error ? error.name : 'Error');
         stream.write({ type: 'error', error: 'failed' });
       }
     } finally {
-      running.delete(key);
+      finish();
       res.off('close', abort);
       stream.close();
     }

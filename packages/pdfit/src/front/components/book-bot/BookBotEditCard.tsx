@@ -4,7 +4,8 @@ import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { BookBotSessionModel } from './sessionModel.js';
 import { BOT } from './resource.js';
 
-const labels = { comment: BOT.EDIT_COMMENT, outline: BOT.EDIT_OUTLINE, index: BOT.EDIT_INDEX, 'index-import': BOT.EDIT_INDEX, ocr: BOT.EDIT_OCR } as const;
+const labels = { comment: BOT.EDIT_COMMENT, outline: BOT.EDIT_OUTLINE, index: BOT.EDIT_INDEX, 'index-import': BOT.EDIT_INDEX,
+  ocr: BOT.EDIT_OCR, clip: BOT.EDIT_CLIP, translation: BOT.EDIT_TRANSLATION } as const;
 
 export function BookBotEditCard({ turn, model, onPage }: {
   turn: BookBotTurn;
@@ -25,6 +26,10 @@ export function BookBotEditCard({ turn, model, onPage }: {
       <Box dir="auto" tabIndex={0} aria-label={t(labels[change.kind])}
         sx={{ maxHeight: 150, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '0.875rem', bgcolor: 'action.hover', borderRadius: 1, p: 1 }}>
         {change.kind === 'comment' && change.body}
+        {change.kind === 'clip' && <Box sx={{ borderInlineStart: `3px solid ${change.borderColor}`, paddingInlineStart: 1 }}>
+          {change.comment || change.borderColor}
+        </Box>}
+        {change.kind === 'translation' && change.markdown}
         {change.kind === 'outline' && (change.entries.length ? change.entries.map(({ key, title, depth, page }) =>
           <Box key={key} sx={{ paddingInlineStart: `${Math.min(depth, 6) * 0.75}rem` }}>{title}{page === null ? '' : ` · ${page}`}</Box>) : t(BOT.EMPTY_OUTLINE))}
         {change.kind === 'index' && <>

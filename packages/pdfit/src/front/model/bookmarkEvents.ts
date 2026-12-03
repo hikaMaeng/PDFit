@@ -1,6 +1,6 @@
 // see docs/internals.md#cross-window-bookmark-change-contract
 
-import { publishWindowSyncMessage, subscribeWindowSyncMessage } from './windowSync.js';
+import { notifyWindowSyncMessage, publishWindowSyncMessage, subscribeWindowSyncMessage } from './windowSync.js';
 
 const BOOKMARK_CHANGE_TOPIC = 'bookmark.change';
 
@@ -16,6 +16,10 @@ export interface BookmarkChangeTarget {
 
 export function publishBookmarkChange(target: BookmarkChangeTarget) {
   publishWindowSyncMessage(BOOKMARK_CHANGE_TOPIC, target);
+}
+
+export function notifyBookmarkChange(target: BookmarkChangeTarget) {
+  notifyWindowSyncMessage(BOOKMARK_CHANGE_TOPIC, target);
 }
 
 export function subscribeBookmarkChanges(listener: (signal: BookmarkChangeTarget) => void) {

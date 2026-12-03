@@ -37,14 +37,14 @@ export function createBotScanQueue(options: BookBotOptions, busy: Set<string>, c
       if (!reply.answer) {
         const [model, source] = await Promise.all([options.resolveModel(), store.source(book)]);
         if (model && source) {
-          const prompt = `${question} This is an automatic viewer notification. Respond in the language of the originating reader request. Continue its reading task if appropriate. Original request: ${job.question}`;
-          const tools = createBookBotLibraryTools({ ...library, requestScan: undefined }, store, book, source.title, prompt, source.outline, job.ok ? job.revision : undefined);
+          const prompt = `${question} This is an automatic viewer notification. Report the scan result in the language of the originating reader request. Original request: ${job.question}`;
+          const tools = createBookBotLibraryTools({ ...library, requestScan: undefined }, store, book, source.title, prompt, source.outline);
           const activity: BookBotToolActivity[] = [];
           const result = await answerBookQuestion({ book, model, source, store, question: prompt, currentPage: job.page, libraryTools: tools,
             searchBook: options.searchBook, turns: session.turns.filter(t => t.id !== job.id), historySummary: session.historySummary,
             onToolActivity: event => { if (event.status !== 'running') activity.push(event); },
             request: options.request ?? fetch });
-          reply = { answer: result.answer, parts: result.parts, tools: activity, preparedEdit: tools.preparedEdit, autoApply: tools.preparedEdit ? true : undefined };
+          reply = { answer: result.answer, parts: result.parts, tools: activity };
         }
       }
     } catch { console.warn('[book-bot] scan follow-up unavailable:', job.id); }

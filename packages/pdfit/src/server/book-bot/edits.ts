@@ -1,18 +1,41 @@
 import { createHash } from 'node:crypto';
+import sharp from 'sharp';
 import { bookIndexDestination, bookIndexTermKey, parseBookIndex, type BookIndex, type StoredBookIndex } from '../../common/protocol/book-index/index.js';
 import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
-import type { BookBotEdit } from '../../common/protocol/book-bot/edit.js';
+import { parseBookBotEdit, type BookBotEdit } from '../../common/protocol/book-bot/edit.js';
+import { BOOK_COMMENT_IMAGE_BYTES } from '../../common/protocol/book-comments/index.js';
+import type { BookmarkRect } from '../../common/protocol/bookmarks/index.js';
+import type { TranslationInput, TranslationRequest } from '../../common/protocol/page-translation/index.js';
 import { parseBookOutlineEntries } from '../../common/protocol/outlines/index.js';
 import { mergeIndexEntries } from '../../common/protocol/book-index/parseOcrIndex.js';
 import type { MetadataStore } from '../../shared/index.js';
 import type { OcrService, PageOcrResult } from '../ocr/ocrService.js';
+import { PageTranslationFailure, type PageTranslationService, type PageTranslationSnapshot } from '../page-translation/service.js';
 
 export type PreparedBookBotEdit = {
   change: BookBotEdit;
   fileRevision: string;
   expected: string | null;
   target: string | null;
+  translation?: { input: TranslationInput; snapshot: PageTranslationSnapshot };
 };
+
+export async function renderBotPageAsset(ocr: OcrService, book: BookBotBook, page: number, selection?: BookmarkRect) {
+  const source = await ocr.renderPageImage(book.folder, book.filename, page - 1);
+  const { width, height, pageWidth, pageHeight } = source;
+  const region = selection ?? { x: 0, y: 0, width: 1, height: 1 };
+  const left = Math.min(width - 1, Math.floor(region.x * width));
+  const top = Math.min(height - 1, Math.floor(region.y * height));
+  const right = Math.min(width, Math.ceil((region.x + region.width) * width));
+  const bottom = Math.min(height, Math.ceil((region.y + region.height) * height));
+  const data = await sharp(Buffer.from(source.jpegBase64, 'base64')).extract({ left, top, width: right - left, height: bottom - top })
+    .webp({ quality: 88 }).toBuffer();
+  if (data.length > BOOK_COMMENT_IMAGE_BYTES) throw new Error('Page image exceeds the attachment limit');
+  const rect = { x: region.x * pageWidth, y: region.y * pageHeight, width: region.width * pageWidth, height: region.height * pageHeight };
+  return { data, rect };
+}
+
+export type BookBotEditAsset = Awaited<ReturnType<typeof renderBotPageAsset>>;
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const outlineDigest = (entries: unknown) => digest(parseBookOutlineEntries(entries, { allowEmpty: true }));
@@ -48,7 +71,8 @@ function changedText(change: Extract<BookBotEdit, { kind: 'ocr' }>, before: stri
 }
 
 // See docs/book-bot.md#editing-from-chat.
-export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | undefined) {
+export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | undefined, translation?: PageTranslationService,
+  changed?: (book: BookBotBook, kind: 'clip' | 'comment') => void) {
   const getOutline = metadata.getBookOutline?.bind(metadata);
   const setOutline = metadata.setBookOutline?.bind(metadata);
   const { bookIndex, bookComments } = metadata;
@@ -56,17 +80,36 @@ export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | un
   const outline = (book: BookBotBook) => getOutline?.(book.folder, book.filename) ?? Promise.resolve(null);
   const supports = {
     comment: !!(bookComments && ocr), outline: !!(getOutline && setOutline && ocr),
-    index: !!(bookIndex && ocr), ocr: !!ocr,
+    index: !!(bookIndex && ocr), ocr: !!ocr, clip: !!ocr?.renderPageImage, translation: !!translation,
   };
 
   return {
     supports,
+    async prepareTranslation(request: TranslationRequest, fileRevision: string): Promise<PreparedBookBotEdit> {
+      const done = translation!.begin(request);
+      if (!done) throw new PageTranslationFailure('busy');
+      try {
+        const { text, snapshot } = await translation!.source(request);
+        const markdown = await translation!.generate(request, text);
+        const change = parseBookBotEdit({ kind: 'translation', page: request.page, languages: request.languages, markdown });
+        if (!change) throw new PageTranslationFailure('failed');
+        return { change, fileRevision, expected: null, target: null, translation: { input: request.input, snapshot } };
+      } finally { done(); }
+    },
+    async materialize(book: BookBotBook, edit: PreparedBookBotEdit): Promise<BookBotEditAsset | undefined> {
+      const { change } = edit;
+      if (change.kind === 'clip') return renderBotPageAsset(ocr!, book, change.page, change.rect);
+      if (change.kind === 'comment' && change.attachPageImage) return renderBotPageAsset(ocr!, book, change.page, change.imageRect);
+    },
     async prepare(book: BookBotBook, change: BookBotEdit, fileRevision: string, sourceOutline: unknown,
       pageCount: () => Promise<number>, pageOcr: (page: number) => Promise<PageOcrResult | null>): Promise<PreparedBookBotEdit | null> {
       const proposed = { change, fileRevision, expected: null, target: null };
       switch (change.kind) {
+        case 'clip':
         case 'comment':
           return change.page <= await pageCount() ? proposed : null;
+        case 'translation':
+          return null;
         case 'outline': {
           const lastPage = change.entries.length ? await pageCount() : 0;
           // Compare against stored metadata. A missing outline and an explicit deletion are distinct.
@@ -96,11 +139,39 @@ export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | un
         }
       }
     },
-    async apply(book: BookBotBook, turnId: string, { change, expected, target }: PreparedBookBotEdit) {
+    async apply(book: BookBotBook, turnId: string, edit: PreparedBookBotEdit, asset?: BookBotEditAsset) {
+      const { change, expected, target } = edit;
       switch (change.kind) {
         case 'comment': {
-          const saved = await bookComments?.createBookComment(book, { id: turnId, body: change.body, referencePages: [change.page] });
-          return saved?.id === turnId && saved.body === change.body && saved.referencePages?.includes(change.page);
+          if (!bookComments || (change.attachPageImage && !asset)) return false;
+          const images = asset ? [{ id: turnId, name: `PDF ${change.page}.webp`, mimeType: 'image/webp' as const, data: asset.data }] : undefined;
+          const saved = await bookComments.createBookComment(book, { id: turnId, body: change.body, referencePages: [change.page], images });
+          if (saved?.id !== turnId || saved.body !== change.body || saved.referencePages?.length !== 1 ||
+            saved.referencePages[0] !== change.page || (saved.images?.length ?? 0) !== (images?.length ?? 0)) return false;
+          if (asset) {
+            const stored = await bookComments.readBookCommentImage(book, turnId, turnId);
+            if (stored?.mimeType !== 'image/webp' || !asset.data.equals(stored.data)) return false;
+          }
+          changed?.(book, 'comment');
+          return true;
+        }
+        case 'clip': {
+          if (!asset || !ocr) return false;
+          const saved = await metadata.createBookmark(book.folder, book.filename, {
+            operationId: turnId, pageIndex: change.page - 1, rect: asset.rect, borderColor: change.borderColor,
+            fillColor: change.fillColor, fillOpacity: change.fillOpacity, comment: change.comment,
+            imageMimeType: 'image/webp', imageBase64: asset.data.toString('base64'),
+          });
+          if (!saved.ocr) await ocr.enqueueBookmark(saved).catch(() => false);
+          changed?.(book, 'clip');
+          return true;
+        }
+        case 'translation': {
+          if (!translation || !edit.translation) return false;
+          const page = { ...book, page: change.page };
+          const saved = await translation.save(page, { languages: change.languages, input: edit.translation.input, markdown: change.markdown }, edit.translation.snapshot);
+          if (saved) translation.changed(page, edit.fileRevision);
+          return saved;
         }
         case 'outline': {
           const stored = outlineDigest(await outline(book));

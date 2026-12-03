@@ -9,6 +9,7 @@ import { answerBookQuestion } from '../../../packages/pdfit/dist/server/book-bot
 import { createBookBotRouter } from '../../../packages/pdfit/dist/server/book-bot/router.js';
 import { createBotScanQueue, sessionKey } from '../../../packages/pdfit/dist/server/book-bot/scanQueue.js';
 import { createBookBotLibraryTools } from '../../../packages/pdfit/dist/server/book-bot/libraryTools.js';
+import { runBookAgent } from '../../../packages/pdfit/dist/server/book-bot/agent.js';
 import { parseBookBotStreamEvent } from '../../../packages/pdfit/dist/common/protocol/book-bot/index.js';
 import { readServerSentData } from '../../../packages/pdfit/dist/common/protocol/server-sent-data.js';
 import { EmbeddingClient } from '../../../packages/pdfit/dist/server/embedding/client.js';
@@ -20,6 +21,27 @@ import { fetchAiModel } from '../dist/server/services/aiModelFetch.js';
 import { translateDisplayTexts } from '../dist/server/services/displayTranslation.js';
 
 const completion = (content) => Response.json({ choices: [{ message: { content } }] });
+test('a prepared Bot write stops a scan in the same tool batch', async () => {
+  const book = { folder: 'Fixture', filename: 'Book.pdf' };
+  const store = { markEditApplied() {} };
+  let scans = 0;
+  const libraryTools = createBookBotLibraryTools({
+    ocr: { pdfPageCount: async () => 4 }, requestScan: async () => { scans++; return 'queued'; },
+    edits: { supports: { comment: true }, prepare: async (_book, change) => ({ change }) },
+  }, store, book, 'Book', 'Add a comment on page 2.', null, 'document');
+  const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+  const messages = [{ role: 'system', content: 'Fixture' }, { role: 'user', content: 'Add a comment on page 2.' }];
+  await runBookAgent({ messages, libraryTools, book, store, fits: () => true, countMaterial: () => 0,
+    complete: async (_messages, canUseTools) => canUseTools ? { content: '', toolCalls: [
+      call('edit', 'book_comment', { action: 'create', page: 2, body: 'Reader note' }),
+      call('scan', 'pdf_page', { action: 'scan', page: 2 }),
+    ] } : { content: 'Reader note prepared.', toolCalls: [] },
+  });
+  assert.equal(scans, 0);
+  assert.equal(libraryTools.preparedEdit.change.body, 'Reader note');
+  assert.deepEqual(JSON.parse(messages.at(-1).content), { error: 'skipped_after_write' });
+});
+
 test('restored scan jobs notify their originating sessions, including failed scans behind an active turn', { timeout: 5000 }, async () => {
   const book = { folder: 'fixture', filename: 'manual.pdf' };
   const active = { ...book, session: 'active', id: 'first', page: 2, revision: 'before', question: 'Scan page 2', ok: null };
@@ -67,10 +89,10 @@ test('Bot uses authoritative indexed OCR, ignores stale catalog rows, and aligns
       pages[index] ? { source: 'ocr-search-index', text: pages[index] } : null },
     edits: { supports: { outline: true, index: true }, prepare: async (_book, change) => ({ change }) },
   }, store, book, 'Manual', 'Update the outline', outline, 'rev');
-  const page = await tools.invoke('get_page_ocr', { page: 2, offset: 6 });
+  const page = await tools.invoke('pdf_page', { action: 'ocr', page: 2, offset: 6 });
   assert.equal(page.source, 'ocr-search-index');
   assert.equal(page.text, 'here\nwith\nthis\nchapter');
-  assert.equal((await tools.invoke('get_page_ocr', { page: 7 })).status, 'no_saved_ocr');
+  assert.equal((await tools.invoke('pdf_page', { action: 'ocr', page: 7 })).status, 'no_saved_ocr');
   assert.deepEqual(await tools.invoke('import_book_index_from_ocr', { pdfPages: [7] }), { error: 'missing_page_ocr', page: 7 });
   assert.equal(catalogReads, 0, 'a text-source miss must not read the lagging catalog');
   pages.push('No matching heading here');

@@ -57,7 +57,7 @@ export function createBookmarksRouter(storeResolver: MetadataStoreResolver, ocr?
     const driveFileId = typeof req.query.driveFileId === 'string' ? req.query.driveFileId : undefined;
     const created = await store.createBookmark(req.params.folder, req.params.filename, req.body, driveFileId);
     // OCR runs after the response: the clip is saved even when no text can be read.
-    if (ocr && !driveFileId && store.setBookmarkOcr) {
+    if (ocr && !driveFileId && store.setBookmarkOcr && !created.ocr) {
       const queued = await ocr.enqueueBookmark(created).catch(() => false);
       if (queued) return res.status(201).json({ ...created, ocr: { status: 'pending', text: null, source: null, error: null, updatedAt: null } });
     }

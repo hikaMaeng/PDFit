@@ -111,7 +111,9 @@ export interface OcrService {
   getCachedPage(folder: string, filename: string, pageIndex: number): Promise<PageOcrResult | null>;
   inspectPdf(folder: string, filename: string): Promise<PdfInspection>;
   readPdfOutline?(folder: string, filename: string, rows?: OutlineTextRow[]): Promise<PdfOutlineResult>;
-  renderPageImage(folder: string, filename: string, pageIndex: number): Promise<{ jpegBase64: string; width: number; height: number }>;
+  renderPageImage(folder: string, filename: string, pageIndex: number, maxEdge?: number): Promise<{
+    jpegBase64: string; width: number; height: number; pageWidth: number; pageHeight: number;
+  }>;
   pdfPageCount(folder: string, filename: string): Promise<number>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
   /** Text of one page: cache, then text layer, then the vision model on a rendering. */
@@ -532,14 +534,14 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (!('outline' in result) || !result.outline) throw new Error('Missing PDF outline result.');
       return result.outline;
     },
-    async renderPageImage(folder, filename, pageIndex) {
+    async renderPageImage(folder, filename, pageIndex, maxEdge = 2560) {
       const document = await resolveDocument(folder, filename);
-      const result = await runPageText(JSON.stringify(['bot-image', folder, filename, document.cacheStamp, pageIndex]), {
-        sourcePath: document.sourcePath, folder, filename, pageIndex, render: { width: 2560, quality: 90, fullPageImage: true },
+      const result = await runPageText(JSON.stringify(['bot-image', folder, filename, document.cacheStamp, pageIndex, maxEdge]), {
+        sourcePath: document.sourcePath, folder, filename, pageIndex, render: { width: maxEdge, quality: 90, fullPageImage: true },
       }, INTERACTIVE_PRIORITY);
       await assertCurrent(document);
       if (!('image' in result) || !result.image) throw new Error('Missing PDF page image');
-      return result.image;
+      return { ...result.image, pageWidth: result.pageWidth, pageHeight: result.pageHeight };
     },
     async pdfPageCount(folder, filename) {
       const document = await resolveDocument(folder, filename);

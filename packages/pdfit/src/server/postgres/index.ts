@@ -789,14 +789,37 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async createBookmark(folder: string, filename: string, bookmark: CreateBookmarkRequest): Promise<BookmarkRecord> {
-    const id = randomUUID();
+    const id = bookmark.operationId?.toLowerCase() ?? randomUUID();
+    if (!UUID_PATTERN.test(id)) throw Object.assign(new Error('Invalid clip operation ID.'), { status: 400 });
     const bookDir = path.join(this.bookmarkAssetRoot, id);
-    fs.mkdirSync(bookDir, { recursive: true });
     const input = Buffer.from(bookmark.imageBase64.replace(/^data:[^,]+,/, ''), 'base64');
     const output = path.join(bookDir, 'capture.jpg');
-    await sharp(input).jpeg({ quality: 90 }).toFile(output);
-    const result = await this.db.query('INSERT INTO bookmarks (id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at', [id, folder, filename, bookmark.pageIndex, bookmark.rect.x, bookmark.rect.y, bookmark.rect.width, bookmark.rect.height, bookmark.borderColor, bookmark.fillColor ?? null, bookmark.fillOpacity ?? 0.2, bookmark.comment ?? null, 'image/jpeg', `${id}/capture.jpg`]);
-    const record = this.bookmarkFromRow(result.rows[0]);
+    const image = await sharp(input).jpeg({ quality: 90 }).toBuffer();
+    const record = await this.inTransaction(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
+      const deleted = await client.query('SELECT 1 FROM deleted_bookmark_operations WHERE id = $1', [id]);
+      if (deleted.rowCount) throw Object.assign(new Error('This clip was deleted.'), { status: 409 });
+      const existing = await client.query('SELECT * FROM bookmarks WHERE id = $1 FOR UPDATE', [id]);
+      if (existing.rows[0]) {
+        const saved = this.bookmarkFromRow(existing.rows[0]);
+        const sameRect = Object.entries(bookmark.rect).every(([key, value]) => saved.rect[key as keyof typeof saved.rect] === value);
+        if (saved.folder !== folder || saved.filename !== filename || saved.pageDeleted || saved.pageIndex !== bookmark.pageIndex ||
+          !sameRect || saved.borderColor !== bookmark.borderColor || saved.fillColor !== (bookmark.fillColor ?? null) ||
+          saved.fillOpacity !== (bookmark.fillOpacity ?? 0.2) || saved.comment !== (bookmark.comment ?? null) ||
+          !(await fs.promises.readFile(output)).equals(image)) {
+          throw Object.assign(new Error('Clip operation ID already used.'), { status: 409 });
+        }
+        return saved;
+      }
+      const result = await client.query('INSERT INTO bookmarks (id, folder, filename, page_index, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *', [id, folder, filename, bookmark.pageIndex, bookmark.rect.x, bookmark.rect.y, bookmark.rect.width, bookmark.rect.height, bookmark.borderColor, bookmark.fillColor ?? null, bookmark.fillOpacity ?? 0.2, bookmark.comment ?? null, 'image/jpeg', `${id}/capture.jpg`]);
+      await fs.promises.mkdir(bookDir, { recursive: true });
+      const staged = path.join(bookDir, `${randomUUID()}.part`);
+      try {
+        await fs.promises.writeFile(staged, image, { flag: 'wx' });
+        await fs.promises.rename(staged, output);
+      } finally { await fs.promises.rm(staged, { force: true }); }
+      return this.bookmarkFromRow(result.rows[0]);
+    });
     const count = await this.readBookClipCount(folder, filename);
     return count ? { ...record, bookClipCount: count } : record;
   }
@@ -807,7 +830,13 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async deleteBookmark(id: string): Promise<BookClipCount | undefined> {
-    const result = await this.db.query<{ image_path: string; folder: string; filename: string }>('DELETE FROM bookmarks WHERE id = $1 RETURNING image_path, folder, filename', [id]);
+    const result = await this.inTransaction(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
+      const deleted = await client.query<{ image_path: string; folder: string; filename: string }>(
+        'DELETE FROM bookmarks WHERE id = $1 RETURNING image_path, folder, filename', [id]);
+      if (deleted.rowCount) await client.query('INSERT INTO deleted_bookmark_operations (id) VALUES ($1) ON CONFLICT DO NOTHING', [id]);
+      return deleted;
+    });
     const deleted = result.rows[0];
     if (!deleted) return;
 
@@ -1023,6 +1052,7 @@ export class PostgresMetadataStore implements MetadataStore {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS deleted_bookmark_operations (id UUID PRIMARY KEY);
       ALTER TABLE bookmarks DROP CONSTRAINT IF EXISTS bookmarks_check;
       ALTER TABLE bookmarks DROP CONSTRAINT IF EXISTS bookmarks_width_check;
       ALTER TABLE bookmarks DROP CONSTRAINT IF EXISTS bookmarks_height_check;

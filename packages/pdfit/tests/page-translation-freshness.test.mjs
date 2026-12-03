@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { parseTranslationChange } from '../dist/common/protocol/page-translation/index.js';
 import { pageTranslationModel as model } from '../dist/front/model/page-translation/index.js';
 import { createPageTranslationRouter } from '../dist/server/page-translation/router.js';
+import { createPageTranslationService } from '../dist/server/page-translation/service.js';
 import { PdfPageEditError } from '../dist/server/pdf-page-edit/editPdfPage.js';
 
 const book = { folder: 'TranslationFreshness', filename: 'Fresh.pdf' };
@@ -13,6 +14,34 @@ const revision = 'first-pdf-revision';
 const defaultLanguages = { source: 'en', target: 'ko' };
 const saved = (markdown, text = 'Saved input') => ({
   markdown, languages: defaultLanguages, input: { mode: 'manual', text },
+});
+
+test('shared translation save compares the source OCR and saved result before writing', async () => {
+  let current = saved('Original saved translation');
+  let ocrRevision = 'ocr-one';
+  let inOcrLock = false;
+  const service = createPageTranslationService({
+    get: async () => ({ languages: defaultLanguages, translation: current }),
+    save: async (_page, result) => { assert.ok(inOcrLock); current = result; return true; },
+  }, {
+    getCachedPage: async () => ({ text: 'Page text', revision: ocrRevision, source: 'text-layer' }),
+    withPageEdit: async (work) => {
+      inOcrLock = true;
+      try { return await work(); } finally { inOcrLock = false; }
+    },
+  }, {});
+  const request = { ...book, page: 2, languages: defaultLanguages, input: { mode: 'ocr' } };
+  const result = { languages: defaultLanguages, input: request.input, markdown: 'New translation' };
+  const { snapshot } = await service.source(request);
+  ocrRevision = 'ocr-two';
+  assert.equal(await service.save(request, result, snapshot), false);
+  const second = await service.source(request);
+  current = saved('Manually edited');
+  assert.equal(await service.save(request, result, second.snapshot), false);
+  assert.equal(current.markdown, 'Manually edited');
+  const latest = await service.source(request);
+  assert.equal(await service.save(request, result, latest.snapshot), true);
+  assert.deepEqual(current, result);
 });
 
 async function until(expectation) {

@@ -17,6 +17,7 @@ import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { createBookBotLibraryTools, type BookBotLibraryServices } from './libraryTools.js';
 import { bookBotImageFingerprint, prepareBookBotImages } from './images.js';
 import type { BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
+import type { BookBotEditAsset } from './edits.js';
 
 export interface BookBotOptions {
   store: BookBotStore;
@@ -54,11 +55,11 @@ export function createBookBotRouter(options: BookBotOptions): Router {
   };
   const scans = createBotScanQueue(options, running, changed);
   // Called under the book write lock. The durable turn ID makes a partial save retryable.
-  async function applySaved(book: BookBotBook, session: BookBotStoredSession, turn: BookBotStoredTurn) {
+  async function applySaved(book: BookBotBook, session: BookBotStoredSession, turn: BookBotStoredTurn, asset?: BookBotEditAsset) {
     if (turn.editApplied) return;
     const editor = options.library?.edits;
     if (!editor || !store.markEditApplied || !turn.preparedEdit) throw new Error('Missing Bot edit service');
-    if (!await editor.apply(book, turn.id, turn.preparedEdit)) throw new PdfPageEditError('conflict');
+    if (!await editor.apply(book, turn.id, turn.preparedEdit, asset)) throw new PdfPageEditError('conflict');
     await store.markEditApplied(book, session.id, turn.id);
     turn.editApplied = true;
   }
@@ -134,11 +135,12 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       if (!session || !turn?.preparedEdit) { res.sendStatus(404); return; }
       if (turn.editApplied) { res.sendStatus(204); return; }
       const edit = turn.preparedEdit;
+      const asset = await editor.materialize?.(book, edit);
       const applied = await pageEdits.write(book, edit.fileRevision, async () => {
         const current = await store.get(book, session.id);
         const saved = current?.turns.find((turn) => turn.id === id);
         if (!current || !saved?.preparedEdit) return false;
-        await applySaved(book, current, saved);
+        await applySaved(book, current, saved, asset);
         return true;
       });
       if (applied) changed(book, session.id);
@@ -192,11 +194,12 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         if (replay.question !== question || replay.imageFingerprint !== imageFingerprint) { res.status(409).end(); return; }
         if (hasBookBotControlText(replay.answer)) { fail(502); return; }
         if (replay.autoApply && !replay.editApplied && replay.preparedEdit && pageEdits) {
+          const asset = await options.library?.edits?.materialize?.(book, replay.preparedEdit);
           await pageEdits.write(book, replay.preparedEdit.fileRevision, async () => {
             const current = await store.get(book, existing.id);
             const saved = current?.turns.find(t => t.id === turnId);
             if (!current || !saved) throw new PdfPageEditError('conflict');
-            await applySaved(book, current, saved);
+            await applySaved(book, current, saved, asset);
             replay.editApplied = true;
           });
           changed(book, existing.id);
@@ -256,6 +259,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       const turn: BookBotStoredTurn = { id: turnId, question, answer: result.answer, imageNames: images?.length ? images.map(({ name }) => name) : undefined,
         imageFingerprint, preparedEdit: libraryTools?.preparedEdit, autoApply: libraryTools?.preparedEdit ? true : undefined,
         tools: tools.length ? tools : undefined, parts: result.parts };
+      const asset = turn.preparedEdit && await options.library?.edits?.materialize?.(book, turn.preparedEdit);
       const save = async () => {
         const session = await store.saveTurn(book, targetSession, revision,
           { ...turn, outlineKeys: result.outlineKeys, addedPages: result.addedPages }, result.title, result.historySummary);
@@ -263,7 +267,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         try {
           if (turn.preparedEdit) {
             const saved = session.turns.find(t => t.id === turnId)!;
-            await applySaved(book, session, saved);
+            await applySaved(book, session, saved, asset);
             turn.editApplied = saved.editApplied;
           }
           return session;

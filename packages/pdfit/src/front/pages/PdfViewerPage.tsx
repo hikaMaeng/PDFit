@@ -16,7 +16,7 @@ import { BookmarkModel } from '../model/bookmarkModel';
 import { DEFAULT_COLOR_ADJUSTMENTS, type PdfGpuCaptureResult } from '@pdfgpu/core';
 import type { UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
 import { getViewerNavigationModel } from '../model/viewerNavigationModel.js';
-import { subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
+import { notifyBookmarkChange, subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
 import { createBookmarkOptimistically, deleteBookmarkOptimistically, updateBookmarkOptimistically } from '../model/optimisticBookmarks.js';
 import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow, viewerDocumentKey } from '../viewer/openViewer.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
@@ -40,6 +40,7 @@ import { outlinesApi } from '../api/outlines.js';
 import type { PdfOutlineStorage } from '../viewer/storedOutline.js';
 import { FloatingBookComments } from '../components/book-comments/BookCommentsDialog.js';
 import { viewerBookCommentsModel } from '../components/book-comments/model.js';
+import { bookCommentCountModel } from '../components/book-comments/countModel.js';
 import { BookBotButton, BookBotPanel } from '../components/book-bot/BookBot.js';
 import { notifyBookContentChange, subscribeBookContentChanges } from '../model/bookContentEvents.js';
 import { parseCommentBook } from '../../common/protocol/book-comments/index.js';
@@ -233,6 +234,18 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
         if (book?.folder === folderName && book.filename === fileName) notifyBookContentChange(book, 'bot-session');
       } catch { /* Ignore invalid event data. */ }
     });
+    events.addEventListener('bot-content.changed', (message: MessageEvent<string>) => {
+      try {
+        const change = JSON.parse(message.data);
+        const target = parseCommentBook(change);
+        if (!target || target.folder !== folderName || target.filename !== fileName) return;
+        if (change.kind === 'clip') notifyBookmarkChange({ ...target, kind: 'created' });
+        if (change.kind === 'comment') {
+          notifyBookContentChange(target, 'comments');
+          bookCommentCountModel.invalidate(target);
+        }
+      } catch { /* Ignore invalid event data. */ }
+    });
     events.addEventListener('message', (message: MessageEvent<string>) => {
       if (message.data === 'tags-changed') window.dispatchEvent(new Event('tags-changed'));
     });
@@ -247,7 +260,11 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     });
     events.addEventListener('open', () => {
       refresh();
-      if (connected) pageTranslationModel.refresh(book);
+      if (connected) {
+        pageTranslationModel.refresh(book);
+        notifyBookContentChange(book, 'clip-ocr');
+        notifyBookContentChange(book, 'comments');
+      }
       connected = true;
     });
     window.addEventListener('focus', refresh);

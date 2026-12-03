@@ -51,6 +51,7 @@ import { localPdfStat } from '../pdf-page-edit/localFile.js';
 import { createBookBotEdits } from '../book-bot/edits.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, PAGE_TRANSLATION_PATH } from '../../common/protocol/page-translation/index.js';
 import { createPageTranslationRouter, type PageTranslationOptions } from '../page-translation/router.js';
+import { createPageTranslationService } from '../page-translation/service.js';
 
 export interface PdfitServerRouterMount {
   path: string;
@@ -229,6 +230,16 @@ export function createPdfitCommonRouterAssembly(options: {
     tasks = scheduler;
   }
   const thumbnailService = thumbnails;
+  const translationStore = options.metadataStore.pageTranslation;
+  const translationOptions = options.pageTranslation && {
+    ...options.pageTranslation,
+    onChange: (change: Parameters<NonNullable<PageTranslationOptions['onChange']>>[0]) => {
+      watcher.bus.emit(PAGE_TRANSLATION_CHANGE_EVENT, change);
+      options.pageTranslation?.onChange?.(change);
+    },
+  };
+  const translation = ocr && translationStore && translationOptions
+    ? createPageTranslationService(translationStore, ocr, translationOptions) : undefined;
 
   return {
     filesystem,
@@ -266,13 +277,8 @@ export function createPdfitCommonRouterAssembly(options: {
         hasFile: async (folder, filename) => (await options.metadataStore.listBooksByFolder(folder)).some((book) => book.filename === filename),
       }) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
-      ...(ocr && options.pageTranslation && options.metadataStore.pageTranslation ? [{ path: PAGE_TRANSLATION_PATH,
-        router: createPageTranslationRouter(options.metadataStore.pageTranslation, ocr, {
-          ...options.pageTranslation, onChange: (change) => {
-            options.pageTranslation?.onChange?.(change);
-            watcher.bus.emit(PAGE_TRANSLATION_CHANGE_EVENT, change);
-          },
-        }, pageEdits) }] : []),
+      ...(translation && translationStore && translationOptions && ocr ? [{ path: PAGE_TRANSLATION_PATH,
+        router: createPageTranslationRouter(translationStore, ocr, translationOptions, pageEdits, translation) }] : []),
       ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({
         ...options.bookBot,
         onSessionChanged: (book) => watcher.bus.emit('bot-session.changed', book),
@@ -281,7 +287,9 @@ export function createPdfitCommonRouterAssembly(options: {
           ocr,
           getClip: options.metadataStore.getBookmark?.bind(options.metadataStore),
           index: options.metadataStore.bookIndex,
-          edits: createBookBotEdits(options.metadataStore, ocr),
+          translation,
+          edits: createBookBotEdits(options.metadataStore, ocr, translation,
+            (book, kind) => watcher.bus.emit('bot-content.changed', { ...book, kind })),
           lookupYes24: createYes24PublicBookLookup(),
           getPdfFile: async ({ folder, filename }) => {
             const file = filesystem.getFilePath(folder, filename);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -11,7 +11,7 @@ import { createBookBotLibraryTools } from '../../../packages/pdfit/dist/server/b
 
 const { PDFIT_TEST_ORIGIN: origin, PDFIT_TEST_CONTAINER: container, PDFIT_TEST_PROJECT: project, PDFIT_TEST_OUTPUT: output } = process.env;
 assert.ok(origin && new URL(origin).hostname === '127.0.0.1' && new URL(origin).port !== '15203' && output);
-assert.ok(project?.startsWith('pdfit-bot-pages-') && container === `${project}-pdfit-1`);
+assert.ok(/^pdfit-(?:bot-pages|viewer-bot-audit)-/.test(project ?? '') && container === `${project}-pdfit-1`);
 assert.equal(spawnSync('docker', ['inspect', container, '--format', '{{index .Config.Labels "com.docker.compose.project"}}'],
   { encoding: 'utf8' }).stdout.trim(), project);
 
@@ -22,6 +22,8 @@ const outlineRoute = '/api/outlines/Scan/Parallel.pdf';
 const indexRoute = '/api/book-index/Scan/Parallel.pdf';
 const commentsRoute = `/api/book-comments?${query}&referencePage=2`;
 const ocrRoute = `/api/ocr/page?${query}&pageIndex=1`;
+const translationRoute = `/api/page-translation?${query}&page=2`;
+const bookmarksRoute = '/api/bookmarks/Scan/Parallel.pdf';
 const clipId = randomUUID();
 const foreignClip = randomUUID();
 const outline = [{ key: '0', title: 'Bot fixture chapter', depth: 0, page: 2 }];
@@ -36,6 +38,7 @@ async function api(route, method = 'GET', body, status = 200) {
 
 const seed = spawnSync('docker', ['exec', '-i', container, 'psql', '-XAt', '-U', 'books', '-d', 'books', '-v', 'ON_ERROR_STOP=1'], {
   encoding: 'utf8', input: `DELETE FROM bookmarks WHERE image_path IN ('bot-tools-example.jpg', 'bot-tools-foreign.jpg');
+  DELETE FROM book_indexes WHERE (folder, filename) = ('Scan', 'Parallel.pdf');
   INSERT INTO bookmarks (id, folder, filename, page_index, x, y, width, height, border_color, image_mime_type, image_path, comment, ocr_status, ocr_text, ocr_source)
   VALUES ('${clipId}', 'Scan', 'Parallel.pdf', 1, 1, 1, 20, 30, '#000', 'image/jpeg', 'bot-tools-example.jpg', 'Clip reader note', 'done', 'Clip OCR text', 'text-layer'),
          ('${foreignClip}', 'Scan', 'Other.pdf', 1, 1, 1, 20, 30, '#000', 'image/jpeg', 'bot-tools-foreign.jpg', 'Foreign note', 'done', 'Foreign OCR', 'text-layer');`,
@@ -59,13 +62,18 @@ const steps = {
   'Import the printed index': [['import_book_index_from_ocr', { pdfPages: [2] }]],
   'Correct an index term': [['edit_book_index', { previousTerm: 'Alpha', term: 'Alpha revised', pages: [4, 7] }]],
   'Set printed page one': [['set_book_index_first_page', { firstPdfPage: 3 }]],
-  'Read a page image': [['read_pdf_page_image', { page: 2 }]],
-  'Rescan the page': [['scan_page_ocr', { page: 2 }]],
+  'Read a page image': [['pdf_page', { action: 'image', page: 2 }]],
+  'Rescan the page': [['pdf_page', { action: 'scan', page: 2 }]],
   'Read book data': [
-    ['get_pdf_info', {}], ['list_book_clips', { page: 2 }], ['get_book_clip', { id: clipId }],
-    ['get_book_clip', { id: foreignClip }], ['get_page_ocr', { page: 2 }], ['get_page_ocr', { page: 9 }],
+    ['get_pdf_info', {}], ['book_clip', { action: 'list', page: 2 }], ['book_clip', { action: 'get', id: clipId }],
+    ['book_clip', { action: 'get', id: foreignClip }], ['pdf_page', { action: 'ocr', page: 2 }], ['pdf_page', { action: 'ocr', page: 9 }],
   ],
-  'Prepare a comment': [['add_page_comment', { page: 2, body: 'Comment written by the fixture Bot' }]],
+  'Prepare a comment': [['book_comment', { action: 'create', page: 2, body: 'Comment written by the fixture Bot', attachPageImage: true }]],
+  'Clip the image with a note and border': [['pdf_page', { action: 'image', page: 2 }], ['book_clip', {
+    action: 'create', page: 2, rect: { x: 0.125, y: 0.125, width: 0.5, height: 0.25 }, borderColor: '#123abc', comment: 'Clip created by Bot',
+  }]],
+  'Translate and store page 2': [['page_translation', { action: 'save_new', page: 2, source: 'en', target: 'ko' }]],
+  'Read page 2 translation': [['page_translation', { action: 'read_saved', page: 2 }]],
   'Prepare an outline edit': [['edit_book_outline', { entries: outline }]],
   'Align the outline from OCR': [['align_outline_pages_from_ocr', {}]],
   'Change the outline page': [['edit_book_outline', { entries: [{ ...outline[0], title: 'Page 2', page: 4 }] }]],
@@ -80,29 +88,39 @@ const steps = {
   'Remove the outline': [['delete_book_outline', {}]],
   'Prepare an index edit': [['edit_book_index', { term: 'Bot fixture term', pages: [1, 3] }]],
   'Read the index': [['get_book_index', { term: 'fixture' }]],
-  'Prepare an OCR edit': [['get_page_ocr', { page: 2 }], ['edit_page_ocr', { page: 2, text: 'Corrected fixture page' }]],
-  'Prepare a stale OCR edit': [['edit_page_ocr', { page: 2, text: 'Stale fixture text' }]],
-  'Prepare an invalid comment': [['add_page_comment', { page: 9999, body: 'Outside book' }]],
+  'Prepare an OCR edit': [['pdf_page', { action: 'ocr', page: 2 }], ['pdf_page', { action: 'edit', page: 2, text: 'Corrected fixture page' }]],
+  'Prepare a stale OCR edit': [['pdf_page', { action: 'edit', page: 2, text: 'Stale fixture text' }]],
+  'Prepare an invalid comment': [['book_comment', { action: 'create', page: 9999, body: 'Outside book' }]],
 };
 const results = new Map();
 let imageParts;
 let browserPage;
 let pageImage;
+let translationCalls = 0;
 const scanReceipt = Promise.withResolvers();
 const finishReaderTurn = Promise.withResolvers();
 const upstream = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const { messages, tools } = JSON.parse(Buffer.concat(chunks));
-  const user = messages[1].content;
-  const question = (Array.isArray(user) ? user[0].text : user).split('\nLatest reader question\n').at(-1);
+  const system = typeof messages?.[0]?.content === 'string' ? messages[0].content : '';
+  const user = messages?.[1]?.content ?? '';
+  const question = (Array.isArray(user) ? user[0]?.text ?? '' : user).split('\nLatest reader question\n').at(-1);
   const script = steps[question];
   const emit = (delta, finish_reason) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
   res.setHeader('Content-Type', 'text/event-stream');
-  const seen = messages.filter(({ role }) => role === 'tool').map(({ content }) => JSON.parse(content));
+  if (system.startsWith('Translate the complete source text')) {
+    assert.match(user, /Alpha 2, 3/);
+    translationCalls++;
+    res.end(emit({ content: '번역 검증 문장' }, 'stop') + 'data: [DONE]\n\n');
+    return;
+  }
+  const seen = (messages ?? []).filter(({ role }) => role === 'tool').map(({ content }) => JSON.parse(content));
   if (script?.[seen.length]) {
     const [name, args] = script[seen.length];
     assert.ok(tools.some(({ function: definition }) => definition.name === name));
+    assert.ok(tools.length <= 19);
+    if (name === 'book_clip' && args.action === 'create') assert.ok(messages.at(-1).content[1].image_url.url);
     if (name === 'number_outline_titles_from_ocr') {
       assert.match(messages[0].content, /use align_outline_pages_from_ocr only when asked to find destinations in saved OCR/);
       assert.match(messages[0].content, /look up its key in book\.outline and pass rootKey/);
@@ -127,7 +145,7 @@ const upstream = createServer(async (req, res) => {
   if (Array.isArray(user)) imageParts = user;
   const reply = Array.isArray(user) ? 'Image received by fixture model.' : question === 'Show a bookstore link'
     ? '[YES24 fixture](https://www.yes24.com/product/goods/12345)' : `Fixture reply for ${question}.`;
-  const title = messages[0].content.includes('Start with exactly one line') ? 'TITLE: Fixture tools\n' : '';
+  const title = system.includes('Start with exactly one line') ? 'TITLE: Fixture tools\n' : '';
   res.end(emit({ content: title + reply }, 'stop') + 'data: [DONE]\n\n');
 });
 upstream.listen(0, '0.0.0.0');
@@ -138,7 +156,7 @@ let traceContext;
 try {
   assert.deepEqual(await api('/api/settings/ai-servers'), []);
   const { id } = await api('/api/settings/ai-servers', 'POST', { name: 'Book Bot tools fixture',
-    url: `http://host.docker.internal:${upstream.address().port}/v1`, models: { llm: 'qwen36-35b' }, botContextTokens: 32_768 }, 201);
+    url: `http://host.docker.internal:${upstream.address().port}/v1`, models: { llm: 'qwen36-35b' }, botContextTokens: 16_384 }, 201);
   serverId = id;
   const ask = async (question, extra = {}, status = 200) => {
     const turnId = randomUUID();
@@ -194,8 +212,37 @@ try {
   assert.ok(index.entries.some(e => e.term === 'Alpha revised' && e.pages.join() === '4,7'));
   assert.ok(!index.entries.some(e => e.term === 'Alpha'));
   const rendered = await ask('Read a page image');
-  assert.deepEqual([pageImage.format, pageImage.width, pageImage.height], ['jpeg', 1920, 2560]);
+  assert.deepEqual([pageImage.format, pageImage.width, pageImage.height], ['jpeg', 960, 1280]);
   assert.doesNotMatch(JSON.stringify(rendered), /base64/);
+  const createdClip = await ask('Clip the image with a note and border');
+  assert.equal(createdClip.turn.edit.applied, true);
+  const clipRecord = (await api(bookmarksRoute)).find(({ id }) => id === createdClip.turnId);
+  assert.deepEqual(clipRecord.rect, { x: 37.5, y: 50, width: 150, height: 100 });
+  assert.equal(clipRecord.borderColor, '#123abc');
+  assert.equal(clipRecord.comment, 'Clip created by Bot');
+  const cropResponse = await fetch(origin + clipRecord.imageUrl);
+  assert.equal(cropResponse.status, 200);
+  const crop = await sharp(Buffer.from(await cropResponse.arrayBuffer())).metadata();
+  assert.deepEqual([crop.format, crop.width, crop.height], ['jpeg', 960, 640]);
+  await apply(createdClip.turnId);
+  assert.equal((await api(bookmarksRoute)).filter(({ id }) => id === createdClip.turnId).length, 1);
+  const operationId = randomUUID();
+  const imageBase64 = (await sharp({ create: { width: 32, height: 24, channels: 3, background: '#224466' } }).webp().toBuffer()).toString('base64');
+  const clipInput = { operationId, pageIndex: 1, rect: clipRecord.rect, borderColor: '#224466', imageMimeType: 'image/webp', imageBase64 };
+  const directClip = await api(bookmarksRoute, 'POST', clipInput, 201);
+  const readClipAsset = async () => Buffer.from(await (await fetch(origin + directClip.imageUrl)).arrayBuffer());
+  const originalAsset = await readClipAsset();
+  assert.equal((await api(bookmarksRoute, 'POST', clipInput, 201)).id, directClip.id);
+  await api(bookmarksRoute, 'POST', { ...clipInput, borderColor: '#aa4455' }, 409);
+  assert.deepEqual(await readClipAsset(), originalAsset);
+  await api(`/api/bookmarks/${directClip.id}`, 'DELETE', undefined, 204);
+  await api(bookmarksRoute, 'POST', clipInput, 409);
+  const translated = await ask('Translate and store page 2');
+  assert.equal(translated.turn.edit.applied, true);
+  assert.equal((await api(translationRoute)).translation.markdown, '번역 검증 문장');
+  await ask('Read page 2 translation');
+  assert.equal(results.get('Read page 2 translation')[0].text, '번역 검증 문장');
+  assert.equal(translationCalls, 1);
   assert.equal((await ask('Prepare an invalid comment')).turn.edit, undefined);
   await ask('Malformed PNG', { images: [{ name: 'bad.png', mimeType: 'image/png', base64: 'YWJj' }] }, 400);
 
@@ -208,6 +255,9 @@ try {
   await page.goto(`${origin}/viewer/Scan/Parallel.pdf?engine=legacy&page=2`);
   await page.getByTestId('viewer-page-indicator').getByText('/ 40', { exact: true }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: '페이지 번호' }).inputValue(), '2');
+  await page.getByTestId('page-translation-open').click();
+  await page.getByText('번역 검증 문장', { exact: true }).waitFor();
+  await page.screenshot({ path: path.join(output, 'translation-saved.png') });
   await page.getByRole('button', { name: 'Bot', exact: true }).click();
   const bot = page.getByRole('dialog', { name: 'Bot' });
   const question = bot.getByRole('textbox', { name: '질문' });
@@ -226,6 +276,11 @@ try {
   assert.equal(after.total, before.total + 1);
   assert.equal(after.comments[0].id, pendingComment.id);
   assert.equal(after.comments[0].body, 'Comment written by the fixture Bot');
+  assert.equal(after.comments[0].images.length, 1);
+  const image = after.comments[0].images[0];
+  const archived = await fetch(`${origin}/api/book-comments/image?${query}&id=${pendingComment.id}&imageId=${image.id}`);
+  assert.equal(archived.status, 200);
+  assert.equal((await sharp(Buffer.from(await archived.arrayBuffer())).metadata()).format, 'webp');
   await page.reload();
   await page.getByRole('button', { name: 'Bot', exact: true }).click();
   await bot.getByRole('status').getByText('적용됨').last().waitFor();
@@ -389,10 +444,13 @@ try {
   await page.screenshot({ path: path.join(output, 'outline-row-removed.png') });
 
   assert.deepEqual(browserErrors, []);
-  console.log(JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
-    applied: ['comment', 'outline', 'index', 'ocr'], outlineRefresh: ['open', 'reopen', 'in-flight load'],
+  const evidence = JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
+    applied: ['clip', 'image comment', 'translation', 'outline', 'index', 'ocr'], outlineRefresh: ['open', 'reopen', 'in-flight load'],
     outlineActions: ['keyed title edit', 'OCR title numbering', 'embedded regeneration', 'pasted text', 'saved OCR text', 'row deletion', 'whole-outline deletion'],
-    staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2));
+    clipReplay: ['same ID and asset', 'changed request rejected', 'deleted clip stays deleted'], translationCalls,
+    staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2);
+  await writeFile(path.join(output, 'result.json'), evidence + '\n');
+  console.log(evidence);
 } finally {
   finishReaderTurn.resolve();
   await traceContext?.tracing.stop({ path: path.join(output, 'outline-refresh-trace.zip') });

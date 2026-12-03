@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const { PDFIT_TEST_ORIGIN: origin, PDFIT_TEST_CONTAINER: container, PDFIT_TEST_PROJECT: project } = process.env;
 assert.ok(origin && new URL(origin).hostname === '127.0.0.1' && new URL(origin).port !== '15203');
-assert.ok(project?.startsWith('pdfit-bot-pages-') && container === project + '-pdfit-1');
+assert.ok(/^pdfit-(?:bot-pages|viewer-bot-audit)-/.test(project ?? '') && container === project + '-pdfit-1');
 const identity = spawnSync('docker', ['inspect', container, '--format', '{{index .Config.Labels "com.docker.compose.project"}}'], { encoding: 'utf8' });
 assert.equal(identity.stdout.trim(), project);
 
@@ -204,10 +204,10 @@ try {
   assert.deepEqual(calls[0].context, { book: opened.context, history: { summary: null, turns: [] } });
   assert.equal(calls[0].messages.length, 2);
   assert.deepEqual(calls[0].tools.map(({ function: fn }) => fn.name), [
-    'search_current_book', 'list_related_books', 'search_library_book', 'get_page_ocr', 'list_book_clips', 'get_book_clip',
-    'get_pdf_info', 'lookup_yes24_book', 'get_book_index', 'add_page_comment', 'edit_book_outline', 'edit_book_index', 'edit_page_ocr', 'align_outline_pages_from_ocr',
+    'search_current_book', 'list_related_books', 'search_library_book',
+    'get_pdf_info', 'lookup_yes24_book', 'get_book_index', 'edit_book_outline', 'edit_book_index', 'align_outline_pages_from_ocr',
     'number_outline_titles_from_ocr', 'delete_book_outline', 'regenerate_book_outline', 'build_book_outline_from_text',
-    'scan_page_ocr', 'read_pdf_page_image', 'import_book_index_from_ocr', 'set_book_index_first_page',
+    'import_book_index_from_ocr', 'set_book_index_first_page', 'pdf_page', 'book_clip', 'book_comment', 'page_translation',
   ]);
   assert.equal(calls[0].tool_choice, 'auto');
   assert.deepEqual(calls[1].context.book, opened.context);
