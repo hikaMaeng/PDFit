@@ -191,6 +191,8 @@ Use **Refresh** in a popup's title bar to read the latest saved data for that bo
 
 Bot, Comments, page OCR, Contents, and Index keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
 
+While a PDF stays open, reopening **Contents** returns to where you last scrolled in its list.
+
 ## Viewer Bot
 
 Choose **Bot** in the viewer toolbar to open a floating chat for the current book. Ask a question or request a summary. The reply can cite the PDF page number and distinguish your comments from the book's text.
