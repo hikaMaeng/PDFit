@@ -5,7 +5,7 @@ import type { BookBotSessionModel } from './sessionModel.js';
 import { BOT } from './resource.js';
 
 const labels = { comment: BOT.EDIT_COMMENT, outline: BOT.EDIT_OUTLINE, index: BOT.EDIT_INDEX, 'index-import': BOT.EDIT_INDEX,
-  ocr: BOT.EDIT_OCR, clip: BOT.EDIT_CLIP, translation: BOT.EDIT_TRANSLATION } as const;
+  ocr: BOT.EDIT_OCR, clip: BOT.EDIT_CLIP, translation: BOT.EDIT_TRANSLATION, operation: BOT.BUTTON } as const;
 
 export function BookBotEditCard({ turn, model, onPage }: {
   turn: BookBotTurn;
@@ -15,8 +15,10 @@ export function BookBotEditCard({ turn, model, onPage }: {
   const { t } = usePdfitI18n();
   if (!turn.edit) return null;
   const { change, applied } = turn.edit;
+  const viewerCommand = !!turn.edit.viewerRevision;
   const error = model.editErrors.get(turn.id);
-  const page = 'page' in change ? change.page : null;
+  const page = 'page' in change ? change.page :
+    change.kind === 'operation' && typeof change.operation.args.page === 'number' ? change.operation.args.page : null;
   return <Paper variant="outlined" sx={{ p: 1.25, width: '94%', boxSizing: 'border-box' }}>
     <Stack spacing={1}>
       <Stack direction="row" justifyContent="space-between" gap={1}>
@@ -30,6 +32,7 @@ export function BookBotEditCard({ turn, model, onPage }: {
           {change.comment || change.borderColor}
         </Box>}
         {change.kind === 'translation' && change.markdown}
+        {change.kind === 'operation' && <>{change.operation.domain} · {change.operation.action}</>}
         {change.kind === 'outline' && (change.entries.length ? change.entries.map(({ key, title, depth, page }) =>
           <Box key={key} sx={{ paddingInlineStart: `${Math.min(depth, 6) * 0.75}rem` }}>{title}{page === null ? '' : ` · ${page}`}</Box>) : t(BOT.EMPTY_OUTLINE))}
         {change.kind === 'index' && <>
@@ -46,7 +49,9 @@ export function BookBotEditCard({ turn, model, onPage }: {
         </>}
       </Box>
       {error && <Alert severity="error">{t(error === 'conflict' ? BOT.EDIT_CONFLICT : BOT.EDIT_FAILED)}</Alert>}
-      {applied ? <Typography role="status" variant="body2" color="success.main">{t(BOT.APPLIED)}</Typography> : !turn.edit.savePending ?
+      {applied || (viewerCommand && model.viewerApplied(turn.id)) ? <Typography role="status" variant="body2" color="success.main">{t(BOT.APPLIED)}</Typography> :
+        viewerCommand ? <Button size="small" disabled={model.phase !== 'ready' || model.applyingTurnId !== null}
+          onClick={() => void model.executeViewerTurn(turn)}>{t(error ? 'retry' : BOT.APPLY)}</Button> : !turn.edit.savePending ?
         <Typography role="status" variant="body2" color="text.secondary">{t(BOT.TOOL_PREPARED)}</Typography> :
         <Button size="small" variant="contained" sx={{ alignSelf: 'start' }}
           disabled={model.phase !== 'ready' || model.readingImages || error === 'conflict'} onClick={() => void model.applyEdit(turn)}>

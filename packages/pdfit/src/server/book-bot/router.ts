@@ -18,6 +18,12 @@ import { createBookBotLibraryTools, type BookBotLibraryServices } from './librar
 import { bookBotImageFingerprint, prepareBookBotImages } from './images.js';
 import type { BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
 import type { BookBotEditAsset } from './edits.js';
+import { viewerOperationDefinition } from '../../common/protocol/book-bot/operation.js';
+
+function isViewerCommand(turn: BookBotStoredTurn) {
+  const change = turn.preparedEdit?.change;
+  return change?.kind === 'operation' && viewerOperationDefinition(change.operation.domain, change.operation.action)?.scope === 'viewer';
+}
 
 export interface BookBotOptions {
   store: BookBotStore;
@@ -36,7 +42,10 @@ function publicTurn({ id, question, answer, pageMap, imageNames, preparedEdit, e
     tools: editApplied ? tools?.map(t => t.status === 'prepared' ? { ...t, status: 'done' } : t) : tools,
     parts: pending ? parts?.filter(p => p.kind === 'tool') : editApplied ? parts?.map(p =>
       p.kind === 'tool' && p.status === 'prepared' ? { ...p, status: 'done' } : p) : parts,
-    ...(preparedEdit && { edit: { change: preparedEdit.change, applied: editApplied === true, ...(pending && { savePending: true }) } }) };
+    ...(preparedEdit && { edit: { change: preparedEdit.change, applied: editApplied === true, ...(pending && { savePending: true }),
+      ...(preparedEdit.change.kind === 'operation' &&
+        viewerOperationDefinition(preparedEdit.change.operation.domain, preparedEdit.change.operation.action)?.scope === 'viewer' &&
+        { viewerRevision: preparedEdit.fileRevision }) } }) };
 }
 
 function publicSession({ id, title, createdAt, turns }: BookBotStoredSession): BookBotSession {
@@ -133,6 +142,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       const session = await store.get(book, sessionId.toLowerCase());
       const turn = session?.turns.find((turn) => turn.id === id);
       if (!session || !turn?.preparedEdit) { res.sendStatus(404); return; }
+      if (isViewerCommand(turn)) { res.sendStatus(409); return; }
       if (turn.editApplied) { res.sendStatus(204); return; }
       const edit = turn.preparedEdit;
       const asset = await editor.materialize?.(book, edit);
@@ -228,7 +238,8 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         return scans.enqueue(targetSession, turnId, page, scanRevision, question);
       } : undefined;
       const libraryTools = options.library && createBookBotLibraryTools({ ...options.library, requestScan }, store, book, source.title, question,
-        source.outline, pageEdits ? fileRevision : undefined, input.embeddedOutline);
+        source.outline, pageEdits ? fileRevision : undefined, input.embeddedOutline,
+        { viewer: input.viewer, selectedText: input.selectedText, images });
       if (wantsStream && !res.destroyed) stream = openEventStream(res, BOOK_BOT_STREAM_TYPE);
       reportProgress?.({ phase: 'preparing' });
       const tools: BookBotToolActivity[] = [];
@@ -259,13 +270,14 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       const turn: BookBotStoredTurn = { id: turnId, question, answer: result.answer, imageNames: images?.length ? images.map(({ name }) => name) : undefined,
         imageFingerprint, preparedEdit: libraryTools?.preparedEdit, autoApply: libraryTools?.preparedEdit ? true : undefined,
         tools: tools.length ? tools : undefined, parts: result.parts };
+      if (isViewerCommand(turn)) turn.autoApply = undefined;
       const asset = turn.preparedEdit && await options.library?.edits?.materialize?.(book, turn.preparedEdit);
       const save = async () => {
         const session = await store.saveTurn(book, targetSession, revision,
           { ...turn, outlineKeys: result.outlineKeys, addedPages: result.addedPages }, result.title, result.historySummary);
         if (!session) return null;
         try {
-          if (turn.preparedEdit) {
+          if (turn.preparedEdit && turn.autoApply) {
             const saved = session.turns.find(t => t.id === turnId)!;
             await applySaved(book, session, saved, asset);
             turn.editApplied = saved.editApplied;

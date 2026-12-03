@@ -28,6 +28,7 @@ import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageTranslationModel } from '../model/page-translation/index.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, parseTranslationChange } from '../../common/protocol/page-translation/index.js';
 import { handlePageOcrChange, pageOcrModel, refreshPageOcr } from '../model/pageOcr.js';
+import { refreshExistingOcrScan } from '../model/ocrScanModel.js';
 import { parseClipOcrChange, parsePageOcrChange } from '../../common/protocol/ocr/change.js';
 import { addSampleToLibrary, getSampleLibraryStatus } from '../api/samples.js';
 import BookMetadataDialog from '../components/BookMetadataDialog.js';
@@ -244,6 +245,9 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
           notifyBookContentChange(target, 'comments');
           bookCommentCountModel.invalidate(target);
         }
+        if (change.kind === 'annotation') notifyBookContentChange(target, 'annotation');
+        if (change.kind === 'index') notifyBookContentChange(target, 'index');
+        if (change.kind === 'scan') refreshExistingOcrScan(target);
       } catch { /* Ignore invalid event data. */ }
     });
     events.addEventListener('message', (message: MessageEvent<string>) => {
@@ -497,6 +501,23 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     book: scanBook,
     openBotSession: bot ? (id: string) => bot.model.openSession(pdfUrl, id) : undefined,
   } : null, [bot, contentSearch, pdfUrl, scanBook]);
+  const botViewer = useMemo(() => bot && ({
+    model: bot.model, folder: folderName, filename: fileName,
+    openPanel(panel: string, page: number, pageCount: number) {
+      if (panel === 'ocr') { pageOcrModel.open(folderName, fileName, page, pageCount, revision); return true; }
+      if (panel === 'translation' && pageTranslationEnabled) {
+        pageTranslationModel.open(commentsBook, page, pageCount, revision);
+        return true;
+      }
+      if (panel === 'comments') {
+        viewerBookCommentsModel.open(commentsBook, page, undefined, revision);
+        setOpenCommentsKey(commentsBookKey);
+        return true;
+      }
+      if (panel === 'export') { setExportOpen(true); return true; }
+      return false;
+    },
+  }), [bot, folderName, fileName, revision, pageTranslationEnabled, commentsBook, commentsBookKey]);
   const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number, currentPage: number) => <>
     {commentsOpen && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />}
     {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} currentPage={currentPage} onPage={onPage} />}
@@ -637,6 +658,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             loadSource={loadSource}
             documentId={documentUrl}
             pageEdit={pageEdit}
+            botViewer={botViewer ?? undefined}
             initialPage={initialPage ?? savedState?.page ?? null}
             initialScale={initialViewerScale}
             initialFitMode={initialViewerFitMode}

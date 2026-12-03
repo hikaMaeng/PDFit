@@ -6,6 +6,7 @@ export const BOOK_BOT_TOOL_NAMES = [
   'get_pdf_info', 'lookup_yes24_book', 'get_book_index', 'add_page_comment', 'edit_book_outline', 'edit_book_index', 'edit_page_ocr', 'align_outline_pages_from_ocr',
   'number_outline_titles_from_ocr', 'regenerate_book_outline', 'build_book_outline_from_text', 'delete_book_outline',
   'pdf_page', 'book_clip', 'book_comment', 'page_translation',
+  'book_annotation', 'book_details', 'viewer', 'pdf_document', 'book_index',
 ] as const;
 export const BOOK_BOT_TOOL_LIMIT = 6;
 export type BookBotToolName = typeof BOOK_BOT_TOOL_NAMES[number] | 'unknown';

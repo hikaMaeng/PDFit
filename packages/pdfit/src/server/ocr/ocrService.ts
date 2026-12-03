@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DEFAULT_TASK_PRIORITY, INTERACTIVE_TASK_PRIORITY, type TaskEnvelope, type TaskOutcome } from '../tasks/taskProtocol.js';
 import type { PeriodicTaskDefinition, PlannedTask, TaskSubmitOutcome } from '../tasks/taskScheduler.js';
 import type { BookmarkOcr, BookmarkRecord } from '../../common/protocol/bookmarks/index.js';
-import type { PageTextRect, PageTextTaskPayload, PageTextWorkerResult, PdfInspection } from './pdfPageTextTask.worker.js';
+import type { PageTextRect, PageTextTaskPayload, PageTextTaskResult, PageTextWorkerResult, PdfInspection } from './pdfPageTextTask.worker.js';
 import { meaningfulLength } from './pdfPageTextTask.worker.js';
 import { createVisionBackoff, recognizeImageText, visionOcrConcurrency, type VisionImageType, type VisionOcrServer } from './visionOcr.js';
 import { AI_MODEL_PRIORITY } from '../services/aiModelRequest.js';
@@ -115,6 +115,7 @@ export interface OcrService {
     jpegBase64: string; width: number; height: number; pageWidth: number; pageHeight: number;
   }>;
   pdfPageCount(folder: string, filename: string): Promise<number>;
+  readPdfPageText(folder: string, filename: string, pageIndex: number, region?: PageTextTaskPayload['rect']): Promise<PageTextTaskResult>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
   /** Text of one page: cache, then text layer, then the vision model on a rendering. */
   recognizePage(folder: string, filename: string, pageIndex: number, onProgress?: (phase: AiModelProgress) => void,
@@ -542,6 +543,15 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       await assertCurrent(document);
       if (!('image' in result) || !result.image) throw new Error('Missing PDF page image');
       return { ...result.image, pageWidth: result.pageWidth, pageHeight: result.pageHeight };
+    },
+    async readPdfPageText(folder, filename, pageIndex, region) {
+      const document = await resolveDocument(folder, filename);
+      const result = await runPageText(JSON.stringify(['pdf-text', folder, filename, document.cacheStamp, pageIndex, region]), {
+        sourcePath: document.sourcePath, folder, filename, pageIndex, normalizedRect: region,
+      }, INTERACTIVE_PRIORITY);
+      await assertCurrent(document);
+      if (!('text' in result)) throw new Error('Missing PDF page text');
+      return result;
     },
     async pdfPageCount(folder, filename) {
       const document = await resolveDocument(folder, filename);

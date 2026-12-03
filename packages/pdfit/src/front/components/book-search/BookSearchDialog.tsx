@@ -18,17 +18,21 @@ type Props = {
   navigate: (page: number) => void;
   openOutline: () => void;
   openBotSession?: (id: string) => boolean;
+  initialQuery?: string;
+  initialScope?: SearchTab;
+  initialHit?: SearchHit;
 };
 
-export default function BookSearchDialog({ id, book, pageCount, close, navigate, openOutline, openBotSession }: Props) {
+export default function BookSearchDialog({ id, book, pageCount, close, navigate, openOutline, openBotSession, initialQuery = '', initialScope = 'outline', initialHit }: Props) {
   const { t } = usePdfitI18n();
   const titleId = useId();
-  const [tab, setTab] = useState<SearchTab>('outline');
-  const [input, setInput] = useState('');
-  const [query, setQuery] = useState('');
+  const [tab, setTab] = useState<SearchTab>(initialScope);
+  const [input, setInput] = useState(initialQuery);
+  const [query, setQuery] = useState(initialQuery.trim());
   const [composing, setComposing] = useState(false);
   const composingRef = useRef(false);
   const [preview, setPreview] = useState<SearchHit | null>(null);
+  const initialHitOpened = useRef(false);
   const [botBusy, setBotBusy] = useState(false);
   const [searching, setSearching] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -54,6 +58,12 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
       else if (hit.scope === 'outline') openOutline();
     }
   };
+
+  useEffect(() => {
+    if (!initialHit || initialHitOpened.current) return;
+    initialHitOpened.current = true;
+    select(initialHit);
+  });
 
   return <>
     <Dialog open fullWidth maxWidth="sm" onClose={close} aria-labelledby={titleId} PaperProps={{ id,

@@ -4,6 +4,7 @@ export interface OcrScanJob {
   id: string;
   status: 'running' | 'cancelling' | 'stopping' | 'completed' | 'cancelled' | 'failed';
   startPage: number;
+  endPage?: number;
   pageCount: number | null;
   activePages: number[];
   scanQueue?: { nextPage: number | null; retryPages: number[] };

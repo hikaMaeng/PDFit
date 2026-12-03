@@ -3,7 +3,7 @@ import { pdfitMetadataScope } from '../cache/metadataCache.js';
 import { notifyWindowSyncMessage, publishWindowSyncMessage, subscribeWindowSyncMessage } from './windowSync.js';
 
 const topic = 'book-content.changed';
-const kinds = ['outline', 'index', 'comments', 'page-ocr', 'bot-session', 'clip-ocr', 'clip-memo'] as const;
+const kinds = ['outline', 'index', 'comments', 'page-ocr', 'bot-session', 'clip-ocr', 'clip-memo', 'annotation'] as const;
 export type BookContentChangeKind = typeof kinds[number];
 type Change = { scope: string; book: CommentBook; kind: BookContentChangeKind; origin?: string };
 

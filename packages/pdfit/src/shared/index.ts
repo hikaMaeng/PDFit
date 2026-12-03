@@ -72,6 +72,7 @@ export interface BookTitleSearchResult {
 export interface PageTranslationStore {
   get(page: TranslationPage): Promise<TranslationPageResponse | null>;
   setLanguage(book: TranslationBook, change: TranslationLanguageChange): Promise<TranslationLanguages | null>;
+  setLanguages?(book: TranslationBook, languages: TranslationLanguages, previous?: TranslationLanguages): Promise<TranslationLanguages | null>;
   save(page: TranslationPage, translation: SavedTranslation): Promise<boolean>;
 }
 
@@ -162,8 +163,8 @@ export interface MetadataStore {
   listAllBookmarks(): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord[]>;
   listBookmarks(folder: string, filename: string, driveFileId?: string): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord[]>;
   createBookmark(folder: string, filename: string, bookmark: import('../common/protocol/bookmarks/index.js').CreateBookmarkRequest, driveFileId?: string): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord>;
-  updateBookmark(id: string, update: import('../common/protocol/bookmarks/index.js').UpdateBookmarkRequest): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord | null>;
-  deleteBookmark(id: string): Promise<void | import('../common/protocol/bookmarks/index.js').BookClipCount>;
+  updateBookmark(id: string, update: import('../common/protocol/bookmarks/index.js').UpdateBookmarkRequest, expectedUpdatedAt?: string): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord | null>;
+  deleteBookmark(id: string, expectedUpdatedAt?: string): Promise<void | import('../common/protocol/bookmarks/index.js').BookClipCount>;
   /** Clip OCR (local runtime). Optional: a store without them keeps clips without text. */
   getBookmark?(id: string): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord | null>;
   listBookmarksWithOcrStatus?(status: import('../common/protocol/bookmarks/index.js').BookmarkOcr['status'], limit: number): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord[]>;
@@ -171,8 +172,8 @@ export interface MetadataStore {
   listAnnotations(documentId: string): Promise<import('../common/protocol/annotations/index.js').Annotation[]>;
   annotationDocumentId?(id: string): Promise<string | null>;
   createAnnotation(annotation: import('../common/protocol/annotations/index.js').CreateAnnotationRequest): Promise<import('../common/protocol/annotations/index.js').Annotation>;
-  updateAnnotation(id: string, update: import('../common/protocol/annotations/index.js').UpdateAnnotationRequest): Promise<import('../common/protocol/annotations/index.js').Annotation | null>;
-  deleteAnnotation(id: string): Promise<void>;
+  updateAnnotation(id: string, update: import('../common/protocol/annotations/index.js').UpdateAnnotationRequest, expectedUpdatedAt?: string): Promise<import('../common/protocol/annotations/index.js').Annotation | null>;
+  deleteAnnotation(id: string, expectedUpdatedAt?: string): Promise<void | boolean>;
 }
 
 export { parseBookIndex, type BookIndexStore } from '../common/protocol/book-index/index.js';

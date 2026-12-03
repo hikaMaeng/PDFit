@@ -1,4 +1,4 @@
-import { useContext, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Box, ButtonBase, IconButton, Popover, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, type IconButtonProps } from '@mui/material';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
@@ -31,6 +31,10 @@ import { COMMENT } from '../book-comments/resource.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { ViewerIndexBookContext } from '../book-index/context.js';
+import type { BookBotModel } from '../book-bot/model.js';
+import type { SearchTab } from '../book-search/resource.js';
+import type { SearchHit } from '../book-search/BookSearchResults.js';
+import { searchApi } from '../../api/search.js';
 import { BookIndexPopup } from '../book-index/BookIndexPopup.js';
 import { RSC as IndexRsc } from '../book-index/resource.js';
 import { getBookIndexModel } from '../../model/book-index/model.js';
@@ -57,6 +61,7 @@ type Props = {
   documentActions?: ReactNode;
   pageOcrAction?: ReactNode;
   scanBook?: OcrScanBook;
+  botModel?: BookBotModel;
   outlineOpen: boolean;
   outlineDisabled: boolean;
   outlineId: string;
@@ -176,13 +181,18 @@ function ViewerBackgroundControl() {
   </>;
 }
 
-function BookIndexControl({ book, bookKey, pageCount, onSubmitPage }: {
-  book: IndexBook & { pageRevision?: string | null }; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage'];
+function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel }: {
+  book: IndexBook & { pageRevision?: string | null }; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage']; botModel?: BookBotModel;
 }) {
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const id = useId();
+  useEffect(() => botModel?.registerPanel('index', () => {
+    if (!pageCount) return false;
+    setOpen(true);
+    return true;
+  }), [botModel, pageCount]);
   const close = () => {
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
@@ -200,20 +210,41 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage }: {
   </>;
 }
 
-function BookSearchControl({ search, pageCount, navigate, openOutline }: {
+function BookSearchControl({ search, pageCount, navigate, openOutline, botModel }: {
   search: NonNullable<React.ContextType<typeof ViewerBookSearchContext>>;
   pageCount: number;
   navigate: (page: number) => void;
   openOutline: () => void;
+  botModel?: BookBotModel;
 }) {
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
+  const [seed, setSeed] = useState<{ version: number; query?: string; scope?: SearchTab; hit?: SearchHit }>({ version: 0 });
   const id = useId();
+  useEffect(() => botModel?.registerPanel('search', async (args) => {
+    if (!pageCount || args.scope === 'bot-session' && !search.openBotSession) return false;
+    const query = args.query as string | undefined;
+    const scope = args.scope as SearchTab | undefined ?? 'outline';
+    let hit: SearchHit | undefined;
+    if (args.resultId && query) {
+      const signal = AbortSignal.timeout(10_000);
+      if (scope === 'semantic') hit = (await searchApi.bookSemantic(search.book, query, signal)).hits.find(row => row.id === args.resultId);
+      else {
+        const row = (await searchApi.bookContent(search.book, scope, query, signal)).hits.find(row => row.id === args.resultId);
+        if (row) hit = { ...row, scope };
+      }
+      if (!hit || hit.page !== null && (hit.page < 1 || hit.page > pageCount)) return false;
+      if (hit.scope === 'bot-session') return search.openBotSession?.(hit.id) ?? false;
+    }
+    setSeed(previous => ({ version: previous.version + 1, query, scope, hit }));
+    setOpen(true);
+    return true;
+  }), [botModel, pageCount, search.book, search.openBotSession]);
   return <>
     <ToolbarButton icon={<SearchIcon />} caption={labels.search} label={t(BOOK_SEARCH.title)}
       data-testid="viewer-search-open" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
-      disabled={!pageCount} onClick={() => setOpen(true)} />
-    {open && <BookSearchDialog id={id} {...search} pageCount={pageCount} close={() => setOpen(false)}
+      disabled={!pageCount} onClick={() => { setSeed(previous => ({ version: previous.version + 1 })); setOpen(true); }} />
+    {open && <BookSearchDialog key={seed.version} id={id} {...search} initialQuery={seed.query} initialScope={seed.scope} initialHit={seed.hit} pageCount={pageCount} close={() => setOpen(false)}
       navigate={navigate} openOutline={openOutline} />}
   </>;
 }
@@ -275,13 +306,13 @@ export function ViewerToolbar(props: Props) {
         {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} />}
     </Box>}
     <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
-      {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount}
+      {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount} botModel={props.botModel}
         navigate={props.onNavigateToPage} openOutline={props.onOpenOutline} />}
       <ToolbarButton icon={<TocIcon />} caption={labels.contents} label={t('tableOfContents')}
         id={`${props.outlineId}-trigger`} data-testid="viewer-outline-open" aria-haspopup="dialog"
         aria-expanded={props.outlineOpen} aria-controls={props.outlineOpen ? props.outlineId : undefined}
         onClick={props.onOpenOutline} disabled={props.outlineDisabled} color={props.outlineOpen ? 'primary' : 'default'} />
-      {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)}
+      {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)} botModel={props.botModel}
         pageCount={props.pageCount} onSubmitPage={props.onSubmitPage} />}
       <ToolbarButton icon={<NavigateBeforeIcon />} caption={labels.previous} label={t('previousPage')} tooltip={`${t('previousPage')} (←/PageUp)`} onClick={props.onPrevious} disabled={props.previousDisabled} />
       <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>

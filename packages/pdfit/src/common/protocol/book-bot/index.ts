@@ -80,6 +80,19 @@ export interface BookBotQuestion {
   embeddedOutline?: BookOutlineEntry[];
   images?: BookBotImage[];
   currentPage?: number;
+  viewer?: Record<string, string | number | boolean>;
+  selectedText?: string;
+}
+
+function parseViewer(value: unknown): BookBotQuestion['viewer'] | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const keys = new Set(['page', 'pageCount', 'zoom', 'fit', 'layout', 'continuous', 'coverAlone', 'deskew', 'background',
+    'invert', 'brightness', 'contrast', 'saturation', 'grayscale', 'sepia', 'gamma', 'canvas', 'tool', 'canUndo', 'canRedo']);
+  const entries = Object.entries(value);
+  if (entries.some(([key, item]) => !keys.has(key) ||
+    !(typeof item === 'number' && Number.isFinite(item) || typeof item === 'boolean' ||
+      typeof item === 'string' && item.length <= 50 && !item.includes('\0')))) return null;
+  return Object.fromEntries(entries);
 }
 
 export function isBookBotImageType(value: unknown): value is BookBotImage['mimeType'] {
@@ -112,17 +125,19 @@ export function parseBookBotBook(value: unknown): BookBotBook | null {
 
 export function parseBookBotQuestion(value: unknown): BookBotQuestion | null {
   if (!value || typeof value !== 'object') return null;
-  const { sessionId, turnId, revision, question, embeddedOutline, images, currentPage } = value as Record<string, unknown>;
+  const { sessionId, turnId, revision, question, embeddedOutline, images, currentPage, viewer, selectedText } = value as Record<string, unknown>;
   if (sessionId !== null && (typeof sessionId !== 'string' || !BOOK_BOT_ID.test(sessionId))) return null;
   if (typeof turnId !== 'string' || !BOOK_BOT_ID.test(turnId) || typeof revision !== 'number' ||
     !Number.isSafeInteger(revision) || revision < 0 || (sessionId === null && revision !== 0) ||
     typeof question !== 'string' || question.length > BOOK_BOT_QUESTION_LIMIT || question.includes('\0')) return null;
   const outline = embeddedOutline === undefined ? undefined : parseBookOutlineEntries(embeddedOutline);
   const attachments = images === undefined ? undefined : parseImages(images);
-  if (outline === null || attachments === null || (!question.trim() && !attachments?.length) ||
+  const state = viewer === undefined ? undefined : parseViewer(viewer);
+  if (outline === null || attachments === null || state === null || (!question.trim() && !attachments?.length) ||
+    (selectedText !== undefined && (typeof selectedText !== 'string' || selectedText.length > 32_000 || selectedText.includes('\0'))) ||
     (currentPage !== undefined && (typeof currentPage !== 'number' || !Number.isSafeInteger(currentPage) || currentPage < 1 || currentPage > 2_147_483_647))) return null;
   return { sessionId: sessionId?.toLowerCase() ?? null, turnId: turnId.toLowerCase(), revision, question: question.trim(),
-    embeddedOutline: outline, images: attachments, currentPage };
+    embeddedOutline: outline, images: attachments, currentPage, viewer: state, selectedText };
 }
 
 function parseSummary(value: unknown): BookBotSessionSummary | null {
@@ -146,6 +161,7 @@ function parseTurn(value: unknown): BookBotTurn | null {
       ...(scanNotice && typeof scanNotice === 'object' && 'page' in scanNotice && typeof scanNotice.page === 'number' &&
         'ok' in scanNotice && typeof scanNotice.ok === 'boolean' ? { scanNotice: { page: scanNotice.page, ok: scanNotice.ok } } : {}),
       ...(card && typeof edit === 'object' && edit !== null && { edit: { change: card, applied: 'applied' in edit && edit.applied === true,
+        ...('viewerRevision' in edit && typeof edit.viewerRevision === 'string' && /^[\w-]{1,200}$/.test(edit.viewerRevision) && { viewerRevision: edit.viewerRevision }),
         ...('savePending' in edit && edit.savePending === true && { savePending: true }) } }),
       ...(activity.length > 0 && { tools: activity }),
       ...(transcript.length > 0 && transcript.every((part, at) => part !== null &&

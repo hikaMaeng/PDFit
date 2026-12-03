@@ -27,6 +27,7 @@ export interface PageTextTaskPayload {
   outline?: { filename: string } | { rows: OutlineTextRow[] };
   /** Area in PDF points, top-left origin. Omit for the whole page. */
   rect?: PageTextRect;
+  normalizedRect?: PageTextRect;
   /** Render the area when it has no trusted text: target width in pixels (at most 4x the PDF size). */
   render?: { width: number; quality: number; fullPageImage?: true };
 }
@@ -176,18 +177,21 @@ export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
       const page = await document.getPage(payload.pageIndex + 1);
       const viewport = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
-      const rect = payload.rect;
+      const region = payload.normalizedRect;
+      const rect = region ? { x: viewport.width * region.x, y: viewport.height * region.y,
+        width: viewport.width * region.width, height: viewport.height * region.height } : payload.rect;
       const positioned: PositionedItem[] = [];
       let itemCount = 0;
       for (const raw of content.items) {
         if (!('str' in raw)) continue;
         itemCount += 1;
-        const [, , c, d, e, f] = api.Util.transform(viewport.transform, raw.transform) as number[];
+        const [a, b, c, d, e, f] = api.Util.transform(viewport.transform, raw.transform) as number[];
         const height = Math.hypot(c, d) || raw.height || 1;
         const item: PositionedItem = { str: raw.str, x: e, baseline: f, top: f - height, width: raw.width, height, hasEOL: raw.hasEOL };
         if (rect) {
-          const centreX = item.x + item.width / 2;
-          const centreY = item.top + item.height / 2;
+          const baselineLength = Math.hypot(a, b) || 1;
+          const centreX = e + a / baselineLength * item.width / 2 + c / 2;
+          const centreY = f + b / baselineLength * item.width / 2 + d / 2;
           if (centreX < rect.x || centreX > rect.x + rect.width || centreY < rect.y || centreY > rect.y + rect.height) continue;
         }
         positioned.push(item);

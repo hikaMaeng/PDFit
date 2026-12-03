@@ -49,6 +49,7 @@ import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { pageRevisionMetadata } from '../pdf-page-edit/metadata.js';
 import { localPdfStat } from '../pdf-page-edit/localFile.js';
 import { createBookBotEdits } from '../book-bot/edits.js';
+import { createBookBotOperations } from '../book-bot/operations.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, PAGE_TRANSLATION_PATH } from '../../common/protocol/page-translation/index.js';
 import { createPageTranslationRouter, type PageTranslationOptions } from '../page-translation/router.js';
 import { createPageTranslationService } from '../page-translation/service.js';
@@ -240,6 +241,26 @@ export function createPdfitCommonRouterAssembly(options: {
   };
   const translation = ocr && translationStore && translationOptions
     ? createPageTranslationService(translationStore, ocr, translationOptions) : undefined;
+  const botContentChanged = (book: import('../../common/protocol/book-bot/index.js').BookBotBook, kind: string) => {
+    watcher.bus.emit('bot-content.changed', { ...book, kind });
+    if (kind === 'tags') watcher.bus.emit('change', 'tags-changed');
+    if (kind === 'favorite') watcher.bus.emit('change', 'favorites-changed');
+  };
+  const operations = ocr && options.bookBot ? createBookBotOperations(options.metadataStore, ocr, translation, async (clip) => {
+    const prefix = '/api/bookmark-assets/';
+    if (!clip.imageUrl.startsWith(prefix)) throw new Error('Invalid clip asset');
+    const relative = decodeURIComponent(clip.imageUrl.slice(prefix.length));
+    const locate = (root: string) => {
+      const asset = path.resolve(root, relative);
+      if (!asset.startsWith(root + path.sep)) throw new Error('Invalid clip asset');
+      return asset;
+    };
+    try { return await fs.promises.readFile(locate(bookmarkAssetRoot)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return fs.promises.readFile(locate(legacyBookmarkAssetRoot));
+    }
+  }, botContentChanged, !!covers) : undefined;
 
   return {
     filesystem,
@@ -288,8 +309,8 @@ export function createPdfitCommonRouterAssembly(options: {
           getClip: options.metadataStore.getBookmark?.bind(options.metadataStore),
           index: options.metadataStore.bookIndex,
           translation,
-          edits: createBookBotEdits(options.metadataStore, ocr, translation,
-            (book, kind) => watcher.bus.emit('bot-content.changed', { ...book, kind })),
+          operations,
+          edits: createBookBotEdits(options.metadataStore, ocr, translation, botContentChanged, operations),
           lookupYes24: createYes24PublicBookLookup(),
           getPdfFile: async ({ folder, filename }) => {
             const file = filesystem.getFilePath(folder, filename);

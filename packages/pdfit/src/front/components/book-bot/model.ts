@@ -10,6 +10,8 @@ import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import { publishBookCommentChange } from '../book-comments/countModel.js';
 import { BookBotSessionModel } from './sessionModel.js';
+import type { BookBotViewerPort, ViewerCommandInput, ViewerPanelRequest } from './viewerCommands.js';
+import type { ViewerOperation } from '../../../common/protocol/book-bot/operation.js';
 
 export class BookBotModel {
   private readonly listeners = new Set<() => void>();
@@ -25,6 +27,9 @@ export class BookBotModel {
   private outline: Promise<BookOutlineEntry[] | undefined> | null = null;
   private storedOutline: ReturnType<typeof outlinesApi.getStored> | null = null;
   private documentUrl = '';
+  private viewerPort: BookBotViewerPort | null = null;
+  private viewerBusy = false;
+  private readonly panels = new Map<string, (args: ViewerPanelRequest) => boolean | Promise<boolean>>();
   readonly popupBookKey: string;
 
   open = false;
@@ -52,6 +57,27 @@ export class BookBotModel {
   }
 
   sessionChanged() { this.emit(); }
+
+  connectViewer(port: BookBotViewerPort) {
+    this.viewerPort = port;
+    return () => { if (this.viewerPort === port) this.viewerPort = null; };
+  }
+
+  snapshotViewer() { return this.viewerPort?.snapshot(); }
+
+  async executeViewer(operation: ViewerOperation, input: ViewerCommandInput) {
+    if (!this.viewerPort || this.viewerBusy) return false;
+    this.viewerBusy = true;
+    try { return await this.viewerPort.execute(operation, input); }
+    finally { this.viewerBusy = false; }
+  }
+
+  registerPanel(panel: string, open: (args: ViewerPanelRequest) => boolean | Promise<boolean>) {
+    this.panels.set(panel, open);
+    return () => { if (this.panels.get(panel) === open) this.panels.delete(panel); };
+  }
+
+  openPanel(panel: string, args: ViewerPanelRequest) { return this.panels.get(panel)?.(args) ?? false; }
 
   url(path: string, id?: string) {
     const query = new URLSearchParams(this.bookQuery);
@@ -87,6 +113,16 @@ export class BookBotModel {
     this.refreshDocument(documentUrl);
     void this.loadSession(id);
     return true;
+  }
+
+  async runConversationCommand(documentUrl: string, action: 'chat' | 'chat_history' | 'new', id?: string) {
+    if (this.loading || (action === 'chat' && !id)) return false;
+    this.open = true;
+    this.refreshDocument(documentUrl);
+    if (action === 'chat_history') await this.loadHistory();
+    else if (action === 'new') await this.newSession();
+    else await this.loadSession(id!);
+    return !this.loadError;
   }
 
   showChat() {

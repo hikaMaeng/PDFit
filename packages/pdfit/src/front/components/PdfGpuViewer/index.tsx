@@ -24,7 +24,7 @@ import { interpolatePdfGpuDisplayProgress } from './loadingProgress.js';
 import { PdfLoadingProgress } from '../PdfLoadingProgress.js';
 import { usePdfAnnotations } from './usePdfAnnotations.js';
 import { ViewerToolbarFrame, type RenderViewerDocumentActions } from '../ViewerToolbar/index.js';
-import { viewerBackgroundPreference } from '../../model/viewerBackgroundPreference.js';
+import { viewerBackgroundPalette, viewerBackgroundPreference } from '../../model/viewerBackgroundPreference.js';
 import { RSC } from './resource.js';
 import PdfOutlineDialog from '../PdfViewer/PdfOutlineDialog.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
@@ -44,13 +44,18 @@ import { useViewerSnapshot } from './viewportUpdates.js';
 import { PageTextModel } from '../../viewer/text-selection/pageTextModel.js';
 import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
 import type { DocumentLoadSource } from '../../viewer/documentLoadSource.js';
-import { activePdfTextSelection } from '../../viewer/text-selection/selectionDom.js';
+import { activePdfTextSelection, selectedPdfText, selectPdfPhrase } from '../../viewer/text-selection/selectionDom.js';
 import { forwardPageModeWheel } from '../viewerWheel.js';
 import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
 import { DEFAULT_VIEWER_ZOOM } from '../PdfViewer/pdfDisplayScale.js';
 import { usePageSwipe } from '../usePageSwipe.js';
 import { PageEditLayer } from '../page-edit/PageEditLayer.js';
 import type { OnPageEditSaved, PageEditModel } from '../page-edit/model.js';
+import type { BookBotModel } from '../book-bot/model.js';
+import { runPdfDocumentCommand, type ViewerPanelRequest } from '../book-bot/viewerCommands.js';
+import type { AnnotationTool } from '../../../common/protocol/annotations/index.js';
+import { subscribeBookContentChanges } from '../../model/bookContentEvents.js';
+import { pageRevisionFromUrl } from '../../api/pageRevision.js';
 import {
   nextSpreadToggleMemory,
   readSpreadCoverPreference,
@@ -68,6 +73,8 @@ type Props = {
   loadSource?: DocumentLoadSource;
   documentId?: string;
   pageEdit?: { model: PageEditModel; onSaved: OnPageEditSaved };
+  botViewer?: { model: BookBotModel; folder: string; filename: string;
+    openPanel(panel: string, page: number, pageCount: number, args: ViewerPanelRequest): boolean };
   initialPage?: number | null;
   initialScale?: number;
   initialFitMode?: 'none' | 'width' | 'height';
@@ -138,6 +145,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   loadSource,
   documentId = url,
   pageEdit,
+  botViewer,
   initialPage,
   initialScale,
   initialFitMode,
@@ -412,6 +420,122 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     controller.scrollToPage(page - 1);
   }, [controller]);
 
+  const previousSelection = useRef('');
+  useEffect(() => {
+    previousSelection.current = '';
+    if (!botViewer) return;
+    const remember = () => {
+      const active = activePdfTextSelection();
+      if (active?.layer instanceof HTMLElement && canvasMove.frameRef.current?.contains(active.layer)) {
+        previousSelection.current = selectedPdfText(active.layer).slice(0, 32_000);
+      }
+    };
+    document.addEventListener('selectionchange', remember);
+    return () => document.removeEventListener('selectionchange', remember);
+  }, [documentId, botViewer?.model, canvasMove.frameRef]);
+
+  useEffect(() => botViewer && subscribeBookContentChanges(botViewer, kind => {
+    if (kind === 'annotation') annotation.refresh();
+  }), [botViewer?.folder, botViewer?.filename, annotation.refresh]);
+
+  useLayoutEffect(() => {
+    if (!botViewer || !controller) return;
+    return botViewer.model.connectViewer({
+      snapshot() {
+        const current = controller.getState();
+        return { selectedText: previousSelection.current || undefined, viewer: {
+          page: current.activePage ?? 1, pageCount: current.pageCount, zoom: Math.round(current.zoom * 100), fit: current.fitMode,
+          layout: current.viewMode === 'spread' ? 'double' : 'single', continuous: current.scrollMode === 'continuous',
+          coverAlone: current.spreadPairing === 'alone', deskew: current.deskew === true,
+          background: viewerBackgroundPreference.getColor(), canvas: canvasMove.model.isEnabled(), tool: annotation.tool,
+          canUndo: annotation.canUndo, canRedo: annotation.canRedo, ...current.colorAdjustments,
+        } };
+      },
+      async execute(operation, input) {
+        const current = controller.getState();
+        if (input.revision !== (pageEdit?.model.getDocumentRevision() ?? pageRevisionFromUrl(url)) ||
+          (current.loadPhase !== 'ready' && current.loadPhase !== 'rendering') || current.pageCount < 1) return false;
+        if (operation.domain === 'pdf_document') return runPdfDocumentCommand(operation, input, {
+          url, documentId, folder: botViewer.folder, filename: botViewer.filename, pageCount: current.pageCount, pageEdit,
+        });
+        const { action, args } = operation;
+        if (action === 'navigate' || action === 'select_text') {
+          const expected = normalizeViewerPage(args.page as number, current.pageCount,
+            viewerModeFromParts(current.scrollMode, current.viewMode), current.spreadPairing);
+          if (action === 'select_text') {
+            canvasMove.model.setEnabled(false);
+            if (annotation.tool !== 'select') annotation.selectTool('select');
+          }
+          previousSelection.current = '';
+          goToPage(args.page as number);
+          for (let attempt = 0; attempt < 40; attempt++) {
+            if (controller.getState().activePage === expected) {
+              if (action === 'navigate') return true;
+              const page = canvasMove.frameRef.current?.querySelector<HTMLElement>(`[data-testid="pdf-selectable-page"][data-page-index="${(args.page as number) - 1}"]`);
+              if (page) {
+                const phrase = (args.text as string).trim();
+                if (!selectPdfPhrase(page, phrase)) return false;
+                previousSelection.current = phrase;
+                return true;
+              }
+            }
+            await new Promise(resolve => window.setTimeout(resolve, 50));
+          }
+          return false;
+        }
+        if (action === 'new_chat') return botViewer.model.runConversationCommand(url, 'new');
+        if (action === 'open') {
+          const panel = args.panel as string;
+          if (panel === 'outline') { openOutline(); return true; }
+          if (panel === 'clips') {
+            if (!annotation.clipPanelOpen) annotation.selectTool('bookmark');
+            return true;
+          }
+          if (panel === 'index' || panel === 'search') return botViewer.model.openPanel(panel, args);
+          if (panel === 'chat_history' || panel === 'chat') return botViewer.model.runConversationCommand(url, panel, args.sessionId as string | undefined);
+          return botViewer.openPanel(panel, args.page as number | undefined ?? current.activePage ?? 1, current.pageCount, args);
+        }
+        if (action === 'undo' && annotation.canUndo) { annotation.undo(); return true; }
+        if (action === 'redo' && annotation.canRedo) { annotation.redo(); return true; }
+        if (action === 'select_tool') {
+          canvasMove.model.setEnabled(false);
+          if (annotation.tool !== args.tool) annotation.selectTool(args.tool as AnnotationTool);
+          return true;
+        }
+        if (action !== 'configure') return false;
+        const background = viewerBackgroundPalette.find(([, color]) => color === (args.background as string | undefined)?.toLowerCase())?.[1];
+        if (args.background !== undefined && !background) return false;
+        if (args.layout) changePageLayout(args.layout as 'single' | 'double');
+        if (typeof args.coverAlone === 'boolean') selectSpreadCover(args.coverAlone ? 'alone' : 'paired');
+        if (typeof args.continuous === 'boolean' && (controller.getState().scrollMode === 'continuous') !== args.continuous) toggleContinuousScroll();
+        if (typeof args.zoom === 'number') controller.setZoom(args.zoom / 100);
+        if (args.zoomStep === 'in') controller.zoomIn();
+        if (args.zoomStep === 'out') controller.zoomOut();
+        if (args.fit === 'width') controller.fitWidth();
+        if (args.fit === 'height') controller.fitHeight();
+        if (args.fit === 'page') controller.fitPage();
+        if (typeof args.deskew === 'boolean') controller.setDeskew(args.deskew);
+        const colors = Object.fromEntries(['invert', 'brightness', 'contrast', 'saturation'].filter(key => key in args).map(key => [key, args[key]]));
+        if (Object.keys(colors).length) onColorAdjustmentsChange(colors);
+        if (background) viewerBackgroundPreference.select(background);
+        if (args.canvas === 'reset') canvasMove.reset();
+        if (args.canvas === 'left' || args.canvas === 'right') canvasMove.align(args.canvas);
+        if (args.canvas === 'enable' || args.canvas === 'disable') {
+          if (args.canvas === 'enable') annotation.selectTool('select');
+          canvasMove.model.setEnabled(args.canvas === 'enable');
+        }
+        const viewport = viewportRef.current;
+        if (viewport && (typeof args.panX === 'number' || typeof args.panY === 'number')) {
+          const position = canvasMove.model.position;
+          position.moveTo(typeof args.panX === 'number' ? args.panX * viewport.clientWidth : position.x,
+            typeof args.panY === 'number' ? args.panY * viewport.clientHeight : position.y);
+        }
+        return true;
+      },
+    });
+  }, [annotation, botViewer, canvasMove, changePageLayout, controller, documentId, goToPage, onColorAdjustmentsChange,
+    openOutline, pageEdit, selectSpreadCover, toggleContinuousScroll, url]);
+
   const gpuUnavailable = initError || (controller !== null && state.backend !== 'webgpu');
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -423,7 +547,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         deskew={state.deskew === true} viewMode={state.viewMode} scrollMode={state.scrollMode} spreadPairing={state.spreadPairing}
         colorAdjustments={colorAdjustments} onColorAdjustmentsChange={onColorAdjustmentsChange} outlineOpen={outlineOpen} outlineId={outlineId}
         onOpenOutline={openOutline} documentActions={documentActions} pageOcrAction={pageOcrAction} scanBook={scanBook} goToPage={goToPage}
-        changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll} />}
+        changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll} botModel={botViewer?.model} />}
 
       <ViewerRenderStatus controller={controller} unavailable={gpuUnavailable} />
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative', visibility: gpuUnavailable ? 'hidden' : 'visible' }}>

@@ -59,13 +59,13 @@ assert.equal((await yes24.invoke('lookup_yes24_book', { title: 'Named title', is
 assert.deepEqual(mockYes24Calls, [['Named title', { isbn: '9781234567890' }]]);
 
 const steps = {
-  'Import the printed index': [['import_book_index_from_ocr', { pdfPages: [2] }]],
-  'Correct an index term': [['edit_book_index', { previousTerm: 'Alpha', term: 'Alpha revised', pages: [4, 7] }]],
-  'Set printed page one': [['set_book_index_first_page', { firstPdfPage: 3 }]],
+  'Import the printed index': [['book_index', { action: 'import_ocr', pdfPages: [2] }]],
+  'Correct an index term': [['book_index', { action: 'edit', previousTerm: 'Alpha', term: 'Alpha revised', pages: [4, 7] }]],
+  'Set printed page one': [['book_index', { action: 'set_first_page', firstPdfPage: 3 }]],
   'Read a page image': [['pdf_page', { action: 'image', page: 2 }]],
   'Rescan the page': [['pdf_page', { action: 'scan', page: 2 }]],
   'Read book data': [
-    ['get_pdf_info', {}], ['book_clip', { action: 'list', page: 2 }], ['book_clip', { action: 'get', id: clipId }],
+    ['pdf_document', { action: 'inspect' }], ['book_clip', { action: 'list', page: 2 }], ['book_clip', { action: 'get', id: clipId }],
     ['book_clip', { action: 'get', id: foreignClip }], ['pdf_page', { action: 'ocr', page: 2 }], ['pdf_page', { action: 'ocr', page: 9 }],
   ],
   'Prepare a comment': [['book_comment', { action: 'create', page: 2, body: 'Comment written by the fixture Bot', attachPageImage: true }]],
@@ -86,8 +86,8 @@ const steps = {
   'Build the outline from OCR page 2': [['build_book_outline_from_text', { pdfPages: [2] }]],
   'Reject an unknown outline key': [['edit_book_outline', { updates: [{ key: '99', title: 'Missing' }] }]],
   'Remove the outline': [['delete_book_outline', {}]],
-  'Prepare an index edit': [['edit_book_index', { term: 'Bot fixture term', pages: [1, 3] }]],
-  'Read the index': [['get_book_index', { term: 'fixture' }]],
+  'Prepare an index edit': [['book_index', { action: 'edit', term: 'Bot fixture term', pages: [1, 3] }]],
+  'Read the index': [['book_index', { action: 'read', term: 'fixture' }]],
   'Prepare an OCR edit': [['pdf_page', { action: 'ocr', page: 2 }], ['pdf_page', { action: 'edit', page: 2, text: 'Corrected fixture page' }]],
   'Prepare a stale OCR edit': [['pdf_page', { action: 'edit', page: 2, text: 'Stale fixture text' }]],
   'Prepare an invalid comment': [['book_comment', { action: 'create', page: 9999, body: 'Outside book' }]],

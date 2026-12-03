@@ -824,16 +824,22 @@ export class PostgresMetadataStore implements MetadataStore {
     return count ? { ...record, bookClipCount: count } : record;
   }
 
-  async updateBookmark(id: string, update: UpdateBookmarkRequest): Promise<BookmarkRecord | null> {
-    const result = await this.db.query('UPDATE bookmarks SET border_color = COALESCE($2, border_color), fill_color = CASE WHEN $3::boolean THEN $4 ELSE fill_color END, fill_opacity = COALESCE($5, fill_opacity), comment = CASE WHEN $6::boolean THEN $7 ELSE comment END, updated_at = NOW() WHERE id = $1 RETURNING id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at', [id, update.borderColor ?? null, update.fillColor !== undefined, update.fillColor ?? null, update.fillOpacity ?? null, update.comment !== undefined, update.comment ?? null]);
+  async updateBookmark(id: string, update: UpdateBookmarkRequest, expectedUpdatedAt?: string): Promise<BookmarkRecord | null> {
+    const result = await this.db.query(`UPDATE bookmarks SET border_color = COALESCE($2, border_color),
+      fill_color = CASE WHEN $3::boolean THEN $4 ELSE fill_color END, fill_opacity = COALESCE($5, fill_opacity),
+      comment = CASE WHEN $6::boolean THEN $7 ELSE comment END, updated_at = NOW()
+      WHERE id = $1 AND ($8::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $8::timestamptz) RETURNING *`,
+    [id, update.borderColor ?? null, update.fillColor !== undefined, update.fillColor ?? null, update.fillOpacity ?? null,
+      update.comment !== undefined, update.comment ?? null, expectedUpdatedAt ?? null]);
     return result.rows[0] ? this.bookmarkFromRow(result.rows[0]) : null;
   }
 
-  async deleteBookmark(id: string): Promise<BookClipCount | undefined> {
+  async deleteBookmark(id: string, expectedUpdatedAt?: string): Promise<BookClipCount | undefined> {
     const result = await this.inTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
       const deleted = await client.query<{ image_path: string; folder: string; filename: string }>(
-        'DELETE FROM bookmarks WHERE id = $1 RETURNING image_path, folder, filename', [id]);
+        `DELETE FROM bookmarks WHERE id = $1 AND ($2::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $2::timestamptz)
+          RETURNING image_path, folder, filename`, [id, expectedUpdatedAt ?? null]);
       if (deleted.rowCount) await client.query('INSERT INTO deleted_bookmark_operations (id) VALUES ($1) ON CONFLICT DO NOTHING', [id]);
       return deleted;
     });
@@ -881,7 +887,7 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   private bookmarkFromRow(row: Record<string, unknown>): BookmarkRecord {
-    return { id: String(row.id), folder: String(row.folder), filename: String(row.filename), pageIndex: Number(row.page_index), ...(row.page_deleted ? { pageDeleted: true } : {}), rect: { x: Number(row.x), y: Number(row.y), width: Number(row.width), height: Number(row.height) }, borderColor: String(row.border_color), fillColor: row.fill_color == null ? null : String(row.fill_color), fillOpacity: Number(row.fill_opacity), comment: row.comment == null ? null : String(row.comment), imageMimeType: 'image/jpeg', imageUrl: `/api/bookmark-assets/${String(row.image_path)}`, createdAt: String(row.created_at), updatedAt: String(row.updated_at), ocr: bookmarkOcrFromRow(row) };
+    return { id: String(row.id), folder: String(row.folder), filename: String(row.filename), pageIndex: Number(row.page_index), ...(row.page_deleted ? { pageDeleted: true } : {}), rect: { x: Number(row.x), y: Number(row.y), width: Number(row.width), height: Number(row.height) }, borderColor: String(row.border_color), fillColor: row.fill_color == null ? null : String(row.fill_color), fillOpacity: Number(row.fill_opacity), comment: row.comment == null ? null : String(row.comment), imageMimeType: 'image/jpeg', imageUrl: `/api/bookmark-assets/${String(row.image_path)}`, createdAt: new Date(row.created_at as string | Date).toISOString(), updatedAt: new Date(row.updated_at as string | Date).toISOString(), ocr: bookmarkOcrFromRow(row) };
   }
 
   async listAnnotations(documentId: string): Promise<Annotation[]> {
@@ -900,22 +906,26 @@ export class PostgresMetadataStore implements MetadataStore {
       INSERT INTO annotations (id, document_id, page_index, type, geometry, style)
       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
       ON CONFLICT (id) DO UPDATE SET geometry = EXCLUDED.geometry, style = EXCLUDED.style, updated_at = NOW()
+      WHERE (annotations.document_id, annotations.page_index, annotations.type) = (EXCLUDED.document_id, EXCLUDED.page_index, EXCLUDED.type)
       RETURNING id, document_id, page_index, type, geometry, style, created_at, updated_at
     `, [annotation.id, annotation.documentId, annotation.pageIndex, annotation.type, JSON.stringify(annotation.geometry), JSON.stringify(annotation.style)]);
+    if (!result.rows[0]) throw Object.assign(new Error('Annotation ID already used.'), { status: 409 });
     return this.annotationFromRow(result.rows[0]);
   }
 
-  async updateAnnotation(id: string, update: UpdateAnnotationRequest): Promise<Annotation | null> {
+  async updateAnnotation(id: string, update: UpdateAnnotationRequest, expectedUpdatedAt?: string): Promise<Annotation | null> {
     const result = await this.db.query(`
       UPDATE annotations SET geometry = $2::jsonb, style = $3::jsonb, updated_at = NOW()
-      WHERE id = $1
+      WHERE id = $1 AND ($4::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $4::timestamptz)
       RETURNING id, document_id, page_index, type, geometry, style, created_at, updated_at
-    `, [id, JSON.stringify(update.geometry), JSON.stringify(update.style)]);
+    `, [id, JSON.stringify(update.geometry), JSON.stringify(update.style), expectedUpdatedAt ?? null]);
     return result.rows[0] ? this.annotationFromRow(result.rows[0]) : null;
   }
 
-  async deleteAnnotation(id: string): Promise<void> {
-    await this.db.query('DELETE FROM annotations WHERE id = $1', [id]);
+  async deleteAnnotation(id: string, expectedUpdatedAt?: string): Promise<boolean> {
+    const result = await this.db.query(`DELETE FROM annotations WHERE id = $1
+      AND ($2::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $2::timestamptz)`, [id, expectedUpdatedAt ?? null]);
+    return result.rowCount === 1;
   }
 
   private annotationFromRow(row: Record<string, unknown>): Annotation {

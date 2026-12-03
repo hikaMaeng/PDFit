@@ -10,6 +10,8 @@ import type { BookBotTranscriptPart } from '../../../common/protocol/book-bot/tr
 import { createBrowserUuid } from '../../browserUuid.js';
 import { pageRevisionFromUrl, pageRevisionHeaders } from '../../api/pageRevision.js';
 import type { BookBotModel } from './model.js';
+import type { ViewerCommandInput } from './viewerCommands.js';
+import { viewerOperationDefinition } from '../../../common/protocol/book-bot/operation.js';
 
 type Phase = 'ready' | 'sending' | 'applying';
 type Failure = 'send' | 'settings' | 'conflict' | 'image';
@@ -58,6 +60,46 @@ export class BookBotSessionModel {
   imageError = false;
   applyingTurnId: string | null = null;
   editErrors = new Map<string, 'conflict' | 'failed'>();
+  private readonly viewerAttempts = new Map<string, ViewerCommandInput>();
+  private readonly executedViewerCommands = new Set<string>();
+
+  viewerApplied(id: string) {
+    if (this.executedViewerCommands.has(id)) return true;
+    try { return window.sessionStorage.getItem('pdfit.bot.viewer.' + id) === 'applied'; }
+    catch { return false; }
+  }
+
+  async executeViewerTurn(turn: BookBotTurn, source?: Pick<ViewerCommandInput, 'images' | 'selectedText'>) {
+    const edit = turn.edit;
+    if (!edit || edit.change.kind !== 'operation' || !edit.viewerRevision || this.viewerApplied(turn.id)) return;
+    if (viewerOperationDefinition(edit.change.operation.domain, edit.change.operation.action)?.scope !== 'viewer') return;
+    if (source) {
+      const operation = edit.change.operation;
+      this.viewerAttempts.set(turn.id, {
+        ...(operation.domain === 'pdf_document' && ['edit', 'set_cover'].includes(operation.action) &&
+          operation.args.attachment !== undefined && { images: source.images }),
+        ...(operation.domain === 'pdf_document' && operation.action === 'copy' && { selectedText: source.selectedText }),
+      });
+    }
+    this.applyingTurnId = turn.id;
+    this.editErrors.delete(turn.id);
+    this.emit();
+    try {
+      if (!await this.owner.executeViewer(edit.change.operation, { ...this.viewerAttempts.get(turn.id), revision: edit.viewerRevision })) {
+        this.editErrors.set(turn.id, 'failed');
+        return;
+      }
+      this.executedViewerCommands.add(turn.id);
+      this.viewerAttempts.delete(turn.id);
+      try { window.sessionStorage.setItem('pdfit.bot.viewer.' + turn.id, 'applied'); }
+      catch { /* Status remains available in the live viewer session. */ }
+    } catch {
+      this.editErrors.set(turn.id, 'failed');
+    } finally {
+      this.applyingTurnId = null;
+      this.emit();
+    }
+  }
 
   get canSend() {
     return this.phase === 'ready' && !this.readingImages && (!!this.draft.trim() || this.images.length > 0);
@@ -249,6 +291,7 @@ export class BookBotSessionModel {
     const input: BookBotQuestion = retry ?? {
       question, sessionId: this.session?.id ?? null, turnId: createBrowserUuid(),
       revision: this.session?.turns.length ?? 0, currentPage, images: this.images.length ? [...this.images] : undefined,
+      ...this.owner.snapshotViewer(),
     };
     this.attempted = { input, documentUrl };
     this.pending = question;
@@ -305,6 +348,7 @@ export class BookBotSessionModel {
       this.clearDraft();
       this.attempted = null;
       this.setSession(saved);
+      if (turn.edit?.viewerRevision) await this.executeViewerTurn(turn, input);
     } catch {
       this.error = 'send';
     } finally {

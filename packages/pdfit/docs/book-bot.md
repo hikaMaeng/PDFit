@@ -27,17 +27,35 @@ Free sends the available function definitions with the first model request. It i
 | `book_clip` | `list` takes an optional page and offset. `get` reads clip OCR and its comment by ID. `create` takes one page, a normalized rectangle, and optional colors and clip comment. A clip from another book returns `clip_not_found`. |
 | `book_comment` | `create` saves a comment on a PDF page. `attachPageImage` adds an image from the same page. `imageRect` limits that attachment to a region. |
 | `page_translation` | `read_saved` reads saved output with an optional offset. `save_new` loads saved OCR and calls the configured translator. An optional `text` supplies a manual original. `source` and `target` use the viewer's language codes and default to the book's choices. |
-| `get_pdf_info` | Server file path and byte size, total page count, first-page width and height in PDF points, and content types for up to five sampled pages. |
+| `pdf_document.inspect` | Server file path and byte size, total page count, first-page width and height in PDF points, and content types for up to five sampled pages. |
 | `lookup_yes24_book` | YES24 product URL, matched title, ISBN, categories, description and table of contents when available. Uses the open book's title by default. Another title or an ISBN must appear in the latest question. |
-| `get_book_index` | Optional term and offset. Read saved entries, the PDF position of printed page 1, and mapped destinations if the index has page breakpoints. |
-| `import_book_index_from_ocr` | Create or extend the subject index using saved OCR from ordered PDF pages or supplied OCR text. The viewer's **Paste OCR text** parser merges printed references. The result includes the number of parsed terms and a sample of lines that need review. |
-| `set_book_index_first_page` | Set the PDF destination of printed page 1 for a saved index. Changing the origin replaces the old page mapping, as in the viewer. |
+| `book_index.read` | Optional term and offset. Read saved entries, the PDF position of printed page 1, and mapped destinations if the index has page breakpoints. |
+| `book_index.import_ocr` | Create or extend the subject index using saved OCR from ordered PDF pages or supplied OCR text. The viewer's **Paste OCR text** parser merges printed references. The result includes the number of parsed terms and a sample of lines that need review. |
+| `book_index.set_first_page` | Set the PDF destination of printed page 1 for a saved index. Changing the origin replaces the old page mapping, as in the viewer. |
 
 For either search tool, PostgreSQL limits candidates to one exact folder and filename before ranking. Each lookup returns up to 12 excerpts with source type, optional PDF page and index status. The [catalog queries](../src/server/postgres/bookBot.ts#createPostgresBookBot) use existing book and tag records. [Book-scoped vector lookup](../src/server/embedding/store.ts#searchBook)
 
 The model can answer directly or return structured tool calls. Free sends at most 19 definitions. Each grouped action has its own server input checks. The server returns one result per call ID. A prepared edit or queued scan stops further calls in that batch. The model then receives a final round without tools. The limit is six calls per turn. The session keeps the final reply and ordered transcript, including any legacy tool names already saved. [Tool registration](../src/server/book-bot/libraryTools.ts#createBookBotLibraryTools)
 
 For an OCR-based outline edit, the server looks for complete headings, including headings split across lines. A contents page can also supply a printed number when the OCR contains a unique matching footer. Neighbouring matches help distinguish repeated section titles. Unresolved rows keep their existing destinations. The reply receives the match and change counts. The edit card shows the saved outline.
+
+## Extended actions
+
+| Tool | Actions and input |
+| --- | --- |
+| `pdf_page` | Read native text or the question's current selection. Start, read, cancel, or retry a scoped range scan. |
+| `book_clip` | Read the stored crop, update the clip's style or note, delete it, or rerun its OCR. |
+| `book_comment` | Read, create, update, or delete a comment. Send reference PDF pages separately from its images. Retain an existing attachment by its image ID. |
+| `page_translation` | Edit saved Markdown and read or set source and target preferences. |
+| `book_annotation` | List, add, edit, or delete marks. Supply shape geometry in fractions of the page image and use a returned ID for edits. |
+| `book_index` | Update printed-page mapping with ordered breakpoint rows. Use `removed: true` for a deleted location. |
+| `book_details` | Find exact text or cover candidates and read or update tags, favorites, and the resume page. |
+| `viewer` | Read and adjust tab state, navigate, select a phrase or drawing tool, open panels or chats, and use the tab's annotation history. |
+| `pdf_document` | Inspect the file, download the original or a range, export Markdown or JSON, copy text, edit pages, and set or restore the library cover. |
+
+The tool function name is the table's left column. Send the operation in `action` and include the fields it uses. See the [action schema](../src/common/protocol/book-bot/operation.ts) for field names. The server filters actions that need missing services, the current PDF revision, or a connected viewer tab. Existing chat activity remains readable.
+
+A tab action runs in the viewer that sent the question after it receives the saved turn. The card records success in that tab after the command completes. A retry checks the recorded PDF revision again. A PDF page edit uses the viewer's existing file edit API and journal.
 
 ## Tool calls in the viewer
 
@@ -70,12 +88,12 @@ The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBoo
 | `regenerate_book_outline` | Regenerate from the PDF's embedded outline or the viewer's YES24 fallback. Bot keeps the current outline if regeneration finds no usable page link. |
 | `build_book_outline_from_text` | Build a replacement using the viewer's text parser and page matcher. Supply pasted contents text or an ordered list of PDF pages containing the original contents in saved OCR. Entries without a reliable match have no page link. |
 | `delete_book_outline` | Remove the entire outline. A deleted outline stays empty when the viewer reloads. |
-| `edit_book_index` | Add a term, rename it using `previousTerm`, replace its printed references, or delete it with `pages: null`. |
+| `book_index.edit` | Add a term, rename it using `previousTerm`, replace its printed references, or delete it with `pages: null`. |
 | `pdf_page` with `edit` | Replacement of one exact passage or of the full saved OCR text for a PDF page. |
 
 The [tool guide](../src/server/book-bot/answer.ts#answerBookQuestion) distinguishes the number shown in a title, such as `7.1`, from the PDF page opened by its link. Common standalone Korean requests such as “목차 번호를 고쳐줘” return a clarification before any model or tool call. When the reader gives the PDF pages of the original contents, the importer reads saved OCR for those pages directly.
 
-Bot prepares at most one change per message. The server saves the requested change automatically before sending the success receipt. The edit card shows **Applied**, and the viewer refreshes the affected data. Retrying the same turn ID resumes an interrupted save. The [server](../src/server/book-bot/edits.ts#createBookBotEdits) checks the PDF revision and the relevant stored outline, index or OCR revision before writing. A conflict leaves the later edit in place. The OCR action also updates the text used by search, using the same service as the page OCR editor.
+Bot prepares at most one change per message. The server saves document metadata changes automatically before sending the saved turn. The viewer runs browser commands after that turn arrives. The edit card shows **Applied**, and the viewer refreshes the affected data. Retrying the same turn ID resumes an interrupted save. The [server](../src/server/book-bot/edits.ts#createBookBotEdits) checks the PDF revision and the relevant stored outline, index or OCR revision before writing. A conflict leaves the later edit in place. The OCR action also updates the text used by search, using the same service as the page OCR editor.
 
 When Bot saves an outline change, the viewer invalidates its cached outline for that book. An open **Contents** popup reads the saved outline again. A closed popup reads it on the next open. If an outline request was already in flight, the viewer reads the saved version after that request finishes.
 

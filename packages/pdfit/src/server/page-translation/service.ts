@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   isEditableTranslationMarkdown, TRANSLATION_TEXT_LIMIT, type SavedTranslation, type TranslationError,
   type TranslationPage, type TranslationRequest,
+  type TranslationBook,
 } from '../../common/protocol/page-translation/index.js';
 import type { PageTranslationStore } from '../../shared/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
@@ -78,6 +79,10 @@ export function createPageTranslationService(store: PageTranslationStore, ocr: O
     changed(page: TranslationPage, revision?: string, origin?: string) {
       const { folder, filename, page: number } = page;
       try { options.onChange?.({ folder, filename, page: number, kind: 'result', revision, origin }); }
+      catch (error) { console.warn('[page-translation] Could not notify viewers:', error instanceof Error ? error.name : 'Error'); }
+    },
+    languagesChanged({ folder, filename }: TranslationBook) {
+      try { options.onChange?.({ folder, filename, kind: 'languages' }); }
       catch (error) { console.warn('[page-translation] Could not notify viewers:', error instanceof Error ? error.name : 'Error'); }
     },
   };

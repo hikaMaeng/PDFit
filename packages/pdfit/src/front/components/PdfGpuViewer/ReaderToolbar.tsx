@@ -3,6 +3,7 @@ import type { PdfGpuColorAdjustments, PdfGpuColorAdjustmentState, PdfGpuViewerCo
 import type { OcrScanBook } from '../../api/ocr.js';
 import { lastSpreadLead, type SpreadCover } from '../../viewer/spreadPairing.js';
 import { ViewerToolbar, type RenderViewerDocumentActions } from '../ViewerToolbar/index.js';
+import type { BookBotModel } from '../book-bot/model.js';
 
 type Props = {
   controller: PdfGpuViewerController | null;
@@ -25,10 +26,11 @@ type Props = {
   changePageLayout: (next: 'single' | 'double') => void;
   selectSpreadCover: (next: SpreadCover) => void;
   toggleContinuousScroll: () => void;
+  botModel?: BookBotModel;
 };
 
 export const ReaderToolbar = memo(function ReaderToolbar({ controller, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
-  onColorAdjustmentsChange, outlineOpen, outlineId, onOpenOutline, documentActions, pageOcrAction, scanBook, goToPage, changePageLayout, selectSpreadCover, toggleContinuousScroll }: Props) {
+  onColorAdjustmentsChange, outlineOpen, outlineId, onOpenOutline, documentActions, pageOcrAction, scanBook, goToPage, changePageLayout, selectSpreadCover, toggleContinuousScroll, botModel }: Props) {
   const zoomValue = String(Math.round(zoom * 100));
   const [zoomInput, setZoomInput] = useState(zoomValue);
   const [pageInput, setPageInput] = useState(String(page));
@@ -54,6 +56,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, page, pag
   };
   return <ViewerToolbar
     showBackgroundControl
+    botModel={botModel}
     deskew={{ enabled: deskew, onToggle: () => controller?.setDeskew(!deskew) }}
     pageLayout={isSpread ? 'double' : 'single'}
     coverAloneSelected={isSpread ? spreadPairing === 'alone' : undefined}

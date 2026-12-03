@@ -53,8 +53,8 @@ export interface BookCommentStore {
   listBookCommentCounts(books: readonly CommentBook[]): Promise<number[]>;
   listBookComments(book: CommentBook, page: number, referencePage?: number): Promise<BookCommentPage>;
   createBookComment(book: CommentBook, input: WriteBookComment): Promise<BookComment | null>;
-  updateBookComment(book: CommentBook, input: WriteBookComment): Promise<BookComment | null>;
-  deleteBookComment(book: CommentBook, id: string): Promise<void>;
+  updateBookComment(book: CommentBook, input: WriteBookComment, expectedUpdatedAt?: string): Promise<BookComment | null>;
+  deleteBookComment(book: CommentBook, id: string, expectedUpdatedAt?: string): Promise<void | boolean>;
   readBookCommentImage(book: CommentBook, id: string, imageId: string): Promise<BookCommentImageContent | null>;
 }
 

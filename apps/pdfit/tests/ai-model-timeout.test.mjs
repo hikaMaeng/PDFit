@@ -93,7 +93,7 @@ test('Bot uses authoritative indexed OCR, ignores stale catalog rows, and aligns
   assert.equal(page.source, 'ocr-search-index');
   assert.equal(page.text, 'here\nwith\nthis\nchapter');
   assert.equal((await tools.invoke('pdf_page', { action: 'ocr', page: 7 })).status, 'no_saved_ocr');
-  assert.deepEqual(await tools.invoke('import_book_index_from_ocr', { pdfPages: [7] }), { error: 'missing_page_ocr', page: 7 });
+  assert.deepEqual(await tools.invoke('book_index', { action: 'import_ocr', pdfPages: [7] }), { error: 'missing_page_ocr', page: 7 });
   assert.equal(catalogReads, 0, 'a text-source miss must not read the lagging catalog');
   pages.push('No matching heading here');
   const result = await tools.invoke('align_outline_pages_from_ocr', {});

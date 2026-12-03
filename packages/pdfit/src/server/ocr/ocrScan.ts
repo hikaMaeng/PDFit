@@ -60,7 +60,7 @@ const PAGE_RETRY_DELAY_MS = 1_000;
 const bookKey = (folder: string, filename: string) => JSON.stringify([folder, filename]);
 function snapshot(job: OcrScanJob, state?: ScanState): OcrScanJob {
   const scanQueue = state && job.status === 'running' && job.pageCount !== null ? {
-    nextPage: state.nextPage <= job.pageCount ? state.nextPage : null,
+    nextPage: state.nextPage <= (job.endPage ?? job.pageCount) ? state.nextPage : null,
     retryPages: state.retries.map(({ page }) => page),
   } : undefined;
   return { ...job, activePages: [...job.activePages], modelPages: { ...job.modelPages }, scanQueue };
@@ -130,7 +130,7 @@ export function createOcrScan(options: ScanOptions) {
     if (state.job.status !== 'running') return;
     const retry = state.retries[0];
     const delay = retry && retry.readyAt - performance.now();
-    if (state.nextPage <= state.job.pageCount! || (delay !== undefined && delay <= 0)) {
+    if (state.nextPage <= (state.job.endPage ?? state.job.pageCount!) || (delay !== undefined && delay <= 0)) {
       ready.add(state);
     } else if (delay !== undefined && !state.retryTimer) {
       state.retryTimer = setTimeout(() => {
@@ -232,7 +232,7 @@ export function createOcrScan(options: ScanOptions) {
         ready.delete(state);
         // First attempts precede all retries for this document. Retries take the
         // same global slot as fresh pages when their delay has passed.
-        const work = state.nextPage <= job.pageCount! ? { page: state.nextPage++, attempt: 1 } : state.retries.shift()!;
+        const work = state.nextPage <= (job.endPage ?? job.pageCount!) ? { page: state.nextPage++, attempt: 1 } : state.retries.shift()!;
         scheduleNext(state);
         job.activePages.push(work.page);
         active += 1;
@@ -257,6 +257,7 @@ export function createOcrScan(options: ScanOptions) {
       job.pageCount = await options.prepare(document);
       if (job.status !== 'running') return;
       if (job.startPage > job.pageCount) throw new Error(`Start page is outside 1..${job.pageCount}.`);
+      if (job.endPage !== undefined && (job.endPage < job.startPage || job.endPage > job.pageCount)) throw new Error('Invalid end page.');
       state.document = document;
       log('job.ready', state, { pageCount: job.pageCount });
       scheduleNext(state);
@@ -289,12 +290,15 @@ export function createOcrScan(options: ScanOptions) {
       stopDispatch(state);
       finishIfIdle(state);
     },
-    start(folder: string, filename: string, startPage: number): OcrScanJob {
+    start(folder: string, filename: string, startPage: number, endPage?: number, id?: string): OcrScanJob {
       const key = bookKey(folder, filename);
       const existing = running.get(key);
       if (existing) return snapshot(existing.job, existing);
+      const previous = recent.get(key);
+      if (id && previous?.id === id) return snapshot(previous);
       const job: ScanState['job'] = {
-        id: randomUUID(), status: 'running', startPage, pageCount: null, activePages: [], modelPages: {}, processedPages: 0,
+        id: id ?? randomUUID(), status: 'running', startPage, ...(endPage !== undefined && { endPage }),
+        pageCount: null, activePages: [], modelPages: {}, processedPages: 0,
       };
       const state: ScanState = { key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [], startedAt: performance.now(), queuedPages: new AbortController() };
       recent.delete(key);

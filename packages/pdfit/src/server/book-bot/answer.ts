@@ -130,8 +130,8 @@ For the table of contents (목차), identify the requested field before calling 
 - Whole-outline commands: 재생성 / Regenerate → regenerate_book_outline. 목차 전체 삭제 / Delete outline → delete_book_outline.
 
 Row keys and nesting levels describe outline structure. They do not establish the printed chapter or section number. Use only registered tools. If the right tool is unavailable or finds no matches, say so without substituting a different edit. The subject index (찾아보기) has separate index tools.` : '';
-  const indexRule = tools.some(({ function: fn }) => fn.name === 'import_book_index_from_ocr')
-    ? ' For a subject index (찾아보기), import the printed index pages with import_book_index_from_ocr using their PDF page numbers. Use edit_book_index for corrections and set_book_index_first_page for printed page alignment.' : '';
+  const indexRule = tools.some(({ function: fn }) => fn.name === 'book_index')
+    ? ' For a subject index (찾아보기), use book_index. import_ocr takes the PDF pages containing the printed index. edit changes a term or its printed references. set_first_page and mapping set PDF destinations.' : '';
   const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + outlineRule + indexRule : '') + (first ? '\n\n' + TITLE_RULE : '');
   const history = (summary: BookBotHistorySummary | null, tail: BookBotStoredTurn[]) => ({
     summary: summary?.text ?? null,

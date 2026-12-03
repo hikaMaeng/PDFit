@@ -13,6 +13,8 @@ import type { BookBotEdits, PreparedBookBotEdit } from './edits.js';
 import type { BookBotStore } from './types.js';
 import { parseTranslationRequest, TRANSLATION_LANGUAGE_NAMES } from '../../common/protocol/page-translation/index.js';
 import { PageTranslationFailure, type PageTranslationService } from '../page-translation/service.js';
+import { parseViewerOperation, viewerOperationDefinition, viewerOperations } from '../../common/protocol/book-bot/operation.js';
+import type { BookBotOperations, BookBotOperationContext, OperationImage } from './operations.js';
 
 const page = { type: 'integer', minimum: 1, description: 'The 1-based PDF viewer page, independent of the printed page number.' };
 const offset = { type: 'integer', minimum: 0, description: 'Offset returned by the previous result; starts at zero.' };
@@ -88,6 +90,7 @@ export type BookBotLibraryServices = {
   index?: BookIndexStore;
   edits?: BookBotEdits;
   translation?: PageTranslationService;
+  operations?: BookBotOperations;
   requestScan?: (page: number) => Promise<string>;
 };
 
@@ -131,8 +134,8 @@ function removeOutlineEntries(outline: NonNullable<ReturnType<typeof parseBookOu
 }
 
 export function createBookBotLibraryTools(services: BookBotLibraryServices, store: BookBotStore, book: BookBotBook, currentTitle: string,
-  question: string, storedOutline: unknown, fileRevision?: string, embeddedOutline?: unknown) {
-  const { ocr, getClip, getPdfFile, lookupYes24, index, edits: editor, translation } = services;
+  question: string, storedOutline: unknown, fileRevision?: string, embeddedOutline?: unknown, context: BookBotOperationContext = {}) {
+  const { ocr, getClip, getPdfFile, lookupYes24, index, edits: editor, translation, operations } = services;
   const editTools = fileRevision && editor && store.markEditApplied
     ? Object.entries(edits).filter(([kind]) => editor.supports[kind as keyof typeof edits]) : [];
   const canEditOutline = editTools.some(([kind]) => kind === 'outline');
@@ -158,15 +161,41 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
       available, { create: edits.comment }),
     ...group('page_translation', 'Use save_new to translate and save a PDF page. It loads saved OCR itself unless you supply the original text. Use read_saved to retrieve a saved translation.',
       available, { read_saved: readTranslation, save_new: saveTranslation }),
+    ...group('book_index', 'Read, edit or import the subject index (찾아보기). Reference pages printed in the book.',
+      available, { read: indexTool, edit: edits.index, import_ocr: importIndex, set_first_page: setIndexOrigin }),
+    ...group('pdf_document', 'Inspect file properties, rotate or modify PDF pages, download a file, copy text or change its cover.', available, { inspect: pdfTool }),
   ];
   const grouped = new Set(groups.flatMap(({ enabled }) => [...enabled.values()]));
-  const tools = [...available.filter(definition => !grouped.has(definition)), ...groups.map(({ definition }) => definition)];
+  const domainDescriptions: Record<string, string> = {
+    book_annotation: 'List or draw PDF annotations. Edit or delete a saved annotation by its ID.',
+    book_details: 'Find exact text or read and change tags, favorite and saved reading position.',
+    book_index: 'Read or edit the subject index (찾아보기).',
+    viewer: 'Read or control the reader’s open viewer tab. Configure display, open a panel or navigate to a page.',
+    pdf_document: 'Download or edit the PDF file, export its metadata or copy text in the open viewer.',
+  };
+  const extensions = operations ? Object.entries(viewerOperations).flatMap(([domain, actions]) => {
+    const existing = groups.find(({ definition }) => definition.function.name === domain)?.definition;
+    const enabled = Object.entries(actions).filter(([action, spec]) => operations.available(domain, action) &&
+      (spec.scope === 'read' || (fileRevision && editor && store.markEditApplied)) &&
+      (spec.scope !== 'viewer' || !!context.viewer) && (domain !== 'viewer' || !!context.viewer));
+    if (!enabled.length) return [];
+    const supported = new Set([...((existing?.function.parameters.properties.action as { enum: string[] } | undefined)?.enum ?? []),
+      ...enabled.map(([action]) => action)]);
+    const fields = Object.assign({}, existing?.function.parameters.properties, ...enabled.map(([, spec]) => spec.properties));
+    const description = existing?.function.description ?? domainDescriptions[domain];
+    return [tool(domain, description + ' ' + enabled.map(([action, spec]) => action + ': ' + spec.description).join(' '),
+      { ...fields, action: { type: 'string', enum: [...supported] } }, ['action'])];
+  }) : [];
+  const extended = new Set(extensions.map(entry => entry.function.name));
+  const tools = [...available.filter(definition => !grouped.has(definition)),
+    ...groups.filter(({ definition }) => !extended.has(definition.function.name)).map(({ definition }) => definition), ...extensions];
   const pendingImages = new Set<number>();
   const deliveredImages = new Set<number>();
   let preparedEdit: PreparedBookBotEdit | undefined;
-  let pageImage: Awaited<ReturnType<OcrService['renderPageImage']>> | undefined;
+  let pageImage: OperationImage | undefined;
   let pageTotal: Promise<number> | undefined;
   const pageCount = () => pageTotal ??= ocr!.pdfPageCount(book.folder, book.filename);
+  context = { ...context, question };
   const latestQuestion = question.normalize('NFKC').toLowerCase();
   const invalid = { error: 'invalid_arguments' };
   const getOcr = (page: number) => ocr!.getCachedPage(book.folder, book.filename, page - 1);
@@ -246,6 +275,28 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
       deliveredImages.clear();
     },
     async invoke(name: string, args: Record<string, unknown> | null) {
+      const action = typeof args?.action === 'string' ? args.action : '';
+      const spec = viewerOperationDefinition(name, action);
+      const simpleComment = name === 'book_comment' && action === 'create' &&
+        args?.referencePages === undefined && args?.images === undefined && args?.page !== undefined;
+      if (operations && spec && args && !simpleComment) {
+        const offered = tools.find(entry => entry.function.name === name);
+        const actions = offered?.function.parameters.properties.action as { enum?: string[] } | undefined;
+        if (!actions?.enum?.includes(action) || !operations.available(name, action)) return invalid;
+        const { action: _action, ...parameters } = args;
+        const operation = parseViewerOperation(name, action, parameters);
+        if (!operation) return { ...invalid, allowed: Object.keys(spec.properties), required: spec.required };
+        if (spec.scope !== 'read' && (preparedEdit || !fileRevision || !editor || !store.markEditApplied)) return invalid;
+        if (spec.scope === 'viewer' && !context.viewer) return { error: 'viewer_unavailable' };
+        if (name === 'book_annotation' && action === 'create' && pendingImages.has(args.page as number)) return { error: 'page_image_not_seen' };
+        try {
+          if (spec.scope === 'read') return await operations.read(book, operation, context, image => { pageImage = image; });
+          const prepared = await operations.prepare(book, operation, context);
+          if (!prepared) return { error: 'invalid_change_or_source_missing' };
+          preparedEdit = { change: { kind: 'operation', operation }, fileRevision: fileRevision!, expected: null, target: null, operation: prepared };
+          return { status: 'queued_for_save', scope: spec.scope, action };
+        } catch { return { error: 'source_unavailable' }; }
+      }
       const capability = groups.find(({ definition }) => definition.function.name === name);
       if (capability) {
         if (typeof args?.action !== 'string') return invalid;
@@ -334,11 +385,12 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
           case scanTool.function.name:
             if (!isBookCommentReferencePage(args.page) || args.page > await pageCount()) return invalid;
             return { status: 'scan_queued', page: args.page, jobId: await services.requestScan!(args.page) };
-          case imageTool.function.name:
+          case imageTool.function.name: {
             if (!isBookCommentReferencePage(args.page)) return invalid;
             pendingImages.add(args.page);
             pageImage = await ocr!.renderPageImage(book.folder, book.filename, args.page - 1, 1280);
             return { page: args.page, width: pageImage.width, height: pageImage.height, coordinates: 'normalized_page_top_left' };
+          }
           case pageOcrTool.function.name: {
             if (!isBookCommentReferencePage(args.page) || !validOffset(args.offset)) return invalid;
             const result = await getOcr(args.page);
@@ -357,6 +409,7 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
             const clip = await getClip!(args.id);
             if (!clip || clip.folder !== book.folder || clip.filename !== book.filename) return { error: 'clip_not_found' };
             return { id: clip.id, page: clip.pageDeleted ? null : clip.pageIndex + 1, ocrStatus: clip.ocr?.status ?? null,
+              style: { borderColor: clip.borderColor, fillColor: clip.fillColor, fillOpacity: clip.fillOpacity }, updatedAt: clip.updatedAt,
               ocrSource: clip.ocr?.source ?? null, ocr: section(clip.ocr?.text ?? null, args.ocrOffset ?? 0, 1_400),
               comment: section(clip.comment, args.commentOffset ?? 0, 1_400) };
           }

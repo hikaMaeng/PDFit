@@ -55,6 +55,32 @@ export function selectedPdfText(layer: HTMLElement) {
   return text;
 }
 
+export function selectPdfPhrase(page: HTMLElement, phrase: string) {
+  const runs: Array<{ node: Text; start: number; end: number }> = [];
+  let text = '';
+  for (const run of page.querySelectorAll<HTMLElement>(TEXT_RUN)) {
+    const node = run.firstChild;
+    if (!(node instanceof Text) || !node.length) continue;
+    if (runs.length) text += run.dataset.before ?? '';
+    const start = text.length;
+    text += node.data;
+    runs.push({ node, start, end: text.length });
+  }
+  const start = text.indexOf(phrase);
+  if (start < 0 || text.indexOf(phrase, start + 1) >= 0) return false;
+  const end = start + phrase.length;
+  const first = runs.find(run => start >= run.start && start < run.end);
+  const last = runs.find(run => end > run.start && end <= run.end);
+  const selection = window.getSelection();
+  if (!first || !last || !selection) return false;
+  const range = document.createRange();
+  range.setStart(first.node, start - first.start);
+  range.setEnd(last.node, end - last.start);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return true;
+}
+
 export function copyPdfText(event: ClipboardEvent, layer: HTMLElement) {
   if (!event.clipboardData || elementOf(event.target as Node | null)?.closest('input, textarea, [contenteditable="true"]')) return;
   const text = selectedPdfText(layer);

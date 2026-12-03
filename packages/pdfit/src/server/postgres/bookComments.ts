@@ -101,7 +101,7 @@ export function createPostgresBookComments(db: Pool): BookCommentStore {
       `, [folder, filename, id, body, serializeImages(images), referencePages ?? null]);
       return fromRow(result.rows[0]);
     },
-    async updateBookComment({ folder, filename }, { id, body, images, referencePages }) {
+    async updateBookComment({ folder, filename }, { id, body, images, referencePages }, expectedUpdatedAt) {
       const result = await db.query<CommentRow>(`
         UPDATE book_comments SET body = $4, updated_at = NOW(),
           reference_pages = COALESCE($6::int[], reference_pages),
@@ -112,6 +112,7 @@ export function createPostgresBookComments(db: Pool): BookCommentStore {
               ON NOT (incoming.image ? 'base64') AND stored.image->>'id' = incoming.image->>'id'
           ), '[]'::jsonb) END
         WHERE (folder, filename, id) = ($1, $2, $3)
+          AND ($7::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $7::timestamptz)
           AND NOT EXISTS (
             SELECT 1 FROM jsonb_array_elements($5::jsonb) AS incoming(image)
             WHERE NOT (incoming.image ? 'base64') AND NOT EXISTS (
@@ -120,11 +121,13 @@ export function createPostgresBookComments(db: Pool): BookCommentStore {
             )
           )
         RETURNING ${commentColumns}
-      `, [folder, filename, id, body, serializeImages(images), referencePages ?? null]);
+      `, [folder, filename, id, body, serializeImages(images), referencePages ?? null, expectedUpdatedAt ?? null]);
       return fromRow(result.rows[0]);
     },
-    async deleteBookComment({ folder, filename }, id) {
-      await db.query('DELETE FROM book_comments WHERE (folder, filename, id) = ($1, $2, $3)', [folder, filename, id]);
+    async deleteBookComment({ folder, filename }, id, expectedUpdatedAt) {
+      const result = await db.query(`DELETE FROM book_comments WHERE (folder, filename, id) = ($1, $2, $3)
+        AND ($4::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $4::timestamptz)`, [folder, filename, id, expectedUpdatedAt ?? null]);
+      return result.rowCount === 1;
     },
     async readBookCommentImage({ folder, filename }, id, imageId) {
       const { rows: [image] } = await db.query<{ mimeType: BookCommentImageType; base64: string }>(`

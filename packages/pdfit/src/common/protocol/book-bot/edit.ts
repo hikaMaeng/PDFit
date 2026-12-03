@@ -3,17 +3,19 @@ import { parseBookIndex, isBookIndexPage, type BookIndexEntry } from '../book-in
 import { parseBookOutlineEntries, type BookOutlineEntry } from '../outlines/index.js';
 import type { BookmarkRect } from '../bookmarks/index.js';
 import { isEditableTranslationMarkdown, parseTranslationLanguages, type TranslationLanguages } from '../page-translation/index.js';
+import { parseStoredViewerOperation, type ViewerOperation } from './operation.js';
 
 export type BookBotEdit =
   | { kind: 'comment'; page: number; body: string; attachPageImage?: true; imageRect?: BookmarkRect }
   | { kind: 'clip'; page: number; rect: BookmarkRect; borderColor: string; comment?: string; fillColor?: string; fillOpacity?: number }
   | { kind: 'translation'; page: number; languages: TranslationLanguages; markdown: string }
+  | { kind: 'operation'; operation: ViewerOperation }
   | { kind: 'outline'; entries: BookOutlineEntry[]; generated?: true }
   | { kind: 'index'; term: string; pages: number[] | null; firstPdfPage?: number; previousTerm?: string }
   | { kind: 'index-import'; entries: BookIndexEntry[]; firstPdfPage?: number }
   | { kind: 'ocr'; page: number; text: string; match?: string };
 
-export type BookBotEditCard = { change: BookBotEdit; applied?: boolean; savePending?: boolean };
+export type BookBotEditCard = { change: BookBotEdit; applied?: boolean; savePending?: boolean; viewerRevision?: string };
 
 export function parseBookBotRegion(value: unknown): BookmarkRect | null {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 4) return null;
@@ -31,6 +33,10 @@ export function parseBookBotEdit(value: unknown): BookBotEdit | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const { kind, page, body, entries, generated, term, pages, firstPdfPage, previousTerm, text, match,
     attachPageImage, imageRect, rect, comment, borderColor, fillColor, fillOpacity, languages, markdown } = value as Record<string, unknown>;
+  if (kind === 'operation') {
+    const operation = parseStoredViewerOperation((value as Record<string, unknown>).operation);
+    return operation ? { kind, operation } : null;
+  }
   if (kind === 'comment' && isBookCommentReferencePage(page) && isComment(body) &&
     (attachPageImage === undefined || attachPageImage === true) && (body.trim() || attachPageImage)) {
     const region = imageRect === undefined ? undefined : parseBookBotRegion(imageRect);

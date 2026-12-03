@@ -99,7 +99,7 @@ class OcrScanModel {
       const indexed = start?.pages ?? pages;
       const unfinished = new Set<number>();
       const first = start ? job.startPage : queue?.nextPage;
-      for (let page = first ?? job.pageCount + 1; page <= job.pageCount; page += 1) {
+      for (let page = first ?? job.pageCount + 1; page <= (job.endPage ?? job.pageCount); page += 1) {
         if (!indexed.has(page - 1)) unfinished.add(page);
       }
       if (!start) {
@@ -143,7 +143,7 @@ class OcrScanModel {
         && JSON.stringify(previous?.scanQueue) === JSON.stringify(job?.scanQueue)
         && JSON.stringify(previous?.modelPages) === JSON.stringify(job?.modelPages)
         && previous?.pageCount === job?.pageCount && previous?.processedPages === job?.processedPages
-        && previous?.startPage === job?.startPage && previous?.failure === job?.failure && previous?.failedPage === job?.failedPage && !this.failed) return;
+        && previous?.startPage === job?.startPage && previous?.endPage === job?.endPage && previous?.failure === job?.failure && previous?.failedPage === job?.failedPage && !this.failed) return;
       this.setJob(job);
       if (checkPages || (job?.scanQueue && !this.workload)) void this.refreshPages();
       this.requestFailed = false;

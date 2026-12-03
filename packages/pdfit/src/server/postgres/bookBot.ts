@@ -187,7 +187,7 @@ export function createPostgresBookBot(db: Pool, metadata: MetadataStore): BookBo
     async markEditApplied({ folder, filename }, sessionId, turnId) {
       const { rowCount } = await db.query(`
         UPDATE book_bot_sessions SET turns = (
-          SELECT jsonb_agg(CASE WHEN item->>'id' = $4 THEN item || '{"editApplied":true}'::jsonb ELSE item END ORDER BY position)
+          SELECT jsonb_agg(CASE WHEN item->>'id' = $4 THEN (item #- '{preparedEdit,operation,assets}') || '{"editApplied":true}'::jsonb ELSE item END ORDER BY position)
           FROM jsonb_array_elements(turns) WITH ORDINALITY AS t(item, position)
         ) WHERE (folder, filename) = ($1, $2) AND id = $3 AND turns @> $5::jsonb
       `, [folder, filename, sessionId, turnId, JSON.stringify([{ id: turnId }])]);

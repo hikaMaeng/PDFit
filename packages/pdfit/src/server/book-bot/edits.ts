@@ -11,6 +11,7 @@ import { mergeIndexEntries } from '../../common/protocol/book-index/parseOcrInde
 import type { MetadataStore } from '../../shared/index.js';
 import type { OcrService, PageOcrResult } from '../ocr/ocrService.js';
 import { PageTranslationFailure, type PageTranslationService, type PageTranslationSnapshot } from '../page-translation/service.js';
+import type { BookBotOperations, PreparedOperation } from './operations.js';
 
 export type PreparedBookBotEdit = {
   change: BookBotEdit;
@@ -18,6 +19,7 @@ export type PreparedBookBotEdit = {
   expected: string | null;
   target: string | null;
   translation?: { input: TranslationInput; snapshot: PageTranslationSnapshot };
+  operation?: PreparedOperation;
 };
 
 export async function renderBotPageAsset(ocr: OcrService, book: BookBotBook, page: number, selection?: BookmarkRect) {
@@ -72,7 +74,7 @@ function changedText(change: Extract<BookBotEdit, { kind: 'ocr' }>, before: stri
 
 // See docs/book-bot.md#editing-from-chat.
 export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | undefined, translation?: PageTranslationService,
-  changed?: (book: BookBotBook, kind: 'clip' | 'comment') => void) {
+  changed?: (book: BookBotBook, kind: 'clip' | 'comment') => void, operations?: BookBotOperations) {
   const getOutline = metadata.getBookOutline?.bind(metadata);
   const setOutline = metadata.setBookOutline?.bind(metadata);
   const { bookIndex, bookComments } = metadata;
@@ -105,6 +107,8 @@ export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | un
       pageCount: () => Promise<number>, pageOcr: (page: number) => Promise<PageOcrResult | null>): Promise<PreparedBookBotEdit | null> {
       const proposed = { change, fileRevision, expected: null, target: null };
       switch (change.kind) {
+        case 'operation':
+          return null;
         case 'clip':
         case 'comment':
           return change.page <= await pageCount() ? proposed : null;
@@ -142,6 +146,8 @@ export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | un
     async apply(book: BookBotBook, turnId: string, edit: PreparedBookBotEdit, asset?: BookBotEditAsset) {
       const { change, expected, target } = edit;
       switch (change.kind) {
+        case 'operation':
+          return !!(operations && edit.operation && await operations.apply(book, turnId, change.operation, edit.operation, edit.fileRevision));
         case 'comment': {
           if (!bookComments || (change.attachPageImage && !asset)) return false;
           const images = asset ? [{ id: turnId, name: `PDF ${change.page}.webp`, mimeType: 'image/webp' as const, data: asset.data }] : undefined;

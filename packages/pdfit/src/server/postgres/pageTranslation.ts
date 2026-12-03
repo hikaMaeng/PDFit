@@ -48,6 +48,16 @@ export function createPostgresPageTranslation(db: Pool): PageTranslationStore {
       `, [folder, filename, source, target]);
       return row ?? null;
     },
+    async setLanguages({ folder, filename }, { source, target }, previous) {
+      const { rows: [row] } = await db.query<TranslationLanguages>(`
+        INSERT INTO book_translation_languages (folder, filename, source, target)
+        SELECT folder, filename, $3, $4 FROM books WHERE (folder, filename) = ($1, $2)
+        ON CONFLICT (folder, filename) DO UPDATE SET source = EXCLUDED.source, target = EXCLUDED.target
+        WHERE $5::text IS NULL OR (book_translation_languages.source, book_translation_languages.target) = ($5, $6)
+        RETURNING source, target
+      `, [folder, filename, source, target, previous?.source ?? null, previous?.target ?? null]);
+      return row ?? null;
+    },
     async save({ folder, filename, page }, translation) {
       const result = await db.query(`
         INSERT INTO book_page_translations (folder, filename, page, translation)
