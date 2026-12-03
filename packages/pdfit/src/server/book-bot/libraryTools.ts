@@ -216,6 +216,38 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
       ? { status: 'queued_for_save' as const, ...summary }
       : { error: 'invalid_change_or_source_missing' as const, ...summary };
   } : undefined;
+  const prepareIndex = async (raw: string, firstPdfPage: unknown) => {
+    if (preparedEdit) return { error: 'only_one_edit_per_turn' as const };
+    const parsed = parseOcrIndex(raw);
+    if (raw && !parsed.entries.length) return { error: 'no_index_entries' as const, review: parsed.review.slice(0, 5) };
+    const change = parseBookBotEdit({ kind: 'index-import', entries: parsed.entries, firstPdfPage });
+    if (!change) return invalid;
+    preparedEdit = await editor!.prepare(book, change, fileRevision!, storedOutline, pageCount, getOcr) ?? undefined;
+    return preparedEdit ? { status: 'queued_for_save' as const, parsedTerms: parsed.entries.length, reviewCount: parsed.review.length,
+      review: parsed.review.slice(0, 5).map(line => line.slice(0, 250)) } : { error: 'invalid_change' as const };
+  };
+  const importOcrIndex = available.includes(importIndex) ? async (args: Record<string, unknown>) => {
+    if (preparedEdit) return { error: 'only_one_edit_per_turn' as const };
+    if ((args.text === undefined) === (args.pdfPages === undefined)) return invalid;
+    try {
+      let raw = '';
+      if (typeof args.text === 'string') raw = args.text;
+      else if (ocr && Array.isArray(args.pdfPages) && args.pdfPages.length && args.pdfPages.every(isBookCommentReferencePage) &&
+        new Set(args.pdfPages).size === args.pdfPages.length) {
+        const total = await pageCount();
+        const outOfRange = args.pdfPages.find(page => page > total);
+        if (outOfRange !== undefined) return { error: 'page_out_of_range' as const, page: outOfRange, total };
+        for (const page of args.pdfPages) {
+          const text = (await getOcr(page))?.text;
+          if (!text?.trim()) return { error: 'missing_page_ocr' as const, page };
+          raw += text + '\n';
+          if (raw.length > INDEX_OCR_TEXT_LIMIT) return { error: 'ocr_text_limit' as const };
+        }
+      } else return invalid;
+      if (!raw.trim() || raw.length > INDEX_OCR_TEXT_LIMIT) return invalid;
+      return await prepareIndex(raw, args.firstPdfPage);
+    } catch { return { error: 'source_unavailable' as const }; }
+  } : undefined;
   const isOutlineTool = (name: string) => [alignOutline, numberOutline, generateOutline, importOutline, deleteOutline, edits.outline]
     .some(({ function: definition }) => definition.name === name);
 
@@ -280,6 +312,7 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
   return {
     tools,
     buildOcrOutline,
+    importOcrIndex,
     get preparedEdit() { return preparedEdit; },
     discardEdit() { preparedEdit = undefined; },
     takeImage() { const result = pageImage; pageImage = undefined; return result; },
@@ -327,34 +360,12 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
         Object.keys(args).some(key => !Object.hasOwn(parameters.properties, key))) {
         return { ...invalid, allowed: Object.keys(parameters.properties), required: parameters.required };
       }
-      if ((name === importIndex.function.name || name === setIndexOrigin.function.name) && editor && fileRevision) {
+      if (name === importIndex.function.name && importOcrIndex) return importOcrIndex(args);
+      if (name === setIndexOrigin.function.name) {
         if (preparedEdit) return { error: 'only_one_edit_per_turn' };
         try {
-          let raw = '';
-          if (name === importIndex.function.name) {
-            if ((args.text === undefined) === (args.pdfPages === undefined)) return invalid;
-            if (typeof args.text === 'string') raw = args.text;
-            else if (Array.isArray(args.pdfPages) && args.pdfPages.length && args.pdfPages.every(isBookCommentReferencePage) &&
-              new Set(args.pdfPages).size === args.pdfPages.length) {
-              const total = await pageCount();
-              if (args.pdfPages.some(page => page > total)) return invalid;
-              for (const page of args.pdfPages) {
-                const cached = await getOcr(page);
-                const text = cached?.text;
-                if (!text?.trim()) return { error: 'missing_page_ocr', page };
-                raw += text + '\n';
-                if (raw.length > INDEX_OCR_TEXT_LIMIT) return { error: 'ocr_text_limit' };
-              }
-            } else return invalid;
-            if (!raw.trim() || raw.length > INDEX_OCR_TEXT_LIMIT) return invalid;
-          } else if (!args.firstPdfPage || !await index?.read(book)) return invalid;
-          const parsed = parseOcrIndex(raw);
-          if (raw && !parsed.entries.length) return { error: 'no_index_entries', review: parsed.review.slice(0, 5) };
-          const change = parseBookBotEdit({ kind: 'index-import', entries: parsed.entries, firstPdfPage: args.firstPdfPage });
-          if (!change) return invalid;
-          preparedEdit = await editor.prepare(book, change, fileRevision, storedOutline, pageCount, getOcr) ?? undefined;
-          return preparedEdit ? { status: 'queued_for_save', parsedTerms: parsed.entries.length, reviewCount: parsed.review.length,
-            review: parsed.review.slice(0, 5).map(line => line.slice(0, 250)) } : { error: 'invalid_change' };
+          if (!args.firstPdfPage || !await index?.read(book)) return invalid;
+          return await prepareIndex('', args.firstPdfPage);
         } catch { return { error: 'source_unavailable' }; }
       }
       if (isOutlineTool(name)) {

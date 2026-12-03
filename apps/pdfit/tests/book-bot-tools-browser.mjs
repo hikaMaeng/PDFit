@@ -28,6 +28,8 @@ const clipId = randomUUID();
 const foreignClip = randomUUID();
 const outline = [{ key: '0', title: 'Bot fixture chapter', depth: 0, page: 2 }];
 const buildFromAllOcr = 'ocr스캔이 다 되어간다. 이를 기반으로 목차를 생성하고 적합한 페이지를 할당하라';
+const indexFromOcr = '2,3 페이지의 ocr을 이용해서 인덱스를 구성해';
+const indexMissingOcr = 'PDF 2,9쪽의 저장 OCR로 찾아보기를 만들어 줘';
 const exceedToolLimit = 'Read eight fixture pages in one batch';
 
 async function api(route, method = 'GET', body, status = 200) {
@@ -102,6 +104,7 @@ let translationCalls = 0;
 const scanReceipt = Promise.withResolvers();
 const finishReaderTurn = Promise.withResolvers();
 let ocrOutlineModelCalls = 0;
+let ocrIndexModelCalls = 0;
 const upstream = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -113,6 +116,11 @@ const upstream = createServer(async (req, res) => {
   const script = steps[question];
   const emit = (delta, finish_reason) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
   res.setHeader('Content-Type', 'text/event-stream');
+  if (question === indexFromOcr || question === indexMissingOcr) {
+    ocrIndexModelCalls++;
+    res.end(emit({ content: '<tool_call>\n<function=pdf_page>\n</function>\n</tool_call>' }, 'stop') + 'data: [DONE]\n\n');
+    return;
+  }
   if (system.startsWith('Translate the complete source text')) {
     assert.match(user, /Alpha 2, 3/);
     translationCalls++;
@@ -294,6 +302,35 @@ try {
   await page.reload();
   await page.getByRole('button', { name: 'Bot', exact: true }).click();
   await bot.getByRole('status').getByText('적용됨').last().waitFor();
+
+  const thirdPage = await api('/api/ocr/page', 'POST', { ...book, pageIndex: 2 });
+  await api('/api/ocr/page', 'PUT', { ...book, pageIndex: 2, revision: thirdPage.revision, text: 'Browser index term 8, 10' });
+  const ocrBeforeImport = await api(ocrRoute);
+  const appliedCount = await bot.getByRole('status').getByText('적용됨').count();
+  await question.fill(indexFromOcr);
+  await send.click();
+  await bot.getByRole('log').getByText('저장된 OCR에서 찾아보기 항목 3개를 가져왔습니다.', { exact: true }).waitFor();
+  await bot.getByRole('status').getByText('적용됨').nth(appliedCount).waitFor();
+  const importTurn = (await api(`/api/book-bot/sessions?${query}&id=latest`)).session.turns.at(-1);
+  assert.equal(importTurn.question, indexFromOcr);
+  assert.equal(importTurn.edit.change.kind, 'index-import');
+  assert.equal(importTurn.edit.applied, true);
+  assert.equal((await api(ocrRoute)).text, ocrBeforeImport.text);
+  const importedIndex = (await api(indexRoute)).stored.index;
+  assert.equal(importedIndex.firstPdfPage, 3);
+  assert.deepEqual(importedIndex.entries.find(({ term }) => term === 'Browser index term')?.pages, [8, 10]);
+  await page.screenshot({ path: path.join(output, 'ocr-index-applied.png') });
+  await page.getByTestId('viewer-index-open').click();
+  const viewerIndex = page.getByRole('dialog', { name: '찾아보기', exact: true });
+  await viewerIndex.getByText('Browser index term', { exact: true }).waitFor();
+  await page.getByTestId('viewer-index-open').click();
+  await viewerIndex.waitFor({ state: 'hidden' });
+  await question.fill(indexMissingOcr);
+  await send.click();
+  await bot.getByRole('log').getByText('PDF 9쪽에 저장된 OCR이 없습니다. 해당 쪽을 스캔한 뒤 다시 시도해 주세요.', { exact: true }).waitFor();
+  assert.deepEqual((await api(indexRoute)).stored.index, importedIndex);
+  assert.equal(ocrIndexModelCalls, 0);
+  await page.screenshot({ path: path.join(output, 'ocr-index-missing-page.png') });
 
   const png = await sharp({ create: { width: 96, height: 64, channels: 3, background: '#517599' } }).png().toBuffer();
   await question.evaluate((input, bytes) => {
@@ -487,6 +524,7 @@ try {
   const evidence = JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
     applied: ['clip', 'image comment', 'translation', 'outline', 'index', 'ocr'], outlineRefresh: ['open', 'reopen', 'in-flight load'],
     ocrOutline: { entries: generated, modelCalls: ocrOutlineModelCalls, clickedPdfPage: 33, toolCallsSkipped: 2 },
+    ocrIndex: { applied: importTurn.edit.applied, parsedTerms: 3, missingPage: 9, modelCalls: ocrIndexModelCalls },
     outlineActions: ['keyed title edit', 'OCR title numbering', 'embedded regeneration', 'pasted text', 'saved OCR text', 'row deletion', 'whole-outline deletion'],
     clipReplay: ['same ID and asset', 'changed request rejected', 'deleted clip stays deleted'], translationCalls,
     staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2);

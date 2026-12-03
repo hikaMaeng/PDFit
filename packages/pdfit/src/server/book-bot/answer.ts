@@ -11,6 +11,8 @@ import type { prepareBookBotImages } from './images.js';
 import type { BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
 import type { BookBotTranscriptPart } from '../../common/protocol/book-bot/transcript.js';
 import { createBookBotTranscript } from './transcript.js';
+import { BOOK_INDEX_MAX_PAGES_PER_TERM } from '../../common/protocol/book-index/index.js';
+import { parseIndexPages } from '../../common/protocol/book-index/parseOcrIndex.js';
 
 const SYSTEM = `You are PDFit's reading companion. Answer the latest reader question at the end of the user message. The preceding JSON contains book reference data for the answer. Write the reply as ordinary text or Markdown for the reader. Put the direct answer in the opening sentence. In the absence of a requested format or level of detail, start with a short paragraph in the reader's language and add only the points needed to complete their request.
 
@@ -42,6 +44,22 @@ function ocrOutlineRequestLanguage(question: string) {
   if (korean.test(latest)) return 'ko';
   if (/^(?:please )?(?:build|generate|create) (?:a |the )?(?:new )?(?:outline|table of contents) from (?:the )?saved ocr(?: and (?:link|assign) (?:the )?(?:pdf )?pages)?$/i.test(latest)) return 'en';
   return null;
+}
+
+function explicitOcrIndexRequest(question: string) {
+  const latest = question.normalize('NFKC').trim().replace(/\s+/g, ' ').replace(/[.!]+$/, '');
+  const korean = /^(?:pdf\s*)?([\d,、\s~–—−-]+)\s*(?:페이지|쪽)(?:의)?\s*(?:저장(?:된)?\s*)?ocr\s*(?:로|을\s*(?:이용해(?:서)?|사용해(?:서)?|기반으로|바탕으로))\s*(?:찾아\s*보기|색인|인덱스)(?:를|을)?\s*(?:구성(?:해|하라)|생성(?:해|하라)|만들어)\s*(?:줘요?|주세요)?$/i.exec(latest);
+  const english = /^(?:please )?(?:build|create|generate|import) (?:(?:a|an|the) )?(?:subject )?index (?:from|using) (?:the )?(?:saved )?ocr (?:from|on|of) (?:pdf )?pages? ([\d,、\s~–—−-]+)$/i.exec(latest);
+  const source = (korean ?? english)?.[1];
+  if (!source) return null;
+  const pages = new Set<number>();
+  for (const section of source.split(/[,、]/u)) {
+    const parsed = parseIndexPages(section);
+    if (!parsed) return { korean: !!korean, pages: [] };
+    for (const page of parsed) pages.add(page);
+    if (pages.size > BOOK_INDEX_MAX_PAGES_PER_TERM) return { korean: !!korean, pages: [] };
+  }
+  return { korean: !!korean, pages: [...pages] };
 }
 
 interface AnswerOptions {
@@ -83,6 +101,50 @@ export async function answerBookQuestion({
     onPart?.(part);
     onAnswerDelta?.(answer);
     return { answer, title: '목차 번호 수정', parts: onPart ? [part] : undefined, outlineKeys: [], addedPages: [], historySummary: null };
+  }
+  const indexRequest = !images && libraryTools?.importOcrIndex && explicitOcrIndexRequest(question);
+  if (indexRequest && libraryTools?.importOcrIndex) {
+    const { pages, korean } = indexRequest;
+    const args = { action: 'import_ocr', pdfPages: pages };
+    const tool = { kind: 'tool', index: 0, name: 'book_index', arguments: JSON.stringify(args) } as const;
+    const activity = { name: 'book_index', step: 1 } as const;
+    onProgress?.({ phase: 'loadingPages' });
+    onToolActivity?.({ ...activity, status: 'running' });
+    onPart?.({ ...tool, status: 'running' });
+    const result = await libraryTools.importOcrIndex({ pdfPages: pages });
+    const status = 'status' in result ? 'prepared' : 'failed';
+    if (!('status' in result)) onToolFailure?.(activity.step, activity.name, result.error);
+    const completed = { ...tool, status, result: JSON.stringify(result) } as const;
+    onToolActivity?.({ ...activity, status });
+    onPart?.(completed);
+    let answer: string;
+    if ('status' in result) {
+      answer = korean ? `저장된 OCR에서 찾아보기 항목 ${result.parsedTerms}개를 가져왔습니다.`
+        : `Imported ${result.parsedTerms} index entries from saved OCR.`;
+      if (result.reviewCount) answer += korean ? ` 검토할 OCR 줄이 ${result.reviewCount}개 있습니다.`
+        : ` ${result.reviewCount} OCR lines need review.`;
+    } else if (result.error === 'missing_page_ocr' && 'page' in result) {
+      answer = korean ? `PDF ${result.page}쪽에 저장된 OCR이 없습니다. 해당 쪽을 스캔한 뒤 다시 시도해 주세요.`
+        : `PDF page ${result.page} has no saved OCR. Scan it and try again.`;
+    } else if (result.error === 'page_out_of_range' && 'total' in result) {
+      answer = korean ? `PDF ${result.page}쪽은 문서 범위를 벗어납니다. 이 문서는 ${result.total}쪽입니다.`
+        : `PDF page ${result.page} is out of range. This document has ${result.total} pages.`;
+    } else if (result.error === 'no_index_entries') {
+      answer = korean ? '지정한 쪽의 OCR에서 찾아보기 항목을 찾지 못했습니다.'
+        : 'The saved OCR on those pages contains no recognizable index entries.';
+    } else if (!pages.length) {
+      answer = korean ? 'PDF 쪽 번호를 확인해 주세요. 쉼표로 여러 쪽을 나누거나 범위를 지정할 수 있습니다.'
+        : 'Check the PDF page numbers. Use a comma-separated list or a range.';
+    } else if (result.error === 'ocr_text_limit') {
+      answer = korean ? 'OCR 분량이 너무 큽니다. 쪽을 나누어 가져와 주세요.' : 'The saved OCR is too long. Import fewer pages at a time.';
+    } else {
+      answer = korean ? '저장된 OCR에서 찾아보기를 가져올 수 없습니다.' : 'Could not import the index from saved OCR.';
+    }
+    const part = { kind: 'text', index: 1, text: answer } as const;
+    onPart?.(part);
+    onAnswerDelta?.(answer);
+    return { answer, title: turns.length ? null : korean ? 'OCR로 찾아보기 만들기' : 'Import index from OCR',
+      parts: onPart ? [completed, part] : undefined, outlineKeys: [], addedPages: [], historySummary: null };
   }
   const outlineLanguage = !images && ocrOutlineRequestLanguage(question);
   if (outlineLanguage && libraryTools?.buildOcrOutline) {
@@ -167,7 +229,7 @@ For the table of contents (목차), identify the requested field before calling 
 
 Row keys and nesting levels describe outline structure. They do not establish the printed chapter or section number. Use only registered tools. If the right tool is unavailable or finds no matches, say so without substituting a different edit. The subject index (찾아보기) has separate index tools.` : '';
   const indexRule = tools.some(({ function: fn }) => fn.name === 'book_index')
-    ? ' For a subject index (찾아보기), use book_index. import_ocr takes the PDF pages containing the printed index. edit changes a term or its printed references. set_first_page and mapping set PDF destinations.' : '';
+    ? ' For a subject index (찾아보기, 인덱스), use book_index. If the reader supplies the PDF pages containing the printed index, call import_ocr with pdfPages. It reads saved OCR itself. Use pdf_page edit only for a requested change to the saved OCR text. book_index edit changes a term or its printed references. set_first_page and mapping set PDF destinations.' : '';
   const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + outlineRule + indexRule : '') + (first ? '\n\n' + TITLE_RULE : '');
   const history = (summary: BookBotHistorySummary | null, tail: BookBotStoredTurn[]) => ({
     summary: summary?.text ?? null,

@@ -33,6 +33,8 @@ Free sends the available function definitions with the first model request. It i
 | `book_index.import_ocr` | Create or extend the subject index using saved OCR from ordered PDF pages or supplied OCR text. The viewer's **Paste OCR text** parser merges printed references. The result includes the number of parsed terms and a sample of lines that need review. |
 | `book_index.set_first_page` | Set the PDF destination of printed page 1 for a saved index. Changing the origin replaces the old page mapping, as in the viewer. |
 
+For an explicit request such as `401,402,403,404 페이지의 OCR을 이용해서 인덱스를 구성해`, the Bot reads the four saved OCR pages and merges the parsed entries into the index without calling the model. If a page has no saved OCR, the Bot names it and stops the import before saving.
+
 For either search tool, PostgreSQL limits candidates to one exact folder and filename before ranking. Each lookup returns up to 12 excerpts with source type, optional PDF page and index status. The [catalog queries](../src/server/postgres/bookBot.ts#createPostgresBookBot) use existing book and tag records. [Book-scoped vector lookup](../src/server/embedding/store.ts#searchBook)
 
 The model can answer directly or return structured tool calls. Free sends at most 19 definitions. Each grouped action has its own server input checks. The server returns one result per call ID. A prepared edit or queued scan stops further calls in that batch. The model then receives a final round without tools. The limit is six calls per turn. The session keeps the final reply and ordered transcript, including any legacy tool names already saved. [Tool registration](../src/server/book-bot/libraryTools.ts#createBookBotLibraryTools)

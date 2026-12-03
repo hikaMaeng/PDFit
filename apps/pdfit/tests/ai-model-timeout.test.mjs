@@ -117,6 +117,47 @@ test('OCR outline generation links printed contents to PDF positions and keeps u
   ]);
 });
 
+test('the reported follow-up imports the four saved OCR pages with no model call', async () => {
+  const book = { folder: 'Fixture', filename: 'Manual.pdf' };
+  const store = { markEditApplied() {} };
+  const pages = ['찾아보기\n문맥 24, 29', '문맥 32\n에이전트 18', '저장 33', '복구 77'];
+  const reads = [];
+  const libraryTools = createBookBotLibraryTools({
+    ocr: { pdfPageCount: async () => 404, getCachedPage: async (_folder, _filename, index) => {
+      reads.push(index + 1);
+      return pages[index - 400] ? { text: pages[index - 400] } : null;
+    } },
+    edits: { supports: { index: true }, prepare: async (_book, change) => ({ change }) },
+  }, store, book, 'Manual', '', null, 'rev');
+  const common = { model: { model: 'fixture', baseUrl: 'http://127.0.0.1/v1' }, book, source: { title: 'Manual' },
+    store, libraryTools, turns: [{ question: '인덱스를 구성하라', answer: 'OCR 쪽 번호를 알려주세요.' }], historySummary: null,
+    request: async () => assert.fail('An explicit saved OCR import should skip the model') };
+  const parts = [];
+  const result = await answerBookQuestion({ ...common, question: '401,402,403,404 페이지의 ocr을 이용해서 인덱스를 구성해',
+    onPart: part => parts.push(part) });
+  assert.deepEqual(reads, [401, 402, 403, 404]);
+  assert.deepEqual(libraryTools.preparedEdit.change.entries, [
+    { term: '문맥', pages: [24, 29, 32] }, { term: '에이전트', pages: [18] }, { term: '저장', pages: [33] }, { term: '복구', pages: [77] },
+  ]);
+  assert.equal(result.title, null);
+  assert.match(result.answer, /찾아보기 항목 4개/);
+  assert.deepEqual(parts.map(part => part.status ?? part.kind), ['running', 'prepared', 'text']);
+  assert.deepEqual(JSON.parse(parts[1].arguments), { action: 'import_ocr', pdfPages: [401, 402, 403, 404] });
+  libraryTools.discardEdit();
+
+  for (const [question, answer] of [
+    ['PDF 400~404쪽의 저장 OCR로 찾아보기를 만들어 줘.', /PDF 400쪽에 저장된 OCR이 없습니다/],
+    ['Build an index from saved OCR on PDF pages 401–405.', /PDF page 405 is out of range/],
+  ]) {
+    assert.match((await answerBookQuestion({ ...common, question })).answer, answer);
+    assert.equal(libraryTools.preparedEdit, undefined);
+  }
+  const quoted = await answerBookQuestion({ ...common, question: '“PDF 401쪽의 OCR로 찾아보기를 만들어”라는 문장을 번역해 줘.',
+    request: modelReply('Translation only.') });
+  assert.equal(quoted.answer, 'Translation only.');
+  assert.equal(libraryTools.preparedEdit, undefined);
+});
+
 test('the reported OCR outline request saves one staged outline across page batches without a model round', async () => {
   const book = { folder: 'Fixture', filename: 'Manual.pdf' };
   const question = 'ocr스캔이 다 되어간다. 이를 기반으로 목차를 생성하고 적합한 페이지를 할당하라';
