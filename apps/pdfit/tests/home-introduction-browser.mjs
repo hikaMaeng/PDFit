@@ -11,7 +11,7 @@ const results = [];
 const errors = [];
 
 async function openHome({ width, height, language, mode, path = '/' }) {
-  const context = await browser.newContext({ viewport: { width, height } });
+  const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
   await context.addInitScript(({ language, mode }) => {
     localStorage.setItem('pdfit.language', language);
     localStorage.setItem('pdfit.color-mode', mode);
@@ -48,6 +48,22 @@ async function checkLayout(main, expectedDirection) {
   return layout;
 }
 
+async function checkPreview(panel, animated = false) {
+  const image = panel.getByRole('img');
+  await image.scrollIntoViewIfNeeded();
+  await image.evaluate(image => image.decode());
+  const still = await image.getAttribute('src');
+  assert.match(still, /\.webp$/);
+  assert.ok(await image.getAttribute('alt'));
+  if (animated) {
+    await panel.getByRole('button', { name: '동작 GIF 보기' }).click();
+    await image.evaluate(image => image.decode());
+    assert.match(await image.getAttribute('src'), /\.gif$/);
+    await panel.getByRole('button', { name: 'GIF 멈추기' }).click();
+    assert.equal(await image.getAttribute('src'), still);
+  }
+}
+
 async function goToFeature(page, main, linkName, targetPath, verifyDestination) {
   const link = main.getByRole('link', { name: linkName, exact: true });
   await link.click();
@@ -76,8 +92,10 @@ try {
   await page.getByText('v' + version, { exact: true }).waitFor();
   await main.getByRole('heading', { name: '처음이라면' }).waitFor();
   const tablist = main.getByRole('tablist', { name: 'PDFit 기능 소개' });
-  assert.deepEqual(await tablist.getByRole('tab').allTextContents(), ['서재 정리', '읽기·편집', '클립·메모', 'OCR·번역', '검색·AI']);
-  await main.getByRole('tabpanel', { name: '서재 정리' }).getByRole('heading', { name: '제목 검색과 태그 인덱스' }).waitFor();
+  assert.deepEqual(await tablist.getByRole('tab').allTextContents(), ['서재 정리', '읽기·편집', '클립·메모', 'OCR·번역', '검색·AI', 'Google 드라이브']);
+  const library = main.getByRole('tabpanel', { name: '서재 정리' });
+  await library.getByRole('heading', { name: '제목 검색과 태그 인덱스' }).waitFor();
+  await checkPreview(library);
   results.push({ locale: 'ko', mode: 'dark', layout: await checkLayout(main, 'ltr') });
 
   const response = await page.request.get(new URL('/api/folders', origin).href);
@@ -98,18 +116,23 @@ try {
   await libraryTab.focus();
   await libraryTab.press('ArrowRight');
   await page.waitForURL(new URL('/?features=reading', origin).href);
-  await main.getByRole('tabpanel', { name: '읽기·편집' }).getByRole('heading', { name: 'PDF 페이지 편집' }).waitFor();
-  await selectTab(main, '클립·메모', '형광펜과 주석');
+  const reading = main.getByRole('tabpanel', { name: '읽기·편집' });
+  await reading.getByRole('heading', { name: 'PDF 페이지 편집' }).waitFor();
+  await checkPreview(reading, true);
+  await checkPreview(await selectTab(main, '클립·메모', '형광펜과 주석'));
   await goToFeature(page, main, '클립 보기', '/bookmarks', () => main.getByRole('heading', { name: '마이클립' }).waitFor());
-  await selectTab(main, 'OCR·번역', '페이지 번역 저장');
+  await checkPreview(await selectTab(main, 'OCR·번역', '페이지 번역 저장'));
   await screenshot(page, 'desktop-ocr');
-  await selectTab(main, '검색·AI', '책을 보며 Bot에 질문');
+  await checkPreview(await selectTab(main, '검색·AI', '책을 보며 Bot에 질문'));
   await page.reload({ waitUntil: 'domcontentloaded' });
   await main.getByRole('tabpanel', { name: '검색·AI' }).getByRole('heading', { name: '책을 보며 Bot에 질문' }).waitFor();
   await screenshot(page, 'desktop-ai');
   await goToFeature(page, main, 'AI 서버 설정', '/settings', () => main.getByRole('heading', { name: '설정' }).waitFor());
-  results.push({ tabs: 5, keyboardNavigation: true, directTabReload: true,
-    routes: [rootPath, '/tag-index', '/untagged', '/favorites', '/bookmarks', '/settings'] });
+  await checkPreview(await selectTab(main, 'Google 드라이브', '읽을 폴더 등록'), true);
+  await screenshot(page, 'desktop-drive');
+  await goToFeature(page, main, 'Drive 관리 열기', '/drive', () => main.getByRole('heading', { name: 'Drive 추가' }).waitFor());
+  results.push({ tabs: 6, screenshots: 6, optInAnimations: 2, keyboardNavigation: true, directTabReload: true,
+    routes: [rootPath, '/tag-index', '/untagged', '/favorites', '/bookmarks', '/settings', '/drive'] });
   await desktop.context.close();
 
   const mobile = await openHome({ width: 375, height: 850, language: 'ko', mode: 'light' });

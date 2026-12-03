@@ -12,6 +12,7 @@ const assets = [
   { from: 'src/front/viewer/text-selection/assets', to: 'dist/front/viewer/text-selection/assets' },
   { from: 'src/front/components/clips/assets', to: 'dist/front/components/clips/assets' },
   { from: 'src/front/components/book-comments/assets', to: 'dist/front/components/book-comments/assets' },
+  { from: 'src/front/pages/home/media', to: 'dist/front/pages/home/media' },
   { from: 'src/server/book-bot/assets', to: 'dist/server/book-bot/assets' },
 ];
 

@@ -3,6 +3,7 @@
 ## [0.4.32] - 2026-12-03
 
 - Open the library or tag index from the home page. Browse reading, clips, OCR, translation, search, and Bot features in separate tabs.
+- See an example screen in every feature tab. Play short demonstrations of contents navigation and Drive folder registration.
 - Build a table of contents and add PDF page links using saved OCR.
 - Publish one standalone port on localhost for direct access and the local reverse proxy.
 

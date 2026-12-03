@@ -40,14 +40,18 @@ the connection, sign back in with the same account to keep its registered folder
 
 On the [home page](../../../packages/pdfit/src/front/pages/HomePage.tsx), open
 the library or browse by topic in the tag index. The feature tabs cover the
-library, reading and page edits, clips and notes, OCR and translation, and search
-and AI. The address records the selected tab when you reload or share the page.
+library, reading and page edits, clips and notes, OCR and translation, search and
+AI, and Google Drive. Each tab shows a screenshot from a sample library. The
+reading and Drive tabs also have a **Play demo GIF** button. The address records
+the selected tab when you reload or share the page.
 Use **Untagged** to find documents without tags, or **Favorites** for frequent reads.
 If the library list fails to load, use **Retry**.
 
 **Set up AI servers** opens Settings from the OCR and AI tabs. Connect the vision
 model for AI scanning, a language model for translation and Bot, and an embedding
 model for search by meaning. The clips tab links to the library-wide clip collection.
+The Drive tab links to **Manage Drive**, where you connect a Google account and
+add a folder to the sidebar. PDFs in a Drive folder open with read-only access.
 
 **Recently added** (신규등록) is fixed at the top of **Folders**. It shows up
 to 30 books from across the library, newest registrations first, in list or

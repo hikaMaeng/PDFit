@@ -5,6 +5,7 @@ import ArticleOutlined from '@mui/icons-material/ArticleOutlined';
 import AutoAwesomeOutlined from '@mui/icons-material/AutoAwesomeOutlined';
 import BookmarksOutlined from '@mui/icons-material/BookmarksOutlined';
 import ChatBubbleOutline from '@mui/icons-material/ChatBubbleOutline';
+import AddToDriveOutlined from '@mui/icons-material/AddToDriveOutlined';
 import DriveFileMoveOutlined from '@mui/icons-material/DriveFileMoveOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import FindInPageOutlined from '@mui/icons-material/FindInPageOutlined';
@@ -29,6 +30,7 @@ import { RECENT_BOOKS_PATH } from '../model/recentBooks';
 import { TAG_INDEX_PATH } from '../model/tagIndex';
 import { UNTAGGED_PATH } from '../model/untagged';
 import { RSC } from './home/resource';
+import { HomePreview } from './home/Preview';
 
 type Feature = { icon: ReactNode; title: PdfitMessageKey; description: PdfitMessageKey };
 const tabs = [
@@ -37,6 +39,7 @@ const tabs = [
   { id: 'notes', label: RSC.notesTab, title: RSC.notesTitle, icon: <BookmarksOutlined /> },
   { id: 'ocr', label: RSC.ocrTab, title: RSC.ocrTitle, icon: <TextSnippetOutlined /> },
   { id: 'ai', label: RSC.aiTab, title: RSC.aiTitle, icon: <AutoAwesomeOutlined /> },
+  { id: 'drive', label: RSC.driveTab, title: RSC.driveTitle, icon: <AddToDriveOutlined /> },
 ] as const;
 type TabId = typeof tabs[number]['id'];
 
@@ -51,10 +54,10 @@ function FeatureList({ features }: { features: Feature[] }) {
   const { t } = usePdfitI18n();
   return <Box component="ul" role="list" sx={{
     listStyle: 'none', p: 0, m: 0, display: 'grid',
-    gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: { xs: 1, md: 1.5 },
+    gridTemplateColumns: 'minmax(0, 1fr)', gap: 1,
   }}>
     {features.map(({ icon, title, description }) => <Box key={title} component="li" sx={{
-      display: 'flex', alignItems: 'flex-start', gap: 1.5, p: { xs: 1.75, md: 2 }, minWidth: 0,
+      display: 'flex', alignItems: 'flex-start', gap: 1.25, p: 1.5, minWidth: 0,
       border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.default',
     }}>
       <Box aria-hidden="true" sx={{
@@ -73,7 +76,11 @@ export default function HomePage() {
   const { t } = usePdfitI18n();
   const { extraRoutes, navigationGuard, recentBooks } = usePdfitFrontConfig();
   const hasLocalAi = extraRoutes.some(({ path }) => path === '/settings');
-  const availableTabs = hasLocalAi ? tabs : tabs.slice(0, 3);
+  const hasDrive = extraRoutes.some(({ path }) => path === '/drive');
+  const availableTabs = tabs.filter(({ id }) => {
+    if (id === 'drive') return hasDrive;
+    return hasLocalAi || (id !== 'ocr' && id !== 'ai');
+  });
   const [params, setParams] = useSearchParams();
   const selectedTab = availableTabs.find(({ id }) => id === params.get('features')) ?? tabs[0];
   useSyncExternalStore(libraryFoldersModel.subscribe, libraryFoldersModel.version, libraryFoldersModel.version);
@@ -120,6 +127,11 @@ export default function HomePage() {
       { icon: <AutoAwesomeOutlined fontSize="small" />, title: RSC.botTitle, description: RSC.botDescription },
       { icon: <LabelOutlined fontSize="small" />, title: RSC.autoTagTitle, description: RSC.autoTagDescription },
     ],
+    drive: [
+      { icon: <AddToDriveOutlined fontSize="small" />, title: RSC.driveConnectTitle, description: RSC.driveConnectDescription },
+      { icon: <FolderOpenOutlined fontSize="small" />, title: RSC.driveFolderTitle, description: RSC.driveFolderDescription },
+      { icon: <MenuBookOutlined fontSize="small" />, title: RSC.driveReadTitle, description: RSC.driveReadDescription },
+    ],
   };
 
   const actions = {
@@ -132,6 +144,7 @@ export default function HomePage() {
     notes: <Button component={Link} to={destination('/bookmarks')} variant="outlined" startIcon={<BookmarksOutlined />} sx={buttonLayout}>{t(RSC.viewClips)}</Button>,
     ocr: <Button component={Link} to={destination('/settings')} variant="outlined" startIcon={<SettingsOutlined />} sx={buttonLayout}>{t(RSC.aiSettings)}</Button>,
     ai: <Button component={Link} to={destination('/settings')} variant="outlined" startIcon={<SettingsOutlined />} sx={buttonLayout}>{t(RSC.aiSettings)}</Button>,
+    drive: <Button component={Link} to={destination('/drive')} variant="outlined" startIcon={<AddToDriveOutlined />} sx={buttonLayout}>{t(RSC.driveOpen)}</Button>,
   } satisfies Record<TabId, ReactNode>;
 
   return (
@@ -196,8 +209,13 @@ export default function HomePage() {
           aria-labelledby={'home-tab-' + id} hidden={selectedTab.id !== id} tabIndex={selectedTab.id === id ? 0 : -1}>
           {selectedTab.id === id && <Stack gap={2} sx={{ p: { xs: 2, md: 3 } }}>
             <Typography component="h2" variant="h5" fontWeight={760}>{t(title)}</Typography>
-            <FeatureList features={features[id]} />
-            {actions[id] && <Stack direction="row" flexWrap="wrap" gap={1}>{actions[id]}</Stack>}
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1.7fr) minmax(0, 1fr)' }, alignItems: 'start', gap: { xs: 2, md: 3 } }}>
+              <HomePreview section={id} />
+              <Stack spacing={1.5} sx={{ minWidth: 0 }}>
+                <FeatureList features={features[id]} />
+                {actions[id] && <Stack direction="row" flexWrap="wrap" gap={1}>{actions[id]}</Stack>}
+              </Stack>
+            </Box>
           </Stack>}
         </Box>)}
       </Paper>
