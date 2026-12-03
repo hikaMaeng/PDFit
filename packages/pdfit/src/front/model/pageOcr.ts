@@ -2,6 +2,7 @@ import { getCachedPageText, OcrSaveConflictError, recognizePageText, savePageTex
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import type { PageOcrChange } from '../../common/protocol/ocr/change.js';
 import { refreshExistingOcrScan } from './ocrScanModel.js';
+import { pageSpeechModel } from './pageSpeech.js';
 
 type PageOcrState =
   | { status: 'checking' }
@@ -32,6 +33,9 @@ class PageOcrModel {
   };
 
   private publish(state: PageOcrState) {
+    if (this.state.status === 'ready' && (state.status !== 'ready' || this.state.result !== state.result)) {
+      pageSpeechModel.reset();
+    }
     this.state = state;
     this.version += 1;
     this.listeners.forEach((listener) => listener());
@@ -82,6 +86,7 @@ class PageOcrModel {
       return;
     }
     if (target.page !== page || (!this.lookup && this.state.status === 'ready' && this.state.result.revision === change.revision)) return;
+    pageSpeechModel.reset();
     this.changedRevision = change.revision;
     this.refresh();
   }
@@ -97,6 +102,13 @@ class PageOcrModel {
 
   checkPage = () => {
     if (!this.lookup && this.state.status !== 'pending') return this.loadPage(false);
+  };
+
+  readAloud = () => {
+    const { target, state } = this;
+    if (!target || this.changedRevision || state.status !== 'ready' || !state.result.revision || !state.result.text.trim()) return;
+    const { folder, filename, page, revision } = target;
+    void pageSpeechModel.start({ folder, filename, pageIndex: page - 1, revision: state.result.revision }, revision);
   };
 
   private loadPage(background: boolean) {

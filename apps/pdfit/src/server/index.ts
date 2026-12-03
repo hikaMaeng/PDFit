@@ -5,7 +5,7 @@ import { Pool } from 'pg';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { createPdfitFreeDriveRouter, createPdfitServer, createTagSuggestionProviderFromEnvironment, EmbeddingService, EmbeddingStore, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
 import { createPostgresMetadataStore, migrateSqliteMetadata } from '@pdfit/pdfit/server/postgres';
-import { aiModelTimeoutMs } from '@pdfit/pdfit/common/protocol/ai-model';
+import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import { createSettingsRouter } from './routes/settings.js';
 import { fetchAiModel } from './services/aiModelFetch.js';
 import { aiServerConcurrency, PostgresSettingsStore } from './services/settingsStore.js';
@@ -73,6 +73,14 @@ const resolveChatModel = async () => {
     timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
   } : null;
 };
+const resolveSpeechModel = async () => {
+  const server = (await settingsStore.listAiServers()).find(({ models }) => models.tts?.trim());
+  const model = server?.models.tts?.trim();
+  return server && model ? {
+    baseUrl: server.url, model, voice: server.models.ttsVoice?.trim() || DEFAULT_TTS_VOICE, headers: server.headers,
+    timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
+  } : null;
+};
 // OCR can use a multimodal LLM when no vision model is set.
 const resolveVisionModel = async () => {
   const servers = await settingsStore.listAiServers();
@@ -111,6 +119,7 @@ const app = createPdfitServer({
   maxUploadBytes,
   suggestBookTags,
   pageTranslation: { resolveModel: resolveChatModel, request: fetchAiModel },
+  pageSpeech: { resolveModel: resolveChatModel, resolveSpeech: resolveSpeechModel, request: fetchAiModel },
   bookBot: {
     store: metadataStore.bookBot,
     resolveModel: resolveChatModel,

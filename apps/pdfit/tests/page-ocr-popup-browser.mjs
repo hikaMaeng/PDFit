@@ -9,7 +9,6 @@ const output = path.resolve(process.env.PDFIT_OCR_POPUP_TEST_OUTPUT ?? 'test/202
 const folder = 'Fixtures';
 const bookA = 'Page OCR A.pdf';
 const bookB = 'Page OCR B with a long filename to check truncation when resizing the page text window.pdf';
-const engine = process.env.PDFIT_OCR_POPUP_TEST_ENGINE ?? 'legacy';
 const markdown = '# Corrected OCR\n\n**Bold phrase**\n\n- First item\n- Second item\n\n<script>ignored</script>\n\n'
   + Array.from({ length: 70 }, (_, index) => `Paragraph ${index + 1}\n`).join('\n');
 const apiPath = '/api/ocr/page';
@@ -37,7 +36,6 @@ assert.equal((await pageApi(bookA, 2)).status, 204);
 
 const browser = await chromium.launch({
   channel: process.env.PDFIT_TEST_CHANNEL ?? 'chrome',
-  args: ['--enable-unsafe-webgpu', '--use-angle=swiftshader'],
 });
 const context = await browser.newContext({ viewport: { width: 1240, height: 900 }, locale: 'ko-KR', permissions: ['clipboard-read', 'clipboard-write'] });
 await context.addInitScript(() => {
@@ -54,7 +52,7 @@ const trigger = page.getByRole('button', { name: '페이지 텍스트 읽기', e
 const moveHandle = popup.getByTitle('페이지 텍스트 창 이동');
 const resizeHandle = popup.getByRole('button', { name: /크기 조절/ });
 const footer = popup.locator('footer');
-const footerActions = ['텍스트 복사', '다시 읽기', '수정'];
+const footerActions = ['소리 내어 읽기', '텍스트 복사', '다시 읽기', '수정'];
 const closeInset = (button) => button.evaluate((element) => {
   const header = element.closest('header');
   return {
@@ -78,7 +76,7 @@ const drag = async (locator, dx, dy) => {
   await page.mouse.up();
 };
 const open = async (filename) => {
-  await page.goto(`${origin}/viewer/${folder}/${encodeURIComponent(filename)}?page=1&engine=${engine}`);
+  await page.goto(`${origin}/viewer/${folder}/${encodeURIComponent(filename)}?page=1`);
   await trigger.click();
   await title(1);
 };
@@ -86,7 +84,7 @@ const close = async () => {
   await popup.getByRole('button', { name: '닫기', exact: true }).click();
   await popup.waitFor({ state: 'hidden' });
 };
-const results = { origin, engine, pageErrors, consoleErrors };
+const results = { origin, engine: 'gpu', pageErrors, consoleErrors };
 try {
   await open(bookA);
   assert.equal(await popup.getAttribute('aria-modal'), 'false');
@@ -95,7 +93,7 @@ try {
   const koInset = await closeInset(koClose);
   assert.deepEqual(koInset, { paddingRight: '5px', rightGap: 5 });
   const pdfPage = page.getByRole('textbox', { name: '페이지 번호' });
-  const viewerSurface = page.getByTestId(engine === 'gpu' ? 'pdfgpu-scroll-area' : 'pdf-scroll-area');
+  const viewerSurface = page.getByTestId('pdfgpu-scroll-area');
   await viewerSurface.waitFor();
   const header = popup.locator('header');
   assert.equal(await header.getByRole('heading', { name: bookA, exact: true }).count(), 1);

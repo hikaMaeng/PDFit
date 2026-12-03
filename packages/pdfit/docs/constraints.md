@@ -9,6 +9,9 @@ The Free [page text popup](usage.md#page-text-popup) exposes a named non-modal
 dialog, a plain textarea named **Page text (Markdown)**, and named page arrows.
 `page-ocr-dialog` anchors the same window across page changes. `page-ocr-scroll`
 identifies its scroll container. [Browser scenario](testing.md#page-text-popup)
+The footer uses named **Read aloud**, **Pause**, **Resume**, **Stop** and
+**Play audio** buttons. The playback action uses `page-ocr-speech` and Stop
+uses `page-ocr-speech-stop`. [Read-aloud behavior](api.md#page-read-aloud)
 
 The Free [translation popup](api.md#page-translation-local-runtime) exposes the
 **Translation** dialog, **Source language** and **Target language** comboboxes,

@@ -1,16 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
 import { aiModelQueueKey, chatCompletionsUrl, type EmbeddingEndpoint } from '@pdfit/pdfit/server';
-import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, type AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
 import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 
 export type AiServerType = 'lm-studio' | 'openai-compat';
-
-export interface AiServerModels {
-  vision?: string;
-  llm?: string;
-  embedding?: string;
-}
 
 export interface AiServer {
   id: number;

@@ -38,6 +38,8 @@ import { createCoversRouter } from '../routes/covers.js';
 import fs from 'node:fs';
 import { createOcrService, PAGE_TEXT_TASK_TYPE, type OcrService } from '../ocr/ocrService.js';
 import { createOcrRouter } from '../routes/ocr.js';
+import { PAGE_SPEECH_PATH } from '../../common/protocol/ocr/speech.js';
+import { createPageSpeechRouter, type PageSpeechOptions } from '../page-speech/router.js';
 import type { VisionOcrServer } from '../ocr/visionOcr.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import type { BookmarkOcrQueue } from '../api/bookmarks/index.js';
@@ -124,6 +126,7 @@ export function createPdfitCommonRouterAssembly(options: {
   backgroundTasks?: PdfitBackgroundTaskOptions;
   bookBot?: BookBotOptions;
   pageTranslation?: PageTranslationOptions;
+  pageSpeech?: PageSpeechOptions;
 }): PdfitCommonRouterAssembly {
   const filesystem = createFilesystemService(options.booksRoot, options.booksRootName);
   filesystem.ensureBooksRoot();
@@ -298,6 +301,7 @@ export function createPdfitCommonRouterAssembly(options: {
         hasFile: async (folder, filename) => (await options.metadataStore.listBooksByFolder(folder)).some((book) => book.filename === filename),
       }) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
+      ...(ocr && options.pageSpeech ? [{ path: PAGE_SPEECH_PATH, router: createPageSpeechRouter(ocr, options.pageSpeech, pageEdits) }] : []),
       ...(translation && translationStore && translationOptions && ocr ? [{ path: PAGE_TRANSLATION_PATH,
         router: createPageTranslationRouter(translationStore, ocr, translationOptions, pageEdits, translation) }] : []),
       ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({

@@ -12,6 +12,7 @@ import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from './viewer-popup
 import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButton.js';
 import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
+import { PageSpeechButton, PageSpeechFeedback } from './PageSpeechControls.js';
 import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
 import { ViewerPopupResizeHandle } from './viewer-popup/ViewerPopupResizeHandle.js';
 
@@ -133,6 +134,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
           }} />
       </> : null}
     </Box>
+    <PageSpeechFeedback />
     <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', justifyContent: 'flex-end',
       minHeight: 38, pl: 1, pr: 4, py: .25, borderTop: 1, borderColor: 'divider' }}>
       {editor ? <Box dir={rtl ? 'rtl' : 'ltr'} sx={{ display: 'flex', gap: .5 }}>
@@ -140,7 +142,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
         <Button size="small" variant="contained" disabled={editor.saving || editor.saveError === 'conflict' || editor.draft === editor.result.text}
           onClick={() => void pageOcrModel.save()}>{t(editor.saving ? 'saving' : 'save')}</Button>
       </Box> : panel ? <Box dir={rtl ? 'rtl' : 'ltr'} sx={{
-        display: 'flex', flexShrink: 0, gap: .5,
+        display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0, gap: .5,
         '& .MuiButton-root': { flexShrink: 0, whiteSpace: 'nowrap' },
         [`@container page-ocr (width < ${minWidth - 2}px)`]: {
           '& .ocr-action-label': { display: 'none' },
@@ -148,6 +150,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
           '& .MuiButton-root': { minWidth: 36 },
         },
       }}>
+        {state.status === 'ready' && panel.status === 'done' && state.result.revision && panel.text.trim() ? <PageSpeechButton /> : null}
         <OcrTextActions key={page} testId="page-ocr" state={panel} onRetry={pageOcrModel.scanPage}
           onEdit={state.status === 'ready' && state.result.revision ? pageOcrModel.edit : undefined} />
       </Box> : null}

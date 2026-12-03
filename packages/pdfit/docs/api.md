@@ -373,6 +373,23 @@ is a gateway or a restarting runtime answering, and is retried after 1, 2, 4, 8 
 seconds (about 30 s in all) before `OcrUnreachableError` reaches the caller. A JSON error
 from the runtime is not retried.
 
+### Page read-aloud
+
+`POST /api/ocr/page/speech` accepts `{ folder, filename, pageIndex, revision }`.
+Use the zero-based page index and OCR revision returned by `GET /api/ocr/page`.
+Include the PDF revision header when the viewer has one. The
+[speech route](../src/server/page-speech/router.ts#createPageSpeechRouter)
+reads saved OCR, then the default LLM selects text in source order.
+APIbond receives the selected text, voice ID and model at `/audio/speech`.
+The response is a `text/event-stream` with keep-alives during preparation.
+It carries `audio` events with base64-encoded MP3 chunks and ends with
+`done` or an `error` event. The browser plays the MP3 after `done`.
+The saved OCR limit is 12,000 UTF-16 code units. The selected text limit is
+4,096 Unicode characters. A missing or changed OCR revision returns 409.
+An empty or oversized OCR source returns 422. If extraction finds no prose,
+the stream ends with an `error` event whose code is `no_text`.
+A disconnected client aborts extraction or synthesis in progress.
+
 ### Document scan
 
 The [OCR router](../src/server/routes/ocr.ts) registers these endpoints when the local store supports page OCR lookups. They identify the book by `folder` and `filename`.

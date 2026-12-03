@@ -20,4 +20,8 @@ export const settingsKeys = {
   documentPrefix: 'embeddingDocumentPrefix',
   queryPrefix: 'embeddingQueryPrefix',
   modelNotice: 'embeddingModelNotice',
+  enableTts: 'settings.speech.enable.label',
+  ttsModel: 'settings.speech.model.label',
+  ttsVoice: 'settings.speech.voice.label',
+  ttsVoiceHelp: 'settings.speech.voice.message',
 } as const;

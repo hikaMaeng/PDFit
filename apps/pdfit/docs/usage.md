@@ -81,7 +81,7 @@ Open `http://127.0.0.1:15203` (or `PDFIT_STANDALONE_PORT`). The selected host fo
 
 Use `/settings` for AI server configuration. The URL is the OpenAI-compatible base that ends before `/chat/completions`. For LM Studio or apibond on the Docker host at port 18180, use `http://host.docker.internal:18180/v1` or the host's LAN address. Automatic tag classification uses the default LLM unless an environment endpoint is configured. It gives the model the matched YES24 book's description, table of contents and genre path, and falls back to the YES24 genre rule when the model is unavailable or answers outside the category list. The globe icon at the upper left opens the language and light/dark dialog. Use `/viewer` for the dedicated viewer entry.
 
-Edit a server under **Settings → AI Servers** and enter a whole number in **AI request timeout (minutes)**. The default is 20. Saving applies the value to new OCR, Bot, translation, and automatic tagging requests that use that server. The timer starts when a worker takes the request and covers the full model response. [AI server settings API](api.md#server-routes)
+Edit a server under **Settings → AI Servers** and enter a whole number in **AI request timeout (minutes)**. The default is 20. Saving applies the value to new OCR, Bot, translation, automatic tagging, and read-aloud requests that use that server. The timer starts when the request reaches the model and covers the full response. [AI server settings API](api.md#server-routes)
 
 ## Manage a document's tags
 
@@ -244,6 +244,14 @@ Open the paperclip beside a cover card's filename to see just that book's clips.
 In the viewer, **OCR** opens the text dialog on the current page. Use the left and right buttons to browse one page at a time. The PDF viewer keeps its reading position. A previously scanned page shows its saved text, including when the scan status lists the page and the local OCR cache is missing. On an unscanned page, select **Scan page** to read the PDF text layer or send the rendered page to the configured AI server. The dialog shows a slow-scan hint after four seconds and a Settings hint if the page has no text and no AI server is configured.
 
 An explicit scan keeps running when you browse another page or close the dialog. Its result stays available until the PDF changes. A scan request that fails to reach the runtime retries for about 30 seconds. Page and clip OCR are available for local library files. See the [page OCR API](../../../packages/pdfit/docs/api.md#ocr-local-runtime).
+
+### Read the page aloud
+
+Open **OCR** on a scanned page and choose **Read aloud**. The default LLM takes the main text and section headings from the saved OCR, skipping tables, figure labels and page furniture. PDFit sends the selected text to the speech server and plays the returned audio.
+
+**Pause** holds your place. **Resume** continues from there. **Stop** cancels audio preparation or returns playback to the beginning. After stopping playback, **Play audio** starts the same recording at the beginning. Closing the popup, changing pages inside it, or changing its OCR text clears the recording.
+
+In **Settings → AI Servers**, edit the APIbond server and turn on **Enable speech synthesis**. An empty model field uses `qwen3-tts-1.7b-base`. Enter a registered **Voice ID** if APIbond has no default voice. PDFit uses the first server with speech synthesis enabled. The default LLM and the speech model can use different servers. [Read-aloud API](../../../packages/pdfit/docs/api.md#page-read-aloud)
 
 ### Document scan
 

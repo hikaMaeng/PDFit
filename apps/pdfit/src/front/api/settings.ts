@@ -1,13 +1,8 @@
 import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
+import type { AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
 
 // ─── 공유 타입 ─────────────────────────────────────────────────
 export type AiServerType = 'lm-studio' | 'openai-compat';
-
-export interface AiServerModels {
-  vision?: string;
-  llm?: string;
-  embedding?: string;
-}
 
 export interface AiServer {
   id: number;

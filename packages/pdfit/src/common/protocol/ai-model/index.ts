@@ -4,6 +4,17 @@ export const AI_MODEL_PROGRESS_MEDIA_TYPE = 'application/vnd.pdfit.ai-progress+e
 export const AI_MODEL_EVENT_STREAM = 'text/event-stream';
 export const AI_MODEL_DEFAULT_TIMEOUT_MINUTES = 20;
 export const AI_MODEL_MAX_TIMEOUT_MINUTES = Math.floor(2_147_483_647 / 60_000);
+export const DEFAULT_TTS_MODEL = 'qwen3-tts-1.7b-base';
+export const DEFAULT_TTS_VOICE = 'alloy';
+export const TTS_SETTINGS_TEXT_LIMIT = 300;
+
+export interface AiServerModels {
+  vision?: string;
+  llm?: string;
+  embedding?: string;
+  tts?: string;
+  ttsVoice?: string;
+}
 
 export function isAiModelTimeoutMinutes(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= AI_MODEL_MAX_TIMEOUT_MINUTES;

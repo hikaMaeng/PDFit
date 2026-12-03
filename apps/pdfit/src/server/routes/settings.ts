@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { ActiveModelConflict, aiServerConcurrency, type AiServerInput, type PostgresSettingsStore } from '../services/settingsStore.js';
 import { createAiProgressResponse, type EmbeddingService } from '@pdfit/pdfit/server';
-import { AI_MODEL_MAX_TIMEOUT_MINUTES, isAiModelTimeoutMinutes } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_MAX_TIMEOUT_MINUTES, isAiModelTimeoutMinutes, TTS_SETTINGS_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import { translateDisplayTexts, type DisplayTranslationLanguage } from '../services/displayTranslation.js';
 import { BOOK_BOT_MAX_CONTEXT_TOKENS, BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '@pdfit/pdfit/common/protocol/book-bot';
 import { isEmbeddingModel, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
@@ -19,6 +19,15 @@ function validBotContextTokens(value: unknown) {
 
 const contextTokensError = `botContextTokens must be null or an integer from ${BOOK_BOT_MIN_CONTEXT_TOKENS} to ${BOOK_BOT_MAX_CONTEXT_TOKENS}.`;
 const requestTimeoutError = `requestTimeoutMinutes must be an integer from 1 to ${AI_MODEL_MAX_TIMEOUT_MINUTES}.`;
+
+function validSpeechModels(models: unknown): boolean {
+  if (models === undefined) return true;
+  if (!models || typeof models !== 'object' || Array.isArray(models)) return false;
+  return ['tts', 'ttsVoice'].every((key) => {
+    const value = (models as Record<string, unknown>)[key];
+    return value === undefined || (typeof value === 'string' && value.length <= TTS_SETTINGS_TEXT_LIMIT && !value.includes('\0'));
+  });
+}
 
 function validCandidates(input: Partial<AiServerInput>): boolean {
   return ([input.llmCandidates, input.embeddingCandidates] as const).every((list) => list === undefined || (
@@ -110,6 +119,7 @@ export function createSettingsRouter(store: PostgresSettingsStore, embedding: Em
     }
     if (!validBotContextTokens(botContextTokens)) { res.status(400).json({ error: contextTokensError }); return; }
     if (!validCandidates(input)) { res.status(400).json({ error: 'Invalid model candidates' }); return; }
+    if (!validSpeechModels(models)) { res.status(400).json({ error: 'Invalid speech model or voice' }); return; }
 
     try {
       const id = await store.createAiServer({
@@ -148,6 +158,7 @@ export function createSettingsRouter(store: PostgresSettingsStore, embedding: Em
     }
     if (!validBotContextTokens(patch.botContextTokens)) { res.status(400).json({ error: contextTokensError }); return; }
     if (!validCandidates(patch)) { res.status(400).json({ error: 'Invalid model candidates' }); return; }
+    if (!validSpeechModels(patch.models)) { res.status(400).json({ error: 'Invalid speech model or voice' }); return; }
     try {
       const updated = await store.updateAiServer(id, patch);
       if (!updated) {

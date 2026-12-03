@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, isAiModelTimeoutMinutes } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_TTS_MODEL, isAiModelTimeoutMinutes, TTS_SETTINGS_TEXT_LIMIT, type AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
 import { BOOK_BOT_MAX_CONTEXT_TOKENS, BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '@pdfit/pdfit/common/protocol/book-bot';
 import {
   Box,
@@ -10,11 +10,13 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
+  FormControlLabel,
   IconButton,
   MenuItem,
   Paper,
   Select,
   Stack,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -123,6 +125,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
   const [botContext, setBotContext] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [speechEnabled, setSpeechEnabled] = useState(false);
   const [candidates] = useState(() => new CandidateDraft());
   const candidatesValid = useSyncExternalStore(candidates.subscribe, () => candidates.valid);
 
@@ -149,6 +152,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
     setOcrConcurrency(String(initial?.ocrConcurrency ?? 1));
     setRequestTimeout(String(initial?.requestTimeoutMinutes ?? AI_MODEL_DEFAULT_TIMEOUT_MINUTES));
     setBotContext(initial?.botContextTokens == null ? '' : String(initial.botContextTokens));
+    setSpeechEnabled(Boolean(initial?.models.tts?.trim()));
     candidates.reset(initial);
     setError('');
   }, [initial, open, candidates]);
@@ -157,10 +161,10 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
     setForm((current) => ({ ...current, [key]: value }));
   }
 
-  function setVision(value: string) {
+  function setModel(key: keyof AiServerModels, value: string) {
     setForm((current) => ({
       ...current,
-      models: { ...current.models, vision: value },
+      models: { ...current.models, [key]: value },
     }));
   }
 
@@ -177,7 +181,11 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
     setSaving(true);
     setError('');
     try {
-      await onSave({ ...form, llmCandidates: candidates.llm, embeddingCandidates: candidates.embedding,
+      const models = { ...form.models,
+        tts: speechEnabled ? form.models?.tts?.trim() || DEFAULT_TTS_MODEL : '',
+        ttsVoice: form.models?.ttsVoice?.trim() ?? '',
+      };
+      await onSave({ ...form, models, llmCandidates: candidates.llm, embeddingCandidates: candidates.embedding,
         ocrConcurrency: limit, requestTimeoutMinutes, botContextTokens: contextTokens }, initial?.id);
       onClose();
     } catch (caught) {
@@ -235,7 +243,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
           <TextField
             label={t('visionModel')}
             value={form.models?.vision ?? ''}
-            onChange={(event) => setVision(event.target.value)}
+            onChange={(event) => setModel('vision', event.target.value)}
             fullWidth
             size="small"
           />
@@ -270,6 +278,16 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
             size="small"
           />
           <ModelCandidatesEditor draft={candidates} />
+          <FormControlLabel label={t(settingsKeys.enableTts)}
+            control={<Switch checked={speechEnabled} onChange={(_, checked) => setSpeechEnabled(checked)} />} />
+          {speechEnabled ? <>
+            <TextField label={t(settingsKeys.ttsModel)} value={form.models?.tts ?? ''}
+              placeholder={DEFAULT_TTS_MODEL} onChange={(event) => setModel('tts', event.target.value)}
+              InputLabelProps={{ shrink: true }} inputProps={{ maxLength: TTS_SETTINGS_TEXT_LIMIT }} fullWidth size="small" />
+            <TextField label={t(settingsKeys.ttsVoice)} value={form.models?.ttsVoice ?? ''}
+              onChange={(event) => setModel('ttsVoice', event.target.value)} helperText={t(settingsKeys.ttsVoiceHelp)}
+              inputProps={{ maxLength: TTS_SETTINGS_TEXT_LIMIT }} fullWidth size="small" />
+          </> : null}
 
           {error ? (
             <Typography color="error" variant="caption">
@@ -391,6 +409,7 @@ export default function AIServersTab() {
                   <TableCell>
                     <Stack direction="row" spacing={0.5} flexWrap="wrap">
                       {server.models.vision ? <Chip label={`${t('visionModel')} · ${server.models.vision}`} size="small" variant="outlined" /> : null}
+                      {server.models.tts ? <Chip label={`${t(settingsKeys.ttsModel)} · ${server.models.tts}`} size="small" variant="outlined" /> : null}
                       {server.llmCandidates.map((model) => <Chip key={model.id} label={`${t('llmModel')} · ${model.name}`} size="small" variant="outlined" />)}
                       {server.embeddingCandidates.map((model) => <Chip key={model.id} label={`${t('embeddingModel')} · ${model.name}`} size="small" variant="outlined" />)}
                     </Stack>

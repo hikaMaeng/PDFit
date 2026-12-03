@@ -16,6 +16,9 @@ Use the dialog’s accessible page name, filename heading, named move and resize
 controls, and lower-right footer actions. Use the `page-ocr-scroll` anchor
 to assert overflow. `npm run test:ocr` covers the
 saved text revision, cache, and recognition paths.
+The [read-aloud scenario](../../../apps/pdfit/tests/page-speech-browser.mjs)
+checks the named playback controls and records the audio position on pause,
+resume and restart. See the [test plan](../../../apps/pdfit/tests/plans/page-speech-20261203.md).
 
 ## Page translation
 

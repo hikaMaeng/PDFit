@@ -1,0 +1,36 @@
+import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
+import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_PATH, parsePageSpeechError, parsePageSpeechEvent, type PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
+import { readServerSentData } from '../../common/protocol/server-sent-data.js';
+import { pageRevisionHeaders } from './pageRevision.js';
+
+export async function fetchPageSpeech(input: PageSpeechRequest, fileRevision: string | null | undefined, signal: AbortSignal) {
+  const response = await fetch(PAGE_SPEECH_PATH, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_EVENT_STREAM, ...pageRevisionHeaders(fileRevision) },
+    body: JSON.stringify(input),
+    signal,
+  });
+  if (!response.ok) {
+    const code = parsePageSpeechError(await response.json().catch(() => null));
+    return { error: code ?? 'speech_failed' } as const;
+  }
+  if (!response.body || !response.headers.get('content-type')?.startsWith(AI_MODEL_EVENT_STREAM)) {
+    return { error: 'speech_failed' } as const;
+  }
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  for await (const data of readServerSentData(response.body)) {
+    const event = parsePageSpeechEvent(JSON.parse(data));
+    if (!event) break;
+    if (event.type === 'error') return { error: event.code } as const;
+    if (event.type === 'done') {
+      if (size) return { audio: new Blob(parts, { type: PAGE_SPEECH_MEDIA_TYPE }) };
+      break;
+    }
+    const chunk = Uint8Array.from(atob(event.data), (byte) => byte.charCodeAt(0));
+    size += chunk.byteLength;
+    if (size > PAGE_SPEECH_MAX_AUDIO_BYTES) break;
+    parts.push(chunk);
+  }
+  return { error: 'speech_failed' } as const;
+}
