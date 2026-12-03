@@ -4,7 +4,7 @@ import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
 import { parseBookBotEdit } from '../../common/protocol/book-bot/edit.js';
 import { parseBookOutlineEntries } from '../../common/protocol/outlines/index.js';
 import { MAX_OUTLINE_TEXT_LENGTH, parseOutlineText } from '../../common/outlines/bookstoreOutline.js';
-import { matchSavedOutline, numberOutlineTitlesFromOcr } from './outlineOcr.js';
+import { buildOutlineFromSavedOcr, matchSavedOutline, numberOutlineTitlesFromOcr } from './outlineOcr.js';
 import { INDEX_OCR_TEXT_LIMIT, parseOcrIndex } from '../../common/protocol/book-index/parseOcrIndex.js';
 import type { BookmarkRecord } from '../../common/protocol/bookmarks/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
@@ -51,7 +51,8 @@ const indexTool = tool('get_book_index', 'Read the subject index (찾아보기).
 const alignOutline = tool('align_outline_pages_from_ocr', 'Match clickable table-of-contents PDF destinations to body pages using saved OCR. Use only for a destination or page-link correction (이동할 PDF 쪽수, 페이지 링크). Never use it to add or change title text such as 7. or 7.1. Unresolved links keep their existing values.');
 const numberOutline = tool('number_outline_titles_from_ocr', 'Recover missing chapter and section number prefixes such as 7. and 7.1 in table-of-contents titles (제목 번호 복원). The tool searches saved OCR itself. Call it directly for OCR-based numbering of the whole outline or a named chapter and its subheadings. Changes title text only when the OCR supports it.',
   { rootKey: { type: 'string', description: 'Key of the existing chapter or section in book.outline. Includes its descendants. Omit for the entire outline.' } });
-const generateOutline = tool('regenerate_book_outline', 'Regenerate the entire outline like 재생성 / Regenerate in the Contents popup. Use the PDF bookmarks, then the YES24 fallback. Replaces the outline only if regeneration finds a usable PDF link.');
+const generateOutline = tool('regenerate_book_outline', 'Regenerate the entire outline. Use source="ocr" to build and link a new outline from the saved OCR across the book. This reads OCR directly. Omit source for Contents popup regeneration from PDF bookmarks or YES24.',
+  { source: { type: 'string', enum: ['ocr', 'pdf'] } });
 const importOutline = tool('build_book_outline_from_text', 'Replace the outline using the reader’s original contents text or saved OCR of the printed contents pages (원문으로 만들기 / Build from text). Supply exactly one source. PDF body pages are used to match links, not as the source of the contents.',
   { text: { type: 'string', description: 'Contents text supplied by the reader.' },
     pdfPages: { type: 'array', items: page, uniqueItems: true, description: 'Ordered PDF viewer page numbers that contain the printed table of contents in saved OCR.' } });
@@ -205,6 +206,16 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
     preparedEdit = await editor!.prepare(book, change, fileRevision!, storedOutline, pageCount, getOcr) ?? undefined;
     return !!preparedEdit;
   };
+  const buildOcrOutline = canEditOutline && ocr?.readPdfOutline ? async () => {
+    const total = await pageCount();
+    const { entries, scanned, source } = await buildOutlineFromSavedOcr(book, currentTitle, total, store);
+    const summary = { scannedPages: scanned, totalPages: total, outlineRows: entries.length,
+      linked: entries.filter(({ page }) => page !== null).length, source };
+    if (!summary.linked) return { error: 'no_linked_outline_entries' as const, ...summary };
+    return await prepareOutline(entries, true)
+      ? { status: 'queued_for_save' as const, ...summary }
+      : { error: 'invalid_change_or_source_missing' as const, ...summary };
+  } : undefined;
   const isOutlineTool = (name: string) => [alignOutline, numberOutline, generateOutline, importOutline, deleteOutline, edits.outline]
     .some(({ function: definition }) => definition.name === name);
 
@@ -229,6 +240,8 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
     }
     if (name === generateOutline.function.name || name === importOutline.function.name) {
       const importing = name === importOutline.function.name;
+      if (!importing && args.source === 'ocr') return buildOcrOutline ? await buildOcrOutline() : invalid;
+      if (!importing && args.source !== undefined && args.source !== 'pdf') return invalid;
       let rows;
       if (importing) {
         if ((args.text === undefined) === (args.pdfPages === undefined)) return invalid;
@@ -266,6 +279,7 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
 
   return {
     tools,
+    buildOcrOutline,
     get preparedEdit() { return preparedEdit; },
     discardEdit() { preparedEdit = undefined; },
     takeImage() { const result = pageImage; pageImage = undefined; return result; },

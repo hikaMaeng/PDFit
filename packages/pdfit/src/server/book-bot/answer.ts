@@ -36,6 +36,14 @@ function asksOnlyToFixOutlineNumbers(question: string) {
   return /^목차\s*번호(?:를|만)?\s*(?:좀\s*)?(?:고쳐|맞춰|수정해|바로잡아)\s*(?:줘요?|주세요)$/.test(request);
 }
 
+function ocrOutlineRequestLanguage(question: string) {
+  const latest = question.normalize('NFKC').trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '');
+  const korean = /^(?:ocr\s*스캔이\s*(?:다\s*)?(?:되어\s*간다|됐다|되었다|끝났다)\.\s*이를\s*기반으로|(?:저장된\s*)?(?:전체\s*)?ocr\s*(?:을\s*(?:기반으로|바탕으로)|로))\s*목차(?:를)?\s*(?:새로\s*)?(?:(?:생성하고|만들고)\s*(?:적합한\s*)?(?:pdf\s*)?(?:페이지|쪽수)(?:를)?\s*(?:할당|연결|맞춰)|생성(?:해)?|만들어)\s*(?:하라|해\s*줘요?|해\s*주세요|줘요?|주세요)?$/i;
+  if (korean.test(latest)) return 'ko';
+  if (/^(?:please )?(?:build|generate|create) (?:a |the )?(?:new )?(?:outline|table of contents) from (?:the )?saved ocr(?: and (?:link|assign) (?:the )?(?:pdf )?pages)?$/i.test(latest)) return 'en';
+  return null;
+}
+
 interface AnswerOptions {
   model: BookBotModelConfig;
   book: BookBotBook;
@@ -75,6 +83,34 @@ export async function answerBookQuestion({
     onPart?.(part);
     onAnswerDelta?.(answer);
     return { answer, title: '목차 번호 수정', parts: onPart ? [part] : undefined, outlineKeys: [], addedPages: [], historySummary: null };
+  }
+  const outlineLanguage = !images && ocrOutlineRequestLanguage(question);
+  if (outlineLanguage && libraryTools?.buildOcrOutline) {
+    const tool = { kind: 'tool', index: 0, name: 'regenerate_book_outline', arguments: '{"source":"ocr"}' } as const;
+    const activity = { name: 'regenerate_book_outline', step: 1 } as const;
+    onProgress?.({ phase: 'loadingPages' });
+    onToolActivity?.({ ...activity, status: 'running' });
+    onPart?.({ ...tool, status: 'running' });
+    const result = await libraryTools.buildOcrOutline();
+    const status = 'status' in result && result.status ? 'prepared' : 'failed';
+    const completed = { ...tool, status, result: JSON.stringify(result) } as const;
+    onToolActivity?.({ ...activity, status });
+    onPart?.(completed);
+    const { scannedPages, totalPages, outlineRows, linked } = result;
+    const korean = outlineLanguage === 'ko';
+    const coverage = korean ? `전체 ${totalPages}쪽 중 ${scannedPages}쪽에 저장된 OCR을 확인했습니다.`
+      : `Saved OCR was available for ${scannedPages} of ${totalPages} pages.`;
+    const outcome = status === 'prepared'
+      ? korean ? `목차 ${outlineRows}개 항목을 만들고 ${linked}개에 PDF 쪽을 연결했습니다.`
+        : `Built ${outlineRows} outline entries and linked ${linked} to PDF pages.`
+      : korean ? '저장된 OCR에서 PDF 쪽을 연결할 목차를 만들지 못했습니다. 기존 목차를 유지했습니다.'
+        : 'The saved OCR did not yield a linked outline. The existing outline was kept.';
+    const answer = `${outcome} ${coverage}`;
+    const part = { kind: 'text', index: 1, text: answer } as const;
+    onPart?.(part);
+    onAnswerDelta?.(answer);
+    return { answer, title: turns.length ? null : korean ? 'OCR로 목차 만들기' : 'Build outline from OCR',
+      parts: onPart ? [completed, part] : undefined, outlineKeys: [], addedPages: [], historySummary: null };
   }
 
   // All model rounds share the turn deadline. Queue wait and tool execution run outside it.
@@ -127,7 +163,7 @@ For the table of contents (목차), identify the requested field before calling 
 - Title or section numbering (제목, 타이틀, 장·절 번호, prefixes like 7. or 7.1): call number_outline_titles_from_ocr directly when the reader asks to recover numbers from saved OCR. It searches the saved OCR itself. A title example illustrates the format when the request extends to a chapter or its subheadings. For a chapter or subtree, look up its key in book.outline and pass rootKey. Omit rootKey for the entire outline. This changes title text only.
 - Exact changes supplied by the reader: use edit_book_outline. Use updates by key and include only the fields requested (title, page or depth). To remove specific rows, pass only their keys in removeKeys. Use full entries for adding or reordering rows, or for a supplied replacement outline.
 - Clickable destination pages (이동할 PDF 쪽수, 페이지 링크): use align_outline_pages_from_ocr only when asked to find destinations in saved OCR. It searches that OCR itself and changes links only.
-- Whole-outline commands: 재생성 / Regenerate → regenerate_book_outline. 목차 전체 삭제 / Delete outline → delete_book_outline.
+- New outline and destination links from saved OCR across the scanned PDF: call regenerate_book_outline directly with {"source":"ocr"}. It reads saved OCR itself. Do not search or read individual pages first. For the Contents popup's 재생성 / Regenerate command, call regenerate_book_outline without source. 목차 전체 삭제 / Delete outline → delete_book_outline.
 
 Row keys and nesting levels describe outline structure. They do not establish the printed chapter or section number. Use only registered tools. If the right tool is unavailable or finds no matches, say so without substituting a different edit. The subject index (찾아보기) has separate index tools.` : '';
   const indexRule = tools.some(({ function: fn }) => fn.name === 'book_index')

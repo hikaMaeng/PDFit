@@ -9,6 +9,7 @@ import { answerBookQuestion } from '../../../packages/pdfit/dist/server/book-bot
 import { createBookBotRouter } from '../../../packages/pdfit/dist/server/book-bot/router.js';
 import { createBotScanQueue, sessionKey } from '../../../packages/pdfit/dist/server/book-bot/scanQueue.js';
 import { createBookBotLibraryTools } from '../../../packages/pdfit/dist/server/book-bot/libraryTools.js';
+import { buildOutlineFromSavedOcr } from '../../../packages/pdfit/dist/server/book-bot/outlineOcr.js';
 import { runBookAgent } from '../../../packages/pdfit/dist/server/book-bot/agent.js';
 import { parseBookBotStreamEvent } from '../../../packages/pdfit/dist/common/protocol/book-bot/index.js';
 import { readServerSentData } from '../../../packages/pdfit/dist/common/protocol/server-sent-data.js';
@@ -100,6 +101,56 @@ test('Bot uses authoritative indexed OCR, ignores stale catalog rows, and aligns
   assert.deepEqual(result, { status: 'queued_for_save', scannedPages: 8, outlineRows: 5, matched: 3, changed: 3, unresolved: 2 });
   assert.deepEqual(tools.preparedEdit.change.entries, outline.map((row, i) => ({ ...row, page: [2, 3, 4, null, 8][i] })));
   assert.equal((await tools.invoke('align_outline_pages_from_ocr', {})).error, 'only_one_edit_per_turn');
+});
+
+test('OCR outline generation links printed contents to PDF positions and keeps unresolved rows unlinked', async () => {
+  const pages = [
+    { page: 3, text: '목차\nGetting started ... 1\nCore ideas ... 2\nNext steps ... 7' },
+    { page: 6, text: 'Getting started\n1' },
+    { page: 7, text: 'Core ideas\n2' },
+  ];
+  const store = { pages: async () => pages };
+  const result = await buildOutlineFromSavedOcr({ folder: 'Fixture', filename: 'Manual.pdf' }, 'Manual', 12, store);
+  assert.equal(result.source, 'printed_contents');
+  assert.deepEqual(result.entries.map(({ title, page }) => [title, page]), [
+    ['Getting started', 6], ['Core ideas', 7], ['Next steps', null],
+  ]);
+});
+
+test('the reported OCR outline request saves one staged outline across page batches without a model round', async () => {
+  const book = { folder: 'Fixture', filename: 'Manual.pdf' };
+  const question = 'ocr스캔이 다 되어간다. 이를 기반으로 목차를 생성하고 적합한 페이지를 할당하라';
+  const pages = [
+    { page: 5, text: '제1장\n시작하기\n1.1 준비 사항' },
+    { page: 33, text: '제1장 시작하기\n1.2 설정\n2.0 버전이 도입됐다.' },
+    { page: 40, text: '제2장 배포\n2.1 실행하기' },
+  ];
+  const outline = [{ key: '0', title: 'Existing', depth: 0, page: 1 }];
+  const ranges = [];
+  const store = { markEditApplied() {}, pages: async (target, [{ first, last }]) => {
+    assert.deepEqual(target, book);
+    ranges.push([first, last]);
+    return pages.filter(({ page }) => page >= first && page <= last);
+  } };
+  const libraryTools = createBookBotLibraryTools({
+    ocr: { pdfPageCount: async () => 40, readPdfOutline() { assert.fail('PDF outline fallback used'); } },
+    edits: { supports: { outline: true }, prepare: async (_book, change) => ({ change }) },
+  }, store, book, 'Manual', question, outline, 'revision');
+  const parts = [];
+  const answer = await answerBookQuestion({ model: { model: 'fixture', baseUrl: 'http://127.0.0.1/v1' },
+    book, source: { title: 'Manual', outline }, question, store, libraryTools, turns: [], historySummary: null,
+    request: async () => assert.fail('The outline should be built from saved OCR'), onPart: part => parts.push(part) });
+  assert.deepEqual(ranges, [[1, 32], [33, 40]]);
+  assert.deepEqual(libraryTools.preparedEdit.change.entries.map(({ title, depth, page }) => [title, depth, page]), [
+    ['제1장 시작하기', 0, 5], ['1.1 준비 사항', 1, 5], ['1.2 설정', 1, 33], ['제2장 배포', 0, 40], ['2.1 실행하기', 1, 40],
+  ]);
+  assert.match(answer.answer, /5개 항목.*5개에 PDF 쪽.*40쪽 중 3쪽/);
+  assert.deepEqual(parts.map(part => part.status ?? part.kind), ['running', 'prepared', 'text']);
+  libraryTools.discardEdit();
+  pages.splice(0);
+  const empty = await libraryTools.invoke('regenerate_book_outline', { source: 'ocr' });
+  assert.equal(empty.error, 'no_linked_outline_entries');
+  assert.equal(libraryTools.preparedEdit, undefined);
 });
 
 test('a standalone request to fix unspecified outline numbers asks which field before any model call', async () => {

@@ -32,12 +32,13 @@ export const BookBotToolActivity = memo(function BookBotToolActivity({ call, liv
   const { t } = usePdfitI18n();
   const name = call.name === 'unknown' ? t(BOT.TOOL_UNKNOWN) : call.name;
   const status = !live && (!call.status || call.status === 'running') ? 'interrupted' : call.status;
+  const label = status === 'limited' && call.result === '{"error":"tool_limit"}' ? BOT.TOOL_CALL_LIMIT : status && statusLabels[status];
   return <TranscriptSection label={name} summary={<>
     <BuildOutlinedIcon aria-hidden="true" sx={{ fontSize: 14, flexShrink: 0 }} />
     <Typography component="code" dir="ltr" variant="caption" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>{name}</Typography>
     {call.page !== undefined && <Typography variant="caption">{t(BOT.PAGE_NUMBER, { page: call.page })}</Typography>}
     {status === 'running' && <CircularProgress size={11} aria-hidden="true" />}
-    {status && <Typography variant="caption" color={status === 'failed' ? 'error.main' : 'text.secondary'}>{t(statusLabels[status])}</Typography>}
+    {label && <Typography variant="caption" color={status === 'failed' ? 'error.main' : 'text.secondary'}>{t(label)}</Typography>}
     {call.resultCount !== undefined && <Typography variant="caption">{t(BOT.TOOL_RESULTS, { count: call.resultCount })}</Typography>}
   </>}>
     {([[BOT.TOOL_ARGUMENTS, call.arguments], [BOT.TOOL_RESPONSE, call.result]] as const).map(([label, value]) => <Box key={label}>

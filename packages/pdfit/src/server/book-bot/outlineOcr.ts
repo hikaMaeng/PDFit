@@ -1,9 +1,69 @@
-import { BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
+import { BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
+import { outlineTextEntries, parseOutlineText } from '../../common/outlines/bookstoreOutline.js';
 import type { BookBotStore } from './types.js';
 
 const compact = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const HEADING_NUMBER = /^(?:chapter\s+)?(\d{1,3}(?:\.\d{1,3})*)(?:[.:]\s*|\s+|$)(.*)$/i;
+const CONTENTS_TITLE = /^(?:목\s*차|차\s*례|(?:table of )?contents)$/i;
+const CONTENTS_LEADER = /[.·…]{2,}\s*\d{1,5}$/u;
+const CHAPTER_HEADING = /^(?:chapter\s+(\d{1,3})\b|제?\s*(\d{1,3})\s*장(?=\s|[.:]|$))\s*[.:]?\s*(.*)$/i;
+const SECTION_HEADING = /^(\d{1,3}(?:\.\d{1,3})+)\.?\s+(.+)$/;
+
+// See docs/book-bot.md#editing-from-chat.
+export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string, total: number, store: BookBotStore) {
+  const body: BookOutlineEntry[] = [];
+  const seen = new Set<string>();
+  const frontMatterLimit = Math.min(32, Math.max(4, Math.ceil(total / 4)));
+  const contents: string[] = [];
+  let contentsPage = 0;
+  let chapter: string | undefined;
+  let scanned = 0;
+  for (let first = 1; first <= total; first += 32) {
+    const pages = await store.pages(book, [{ first, last: Math.min(total, first + 31) }]);
+    for (const { page, text } of pages) {
+      scanned++;
+      const lines = text.normalize('NFKC').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      const marker = page <= frontMatterLimit ? lines.slice(0, 5).findIndex(line => CONTENTS_TITLE.test(line)) : -1;
+      const continuation = contentsPage === page - 1 && contentsPage > 0;
+      if (marker !== -1 || continuation || lines.filter(line => CONTENTS_LEADER.test(line)).length >= 3) {
+        const rows = lines.slice(marker + 1).filter(line => /\p{L}/u.test(line));
+        const parsed = parseOutlineText(rows.join('\n'), title);
+        const printed = parsed.filter(row => row.printed !== null);
+        if (marker !== -1 || (continuation && printed.length >= 2 && printed.length >= parsed.length / 2)) {
+          contents.push(...printed.map(row => `${row.title} ... ${row.printed}`));
+          contentsPage = page;
+          continue;
+        }
+        if (lines.filter(line => CONTENTS_LEADER.test(line)).length >= 3) continue;
+      }
+      for (const [index, line] of lines.entries()) {
+        const heading = CHAPTER_HEADING.exec(line);
+        const section = SECTION_HEADING.exec(line);
+        if (!heading && !section || CONTENTS_LEADER.test(line)) continue;
+        const number = heading ? heading[1] ?? heading[2] : section![1];
+        const headingTitle = heading ? heading[3] || lines[index + 1] : section![2];
+        if (!headingTitle || headingTitle.length > 170 || !/\p{L}/u.test(headingTitle) || /[.!?。！？]$/.test(headingTitle) ||
+          CHAPTER_HEADING.test(headingTitle) || SECTION_HEADING.test(headingTitle)) continue;
+        const [root, ...levels] = number.split('.');
+        if (!heading && chapter !== undefined && root !== chapter) continue;
+        if (heading) chapter = root;
+        const display = heading && !heading[3] ? `${line} ${headingTitle}` : line;
+        const signature = `${number}:${compact(headingTitle)}`;
+        if (seen.has(signature) || body.length >= BOOK_OUTLINE_MAX_ENTRIES) continue;
+        seen.add(signature);
+        const depth = Math.min(31, Math.max(0, levels.length - (chapter === undefined ? 1 : 0)));
+        body.push({ key: String(body.length), title: display, depth: Math.min(depth, (body.at(-1)?.depth ?? -1) + 1), page });
+      }
+    }
+  }
+  if (contents.length >= 2) {
+    const rows = outlineTextEntries(parseOutlineText(contents.join('\n'), title));
+    const matched = await matchSavedOutline(book, rows, total, store);
+    if (matched.matched >= Math.max(2, body.length)) return { entries: matched.entries, scanned, source: 'printed_contents' as const };
+  }
+  return { entries: body, scanned, source: 'body_headings' as const };
+}
 
 export async function numberOutlineTitlesFromOcr(book: BookBotBook, outline: BookOutlineEntry[], total: number, store: BookBotStore,
   { firstRow, endRow }: { firstRow: number; endRow: number }) {

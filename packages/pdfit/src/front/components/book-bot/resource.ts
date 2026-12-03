@@ -63,6 +63,7 @@ export const BOT = {
   TOOL_PREPARED: 'bookBotToolPrepared',
   TOOL_FAILED: 'bookBotToolFailed',
   TOOL_LIMITED: 'bookBotToolLimited',
+  TOOL_CALL_LIMIT: 'bookBotToolCallLimit',
   TOOL_INTERRUPTED: 'bookBotToolInterrupted',
   TOOL_RESULTS: 'bookBotToolResults',
   TOOL_UNKNOWN: 'bookBotToolUnknown',

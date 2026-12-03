@@ -27,6 +27,8 @@ const bookmarksRoute = '/api/bookmarks/Scan/Parallel.pdf';
 const clipId = randomUUID();
 const foreignClip = randomUUID();
 const outline = [{ key: '0', title: 'Bot fixture chapter', depth: 0, page: 2 }];
+const buildFromAllOcr = 'ocr스캔이 다 되어간다. 이를 기반으로 목차를 생성하고 적합한 페이지를 할당하라';
+const exceedToolLimit = 'Read eight fixture pages in one batch';
 
 async function api(route, method = 'GET', body, status = 200) {
   const response = await fetch(origin + route, { method, signal: AbortSignal.timeout(55_000),
@@ -99,6 +101,7 @@ let pageImage;
 let translationCalls = 0;
 const scanReceipt = Promise.withResolvers();
 const finishReaderTurn = Promise.withResolvers();
+let ocrOutlineModelCalls = 0;
 const upstream = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -106,6 +109,7 @@ const upstream = createServer(async (req, res) => {
   const system = typeof messages?.[0]?.content === 'string' ? messages[0].content : '';
   const user = messages?.[1]?.content ?? '';
   const question = (Array.isArray(user) ? user[0]?.text ?? '' : user).split('\nLatest reader question\n').at(-1);
+  if (question === buildFromAllOcr) ocrOutlineModelCalls++;
   const script = steps[question];
   const emit = (delta, finish_reason) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
   res.setHeader('Content-Type', 'text/event-stream');
@@ -116,6 +120,12 @@ const upstream = createServer(async (req, res) => {
     return;
   }
   const seen = (messages ?? []).filter(({ role }) => role === 'tool').map(({ content }) => JSON.parse(content));
+  if (question === exceedToolLimit && !seen.length) {
+    const calls = Array.from({ length: 8 }, (_, index) => ({ index, id: `limit-${index}`, type: 'function',
+      function: { name: 'pdf_page', arguments: JSON.stringify({ action: 'ocr', page: index + 1 }) } }));
+    res.end(emit({ tool_calls: calls }, 'tool_calls') + 'data: [DONE]\n\n');
+    return;
+  }
   if (script?.[seen.length]) {
     const [name, args] = script[seen.length];
     assert.ok(tools.some(({ function: definition }) => definition.name === name));
@@ -443,9 +453,40 @@ try {
   assert.deepEqual((await api(outlineRoute)).entries, renamed.slice(0, 3));
   await page.screenshot({ path: path.join(output, 'outline-row-removed.png') });
 
+  const ocrSeed = spawnSync('docker', ['exec', '-i', container, 'psql', '-XAt', '-U', 'books', '-d', 'books', '-v', 'ON_ERROR_STOP=1'], {
+    encoding: 'utf8', input: `INSERT INTO book_page_ocr_search (folder, filename, page_index, source_size, source_modified_at, body)
+    SELECT b.folder, b.filename, p.page_index, b.size, b.modified_at, p.body FROM books b
+    CROSS JOIN (VALUES (1, 'Chapter 1 Start'), (4, '1.1 Prepare'), (32, E'Chapter 2 Deploy\n2.1 Run')) p(page_index, body)
+    WHERE (b.folder, b.filename) = ('Scan', 'Parallel.pdf')
+    ON CONFLICT (folder, filename, page_index) DO UPDATE SET body = excluded.body,
+      source_size = excluded.source_size, source_modified_at = excluded.source_modified_at;`,
+  });
+  assert.equal(ocrSeed.status, 0, ocrSeed.stderr);
+  await askFromViewer(buildFromAllOcr);
+  const generated = (await api(outlineRoute)).entries;
+  assert.deepEqual(generated.map(({ title, depth, page }) => [title, depth, page]), [
+    ['Chapter 1 Start', 0, 2], ['1.1 Prepare', 1, 5], ['Chapter 2 Deploy', 0, 33], ['2.1 Run', 1, 33],
+  ]);
+  const linked = contents.getByTestId('pdf-outline-entry').filter({ hasText: '2.1 Run' });
+  await linked.and(page.locator('[data-page="33"]')).waitFor();
+  await bot.getByText(/목차 4개 항목을 만들고 4개에 PDF 쪽을 연결했습니다/).waitFor();
+  assert.equal(ocrOutlineModelCalls, 0);
+  await page.screenshot({ path: path.join(output, 'outline-built-from-all-ocr.png') });
+  await linked.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="페이지 번호"]')?.value === '33');
+  assert.deepEqual((await api(outlineRoute)).entries, generated);
+
+  await question.fill(exceedToolLimit);
+  await send.click();
+  await bot.getByText(`Fixture reply for ${exceedToolLimit}.`, { exact: true }).waitFor();
+  assert.equal(await bot.getByText('도구 호출 횟수 한도', { exact: true }).count(), 2);
+  assert.equal(await bot.getByText('컨텍스트 한도', { exact: true }).count(), 0);
+  await page.screenshot({ path: path.join(output, 'outline-tool-call-limit.png') });
+
   assert.deepEqual(browserErrors, []);
   const evidence = JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
     applied: ['clip', 'image comment', 'translation', 'outline', 'index', 'ocr'], outlineRefresh: ['open', 'reopen', 'in-flight load'],
+    ocrOutline: { entries: generated, modelCalls: ocrOutlineModelCalls, clickedPdfPage: 33, toolCallsSkipped: 2 },
     outlineActions: ['keyed title edit', 'OCR title numbering', 'embedded regeneration', 'pasted text', 'saved OCR text', 'row deletion', 'whole-outline deletion'],
     clipReplay: ['same ID and asset', 'changed request rejected', 'deleted clip stays deleted'], translationCalls,
     staleOcr: 409, yes24Fixture: mockYes24Calls.length, browserErrors, images: saved.imageNames }, null, 2);
