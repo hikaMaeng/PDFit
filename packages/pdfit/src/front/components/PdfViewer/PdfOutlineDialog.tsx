@@ -97,7 +97,8 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     onClose();
   };
 
-  if (!open) return null;
+  // Keep the existing list and its measured rows for the next open. See docs/api.md#table-of-contents-endpoints.
+  if (!open && (mode !== 'view' || result?.status !== 'ok')) return null;
 
   // Equal starts keep the original outline order, so the last one remains the current chapter.
   let firstAfterPage = 0;
@@ -109,7 +110,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   }
   const currentKey = chapterStarts[firstAfterPage - 1]?.key ?? null;
 
-  return <Paper ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
+  return <Paper key={bookKey} ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
     elevation={16}
     onKeyDown={(event) => {
       event.stopPropagation();
@@ -124,7 +125,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     sx={{
       boxSizing: 'border-box', position: 'absolute', zIndex: 26,
       left: rect.x, top: rect.y, width: rect.width, height: rect.height,
-      display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      display: open ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden',
       border: 1, borderColor: 'divider', borderRadius: 2,
       bgcolor: 'background.paper', backgroundImage: 'none',
     }}

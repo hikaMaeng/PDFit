@@ -180,6 +180,8 @@ Stored reads and automatic writes have a 5-second request limit. [PDF extraction
 
 [`PdfOutlineDialog`](../src/front/components/PdfViewer/PdfOutlineDialog.tsx) keeps the dialog open after navigation. Its **Set to current page** action passes the toolbar's page and the row key to [`OutlineModel.setEntryPage`](../src/front/viewer/outlineModel.ts#setEntryPage). The model updates the row only after the manual outline write succeeds.
 
+The dialog keeps the outline list mounted when closed so the browser retains the scroll position and measured row heights during the viewer session.
+
 ## Book index
 
 [`/api/book-index/:folder/:filename[?driveFileId=]`](../src/server/routes/bookIndex.ts#createBookIndexRouter) keeps the index for one library PDF. The [protocol](../src/common/protocol/book-index/index.ts#parseBookIndex) stores printed pages and the PDF page corresponding to printed page 1. The viewer computes each destination as `printedPage + firstPdfPage - 1`. It sends the structured index on save. OCR text is parsed in the browser.
