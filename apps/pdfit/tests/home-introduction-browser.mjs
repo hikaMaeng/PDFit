@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
 const origin = process.env.PDFIT_TEST_ORIGIN ?? 'http://127.0.0.1:15203';
 const evidence = process.env.PDFIT_EVIDENCE_DIR;
-const browser = await chromium.launch({ headless: true });
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const browser = await chromium.launch({ channel: process.env.PDFIT_TEST_CHANNEL || undefined, headless: true });
 const results = [];
 const errors = [];
 
-async function openHome({ width, height, language, mode }) {
+async function openHome({ width, height, language, mode, path = '/' }) {
   const context = await browser.newContext({ viewport: { width, height } });
   await context.addInitScript(({ language, mode }) => {
     localStorage.setItem('pdfit.language', language);
@@ -17,12 +18,23 @@ async function openHome({ width, height, language, mode }) {
   }, { language, mode });
   await context.route('**/api/settings/translations', (route) =>
     route.fulfill({ json: { translations: route.request().postDataJSON().texts } }));
+  await context.route('**/*', route => ['GET', 'HEAD', 'OPTIONS'].includes(route.request().method()) ? route.fallback() : route.abort());
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
-  assert.equal((await page.goto(origin, { waitUntil: 'domcontentloaded' }))?.status(), 200);
+  assert.equal((await page.goto(new URL(path, origin).href, { waitUntil: 'domcontentloaded' }))?.status(), 200);
   const main = page.getByRole('main');
   await main.getByRole('heading', { level: 1 }).waitFor();
   return { context, page, main };
+}
+
+async function selectTab(main, name, feature) {
+  const tab = main.getByRole('tab', { name, exact: true });
+  await tab.click();
+  const panel = main.getByRole('tabpanel', { name, exact: true });
+  await panel.getByRole('heading', { name: feature, exact: true }).waitFor();
+  assert.equal(await tab.getAttribute('aria-selected'), 'true');
+  assert.equal(await main.getByRole('tabpanel').count(), 1);
+  return panel;
 }
 
 async function checkLayout(main, expectedDirection) {
@@ -60,16 +72,12 @@ try {
   if (evidence) await mkdir(evidence, { recursive: true });
   const desktop = await openHome({ width: 1440, height: 1120, language: 'ko', mode: 'dark' });
   const { page, main } = desktop;
-  await main.getByRole('heading', { level: 1, name: /수천 개의 PDF를.*AI로 정리하는 서재/ }).waitFor();
-  const library = main.getByRole('region', { name: '대규모 PDF 서재 관리' });
-  const ai = main.getByRole('region', { name: 'AI로 분류하고 읽기' });
-  const reading = main.getByRole('region', { name: '읽고, 필요한 부분을 남기기' });
-  await library.getByRole('heading', { name: '제목 검색과 태그 인덱스' }).waitFor();
-  await ai.getByRole('heading', { name: '도서 자동 태그' }).waitFor();
-  await ai.getByRole('heading', { name: '페이지·클립 텍스트 추출(OCR)' }).waitFor();
-  await ai.getByRole('heading', { name: '서재 표시 이름 번역' }).waitFor();
-  await reading.getByRole('heading', { name: '문서별 클립과 메모' }).waitFor();
-  assert.equal((await library.boundingBox()).y, (await ai.boundingBox()).y);
+  await main.getByRole('heading', { level: 1, name: '정리하고 다시 찾는 PDF 서재' }).waitFor();
+  await page.getByText('v' + version, { exact: true }).waitFor();
+  await main.getByRole('heading', { name: '처음이라면' }).waitFor();
+  const tablist = main.getByRole('tablist', { name: 'PDFit 기능 소개' });
+  assert.deepEqual(await tablist.getByRole('tab').allTextContents(), ['서재 정리', '읽기·편집', '클립·메모', 'OCR·번역', '검색·AI']);
+  await main.getByRole('tabpanel', { name: '서재 정리' }).getByRole('heading', { name: '제목 검색과 태그 인덱스' }).waitFor();
   results.push({ locale: 'ko', mode: 'dark', layout: await checkLayout(main, 'ltr') });
 
   const response = await page.request.get(new URL('/api/folders', origin).href);
@@ -86,24 +94,36 @@ try {
   await goToFeature(page, main, '태그 인덱스 열기', '/tag-index', () => main.getByRole('heading', { level: 1, name: '인덱스' }).waitFor());
   await goToFeature(page, main, '미분류', '/untagged', () => main.getByTestId('untagged-title').waitFor());
   await goToFeature(page, main, '즐겨찾기', '/favorites', () => main.getByTestId('favorites-title').waitFor());
+  const libraryTab = tablist.getByRole('tab', { name: '서재 정리' });
+  await libraryTab.focus();
+  await libraryTab.press('ArrowRight');
+  await page.waitForURL(new URL('/?features=reading', origin).href);
+  await main.getByRole('tabpanel', { name: '읽기·편집' }).getByRole('heading', { name: 'PDF 페이지 편집' }).waitFor();
+  await selectTab(main, '클립·메모', '형광펜과 주석');
   await goToFeature(page, main, '클립 보기', '/bookmarks', () => main.getByRole('heading', { name: '마이클립' }).waitFor());
+  await selectTab(main, 'OCR·번역', '페이지 번역 저장');
+  await screenshot(page, 'desktop-ocr');
+  await selectTab(main, '검색·AI', '책을 보며 Bot에 질문');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await main.getByRole('tabpanel', { name: '검색·AI' }).getByRole('heading', { name: '책을 보며 Bot에 질문' }).waitFor();
+  await screenshot(page, 'desktop-ai');
   await goToFeature(page, main, 'AI 서버 설정', '/settings', () => main.getByRole('heading', { name: '설정' }).waitFor());
-  results.push({ routes: [rootPath, '/tag-index', '/untagged', '/favorites', '/bookmarks', '/settings'] });
+  results.push({ tabs: 5, keyboardNavigation: true, directTabReload: true,
+    routes: [rootPath, '/tag-index', '/untagged', '/favorites', '/bookmarks', '/settings'] });
   await desktop.context.close();
 
   const mobile = await openHome({ width: 375, height: 850, language: 'ko', mode: 'light' });
-  const mobileLibrary = mobile.main.getByRole('region', { name: '대규모 PDF 서재 관리' });
-  const mobileAi = mobile.main.getByRole('region', { name: 'AI로 분류하고 읽기' });
-  const libraryBox = await mobileLibrary.boundingBox();
-  assert.ok((await mobileAi.boundingBox()).y >= libraryBox.y + libraryBox.height);
   assert.equal(await mobile.page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(248, 248, 248)');
   results.push({ locale: 'ko', mode: 'light', layout: await checkLayout(mobile.main, 'ltr') });
   await mobile.main.getByRole('link', { name: '라이브러리 열기', exact: true }).click({ trial: true });
   await screenshot(mobile.page, 'mobile-light', true);
+  await selectTab(mobile.main, '검색·AI', '뜻으로 검색');
+  await checkLayout(mobile.main, 'ltr');
+  await screenshot(mobile.page, 'mobile-ai', true);
   await mobile.context.close();
 
-  const rtl = await openHome({ width: 1280, height: 1120, language: 'ar', mode: 'dark' });
-  await rtl.main.getByRole('heading', { level: 2, name: 'التصنيف والقراءة بالذكاء الاصطناعي' }).waitFor();
+  const rtl = await openHome({ width: 1280, height: 1120, language: 'ar', mode: 'dark', path: '/?features=ai' });
+  await rtl.main.getByRole('tabpanel', { name: 'البحث والذكاء الاصطناعي' }).getByRole('heading', { name: 'اعثر على المقاطع واسأل Bot' }).waitFor();
   const rtlMain = await rtl.main.boundingBox();
   const rtlSidebarLink = await rtl.page.getByTestId('lnb-home-link').boundingBox();
   assert.ok(rtlSidebarLink.x >= rtlMain.x + rtlMain.width, 'RTL sidebar must stay to the right of the main region');
@@ -112,8 +132,9 @@ try {
   await screenshot(rtl.page, 'desktop-arabic');
   await rtl.context.close();
 
-  const english = await openHome({ width: 1024, height: 800, language: 'en', mode: 'light' });
-  await english.main.getByRole('heading', { level: 1, name: /Thousands of PDFs.*Organized with AI/ }).waitFor();
+  const english = await openHome({ width: 1024, height: 800, language: 'en', mode: 'light', path: '/?features=unknown' });
+  await english.main.getByRole('heading', { level: 1, name: 'Your PDF library' }).waitFor();
+  await english.main.getByRole('tabpanel', { name: 'Library' }).getByRole('heading', { name: 'Organize your library' }).waitFor();
   results.push({ locale: 'en', mode: 'light', layout: await checkLayout(english.main, 'ltr') });
   await english.context.close();
   assert.deepEqual(errors, []);

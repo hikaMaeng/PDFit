@@ -7,6 +7,7 @@ class LibraryFoldersModel {
   private request = 0;
   folders: FolderInfo[] = [];
   loading = true;
+  loadFailed = false;
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -22,17 +23,25 @@ class LibraryFoldersModel {
 
   async load() {
     const request = ++this.request;
+    if (this.loadFailed) {
+      this.loadFailed = false;
+      this.emit();
+    }
+    let changed = false;
     try {
       const folders = await foldersApi.list();
       if (request !== this.request) return;
       if (JSON.stringify(folders) !== JSON.stringify(this.folders)) {
         this.folders = folders;
-        this.emit();
+        changed = true;
       }
     } catch (error) {
+      if (request !== this.request) return;
+      this.loadFailed = true;
+      changed = true;
       console.warn('[folders] Could not load the folder list.', error);
     } finally {
-      if (request === this.request && this.loading) {
+      if (request === this.request && (changed || this.loading)) {
         this.loading = false;
         this.emit();
       }
@@ -42,6 +51,7 @@ class LibraryFoldersModel {
   add(folder: FolderInfo) {
     ++this.request;
     this.loading = false;
+    this.loadFailed = false;
     if (!this.folders.some(({ name }) => name === folder.name)) {
       this.folders = [...this.folders, folder].sort((left, right) =>
         Number(right.isRoot) - Number(left.isRoot) || left.name.localeCompare(right.name, 'ko'));

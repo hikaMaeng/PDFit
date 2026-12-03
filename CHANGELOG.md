@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.32] - 2026-12-03
+
+- Open the library or tag index from the home page. Browse reading, clips, OCR, translation, search, and Bot features in separate tabs.
+- Build a table of contents and add PDF page links using saved OCR.
+- Publish one standalone port on localhost for direct access and the local reverse proxy.
+
 ## [0.4.31] - 2026-11-30
 
 - Follow Bot tool calls as they run. Expand the tool list to see the saved results after the answer.

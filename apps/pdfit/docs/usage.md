@@ -39,12 +39,15 @@ the connection, sign back in with the same account to keep its registered folder
 ## Home and library tools
 
 On the [home page](../../../packages/pdfit/src/front/pages/HomePage.tsx), open
-the library or browse by topic through the tag index. Use **Untagged** to review
-documents that still need classification, and **Favorites** for frequent reads.
-If the library list fails to load, use **Retry** on the home page to load it again.
-The **Set up AI servers** link opens Settings for the language and vision
-models used by auto-tagging and scan OCR. **View
-bookmarks** opens the library-wide clip collection.
+the library or browse by topic in the tag index. The feature tabs cover the
+library, reading and page edits, clips and notes, OCR and translation, and search
+and AI. The address records the selected tab when you reload or share the page.
+Use **Untagged** to find documents without tags, or **Favorites** for frequent reads.
+If the library list fails to load, use **Retry**.
+
+**Set up AI servers** opens Settings from the OCR and AI tabs. Connect the vision
+model for AI scanning, a language model for translation and Bot, and an embedding
+model for search by meaning. The clips tab links to the library-wide clip collection.
 
 **Recently added** (신규등록) is fixed at the top of **Folders**. It shows up
 to 30 books from across the library, newest registrations first, in list or

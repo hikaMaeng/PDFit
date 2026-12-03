@@ -1,247 +1,210 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Box, Button, Paper, Stack, Typography } from '@mui/material';
-import { alpha, useTheme } from '@mui/material/styles';
+import { useSyncExternalStore, type ReactNode } from 'react';
+import { Box, Button, Paper, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import ArticleOutlined from '@mui/icons-material/ArticleOutlined';
 import AutoAwesomeOutlined from '@mui/icons-material/AutoAwesomeOutlined';
 import BookmarksOutlined from '@mui/icons-material/BookmarksOutlined';
+import ChatBubbleOutline from '@mui/icons-material/ChatBubbleOutline';
 import DriveFileMoveOutlined from '@mui/icons-material/DriveFileMoveOutlined';
+import EditOutlined from '@mui/icons-material/EditOutlined';
+import FindInPageOutlined from '@mui/icons-material/FindInPageOutlined';
 import FolderOpenOutlined from '@mui/icons-material/FolderOpenOutlined';
 import FolderOutlined from '@mui/icons-material/FolderOutlined';
 import GitHub from '@mui/icons-material/GitHub';
 import GridViewOutlined from '@mui/icons-material/GridViewOutlined';
+import HistoryOutlined from '@mui/icons-material/HistoryOutlined';
 import LabelOutlined from '@mui/icons-material/LabelOutlined';
 import ManageSearchOutlined from '@mui/icons-material/ManageSearchOutlined';
 import MenuBookOutlined from '@mui/icons-material/MenuBookOutlined';
-import OpenInNewOutlined from '@mui/icons-material/OpenInNewOutlined';
 import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import TextSnippetOutlined from '@mui/icons-material/TextSnippetOutlined';
-import { Link } from 'react-router-dom';
-import { foldersApi } from '../api/folders';
+import TranslateOutlined from '@mui/icons-material/TranslateOutlined';
+import { Link, useSearchParams } from 'react-router-dom';
 import { usePdfitFrontConfig } from '../context';
+import type { PdfitMessageKey } from '../i18n/messages';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { FAVORITES_PATH } from '../model/favorites';
+import { libraryFoldersModel } from '../model/libraryFoldersModel';
+import { RECENT_BOOKS_PATH } from '../model/recentBooks';
 import { TAG_INDEX_PATH } from '../model/tagIndex';
 import { UNTAGGED_PATH } from '../model/untagged';
 import { RSC } from './home/resource';
 
-type Feature = { icon: ReactNode; title: string; description: string };
+type Feature = { icon: ReactNode; title: PdfitMessageKey; description: PdfitMessageKey };
+const tabs = [
+  { id: 'library', label: RSC.libraryTab, title: RSC.libraryTitle, icon: <FolderOutlined /> },
+  { id: 'reading', label: RSC.readingTab, title: RSC.readingTitle, icon: <MenuBookOutlined /> },
+  { id: 'notes', label: RSC.notesTab, title: RSC.notesTitle, icon: <BookmarksOutlined /> },
+  { id: 'ocr', label: RSC.ocrTab, title: RSC.ocrTitle, icon: <TextSnippetOutlined /> },
+  { id: 'ai', label: RSC.aiTab, title: RSC.aiTitle, icon: <AutoAwesomeOutlined /> },
+] as const;
+type TabId = typeof tabs[number]['id'];
 
 const buttonLayout = {
   minHeight: 42,
   textAlign: 'start',
   whiteSpace: 'normal',
   '& .MuiButton-startIcon': { marginInlineStart: '-4px', marginInlineEnd: '8px' },
-  '& .MuiButton-endIcon': { marginInlineStart: '8px', marginInlineEnd: '-4px' },
 } as const;
 
-function FeaturePanel({ id, title, icon, accent, features, actions }: {
-  id: string;
-  title: string;
-  icon: ReactNode;
-  accent: string;
-  features: Feature[];
-  actions: ReactNode;
-}) {
-  return (
-    <Paper
-      component="section"
-      aria-labelledby={id}
-      variant="outlined"
-      sx={{ display: 'flex', flexDirection: 'column', minWidth: 0, p: { xs: 2.25, md: 3 }, borderRadius: 2.5, borderBlockStart: `3px solid ${alpha(accent, 0.62)}` }}
-    >
-      <Stack direction="row" alignItems="center" gap={1.5}>
-        <Box sx={{ display: 'grid', placeItems: 'center', flexShrink: 0, width: 44, height: 44, borderRadius: 1.5, color: accent, bgcolor: alpha(accent, 0.12) }}>
-          {icon}
-        </Box>
-        <Typography id={id} component="h2" variant="h5" sx={{ fontSize: { xs: '1.23rem', lg: '1.45rem' }, overflowWrap: 'anywhere' }}>
-          {title}
-        </Typography>
-      </Stack>
-      <Box component="ul" role="list" sx={{ listStyle: 'none', p: 0, my: 2.25, flex: 1 }}>
-        {features.map(({ icon: itemIcon, title: itemTitle, description }) => (
-          <Box component="li" key={itemTitle} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, py: 1.45, borderBlockEnd: '1px solid', borderColor: 'divider' }}>
-            <Box sx={{ display: 'flex', mt: 0.25, flexShrink: 0, color: accent }}>{itemIcon}</Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography component="h3" fontSize="0.97rem" fontWeight={750}>{itemTitle}</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35, lineHeight: 1.65 }}>{description}</Typography>
-            </Box>
-          </Box>
-        ))}
+function FeatureList({ features }: { features: Feature[] }) {
+  const { t } = usePdfitI18n();
+  return <Box component="ul" role="list" sx={{
+    listStyle: 'none', p: 0, m: 0, display: 'grid',
+    gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: { xs: 1, md: 1.5 },
+  }}>
+    {features.map(({ icon, title, description }) => <Box key={title} component="li" sx={{
+      display: 'flex', alignItems: 'flex-start', gap: 1.5, p: { xs: 1.75, md: 2 }, minWidth: 0,
+      border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.default',
+    }}>
+      <Box aria-hidden="true" sx={{
+        display: 'grid', flexShrink: 0, placeItems: 'center', width: 34, height: 34, borderRadius: 1,
+        color: 'primary.main', bgcolor: (theme) => alpha(theme.palette.primary.main, 0.11),
+      }}>{icon}</Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography component="h3" fontSize="1rem" fontWeight={750}>{t(title)}</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.4, lineHeight: 1.65 }}>{t(description)}</Typography>
       </Box>
-      <Stack direction="row" flexWrap="wrap" gap={1}>
-        {actions}
-      </Stack>
-    </Paper>
-  );
-}
-
-function LibraryArtwork() {
-  return (
-    <Box aria-hidden="true" sx={{ display: { xs: 'none', sm: 'grid', md: 'none', lg: 'grid' }, placeItems: 'center', minHeight: 195, direction: 'ltr' }}>
-      <Box sx={{ position: 'relative', width: 238, height: 192, color: '#93c5fd' }}>
-        <Box sx={{ position: 'absolute', inset: '3px 7px', borderRadius: '50%', background: 'radial-gradient(ellipse, #2563eb5c, transparent 70%)' }} />
-        <Box sx={{ position: 'absolute', inset: '20px 40px 21px 39px', transform: 'rotate(-14deg)', border: '1px solid #60a5fa70', bgcolor: '#1d3761', borderRadius: 2 }} />
-        <Box sx={{ position: 'absolute', inset: '20px 34px 21px 55px', transform: 'rotate(13deg)', border: '1px solid #8199bb78', bgcolor: '#263b59', borderRadius: 2 }} />
-        <Box sx={{ position: 'absolute', inset: '18px 49px 20px', display: 'grid', justifyItems: 'center', alignContent: 'center', gap: 1.5, border: '1px solid #91b7f17a', bgcolor: '#172b49', borderRadius: 2, boxShadow: '0 16px 28px #08132165' }}>
-          <Box component="img" src="/brand/pdfit-logo-dark.png" alt="" sx={{ width: 75, height: 75, objectFit: 'contain' }} />
-          <Box sx={{ width: 64, height: 4, borderRadius: 2, bgcolor: '#6081ad' }} />
-          <Box sx={{ width: 44, height: 4, borderRadius: 2, bgcolor: '#38567f' }} />
-        </Box>
-        <Box sx={{ position: 'absolute', top: 23, right: 13, display: 'grid', placeItems: 'center', width: 45, height: 45, border: '1px solid #a78bfa80', bgcolor: '#2c2451', color: '#d8c7ff', borderRadius: 1.5, boxShadow: '0 8px 20px #08132155' }}>
-          <AutoAwesomeOutlined fontSize="small" />
-        </Box>
-        <Box sx={{ position: 'absolute', bottom: 24, left: 12, display: 'grid', placeItems: 'center', width: 45, height: 45, border: '1px solid #60a5fa80', bgcolor: '#193b69', borderRadius: 1.5, boxShadow: '0 8px 20px #08132155' }}>
-          <LabelOutlined fontSize="small" />
-        </Box>
-      </Box>
-    </Box>
-  );
+    </Box>)}
+  </Box>;
 }
 
 export default function HomePage() {
-  const theme = useTheme();
-  const isLight = theme.palette.mode === 'light';
   const { t } = usePdfitI18n();
-  const { extraRoutes, navigationGuard } = usePdfitFrontConfig();
-  const [library, setLibrary] = useState<{ rootFolderName: string | null; loadFailed: boolean }>({ rootFolderName: null, loadFailed: false });
-  const [libraryRetry, setLibraryRetry] = useState(0);
-  const { rootFolderName, loadFailed } = library;
-
-  useEffect(() => {
-    let active = true;
-    let latestRequest = 0;
-    const loadRootFolder = async () => {
-      const request = ++latestRequest;
-      try {
-        const folders = await foldersApi.list();
-        if (active && request === latestRequest) {
-          const folder = folders.find((item) => item.isRoot) ?? folders[0];
-          setLibrary({ rootFolderName: folder?.name ?? null, loadFailed: false });
-        }
-      } catch {
-        if (active && request === latestRequest) setLibrary((current) => ({ ...current, loadFailed: true }));
-      }
-    };
-    void loadRootFolder();
-    window.addEventListener('folders-changed', loadRootFolder);
-    return () => {
-      active = false;
-      window.removeEventListener('folders-changed', loadRootFolder);
-    };
-  }, [libraryRetry]);
+  const { extraRoutes, navigationGuard, recentBooks } = usePdfitFrontConfig();
+  const hasLocalAi = extraRoutes.some(({ path }) => path === '/settings');
+  const availableTabs = hasLocalAi ? tabs : tabs.slice(0, 3);
+  const [params, setParams] = useSearchParams();
+  const selectedTab = availableTabs.find(({ id }) => id === params.get('features')) ?? tabs[0];
+  useSyncExternalStore(libraryFoldersModel.subscribe, libraryFoldersModel.version, libraryFoldersModel.version);
+  const { folders, loadFailed } = libraryFoldersModel;
+  const rootFolder = folders.find(({ isRoot }) => isRoot) ?? folders[0];
 
   const destination = (path: string) => navigationGuard?.(path) ?? path;
-  const libraryPath = rootFolderName ? `/folder/${encodeURIComponent(rootFolderName)}` : '/';
-  // The standalone app registers this route with its local OCR and AI server integration.
-  const aiSettings = extraRoutes.find((route) => route.path === '/settings');
-  const libraryAccent = isLight ? '#1e54b4' : '#81b8ff';
-  const aiAccent = isLight ? '#6942b6' : '#c5adff';
+  const libraryButton = rootFolder ? (
+    <Button component={Link} to={destination('/folder/' + encodeURIComponent(rootFolder.name))} variant="contained"
+      startIcon={<FolderOpenOutlined />} sx={buttonLayout}>{t(RSC.openLibrary)}</Button>
+  ) : loadFailed ? (
+    <Button variant="outlined" onClick={() => void libraryFoldersModel.load()} startIcon={<FolderOpenOutlined />} sx={buttonLayout}>
+      {t(RSC.retryLibrary)}
+    </Button>
+  ) : (
+    <Button variant="contained" disabled startIcon={<FolderOpenOutlined />} sx={buttonLayout}>{t(RSC.openLibrary)}</Button>
+  );
 
-  const libraryFeatures = [
-    { icon: <DriveFileMoveOutlined fontSize="small" />, title: t(RSC.organizeTitle), description: t(RSC.organizeDescription) },
-    { icon: <ManageSearchOutlined fontSize="small" />, title: t(RSC.findTitle), description: t(RSC.findDescription) },
-    { icon: <GridViewOutlined fontSize="small" />, title: t(RSC.browseTitle), description: t(aiSettings ? RSC.browseLocalDescription : RSC.browseDescription) },
-  ];
-  const aiFeatures = [
-    { icon: <LabelOutlined fontSize="small" />, title: t(RSC.autoTagTitle), description: t(RSC.autoTagDescription) },
-    { icon: <TextSnippetOutlined fontSize="small" />, title: t(RSC.scanTitle), description: t(RSC.scanDescription) },
-  ];
+  const features: Record<TabId, Feature[]> = {
+    library: [
+      { icon: <DriveFileMoveOutlined fontSize="small" />, title: RSC.organizeTitle, description: RSC.organizeDescription },
+      { icon: <ManageSearchOutlined fontSize="small" />, title: RSC.findTitle, description: RSC.findDescription },
+      { icon: <GridViewOutlined fontSize="small" />, title: RSC.browseTitle, description: hasLocalAi ? RSC.browseLocalDescription : RSC.browseDescription },
+      ...(recentBooks ? [{ icon: <HistoryOutlined fontSize="small" />, title: RSC.recentTitle, description: RSC.recentDescription }] : []),
+    ],
+    reading: [
+      { icon: <MenuBookOutlined fontSize="small" />, title: RSC.viewerTitle, description: RSC.viewerDescription },
+      { icon: <FindInPageOutlined fontSize="small" />, title: RSC.outlineTitle, description: hasLocalAi ? RSC.outlineDescription : RSC.outlineCommonDescription },
+      ...(hasLocalAi ? [{ icon: <EditOutlined fontSize="small" />, title: RSC.pageEditTitle, description: RSC.pageEditDescription }] : []),
+    ],
+    notes: [
+      { icon: <BookmarksOutlined fontSize="small" />, title: RSC.clipsTitle, description: RSC.clipsDescription },
+      { icon: <EditOutlined fontSize="small" />, title: RSC.annotationTitle, description: RSC.annotationDescription },
+      { icon: <ChatBubbleOutline fontSize="small" />, title: RSC.commentTitle, description: RSC.commentDescription },
+    ],
+    ocr: [
+      { icon: <TextSnippetOutlined fontSize="small" />, title: RSC.scanTitle, description: RSC.scanDescription },
+      { icon: <ArticleOutlined fontSize="small" />, title: RSC.batchScanTitle, description: RSC.batchScanDescription },
+      { icon: <TranslateOutlined fontSize="small" />, title: RSC.pageTranslationTitle, description: RSC.pageTranslationDescription },
+    ],
+    ai: [
+      { icon: <FindInPageOutlined fontSize="small" />, title: RSC.bookSearchTitle, description: RSC.bookSearchDescription },
+      { icon: <ManageSearchOutlined fontSize="small" />, title: RSC.semanticTitle, description: RSC.semanticDescription },
+      { icon: <AutoAwesomeOutlined fontSize="small" />, title: RSC.botTitle, description: RSC.botDescription },
+      { icon: <LabelOutlined fontSize="small" />, title: RSC.autoTagTitle, description: RSC.autoTagDescription },
+    ],
+  };
+
+  const actions = {
+    library: <>
+      <Button component={Link} to={destination(UNTAGGED_PATH)} variant="outlined" sx={buttonLayout}>{t(RSC.untagged)}</Button>
+      <Button component={Link} to={destination(FAVORITES_PATH)} sx={buttonLayout}>{t(RSC.favorites)}</Button>
+      {recentBooks && <Button component={Link} to={destination(RECENT_BOOKS_PATH)} sx={buttonLayout}>{t(RSC.recent)}</Button>}
+    </>,
+    reading: null,
+    notes: <Button component={Link} to={destination('/bookmarks')} variant="outlined" startIcon={<BookmarksOutlined />} sx={buttonLayout}>{t(RSC.viewClips)}</Button>,
+    ocr: <Button component={Link} to={destination('/settings')} variant="outlined" startIcon={<SettingsOutlined />} sx={buttonLayout}>{t(RSC.aiSettings)}</Button>,
+    ai: <Button component={Link} to={destination('/settings')} variant="outlined" startIcon={<SettingsOutlined />} sx={buttonLayout}>{t(RSC.aiSettings)}</Button>,
+  } satisfies Record<TabId, ReactNode>;
 
   return (
-    <Stack spacing={{ xs: 2, md: 2.5 }} sx={{ pb: 4, maxWidth: 1380, mx: 'auto', '&:lang(ko)': { wordBreak: 'keep-all', overflowWrap: 'anywhere' } }}>
-      <Paper
-        component="header"
-        variant="outlined"
-        sx={{
-          display: 'grid',
-          gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'minmax(0, 1fr) 238px', md: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) minmax(255px, 0.46fr)' },
-          alignItems: 'center',
-          gap: { sm: 2, lg: 3 },
-          px: { xs: 2.5, sm: 3, lg: 5 },
-          py: { xs: 3, md: 4.25 },
-          borderRadius: 3,
-          color: '#f1f6ff',
-          background: 'linear-gradient(120deg, #111b2c 12%, #172b46 72%, #1b3456)',
-          borderColor: '#49658e',
-        }}
-      >
+    <Stack spacing={2.5} sx={{ pb: 4, maxWidth: 1380, mx: 'auto', overflowWrap: 'anywhere', '&:lang(ko)': { wordBreak: 'keep-all' } }}>
+      <Paper component="header" variant="outlined" sx={{
+        display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1.6fr) minmax(260px, 1fr)' },
+        alignItems: 'center', gap: { xs: 2.5, lg: 5 }, px: { xs: 2.5, md: 4, xl: 5 }, py: { xs: 3, md: 4 }, borderRadius: 3,
+        color: '#f1f6ff', borderColor: '#3c608d', background: 'linear-gradient(122deg, #101a2a 12%, #182d4a 100%)',
+      }}>
         <Box>
-          <Typography component="h1" sx={{ fontSize: { xs: '2rem', sm: '2.8rem', xl: '3.3rem' }, fontWeight: 820, lineHeight: 1.13, letterSpacing: '-0.035em', overflowWrap: 'anywhere' }}>
-            {t(RSC.heroTitle)}<br />
-            <Box component="span" sx={{ color: '#98caff' }}>{t(aiSettings ? RSC.heroAccent : RSC.heroCommonAccent)}</Box>
+          <Typography component="h1" sx={{ fontSize: { xs: '1.95rem', sm: '2.45rem', xl: '3rem' }, fontWeight: 800, letterSpacing: '-0.035em', lineHeight: 1.15, color: '#f1f6ff' }}>
+            {t(RSC.heroTitle)}
           </Typography>
-          <Typography sx={{ maxWidth: '62ch', mt: 1.75, color: '#cedbef', lineHeight: 1.7 }}>
-            {t(aiSettings ? RSC.heroDescription : RSC.heroCommonDescription)}
+          <Typography sx={{ maxWidth: '57ch', mt: 1.5, color: '#d5e3f5', lineHeight: 1.65 }}>
+            {t(RSC.heroDescription)}
           </Typography>
-          <Stack direction="row" flexWrap="wrap" gap={1} sx={{ mt: 2.5 }}>
-            {!rootFolderName && loadFailed ? (
-              <Button variant="outlined" onClick={() => {
-                setLibrary((current) => ({ ...current, loadFailed: false }));
-                setLibraryRetry((attempt) => attempt + 1);
-              }} startIcon={<FolderOpenOutlined />} sx={{ ...buttonLayout, color: '#dbeaff', borderColor: '#7897bf' }}>
-                {t(RSC.retryLibrary)}
-              </Button>
-            ) : (
-              <Button component={Link} to={destination(libraryPath)} disabled={!rootFolderName} variant="contained" startIcon={<FolderOpenOutlined />} sx={{ ...buttonLayout, bgcolor: '#a4ceff', color: '#102746', boxShadow: 'none', '&:hover': { bgcolor: '#c4e0ff', boxShadow: 'none' }, '&.Mui-disabled': { bgcolor: '#2a3b53', color: '#b5c2d6' } }}>
-                {t(RSC.openLibrary)}
-              </Button>
-            )}
-            <Button component={Link} to={destination(TAG_INDEX_PATH)} variant="outlined" startIcon={<GridViewOutlined />} sx={{ ...buttonLayout, color: '#dbeaff', borderColor: '#7897bf', '&:hover': { borderColor: '#c1dbff', bgcolor: '#ffffff14' } }}>
+          <Stack direction="row" flexWrap="wrap" gap={1} sx={{ mt: 2.5,
+            '& .MuiButton-contained': { bgcolor: '#b0d5ff', color: '#102746', boxShadow: 'none', '&:hover': { bgcolor: '#c9e3ff' } },
+            '& .MuiButton-outlined': { color: '#e1edfc', borderColor: '#829cbe' },
+            '& .MuiButton-contained.Mui-disabled': { bgcolor: '#2a3b53', color: '#b5c2d6' },
+          }}>
+            {libraryButton}
+            <Button component={Link} to={destination(TAG_INDEX_PATH)} variant="outlined" startIcon={<GridViewOutlined />} sx={buttonLayout}>
               {t(RSC.openTagIndex)}
             </Button>
           </Stack>
         </Box>
-        <LibraryArtwork />
-      </Paper>
-
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: aiSettings ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' }, gap: { xs: 2, md: 2.5 } }}>
-        <FeaturePanel
-          id="home-library"
-          title={t(RSC.libraryTitle)}
-          icon={<FolderOutlined />}
-          accent={libraryAccent}
-          features={libraryFeatures}
-          actions={<>
-            <Button component={Link} to={destination(UNTAGGED_PATH)} variant="outlined" sx={{ ...buttonLayout, color: libraryAccent, borderColor: alpha(libraryAccent, 0.55) }}>{t(RSC.untagged)}</Button>
-            <Button component={Link} to={destination(FAVORITES_PATH)} variant="text" sx={{ ...buttonLayout, color: libraryAccent }}>{t(RSC.favorites)}</Button>
-          </>}
-        />
-        {aiSettings && (
-          <FeaturePanel
-            id="home-ai"
-            title={t(RSC.aiTitle)}
-            icon={<AutoAwesomeOutlined />}
-            accent={aiAccent}
-            features={aiFeatures}
-            actions={<Button component={Link} to={destination(aiSettings.path)} variant="outlined" startIcon={<SettingsOutlined />} sx={{ ...buttonLayout, color: aiAccent, borderColor: alpha(aiAccent, 0.55), '&:hover': { borderColor: aiAccent, bgcolor: alpha(aiAccent, 0.08) } }}>{t(RSC.aiSettings)}</Button>}
-          />
-        )}
-      </Box>
-
-      <Paper component="section" aria-labelledby="home-reading" variant="outlined" sx={{ p: { xs: 2.25, md: 3 }, borderRadius: 2.5 }}>
-        <Typography id="home-reading" component="h2" variant="h5" sx={{ fontSize: { xs: '1.23rem', lg: '1.45rem' } }}>{t(RSC.readingTitle)}</Typography>
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: { xs: 2, md: 3 }, mt: 2 }}>
-          <Stack direction="row" gap={1.5} alignItems="flex-start">
-            <MenuBookOutlined sx={{ color: libraryAccent, mt: 0.2 }} />
-            <Box>
-              <Typography component="h3" fontWeight={750}>{t(RSC.viewerTitle)}</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.45, lineHeight: 1.65 }}>{t(aiSettings ? RSC.viewerLocalDescription : RSC.viewerDescription)}</Typography>
-            </Box>
-          </Stack>
-          <Stack direction="row" gap={1.5} alignItems="flex-start">
-            <BookmarksOutlined sx={{ color: libraryAccent, mt: 0.2 }} />
-            <Box>
-              <Typography component="h3" fontWeight={750}>{t(RSC.clipsTitle)}</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.45, lineHeight: 1.65 }}>{t(RSC.clipsDescription)}</Typography>
-              <Button component={Link} to={destination('/bookmarks')} variant="text" sx={{ ...buttonLayout, px: 0, mt: 0.5, color: libraryAccent }}>{t(RSC.viewClips)}</Button>
-            </Box>
-          </Stack>
+        <Box component="aside" sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, p: { xs: 1.75, md: 2.25 },
+          minWidth: 0, border: '1px solid #7897bf54', borderRadius: 2, bgcolor: '#0c192b58' }}>
+          <Box aria-hidden="true" sx={{ display: { xs: 'none', sm: 'grid' }, placeItems: 'center', flexShrink: 0, width: 40, height: 40,
+            color: '#b0d5ff', bgcolor: '#8bbbff21', borderRadius: 1.25 }}><MenuBookOutlined fontSize="small" /></Box>
+          <Box>
+            <Typography component="h2" fontSize="1rem" fontWeight={750}>{t(RSC.startTitle)}</Typography>
+            <Typography variant="body2" sx={{ color: '#d5e3f5', mt: 0.5, lineHeight: 1.65 }}>{t(RSC.startDescription)}</Typography>
+            {hasLocalAi && <Typography variant="body2" sx={{ color: '#d5e3f5', mt: 0.8, lineHeight: 1.65 }}>{t(RSC.modelSetup)}</Typography>}
+          </Box>
         </Box>
       </Paper>
 
-      <Box component="footer" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, borderBlockStart: '1px solid', borderColor: 'divider', pt: 1 }}>
+      <Paper variant="outlined" sx={{ minWidth: 0, borderRadius: 3, overflow: 'hidden' }}>
+        <Tabs value={selectedTab.id} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile selectionFollowsFocus
+          aria-label={t(RSC.featuresLabel)} onChange={(_, tab: TabId) => {
+            const next = new URLSearchParams(params);
+            if (tab === 'library') next.delete('features'); else next.set('features', tab);
+            setParams(next, { replace: true });
+          }} sx={{
+            px: { xs: 0.5, md: 1.25 }, borderBlockEnd: '1px solid', borderColor: 'divider',
+            '& .MuiTabs-indicator': { height: 3, borderRadius: 1 },
+          }}>
+          {availableTabs.map(({ id, label, icon }) => (
+            <Tab key={id} value={id} id={'home-tab-' + id} aria-controls={'home-panel-' + id}
+              label={t(label)} icon={icon} iconPosition="start" sx={{
+                minHeight: 55, minWidth: 'auto', px: { xs: 1.4, md: 2.2 }, fontWeight: 700, gap: 0.85,
+                '& .MuiTab-iconWrapper': { fontSize: '1.14rem', marginInline: 0 },
+                '&.Mui-selected': { bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08) },
+                '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -3 },
+              }} />
+          ))}
+        </Tabs>
+
+        {availableTabs.map(({ id, title }) => <Box key={id} role="tabpanel" id={'home-panel-' + id}
+          aria-labelledby={'home-tab-' + id} hidden={selectedTab.id !== id} tabIndex={selectedTab.id === id ? 0 : -1}>
+          {selectedTab.id === id && <Stack gap={2} sx={{ p: { xs: 2, md: 3 } }}>
+            <Typography component="h2" variant="h5" fontWeight={760}>{t(title)}</Typography>
+            <FeatureList features={features[id]} />
+            {actions[id] && <Stack direction="row" flexWrap="wrap" gap={1}>{actions[id]}</Stack>}
+          </Stack>}
+        </Box>)}
+      </Paper>
+
+      <Box component="footer" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, borderBlockStart: '1px solid', borderColor: 'divider', pt: 0.75 }}>
         <Button component="a" href="https://github.com/hikaMaeng/PDFit" target="_blank" rel="noreferrer" color="inherit" startIcon={<GitHub />} sx={buttonLayout}>{t(RSC.source)}</Button>
-        <Button component="a" href="https://github.com/hikaMaeng/PDFit/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer" color="inherit" startIcon={<ArticleOutlined />} endIcon={<OpenInNewOutlined />} sx={buttonLayout}>{t(RSC.changelog)}</Button>
+        <Button component="a" href="https://github.com/hikaMaeng/PDFit/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer" color="inherit" startIcon={<ArticleOutlined />} sx={buttonLayout}>{t(RSC.changelog)}</Button>
       </Box>
     </Stack>
   );

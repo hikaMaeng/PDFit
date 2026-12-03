@@ -33,9 +33,11 @@ try {
  await page.waitForURL(origin + '/');
  assert.equal(await page.getByTestId('lnb-preferences').count(), 1);
  await page.getByRole('link', { name: '라이브러리 열기', exact: true }).waitFor();
- await page.getByRole('heading', { level: 1, name: /수천 개의 PDF를/ }).waitFor();
- await page.getByRole('heading', { level: 2, name: '대규모 PDF 서재 관리' }).waitFor();
+ await page.getByRole('heading', { level: 1, name: '정리하고 다시 찾는 PDF 서재' }).waitFor();
+ await page.getByRole('heading', { level: 2, name: '폴더와 태그로 책 정리' }).waitFor();
+ await page.getByRole('tab', { name: '클립·메모' }).click();
  assert.equal(await page.getByRole('link', { name: '클립 보기', exact: true }).count(), 1);
+ await page.getByRole('tab', { name: '서재 정리' }).click();
  const library = page.getByRole('link', { name: '라이브러리 열기', exact: true });
  for (let attempt = 0; attempt < 40 && await library.getAttribute('aria-disabled') === 'true'; attempt++) await new Promise(resolve => setTimeout(resolve, 50));
  assert.notEqual(await library.getAttribute('aria-disabled'), 'true');

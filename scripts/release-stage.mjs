@@ -4,7 +4,8 @@ import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 
-const version = '0.4.31';
+const repositoryRoot = resolve(import.meta.dirname, '..');
+const { version } = JSON.parse(readFileSync(join(repositoryRoot, 'package.json'), 'utf8'));
 const releaseQualifier = (process.env.PDFIT_RELEASE_QUALIFIER ?? '').trim();
 const releaseEnvFile = (process.env.PDFIT_RELEASE_ENV_FILE ?? '').trim();
 const releaseRedirectUri = (process.env.PDFIT_RELEASE_REDIRECT_URI ?? '').trim();
@@ -16,7 +17,6 @@ if (releaseQualifier && !/^[a-z0-9][a-z0-9-]*$/i.test(releaseQualifier)) {
 }
 const sourceImage = process.env.PDFIT_SERVICE_IMAGE ?? 'pdfit-service:latest';
 const releaseImage = `pdfit/service:${version}`;
-const repositoryRoot = resolve(import.meta.dirname, '..');
 const releaseRoot = join(repositoryRoot, 'release');
 const archiveBaseName = `pdfit-service-${version}${releaseQualifier ? `-${releaseQualifier}` : ''}-${crossPlatform ? 'windows-macos' : 'windows-amd64'}`;
 const archivePath = join(releaseRoot, `${archiveBaseName}.zip`);

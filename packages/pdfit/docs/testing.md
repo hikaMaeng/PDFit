@@ -95,8 +95,9 @@ and file API no longer expose either PDF. It also verifies select-all and
 selection clearing without deleting the library's existing files.
 
 [Home introduction coverage](../../../apps/pdfit/tests/plans/home-introduction-20261123.md)
-uses the shell's `main` landmark, the named library, AI and reading sections,
-and their visible link names. The **라이브러리 열기** href must use the
+uses the shell's `main` landmark, the named tablist and tabpanels, and visible link names.
+Check keyboard navigation, reload with a selected tab, and the fallback for an unknown tab.
+The **라이브러리 열기** href must use the
 folder API row marked `isRoot` (or the first folder if no row is marked).
 Verify the destination along with the tag index, untagged, favorites, clips,
 and AI settings routes. The AI settings link and standalone feature copy
