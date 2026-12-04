@@ -422,8 +422,15 @@ test('indexed page OCR stays readable and editable after losing the file cache',
     await assert.rejects(fs.stat(path.join(base, 'ocr')), { code: 'ENOENT' });
 
     const speech = ['Saved OCR.', 'Original Markdown.'];
-    assert.deepEqual(await service.savePageSpeechScript('A', 'text.pdf', 0, result.revision, speech), speech);
-    assert.deepEqual(await service.getPageSpeechScript('A', 'text.pdf', 0, result.revision), speech);
+    const generated = await service.savePageSpeechScript('A', 'text.pdf', 0, result.revision, null, speech);
+    assert.deepEqual(generated.sentences, speech);
+    assert.deepEqual(await service.getPageSpeechScript('A', 'text.pdf', 0, result.revision), generated);
+    const deleted = await service.savePageSpeechScript('A', 'text.pdf', 0, result.revision, generated.scriptRevision, null);
+    assert.equal(deleted.sentences, null);
+    assert.equal(await service.savePageSpeechScript('A', 'text.pdf', 0, result.revision, null, speech), null);
+    assert.deepEqual(await service.getPageSpeechScript('A', 'text.pdf', 0, result.revision), deleted);
+    const regenerated = await service.savePageSpeechScript('A', 'text.pdf', 0, result.revision, deleted.scriptRevision, speech);
+    assert.deepEqual(regenerated.sentences, speech);
     assert.equal((await service.getCachedPage('A', 'text.pdf', 0)).text, result.text);
 
     const edited = await service.savePageText('A', 'text.pdf', 0, result.revision, '# Fixed');
@@ -434,8 +441,8 @@ test('indexed page OCR stays readable and editable after losing the file cache',
     assert.equal(reread.text, '# Fixed');
     assert.equal(reread.revision, edited.revision);
     assert.equal(await service.getPageSpeechScript('A', 'text.pdf', 0, result.revision), null);
-    assert.equal(await service.savePageSpeechScript('A', 'text.pdf', 0, result.revision, speech), null);
-    assert.equal(await service.getPageSpeechScript('A', 'text.pdf', 0, edited.revision), null);
+    assert.equal(await service.savePageSpeechScript('A', 'text.pdf', 0, result.revision, regenerated.scriptRevision, speech), null);
+    assert.deepEqual(await service.getPageSpeechScript('A', 'text.pdf', 0, edited.revision), { sentences: null, scriptRevision: null });
     await assert.rejects(service.savePageText('A', 'text.pdf', 0, result.revision, 'stale'), { status: 409 });
     stamp = '2-1';
     assert.equal(await service.getCachedPage('A', 'text.pdf', 0), null);

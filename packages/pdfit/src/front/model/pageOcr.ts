@@ -5,6 +5,7 @@ import type { PageOcrChange } from '../../common/protocol/ocr/change.js';
 import type { PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 import { refreshExistingOcrScan } from './ocrScanModel.js';
 import { pageSpeechModel } from './pageSpeech.js';
+import { pageSpeechScriptModel } from './pageSpeechScript.js';
 
 type PageOcrState =
   | { status: 'checking' }
@@ -48,6 +49,11 @@ class PageOcrModel {
       pageSpeechModel.reset();
     }
     this.state = state;
+    const target = this.target;
+    const revision = state.status === 'ready' && state.result.text.trim() ? state.result.revision : undefined;
+    pageSpeechScriptModel.show(target && revision ? {
+      folder: target.folder, filename: target.filename, pageIndex: target.page - 1, revision,
+    } : undefined, target?.revision);
     this.version += 1;
     this.listeners.forEach((listener) => listener());
   }
@@ -130,6 +136,13 @@ class PageOcrModel {
     this.publish(this.state);
   };
 
+  resetSpeechForScriptEdit = () => {
+    this.cancelSpeechLookahead();
+    this.continuingSpeech = false;
+    pageSpeechModel.reset();
+    this.publish(this.state);
+  };
+
   private cancelSpeechLookahead() {
     this.speechRun?.next?.controller.abort();
     this.speechRun = undefined;
@@ -181,13 +194,18 @@ class PageOcrModel {
 
   readAloud = (navigate?: (page: number) => void) => {
     const { target, state } = this;
-    if (!target || this.changedRevision || state.status !== 'ready' || !state.result.revision || !state.result.text.trim()) return;
+    if (!target || this.changedRevision || pageSpeechScriptModel.locked || state.status !== 'ready' ||
+      !state.result.revision || !state.result.text.trim()) return;
     const { folder, filename, page, revision } = target;
     this.navigateSpeech = navigate ?? this.navigateSpeech;
     const run = this.speechRun ?? { target, page, received: false };
     this.speechRun = run;
-    void pageSpeechModel.start({ folder, filename, pageIndex: page - 1, revision: state.result.revision }, revision, {
-      onScript: () => { this.prepareNextSpeech(run); },
+    const input = { folder, filename, pageIndex: page - 1, revision: state.result.revision };
+    void pageSpeechModel.start(input, revision, {
+      onScript: (script) => {
+        pageSpeechScriptModel.receive(input, revision, script);
+        this.prepareNextSpeech(run);
+      },
       onReceived: () => {
         run.received = true;
         this.prepareNextSpeech(run);

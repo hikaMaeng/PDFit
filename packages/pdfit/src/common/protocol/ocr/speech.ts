@@ -2,6 +2,7 @@ import { isLibraryFolderPath } from '../library-folder/index.js';
 
 export const PAGE_SPEECH_PATH = '/api/ocr/page/speech';
 export const PAGE_SPEECH_SCRIPT_PATH = `${PAGE_SPEECH_PATH}/script`;
+export const PAGE_SPEECH_SCRIPT_STATUS_PATH = `${PAGE_SPEECH_SCRIPT_PATH}/status`;
 export const PAGE_SPEECH_MEDIA_TYPE = 'audio/mpeg';
 export const PAGE_SPEECH_MAX_AUDIO_BYTES = 16 * 1024 * 1024;
 export const PAGE_SPEECH_LIMIT = 4096;
@@ -15,7 +16,9 @@ export type PageSpeechRequest = {
   details?: true;
 };
 
-export type PageSpeechScript = { sentences: string[]; cached: boolean };
+export type StoredPageSpeechScript = { sentences: string[] | null; scriptRevision: string | null };
+export type PageSpeechScript = { sentences: string[]; scriptRevision: string; cached: boolean };
+export type EditPageSpeechScriptRequest = PageSpeechRequest & { scriptRevision: string; text?: string };
 
 export function parsePageSpeechSentences(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length > PAGE_SPEECH_LIMIT || !value.every((sentence) =>
@@ -23,10 +26,30 @@ export function parsePageSpeechSentences(value: unknown): string[] | null {
   return Array.from(value.join(' ')).length <= PAGE_SPEECH_LIMIT ? value : null;
 }
 
+export function parseStoredPageSpeechScript(value: unknown): StoredPageSpeechScript | null {
+  if (!value || typeof value !== 'object' || !('sentences' in value) || !('scriptRevision' in value)) return null;
+  const { sentences, scriptRevision } = value;
+  if (sentences === null && scriptRevision === null) return { sentences, scriptRevision };
+  if (typeof scriptRevision !== 'string' || !/^[a-f0-9-]{36}$/.test(scriptRevision)) return null;
+  if (sentences === null) return { sentences, scriptRevision };
+  const lines = parsePageSpeechSentences(sentences);
+  return lines && { sentences: lines, scriptRevision };
+}
+
 export function parsePageSpeechScript(value: unknown): PageSpeechScript | null {
-  if (!value || typeof value !== 'object' || !('sentences' in value) || !('cached' in value) || typeof value.cached !== 'boolean') return null;
-  const sentences = parsePageSpeechSentences(value.sentences);
-  return sentences && { sentences, cached: value.cached };
+  const script = parseStoredPageSpeechScript(value);
+  if (!script?.sentences || !script.scriptRevision || !value || typeof value !== 'object' ||
+    !('cached' in value) || typeof value.cached !== 'boolean') return null;
+  return { sentences: script.sentences, scriptRevision: script.scriptRevision, cached: value.cached };
+}
+
+export function parseEditPageSpeechScriptRequest(value: unknown, editing: boolean): EditPageSpeechScriptRequest | null {
+  const page = parsePageSpeechRequest(value);
+  if (!page || !value || typeof value !== 'object' || !('scriptRevision' in value) ||
+    typeof value.scriptRevision !== 'string' || !/^[a-f0-9-]{36}$/.test(value.scriptRevision)) return null;
+  const text = 'text' in value ? value.text : undefined;
+  if (editing ? typeof text !== 'string' || !text.trim() || text.length > PAGE_SPEECH_SOURCE_LIMIT || text.includes('\0') : text !== undefined) return null;
+  return { ...page, scriptRevision: value.scriptRevision, ...(typeof text === 'string' && { text }) };
 }
 
 export const PAGE_SPEECH_ERRORS = ['invalid', 'changed', 'no_text', 'too_long', 'llm_missing', 'tts_missing', 'extraction_failed', 'speech_failed'] as const;

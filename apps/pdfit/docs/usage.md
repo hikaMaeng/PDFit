@@ -253,7 +253,9 @@ An explicit scan keeps running when you browse another page or close the dialog.
 
 ### Read the page aloud
 
-Open **OCR** on a scanned page and choose **Read aloud**. Open **Read-aloud script** to see the exact sentences sent to the speech server. The script omits figure captions, labels, tables and parenthetical asides and is reused until you change the saved OCR. Chrome starts as soon as it has playable audio from the first sentence. Later sentences are synthesized in parallel and played in reading order.
+Open **OCR** on a scanned page and choose **Read aloud**. **Read-aloud script** shows the exact sentences sent to the speech server. You can also prepare the script before playing audio. Automatic preparation selects OCR passages in their original order and wording. It omits non-narrative material such as figure captions, labels, tables and parenthetical references.
+
+Use the pencil to change the script or the trash icon to delete it. These controls affect only the script. Saved edits take effect on the next playback and are kept until the OCR changes. After deleting a script, choose **Prepare script** or **Read aloud** to create a fresh one. Chrome starts as soon as it has playable audio from the first sentence. Later sentences are synthesized in parallel and played in reading order.
 
 PDFit prepares the next page's script while the current page is being read. Once the current audio has arrived, it fetches the next page's audio. The viewer advances when playback ends and stops at the last page. **Pause** holds your place. **Stop** cancels outstanding audio for both pages. Closing the popup or editing OCR stops the reading session.
 

@@ -7,7 +7,7 @@ type Playback =
   | { status: 'failed'; error: PageSpeechError };
 
 type PlaybackHooks = {
-  onScript(): void;
+  onScript(script: PageSpeechScript): void;
   onReceived(): void;
   onEnded(): boolean;
 };
@@ -168,7 +168,7 @@ class PageSpeechModel {
           page.script = script;
           if (this.current !== page) return;
           this.publish(this.state);
-          page.hooks?.onScript();
+          page.hooks?.onScript(script);
         },
         onChunk: () => { page.chunks++; this.playWhenReady(page); },
       });
@@ -200,7 +200,7 @@ class PageSpeechModel {
     if (this.current?.key === key) {
       if (this.state.status === 'preparing' || this.state.status === 'playing') return;
       this.current.hooks = hooks;
-      if (this.current.script) hooks?.onScript();
+      if (this.current.script) hooks?.onScript(this.current.script);
       if (this.current.done) hooks?.onReceived();
       await this.play(this.current);
       return;
@@ -213,7 +213,7 @@ class PageSpeechModel {
     this.current = page;
     page.hooks = hooks;
     this.publish({ status: 'preparing' });
-    if (page.script) hooks?.onScript();
+    if (page.script) hooks?.onScript(page.script);
     if (page.done) hooks?.onReceived();
     this.playWhenReady(page);
     await (page.loading ??= this.load(page, input, fileRevision));

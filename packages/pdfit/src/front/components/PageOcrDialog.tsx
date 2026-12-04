@@ -14,6 +14,7 @@ import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButto
 import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
 import { PageSpeechButton, PageSpeechFeedback } from './PageSpeechControls.js';
+import { PageSpeechScriptPanel } from './PageSpeechScriptPanel.js';
 import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
 import { ViewerPopupResizeHandle } from './viewer-popup/ViewerPopupResizeHandle.js';
 
@@ -141,6 +142,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, viewerPage, onPage }
           }} />
       </> : null}
     </Box>
+    {state.status === 'ready' && showSpeech ? <PageSpeechScriptPanel key={page} /> : null}
     <PageSpeechFeedback />
     <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', justifyContent: 'space-between',
       gap: .5, minHeight: 38, pl: 1, pr: 4, py: .25, borderTop: 1, borderColor: 'divider',

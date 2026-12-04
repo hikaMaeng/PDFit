@@ -1,7 +1,23 @@
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
-import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_PATH, PAGE_SPEECH_SCRIPT_PATH, parsePageSpeechError, parsePageSpeechEvent, parsePageSpeechScript, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_PATH, PAGE_SPEECH_SCRIPT_PATH, PAGE_SPEECH_SCRIPT_STATUS_PATH, parsePageSpeechError, parsePageSpeechEvent, parsePageSpeechScript, parseStoredPageSpeechScript, type EditPageSpeechScriptRequest, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
 import { pageRevisionHeaders } from './pageRevision.js';
+
+export async function managePageSpeechScript(
+  input: PageSpeechRequest | EditPageSpeechScriptRequest,
+  fileRevision: string | null | undefined,
+  operation: 'status' | 'edit' | 'delete',
+  signal: AbortSignal,
+) {
+  const response = await fetch(operation === 'status' ? PAGE_SPEECH_SCRIPT_STATUS_PATH : PAGE_SPEECH_SCRIPT_PATH, {
+    method: { status: 'POST', edit: 'PUT', delete: 'DELETE' }[operation],
+    headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(fileRevision) },
+    body: JSON.stringify(input), signal,
+  });
+  const body: unknown = await response.json().catch(() => null);
+  const script = response.ok ? parseStoredPageSpeechScript(body) : null;
+  return script ? { script } as const : { error: parsePageSpeechError(body) ?? 'speech_failed' } as const;
+}
 
 export async function fetchPageSpeechScript(input: PageSpeechRequest, fileRevision: string | null | undefined, signal: AbortSignal) {
   const response = await fetch(PAGE_SPEECH_SCRIPT_PATH, {

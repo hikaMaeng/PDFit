@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import express from 'express';
 import { createPageSpeechRouter } from '../dist/server/page-speech/router.js';
-import { pageSpeechCandidates, readPageSpeechSelection } from '../dist/server/page-speech/prompt.js';
+import { pageSpeechCandidates, pageSpeechMessages, readPageSpeechSelection } from '../dist/server/page-speech/prompt.js';
 import { streamPageSpeech } from '../dist/server/page-speech/synthesis.js';
 import { readServerSentData } from '../dist/common/protocol/server-sent-data.js';
 import { pageSpeechModel } from '../dist/front/model/pageSpeech.js';
@@ -22,6 +23,12 @@ test('narration candidates omit figure labels, wrapped captions, tables and nest
   for (const bad of ['{"sentences":["입력을 더한다."]}', '{"sentences":[3,2]}', '{"sentences":[2,2]}', '{"sentences":[8]}']) {
     assert.throws(() => readPageSpeechSelection(bad, candidates), /sentence IDs/);
   }
+  const body = 'Figure 2 shows  why it works. 원래 표기와 오탈쟈도 그대로다!\n그림 10.13 에서 보이는 수치다.';
+  const literal = ['Figure 2 shows  why it works.', '원래 표기와 오탈쟈도 그대로다!', '그림 10.13 에서 보이는 수치다.'];
+  assert.deepEqual(pageSpeechCandidates(body), literal);
+  assert.deepEqual(readPageSpeechSelection('{"sentences":[1,2,3]}', literal), literal);
+  assert.match(pageSpeechMessages(literal)[0].content, /Do not summarize, rewrite/);
+  assert.match(pageSpeechMessages(literal)[0].content, /When unsure, keep the candidate/);
 });
 
 test('the script endpoint caches only the selected sentences and TTS receives exactly those sentences', { timeout: 8000 }, async (t) => {
@@ -34,11 +41,13 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   app.use(express.json());
   app.use('/speech', createPageSpeechRouter({
     getCachedPage: async () => page,
-    getPageSpeechScript: async (_folder, _file, _index, rev) => cache.get(rev) ?? null,
-    savePageSpeechScript: async (_folder, _file, _index, rev, selected) => {
-      if (page.revision !== rev) return null;
-      cache.set(rev, selected);
-      return selected;
+    getPageSpeechScript: async (_folder, _file, _index, rev) =>
+      page.revision === rev ? cache.get(rev) ?? { sentences: null, scriptRevision: null } : null,
+    savePageSpeechScript: async (_folder, _file, _index, rev, expected, selected) => {
+      if (page.revision !== rev || expected !== (cache.get(rev)?.scriptRevision ?? null)) return null;
+      const stored = { sentences: selected, scriptRevision: randomUUID() };
+      cache.set(rev, stored);
+      return stored;
     },
   }, {
     resolveModel: async () => modelAvailable ? { baseUrl: 'http://fixture/v1', model: 'selector' } : null,
@@ -56,20 +65,37 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   const server = app.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
-  const post = (path, body = input) => fetch(`http://127.0.0.1:${server.address().port}/speech${path}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  const post = (path, body = input, method = 'POST') => fetch(`http://127.0.0.1:${server.address().port}/speech${path}`, {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  assert.deepEqual(await (await post('/script')).json(), { sentences, cached: false });
+  assert.deepEqual(await (await post('/script/status')).json(), { sentences: null, scriptRevision: null });
+  assert.deepEqual(calls, []);
+  const fresh = await (await post('/script')).json();
+  assert.deepEqual(fresh, { sentences, scriptRevision: cache.get(revision).scriptRevision, cached: false });
   modelAvailable = false;
-  assert.deepEqual(await (await post('/script')).json(), { sentences, cached: true });
+  assert.deepEqual(await (await post('/script')).json(), { ...fresh, cached: true });
   const response = await post('', { ...input, details: true });
   assert.equal(response.headers.get('x-accel-buffering'), 'no');
   const events = [];
   for await (const data of readServerSentData(response.body)) events.push(JSON.parse(data));
   assert.deepEqual(events.map(({ type }) => type), ['script', 'audio', 'chunk', 'audio', 'chunk', 'done']);
-  assert.deepEqual(events[0].script, { sentences, cached: true });
+  assert.deepEqual(events[0].script, { ...fresh, cached: true });
   assert.deepEqual(calls.slice(1).map(({ body }) => body.input), sentences);
   assert.ok(calls.slice(1).every(({ body }) => !Object.hasOwn(body, 'priority')));
+
+  const editedText = '내 문장 (괄호도 유지한다).\n직접 넣은  공백도 남긴다!';
+  const edited = await (await post('/script', { ...input, scriptRevision: fresh.scriptRevision, text: editedText }, 'PUT')).json();
+  assert.deepEqual(edited.sentences, editedText.split('\n'));
+  assert.notEqual(edited.scriptRevision, fresh.scriptRevision);
+  assert.deepEqual(await (await post('/script/status')).json(), edited);
+  await (await post('', { ...input, details: true })).text();
+  assert.deepEqual(calls.slice(3).map(({ body }) => body.input), edited.sentences);
+  assert.equal((await post('/script', { ...input, scriptRevision: fresh.scriptRevision }, 'DELETE')).status, 409);
+  const deleted = await (await post('/script', { ...input, scriptRevision: edited.scriptRevision }, 'DELETE')).json();
+  assert.equal(deleted.sentences, null);
+  assert.deepEqual(await (await post('/script/status')).json(), deleted);
+  assert.equal((await post('/script')).status, 503);
+  assert.equal(calls.length, 5);
 
   page = { ...page, revision: changed };
   assert.equal((await post('')).status, 409);
@@ -77,7 +103,7 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   answer = '{"sentences":[3,2]}';
   assert.deepEqual(await (await post('/script', { ...input, revision: changed })).json(), { code: 'extraction_failed' });
   assert.equal(cache.has(changed), false);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 6);
 });
 
 test('one opening sentence starts first, a three-request window streams ordered audio and cancels siblings', { timeout: 6000 }, async () => {
@@ -188,13 +214,14 @@ test('the browser model plays the first received sentence while the page is stil
   const send = (event) => body.enqueue(encode.encode(`data: ${JSON.stringify(event)}\n\n`));
   const turn = () => new Promise(setImmediate);
   const loading = pageSpeechModel.start(input);
-  send({ type: 'script', script: { sentences, cached: true } });
+  const script = { sentences, scriptRevision: randomUUID(), cached: true };
+  send({ type: 'script', script });
   send({ type: 'audio', data: 'IDg=' });
   await turn();
   assert.equal(pageSpeechModel.state.status, 'preparing');
   send({ type: 'audio', data: 'QUJD' });
   await turn();
-  assert.deepEqual(pageSpeechModel.script, { sentences, cached: true });
+  assert.deepEqual(pageSpeechModel.script, script);
   assert.deepEqual(appends, [[32, 56], [65, 66, 67]]);
   assert.equal(pageSpeechModel.state.status, 'playing');
   assert.equal(pageSpeechModel.receivingAudio, true);

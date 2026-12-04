@@ -9,7 +9,7 @@ export class PageSpeechFailure extends Error {
 }
 
 type SpeechScriptStore = Pick<OcrService, 'getPageSpeechScript' | 'savePageSpeechScript'>;
-type InFlight = { abort: AbortController; promise: Promise<string[]>; listeners: number };
+type InFlight = { abort: AbortController; promise: Promise<PageSpeechScript>; listeners: number };
 
 export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpeechOptions) {
   const preparing = new Map<string, InFlight>();
@@ -19,9 +19,12 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
     const { folder, filename, pageIndex, revision } = page;
     const cached = await ocr.getPageSpeechScript(folder, filename, pageIndex, revision);
     signal.throwIfAborted();
-    if (cached !== null) return { sentences: cached, cached: true };
+    if (!cached) throw new PageSpeechFailure(409, 'changed');
+    if (cached.sentences && cached.scriptRevision) {
+      return { sentences: cached.sentences, scriptRevision: cached.scriptRevision, cached: true };
+    }
 
-    const key = JSON.stringify([folder, filename, pageIndex, revision]);
+    const key = JSON.stringify([folder, filename, pageIndex, revision, cached.scriptRevision]);
     let current = preparing.get(key);
     if (!current || current.abort.signal.aborted) {
       const abort = new AbortController();
@@ -41,9 +44,9 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
         }
         abort.signal.throwIfAborted();
         if (!parsePageSpeechSentences(selected)) throw new PageSpeechFailure(422, 'too_long');
-        const saved = await ocr.savePageSpeechScript(folder, filename, pageIndex, revision, selected);
-        if (!saved) throw new PageSpeechFailure(409, 'changed');
-        return saved;
+        const saved = await ocr.savePageSpeechScript(folder, filename, pageIndex, revision, cached.scriptRevision, selected);
+        if (!saved?.sentences || !saved.scriptRevision) throw new PageSpeechFailure(409, 'changed');
+        return { sentences: saved.sentences, scriptRevision: saved.scriptRevision, cached: false };
       })();
       current = { abort, promise, listeners: 0 };
       preparing.set(key, current);
@@ -54,11 +57,10 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
     current.listeners++;
     const waiter = new AbortController();
     try {
-      const sentences = await new Promise<string[]>((resolve, reject) => {
+      return await new Promise<PageSpeechScript>((resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true, signal: waiter.signal });
         void current.promise.then(resolve, reject);
       });
-      return { sentences, cached: false };
     } finally {
       waiter.abort();
       if (--current.listeners === 0 && preparing.get(key) === current) current.abort.abort();

@@ -386,7 +386,14 @@ the narration input, then gives the LLM numbered sentence candidates. The model
 returns an ordered ID array. PDFit validates those IDs and stores the exact
 selected sentences beside the OCR for that revision. An OCR edit or deletion
 discards the old script. `POST /api/ocr/page/speech/script` accepts the same page
-request and returns `{ sentences, cached }`, preparing the script without synthesis.
+request and returns `{ sentences, scriptRevision, cached }`, preparing the script without synthesis.
+`POST /api/ocr/page/speech/script/status` reads `{ sentences, scriptRevision }`
+without preparing a script. Both fields are nullable when no script exists.
+`PUT /api/ocr/page/speech/script` accepts the page request, `scriptRevision`, and
+edited `text`. The response contains the saved sentences and their new revision.
+`DELETE /api/ocr/page/speech/script` accepts the page request and `scriptRevision`.
+It clears the saved sentences and returns the new revision with `sentences: null`.
+These operations leave OCR text intact and reject stale page or script revisions.
 
 The [synthesis code](../src/server/page-speech/synthesis.ts) sends the opening
 sentence first and keeps up to three requests in flight through APIbond. Audio

@@ -1,13 +1,14 @@
 import { once } from 'node:events';
 import { Router, type Request, type Response } from 'express';
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
-import { PAGE_SPEECH_SOURCE_LIMIT, parsePageSpeechRequest, type PageSpeechError, type PageSpeechEvent } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_SOURCE_LIMIT, parseEditPageSpeechScriptRequest, parsePageSpeechRequest, parsePageSpeechSentences, type PageSpeechError, type PageSpeechEvent, type PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { openEventStream } from '../services/eventStream.js';
 import { createPageSpeechPlanner, PageSpeechFailure } from './script.js';
+import { splitPageSpeechText } from './prompt.js';
 import { streamPageSpeech, type SpeechEndpoint } from './synthesis.js';
 
 export type PageSpeechOptions = {
@@ -20,6 +21,43 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
   options: PageSpeechOptions, edits?: PageEditCoordinator) {
   const router = Router();
   const plan = createPageSpeechPlanner(ocr, options);
+  const withSource = async <T>(req: Request, input: PageSpeechRequest, work: () => Promise<T>) => {
+    const fileRevision = req.get(PDF_PAGE_REVISION_HEADER);
+    if (edits && fileRevision) return edits.write(input, fileRevision, work);
+    await edits?.ready(input);
+    return work();
+  };
+  async function manage(req: Request, res: Response, operation: 'status' | 'edit' | 'delete') {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (operation === 'status') {
+        const input = parsePageSpeechRequest(req.body);
+        if (!input) throw new PageSpeechFailure(400, 'invalid');
+        const { folder, filename, pageIndex, revision } = input;
+        const script = await withSource(req, input, () => ocr.getPageSpeechScript(folder, filename, pageIndex, revision));
+        if (!script) throw new PageSpeechFailure(409, 'changed');
+        res.json(script);
+        return;
+      }
+      const input = parseEditPageSpeechScriptRequest(req.body, operation === 'edit');
+      if (!input) throw new PageSpeechFailure(400, 'invalid');
+      const { folder, filename, pageIndex, revision, scriptRevision, text } = input;
+      const sentences = text === undefined ? null : splitPageSpeechText(text);
+      if (sentences && !parsePageSpeechSentences(sentences)) throw new PageSpeechFailure(422, 'too_long');
+      const script = await withSource(req, input, () => ocr.savePageSpeechScript(folder, filename, pageIndex, revision, scriptRevision, sentences));
+      if (!script) throw new PageSpeechFailure(409, 'changed');
+      res.json(script);
+    } catch (error) {
+      if (error instanceof PageSpeechFailure) {
+        res.status(error.status).json({ code: error.code });
+      } else if (error instanceof PdfPageEditError || [404, 409].includes((error as { status?: number }).status ?? 0)) {
+        res.status(409).json({ code: 'changed' });
+      } else {
+        console.warn('[page-speech] script management failed', error instanceof Error ? error.name : 'Error');
+        res.status(502).json({ code: 'speech_failed' });
+      }
+    }
+  }
   // See docs/api.md#page-read-aloud.
   async function serve(req: Request, res: Response, scriptOnly: boolean) {
     res.set('Cache-Control', 'no-store');
@@ -37,13 +75,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
     let failure: PageSpeechError = 'extraction_failed';
     try {
       const read = () => ocr.getCachedPage(folder, filename, pageIndex);
-      const fileRevision = req.get(PDF_PAGE_REVISION_HEADER);
-      let page;
-      if (edits && fileRevision) page = await edits.write(input, fileRevision, read);
-      else {
-        await edits?.ready(input);
-        page = await read();
-      }
+      const page = await withSource(req, input, read);
       if (!page || page.revision !== revision) { fail(409, 'changed'); return; }
       if (page.source === 'none' || !page.text.trim()) { fail(422, 'no_text'); return; }
       if (page.text.length > PAGE_SPEECH_SOURCE_LIMIT) { fail(422, 'too_long'); return; }
@@ -82,6 +114,9 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       res.off('close', disconnect);
     }
   }
+  router.post('/script/status', (req, res) => manage(req, res, 'status'));
+  router.put('/script', (req, res) => manage(req, res, 'edit'));
+  router.delete('/script', (req, res) => manage(req, res, 'delete'));
   router.post('/script', (req, res) => serve(req, res, true));
   router.post('/', (req, res) => serve(req, res, false));
   return router;
