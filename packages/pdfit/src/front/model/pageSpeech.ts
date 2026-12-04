@@ -1,5 +1,6 @@
 import { fetchPageSpeech } from '../api/pageSpeech.js';
-import type { PageSpeechError, PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_MEDIA_TYPE, type PageSpeechError, type PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
+import { createMp3MediaSource } from './mp3MediaSource.js';
 
 type Playback =
   | { status: 'idle' | 'preparing' | 'playing' | 'paused' | 'ready' }
@@ -12,6 +13,8 @@ class PageSpeechModel {
   private url?: string;
   private version = 0;
   private readonly listeners = new Set<() => void>();
+
+  get receivingAudio() { return this.controller !== undefined; }
 
   getVersion = () => this.version;
   subscribe = (listener: () => void) => {
@@ -32,7 +35,7 @@ class PageSpeechModel {
   };
 
   stop = () => {
-    if (!this.audio) { this.reset(); return; }
+    if (this.receivingAudio || !this.audio) { this.reset(); return; }
     this.audio.pause();
     this.audio.currentTime = 0;
     this.publish({ status: 'ready' });
@@ -63,12 +66,24 @@ class PageSpeechModel {
     this.publish({ status: 'failed', error });
   }
 
+  private attachAudio(url: string) {
+    this.url = url;
+    const audio = new Audio(url);
+    this.audio = audio;
+    audio.onended = () => this.stop();
+    audio.onerror = () => this.fail('speech_failed');
+    return audio;
+  }
+
   private async play(audio: HTMLAudioElement) {
+    const preparing = this.state.status === 'preparing';
     const fallback = this.state.status === 'paused' ? 'paused' : 'ready';
-    this.publish({ status: 'playing' });
+    if (!preparing) this.publish({ status: 'playing' });
     const attempt = this.version;
-    try { await audio.play(); }
-    catch (error) {
+    try {
+      await audio.play();
+      if (preparing && this.audio === audio && this.version === attempt) this.publish({ status: 'playing' });
+    } catch (error) {
       if (this.audio !== audio || this.version !== attempt) return;
       if (error instanceof DOMException && error.name === 'NotAllowedError') this.publish({ status: fallback });
       else this.fail('speech_failed');
@@ -82,16 +97,25 @@ class PageSpeechModel {
     this.controller = controller;
     this.publish({ status: 'preparing' });
     try {
-      const result = await fetchPageSpeech(input, fileRevision, controller.signal);
+      const { signal } = controller;
+      const streamMp3 = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(PAGE_SPEECH_MEDIA_TYPE);
+      let media: ReturnType<typeof createMp3MediaSource> | undefined;
+      // See docs/api.md#page-read-aloud.
+      const result = await fetchPageSpeech(input, fileRevision, signal, streamMp3 ? async (chunk) => {
+        signal.throwIfAborted();
+        if (!media) {
+          media = createMp3MediaSource(signal);
+          const audio = this.attachAudio(media.url);
+          await media.append(chunk);
+          if (!signal.aborted) void this.play(audio);
+        } else await media.append(chunk);
+      } : undefined);
       if (controller.signal.aborted) return;
-      this.controller = undefined;
       if (result.error) { this.fail(result.error); return; }
-      this.url = URL.createObjectURL(result.audio);
-      const audio = new Audio(this.url);
-      this.audio = audio;
-      audio.onended = () => this.stop();
-      audio.onerror = () => this.fail('speech_failed');
-      await this.play(audio);
+      media?.finish();
+      this.controller = undefined;
+      if (result.audio) await this.play(this.attachAudio(URL.createObjectURL(result.audio)));
+      else if (this.state.status === 'ready') this.publish(this.state);
     } catch {
       if (!controller.signal.aborted) this.fail('speech_failed');
     }

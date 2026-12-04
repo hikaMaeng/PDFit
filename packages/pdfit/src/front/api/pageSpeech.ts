@@ -3,7 +3,12 @@ import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_PATH, 
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
 import { pageRevisionHeaders } from './pageRevision.js';
 
-export async function fetchPageSpeech(input: PageSpeechRequest, fileRevision: string | null | undefined, signal: AbortSignal) {
+export async function fetchPageSpeech(
+  input: PageSpeechRequest,
+  fileRevision: string | null | undefined,
+  signal: AbortSignal,
+  appendAudio?: (chunk: Uint8Array<ArrayBuffer>) => Promise<void>,
+) {
   const response = await fetch(PAGE_SPEECH_PATH, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_EVENT_STREAM, ...pageRevisionHeaders(fileRevision) },
@@ -24,13 +29,14 @@ export async function fetchPageSpeech(input: PageSpeechRequest, fileRevision: st
     if (!event) break;
     if (event.type === 'error') return { error: event.code } as const;
     if (event.type === 'done') {
-      if (size) return { audio: new Blob(parts, { type: PAGE_SPEECH_MEDIA_TYPE }) };
+      if (size) return { audio: appendAudio ? null : new Blob(parts, { type: PAGE_SPEECH_MEDIA_TYPE }) };
       break;
     }
     const chunk = Uint8Array.from(atob(event.data), (byte) => byte.charCodeAt(0));
     size += chunk.byteLength;
     if (size > PAGE_SPEECH_MAX_AUDIO_BYTES) break;
-    parts.push(chunk);
+    if (appendAudio) await appendAudio(chunk);
+    else parts.push(chunk);
   }
   return { error: 'speech_failed' } as const;
 }

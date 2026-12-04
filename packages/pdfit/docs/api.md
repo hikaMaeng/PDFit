@@ -384,7 +384,10 @@ reads saved OCR, then the default LLM selects text in source order.
 APIbond receives the selected text, voice ID and model at `/audio/speech`.
 The response is a `text/event-stream` with keep-alives during preparation.
 It carries `audio` events with base64-encoded MP3 chunks and ends with
-`done` or an `error` event. The browser plays the MP3 after `done`.
+`done` or an `error` event. The [viewer model](../src/front/model/pageSpeech.ts#L97)
+feeds each chunk into MediaSource and starts playback as soon as the browser
+has enough audio. `done` closes the media stream. Browsers without MP3
+MediaSource support play the full MP3 after `done`.
 The saved OCR limit is 12,000 UTF-16 code units. The selected text limit is
 4,096 Unicode characters. A missing or changed OCR revision returns 409.
 An empty or oversized OCR source returns 422. If extraction finds no prose,

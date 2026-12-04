@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import express from 'express';
 import { createPageSpeechRouter } from '../dist/server/page-speech/router.js';
 import { readServerSentData } from '../dist/common/protocol/server-sent-data.js';
+import { pageSpeechModel } from '../dist/front/model/pageSpeech.js';
 
 async function events(response) {
   const result = [];
@@ -95,4 +96,95 @@ test('page speech synthesizes the selected text, rejects stale data and cancels 
   controller.abort();
   await stopped.promise;
   assert.equal(calls.length, 1);
+});
+
+test('page speech plays before synthesis finishes and stops an unfinished stream', { timeout: 5_000 }, async (t) => {
+  const appended = [];
+  const buffer = new EventTarget();
+  let ended = false;
+  buffer.appendBuffer = (chunk) => {
+    appended.push([...chunk]);
+    queueMicrotask(() => buffer.dispatchEvent(new Event('updateend')));
+  };
+  let media;
+  class TestMediaSource extends EventTarget {
+    static isTypeSupported(type) { return type === 'audio/mpeg'; }
+    readyState = 'closed';
+    addSourceBuffer() { return buffer; }
+    endOfStream() { ended = true; }
+  }
+  class TestAudio {
+    currentTime = 1;
+    constructor() {
+      queueMicrotask(() => {
+        media.readyState = 'open';
+        media.dispatchEvent(new Event('sourceopen'));
+      });
+    }
+    async play() {}
+    pause() {}
+    removeAttribute() {}
+    load() {}
+  }
+  globalThis.MediaSource = TestMediaSource;
+  globalThis.Audio = TestAudio;
+  t.after(() => {
+    pageSpeechModel.reset();
+    delete globalThis.MediaSource;
+    delete globalThis.Audio;
+  });
+  t.mock.method(URL, 'createObjectURL', (source) => { media = source; return 'blob:test'; });
+  const revoke = t.mock.method(URL, 'revokeObjectURL', () => {});
+  const encode = new TextEncoder();
+  let send, close, signal;
+  t.mock.method(globalThis, 'fetch', (_url, init) => {
+    signal = init.signal;
+    return new Response(new ReadableStream({
+      start(controller) {
+        send = (event) => controller.enqueue(encode.encode(`data: ${JSON.stringify(event)}\n\n`));
+        close = () => controller.close();
+        signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+        send({ type: 'audio', data: 'IDg=' });
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const playing = () => new Promise((resolve) => {
+    const unsubscribe = pageSpeechModel.subscribe(() => {
+      if (pageSpeechModel.state.status !== 'playing') return;
+      unsubscribe();
+      resolve();
+    });
+    t.after(unsubscribe);
+  });
+
+  const firstPlayback = playing();
+  const finished = pageSpeechModel.start(input);
+  await firstPlayback;
+  assert.deepEqual(appended, [[32, 56]]);
+  assert.equal(ended, false);
+  assert.equal(pageSpeechModel.receivingAudio, true);
+  pageSpeechModel.pause();
+  assert.equal(pageSpeechModel.state.status, 'paused');
+  send({ type: 'audio', data: 'AQI=' });
+  send({ type: 'done' });
+  close();
+  await finished;
+  assert.deepEqual(appended, [[32, 56], [1, 2]]);
+  assert.equal(ended, true);
+  assert.equal(pageSpeechModel.state.status, 'paused');
+  await pageSpeechModel.start(input);
+  assert.equal(pageSpeechModel.state.status, 'playing');
+  pageSpeechModel.stop();
+  assert.equal(pageSpeechModel.state.status, 'ready');
+  assert.equal(revoke.mock.callCount(), 0);
+  pageSpeechModel.reset();
+
+  const nextPlayback = playing();
+  const interrupted = pageSpeechModel.start(input);
+  await nextPlayback;
+  pageSpeechModel.stop();
+  await interrupted;
+  assert.equal(signal.aborted, true);
+  assert.equal(revoke.mock.callCount(), 2);
+  assert.equal(pageSpeechModel.state.status, 'idle');
 });

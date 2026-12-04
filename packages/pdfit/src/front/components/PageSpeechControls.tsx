@@ -26,7 +26,7 @@ export function PageSpeechButton({ following = false }: { following?: boolean })
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
   const status = following ? 'preparing' : pageSpeechModel.state.status;
   const stop = t(RSC.VIEWER_OCR_SPEECH_STOP_BUTTON);
-  const active = status === 'preparing' || status === 'playing' || status === 'paused';
+  const active = pageSpeechModel.receivingAudio || status === 'preparing' || status === 'playing' || status === 'paused';
   const playback = {
     idle: RSC.VIEWER_OCR_SPEECH_READ_BUTTON,
     failed: RSC.VIEWER_OCR_SPEECH_READ_BUTTON,
