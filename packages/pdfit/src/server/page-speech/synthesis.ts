@@ -32,7 +32,12 @@ export async function streamPageSpeech(
   const timeout = AbortSignal.timeout(speech.timeoutMs ?? aiModelTimeoutMs());
   const signal = AbortSignal.any([client, timeout, siblings.signal]);
   signal.throwIfAborted();
-  const segments = sentences.map((input) => ({ input, audio: new Readable({ read() {} }) }));
+  const qwenOpeningPriority = /^qwen3-tts-(?:1\.7|0\.6)b-base$/.test(speech.model);
+  const segments = sentences.map((input, index) => ({
+    input,
+    firstAudio: index === 0 && qwenOpeningPriority,
+    audio: new Readable({ read() {} }),
+  }));
   let size = 0;
 
   // The page limit bounds all audio, including out-of-order bytes held for later segments.
@@ -40,7 +45,13 @@ export async function streamPageSpeech(
     signal.throwIfAborted();
     const audio = await request(url.toString(), {
       method: 'POST', headers, signal,
-      body: JSON.stringify({ model: speech.model, voice: speech.voice, input: segment.input, response_format: 'mp3' }),
+      body: JSON.stringify({
+        model: speech.model,
+        voice: speech.voice,
+        input: segment.input,
+        response_format: 'mp3',
+        ...(segment.firstAudio ? { priority: 'first_audio' } : {}),
+      }),
     });
     if (!audio.ok || audio.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== PAGE_SPEECH_MEDIA_TYPE || !audio.body) {
       await audio.body?.cancel();

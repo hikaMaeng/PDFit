@@ -393,7 +393,9 @@ sentence first and keeps up to three requests in flight through APIbond. Audio
 leaves in sentence order. The size limit applies to the page, and an upstream
 failure cancels the other requests for that page.
 The response is a `text/event-stream` with keep-alives during preparation.
-It carries `audio` events with base64-encoded MP3 chunks and ends with
+For the Qwen3-TTS Base models, the first synthesis request on each page includes
+`priority: "first_audio"`. Later sentences use the provider's normal queue.
+The stream carries `audio` events with base64-encoded MP3 chunks and ends with
 `done` or an `error` event. Send `details: true` to receive the validated `script`
 before audio and a `chunk` marker after each complete synthesized sentence.
 The [viewer](../src/front/model/pageSpeech.ts) can start at the first marker and

@@ -69,6 +69,7 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   assert.deepEqual(events.map(({ type }) => type), ['script', 'audio', 'chunk', 'audio', 'chunk', 'done']);
   assert.deepEqual(events[0].script, { sentences, cached: true });
   assert.deepEqual(calls.slice(1).map(({ body }) => body.input), sentences);
+  assert.ok(calls.slice(1).every(({ body }) => !Object.hasOwn(body, 'priority')));
 
   page = { ...page, revision: changed };
   assert.equal((await post('')).status, 409);
@@ -81,12 +82,15 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
 
 test('one opening sentence starts first, a three-request window streams ordered audio and cancels siblings', { timeout: 6000 }, async () => {
   const words = ['First.', 'Second.', 'Third.', 'Fourth.', 'Fifth.'];
-  const endpoint = { baseUrl: 'http://fixture/v1', model: 'voice', voice: 'sample' };
+  const endpoint = { baseUrl: 'http://fixture/v1', model: 'qwen3-tts-1.7b-base', voice: 'sample' };
   const requests = new Map();
   const signals = [];
   const request = async (_url, init) => {
     signals.push(init.signal);
-    const { input } = JSON.parse(init.body);
+    const body = JSON.parse(init.body);
+    const { input } = body;
+    if (input === words[0]) assert.equal(body.priority, 'first_audio');
+    else assert.ok(!Object.hasOwn(body, 'priority'));
     return new Response(new ReadableStream({
       start(controller) {
         requests.set(input, controller);
