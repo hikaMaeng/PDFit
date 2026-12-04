@@ -197,6 +197,8 @@ Use **Refresh** in a popup's title bar to read the latest saved data for that bo
 
 Bot, Comments, page OCR, Contents, and Index keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
 
+Use the small and large **F** buttons at the top right of the text area to decrease or increase the text size by 1 px. Comments, clip memos, translation results, OCR, and Bot messages start at 14 px and can go from 10 to 32 px. The browser remembers the size for each book and popup type. Page OCR and clip OCR use the same OCR size for that book.
+
 While a PDF stays open, reopening **Contents** returns to where you last scrolled in its list.
 
 ## Viewer Bot

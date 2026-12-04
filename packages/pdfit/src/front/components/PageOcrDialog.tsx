@@ -32,7 +32,7 @@ export default function PageOcrDialog({ folder, filename, viewerPage, onPage }: 
 
 const defaultRect = () => ({ x: 24, y: 84, width: 680, height: 550 });
 const minWidth = 400;
-const renderMarkdown = (text: string) => <BookCommentMarkdown body={text} inheritTypography />;
+const renderMarkdown = (text: string) => <BookCommentMarkdown body={text} />;
 
 function PageOcrPopup({ bookKey, filename, page, pageCount, viewerPage, onPage }: {
   bookKey: string; filename: string; page: number; pageCount: number; viewerPage: number; onPage: (page: number) => void;
@@ -130,7 +130,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, viewerPage, onPage }
       {state.status === 'failed' && state.during === 'lookup' ? (
         <Alert severity="warning">{t('ocrFailed', { reason })}</Alert>
       ) : null}
-      {panel ? <OcrTextContent testId="page-ocr" state={panel} maxHeight="none" renderText={renderMarkdown} labelledBy="page-ocr-dialog-title" /> : null}
+      {panel ? <OcrTextContent testId="page-ocr" bookKey={bookKey} state={panel} maxHeight="none" renderText={renderMarkdown} labelledBy="page-ocr-dialog-title" /> : null}
       {editor ? <>
         {editor.saveError && <Alert severity="error" sx={{ mb: 1 }}>{t(editor.saveError === 'conflict' ? RSC.VIEWER_OCR_CONFLICT_ALERT : RSC.VIEWER_OCR_SAVE_ALERT)}</Alert>}
         <Box component="textarea" autoFocus aria-label={t(RSC.VIEWER_OCR_EDITOR_LABEL)} dir="auto" spellCheck={false}

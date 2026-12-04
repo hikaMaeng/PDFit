@@ -14,6 +14,7 @@ import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
+import { popupTextFontSize, ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
 import { ToolbarButton } from '../ViewerToolbar/index.js';
 import type { getBookBotModel } from './model.js';
 import type { BookBotSessionModel } from './sessionModel.js';
@@ -102,7 +103,7 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
     {model.loadError && <Alert severity="error" sx={{ mx: 1, mt: 1 }}
       action={<Button size="small" onClick={() => model.retry()}>{t('retry')}</Button>}>{t(BOT.LOAD_ERROR)}</Alert>}
     {model.history ? <SessionList model={model} /> :
-      active && <Conversation key={active.key} model={active} documentUrl={documentUrl} pageCount={pageCount}
+      active && <Conversation key={active.key} bookKey={model.popupBookKey} model={active} documentUrl={documentUrl} pageCount={pageCount}
         currentPage={currentPage} onPage={onPage} />}
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper>;
@@ -138,8 +139,8 @@ const progressLabels = {
 } as const;
 const citationPlugins = [remarkPdfPageCitations];
 
-function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: PageNavigation & {
-  model: BookBotSessionModel; documentUrl: string; currentPage: number;
+function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onPage }: PageNavigation & {
+  bookKey: string; model: BookBotSessionModel; documentUrl: string; currentPage: number;
 }) {
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { t } = usePdfitI18n();
@@ -162,30 +163,32 @@ function Conversation({ model, documentUrl, pageCount, currentPage, onPage }: Pa
   }, [model.pending, model.partVersion, model.session, progress]);
   return <>
     {model.error && <Alert severity="error" sx={{ mx: 1, mt: 1 }}>{t(errorKeys[model.error])}</Alert>}
-    <Stack ref={logRef} role="log" aria-label={t(BOT.CHAT)} gap={1.5}
-      onScroll={(event) => {
-        const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
-        followEnd.current = scrollHeight - scrollTop - clientHeight < 48;
-      }}
-      sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', px: 1.5, py: 1.5 }}>
-      {turns.length === 0 && model.phase === 'ready' &&
-        <Typography color="text.secondary" sx={{ px: 0.5 }}>{t(BOT.EMPTY)}</Typography>}
-      {[...turns.map((turn) => <Stack key={turn.id} gap={1.25}>
-        {turn.scanNotice ? <Typography variant="body2" role="status">
-          {t(turn.scanNotice.ok ? BOT.SCAN_COMPLETED : BOT.SCAN_FAILED, { page: turn.scanNotice.page })}
-        </Typography> : <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />}
-        <BotTranscript parts={savedParts(turn)} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
-        {!turn.answer && !turn.scanNotice && <Alert severity="error">{t(turn.edit?.savePending ? BOT.EDIT_FAILED : BOT.SEND_ERROR)}</Alert>}
-        {turn.edit && <BookBotEditCard turn={turn} model={model} onPage={onPage} />}
-      </Stack>), model.pendingTurnId && (sending || model.pendingParts.length > 0) && <Stack key={model.pendingTurnId} gap={1.25}>
-        <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />
-        <BotTranscript parts={model.pendingParts} pageCount={pageCount} onPage={onPage} live={sending} />
-        {sending && <Stack role="status" direction="row" alignItems="center" gap={1} sx={{ color: 'text.secondary' }}>
-          <CircularProgress size={14} aria-hidden="true" />
-          <Typography variant="body2">{progressText}</Typography>
-        </Stack>}
-      </Stack>]}
-    </Stack>
+    <ViewerPopupText kind="bot" bookKey={bookKey} sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, px: 1.5, pt: .5 }}>
+      <Stack ref={logRef} role="log" aria-label={t(BOT.CHAT)} gap={1.5}
+        onScroll={(event) => {
+          const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
+          followEnd.current = scrollHeight - scrollTop - clientHeight < 48;
+        }}
+        sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', pb: 1.5 }}>
+        {turns.length === 0 && model.phase === 'ready' &&
+          <Typography color="text.secondary" sx={{ px: 0.5 }}>{t(BOT.EMPTY)}</Typography>}
+        {[...turns.map((turn) => <Stack key={turn.id} gap={1.25}>
+          {turn.scanNotice ? <Typography variant="body2" role="status">
+            {t(turn.scanNotice.ok ? BOT.SCAN_COMPLETED : BOT.SCAN_FAILED, { page: turn.scanNotice.page })}
+          </Typography> : <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />}
+          <BotTranscript parts={savedParts(turn)} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
+          {!turn.answer && !turn.scanNotice && <Alert severity="error">{t(turn.edit?.savePending ? BOT.EDIT_FAILED : BOT.SEND_ERROR)}</Alert>}
+          {turn.edit && <BookBotEditCard turn={turn} model={model} onPage={onPage} />}
+        </Stack>), model.pendingTurnId && (sending || model.pendingParts.length > 0) && <Stack key={model.pendingTurnId} gap={1.25}>
+          <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />
+          <BotTranscript parts={model.pendingParts} pageCount={pageCount} onPage={onPage} live={sending} />
+          {sending && <Stack role="status" direction="row" alignItems="center" gap={1} sx={{ color: 'text.secondary' }}>
+            <CircularProgress size={14} aria-hidden="true" />
+            <Typography variant="body2">{progressText}</Typography>
+          </Stack>}
+        </Stack>]}
+      </Stack>
+    </ViewerPopupText>
     <Stack component="form" gap={0.75}
       onSubmit={(event) => { event.preventDefault(); send(); }}
       sx={{ borderTop: 1, borderColor: 'divider', p: 1, pr: 3, bgcolor: 'background.paper' }}>
@@ -243,7 +246,7 @@ const ChatMessage = memo(function ChatMessage({ author, text, imageNames, reader
   return <Box aria-live={streaming ? 'off' : undefined} sx={{ alignSelf: reader ? 'end' : 'start', maxWidth: '94%', px: 1.25, py: 0.85, borderRadius: 2,
     bgcolor: reader ? 'action.selected' : 'action.hover', overflowWrap: 'anywhere' }}>
     <Typography variant="caption" fontWeight={700} color="text.secondary">{author}</Typography>
-    <Box dir="auto" sx={{ fontSize: '0.875rem', whiteSpace: reader ? 'pre-wrap' : undefined, '& p': { my: 0.55 },
+    <Box dir="auto" sx={{ fontSize: popupTextFontSize, whiteSpace: reader ? 'pre-wrap' : undefined, '& p': { my: 0.55 },
       '& pre': { whiteSpace: 'pre-wrap' }, '& ul, & ol': { paddingInlineStart: '1.5em' }, '& > :last-child': { mb: 0 } }}>
       {reader ? text : <Markdown skipHtml disallowedElements={['img']} unwrapDisallowed remarkPlugins={citationPlugins}
         components={{

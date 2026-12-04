@@ -5,6 +5,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
+import { popupTextFontSize, ViewerPopupText } from './viewer-popup/ViewerPopupText.js';
 
 const modelPhaseKeys = { queued: 'aiModelQueued', running: 'aiModelRunning' } as const;
 
@@ -20,6 +21,7 @@ type Props = {
   retrying?: boolean;
   /** Prefix for data-testid hooks, e.g. `clip-ocr` or `page-ocr`. */
   testId: string;
+  bookKey: string;
   maxHeight?: number | string;
   renderText?: (text: string) => ReactNode;
 };
@@ -27,9 +29,9 @@ type Props = {
 type ActionProps = Pick<Props, 'state' | 'testId' | 'onRetry' | 'retrying'> & { onEdit?: () => void };
 
 /** Shows clip OCR text with its source, copy and retry. */
-export default function OcrTextPanel({ state, onRetry, retrying, testId, maxHeight, renderText }: Props) {
+export default function OcrTextPanel({ state, onRetry, retrying, testId, bookKey, maxHeight, renderText }: Props) {
   const { t } = usePdfitI18n();
-  return <OcrTextContent state={state} testId={testId} maxHeight={maxHeight} renderText={renderText} labelledBy={`${testId}-heading`}>
+  return <OcrTextContent state={state} testId={testId} bookKey={bookKey} maxHeight={maxHeight} renderText={renderText} labelledBy={`${testId}-heading`}>
     {/* A narrow clip dialog moves whole items to the next row. */}
     <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, rowGap: .5, minHeight: 30, '& > *': { flexShrink: 0 }, '& .MuiButton-root': { whiteSpace: 'nowrap' } }}>
       <Typography id={`${testId}-heading`} variant="subtitle2" component="h3" sx={{ whiteSpace: 'nowrap' }}>{t('ocrText')}</Typography>
@@ -70,7 +72,7 @@ export function OcrTextActions({ state, onRetry, retrying = false, testId, onEdi
   </>;
 }
 
-export function OcrTextContent({ state, testId, maxHeight = 260, renderText, children, labelledBy }: Pick<Props, 'state' | 'testId' | 'maxHeight' | 'renderText'> & { children?: ReactNode; labelledBy?: string }) {
+export function OcrTextContent({ state, testId, bookKey, maxHeight = 260, renderText, children, labelledBy }: Pick<Props, 'state' | 'testId' | 'bookKey' | 'maxHeight' | 'renderText'> & { children?: ReactNode; labelledBy?: string }) {
   const { t } = usePdfitI18n();
   return <Box component="section" aria-labelledby={labelledBy} data-testid={testId} data-ocr-status={state.status}
     data-source={state.status === 'done' ? state.source : undefined} sx={{ display: 'grid', gap: 1 }}>
@@ -80,7 +82,11 @@ export function OcrTextContent({ state, testId, maxHeight = 260, renderText, chi
       {state.slowHint && state.modelPhase !== 'queued' ? <Typography variant="caption" color="text.secondary">{t('ocrPageSlow')}</Typography> : null}
     </Box> : null}
     {state.status === 'done' ? (state.text
-      ? <Box component={renderText ? 'div' : 'pre'} data-testid={`${testId}-text`} tabIndex={0} sx={{ m: 0, p: 1.25, maxHeight, overflow: renderText ? 'hidden' : 'auto', whiteSpace: renderText ? 'normal' : 'pre-wrap', overflowWrap: 'anywhere', font: 'inherit', fontSize: '.875rem', lineHeight: 1.6, userSelect: 'text', border: '1px solid', borderColor: 'divider', borderRadius: 1, bgcolor: 'action.hover' }}>{renderText ? renderText(state.text) : state.text}</Box>
+      ? <ViewerPopupText kind="ocr" bookKey={bookKey} sx={{ p: 1.25, pt: .25, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'action.hover' }}>
+        <Box component={renderText ? 'div' : 'pre'} data-testid={`${testId}-text`} tabIndex={0} sx={{ m: 0, maxHeight,
+          overflow: renderText ? 'hidden' : 'auto', whiteSpace: renderText ? 'normal' : 'pre-wrap', overflowWrap: 'anywhere',
+          font: 'inherit', fontSize: popupTextFontSize, lineHeight: 1.6, userSelect: 'text' }}>{renderText ? renderText(state.text) : state.text}</Box>
+      </ViewerPopupText>
       : <Typography role="status" variant="body2" color="text.secondary" data-testid={`${testId}-empty`}>{t('ocrEmpty')}</Typography>) : null}
     {state.status === 'unavailable' ? <Alert severity="info" data-testid={`${testId}-unavailable`}>{t('ocrUnavailable')}</Alert> : null}
     {state.status === 'failed' ? <Alert severity="warning" data-testid={`${testId}-failed`}>{t('ocrFailed', { reason: state.error })}</Alert> : null}

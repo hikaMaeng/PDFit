@@ -17,6 +17,7 @@ import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
+import { ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
 
 type BoardProps = { book: CommentBook; onClose: () => void };
 
@@ -111,7 +112,7 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
       </Box>}
       {!error && visiblePage?.total === 0 && reading &&
         <Typography color="text.secondary">{t(filter === 'current' ? COMMENT.CURRENT_PAGE_EMPTY : COMMENT.EMPTY)}</Typography>}
-      {reading && <Box hidden={!visiblePage}>{page?.comments.map((entry) => <Box component="article" key={entry.id} sx={{
+      {reading && Boolean(visiblePage?.total) && <ViewerPopupText kind="comments" bookKey={viewerPopupBookKey(book)}>{visiblePage?.comments.map((entry) => <Box component="article" key={entry.id} sx={{
         py: 1.5,
         '&:first-of-type': { pt: 0 },
         '&:not(:last-of-type)': { borderBottom: '1px solid', borderColor: 'divider' },
@@ -124,11 +125,13 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
           </Stack>
         </Stack>
         <BookCommentContent book={book} comment={entry} />
-      </Box>)}</Box>}
-      {mode === 'delete' && comment && <Box component="article" sx={{ mb: 2 }}>
-        <Typography component="time" variant="caption" color="text.secondary" dateTime={comment.updatedAt}>{dateFormat.format(new Date(comment.updatedAt))}</Typography>
-        <BookCommentContent book={book} comment={comment} />
-      </Box>}
+      </Box>)}</ViewerPopupText>}
+      {mode === 'delete' && comment && <ViewerPopupText kind="comments" bookKey={viewerPopupBookKey(book)} sx={{ mb: 2 }}>
+        <Box component="article">
+          <Typography component="time" variant="caption" color="text.secondary" dateTime={comment.updatedAt}>{dateFormat.format(new Date(comment.updatedAt))}</Typography>
+          <BookCommentContent book={book} comment={comment} />
+        </Box>
+      </ViewerPopupText>}
       {mode === 'delete' && <Alert severity="warning">{t(COMMENT.DELETE_CONFIRM)}</Alert>}
     </DialogContent>
     {reading ? <DialogActions disableSpacing sx={{ flexWrap: 'wrap', gap: .75, pl: { xs: 1, sm: 2 },

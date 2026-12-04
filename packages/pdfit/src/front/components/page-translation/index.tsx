@@ -16,6 +16,7 @@ import { ToolbarButton } from '../ViewerToolbar/index.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
+import { ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { RSC } from '../resource.js';
 import { TRANSLATION as R } from './resource.js';
@@ -122,7 +123,7 @@ function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target
         <ViewerPopupCloseButton onClose={close} />
       </Box>
     </Box>
-    <TranslationBody key={number} page={page} preferences={session.languages} />
+    <TranslationBody key={number} bookKey={bookKey} page={page} preferences={session.languages} />
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper></Portal>;
 }
@@ -171,7 +172,7 @@ const resultEditErrors = {
   page_changed: R.VIEWER_TRANSLATION_CHANGED_ALERT, failed: R.VIEWER_TRANSLATION_SAVE_ALERT,
 } satisfies Record<NonNullable<TranslationPageModel['resultError']>, R>;
 
-function TranslationBody({ page, preferences }: { page: TranslationPageModel; preferences: BookLanguages }) {
+function TranslationBody({ bookKey, page, preferences }: { bookKey: string; page: TranslationPageModel; preferences: BookLanguages }) {
   const { t, language } = usePdfitI18n();
   const radioName = useId();
   useSyncExternalStore(page.subscribe, page.getVersion, page.getVersion);
@@ -223,15 +224,17 @@ function TranslationBody({ page, preferences }: { page: TranslationPageModel; pr
       <Box component="textarea" aria-label={t(R.VIEWER_TRANSLATION_RESULT_LABEL)} dir="auto" autoFocus
         value={page.resultEdit.markdown} maxLength={TRANSLATION_RESULT_LIMIT} readOnly={page.resultSaving}
         onChange={(event) => page.setResultMarkdown(event.target.value)} sx={{ ...textareaSx, minHeight: 200 }} />
-    </Box> : <TranslationResult output={page.output} />}
+    </Box> : <TranslationResult bookKey={bookKey} output={page.output} />}
   </Box>;
 }
 
-const TranslationResult = memo(function TranslationResult({ output }: { output: TranslationPageModel['output'] }) {
+const TranslationResult = memo(function TranslationResult({ bookKey, output }: { bookKey: string; output: TranslationPageModel['output'] }) {
   useSyncExternalStore(output.subscribe, output.getVersion, output.getVersion);
   const markdown = output.partial || output.saved?.markdown;
   const language: TranslationLanguages['target'] | undefined = output.partial ? output.targetLanguage : output.saved?.languages.target;
-  return markdown ? <Box data-testid="page-translation-result" dir="auto" lang={language} sx={{ mt: 1.5, pt: 1.25, borderTop: 1, borderColor: 'divider' }}>
-    <BookCommentMarkdown body={markdown} renderImages={false} />
+  return markdown ? <Box data-testid="page-translation-result" sx={{ mt: 1.5, pt: .25, borderTop: 1, borderColor: 'divider' }}>
+    <ViewerPopupText kind="translation" bookKey={bookKey} dir="auto" lang={language}>
+      <BookCommentMarkdown body={markdown} renderImages={false} />
+    </ViewerPopupText>
   </Box> : null;
 });

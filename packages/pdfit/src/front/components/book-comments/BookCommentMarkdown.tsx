@@ -6,21 +6,23 @@ import remarkGfm from 'remark-gfm';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { COMMENT } from './resource.js';
 import { PDF_DELETED_PAGE_LINK } from '../../../common/protocol/pdf-page-edit/index.js';
+import { popupTextFontSize } from '../viewer-popup/ViewerPopupText.js';
 
 const remarkPlugins = [remarkGfm, remarkBreaks];
 
 // See docs/usage.md#book-comments-markdown.
-export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body, renderImages = true, inheritTypography = false }: {
+export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body, renderImages = true }: {
   body: string;
   renderImages?: boolean;
-  inheritTypography?: boolean;
 }) {
   const { t } = usePdfitI18n();
   const prefix = `comment-${useId()}-`;
   const footnoteLabelId = `${prefix}footnote-label`;
 
-  return <Typography component="div" variant={inheritTypography ? 'inherit' : undefined} sx={{
+  return <Typography component="div" variant="inherit" sx={{
     mt: .5,
+    fontSize: popupTextFontSize,
+    lineHeight: 1.6,
     minWidth: 0,
     overflowWrap: 'anywhere',
     '& > :first-child': { mt: 0 },

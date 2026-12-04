@@ -15,7 +15,7 @@ function clipOcrState(ocr: BookmarkRecord['ocr']): OcrPanelState | null {
   return ocr.status === 'pending' ? { status: 'pending', modelPhase: ocr.modelPhase } : { status: ocr.status };
 }
 
-export default function ClipOcrDialog({ record, onClose, refresh }: { record: BookmarkRecord; onClose: () => void; refresh: (force?: boolean) => Promise<void> }) {
+export default function ClipOcrDialog({ record, bookKey, onClose, refresh }: { record: BookmarkRecord; bookKey: string; onClose: () => void; refresh: (force?: boolean) => Promise<void> }) {
   const { t } = usePdfitI18n();
   const titleId = useId();
   const [retrying, setRetrying] = useState(false);
@@ -50,7 +50,7 @@ export default function ClipOcrDialog({ record, onClose, refresh }: { record: Bo
     </DialogTitle>
     <DialogContent>
       {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
-      {state ? <OcrTextPanel testId="clip-ocr" state={state} retrying={retrying} onRetry={() => void retry()} maxHeight="52vh" />
+      {state ? <OcrTextPanel testId="clip-ocr" bookKey={bookKey} state={state} retrying={retrying} onRetry={() => void retry()} maxHeight="52vh" />
         : <Box data-testid="clip-ocr" data-ocr-status="none" sx={{ display: 'grid', gap: 1, justifyItems: 'start' }}>
           <Typography variant="body2" color="text.secondary">{t('ocrNotRead')}</Typography>
           <Button variant="outlined" size="small" data-testid="clip-ocr-read" disabled={retrying} startIcon={retrying ? <CircularProgress size={14} /> : <NotesIcon fontSize="small" />} onClick={() => void retry()}>{t('ocrReadNow')}</Button>

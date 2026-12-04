@@ -12,6 +12,8 @@ import { clipBookTitle } from './ClipCard.js';
 import ClipOcrDialog from './ClipOcrDialog.js';
 import type { ClipBook } from './useClipCollection.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
+import { ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
+import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 
 type Props = {
   titleId: string;
@@ -35,6 +37,7 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
   const page = record.pageIndex + 1;
   const title = clipBookTitle(record.filename);
   const pending = record.id.startsWith('pending-bookmark-');
+  const bookKey = viewerPopupBookKey(record);
 
   const refreshManually = async () => {
     setError(null);
@@ -72,11 +75,12 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
           <Box data-testid="bookmark-preview-image" component="img" src={record.imageUrl} alt={ui("{p0} {p1}페이지 캡처", { p0: title, p1: page })} decoding="async" sx={{ display: 'block', width: '100%', maxHeight: '50vh', objectFit: 'contain' }} />
           {record.fillColor && <Box data-testid="bookmark-preview-color-indicator" sx={{ position: 'absolute', right: 12, bottom: 12, width: 14, height: 14, borderRadius: '50%', bgcolor: record.fillColor, border: '1px solid rgba(255,255,255,.8)' }} />}
         </Box>
-        <TextField
-          label={t('clipMemo')}
-          fullWidth multiline minRows={3} maxRows={8} value={memo}
-          onChange={(event) => setDraft(event.target.value)}
-        />
+        <ViewerPopupText kind="clip-comment" bookKey={bookKey} sx={{ px: 1.25, pb: 1, border: 1, borderColor: 'divider', borderRadius: 1,
+          '&:focus-within': { borderColor: 'primary.main' } }}>
+          {(fontSize) => <TextField variant="standard" label={t('clipMemo')} InputProps={{ disableUnderline: true, sx: { fontSize, lineHeight: 1.6 } }}
+            fullWidth multiline minRows={3} maxRows={8} value={memo}
+            onChange={(event) => setDraft(event.target.value)} />}
+        </ViewerPopupText>
         {error && <Alert severity="error">{error}</Alert>}
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
           <Button disabled={!dirty || saving} onClick={() => { setDraft(null); setError(null); }}>{t('clipMemoReset')}</Button>
@@ -84,6 +88,6 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
         </Box>
       </DialogContent>
     </Dialog>
-    {ocrOpen && <ClipOcrDialog record={record} onClose={() => setOcrOpen(false)} refresh={refresh} />}
+    {ocrOpen && <ClipOcrDialog record={record} bookKey={bookKey} onClose={() => setOcrOpen(false)} refresh={refresh} />}
   </>;
 }
