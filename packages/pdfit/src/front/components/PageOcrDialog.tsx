@@ -164,7 +164,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, viewerPage, onPage }
         display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0, gap: .5,
         '& .MuiButton-root': { flexShrink: 0, whiteSpace: 'nowrap' },
       }}>
-        {showSpeech ? <PageSpeechButton following={continuingSpeech} /> : null}
+        {showSpeech ? <PageSpeechButton following={continuingSpeech} onPage={onPage} /> : null}
         {panel ? <OcrTextActions key={page} testId="page-ocr" state={panel} onRetry={pageOcrModel.scanPage}
           onEdit={state.status === 'ready' && state.result.revision ? pageOcrModel.edit : undefined} /> : null}
       </Box> : null}

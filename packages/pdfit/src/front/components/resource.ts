@@ -21,6 +21,7 @@ export enum RSC {
   VIEWER_OCR_SPEECH_PAUSE_BUTTON = 'viewer.ocr.speech.pause.button',
   VIEWER_OCR_SPEECH_RESUME_BUTTON = 'viewer.ocr.speech.resume.button',
   VIEWER_OCR_SPEECH_PREPARING_STATUS = 'viewer.ocr.speech.preparing.status',
+  VIEWER_OCR_SPEECH_SCRIPT = 'viewer.ocr.speech.script.label',
   VIEWER_OCR_SPEECH_CHANGED_ALERT = 'viewer.ocr.speech.changed.alert',
   VIEWER_OCR_SPEECH_EMPTY_MESSAGE = 'viewer.ocr.speech.empty.message',
   VIEWER_OCR_SPEECH_LENGTH_ALERT = 'viewer.ocr.speech.length.alert',

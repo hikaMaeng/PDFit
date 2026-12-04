@@ -1,24 +1,47 @@
 import { fetchPageSpeech } from '../api/pageSpeech.js';
-import { PAGE_SPEECH_MEDIA_TYPE, type PageSpeechError, type PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_MEDIA_TYPE, type PageSpeechError, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { createMp3MediaSource } from './mp3MediaSource.js';
-
-const MIN_BUFFER_SECONDS = 8;
-const MIN_DELIVERY_SAMPLE_SECONDS = 2;
-const MIN_DELIVERY_RATE = 1.25;
 
 type Playback =
   | { status: 'idle' | 'preparing' | 'playing' | 'paused' | 'ready' }
   | { status: 'failed'; error: PageSpeechError };
 
+type PlaybackHooks = {
+  onScript(): void;
+  onReceived(): void;
+  onEnded(): boolean;
+};
+
+type AudioPage = {
+  key: string;
+  controller: AbortController;
+  loading?: Promise<void>;
+  media?: ReturnType<typeof createMp3MediaSource>;
+  audio?: HTMLAudioElement;
+  url?: string;
+  script?: PageSpeechScript;
+  hooks?: PlaybackHooks;
+  chunks: number;
+  resumeAt: number;
+  openingBuffered?: boolean;
+  playing?: boolean;
+  done?: boolean;
+  error?: PageSpeechError;
+};
+
+const pageKey = ({ folder, filename, pageIndex, revision }: PageSpeechRequest, fileRevision?: string | null) =>
+  JSON.stringify([folder, filename, pageIndex, revision, fileRevision]);
+const OPENING_BUFFER_SECONDS = 0.25;
+
 class PageSpeechModel {
   state: Playback = { status: 'idle' };
-  private controller?: AbortController;
-  private audio?: HTMLAudioElement;
-  private url?: string;
+  private current?: AudioPage;
+  private next?: AudioPage;
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
-  get receivingAudio() { return this.controller !== undefined; }
+  get script() { return this.current?.script; }
+  get receivingAudio() { return this.current !== undefined && !this.current.done && !this.current.error; }
 
   getVersion = () => this.version;
   subscribe = (listener: () => void) => {
@@ -33,115 +56,167 @@ class PageSpeechModel {
   }
 
   reset = () => {
-    if (this.state.status === 'idle') return;
-    this.release();
-    this.publish({ status: 'idle' });
+    this.cancelPrefetch();
+    const page = this.current;
+    this.current = undefined;
+    if (page) this.release(page);
+    if (this.state.status !== 'idle') this.publish({ status: 'idle' });
   };
 
   stop = () => {
-    if (this.receivingAudio || !this.audio) { this.reset(); return; }
-    this.audio.pause();
-    this.audio.currentTime = 0;
+    const page = this.current;
+    if (!page?.done || !page.audio) { this.reset(); return; }
+    this.cancelPrefetch();
+    page.hooks = undefined;
+    page.audio.pause();
+    page.audio.currentTime = 0;
     this.publish({ status: 'ready' });
   };
 
   pause = () => {
-    if (!this.audio || this.state.status !== 'playing') return;
-    this.audio.pause();
+    if (!this.current?.audio || this.state.status !== 'playing') return;
+    this.current.audio.pause();
     this.publish({ status: 'paused' });
   };
 
-  private release() {
-    this.controller?.abort();
-    this.controller = undefined;
-    if (this.audio) {
-      this.audio.onended = this.audio.onerror = this.audio.onwaiting = null;
-      this.audio.pause();
-      this.audio.removeAttribute('src');
-      this.audio.load();
-      this.audio = undefined;
+  cancelPrefetch() {
+    if (this.next) this.release(this.next);
+    this.next = undefined;
+  }
+
+  private release(page: AudioPage) {
+    page.controller.abort();
+    if (page.audio) {
+      page.audio.onended = page.audio.onerror = page.audio.onwaiting = null;
+      page.audio.pause();
+      page.audio.removeAttribute('src');
+      page.audio.load();
     }
-    if (this.url) URL.revokeObjectURL(this.url);
-    this.url = undefined;
+    if (page.url) URL.revokeObjectURL(page.url);
   }
 
-  private fail(error: PageSpeechError) {
-    this.release();
-    this.publish({ status: 'failed', error });
+  private fail(page: AudioPage, error: PageSpeechError) {
+    page.error = error;
+    if (this.current === page) {
+      this.reset();
+      this.publish({ status: 'failed', error });
+    } else {
+      this.release(page);
+      if (this.next === page) this.next = undefined;
+    }
   }
 
-  private attachAudio(url: string) {
-    this.url = url;
+  private attachAudio(page: AudioPage, url: string) {
+    page.url = url;
     const audio = new Audio(url);
-    this.audio = audio;
-    audio.onended = () => this.stop();
-    audio.onerror = () => this.fail('speech_failed');
-    return audio;
+    page.audio = audio;
+    audio.onerror = () => this.fail(page, 'speech_failed');
+    audio.onended = () => {
+      if (this.current !== page) return;
+      if (page.hooks?.onEnded()) this.publish({ status: 'preparing' });
+      else this.stop();
+    };
+    audio.onwaiting = () => {
+      if (this.current !== page || page.done || this.state.status !== 'playing' || audio.currentTime <= 0) return;
+      // After an underrun, let two more complete sentences accumulate before restarting.
+      page.resumeAt = page.chunks + 2;
+      audio.pause();
+      this.publish({ status: 'preparing' });
+    };
   }
 
-  private async play(audio: HTMLAudioElement) {
-    const preparing = this.state.status === 'preparing';
-    const fallback = this.state.status === 'paused' ? 'paused' : 'ready';
-    if (!preparing) this.publish({ status: 'playing' });
-    const attempt = this.version;
+  private async play(page: AudioPage) {
+    const { audio } = page;
+    if (!audio || page.playing || this.current !== page) return;
+    page.playing = true;
     try {
       await audio.play();
-      if (preparing && this.audio === audio && this.version === attempt) this.publish({ status: 'playing' });
+      if (this.current === page && !audio.paused) this.publish({ status: 'playing' });
     } catch (error) {
-      if (this.audio !== audio || this.version !== attempt) return;
-      if (error instanceof DOMException && error.name === 'NotAllowedError') this.publish({ status: fallback });
-      else this.fail('speech_failed');
+      if (this.current !== page) return;
+      if (error instanceof DOMException && error.name === 'NotAllowedError') this.publish({ status: 'ready' });
+      else this.fail(page, 'speech_failed');
+    } finally {
+      page.playing = false;
     }
   }
 
-  async start(input: PageSpeechRequest, fileRevision?: string | null) {
-    if (this.state.status === 'preparing' || this.state.status === 'playing') return;
-    if (this.audio) { await this.play(this.audio); return; }
-    const controller = new AbortController();
-    this.controller = controller;
-    this.publish({ status: 'preparing' });
-    try {
-      const { signal } = controller;
-      const streamMp3 = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(PAGE_SPEECH_MEDIA_TYPE);
-      let stream: { media: ReturnType<typeof createMp3MediaSource>; audio: HTMLAudioElement } | undefined;
-      let firstAudio: { at: number; seconds: number } | undefined;
-      let started = false;
-      let ranOut = false;
-      // See docs/api.md#page-read-aloud.
-      const result = await fetchPageSpeech(input, fileRevision, signal, streamMp3 ? async (chunk) => {
-        signal.throwIfAborted();
-        if (!stream) {
-          const media = createMp3MediaSource(signal);
-          const audio = this.attachAudio(media.url);
-          stream = { media, audio };
-          audio.onwaiting = () => {
-            if (!this.receivingAudio || this.state.status !== 'playing' || audio.currentTime <= 0) return;
-            ranOut = true;
-            audio.pause();
-            this.publish({ status: 'preparing' });
-          };
-        }
-        const buffered = await stream.media.append(chunk);
-        if (started || signal.aborted || buffered <= 0) return;
-        const now = performance.now();
-        firstAudio ??= { at: now, seconds: buffered };
-        const elapsed = (now - firstAudio.at) / 1000;
-        if (buffered < MIN_BUFFER_SECONDS || elapsed < MIN_DELIVERY_SAMPLE_SECONDS ||
-          buffered - firstAudio.seconds < elapsed * MIN_DELIVERY_RATE) return;
-
-        started = true;
-        void this.play(stream.audio);
-      } : undefined);
-      if (controller.signal.aborted) return;
-      if (result.error) { this.fail(result.error); return; }
-      stream?.media.finish();
-      this.controller = undefined;
-      if (result.audio) await this.play(this.attachAudio(URL.createObjectURL(result.audio)));
-      else if (stream && (!started || ranOut)) await this.play(stream.audio);
-      else if (this.state.status === 'ready') this.publish(this.state);
-    } catch {
-      if (!controller.signal.aborted) this.fail('speech_failed');
+  private playWhenReady(page: AudioPage) {
+    const ready = page.done || page.chunks >= page.resumeAt || (page.resumeAt === 1 && page.openingBuffered);
+    if (this.current === page && this.state.status === 'preparing' && ready) {
+      void this.play(page);
     }
+  }
+
+  private async load(page: AudioPage, input: PageSpeechRequest, revision?: string | null) {
+    const { signal } = page.controller;
+    const mp3 = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(PAGE_SPEECH_MEDIA_TYPE);
+    try {
+      const result = await fetchPageSpeech(input, revision, signal, mp3 ? async (chunk) => {
+        signal.throwIfAborted();
+        if (!page.media) {
+          page.media = createMp3MediaSource(signal);
+          this.attachAudio(page, page.media.url);
+        }
+        const buffered = await page.media.append(chunk);
+        if (!page.openingBuffered && buffered >= OPENING_BUFFER_SECONDS) {
+          page.openingBuffered = true;
+          this.playWhenReady(page);
+        }
+      } : undefined, {
+        onScript: (script) => {
+          page.script = script;
+          if (this.current !== page) return;
+          this.publish(this.state);
+          page.hooks?.onScript();
+        },
+        onChunk: () => { page.chunks++; this.playWhenReady(page); },
+      });
+      if (signal.aborted) return;
+      if (result.error) { this.fail(page, result.error); return; }
+      page.done = true;
+      page.media?.finish();
+      if (result.audio) this.attachAudio(page, URL.createObjectURL(result.audio));
+      if (this.current !== page) return;
+      this.publish(this.state);
+      page.hooks?.onReceived();
+      this.playWhenReady(page);
+    } catch {
+      if (!signal.aborted) this.fail(page, 'speech_failed');
+    }
+  }
+
+  prefetch(input: PageSpeechRequest, fileRevision?: string | null) {
+    const key = pageKey(input, fileRevision);
+    if (this.next?.key === key || this.current?.key === key) return;
+    this.cancelPrefetch();
+    const page: AudioPage = { key, controller: new AbortController(), chunks: 0, resumeAt: 1 };
+    this.next = page;
+    page.loading = this.load(page, input, fileRevision);
+  }
+
+  async start(input: PageSpeechRequest, fileRevision?: string | null, hooks?: PlaybackHooks) {
+    const key = pageKey(input, fileRevision);
+    if (this.current?.key === key) {
+      if (this.state.status === 'preparing' || this.state.status === 'playing') return;
+      this.current.hooks = hooks;
+      if (this.current.script) hooks?.onScript();
+      if (this.current.done) hooks?.onReceived();
+      await this.play(this.current);
+      return;
+    }
+    if (this.current) this.release(this.current);
+    const prepared = this.next?.key === key ? this.next : undefined;
+    if (prepared) this.next = undefined;
+    else this.cancelPrefetch();
+    const page = prepared ?? { key, controller: new AbortController(), chunks: 0, resumeAt: 1 };
+    this.current = page;
+    page.hooks = hooks;
+    this.publish({ status: 'preparing' });
+    if (page.script) hooks?.onScript();
+    if (page.done) hooks?.onReceived();
+    this.playWhenReady(page);
+    await (page.loading ??= this.load(page, input, fileRevision));
   }
 }
 

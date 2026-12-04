@@ -253,9 +253,9 @@ An explicit scan keeps running when you browse another page or close the dialog.
 
 ### Read the page aloud
 
-Open **OCR** on a scanned page and choose **Read aloud**. The default LLM takes the main text and section headings from the saved OCR, skipping tables, figure labels and page furniture. The speech server can prepare several parts of the page at once. Chrome plays them in page order once enough audio has arrived. When synthesis is slow, the viewer waits for the page audio to finish before playing or resuming it.
+Open **OCR** on a scanned page and choose **Read aloud**. Open **Read-aloud script** to see the exact sentences sent to the speech server. The script omits figure captions, labels, tables and parenthetical asides and is reused until you change the saved OCR. Chrome starts as soon as it has playable audio from the first sentence. Later sentences are synthesized in parallel and played in reading order.
 
-**Pause** holds your place and **Resume** continues from there. **Stop** cancels a recording that is still arriving. When all the audio has arrived, **Stop** returns it to the beginning and **Play audio** replays it. Closing the popup, changing pages inside it, or changing its OCR text clears the recording.
+PDFit prepares the next page's script while the current page is being read. Once the current audio has arrived, it fetches the next page's audio. The viewer advances when playback ends and stops at the last page. **Pause** holds your place. **Stop** cancels outstanding audio for both pages. Closing the popup or editing OCR stops the reading session.
 
 In **Settings → AI Servers**, edit the APIbond server and turn on **Enable speech synthesis**. An empty model field uses `qwen3-tts-1.7b-base`. Enter a registered **Voice ID** if APIbond has no default voice. PDFit uses the first server with speech synthesis enabled. The default LLM and the speech model can use different servers. [Read-aloud API](../../../packages/pdfit/docs/api.md#page-read-aloud)
 

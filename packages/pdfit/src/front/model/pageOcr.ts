@@ -1,6 +1,8 @@
 import { getCachedPageText, OcrSaveConflictError, recognizePageText, savePageText, type PageOcrResult } from '../api/ocr.js';
+import { fetchPageSpeechScript } from '../api/pageSpeech.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import type { PageOcrChange } from '../../common/protocol/ocr/change.js';
+import type { PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 import { refreshExistingOcrScan } from './ocrScanModel.js';
 import { pageSpeechModel } from './pageSpeech.js';
 
@@ -14,6 +16,9 @@ type PageOcrState =
 
 type Target = { folder: string; filename: string; page: number; pageCount: number; revision?: string | null };
 type Scan = { controller: AbortController; slowHint: boolean; modelPhase?: AiModelProgress; changedRevision?: string };
+type NextSpeechPage = { page: number; result: PageOcrResult; input: PageSpeechRequest };
+type SpeechLookahead = { controller: AbortController; promise: Promise<NextSpeechPage | undefined>; candidate?: NextSpeechPage };
+type SpeechRun = { target: Target; page: number; received: boolean; next?: SpeechLookahead };
 
 const SLOW_HINT_MS = 4_000;
 
@@ -25,6 +30,8 @@ class PageOcrModel {
   private deferredViewerPage: number | undefined;
   private lookup: AbortController | undefined;
   private changedRevision: string | undefined;
+  private speechRun: SpeechRun | undefined;
+  private navigateSpeech: ((page: number) => void) | undefined;
   private readonly scans = new Map<number, Scan>();
   private version = 0;
   private readonly listeners = new Set<() => void>();
@@ -35,8 +42,9 @@ class PageOcrModel {
     return () => this.listeners.delete(listener);
   };
 
-  private publish(state: PageOcrState) {
-    if (this.state.status === 'ready' && (state.status !== 'ready' || this.state.result !== state.result)) {
+  private publish(state: PageOcrState, keepSpeech = false) {
+    if (!keepSpeech && this.state.status === 'ready' && (state.status !== 'ready' || this.state.result !== state.result)) {
+      this.cancelSpeechLookahead();
       pageSpeechModel.reset();
     }
     this.state = state;
@@ -62,6 +70,9 @@ class PageOcrModel {
   close = () => {
     if (!this.target) return;
     this.target = null;
+    this.cancelSpeechLookahead();
+    this.navigateSpeech = undefined;
+    pageSpeechModel.reset();
     this.autoFollow = false;
     this.continuingSpeech = false;
     this.deferredViewerPage = undefined;
@@ -112,6 +123,19 @@ class PageOcrModel {
     this.publish(this.state);
   };
 
+  stopSpeech = () => {
+    this.cancelSpeechLookahead();
+    this.continuingSpeech = false;
+    pageSpeechModel.stop();
+    this.publish(this.state);
+  };
+
+  private cancelSpeechLookahead() {
+    this.speechRun?.next?.controller.abort();
+    this.speechRun = undefined;
+    pageSpeechModel.cancelPrefetch();
+  }
+
   private showPage(target: Target, page: number) {
     target.page = page;
     this.changedRevision = undefined;
@@ -122,12 +146,21 @@ class PageOcrModel {
     const { target } = this;
     if (!target || target.folder !== change.folder || target.filename !== change.filename) return;
     const page = change.pageIndex + 1;
+    const run = this.speechRun;
+    const prefetched = run?.next?.candidate;
+    if (run && prefetched?.page === page && prefetched.input.revision !== change.revision) {
+      run.next?.controller.abort();
+      run.next = undefined;
+      pageSpeechModel.cancelPrefetch();
+      this.prepareNextSpeech(run);
+    }
     const scan = this.scans.get(page);
     if (scan) {
       scan.changedRevision = change.revision;
       return;
     }
     if (target.page !== page || (!this.lookup && this.state.status === 'ready' && this.state.result.revision === change.revision)) return;
+    this.cancelSpeechLookahead();
     pageSpeechModel.reset();
     this.changedRevision = change.revision;
     this.refresh();
@@ -146,12 +179,85 @@ class PageOcrModel {
     if (!this.lookup && this.state.status !== 'pending') return this.loadPage(false);
   };
 
-  readAloud = () => {
+  readAloud = (navigate?: (page: number) => void) => {
     const { target, state } = this;
     if (!target || this.changedRevision || state.status !== 'ready' || !state.result.revision || !state.result.text.trim()) return;
     const { folder, filename, page, revision } = target;
-    void pageSpeechModel.start({ folder, filename, pageIndex: page - 1, revision: state.result.revision }, revision);
+    this.navigateSpeech = navigate ?? this.navigateSpeech;
+    const run = this.speechRun ?? { target, page, received: false };
+    this.speechRun = run;
+    void pageSpeechModel.start({ folder, filename, pageIndex: page - 1, revision: state.result.revision }, revision, {
+      onScript: () => { this.prepareNextSpeech(run); },
+      onReceived: () => {
+        run.received = true;
+        this.prepareNextSpeech(run);
+        this.prefetchNextAudio(run);
+      },
+      onEnded: () => {
+        if (this.speechRun !== run || !this.navigateSpeech || page >= target.pageCount) {
+          this.cancelSpeechLookahead();
+          return false;
+        }
+        void this.advanceSpeech(run);
+        return true;
+      },
+    });
   };
+
+  private prepareNextSpeech(run: SpeechRun) {
+    if (this.speechRun !== run || !this.navigateSpeech || run.next || run.page >= run.target.pageCount) return;
+    const { folder, filename, revision, pageCount } = run.target;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const lookahead: SpeechLookahead = { controller, promise: Promise.resolve(undefined) };
+    run.next = lookahead;
+    lookahead.promise = (async () => {
+      for (let page = run.page + 1; page <= pageCount; page++) {
+        const pageIndex = page - 1;
+        const result = await getCachedPageText(folder, filename, pageIndex, signal, revision) ??
+          await recognizePageText(folder, filename, pageIndex, signal, undefined, revision);
+        signal.throwIfAborted();
+        if (!result.revision || !result.text.trim()) continue;
+        const input = { folder, filename, pageIndex, revision: result.revision };
+        lookahead.candidate = { page, result, input };
+        const prepared = await fetchPageSpeechScript(input, revision, signal).catch(() => undefined);
+        signal.throwIfAborted();
+        // An audio request can retry script preparation and report any remaining error on the page.
+        if (!prepared || prepared.error || prepared.script.sentences.length) return lookahead.candidate;
+        lookahead.candidate = undefined;
+      }
+    })().catch(() => undefined);
+    this.prefetchNextAudio(run);
+  }
+
+  private prefetchNextAudio(run: SpeechRun) {
+    const lookahead = run.next;
+    if (!run.received || !lookahead) return;
+    void lookahead.promise.then((next) => {
+      if (next && this.speechRun === run && run.next === lookahead) pageSpeechModel.prefetch(next.input, run.target.revision);
+    });
+  }
+
+  private async advanceSpeech(run: SpeechRun) {
+    this.prepareNextSpeech(run);
+    while (this.speechRun === run) {
+      const lookahead = run.next;
+      const next = await lookahead?.promise;
+      if (this.speechRun !== run) return;
+      if (run.next !== lookahead) continue;
+      if (!next || !this.navigateSpeech) { this.stopSpeech(); return; }
+      const target = run.target;
+      this.lookup?.abort();
+      this.lookup = undefined;
+      this.changedRevision = undefined;
+      this.speechRun = undefined;
+      target.page = next.page;
+      this.publish({ status: 'ready', result: next.result }, true);
+      this.navigateSpeech(next.page);
+      this.readAloud();
+      return;
+    }
+  }
 
   private completePageLoad(state: Extract<PageOcrState, { status: 'ready' | 'unscanned' | 'failed' }>) {
     if (this.continuingSpeech && state.status === 'unscanned') {

@@ -381,19 +381,24 @@ Use the zero-based page index and OCR revision returned by `GET /api/ocr/page`.
 Include the PDF revision header when the viewer has one. The
 [speech route](../src/server/page-speech/router.ts#createPageSpeechRouter)
 reads saved OCR, then the default LLM selects text in source order.
-PDFit splits the selected text at sentence boundaries into up to four parts and
-sends them concurrently to `/audio/speech` through APIbond. The model and voice
-ID are the same for every part. The [synthesis code](../src/server/page-speech/synthesis.ts)
-forwards the current part as it arrives and holds later audio until its turn.
-The audio size limit applies to the whole page. An upstream failure cancels the
-other requests for that page.
+PDFit removes captions, panel labels, parenthetical asides and table rows from
+the narration input, then gives the LLM numbered sentence candidates. The model
+returns an ordered ID array. PDFit validates those IDs and stores the exact
+selected sentences beside the OCR for that revision. An OCR edit or deletion
+discards the old script. `POST /api/ocr/page/speech/script` accepts the same page
+request and returns `{ sentences, cached }`, preparing the script without synthesis.
+
+The [synthesis code](../src/server/page-speech/synthesis.ts) sends the opening
+sentence first and keeps up to three requests in flight through APIbond. Audio
+leaves in sentence order. The size limit applies to the page, and an upstream
+failure cancels the other requests for that page.
 The response is a `text/event-stream` with keep-alives during preparation.
 It carries `audio` events with base64-encoded MP3 chunks and ends with
-`done` or an `error` event. The [viewer model](../src/front/model/pageSpeech.ts)
-feeds each chunk into MediaSource. It starts during transfer after buffering at
-least eight seconds and observing audio arrive faster than it plays. A slow
-stream or a stream that ran out of buffered audio waits for `done`. Browsers
-without MP3 MediaSource support play the full MP3 after `done`.
+`done` or an `error` event. Send `details: true` to receive the validated `script`
+before audio and a `chunk` marker after each complete synthesized sentence.
+The [viewer](../src/front/model/pageSpeech.ts) can start at the first marker and
+continues appending audio. If playback runs out, it waits for two further
+markers or `done`. Browsers without MP3 MediaSource support play after `done`.
 The saved OCR limit is 12,000 UTF-16 code units. The selected text limit is
 4,096 Unicode characters. A missing or changed OCR revision returns 409.
 An empty or oversized OCR source returns 422. If extraction finds no prose,

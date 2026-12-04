@@ -19,6 +19,8 @@ import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 import type { PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
 
+import { parsePageSpeechSentences } from '../../common/protocol/ocr/speech.js';
+
 export const PAGE_TEXT_TASK_TYPE = 'page-text';
 export const PAGE_TEXT_TASK_SCRIPT_URL = new URL(import.meta.url.endsWith('.ts') ? './pdfPageTextTask.worker.ts' : './pdfPageTextTask.worker.js', import.meta.url);
 /** Above the periodic backlog, like an interactive thumbnail request. */
@@ -28,6 +30,8 @@ const PAGE_RENDER = { width: 1600, quality: 85 } as const;
 const CLIP_RENDER = { width: 1600, quality: 90 } as const;
 /** Bumped when the text-layer rules change, so cached page results made under older rules are not served. */
 const PAGE_CACHE_VERSION = 'v2';
+// Bump when the rules for selecting narration text change.
+const SPEECH_SCRIPT_VERSION = 1;
 /** A waiting caller gives up after this long (queue wait plus the text task). */
 const PAGE_TEXT_WAIT_MS = 10 * 60 * 1000;
 const PENDING_BOOKMARKS_PER_PLAN = 200;
@@ -47,7 +51,7 @@ export interface PageOcrResult {
   revision?: string;
 }
 
-type CachedPageOcrRecord = Omit<PageOcrResult, 'cached' | 'durationMs' | 'revision'>;
+type CachedPageOcrRecord = Omit<PageOcrResult, 'cached' | 'durationMs' | 'revision'> & { speech?: string[] };
 
 function pageRevision(record: CachedPageOcrRecord, stamp: string) {
   return record.source === 'none' ? undefined : createHash('sha256')
@@ -55,7 +59,8 @@ function pageRevision(record: CachedPageOcrRecord, stamp: string) {
 }
 
 function pageResult(record: CachedPageOcrRecord, stamp: string, cached: boolean, started: number): PageOcrResult {
-  return { ...record, revision: pageRevision(record, stamp), cached, durationMs: Date.now() - started };
+  const { speech: _speech, ...page } = record;
+  return { ...page, revision: pageRevision(record, stamp), cached, durationMs: Date.now() - started };
 }
 
 /** Bookmark persistence the OCR service needs. Optional MetadataStore methods. */
@@ -109,6 +114,8 @@ export interface OcrService {
   enqueueBookmark(bookmark: BookmarkRecord): Promise<boolean>;
   /** Read an existing result for the current file stamp without starting OCR. */
   getCachedPage(folder: string, filename: string, pageIndex: number): Promise<PageOcrResult | null>;
+  getPageSpeechScript(folder: string, filename: string, pageIndex: number, revision: string): Promise<string[] | null>;
+  savePageSpeechScript(folder: string, filename: string, pageIndex: number, revision: string, sentences: string[]): Promise<string[] | null>;
   inspectPdf(folder: string, filename: string): Promise<PdfInspection>;
   readPdfOutline?(folder: string, filename: string, rows?: OutlineTextRow[]): Promise<PdfOutlineResult>;
   renderPageImage(folder: string, filename: string, pageIndex: number, maxEdge?: number): Promise<{
@@ -143,11 +150,14 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
 
   async function readCachedPage(cachePath: string, stamp: string, pageIndex: number): Promise<CachedPageOcrRecord | null> {
     try {
-      const cached = JSON.parse(await fs.readFile(cachePath, 'utf8')) as (CachedPageOcrRecord & { metadataStamp?: string }) | null;
+      const cached = JSON.parse(await fs.readFile(cachePath, 'utf8')) as (Omit<CachedPageOcrRecord, 'speech'> & {
+        metadataStamp?: string; speech?: { version?: number; sentences?: unknown };
+      }) | null;
       if (typeof cached?.text !== 'string' || (cached.source !== 'text-layer' && cached.source !== 'vision'
         && cached.source !== 'ocr-search-index')) return null;
       if (cached.metadataStamp !== undefined && cached.metadataStamp !== stamp) return null;
-      const record = { text: cached.text, source: cached.source, pageCount: cached.pageCount, pageIndex };
+      const speech = cached.speech?.version === SPEECH_SCRIPT_VERSION ? parsePageSpeechSentences(cached.speech.sentences) : null;
+      const record = { text: cached.text, source: cached.source, pageCount: cached.pageCount, pageIndex, ...(speech && { speech }) };
       return cached.edited === true ? { ...record, edited: true } : record;
     } catch (error) {
       if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -398,20 +408,27 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     return pageResult(record, stamp, false, started);
   }
 
-  async function cachePage(document: OcrDocument, result: PageOcrResult, cleanup: boolean) {
-    const { text, source, pageIndex, pageCount, cached, edited } = result;
-    // Configuring a vision model takes effect on the next request when OCR was unavailable.
-    if (cached || source === 'none') return;
+  async function writeCachedPage(document: OcrDocument, record: CachedPageOcrRecord, cleanup: boolean) {
+    const { text, source, pageIndex, pageCount, edited, speech } = record;
     const cachePath = cachedPagePath(document, pageIndex);
     await fs.mkdir(options.cacheRoot, { recursive: true });
     if (cleanup) await clearOldPageCaches(document);
     const temporary = `${cachePath}.${randomUUID()}.tmp`;
     try {
-      await fs.writeFile(temporary, JSON.stringify({ text, source, pageIndex, pageCount, edited, metadataStamp: document.stamp }), 'utf8');
+      await fs.writeFile(temporary, JSON.stringify({ text, source, pageIndex, pageCount, edited, metadataStamp: document.stamp,
+        ...(speech && { speech: { version: SPEECH_SCRIPT_VERSION, sentences: speech } }),
+      }), 'utf8');
       await fs.rename(temporary, cachePath);
     } finally {
       await fs.rm(temporary, { force: true });
     }
+  }
+
+  async function cachePage(document: OcrDocument, result: PageOcrResult, cleanup: boolean) {
+    // Configuring a vision model takes effect on the next request when OCR was unavailable.
+    if (result.cached || result.source === 'none') return;
+    const previous = await cachedPage(document, result.pageIndex);
+    await writeCachedPage(document, { ...result, speech: previous?.text === result.text ? previous.speech : undefined }, cleanup);
   }
 
   const queryIndexedPages = pageSearchIndex?.listPages?.bind(pageSearchIndex);
@@ -489,7 +506,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         const target = mapEditedPage(page, change);
         if (target === null || target > change.pageCount || (change.operation === 'replace' && page === change.page)) continue;
         const record = await cachedPage(from, page - 1);
-        if (record) await cachePage(to, pageResult({ ...record, pageIndex: target - 1, pageCount: change.pageCount }, to.stamp, false, Date.now()), false);
+        if (record) await writeCachedPage(to, { ...record, pageIndex: target - 1, pageCount: change.pageCount }, false);
       }
     },
     async publishPageEdit(book, current) {
@@ -514,6 +531,22 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       const document = await resolveDocument(folder, filename);
       const cached = await savedPage(document, pageIndex);
       return cached && pageResult(cached, document.stamp, true, started);
+    },
+    async getPageSpeechScript(folder, filename, pageIndex, revision) {
+      const document = await resolveDocument(folder, filename);
+      const record = await cachedPage(document, pageIndex);
+      return record && pageRevision(record, document.stamp) === revision ? record.speech ?? null : null;
+    },
+    async savePageSpeechScript(folder, filename, pageIndex, revision, sentences) {
+      return persistPage(async () => {
+        const document = await resolveDocument(folder, filename);
+        const record = await savedPage(document, pageIndex);
+        if (!record || pageRevision(record, document.stamp) !== revision) return null;
+        if (record.speech) return record.speech;
+        await assertCurrent(document);
+        await writeCachedPage(document, { ...record, speech: sentences }, false);
+        return sentences;
+      });
     },
     async inspectPdf(folder, filename) {
       const document = await resolveDocument(folder, filename);

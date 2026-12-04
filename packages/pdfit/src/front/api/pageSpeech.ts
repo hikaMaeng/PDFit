@@ -1,18 +1,32 @@
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
-import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_PATH, parsePageSpeechError, parsePageSpeechEvent, type PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_PATH, PAGE_SPEECH_SCRIPT_PATH, parsePageSpeechError, parsePageSpeechEvent, parsePageSpeechScript, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
 import { pageRevisionHeaders } from './pageRevision.js';
+
+export async function fetchPageSpeechScript(input: PageSpeechRequest, fileRevision: string | null | undefined, signal: AbortSignal) {
+  const response = await fetch(PAGE_SPEECH_SCRIPT_PATH, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(fileRevision) },
+    body: JSON.stringify(input), signal,
+  });
+  const body: unknown = await response.json().catch(() => null);
+  if (response.ok) {
+    const script = parsePageSpeechScript(body);
+    if (script) return { script } as const;
+  }
+  return { error: parsePageSpeechError(body) ?? 'extraction_failed' } as const;
+}
 
 export async function fetchPageSpeech(
   input: PageSpeechRequest,
   fileRevision: string | null | undefined,
   signal: AbortSignal,
   appendAudio?: (chunk: Uint8Array<ArrayBuffer>) => Promise<void>,
+  events?: { onScript(script: PageSpeechScript): void; onChunk(): void },
 ) {
   const response = await fetch(PAGE_SPEECH_PATH, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_EVENT_STREAM, ...pageRevisionHeaders(fileRevision) },
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, details: true }),
     signal,
   });
   if (!response.ok) {
@@ -28,6 +42,8 @@ export async function fetchPageSpeech(
     const event = parsePageSpeechEvent(JSON.parse(data));
     if (!event) break;
     if (event.type === 'error') return { error: event.code } as const;
+    if (event.type === 'script') { events?.onScript(event.script); continue; }
+    if (event.type === 'chunk') { events?.onChunk(); continue; }
     if (event.type === 'done') {
       if (size) return { audio: appendAudio ? null : new Blob(parts, { type: PAGE_SPEECH_MEDIA_TYPE }) };
       break;

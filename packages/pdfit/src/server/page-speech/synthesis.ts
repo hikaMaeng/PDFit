@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { aiModelTimeoutMs } from '../../common/protocol/ai-model/index.js';
 import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE } from '../../common/protocol/ocr/speech.js';
 
@@ -10,23 +11,17 @@ export type SpeechEndpoint = {
   timeoutMs?: number;
 };
 
-const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });
-const MAX_PARALLEL_REQUESTS = 4;
-
-function splitPageSpeech(text: string) {
-  const parts = Array.from(sentences.segment(text), ({ segment }) => segment).filter((segment) => segment.trim());
-  const count = Math.min(MAX_PARALLEL_REQUESTS, Math.max(1, Math.floor(parts.length / 2)));
-  return Array.from({ length: count }, (_, index) => parts.slice(
-    Math.floor(index * parts.length / count), Math.floor((index + 1) * parts.length / count),
-  ).join('').trim());
-}
+const MAX_LOOKAHEAD = 3;
+// Give the first sentence its own turn in Voice's opening batch when its worker is warm.
+const OPENING_HEAD_START_MS = 650;
 
 export async function streamPageSpeech(
-  text: string,
+  sentences: readonly string[],
   speech: SpeechEndpoint,
   request: typeof fetch,
   client: AbortSignal,
   send: (chunk: Buffer, signal: AbortSignal) => void | Promise<void>,
+  finishChunk?: (signal: AbortSignal) => void | Promise<void>,
 ) {
   const url = new URL(speech.baseUrl);
   url.pathname = `${url.pathname.replace(/\/$/, '')}/audio/speech`;
@@ -36,11 +31,12 @@ export async function streamPageSpeech(
   const siblings = new AbortController();
   const timeout = AbortSignal.timeout(speech.timeoutMs ?? aiModelTimeoutMs());
   const signal = AbortSignal.any([client, timeout, siblings.signal]);
-  const segments = splitPageSpeech(text).map((input) => ({ input, audio: new Readable({ read() {} }) }));
+  signal.throwIfAborted();
+  const segments = sentences.map((input) => ({ input, audio: new Readable({ read() {} }) }));
   let size = 0;
 
   // The page limit bounds all audio, including out-of-order bytes held for later segments.
-  const tasks = segments.map(async (segment) => {
+  async function synthesize(segment: typeof segments[number]) {
     signal.throwIfAborted();
     const audio = await request(url.toString(), {
       method: 'POST', headers, signal,
@@ -64,23 +60,41 @@ export async function streamPageSpeech(
     signal.throwIfAborted();
     if (!received) throw new Error('Empty synthesis response');
     segment.audio.push(null);
-  });
-  const output = (async () => {
-    for (const segment of segments) {
+  }
+
+  const tasks: Promise<void>[] = [];
+  let next = 0;
+  const fill = (limit: number) => {
+    while (!signal.aborted && next < segments.length && next < limit) {
+      tasks.push(synthesize(segments[next++]).catch((error: unknown) => { siblings.abort(error); }));
+    }
+  };
+  const closeQueues = () => { for (const segment of segments) segment.audio.destroy(); };
+  signal.addEventListener('abort', closeQueues, { once: true });
+  fill(1);
+  const opening = new AbortController();
+  const kickoff = segments.length > 1 ? delay(OPENING_HEAD_START_MS, undefined, {
+    signal: AbortSignal.any([signal, opening.signal]),
+  }).then(() => fill(MAX_LOOKAHEAD), () => undefined) : Promise.resolve();
+
+  try {
+    for (const [index, segment] of segments.entries()) {
       for await (const chunk of segment.audio) {
         signal.throwIfAborted();
         await send(chunk, signal);
       }
+      signal.throwIfAborted();
+      await finishChunk?.(signal);
+      fill(index + 1 + MAX_LOOKAHEAD);
     }
-  })();
-
-  try {
-    await Promise.all([...tasks, output]);
     signal.throwIfAborted();
   } catch (error) {
-    siblings.abort();
-    for (const segment of segments) segment.audio.destroy();
-    await Promise.allSettled([...tasks, output]);
-    throw error;
+    if (!signal.aborted) siblings.abort(error);
+    throw signal.reason;
+  } finally {
+    opening.abort();
+    await kickoff;
+    await Promise.allSettled(tasks);
+    signal.removeEventListener('abort', closeQueues);
   }
 }

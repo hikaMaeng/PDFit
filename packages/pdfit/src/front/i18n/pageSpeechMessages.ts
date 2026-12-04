@@ -1,4 +1,5 @@
 export const pageSpeechMessages = {
+  'viewer.ocr.speech.script.label': ["Read-aloud script", "낭독 대본", "朗读稿", "Guion de lectura", "वाचन पाठ", "نص القراءة", "Texte à lire", "Texto para leitura", "Текст для чтения", "Naskah bacaan", "পাঠের লেখা", "読み上げ原稿"],
   'viewer.ocr.speech.read.button': ["Read aloud", "소리 내어 읽기", "朗读", "Leer en voz alta", "ज़ोर से पढ़ें", "قراءة بصوت عالٍ", "Lire à voix haute", "Ler em voz alta", "Читать вслух", "Bacakan", "সশব্দে পড়ুন", "読み上げ"],
   'viewer.ocr.speech.stop.button': ["Stop", "정지", "停止", "Detener", "बंद करें", "إيقاف", "Arrêter", "Parar", "Остановить", "Hentikan", "বন্ধ করুন", "停止"],
   'viewer.ocr.speech.play.button': ["Play audio", "재생", "播放", "Reproducir", "चलाएँ", "تشغيل", "Écouter", "Reproduzir", "Воспроизвести", "Putar", "চালান", "再生"],
