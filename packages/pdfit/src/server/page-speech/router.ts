@@ -98,7 +98,8 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
             await once(res, 'drain', { signal });
           }
         }
-      }, input.details ? () => { output.write({ type: 'chunk' }); } : undefined);
+      }, input.details ? () => { output.write({ type: 'chunk' }); } : undefined,
+      input.progress ? (event) => { output.write(event); } : undefined);
       output.write({ type: 'done' });
     } catch (error) {
       if (client.signal.aborted) return;

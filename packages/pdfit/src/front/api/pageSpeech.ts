@@ -1,5 +1,5 @@
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
-import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_PATH, PAGE_SPEECH_SCRIPT_PATH, PAGE_SPEECH_SCRIPT_STATUS_PATH, parsePageSpeechError, parsePageSpeechEvent, parsePageSpeechScript, parseStoredPageSpeechScript, type EditPageSpeechScriptRequest, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_PATH, PAGE_SPEECH_SCRIPT_PATH, PAGE_SPEECH_SCRIPT_STATUS_PATH, parsePageSpeechError, parsePageSpeechEvent, parsePageSpeechScript, parseStoredPageSpeechScript, type EditPageSpeechScriptRequest, type PageSpeechProgress, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
 import { pageRevisionHeaders } from './pageRevision.js';
 
@@ -37,12 +37,12 @@ export async function fetchPageSpeech(
   fileRevision: string | null | undefined,
   signal: AbortSignal,
   appendAudio?: (chunk: Uint8Array<ArrayBuffer>) => Promise<void>,
-  events?: { onScript(script: PageSpeechScript): void; onChunk(): void },
+  events?: { onScript(script: PageSpeechScript): void; onChunk(): void; onProgress(event: PageSpeechProgress): void },
 ) {
   const response = await fetch(PAGE_SPEECH_PATH, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_EVENT_STREAM, ...pageRevisionHeaders(fileRevision) },
-    body: JSON.stringify({ ...input, details: true }),
+    body: JSON.stringify({ ...input, details: true, progress: true }),
     signal,
   });
   if (!response.ok) {
@@ -59,6 +59,7 @@ export async function fetchPageSpeech(
     if (!event) break;
     if (event.type === 'error') return { error: event.code } as const;
     if (event.type === 'script') { events?.onScript(event.script); continue; }
+    if (event.type === 'progress') { events?.onProgress(event); continue; }
     if (event.type === 'chunk') { events?.onChunk(); continue; }
     if (event.type === 'done') {
       if (size) return { audio: appendAudio ? null : new Blob(parts, { type: PAGE_SPEECH_MEDIA_TYPE }) };

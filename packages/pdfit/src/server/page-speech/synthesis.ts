@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { aiModelTimeoutMs } from '../../common/protocol/ai-model/index.js';
-import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, type PageSpeechProgress } from '../../common/protocol/ocr/speech.js';
 
 export type SpeechEndpoint = {
   baseUrl: string;
@@ -22,6 +22,7 @@ export async function streamPageSpeech(
   client: AbortSignal,
   send: (chunk: Buffer, signal: AbortSignal) => void | Promise<void>,
   finishChunk?: (signal: AbortSignal) => void | Promise<void>,
+  progress?: (event: PageSpeechProgress) => void,
 ) {
   const url = new URL(speech.baseUrl);
   url.pathname = `${url.pathname.replace(/\/$/, '')}/audio/speech`;
@@ -35,6 +36,7 @@ export async function streamPageSpeech(
   const qwenOpeningPriority = /^qwen3-tts-(?:1\.7|0\.6)b-base$/.test(speech.model);
   const segments = sentences.map((input, index) => ({
     input,
+    index,
     firstAudio: index === 0 && qwenOpeningPriority,
     audio: new Readable({ read() {} }),
   }));
@@ -43,7 +45,7 @@ export async function streamPageSpeech(
   // The page limit bounds all audio, including out-of-order bytes held for later segments.
   async function synthesize(segment: typeof segments[number]) {
     signal.throwIfAborted();
-    const audio = await request(url.toString(), {
+    const response = request(url.toString(), {
       method: 'POST', headers, signal,
       body: JSON.stringify({
         model: speech.model,
@@ -53,6 +55,8 @@ export async function streamPageSpeech(
         ...(segment.firstAudio ? { priority: 'first_audio' } : {}),
       }),
     });
+    progress?.({ type: 'progress', index: segment.index, state: 'requested' });
+    const audio = await response;
     if (!audio.ok || audio.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== PAGE_SPEECH_MEDIA_TYPE || !audio.body) {
       await audio.body?.cancel();
       console.warn('[page-speech] Unexpected synthesis response', audio.status);
@@ -70,6 +74,7 @@ export async function streamPageSpeech(
     }
     signal.throwIfAborted();
     if (!received) throw new Error('Empty synthesis response');
+    progress?.({ type: 'progress', index: segment.index, state: 'received' });
     segment.audio.push(null);
   }
 
@@ -77,7 +82,11 @@ export async function streamPageSpeech(
   let next = 0;
   const fill = (limit: number) => {
     while (!signal.aborted && next < segments.length && next < limit) {
-      tasks.push(synthesize(segments[next++]).catch((error: unknown) => { siblings.abort(error); }));
+      const segment = segments[next++];
+      tasks.push(synthesize(segment).catch((error: unknown) => {
+        if (!signal.aborted) progress?.({ type: 'progress', index: segment.index, state: 'failed' });
+        siblings.abort(error);
+      }));
     }
   };
   const closeQueues = () => { for (const segment of segments) segment.audio.destroy(); };

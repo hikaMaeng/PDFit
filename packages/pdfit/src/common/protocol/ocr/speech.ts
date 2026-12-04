@@ -14,6 +14,7 @@ export type PageSpeechRequest = {
   pageIndex: number;
   revision: string;
   details?: true;
+  progress?: true;
 };
 
 export type StoredPageSpeechScript = { sentences: string[] | null; scriptRevision: string | null };
@@ -54,21 +55,23 @@ export function parseEditPageSpeechScriptRequest(value: unknown, editing: boolea
 
 export const PAGE_SPEECH_ERRORS = ['invalid', 'changed', 'no_text', 'too_long', 'llm_missing', 'tts_missing', 'extraction_failed', 'speech_failed'] as const;
 export type PageSpeechError = typeof PAGE_SPEECH_ERRORS[number];
+export type PageSpeechProgress = { type: 'progress'; index: number; state: 'requested' | 'received' | 'failed' };
 export type PageSpeechEvent =
   | { type: 'audio'; data: string }
   | { type: 'script'; script: PageSpeechScript }
   | { type: 'chunk' }
+  | PageSpeechProgress
   | { type: 'done' }
   | { type: 'error'; code: PageSpeechError };
 
 export function parsePageSpeechRequest(value: unknown): PageSpeechRequest | null {
   if (!value || typeof value !== 'object') return null;
-  const { folder, filename, pageIndex, revision, details } = value as Record<string, unknown>;
+  const { folder, filename, pageIndex, revision, details, progress } = value as Record<string, unknown>;
   if (!isLibraryFolderPath(folder) || typeof filename !== 'string' || filename.length > 500 ||
     /[/\\\0]/.test(filename) || !/\.pdf$/i.test(filename) || typeof pageIndex !== 'number' ||
     !Number.isSafeInteger(pageIndex) || pageIndex < 0 || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) ||
-    (details !== undefined && details !== true)) return null;
-  return { folder, filename, pageIndex, revision, ...(details === true && { details }) };
+    (details !== undefined && details !== true) || (progress !== undefined && (progress !== true || details !== true))) return null;
+  return { folder, filename, pageIndex, revision, ...(details === true && { details }), ...(progress === true && { progress }) };
 }
 
 export function parsePageSpeechError(value: unknown): PageSpeechError | undefined {
@@ -84,6 +87,11 @@ export function parsePageSpeechEvent(value: unknown): PageSpeechEvent | null {
   }
   if (value.type === 'done') return { type: 'done' };
   if (value.type === 'chunk') return { type: 'chunk' };
+  if (value.type === 'progress' && 'index' in value && typeof value.index === 'number' &&
+    Number.isSafeInteger(value.index) && value.index >= 0 && value.index < PAGE_SPEECH_LIMIT && 'state' in value &&
+    (value.state === 'requested' || value.state === 'received' || value.state === 'failed')) {
+    return { type: 'progress', index: value.index, state: value.state };
+  }
   if (value.type === 'script' && 'script' in value) {
     const script = parsePageSpeechScript(value.script);
     return script && { type: 'script', script };

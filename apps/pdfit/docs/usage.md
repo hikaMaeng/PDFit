@@ -257,6 +257,8 @@ Open **OCR** on a scanned page and choose **Read aloud**. **Read-aloud script** 
 
 Use the pencil to change the script or the trash icon to delete it. These controls affect only the script. Saved edits take effect on the next playback and are kept until the OCR changes. After deleting a script, choose **Prepare script** or **Read aloud** to create a fresh one. Chrome starts as soon as it has playable audio from the first sentence. Later sentences are synthesized in parallel and played in reading order.
 
+During playback, each script line shows when PDFit requests synthesis and when the speech server finishes its audio response. The highlighted line follows the browser’s playback position. Later lines can receive audio before the current line has finished playing.
+
 PDFit prepares the next page's script while the current page is being read. Once the current audio has arrived, it fetches the next page's audio. The viewer advances when playback ends and stops at the last page. **Pause** holds your place. **Stop** cancels outstanding audio for both pages. Closing the popup or editing OCR stops the reading session.
 
 In **Settings → AI Servers**, edit the APIbond server and turn on **Enable speech synthesis**. An empty model field uses `qwen3-tts-1.7b-base`. Enter a registered **Voice ID** if APIbond has no default voice. PDFit uses the first server with speech synthesis enabled. The default LLM and the speech model can use different servers. [Read-aloud API](../../../packages/pdfit/docs/api.md#page-read-aloud)

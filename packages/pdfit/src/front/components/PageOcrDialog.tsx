@@ -142,7 +142,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, viewerPage, onPage }
           }} />
       </> : null}
     </Box>
-    {state.status === 'ready' && showSpeech ? <PageSpeechScriptPanel key={page} /> : null}
+    {state.status === 'ready' && showSpeech ? <PageSpeechScriptPanel /> : null}
     <PageSpeechFeedback />
     <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', justifyContent: 'space-between',
       gap: .5, minHeight: 38, pl: 1, pr: 4, py: .25, borderTop: 1, borderColor: 'divider',

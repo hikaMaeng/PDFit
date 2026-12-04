@@ -1,12 +1,68 @@
-import React, { useSyncExternalStore } from 'react';
+import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, TextField, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { pageOcrModel } from '../model/pageOcr.js';
 import { pageSpeechScriptModel as script } from '../model/pageSpeechScript.js';
+import { pageSpeechModel, type SpeechLinePlayback, type SpeechSynthesisState } from '../model/pageSpeech.js';
 import { pageSpeechErrors } from './PageSpeechControls.js';
 import { RSC } from './resource.js';
+
+const synthesisLabels = {
+  pending: RSC.VIEWER_OCR_SPEECH_LINE_PENDING_STATUS,
+  requested: RSC.VIEWER_OCR_SPEECH_LINE_REQUESTED_STATUS,
+  received: RSC.VIEWER_OCR_SPEECH_LINE_RECEIVED_STATUS,
+  failed: RSC.VIEWER_OCR_SPEECH_LINE_FAILED_STATUS,
+  cancelled: RSC.VIEWER_OCR_SPEECH_LINE_CANCELLED_STATUS,
+} satisfies Record<SpeechSynthesisState, RSC>;
+
+const playbackLabels = {
+  playing: RSC.VIEWER_OCR_SPEECH_LINE_PLAYING_STATUS,
+  paused: RSC.VIEWER_OCR_SPEECH_LINE_PAUSED_STATUS,
+  played: RSC.VIEWER_OCR_SPEECH_LINE_PLAYED_STATUS,
+} satisfies Record<SpeechLinePlayback, RSC>;
+
+function SpeechLines({ sentences, revision }: { sentences: string[]; revision: string | null }) {
+  const { t } = usePdfitI18n();
+  useSyncExternalStore(pageSpeechModel.subscribeLines, pageSpeechModel.getLineVersion, pageSpeechModel.getLineVersion);
+  const list = useRef<HTMLOListElement>(null);
+  const lines = sentences.map((sentence, index) => ({ sentence, ...pageSpeechModel.getLine(revision, index) }));
+  const current = lines.findIndex(({ playback }) => playback === 'playing' || playback === 'paused');
+  useLayoutEffect(() => {
+    const container = list.current;
+    const row = container?.children[current];
+    if (!container || !row) return;
+    const visible = container.getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    if (bounds.top < visible.top || bounds.bottom > visible.bottom) container.scrollTop += bounds.top - visible.top;
+  }, [current, revision]);
+  return <Box component="ol" ref={list} sx={{ maxHeight: 176, overflow: 'auto', mt: 0, mb: .5, paddingInlineStart: 3 }}>
+    {lines.map(({ sentence, synthesis, playback }, index) => {
+      const active = index === current;
+      return <Box component="li" key={index}
+        data-testid="page-speech-line" data-index={index} data-tts-state={synthesis} data-playback-state={playback}
+        aria-current={active ? 'true' : undefined}
+        sx={{
+          borderRadius: .5, mb: .25, px: .5, py: .25, bgcolor: active ? 'action.selected' : undefined,
+          '&::marker': { color: active ? 'primary.main' : 'text.secondary', fontVariantNumeric: 'tabular-nums' },
+        }}>
+        <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 1 }}>
+          <Box component="span" dir="auto" sx={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{sentence}</Box>
+          <Box sx={{ flexShrink: 0, textAlign: 'end', whiteSpace: 'nowrap' }}>
+            <Typography component="span" variant="caption" color={synthesis === 'failed' ? 'error.main' : 'text.secondary'}>
+              {t(synthesisLabels[synthesis])}
+            </Typography>
+            {playback && <Typography component="span" variant="caption"
+              color={active ? 'primary.main' : 'text.secondary'} sx={{ display: 'block', fontWeight: active ? 700 : undefined }}>
+              {t(playbackLabels[playback])}
+            </Typography>}
+          </Box>
+        </Box>
+      </Box>;
+    })}
+  </Box>;
+}
 
 export function PageSpeechScriptPanel() {
   const { t } = usePdfitI18n();
@@ -51,9 +107,8 @@ export function PageSpeechScriptPanel() {
           script.confirmDelete();
         }}><DeleteOutlineIcon fontSize="small" /></IconButton>
       </Box>
-      {sentences.length ? <Box component="ol" sx={{ maxHeight: 144, overflow: 'auto', mt: 0, mb: .5, paddingInlineStart: 3, whiteSpace: 'pre-wrap' }}>
-        {sentences.map((sentence, index) => <li key={index} dir="auto">{sentence}</li>)}
-      </Box> : <Typography variant="body2">{t(RSC.VIEWER_OCR_SPEECH_EMPTY_MESSAGE)}</Typography>}
+      {sentences.length ? <SpeechLines sentences={sentences} revision={value?.scriptRevision ?? null} />
+        : <Typography variant="body2">{t(RSC.VIEWER_OCR_SPEECH_EMPTY_MESSAGE)}</Typography>}
     </> : !pending ? <Button size="small" onClick={() => void script.generate()}>{t(RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATE_BUTTON)}</Button> : null}
   </Box>;
 }

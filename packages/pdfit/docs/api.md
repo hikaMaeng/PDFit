@@ -405,9 +405,15 @@ For the Qwen3-TTS Base models, the first synthesis request on each page includes
 The stream carries `audio` events with base64-encoded MP3 chunks and ends with
 `done` or an `error` event. Send `details: true` to receive the validated `script`
 before audio and a `chunk` marker after each complete synthesized sentence.
-The [viewer](../src/front/model/pageSpeech.ts) can start at the first marker and
-continues appending audio. If playback runs out, it waits for two further
-markers or `done`. Browsers without MP3 MediaSource support play after `done`.
+Add `progress: true` to receive `{ type: "progress", index, state }`, where
+`index` is the zero-based script line and `state` is `requested`, `received`,
+or `failed`. The server marks a line as received when its upstream audio body
+is complete, so these events can arrive out of script order. The ordered
+`chunk` markers delimit audio in the viewer's MediaSource buffer.
+The [viewer](../src/front/model/pageSpeech.ts) starts when audio is playable.
+If playback runs out, it waits for two further markers or `done`. Browsers
+without MP3 MediaSource support play after `done` and still show synthesis
+status for each line.
 The saved OCR limit is 12,000 UTF-16 code units. The selected text limit is
 4,096 Unicode characters. A missing or changed OCR revision returns 409.
 An empty or oversized OCR source returns 422. If extraction finds no prose,

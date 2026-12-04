@@ -20,6 +20,7 @@ import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 import type { PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
 
 import { parseStoredPageSpeechScript, type StoredPageSpeechScript } from '../../common/protocol/ocr/speech.js';
+import { hasLegacySpeechBoundaries } from '../page-speech/prompt.js';
 
 export const PAGE_TEXT_TASK_TYPE = 'page-text';
 export const PAGE_TEXT_TASK_SCRIPT_URL = new URL(import.meta.url.endsWith('.ts') ? './pdfPageTextTask.worker.ts' : './pdfPageTextTask.worker.js', import.meta.url);
@@ -31,7 +32,7 @@ const CLIP_RENDER = { width: 1600, quality: 90 } as const;
 /** Bumped when the text-layer rules change, so cached page results made under older rules are not served. */
 const PAGE_CACHE_VERSION = 'v2';
 // Bump when the rules for selecting narration text change.
-const SPEECH_SCRIPT_VERSION = 2;
+const SPEECH_SCRIPT_VERSION = 3;
 /** A waiting caller gives up after this long (queue wait plus the text task). */
 const PAGE_TEXT_WAIT_MS = 10 * 60 * 1000;
 const PENDING_BOOKMARKS_PER_PLAN = 200;
@@ -157,7 +158,11 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (typeof cached?.text !== 'string' || (cached.source !== 'text-layer' && cached.source !== 'vision'
         && cached.source !== 'ocr-search-index')) return null;
       if (cached.metadataStamp !== undefined && cached.metadataStamp !== stamp) return null;
-      const speech = cached.speech?.version === SPEECH_SCRIPT_VERSION ? parseStoredPageSpeechScript(cached.speech) : null;
+      const speechVersion = cached.speech?.version;
+      const speech = speechVersion === 2 || speechVersion === SPEECH_SCRIPT_VERSION ? parseStoredPageSpeechScript(cached.speech) : null;
+      if (speechVersion === 2 && speech?.sentences && hasLegacySpeechBoundaries(cached.text, speech.sentences)) {
+        speech.sentences = null;
+      }
       const record = { text: cached.text, source: cached.source, pageCount: cached.pageCount, pageIndex, ...(speech && { speech }) };
       return cached.edited === true ? { ...record, edited: true } : record;
     } catch (error) {

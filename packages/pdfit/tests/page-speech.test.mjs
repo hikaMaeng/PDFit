@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import express from 'express';
 import { createPageSpeechRouter } from '../dist/server/page-speech/router.js';
-import { pageSpeechCandidates, pageSpeechMessages, readPageSpeechSelection } from '../dist/server/page-speech/prompt.js';
+import { hasLegacySpeechBoundaries, pageSpeechCandidates, pageSpeechMessages, readPageSpeechSelection, splitPageSpeechText } from '../dist/server/page-speech/prompt.js';
 import { streamPageSpeech } from '../dist/server/page-speech/synthesis.js';
 import { readServerSentData } from '../dist/common/protocol/server-sent-data.js';
 import { pageSpeechModel } from '../dist/front/model/pageSpeech.js';
@@ -29,6 +29,25 @@ test('narration candidates omit figure labels, wrapped captions, tables and nest
   assert.deepEqual(readPageSpeechSelection('{"sentences":[1,2,3]}', literal), literal);
   assert.match(pageSpeechMessages(literal)[0].content, /Do not summarize, rewrite/);
   assert.match(pageSpeechMessages(literal)[0].content, /When unsure, keep the candidate/);
+});
+
+test('citations and section headings preserve the intended sentence boundaries', () => {
+  const source = 'Holtzman et al.(2020)[52]은 핵심 샘플링을 제안했다. 다음 설명이다.\n\n어텐션 유형\n스케일링된 점곱 어텐션은 덧셈 어텐션과 곱셈 어텐션을 포함하는 메커니즘이다. Zhai et al.(2021)[57]은 다른 구조를 제안했다.';
+  const expected = [
+    'Holtzman et al.은 핵심 샘플링을 제안했다.',
+    '다음 설명이다.',
+    '어텐션 유형',
+    '스케일링된 점곱 어텐션은 덧셈 어텐션과 곱셈 어텐션을 포함하는 메커니즘이다.',
+    'Zhai et al.은 다른 구조를 제안했다.',
+  ];
+  assert.deepEqual(pageSpeechCandidates(source), expected);
+  assert.equal(hasLegacySpeechBoundaries(source, pageSpeechCandidates(source, true)), true);
+  assert.equal(hasLegacySpeechBoundaries(source, ['사용자가 직접 저장한 문장.']), false);
+  assert.equal(hasLegacySpeechBoundaries(source, expected), false);
+  assert.deepEqual(splitPageSpeechText('Dr. Lee and Zhai et al. report the result. A new sentence.'),
+    ['Dr. Lee and Zhai et al. report the result.', 'A new sentence.']);
+  assert.deepEqual(splitPageSpeechText('I cited Zhai et al. The next sentence starts here.'),
+    ['I cited Zhai et al.', 'The next sentence starts here.']);
 });
 
 test('the script endpoint caches only the selected sentences and TTS receives exactly those sentences', { timeout: 8000 }, async (t) => {
@@ -88,7 +107,13 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   assert.deepEqual(edited.sentences, editedText.split('\n'));
   assert.notEqual(edited.scriptRevision, fresh.scriptRevision);
   assert.deepEqual(await (await post('/script/status')).json(), edited);
-  await (await post('', { ...input, details: true })).text();
+  const editedAudio = await post('', { ...input, details: true, progress: true });
+  const lineEvents = [];
+  for await (const data of readServerSentData(editedAudio.body)) {
+    const event = JSON.parse(data);
+    if (event.type === 'progress') lineEvents.push([event.index, event.state]);
+  }
+  assert.deepEqual(lineEvents, [[0, 'requested'], [0, 'received'], [1, 'requested'], [1, 'received']]);
   assert.deepEqual(calls.slice(3).map(({ body }) => body.input), edited.sentences);
   assert.equal((await post('/script', { ...input, scriptRevision: fresh.scriptRevision }, 'DELETE')).status, 409);
   const deleted = await (await post('/script', { ...input, scriptRevision: edited.scriptRevision }, 'DELETE')).json();
@@ -132,8 +157,9 @@ test('one opening sentence starts first, a three-request window streams ordered 
   const turn = () => new Promise(setImmediate);
   const bytes = [];
   const boundaries = [];
+  const progress = [];
   const result = streamPageSpeech(words, endpoint, request, new AbortController().signal,
-    (chunk) => bytes.push(...chunk), () => boundaries.push(bytes.length));
+    (chunk) => bytes.push(...chunk), () => boundaries.push(bytes.length), ({ index, state }) => progress.push([index, state]));
   assert.deepEqual([...requests.keys()], words.slice(0, 1));
   while (requests.size < 3) await delay(10);
   assert.deepEqual([...requests.keys()], words.slice(0, 3));
@@ -142,6 +168,7 @@ test('one opening sentence starts first, a three-request window streams ordered 
   send(0, false);
   await turn();
   assert.deepEqual(bytes, [1]);
+  assert.deepEqual(progress, [[0, 'requested'], [1, 'requested'], [2, 'requested'], [2, 'received'], [1, 'received']]);
   requests.get(words[0]).close();
   await turn();
   assert.deepEqual(bytes, [1, 2, 3]);
@@ -180,6 +207,7 @@ test('the browser model plays the first received sentence while the page is stil
       buffer.appendBuffer = (chunk) => {
         appends.push([...chunk]);
         if (appends.length === 2) buffer.buffered = { length: 1, start: () => 0, end: () => 0.4 };
+        if (appends.length === 3) buffer.buffered = { length: 1, start: () => 0, end: () => 1.6 };
         queueMicrotask(() => buffer.dispatchEvent(new Event('updateend')));
       };
       return buffer;
@@ -187,7 +215,7 @@ test('the browser model plays the first received sentence while the page is stil
     endOfStream() {}
   };
   globalThis.Audio = class {
-    currentTime = 1;
+    currentTime = 0;
     paused = true;
     constructor() {
       audio = this;
@@ -214,21 +242,40 @@ test('the browser model plays the first received sentence while the page is stil
   const send = (event) => body.enqueue(encode.encode(`data: ${JSON.stringify(event)}\n\n`));
   const turn = () => new Promise(setImmediate);
   const loading = pageSpeechModel.start(input);
-  const script = { sentences, scriptRevision: randomUUID(), cached: true };
+  const script = { sentences: [...sentences, 'Third.', 'Fourth.'], scriptRevision: randomUUID(), cached: true };
   send({ type: 'script', script });
+  send({ type: 'progress', index: 0, state: 'requested' });
+  send({ type: 'progress', index: 1, state: 'requested' });
+  send({ type: 'progress', index: 1, state: 'received' });
   send({ type: 'audio', data: 'IDg=' });
   await turn();
   assert.equal(pageSpeechModel.state.status, 'preparing');
+  assert.deepEqual(pageSpeechModel.getLine(script.scriptRevision, 0), { synthesis: 'requested', playback: undefined });
+  assert.deepEqual(pageSpeechModel.getLine(script.scriptRevision, 1), { synthesis: 'received', playback: undefined });
   send({ type: 'audio', data: 'QUJD' });
   await turn();
   assert.deepEqual(pageSpeechModel.script, script);
   assert.deepEqual(appends, [[32, 56], [65, 66, 67]]);
   assert.equal(pageSpeechModel.state.status, 'playing');
   assert.equal(pageSpeechModel.receivingAudio, true);
+  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'playing');
+  send({ type: 'chunk' });
+  send({ type: 'audio', data: 'IDg=' });
+  await turn();
+  audio.currentTime = 0.5;
+  audio.ontimeupdate();
+  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'played');
+  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, 'playing');
+  pageSpeechModel.pause();
+  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, 'paused');
+  void pageSpeechModel.start(input);
+  await turn();
   send({ type: 'chunk' });
   await turn();
   audio.onwaiting();
   assert.equal(pageSpeechModel.state.status, 'preparing');
+  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, undefined);
+  send({ type: 'progress', index: 3, state: 'requested' });
   send({ type: 'chunk' });
   await turn();
   assert.equal(pageSpeechModel.state.status, 'preparing');
@@ -239,4 +286,5 @@ test('the browser model plays the first received sentence while the page is stil
   await loading;
   assert.equal(signal.aborted, true);
   assert.equal(pageSpeechModel.state.status, 'idle');
+  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 3).playback, undefined);
 });
