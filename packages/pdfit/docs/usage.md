@@ -151,6 +151,13 @@ independently. Long results scroll within the popup. Select **Scan page** on
 a page that has no saved OCR result. The close button's right inset is 5 CSS
 pixels in every language.
 
+Turn on **Follow page** in the lower-left corner to keep the popup on the
+viewer's page. If read-aloud is playing or preparing when the viewer moves,
+the popup stops the previous page and reads the new page. It scans the page
+first if needed. A paused reading stays stopped when the page changes.
+While editing, the popup follows after you save or cancel. **Follow page**
+starts off each time you open the popup.
+
 **Copy text**, **Read again**, and **Edit** appear in the lower-right footer.
 On a screen narrower than the minimum popup width, the footer uses icons with
 the same accessible names. **Edit** opens a plain text area. **Save** stores the Markdown for

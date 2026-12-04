@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, Paper, Portal, Typography } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -17,23 +18,26 @@ import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
 import { ViewerPopupResizeHandle } from './viewer-popup/ViewerPopupResizeHandle.js';
 
 // See docs/usage.md#page-text-popup.
-export default function PageOcrDialog({ folder, filename, onPage }: { folder: string; filename: string; onPage: (page: number) => void }) {
+export default function PageOcrDialog({ folder, filename, viewerPage, onPage }: {
+  folder: string; filename: string; viewerPage: number; onPage: (page: number) => void;
+}) {
   useSyncExternalStore(pageOcrModel.subscribe, pageOcrModel.getVersion, pageOcrModel.getVersion);
   const { target } = pageOcrModel;
   if (!target || target.folder !== folder || target.filename !== filename) return null;
   const bookKey = viewerPopupBookKey({ folder, filename });
-  return <PageOcrPopup key={bookKey} bookKey={bookKey} filename={filename} page={target.page} pageCount={target.pageCount} onPage={onPage} />;
+  return <PageOcrPopup key={bookKey} bookKey={bookKey} filename={filename} page={target.page} pageCount={target.pageCount}
+    viewerPage={viewerPage} onPage={onPage} />;
 }
 
 const defaultRect = () => ({ x: 24, y: 84, width: 680, height: 550 });
 const minWidth = 400;
 const renderMarkdown = (text: string) => <BookCommentMarkdown body={text} inheritTypography />;
 
-function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
-  bookKey: string; filename: string; page: number; pageCount: number; onPage: (page: number) => void;
+function PageOcrPopup({ bookKey, filename, page, pageCount, viewerPage, onPage }: {
+  bookKey: string; filename: string; page: number; pageCount: number; viewerPage: number; onPage: (page: number) => void;
 }) {
   const { t, language } = usePdfitI18n();
-  const { state } = pageOcrModel;
+  const { state, autoFollow, continuingSpeech } = pageOcrModel;
   const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'ocr', bookKey, defaultRect, minWidth, minHeight: 280, open: true,
   });
@@ -52,6 +56,7 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
 
   const rtl = language === 'ar';
   const jumpLabel = t(RSC.VIEWER_OCR_GO_TO_PAGE_BUTTON, { page });
+  const followLabel = t(RSC.VIEWER_OCR_FOLLOW_BUTTON);
   const reason = state.status === 'failed'
     ? state.error instanceof OcrUnreachableError ? t('ocrUnreachable') : String(state.error instanceof Error ? state.error.message : state.error)
     : '';
@@ -62,6 +67,8 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
     const { source, text } = state.result;
     panel = source === 'none' ? { status: 'unavailable' } : { status: 'done', text, source };
   }
+  const showSpeech = continuingSpeech || (state.status === 'ready' && panel?.status === 'done'
+    && state.result.revision && panel.text.trim());
 
   return <Portal><Paper ref={popupRef} role="dialog" aria-modal={false} aria-label={t('ocrPageTitle', { page })} data-testid="page-ocr-dialog" elevation={16}
     sx={{
@@ -135,24 +142,31 @@ function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
       </> : null}
     </Box>
     <PageSpeechFeedback />
-    <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', justifyContent: 'flex-end',
-      minHeight: 38, pl: 1, pr: 4, py: .25, borderTop: 1, borderColor: 'divider' }}>
+    <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', justifyContent: 'space-between',
+      gap: .5, minHeight: 38, pl: 1, pr: 4, py: .25, borderTop: 1, borderColor: 'divider',
+      [`@container page-ocr (width < ${minWidth - 2}px)`]: {
+        '& .ocr-action-label': { display: 'none' },
+        '& .MuiButton-startIcon': { margin: 0 },
+        '& .MuiButton-root:has(.ocr-action-label)': { minWidth: 36 },
+      },
+    }}>
+      <Button size="small" variant={autoFollow ? 'contained' : 'text'} aria-pressed={autoFollow}
+        aria-label={followLabel} title={followLabel} data-testid="page-ocr-auto-follow"
+        startIcon={<LinkOutlinedIcon fontSize="small" />} sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+        onClick={() => pageOcrModel.toggleAutoFollow(viewerPage)}>
+        <span className="ocr-action-label">{followLabel}</span>
+      </Button>
       {editor ? <Box dir={rtl ? 'rtl' : 'ltr'} sx={{ display: 'flex', gap: .5 }}>
         <Button size="small" disabled={editor.saving} onClick={pageOcrModel.cancelEdit}>{t('cancel')}</Button>
         <Button size="small" variant="contained" disabled={editor.saving || editor.saveError === 'conflict' || editor.draft === editor.result.text}
           onClick={() => void pageOcrModel.save()}>{t(editor.saving ? 'saving' : 'save')}</Button>
-      </Box> : panel ? <Box dir={rtl ? 'rtl' : 'ltr'} sx={{
+      </Box> : (panel || showSpeech) ? <Box dir={rtl ? 'rtl' : 'ltr'} sx={{
         display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0, gap: .5,
         '& .MuiButton-root': { flexShrink: 0, whiteSpace: 'nowrap' },
-        [`@container page-ocr (width < ${minWidth - 2}px)`]: {
-          '& .ocr-action-label': { display: 'none' },
-          '& .MuiButton-startIcon': { margin: 0 },
-          '& .MuiButton-root': { minWidth: 36 },
-        },
       }}>
-        {state.status === 'ready' && panel.status === 'done' && state.result.revision && panel.text.trim() ? <PageSpeechButton /> : null}
-        <OcrTextActions key={page} testId="page-ocr" state={panel} onRetry={pageOcrModel.scanPage}
-          onEdit={state.status === 'ready' && state.result.revision ? pageOcrModel.edit : undefined} />
+        {showSpeech ? <PageSpeechButton following={continuingSpeech} /> : null}
+        {panel ? <OcrTextActions key={page} testId="page-ocr" state={panel} onRetry={pageOcrModel.scanPage}
+          onEdit={state.status === 'ready' && state.result.revision ? pageOcrModel.edit : undefined} /> : null}
       </Box> : null}
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />

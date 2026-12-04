@@ -18,6 +18,7 @@ import { createEventsRouter } from '../dist/server/routes/events.js';
 import { parseClipOcrChange, parsePageOcrChange } from '../dist/common/protocol/ocr/change.js';
 import { PDF_PAGE_REVISION_HEADER } from '../dist/common/protocol/pdf-page-edit/index.js';
 import { handlePageOcrChange, pageOcrModel, refreshPageOcr } from '../dist/front/model/pageOcr.js';
+import { pageSpeechModel } from '../dist/front/model/pageSpeech.js';
 import { getOcrScanModel } from '../dist/front/model/ocrScanModel.js';
 import { createBookmarksRouter } from '../dist/server/api/bookmarks/index.js';
 import { AiModelRequestError } from '../dist/server/services/aiModelRequest.js';
@@ -116,6 +117,75 @@ test('open page OCR follows scoped changes without overwriting a draft or a newe
   request[4].reply(result('Old page one', 'late'));
   await settle();
   assert.equal(pageOcrModel.state.result.text, 'Page two');
+});
+
+test('auto-follow coalesces viewer moves, keeps a draft and only reads the latest page', async (t) => {
+  const book = { folder: 'Popup', filename: 'follow.pdf' };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    const response = Promise.withResolvers();
+    requests.push({ url, options, reply: response.resolve });
+    return response.promise;
+  });
+  t.after(pageOcrModel.close);
+  const replyPage = (request, pageIndex) => request.reply(Response.json({
+    text: `Page ${pageIndex + 1}`, revision: `ocr-${pageIndex}`, pageIndex, source: 'text-layer',
+  }));
+  const body = (request) => JSON.parse(request.options.body);
+
+  pageOcrModel.open(book.folder, book.filename, 1, 4);
+  replyPage(requests.shift(), 0);
+  await settle();
+  pageOcrModel.followViewerPage(book, 2);
+  assert.equal(pageOcrModel.target.page, 1);
+  pageOcrModel.toggleAutoFollow(2);
+  assert.equal(pageOcrModel.target.page, 2);
+  replyPage(requests.shift(), 1);
+  await settle();
+
+  pageOcrModel.edit();
+  pageOcrModel.changeDraft('Unsaved draft');
+  pageOcrModel.followViewerPage(book, 4);
+  pageOcrModel.followViewerPage(book, 1);
+  assert.equal(pageOcrModel.target.page, 2);
+  assert.equal(pageOcrModel.state.draft, 'Unsaved draft');
+  assert.equal(requests.length, 0);
+  pageOcrModel.cancelEdit();
+  assert.equal(pageOcrModel.target.page, 1);
+  replyPage(requests.shift(), 0);
+  await settle();
+
+  pageOcrModel.readAloud();
+  const firstSpeech = requests.shift();
+  assert.equal(body(firstSpeech).pageIndex, 0);
+  pageOcrModel.followViewerPage(book, 2);
+  assert.equal(firstSpeech.options.signal.aborted, true);
+  assert.equal(pageSpeechModel.state.status, 'idle');
+  const skippedLookup = requests.shift();
+  pageOcrModel.followViewerPage(book, 3);
+  assert.equal(skippedLookup.options.signal.aborted, true);
+  replyPage(skippedLookup, 1);
+  requests.shift().reply(new Response(null, { status: 204 }));
+  await settle();
+  const scan = requests.shift();
+  assert.equal(body(scan).pageIndex, 2);
+  replyPage(scan, 2);
+  await settle();
+  const latestSpeech = requests.shift();
+  assert.equal(body(latestSpeech).pageIndex, 2);
+  assert.equal(body(latestSpeech).revision, 'ocr-2');
+  assert.equal(pageOcrModel.state.result.text, 'Page 3');
+
+  pageOcrModel.followViewerPage(book, 4);
+  assert.equal(latestSpeech.options.signal.aborted, true);
+  pageOcrModel.stopContinuingSpeech();
+  requests.shift().reply(new Response(null, { status: 204 }));
+  await settle();
+  assert.equal(pageOcrModel.state.status, 'unscanned');
+  assert.equal(requests.length, 0);
+  pageOcrModel.toggleAutoFollow(4);
+  pageOcrModel.followViewerPage(book, 1);
+  assert.equal(pageOcrModel.target.page, 4);
 });
 
 test('scan status refreshes again after a terminal job arrives during a page-list request', async (t) => {

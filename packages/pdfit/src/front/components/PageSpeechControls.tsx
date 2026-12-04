@@ -21,10 +21,10 @@ const errors = {
   speech_failed: RSC.VIEWER_OCR_SPEECH_FAILED_ALERT,
 } satisfies Record<PageSpeechError, RSC>;
 
-export function PageSpeechButton() {
+export function PageSpeechButton({ following = false }: { following?: boolean }) {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
-  const { status } = pageSpeechModel.state;
+  const status = following ? 'preparing' : pageSpeechModel.state.status;
   const stop = t(RSC.VIEWER_OCR_SPEECH_STOP_BUTTON);
   const active = status === 'preparing' || status === 'playing' || status === 'paused';
   const playback = {
@@ -44,7 +44,7 @@ export function PageSpeechButton() {
     </Button> : null}
     {active ? <Button size="small" aria-label={stop} title={stop} data-testid="page-ocr-speech-stop"
       startIcon={status === 'preparing' ? <CircularProgress size={14} /> : <StopOutlinedIcon fontSize="small" />}
-      onClick={pageSpeechModel.stop}>
+      onClick={following ? pageOcrModel.stopContinuingSpeech : pageSpeechModel.stop}>
       <span className="ocr-action-label">{stop}</span>
     </Button> : null}
   </>;

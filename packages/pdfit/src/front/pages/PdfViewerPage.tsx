@@ -492,6 +492,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   }, [commentsButtonId]);
   const onViewerPageChange = useCallback((page: number) => {
     viewerBookCommentsModel.setViewerPage(page);
+    if (localOcr) pageOcrModel.followViewerPage({ folder: folderName, filename: fileName }, page);
     if (localOcr && pageTranslationEnabled) pageTranslationModel.followViewerPage({ folder: folderName, filename: fileName }, page);
   }, [fileName, folderName, localOcr, pageTranslationEnabled]);
   const bot = useMemo(() => bookBotEnabled && localOcr && stateLoaded ? {
@@ -521,7 +522,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number, currentPage: number) => <>
     {commentsOpen && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />}
     {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} currentPage={currentPage} onPage={onPage} />}
-    {localOcr && <PageOcrDialog folder={folderName} filename={fileName} onPage={onPage} />}
+    {localOcr && <PageOcrDialog folder={folderName} filename={fileName} viewerPage={currentPage} onPage={onPage} />}
     {localOcr && pageTranslationEnabled && <PageTranslationDialog folder={folderName} filename={fileName} pageCount={pageCount} revision={revision} onPage={onPage} />}
   </>, [bot, closeComments, commentsBook, commentsOpen, commentsPanelId, fileName, folderName, localOcr, pageTranslationEnabled, pdfUrl, revision]);
   const pageOcrAction = useCallback<RenderViewerDocumentActions>((page = 1, pageCount = 0) =>

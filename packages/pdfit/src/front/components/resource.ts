@@ -8,6 +8,7 @@ export enum RSC {
   VIEWER_OCR_CHECKING_STATUS = 'viewer.ocr.checking.status',
   VIEWER_OCR_UNSCANNED_STATUS = 'viewer.ocr.unscanned.status',
   VIEWER_OCR_SCAN_BUTTON = 'viewer.ocr.scan.button',
+  VIEWER_OCR_FOLLOW_BUTTON = 'viewer.ocr.follow.button',
   VIEWER_OCR_MOVE_LABEL = 'viewer.ocr.move.label',
   VIEWER_OCR_PAGE_TEXT = 'viewer.ocr.page.text',
   VIEWER_OCR_GO_TO_PAGE_BUTTON = 'viewer.ocr.goToPage.button',
