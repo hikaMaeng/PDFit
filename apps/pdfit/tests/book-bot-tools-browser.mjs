@@ -105,6 +105,7 @@ const scanReceipt = Promise.withResolvers();
 const finishReaderTurn = Promise.withResolvers();
 let ocrOutlineModelCalls = 0;
 let ocrIndexModelCalls = 0;
+let toolLimitRecoveryCalls = 0;
 const upstream = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -128,11 +129,22 @@ const upstream = createServer(async (req, res) => {
     return;
   }
   const seen = (messages ?? []).filter(({ role }) => role === 'tool').map(({ content }) => JSON.parse(content));
-  if (question === exceedToolLimit && !seen.length) {
-    const calls = Array.from({ length: 8 }, (_, index) => ({ index, id: `limit-${index}`, type: 'function',
-      function: { name: 'pdf_page', arguments: JSON.stringify({ action: 'ocr', page: index + 1 }) } }));
-    res.end(emit({ tool_calls: calls }, 'tool_calls') + 'data: [DONE]\n\n');
-    return;
+  if (question === exceedToolLimit) {
+    if (tools) {
+      const calls = Array.from({ length: 8 }, (_, index) => ({ index, id: `limit-${index}`, type: 'function',
+        function: { name: 'pdf_page', arguments: JSON.stringify({ action: 'ocr', page: index + 1 }) } }));
+      res.end(emit({ tool_calls: calls }, 'tool_calls') + 'data: [DONE]\n\n');
+      return;
+    }
+    if (seen.length) {
+      res.end(emit({ content: 'This text must stay hidden. <tool_' }, null) +
+        emit({ content: 'call><function=pdf_page>' }, 'stop') + 'data: [DONE]\n\n');
+      return;
+    }
+    toolLimitRecoveryCalls++;
+    assert.deepEqual(messages.map(({ role }) => role), ['system', 'user']);
+    assert.match(user, /"name":"pdf_page"/);
+    assert.match(user, /"error":"tool_limit"/);
   }
   if (script?.[seen.length]) {
     const [name, args] = script[seen.length];
@@ -516,6 +528,9 @@ try {
   await question.fill(exceedToolLimit);
   await send.click();
   await bot.getByText(`Fixture reply for ${exceedToolLimit}.`, { exact: true }).waitFor();
+  assert.equal(toolLimitRecoveryCalls, 1);
+  assert.equal(await bot.getByText('This text must stay hidden.', { exact: false }).count(), 0);
+  assert.equal(await bot.getByRole('log').getByRole('alert').count(), 0);
   assert.equal(await bot.getByText('도구 호출 횟수 한도', { exact: true }).count(), 2);
   assert.equal(await bot.getByText('컨텍스트 한도', { exact: true }).count(), 0);
   await page.screenshot({ path: path.join(output, 'outline-tool-call-limit.png') });
@@ -523,7 +538,7 @@ try {
   assert.deepEqual(browserErrors, []);
   const evidence = JSON.stringify({ pdf, toolResults: { pageOcr: pageOcr.source, clipScope: foreign.error },
     applied: ['clip', 'image comment', 'translation', 'outline', 'index', 'ocr'], outlineRefresh: ['open', 'reopen', 'in-flight load'],
-    ocrOutline: { entries: generated, modelCalls: ocrOutlineModelCalls, clickedPdfPage: 33, toolCallsSkipped: 2 },
+    ocrOutline: { entries: generated, modelCalls: ocrOutlineModelCalls, clickedPdfPage: 33, toolCallsSkipped: 2, toolLimitRecoveryCalls },
     ocrIndex: { applied: importTurn.edit.applied, parsedTerms: 3, missingPage: 9, modelCalls: ocrIndexModelCalls },
     outlineActions: ['keyed title edit', 'OCR title numbering', 'embedded regeneration', 'pasted text', 'saved OCR text', 'row deletion', 'whole-outline deletion'],
     clipReplay: ['same ID and asset', 'changed request rejected', 'deleted clip stays deleted'], translationCalls,

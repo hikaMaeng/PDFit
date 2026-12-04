@@ -33,6 +33,7 @@ type AgentOptions = {
   searchBook?: BookBotVectorSearch;
   libraryTools?: BookBotLibraryTools;
   complete: (messages: BotPromptMessage[], canUseTools: boolean, onDelta?: (text: string) => void) => Promise<AiChatCompletion>;
+  recoverFinal: (messages: BotPromptMessage[], pageImageTokens: number, onDelta?: (text: string) => void) => Promise<AiChatCompletion>;
   fits: (messages: BotPromptMessage[], pageImageTokens?: number) => boolean;
   countMaterial: (entry: object) => number;
   onDelta?: (text: string) => void;
@@ -81,7 +82,7 @@ function toolOutcome(payload: Record<string, unknown>): Pick<Extract<BookBotTool
   return { status: limited ? 'limited' : items?.length === 0 ? 'empty' : 'done', ...(items && { resultCount: items.length }) };
 }
 
-export async function runBookAgent({ messages, book, store, searchBook, libraryTools, complete, fits, countMaterial, onDelta, onProgress, onToolActivity, onToolFailure, onToolDetail, onFinalText }: AgentOptions) {
+export async function runBookAgent({ messages, book, store, searchBook, libraryTools, complete, recoverFinal, fits, countMaterial, onDelta, onProgress, onToolActivity, onToolFailure, onToolDetail, onFinalText }: AgentOptions) {
   const pages = new Map<number, BookBotHistoryPage>();
   const otherCitations = new Map<string, BookBotOtherCitation>();
   let remaining = BOOK_BOT_TOOL_LIMIT;
@@ -91,7 +92,12 @@ export async function runBookAgent({ messages, book, store, searchBook, libraryT
     const deltas: string[] = [];
     const canUseTools = remaining > 0 && !libraryTools?.preparedEdit && !scanQueued;
     libraryTools?.nextRound?.();
-    const reply = await complete(messages, canUseTools, onDelta && ((fragment) => deltas.push(fragment)));
+    const collect = onDelta && ((fragment: string) => deltas.push(fragment));
+    let reply = await complete(messages, canUseTools, collect);
+    if (!canUseTools && (reply.toolCalls.length || hasBookBotControlText(reply.content))) {
+      deltas.length = 0;
+      reply = await recoverFinal(messages, pageImageTokens, collect);
+    }
     if (!reply.toolCalls.length) {
       const content = reply.content.trim();
       if (!content) throw new Error('The model returned an empty book reply');

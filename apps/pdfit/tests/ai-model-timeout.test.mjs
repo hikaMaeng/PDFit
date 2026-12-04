@@ -719,23 +719,33 @@ test('Bot rejects raw tool markup even if it spans deltas, including for a non-s
   }
 });
 
-test('Bot bounds tool calls and accepts standard JSON tool replies', async () => {
+test('Bot bounds tool calls and recovers a final reply containing raw tool markup', async () => {
   let calls = 0;
   let searches = 0;
-  let previousLength = 0;
+  const parts = [];
+  const visible = [];
   const result = await answerBookQuestion({
     model: { baseUrl: 'http://tool-limit.test/v1', model: 'fixture' },
     book: botBook, source: { title: 'Fixture', outline: botOutline }, question: 'Find all sections',
     store: {}, turns: [], historySummary: null,
+    onPart: (part) => parts.push(part),
+    onAnswerDelta: (text) => visible.push(text),
     searchBook: async () => { searches += 1; return { status: 'ready', hits: [] }; },
     request: async (_url, init) => {
       const { messages, tool_choice } = JSON.parse(init.body);
-      assert.ok(messages.length > previousLength);
-      previousLength = messages.length;
       if (++calls === 2) {
         assert.equal(tool_choice, undefined);
         assert.equal(JSON.parse(init.body).tools, undefined);
         assert.equal(JSON.parse(messages.at(-1).content).error, 'tool_limit');
+        return streamReply('TITLE: Fixture\nI will call ', '<tool_', 'call><function=search_current_book>');
+      }
+      if (calls === 3) {
+        assert.equal(tool_choice, undefined);
+        assert.equal(JSON.parse(init.body).tools, undefined);
+        assert.deepEqual(messages.map(({ role }) => role), ['system', 'user']);
+        assert.match(messages[1].content, /"name":"search_current_book"/);
+        assert.match(messages[1].content, /"error":"tool_limit"/);
+        assert.match(messages[1].content, /Latest reader question\nFind all sections$/);
         return completion('TITLE: Fixture\nHere is what I found.');
       }
       return Response.json({ choices: [{ finish_reason: 'tool_calls', message: { content: null,
@@ -745,7 +755,10 @@ test('Bot bounds tool calls and accepts standard JSON tool replies', async () =>
     },
   });
   assert.equal(result.answer, 'Here is what I found.');
+  assert.equal(calls, 3);
   assert.equal(searches, 6);
+  assert.deepEqual(visible, ['Here is what I found.']);
+  assert.deepEqual(parts.filter(({ kind }) => kind === 'text').map(({ text }) => text), ['Here is what I found.']);
 });
 
 test('the current-book tool cannot accept an alternate book argument', async () => {

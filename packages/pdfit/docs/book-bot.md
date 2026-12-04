@@ -133,7 +133,9 @@ Send `Accept: text/event-stream` and `X-PDFit-Bot-Progress: 5` for `part` frames
 
 Each model call within the turn enters the [shared AI queue](api.md#ai-model-requests) with the same priority as automatic tagging. The viewer shows `queued` while the call waits and resumes the active phase when the worker takes it. All model rounds share a worker-time deadline. Each foreground embedding call uses the embedding queue and starts its own timeout when dispatched.
 
-The [router](../src/server/book-bot/router.ts#createBookBotRouter) returns 409 for a stale revision or a concurrent turn in the same chat and 503 for missing LLM configuration before opening the stream. An interrupted or incomplete reply or a reply containing raw model tool syntax ends the turn with 502. Logs include the turn ID and tool failure reason or model error code. Retrying a valid completed turn ID returns the saved turn without generating it again.
+When tool use ends, [the agent](../src/server/book-bot/agent.ts#runBookAgent) asks for a final reply. If that round returns a tool call or raw tool syntax, [answer generation](../src/server/book-bot/answer.ts#answerBookQuestion) makes one more model request within the same deadline. It sends prior tool results and images as reference data. The retry cannot run tools. The viewer receives text from a final round only after the server checks it.
+
+The [router](../src/server/book-bot/router.ts#createBookBotRouter) returns 409 for a stale revision or a concurrent turn in the same chat and 503 for missing LLM configuration before opening the stream. An interrupted, incomplete, or still invalid reply ends the turn with 502. Logs include the turn ID and tool failure reason or model error code. Retrying a valid completed turn ID returns the saved turn without generating it again.
 
 ## Storage
 
