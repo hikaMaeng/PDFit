@@ -27,7 +27,7 @@ export default function PageOcrDialog({ folder, filename, onPage }: { folder: st
 
 const defaultRect = () => ({ x: 24, y: 84, width: 680, height: 550 });
 const minWidth = 400;
-const renderMarkdown = (text: string) => <BookCommentMarkdown body={text} />;
+const renderMarkdown = (text: string) => <BookCommentMarkdown body={text} inheritTypography />;
 
 function PageOcrPopup({ bookKey, filename, page, pageCount, onPage }: {
   bookKey: string; filename: string; page: number; pageCount: number; onPage: (page: number) => void;

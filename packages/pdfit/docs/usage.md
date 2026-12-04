@@ -156,9 +156,10 @@ On a screen narrower than the minimum popup width, the footer uses icons with
 the same accessible names. **Edit** opens a plain text area. **Save** stores the Markdown for
 that page and returns to the formatted view. **Cancel** restores the saved
 view. Save or cancel before using the popup’s page arrows. Closing the window
-discards an unsaved draft. **Copy text** copies
-the Markdown source. The [popup](../src/front/components/PageOcrDialog.tsx#PageOcrPopup)
-uses the same Markdown parser as [book comments](#book-comments-markdown).
+discards an unsaved draft. **Copy text** copies the Markdown source. The
+[popup](../src/front/components/PageOcrDialog.tsx#PageOcrPopup) uses the same
+Markdown renderer as [book comments](#book-comments-markdown). The OCR preview
+and editor use a 14 px base font size.
 
 ## Viewer toolbar
 

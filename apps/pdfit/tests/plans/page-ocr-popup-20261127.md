@@ -4,7 +4,7 @@ Created 2026-11-27.
 
 ## Environment
 
-Use a Free Docker instance with its own library and data paths, a Chromium
+Use a Free Docker instance with its own library and data paths, a Google Chrome
 browser, and two generated PDFs in a folder named `Fixtures`. Generate
 `Page OCR A.pdf` with the text-layer pages `Fixture page one`,
 `Fixture page two`, and `Fixture page three`. Generate a one-page
@@ -29,6 +29,10 @@ Leave the third page of the first book unscanned.
    Shrink the viewport and check the window fits with four named footer icons.
    Measure the close button's 5 CSS pixel inset from the right edge of the
    header in Korean and Arabic.
+5. Save a fixture with a Markdown heading, a paragraph, a list, a fenced code
+   block, and a GFM table. Confirm the preview renders them as `h2`, `p`, `ul`,
+   `pre > code`, and `table` inside `page-ocr-text`. Check that the preview
+   paragraph and the editor each compute to 14 CSS pixels at the default settings.
 
 The browser locates the dialog by accessible page name. The header contains
 the filename heading, `p.1`-style page text, and named viewer jump and

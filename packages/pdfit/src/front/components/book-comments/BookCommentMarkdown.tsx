@@ -10,12 +10,16 @@ import { PDF_DELETED_PAGE_LINK } from '../../../common/protocol/pdf-page-edit/in
 const remarkPlugins = [remarkGfm, remarkBreaks];
 
 // See docs/usage.md#book-comments-markdown.
-export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body, renderImages = true }: { body: string; renderImages?: boolean }) {
+export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body, renderImages = true, inheritTypography = false }: {
+  body: string;
+  renderImages?: boolean;
+  inheritTypography?: boolean;
+}) {
   const { t } = usePdfitI18n();
   const prefix = `comment-${useId()}-`;
   const footnoteLabelId = `${prefix}footnote-label`;
 
-  return <Typography component="div" sx={{
+  return <Typography component="div" variant={inheritTypography ? 'inherit' : undefined} sx={{
     mt: .5,
     minWidth: 0,
     overflowWrap: 'anywhere',
