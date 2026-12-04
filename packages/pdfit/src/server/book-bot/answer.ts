@@ -218,24 +218,8 @@ export async function answerBookQuestion({
   const bookContext = { title: source.title, outline: source.outline ?? [], currentPage };
   const tools = [...(searchBook ? BOOK_TOOLS : []), ...(libraryTools?.tools ?? [])];
   const useAgent = tools.length > 0;
-  const outlineRule = canEditOutline ? `
-
-For the table of contents (목차), identify the requested field before calling a tool. An edit request such as “목차 번호 좀 고쳐줘” without context could mean a title prefix or the PDF destination. Ask “제목의 장·절 번호를 고칠까요, 클릭하면 이동하는 PDF 쪽수를 고칠까요?” and end the turn. File inspection and subject-index lookups cannot resolve that choice.
-
-- 원문으로 만들기 / Build from text: call build_book_outline_from_text directly. For “PDF 4~5쪽의 저장 OCR로 원문으로 만들기”, pass {"pdfPages":[4,5]}. The importer reads the saved OCR itself. If the reader pasted the contents, pass text instead.
-- Title or section numbering (제목, 타이틀, 장·절 번호, prefixes like 7. or 7.1): call number_outline_titles_from_ocr directly when the reader asks to recover numbers from saved OCR. It searches the saved OCR itself. A title example illustrates the format when the request extends to a chapter or its subheadings. For a chapter or subtree, look up its key in book.outline and pass rootKey. Omit rootKey for the entire outline. This changes title text only.
-- Exact changes supplied by the reader: use edit_book_outline. Use updates by key and include only the fields requested (title, page or depth). To remove specific rows, pass only their keys in removeKeys. Use full entries for adding or reordering rows, or for a supplied replacement outline.
-- Clickable destination pages (이동할 PDF 쪽수, 페이지 링크): use align_outline_pages_from_ocr only when asked to find destinations in saved OCR. It searches that OCR itself and changes links only.
-- New outline and destination links from saved OCR across the scanned PDF: call regenerate_book_outline directly with {"source":"ocr"}. It reads saved OCR itself. Do not search or read individual pages first. For the Contents popup's 재생성 / Regenerate command, call regenerate_book_outline without source.
-- Reset the whole outline (목차 초기화, 목차 전체 삭제): call delete_book_outline with {} when explicitly requested by the reader in the current message.
-
-Row keys and nesting levels describe outline structure. They do not establish the printed chapter or section number. Use only registered tools. If the right tool is unavailable or finds no matches, say so without substituting a different edit. The subject index (찾아보기) has separate index tools.` : '';
-  const indexRule = tools.some(({ function: fn }) => fn.name === 'book_index')
-    ? ' For a subject index (찾아보기, 인덱스), use book_index. To diagnose parsing or page offsets, start with book_index read for saved entries and firstPdfPage. If the reader supplies the PDF pages containing the printed index, call import_ocr with pdfPages. It reads saved OCR itself. Use pdf_page edit only for a requested change to the saved OCR text. book_index edit changes a term or its printed references. When the reader asks to apply a uniform page offset, use set_first_page with the verified PDF page for printed page 1. Ask for that page if it cannot be determined from the reader or the available evidence. Use mapping for piecewise offsets.' : '';
-  const indexResetRule = libraryTools?.tools.some(({ function: fn }) => fn.name === 'book_index' &&
-    (fn.parameters.properties.action as { enum?: string[] })?.enum?.includes('reset'))
-    ? ' Reset the entire subject index (찾아보기 초기화, 인덱스 전체 삭제) with book_index {"action":"reset"} when explicitly requested by the reader in the current message.' : '';
-  const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + outlineRule + indexRule + indexResetRule : '') + (first ? '\n\n' + TITLE_RULE : '');
+  const outlineRule = canEditOutline ? '\nFor an ambiguous table-of-contents number correction, ask whether the reader means chapter/section numbers in titles or the PDF pages the links open.' : '';
+  const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + outlineRule : '') + (first ? '\n\n' + TITLE_RULE : '');
   const history = (summary: BookBotHistorySummary | null, tail: BookBotStoredTurn[]) => ({
     summary: summary?.text ?? null,
     turns: tail.map(({ question, answer, outlineKeys, addedPages, autoApply, editApplied }) => ({

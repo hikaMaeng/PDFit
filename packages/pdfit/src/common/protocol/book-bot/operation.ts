@@ -1,20 +1,6 @@
 import { TRANSLATION_LANGUAGE_NAMES } from '../page-translation/index.js';
 
-type Rule = {
-  type: 'integer' | 'number' | 'string' | 'boolean' | 'object' | 'array';
-  enum?: readonly string[];
-  minimum?: number;
-  maximum?: number;
-  maxLength?: number;
-  minItems?: number;
-  maxItems?: number;
-  items?: Rule;
-  pattern?: string;
-  description?: string;
-  properties?: Record<string, Rule>;
-  required?: readonly string[];
-  additionalProperties?: false;
-};
+import { matchesToolRule, toolObject, type ToolParameters, type ToolRule as Rule } from './toolSchema.js';
 
 const number = (minimum: number, maximum: number): Rule => ({ type: 'number', minimum, maximum });
 const integer = (minimum: number, maximum: number): Rule => ({ type: 'integer', minimum, maximum });
@@ -29,25 +15,29 @@ const fraction = number(0, 1);
 const point: Rule = { type: 'object', properties: { x: fraction, y: fraction }, required: ['x', 'y'], additionalProperties: false };
 const rect: Rule = { type: 'object', properties: { ...point.properties, width: fraction, height: fraction },
   required: ['x', 'y', 'width', 'height'], additionalProperties: false };
+const printedPage = { ...page, description: '1-based page number printed in the book.' };
 const list = (items: Rule, maxItems: number): Rule => ({ type: 'array', items, maxItems });
 const language = oneOf(...Object.keys(TRANSLATION_LANGUAGE_NAMES));
 const style = { color, opacity: fraction, strokeWidth: number(0.1, 100), fillColor: color, fillOpacity: fraction, clearFill: bool };
 const geometry = { rect, start: point, end: point, points: list(point, 512), text: text(12_000), fontSize: number(3, 200) };
-const attachments: Rule = { type: 'object', properties: { page, rect, clipId: uuid, attachment: integer(1, 3), name: text(200) },
-  additionalProperties: false };
+const imageName = text(200);
+const attachment = integer(1, 3);
+const attachments: Rule = { anyOf: [toolObject({ page, rect, name: imageName }, ['page']),
+  toolObject({ clipId: uuid, name: imageName }, ['clipId']), toolObject({ attachment, name: imageName }, ['attachment'])] };
 
 type Scope = 'read' | 'save' | 'viewer';
-type OperationDefinition = { scope: Scope; description: string; properties: Record<string, Rule>; required: string[] };
-const define = (scope: Scope, description: string, properties: Record<string, Rule> = {}, required: string[] = []): OperationDefinition =>
-  ({ scope, description, properties, required });
+type OperationDefinition = { scope: Scope; description: string; parameters: ToolParameters };
+const define = (scope: Scope, description: string, properties: Record<string, Rule> = {}, required: string[] = [],
+  alternatives?: readonly Rule[]): OperationDefinition =>
+  ({ scope, description, parameters: { ...toolObject(properties, required), ...(alternatives && { anyOf: alternatives }) } });
 
 export const viewerOperations = {
   pdf_page: {
-    text: define('read', 'Read native PDF text, optionally from a normalized region.', { page, rect, offset }, ['page']),
+    text: define('read', 'Read the current PDF text layer, optionally in a normalized region. Use ocr for saved OCR.', { page, rect, offset }, ['page']),
     selection: define('read', 'Read the text selected in this viewer tab when the reader sent the question.'),
     scan_status: define('read', 'Get the current or most recent scan job.'),
-    scan_pages: define('read', 'List PDF pages that already have saved OCR.', { offset }),
-    scan_range: define('save', 'Scan from startPage through endPage. Omit both for the whole PDF.', { startPage: page, endPage: page }),
+    scan_pages: define('read', 'List PDF pages that already have saved OCR. Continue with nextOffset when present.', { offset }),
+    scan_range: define('save', 'Start a background scan of PDF pages. Use only when the reader requests a scan. Omit both bounds for the whole PDF. Returns a pending change, not OCR text.', { startPage: page, endPage: page }),
     cancel_scan: define('save', 'Cancel the specified scan job.', { id: uuid }, ['id']),
     retry_scan: define('save', 'Retry a missing page of a finished scan. Omit page only if the job reports failedPage.', { id: uuid, page }, ['id']),
   },
@@ -62,7 +52,7 @@ export const viewerOperations = {
     list: define('read', 'List book comments, optionally on a referenced PDF page.', { page, offset }),
     get: define('read', 'Read one comment and its existing image IDs.', { id: uuid, offset }, ['id']),
     image: define('read', 'See an existing image attached to a comment.', { id: uuid, imageId: uuid }, ['id', 'imageId']),
-    create: define('save', 'Write a book comment. Specify referencePages and images from PDF pages, existing clips or numbered chat attachments.',
+    create: define('save', 'Write a book comment with body or images. Use referencePages for links. Each image uses exactly one of page (optional rect), clipId, or 1-based chat attachment.',
       { referencePages: list(page, 100), images: list(attachments, 4), body: text(10_000) }),
     update: define('save', 'Edit a comment. Omit fields to keep them. keepImageIds selects existing attachments to retain.',
       { id: uuid, referencePages: list(page, 100), images: list(attachments, 4), keepImageIds: list(uuid, 4), body: text(10_000) }, ['id']),
@@ -93,9 +83,11 @@ export const viewerOperations = {
       { query: text(200), source: oneOf('YES24', 'Open Library') }),
   },
   book_index: {
-    mapping: define('save', 'Set a piecewise printed-to-PDF page mapping. Every row has a printed page and an offset or removed=true.',
-      { mapping: list({ type: 'object', properties: { page, offset: integer(-999_999, 999_999), removed: bool },
-        required: ['page'], additionalProperties: false }, 200) }, ['mapping']),
+    mapping: define('save', 'Replace the printed-to-PDF mapping. Provide ordered breakpoints with a printed page and PDF-minus-printed offset. Use removed=true for pages without a PDF destination.',
+      { mapping: list({ anyOf: [
+        toolObject({ page: printedPage, offset: integer(-999_999, 999_999), removed: { ...bool, enum: [false] } }, ['page', 'offset']),
+        toolObject({ page: printedPage, offset: integer(-999_999, 999_999), removed: { ...bool, enum: [true] } }, ['page', 'removed']),
+      ] }, 200) }, ['mapping']),
   },
   viewer: {
     state: define('read', 'Read the state of the viewer tab that sent the question.'),
@@ -117,13 +109,20 @@ export const viewerOperations = {
       { tool: oneOf('select', 'bookmark', 'highlight', 'text', 'pen', 'rectangle', 'circle', 'line', 'arrow') }, ['tool']),
   },
   pdf_document: {
-    download: define('viewer', 'Download the PDF, a PDF page range or document metadata as Markdown or JSON.',
+    download: define('viewer', 'Download the full PDF or a PDF page range. Markdown and JSON export all document metadata. Page bounds apply only to PDF output.',
       { startPage: page, endPage: page, format: oneOf('pdf', 'markdown', 'json') }),
     copy: define('viewer', 'Copy text to the clipboard. Omit text to copy the current PDF text selection.', { text: text(32_000) }),
-    edit: define('viewer', 'Rotate, replace, insert or delete an actual PDF page. Use page and operation=left/right to rotate 90 degrees. For an image, use its 1-based chat attachment.',
-      { page, operation: oneOf('left', 'right', 'replace', 'delete', 'insert-before', 'insert-after'), attachment: integer(1, 3) }, ['page', 'operation']),
-    set_cover: define('viewer', 'Change the library cover from a chat attachment or a cover returned by book_details.find_cover.',
-      { attachment: integer(1, 3), imageUrl: text(500), source: oneOf('YES24', 'Open Library'), title: text(300) }),
+    edit: define('viewer', 'Change the PDF file. Rotate 90 degrees with left/right. Replace requires a chat attachment. Insert with an attachment or omit it for a blank page.',
+      { page, operation: oneOf('left', 'right', 'replace', 'insert-before', 'insert-after'), attachment }, ['page', 'operation'], [
+        toolObject({ page, operation: oneOf('left', 'right') }, ['page', 'operation']),
+        toolObject({ page, operation: oneOf('replace'), attachment }, ['page', 'operation', 'attachment']),
+        toolObject({ page, operation: oneOf('insert-before', 'insert-after'), attachment }, ['page', 'operation']),
+      ]),
+    set_cover: define('viewer', 'Change the library cover from a numbered chat attachment or pass imageUrl and source returned by book_details.find_cover.',
+      { attachment, imageUrl: text(500), source: oneOf('YES24', 'Open Library'), title: text(300) }, [], [
+        toolObject({ attachment, source: oneOf('YES24', 'Open Library'), title: text(300) }, ['attachment']),
+        toolObject({ imageUrl: text(500), source: oneOf('YES24', 'Open Library'), title: text(300) }, ['imageUrl', 'source']),
+      ]),
     restore_cover: define('viewer', 'Restore the library cover to the rendered first page.'),
   },
 } satisfies Record<string, Record<string, OperationDefinition>>;
@@ -138,31 +137,9 @@ export function viewerOperationDefinition(domain: string, action: string) {
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function check(rule: Rule, value: unknown): boolean {
-  switch (rule.type) {
-    case 'string':
-      return typeof value === 'string' && !value.includes('\0') && value.length <= (rule.maxLength ?? 10_000) &&
-        (!rule.enum || rule.enum.includes(value)) && (!rule.pattern || new RegExp(rule.pattern).test(value));
-    case 'number':
-    case 'integer':
-      return typeof value === 'number' && Number.isFinite(value) && (rule.type !== 'integer' || Number.isSafeInteger(value)) &&
-        value >= (rule.minimum ?? -Infinity) && value <= (rule.maximum ?? Infinity);
-    case 'boolean': return typeof value === 'boolean';
-    case 'array':
-      return Array.isArray(value) && value.length <= (rule.maxItems ?? 100) && !!rule.items && value.every(entry => check(rule.items!, entry));
-    case 'object':
-      return record(value) && validateFields(rule.properties ?? {}, rule.required ?? [], value);
-  }
-}
-
-function validateFields(properties: Record<string, Rule>, required: readonly string[], args: Record<string, unknown>) {
-  return required.every(key => owns(args, key)) &&
-    Object.entries(args).every(([key, value]) => owns(properties, key) && check(properties[key], value));
-}
-
 export function parseViewerOperation(domain: string, action: string, args: unknown): ViewerOperation | null {
   const definition = viewerOperationDefinition(domain, action);
-  return definition && record(args) && validateFields(definition.properties, definition.required, args)
+  return definition && record(args) && matchesToolRule(definition.parameters, args)
     ? { domain: domain as OperationDomain, action, args } : null;
 }
 
