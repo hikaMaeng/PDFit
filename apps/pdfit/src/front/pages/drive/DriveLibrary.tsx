@@ -7,16 +7,14 @@ import {
 import AddToDriveIcon from '@mui/icons-material/AddToDrive';
 import CloudOutlinedIcon from '@mui/icons-material/CloudOutlined';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
-import PictureAsPdfOutlinedIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
 import type { DriveAccount } from '@pdfit/pdfit/common/protocol/free-drive';
-import { freeDriveFolderModel, freeDriveLibrary } from '@pdfit/pdfit/front/model/freeDriveModel';
+import { freeDriveFolderHref as folderPath, freeDriveFolderModel, freeDriveLibrary } from '@pdfit/pdfit/front/model/freeDriveModel';
+import FreeDriveFolder from '@pdfit/pdfit/front/pages/FreeDriveFolder';
 import { driveText } from './resource';
 
 const drivePath = '/drive';
-const folderPath = (mountId: string, folderId?: string) => drivePath + '/' + mountId
-  + (folderId ? '?' + new URLSearchParams({ folder: folderId }).toString() : '');
 
 function useLibrary() {
   const { events } = freeDriveLibrary;
@@ -173,36 +171,12 @@ export function DriveMountedFolder() {
   const { mountId = '' } = useParams<{ mountId: string }>();
   const [search] = useSearchParams();
   const folderId = search.get('folder');
-  const query = folderId ? '?' + new URLSearchParams({ folder: folderId }).toString() : '';
-  const listing = useFolder('/mounts/' + encodeURIComponent(mountId) + '/folders' + query);
-  const { language, t } = usePdfitI18n();
-  const page = listing.page;
+  const { language } = usePdfitI18n();
   const { state } = useLibrary();
   const mount = state?.mounts.find((item) => item.id === mountId);
-  return <Stack spacing={2} sx={{ p: { xs: 1, sm: 2 }, maxWidth: 960 }}>
-    <Typography variant="h5" component="h1">{page?.name ?? mount?.name ?? 'Google Drive'}</Typography>
-    <Stack direction="row" gap={1}>
-      {folderId && <Button component={Link} to={folderPath(mountId, page?.parentId ?? undefined)}>{t('backToList')}</Button>}
-      <Button onClick={() => void listing.load()} disabled={listing.loading}>{t('refreshFolders')}</Button>
-      {listing.error === 409 && <Button component={Link} to={drivePath}>{driveText(language, 'connect')}</Button>}
-    </Stack>
-    <DriveError status={listing.error} />
-    {listing.loading && <Typography role="status">{t('loading')}</Typography>}
-    {page?.entries.length === 0 && <Typography>{driveText(language, 'empty')}</Typography>}
-    {Boolean(page?.entries.length) && <List dense disablePadding>
-      {page?.entries.map((file) => (
-        <ListItem key={file.id} disablePadding>
-          {file.kind === 'folder'
-            ? <ListItemButton component={Link} to={folderPath(mountId, file.id)}>
-              <ListItemIcon><FolderOpenOutlinedIcon /></ListItemIcon><ListItemText primary={file.name} />
-            </ListItemButton>
-            : <ListItemButton component="a" target="_blank" rel="noopener"
-              href={'/viewer/drive/' + mountId + '/' + file.id + '?' + new URLSearchParams({ name: file.name, ...(folderId ? { folder: folderId } : {}) })}>
-              <ListItemIcon><PictureAsPdfOutlinedIcon /></ListItemIcon><ListItemText primary={file.name} />
-            </ListItemButton>}
-        </ListItem>
-      ))}
-    </List>}
-    {page?.nextPageToken && <Box><Button disabled={listing.loading} onClick={() => void listing.load(true)}>{driveText(language, 'more')}</Button></Box>}
-  </Stack>;
+  return <FreeDriveFolder key={JSON.stringify([mountId, folderId])} mountId={mountId} folderId={folderId}
+    mountName={mount?.name ?? 'Google Drive'} renderError={(status) => <>
+      <DriveError status={status} />
+      {(status === 409 || status === 401) && <Button component={Link} to={drivePath}>{driveText(language, 'connect')}</Button>}
+    </>} />;
 }

@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useId, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
-import { Alert, Box, Button, CircularProgress, IconButton, Snackbar, Tooltip, Typography, useMediaQuery } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import FolderOpenIcon from '@mui/icons-material/FolderOpen';
+import { Alert, Box, Button, CircularProgress, Snackbar, useMediaQuery } from '@mui/material';
 import AddToDriveOutlinedIcon from '@mui/icons-material/AddToDriveOutlined';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
@@ -24,6 +22,7 @@ import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import PageOcrDialog from '../components/PageOcrDialog.js';
 import { PageTranslationButton, PageTranslationDialog } from '../components/page-translation/index.js';
 import { PageOcrToolbarButton, ViewerDocumentActions, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
+import ViewerDocumentHeader from '../components/ViewerToolbar/ViewerDocumentHeader.js';
 import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageTranslationModel } from '../model/page-translation/index.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, parseTranslationChange } from '../../common/protocol/page-translation/index.js';
@@ -545,41 +544,12 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   return <ViewerBookSearchContext.Provider value={bookSearch}>
     <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, minHeight: 0, overflow: 'hidden' }}>
 
-      {/* 상단 헤더 */}
-      <Box
-        component="header"
-        sx={{
-          display: 'flex', alignItems: 'center', gap: 1.5,
-          px: 2, py: 1,
-          bgcolor: 'background.paper',
-          borderBottom: '1px solid', borderColor: 'divider',
-          flexShrink: 0,
-        }}
-      >
-          <Tooltip title={t('backToList')} arrow>
-            <IconButton size="small" onClick={returnToFolder}>
-              <ArrowBackIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-
-          <FolderOpenIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
-          <Typography
-            variant="caption" color="text.secondary" translate="no"
-            sx={{ cursor: 'pointer', '&:hover': { color: 'primary.main' } }}
-            onClick={returnToFolder}
-          >
-            {folderName}
-          </Typography>
-          <Typography variant="caption" color="text.disabled">/</Typography>
-          <Typography variant="body2" fontWeight={600} noWrap translate="no" sx={{ minWidth: 0, maxWidth: { xs: '34vw', md: '42vw' } }}>
-            {fileName}
-          </Typography>
-          {viewerTags.length > 0 ? (
+      <ViewerDocumentHeader folder={folderName} filename={fileName} onBack={returnToFolder}
+        tags={viewerTags.length > 0 ? (
             <Box data-testid="viewer-header-tags" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0, maxWidth: { xs: '32vw', md: '38vw' }, overflow: 'hidden' }}>
               {viewerTags.map((tag) => <TagChip key={tag} tag={tag} color={viewerTagColors[tag]} compact plain />)}
             </Box>
-          ) : null}
-          <Box sx={{ flex: 1 }} />
+          ) : null}>
           {sample && driveFileId && (
             <Button
               data-testid="viewer-add-sample-to-library"
@@ -613,7 +583,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
               {ui("파일 정보")}</Button>
           ) : null}
           {loadSource && <ViewerLoadSourceIcon model={loadSource} />}
-      </Box>
+      </ViewerDocumentHeader>
 
       {(pendingUpload || !stateLoaded) && <ViewerToolbarFrame>{documentActions()}{localOcr && pageOcrAction()}</ViewerToolbarFrame>}
 

@@ -5,15 +5,21 @@ import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import {
-  FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_PATH, driveIdPattern, parseDriveAccess, parseDriveClaim, parseDriveMountInput,
+  FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_PATH, driveIdPattern, freeDriveMountedFolders, parseDriveAccess, parseDriveClaim, parseDriveMountInput,
   parseDrivePairing, secretPattern, uuidPattern, type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
 import { parsePdfitByteRange } from '../routes/remoteFolders.js';
-import { createFreeDriveStore, type Grant } from './store.js';
-import { createFreeDriveClient, DriveRouteError, parseFolderReference } from './drive.js';
+import { createFreeDriveStore, type Grant, type MountedFolder } from './store.js';
+import { createFreeDriveClient, DriveRouteError, parseFolderReference, type IndexedDriveEntry } from './drive.js';
 
 const cookieName = 'pdfit_drive_browser';
 const ownerDigest = (cookie: string) => createHash('sha256').update(cookie).digest('base64url');
+
+function sameEntry(previous: IndexedDriveEntry | undefined, entry: IndexedDriveEntry) {
+  return previous?.name === entry.name && previous.kind === entry.kind && previous.parentId === entry.parentId &&
+    (previous.size ?? null) === (entry.size ?? null) && (previous.modifiedAt ?? null) === (entry.modifiedAt ?? null) &&
+    (!entry.resourceKey || previous.resourceKey === entry.resourceKey);
+}
 
 export async function createPdfitFreeDriveRouter(pool: Pool, origin: string, send = fetch): Promise<ReturnType<typeof Router>> {
   const bridgeOrigin = new URL(origin);
@@ -113,12 +119,8 @@ export async function createPdfitFreeDriveRouter(pool: Pool, origin: string, sen
     return value;
   }
 
-  async function driveForMount(owner: string, mountId: string) {
-    const mount = await store.mount(owner, id(mountId));
-    if (!mount) throw new DriveRouteError(404);
-    const root = { id: mount.folder_id, resourceKey: mount.resource_key };
-    const drive = createFreeDriveClient(await access(mount), send, root);
-    return { drive, root };
+  async function driveForMount(mount: MountedFolder) {
+    return createFreeDriveClient(await access(mount), send, { id: mount.folder_id, resourceKey: mount.resource_key });
   }
 
   router.get('/', handler(async (_req, res, owner) => {
@@ -185,10 +187,10 @@ export async function createPdfitFreeDriveRouter(pool: Pool, origin: string, sen
     try { input = parseDriveMountInput(req.body); } catch { throw new DriveRouteError(400); }
     const ref = input.folder.length <= 2048 ? parseFolderReference(input.folder.trim()) : null;
     if (!ref) throw new DriveRouteError(400);
-    const grant = await store.account(owner, input.accountId);
-    if (!grant) throw new DriveRouteError(404);
-    const folder = await createFreeDriveClient(await access(grant), send, ref).getFolder(ref.id);
-    await store.attach(owner, input.accountId, { id: folder.id, name: folder.name, resourceKey: folder.resourceKey ?? ref.resourceKey });
+    await store.attach(owner, input.accountId, ref, async (mount) => {
+      const drive = await driveForMount(mount);
+      return drive.scan(ref.id, ref.id, true);
+    });
     res.status(204).end();
   }));
 
@@ -197,44 +199,111 @@ export async function createPdfitFreeDriveRouter(pool: Pool, origin: string, sen
     res.status(204).end();
   }));
 
-  router.get('/mounts/:id/folders', handler(async (req, res, owner) => {
+  const mountedFolders = handler(async (req, res, owner) => {
     const folder = req.query.folder;
     if (folder !== undefined && (typeof folder !== 'string' || !driveIdPattern.test(folder))) throw new DriveRouteError(404);
-    const { drive, root } = await driveForMount(owner, req.params.id);
-    const listing: DriveFolderPage = await drive.contents(root.id, folder, pageToken(req));
+    const mountId = id(req.params.id);
+    const mount = await store.mount(owner, mountId);
+    if (!mount) throw new DriveRouteError(404);
+    const folderId = folder ?? mount.folder_id;
+    const manual = req.method === freeDriveMountedFolders.syncMethod;
+    const cached = await store.folderPage(owner, mountId, folderId);
+    if (cached && !manual && mount.indexed) { res.json(cached); return; }
+
+    const cachedPath = await store.entryPath(owner, mountId, folderId);
+    const knownKeys = new Map(cachedPath.flatMap(({ id, resourceKey }) => resourceKey ? [[id, resourceKey]] : []));
+    const exists = await store.updateCatalog(owner, mountId, async (current, index) => {
+      const root = current.folder_id;
+      if (!current.indexed) {
+        const drive = await driveForMount(current);
+        await index.save(await drive.scan(root, root, true), root);
+        if (folderId === root || await index.entry(folderId)) return true;
+      } else if (!manual && (await index.entry(folderId))?.loaded) {
+        return true;
+      }
+      const drive = await driveForMount(current);
+      try {
+        await index.save(await drive.scan(root, folderId, manual, knownKeys), manual ? folderId : undefined);
+        return true;
+      } catch (error) {
+        if (!(error instanceof DriveRouteError) || error.status !== 404) throw error;
+        await index.forget(folderId, true);
+        return false;
+      }
+    });
+    const listing: DriveFolderPage | undefined = exists ? await store.folderPage(owner, mountId, folderId) : undefined;
+    if (!listing) throw new DriveRouteError(404);
     res.json(listing);
-  }));
+  });
+  router.get(freeDriveMountedFolders.path, mountedFolders);
+  router.post(freeDriveMountedFolders.path, mountedFolders);
 
   const pdf = handler(async (req, res, owner) => {
-    const { drive, root } = await driveForMount(owner, req.params.id);
-    const file = await drive.pdf(root.id, req.params.fileId);
-    const size = Number(file.size);
-    if (!Number.isSafeInteger(size) || size < 0) throw new DriveRouteError(502);
+    const mountId = id(req.params.id);
+    const fileId = req.params.fileId;
+    if (!driveIdPattern.test(fileId)) throw new DriveRouteError(404);
+    const mount = await store.mount(owner, mountId);
+    if (!mount) throw new DriveRouteError(404);
+    const drive = await driveForMount(mount);
+    async function checkFile() {
+      const cache = await store.entryPath(owner, mountId, fileId);
+      const cachedFile = cache.find(({ id }) => id === fileId);
+      const knownKeys = new Map(cache.flatMap(({ id, resourceKey }) => resourceKey ? [[id, resourceKey]] : []));
+      const checked = await drive.pdf(mount.folder_id, fileId, knownKeys).catch(async (error: unknown) => {
+        if (error instanceof DriveRouteError && error.status === 404 && cachedFile?.kind === 'pdf') {
+          await store.updateCatalog(owner, mountId, async (_current, index) => {
+            if (sameEntry(await index.entry(fileId), cachedFile)) await index.forget(fileId, false);
+          });
+        }
+        throw error;
+      });
+      const byId = new Map(cache.map((entry) => [entry.id, entry]));
+      if (checked.path.some((entry) => !sameEntry(byId.get(entry.id), entry))) {
+        await store.updateCatalog(owner, mountId, async (_current, index) => {
+          // A manual sync may have committed while Drive was checking the file.
+          const current = await index.entry(fileId);
+          if (cachedFile ? sameEntry(current, cachedFile) : !current) await index.save(checked.path);
+        });
+      }
+      return checked.entry;
+    }
+    const file = await checkFile();
+    const size = file.size!;
     const header = req.get('range');
     const range = header ? parsePdfitByteRange(header, size) : null;
-    res.type('application/pdf').setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Accept-Ranges', 'bytes');
     if (header && !range) { res.status(416).setHeader('Content-Range', 'bytes */' + size).end(); return; }
     const expectedRange = range ? `bytes ${range.start}-${range.end}/${size}` : null;
     const expectedLength = range ? range.end - range.start + 1 : size;
-    if (req.method === 'HEAD') {
+    const sendPdfHeaders = () => {
+      if (req.query.download === '1') res.attachment(file.name);
+      res.type('application/pdf').status(range ? 206 : 200).setHeader('Content-Length', expectedLength);
       if (expectedRange) res.setHeader('Content-Range', expectedRange);
-      res.status(range ? 206 : 200).setHeader('Content-Length', expectedLength).end();
+    };
+    if (req.method === 'HEAD') {
+      sendPdfHeaders();
+      res.end();
       return;
     }
     const controller = new AbortController();
     const abort = () => controller.abort();
     res.once('close', abort);
     try {
-      const reply = await drive.download(file.id, controller.signal, range?.header);
+      const reply = await drive.download(file, controller.signal, range?.header);
       if (!reply.body || reply.status !== (range ? 206 : 200)
-          || (expectedRange && reply.headers.get('content-range') !== expectedRange)) {
+          || (expectedRange && reply.headers.get('content-range') !== expectedRange)
+          || (reply.headers.has('content-length') && Number(reply.headers.get('content-length')) !== expectedLength)) {
         await reply.body?.cancel();
         throw new DriveRouteError(502);
       }
-      if (expectedRange) res.setHeader('Content-Range', expectedRange);
-      res.status(reply.status).setHeader('Content-Length', expectedLength);
+      sendPdfHeaders();
       const stream = Readable.fromWeb(reply.body as import('node:stream/web').ReadableStream<Uint8Array>);
       await pipeline(stream, res);
+    } catch (error) {
+      if (!controller.signal.aborted && !res.headersSent && error instanceof DriveRouteError && [404, 416, 502].includes(error.status)) {
+        await checkFile();
+      }
+      throw error;
     } finally {
       res.off('close', abort);
     }

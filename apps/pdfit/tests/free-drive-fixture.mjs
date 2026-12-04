@@ -1,6 +1,6 @@
 
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
@@ -11,7 +11,7 @@ import { FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/pro
 export const bridgeOrigin = 'https://pdfit-bridge.test';
 const folderMime = 'application/vnd.google-apps.folder';
 
-export async function startFreeDriveFixture(connectionString) {
+export async function startFreeDriveFixture(connectionString, { browser = false } = {}) {
   const schema = 'test_drive_' + randomUUID().replaceAll('-', '');
   const admin = new Pool({ connectionString });
   await admin.query('CREATE SCHEMA ' + schema);
@@ -24,23 +24,36 @@ export async function startFreeDriveFixture(connectionString) {
   const pdf = (id, name, parent) => ({ id, name, mimeType: 'application/pdf', size: String(bytes.length), parents: [parent] });
   const accounts = [
     { subject: 'google-first', email: 'first@example.test', files: [folder('one', 'Shared name'), folder('two', 'Second folder'),
-      folder('deep', 'Nested', 'one', 'team-drive'), pdf('pdfOne', 'Example.pdf', 'deep'), pdf('private', 'Outside.pdf', 'two')] },
+      folder('deep', 'Nested', 'one', 'team-drive'), folder('empty', 'Empty', 'one'),
+      pdf('pdfOne', 'Example.pdf', 'deep'), pdf('private', 'Outside.pdf', 'two')] },
     { subject: 'google-second', email: 'second@example.test', files: [folder('other', 'Shared name'), pdf('pdfOther', 'Different.pdf', 'other')] },
   ];
   const pairings = new Map();
+  const providerCalls = [];
+  let incompleteFolder = null;
+  let removedOnDownload = null;
   let nextAccount = 0;
   function approve(id, account = nextAccount++ % accounts.length) {
     const pairing = pairings.get(id);
     assert.ok(pairing, 'pairing exists');
     pairing.account = account;
   }
-  function addNestedPdf() { accounts[0].files.push(pdf('added', 'Newly added.pdf', 'deep')); }
+  function addNestedPdf() {
+    if (!accounts[0].files.some(({ id }) => id === 'added')) accounts[0].files.push(pdf('added', 'Newly added.pdf', 'deep'));
+  }
+  function addFolder() {
+    accounts[0].files.push(folder('newFolder', 'New folder', 'one'), pdf('newChild', 'New child.pdf', 'newFolder'));
+  }
+  function movePdfOutside() {
+    accounts[0].files.find(({ id }) => id === 'pdfOne').parents = ['two'];
+  }
 
   async function provider(input, init = {}) {
     const url = new URL(input);
     const authorization = new Headers(init.headers).get('authorization');
     if (url.origin === bridgeOrigin) {
       const path = url.pathname.slice(FREE_DRIVE_BRIDGE_PATH.length);
+      providerCalls.push(['bridge', path]);
       if (path === '/pairings') {
         const id = randomUUID();
         pairings.set(id, { authorization, account: null });
@@ -64,15 +77,27 @@ export async function startFreeDriveFixture(connectionString) {
     if (!fileId) {
       const filter = url.searchParams.get('q');
       const parent = filter.match(/'([\w-]+)' in parents/)?.[1];
+      const token = url.searchParams.get('pageToken');
+      providerCalls.push(['list', parent ?? '', token]);
       if (parent === 'deep') {
         assert.equal(url.searchParams.get('corpora'), 'drive');
         assert.equal(url.searchParams.get('driveId'), 'team-drive');
       }
-      return Response.json({ files: parent ? account.files.filter((file) => file.parents[0] === parent) : account.files.filter((file) => file.mimeType === folderMime) });
+      const items = parent ? account.files.filter((file) => file.parents[0] === parent) : account.files.filter((file) => file.mimeType === folderMime);
+      return Response.json({
+        files: token ? items.slice(1) : items.slice(0, 1),
+        nextPageToken: !token && items.length > 1 ? 'next-page' : undefined,
+        incompleteSearch: parent === incompleteFolder,
+      });
     }
+    providerCalls.push([url.searchParams.get('alt') === 'media' ? 'media' : 'metadata', fileId]);
     const file = account.files.find((candidate) => candidate.id === fileId);
     if (!file) return new Response(null, { status: 404 });
     if (url.searchParams.get('alt') !== 'media') return Response.json(file);
+    if (removedOnDownload === fileId) {
+      account.files = account.files.filter(({ id }) => id !== fileId);
+      return new Response(null, { status: 404 });
+    }
     const range = new Headers(init.headers).get('range');
     if (!range) return new Response(bytes);
     const [, first, last] = /^bytes=(\d+)-(\d+)$/.exec(range);
@@ -82,13 +107,41 @@ export async function startFreeDriveFixture(connectionString) {
   }
 
   const router = await createPdfitFreeDriveRouter(pool, bridgeOrigin, provider);
+  async function seedLegacyMount(secret) {
+    const owner = createHash('sha256').update(secret).digest('base64url');
+    const accountId = randomUUID();
+    const grantId = randomUUID();
+    const mountId = randomUUID();
+    const authorization = 'Bearer ' + randomBytes(32).toString('base64url');
+    pairings.set(grantId, { authorization, account: 0 });
+    const { subject, email } = accounts[0];
+    await pool.query(`INSERT INTO free_drive_accounts (owner,id,subject,email,grant_id,request_secret)
+      VALUES ($1,$2,$3,$4,$5,$6)`, [owner, accountId, subject, email, grantId, authorization.slice(7)]);
+    await pool.query(`INSERT INTO free_drive_mounts (owner,id,account_id,folder_id,name)
+      VALUES ($1,$2,$3,'one','Shared name')`, [owner, mountId, accountId]);
+    return mountId;
+  }
+  const browserSecret = browser ? randomBytes(32).toString('base64url') : '';
+  const browserMount = browser ? await seedLegacyMount(browserSecret) : '';
   const app = createPdfitServer({
     staticDir: fileURLToPath(new URL('../dist/', import.meta.url)),
     viewerBasePath: '/viewer', viewerIndexFile: 'viewer/index.html', commonRouters: [],
     extraRouters: [{ path: FREE_DRIVE_PATH, router }], logLabel: 'free-drive-fixture',
     configureApp(app) {
+      if (browser) {
+        app.get('/test/library', (_req, res) => {
+          res.cookie('pdfit_drive_browser', browserSecret, { httpOnly: true, sameSite: 'strict', path: FREE_DRIVE_PATH });
+          res.redirect('/drive/' + browserMount);
+        });
+        app.get('/test/source', (_req, res) => res.type('html').send(
+          '<title>Drive fixture source</title><form method="post"><button>Add new PDF to fixture Drive</button></form>'));
+        app.post('/test/source', (_req, res) => {
+          addNestedPdf();
+          res.redirect(303, '/drive/' + browserMount + '?folder=deep');
+        });
+      }
       app.post('/test/authorize/:id', (req, res) => { approve(req.params.id); res.status(204).end(); });
-      app.get('/api/folders', (_req, res) => { res.json([{ name: 'Local books', fileCount: 0, isRoot: true }]); });
+      app.get('/api/folders', (_req, res) => { res.json([{ name: 'Local books', pdfCount: 0, isRoot: true }]); });
       app.get(['/api/favorites', '/api/bookmarks', '/api/tags/summary', '/api/tag-folders'], (_req, res) => { res.json([]); });
       app.get('/api/tags/untagged-count', (_req, res) => { res.json({ count: 0 }); });
       app.get('/api/events', (_req, res) => { res.type('text/event-stream').flushHeaders(); });
@@ -96,7 +149,9 @@ export async function startFreeDriveFixture(connectionString) {
   });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { port: server.address().port, bytes, approve, addNestedPdf,
+  return { port: server.address().port, bytes, approve, addNestedPdf, addFolder, movePdfOutside, seedLegacyMount, providerCalls,
+    setIncompleteFolder(folderId) { incompleteFolder = folderId; },
+    removeOnDownload(fileId) { removedOnDownload = fileId; },
     close: async () => {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
@@ -108,7 +163,7 @@ export async function startFreeDriveFixture(connectionString) {
 }
 
 if (process.argv.includes('--serve')) {
-  const fixture = await startFreeDriveFixture(process.env.FREE_DRIVE_TEST_DATABASE_URL);
+  const fixture = await startFreeDriveFixture(process.env.FREE_DRIVE_TEST_DATABASE_URL, { browser: true });
   console.log('free-drive-fixture http://127.0.0.1:' + fixture.port);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void fixture.close());
 }

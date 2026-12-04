@@ -3,14 +3,13 @@ import { compareUnicode } from '../../shared/unicodeOrder.js';
 import { libraryFolderLabel, normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
 import FolderDestinationPicker from '../components/FolderDestinationPicker';
 import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
-import { Link, useParams, useNavigate } from 'react-router-dom';
-import { Box, Typography, IconButton, Tooltip, Button, CircularProgress, Alert, LinearProgress, Dialog, DialogTitle, DialogContent, DialogActions, ToggleButton, ToggleButtonGroup, TextField, useTheme, InputAdornment, List, ListItem, ListItemButton, ListItemIcon, ListItemText } from '@mui/material';
+import { useParams, useNavigate } from 'react-router-dom';
+import { Box, Typography, IconButton, Button, CircularProgress, Alert, LinearProgress, Dialog, DialogTitle, DialogContent, DialogActions, TextField, useTheme, InputAdornment } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
-import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -18,8 +17,6 @@ import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import ClearIcon from '@mui/icons-material/Clear';
 import SearchIcon from '@mui/icons-material/Search';
 import FindInPageOutlinedIcon from '@mui/icons-material/FindInPageOutlined';
-import ViewListIcon from '@mui/icons-material/ViewList';
-import GridViewIcon from '@mui/icons-material/GridView';
 import { foldersApi, FolderInfo, type PdfInfo } from '../api/folders';
 import { prepareDroppedPdfFile } from '../upload/resumableUpload';
 import { tagsApi } from '../api/tags';
@@ -27,6 +24,7 @@ import LibraryBookItem from '../components/LibraryBookItem.js';
 import LibraryBookCollection, { libraryRowKeys } from '../components/LibraryBookCollection.js';
 import PdfListHeader from '../components/PdfListHeader';
 import LibraryFixedControls from '../components/LibraryFixedControls';
+import { LibraryFolderTitle, LibrarySubfolders, LibraryViewToggle } from '../components/LibraryFolderControls.js';
 import BookMetadataDialog, { type BookMetadataTarget } from '../components/BookMetadataDialog';
 import { queueAutomaticCoverLookup } from '../api/bookMetadata';
 import { fileIdentity, folderLibraryModel } from '../model/folderLibraryModel';
@@ -521,13 +519,8 @@ function FolderPage({ folderName: requestedFolderName }: {
     {/* 폴더 헤더 */}
     <Box sx={{ px: 1, py: 0, mb: 0.5 }}>
     <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
-    <Box data-testid="folder-title-row" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-    <FolderOpenIcon sx={{ fontSize: 32, color: 'primary.main' }}/>
-    <Box data-testid="folder-title-summary" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-    {parent && <Button component={Link} to={`/folder/${encodeURIComponent(parent)}`} size="small" translate="no">{parent}</Button>}
-    <Typography variant="h5" fontWeight={700} translate="no">{parent ? libraryFolderLabel(folderName) : folderName}</Typography>
-    </Box>
-    </Box>
+    <LibraryFolderTitle name={parent ? libraryFolderLabel(folderName) : folderName}
+      parent={parent ? { name: parent, href: `/folder/${encodeURIComponent(parent)}` } : undefined} />
         {searchOpen ? <TextField autoFocus onKeyDown={(event) => {
                 if (event.key === 'Escape') {
                     setPdfSearch('');
@@ -557,19 +550,10 @@ function FolderPage({ folderName: requestedFolderName }: {
     <LibraryFixedControls>
         {files.length > 0 && (<Box data-testid="folder-list-toolbar" role="toolbar" aria-label={t('bookList')} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5, mt: 2, px: 0.5, py: 0.5, minHeight: 44, borderTop: '1px solid', borderBottom: '1px solid', borderColor: 'divider', }}>
         <Typography data-testid="folder-document-count" variant="body2" color="text.secondary" sx={{ mx: 0.75, whiteSpace: 'nowrap' }}>{t('pdfCount', { count: files.length })}</Typography>
-        <ToggleButtonGroup exclusive size="small" value={libraryView} onChange={(_, value: 'list' | 'covers' | null) => {
-                if (!value)
-                    return;
+        <LibraryViewToggle view={libraryView} onChange={(value) => {
                 setLibraryView(value);
                 window.localStorage.setItem('pdfit.library.view', value);
-            }} aria-label={libraryView === 'list' ? t('listView') : t('coverView')} sx={{ ml: 1.5, p: 0.25, flexShrink: 0, borderRadius: 1.25, bgcolor: 'action.hover', '& .MuiToggleButton-root': { px: 1, border: 0, borderRadius: 1, color: 'text.secondary' }, '& .Mui-selected': { bgcolor: 'rgba(148, 163, 184, 0.18)', color: 'text.primary' }, }}>
-        <ToggleButton value="list" aria-label={t('listView')}>
-        <Tooltip title={t('listView')} arrow><Box component="span" sx={{ display: 'flex' }}><ViewListIcon fontSize="small"/></Box></Tooltip>
-        </ToggleButton>
-        <ToggleButton value="covers" aria-label={t('coverView')}>
-        <Tooltip title={t('coverView')} arrow><Box component="span" sx={{ display: 'flex' }}><GridViewIcon fontSize="small"/></Box></Tooltip>
-        </ToggleButton>
-        </ToggleButtonGroup>
+            }} />
         </Box>)}
     {uploading && (<Box sx={{ mt: 2 }}>
     <LinearProgress variant="determinate" value={uploadProgress}/>
@@ -580,15 +564,9 @@ function FolderPage({ folderName: requestedFolderName }: {
     {files.length > 0 && visibleFiles.length > 0 && libraryView === 'list' && <PdfListHeader />}
     </LibraryFixedControls>
     {(loadError ?? error) && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{loadError ?? error}</Alert>}
-    {subfolders.length > 0 && <List dense aria-label={t('folders')} sx={{ mb: 2 }}>
-      {subfolders.map((folder) => <ListItem key={folder.name} disablePadding>
-        <ListItemButton component={Link} to={`/folder/${encodeURIComponent(folder.name)}`}>
-          <ListItemIcon><FolderOpenIcon fontSize="small" /></ListItemIcon>
-          <ListItemText primary={libraryFolderLabel(folder.name)} primaryTypographyProps={{ translate: 'no' }} />
-          <Typography variant="caption" color="text.secondary">{t('pdfCount', { count: folder.pdfCount })}</Typography>
-        </ListItemButton>
-      </ListItem>)}
-    </List>}
+    <LibrarySubfolders folders={subfolders.map((folder) => ({
+      name: libraryFolderLabel(folder.name), href: `/folder/${encodeURIComponent(folder.name)}`, count: folder.pdfCount,
+    }))} />
     {/* PDF 목록 */}
     <Box>
         {files.length === 0 ? (subfolders.length ? null : <Box sx={{ py: 6, textAlign: 'center' }}>

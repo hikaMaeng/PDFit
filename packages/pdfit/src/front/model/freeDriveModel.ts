@@ -1,10 +1,12 @@
 
 import {
-  FREE_DRIVE_PATH, parseDriveFolderPage, parseDrivePairing, parseDriveState, uuidPattern,
+  FREE_DRIVE_PATH, freeDriveMountedFolders, parseDriveFolderPage, parseDrivePairing, parseDriveState, uuidPattern,
   type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
 
 const pendingKey = 'pdfit.free-drive.pending';
+export const freeDriveFolderHref = (mountId: string, folderId?: string | null) => '/drive/' + encodeURIComponent(mountId)
+  + (folderId ? '?' + new URLSearchParams({ folder: folderId }) : '');
 const listeners = () => {
   const handlers = new Set<() => void>();
   let version = 0;
@@ -157,7 +159,7 @@ class DriveFolderModel {
 
   constructor(readonly path: string) {}
 
-  async load(append = false) {
+  async load(append = false, method: string = freeDriveMountedFolders.method) {
     if (this.loading || (append && !this.page?.nextPageToken)) return;
     this.loading = true;
     this.error = null;
@@ -165,16 +167,21 @@ class DriveFolderModel {
     try {
       const url = new URL(this.path, 'https://pdfit.invalid');
       if (append && this.page?.nextPageToken) url.searchParams.set('pageToken', this.page.nextPageToken);
-      const page = parseDriveFolderPage(await (await request(url.pathname + url.search)).json());
+      const page = parseDriveFolderPage(await (await request(url.pathname + url.search, { method })).json());
       if (append && this.page) page.entries.unshift(...this.page.entries);
       this.page = page;
+      if (method === freeDriveMountedFolders.syncMethod) void freeDriveLibrary.load();
     } catch (error) {
       this.error = typeof error === 'number' ? error : 503;
-      if (!append) this.page = null;
+      if (this.error === 404) this.page = null;
     } finally {
       this.loading = false;
       this.events.changed();
     }
+  }
+
+  sync() {
+    return this.load(false, freeDriveMountedFolders.syncMethod);
   }
 }
 

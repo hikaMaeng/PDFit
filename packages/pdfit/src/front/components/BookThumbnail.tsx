@@ -21,6 +21,7 @@ export type BookThumbnailProps = {
   serverCover?: boolean;
   driveFileId?: string;
   modifiedAt?: string;
+  previewDisabled?: boolean;
   onCoverVisible?: (driveFileId: string) => void;
 };
 
@@ -33,8 +34,8 @@ export default function BookThumbnail({ book, pending, compact = false }: { book
   const { folder, filename, url, thumbnailUrl, driveFileId, modifiedAt, onCoverVisible } = book;
   useSyncExternalStore(subscribeCovers, () => localServerCover ? coverStateKey(folder, filename) : '', () => '');
   useEffect(() => { if (localServerCover) ensureCoverOverrides(); }, [localServerCover]);
-  if (pending) {
-    return <Box data-testid="pending-cover-placeholder" sx={compact ? COMPACT_THUMBNAIL_SX : THUMBNAIL_SX}>
+  if (pending || book.previewDisabled) {
+    return <Box data-testid={pending ? 'pending-cover-placeholder' : undefined} sx={compact ? COMPACT_THUMBNAIL_SX : THUMBNAIL_SX}>
       <PictureAsPdfIcon color="disabled" sx={{ fontSize: compact ? 22 : 48 }} />
     </Box>;
   }

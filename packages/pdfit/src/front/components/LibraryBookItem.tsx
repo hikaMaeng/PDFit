@@ -14,6 +14,7 @@ export type LibraryBookProps = BookThumbnailProps & Partial<BookClipCount> & {
   tagColors: Record<string, string>;
   tagIcons: Record<string, TagIconName | undefined>;
   hideFileActions?: boolean;
+  readOnlySource?: { url: string; viewerHref: string };
   autoTagging?: boolean;
   autoTagPhase?: import('../../common/protocol/ai-model/index.js').AiModelProgress;
   autoTagDisabled?: boolean;
@@ -30,15 +31,15 @@ type Props = Omit<LibraryBookProps, 'url' | 'thumbnailUrl'> & { view: LibraryVie
 
 function LibraryBookSurface({ view, coverVersion, ...book }: Props) {
   const { folder, filename, driveFileId, serverCover, modifiedAt, size } = book;
-  const url = foldersApi.fileUrl(folder, filename, driveFileId);
-  let thumbnailUrl = serverCover && !driveFileId
+  const url = book.readOnlySource?.url ?? foldersApi.fileUrl(folder, filename, driveFileId);
+  let thumbnailUrl = book.readOnlySource ? undefined : serverCover && !driveFileId
     ? foldersApi.localThumbnailUrl(folder, filename, modifiedAt, size)
     : foldersApi.thumbnailUrl(driveFileId, serverCover ? modifiedAt : undefined, serverCover ? size : undefined);
   if (thumbnailUrl && driveFileId && coverVersion) {
     thumbnailUrl += `${thumbnailUrl.includes('?') ? '&' : '?'}cover=${coverVersion}`;
   }
   const Item = view === 'list' ? PdfListItem : PdfCoverItem;
-  return <Item {...book} url={url} thumbnailUrl={thumbnailUrl} />;
+  return <Item {...book} url={url} thumbnailUrl={thumbnailUrl} previewDisabled={Boolean(book.readOnlySource)} />;
 }
 
 const MemoizedLibraryBook = memo(LibraryBookSurface, (before, after) => {

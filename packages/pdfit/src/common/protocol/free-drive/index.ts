@@ -15,14 +15,26 @@ export interface DriveAccount { id: string; email: string }
 export interface DriveAccess { accessToken: string; expiresAt: number }
 export interface DriveMount { id: string; accountId: string; name: string }
 export interface DriveLibraryState { accounts: DriveAccount[]; mounts: DriveMount[] }
-export interface DriveEntry { id: string; name: string; kind: 'folder' | 'pdf' }
+export interface DriveEntry {
+  id: string;
+  name: string;
+  kind: 'folder' | 'pdf';
+  size?: number;
+  modifiedAt?: string;
+  pdfCount?: number;
+}
 export interface DriveFolderPage {
   name: string;
   parentId: string | null;
+  parentName?: string;
   entries: DriveEntry[];
   nextPageToken: string | null;
 }
 export interface DriveMountInput { accountId: string; folder: string }
+export const freeDriveMountedFolders = {
+  path: '/mounts/:id/folders', method: 'GET', syncMethod: 'POST',
+  forMount: (id: string) => '/mounts/' + encodeURIComponent(id) + '/folders',
+} as const;
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Drive response');
@@ -82,10 +94,20 @@ export function parseDriveFolderPage(value: unknown): DriveFolderPage {
   const item = object(value);
   return {
     name: string(item.name), parentId: item.parentId === null ? null : string(item.parentId, driveIdPattern),
+    parentName: item.parentName === undefined ? undefined : string(item.parentName),
     entries: array(item.entries, (entry) => {
       const file = object(entry);
       if (file.kind !== 'folder' && file.kind !== 'pdf') throw new Error('Invalid Drive entry type');
-      return { id: string(file.id, driveIdPattern), name: string(file.name), kind: file.kind };
+      if (file.size !== undefined && (typeof file.size !== 'number' || !Number.isSafeInteger(file.size) || file.size < 0)) {
+        throw new Error('Invalid Drive file size');
+      }
+      if (file.pdfCount !== undefined && (typeof file.pdfCount !== 'number' || !Number.isSafeInteger(file.pdfCount) || file.pdfCount < 0)) {
+        throw new Error('Invalid Drive PDF count');
+      }
+      return {
+        id: string(file.id, driveIdPattern), name: string(file.name), kind: file.kind,
+        size: file.size, modifiedAt: file.modifiedAt === undefined ? undefined : string(file.modifiedAt), pdfCount: file.pdfCount,
+      };
     }),
     nextPageToken: item.nextPageToken === null ? null : string(item.nextPageToken),
   };

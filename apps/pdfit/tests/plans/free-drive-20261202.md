@@ -7,7 +7,15 @@ Created 2026-12-02.
 
 - Start a connection from Free without exposing its HTTP service to Google.
 - Register two folders under one account and a folder of the same name under a second account.
-- Browse nested folders, refresh, and open a PDF in the dedicated reader.
+- Check that first registration and first open of an existing mount index all
+  pages. Reopen indexed folders, including an empty folder, without Google or
+  OAuth bridge calls.
+- Add a PDF to the source, verify that normal browsing still shows the saved
+  list, and refresh the selected folder. Verify the next read includes the
+  added PDF. Check that an incomplete response preserves the saved entries and
+  a missing folder lookup lists only that folder.
+- Open a PDF in the shared viewer. Move it outside the registered folder and
+  verify it can no longer open and disappears from the saved list.
 - Deny requests from a different browser or for a file outside the registered folder.
 - Remove a folder and disconnect an account. Verify that the other folders still open.
 
@@ -18,17 +26,21 @@ PostgreSQL database. The integration test creates an isolated schema and uses
 fixtures for Google Drive and the OAuth bridge. Run
 `node --test apps/pdfit/tests/free-drive.test.mjs`.
 
-For browser verification, serve the compiled Free app with
-`node apps/pdfit/tests/free-drive-fixture.mjs --serve`. Work from the URL printed
-by the fixture. When the browser opens the fixture Google sign-in page, the
-test completes it with `POST /test/authorize/:id` on the fixture. The browser then
-polls the same Free API used in production.
+For the isolated Chrome run, serve the compiled Free app with
+`node apps/pdfit/tests/free-drive-fixture.mjs --serve`. Open `/test/library` on
+the printed URL in Google Chrome with Browser Use. This endpoint starts a
+synthetic browser session with a legacy mount. Open **Nested** and find
+**Example.pdf** in the document list. Switch between **List view** and
+**Cover view**. From `/test/source`, select **Add new PDF to fixture Drive** and
+confirm the list still shows one file. Select **Refresh**, then check for
+**Newly added.pdf** and a count of two.
 
 Use the English **Add Drive** link, **Connect Google account** button, account
 regions named by email, and text fields labeled **Drive folder link or ID**.
-On the mounted folder page, use the file's link name and verify the reader
-heading and the rendered page. Download the PDF and compare its bytes with the fixture.
-The integration test checks the HTTP 206 response separately.
+Open the file link. Check the viewer heading, WebGPU status, rendered page
+and **Download document** dialog. Use **Back to list** to return to the same
+folder. Capture the folder and viewer. The integration test checks download
+bytes, the attachment filename and HTTP 206 independently.
 
 ## Hosted test
 

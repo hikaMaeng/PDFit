@@ -37,7 +37,7 @@ export default function PdfListItem(props: LibraryBookProps) {
   const { t } = usePdfitI18n();
   const theme = useTheme();
   const navigate = useNavigate();
-  const { folder, filename, driveFileId, tags, tagColors, tagIcons, onOpenFolder } = props;
+  const { folder, filename, driveFileId, tags, tagColors, tagIcons, onOpenFolder, readOnlySource } = props;
   const book = { folder, filename, driveFileId };
   const pending = isPendingUploadDriveFileId(driveFileId);
   const hasFileActions = !props.hideFileActions && Boolean(props.onMove || props.onDelete);
@@ -55,19 +55,21 @@ export default function PdfListItem(props: LibraryBookProps) {
     </Box>
     <Box sx={{ gridArea: 'name', minWidth: 0 }}>
       <Box data-testid="pdf-filename-line" sx={{ display: 'flex', alignItems: 'center', gap: .5, minWidth: 0 }}>
-        <FavoriteToggle folder={folder} filename={filename} variant="row" disabled={pending} />
-        <Box component="a" href={viewerUrl(book)}
-          title={pending ? t('pdfStillUploading') : filename} aria-disabled={pending || undefined} translate="no" draggable={!pending}
+        {!readOnlySource && <FavoriteToggle folder={folder} filename={filename} variant="row" disabled={pending} />}
+        <Box component="a" href={readOnlySource?.viewerHref ?? viewerUrl(book)}
+          target={readOnlySource ? '_blank' : undefined} rel={readOnlySource ? 'noopener' : undefined}
+          title={pending ? t('pdfStillUploading') : filename} aria-disabled={pending || undefined} translate="no" draggable={!pending && !readOnlySource}
           sx={{ minWidth: 0, color: 'inherit', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             fontFamily: theme.typography.fontFamily, fontWeight: theme.palette.mode === 'light' ? 550 : 400,
             letterSpacing: theme.typography.body2.letterSpacing, cursor: pending ? 'wait' : 'pointer', opacity: pending ? .72 : 1 }}
           onDragStart={(event) => {
-            if (pending) { event.preventDefault(); return; }
+            if (pending || readOnlySource) { event.preventDefault(); return; }
             event.dataTransfer.effectAllowed = 'copyMove';
             event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(book));
           }}
           onClick={(event) => {
             if (pending) { event.preventDefault(); return; }
+            if (readOnlySource) return;
             if (event.button !== 0 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             openViewer(book);
@@ -101,7 +103,7 @@ export default function PdfListItem(props: LibraryBookProps) {
       '& .MuiIconButton-root': { width: 36, height: 36, p: 0 },
     }}>
       {showComments && <BookCommentButton book={book} disabled={pending} />}
-      <BookClipButton book={props} disabled={pending} />
+      {!readOnlySource && <BookClipButton book={props} disabled={pending} />}
       {canReplaceCover && <BookCoverReplaceButton folder={folder} filename={filename} />}
       {hasFileActions && <BookFileButtons book={book} disabled={pending} onMove={props.onMove} onDelete={props.onDelete} />}
     </Box>

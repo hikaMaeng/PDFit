@@ -52,6 +52,10 @@
       "types": "./dist/front/pages/FreeDriveReader.d.ts",
       "default": "./dist/front/pages/FreeDriveReader.js"
     },
+    "./front/pages/FreeDriveFolder": {
+      "types": "./dist/front/pages/FreeDriveFolder.d.ts",
+      "default": "./dist/front/pages/FreeDriveFolder.js"
+    },
     "./front/viewer/openViewer": {
       "types": "./dist/front/viewer/openViewer.d.ts",
       "default": "./dist/front/viewer/openViewer.js"

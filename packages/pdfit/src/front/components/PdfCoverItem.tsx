@@ -36,13 +36,20 @@ export default function PdfCoverItem(props: LibraryBookProps) {
   const navigate = useNavigate();
   // Tag colors are chosen per theme mode; the overlay is always dark, so its tags use the dark palette.
   const pending = isPendingUploadDriveFileId(props.driveFileId);
+  const { readOnlySource } = props;
   const [infoPinned, setInfoPinned] = useState(false);
   const [infoRequested, setInfoRequested] = useState(false);
   const [lastPage, setLastPage] = useState<number | null>(null);
   const openedAt = useSyncExternalStore(subscribeDocumentOpenHistory, () => getDocumentOpenedAt({ folder: props.folder, filename: props.filename, driveFileId: props.driveFileId }), () => null);
   const openedLabel = formatDocumentOpenedDate(openedAt, language);
-  const open = () => { if (!pending) openViewer({ folder: props.folder, filename: props.filename, driveFileId: props.driveFileId }); };
-  const viewerHref = viewerUrl({ folder: props.folder, filename: props.filename, driveFileId: props.driveFileId });
+  const open = () => {
+    if (pending) return;
+    if (readOnlySource) window.open(readOnlySource.viewerHref, '_blank', 'noopener');
+    else openViewer({ folder: props.folder, filename: props.filename, driveFileId: props.driveFileId });
+  };
+  const viewerHref = readOnlySource?.viewerHref ?? viewerUrl({ folder: props.folder, filename: props.filename, driveFileId: props.driveFileId });
+  const viewerTarget = readOnlySource ? { target: '_blank', rel: 'noopener' } : {};
+  const followViewerLink = readOnlySource ? undefined : (event: React.MouseEvent) => { event.preventDefault(); open(); };
   const infoId = useId();
   const canReplaceCover = hasLocalServerCover(props) && !pending && Boolean(props.onManageTags);
   const hasFileActions = !props.hideFileActions && Boolean(props.onMove || props.onDelete);
@@ -54,11 +61,11 @@ export default function PdfCoverItem(props: LibraryBookProps) {
   // not issue one request per card. The separate reading-progress record is never written by the
   // viewer, so it is not used here.
   useEffect(() => {
-    if (!infoRequested || pending) return;
+    if (!infoRequested || pending || readOnlySource) return;
     let cancelled = false;
     viewerStateApi.get(props.folder, props.filename, props.driveFileId).then((state) => { if (!cancelled) setLastPage(typeof state?.page === 'number' ? state.page : null); }).catch(() => { if (!cancelled) setLastPage(null); });
     return () => { cancelled = true; };
-  }, [infoRequested, openedAt, pending, props.driveFileId, props.filename, props.folder]);
+  }, [infoRequested, openedAt, pending, props.driveFileId, props.filename, props.folder, readOnlySource]);
 
   const lastPageLabel = lastPage !== null && (lastPage > 1 || openedAt) ? String(lastPage) : '—';
   const infoLabel = infoPinned ? t('hideCoverInfo') : t('showCoverInfo');
@@ -69,9 +76,9 @@ export default function PdfCoverItem(props: LibraryBookProps) {
     <Box
       data-testid="pdf-cover-media"
       data-info-open={infoPinned ? 'true' : 'false'}
-      draggable={!pending}
+      draggable={!pending && !readOnlySource}
       onDragStart={(event) => {
-        if (pending || event.defaultPrevented || event.target !== event.currentTarget) return;
+        if (pending || readOnlySource || event.defaultPrevented || event.target !== event.currentTarget) return;
         event.dataTransfer.effectAllowed = 'copyMove';
         event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(dragPayload));
       }}
@@ -84,7 +91,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
         '@media (hover: hover)': { '&:hover [data-cover-info]': { opacity: 1, visibility: 'visible' } },
       }}
     >
-      <Box component="a" href={viewerHref} draggable={false} onClick={(event) => { event.preventDefault(); open(); }} sx={{ display: 'block', color: 'inherit', textDecoration: 'none', cursor: pending ? 'wait' : 'pointer', opacity: pending ? .65 : 1 }}>
+      <Box component="a" href={viewerHref} {...viewerTarget} draggable={false} onClick={followViewerLink} sx={{ display: 'block', color: 'inherit', textDecoration: 'none', cursor: pending ? 'wait' : 'pointer', opacity: pending ? .65 : 1 }}>
         <BookThumbnail book={props} pending={pending} />
       </Box>
       {/* Overlay layer: the info panel fills what the title band leaves; both sit on top of the thumbnail. */}
@@ -105,18 +112,20 @@ export default function PdfCoverItem(props: LibraryBookProps) {
                 disabled={pending || Boolean(props.autoTagDisabled)} running={props.autoTagging} modelPhase={props.autoTagPhase} />}
             </Box>
             {props.onEditMetadata ? <span><Button size="small" data-testid="pdf-cover-document-info" disabled={pending} onMouseEnter={() => { if (props.driveFileId && !pending) bookMetadataApi.prefetch(props.driveFileId); }} onFocus={() => { if (props.driveFileId && !pending) bookMetadataApi.prefetch(props.driveFileId); }} onClick={() => props.onEditMetadata?.(props.folder, props.filename)} sx={{ minWidth: 0, p: 0, fontSize: '.75rem', color: 'primary.light', textDecoration: 'underline', textUnderlineOffset: '3px' }}>{t('documentInfo')}</Button></span> : null}
-            <Typography component="time" data-testid="pdf-cover-opened-at" dateTime={openedAt ?? undefined} variant="caption" sx={OVERLAY_TEXT_SX}>{t('openedAt')}: {openedLabel}</Typography>
-            <Typography data-testid="pdf-cover-last-page" variant="caption" sx={OVERLAY_TEXT_SX}>{t('lastPage')}: {lastPageLabel}</Typography>
+            {!readOnlySource && <>
+              <Typography component="time" data-testid="pdf-cover-opened-at" dateTime={openedAt ?? undefined} variant="caption" sx={OVERLAY_TEXT_SX}>{t('openedAt')}: {openedLabel}</Typography>
+              <Typography data-testid="pdf-cover-last-page" variant="caption" sx={OVERLAY_TEXT_SX}>{t('lastPage')}: {lastPageLabel}</Typography>
+            </>}
             <Typography data-testid="pdf-cover-file-size" variant="caption" sx={OVERLAY_TEXT_SX}>{formatBytes(props.size)}</Typography>
           </Box>
         </ThemeProvider>
         <Box data-testid="pdf-cover-title-row" sx={{ flexShrink: 0, minHeight: TITLE_BAND_MIN_HEIGHT, display: 'flex', alignItems: 'center', gap: .5, px: 1, py: '6px', fontSize: '.85rem', lineHeight: 1.35, bgcolor: 'rgba(0,0,0,.62)', color: '#fff', pointerEvents: 'none' }}>
-          <Typography component="a" href={viewerHref} draggable={false} onClick={(event) => { event.preventDefault(); open(); }} title={props.filename} translate="no" sx={{ minWidth: 0, flex: 1, color: '#fff', fontWeight: 700, fontSize: 'inherit', lineHeight: 'inherit', textDecoration: 'none', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere', pointerEvents: 'auto' }}>{props.filename}</Typography>
-          <BookClipButton book={props} disabled={pending} />
+          <Typography component="a" href={viewerHref} {...viewerTarget} draggable={false} onClick={followViewerLink} title={props.filename} translate="no" sx={{ minWidth: 0, flex: 1, color: '#fff', fontWeight: 700, fontSize: 'inherit', lineHeight: 'inherit', textDecoration: 'none', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere', pointerEvents: 'auto' }}>{props.filename}</Typography>
+          {!readOnlySource && <BookClipButton book={props} disabled={pending} />}
         </Box>
       </Box>
-      <FavoriteToggle folder={props.folder} filename={props.filename} variant="card" disabled={pending} />
-      {!pending && <LibraryDragHandle type={DRAG_TYPE} payload={dragPayload}
+      {!readOnlySource && <FavoriteToggle folder={props.folder} filename={props.filename} variant="card" disabled={pending} />}
+      {!pending && !readOnlySource && <LibraryDragHandle type={DRAG_TYPE} payload={dragPayload}
         label={t(RSC.LIBRARY_BOOK_DRAG_LABEL, { name: props.filename })} testId="pdf-cover-drag-handle"
         sx={{ position: 'absolute', top: 6, left: '50%', transform: 'translateX(-50%)', zIndex: 1,
           width: 28, height: 24, borderRadius: '12px', color: '#fff', bgcolor: 'rgba(0,0,0,.55)' }} />}

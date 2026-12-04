@@ -17,22 +17,28 @@ PDFit indexes PDFs in the library root, in top-level folders, and one level belo
 Choose **Add Drive** beside **Create folder**, then select **Connect Google account**.
 Complete Google consent in the new tab and return to PDFit. Browse the account's
 folders or paste a Drive folder link. Repeat for more folders or Google accounts.
-Each registered folder appears in the sidebar with its account. Open a folder to
-browse its subfolders and PDFs. **Refresh folders** reads the current contents
-from Drive.
+PDFit records the folder tree and PDF details in PostgreSQL when you register a
+folder. Folders added before this feature are indexed the first time you open
+them. Each registered folder appears in the sidebar with its account. Browsing
+uses the saved list. Select **Refresh** inside a folder to sync that folder and
+its subfolders. If Drive returns an incomplete list, PDFit keeps the saved list.
 
 The connection belongs to the browser and the PDFit address used during setup.
 Connect again from another browser or after clearing that site's cookies.
 **Remove from PDFit** detaches a folder. **Disconnect account** also detaches its
-folders. Both actions leave the original Drive files intact. The reader opens
-Drive PDFs for reading. Editing, clips, OCR, and library-wide indexing use the
-local library. The reader keeps PDFit's WebGPU requirement. If the browser
-cannot provide WebGPU, use **Download document**.
+folders. Both actions leave the original Drive files intact. Drive folders share
+the library's list and cover layouts. Drive cards use a PDF icon so opening a
+folder does not fetch PDF contents. The regular viewer opens Drive PDFs in
+read-only mode and offers **Download document**. Editing, clips, OCR, and
+library-wide content indexing use the local library.
 
 Free contacts the hosted OAuth bridge at `PDFIT_FREE_DRIVE_BRIDGE_ORIGIN`
-(`https://pdfitdrive.neurondev.net` by default). Free fetches folders and PDFs directly from
-Google. Use Free on a trusted LAN or serve it through HTTPS. If Google revokes
+(`https://pdfitdrive.neurondev.net` by default). When you open or download a PDF,
+Free checks that it still belongs to the registered folder and streams it from
+Google. If the file is missing or has moved outside the folder, Free removes
+that file from the saved list. If Google revokes
 the connection, sign back in with the same account to keep its registered folders.
+Use Free on a trusted LAN or serve it through HTTPS.
 
 [Drive connection test plan](../tests/plans/free-drive-20261202.md)
 
