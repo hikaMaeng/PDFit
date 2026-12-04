@@ -115,8 +115,8 @@ in PostgreSQL. Deleting a bookmark removes both records and its JPEG asset.
 | `npm run build` | Build the shared package and integrated app |
 | `npm run deploy` | Build and recreate the authenticated service used by both local and hosted bindings |
 | `npm run verify:repo` | Check repository and Compose contracts |
-| `npm run verify:pdfit` | Verify the integrated app, APIs, Settings, and viewer artifacts |
-| `npm run verify:pdfit:acceptance` | Run the PDFit acceptance matrix |
+| `npm run verify:pdfit` | Check the Free service and viewer build artifacts |
+| [Chrome Browser Use](docs/08-verification-and-evidence.md#chrome-실증-테스트) | Run live acceptance and regression checks |
 | `npm run test:pdfgpu` | Run the PDFGPU integration check |
 
 Use `npm run deploy` as the Docker entrypoint. The runtime image copies the prebuilt `apps/pdfit/dist` artifact; it does not build the project inside Docker.

@@ -2,12 +2,12 @@
 
 ## 환경
 
-Windows 11, 루트 Docker Compose service, Playwright Chromium. 기본 주소는 http://127.0.0.1:15201이며 테스트는 무료 체험 사용자와 PDF·태그 API를 모의한다.
+Windows 11, 루트 Docker Compose service, Chrome with Browser Use. 기본 주소는 http://127.0.0.1:15201이며 테스트는 무료 체험 사용자와 PDF·태그 API를 모의한다.
 
 ## 절차
 
 1. 공유 패키지와 service를 빌드하고 루트 Compose로 service를 갱신한다.
-2. `node apps/pdfit/tests/viewer-tags-free-tier-browser.mjs`를 실행한다.
+2. Chrome Browser Use 시나리오를 실행한다.
 3. 목록에 이름/열린시간/태그 헤더, 1개 개수 표기가 있고 PDF 아이콘과 수정 문구가 없는지 확인한다.
 4. 기록 없는 문서의 열린시간이 —인지 확인하고, PDF를 새 뷰어 창으로 열어 원래 목록에 실제 열기 시각이 반영되는지 확인한다.
 5. 목록 태그에 삭제 아이콘이 없고 클릭 시 태그 URL과 LNB 선택이 함께 바뀌는지 확인한다.

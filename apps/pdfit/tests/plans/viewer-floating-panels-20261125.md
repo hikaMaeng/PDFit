@@ -1,6 +1,6 @@
 # Viewer floating panels
 
-2026-11-25. Run headless Chromium against the deployed local Free service. Use a
+2026-11-25. Run Chrome with Browser Use against the deployed local Free service. Use a
 synthetic PDF and in-memory API responses so the checks leave the library intact.
 
 1. Open `/viewer/panel-fixture/reader.pdf?engine=legacy`, then repeat with
@@ -16,9 +16,9 @@ synthetic PDF and in-memory API responses so the checks leave the library intact
 4. Resize to a narrow viewport. Verify both panels stay in bounds, move the
    clip list using an emulated touch gesture, then close it. Reload and verify
    both positions are remembered and the clip list starts closed.
-5. Run `apps/pdfit/tests/viewer-fit-stability-browser.mjs` to check PDF.js zoom
+5. Open the test URL in Chrome with Browser Use to check PDF.js zoom
    stability across resize and clip-list opening. Record Docker health,
-   browser errors, screenshots, and Playwright traces.
+   browser errors, screenshotss.
 
 Scope the collapse, expand, move, and Clips buttons to the **PDF annotation
 tools** landmark. Scope **Move clip list** and **Close** to the **Clips**

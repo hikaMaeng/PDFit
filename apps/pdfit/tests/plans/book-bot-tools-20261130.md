@@ -4,9 +4,9 @@
 
 ## 환경
 
-루프백에 바인드한 Free Docker 인스턴스와 별도 데이터 디렉터리를 쓴다. [합성 PDF 생성기](../viewer-scan-browser.mjs)의 `--fixtures` 옵션으로 책을 만든다. Compose 프로젝트 이름은 `pdfit-bot-pages-`로 시작하며 기존 앱과 겹치지 않는 네트워크 이름을 지정한다. `npm run deploy:standalone`으로 시작한 뒤 `/health`와 서재 파일 수를 확인한다.
+루프백에 바인드한 Free Docker 인스턴스와 별도 데이터 디렉터리를 쓴다. `node apps/pdfit/tests/fixtures/scan-library.mjs <books-directory>`로 책을 만든다. Compose 프로젝트 이름은 `pdfit-bot-pages-`로 시작하며 기존 앱과 겹치지 않는 네트워크 이름을 지정한다. `npm run deploy:standalone`으로 시작한 뒤 `/health`와 서재 파일 수를 확인한다.
 
-`PDFIT_TEST_ORIGIN`, `PDFIT_TEST_PROJECT`, `PDFIT_TEST_CONTAINER`, `PDFIT_TEST_OUTPUT`을 설정하고 `node apps/pdfit/tests/book-bot-tools-browser.mjs`를 실행한다. 테스트가 자체 OpenAI 호환 서버를 띄운다. 사전 조건은 합성 서재의 `Scan/Parallel.pdf`와 `Scan/Other.pdf`, 비어 있는 AI 서버 설정이다.
+Chrome의 Browser Use에서 시험 주소를 연다. `Scan/Parallel.pdf`와 `Scan/Other.pdf`를 사용한다. 응답 순서나 오류 문법을 재현하는 항목은 미리 준비한 OpenAI 호환 시험 서버를 **설정**에 연결한다. 문제가 되는 응답을 재현할 서버가 없으면 해당 항목을 미실행으로 기록한다.
 
 ## 확인 항목
 
@@ -30,4 +30,4 @@
 - 뷰어에서 **Bot** 버튼과 같은 이름의 대화상자를 연다. **질문** 입력란과 **질문 보내기** 버튼으로 코멘트를 요청한다. 별도 클릭 없이 해당 PDF 페이지에 코멘트가 한 번 저장되는지 확인한다. 카드에는 **적용됨**이 표시되고 새로고침한 뒤에도 유지돼야 한다.
 - **질문**에 이미지를 붙여넣는다. **이미지 첨부** 대화상자에서 미리보기, **이미지 파일 선택**, 삭제를 검사한다. Esc로 모달을 닫고 이미지 단독 메시지를 보낸다. 모델 요청에는 이미지가 들어가고 공개 대화 이력에는 파일 이름이 남는다.
 
-실행 로그와 브라우저 스크린샷은 `test/<실행일>/` 아래에 보관한다. 기존 검색·스트리밍은 [페이지 선택 회귀 테스트](../book-bot-page-selection.mjs)로 확인한다.
+실행 로그와 브라우저 스크린샷은 `test/<실행일>/` 아래에 보관한다. 기존 검색·스트리밍은 [페이지 선택 시험 계획](book-bot-page-selection-20261127.md)로 확인한다.

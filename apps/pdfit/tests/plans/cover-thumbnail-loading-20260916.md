@@ -7,7 +7,7 @@ Verify that PDF cover cards use a fast provider thumbnail, display immediate loa
 ## Environment
 
 - Windows 11
-- Node.js browser fixture with Playwright Chromium
+- Node.js browser fixture Chrome with Browser Use
 - Production PDFit frontend bundle
 - Docker Compose service deployment
 

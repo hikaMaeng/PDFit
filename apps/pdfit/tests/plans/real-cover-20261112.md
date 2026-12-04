@@ -16,7 +16,7 @@ en에서는 번역 POST가 걸려 있는 동안에도 썸네일이 로드되는�
 
 - 서버: 이미 배포된 Free 컨테이너 `pdfit-pdfit-1`, `http://127.0.0.1:15203`. 이 테스트는 배포·재시작하지 않는다.
 - 대상: 실제 라이브러리 `이북/Three.js로 3D 그래픽만들기.pdf` 한 권(`PDFIT_TEST_FOLDER`, `PDFIT_TEST_FILE`로 바꿀 수 있다). 시작 시점 `GET /api/covers`에 이 파일이 있으면 사용자 상태이므로 시작하지 않는다.
-- 브라우저: 설치된 Chrome headless(`PDFIT_TEST_CHANNEL`, 기본 `chrome`). 이 PC의 Playwright 1.54.2가 찾는 번들 `chromium-1181`이 없다.
+- 브라우저는 Google Chrome의 Browser Use를 사용한다.
 - 표시 이름 번역 POST `/api/settings/translations`는 **기본으로 실제 서버에 보낸다**. `PDFIT_TEST_STUB_TRANSLATIONS=1`일 때만 가로채 원문을 돌려준다(그 실행은 ko 상한 단언을 실패로 본다).
 - 언어: `PDFIT_TEST_LANG`(`ko` 기본, `en`). 앱은 `packages/pdfit/src/front/model/languagePreference.ts`에서 localStorage `pdfit.language`를 먼저, 없으면 `navigator.languages[0]`을 쓴다. 테스트는 둘 다 맞춘다(ko → `ko-KR`, en → `en-US`). 화면 문구 단언은 `packages/pdfit/src/front/i18n/messages.ts`의 해당 언어 값이다.
 - `PDFIT_TEST_TRANSLATION_WAIT_MS`(기본 0): 8단계 뒤 메인 페이지의 끝나지 않은 번역 POST를 최대 이만큼 기다리며 소요 시간을 기록한다. 이 AI 서버는 느린 로컬 추론 모델이라 한 응답이 10~300 s 걸릴 수 있다.
@@ -36,7 +36,7 @@ en에서는 번역 POST가 걸려 있는 동안에도 썸네일이 로드되는�
 | 7 375px | 375×812 모바일 에뮬레이션에서 대화상자가 화면 안, 페이지·후보 목록 가로 넘침 0 | 렌더 좌표 |
 | 8 되돌리기 | DELETE 응답 `removed=true`, 대화상자 닫힘, 카드 주소 = 적용 전 주소(`c` 없음), 바이트 = 적용 전 바이트, `/api/covers`에서 빠짐 | 1단계 바이트, `/api/covers` |
 | 공통 | `pageerror` 0건, 쓰기 요청은 `PUT /api/covers`·`DELETE /api/covers`뿐(번역 POST는 따로 기록) | — |
-| 네트워크 `no_err_insufficient_resources` | 실행 중 모든 요청의 `ERR_INSUFFICIENT_RESOURCES` 0 | Playwright `requestfailed` |
+| 네트워크 `no_err_insufficient_resources` | 실행 중 모든 요청의 `ERR_INSUFFICIENT_RESOURCES` 0 | Chrome 네트워크 기록 |
 | 네트워크 `thumbnails_no_failed_requests` | 썸네일(`/files/*/thumbnail`) 요청 실패 0, HTTP 200·304 외 응답 0. 스크립트가 직접 새로고침·닫는 동안의 ERR_ABORTED만 `abortedDuringOwnTeardown`으로 따로 센다 | `requestfailed`, `requestfinished` |
 | 네트워크 `covers_list_no_failed_requests` | `GET /api/covers` 같은 기준(200 외 응답 0) | 같음 |
 | 번역 `translation_peak_concurrency_per_page_load_le_1` | 페이지 로드마다 동시에 끝나지 않은 번역 POST ≤ 1. 여러 컨텍스트의 합산 최댓값은 `peakAcrossPagesGlobal`로 기록만 한다 | `request` ~ `requestfinished`/`requestfailed`, 새로고침·닫기로 버려진 POST는 그 시점에 끝난 것으로 표시 |
@@ -51,9 +51,9 @@ PDF를 지우거나 옮기거나 올리거나 태그를 바꾸지 않는다.
 ## 절차
 
 1. `docker ps`로 `pdfit-pdfit-1` healthy 확인, `GET /api/covers` 기준 상태 기록.
-2. ko-KR: `PDFIT_TEST_RUN=<YYYYMMDD_HHMM>_unstubbed-ko node apps/pdfit/tests/real-cover-browser.mjs`.
-3. en: `PDFIT_TEST_LANG=en PDFIT_TEST_TRANSLATION_WAIT_MS=330000 PDFIT_TEST_RUN=<YYYYMMDD_HHMM>_unstubbed-en node apps/pdfit/tests/real-cover-browser.mjs`.
-4. (선택) 번역과 무관하게 표지 기능만: `PDFIT_TEST_STUB_TRANSLATIONS=1 PDFIT_TEST_RUN=<run>-stubbed node apps/pdfit/tests/real-cover-browser.mjs`.
+2. ko-KR: the Chrome Browser Use scenario.
+3. en: the Chrome Browser Use scenario.
+4. (선택) 번역과 무관하게 표지 기능만: Chrome Browser Use 시나리오.
 5. 실행 뒤 `GET /api/covers`가 시작과 같은지 확인.
 
 증거: `apps/pdfit/tests/reports/real-cover/<run>/`(`result.json`, 스크린샷). 보고서: `apps/pdfit/tests/reports/real-cover/<YYYYMMDD_HHMM>.md`.

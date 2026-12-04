@@ -12,7 +12,7 @@ left annotation rail remain visible after switching to continuous scroll.
 ## Environment
 
 - Root Compose `service` on `http://127.0.0.1:15201`, authenticated via local-preview.
-- Playwright Chromium and WebKit, 810 × 900 or 810 × 1080 CSS pixels,
+- Chrome with Browser Use, 810 × 900 or 810 × 1080 CSS pixels,
   touch enabled; desktop control at 1280 CSS pixels.
 - Existing folder and tag documents, plus `코어 코틀린.pdf` for loading timing.
 
@@ -20,12 +20,11 @@ left annotation rail remain visible after switching to continuous scroll.
 
 1. Build `@pdfit/pdfit` and `service`; rebuild root Compose `service`, wait for
    healthy status.
-2. Run `node apps/pdfit/tests/tablet-opened-at-browser.mjs` and its `--webkit`
-   variant. Both folder and tag routes must show date above time on tablet;
+2. Open the test URL in Chrome with Browser Use at tablet and desktop widths.
+   Both folder and tag routes must show date above time on tablet;
    desktop must retain one line. Scroll the folder page, reopen the drawer,
    and confirm cover link `href` begins `/viewer/`.
-3. Run `node apps/pdfit/tests/tablet-viewer-loading-browser.mjs --tablet-only`
-   and its `--webkit` variant. Capture HEAD/GET timings, toolbar and first
+3. Open the cover link in Chrome. Capture HEAD/GET timings, toolbar and first
    canvas timing. After continuous-scroll selection and scrolling, the toolbar
    and annotation rail must remain on screen.
 4. Check `git diff --check` and Docker health. Record failures and the exact

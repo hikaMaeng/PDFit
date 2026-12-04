@@ -2,7 +2,7 @@
 
 ## 환경
 
-- 로컬 Docker Compose `service`, Playwright Chromium 및 WebKit 터치 컨텍스트
+- 로컬 Docker Compose `service`, Browser Use로 연결한 Chrome 터치 화면
 - PDF API는 작은 테스트 문서로 대체
 
 ## 절차

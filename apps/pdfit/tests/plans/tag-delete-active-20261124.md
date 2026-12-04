@@ -12,4 +12,4 @@
 | 삭제 뒤 홈의 폴더 목록 조회가 503 응답 | 인덱스 링크는 사용할 수 있다. 홈의 다시 시도 버튼으로 목록을 받은 뒤 라이브러리 링크가 동작한다. |
 | 삭제 API가 500 응답 | 오류가 표시되고 기존 태그 행과 경로가 복구된다. 미분류 배지는 0을 유지한다. |
 
-`PDFIT_TEST_ORIGIN`, `PDFIT_TEST_CHANNEL`, `PDFIT_TEST_ARTIFACT_DIR`를 지정해 `node apps/pdfit/tests/tag-delete-active-browser.mjs`를 실행한다. 태그 행과 카운트는 `lnb-tag-row`, `lnb-folder-tag-row`, `lnb-untagged-count`로 찾고 삭제·홈 링크·다시 시도는 역할과 이름으로 찾는다. DELETE 횟수, 최종 경로, 페이지 및 콘솔 오류, 스크린샷을 남긴다.
+`PDFIT_TEST_ORIGIN`, `PDFIT_TEST_CHANNEL`, `PDFIT_TEST_ARTIFACT_DIR`를 지정해 Chrome Browser Use 시나리오를 실행한다. 태그 행과 카운트는 `lnb-tag-row`, `lnb-folder-tag-row`, `lnb-untagged-count`로 찾고 삭제·홈 링크·다시 시도는 역할과 이름으로 찾는다. DELETE 횟수, 최종 경로, 페이지 및 콘솔 오류, 스크린샷을 남긴다.

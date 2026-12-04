@@ -2,7 +2,7 @@
 
 ## 환경
 
-- Windows 11, 로컬 Docker Compose `service`, Playwright Chromium 터치 컨텍스트
+- Windows 11, 로컬 Docker Compose `service`, Chrome with Browser Use 터치 컨텍스트
 - PDF.js 레거시 뷰어와 WebGPU 뷰어를 각각 실행
 - 5페이지 PDF, 태블릿 화면 768×1024 및 1024×1366
 

@@ -10,7 +10,7 @@
 2. `npm run deploy:service`로 서비스를 빌드하고 루트 Compose 컨테이너를 갱신한다.
 3. 실행 중인 컨테이너에서 `코어 코틀린`의 분류 결과가 `프로그래밍`인지 확인한다.
 4. 사용자 계정, 대상 파일명·크기·폴더가 각각 하나로 확인된 경우에만 태그를 적용한다. 적용 후 메타데이터를 다시 읽어 검증한다.
-5. `apps/service`의 `appearance-samples-browser.test.mjs`로 브라우저 일괄 태그 UI를 확인한다.
+5. `apps/service`의 Chrome Browser Use 시나리오로 브라우저 일괄 태그 UI를 확인한다.
 6. `docker compose ps` 및 서비스 로그로 상태를 확인한다.
 
 ## 실패 기록

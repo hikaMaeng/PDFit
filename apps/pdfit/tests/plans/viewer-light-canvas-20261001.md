@@ -11,10 +11,7 @@ must retain its original background. The bookmark sidebar must remain readable.
 - Windows 11, local root Compose `service` at `http://127.0.0.1:15201`.
 - Build `@pdfit/pdfit` and `service`, update the root Compose service, and wait
   for a healthy container.
-- Run `node apps/pdfit/tests/viewer-light-canvas-browser.mjs` and `--webkit` for
-  the PDF.js renderer; run `--gpu` for PDFGPU in Chromium. The GPU browser test
-  may permit WASM in the test page response only, since the production CSP
-  currently causes an automatic PDF.js fallback.
+- Open the test URL in Google Chrome with Browser Use. Select the renderer when the release under test offers that control.
 - For each engine, open a synthetic two-page PDF in light and dark modes.
   Assert computed workspace backgrounds `rgb(232, 241, 248)` and
   `rgb(58, 58, 58)`. Switch to two-page and continuous scrolling and assert

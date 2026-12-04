@@ -13,6 +13,6 @@ Free Docker의 실제 서재를 로컬 Chromium에서 한국어와 영어로 연
 
 ## 실행과 증거
 
-`PDFIT_TEST_CHANNEL=chrome` 환경 변수로 `node apps/pdfit/tests/tag-original-display-browser.mjs`를 실행한다. 기본 주소는 `http://127.0.0.1:15203`이며 `PDFIT_TEST_ORIGIN`으로 바꿀 수 있다. 기본 증거 디렉터리 `test/20261123/tag-original-display/`에 결과 JSON과 표지 스크린샷을 기록한다. 기록 위치는 `PDFIT_TEST_ARTIFACT_DIR`로 지정할 수 있다.
+`PDFIT_TEST_CHANNEL=chrome` 환경 변수로 Chrome Browser Use 시나리오를 실행한다. 기본 주소는 `http://127.0.0.1:15203`이며 `PDFIT_TEST_ORIGIN`으로 바꿀 수 있다. 기본 증거 디렉터리 `test/20261123/tag-original-display/`에 결과 JSON과 표지 스크린샷을 기록한다. 기록 위치는 `PDFIT_TEST_ARTIFACT_DIR`로 지정할 수 있다.
 
 태그 행과 칩에는 `lnb-tag-row`, `lnb-folder-tag-row`, `pdf-tag-chip`을 사용한다. 인덱스는 `tag-index-card-title` 안의 제목을 읽고, 뷰어는 `viewer-header-tags`로 범위를 한정한다. 관리창과 선택 항목은 대화상자, 콤보박스, 옵션 역할로 찾는다.

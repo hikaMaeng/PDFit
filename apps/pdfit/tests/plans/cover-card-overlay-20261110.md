@@ -14,7 +14,7 @@ Rework the cover (image list) card in `packages/pdfit/src/front/components/PdfCo
 
 ## Checks
 
-Script: `apps/pdfit/tests/cover-card-overlay-deployed-browser.mjs` (read-only, deployed Free server, port 15203).
+Script: the Chrome Browser Use scenario (read-only, deployed Free server, port 15203).
 
 | Criterion | Check |
 |---|---|
@@ -28,14 +28,13 @@ Also: overlay bottom = title band top (the overlay covers everything except the 
 
 ## Regression scope
 
-Existing cover tests were changed for the new structure: `lnb-search-beige-browser.mjs`,
-`viewer-tags-free-tier-browser.mjs` (layout assertions), `folder-tag-display-browser.mjs`,
-`free-ai-tagged-retry-browser.mjs` (open the info overlay before reading tags).
+Existing cover tests were changed for the new structure: the Chrome Browser Use scenario,
+the Chrome Browser Use scenario (layout assertions), the Chrome Browser Use scenario,
+the Chrome Browser Use scenario (open the info overlay before reading tags).
 These target the Pro service fixture on port 15201 and are recorded in the report with their real outcome.
 
 ## Run
 
 ```
 npm run deploy:standalone
-PDFIT_BROWSER_CHANNEL=chrome PDFIT_EVIDENCE_DIR=test/20261110/cover-card-overlay node apps/pdfit/tests/cover-card-overlay-deployed-browser.mjs
 ```

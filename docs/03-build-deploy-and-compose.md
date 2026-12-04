@@ -16,7 +16,7 @@
 | `npm run deploy:service` | Build locally and recreate the hosted `service` container |
 | `npm run verify:service-parity` | Check hosted-service alignment with the Docker PDFit release |
 | `npm run verify:repo` | Repository and Compose contract checks, including service parity |
-| `npm run verify:pdfit` | Integrated artifact, UI, Settings API, and viewer checks |
+| `npm run verify:pdfit` | Free service and viewer build artifact checks |
 
 `deploy:service`, `verify:service-parity`, and therefore `verify:repo` need the
 private `apps/service` and `packages/service_domain` checkouts at their current

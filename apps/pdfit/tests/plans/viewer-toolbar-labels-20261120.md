@@ -4,7 +4,7 @@ Created 2026-11-20.
 
 ## Goal and setup
 
-Verify the shared toolbar on an isolated standalone Docker instance with headless Chrome and WebGPU. Use a disposable books directory and database. Set `PDFIT_TOOLBAR_FIXTURE_ROOT` to that books directory and run `node apps/pdfit/tests/viewer-toolbar-labels-browser.mjs` to create a three-page PDF for each theme. Clear that variable, deploy via `npm run deploy:standalone`, check `/health` and confirm the fixture PDFs are visible inside the container. [Toolbar source](../../../../packages/pdfit/src/front/components/ViewerToolbar/index.tsx)
+Use [the PDF builder](../../../../packages/pdfit/tests/fixtures/pdfFixture.mjs) to prepare a three-page PDF for each theme in a disposable books directory. Deploy Free with an isolated database, then open the fixture books in Google Chrome with Browser Use and WebGPU. [Toolbar source](../../../../packages/pdfit/src/front/components/ViewerToolbar/index.tsx)
 
 ## Scenario
 

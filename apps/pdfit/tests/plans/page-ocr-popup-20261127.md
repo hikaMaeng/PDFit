@@ -18,7 +18,7 @@ Leave the third page of the first book unscanned.
    the result after clearing a page, and preservation on reread.
 2. Probe Docker health and confirm both PDF files are visible inside the container.
 3. Set `PDFIT_OCR_POPUP_TEST_ORIGIN` to the isolated runtime and run
-   `node apps/pdfit/tests/page-ocr-popup-browser.mjs`. Resize and drag the
+   the Chrome Browser Use scenario. Resize and drag the
    popup, save Markdown, scroll a long result, browse saved and unscanned
    results, and use the **Move** button to navigate the underlying viewer.
    The scenario uses the current WebGPU viewer.

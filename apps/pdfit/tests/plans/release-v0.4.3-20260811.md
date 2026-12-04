@@ -16,4 +16,4 @@
 3. Push the release commit to `origin/master`.
 4. Deploy through `npm run deploy` and verify Compose health and port `15201`.
 5. Verify `/app/package.json` reports `0.4.3`, the library bind is visible, and
-   headless Chromium renders sidebar version `v0.4.3` without browser errors.
+   Chrome with Browser Use renders sidebar version `v0.4.3` without browser errors.

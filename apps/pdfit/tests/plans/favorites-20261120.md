@@ -18,8 +18,8 @@
 
 1. `npm run deploy:standalone`.
 2. `node --test packages/pdfit/tests/favorites.test.mjs`(라우트·이벤트·501). 컨테이너 안에서 `PDFIT_TEST_DATABASE_URL`을 줘 PostgreSQL 동작(books에 없는 책 불가, syncBooks 유지, purge 삭제)을 격리 스키마에서 검증.
-3. `PDFIT_TEST_CHANNEL=chrome node apps/pdfit/tests/favorites-browser.mjs` (실제 책 하나를 켰다 끄고 원복).
-4. 회귀: `untagged-browser.mjs`(사이드바 변경), `npm run verify:repo`.
+3. Chrome Browser Use 시나리오 (실제 책 하나를 켰다 끄고 원복).
+4. 회귀: Chrome Browser Use 시나리오(사이드바 변경), `npm run verify:repo`.
 5. 컨테이너 `healthy`, 최근 로그 error/fatal.
 
 ## 합격 기준

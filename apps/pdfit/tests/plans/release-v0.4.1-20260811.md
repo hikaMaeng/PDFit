@@ -13,5 +13,5 @@
 2. Run repository and integrated verification.
 3. Commit and push only the release-scoped files to `origin/master`.
 4. Deploy through `npm run deploy` and verify Compose health and port `15201`.
-5. Run a headless browser smoke test against the deployed root page and record
+5. Run Chrome with Browser Use smoke test against the deployed root page and record
    the report and screenshot paths.

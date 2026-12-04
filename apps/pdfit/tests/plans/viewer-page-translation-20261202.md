@@ -2,7 +2,7 @@
 
 Created 2026-12-02.
 
-Use `npm run build:pdfit`, an isolated Free Docker runtime with its own database and library, and headless Chrome with a WebGPU adapter. The runtime must be able to reach a temporary model on `host.docker.internal`. The browser scenario uploads two synthetic books and registers the model in Settings. Set `PDFIT_TRANSLATION_TEST_ORIGIN` and `PDFIT_TRANSLATION_TEST_OUTPUT`, then run `node apps/pdfit/tests/viewer-page-translation-browser.mjs`.
+Deploy an isolated Free Docker instance with its own database and library. Open the test URL in Chrome with Browser Use and WebGPU. Upload two synthetic books and register a test translation model that the container can reach. Use a model fixture that can hold a response for the cases that compare streaming and saved results.
 
 1. Open **Translation** from immediately left of **OCR**. Check English → Korean and the disabled **Translate** button. Select **Run OCR** and confirm **OCR** is selected after the page text is available.
 2. Submit an OCR translation. Hold the upstream response after the first Markdown heading. Verify that the heading appears, the API still has an empty saved result and a simultaneous request for that page reports busy. Move to page 2 before releasing the fixture. Return to page 1 and check the bold text and list after the save.

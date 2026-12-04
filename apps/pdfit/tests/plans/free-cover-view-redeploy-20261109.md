@@ -28,4 +28,4 @@ build. Free has no Drive thumbnail and renders the first page with PDF.js.
 5. Record row counts and `pg_dump` the database.
 6. Deploy the standalone `pdfit` service; add and run `npm run deploy:standalone`.
 7. Compare row counts; check health, ports, version.
-8. Run `apps/pdfit/tests/free-cover-view-deployed-browser.mjs` against port 15203.
+8. Open the test URL in Chrome with Browser Use against port 15203.

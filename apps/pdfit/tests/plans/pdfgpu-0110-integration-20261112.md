@@ -30,9 +30,10 @@
    - 컨테이너 안 `/app/package.json` 0.4.7
    - wasm SHA-256이 pdfgpu `83bebeb` 커밋 메시지의 2.15.1 값(`5e4cd023…`)과 같은지
 5. 배포 서버(`127.0.0.1:15203`, 설치된 Chrome)에서 브라우저 검증을 돌린다.
-   - `pdfgpu-0110-viewer-browser.mjs`. GET 이외 요청은 모두 막는다.
-   - `viewer-restored-page-wheel-browser.mjs`
-   - `viewer-double-fit-height-browser.mjs` 6종(기본·`--gpu`·터치·가로, 각각 legacy/GPU)
+   - Chrome Browser Use 시나리오. GET 이외 요청은 모두 막는다.
+   - Chrome의 Browser Use에서 위 조건을 확인한다.
+
+   - Chrome Browser Use 시나리오 6종(기본·`--gpu`·터치·가로, 각각 legacy/GPU)
 6. 대조 실험을 한다. 0.1.10에 변경 전(HEAD) 컴포넌트를 붙여 같은 증상이 나는지 보고, 되돌아감 방지 코드를 빼면 실패하는지 본다.
 
 ## 합격 기준

@@ -10,7 +10,7 @@ coordinate data.
 
 - Windows 11
 - root `docker-compose.yml` service container
-- Chromium through the repository Playwright dependency
+- Chromium through the repository Chrome with Browser Use dependency
 - Letter-size fixture with `MediaBox [0 0 612 792]`
 
 ## Steps

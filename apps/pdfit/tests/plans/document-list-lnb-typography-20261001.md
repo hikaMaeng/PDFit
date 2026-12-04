@@ -6,7 +6,7 @@
 
 ## 환경
 
-- Windows 11, Docker Compose `service`, Chromium/Playwright
+- Windows 11, Docker Compose `service`, Chrome with Browser Use
 - 로컬 서비스 `http://127.0.0.1:15201`
 - 실제 문서 및 폴더 데이터는 읽기만 수행
 

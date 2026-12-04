@@ -20,12 +20,13 @@
   - `packages/pdfit/src/front/components/cardPropsEqual.ts` + `PdfCoverItem` · `PdfListItem`의 `React.memo`
   - 적용 화면: `FolderPage`, `SearchPage`, `TagPage`의 목록 보기와 표지 보기
 - 측정 대상 번들: `apps/pdfit/dist` (`npm run build:pdfit` 산출물). 테스트는 이 번들을 정적 제공하는 스텁 서버 위에서 돈다.
-- 브라우저: Playwright Chromium, 1400×900, headless.
+- 브라우저: Chrome with Browser Use, 1400×900.
 - 데이터: 로컬 라이브러리 형식(드라이브 ID 없음) PDF 600건, 썸네일 응답은 120ms 지연 후 1×1 PNG.
 
 ## 단계
 
-1. `node apps/pdfit/tests/large-library-progressive-browser.mjs`
+1. Chrome의 Browser Use에서 위 조건을 확인한다.
+
    - 첫 커밋에 붙은 카드 수 ≤ 150 (`data-list-rendered`), 전체는 600 (`data-list-total`).
    - 장착 중 `requestAnimationFrame` 간격 최댓값 < 400ms.
    - `data-list-mounted=true` 가 되고 카드 수 = 600.

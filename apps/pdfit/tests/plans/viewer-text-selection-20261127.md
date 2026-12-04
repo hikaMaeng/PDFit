@@ -2,13 +2,13 @@
 
 Created 2026-11-27.
 
-Run against the Free Docker viewer on port 15203 with Playwright and Chrome.
+Run against the Free Docker viewer on port 15203 Chrome with Browser Use and Chrome.
 The browser script supplies a two-page PDF with embedded text and a PDF with
 only a raster image. The fixture routes keep the library and annotations free
 of test writes. Set `PDFIT_TEXT_SELECTION_FONT` to a Hangul font if Malgun
 Gothic is unavailable.
 
-Run `node apps/pdfit/tests/viewer-text-selection-browser.mjs` from the
+Open the test URL in Chrome with Browser Use from the
 workspace root.
 
 - Open the digital PDF. Drag the text and copy it with Ctrl+C. Verify the

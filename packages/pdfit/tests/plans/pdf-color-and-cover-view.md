@@ -6,7 +6,7 @@ Verify that PDFium preserves RGB channels and that a folder can switch between t
 
 ## Environment
 
-Windows 11, Docker Desktop, Chromium/Playwright, PDFit service on port 15201.
+Windows 11, Docker Desktop, Chrome with Browser Use, PDFit service on port 15201.
 
 ## Steps
 

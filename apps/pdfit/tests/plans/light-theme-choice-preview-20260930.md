@@ -10,8 +10,9 @@ Windows 11, 루트 Docker Compose `service`, Chromium 1440×900·390×844.
 1. `npm run build --workspace=@pdfit/pdfit`
 2. `npm run build --workspace=service`
 3. `docker compose up -d --build --wait --wait-timeout 30 service`
-4. `node apps/pdfit/tests/viewer-tags-free-tier-browser.mjs`
-5. `node apps/pdfit/tests/viewer-toolbar-export-browser.mjs`
+4. Chrome의 Browser Use에서 위 조건을 확인한다.
+
+5. Chrome의 Browser Use에서 위 조건을 확인한다.
 
 ## 통과 조건
 

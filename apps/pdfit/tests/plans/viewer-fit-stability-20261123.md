@@ -5,7 +5,7 @@ overflow thresholds in the default PDF.js viewer.
 
 ## Environment and steps
 
-1. Run `node apps/pdfit/tests/viewer-fit-stability-browser.mjs` against Free at
+1. Open the test URL in Chrome with Browser Use against Free at
    `http://127.0.0.1:15203`, or set `PDFIT_TEST_ORIGIN` to the test service.
    The script uses Windows Chromium with classic scrollbars and intercepts
    the viewer APIs with one-page landscape fixtures and continuous-scroll state.
@@ -14,7 +14,7 @@ overflow thresholds in the default PDF.js viewer.
    Record changed geometry for one second after each action.
 3. Repeat the measurements across a window resize and, for width fit, after
    opening `legacy-bookmark-sidebar-toggle`.
-4. Run `pdf-zoom-acrobat-browser.mjs` and `viewer-double-fit-height-browser.mjs`
+4. Open the test URL in Chrome with Browser Use and the Chrome Browser Use scenario
    to cover manual zoom and two-page fit. Run the latter with `--gpu` as well.
 
 ## Acceptance

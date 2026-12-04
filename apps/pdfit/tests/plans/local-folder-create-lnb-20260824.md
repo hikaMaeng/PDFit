@@ -16,7 +16,7 @@
 
 ## 실행과 증거
 
-- `node apps/pdfit/tests/local-folder-create-lnb.mjs`. `PDFIT_TEST_CHANNEL=chrome`으로 설치된 Chrome을 사용한다.
+- Chrome Browser Use 시나리오. `PDFIT_TEST_CHANNEL=chrome`으로 설치된 Chrome을 사용한다.
 - `node --test packages/pdfit/tests/folders-offline-volume.test.mjs packages/pdfit/tests/library-volume-guard.test.mjs`. 디스크 읽기 지연과 이름 검증은 이 시험에서 재현한다.
-- Playwright는 `lnb-folders-section`, `lnb-folder-row`, `create-folder-button`, `folder-destination-list`를 쓴다. 창은 `dialog`, 이름 입력은 라벨 또는 `textbox`로 찾는다.
+- Chrome with Browser Use는 `lnb-folders-section`, `lnb-folder-row`, `create-folder-button`, `folder-destination-list`를 쓴다. 창은 `dialog`, 이름 입력은 라벨 또는 `textbox`로 찾는다.
 - `PDFIT_TEST_RUN`에 결과 JSON과 왼쪽 메뉴 캡처를 저장한다. Docker `/health` 응답과 컨테이너 로그의 생성·삭제 상태를 남긴다.

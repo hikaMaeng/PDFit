@@ -91,8 +91,8 @@ npm run deploy:standalone
 | `npm run deploy:standalone` | 독립 실행형 앱 빌드 후 `pdfit` 컨테이너만 재생성 |
 | `npm run deploy` | 호스팅 서비스 빌드 후 `service` 컨테이너 재생성(비공개 모듈 필요) |
 | `npm run verify:repo` | 저장소와 Compose 계약 검사 |
-| `npm run verify:pdfit` | 통합 앱, API, Settings, 뷰어 산출물 검사 |
-| `npm run verify:pdfit:acceptance` | PDFit acceptance matrix 실행 |
+| `npm run verify:pdfit` | Free 서비스와 뷰어 빌드 산출물 검사 |
+| [Chrome Browser Use](docs/08-verification-and-evidence.md#chrome-실증-테스트) | 실증 인수·회귀 시험 |
 | `npm run test:pdfgpu` | PDFGPU 통합 검사 |
 
 Docker 배포에는 반드시 `npm run deploy`를 사용합니다. 런타임 이미지는 미리 빌드된 `apps/pdfit/dist`를 복사하며 Docker 내부에서 프로젝트를 빌드하지 않습니다.

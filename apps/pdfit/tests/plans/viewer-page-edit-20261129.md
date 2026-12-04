@@ -16,6 +16,6 @@ Free Docker의 `http://127.0.0.1:15203`과 WebGPU가 켜진 Chromium을 사용�
 
 ## 실행과 증거
 
-`PDFIT_TEST_OUTPUT`을 지정한 뒤 `node apps/pdfit/tests/viewer-page-edit-browser.mjs`를 실행한다. 화면 캡처, 트레이스, PDF 사본, `result.json`을 남긴다. 화면은 `group` 역할의 `N페이지 편집` 안에서 버튼 이름으로 찾고, 편집 창은 대상 번호가 포함된 `dialog` 이름으로 찾는다.
+`PDFIT_TEST_OUTPUT`을 지정한 뒤 Chrome Browser Use 시나리오를 실행한다. 화면 캡처, 트레이스, PDF 사본, `result.json`을 남긴다. 화면은 `group` 역할의 `N페이지 편집` 안에서 버튼 이름으로 찾고, 편집 창은 대상 번호가 포함된 `dialog` 이름으로 찾는다.
 
-복구 시험은 `/app/data`를 tmpfs에 올린 별도 Docker 컨테이너에서 실행한다. `PDFIT_TEST_CONTAINER`에는 해당 컨테이너를 지정하고 `node apps/pdfit/tests/viewer-page-edit-recovery.mjs`를 실행한다. PDF를 교체한 뒤 PostgreSQL 커밋을 강제로 실패시킨다. 편집 응답과 PDF 읽기에 오류가 나고, 제약을 해제하면 페이지와 목차, OCR 교정문이 한 번만 이동해야 한다.
+복구 시험은 `/app/data`를 tmpfs에 올린 별도 Docker 컨테이너에서 실행한다. `PDFIT_TEST_CONTAINER`에는 해당 컨테이너를 지정하고 Chrome Browser Use 시나리오를 실행한다. PDF를 교체한 뒤 PostgreSQL 커밋을 강제로 실패시킨다. 편집 응답과 PDF 읽기에 오류가 나고, 제약을 해제하면 페이지와 목차, OCR 교정문이 한 번만 이동해야 한다.

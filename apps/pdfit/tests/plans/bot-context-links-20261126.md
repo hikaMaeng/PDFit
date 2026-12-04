@@ -4,7 +4,7 @@ Created 2026-11-26 KST.
 
 ## Environment
 
-Build Free and run disposable Docker with a synthetic six-page PDF, PostgreSQL, a gated SSE upstream and headless Chrome. Seed roughly 47 KB of current-version OCR across the PDF. Use the current Free deployment for a read-only history smoke check after deployment.
+Build Free and run disposable Docker with a synthetic six-page PDF, PostgreSQL, a gated SSE upstream and Chrome with Browser Use. Seed roughly 47 KB of current-version OCR across the PDF. Use the current Free deployment for a read-only history smoke check after deployment.
 
 ## Steps
 

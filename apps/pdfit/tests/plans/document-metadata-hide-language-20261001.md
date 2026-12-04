@@ -6,7 +6,7 @@
 
 ## 환경
 
-- Windows 11, Docker Compose `service`, Playwright Chromium
+- Windows 11, Docker Compose `service`, Chrome with Browser Use
 - `http://127.0.0.1:15201` 로컬 미리보기 계정
 - 기존 문서·폴더 데이터는 읽기만 수행
 

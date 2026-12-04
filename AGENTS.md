@@ -2,11 +2,17 @@
 
 Read `AGENTS.local.md` when present for this checkout's paths, deployment settings, and edition-specific instructions.
 
+## 실증 테스트
+
+Free와 Pro의 실행 화면, 통합 동작, 인수 및 회귀 검증은 실제 Google Chrome 탭을 Browser Use로 조작해서만 수행한다. Playwright, Puppeteer, Selenium, 브라우저 직접 제어 스크립트, 헤드리스 브라우저와 직접 API 호출을 실증 검증의 대체 수단으로 사용하지 않는다.
+
+Chrome 또는 Browser Use에 연결할 수 없으면 실증 테스트를 미실행으로 기록한다. 빌드, 정적 검사, 격리 단위 테스트 결과는 따로 기록한다. [검증 절차](docs/08-verification-and-evidence.md#chrome-실증-테스트)
+
 ## Finishing a feature
 
 A feature is complete only after you have verified it, committed and pushed it, deployed it, and removed its temporary resources. Carry out these steps as part of the feature request, without asking the user to approve each step.
 
-1. Run the feature tests, update the documentation and test report, and verify UI changes in a browser.
+1. Run the feature tests, update the documentation and test report, and verify changed behavior in Google Chrome with Browser Use.
 2. Commit the feature to its owning repository. Integrate it into the intended delivery branch and push that branch to its upstream. Verify that the remote branch contains the commit before removing any working copy.
 3. Deploy the pushed revision to the affected service using the repository deployment command. For Free, run `npm run deploy:standalone`. Verify Docker health, the published endpoint, and the changed behavior.
 4. Remove temporary test and build containers created for the feature. Identify each container by its name, Compose project and mounts. Preserve live services and persistent volumes.

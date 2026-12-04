@@ -9,7 +9,7 @@ Verify that Free builds and deploys with separate service/viewer entries while e
 * Workspace: `F:\dev\pdfit`
 * OS: Windows
 * Shell: PowerShell
-* Browser automation: Playwright Chromium headless
+* Browser automation: Chrome with Browser Use
 
 ## Preconditions
 * `npm install` completed for the workspace

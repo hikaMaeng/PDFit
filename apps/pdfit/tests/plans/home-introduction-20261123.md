@@ -27,7 +27,7 @@
 1. `npm run deploy:standalone`을 실행하고 `/health` HTTP 200 및
    컨테이너 내부의 라이브러리 경로를 확인한다. 폴더 API는 폴더 하나 이상을 반환해야 한다.
 2. `PDFIT_TEST_ORIGIN`과 `PDFIT_EVIDENCE_DIR`을 지정하고
-   `node apps/pdfit/tests/home-introduction-browser.mjs`를 실행한다.
+   Chrome Browser Use 시나리오를 실행한다.
 3. 한국어 1440px 다크와 375px 라이트, 아랍어 1280px 다크, 영어 1024px 라이트에서
    제목과 방향을 확인한다. 좁은 화면에서도 탭을 선택할 수 있어야 한다. 본문은 가로로 넘치지
    않아야 한다. 아랍어 사이드바는 오른쪽에 놓인다. AI 설정 링크를 누르면 설정 화면이 열린다.

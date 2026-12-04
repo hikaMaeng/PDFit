@@ -8,7 +8,7 @@ Verify that the shared PDFIT viewer exports the original PDF without rewriting i
 
 - Windows 11 host
 - Root Docker Compose runtime
-- Chromium through Playwright
+- Google Chrome with Browser Use
 - A disposable PDF fixture in the isolated browser-test library
 
 ## Steps

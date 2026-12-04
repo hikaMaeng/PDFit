@@ -2,7 +2,7 @@
 
 ## 환경
 
-- 로컬 Docker Compose `service`와 Playwright Chromium 두 개의 독립 브라우저 컨텍스트
+- 로컬 Docker Compose `service`와 Chrome with Browser Use 두 개의 독립 브라우저 컨텍스트
 - 두 컨텍스트는 동일한 인증 계정으로 `pdfit.io`에 해당하는 단일 서비스 Origin을 사용
 - API 응답은 공유 메타데이터 스냅샷으로 대체; PC 1280px, 태블릿 터치 1024px
 

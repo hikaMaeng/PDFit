@@ -20,7 +20,7 @@
 1. `npm run deploy:standalone`으로 Free 컨테이너를 재생성한다.
 2. 단위/통합: `node --test packages/pdfit/tests/untagged-books.test.mjs`(라우트, 실제 태그 `untagged-books`와의 비충돌, 501). `PDFIT_TEST_DATABASE_URL`을 준 컨테이너 내부 실행으로 PostgreSQL 쿼리(태그 추가·제거에 따른 목록 변화)를 격리 스키마에서 검증한다.
 3. 독립 대조: 폴더별 `GET /api/tags/folder/:folder`(태그가 있는 파일만 반환)의 키 수와 폴더별 PDF 수의 차이를 합산해 `untagged-count`와 비교한다.
-4. 브라우저: `PDFIT_TEST_CHANNEL=chrome node apps/pdfit/tests/untagged-browser.mjs`
+4. 브라우저: Chrome Browser Use 시나리오
    - A(실제 라이브러리, 읽기 전용): 첫 항목 위치·정확히 1행, 배지 = API 개수, `/untagged` 제목 칩·목록 행 수 = API 개수, 목록에 API의 모든 파일명 존재, 선택 상태 표시, 실제 태그 페이지에서 선택 해제.
    - B(서버 변경 응답 가로채기): 미분류 문서에 태그를 붙이면 목록·제목 칩·사이드바 배지가 줄고 나머지 문서는 남는다.
 5. 기존 태그 사이드바 테스트 회귀 확인: `tag-unicode-order-browser`, `tag-grouped-navigation-browser`, `tag-delete-active-browser`, `viewer-tags-free-tier-browser`.

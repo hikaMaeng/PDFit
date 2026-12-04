@@ -3,7 +3,7 @@
 ## Environment
 
 Free Docker preview with an isolated local library and PostgreSQL data directory.
-Use headless Chromium in Korean at 1280 × 900. Seed separate three-page PDFs for
+Use Chrome with Browser Use in Korean at 1280 × 900. Seed separate three-page PDFs for
 the default PDF.js viewer and `?engine=gpu`.
 
 ## Checks

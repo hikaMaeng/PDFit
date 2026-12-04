@@ -18,9 +18,9 @@
 
 ## 절차
 
-1. 실패하는 테스트 먼저: `cover-last-page-browser.mjs`를 수정 전 배포본에서 실행 → 저장 페이지가 있는 책이 "—"로 나와 FAIL이어야 한다.
+1. 실패하는 테스트 먼저: Chrome Browser Use 시나리오를 수정 전 배포본에서 실행 → 저장 페이지가 있는 책이 "—"로 나와 FAIL이어야 한다.
 2. 수정 후 `npm run deploy:standalone`, 같은 테스트 → PASS.
-3. 회귀: `cover-card-overlay-deployed-browser.mjs`(카드 레이아웃·호버·토글), `npm run verify:repo`.
+3. 회귀: Chrome Browser Use 시나리오(카드 레이아웃·호버·토글), `npm run verify:repo`.
 
 ## 합격 기준
 

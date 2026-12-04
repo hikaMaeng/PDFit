@@ -3,7 +3,7 @@
 ## 환경
 
 Windows 11, 루트 Docker Compose의 service, Chromium, 1440×900 및 390×844.
-기존 viewer-tags-free-tier-browser.mjs의 API 모킹을 사용하여 실제 문서 변경 없이
+기존 Chrome Browser Use 시나리오의 API 모킹을 사용하여 실제 문서 변경 없이
 36개 이상의 문서 목록으로 스크롤을 재현한다.
 
 ## 절차와 기대 결과
@@ -27,5 +27,5 @@ Windows 11, 루트 Docker Compose의 service, Chromium, 1440×900 및 390×844.
 
 `npm run build --workspace=@pdfit/pdfit`, `npm run build --workspace=service`,
 `docker compose up -d --build --wait --wait-timeout 30 service` 후
-`node apps/pdfit/tests/viewer-tags-free-tier-browser.mjs`.
+the Chrome Browser Use scenario.
 결과와 스크린샷은 tests/reports/viewer-tags-free-tier에 기록한다.

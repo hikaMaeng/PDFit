@@ -1,25 +1,42 @@
-# Test Plan: free-acceptance-matrix
-## Created
-2026-04-16
-## Goal
-Run the Free-only acceptance matrix against `http://127.0.0.1:15201` and record browser/API evidence in Markdown.
-## Environment
-Windows PowerShell, `F:\dev\pdfit`, local Docker Compose, Playwright Chromium headless.
-## Preconditions
-* `npm run deploy:free` completed successfully
-* `npm run verify:free` passed
-* Free container is reachable on `http://127.0.0.1:15201`
-## Steps
-1. Run `npm run verify:free:acceptance`
-2. Verify each selected case starts from a hard reset
-3. Capture any failure screenshot under `apps/free/tests/reports/free-acceptance-matrix/shots`
-4. Write the report to `apps/free/tests/reports/free-acceptance-matrix/YYYYMMDD_HHMMSS.md`
-## Expected Results
-* CLI accepts `--case`, `--group`, `--base-url`, and `--report`
-* Cases cover Free UI, viewer UI, API purges, and SSE refresh
-* The report records pass/fail status, docker evidence, and uncovered risk
-## Logs To Capture
-* command line output
-* report Markdown
-* screenshot files for failed cases
-* docker compose ps output for `pdfit-free`
+# Free 인수 시험
+
+등록일 2026-04-16
+
+별도 Compose 프로젝트에 Free를 배포한다. 시험 서재와 PostgreSQL은 운영과 다른 경로를 쓴다. 루프백 포트로 Chrome 탭을 열고 [Browser Use 절차](../../../../docs/08-verification-and-evidence.md#chrome-실증-테스트)를 따른다.
+
+| ID | Chrome에서 수행할 동작과 기대 결과 |
+| --- | --- |
+| A01 | 홈에서 라이브러리 탐색과 설정을 연다. |
+| A02 | **설정**에서 AI 서버를 추가하고 모델을 수정한다. 새로고침으로 저장을 확인한 뒤 시험 설정을 지운다. |
+| A03 | 빈 시험 서재에 폴더, 태그, 최근 읽기 항목이 없는지 확인한다. |
+| B01 | 폴더를 만들어 사이드바와 열린 폴더 이름을 확인한다. |
+| B02 | 빈 시험 폴더를 삭제하고 목록에서 없어졌는지 확인한다. |
+| B03 | 폴더의 이름을 바꾸고 새 이름으로 열리는지 확인한다. |
+| B04 | [끌어놓기 계획](drag-drop-upload-20260818.md)에 따라 업로드한다. |
+| B05 | 파일명을 눌러 전용 뷰어가 별도 탭에서 열리는지 확인한다. |
+| B06 | 이동 대화상자로 파일을 다른 시험 폴더에 옮긴다. 양쪽 목록을 확인한다. |
+| B07 | 파일을 폴더로 끌어 옮기고, 동명의 시험 파일이 있으면 덮어쓰지 않는지 확인한다. |
+| B08 | 파일 삭제를 확정하고 목록에서 사라지는지 확인한다. |
+| C01 | 태그 대화상자에서 새 태그를 붙이고 칩과 사이드바를 확인한다. |
+| C02 | 책을 기존 태그로 끌어놓고 소속이 추가되는지 확인한다. |
+| C03 | 태그 페이지의 책을 눌러 같은 PDF가 열리는지 확인한다. |
+| C04 | 마지막 책에서 태그를 제거하고 빈 목록을 확인한다. |
+| C05 | 태그 개수를 확인하고 시험 태그를 삭제한다. 목록과 책의 태그가 갱신되는지 확인한다. |
+| D01 | 전용 뷰어 주소를 직접 열고 파일명과 돌아가기 동작을 확인한다. |
+| D02 | 이전·다음과 쪽수 입력으로 이동한다. 첫 쪽과 마지막 쪽의 이동 한계를 확인한다. |
+| D03 | 수동 확대율, 가로·세로 맞춤과 반전에 따라 화면이 갱신되는지 확인한다. |
+| D04 | 한 쪽·두 쪽·연속 스크롤을 전환하고 휠의 이동 방식을 확인한다. |
+| D05 | 읽기 동작 중 툴바와 주석 도구가 표시되는지 확인한다. |
+| E01 | 보기를 바꾸고 닫았다 열어 쪽수와 보기 상태가 복원되는지 확인한다. |
+| E02 | 읽던 쪽을 바꾸고 최근 읽기 표시와 다시 열었을 때의 쪽수를 확인한다. |
+| E03 | 두 Chrome 탭을 열어 한 탭의 시험 변경이 다른 탭에 반영되는지 확인한다. |
+| E04 | 읽기 기록이 있는 시험 파일을 삭제하고 다시 등록했을 때 이전 기록이 남지 않는지 확인한다. |
+| E05 | 파일이 있는 시험 폴더를 삭제하고 파일과 관련 보기 상태가 정리되는지 확인한다. |
+| E06 | 폴더 생성, 업로드, 태그, 읽기, 이동, 삭제를 한 책으로 이어서 시험한다. |
+| F01 | [뷰어 입력 조합](viewer-full-matrix-20260805.md)에서 쪽수 입력과 키보드를 확인한다. |
+| F02 | 같은 계획에서 연속 스크롤, 한 쪽·두 쪽 휠과 경계를 확인한다. |
+| F03 | 같은 계획에서 읽기 도구 표시, 반전, 스크롤바와 저장 상태를 확인한다. |
+| F04 | WebGPU 뷰어에서 클립을 만들고 목록 및 외곽선을 확인한 뒤 삭제한다. |
+| F05 | WebGPU를 쓸 수 없는 Chrome에서 뷰어가 안내를 표시하는지 확인한다. |
+
+큰 파일은 [대용량 업로드 계획](large-upload-20260818.md)을 따른다. Chrome에서 재현 조건을 마련할 수 없으면 결과를 미실행으로 기록한다. 실행 결과에는 Chrome 화면, 관찰된 오류, 대상 URL과 별도 시험 서재의 상태를 남긴다.

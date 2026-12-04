@@ -7,7 +7,7 @@
 ## Goal and environment
 
 Verify Free's pinned folder entry with the standalone Docker app on port 15203,
-Playwright Chromium, and an isolated schema in its embedded PostgreSQL 17.
+Chrome with Browser Use, and an isolated schema in its embedded PostgreSQL 17.
 
 ## Steps and expected results
 

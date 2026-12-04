@@ -8,7 +8,7 @@ Check that the light-mode selection/search and heading area uses the same backgr
 
 - Windows 11, root Docker Compose `service` at `http://127.0.0.1:15201`.
 - Local-preview account containing `PDFit Library`, at least one ordinary folder, and PDFs in the root and a tag.
-- Playwright Chromium at 1440×900 in light and dark modes.
+- Chrome with Browser Use at 1440×900 in light and dark modes.
 
 ## Steps
 

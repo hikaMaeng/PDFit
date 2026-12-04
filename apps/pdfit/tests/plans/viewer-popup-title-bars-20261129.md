@@ -6,14 +6,14 @@ Verify that the viewer's popup and floating panel title bars accept drag gesture
 
 ## Environment
 
-Build and deploy Free with `npm run deploy:standalone`. Confirm Docker health and check the published `/health` endpoint. The Playwright script uses Chrome with WebGPU and serves a three-page PDF, a clip, and an active scan from fixtures. It intercepts write requests so the test cannot change the real library.
+Build and deploy Free with `npm run deploy:standalone`. Confirm Docker health and check the published `/health` endpoint. The Chrome with Browser Use script uses Chrome with WebGPU and serves a three-page PDF, a clip, and an active scan from fixtures. It intercepts write requests so the test cannot change the real library.
 
 ## Scenario
 
-1. Set `PDFIT_TEST_ORIGIN` and `PDFIT_TEST_ARTIFACT_DIR`. Run `node apps/pdfit/tests/viewer-popup-title-bars-browser.mjs`.
+1. Set `PDFIT_TEST_ORIGIN` and `PDFIT_TEST_ARTIFACT_DIR`. Open the test URL in Chrome with Browser Use.
 2. Open each window in the WebGPU viewer. Drag its title bar from the outer margins, away from the grip and buttons. Confirm the box moves by the requested amount and keeps its size. Repeat with touch emulation, starting clear of nearby buttons' larger touch targets. The tool palette's collapse button occupies the left part of its bar, so use the right edge there.
 3. Focus the title bar and press Shift+Right. Confirm a 20 px move. Use the chat history, comment filter, OCR page arrows, image reset, and palette collapse and expand controls and check that they leave the position alone. Close the relevant popups with the X, Escape, or their existing action.
-4. Save screenshots and result JSON. Keep the Playwright trace if a case fails. Record browser errors and the Docker health check.
+4. Save screenshots and result JSON. Keep if a case fails. Record browser errors and the Docker health check.
 
 Scope each title bar to its named dialog or panel using `data-viewer-popup-title-bar`. Use accessible button names for toolbar actions, with `page-ocr-open`, `viewer-outline-open`, `document-export-open`, and `bookmark-card` for the existing test anchors.
 

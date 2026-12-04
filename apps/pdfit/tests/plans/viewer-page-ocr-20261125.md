@@ -4,7 +4,7 @@ Created 2026-11-25.
 
 ## Setup
 
-Use an isolated standalone Docker runtime with a fresh database and a host-mounted fixture directory. Set `PDFIT_TOOLBAR_FIXTURE_ROOT` to that directory and run `node apps/pdfit/tests/viewer-toolbar-labels-browser.mjs` to create two three-page text PDFs. Clear the variable, deploy with `npm run deploy:standalone`, and verify HTTP health and fixture visibility inside the container.
+Use an isolated standalone Docker runtime with a fresh database and a host-mounted fixture directory. Use [the PDF builder](../../../../packages/pdfit/tests/fixtures/pdfFixture.mjs) to prepare two three-page text PDFs. Deploy with `npm run deploy:standalone` and open the fixture books in Google Chrome through Browser Use.
 
 ## Scenario
 

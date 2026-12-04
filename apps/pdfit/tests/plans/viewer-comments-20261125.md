@@ -1,6 +1,6 @@
 # Viewer comments
 
-Run `node apps/pdfit/tests/viewer-comments-browser.mjs` with `PDFIT_TEST_ORIGIN` pointing to a disposable standalone library named `Viewer comments test library` containing `Fixture/Viewer comments.pdf` and `Other/Second book.pdf`. Use a three-page PDF for both. Set `PDFIT_TEST_ARTIFACT_DIR` to the screenshot and trace directory. The script seeds six comments and recognizes only its own earlier fixture notes on rerun.
+Open the test URL in Chrome with Browser Use with `PDFIT_TEST_ORIGIN` pointing to a disposable standalone library named `Viewer comments test library` containing `Fixture/Viewer comments.pdf` and `Other/Second book.pdf`. Use a three-page PDF for both. Set `PDFIT_TEST_ARTIFACT_DIR` to the screenshot and trace directory. The script seeds six comments and recognizes only its own earlier fixture notes on rerun.
 
 - At 1280 px, open **Comments** from the PDF.js toolbar. Move the non-modal panel, resize it down to 320 × 300 px and grow it using its bottom-right handle. Scroll the body and navigate the PDF. A second book opens at the default size. Returning to the first book in PDFGPU restores both position and size.
 - Open the same book with `engine=gpu`. Move the panel from its keyboard grip, open the second comments page, and save a Markdown post. Read it by its heading, table, checklist, and footnotes. Check the plain-text textarea and API body against the source, including a first-line indented code block and trailing newlines after editing. Close with **Close** and check toolbar focus.

@@ -14,7 +14,7 @@ PDF.js 뷰어(`components/PdfViewer`)가 문서를 열 때 복원 페이지를 `
 2. 저장 상태(5페이지, `single` / `double`)를 모킹한 8페이지 PDF를 `/viewer/...`로 연다.
 3. 페이지 입력이 5로 복원되었는지 확인한다.
 4. 이전/다음 버튼 클릭 없이 휠을 한 번 내린다.
-5. `node apps/pdfit/tests/viewer-restored-page-wheel-browser.mjs`를 수정 전·후 배포본에 각각 실행한다.
+5. Chrome Browser Use 시나리오를 수정 전·후 배포본에 각각 실행한다.
 
 ## 기대 결과
 

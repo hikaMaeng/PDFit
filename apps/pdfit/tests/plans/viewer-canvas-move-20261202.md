@@ -4,7 +4,7 @@
 
 ## 실행
 
-저장소 루트에서 `node apps/pdfit/tests/viewer-canvas-move-browser.mjs`를 실행한다. 기본 대상은 `http://127.0.0.1:15203`이며 `PDFIT_TEST_ORIGIN`으로 바꿀 수 있다. 브라우저가 4쪽 PDF, 사각형 주석 하나, 기본 읽기 상태를 시험용 응답으로 받는다. 기존 라이브러리 파일과 메타데이터에는 쓰지 않는다.
+Free 시험 서재에 4쪽 PDF와 사각형 주석 하나를 준비한다. Chrome의 Browser Use에서 시험 주소를 열고 PDF를 선택한다.
 
 | 조작 | 예상 결과 |
 | --- | --- |
@@ -18,4 +18,4 @@
 
 버튼은 한국어 접근성 이름으로 찾는다. **이동** 그룹에는 **캔버스 위치 초기화**, **캔버스 왼쪽 정렬**, **캔버스 오른쪽 정렬** 버튼이 있다. `viewer-canvas-frame`과 `pdfgpu-page-shell`은 고정 경계와 페이지 좌표를 확인할 때 사용한다.
 
-`test/YYYYMMDD/<시각>_viewer-canvas-move-headless-browser-test/`에 좌표와 오류를 담은 `result.json`, 스크린샷, Playwright 트레이스를 남긴다.
+`test/YYYYMMDD/<시각>_viewer-canvas-move/`에 좌표, 오류 기록과 화면 캡처를 남긴다.

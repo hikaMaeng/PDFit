@@ -10,7 +10,7 @@ Verify that a PDF filename becomes a safe book title, an OpenAI-compatible model
 2. Run `node --test packages/pdfit/tests/ai-tagging.test.mjs`.
    Verify local and hosted runtimes resolve the same three `SERVICE_AI_*` values through the shared parser.
 3. Build the root Docker Compose services.
-4. Open the running PDFit application with Playwright and verify each book row exposes a directly discoverable `AI 자동 태그` action.
+4. Open the running PDFit application Chrome with Browser Use and verify each book row exposes a directly discoverable `AI 자동 태그` action.
 5. Open a book's tag dialog and verify its secondary `AI 자동 태그` action remains visible and actionable.
 6. Run `AI 일괄 태그`, confirm the folder-wide prompt, and verify one folder API request produces one metadata batch plus completion feedback.
 7. Run without remote AI environment values and verify the shared local title classifier supplies tags instead of returning HTTP 503.

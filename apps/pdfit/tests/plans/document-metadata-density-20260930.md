@@ -8,7 +8,7 @@
 
 ## 환경 및 준비
 
-- Windows 11, Docker Compose `service` 컨테이너, Chromium Playwright.
+- Windows 11, Docker Compose `service` 컨테이너, Chrome with Browser Use.
 - 로컬 미리보기 세션과 `PDFit Library`의 기존 테스트 문서를 사용한다.
 - Google Drive 자료나 사용자 메타데이터를 수정하지 않는다.
 
@@ -16,8 +16,8 @@
 
 1. `npm run build --workspace=@pdfit/pdfit`, `npm run build --workspace=service`가 성공한다.
 2. `docker compose up -d --build --wait --wait-timeout 60 service` 이후 컨테이너가 healthy다.
-3. `node apps/pdfit/tests/library-layout-browser.mjs`: 폴더·태그 행 높이가 모두 60px이고 태그 열 배치가 유지된다.
-4. `node apps/pdfit/tests/book-metadata-loading-browser.mjs`: 문서 정보 모달을 열고 닫았다가 다시 열어도 메타데이터 GET은 한 번만 발생한다. 책 전용 버튼 이름은 `책 항목 직접 입력` 및 `책 정보 찾기`다.
+3. Chrome Browser Use 시나리오: 폴더·태그 행 높이가 모두 60px이고 태그 열 배치가 유지된다.
+4. Chrome Browser Use 시나리오: 문서 정보 모달을 열고 닫았다가 다시 열어도 메타데이터 GET은 한 번만 발생한다. 책 전용 버튼 이름은 `책 항목 직접 입력` 및 `책 정보 찾기`다.
 5. `git diff --check`가 통과한다.
 
 ## 실패 시

@@ -8,7 +8,7 @@
 
 - Windows 11
 - Docker Compose `service` 컨테이너
-- Playwright Chromium, 1440×1000, 한국어 로케일
+- Chrome with Browser Use, 1440×1000, 한국어 로케일
 - 6페이지 테스트 PDF와 API 응답은 브라우저 라우팅으로 고정
 
 ## 절차

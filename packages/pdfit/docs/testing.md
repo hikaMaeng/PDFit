@@ -1,29 +1,30 @@
 # Testing
 
+Run deployed scenarios in [Google Chrome with Browser Use](../../../docs/08-verification-and-evidence.md#chrome-실증-테스트).
+
 ## Canvas movement
 
-The [Free viewer scenario](../../../apps/pdfit/tests/viewer-canvas-move-browser.mjs)
+The [Free viewer scenario](../../../apps/pdfit/tests/plans/viewer-canvas-move-20261202.md)
 operates the **Move canvas** toggle and its named action buttons. It compares
 page, text, and annotation positions with `viewer-canvas-frame` and samples
-rendered pixels at both edges. See the [test plan](../../../apps/pdfit/tests/plans/viewer-canvas-move-20261202.md).
+rendered pixels at both edges.
 
 ## Page text popup
 
-Run the [Free browser scenario](../../../apps/pdfit/tests/page-ocr-popup-browser.mjs)
-against an isolated runtime with the two fixture books described in the
-[test plan](../../../apps/pdfit/tests/plans/page-ocr-popup-20261127.md).
+Run the [Free browser scenario](../../../apps/pdfit/tests/plans/page-ocr-popup-20261127.md)
+with its two fixture books.
 Use the dialog’s accessible page name, filename heading, named move and resize
 controls, and lower-right footer actions. Use the `page-ocr-scroll` anchor
 to assert overflow. `npm run test:ocr` covers the
 saved text revision, cache, and recognition paths.
-The [read-aloud scenario](../../../apps/pdfit/tests/page-speech-browser.mjs)
+The [read-aloud scenario](../../../apps/pdfit/tests/plans/page-speech-20261203.md)
 checks the named playback controls and records the audio position on pause,
-resume and restart. See the [test plan](../../../apps/pdfit/tests/plans/page-speech-20261203.md).
+resume and restart.
 
 ## Page translation
 
-Run the [Free browser scenario](../../../apps/pdfit/tests/viewer-page-translation-browser.mjs)
-against the isolated runtime in the [test plan](../../../apps/pdfit/tests/plans/viewer-page-translation-20261202.md).
+Run the [Free browser scenario](../../../apps/pdfit/tests/plans/viewer-page-translation-20261202.md)
+against its isolated runtime.
 Use the named **Translation** dialog, language comboboxes, source radios, and
 page controls. Check `page-translation-result` while the fixture holds the
 first stream open and after opening the book in a fresh browser context. Use
@@ -33,7 +34,7 @@ check existing and first-time results, conflicts, and the 375px layout.
 ## Tag folder editing
 
 Run [tag-folders.test.mjs](../tests/tag-folders.test.mjs) against an isolated PostgreSQL database to verify legacy migration, membership preservation, and concurrent moves.
-The [Free browser scenario](../../../apps/pdfit/tests/tag-folder-edit-browser.mjs) scopes actions to `lnb-tag-folder`, uses named buttons and the edit dialog, and reads the icon from `lnb-tag-folder-icon`.
+The [Free browser scenario](../../../apps/pdfit/tests/plans/tag-folder-edit-20261124.md) scopes actions to `lnb-tag-folder`, uses named buttons and the edit dialog, and reads the icon from `lnb-tag-folder-icon`.
 
 Shared package changes are verified through:
 
@@ -64,27 +65,18 @@ Shared package changes are verified through:
 * PostgreSQL/pgvector extension, shared metadata CRUD, and Settings CRUD checks
   against the deployed integrated container
 
-Viewer-toolbar and export coverage builds the shared front package and opens a
-deployed viewer in Chromium with
-`apps/pdfit/tests/viewer-toolbar-export-browser.mjs`. It verifies toolbar order,
+The [viewer toolbar and export plan](../../../apps/pdfit/tests/plans/viewer-toolbar-export-20260923.md) verifies toolbar order,
 manual zoom entry, continuous-scroll on/off behavior, momentary fit width,
 the select/move cursor, the single PDF download path, and an error-free browser
 console. The source PDF must remain unchanged.
 
-Same-account library reconciliation is covered by
-`apps/pdfit/tests/same-account-library-sync-browser.mjs` with independent PC
-and tablet browser contexts. The Safari download hint, direct user-clicked
-attachment link, and filename fallback are covered in Chromium and WebKit with
-`apps/pdfit/tests/viewer-toolbar-export-browser.mjs --touch-save-hint`.
+The [same-account library plan](../../../apps/pdfit/tests/plans/same-account-library-sync-20261001.md) uses independent Chrome sessions. In the toolbar and export plan, check the download link and filename in Chrome. Record Safari-specific behavior as unverified during Chrome runs.
 
-Tablet page-mode gestures are covered by
-`apps/pdfit/tests/viewer-double-fit-height-browser.mjs --touch-swipe` and
-`--horizontal-swipe`, each with and without `--gpu`. The tests verify
+The [tablet gesture plan](../../../apps/pdfit/tests/plans/tablet-page-swipe-20261001.md) covers
 one-page/two-page navigation without continuous scroll, fitted touch-action,
 and zoomed-page panning before navigation.
 
-Acrobat-compatible zoom coverage runs
-`apps/pdfit/tests/pdf-zoom-acrobat-browser.mjs` against the deployed viewer. A
+The [Acrobat-compatible zoom plan](../../../apps/pdfit/tests/plans/acrobat-compatible-zoom-20260928.md) uses the deployed viewer. A
 612-by-792-point Letter fixture must render as 816-by-1056 CSS pixels at 100%,
 as 1020-by-1320 pixels at 125%, and must still exactly honor fit-width and
 fit-height controls.
@@ -196,8 +188,8 @@ Hosted IndexedDB changes require a real browser engine. The service browser fixt
 mock authentication and a mock Spreadsheet snapshot to verify first hydration, reload
 without another request, and reconstruction after database deletion without Google API calls.
 
-`node --test apps/pdfit/tests/rendering-metadata-cache-browser.mjs` starts with a version-1
-IndexedDB database. It checks an in-place upgrade, indexed reads for 120 books, and
+For metadata cache regressions, start Chrome with a version-1
+IndexedDB fixture. Check an in-place upgrade, indexed reads for 120 books, and
 row-level writes for a remote move and tag edit. The cached reading position
 survives both the upgrade and the move.
 

@@ -2,7 +2,7 @@
 
 ## 환경
 
-- Windows 11, 로컬 Docker Compose, Playwright Chromium 터치 에뮬레이션
+- Windows 11, 로컬 Docker Compose, Chrome with Browser Use 터치 에뮬레이션
 
 ## 절차
 

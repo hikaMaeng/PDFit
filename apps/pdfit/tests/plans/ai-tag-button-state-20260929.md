@@ -9,7 +9,7 @@ Windows 11, 루트 Docker Compose service, http://127.0.0.1:15201.
 2. `npm run build --workspace=service`
 3. `docker compose up -d --build service`
 4. `docker compose ps service`의 healthy 확인.
-5. `node apps/pdfit/tests/viewer-tags-free-tier-browser.mjs`
+5. Chrome의 Browser Use에서 위 조건을 확인한다.
 
 ## 통과 조건
 

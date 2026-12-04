@@ -3,7 +3,7 @@
 ## 환경
 
 - 로컬 Docker Compose `service`, `http://127.0.0.1:15201`
-- Playwright Chromium, 한국어, PC 및 태블릿 크기
+- Chrome with Browser Use, 한국어, PC 및 태블릿 크기
 - Google API 요청은 문서 1개와 자동 태그 결과를 고정 응답으로 대체
 
 ## 절차

@@ -7,7 +7,7 @@
 ## 절차와 기대 결과
 
 1. `npm run test:covers`로 기존 검색, 적용, 썸네일, 복원 동작을 확인한다. 배포 뒤 `GET /health`가 200을 반환하는지 확인한다.
-2. `node apps/pdfit/tests/real-cover-early-selection-browser.mjs`를 실행한다. `PDFIT_TEST_ORIGIN` 기본값은 `http://127.0.0.1:15203`이다. `PDFIT_TEST_ARTIFACT_DIR`을 지정하면 화면을 저장한다.
+2. Chrome Browser Use 시나리오를 실행한다. `PDFIT_TEST_ORIGIN` 기본값은 `http://127.0.0.1:15203`이다. `PDFIT_TEST_ARTIFACT_DIR`을 지정하면 화면을 저장한다.
 3. 검색 스피너가 보일 때 첫 후보를 클릭한다. 브라우저의 Open Library 검색 요청이 `ERR_ABORTED`로 끝나고 서버 외부 조회가 `AbortError`로 중단된다. 적용 요청이 즉시 시작되며 적용 중에는 후보와 검색 버튼이 비활성화된다.
 4. 첫 적용 응답을 404로 돌려준다. 적용 오류가 보이고 같은 후보를 다시 선택할 수 있다. 취소한 출처의 경고가 나타나지 않는다. 재시도는 후보 검색을 반복하지 않고 200을 반환한다.
 5. 새 검색 중 후보를 다시 선택한다. 적용이 200으로 끝나고 대화상자가 닫힌다. 카드 썸네일의 `c` 값과 저장된 표지가 갱신된다.

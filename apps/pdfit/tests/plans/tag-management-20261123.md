@@ -14,6 +14,6 @@
 
 ## 실행과 증거
 
-`node apps/pdfit/tests/tag-management-browser.mjs`를 실행한다. `PDFIT_TEST_ORIGIN`, `PDFIT_TEST_CHANNEL`, `PDFIT_TEST_ARTIFACT_DIR`로 주소, Chromium 채널, 증거 위치를 바꿀 수 있다. 기본 증거 위치는 `test/20261123/tag-management/`이다. 브라우저 컨텍스트에서 태그 선택지와 변경 응답을 대체하고, 실제 책의 태그가 유지되는지 확인한다. 스크린샷, 요청 순서, 브라우저 오류를 기록한다.
+Chrome Browser Use 시나리오를 실행한다. `PDFIT_TEST_ORIGIN`, `PDFIT_TEST_CHANNEL`, `PDFIT_TEST_ARTIFACT_DIR`로 주소, Chromium 채널, 증거 위치를 바꿀 수 있다. 기본 증거 위치는 `test/20261123/tag-management/`이다. 브라우저 컨텍스트에서 태그 선택지와 변경 응답을 대체하고, 실제 책의 태그가 유지되는지 확인한다. 스크린샷, 요청 순서, 브라우저 오류를 기록한다.
 
 한국어 `태그관리` 대화상자에서 `태그 추가` 콤보박스와 `최근 추가한 태그` 그룹을 찾는다. 자동완성에는 `listbox`와 `option` 역할을, 표지 카드와 현재 태그에는 `pdf-cover-card`와 `pdf-tag-chip`을 사용한다.

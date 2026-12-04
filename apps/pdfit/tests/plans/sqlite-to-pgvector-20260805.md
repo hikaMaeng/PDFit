@@ -21,7 +21,7 @@ Verify that the Free image embeds PostgreSQL with pgvector, that shared metadata
 3. Query both embedded databases for `vector`, `textsearch_ko`, and shared metadata tables.
 4. Exercise progress, tag, and viewer-state API writes and reads, then clean the probe rows.
 5. If a legacy `app.db` exists, verify it is imported and renamed to a timestamped backup.
-6. Run `npm run verify:free`, `npm run verify:free:acceptance -- --group D`, `npm run verify:pro`, and headless viewer smoke tests.
+6. Run `npm run verify:free`, the Chrome Browser Use scenario, `npm run verify:pro`, and Chrome viewer smoke tests.
 
 ## Expected Results
 

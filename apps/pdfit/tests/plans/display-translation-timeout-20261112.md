@@ -15,7 +15,7 @@
 2. Upstream path: `POST /v1/chat/completions` answers `200`; `POST /chat/completions` answers `404`, so the stored url keeps `/v1`.
 3. Before the change: translation of two labels aborts with `TimeoutError`.
 4. After the change and redeploy: the same request answers `200` with Korean strings, and its wall time is above the old 20 s limit and below the new one.
-5. `/settings` renders the stored AI server row in a headless browser.
+5. `/settings` renders the stored AI server row in Chrome with Browser Use.
 
 ## Reproduce
 

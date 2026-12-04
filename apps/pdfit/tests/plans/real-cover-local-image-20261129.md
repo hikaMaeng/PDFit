@@ -15,6 +15,6 @@
 
 ## 실행과 화면 확인
 
-격리 인스턴스의 URL을 `PDFIT_TEST_ORIGIN`, 스크린샷 경로를 `PDFIT_TEST_ARTIFACT_DIR`에 넣고 `node apps/pdfit/tests/real-cover-local-image-browser.mjs`를 실행한다. 브라우저 콘솔 오류, API 응답, 후보와 복원 화면을 확인한다.
+격리 인스턴스의 URL을 `PDFIT_TEST_ORIGIN`, 스크린샷 경로를 `PDFIT_TEST_ARTIFACT_DIR`에 넣고 Chrome Browser Use 시나리오를 실행한다. 브라우저 콘솔 오류, API 응답, 후보와 복원 화면을 확인한다.
 
 열기 버튼은 `pdf-cover-real-cover`를 쓴다. 모달은 `dialog` 역할과 **실제 책 표지로 바꾸기** 이름으로 찾는다. **책 제목**은 텍스트 입력란, **이미지 업로드**와 각 후보는 버튼 역할로 찾는다. 후보 수는 `real-cover-candidate`, 적용된 표지는 `pdf-cover-thumbnail`의 이미지로 확인한다.

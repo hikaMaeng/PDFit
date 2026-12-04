@@ -21,7 +21,7 @@ Free Docker에 독립 서재와 DB를 연결하고 Chromium에서 같은 PDF를 
 ## 실행
 
 - `npm run build:pdfit`과 `npm run test:ocr`로 공용 타입, 번들, OCR 저장·이벤트 순서를 검사한다.
-- `PDFIT_TEST_ORIGIN`에 시험 서비스 주소를 지정하고 `viewer-popup-freshness-browser.mjs`, `viewer-content-freshness-browser.mjs`, `viewer-ocr-freshness-browser.mjs`를 실행한다. Bot과 페이지 번역은 별도 픽스처 스크립트로 시험한다.
+- `PDFIT_TEST_ORIGIN`에 시험 서비스 주소를 지정하고 Chrome Browser Use 시나리오, Chrome Browser Use 시나리오, Chrome Browser Use 시나리오를 실행한다. Bot과 페이지 번역은 별도 픽스처 스크립트로 시험한다.
 - 팝업은 `dialog` 역할과 제목, 버튼은 접근성 이름으로 찾는다. 클립 목록의 `bookmark-card`, 편집 창의 `bookmark-editor`, OCR 및 번역의 전용 테스트 ID는 같은 이름의 버튼이 여러 개일 때 사용한다.
 - 브라우저 결과 JSON, 변경 뒤 스크린샷, 트레이스, 배포 후 Docker health와 `/health` 응답을 남긴다.
 

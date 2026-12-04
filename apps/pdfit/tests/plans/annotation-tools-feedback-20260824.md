@@ -8,7 +8,7 @@
 
 - Windows 11
 - 루트 `docker-compose.yml`의 `pdfit` 서비스
-- Chromium Playwright, `http://127.0.0.1:15201`
+- Chrome with Browser Use, `http://127.0.0.1:15201`
 - PDFGPU 기본 경로와 `?engine=legacy` PDF.js 호환 경로
 
 ## 절차

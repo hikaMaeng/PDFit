@@ -4,7 +4,7 @@ Created 2026-11-23.
 
 ## Goal and environment
 
-Verify the deployed Free library and shared clip detail in headless Chrome at
+Verify the deployed Free library and shared clip detail in Chrome with Browser Use at
 1440 × 900 and 375 × 812. Confirm Docker health and book-volume visibility first.
 Use a library book that already has an OCR-complete clip, a temporary clip on
 a different page of that book, and a temporary clip with the same filename in
@@ -20,7 +20,7 @@ another folder. Remove only the temporary clip IDs after the run.
    viewer actions. Edit the memo and reset to the last saved text. Save a
    multiline memo, reload, and verify it in the card and both detail entry
    points. Verify clearing by saving an empty memo.
-4. Run `node apps/pdfit/tests/clip-text-pane-browser.mjs` on the OCR-complete
+4. Open the test URL in Chrome with Browser Use on the OCR-complete
    clip. Check both viewports for unchanged detail geometry, retained draft,
    selectable API-matching OCR, restored focus, and no horizontal overflow.
 5. Check that the viewer action sends the correct book and page to the viewer.

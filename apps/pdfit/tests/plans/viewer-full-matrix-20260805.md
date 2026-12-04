@@ -32,15 +32,15 @@
 | VM-11 | resize와 fit width/height 후 mode/wheel | layout 재계산이 입력 모델의 페이지·wheel 상태를 덮지 않는다. |
 | VM-12 | 저장 상태 복원 후 mode/page/scroll/UI/inversion 재진입 | 서버 payload와 화면 projection이 일치한다. |
 
-## Automated layers
+## 검증
 
 1. `F:\dev\pdfgpu\packages\pdfgpu\tests\interaction.test.mjs`는 VM-01~VM-08의 순수 상호작용 전이를, `npm run test:pdfgpu`는 PDFit artifact integration을 실행한다.
-2. `npm run verify:pdfit:acceptance -- --group F`는 VM-01~VM-12를 실제 Chromium에서 렌더링된 UI와 persisted viewer state로 실행한다.
+2. Chrome을 Browser Use로 열어 VM-01~VM-12의 화면과 다시 열었을 때의 저장 상태를 확인한다. [Chrome 실증 테스트](../../../../docs/08-verification-and-evidence.md#chrome-실증-테스트)
 3. `npm run verify:repo`, `npm run build`, Docker health, browser report를 모두 통과해야 완료로 판단한다.
 
 ## Pass criteria
 
 * 순수 모델 테스트가 0 failures다.
-* group F가 3개 시나리오 모두 통과하고 console/page error가 0개다.
+* VM-01~VM-12의 실행 결과와 Chrome 오류를 기록한다.
 * `scroll`은 native scroll, `single/double`은 page wheel이라는 구분이 모든 구현 경로(GPU/legacy fallback)에 동일하다.
 * GPU와 legacy는 공통 interaction module 외에 페이지 정규화·키보드·wheel threshold 로직을 재구현하지 않는다.

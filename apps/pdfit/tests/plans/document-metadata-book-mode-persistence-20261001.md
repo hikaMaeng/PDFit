@@ -6,7 +6,7 @@
 
 ## 환경 및 데이터
 
-- Windows 11, Docker Compose `service`, Chromium/Playwright
+- Windows 11, Docker Compose `service`, Chrome with Browser Use
 - 로컬 미리보기 `http://127.0.0.1:15201`
 - 메타데이터 GET/PUT은 브라우저에서 가로채 모의 응답하며 실제 저장 데이터 변경 없음
 

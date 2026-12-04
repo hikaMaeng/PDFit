@@ -21,12 +21,14 @@
 
 ## 절차
 
-1. 수정 전 컨테이너에서 `viewer-transient-load-failure-browser.mjs`를 돌려 실패하는지 본다.
+1. 수정 전 컨테이너에서 Chrome Browser Use 시나리오를 돌려 실패하는지 본다.
 2. 수정 후 `npm run deploy:standalone` 하고 한 페이지(`single`)·두 페이지(`double`) 둘 다 돌린다.
 3. 회귀 테스트를 돌린다.
-   - `pdfgpu-0110-viewer-browser.mjs`
-   - `viewer-restored-page-wheel-browser.mjs`
-   - `viewer-double-fit-height-browser.mjs` 6종
+   - Chrome의 Browser Use에서 위 조건을 확인한다.
+
+   - Chrome의 Browser Use에서 위 조건을 확인한다.
+
+   - Chrome Browser Use 시나리오 6종
    - `npm run test:pdfgpu`, `npm run verify:repo`
 4. 모든 브라우저 테스트는 GET 이외 요청을 막아 서재 데이터를 바꾸지 않는다.
 

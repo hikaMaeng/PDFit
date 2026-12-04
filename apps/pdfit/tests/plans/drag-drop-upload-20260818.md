@@ -9,16 +9,16 @@ shows a clear drop target, uploads the files, and refreshes the PDF list.
 
 - Windows 11 host
 - Docker Compose `pdfit` service
-- Chromium and WebKit through Playwright
-- `http://127.0.0.1:15201`
+- Google Chrome with Browser Use
+- Isolated Free deployment on a loopback port
 
 ## Steps
 
 1. Build the shared PDFit package and production application.
 2. Rebuild and recreate the `pdfit` Docker service.
-3. Seed an empty `uploads` folder through the acceptance runtime.
-4. Open the folder in Chromium and WebKit.
-5. Dispatch a file drag containing two ordinary PDF fixtures and one macOS-style
+3. Create an empty `uploads` folder in PDFit.
+4. Open the folder in Chrome with Browser Use.
+5. Drag two ordinary PDF fixtures and one macOS-style
    fixture with a non-standard MIME type and no filename extension.
 6. Confirm that the drop overlay becomes visible before dropping.
 7. Drop all files and wait for the refreshed list.

@@ -2,7 +2,7 @@
 
 ## 환경
 
-- Windows 11 로컬 Docker Compose `service` 및 Playwright Chromium/WebKit 터치 컨텍스트
+- Windows 11 로컬 Docker Compose `service` 및 Chrome with Browser Use 터치 컨텍스트
 - 인증이 필요한 PDF API는 소형 PDF 응답으로 대체
 
 ## 절차

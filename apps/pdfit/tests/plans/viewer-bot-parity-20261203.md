@@ -31,7 +31,7 @@ Free를 별도 Compose 프로젝트로 실행한다. 테스트용 PDF와 빈 Pos
 | PDF 본문 선택·복사 | PDF 선택 레이어에 표시한 구절과 클립보드 문자열 |
 | 페이지 범위 다운로드·원본 편집 | 다운로드한 PDF의 쪽수, 원본 회전값과 파일 편집 이후 뷰어 로드 |
 
-격리 Compose의 주소와 컨테이너를 `PDFIT_TEST_ORIGIN`, `PDFIT_TEST_PROJECT`, `PDFIT_TEST_CONTAINER`에 넣는다. 테스트 산출물 폴더는 `PDFIT_TEST_OUTPUT`에 넣고 `node apps/pdfit/tests/book-bot-complete-viewer-browser.mjs`를 실행한다. 모델 응답을 고정한 브라우저 검증과 실제 모델 도구 선택 시험을 따로 기록한다.
+격리 서비스의 주소를 Chrome의 Browser Use로 열고 위 요청을 **Bot**의 질문 입력란에서 보낸다. 시험 서버의 고정 응답으로 확인한 결과와 실제 모델의 도구 선택 결과를 각각 기록한다.
 
 ## 실제 모델
 

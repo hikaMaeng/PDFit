@@ -17,6 +17,6 @@ WebGPU를 사용할 수 있는 Chrome과 격리 Free Docker를 준비한다. 테
 
 ## 재현
 
-`PDFIT_TEST_ORIGIN`을 격리 주소로 설정한다. [배경색 검사](../viewer-background-browser.mjs)와 [기울임 보정 검사](../viewer-deskew-browser.mjs)를 실행한다. **배경색** 버튼과 대화상자는 역할과 이름으로 찾는다. 색의 선택 상태는 `aria-pressed`로 읽는다. `viewer status`와 `pdfgpu-page-shell`로 WebGPU 렌더링과 페이지 경계를 확인한다.
+`PDFIT_TEST_ORIGIN`을 격리 주소로 설정한다. **배경색 검사**와 **기울임 보정 검사**를 실행한다. **배경색** 버튼과 대화상자는 역할과 이름으로 찾는다. 색의 선택 상태는 `aria-pressed`로 읽는다. `viewer status`와 `pdfgpu-page-shell`로 WebGPU 렌더링과 페이지 경계를 확인한다.
 
 브라우저 버전, 화면 픽셀, 페이지 오류, 스크린샷을 저장한다. Docker 상태와 `/health` 응답도 기록한다.

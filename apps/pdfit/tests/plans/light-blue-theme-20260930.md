@@ -8,7 +8,7 @@
 
 ## 환경
 
-- Windows 11, 루트 Docker Compose `service`, Chromium Playwright 1440×900.
+- Windows 11, 루트 Docker Compose `service`, Chrome with Browser Use 1440×900.
 - `/api/auth/local-preview`로 읽기용 로컬 미리보기 세션을 생성한다.
 - 기존 `PDFit Library` 폴더의 문서 목록만 열고 사용자 데이터를 수정하지 않는다.
 
@@ -16,7 +16,7 @@
 
 1. `npm run build --workspace=@pdfit/pdfit`와 `npm run build --workspace=service`가 성공한다.
 2. `docker compose up -d --build --wait --wait-timeout 60 service` 후 컨테이너가 healthy다.
-3. `node apps/pdfit/tests/light-blue-theme-browser.mjs`가 라이트 모드 본문 `#f4f8fc`, 사이드바 `#204e79`를 확인한다.
+3. Chrome Browser Use 시나리오가 라이트 모드 본문 `#f4f8fc`, 사이드바 `#204e79`를 확인한다.
 4. 본문 파란 링크와 파란 문서 정보 아이콘은 배경과 대비 4.5:1 이상, 사이드바 파란 아이콘은 3:1 이상, 선택된 메뉴 글자는 4.5:1 이상이다.
 5. 같은 브라우저 검사에서 다크 모드 배경·사이드바·폴더 아이콘이 종전 색상과 같은지 확인한다.
 6. 스크린샷을 눈으로 확인하고 `git diff --check`를 통과한다.

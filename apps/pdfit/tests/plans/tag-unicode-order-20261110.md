@@ -12,7 +12,7 @@
 
 - Windows 11, root `docker-compose.yml`의 `pdfit`(Free, `npm run deploy:standalone`) 컨테이너
 - URL: `http://localhost:15203/folder/PDFit%20Library`
-- Chromium headless 1380×900. 이 PC에는 Playwright 기대 빌드가 없어 `PDFIT_TEST_CHROMIUM_PATH`로 설치된 `chromium_headless_shell-1217`을 지정한다.
+- Chrome의 Browser Use에서 1380×900으로 확인한다.
 
 ## 절차
 
@@ -22,7 +22,7 @@
 4. 숫자 < 대문자 < 소문자 < 한글, `AWS` < `Android`, 한글 가나다순을 개별 단언으로 확인한다.
 5. console error와 pageerror를 수집한다.
 
-실행: `node apps/pdfit/tests/tag-unicode-order-browser.mjs`
+실행: Chrome Browser Use 시나리오
 
 ## 합격 기준
 

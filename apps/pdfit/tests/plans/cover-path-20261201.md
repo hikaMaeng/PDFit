@@ -11,7 +11,7 @@
 
 ## Chrome 시나리오
 
-Free 컨테이너를 띄우고 `/health`가 200인지 확인한다. `PDFIT_TEST_ORIGIN=http://127.0.0.1:15203` 및 `PDFIT_TEST_ARTIFACT_DIR=test/20261201/<실행시각>_headless-browser-test`를 지정하고 `node apps/pdfit/tests/cover-path-browser.mjs`를 실행한다. 시험 폴더는 실행마다 생성하며 끝날 때 지운다.
+Free 시험 컨테이너를 띄우고 Chrome의 Browser Use에서 공개한 루프백 주소를 연다. 시험 폴더는 실행마다 생성하며 끝날 때 지운다. 결과와 화면은 `test/YYYYMMDD/<실행시각>_cover-path/`에 남긴다.
 
 1. 시험 PDF를 올리고 PNG를 지정 표지로 저장한다. 표지 보기에서 이미지가 표시되는지 확인한다.
 2. 카드 메뉴에서 파일 이름을 바꾸고 다른 폴더로 옮긴다. 그 폴더 이름도 바꾼 뒤 페이지를 새로고침한다. 각 단계에서 보이는 이미지의 바이트가 지정한 PNG와 같고 주소에는 `c=`가 있어야 한다.

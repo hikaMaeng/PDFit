@@ -17,7 +17,7 @@
 1. `npm run build`(PDFGPU 동기화, 릴리스 계약 검증, 전체 turbo 빌드). 합격: `source contract passed: PDFit 0.4.6 -> @pdfgpu/core@0.1.9-pdfit.1`.
 2. `npm run verify:repo`.
 3. `npm run deploy:standalone` 뒤 컨테이너 `healthy`, 사이드바 버전 표시가 `v0.4.6`.
-4. 브라우저: `tag-index-browser.mjs`(새 버전에서 기능이 그대로인지)와 사이드바 버전 문구 확인.
+4. 브라우저: Chrome Browser Use 시나리오(새 버전에서 기능이 그대로인지)와 사이드바 버전 문구 확인.
 5. 커밋(공개 저장소만), `git tag -a v0.4.6`, `git push origin main`, `git push origin v0.4.6`.
 6. 푸시 뒤 원격에서 `main`과 `v0.4.6`이 같은 커밋을 가리키는지 `git ls-remote`로 대조.
 

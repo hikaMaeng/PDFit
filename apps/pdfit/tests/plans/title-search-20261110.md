@@ -10,7 +10,7 @@
 ## 환경
 
 - Windows 11, Docker Compose `pdfit`(Free, 포트 15203), 내장 PostgreSQL 17, 이북 폴더 PDF 719권
-- 브라우저: 설치된 Chrome(헤드리스), `PDFIT_TEST_CHROMIUM_PATH`
+- 브라우저: 설치된 Chrome에서 Browser Use 사용
 - DB 통합 테스트: 일회용 `pgvector/pgvector:pg18` 컨테이너
 
 ## 절차
@@ -18,7 +18,7 @@
 1. `packages/pdfit/tests/title-search.test.mjs` 라우트 계약: 질의 전달·`total`/`books` 응답, 빈 질의·201자 질의 400, 검색 미구현 저장소 501.
 2. 같은 파일의 PostgreSQL 테스트(`PDFIT_TEST_DATABASE_URL`): 한글/영문 부분 문자열, 대소문자, `%` `_` 리터럴, NFD 파일명, 확장자·폴더명·태그 비대상, `limit`과 `total` 분리.
 3. 배포된 서버의 `/api/search/books`를 실제 DB로 호출해 건수를 기록한다.
-4. `apps/pdfit/tests/title-search-browser.mjs`: 검색창 위치(스크롤 영역 밖)와 스크롤 후 불변, 빈 입력 시 버튼 비활성, 버튼·Enter 제출, 결과 건수가 API와 같은지, 모든 결과 제목에 검색어 포함, 표지 보기 읽기 전용, 결과 없음·검색어 없음 문구, 폴더 페이지에서의 검색, 390px 드로어 닫힘, 콘솔 오류 없음.
+4. Chrome Browser Use 시나리오: 검색창 위치(스크롤 영역 밖)와 스크롤 후 불변, 빈 입력 시 버튼 비활성, 버튼·Enter 제출, 결과 건수가 API와 같은지, 모든 결과 제목에 검색어 포함, 표지 보기 읽기 전용, 결과 없음·검색어 없음 문구, 폴더 페이지에서의 검색, 390px 드로어 닫힘, 콘솔 오류 없음.
 
 ## 실패 기준
 

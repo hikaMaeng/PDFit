@@ -15,5 +15,5 @@
    plan files.
 3. Deploy through `npm run deploy` and verify Compose health and port `15201`.
 4. Verify `/app/package.json` reports `0.4.2` and the library bind is visible.
-5. Run headless Chromium against the deployed root page and verify the rendered
+5. Run Chrome with Browser Use against the deployed root page and verify the rendered
    sidebar displays `v0.4.2` without console or page errors.

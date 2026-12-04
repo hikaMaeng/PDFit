@@ -15,7 +15,7 @@ Use an isolated Free Compose project with an empty data directory and a loopback
 ## Steps and expected results
 
 1. Run `npm run test:outline`. Supply `PDFIT_TEST_DATABASE_URL` on an isolated PostgreSQL instance to include the storage lifecycle test.
-2. Run `node apps/pdfit/tests/viewer-outline-management-browser.mjs` from the workspace root. Set `PDFIT_TEST_ORIGIN` if the port differs from `15233`.
+2. Open the test URL in Chrome with Browser Use from the workspace root. Set `PDFIT_TEST_ORIGIN` if the port differs from `15233`.
 3. Edit the first title, destination and level. An out-of-range page is rejected. Add and remove a row. Inject one failed PUT, check the draft and stored data, then save and reload. Selecting the edited row jumps to its new page.
 4. Cancel deletion once and confirm it once. Reload and verify the empty state. A conditional initialization must return `412` while the deletion is stored. Regenerate and compare the stored rows with the original outline.
 5. At mobile width, add an outline to the PDF without an embedded outline. Regeneration reports the missing embedded outline and retains the saved entry.
@@ -23,4 +23,4 @@ Use an isolated Free Compose project with an empty data directory and a loopback
 
 ## Evidence and locators
 
-Capture Docker health, the mounted fixture paths, browser errors, HTTP status codes, screenshots and the Playwright trace. Open the named `목차` dialog with `viewer-outline-open`. Use action names `목차 편집`, `목차 삭제`, `재생성`, `저장` and `취소`. Scope editor inputs to `pdf-outline-edit-row` and navigation to `pdf-outline-entry`.
+Capture Docker health, the mounted fixture paths, browser errors, HTTP status codes, screenshots. Open the named `목차` dialog with `viewer-outline-open`. Use action names `목차 편집`, `목차 삭제`, `재생성`, `저장` and `취소`. Scope editor inputs to `pdf-outline-edit-row` and navigation to `pdf-outline-entry`.

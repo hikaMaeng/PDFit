@@ -15,6 +15,6 @@ Free의 OCR 저장, 시간별 작업, pgvector 검색, 브라우저 의미 검�
 
 ## 실행과 증거
 
-`npm run build:pdfit` 후 격리 Free 런타임의 포트를 환경 변수 `PDFIT_TEST_BASE_URL`로 넘긴다. `PDFIT_TEST_CHROMIUM_PATH`에는 설치된 Chrome을 지정한다. `PDFIT_TEST_OUTPUT`에 실행 기록과 캡처를 남긴다. 실제 모델은 `PDFIT_TEST_LIVE_EMBEDDINGS`에 로컬 `/v1/embeddings` 주소를 지정한 별도 실행에서 사용한다. 실행 진입점은 `node apps/pdfit/tests/embedding-search-browser.mjs`다.
+격리 Free의 주소를 Chrome의 Browser Use로 열고 의미 검색 탭에서 시험 문서를 찾는다. 실제 모델을 확인하는 실행에서는 **설정**에 해당 임베딩 서버를 등록한다. 실행 기록과 화면은 `test/YYYYMMDD/<run>/`에 남긴다.
 
 설정에서는 **서버 추가**, **기본 임베딩 모델**과 차원 입력의 이름을 사용한다. 결과는 이름이 **의미 검색**인 탭의 `semantic-search-results` 안에서 확인한다. HTTP 로그에는 요청별 배열 폭, 진행 중 요청 수, 끝 문구 포함 여부만 기록한다.

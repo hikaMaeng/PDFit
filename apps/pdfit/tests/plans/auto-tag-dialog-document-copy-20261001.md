@@ -8,7 +8,7 @@
 
 1. Windows 11에서 `@pdfit/pdfit` 및 `service`를 빌드한다.
 2. 루트 `docker compose up -d --build --wait --wait-timeout 60 service`로 최신 프런트를 반영하고 healthy를 확인한다.
-3. `node --test apps/service/tests/appearance-samples-browser.test.mjs`로 유료 계정 60개와 무료 체험 10개 확인창의 문구, 수량 및 기존 자동 태그 동작을 Playwright Chromium에서 검증한다.
+3. Chrome Browser Use 시나리오로 유료 계정 60개와 무료 체험 10개 확인창의 문구, 수량 및 기존 자동 태그 동작을 Chrome with Browser Use에서 검증한다.
 4. `git diff --check` 및 새 배포 ZIP·SHA-256·내부 이미지 체크섬을 확인한다.
 
 ## 합격 기준

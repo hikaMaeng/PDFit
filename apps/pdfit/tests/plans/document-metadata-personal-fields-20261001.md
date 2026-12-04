@@ -6,7 +6,7 @@
 
 ## 환경
 
-- Windows 11, Docker Compose `service`, Playwright Chromium
+- Windows 11, Docker Compose `service`, Chrome with Browser Use
 - 로컬 미리보기 `http://127.0.0.1:15201`
 - 브라우저 검증 중 데이터 저장 요청 없음
 

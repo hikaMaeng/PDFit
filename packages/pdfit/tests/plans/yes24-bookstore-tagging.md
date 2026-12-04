@@ -18,7 +18,7 @@
 1. `npm run test:ai-tags`
 2. `npm run build:service`
 3. `docker compose up -d --build service`
-4. Python Playwright로 `http://127.0.0.1:15201/` 접속
+4. Python Chrome with Browser Use로 `http://127.0.0.1:15201/` 접속
 
 ## 합격 기준
 

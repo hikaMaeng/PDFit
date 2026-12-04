@@ -4,7 +4,7 @@ Created 2026-11-20.
 
 ## Setup
 
-Use an isolated standalone Docker service and desktop Chrome with a WebGPU adapter. To seed the test library, set `PDFIT_IMAGE_FIXTURE_ROOT` to its disposable books directory and run `node apps/pdfit/tests/viewer-image-adjustments-browser.mjs`. Clear the variable and deploy with `npm run deploy:standalone`. Confirm HTTP 200 from `/health` and read access to `Toolbar fixture/Image colors.pdf` inside the container.
+Use an isolated standalone Docker service and desktop Chrome with a WebGPU adapter. To seed the test library, set `PDFIT_IMAGE_FIXTURE_ROOT` to its disposable books directory and run the Chrome Browser Use scenario. Clear the variable and deploy with `npm run deploy:standalone`. Confirm HTTP 200 from `/health` and read access to `Toolbar fixture/Image colors.pdf` inside the container.
 
 ## Scenario
 
@@ -12,4 +12,4 @@ Set `PDFIT_TEST_ORIGIN` and rerun the script. It checks PDF.js, WebGPU, and PDFG
 
 ## Evidence
 
-Save desktop and mobile screenshots and the backend, adapter, and measured RGB per scenario under `test/YYYYMMDD/`. Core coverage is in `F:/dev/pdfgpu/tests/playwright/pdfgpu-color-adjustments.spec.js`, which also checks previews, detail tiles, canvas gaps, and original capture pixels.
+Save desktop and mobile screenshots and the backend, adapter, and measured RGB per scenario under `test/YYYYMMDD/`. Core coverage is in `F:/dev/pdfgpu/tests/Chrome with Browser Use/pdfgpu-color-adjustments.spec.js`, which also checks previews, detail tiles, canvas gaps, and original capture pixels.

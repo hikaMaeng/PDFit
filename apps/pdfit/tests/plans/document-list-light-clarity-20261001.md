@@ -6,7 +6,7 @@
 
 ## 환경과 범위
 
-- Windows 11, Docker Compose `service`, Chromium/Playwright
+- Windows 11, Docker Compose `service`, Chrome with Browser Use
 - `http://127.0.0.1:15201`의 목록형 문서 보기
 - 기본 폴더와 태그 폴더는 공통 `PdfListItem`을 사용한다.
 - 문서/폴더 데이터는 변경하지 않는다.

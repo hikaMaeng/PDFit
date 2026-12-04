@@ -17,14 +17,14 @@ Verify that the merged PDFium/WebGPU viewer is the default Free viewer, that it 
 ## Steps
 
 1. Run `npm run sync:pdfgpu` and `npm run test:pdfgpu`; core layout/cache/queue/DPI coverage runs in the independent pdfgpu repository and PDFit verifies the pinned artifact API.
-2. Run `npm run verify:free` and `npm run verify:free:acceptance -- --group D`.
-3. Run the headless viewer smoke test against `/viewer`.
+2. Run `npm run verify:free` and the Chrome Browser Use scenario.
+3. Run the Chrome viewer smoke test against `/viewer`.
 4. Verify `/health` and record `docker compose ps` evidence.
-5. Confirm the headless backend limitation is recorded separately from viewer rendering/fallback coverage.
+5. Confirm any WebGPU limitation is recorded separately from viewer rendering/fallback coverage.
 
 ## Expected Results
 
-The PDFGPU unit suite passes, all viewer cases in acceptance group D pass, the smoke test passes, and the service returns HTTP 200 from `/health`. In headless Chromium, `backend: unsupported` is expected when WebGPU is unavailable; PDFium WASM rendering and the 2D fallback must remain usable.
+The PDFGPU unit suite passes, all viewer cases in acceptance group D pass, the smoke test passes, and the service returns HTTP 200 from `/health`. In Chrome with Browser Use, `backend: unsupported` is expected when WebGPU is unavailable; PDFium WASM rendering and the 2D fallback must remain usable.
 
 ## Artifacts
 

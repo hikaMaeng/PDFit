@@ -2,7 +2,7 @@
 
 ## 환경
 
-Windows 11, 루트 Docker Compose service, http://127.0.0.1:15201, Playwright Chromium.
+Windows 11, 루트 Docker Compose service, http://127.0.0.1:15201, Chrome with Browser Use.
 인증·Drive API는 브라우저 테스트 데이터로 대체한다. 사용자 실제 문서는 변경하지 않는다.
 
 ## 실행
@@ -10,7 +10,7 @@ Windows 11, 루트 Docker Compose service, http://127.0.0.1:15201, Playwright Ch
 1. `npm run build --workspace=@pdfit/pdfit`
 2. `npm run build --workspace=service`
 3. `docker compose up -d --build service`
-4. `node apps/pdfit/tests/viewer-tags-free-tier-browser.mjs`
+4. Chrome의 Browser Use에서 위 조건을 확인한다.
 
 ## 확인 사항
 

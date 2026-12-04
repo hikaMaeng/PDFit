@@ -15,11 +15,6 @@
 
 ## 실행
 
-```powershell
-$env:PDFIT_TEST_BASE_URL='http://127.0.0.1:15213'
-$env:PDFIT_TEST_SEEDED_SUBFOLDERS='1'
-$env:PDFIT_TEST_RUN='test/20261202/local-subfolders/isolated'
-node apps/pdfit/tests/local-subfolders-browser.mjs
-```
+시험 URL을 Chrome의 Browser Use로 연다.
 
-운영 Free에서 재실행할 때는 기본 포트 `15203`을 사용하고 `PDFIT_TEST_SEEDED_SUBFOLDERS`를 비운다. 시험은 [브라우저 스크립트](../local-subfolders-browser.mjs)에서 실행한다.
+운영 Free에서 재실행할 때는 기본 포트 `15203`을 사용하고 `PDFIT_TEST_SEEDED_SUBFOLDERS`를 비운다. 시험은 **브라우저 스크립트**에서 실행한다.

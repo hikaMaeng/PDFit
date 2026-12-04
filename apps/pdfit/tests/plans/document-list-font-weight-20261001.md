@@ -6,7 +6,7 @@
 
 ## 환경
 
-- Windows 11, Docker Compose `service`, Chromium/Playwright
+- Windows 11, Docker Compose `service`, Chrome with Browser Use
 - 로컬 서비스 `http://127.0.0.1:15201`
 - 기존 문서 데이터 읽기만 사용하며 이름 변경/삭제는 수행하지 않음
 

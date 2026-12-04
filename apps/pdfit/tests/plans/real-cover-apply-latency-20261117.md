@@ -12,4 +12,4 @@
 
 ## 절차 (이북 폴더 715장 표지 보기, 인앱 브라우저)
 - 수정 전/후에 후보 첫 표시 시각, 후보 클릭→대화상자 닫힘, 클릭 후 10ms 하트비트 최대 간격, 클릭 뒤 `/api/folders` 요청 수를 잰다.
-- `node tests/real-cover-browser.mjs`(교체본이 없는 파일, 8단계)와 `node --test packages/pdfit/tests/real-covers.test.mjs`.
+- Chrome Browser Use 시나리오(교체본이 없는 파일, 8단계)와 `node --test packages/pdfit/tests/real-covers.test.mjs`.

@@ -8,9 +8,7 @@ Free Docker와 PostgreSQL 17을 운영 서재와 분리한다. 테스트 서재�
 
 별도 Compose 프로젝트 이름과 포트, 책·데이터·북마크 경로를 지정해 `npm run deploy:standalone`을 실행한다. `/health`가 200을 반환한 뒤 실행한다. `PDFIT_TEST_ORIGIN`은 테스트 주소, `PDFIT_TEST_CONTAINER`는 테스트 컨테이너 이름이다. 설치된 Chrome은 `PDFIT_TEST_CHROMIUM_PATH`로 넘길 수 있다.
 
-```powershell
-node apps/pdfit/tests/viewer-book-search-browser.mjs
-```
+시험 URL을 Chrome의 Browser Use로 연다.
 
 ## 절차와 통과 조건
 
@@ -22,4 +20,4 @@ node apps/pdfit/tests/viewer-book-search-browser.mjs
 
 ## 브라우저 증거
 
-검색 팝업은 역할 `dialog`와 이름 **이 책에서 검색**, 입력은 **검색어**, 결과 탭은 역할 `tab`과 표시 이름으로 찾는다. 페이지 이동은 `viewer-page-indicator`, 클립은 `bookmark-preview-dialog`로 확인한다. 화면, API 요청 목록, 페이지 오류와 Playwright 트레이스는 `PDFIT_TEST_OUTPUT`에 저장한다. 기본 경로는 `test/20261129/viewer-book-search`다.
+검색 팝업은 역할 `dialog`와 이름 **이 책에서 검색**, 입력은 **검색어**, 결과 탭은 역할 `tab`과 표시 이름으로 찾는다. 페이지 이동은 `viewer-page-indicator`, 클립은 `bookmark-preview-dialog`로 확인한다. 화면, API 요청 목록, 페이지 오류와는 `PDFIT_TEST_OUTPUT`에 저장한다. 기본 경로는 `test/20261129/viewer-book-search`다.

@@ -16,4 +16,4 @@ Deploy Free with `npm run deploy:standalone` in a separate Compose project on po
 
 ## Evidence
 
-Record `/health`, mounted fixture paths, browser errors, request timing, the error and recovered outline screenshots, and a Playwright trace. Open the `목차` dialog with `viewer-outline-open`. Read the list through `pdf-outline-list` and scope `pdf-outline-entry` to the dialog. Select `다시 시도` by its button name and read the page from the `페이지 번호` textbox.
+Record `/health`, mounted fixture paths, browser errors, request timing, the error and recovered outline screenshots. Open the `목차` dialog with `viewer-outline-open`. Read the list through `pdf-outline-list` and scope `pdf-outline-entry` to the dialog. Select `다시 시도` by its button name and read the page from the `페이지 번호` textbox.

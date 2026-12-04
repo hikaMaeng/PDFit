@@ -63,6 +63,14 @@ for (const file of requiredFiles) {
   assert(existsSync(path.join(root, file)), `Missing required file: ${file}`);
 }
 
+// See docs/08-verification-and-evidence.md#chrome-실증-테스트.
+const standaloneBrowserTools = ['playwright', 'playwright-core', '@playwright/test', 'puppeteer', 'puppeteer-core', 'selenium-webdriver'];
+const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf-8'));
+for (const dependency of standaloneBrowserTools) {
+  assert(!Object.keys(lock.packages).some(entry => entry === `node_modules/${dependency}` || entry.endsWith(`/node_modules/${dependency}`)),
+    `Use Google Chrome through Browser Use for runtime verification. Remove ${dependency} from the lockfile.`);
+}
+
 const compose = spawnSync('docker', ['compose', 'config'], { cwd: root, encoding: 'utf-8' });
 assert(compose.status === 0, 'docker compose config failed');
 assert(!compose.stdout.includes('pdfit-free') && !compose.stdout.includes('pdfit-pro'), 'compose config still exposes split services');
@@ -84,6 +92,9 @@ const parity = spawnSync(process.execPath, ['scripts/verify-service-parity.mjs']
 assert(parity.status === 0, parity.stderr || parity.stdout || 'service parity check failed');
 
 const legacyDistLiteral = 'apps/' + 'legacy/dist';
+const browserTestPaths = ['scripts/', 'apps/pdfit/tests/', 'packages/pdfit/tests/'];
+const standaloneBrowserImport = /\b(?:from|import|require)\s*\(?\s*['"]?(?:playwright(?:-core)?|puppeteer(?:-core)?|selenium(?:-webdriver)?|@playwright\/test)(?=[.'"/)\s])/;
+const standaloneBrowserLaunch = /\b(?:chromium|webkit|firefox)\.launch\s*\(|['"]--headless(?:[='"])/;
 
 for (const file of walk(root)) {
   if (file.includes(`${path.sep}.git${path.sep}`) || file.includes(`${path.sep}node_modules${path.sep}`) || file.includes(`${path.sep}dist${path.sep}`)) {
@@ -91,7 +102,12 @@ for (const file of walk(root)) {
   }
   if (lstatSync(file).size > 2 * 1024 * 1024 || file.includes(`${path.sep}release${path.sep}`)) continue;
   const text = readFileSync(file, 'utf-8');
-  assert(!text.includes(legacyDistLiteral), `Forbidden legacy dist reference in ${path.relative(root, file)}`);
+  const relative = path.relative(root, file).split(path.sep).join('/');
+  assert(!text.includes(legacyDistLiteral), `Forbidden legacy dist reference in ${relative}`);
+  if (browserTestPaths.some(prefix => relative.startsWith(prefix)) && /\.(?:[cm]?js|[cm]?ts|py|sh)$/.test(relative)) {
+    assert(!standaloneBrowserImport.test(text) && !standaloneBrowserLaunch.test(text),
+      `Standalone browser runner in ${relative}. Use Google Chrome through Browser Use.`);
+  }
 }
 
 console.log('verify:repo passed');

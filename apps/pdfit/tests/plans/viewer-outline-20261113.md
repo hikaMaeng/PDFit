@@ -25,7 +25,7 @@
 | 3 | 저장본이 있으면 PDF를 읽지 않는다. 성공만 저장한다 | `npm run test:outline` |
 | 4 | `/api/outlines` 404 → PUT → GET, 잘못된 목록 400, 미지원 저장소 501 | `npm run test:outline` |
 | 5 | PostgreSQL: 교체 시 1행 유지, 파일 변경 후 무효, `purgeFile`/`purgeFolder` 삭제 | `PDFIT_TEST_DATABASE_URL` + `npm run test:outline` |
-| 6 | 배포 서버: 버튼 → 모달 목록이 PDF 원본 개요와 같다, 첫 조회 PUT 200, DB 저장 | `apps/pdfit/tests/viewer-outline-browser.mjs` |
+| 6 | 배포 서버: 버튼 → 모달 목록이 PDF 원본 개요와 같다, 첫 조회 PUT 200, DB 저장 | Chrome Browser Use 시나리오 |
 | 7 | 항목 클릭 → 해당 페이지 이동 | 같은 스크립트 |
 | 8 | 새로고침 후 재조회는 저장본(`data-source=stored`), PUT 없음 | 같은 스크립트 |
 | 9 | 개요 없는 책 → "목차 조회 실패", PUT 없음, GET 404 | 같은 스크립트 |
@@ -38,9 +38,7 @@
 npm run deploy:standalone
 ```
 
-```bash
-PDFIT_TEST_CHANNEL=chrome PDFIT_TEST_RUN=20261113_deployed node apps/pdfit/tests/viewer-outline-browser.mjs
-```
+시험 URL을 Chrome의 Browser Use로 연다.
 
 ## 대상 책 (배포 라이브러리)
 

@@ -16,7 +16,7 @@ Verify that the former Free and Pro applications are delivered as one `apps/pdfi
 2. Run `npm run verify:repo`.
 3. Run `npm run deploy`.
 4. Run `npm run verify:pdfit`.
-5. Run the headless smoke and integrated browser scenario against `http://127.0.0.1:15201`.
+5. Run the Chrome smoke and integrated browser scenario against `http://127.0.0.1:15201`.
 6. Confirm the container exposes `vector` and `textsearch_ko` extensions.
 7. Run `npm run test:pdfgpu`.
 8. Run the integrated acceptance matrix and record any external bind limitation.

@@ -4,9 +4,9 @@ Created 2026-11-29.
 
 ## Setup
 
-Deploy Free with `npm run deploy:standalone` in a separate Compose project. Point `PDFIT_BOOKS_SOURCE` and `PDFIT_DATA_PATH` at disposable directories. Place two eight-page PDFs named `index.pdf` and `second.pdf` under `IndexFixture` in the library. The [PDF fixture helper](../acceptance/lib/pdf-fixtures.mjs#createPageNumberPdf) can generate both files. Start with an empty index for each PDF. Confirm that `/health` returns 200 and both PDFs appear in the mounted library.
+Deploy Free with `npm run deploy:standalone` in a separate Compose project. Point `PDFIT_BOOKS_SOURCE` and `PDFIT_DATA_PATH` at disposable directories. Place two eight-page PDFs named `index.pdf` and `second.pdf` under `IndexFixture` in the library. The shared [PDF fixture builder](../../../../packages/pdfit/tests/fixtures/pdfFixture.mjs) can generate both files. Start with an empty index for each PDF. Confirm that `/health` returns 200 and both PDFs appear in the mounted library.
 
-Set `PDFIT_TEST_ORIGIN` to the published loopback URL and `PDFIT_TEST_OUTPUT` to a folder under `test/YYYYMMDD`. Set `HEADLESS_BROWSER_EXECUTABLE` to a Chrome or Chromium executable with a working WebGPU adapter. To rerun against a fresh fixture folder, set `PDFIT_TEST_FOLDER` to its name. Run `node apps/pdfit/tests/viewer-book-index-browser.mjs` from the workspace root. The script saves both indexes and renames the second fixture.
+Open the published URL in Google Chrome through Browser Use with WebGPU enabled. Use the disposable fixture books for changes to either index and for the rename.
 
 ## Checks
 
@@ -26,6 +26,6 @@ Record the browser result, trace, desktop and mobile screenshots, Docker health,
 
 ## Large index rendering
 
-Run the same Chrome scenario against both builds on one host. Intercept the index GET in the browser and return 5,000 terms with three page links each. Put 4,700 terms in **가** and the remaining 300 in **z**. Open the viewer and wait for the PDF before timing the popup.
+Prepare a test library with 5,000 terms and three page links per term in the saved index. Put 4,700 terms in **가** and the remaining 300 in **z**. Open the same fixture in Chrome against each build and wait for the PDF before timing the popup.
 
-Time the initial open, a search for the 300 terms, clearing the search, and a jump to **z**. Verify the row counts and the final focus, then allow two animation frames for each measured action. Use a fresh browser context for each of three desktop runs at 1440 × 900 and one mobile-width run at 390 × 844. Keep the browser timings and Chrome DevTools Protocol script and layout durations.
+Time the initial open, a search for the 300 terms, clearing the search, and a jump to **z**. Verify the row counts and final focus. Use a fresh Chrome session for each of three desktop runs at 1440 × 900 and one mobile-width run at 390 × 844. Save the timings available in Chrome.

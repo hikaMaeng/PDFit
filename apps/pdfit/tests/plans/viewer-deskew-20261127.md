@@ -11,7 +11,7 @@ Confirm that the PDFGPU viewer levels mildly skewed scan pages and keeps PDF-poi
 - Build PDFit with the clean, committed PDFGPU artifact identified in the release contract.
 - Run the built Free viewer on a healthy Docker service. Use Chrome with a WebGPU device. Use separate contexts without the GPU API or with no available adapter for the error cases.
 - Intercept the viewer APIs with a three-page PDF fixture. Give two scan pages opposite skew and use an upright page as the control. Keep annotation and bookmark writes in the test fixture.
-- Set `PDFIT_TEST_ORIGIN` to the isolated instance and run `node apps/pdfit/tests/viewer-deskew-browser.mjs`. Set `PDFIT_TEST_OUTPUT` to keep evidence from separate builds.
+- Set `PDFIT_TEST_ORIGIN` to the isolated instance and run the Chrome Browser Use scenario. Set `PDFIT_TEST_OUTPUT` to keep evidence from separate builds.
 
 ## Steps and expected results
 

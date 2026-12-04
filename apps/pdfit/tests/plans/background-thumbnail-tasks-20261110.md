@@ -44,7 +44,7 @@ periodic task layer that later jobs can reuse.
 3. Record row counts and `pg_dump` the standalone database.
 4. `npm run deploy:standalone`; health, restart count, row counts.
 5. Read `/api/tasks/status` after the first plan; note CPU and memory.
-6. `apps/pdfit/tests/free-cover-view-deployed-browser.mjs` while the backlog is large
+6. the Chrome Browser Use scenario while the backlog is large
    (with `PDFIT_SCROLL_CARD_INDEX`), then again after the queue drains
    (`PDFIT_WAIT_TASKS_IDLE_SECONDS`).
 7. Count thumbnail files in the container and compare with the library.

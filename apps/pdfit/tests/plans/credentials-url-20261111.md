@@ -17,10 +17,10 @@ Chrome은 `location.href`에서만 계정을 지우고 `document.baseURI`에는 
 
 ## 절차
 
-1. 수정 전 배포본에서 `credentials-url-browser.mjs` 실행 → 실패해야 한다(재현).
+1. 수정 전 배포본에서 Chrome Browser Use 시나리오 실행 → 실패해야 한다(재현).
 2. `ensureCredentialFreeBase` 추가, 두 진입점 시작부에서 호출.
 3. `npm run deploy:standalone` 후 같은 테스트 → 통과해야 한다.
-4. 회귀: `untagged-browser.mjs`, `tag-index-browser.mjs`, 계정 없는 주소에서 `<base>`가 생기지 않는지.
+4. 회귀: Chrome Browser Use 시나리오, Chrome Browser Use 시나리오, 계정 없는 주소에서 `<base>`가 생기지 않는지.
 5. `npm run verify:repo`.
 
 ## 합격 기준

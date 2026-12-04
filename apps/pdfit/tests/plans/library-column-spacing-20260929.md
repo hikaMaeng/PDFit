@@ -6,7 +6,7 @@ Windows 11, root Docker Compose service http://127.0.0.1:15201,
 Chromium 1440×900 및 390×844. 기존 모의 API 테스트로 실제 문서는 변경하지 않는다.
 
 두 workspace 빌드 및 Docker Compose 갱신 후
-`node apps/pdfit/tests/viewer-tags-free-tier-browser.mjs`를 실행한다.
+Chrome Browser Use 시나리오를 실행한다.
 
 ## 통과 조건
 

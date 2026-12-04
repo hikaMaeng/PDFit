@@ -27,8 +27,8 @@
 
 1. `npm run deploy:standalone`.
 2. `node --test packages/pdfit/tests/tag-folders.test.mjs`(라우트·이벤트·501). 컨테이너 안에서 `PDFIT_TEST_DATABASE_URL`을 줘 PostgreSQL 동작을 격리 스키마에서 검증.
-3. `node apps/pdfit/tests/tag-folders-browser.mjs` (임시 폴더 둘을 만들고 끝에서 지움).
-4. 회귀: `favorites-browser.mjs`, `untagged-browser.mjs`(사이드바 변경), `npm run verify:repo`.
+3. Chrome Browser Use 시나리오 (임시 폴더 둘을 만들고 끝에서 지움).
+4. 회귀: Chrome Browser Use 시나리오, Chrome Browser Use 시나리오(사이드바 변경), `npm run verify:repo`.
 5. 컨테이너 `healthy`, 최근 로그 error/fatal.
 
 ## 합격 기준 (요구 번호별)

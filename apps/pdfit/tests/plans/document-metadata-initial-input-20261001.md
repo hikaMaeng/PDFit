@@ -7,7 +7,7 @@
 ## 환경
 
 - Windows 11, 로컬 `docker compose`의 `service`, `http://127.0.0.1:15201`
-- Playwright Chromium, 1280×800
+- Chrome with Browser Use, 1280×800
 - 기존 라이브러리의 `스프링 5 마스터 2e.pdf`
 
 ## 절차

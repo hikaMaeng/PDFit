@@ -12,4 +12,4 @@
 | HTTP 응답 하나를 막은 동안 스케줄 3회, 같은 원문 2회 수정, 새 문서 삽입 | HTTP 최대 동시 요청 1건. 기존 작업은 최종 수정만 발행. 신규 문서는 큐가 빈 뒤 다음 주기에 색인 |
 | `429` 뒤 스케줄러 교체 | 저장한 재개 시각 전 추가 호출 0건. 시각을 넘긴 뒤 기존 두 작업만 완료. 신규 작업은 큐가 빈 뒤 다음 주기에 등록 |
 
-빌드는 `npm run build:pdfit`을 사용한다. Node 테스트 결과와 Docker health를 기록한다. 기존 `embedding-search-browser.mjs`에서 **의미 검색** 탭과 `semantic-search-results`로 긴 OCR 끝 문구를 확인하고, 공급자 쪽 요청 너비와 동시 요청 수를 `results.json`에 남긴다.
+빌드는 `npm run build:pdfit`을 사용한다. Node 테스트 결과와 Docker health를 기록한다. 기존 Chrome Browser Use 시나리오에서 **의미 검색** 탭과 `semantic-search-results`로 긴 OCR 끝 문구를 확인하고, 공급자 쪽 요청 너비와 동시 요청 수를 `results.json`에 남긴다.

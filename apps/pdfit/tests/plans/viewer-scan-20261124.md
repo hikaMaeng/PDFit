@@ -4,9 +4,9 @@ Created 2026-11-24 KST.
 
 ## Environment
 
-Use an isolated Free Docker instance with a fresh PostgreSQL data mount and an empty AI server list. Build the fixture library with `node apps/pdfit/tests/viewer-scan-browser.mjs --fixtures <books-directory>` and bind that directory into the container. Use the repository's `npm run deploy:standalone` entrypoint with a dedicated Compose project, loopback port and data/bookmark mounts. The fixture PDFs include embedded text, image-only OCR inputs, fractional file timestamps, and a 40-page PDF for the layout scenario.
+Use an isolated Free Docker instance with a fresh PostgreSQL data mount and an empty AI server list. Build the fixture library with `node apps/pdfit/tests/fixtures/scan-library.mjs <books-directory>` and bind that directory into the container. Use the repository's `npm run deploy:standalone` entrypoint with a dedicated Compose project, loopback port and data/bookmark mounts. The fixture PDFs include embedded text, image-only OCR inputs, fractional file timestamps, and a 40-page PDF for the layout scenario.
 
-Set `PDFIT_TEST_ORIGIN` to the instance's loopback URL and `PDFIT_TEST_OUTPUT` to an evidence directory. Run `node apps/pdfit/tests/viewer-scan-browser.mjs` with Chrome. The test starts a held-response vision fixture reachable from the container as `host.docker.internal` and adds and removes its AI server setting. `PDFIT_TEST_DOCKER_HOST` can override the host alias.
+Open the instance's loopback URL in Chrome with Browser Use. Register a separate vision fixture in Settings for cases that hold model replies or return errors. It must be reachable from the container. Remove its settings entry afterwards.
 
 ## Steps and expected results
 

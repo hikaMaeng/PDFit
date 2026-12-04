@@ -31,12 +31,12 @@ Confirm Docker health, `/health`, and the two fixture files inside the mount.
 ## Run and evidence
 
 Set `PDFIT_TEST_ORIGIN` and `PDFIT_TEST_ARTIFACT_DIR`, then run
-`node apps/pdfit/tests/book-card-comments-browser.mjs` once on the seeded
+the Chrome Browser Use scenario once on the seeded
 fixture. The test deletes its source PDF in the final step. Use fixture copies.
 To use separate folders within the disposable instance, set
 `PDFIT_TEST_FIXTURE_FOLDER` and `PDFIT_TEST_DESTINATION_FOLDER`.
 Capture Docker health and route statuses, Chromium page errors, screenshots
-and a Playwright trace.
+and.
 
 Scope controls by exact accessible name and role inside the card or dialog.
 Use `pdf-cover-card`, `pdf-cover-tags`, `pdf-cover-actions`, and
