@@ -91,6 +91,7 @@ export interface MetadataStore {
   searchBookContent?(book: SearchBook, scope: BookSearchScope, query: string, limit?: number): Promise<ContentSearchResult>;
   savePageOcrText?(folder: string, filename: string, sourceStamp: string, pageIndex: number, text: string): Promise<void>;
   readPageOcrText?(folder: string, filename: string, sourceStamp: string, pageIndex: number): Promise<string | null>;
+  removePageOcrText?(folder: string, filename: string, sourceStamp: string, pageIndex: number): Promise<void>;
   listPageOcrIndexes?(folder: string, filename: string, sourceStamp: string, pageIndex?: number): Promise<number[]>;
   listTrackedBooks(): Promise<Array<{ folder: string; filename: string }>>;
   getProgress(folder: string, filename: string, driveFileId?: string): Promise<number | null>;

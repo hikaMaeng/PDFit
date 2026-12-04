@@ -2,7 +2,7 @@ export interface PageOcrChange {
   folder: string;
   filename: string;
   pageIndex: number;
-  revision: string;
+  revision: string | null;
   scan: boolean;
 }
 
@@ -17,7 +17,7 @@ export function parsePageOcrChange(data: string): PageOcrChange | null {
     const change = JSON.parse(data) as Partial<PageOcrChange> | null;
     if (change && typeof change.folder === 'string' && typeof change.filename === 'string'
       && typeof change.pageIndex === 'number' && Number.isSafeInteger(change.pageIndex) && change.pageIndex >= 0
-      && typeof change.revision === 'string' && change.revision && typeof change.scan === 'boolean') {
+      && (change.revision === null || (typeof change.revision === 'string' && change.revision)) && typeof change.scan === 'boolean') {
       return { folder: change.folder, filename: change.filename, pageIndex: change.pageIndex, revision: change.revision, scan: change.scan };
     }
   } catch { /* Ignore invalid event data. */ }

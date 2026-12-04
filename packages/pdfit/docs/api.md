@@ -362,6 +362,9 @@ It returns `409` when the base result changed and the requested text has not
 already been saved. The [OCR service](../src/server/ocr/ocrService.ts#createOcrService)
 stores the raw Markdown against the current PDF stamp and updates the search index.
 Subsequent scans preserve the saved edit for that stamp.
+`DELETE /api/ocr/page` takes `{ folder, filename, pageIndex, revision }`. It clears
+the saved OCR, search entry, script and speech audio for that page. A stale revision
+returns `409`. Success and a retry after deletion return `204`.
 (`v2`: results made before the hidden-layer check are not served and are deleted on the next save),
 by default `ocr` beside `thumbnailRoot` (`/app/data/ocr`). Saving a result deletes that
 file's results for older stamps. Results for deleted files are not collected. `none`
@@ -386,14 +389,22 @@ the narration input, then gives the LLM numbered sentence candidates. The model
 returns an ordered ID array. PDFit validates those IDs and stores the exact
 selected sentences beside the OCR for that revision. An OCR edit or deletion
 discards the old script. `POST /api/ocr/page/speech/script` accepts the same page
-request and returns `{ sentences, scriptRevision, cached }`, preparing the script without synthesis.
-`POST /api/ocr/page/speech/script/status` reads `{ sentences, scriptRevision }`
-without preparing a script. Both fields are nullable when no script exists.
-`PUT /api/ocr/page/speech/script` accepts the page request, `scriptRevision`, and
-edited `text`. The response contains the saved sentences and their new revision.
+request and returns `{ sentences, scriptRevision, cached, lineIds, audioReady }`, preparing the script without synthesis.
+`POST /api/ocr/page/speech/script/status` reads the same fields except `cached`
+without preparing a script. `sentences` and `scriptRevision` are nullable when no script exists.
+`lineIds` aligns with `sentences`. `audioReady` lists the line IDs cached for the configured voice.
+`PUT /api/ocr/page/speech/script` takes the page request, `scriptRevision`, and one
+of `lines: [{ id?, text }]`, `clearAudioId`, or the legacy `text` field. An unchanged
+line keeps its ID and audio when it moves. A new or edited line gets a new ID.
+`clearAudioId` clears the named line’s audio and leaves its text in the script.
 `DELETE /api/ocr/page/speech/script` accepts the page request and `scriptRevision`.
-It clears the saved sentences and returns the new revision with `sentences: null`.
+It clears the script and its cached audio and returns the new revision with `sentences: null`.
 These operations leave OCR text intact and reject stale page or script revisions.
+
+The [audio cache](../src/server/page-speech/audioCache.ts#createPageSpeechAudioCache)
+stores complete MP3s by line ID, endpoint, model and voice in `/app/data/speech-audio`
+on Free. The app data mount persists across container recreation. On a cache hit, the
+server streams the file without calling the synthesizer for that line.
 
 The [synthesis code](../src/server/page-speech/synthesis.ts) completes the first
 three sentences before starting the rest. For Qwen3-TTS Base and OmniVoice,
@@ -409,8 +420,8 @@ The stream carries `audio` events with base64-encoded MP3 chunks and ends with
 before audio and a `chunk` marker after each complete synthesized sentence.
 Add `progress: true` to receive `{ type: "progress", index, state }`, where
 `index` is the zero-based script line and `state` is `requested`, `received`,
-or `failed`. The server marks a line as received when its upstream audio body
-is complete, so these events can arrive out of script order. The ordered
+or `failed`. The server marks a line as received after finding a cache hit or
+writing complete audio to disk, so these events can arrive out of script order. The ordered
 `chunk` markers delimit audio in the viewer's MediaSource buffer.
 The [viewer](../src/front/model/pageSpeech.ts) waits for `done` before playing
 the page. It can start loading the next page's audio while the current page

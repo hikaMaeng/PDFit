@@ -10,6 +10,7 @@ export interface PageOcrSearchIndex {
   findCacheBook?(hash: string): Promise<BookKey | undefined>;
   save(folder: string, filename: string, stamp: string, pageIndex: number, text: string): Promise<void>;
   readPage?(folder: string, filename: string, stamp: string, pageIndex: number): Promise<string | null>;
+  removePage?(folder: string, filename: string, stamp: string, pageIndex: number): Promise<void>;
   listPages?(folder: string, filename: string, stamp: string, pageIndex?: number): Promise<number[]>;
 }
 

@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import express from 'express';
 import { createPageSpeechRouter } from '../dist/server/page-speech/router.js';
 import { hasLegacySpeechBoundaries, pageSpeechCandidates, pageSpeechMessages, readPageSpeechSelection, splitPageSpeechText } from '../dist/server/page-speech/prompt.js';
 import { streamPageSpeech } from '../dist/server/page-speech/synthesis.js';
+import { createPageSpeechAudioCache, speechAudioProfile } from '../dist/server/page-speech/audioCache.js';
+import { createOcrService } from '../dist/server/ocr/ocrService.js';
+import { createOcrRouter } from '../dist/server/routes/ocr.js';
 import { readServerSentData } from '../dist/common/protocol/server-sent-data.js';
 import { pageSpeechModel } from '../dist/front/model/pageSpeech.js';
 
@@ -130,6 +136,105 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   assert.deepEqual(await (await post('/script', { ...input, revision: changed })).json(), { code: 'extraction_failed' });
   assert.equal(cache.has(changed), false);
   assert.equal(calls.length, 6);
+});
+
+test('line audio survives restart and insertion; editing, clearing and OCR deletion invalidate only the intended files', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfit-line-audio-'));
+  const endpoint = { baseUrl: 'http://fixture/v1', model: 'voice', voice: 'sample' };
+  const profile = speechAudioProfile(endpoint);
+  const cacheRoot = path.join(root, 'speech-audio');
+  let indexed = 'Same. Same. Keep.';
+  const source = {
+    resolveSourcePath: async () => '/fixture.pdf',
+    sourceStamps: async () => ({ stamp: '1-1', cacheStamp: '1-1' }),
+    submit: () => 'unknown-type',
+    cacheRoot: path.join(root, 'ocr'),
+    pageSearchIndex: {
+      listBooks: async () => [], save: async () => {},
+      readPage: async () => indexed, removePage: async () => { indexed = null; },
+    },
+  };
+  let audio = createPageSpeechAudioCache(cacheRoot);
+  let ocr = createOcrService({ ...source, speechAudio: audio });
+  const current = { ...input, revision: (await ocr.getCachedPage(input.folder, input.filename, 0)).revision };
+  const calls = [];
+  let delayed;
+  const options = {
+    resolveModel: async () => null,
+    resolveSpeech: async () => endpoint,
+    request: async (_url, init) => {
+      const text = JSON.parse(init.body).input;
+      calls.push(text);
+      if (delayed && text === 'Hold.') await delayed;
+      return new Response(new Uint8Array([calls.length, 99]), { headers: { 'content-type': 'audio/mpeg' } });
+    },
+  };
+  let speechRouter;
+  let ocrRouter;
+  const restart = () => {
+    audio = createPageSpeechAudioCache(cacheRoot);
+    ocr = createOcrService({ ...source, speechAudio: audio });
+    speechRouter = createPageSpeechRouter(ocr, { ...options, audioCache: audio });
+    ocrRouter = createOcrRouter(ocr);
+  };
+  const initial = await ocr.savePageSpeechScript(input.folder, input.filename, 0, current.revision, null, ['Same.', 'Same.', 'Keep.']);
+  restart();
+  const app = express();
+  app.use(express.json());
+  app.use('/speech', (...args) => speechRouter(...args));
+  app.use('/ocr', (...args) => ocrRouter(...args));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  await once(server, 'listening');
+  const request = (path, extra, method = 'POST') => fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...current, ...extra }),
+  });
+  const play = () => request('/speech', { details: true, progress: true });
+  const status = async () => (await request('/speech/script/status')).json();
+  const edit = async (script, extra) => (await request('/speech/script', { scriptRevision: script.scriptRevision, ...extra }, 'PUT')).json();
+  assert.match(await (await play()).text(), /"type":"done"/);
+  assert.deepEqual(calls, ['Same.', 'Same.', 'Keep.']);
+  const [remove, change, keep] = initial.lineIds;
+  assert.notDeepEqual(await audio.read(remove, profile), await audio.read(change, profile));
+  restart();
+  assert.deepEqual((await status()).audioReady, initial.lineIds);
+  assert.match(await (await play()).text(), /"type":"done"/);
+  assert.equal(calls.length, 3);
+
+  const edited = await edit(initial, { lines: [{ text: 'Hold.' }, { id: change, text: 'Changed.' }, { id: keep, text: 'Keep.' }] });
+  assert.equal(edited.lineIds[2], keep);
+  assert.deepEqual(edited.audioReady, [keep]);
+  assert.equal(await audio.read(remove, profile), null);
+  assert.equal(await audio.read(change, profile), null);
+  let release;
+  delayed = new Promise((resolve) => { release = resolve; });
+  const streaming = await play();
+  const events = readServerSentData(streaming.body)[Symbol.asyncIterator]();
+  while (true) {
+    const event = await events.next();
+    assert.equal(event.done, false);
+    const data = JSON.parse(event.value);
+    if (data.type === 'progress' && data.index === 0 && data.state === 'requested') break;
+  }
+  const during = await edit(edited, { lines: [{ id: edited.lineIds[1], text: 'Changed.' }, { id: keep, text: 'Keep.' }] });
+  release();
+  while (!(await events.next()).done) { /* finish the original playback */ }
+  assert.equal(await audio.read(edited.lineIds[0], profile), null);
+  assert.deepEqual((await status()).audioReady, during.lineIds);
+  assert.deepEqual(calls.slice(3).sort(), ['Changed.', 'Hold.']);
+
+  const cleared = await edit(during, { clearAudioId: keep });
+  assert.deepEqual(cleared.sentences, during.sentences);
+  assert.deepEqual(cleared.audioReady, [during.lineIds[0]]);
+  assert.equal(await audio.read(keep, profile), null);
+  assert.equal((await request('/speech/script', { scriptRevision: during.scriptRevision, clearAudioId: keep }, 'PUT')).status, 409);
+  assert.equal((await request('/ocr/page', undefined, 'DELETE')).status, 204);
+  assert.equal(await ocr.getCachedPage(input.folder, input.filename, 0), null);
+  assert.equal(await audio.read(during.lineIds[0], profile), null);
 });
 
 test('the three opening sentences finish before follow-up synthesis and failures cancel siblings', { timeout: 6000 }, async () => {

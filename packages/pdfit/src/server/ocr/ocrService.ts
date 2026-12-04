@@ -19,7 +19,8 @@ import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 import type { PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
 
-import { parseStoredPageSpeechScript, type StoredPageSpeechScript } from '../../common/protocol/ocr/speech.js';
+import { parseStoredPageSpeechScript, type SpeechLineEdit, type StoredPageSpeechScript } from '../../common/protocol/ocr/speech.js';
+import { speechLineIds, type PageSpeechAudioCache } from '../page-speech/audioCache.js';
 import { hasLegacySpeechBoundaries } from '../page-speech/prompt.js';
 
 export const PAGE_TEXT_TASK_TYPE = 'page-text';
@@ -80,6 +81,7 @@ export interface OcrServiceOptions {
   resolveVisionServer?: () => Promise<VisionOcrServer | null>;
   /** Directory for cached page results. */
   cacheRoot: string;
+  speechAudio?: PageSpeechAudioCache;
   pageSearchIndex?: PageOcrSearchIndex;
   bookmarks?: BookmarkOcrStore & {
     /** Absolute path of the saved clip image. */
@@ -117,7 +119,7 @@ export interface OcrService {
   getCachedPage(folder: string, filename: string, pageIndex: number): Promise<PageOcrResult | null>;
   getPageSpeechScript(folder: string, filename: string, pageIndex: number, revision: string): Promise<StoredPageSpeechScript | null>;
   savePageSpeechScript(folder: string, filename: string, pageIndex: number, revision: string,
-    expected: string | null, sentences: string[] | null): Promise<StoredPageSpeechScript | null>;
+    expected: string | null, sentences: string[] | null, lines?: SpeechLineEdit[]): Promise<StoredPageSpeechScript | null>;
   inspectPdf(folder: string, filename: string): Promise<PdfInspection>;
   readPdfOutline?(folder: string, filename: string, rows?: OutlineTextRow[]): Promise<PdfOutlineResult>;
   renderPageImage(folder: string, filename: string, pageIndex: number, maxEdge?: number): Promise<{
@@ -126,6 +128,7 @@ export interface OcrService {
   pdfPageCount(folder: string, filename: string): Promise<number>;
   readPdfPageText(folder: string, filename: string, pageIndex: number, region?: PageTextTaskPayload['rect']): Promise<PageTextTaskResult>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
+  deletePageText(folder: string, filename: string, pageIndex: number, revision: string): Promise<void>;
   /** Text of one page: cache, then text layer, then the vision model on a rendering. */
   recognizePage(folder: string, filename: string, pageIndex: number, onProgress?: (phase: AiModelProgress) => void,
     lockSource?: <T>(work: () => Promise<T>) => Promise<T>, rescan?: boolean | 'empty'): Promise<PageOcrResult>;
@@ -434,7 +437,14 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     // Configuring a vision model takes effect on the next request when OCR was unavailable.
     if (result.cached || result.source === 'none') return;
     const previous = await cachedPage(document, result.pageIndex);
-    await writeCachedPage(document, { ...result, speech: previous?.text === result.text ? previous.speech : undefined }, cleanup);
+    const speech = previous?.text === result.text ? previous.speech : undefined;
+    await writeCachedPage(document, { ...result, speech }, cleanup);
+    if (!speech) await removeSpeechAudio(speechLineIds(previous?.speech));
+  }
+
+  async function removeSpeechAudio(ids: string[]) {
+    if (!ids.length) return;
+    await options.speechAudio?.remove(ids).catch(() => log('Could not remove obsolete speech audio.'));
   }
 
   const queryIndexedPages = pageSearchIndex?.listPages?.bind(pageSearchIndex);
@@ -448,7 +458,9 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
 
   async function preferEditedPage(document: OcrDocument, result: PageOcrResult) {
     const latest = await cachedPage(document, result.pageIndex);
-    return latest?.edited ? { ...result, ...latest, revision: pageRevision(latest, document.stamp), cached: true } : result;
+    if (!latest && result.cached) throw Object.assign(new Error('The saved page text has changed.'), { status: 409 });
+    return latest && (latest.edited || result.cached)
+      ? { ...pageResult(latest, document.stamp, true, Date.now()), durationMs: result.durationMs } : result;
   }
   const scan = pageSearchIndex && queryIndexedPages ? createOcrScan({
     resolveDocument,
@@ -541,18 +553,28 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     async getPageSpeechScript(folder, filename, pageIndex, revision) {
       const document = await resolveDocument(folder, filename);
       const record = await savedPage(document, pageIndex);
-      return record && pageRevision(record, document.stamp) === revision
-        ? record.speech ?? { sentences: null, scriptRevision: null } : null;
+      if (!record || pageRevision(record, document.stamp) !== revision) return null;
+      const speech = record.speech ?? { sentences: null, scriptRevision: null };
+      return speech.sentences ? { ...speech, lineIds: speechLineIds(speech) } : speech;
     },
-    async savePageSpeechScript(folder, filename, pageIndex, revision, expected, sentences) {
+    async savePageSpeechScript(folder, filename, pageIndex, revision, expected, sentences, lines) {
       return persistPage(async () => {
         const document = await resolveDocument(folder, filename);
         const record = await savedPage(document, pageIndex);
         if (!record || pageRevision(record, document.stamp) !== revision) return null;
         if ((record.speech?.scriptRevision ?? null) !== expected) return null;
         await assertCurrent(document);
-        const speech = { sentences, scriptRevision: randomUUID() };
+        const previousIds = speechLineIds(record.speech);
+        const previous = new Map(previousIds.map((id, index) => [id, record.speech?.sentences?.[index]]));
+        if (lines?.some(({ id }) => id && !previous.has(id))) return null;
+        const lineIds = sentences?.map((text, index) => {
+          const id = lines?.[index]?.id;
+          return id && previous.get(id) === text ? id : randomUUID();
+        });
+        const speech = { sentences, scriptRevision: randomUUID(), ...(lineIds && { lineIds }) };
         await writeCachedPage(document, { ...record, speech }, false);
+        const retained = new Set(lineIds);
+        await removeSpeechAudio(previousIds.filter((id) => !retained.has(id)));
         return speech;
       });
     },
@@ -622,6 +644,21 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
           pageChanged(document, result);
         }
         return { ...result, cached: true, durationMs: Date.now() - started };
+      });
+    },
+    async deletePageText(folder, filename, pageIndex, revision) {
+      await persistPage(async () => {
+        const document = await resolveDocument(folder, filename);
+        const cached = await savedPage(document, pageIndex);
+        if (!cached) return;
+        if (pageRevision(cached, document.stamp) !== revision) {
+          throw Object.assign(new Error('The saved page text has changed.'), { status: 409 });
+        }
+        await assertCurrent(document);
+        await pageSearchIndex?.removePage?.(folder, filename, document.stamp, pageIndex);
+        await fs.rm(cachedPagePath(document, pageIndex), { force: true });
+        await removeSpeechAudio(speechLineIds(cached.speech));
+        options.onPageChanged?.({ folder, filename, pageIndex, revision: null, scan: false });
       });
     },
     async recognizePage(folder, filename, pageIndex, onProgress, lockSource, rescan = false) {

@@ -28,7 +28,7 @@ import { createPostgresLibraryFileOperations, libraryFileOperationsSchema } from
 import { createPdfPageEditJournal, pdfPageEditSchema } from './pdfPageEditJournal.js';
 import type { LibraryFileOperationStore } from '../../shared/libraryFileOperations.js';
 import type { RenamedPdf } from '../../common/protocol/file-rename/index.js';
-import { contentSearchSchema, LEGACY_PLACEHOLDER_OUTLINE, listPageOcrSearchIndexes, readPageOcrSearchText, savePageOcrSearchText, searchBookContent, searchLibraryContent } from './contentSearch.js';
+import { contentSearchSchema, LEGACY_PLACEHOLDER_OUTLINE, listPageOcrSearchIndexes, readPageOcrSearchText, removePageOcrSearchText, savePageOcrSearchText, searchBookContent, searchLibraryContent } from './contentSearch.js';
 import type { BookSearchScope, ContentSearchScope, SearchBook } from '../../common/protocol/search/index.js';
 import type { EditTagFolderRequest, MoveTagFolderRequest, TagFolder } from '../../common/protocol/tagFolders/index.js';
 
@@ -407,6 +407,10 @@ export class PostgresMetadataStore implements MetadataStore {
 
   readPageOcrText(folder: string, filename: string, stamp: string, pageIndex: number) {
     return readPageOcrSearchText(this.db, folder, filename, stamp, pageIndex);
+  }
+
+  removePageOcrText(folder: string, filename: string, stamp: string, pageIndex: number) {
+    return removePageOcrSearchText(this.db, folder, filename, stamp, pageIndex);
   }
 
   listPageOcrIndexes(folder: string, filename: string, stamp: string, pageIndex?: number) {

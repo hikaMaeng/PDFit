@@ -48,6 +48,7 @@ export async function streamPageSpeech(
   send: (chunk: Buffer, signal: AbortSignal) => void | Promise<void>,
   finishChunk?: (signal: AbortSignal) => void | Promise<void>,
   progress?: (event: PageSpeechProgress) => void,
+  cache?: { read(index: number): Promise<Buffer | null>; write(index: number, data: Buffer): Promise<void> },
 ) {
   const url = new URL(speech.baseUrl);
   url.pathname = `${url.pathname.replace(/\/$/, '')}/audio/speech`;
@@ -69,9 +70,25 @@ export async function streamPageSpeech(
   }));
   let size = 0;
 
+  function enqueue(segment: typeof segments[number], chunk: Buffer) {
+    size += chunk.length;
+    if (size > PAGE_SPEECH_MAX_AUDIO_BYTES) throw new Error('Page speech audio exceeded the limit');
+    segment.audio.push(chunk);
+  }
+
   // The page limit bounds all audio, including out-of-order bytes held for later segments.
   async function synthesize(segment: typeof segments[number]) {
     signal.throwIfAborted();
+    if (cache) {
+      const saved = await cache.read(segment.index);
+      signal.throwIfAborted();
+      if (saved) {
+        enqueue(segment, saved);
+        progress?.({ type: 'progress', index: segment.index, state: 'received' });
+        segment.audio.push(null);
+        return;
+      }
+    }
     const response = request(url.toString(), {
       method: 'POST', headers, signal,
       body: JSON.stringify({
@@ -91,16 +108,18 @@ export async function streamPageSpeech(
     }
 
     let received = false;
+    const parts: Buffer[] = [];
     for await (const chunk of Readable.fromWeb(audio.body as Parameters<typeof Readable.fromWeb>[0], { signal })) {
       signal.throwIfAborted();
       if (!chunk.length) continue;
       received = true;
-      size += chunk.length;
-      if (size > PAGE_SPEECH_MAX_AUDIO_BYTES) throw new Error('Page speech audio exceeded the limit');
-      segment.audio.push(chunk);
+      if (cache) parts.push(chunk);
+      enqueue(segment, chunk);
     }
     signal.throwIfAborted();
     if (!received) throw new Error('Empty synthesis response');
+    if (cache) await cache.write(segment.index, Buffer.concat(parts));
+    signal.throwIfAborted();
     progress?.({ type: 'progress', index: segment.index, state: 'received' });
     segment.audio.push(null);
   }

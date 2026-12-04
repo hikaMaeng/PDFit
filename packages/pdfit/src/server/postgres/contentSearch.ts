@@ -215,6 +215,15 @@ export async function readPageOcrSearchText(
   return rows[0]?.text ?? null;
 }
 
+export async function removePageOcrSearchText(db: Pool, folder: string, filename: string, stamp: string, pageIndex: number) {
+  const source = parsePageSourceStamp(stamp);
+  if (!source || pageIndex > 2_147_483_647) return;
+  await db.query(`
+    DELETE FROM book_page_ocr_search
+    WHERE folder = $1 AND filename = $2 AND source_size = $3 AND source_modified_at = $4 AND page_index = $5
+  `, [folder, filename, source.size, source.modifiedAt, pageIndex]);
+}
+
 export async function savePageOcrSearchText(
   db: Pool, folder: string, filename: string, stamp: string, pageIndex: number, text: string,
 ): Promise<void> {

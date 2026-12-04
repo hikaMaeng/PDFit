@@ -17,9 +17,17 @@ export type PageSpeechRequest = {
   progress?: true;
 };
 
-export type StoredPageSpeechScript = { sentences: string[] | null; scriptRevision: string | null };
-export type PageSpeechScript = { sentences: string[]; scriptRevision: string; cached: boolean };
-export type EditPageSpeechScriptRequest = PageSpeechRequest & { scriptRevision: string; text?: string };
+export type SpeechLineEdit = { id?: string; text: string };
+type SpeechLineMetadata = { lineIds?: string[]; audioReady?: string[] };
+export type StoredPageSpeechScript = { sentences: string[] | null; scriptRevision: string | null } & SpeechLineMetadata;
+export type PageSpeechScript = { sentences: string[]; scriptRevision: string; cached: boolean } & SpeechLineMetadata;
+export type EditPageSpeechScriptRequest = PageSpeechRequest & {
+  scriptRevision: string; text?: string; lines?: SpeechLineEdit[]; clearAudioId?: string;
+};
+
+function isLineId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+}
 
 export function parsePageSpeechSentences(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length > PAGE_SPEECH_LIMIT || !value.every((sentence) =>
@@ -34,23 +42,39 @@ export function parseStoredPageSpeechScript(value: unknown): StoredPageSpeechScr
   if (typeof scriptRevision !== 'string' || !/^[a-f0-9-]{36}$/.test(scriptRevision)) return null;
   if (sentences === null) return { sentences, scriptRevision };
   const lines = parsePageSpeechSentences(sentences);
-  return lines && { sentences: lines, scriptRevision };
+  if (!lines) return null;
+  const { lineIds, audioReady } = value as SpeechLineMetadata;
+  if (lineIds !== undefined && (!Array.isArray(lineIds) || !lineIds.every(isLineId) ||
+    lineIds.length !== lines.length || new Set(lineIds).size !== lineIds.length)) return null;
+  const ids = new Set(lineIds);
+  if (audioReady !== undefined && (!Array.isArray(audioReady) || !audioReady.every((id) => ids.has(id)))) return null;
+  return { sentences: lines, scriptRevision, ...(lineIds && { lineIds }), ...(audioReady && { audioReady }) };
 }
 
 export function parsePageSpeechScript(value: unknown): PageSpeechScript | null {
   const script = parseStoredPageSpeechScript(value);
   if (!script?.sentences || !script.scriptRevision || !value || typeof value !== 'object' ||
     !('cached' in value) || typeof value.cached !== 'boolean') return null;
-  return { sentences: script.sentences, scriptRevision: script.scriptRevision, cached: value.cached };
+  return { ...script, sentences: script.sentences, scriptRevision: script.scriptRevision, cached: value.cached };
 }
 
 export function parseEditPageSpeechScriptRequest(value: unknown, editing: boolean): EditPageSpeechScriptRequest | null {
   const page = parsePageSpeechRequest(value);
   if (!page || !value || typeof value !== 'object' || !('scriptRevision' in value) ||
     typeof value.scriptRevision !== 'string' || !/^[a-f0-9-]{36}$/.test(value.scriptRevision)) return null;
-  const text = 'text' in value ? value.text : undefined;
-  if (editing ? typeof text !== 'string' || !text.trim() || text.length > PAGE_SPEECH_SOURCE_LIMIT || text.includes('\0') : text !== undefined) return null;
-  return { ...page, scriptRevision: value.scriptRevision, ...(typeof text === 'string' && { text }) };
+  const { text, lines, clearAudioId } = value as Record<string, unknown>;
+  const fields = [text, lines, clearAudioId].filter((field) => field !== undefined).length;
+  if (fields !== Number(editing)) return null;
+  const input = { ...page, scriptRevision: value.scriptRevision };
+  if (!editing) return input;
+  if (isLineId(clearAudioId)) return { ...input, clearAudioId };
+  if (typeof text === 'string' && text.trim() && text.length <= PAGE_SPEECH_SOURCE_LIMIT && !text.includes('\0')) return { ...input, text };
+  if (!Array.isArray(lines) || lines.length > PAGE_SPEECH_LIMIT || !lines.every((line) => line &&
+    typeof line === 'object' && (line.id === undefined || isLineId(line.id)))) return null;
+  const sentences = parsePageSpeechSentences(lines.map((line) => line.text));
+  const ids = lines.flatMap((line) => line.id === undefined ? [] : [line.id]);
+  if (!sentences || new Set(ids).size !== ids.length) return null;
+  return { ...input, lines: lines.map(({ id, text }) => ({ id, text })) };
 }
 
 export const PAGE_SPEECH_ERRORS = ['invalid', 'changed', 'no_text', 'too_long', 'llm_missing', 'tts_missing', 'extraction_failed', 'speech_failed'] as const;

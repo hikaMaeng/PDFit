@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { Router, type Request, type Response } from 'express';
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
-import { PAGE_SPEECH_SOURCE_LIMIT, parseEditPageSpeechScriptRequest, parsePageSpeechRequest, parsePageSpeechSentences, type PageSpeechError, type PageSpeechEvent, type PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_SOURCE_LIMIT, parseEditPageSpeechScriptRequest, parsePageSpeechRequest, parsePageSpeechSentences, type PageSpeechError, type PageSpeechEvent, type PageSpeechRequest, type StoredPageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
@@ -10,17 +10,26 @@ import { openEventStream } from '../services/eventStream.js';
 import { createPageSpeechPlanner, PageSpeechFailure } from './script.js';
 import { splitPageSpeechText } from './prompt.js';
 import { streamPageSpeech, type SpeechEndpoint } from './synthesis.js';
+import { speechAudioProfile, type PageSpeechAudioCache } from './audioCache.js';
 
 export type PageSpeechOptions = {
   resolveModel(): Promise<(Omit<SpeechEndpoint, 'voice'> & { ocrConcurrency?: number }) | null>;
   resolveSpeech(): Promise<SpeechEndpoint | null>;
   request?: typeof fetch;
+  audioCache?: PageSpeechAudioCache;
 };
 
-export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | 'getPageSpeechScript' | 'savePageSpeechScript'>,
+export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | 'getPageSpeechScript' | 'savePageSpeechScript' | 'withPageEdit'>,
   options: PageSpeechOptions, edits?: PageEditCoordinator) {
   const router = Router();
   const plan = createPageSpeechPlanner(ocr, options);
+  const audioCache = options.audioCache;
+  async function withAudioStatus<T extends StoredPageSpeechScript>(script: T, speech?: SpeechEndpoint | null): Promise<T> {
+    if (!audioCache || !script.lineIds?.length) return script;
+    const endpoint = speech === undefined ? await options.resolveSpeech() : speech;
+    const audioReady = endpoint ? await audioCache.ready(script.lineIds, speechAudioProfile(endpoint)) : [];
+    return { ...script, audioReady };
+  }
   const withSource = async <T>(req: Request, input: PageSpeechRequest, work: () => Promise<T>) => {
     const fileRevision = req.get(PDF_PAGE_REVISION_HEADER);
     if (edits && fileRevision) return edits.write(input, fileRevision, work);
@@ -36,17 +45,29 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
         const { folder, filename, pageIndex, revision } = input;
         const script = await withSource(req, input, () => ocr.getPageSpeechScript(folder, filename, pageIndex, revision));
         if (!script) throw new PageSpeechFailure(409, 'changed');
-        res.json(script);
+        res.json(await withAudioStatus(script));
         return;
       }
       const input = parseEditPageSpeechScriptRequest(req.body, operation === 'edit');
       if (!input) throw new PageSpeechFailure(400, 'invalid');
-      const { folder, filename, pageIndex, revision, scriptRevision, text } = input;
-      const sentences = text === undefined ? null : splitPageSpeechText(text);
+      const { folder, filename, pageIndex, revision, scriptRevision, text, clearAudioId } = input;
+      let { lines } = input;
+      if (clearAudioId) {
+        const current = await withSource(req, input, () => ocr.getPageSpeechScript(folder, filename, pageIndex, revision));
+        if (!current?.sentences || !current.lineIds?.includes(clearAudioId) || current.scriptRevision !== scriptRevision) {
+          throw new PageSpeechFailure(409, 'changed');
+        }
+        // Changing the audio identity also prevents an earlier stream from restoring the deleted MP3.
+        lines = current.sentences.map((text, index) => {
+          const id = current.lineIds?.[index];
+          return { text, id: id === clearAudioId ? undefined : id };
+        });
+      }
+      const sentences = lines ? lines.map((line) => line.text) : text === undefined ? null : splitPageSpeechText(text);
       if (sentences && !parsePageSpeechSentences(sentences)) throw new PageSpeechFailure(422, 'too_long');
-      const script = await withSource(req, input, () => ocr.savePageSpeechScript(folder, filename, pageIndex, revision, scriptRevision, sentences));
+      const script = await withSource(req, input, () => ocr.savePageSpeechScript(folder, filename, pageIndex, revision, scriptRevision, sentences, lines));
       if (!script) throw new PageSpeechFailure(409, 'changed');
-      res.json(script);
+      res.json(await withAudioStatus(script));
     } catch (error) {
       if (error instanceof PageSpeechFailure) {
         res.status(error.status).json({ code: error.code });
@@ -83,7 +104,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       if (!scriptOnly && !speech) { fail(503, 'tts_missing'); return; }
       client.signal.throwIfAborted();
       if (!scriptOnly) stream = openEventStream<PageSpeechEvent>(res, AI_MODEL_EVENT_STREAM);
-      const script = await plan(input, page.text, client.signal);
+      const script = await withAudioStatus(await plan(input, page.text, client.signal), scriptOnly ? undefined : speech);
       if ((await read())?.revision !== revision) { fail(409, 'changed'); return; }
       if (!stream || !speech) { res.json(script); return; }
       if (input.details) stream.write({ type: 'script', script });
@@ -91,6 +112,16 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
 
       failure = 'speech_failed';
       const output = stream;
+      const ids = script.lineIds;
+      const profile = speechAudioProfile(speech);
+      const cache = audioCache && ids ? {
+        read: (index: number) => audioCache.read(ids[index], profile),
+        write: (index: number, data: Buffer) => withSource(req, input, () => ocr.withPageEdit(async () => {
+          client.signal.throwIfAborted();
+          const current = await ocr.getPageSpeechScript(folder, filename, pageIndex, revision);
+          if (current?.lineIds?.includes(ids[index])) await audioCache.write(ids[index], profile, data);
+        })),
+      } : undefined;
       await streamPageSpeech(script.sentences, speech, options.request ?? fetch, client.signal, async (chunk, signal) => {
         for (let offset = 0; offset < chunk.length; offset += 32_768) {
           signal.throwIfAborted();
@@ -99,7 +130,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
           }
         }
       }, input.details ? () => { output.write({ type: 'chunk' }); } : undefined,
-      input.progress ? (event) => { output.write(event); } : undefined);
+      input.progress ? (event) => { output.write(event); } : undefined, cache);
       output.write({ type: 'done' });
     } catch (error) {
       if (client.signal.aborted) return;

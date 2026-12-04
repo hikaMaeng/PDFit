@@ -5,13 +5,13 @@ The shared [contents popup](api.md#table-of-contents-endpoints) exposes the name
 panel over the bottom of `pdf-outline-list`. **Build from text** opens the
 **Outline text** textbox. Imported drafts only enter storage after an explicit save.
 
-The Free [page text popup](usage.md#page-text-popup) exposes a named non-modal
+The Free [page text popup](usage.md#page-text-popup) exposes the non-modal **OCR**
 dialog, a plain textarea named **Page text (Markdown)**, and named page arrows.
 `page-ocr-dialog` anchors the same window across page changes. `page-ocr-scroll`
-identifies its scroll container. [Browser scenario](testing.md#page-text-popup)
-The footer uses named **Read aloud**, **Pause**, **Resume**, **Stop** and
-**Play audio** buttons. The playback action uses `page-ocr-speech` and Stop
-uses `page-ocr-speech-stop`. [Read-aloud behavior](api.md#page-read-aloud)
+contains OCR Markdown and `page-speech-script`. `page-speech-progress-box` and
+`page-speech-line` expose `data-tts-state` as `pending`, `requested` or `received`.
+The one footer button uses `page-ocr-speech` or `page-ocr-speech-stop` while audio
+is preparing. [Browser scenario](testing.md#page-text-popup)
 
 The Free [translation popup](api.md#page-translation-local-runtime) exposes the
 **Translation** dialog, **Source language** and **Target language** comboboxes,

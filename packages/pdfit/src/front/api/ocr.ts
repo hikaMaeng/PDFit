@@ -57,7 +57,7 @@ async function requestPageOcr(url: string, init: RequestInit, onProgress?: (phas
   response = await readAiProgressResponse(response, onProgress);
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: string } | null;
-    if (init.method === 'PUT' && response.status === 409) throw new OcrSaveConflictError(payload?.error);
+    if ((init.method === 'PUT' || init.method === 'DELETE') && response.status === 409) throw new OcrSaveConflictError(payload?.error);
     // A gateway answer carries no API error field: the request never reached the runtime.
     if (!payload?.error && GATEWAY_STATUSES.has(response.status)) throw new OcrUnreachableError(response.status);
     throw new Error(payload?.error ?? `HTTP ${response.status}`);
@@ -79,6 +79,15 @@ export async function savePageText(folder: string, filename: string, pageIndex: 
     signal: AbortSignal.timeout(15_000),
   });
   return response.json() as Promise<PageOcrResult>;
+}
+
+export async function deletePageText(folder: string, filename: string, pageIndex: number, revision: string, fileRevision?: string | null) {
+  await requestPageOcr('/api/ocr/page', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(fileRevision) },
+    body: JSON.stringify({ folder, filename, pageIndex, revision }),
+    signal: AbortSignal.timeout(15_000),
+  });
 }
 
 /**

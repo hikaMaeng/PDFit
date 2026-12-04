@@ -1,5 +1,5 @@
 import React, { useSyncExternalStore } from 'react';
-import { Alert, Button, CircularProgress, Typography } from '@mui/material';
+import { Alert, IconButton, Typography } from '@mui/material';
 import VolumeUpOutlinedIcon from '@mui/icons-material/VolumeUpOutlined';
 import PauseOutlinedIcon from '@mui/icons-material/PauseOutlined';
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
@@ -25,32 +25,25 @@ export const pageSpeechErrors = {
 export function PageSpeechButton({ following = false, onPage }: { following?: boolean; onPage: (page: number) => void }) {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
-  useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getVersion, pageSpeechScriptModel.getVersion);
+  const locked = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getLocked, pageSpeechScriptModel.getLocked);
   const status = following ? 'preparing' : pageSpeechModel.state.status;
-  const stop = t(RSC.VIEWER_OCR_SPEECH_STOP_BUTTON);
-  const active = pageSpeechModel.receivingAudio || status === 'preparing' || status === 'playing' || status === 'paused';
   const playback = {
     idle: RSC.VIEWER_OCR_SPEECH_READ_BUTTON,
     failed: RSC.VIEWER_OCR_SPEECH_READ_BUTTON,
     ready: RSC.VIEWER_OCR_SPEECH_PLAY_BUTTON,
     playing: RSC.VIEWER_OCR_SPEECH_PAUSE_BUTTON,
     paused: RSC.VIEWER_OCR_SPEECH_RESUME_BUTTON,
+    preparing: RSC.VIEWER_OCR_SPEECH_STOP_BUTTON,
   };
-  const label = status === 'preparing' ? '' : t(playback[status]);
-  return <>
-    {status !== 'preparing' ? <Button size="small" aria-label={label} title={label} data-testid="page-ocr-speech"
-      disabled={pageSpeechScriptModel.locked}
-      startIcon={status === 'playing' ? <PauseOutlinedIcon fontSize="small" />
-        : status === 'idle' || status === 'failed' ? <VolumeUpOutlinedIcon fontSize="small" /> : <PlayArrowOutlinedIcon fontSize="small" />}
-      onClick={status === 'playing' ? pageSpeechModel.pause : () => pageOcrModel.readAloud(onPage)}>
-      <span className="ocr-action-label">{label}</span>
-    </Button> : null}
-    {active ? <Button size="small" aria-label={stop} title={stop} data-testid="page-ocr-speech-stop"
-      startIcon={status === 'preparing' ? <CircularProgress size={14} /> : <StopOutlinedIcon fontSize="small" />}
-      onClick={pageOcrModel.stopSpeech}>
-      <span className="ocr-action-label">{stop}</span>
-    </Button> : null}
-  </>;
+  const label = t(playback[status]);
+  const icon = status === 'preparing' ? <StopOutlinedIcon fontSize="small" />
+    : status === 'playing' ? <PauseOutlinedIcon fontSize="small" />
+      : status === 'idle' || status === 'failed' ? <VolumeUpOutlinedIcon fontSize="small" /> : <PlayArrowOutlinedIcon fontSize="small" />;
+  return <IconButton size="small" aria-label={label} title={label}
+    data-testid={status === 'preparing' ? 'page-ocr-speech-stop' : 'page-ocr-speech'} disabled={locked}
+    onClick={status === 'preparing' ? pageOcrModel.stopSpeech : status === 'playing' ? pageSpeechModel.pause : () => pageOcrModel.readAloud(onPage)}>
+    {icon}
+  </IconButton>;
 }
 
 export function PageSpeechFeedback() {

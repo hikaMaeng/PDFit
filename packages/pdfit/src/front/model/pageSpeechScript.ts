@@ -1,8 +1,9 @@
-import type { PageSpeechError, PageSpeechRequest, PageSpeechScript, StoredPageSpeechScript } from '../../common/protocol/ocr/speech.js';
+import { parsePageSpeechSentences, type PageSpeechError, type PageSpeechRequest, type PageSpeechScript, type SpeechLineEdit, type StoredPageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { fetchPageSpeechScript, managePageSpeechScript } from '../api/pageSpeech.js';
 
 type Scope = { input: PageSpeechRequest; fileRevision?: string | null; key: string };
-type Operation = 'loading' | 'generating' | 'saving' | 'deleting';
+type Operation = 'loading' | 'generating' | 'saving' | 'deleting' | 'clearingAudio';
+type DraftLine = SpeechLineEdit & { key: number };
 
 const keyFor = ({ folder, filename, pageIndex, revision }: PageSpeechRequest, fileRevision?: string | null) =>
   JSON.stringify([folder, filename, pageIndex, revision, fileRevision]);
@@ -10,16 +11,24 @@ const keyFor = ({ folder, filename, pageIndex, revision }: PageSpeechRequest, fi
 class PageSpeechScriptModel {
   value?: StoredPageSpeechScript;
   cached = true;
-  draft?: string;
+  draft?: DraftLine[];
   confirming = false;
   pending?: Operation;
   error?: PageSpeechError;
   private scope?: Scope;
   private request?: AbortController;
   private version = 0;
+  private draftKey = 0;
   private readonly listeners = new Set<() => void>();
 
-  get locked() { return this.draft !== undefined || this.confirming || this.pending === 'saving' || this.pending === 'deleting'; }
+  get locked() { return this.draft !== undefined || this.confirming || this.pending === 'saving' || this.pending === 'deleting' || this.pending === 'clearingAudio'; }
+  getLocked = () => this.locked;
+  get canSave() {
+    const draft = this.draft;
+    if (!draft || !parsePageSpeechSentences(draft.map(({ text }) => text))) return false;
+    return draft.length !== this.value?.sentences?.length || draft.some(({ id, text }, index) =>
+      id !== this.value?.lineIds?.[index] || text !== this.value?.sentences?.[index]);
+  }
   getVersion = () => this.version;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -41,6 +50,7 @@ class PageSpeechScriptModel {
     this.confirming = false;
     this.cached = true;
     this.emit();
+    if (this.scope) void this.load();
   }
 
   load = () => {
@@ -59,16 +69,36 @@ class PageSpeechScriptModel {
     this.emit();
   }
 
+  markAudioReady(scriptRevision: string, id: string) {
+    const value = this.value;
+    if (value?.scriptRevision !== scriptRevision || value.audioReady?.includes(id)) return;
+    value.audioReady = [...(value.audioReady ?? []), id];
+    this.emit();
+  }
+
   beginEdit = () => {
     if (this.pending || !this.value?.sentences) return;
     this.error = undefined;
-    this.draft = this.value.sentences.join('\n');
+    this.draft = this.value.sentences.map((text, index) => ({ text, id: this.value?.lineIds?.[index], key: this.draftKey++ }));
     this.emit();
   };
 
-  changeDraft = (value: string) => {
-    if (this.pending || this.draft === undefined) return;
-    this.draft = value;
+  changeLine(index: number, text: string) {
+    const line = this.draft?.[index];
+    if (this.pending || !line) return;
+    line.text = text;
+    this.emit();
+  }
+
+  insertLine(index: number) {
+    if (this.pending || !this.draft) return;
+    this.draft.splice(index, 0, { text: '', key: this.draftKey++ });
+    this.emit();
+  }
+
+  removeLine(index: number) {
+    if (this.pending || !this.draft) return;
+    this.draft.splice(index, 1);
     this.emit();
   };
 
@@ -89,12 +119,19 @@ class PageSpeechScriptModel {
   generate = () => this.run('generating', ({ input, fileRevision }, signal) => fetchPageSpeechScript(input, fileRevision, signal));
 
   save = () => {
-    const text = this.draft;
     const scriptRevision = this.value?.scriptRevision;
-    if (!text?.trim() || !scriptRevision) return;
+    if (!this.draft || !this.canSave || !scriptRevision) return;
+    const lines = this.draft.map(({ id, text }) => ({ id, text }));
     return this.run('saving', ({ input, fileRevision }, signal) =>
-      managePageSpeechScript({ ...input, scriptRevision, text }, fileRevision, 'edit', signal));
+      managePageSpeechScript({ ...input, scriptRevision, lines }, fileRevision, 'edit', signal));
   };
+
+  clearAudio(id: string) {
+    const scriptRevision = this.value?.scriptRevision;
+    if (this.locked || !scriptRevision || !this.value?.audioReady?.includes(id)) return;
+    return this.run('clearingAudio', ({ input, fileRevision }, signal) =>
+      managePageSpeechScript({ ...input, scriptRevision, clearAudioId: id }, fileRevision, 'edit', signal));
+  }
 
   remove = () => {
     const scriptRevision = this.value?.scriptRevision;

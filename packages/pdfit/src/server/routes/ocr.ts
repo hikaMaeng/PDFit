@@ -6,6 +6,7 @@ import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
+import { parsePageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 
 function scanBook(input: Record<string, unknown>) {
   const { folder, filename } = input;
@@ -109,6 +110,19 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
   };
   router.get('/page', handlePage(true));
   router.post('/page', handlePage(false));
+  router.delete('/page', async (req, res, next) => {
+    const input = parsePageSpeechRequest(req.body);
+    if (!input) { res.status(400).json({ error: 'A PDF, page index and current revision are required.' }); return; }
+    try {
+      await write(req, input, () => ocr.deletePageText(input.folder, input.filename, input.pageIndex, input.revision));
+      res.set('Cache-Control', 'no-store').status(204).end();
+    } catch (error) {
+      if (sendPageRevisionError(res, error)) return;
+      const status = (error as { status?: number }).status;
+      if (status === 404 || status === 409) res.status(status).json({ error: 'The saved page text has changed.' });
+      else next(error);
+    }
+  });
   router.put('/page', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const book = scanBook(body);

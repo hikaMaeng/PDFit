@@ -68,6 +68,7 @@ test('open page OCR follows scoped changes without overwriting a draft or a newe
   const book = { folder: 'Popup', filename: 'book.pdf' };
   const request = [];
   t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (url.endsWith('/speech/script/status')) return Promise.resolve(Response.json({ sentences: null, scriptRevision: null }));
     const response = Promise.withResolvers();
     request.push({ url, options, reply: response.resolve });
     return response.promise;
@@ -123,6 +124,7 @@ test('auto-follow coalesces viewer moves, keeps a draft and only reads the lates
   const book = { folder: 'Popup', filename: 'follow.pdf' };
   const requests = [];
   t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (url.endsWith('/speech/script/status')) return Promise.resolve(Response.json({ sentences: null, scriptRevision: null }));
     const response = Promise.withResolvers();
     requests.push({ url, options, reply: response.resolve });
     return response.promise;

@@ -139,34 +139,21 @@ dialog, deletes the clip, or opens the captured page in the viewer.
 
 ## Page text popup
 
-In Free, select **Read page text** in the viewer toolbar. Drag the grip next
-to the filename to move the popup, or drag the lower-right handle to resize
-it. The minimum is 400 × 280 CSS pixels, bounded by the viewport. The browser
-remembers the position and size for each book. The filename uses the remaining
-header space and ends with an ellipsis when it overflows.
+In Free, select **OCR** in the viewer toolbar. Drag the grip next to the **OCR** heading
+to move the popup, or use the lower-right handle to resize it. The browser remembers the
+geometry for each book. The minimum is 340 × 280 CSS pixels, bounded by the viewport.
 
-The header shows the selected OCR page as **p.115**. Select **Move** next to
-it to open that page in the PDF viewer. The popup arrows browse OCR results
-independently. Long results scroll within the popup. Select **Scan page** on
-a page that has no saved OCR result. The close button's right inset is 5 CSS
-pixels in every language.
+The header has icons to copy Markdown, edit text, and delete the saved OCR result.
+Select the **p.115** button to jump to that page in the viewer. The arrows browse OCR
+results independently. The link icon follows the viewer’s page, and it starts off each
+time you open the popup. Refresh checks for a saved result. Choose **Scan page** when
+there is no saved text. The close button’s right inset is 5 CSS pixels.
 
-Turn on **Follow page** in the lower-left corner to keep the popup on the
-viewer's page. If read-aloud is playing or preparing when the viewer moves,
-the popup stops the previous page and reads the new page. It scans the page
-first if needed. A paused reading stays stopped when the page changes.
-While editing, the popup follows after you save or cancel. **Follow page**
-starts off each time you open the popup.
-
-**Copy text**, **Read again**, and **Edit** appear in the lower-right footer.
-On a screen narrower than the minimum popup width, the footer uses icons with
-the same accessible names. **Edit** opens a plain text area. **Save** stores the Markdown for
-that page and returns to the formatted view. **Cancel** restores the saved
-view. Save or cancel before using the popup’s page arrows. Closing the window
-discards an unsaved draft. **Copy text** copies the Markdown source. The
-[popup](../src/front/components/PageOcrDialog.tsx#PageOcrPopup) uses the same
-Markdown renderer as [book comments](#book-comments-markdown). The OCR preview
-and editor use a 14 px base font size.
+The [popup](../src/front/components/PageOcrDialog.tsx#PageOcrPopup) displays the OCR Markdown
+and the read-aloud script in one scroll area. Use the pencil in the header to edit the
+Markdown. The pencil beside the script edits its lines. The left footer icon controls
+playback. See the [Free read-aloud guide](../../../apps/pdfit/docs/usage.md#read-the-page-aloud)
+for the line controls and cache colors.
 
 ## Viewer toolbar
 

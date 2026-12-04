@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, CircularProgress, IconButton, Typography } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { popupTextFontSize, ViewerPopupText } from './viewer-popup/ViewerPopupText.js';
@@ -26,7 +25,7 @@ type Props = {
   renderText?: (text: string) => ReactNode;
 };
 
-type ActionProps = Pick<Props, 'state' | 'testId' | 'onRetry' | 'retrying'> & { onEdit?: () => void };
+type ActionProps = Pick<Props, 'state' | 'testId' | 'onRetry' | 'retrying'> & { iconOnly?: boolean };
 
 /** Shows clip OCR text with its source, copy and retry. */
 export default function OcrTextPanel({ state, onRetry, retrying, testId, bookKey, maxHeight, renderText }: Props) {
@@ -42,7 +41,7 @@ export default function OcrTextPanel({ state, onRetry, retrying, testId, bookKey
   </OcrTextContent>;
 }
 
-export function OcrTextActions({ state, onRetry, retrying = false, testId, onEdit }: ActionProps) {
+export function OcrTextActions({ state, onRetry, retrying = false, testId, iconOnly }: ActionProps) {
   const { t } = usePdfitI18n();
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -57,18 +56,18 @@ export function OcrTextActions({ state, onRetry, retrying = false, testId, onEdi
     } catch { /* clipboard blocked: the text stays selectable */ }
   };
 
-  if (state.status === 'pending') return null;
   const copyLabel = t(copied ? 'ocrCopied' : 'ocrCopy');
+  const text = state.status === 'done' ? state.text : '';
+  if (iconOnly) return <IconButton size="small" aria-label={copyLabel} title={copyLabel} disabled={!text}
+    onClick={() => void copy(text)} data-testid={`${testId}-copy`}><ContentCopyIcon fontSize="small" /></IconButton>;
+  if (state.status === 'pending') return null;
   const retryLabel = t('ocrRetry');
-  const editLabel = t('edit');
   return <>
     {state.status === 'done' && state.text ? <Button size="small" aria-label={copyLabel} title={copyLabel}
       startIcon={<ContentCopyIcon fontSize="small" />} onClick={() => void copy(state.text)} data-testid={`${testId}-copy`}><span className="ocr-action-label">{copyLabel}</span></Button> : null}
     {onRetry ? <Button size="small" aria-label={retryLabel} title={retryLabel}
       startIcon={retrying ? <CircularProgress size={14} /> : <RefreshIcon fontSize="small" />} disabled={retrying}
       onClick={onRetry} data-testid={`${testId}-retry`}><span className="ocr-action-label">{retryLabel}</span></Button> : null}
-    {onEdit && state.status === 'done' ? <Button size="small" aria-label={editLabel} title={editLabel}
-      startIcon={<EditOutlinedIcon fontSize="small" />} onClick={onEdit}><span className="ocr-action-label">{editLabel}</span></Button> : null}
   </>;
 }
 

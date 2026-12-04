@@ -40,6 +40,7 @@ import { createOcrService, PAGE_TEXT_TASK_TYPE, type OcrService } from '../ocr/o
 import { createOcrRouter } from '../routes/ocr.js';
 import { PAGE_SPEECH_PATH } from '../../common/protocol/ocr/speech.js';
 import { createPageSpeechRouter, type PageSpeechOptions } from '../page-speech/router.js';
+import { createPageSpeechAudioCache } from '../page-speech/audioCache.js';
 import type { VisionOcrServer } from '../ocr/visionOcr.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import type { BookmarkOcrQueue } from '../api/bookmarks/index.js';
@@ -155,6 +156,9 @@ export function createPdfitCommonRouterAssembly(options: {
   // Real-book covers live beside the rendered thumbnails and exist wherever they do.
   let covers: CoverOverrideStore | undefined;
   let ocr: OcrService | undefined;
+  const speechAudio = options.backgroundTasks && options.pageSpeech
+    ? options.pageSpeech.audioCache ?? createPageSpeechAudioCache(path.join(path.dirname(options.backgroundTasks.thumbnailRoot), 'speech-audio'))
+    : undefined;
   let fileOperations: LibraryFileOperations | undefined;
   const journal = options.metadataStore.pageEditJournal;
   const pageEdits = journal && createPageEditCoordinator(filesystem, journal, () => ocr, (event) => {
@@ -205,6 +209,7 @@ export function createPdfitCommonRouterAssembly(options: {
       onPageChanged: (event) => watcher.bus.emit('page-ocr.changed', event),
       recoverPageEdits: pageEdits?.sweep,
       cacheRoot: background.ocrCacheRoot ?? path.join(path.dirname(background.thumbnailRoot), 'ocr'),
+      speechAudio,
       pageSearchIndex: store.savePageOcrText ? {
         listBooks: () => store.listTrackedBooks(),
         ...(background.embedding && {
@@ -213,6 +218,7 @@ export function createPdfitCommonRouterAssembly(options: {
         }),
         save: store.savePageOcrText.bind(store),
         readPage: store.readPageOcrText?.bind(store),
+        removePage: store.removePageOcrText?.bind(store),
         listPages: store.listPageOcrIndexes?.bind(store),
       } : undefined,
       bookmarks: store.getBookmark && store.listBookmarksWithOcrStatus && store.setBookmarkOcr ? {
@@ -301,7 +307,7 @@ export function createPdfitCommonRouterAssembly(options: {
         hasFile: async (folder, filename) => (await options.metadataStore.listBooksByFolder(folder)).some((book) => book.filename === filename),
       }) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
-      ...(ocr && options.pageSpeech ? [{ path: PAGE_SPEECH_PATH, router: createPageSpeechRouter(ocr, options.pageSpeech, pageEdits) }] : []),
+      ...(ocr && options.pageSpeech ? [{ path: PAGE_SPEECH_PATH, router: createPageSpeechRouter(ocr, { ...options.pageSpeech, audioCache: speechAudio }, pageEdits) }] : []),
       ...(translation && translationStore && translationOptions && ocr ? [{ path: PAGE_TRANSLATION_PATH,
         router: createPageTranslationRouter(translationStore, ocr, translationOptions, pageEdits, translation) }] : []),
       ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({

@@ -8,6 +8,7 @@ type Playback =
 
 type PlaybackHooks = {
   onScript(script: PageSpeechScript): void;
+  onAudioReady?(scriptRevision: string, id: string): void;
   onReceived(): void;
   onEnded(): boolean;
 };
@@ -246,6 +247,11 @@ class PageSpeechModel {
         onProgress: ({ index, state }) => {
           if (index >= page.lines.synthesis.length) return;
           page.lines.synthesis[index] = state;
+          const id = page.script?.lineIds?.[index];
+          if (state === 'received' && id && page.script && !page.script.audioReady?.includes(id)) {
+            page.script = { ...page.script, audioReady: [...(page.script.audioReady ?? []), id] };
+            page.hooks?.onAudioReady?.(page.script.scriptRevision, id);
+          }
           if (this.current === page) this.publishLines();
         },
       });

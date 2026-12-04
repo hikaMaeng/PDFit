@@ -21,7 +21,7 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
     signal.throwIfAborted();
     if (!cached) throw new PageSpeechFailure(409, 'changed');
     if (cached.sentences && cached.scriptRevision) {
-      return { sentences: cached.sentences, scriptRevision: cached.scriptRevision, cached: true };
+      return { ...cached, sentences: cached.sentences, scriptRevision: cached.scriptRevision, cached: true };
     }
 
     const key = JSON.stringify([folder, filename, pageIndex, revision, cached.scriptRevision]);
@@ -46,7 +46,7 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
         if (!parsePageSpeechSentences(selected)) throw new PageSpeechFailure(422, 'too_long');
         const saved = await ocr.savePageSpeechScript(folder, filename, pageIndex, revision, cached.scriptRevision, selected);
         if (!saved?.sentences || !saved.scriptRevision) throw new PageSpeechFailure(409, 'changed');
-        return { sentences: saved.sentences, scriptRevision: saved.scriptRevision, cached: false };
+        return { ...saved, sentences: saved.sentences, scriptRevision: saved.scriptRevision, cached: false };
       })();
       current = { abort, promise, listeners: 0 };
       preparing.set(key, current);

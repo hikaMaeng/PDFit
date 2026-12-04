@@ -13,13 +13,13 @@ rendered pixels at both edges.
 
 Run the [Free browser scenario](../../../apps/pdfit/tests/plans/page-ocr-popup-20261127.md)
 with its two fixture books.
-Use the dialog’s accessible page name, filename heading, named move and resize
-controls, and lower-right footer actions. Use the `page-ocr-scroll` anchor
+Use the **OCR** dialog, the `p.{page}` navigation button, the named move and resize
+controls, and the title-bar actions. Use the `page-ocr-scroll` anchor
 to assert overflow. `npm run test:ocr` covers the
 saved text revision, cache, and recognition paths.
 The [read-aloud scenario](../../../apps/pdfit/tests/plans/page-speech-20261203.md)
-checks the named playback controls and records the audio position on pause,
-resume and restart.
+checks playback. The [line cache scenario](../../../apps/pdfit/tests/plans/ocr-speech-cache-20261204.md)
+checks the unified layout, status colors, line editing and cache reuse after restart.
 
 ## Page translation
 
