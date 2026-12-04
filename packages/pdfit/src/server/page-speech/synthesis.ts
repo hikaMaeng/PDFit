@@ -11,9 +11,34 @@ export type SpeechEndpoint = {
   timeoutMs?: number;
 };
 
-const MAX_LOOKAHEAD = 3;
+const OPENING_SENTENCES = 3;
+const VOICE_MAX_PARALLEL = 24;
 // Give the first sentence its own turn in Voice's opening batch when its worker is warm.
 const OPENING_HEAD_START_MS = 650;
+
+async function synthesisParallelism(url: URL, model: string, request: typeof fetch, signal: AbortSignal) {
+  // ApiBond exposes the shared Voice route's admission capacity separately from GPU batching.
+  const statusUrl = new URL(url);
+  statusUrl.pathname = statusUrl.pathname.replace(/\/v1\/audio\/speech$/, '/status');
+  if (statusUrl.pathname === url.pathname) return OPENING_SENTENCES;
+  try {
+    const status = await request(statusUrl.toString(), {
+      method: 'GET', signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
+      redirect: 'error', headers: { Accept: 'application/json' },
+    });
+    if (!status.ok || !status.headers.get('content-type')?.includes('application/json')) {
+      await status.body?.cancel();
+      return OPENING_SENTENCES;
+    }
+    const data = await status.json() as { models?: Record<string, unknown>; backends?: { id?: string; capacity?: number }[] } | null;
+    if (!data?.models || !Object.hasOwn(data.models, model) || !Array.isArray(data.backends)) return OPENING_SENTENCES;
+    const capacity = data.backends.find((backend) => backend?.id === 'voice-tts')?.capacity;
+    if (capacity && Number.isSafeInteger(capacity) && capacity > 0) return Math.min(capacity, VOICE_MAX_PARALLEL);
+  } catch {
+    // Direct Voice and other OpenAI-compatible providers may not expose an ApiBond status endpoint.
+  }
+  return OPENING_SENTENCES;
+}
 
 export async function streamPageSpeech(
   sentences: readonly string[],
@@ -34,6 +59,8 @@ export async function streamPageSpeech(
   const signal = AbortSignal.any([client, timeout, siblings.signal]);
   signal.throwIfAborted();
   const qwenOpeningPriority = /^qwen3-tts-(?:1\.7|0\.6)b-base$/.test(speech.model);
+  const followupParallelism = sentences.length > OPENING_SENTENCES && (qwenOpeningPriority || speech.model === 'omnivoice')
+    ? synthesisParallelism(url, speech.model, request, signal) : Promise.resolve(OPENING_SENTENCES);
   const segments = sentences.map((input, index) => ({
     input,
     index,
@@ -78,43 +105,52 @@ export async function streamPageSpeech(
     segment.audio.push(null);
   }
 
-  const tasks: Promise<void>[] = [];
-  let next = 0;
-  const fill = (limit: number) => {
-    while (!signal.aborted && next < segments.length && next < limit) {
-      const segment = segments[next++];
-      tasks.push(synthesize(segment).catch((error: unknown) => {
-        if (!signal.aborted) progress?.({ type: 'progress', index: segment.index, state: 'failed' });
-        siblings.abort(error);
-      }));
+  const run = async (segment: typeof segments[number]) => {
+    try {
+      await synthesize(segment);
+    } catch (error) {
+      if (!signal.aborted) progress?.({ type: 'progress', index: segment.index, state: 'failed' });
+      siblings.abort(error);
     }
   };
   const closeQueues = () => { for (const segment of segments) segment.audio.destroy(); };
   signal.addEventListener('abort', closeQueues, { once: true });
-  fill(1);
-  const opening = new AbortController();
-  const kickoff = segments.length > 1 ? delay(OPENING_HEAD_START_MS, undefined, {
-    signal: AbortSignal.any([signal, opening.signal]),
-  }).then(() => fill(MAX_LOOKAHEAD), () => undefined) : Promise.resolve();
+  const produce = (async () => {
+    const opening = segments.slice(0, OPENING_SENTENCES);
+    const first = opening.shift();
+    if (!first) return;
+    const firstTask = run(first);
+    if (qwenOpeningPriority && opening.length) {
+      const headStart = new AbortController();
+      await Promise.race([firstTask, delay(OPENING_HEAD_START_MS, undefined, {
+        signal: AbortSignal.any([signal, headStart.signal]),
+      }).catch(() => undefined)]);
+      headStart.abort();
+    }
+    await Promise.all([firstTask, ...opening.map(run)]);
+    let next = OPENING_SENTENCES;
+    if (signal.aborted || next >= segments.length) return;
+    const limit = Math.min(await followupParallelism, segments.length - next);
+    await Promise.all(Array.from({ length: limit }, async () => {
+      while (!signal.aborted && next < segments.length) await run(segments[next++]);
+    }));
+  })().catch((error: unknown) => { siblings.abort(error); });
 
   try {
-    for (const [index, segment] of segments.entries()) {
+    for (const segment of segments) {
       for await (const chunk of segment.audio) {
         signal.throwIfAborted();
         await send(chunk, signal);
       }
       signal.throwIfAborted();
       await finishChunk?.(signal);
-      fill(index + 1 + MAX_LOOKAHEAD);
     }
     signal.throwIfAborted();
   } catch (error) {
     if (!signal.aborted) siblings.abort(error);
     throw signal.reason;
   } finally {
-    opening.abort();
-    await kickoff;
-    await Promise.allSettled(tasks);
+    await produce;
     signal.removeEventListener('abort', closeQueues);
   }
 }

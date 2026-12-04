@@ -113,7 +113,8 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
     const event = JSON.parse(data);
     if (event.type === 'progress') lineEvents.push([event.index, event.state]);
   }
-  assert.deepEqual(lineEvents, [[0, 'requested'], [0, 'received'], [1, 'requested'], [1, 'received']]);
+  assert.deepEqual(lineEvents.slice(0, 2), [[0, 'requested'], [1, 'requested']]);
+  assert.deepEqual(lineEvents.slice(2).sort((a, b) => a[0] - b[0]), [[0, 'received'], [1, 'received']]);
   assert.deepEqual(calls.slice(3).map(({ body }) => body.input), edited.sentences);
   assert.equal((await post('/script', { ...input, scriptRevision: fresh.scriptRevision }, 'DELETE')).status, 409);
   const deleted = await (await post('/script', { ...input, scriptRevision: edited.scriptRevision }, 'DELETE')).json();
@@ -131,12 +132,13 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   assert.equal(calls.length, 6);
 });
 
-test('one opening sentence starts first, a three-request window streams ordered audio and cancels siblings', { timeout: 6000 }, async () => {
+test('the three opening sentences finish before follow-up synthesis and failures cancel siblings', { timeout: 6000 }, async () => {
   const words = ['First.', 'Second.', 'Third.', 'Fourth.', 'Fifth.'];
   const endpoint = { baseUrl: 'http://fixture/v1', model: 'qwen3-tts-1.7b-base', voice: 'sample' };
   const requests = new Map();
   const signals = [];
   const request = async (_url, init) => {
+    if (init.method === 'GET') return new Response(null, { status: 404 });
     signals.push(init.signal);
     const body = JSON.parse(init.body);
     const { input } = body;
@@ -168,9 +170,10 @@ test('one opening sentence starts first, a three-request window streams ordered 
   send(0, false);
   await turn();
   assert.deepEqual(bytes, [1]);
+  assert.equal(requests.size, 3);
   assert.deepEqual(progress, [[0, 'requested'], [1, 'requested'], [2, 'requested'], [2, 'received'], [1, 'received']]);
   requests.get(words[0]).close();
-  await turn();
+  while (requests.size < 5) await delay(5);
   assert.deepEqual(bytes, [1, 2, 3]);
   send(4);
   send(3);
@@ -194,7 +197,53 @@ test('one opening sentence starts first, a three-request window streams ordered 
   assert.ok(signals.slice(8).every((signal) => signal.aborted));
 });
 
-test('the browser model plays the first received sentence while the page is still streaming', { timeout: 5000 }, async (t) => {
+test('OmniVoice refills the ApiBond follow-up window at its advertised capacity', { timeout: 5000 }, async () => {
+  const words = Array.from({ length: 30 }, (_, index) => `Sentence ${index}.`);
+  const active = new Map();
+  let maximum = 0;
+  const request = async (url, init) => {
+    if (init.method === 'GET') {
+      assert.equal(url, 'http://fixture/status');
+      return Response.json({ models: { omnivoice: 0 }, backends: [{ id: 'voice-tts', capacity: 24 }] });
+    }
+    const { input } = JSON.parse(init.body);
+    const index = words.indexOf(input);
+    return new Response(new ReadableStream({ start(controller) {
+      active.set(index, controller);
+      maximum = Math.max(maximum, active.size);
+    } }), { headers: { 'content-type': 'audio/mpeg' } });
+  };
+  function finish(index) {
+    const stream = active.get(index);
+    stream.enqueue(new Uint8Array([index]));
+    stream.close();
+    active.delete(index);
+  }
+  const bytes = [];
+  const result = streamPageSpeech(words, { baseUrl: 'http://fixture/v1', model: 'omnivoice', voice: 'sample' },
+    request, new AbortController().signal, (chunk) => bytes.push(...chunk));
+  assert.deepEqual([...active.keys()], [0, 1, 2]);
+  finish(2);
+  finish(1);
+  await delay(10);
+  assert.deepEqual([...active.keys()], [0]);
+  finish(0);
+  while (active.size < 24) await delay(5);
+  assert.deepEqual([...active.keys()], Array.from({ length: 24 }, (_, index) => index + 3));
+  finish(26);
+  while (!active.has(27)) await delay(5);
+  assert.equal(active.size, 24);
+  for (const index of [27, 28, 29]) {
+    while (!active.has(index)) await delay(5);
+    finish(index);
+  }
+  for (const index of [...active.keys()].reverse()) finish(index);
+  await result;
+  assert.deepEqual(bytes, Array.from({ length: 30 }, (_, index) => index));
+  assert.equal(maximum, 24);
+});
+
+test('the browser model waits for the whole page before starting playback', { timeout: 5000 }, async (t) => {
   let source;
   let audio;
   const appends = [];
@@ -242,7 +291,7 @@ test('the browser model plays the first received sentence while the page is stil
   const send = (event) => body.enqueue(encode.encode(`data: ${JSON.stringify(event)}\n\n`));
   const turn = () => new Promise(setImmediate);
   const loading = pageSpeechModel.start(input);
-  const script = { sentences: [...sentences, 'Third.', 'Fourth.'], scriptRevision: randomUUID(), cached: true };
+  const script = { sentences, scriptRevision: randomUUID(), cached: true };
   send({ type: 'script', script });
   send({ type: 'progress', index: 0, state: 'requested' });
   send({ type: 'progress', index: 1, state: 'requested' });
@@ -256,12 +305,24 @@ test('the browser model plays the first received sentence while the page is stil
   await turn();
   assert.deepEqual(pageSpeechModel.script, script);
   assert.deepEqual(appends, [[32, 56], [65, 66, 67]]);
-  assert.equal(pageSpeechModel.state.status, 'playing');
+  assert.equal(pageSpeechModel.state.status, 'preparing');
   assert.equal(pageSpeechModel.receivingAudio, true);
-  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'playing');
+  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, undefined);
   send({ type: 'chunk' });
-  send({ type: 'audio', data: 'IDg=' });
   await turn();
+  assert.deepEqual(pageSpeechModel.audioProgress, { received: 2, total: 2 });
+  assert.equal(pageSpeechModel.state.status, 'preparing', 'backend completion alone must not start playback');
+  send({ type: 'audio', data: 'IDg=' });
+  send({ type: 'chunk' });
+  await turn();
+  assert.equal(pageSpeechModel.state.status, 'preparing', 'even the last marker waits for the final stream event');
+  send({ type: 'done' });
+  body.close();
+  await loading;
+  await turn();
+  assert.equal(pageSpeechModel.state.status, 'playing');
+  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'playing');
+  assert.equal(pageSpeechModel.receivingAudio, false);
   audio.currentTime = 0.5;
   audio.ontimeupdate();
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'played');
@@ -270,21 +331,8 @@ test('the browser model plays the first received sentence while the page is stil
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, 'paused');
   void pageSpeechModel.start(input);
   await turn();
-  send({ type: 'chunk' });
-  await turn();
-  audio.onwaiting();
-  assert.equal(pageSpeechModel.state.status, 'preparing');
-  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, undefined);
-  send({ type: 'progress', index: 3, state: 'requested' });
-  send({ type: 'chunk' });
-  await turn();
-  assert.equal(pageSpeechModel.state.status, 'preparing');
-  send({ type: 'chunk' });
-  await turn();
   assert.equal(pageSpeechModel.state.status, 'playing');
   pageSpeechModel.stop();
-  await loading;
-  assert.equal(signal.aborted, true);
-  assert.equal(pageSpeechModel.state.status, 'idle');
-  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 3).playback, undefined);
+  assert.equal(pageSpeechModel.state.status, 'ready');
+  assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, undefined);
 });

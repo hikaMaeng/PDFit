@@ -32,9 +32,7 @@ type AudioPage = {
   script?: PageSpeechScript;
   hooks?: PlaybackHooks;
   chunks: number;
-  resumeAt: number;
   lines: SpeechLines;
-  openingBuffered?: boolean;
   playing?: boolean;
   done?: boolean;
   error?: PageSpeechError;
@@ -43,9 +41,8 @@ type AudioPage = {
 
 const pageKey = ({ folder, filename, pageIndex, revision }: PageSpeechRequest, fileRevision?: string | null) =>
   JSON.stringify([folder, filename, pageIndex, revision, fileRevision]);
-const OPENING_BUFFER_SECONDS = 0.25;
 const createAudioPage = (key: string): AudioPage => ({
-  key, controller: new AbortController(), chunks: 0, resumeAt: 1,
+  key, controller: new AbortController(), chunks: 0,
   lines: { synthesis: [], ends: [], bufferedEnd: 0, completed: 0 },
 });
 
@@ -59,7 +56,12 @@ class PageSpeechModel {
   private readonly lineListeners = new Set<() => void>();
 
   get script() { return this.current?.script; }
-  get receivingAudio() { return this.current !== undefined && !this.current.done && !this.current.error; }
+  get receivingAudio() { return this.current !== undefined && !this.current.done && !this.current.error && !this.current.interrupted; }
+  get audioProgress() {
+    const synthesis = this.current?.lines.synthesis;
+    return this.receivingAudio && synthesis?.length
+      ? { received: synthesis.filter((state) => state === 'received').length, total: synthesis.length } : undefined;
+  }
 
   getVersion = () => this.version;
   subscribe = (listener: () => void) => {
@@ -148,7 +150,7 @@ class PageSpeechModel {
   private release(page: AudioPage) {
     page.controller.abort();
     if (page.audio) {
-      page.audio.onended = page.audio.onerror = page.audio.onwaiting = page.audio.ontimeupdate = null;
+      page.audio.onended = page.audio.onerror = page.audio.ontimeupdate = null;
       page.audio.pause();
       page.audio.removeAttribute('src');
       page.audio.load();
@@ -188,13 +190,6 @@ class PageSpeechModel {
       if (page.hooks?.onEnded()) this.publish({ status: 'preparing' });
       else this.stop();
     };
-    audio.onwaiting = () => {
-      if (this.current !== page || page.done || this.state.status !== 'playing' || audio.currentTime <= 0) return;
-      // After an underrun, let two more complete sentences accumulate before restarting.
-      page.resumeAt = page.chunks + 2;
-      audio.pause();
-      this.publish({ status: 'preparing' });
-    };
   }
 
   private async play(page: AudioPage) {
@@ -217,8 +212,7 @@ class PageSpeechModel {
   }
 
   private playWhenReady(page: AudioPage) {
-    const ready = page.done || page.chunks >= page.resumeAt || (page.resumeAt === 1 && page.openingBuffered);
-    if (this.current === page && this.state.status === 'preparing' && ready) {
+    if (this.current === page && this.state.status === 'preparing' && page.done) {
       void this.play(page);
     }
   }
@@ -233,13 +227,7 @@ class PageSpeechModel {
           page.media = createMp3MediaSource(signal);
           this.attachAudio(page, page.media.url);
         }
-        const buffered = await page.media.append(chunk);
-        page.lines.bufferedEnd = buffered.end;
-        this.updateCursor(page);
-        if (!page.openingBuffered && buffered.firstDuration >= OPENING_BUFFER_SECONDS) {
-          page.openingBuffered = true;
-          this.playWhenReady(page);
-        }
+        page.lines.bufferedEnd = await page.media.append(chunk);
       } : undefined, {
         onScript: (script) => {
           page.script = script;
@@ -253,9 +241,7 @@ class PageSpeechModel {
           page.lines.synthesis[page.chunks] = 'received';
           page.chunks++;
           if (page.media) page.lines.ends.push(page.lines.bufferedEnd);
-          this.updateCursor(page);
           if (this.current === page) this.publishLines();
-          this.playWhenReady(page);
         },
         onProgress: ({ index, state }) => {
           if (index >= page.lines.synthesis.length) return;

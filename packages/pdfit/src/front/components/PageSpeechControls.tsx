@@ -56,10 +56,13 @@ export function PageSpeechButton({ following = false, onPage }: { following?: bo
 export function PageSpeechFeedback() {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
+  useSyncExternalStore(pageSpeechModel.subscribeLines, pageSpeechModel.getLineVersion, pageSpeechModel.getLineVersion);
   const state = pageSpeechModel.state;
+  const progress = pageSpeechModel.audioProgress;
   return <>
     {state.status === 'preparing' ? <Typography variant="caption" color="text.secondary" role="status" sx={{ px: 2, py: .5 }}>
       {t(RSC.VIEWER_OCR_SPEECH_PREPARING_STATUS)}
+      {progress ? ` ${progress.received}/${progress.total}` : null}
     </Typography> : null}
     {state.status === 'failed' ? <Alert severity={state.error === 'no_text' ? 'info' : 'warning'} sx={{ mx: 1, my: .5 }}>
       {t(pageSpeechErrors[state.error])}

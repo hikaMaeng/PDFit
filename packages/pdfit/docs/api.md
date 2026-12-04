@@ -395,10 +395,12 @@ edited `text`. The response contains the saved sentences and their new revision.
 It clears the saved sentences and returns the new revision with `sentences: null`.
 These operations leave OCR text intact and reject stale page or script revisions.
 
-The [synthesis code](../src/server/page-speech/synthesis.ts) sends the opening
-sentence first and keeps up to three requests in flight through APIbond. Audio
-leaves in sentence order. The size limit applies to the page, and an upstream
-failure cancels the other requests for that page.
+The [synthesis code](../src/server/page-speech/synthesis.ts) completes the first
+three sentences before starting the rest. For Qwen3-TTS Base and OmniVoice,
+PDFit reads the ApiBond `voice-tts` capacity for the follow-up requests and
+keeps that many in flight, up to 24. Providers without a compatible status
+endpoint use three. Audio leaves in sentence order. The size limit applies to
+the page, and an upstream failure cancels the other requests for that page.
 The response is a `text/event-stream` with keep-alives during preparation.
 For the Qwen3-TTS Base models, the first synthesis request on each page includes
 `priority: "first_audio"`. Later sentences use the provider's normal queue.
@@ -410,10 +412,10 @@ Add `progress: true` to receive `{ type: "progress", index, state }`, where
 or `failed`. The server marks a line as received when its upstream audio body
 is complete, so these events can arrive out of script order. The ordered
 `chunk` markers delimit audio in the viewer's MediaSource buffer.
-The [viewer](../src/front/model/pageSpeech.ts) starts when audio is playable.
-If playback runs out, it waits for two further markers or `done`. Browsers
-without MP3 MediaSource support play after `done` and still show synthesis
-status for each line.
+The [viewer](../src/front/model/pageSpeech.ts) waits for `done` before playing
+the page. It can start loading the next page's audio while the current page
+plays. Browsers without MP3 MediaSource support still show synthesis status
+for each line.
 The saved OCR limit is 12,000 UTF-16 code units. The selected text limit is
 4,096 Unicode characters. A missing or changed OCR revision returns 409.
 An empty or oversized OCR source returns 422. If extraction finds no prose,
