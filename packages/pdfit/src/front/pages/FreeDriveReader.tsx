@@ -22,12 +22,14 @@ export default function FreeDriveReader() {
   const model = useMemo(() => new ViewerSessionModel(), [url]);
   const colorAdjustments = useSyncExternalStore(model.subscribe, model.getColorAdjustments);
   const [exportOpen, setExportOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => { document.title = name; }, [name]);
 
   return <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden' }}>
-    <ViewerDocumentHeader folder={folder} filename={name} onBack={() => window.location.assign(returnPath)} />
+    <ViewerDocumentHeader folder={folder} filename={name} onBack={() => window.location.assign(returnPath)}
+      fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((current) => !current)} />
     {url && <>
-      <PdfGpuViewer key={url} url={url} readOnly colorAdjustments={colorAdjustments}
+      <PdfGpuViewer key={url} url={url} readOnly uiHidden={fullscreen} colorAdjustments={colorAdjustments}
         onColorAdjustmentsChange={model.setColorAdjustments} documentActions={() => <ViewerDocumentActions onDownload={() => setExportOpen(true)} />} />
       <DocumentExportDialog open={exportOpen} folder={folder} filename={name} documentUrl={url} onClose={() => setExportOpen(false)} />
     </>}

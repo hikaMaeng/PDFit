@@ -88,6 +88,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   folderName: string; fileName: string; requestedPage: number; requestedDriveFileId: string | null; sample: boolean;
 }) {
   const { t, ui } = usePdfitI18n();
+  const [fullscreen, setFullscreen] = useState(false);
   const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
   const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled } = usePdfitFrontConfig();
   const [resolvedDriveFileId, setResolvedDriveFileId] = useState<string | null>(requestedDriveFileId);
@@ -545,6 +546,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, minHeight: 0, overflow: 'hidden' }}>
 
       <ViewerDocumentHeader folder={folderName} filename={fileName} onBack={returnToFolder}
+        fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((current) => !current)}
         tags={viewerTags.length > 0 ? (
             <Box data-testid="viewer-header-tags" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0, maxWidth: { xs: '32vw', md: '38vw' }, overflow: 'hidden' }}>
               {viewerTags.map((tag) => <TagChip key={tag} tag={tag} color={viewerTagColors[tag]} compact plain />)}
@@ -585,7 +587,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
           {loadSource && <ViewerLoadSourceIcon model={loadSource} />}
       </ViewerDocumentHeader>
 
-      {(pendingUpload || !stateLoaded) && <ViewerToolbarFrame>{documentActions()}{localOcr && pageOcrAction()}</ViewerToolbarFrame>}
+      {!fullscreen && (pendingUpload || !stateLoaded) && <ViewerToolbarFrame>{documentActions()}{localOcr && pageOcrAction()}</ViewerToolbarFrame>}
 
       <DocumentExportDialog
         open={exportOpen}
@@ -638,7 +640,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             onColorAdjustmentsChange={sessionModel.setColorAdjustments}
             initialScrollTop={initialScrollTop}
             onStateChange={handleStateChange}
-            uiHidden={false}
+            uiHidden={fullscreen}
             bookmarks={bookmarks}
             onBookmarkRefresh={refreshBookmarks}
             onBookmarkCaptured={handleBookmarkCaptured}

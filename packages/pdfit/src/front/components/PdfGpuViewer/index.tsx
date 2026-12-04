@@ -208,6 +208,24 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   } | null>(null);
 
   const state = useViewerSnapshot(controller, EMPTY_CONTROLS, selectControls);
+  const fullscreenFit = useRef<{ controller: PdfGpuViewerController; mode: PdfGpuViewerState['fitMode']; zoom: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!controller) return;
+    const { fitMode, zoom } = controller.getState();
+    if (uiHidden) {
+      if (fitMode === 'none') return;
+      // Hiding the toolbars resizes the viewport. Pause automatic fitting before the next frame.
+      fullscreenFit.current = { controller, mode: fitMode, zoom };
+      controller.setFitMode('none');
+      return;
+    }
+    const previous = fullscreenFit.current;
+    fullscreenFit.current = null;
+    if (previous?.controller !== controller || fitMode !== 'none' || previous.zoom !== zoom) return;
+    controller.setFitMode(previous.mode);
+    // A window resized during fullscreen may no longer fit at the same zoom.
+    if (controller.getState().zoom !== zoom) controller.setZoom(zoom);
+  }, [controller, uiHidden]);
   const inverted = colorAdjustments.invert;
   useLayoutEffect(() => { controller?.setColorAdjustments(colorAdjustments); }, [controller, colorAdjustments]);
   const activePage = state.activePage;
@@ -341,10 +359,13 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     const report = () => {
       const snapshot = controller.getState();
       if (!snapshot.activePage) return;
+      const paused = fullscreenFit.current;
+      const fitMode = snapshot.fitMode === 'none' && paused?.controller === controller && paused.zoom === snapshot.zoom
+        ? paused.mode : snapshot.fitMode;
       const next: Omit<ViewerStatePayload, 'uiHidden'> = {
         page: snapshot.activePage,
         scale: snapshot.zoom,
-        fitMode: snapshot.fitMode === 'page' ? snapshot.viewMode === 'spread' ? 'height' : 'none' : snapshot.fitMode,
+        fitMode: fitMode === 'page' ? snapshot.viewMode === 'spread' ? 'height' : 'none' : fitMode,
         viewMode: toLegacyViewMode(snapshot),
         inverted,
         scrollTop: viewport.scrollTop,
@@ -586,7 +607,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
             onReset: canvasMove.reset,
             onAlign: canvasMove.align,
           }} />}
-        {annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} armed={clipArmed} onClose={annotation.closeClipPanel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
+        {!uiHidden && annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} armed={clipArmed} onClose={annotation.closeClipPanel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
         {floatingPanel?.(goToPage, state.pageCount, currentPage)}
         <PdfOutlineDialog id={outlineId} bookKey={url} open={outlineOpen} readOutline={readOutline}
           storage={outlineStorage} pageCount={state.pageCount} currentPage={currentPage}

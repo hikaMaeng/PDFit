@@ -20,6 +20,8 @@ const rows = {
   [SidebarRsc.SIDEBAR_FOLDERS_RECENT_BUTTON]: recentBooksLabel,
   [PageRsc.LIBRARY_RECENT_TITLE_TEXT]: recentBooksLabel,
   [PageRsc.LIBRARY_RECENT_EMPTY_MESSAGE]: ['No books have been added yet.', '등록된 책이 없습니다.', '尚未添加任何书籍。', 'Aún no se han añadido libros.', 'अभी तक कोई किताब नहीं जोड़ी गई है।', 'لم تُضف أي كتب بعد.', 'Aucun livre ajouté pour le moment.', 'Ainda não foram adicionados livros.', 'Книги пока не добавлены.', 'Belum ada buku ditambah.', 'এখনও কোনো বই যোগ করা হয়নি।', 'まだ本が追加されていません。'],
+  'viewer.fullscreen.enter.button': ['Enter fullscreen', '전체화면', '进入全屏', 'Entrar en pantalla completa', 'पूर्ण स्क्रीन खोलें', 'ملء الشاشة', 'Passer en plein écran', 'Entrar em tela cheia', 'Войти в полноэкранный режим', 'Masuk skrin penuh', 'পূর্ণ পর্দায় যান', '全画面表示'],
+  'viewer.fullscreen.exit.button': ['Exit fullscreen', '전체화면 해제', '退出全屏', 'Salir de pantalla completa', 'पूर्ण स्क्रीन से बाहर निकलें', 'الخروج من ملء الشاشة', 'Quitter le plein écran', 'Sair da tela cheia', 'Выйти из полноэкранного режима', 'Keluar skrin penuh', 'পূর্ণ পর্দা থেকে বের হন', '全画面表示を終了'],
   ...homeMessages,
   ...bookBotMessages,
   ...bookIndexMessages,

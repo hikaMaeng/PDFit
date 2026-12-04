@@ -1,6 +1,9 @@
 import type { PdfitMessageKey } from '../../i18n/messages.js';
 import type { ViewerBackgroundName } from '../../model/viewerBackgroundPreference.js';
 
+export const VIEWER_FULLSCREEN_ENTER_BUTTON = 'viewer.fullscreen.enter.button';
+export const VIEWER_FULLSCREEN_EXIT_BUTTON = 'viewer.fullscreen.exit.button';
+
 // Visible toolbar captions are English in every UI locale.
 export const toolbarLabels = {
   controls: 'viewer controls',

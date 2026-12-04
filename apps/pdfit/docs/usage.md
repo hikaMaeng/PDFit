@@ -135,7 +135,9 @@ Cover view shows a card grid. Open the card's information overlay for the last-o
 
 The viewer uses PDFium and WebGPU. Open it over HTTPS or from `http://localhost` or `http://127.0.0.1` on the server PC. A plain HTTP LAN address can serve the library but cannot open the WebGPU viewer.
 
-The icon at the far right of the title bar shows where the viewer read the PDF. Hover over it or focus it with Tab to see the source. The chip represents the in-memory cache, the storage icon represents the Docker disk cache, and the file icon represents the original file.
+Select **Enter fullscreen** at the upper right to hide the title bar, top toolbar, and left toolbar. **Exit fullscreen** stays in the same corner and brings the controls back at the current zoom.
+
+The icon to the left of **Enter fullscreen** shows where the viewer read the PDF. Hover over it or focus it with Tab to see the source. The chip represents the in-memory cache, the storage icon represents the Docker disk cache, and the file icon represents the original file.
 
 Select **Deskew** in the toolbar to correct mild tilt in the open scan. New documents open with Deskew off. The PDF stays open at the current page when you toggle the button.
 
