@@ -23,4 +23,4 @@ Use an isolated Free Compose project with an empty data directory and a loopback
 
 ## Evidence and locators
 
-Capture Docker health, the mounted fixture paths, browser errors, HTTP status codes, screenshots. Open the named `목차` dialog with `viewer-outline-open`. Use action names `목차 편집`, `목차 삭제`, `재생성`, `저장` and `취소`. Scope editor inputs to `pdf-outline-edit-row` and navigation to `pdf-outline-entry`.
+Capture Docker health, the mounted fixture paths, browser errors, HTTP status codes, screenshots. Open the named `목차` dialog with `viewer-outline-open`. Use action names `목차 편집`, `목차 초기화`, `재생성`, `저장` and `취소`. Scope editor inputs to `pdf-outline-edit-row` and navigation to `pdf-outline-entry`.

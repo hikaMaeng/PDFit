@@ -11,6 +11,7 @@ export type BookIndexEntry = { term: string; pages: number[] };
 /** Ordered breakpoints in printed pages. A null offset marks removed pages. */
 export type BookIndexPageMap = Array<[start: number, offset: number | null]>;
 export type BookIndex = { firstPdfPage: number; entries: BookIndexEntry[]; pageMap?: BookIndexPageMap };
+export const EMPTY_BOOK_INDEX: BookIndex = { firstPdfPage: 1, entries: [] };
 export type StoredBookIndex = { index: BookIndex; revision: string };
 export type BookIndexReadResponse = { stored: StoredBookIndex | null };
 export type BookIndexWriteRequest = { index: BookIndex; expectedRevision: string | null };

@@ -164,7 +164,7 @@ The route is part of `createPdfitMetadataRouterMounts`, so the hosted runtime mo
 * `BookOutlineEntry` has `key`, `title`, `depth` and `page`. Keys are unique within the outline. Depth starts at 0. Pages start at 1 and can be `null` for entries without a destination. The limits are 5000 rows, 32 levels and 1000 UTF-16 units per title.
 * `GET` returns `{ entries }`, including `[]` after deletion. It returns `404` when there is no current saved outline.
 * `PUT` replaces the outline and returns `{ ok: true }`. Empty or invalid entries return `400`. `PUT` with `If-None-Match: *` initializes the stored outline and returns `412` when a current copy or deletion already exists.
-* `DELETE` records an empty outline and returns `204`. The marker prevents automatic restoration when opening the dialog.
+* **Reset table of contents** confirms the action and calls `DELETE`, which records an empty outline and returns `204`. The marker prevents automatic restoration when opening the dialog.
 * Stores without the corresponding optional metadata method return `501`. If `GET` returns `501`, the viewer reads the PDF and hides the persistent edit and delete controls.
 * `GET /api/outlines/:folder/:filename/yes24[?isbn=]` returns `{ title, contents }` with one entry per line. It uses the official YES24 public catalog, requires an exact ISBN when supplied or an exact title match, and returns `404` for an unmatched book or an absent listing and `502` for a lookup failure.
 
@@ -189,6 +189,7 @@ The dialog keeps the outline list mounted when closed so the browser retains the
 * `GET` returns `{ stored: null }` before the first save or `{ stored: { index, revision } }` afterward.
 * `PUT` accepts `{ index: { firstPdfPage, entries }, expectedRevision }` and returns the stored index and a new revision. Use `null` as the expected revision for the first save. Entries are `{ term, pages }` and an empty list clears the index. Invalid payloads return `400`. An outdated revision or missing book returns `409`. Stores without index persistence return `501`.
 * The [PostgreSQL adapter](../src/server/postgres/bookIndex.ts#createPostgresBookIndex) compares the revision and updates the index in one write. Its foreign key follows file rekeys and removes rows when the book is deleted.
+* **Reset index** confirms the action and saves `{ firstPdfPage: 1, entries: [] }` with the current revision. It clears any page breakpoints. The [popup](../src/front/components/book-index/BookIndexPopup.tsx#BookIndexPopup) remains open and displays the empty index.
 
 ## Book file actions and comments
 

@@ -91,8 +91,9 @@ The [YES24 adapter](../src/server/services/tagSuggestion.ts#createYes24PublicBoo
 | `number_outline_titles_from_ocr` | Add heading numbers found in saved OCR. Titles with ambiguous matches or existing numbers keep their current text. Page links and nesting stay the same. |
 | `regenerate_book_outline` | With `source: "ocr"`, build and link a new outline from saved OCR across the PDF. The default uses its embedded outline or the viewer's YES24 fallback. Bot keeps the current outline if regeneration finds no usable page link. |
 | `build_book_outline_from_text` | Build a replacement using the viewer's text parser and page matcher. Supply pasted contents text or an ordered list of PDF pages containing the original contents in saved OCR. Entries without a reliable match have no page link. |
-| `delete_book_outline` | Remove the entire outline. A deleted outline stays empty when the viewer reloads. |
+| `delete_book_outline` | Reset the current book's table of contents. It stays empty on reload until rebuilt or edited. |
 | `book_index.edit` | Add a term, rename it using `previousTerm`, replace its printed references, or delete it with `pages: null`. |
+| `book_index.reset` | Reset the current book's index. Clears every entry and mapping, and restores the PDF position of printed page 1 to 1. |
 | `pdf_page` with `edit` | Replacement of one exact passage or of the full saved OCR text for a PDF page. |
 
 The [tool guide](../src/server/book-bot/answer.ts#answerBookQuestion) distinguishes the number shown in a title, such as `7.1`, from the PDF page opened by its link. Common standalone Korean requests such as “목차 번호를 고쳐줘” return a clarification before any model or tool call. When the reader gives the PDF pages of the original contents, the importer reads saved OCR for those pages directly.
@@ -100,6 +101,8 @@ The [tool guide](../src/server/book-bot/answer.ts#answerBookQuestion) distinguis
 For standalone requests such as “저장된 OCR로 목차를 생성해 줘”, [Bot](../src/server/book-bot/answer.ts#answerBookQuestion) calls the [OCR outline builder](../src/server/book-bot/outlineOcr.ts#buildOutlineFromSavedOcr) without a model round. The builder reads current-revision OCR in 32-page batches. It matches printed contents to body pages when it can verify the links. It can also use numbered chapter and section headings in the body. The reply reports OCR coverage and the number of linked entries. The existing outline remains in place when there are no linked entries.
 
 Bot prepares at most one change per message. The server saves document metadata changes automatically before sending the saved turn. The viewer runs browser commands after that turn arrives. The edit card shows **Applied**, and the viewer refreshes the affected data. Retrying the same turn ID resumes an interrupted save. The [server](../src/server/book-bot/edits.ts#createBookBotEdits) checks the PDF revision and the relevant stored outline, index or OCR revision before writing. A conflict leaves the later edit in place. The OCR action also updates the text used by search, using the same service as the page OCR editor.
+
+After a reset tool call, the server writes the reply from the prepared change. The card shows whether the reset was saved.
 
 When Bot saves an outline change, the viewer invalidates its cached outline for that book. An open **Contents** popup reads the saved outline again. A closed popup reads it on the next open. If an outline request was already in flight, the viewer reads the saved version after that request finishes.
 

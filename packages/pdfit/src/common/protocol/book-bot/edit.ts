@@ -13,6 +13,7 @@ export type BookBotEdit =
   | { kind: 'outline'; entries: BookOutlineEntry[]; generated?: true }
   | { kind: 'index'; term: string; pages: number[] | null; firstPdfPage?: number; previousTerm?: string }
   | { kind: 'index-import'; entries: BookIndexEntry[]; firstPdfPage?: number }
+  | { kind: 'index-reset' }
   | { kind: 'ocr'; page: number; text: string; match?: string };
 
 export type BookBotEditCard = { change: BookBotEdit; applied?: boolean; savePending?: boolean; viewerRevision?: string };
@@ -64,6 +65,7 @@ export function parseBookBotEdit(value: unknown): BookBotEdit | null {
     const parsed = parseBookIndex({ entries, firstPdfPage: firstPdfPage ?? 1 });
     return parsed && (parsed.entries.length || firstPdfPage) ? { kind, entries: parsed.entries, firstPdfPage } : null;
   }
+  if (kind === 'index-reset' && Object.keys(value).length === 1) return { kind };
   if (kind === 'index' && (firstPdfPage === undefined || isBookIndexPage(firstPdfPage)) &&
     (previousTerm === undefined || typeof previousTerm === 'string' && !!previousTerm.trim() && previousTerm.length <= 250)) {
     // Validate a deletion's term with the same rules as an insertion.

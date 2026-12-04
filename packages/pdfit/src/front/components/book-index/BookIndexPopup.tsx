@@ -53,11 +53,12 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
   const { mode, pending, error, entry, review, filter, rawText, savedIndex } = model;
   const editing = mode === 'edit';
   const importing = mode === 'import';
+  const resetting = mode === 'reset';
   const available = !pending && error !== 'load' && error !== 'unsupported';
   const firstPdfPage = editing ? model.getDraftFirstPdfPage(pageCount) : savedIndex.firstPdfPage;
   const entries = editing ? model.draft : savedIndex.entries;
   const grouped = useMemo(() => groupBookIndexEntries(entries, filter, language), [entries, filter, language]);
-  const showList = !importing && (editing || available);
+  const showList = editing || (mode === 'view' && available);
 
   useEffect(() => {
     void model.load();
@@ -67,6 +68,14 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
   const beginImport = () => {
     if (!editing) model.edit();
     model.importText();
+  };
+
+  const closePopup = () => {
+    if (resetting) {
+      if (pending) return;
+      model.cancel();
+    }
+    close();
   };
 
   const jumpToSection = (id: string) => {
@@ -82,7 +91,10 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
     <Paper ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={16}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === 'Escape' && !event.defaultPrevented) close();
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        if (resetting) {
+          if (!pending) model.cancel();
+        } else close();
       }}
       sx={{
         position: 'fixed', zIndex: 27, top: rect.y, left: rect.x, width: rect.width, height: rect.height,
@@ -97,7 +109,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
           {t(RSC.VIEWER_INDEX_OPEN_BUTTON)}
         </Typography>
         <ViewerPopupRefreshButton onRefresh={model.load} busy={pending === 'load'} disabled={mode !== 'view'} />
-        <ViewerPopupCloseButton onClose={close} />
+        <ViewerPopupCloseButton onClose={closePopup} disabled={resetting && pending !== null} />
       </Box>
       {showList && entries.length > 0 && <Box component="nav" dir="ltr" aria-label={t(RSC.VIEWER_INDEX_SECTIONS_LABEL)}
         sx={{ display: 'flex', flexWrap: 'wrap', flexShrink: 0, columnGap: '1px', rowGap: 0.25,
@@ -116,9 +128,10 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
       <Box ref={body} aria-busy={pending !== null} sx={{ p: 1.5, flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain' }}>
         {error && error !== 'offset' && <Alert severity="error" sx={{ mb: 1 }}
           action={error === 'load' ? <Button color="inherit" onClick={() => void model.load()}>{t('retry')}</Button> : undefined}>
-          {t(messages[error], { count: BOOK_INDEX_MAX_ENTRIES })}
+          {t(resetting && error === 'save' ? RSC.VIEWER_INDEX_RESET_ALERT : messages[error], { count: BOOK_INDEX_MAX_ENTRIES })}
         </Alert>}
         {pending === 'load' && <Box role="status" aria-label={t('loading')} sx={{ display: 'grid', placeItems: 'center', py: 4 }}><CircularProgress size={24} /></Box>}
+        {resetting && <Alert severity="warning">{t(RSC.VIEWER_INDEX_RESET_MESSAGE)}</Alert>}
         {importing && <TextField fullWidth multiline autoFocus minRows={6} maxRows={15} value={rawText}
           label={t(RSC.VIEWER_INDEX_OCR_LABEL)} helperText={t(RSC.VIEWER_INDEX_OCR_MESSAGE)} onChange={(event) => model.setRawText(event.target.value)}
           inputProps={{ maxLength: INDEX_OCR_TEXT_LIMIT, dir: 'auto' }} />}
@@ -157,7 +170,11 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
       {(mode !== 'view' || available) && <Stack direction="row" gap={0.5} sx={{
         borderTop: 1, borderColor: 'divider', px: 1, py: 0.75, paddingInlineEnd: 3, flexWrap: 'wrap', justifyContent: 'flex-end',
       }}>
-        {importing ? <>
+        {resetting ? <>
+          <Button size="small" autoFocus disabled={pending !== null} onClick={model.cancel}>{t('cancel')}</Button>
+          <Button size="small" variant="contained" color="error" disabled={pending !== null || error === 'conflict'}
+            onClick={model.reset}>{t(RSC.VIEWER_INDEX_RESET_BUTTON)}</Button>
+        </> : importing ? <>
           <Button size="small" onClick={model.backToEdit}>{t('cancel')}</Button>
           <Button size="small" variant="contained" disabled={!rawText.trim()} onClick={model.organize}>{t(RSC.VIEWER_INDEX_ORGANIZE_BUTTON)}</Button>
         </> : <>
@@ -167,7 +184,10 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
             <Button size="small" disabled={pending === 'save'} onClick={model.cancel}>{t('cancel')}</Button>
             <Button size="small" variant="contained" disabled={Boolean(entry) || !available || error === 'conflict' || firstPdfPage === null}
               onClick={() => void model.save(pageCount)}>{t('save')}</Button>
-          </> : <Button size="small" variant="outlined" onClick={model.edit}>{t('edit')}</Button>}
+          </> : <>
+            <Button size="small" variant="outlined" onClick={model.edit}>{t('edit')}</Button>
+            {model.canReset && <Button size="small" color="error" onClick={model.confirmReset}>{t(RSC.VIEWER_INDEX_RESET_BUTTON)}</Button>}
+          </>}
         </>}
       </Stack>}
       <ViewerPopupResizeHandle {...resizeHandleProps} />

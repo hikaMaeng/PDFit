@@ -306,6 +306,31 @@ const modelReply = (...pieces) => async (_url, init) => {
   return streamReply(...pieces);
 };
 
+test('Bot describes reset scope from the prepared change without a second model round', async () => {
+  const book = { folder: 'Fixture', filename: 'Reset.pdf' };
+  const outline = [{ key: '1', title: 'Chapter', depth: 0, page: 1 }];
+  const store = { markEditApplied() {} };
+  const services = { edits: { supports: { outline: true, 'index-reset': true }, prepare: async (_book, change) => ({ change }) } };
+  for (const { question, tool, args, answer } of [
+    { question: '현재 인덱스 데이터를 완전히 지우고 초기화해 줘.', tool: 'book_index', args: { action: 'reset' },
+      answer: '현재 책의 찾아보기 항목과 페이지 연결을 비웁니다. 인쇄본 1쪽은 PDF 1쪽으로 돌아갑니다.' },
+    { question: 'Reset this book’s table of contents.', tool: 'delete_book_outline', args: {},
+      answer: 'Clearing this book’s table of contents.' },
+  ]) {
+    const libraryTools = createBookBotLibraryTools(services, store, book, 'Fixture', question, outline, 'revision');
+    let requests = 0;
+    const reply = await answerBookQuestion({
+      model: { baseUrl: 'http://127.0.0.1/v1', model: 'fixture', contextTokens: 32768 },
+      book, source: { title: 'Fixture', outline }, store, libraryTools, question, turns: [], historySummary: null,
+      request: async () => { assert.equal(++requests, 1); return toolReply(tool, args); },
+      onPart() {},
+    });
+    assert.equal(reply.answer, answer);
+    assert.equal(reply.parts.find(part => part.kind === 'tool')?.status, 'prepared');
+    assert.equal(reply.parts.at(-1)?.text, answer);
+  }
+});
+
 test('Free AI features use the selected server deadline and fall back to 20 minutes', async (t) => {
   const defaultTimeout = AbortSignal.timeout;
   const deadlines = [];

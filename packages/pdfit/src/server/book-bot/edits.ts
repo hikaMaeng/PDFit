@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import { bookIndexDestination, bookIndexTermKey, parseBookIndex, type BookIndex, type StoredBookIndex } from '../../common/protocol/book-index/index.js';
+import { EMPTY_BOOK_INDEX, bookIndexDestination, bookIndexTermKey, parseBookIndex, type BookIndex, type StoredBookIndex } from '../../common/protocol/book-index/index.js';
 import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
 import { parseBookBotEdit, type BookBotEdit } from '../../common/protocol/book-bot/edit.js';
 import { BOOK_COMMENT_IMAGE_BYTES } from '../../common/protocol/book-comments/index.js';
@@ -44,7 +44,7 @@ const outlineDigest = (entries: unknown) => digest(parseBookOutlineEntries(entri
 const indexDigest = (index: BookIndex) => digest(parseBookIndex(index));
 
 function changedIndex(change: Extract<BookBotEdit, { kind: 'index' | 'index-import' }>, stored: StoredBookIndex | null) {
-  const old = stored?.index ?? { firstPdfPage: 1, entries: [] };
+  const old = stored?.index ?? EMPTY_BOOK_INDEX;
   const current = change.firstPdfPage && change.firstPdfPage !== old.firstPdfPage
     ? { firstPdfPage: change.firstPdfPage, entries: old.entries } : old;
   if (change.kind === 'index-import') {
@@ -82,7 +82,7 @@ export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | un
   const outline = (book: BookBotBook) => getOutline?.(book.folder, book.filename) ?? Promise.resolve(null);
   const supports = {
     comment: !!(bookComments && ocr), outline: !!(getOutline && setOutline && ocr),
-    index: !!(bookIndex && ocr), ocr: !!ocr, clip: !!ocr?.renderPageImage, translation: !!translation,
+    index: !!(bookIndex && ocr), 'index-reset': !!bookIndex, ocr: !!ocr, clip: !!ocr?.renderPageImage, translation: !!translation,
   };
 
   return {
@@ -120,12 +120,13 @@ export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | un
           return change.entries.every(({ page }) => page === null || page <= lastPage)
             ? { ...proposed, expected: outlineDigest(sourceOutline), target: outlineDigest(change.entries) } : null;
         }
+        case 'index-reset':
         case 'index-import':
         case 'index': {
           const stored = await bookIndex?.read(book) ?? null;
-          const next = changedIndex(change, stored);
+          const next = change.kind === 'index-reset' ? EMPTY_BOOK_INDEX : changedIndex(change, stored);
           if (!next) return null;
-          if (change.firstPdfPage !== undefined && change.firstPdfPage > await pageCount()) return null;
+          if (change.kind !== 'index-reset' && change.firstPdfPage !== undefined && change.firstPdfPage > await pageCount()) return null;
           if (change.kind === 'index' && change.pages) {
             const count = await pageCount();
             if (change.pages.some((page) => {
@@ -186,13 +187,14 @@ export function createBookBotEdits(metadata: MetadataStore, ocr: OcrService | un
           await setOutline(book.folder, book.filename, change.entries, undefined, change.generated);
           return true;
         }
+        case 'index-reset':
         case 'index-import':
         case 'index': {
           if (!bookIndex) return false;
           const stored = await bookIndex.read(book);
-          if (stored && indexDigest(stored.index) === target) return true;
+          if (indexDigest(stored?.index ?? EMPTY_BOOK_INDEX) === target && (stored || change.kind === 'index-reset' && expected === null)) return true;
           if ((stored?.revision ?? null) !== expected) return false;
-          const index = changedIndex(change, stored);
+          const index = change.kind === 'index-reset' ? EMPTY_BOOK_INDEX : changedIndex(change, stored);
           return index && indexDigest(index) === target && !!await bookIndex.write(book, { index, expectedRevision: expected });
         }
         case 'ocr': {

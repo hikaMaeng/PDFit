@@ -17,6 +17,7 @@ Open the published URL in Google Chrome through Browser Use with WebGPU enabled.
 | Map printed page 1 to PDF page 3, then edit, add, and remove keywords | Targets change together. Out-of-range references stay disabled. A failed save leaves the draft available. |
 | Search and click two page links, then use the toolbar outside the popup | Each link opens its page and the popup stays open. The viewer toolbar remains usable. |
 | Reload and shrink the viewport to 390 by 844 | The saved mapping reappears. The popup fits below the wrapped toolbar. |
+| Choose **Reset index**, cancel, then confirm on a second attempt | Cancel keeps the entries. Confirm clears them. Reload the page, open Edit and verify that printed page 1 maps to PDF page 1. |
 | Open the second PDF, race two first writes, submit invalid data, then rename the file | Separate empty index, one successful write, one 409, a 400 for invalid input, and the saved index at the new filename |
 | Save 163 fixture entries to the renamed PDF, then activate section buttons by mouse and keyboard on desktop and mobile | The 8px buttons stay below the title bar while the list scrolls to the chosen section. The PDF page stays put. |
 | Search within the large index, clear the search, and open Edit | Only matching sections can be selected during search. View and Edit render all 163 items when search is empty. |

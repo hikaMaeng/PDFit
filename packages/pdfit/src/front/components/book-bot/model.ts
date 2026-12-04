@@ -304,6 +304,7 @@ export class BookBotModel {
         this.storedOutline = null;
         changed(this.book, 'outline');
         break;
+      case 'index-reset':
       case 'index-import':
       case 'index':
         changed(this.book, 'index');

@@ -56,7 +56,7 @@ const generateOutline = tool('regenerate_book_outline', 'Regenerate the entire o
 const importOutline = tool('build_book_outline_from_text', 'Replace the outline using the reader’s original contents text or saved OCR of the printed contents pages (원문으로 만들기 / Build from text). Supply exactly one source. PDF body pages are used to match links, not as the source of the contents.',
   { text: { type: 'string', description: 'Contents text supplied by the reader.' },
     pdfPages: { type: 'array', items: page, uniqueItems: true, description: 'Ordered PDF viewer page numbers that contain the printed table of contents in saved OCR.' } });
-const deleteOutline = tool('delete_book_outline', 'Remove the entire saved table of contents (목차 전체 삭제 / Delete outline). Use only for a request to remove the whole outline. To remove individual rows, use edit_book_outline with removeKeys.');
+const deleteOutline = tool('delete_book_outline', 'Reset the entire table of contents of the current book (목차 초기화 / 목차 전체 삭제). Use only when the reader explicitly asks to clear it. The viewer keeps it empty until rebuilt or edited.');
 const outlineRowProperties = {
   key: { type: 'string', description: 'Unique dot-separated numeric key, such as 2.1. Copy existing keys from book.outline.' },
   title: { type: 'string', description: 'Displayed heading text, including any number prefix.' },
@@ -79,6 +79,7 @@ const edits = {
   }),
   index: tool('edit_book_index', 'Correct subject-index data: add a term, change printed page numbers, rename previousTerm to term, or delete a term with pages=null.',
     { term, previousTerm: term, pages: { type: ['array', 'null'], items: { type: 'integer', minimum: 1 } }, firstPdfPage: page }, ['term', 'pages']),
+  'index-reset': tool('reset_book_index', 'Clear all saved index entries and page mapping of the current book.'),
   ocr: tool('edit_page_ocr', 'Prepare a saved page OCR correction. Read get_page_ocr first. Supply a unique verbatim match for a targeted replacement. Omit match only when the entire OCR text should be replaced.',
     { page, text: string, match: string }, ['page', 'text']),
 } as const;
@@ -162,8 +163,8 @@ export function createBookBotLibraryTools(services: BookBotLibraryServices, stor
       available, { create: edits.comment }),
     ...group('page_translation', 'Use save_new to translate and save a PDF page. It loads saved OCR itself unless you supply the original text. Use read_saved to retrieve a saved translation.',
       available, { read_saved: readTranslation, save_new: saveTranslation }),
-    ...group('book_index', 'Read, edit or import the subject index (찾아보기). Reference pages printed in the book.',
-      available, { read: indexTool, edit: edits.index, import_ocr: importIndex, set_first_page: setIndexOrigin }),
+    ...group('book_index', 'Manage the subject index (찾아보기, 인덱스). Reference pages printed in the book. Use reset without other fields only when the reader explicitly asks to clear all entries and page mapping.',
+      available, { read: indexTool, edit: edits.index, import_ocr: importIndex, set_first_page: setIndexOrigin, reset: edits['index-reset'] }),
     ...group('pdf_document', 'Inspect file properties, rotate or modify PDF pages, download a file, copy text or change its cover.', available, { inspect: pdfTool }),
   ];
   const grouped = new Set(groups.flatMap(({ enabled }) => [...enabled.values()]));

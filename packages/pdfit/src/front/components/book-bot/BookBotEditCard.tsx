@@ -1,10 +1,12 @@
 import { Alert, Box, Button, Link, Paper, Stack, Typography } from '@mui/material';
 import type { BookBotTurn } from '../../../common/protocol/book-bot/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { RSC as INDEX } from '../book-index/resource.js';
 import type { BookBotSessionModel } from './sessionModel.js';
 import { BOT } from './resource.js';
 
 const labels = { comment: BOT.EDIT_COMMENT, outline: BOT.EDIT_OUTLINE, index: BOT.EDIT_INDEX, 'index-import': BOT.EDIT_INDEX,
+  'index-reset': INDEX.VIEWER_INDEX_RESET_BUTTON,
   ocr: BOT.EDIT_OCR, clip: BOT.EDIT_CLIP, translation: BOT.EDIT_TRANSLATION, operation: BOT.BUTTON } as const;
 
 export function BookBotEditCard({ turn, model, onPage }: {
@@ -43,6 +45,7 @@ export function BookBotEditCard({ turn, model, onPage }: {
           {change.firstPdfPage !== undefined && <div>{t(BOT.INDEX_FIRST_PAGE, { page: change.firstPdfPage })}</div>}
           {change.entries.map(entry => <div key={entry.term}>{entry.term} · {entry.pages.join(', ')}</div>)}
         </>}
+        {change.kind === 'index-reset' && t(INDEX.VIEWER_INDEX_EMPTY_MESSAGE)}
         {change.kind === 'ocr' && <>
           {change.match !== undefined && <Box component="del" sx={{ display: 'block', color: 'error.main' }}>{change.match}</Box>}
           {change.text || t(BOT.EMPTY_OCR)}

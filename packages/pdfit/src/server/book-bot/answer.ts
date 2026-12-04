@@ -226,12 +226,16 @@ For the table of contents (목차), identify the requested field before calling 
 - Title or section numbering (제목, 타이틀, 장·절 번호, prefixes like 7. or 7.1): call number_outline_titles_from_ocr directly when the reader asks to recover numbers from saved OCR. It searches the saved OCR itself. A title example illustrates the format when the request extends to a chapter or its subheadings. For a chapter or subtree, look up its key in book.outline and pass rootKey. Omit rootKey for the entire outline. This changes title text only.
 - Exact changes supplied by the reader: use edit_book_outline. Use updates by key and include only the fields requested (title, page or depth). To remove specific rows, pass only their keys in removeKeys. Use full entries for adding or reordering rows, or for a supplied replacement outline.
 - Clickable destination pages (이동할 PDF 쪽수, 페이지 링크): use align_outline_pages_from_ocr only when asked to find destinations in saved OCR. It searches that OCR itself and changes links only.
-- New outline and destination links from saved OCR across the scanned PDF: call regenerate_book_outline directly with {"source":"ocr"}. It reads saved OCR itself. Do not search or read individual pages first. For the Contents popup's 재생성 / Regenerate command, call regenerate_book_outline without source. 목차 전체 삭제 / Delete outline → delete_book_outline.
+- New outline and destination links from saved OCR across the scanned PDF: call regenerate_book_outline directly with {"source":"ocr"}. It reads saved OCR itself. Do not search or read individual pages first. For the Contents popup's 재생성 / Regenerate command, call regenerate_book_outline without source.
+- Reset the whole outline (목차 초기화, 목차 전체 삭제): call delete_book_outline with {} when explicitly requested by the reader in the current message.
 
 Row keys and nesting levels describe outline structure. They do not establish the printed chapter or section number. Use only registered tools. If the right tool is unavailable or finds no matches, say so without substituting a different edit. The subject index (찾아보기) has separate index tools.` : '';
   const indexRule = tools.some(({ function: fn }) => fn.name === 'book_index')
     ? ' For a subject index (찾아보기, 인덱스), use book_index. To diagnose parsing or page offsets, start with book_index read for saved entries and firstPdfPage. If the reader supplies the PDF pages containing the printed index, call import_ocr with pdfPages. It reads saved OCR itself. Use pdf_page edit only for a requested change to the saved OCR text. book_index edit changes a term or its printed references. When the reader asks to apply a uniform page offset, use set_first_page with the verified PDF page for printed page 1. Ask for that page if it cannot be determined from the reader or the available evidence. Use mapping for piecewise offsets.' : '';
-  const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + outlineRule + indexRule : '') + (first ? '\n\n' + TITLE_RULE : '');
+  const indexResetRule = libraryTools?.tools.some(({ function: fn }) => fn.name === 'book_index' &&
+    (fn.parameters.properties.action as { enum?: string[] })?.enum?.includes('reset'))
+    ? ' Reset the entire subject index (찾아보기 초기화, 인덱스 전체 삭제) with book_index {"action":"reset"} when explicitly requested by the reader in the current message.' : '';
+  const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + outlineRule + indexRule + indexResetRule : '') + (first ? '\n\n' + TITLE_RULE : '');
   const history = (summary: BookBotHistorySummary | null, tail: BookBotStoredTurn[]) => ({
     summary: summary?.text ?? null,
     turns: tail.map(({ question, answer, outlineKeys, addedPages, autoApply, editApplied }) => ({
@@ -386,9 +390,25 @@ Row keys and nesting levels describe outline structure. They do not establish th
       onToolDetail: transcript?.tool,
       onFinalText: transcript && ((normalize) => { normalizeFinalPart = normalize; }),
       recoverFinal,
-      complete: (messages, canUseTools, onDelta) => canUseTools
-        ? runAnswer(streamAiChatCompletion, messages, onDelta, { tools, tool_choice: 'auto' })
-        : runAnswer(streamAiChatCompletion, [{ role: 'system', content: finalSystem }, ...messages.slice(1)], onDelta, undefined, true),
+      complete: async (messages, canUseTools, onDelta) => {
+        if (canUseTools) return runAnswer(streamAiChatCompletion, messages, onDelta, { tools, tool_choice: 'auto' });
+        const change = libraryTools?.preparedEdit?.change;
+        const korean = /\p{Script=Hangul}/u.test(question);
+        const resetReply = change?.kind === 'index-reset'
+          ? korean ? '현재 책의 찾아보기 항목과 페이지 연결을 비웁니다. 인쇄본 1쪽은 PDF 1쪽으로 돌아갑니다.'
+            : 'Clearing this book’s index entries and page mapping. Printed page 1 returns to PDF page 1.'
+          : change?.kind === 'outline' && !change.entries.length
+            ? korean ? '현재 책의 목차를 비웁니다.' : 'Clearing this book’s table of contents.'
+            : null;
+        if (resetReply) {
+          const round = transcript?.round();
+          round?.onDelta(resetReply);
+          round?.finish();
+          onDelta?.(resetReply);
+          return { content: resetReply, toolCalls: [] };
+        }
+        return runAnswer(streamAiChatCompletion, [{ role: 'system', content: finalSystem }, ...messages.slice(1)], onDelta, undefined, true);
+      },
     })
     : await outlineLookup().then(async ({ messages, outlineKeys, addedPages }) => ({
       answer: (await runAnswer(streamAiCompletion, messages, answerDeltas?.write)).trim(), outlineKeys, addedPages,

@@ -1,5 +1,5 @@
 import {
-  BOOK_INDEX_MAX_ENTRIES, BOOK_INDEX_MAX_TERM_LENGTH, bookIndexTermKey, isBookIndexPage, parseBookIndex,
+  BOOK_INDEX_MAX_ENTRIES, BOOK_INDEX_MAX_TERM_LENGTH, EMPTY_BOOK_INDEX, bookIndexTermKey, isBookIndexPage, parseBookIndex,
   type BookIndex, type BookIndexEntry, type IndexBook, type StoredBookIndex,
 } from '../../../common/protocol/book-index/index.js';
 import { loadBookIndex, saveBookIndex } from '../../api/bookIndex.js';
@@ -9,7 +9,6 @@ import { INDEX_OCR_TEXT_LIMIT, mergeIndexEntries, parseIndexPages, parseOcrIndex
 
 type EntryDraft = { previous?: BookIndexEntry; term: string; pages: string };
 type IndexError = 'load' | 'save' | 'conflict' | 'unsupported' | 'entry' | 'limit' | 'import' | 'offset';
-const emptyIndex: BookIndex = { firstPdfPage: 1, entries: [] };
 
 export class BookIndexModel {
   private readonly listeners = new Set<() => void>();
@@ -18,7 +17,7 @@ export class BookIndexModel {
   private changeOrigin?: string;
   private unsubscribeChanges?: () => void;
   private stored: StoredBookIndex | null = null;
-  mode: 'view' | 'edit' | 'import' = 'view';
+  mode: 'view' | 'edit' | 'import' | 'reset' = 'view';
   pending: 'load' | 'save' | null = null;
   error: IndexError | null = null;
   filter = '';
@@ -56,7 +55,29 @@ export class BookIndexModel {
     for (const listener of this.listeners) listener();
   }
 
-  get savedIndex(): BookIndex { return this.stored?.index ?? emptyIndex; }
+  get savedIndex(): BookIndex { return this.stored?.index ?? EMPTY_BOOK_INDEX; }
+
+  get canReset() {
+    const { entries, firstPdfPage, pageMap } = this.savedIndex;
+    return entries.length > 0 || firstPdfPage !== EMPTY_BOOK_INDEX.firstPdfPage || pageMap !== undefined;
+  }
+
+  confirmReset = () => {
+    if (this.mode !== 'view' || this.pending || !this.canReset) return;
+    this.error = null;
+    this.mode = 'reset';
+    this.emit();
+  };
+
+  reset = async () => {
+    if (this.mode !== 'reset' || this.pending || this.error === 'conflict') return;
+    if (this.reloadNeeded) {
+      this.error = 'conflict';
+      this.emit();
+      return;
+    }
+    await this.write(EMPTY_BOOK_INDEX);
+  };
 
   getDraftFirstPdfPage(pageCount: number): number | null {
     const input = this.firstPdfPage.normalize('NFKC').trim();
@@ -214,6 +235,10 @@ export class BookIndexModel {
     const pageMap = firstPdfPage === this.savedIndex.firstPdfPage ? this.savedIndex.pageMap : undefined;
     const index = parseBookIndex({ firstPdfPage, entries: this.draft, pageMap });
     if (!index) { this.error = 'entry'; this.emit(); return; }
+    await this.write(index);
+  };
+
+  private async write(index: BookIndex) {
     this.pending = 'save';
     this.error = null;
     this.emit();
@@ -237,7 +262,7 @@ export class BookIndexModel {
       this.refreshIfNeeded();
       if (!this.pending) this.emit();
     }
-  };
+  }
 }
 
 const models = new Map<string, BookIndexModel>();

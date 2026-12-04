@@ -289,7 +289,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
         <Button onClick={model.cancel} disabled={changing}>{t('cancel')}</Button>
         {mode === 'edit'
           ? <Button variant="contained" type="submit" form={editorId} disabled={changing || error === 'conflict' || !draft.length}>{t('save')}</Button>
-          : <Button variant="contained" color="error" onClick={model.remove} disabled={changing || error === 'conflict'}>{t('delete')}</Button>}
+          : <Button variant="contained" color="error" onClick={model.remove} disabled={changing || error === 'conflict'}>{t(RSC.VIEWER_OUTLINE_DELETE_BUTTON)}</Button>}
       </Box>}
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />
