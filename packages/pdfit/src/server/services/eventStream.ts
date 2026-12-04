@@ -13,10 +13,10 @@ export function openEventStream<Event extends object>(res: Response, contentType
   res.once('close', () => clearInterval(heartbeat));
   return {
     write(event: Event) {
-      if (!active()) return;
+      if (!active()) return false;
       // Disconnect a stalled reader instead of buffering an unbounded write queue.
-      if (res.writableLength > 2 * 1024 * 1024) { res.destroy(); return; }
-      res.write(`data: ${JSON.stringify(event)}\n\n`);
+      if (res.writableLength > 2 * 1024 * 1024) { res.destroy(); return false; }
+      return res.write(`data: ${JSON.stringify(event)}\n\n`);
     },
     close() {
       clearInterval(heartbeat);

@@ -2,6 +2,10 @@ import { fetchPageSpeech } from '../api/pageSpeech.js';
 import { PAGE_SPEECH_MEDIA_TYPE, type PageSpeechError, type PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 import { createMp3MediaSource } from './mp3MediaSource.js';
 
+const MIN_BUFFER_SECONDS = 8;
+const MIN_DELIVERY_SAMPLE_SECONDS = 2;
+const MIN_DELIVERY_RATE = 1.25;
+
 type Playback =
   | { status: 'idle' | 'preparing' | 'playing' | 'paused' | 'ready' }
   | { status: 'failed'; error: PageSpeechError };
@@ -51,7 +55,7 @@ class PageSpeechModel {
     this.controller?.abort();
     this.controller = undefined;
     if (this.audio) {
-      this.audio.onended = this.audio.onerror = null;
+      this.audio.onended = this.audio.onerror = this.audio.onwaiting = null;
       this.audio.pause();
       this.audio.removeAttribute('src');
       this.audio.load();
@@ -99,22 +103,41 @@ class PageSpeechModel {
     try {
       const { signal } = controller;
       const streamMp3 = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(PAGE_SPEECH_MEDIA_TYPE);
-      let media: ReturnType<typeof createMp3MediaSource> | undefined;
+      let stream: { media: ReturnType<typeof createMp3MediaSource>; audio: HTMLAudioElement } | undefined;
+      let firstAudio: { at: number; seconds: number } | undefined;
+      let started = false;
+      let ranOut = false;
       // See docs/api.md#page-read-aloud.
       const result = await fetchPageSpeech(input, fileRevision, signal, streamMp3 ? async (chunk) => {
         signal.throwIfAborted();
-        if (!media) {
-          media = createMp3MediaSource(signal);
+        if (!stream) {
+          const media = createMp3MediaSource(signal);
           const audio = this.attachAudio(media.url);
-          await media.append(chunk);
-          if (!signal.aborted) void this.play(audio);
-        } else await media.append(chunk);
+          stream = { media, audio };
+          audio.onwaiting = () => {
+            if (!this.receivingAudio || this.state.status !== 'playing' || audio.currentTime <= 0) return;
+            ranOut = true;
+            audio.pause();
+            this.publish({ status: 'preparing' });
+          };
+        }
+        const buffered = await stream.media.append(chunk);
+        if (started || signal.aborted || buffered <= 0) return;
+        const now = performance.now();
+        firstAudio ??= { at: now, seconds: buffered };
+        const elapsed = (now - firstAudio.at) / 1000;
+        if (buffered < MIN_BUFFER_SECONDS || elapsed < MIN_DELIVERY_SAMPLE_SECONDS ||
+          buffered - firstAudio.seconds < elapsed * MIN_DELIVERY_RATE) return;
+
+        started = true;
+        void this.play(stream.audio);
       } : undefined);
       if (controller.signal.aborted) return;
       if (result.error) { this.fail(result.error); return; }
-      media?.finish();
+      stream?.media.finish();
       this.controller = undefined;
       if (result.audio) await this.play(this.attachAudio(URL.createObjectURL(result.audio)));
+      else if (stream && (!started || ranOut)) await this.play(stream.audio);
       else if (this.state.status === 'ready') this.publish(this.state);
     } catch {
       if (!controller.signal.aborted) this.fail('speech_failed');

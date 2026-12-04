@@ -253,7 +253,7 @@ An explicit scan keeps running when you browse another page or close the dialog.
 
 ### Read the page aloud
 
-Open **OCR** on a scanned page and choose **Read aloud**. The default LLM takes the main text and section headings from the saved OCR, skipping tables, figure labels and page furniture. PDFit sends the selected text to the speech server. In Chrome, playback begins as soon as the first part is ready.
+Open **OCR** on a scanned page and choose **Read aloud**. The default LLM takes the main text and section headings from the saved OCR, skipping tables, figure labels and page furniture. The speech server can prepare several parts of the page at once. Chrome plays them in page order once enough audio has arrived. When synthesis is slow, the viewer waits for the page audio to finish before playing or resuming it.
 
 **Pause** holds your place and **Resume** continues from there. **Stop** cancels a recording that is still arriving. When all the audio has arrived, **Stop** returns it to the beginning and **Play audio** replays it. Closing the popup, changing pages inside it, or changing its OCR text clears the recording.
 

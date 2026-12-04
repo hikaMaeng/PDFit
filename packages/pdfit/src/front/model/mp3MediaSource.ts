@@ -32,6 +32,8 @@ export function createMp3MediaSource(signal: AbortSignal) {
       }
       const current = buffer;
       await waitForMediaEvent(current, 'updateend', signal, () => current.appendBuffer(chunk));
+      const ranges = current.buffered;
+      return ranges.length ? ranges.end(0) - ranges.start(0) : 0;
     },
     finish() { source.endOfStream(); },
   };

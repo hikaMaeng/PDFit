@@ -381,13 +381,19 @@ Use the zero-based page index and OCR revision returned by `GET /api/ocr/page`.
 Include the PDF revision header when the viewer has one. The
 [speech route](../src/server/page-speech/router.ts#createPageSpeechRouter)
 reads saved OCR, then the default LLM selects text in source order.
-APIbond receives the selected text, voice ID and model at `/audio/speech`.
+PDFit splits the selected text at sentence boundaries into up to four parts and
+sends them concurrently to `/audio/speech` through APIbond. The model and voice
+ID are the same for every part. The [synthesis code](../src/server/page-speech/synthesis.ts)
+forwards the current part as it arrives and holds later audio until its turn.
+The audio size limit applies to the whole page. An upstream failure cancels the
+other requests for that page.
 The response is a `text/event-stream` with keep-alives during preparation.
 It carries `audio` events with base64-encoded MP3 chunks and ends with
-`done` or an `error` event. The [viewer model](../src/front/model/pageSpeech.ts#L97)
-feeds each chunk into MediaSource and starts playback as soon as the browser
-has enough audio. `done` closes the media stream. Browsers without MP3
-MediaSource support play the full MP3 after `done`.
+`done` or an `error` event. The [viewer model](../src/front/model/pageSpeech.ts)
+feeds each chunk into MediaSource. It starts during transfer after buffering at
+least eight seconds and observing audio arrive faster than it plays. A slow
+stream or a stream that ran out of buffered audio waits for `done`. Browsers
+without MP3 MediaSource support play the full MP3 after `done`.
 The saved OCR limit is 12,000 UTF-16 code units. The selected text limit is
 4,096 Unicode characters. A missing or changed OCR revision returns 409.
 An empty or oversized OCR source returns 422. If extraction finds no prose,

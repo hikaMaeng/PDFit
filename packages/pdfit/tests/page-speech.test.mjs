@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import express from 'express';
 import { createPageSpeechRouter } from '../dist/server/page-speech/router.js';
+import { streamPageSpeech } from '../dist/server/page-speech/synthesis.js';
 import { readServerSentData } from '../dist/common/protocol/server-sent-data.js';
 import { pageSpeechModel } from '../dist/front/model/pageSpeech.js';
 
@@ -98,15 +99,83 @@ test('page speech synthesizes the selected text, rejects stale data and cancels 
   assert.equal(calls.length, 1);
 });
 
-test('page speech plays before synthesis finishes and stops an unfinished stream', { timeout: 5_000 }, async (t) => {
+test('page speech starts up to four requests and streams their audio in text order', { timeout: 5_000 }, async () => {
+  const paragraphs = ['First. Second.', 'Third. Fourth.', 'Fifth. Sixth.', 'Seventh. Eighth. Ninth.'];
+  const speech = { baseUrl: 'http://mock/v1', model: 'fixture', voice: 'sample' };
+  const controllers = new Map();
+  const received = [];
+  const signals = [];
+  const request = async (_url, init) => {
+    const { input } = JSON.parse(init.body);
+    assert.deepEqual(JSON.parse(init.body), { model: speech.model, voice: speech.voice, input, response_format: 'mp3' });
+    signals.push(init.signal);
+    return new Response(new ReadableStream({
+      start(controller) {
+        controllers.set(input, controller);
+        init.signal.addEventListener('abort', () => controller.error(init.signal.reason), { once: true });
+      },
+    }), { headers: { 'content-type': 'audio/mpeg' } });
+  };
+  const send = (index, byte, close = true) => {
+    const controller = controllers.get(paragraphs[index]);
+    controller.enqueue(new Uint8Array([byte]));
+    if (close) controller.close();
+  };
+  const turn = () => new Promise(setImmediate);
+
+  const streaming = streamPageSpeech(paragraphs.join(' '), speech, request, new AbortController().signal,
+    (chunk) => received.push(...chunk));
+  assert.deepEqual([...controllers.keys()], paragraphs);
+  send(3, 4);
+  send(1, 2);
+  await turn();
+  assert.deepEqual(received, []);
+  send(0, 1, false);
+  await turn();
+  assert.deepEqual(received, [1]);
+  controllers.get(paragraphs[0]).close();
+  await turn();
+  assert.deepEqual(received, [1, 2]);
+  send(2, 3);
+  await streaming;
+  assert.deepEqual(received, [1, 2, 3, 4]);
+  assert.ok(signals.every((signal) => !signal.aborted));
+
+  const interruptedClient = new AbortController();
+  const interrupted = streamPageSpeech(paragraphs.join(' '), speech, request, interruptedClient.signal,
+    () => assert.fail('An interrupted page must not emit audio'));
+  const stopped = assert.rejects(interrupted, { name: 'AbortError' });
+  interruptedClient.abort();
+  await stopped;
+  assert.ok(signals.slice(4).every((signal) => signal.aborted));
+
+  const failed = streamPageSpeech(paragraphs.join(' '), speech, request, new AbortController().signal,
+    () => assert.fail('A failed page must not emit audio'));
+  const rejected = assert.rejects(failed, /Empty synthesis response/);
+  controllers.get(paragraphs[1]).close();
+  await rejected;
+  assert.ok(signals.slice(8).every((signal) => signal.aborted));
+});
+
+test('page speech buffers slow audio, streams fast audio, and stops unfinished requests', { timeout: 5_000 }, async (t) => {
   const appended = [];
   const buffer = new EventTarget();
   let ended = false;
+  let buffered = 0;
+  let chunkSeconds = 0;
+  let now = 0;
+  let nextAppend;
+  t.mock.method(performance, 'now', () => now);
+  buffer.buffered = { length: 1, start: () => 0, end: () => buffered };
   buffer.appendBuffer = (chunk) => {
     appended.push([...chunk]);
-    queueMicrotask(() => buffer.dispatchEvent(new Event('updateend')));
+    buffered += chunkSeconds;
+    queueMicrotask(() => {
+      buffer.dispatchEvent(new Event('updateend'));
+      setImmediate(nextAppend.resolve);
+    });
   };
-  let media;
+  let media, audio;
   class TestMediaSource extends EventTarget {
     static isTypeSupported(type) { return type === 'audio/mpeg'; }
     readyState = 'closed';
@@ -116,6 +185,7 @@ test('page speech plays before synthesis finishes and stops an unfinished stream
   class TestAudio {
     currentTime = 1;
     constructor() {
+      audio = this;
       queueMicrotask(() => {
         media.readyState = 'open';
         media.dispatchEvent(new Event('sourceopen'));
@@ -144,7 +214,7 @@ test('page speech plays before synthesis finishes and stops an unfinished stream
         send = (event) => controller.enqueue(encode.encode(`data: ${JSON.stringify(event)}\n\n`));
         close = () => controller.close();
         signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
-        send({ type: 'audio', data: 'IDg=' });
+        buffered = 0;
       },
     }), { headers: { 'content-type': 'text/event-stream' } });
   });
@@ -156,18 +226,27 @@ test('page speech plays before synthesis finishes and stops an unfinished stream
     });
     t.after(unsubscribe);
   });
+  const append = async (data, at, seconds) => {
+    now = at;
+    chunkSeconds = seconds;
+    nextAppend = Promise.withResolvers();
+    send({ type: 'audio', data });
+    await nextAppend.promise;
+  };
+  const finish = () => { send({ type: 'done' }); close(); };
 
   const firstPlayback = playing();
   const finished = pageSpeechModel.start(input);
+  await append('IDg=', 0, 3.5);
+  assert.equal(pageSpeechModel.state.status, 'preparing');
+  await append('AQI=', 2500, 6);
   await firstPlayback;
-  assert.deepEqual(appended, [[32, 56]]);
+  assert.deepEqual(appended, [[32, 56], [1, 2]]);
   assert.equal(ended, false);
   assert.equal(pageSpeechModel.receivingAudio, true);
   pageSpeechModel.pause();
   assert.equal(pageSpeechModel.state.status, 'paused');
-  send({ type: 'audio', data: 'AQI=' });
-  send({ type: 'done' });
-  close();
+  finish();
   await finished;
   assert.deepEqual(appended, [[32, 56], [1, 2]]);
   assert.equal(ended, true);
@@ -181,10 +260,34 @@ test('page speech plays before synthesis finishes and stops an unfinished stream
 
   const nextPlayback = playing();
   const interrupted = pageSpeechModel.start(input);
+  await append('IDg=', 0, 3.5);
+  await append('AQI=', 2500, 6);
   await nextPlayback;
   pageSpeechModel.stop();
   await interrupted;
   assert.equal(signal.aborted, true);
   assert.equal(revoke.mock.callCount(), 2);
   assert.equal(pageSpeechModel.state.status, 'idle');
+
+  const slow = pageSpeechModel.start(input);
+  await append('IDg=', 0, 3.5);
+  await append('AQI=', 22_800, 6);
+  assert.equal(pageSpeechModel.state.status, 'preparing');
+  finish();
+  await slow;
+  assert.equal(pageSpeechModel.state.status, 'playing');
+  pageSpeechModel.reset();
+
+  const startsBeforeStall = playing();
+  const stalled = pageSpeechModel.start(input);
+  await append('IDg=', 0, 3.5);
+  await append('AQI=', 2500, 6);
+  await startsBeforeStall;
+  audio.onwaiting();
+  assert.equal(pageSpeechModel.state.status, 'preparing');
+  await append('AwQ=', 15_000, 12);
+  assert.equal(pageSpeechModel.state.status, 'preparing');
+  finish();
+  await stalled;
+  assert.equal(pageSpeechModel.state.status, 'playing');
 });
