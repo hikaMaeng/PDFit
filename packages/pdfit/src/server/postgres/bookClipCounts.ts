@@ -1,3 +1,9 @@
+import type { BookClipCount } from '../../common/protocol/bookmarks/index.js';
+
+export function bookClipCountFromRow(row: Record<string, unknown>): BookClipCount {
+  return { clipCount: Number(row.clip_count), clipCountRevision: Number(row.clip_count_revision) };
+}
+
 // See docs/internals.md#book-clip-counts.
 export const bookClipCountsSchema = `
   ALTER TABLE books ADD COLUMN IF NOT EXISTS clip_count INTEGER NOT NULL DEFAULT 0 CHECK (clip_count >= 0);

@@ -71,8 +71,25 @@ test('PostgresMetadataStore favorites follow the books table and purges', { skip
       assert.equal(await store.setFavorite('Dev', 'ghost.pdf', true), false, 'books에 없는 책은 켜지지 않는다');
       assert.deepEqual(await keys(), ['Dev/a.pdf', 'Etc/c.pdf']);
 
+      const olderFavoriteAt = '2001-01-01T00:00:00.000Z';
+      const newerFavoriteAt = '2002-01-01T00:00:00.000Z';
+      await pool.query(`
+        UPDATE book_favorites AS favorite SET created_at = fixture.created_at
+        FROM (VALUES ('Dev', 'a.pdf', $1::timestamptz), ('Etc', 'c.pdf', $2::timestamptz))
+          AS fixture(folder, filename, created_at)
+        WHERE (favorite.folder, favorite.filename) = (fixture.folder, fixture.filename)
+      `, [olderFavoriteAt, newerFavoriteAt]);
+      assert.equal(await store.setFavorite('Dev', 'a.pdf', true), true);
+      const { rows: [olderFavorite] } = await pool.query(
+        'SELECT created_at FROM book_favorites WHERE folder = $1 AND filename = $2', ['Dev', 'a.pdf'],
+      );
+      assert.equal(olderFavorite.created_at.toISOString(), olderFavoriteAt);
+      const newestFirst = [{ folder: 'Etc', filename: 'c.pdf' }, { folder: 'Dev', filename: 'a.pdf' }];
+      assert.deepEqual(await store.listFavoriteKeys(), newestFirst);
+
       await store.addTag('Dev', 'a.pdf', '자바');
       const books = await store.listFavoriteBooks();
+      assert.deepEqual(books.map(({ folder, filename }) => ({ folder, filename })), newestFirst);
       assert.deepEqual(books.map((book) => [book.folder, book.filename]).sort(), [['Dev', 'a.pdf'], ['Etc', 'c.pdf']]);
       assert.deepEqual(books.find((book) => book.filename === 'a.pdf').tags, ['자바']);
 
@@ -98,6 +115,14 @@ test('PostgresMetadataStore favorites follow the books table and purges', { skip
       await store.setFavorite('Dev', 'a.pdf', true);
       assert.equal(await store.setFavorite('Dev', 'a.pdf', false), false);
       assert.deepEqual(await keys(), []);
+
+      await store.setFavorite('Dev', 'a.pdf', true);
+      await store.relocateBook('Dev', 'a.pdf', 'Moved', {
+        name: 'renamed.pdf', size: 1, modifiedAt: '2026-12-06T00:00:00.000Z',
+      });
+      const movedKey = [{ folder: 'Moved', filename: 'renamed.pdf' }];
+      assert.deepEqual(await store.listFavoriteKeys(), movedKey);
+      assert.deepEqual((await store.listFavoriteBooks()).map(({ folder, filename }) => ({ folder, filename })), movedKey);
     } finally {
       await pool.end();
     }

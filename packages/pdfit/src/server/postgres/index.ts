@@ -18,7 +18,8 @@ import { DEFAULT_TAG_ICON, isTagIconName, type TagDetailsPatch, type TagDetailsU
 import { compactSearchText, titleChoseong } from '../../shared/choseong.js';
 import type { BookClipCount, BookmarkOcr, BookmarkRecord, CreateBookmarkRequest, UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
 import { parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
-import { bookClipCountsSchema } from './bookClipCounts.js';
+import { bookClipCountFromRow, bookClipCountsSchema } from './bookClipCounts.js';
+import { listFavoriteBooks, listFavoriteKeys, setFavorite } from './favorites.js';
 import { bookCommentsSchema, createPostgresBookComments } from './bookComments.js';
 import { createPostgresPageTranslation, pageTranslationSchema } from './pageTranslation.js';
 import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
@@ -42,10 +43,6 @@ type TagFolderPosition = { id: string; name: string; position: number | null };
 function compareTagFolderPosition(left: TagFolderPosition, right: TagFolderPosition): number {
   return (left.position ?? Infinity) - (right.position ?? Infinity)
     || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
-}
-
-function bookClipCountFromRow(row: Record<string, unknown>): BookClipCount {
-  return { clipCount: Number(row.clip_count), clipCountRevision: Number(row.clip_count_revision) };
 }
 
 /** TIMESTAMPTZ arrives as a Date; String(date) is not ISO 8601. */
@@ -209,31 +206,11 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async listFavoriteKeys(): Promise<Array<{ folder: string; filename: string }>> {
-    // `books`와 조인해 DB에 없는 책은 세지 않는다. 파일 시스템은 보지 않는다(파일 점검 때 purge가 정리한다).
-    const result = await this.db.query(`
-      SELECT f.folder, f.filename
-      FROM book_favorites f
-      JOIN books b ON b.folder = f.folder AND b.filename = f.filename
-      ORDER BY f.created_at DESC, f.folder, f.filename
-    `);
-    return result.rows.map((row) => ({ folder: String(row.folder), filename: String(row.filename) }));
+    return listFavoriteKeys(this.db);
   }
 
   async listFavoriteBooks(): Promise<TaggedBookRecord[]> {
-    const result = await this.db.query(`
-      SELECT b.folder, b.filename, b.size, b.modified_at, b.clip_count, b.clip_count_revision, f.created_at,
-        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.name IS NOT NULL), '{}') AS tags
-      FROM book_favorites f
-      JOIN books b ON b.folder = f.folder AND b.filename = f.filename
-      LEFT JOIN book_tags bt ON bt.folder = b.folder AND bt.filename = b.filename
-      LEFT JOIN tags t ON t.id = bt.tag_id
-      GROUP BY b.folder, b.filename, b.size, b.modified_at, f.created_at
-      ORDER BY f.created_at DESC, b.folder, b.filename
-    `);
-    return result.rows.map((row) => ({
-      folder: String(row.folder), filename: String(row.filename), size: Number(row.size),
-      modified_at: String(row.modified_at), tags: (row.tags as string[]).map(String), ...bookClipCountFromRow(row),
-    }));
+    return listFavoriteBooks(this.db);
   }
 
   async listRecentBooks(): Promise<RecentBookRecord[]> {
@@ -261,19 +238,7 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async setFavorite(folder: string, filename: string, favorite: boolean): Promise<boolean> {
-    if (!favorite) {
-      await this.db.query('DELETE FROM book_favorites WHERE folder = $1 AND filename = $2', [folder, filename]);
-      return false;
-    }
-    // `books`에 있는 책만 켠다. 이미 켜져 있으면 처음 표시한 시각을 그대로 둔다.
-    const result = await this.db.query(`
-      INSERT INTO book_favorites (folder, filename)
-      SELECT folder, filename FROM books WHERE folder = $1 AND filename = $2
-      ON CONFLICT (folder, filename) DO NOTHING
-    `, [folder, filename]);
-    if ((result.rowCount ?? 0) > 0) return true;
-    const existing = await this.db.query('SELECT 1 FROM book_favorites WHERE folder = $1 AND filename = $2', [folder, filename]);
-    return existing.rows.length > 0;
+    return setFavorite(this.db, folder, filename, favorite);
   }
 
   async listTagFolders(): Promise<TagFolder[]> {
