@@ -229,7 +229,10 @@ test('a provider retry deadline survives a scheduler replacement and subsequent 
       assert.equal(calls, 1);
       assert.equal((await secondService.status()).pending, 2);
       assert.equal((await secondService.status()).skippedPeriods, 3);
-      await db.query('UPDATE embedding_control SET retry_not_before = now(); UPDATE embedding_work SET due = now()');
+      // The resume tick compares timestamps with both the Node and database clocks.
+      const eligibleAt = new Date(0);
+      await db.query('UPDATE embedding_control SET retry_not_before = $1', [eligibleAt]);
+      await db.query('UPDATE embedding_work SET due = $1', [eligibleAt]);
       await secondScheduler.planNow();
       const active = await store.active();
       await until(async () => !(await store.hasPending(active)) && !(await secondService.status()).working, 'retry and remaining work completed');
