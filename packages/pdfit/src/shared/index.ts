@@ -181,6 +181,7 @@ export interface MetadataStore {
 
 export interface BookstoreLinkStore {
   read(book: BookstoreBook, enqueue: boolean): Promise<BookstoreLinksResponse | null>;
+  update(book: BookstoreBook, changes: BookstoreMatches): Promise<BookstoreLinksResponse | null>;
   ready(limit: number): Promise<string[]>;
   prepare(filename: string): Promise<BookstoreMatches | null>;
   settle(filename: string, matches: BookstoreMatches): Promise<void>;

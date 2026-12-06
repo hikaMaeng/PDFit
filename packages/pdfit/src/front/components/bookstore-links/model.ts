@@ -1,46 +1,56 @@
-import { parseBookstoreLinks, type BookstoreMatches } from '../../../common/protocol/bookstore-links/index.js';
+import { parseBookstoreLinks, type BookstoreLinksResponse, type UpdateBookstoreLinksRequest } from '../../../common/protocol/bookstore-links/index.js';
 
 interface Lookup {
-  matches: BookstoreMatches;
+  data?: BookstoreLinksResponse | null;
   listeners: Set<() => void>;
   controller: AbortController;
   timer?: ReturnType<typeof setTimeout>;
 }
 
 const lookups = new Map<string, Lookup>();
-const completed = new Map<string, BookstoreMatches>();
+const completed = new Map<string, BookstoreLinksResponse>();
+
+function publish(url: string, data: BookstoreLinksResponse) {
+  const lookup = lookups.get(url);
+  if (data.matches.yes24 !== undefined && data.matches.kyobo !== undefined) {
+    completed.set(url, data);
+    if (completed.size > 256) {
+      const oldest = completed.keys().next().value;
+      if (oldest !== undefined) completed.delete(oldest);
+    }
+  } else {
+    completed.delete(url);
+  }
+  if (!lookup) return;
+  lookup.data = data;
+  for (const listener of lookup.listeners) listener();
+  if (data.polling && !completed.has(url)) {
+    lookup.timer = setTimeout(() => { void read(url, lookup, 'GET'); }, 2_000);
+  }
+}
 
 async function read(url: string, lookup: Lookup, method: 'POST' | 'GET'): Promise<void> {
   const { signal } = lookup.controller;
   try {
     const response = await fetch(url, { method, signal });
-    if (!response.ok) return;
+    if (!response.ok) throw new Error(`Bookstore links returned HTTP ${response.status}`);
     const data = parseBookstoreLinks(await response.json());
-    if (!data || signal.aborted) return;
-    if (data.matches.yes24 !== undefined && data.matches.kyobo !== undefined) {
-      completed.set(url, data.matches);
-      if (completed.size > 256) {
-        const oldest = completed.keys().next().value;
-        if (oldest !== undefined) completed.delete(oldest);
-      }
-    }
-    if (data.matches.yes24 !== lookup.matches.yes24 || data.matches.kyobo !== lookup.matches.kyobo) {
-      lookup.matches = data.matches;
+    if (!data) throw new Error('Invalid bookstore links response');
+    if (!signal.aborted) publish(url, data);
+  } catch {
+    if (!signal.aborted && lookup.data === undefined) {
+      lookup.data = null;
       for (const listener of lookup.listeners) listener();
     }
-    if (data.polling) lookup.timer = setTimeout(() => { void read(url, lookup, 'GET'); }, 2_000);
-  } catch {
-    // An interrupted request leaves unresolved icons visible until the next hover.
   }
 }
 
 export const bookstoreLinksModel = {
-  get: (url: string) => completed.get(url) ?? lookups.get(url)?.matches,
+  get: (url: string) => completed.get(url) ?? lookups.get(url)?.data,
   subscribe(url: string, listener: () => void) {
-    if (completed.has(url)) return () => {};
     let lookup = lookups.get(url);
     if (!lookup) {
-      lookup = { matches: {}, listeners: new Set(), controller: new AbortController() };
+      lookup = { listeners: new Set(), controller: new AbortController() };
       lookups.set(url, lookup);
       void read(url, lookup, 'POST');
     }
@@ -53,5 +63,21 @@ export const bookstoreLinksModel = {
       clearTimeout(current.timer);
       lookups.delete(url);
     };
+  },
+  async save(url: string, changes: UpdateBookstoreLinksRequest) {
+    const response = await fetch(url, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes),
+    });
+    if (!response.ok) throw new Error(`Bookstore links returned HTTP ${response.status}`);
+    const data = parseBookstoreLinks(await response.json());
+    if (!data) throw new Error('Invalid bookstore links response');
+    const lookup = lookups.get(url);
+    if (lookup) {
+      // A GET started before the save can still carry the old values.
+      lookup.controller.abort();
+      lookup.controller = new AbortController();
+      clearTimeout(lookup.timer);
+    }
+    publish(url, data);
   },
 };

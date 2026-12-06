@@ -133,6 +133,8 @@ Cover view shows a card grid. Open the card's information overlay for the last-o
 
 In the Free library, hover over a cover or open its information overlay. The icons below the file size open matching YES24 and Kyobo Book Centre product pages in new tabs. A dashed outline means the store still needs to be checked. A gray icon means the store was checked and no matching title was found.
 
+Select **Edit bookstore links** beside the icons to paste a product page URL for either store. Clear a field and save to remove its link. Edits apply to that book and take precedence over automatic results.
+
 Free queues newly indexed PDF titles as soon as registration commits. Opening the overlay queues older PDFs without a lookup. It sends the filename without the PDF extension to the stores and compares the returned titles. Results are stored by filename in PostgreSQL. The shared background worker pool runs two tasks at a time by default. A failed store request is eligible for retry after five minutes.
 
 [Queue and route](../../../packages/pdfit/src/server/bookstore-links/service.ts) · [Acceptance test](../tests/plans/bookstore-links-20261207.md)

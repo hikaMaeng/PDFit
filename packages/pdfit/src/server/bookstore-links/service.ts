@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
-import type { BookstoreMatches } from '../../common/protocol/bookstore-links/index.js';
+import { parseBookstoreLinkChanges, type BookstoreMatches } from '../../common/protocol/bookstore-links/index.js';
 import type { BookstoreLinkStore } from '../../shared/index.js';
 import { INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
 import type { TaskScheduler } from '../tasks/taskScheduler.js';
@@ -54,7 +54,7 @@ export function createBookstoreLinksService(store: BookstoreLinkStore, scheduler
   });
 
   const router = Router();
-  router.route('/').get(handleRead).post(handleRead);
+  router.route('/').get(handleRead).post(handleRead).patch(handleRead);
   async function handleRead(req: Request, res: Response) {
     const { folder, filename } = req.query;
     if (typeof folder !== 'string' || !isLibraryFolderPath(folder)
@@ -63,8 +63,11 @@ export function createBookstoreLinksService(store: BookstoreLinkStore, scheduler
       return;
     }
     const enqueue = req.method === 'POST';
+    const changes = req.method === 'PATCH' ? parseBookstoreLinkChanges(req.body) : undefined;
+    if (req.method === 'PATCH' && !changes) { res.status(400).end(); return; }
     try {
-      const data = await store.read({ folder, filename }, enqueue);
+      const book = { folder, filename };
+      const data = changes ? await store.update(book, changes) : await store.read(book, enqueue);
       if (!data) { res.status(404).end(); return; }
       if (enqueue && data.polling) {
         const outcome = scheduler.submit(type, {

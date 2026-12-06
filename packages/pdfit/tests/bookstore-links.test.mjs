@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
+import { parseBookstoreLinkChanges } from '../dist/common/protocol/bookstore-links/index.js';
 import { findBookstoreLink } from '../dist/server/bookstore-links/lookup.worker.js';
 import { createBookstoreLinksService } from '../dist/server/bookstore-links/service.js';
 import { PostgresMetadataStore } from '../dist/server/postgres/index.js';
@@ -26,6 +27,16 @@ test('a valid empty search and an unreadable or failed response are distinct', a
   assert.equal(await findBookstoreLink('kyobo', 'LLM 입문', reply('<span id="search_result_count_text">상품 검색 결과가 없습니다.</span>')), null);
   await assert.rejects(findBookstoreLink('yes24', 'LLM 입문', reply('<html>Unreadable search</html>')), /could not be read/);
   await assert.rejects(findBookstoreLink('kyobo', 'LLM 입문', reply('', 429)), /HTTP 429/);
+});
+
+test('manual edits accept only matching storefront product links and allow removal', () => {
+  assert.deepEqual(parseBookstoreLinkChanges({
+    yes24: 'https://m.yes24.com/Goods/Detail/155209768?ref=sample',
+    kyobo: null,
+  }), { yes24: 'https://www.yes24.com/product/goods/155209768', kyobo: null });
+  assert.equal(parseBookstoreLinkChanges({ yes24: 'https://product.kyobobook.co.kr/detail/S123' }), undefined);
+  assert.equal(parseBookstoreLinkChanges({ kyobo: 'https://product.kyobobook.co.kr.example.com/detail/S123' }), undefined);
+  assert.equal(parseBookstoreLinkChanges({ yes24: 'javascript:alert(1)' }), undefined);
 });
 
 test('queue wakes without a periodic plan, refills beyond one batch and caps parallel work', { timeout: 5_000 }, async () => {
@@ -74,30 +85,50 @@ test('first registration and first hover queue once, and PostgreSQL retains each
         modified_at TEXT NOT NULL DEFAULT '', PRIMARY KEY (folder, filename));
       INSERT INTO books (folder, filename, size) VALUES ('Root', 'existing.pdf', 1);
     `);
-    const metadata = new PostgresMetadataStore(client, '.');
+    const db = {
+      query: (...args) => client.query(...args),
+      connect: async () => ({ query: (...args) => client.query(...args), release() {} }),
+    };
+    const metadata = new PostgresMetadataStore(db, '.');
     await metadata.ensureSchema();
     const { bookstoreLinks: store } = metadata;
     const existing = { folder: 'Root', filename: 'existing.pdf' };
     const registered = { folder: 'Other', filename: 'new.pdf' };
     const bookRecord = { ...registered, size: 1, modified_at: '2026-12-07T00:00:00Z' };
-    assert.deepEqual(await store.read(existing, false), { matches: {}, polling: false });
+    assert.deepEqual(await store.read(existing, false), { matches: {}, polling: false, cleared: [] });
     await metadata.syncBooks([bookRecord]);
     assert.deepEqual(await store.ready(32), ['new.pdf']);
-    assert.deepEqual(await store.read(existing, true), { matches: {}, polling: true });
+    assert.deepEqual(await store.read(existing, true), { matches: {}, polling: true, cleared: [] });
     await Promise.all([store.read(existing, true), store.read(existing, true)]);
     assert.deepEqual(await store.ready(32), ['new.pdf', 'existing.pdf']);
 
     await store.settle('new.pdf', { yes24: null });
-    assert.deepEqual(await store.read(registered, true), { matches: { yes24: null }, polling: false });
+    assert.deepEqual(await store.read(registered, true), { matches: { yes24: null }, polling: false, cleared: [] });
     await client.query("UPDATE bookstore_links SET ready_at = now() WHERE filename = 'new.pdf'");
     assert.deepEqual(await store.prepare('new.pdf'), { yes24: null });
     const kyoboUrl = 'https://product.kyobobook.co.kr/detail/S123';
     await store.settle('new.pdf', { kyobo: kyoboUrl });
     await metadata.syncBooks([{ ...bookRecord, size: 2 }]);
     await metadata.ensureSchema();
-    assert.deepEqual(await store.read(registered, true), { matches: { yes24: null, kyobo: kyoboUrl }, polling: false });
+    assert.deepEqual(await store.read(registered, true), { matches: { yes24: null, kyobo: kyoboUrl }, polling: false, cleared: [] });
     assert.deepEqual(await store.ready(32), ['existing.pdf']);
     assert.equal(await store.read({ folder: 'Root', filename: 'unknown.pdf' }, true), null);
+
+    const manual = 'https://www.yes24.com/product/goods/123';
+    await metadata.syncBooks([{ ...bookRecord, folder: 'Copy' }]);
+    await store.update(registered, { yes24: manual });
+    await store.update(registered, { kyobo: null });
+    await store.settle('new.pdf', { yes24: 'https://www.yes24.com/product/goods/456', kyobo: kyoboUrl });
+    assert.deepEqual(await store.read(registered, false), { matches: { yes24: manual, kyobo: null }, polling: false, cleared: ['kyobo'] });
+    assert.deepEqual(await store.read({ ...registered, folder: 'Copy' }, false), {
+      matches: { yes24: 'https://www.yes24.com/product/goods/456', kyobo: kyoboUrl }, polling: false, cleared: [],
+    });
+    await metadata.relocateBook('Other', 'new.pdf', 'Archive', { name: 'renamed.pdf', size: 1, modifiedAt: bookRecord.modified_at });
+    const moved = { folder: 'Archive', filename: 'renamed.pdf' };
+    assert.deepEqual((await store.read(moved, false)).matches, { yes24: manual, kyobo: null });
+    await metadata.purgeFile(moved.folder, moved.filename);
+    await metadata.syncBooks([{ ...bookRecord, ...moved }]);
+    assert.deepEqual((await store.read(moved, false)).matches, {});
   } finally {
     try { await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); }
     finally { await client.end(); }
