@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { aiModelTimeoutMs } from '../../common/protocol/ai-model/index.js';
-import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, type PageSpeechProgress } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_OPENING_SENTENCES as OPENING_SENTENCES, type PageSpeechProgress } from '../../common/protocol/ocr/speech.js';
 
 export type SpeechEndpoint = {
   baseUrl: string;
@@ -11,7 +11,6 @@ export type SpeechEndpoint = {
   timeoutMs?: number;
 };
 
-const OPENING_SENTENCES = 3;
 const VOICE_MAX_PARALLEL = 24;
 // Give the first sentence its own turn in Voice's opening batch when its worker is warm.
 const OPENING_HEAD_START_MS = 650;

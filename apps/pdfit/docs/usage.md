@@ -263,7 +263,7 @@ Each line has a box beside the script heading. Both the box and the text show th
 
 During playback, each script line shows when PDFit requests synthesis and when the speech server finishes its audio response. The highlighted line follows the browser’s playback position. Later lines can receive audio before the current line has finished playing.
 
-PDFit starts playback when the whole page's audio is ready. The left footer button pauses or resumes playback and cancels audio while it is preparing. The viewer can load the next page's audio in advance. It advances when playback ends and stops at the last page. Closing the popup or editing OCR ends the reading session.
+In Chrome, PDFit starts playback when the first three sentences are buffered. On shorter pages, it starts when all sentences are buffered. The server synthesizes the remaining sentences in parallel while the page plays. Playback waits for more audio if it catches up with the buffer. The left footer button pauses or resumes playback and cancels audio while it is preparing. The viewer can load the next page's audio in advance. It advances when playback ends and stops at the last page. Closing the popup or editing OCR ends the reading session.
 
 In **Settings → AI Servers**, edit the APIbond server and turn on **Enable speech synthesis**. An empty model field uses `qwen3-tts-1.7b-base`. Enter a registered **Voice ID** if APIbond has no default voice. PDFit uses the first server with speech synthesis enabled. The default LLM and the speech model can use different servers. [Read-aloud API](../../../packages/pdfit/docs/api.md#page-read-aloud)
 

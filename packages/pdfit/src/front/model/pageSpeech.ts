@@ -1,5 +1,5 @@
 import { fetchPageSpeech } from '../api/pageSpeech.js';
-import { PAGE_SPEECH_MEDIA_TYPE, type PageSpeechError, type PageSpeechProgress, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
+import { PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_OPENING_SENTENCES, type PageSpeechError, type PageSpeechProgress, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { createMp3MediaSource } from './mp3MediaSource.js';
 
 type Playback =
@@ -199,12 +199,12 @@ class PageSpeechModel {
     page.playing = true;
     try {
       await audio.play();
-      if (this.current === page && !audio.paused) {
+      if (this.current === page && !page.controller.signal.aborted && !audio.paused) {
         this.publish({ status: 'playing' });
         this.updateCursor(page);
       }
     } catch (error) {
-      if (this.current !== page) return;
+      if (this.current !== page || page.controller.signal.aborted) return;
       if (error instanceof DOMException && error.name === 'NotAllowedError') this.publish({ status: 'ready' });
       else this.fail(page, 'speech_failed');
     } finally {
@@ -213,7 +213,10 @@ class PageSpeechModel {
   }
 
   private playWhenReady(page: AudioPage) {
-    if (this.current === page && this.state.status === 'preparing' && page.done) {
+    if (this.current !== page || this.state.status !== 'preparing') return;
+    const opening = Math.min(PAGE_SPEECH_OPENING_SENTENCES, page.script?.sentences.length ?? PAGE_SPEECH_OPENING_SENTENCES);
+    // Only the ordered chunk markers confirm that the audio reached the browser buffer.
+    if (page.done || (page.media && page.chunks >= opening && page.lines.bufferedEnd > 0)) {
       void this.play(page);
     }
   }
@@ -242,7 +245,11 @@ class PageSpeechModel {
           page.lines.synthesis[page.chunks] = 'received';
           page.chunks++;
           if (page.media) page.lines.ends.push(page.lines.bufferedEnd);
-          if (this.current === page) this.publishLines();
+          if (this.current === page) {
+            this.publishLines();
+            this.updateCursor(page);
+            this.playWhenReady(page);
+          }
         },
         onProgress: ({ index, state }) => {
           if (index >= page.lines.synthesis.length) return;

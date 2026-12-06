@@ -4,6 +4,7 @@ export const PAGE_SPEECH_PATH = '/api/ocr/page/speech';
 export const PAGE_SPEECH_SCRIPT_PATH = `${PAGE_SPEECH_PATH}/script`;
 export const PAGE_SPEECH_SCRIPT_STATUS_PATH = `${PAGE_SPEECH_SCRIPT_PATH}/status`;
 export const PAGE_SPEECH_MEDIA_TYPE = 'audio/mpeg';
+export const PAGE_SPEECH_OPENING_SENTENCES = 3;
 export const PAGE_SPEECH_MAX_AUDIO_BYTES = 16 * 1024 * 1024;
 export const PAGE_SPEECH_LIMIT = 4096;
 export const PAGE_SPEECH_SOURCE_LIMIT = 12_000;

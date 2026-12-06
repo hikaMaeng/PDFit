@@ -348,7 +348,7 @@ test('OmniVoice refills the ApiBond follow-up window at its advertised capacity'
   assert.equal(maximum, 24);
 });
 
-test('the browser model waits for the whole page before starting playback', { timeout: 5000 }, async (t) => {
+test('the browser model starts after buffering the opening three sentences', { timeout: 5000 }, async (t) => {
   let source;
   let audio;
   const appends = [];
@@ -360,8 +360,7 @@ test('the browser model waits for the whole page before starting playback', { ti
       buffer.buffered = { length: 0 };
       buffer.appendBuffer = (chunk) => {
         appends.push([...chunk]);
-        if (appends.length === 2) buffer.buffered = { length: 1, start: () => 0, end: () => 0.4 };
-        if (appends.length === 3) buffer.buffered = { length: 1, start: () => 0, end: () => 1.6 };
+        buffer.buffered = { length: 1, end: () => appends.length * 0.4 };
         queueMicrotask(() => buffer.dispatchEvent(new Event('updateend')));
       };
       return buffer;
@@ -396,7 +395,7 @@ test('the browser model waits for the whole page before starting playback', { ti
   const send = (event) => body.enqueue(encode.encode(`data: ${JSON.stringify(event)}\n\n`));
   const turn = () => new Promise(setImmediate);
   const loading = pageSpeechModel.start(input);
-  const script = { sentences, scriptRevision: randomUUID(), cached: true };
+  const script = { sentences: ['First.', 'Second.', 'Third.', 'Fourth.'], scriptRevision: randomUUID(), cached: false };
   send({ type: 'script', script });
   send({ type: 'progress', index: 0, state: 'requested' });
   send({ type: 'progress', index: 1, state: 'requested' });
@@ -415,27 +414,34 @@ test('the browser model waits for the whole page before starting playback', { ti
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, undefined);
   send({ type: 'chunk' });
   await turn();
-  assert.deepEqual(pageSpeechModel.audioProgress, { received: 2, total: 2 });
-  assert.equal(pageSpeechModel.state.status, 'preparing', 'backend completion alone must not start playback');
+  assert.deepEqual(pageSpeechModel.audioProgress, { received: 2, total: 4 });
   send({ type: 'audio', data: 'IDg=' });
   send({ type: 'chunk' });
+  send({ type: 'progress', index: 2, state: 'received' });
+  send({ type: 'progress', index: 3, state: 'requested' });
+  send({ type: 'audio', data: 'IDg=' });
   await turn();
-  assert.equal(pageSpeechModel.state.status, 'preparing', 'even the last marker waits for the final stream event');
-  send({ type: 'done' });
-  body.close();
-  await loading;
+  assert.equal(pageSpeechModel.state.status, 'preparing', 'synthesis and partial audio do not complete the opening buffer');
+  send({ type: 'chunk' });
   await turn();
   assert.equal(pageSpeechModel.state.status, 'playing');
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'playing');
-  assert.equal(pageSpeechModel.receivingAudio, false);
-  audio.currentTime = 0.5;
+  assert.deepEqual(pageSpeechModel.getLine(script.scriptRevision, 3), { synthesis: 'requested', playback: undefined });
+  assert.equal(pageSpeechModel.receivingAudio, true);
+  audio.currentTime = 0.9;
   audio.ontimeupdate();
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'played');
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, 'playing');
   pageSpeechModel.pause();
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, 'paused');
-  void pageSpeechModel.start(input);
-  await turn();
+  send({ type: 'audio', data: 'IDg=' });
+  send({ type: 'chunk' });
+  send({ type: 'done' });
+  body.close();
+  await loading;
+  assert.equal(pageSpeechModel.state.status, 'paused');
+  assert.equal(pageSpeechModel.receivingAudio, false);
+  await pageSpeechModel.start(input);
   assert.equal(pageSpeechModel.state.status, 'playing');
   pageSpeechModel.stop();
   assert.equal(pageSpeechModel.state.status, 'ready');
