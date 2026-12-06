@@ -27,6 +27,8 @@ worker.onmessage = async ({ data }) => {
         canvas: new OffscreenCanvas(1, 1),
         runningMode: 'VIDEO',
         numHands: 1,
+        minHandDetectionConfidence: 0.35,
+        minHandPresenceConfidence: 0.4,
       });
       worker.postMessage({ ready: true });
     } catch (error) {

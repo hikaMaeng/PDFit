@@ -1,17 +1,9 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { mediaIssue, type MediaIssue } from '../../model/media-inputs/devices.js';
+import { mediaIssue } from '../../model/media-inputs/devices.js';
 import { mediaInputSettings, type MediaInputSettings } from '../../model/media-inputs/settings.js';
-import { RSC } from './resource.js';
-
-export const mediaIssueKey: Record<MediaIssue, RSC> = {
-  https: RSC.SETTINGS_MEDIA_HTTPS_ALERT,
-  unsupported: RSC.SETTINGS_MEDIA_UNSUPPORTED_ALERT,
-  denied: RSC.SETTINGS_MEDIA_DENIED_ALERT,
-  unavailable: RSC.SETTINGS_MEDIA_UNAVAILABLE_ALERT,
-  failed: RSC.SETTINGS_MEDIA_FAILED_ALERT,
-};
+import { mediaIssueKey, RSC } from './resource.js';
 
 function InputRow({ model, labelKey }: { model: MediaInputSettings; labelKey: RSC }) {
   const { t } = usePdfitI18n();
@@ -27,6 +19,7 @@ function InputRow({ model, labelKey }: { model: MediaInputSettings; labelKey: RS
   return <Stack spacing={1}>
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
       <TextField select id={`media-input-${model.input}`} size="small" fullWidth label={label} value={deviceId}
+        InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}
         disabled={status === 'checking'} onChange={(event) => model.select(event.target.value)}>
         <MenuItem value="">{t(RSC.SETTINGS_MEDIA_DEFAULT_TEXT)}</MenuItem>
         {deviceId && !devices.some((device) => device.deviceId === deviceId)

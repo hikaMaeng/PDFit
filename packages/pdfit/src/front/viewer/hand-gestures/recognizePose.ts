@@ -28,8 +28,8 @@ export function recognizePose(points: readonly Point[] | undefined): Pose {
   const [index, middle, ring, pinky] = [5, 9, 13, 17].map((base) => fingerPose(points, base, palmLength));
   const thumbReach = distance(points[4], points[5]) / palmLength;
   const thumbBend = straightness(points[2], points[3], points[4]);
-  const thumb = thumbReach > 0.72 && thumbBend > 0.7 ? 'open'
-    : thumbReach < 0.57 || thumbBend < 0.35 ? 'closed' : 'uncertain';
+  const thumb = thumbReach > 0.73 && thumbBend > 0.7 ? 'open'
+    : thumbReach < 0.66 || thumbBend < 0.35 ? 'closed' : 'uncertain';
 
   if (index === 'closed' || thumb === 'open' || ring === 'open' || pinky === 'open') return 'neutral';
   if (index === 'uncertain' || [thumb, middle, ring, pinky].includes('uncertain')) return 'uncertain';

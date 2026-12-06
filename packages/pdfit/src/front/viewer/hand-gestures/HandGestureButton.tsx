@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { Box, IconButton, Link, Tooltip } from '@mui/material';
 import PanToolIcon from '@mui/icons-material/PanTool';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { mediaIssueKey } from '../../components/media-inputs/MediaInputsSettings.js';
+import { mediaIssueKey } from '../../components/media-inputs/resource.js';
 import { RSC } from './resource.js';
 import type { HandGestureSession } from './session.js';
 import type { PageGesture } from './recognizePose.js';
