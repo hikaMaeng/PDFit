@@ -16,6 +16,7 @@ export type { PdfitLanguage } from '../../../front/model/languagePreference.js';
 export { StudyEducationSettings } from '../../../front/components/study-education/StudyEducationSettings.js';
 export { educationKeys } from '../../../front/components/study-education/resource.js';
 export { usePdfitI18n, useTranslatedDisplayText } from '../../../front/i18n/usePdfitI18n.js';
+export { PdfitSettingsPage } from '../../../front/components/media-inputs/PdfitSettingsPage.js';
 
 export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
   ensureCredentialFreeBase();

@@ -40,6 +40,9 @@ import { useCanvasMove } from './useCanvasMove.js';
 import { usePdfPan } from './usePdfPan.js';
 import { ViewerLayers } from './ViewerLayers.js';
 import { ReaderToolbar } from './ReaderToolbar.js';
+import { HandGestureButton } from '../../viewer/hand-gestures/HandGestureButton.js';
+import { HandGestureSession } from '../../viewer/hand-gestures/session.js';
+import type { PageGesture } from '../../viewer/hand-gestures/recognizePose.js';
 import { useViewerSnapshot } from './viewportUpdates.js';
 import { PageTextModel } from '../../viewer/text-selection/pageTextModel.js';
 import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
@@ -239,6 +242,16 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     const target = normalizeViewerPage(page, current.pageCount, mode, current.spreadPairing);
     controller.scrollToPage(target - 1);
   }, [controller]);
+  const gestureSession = useMemo(() => new HandGestureSession(), [documentId, controller]);
+  useEffect(() => () => gestureSession.stop(), [gestureSession]);
+  const navigateByGesture = useCallback((gesture: PageGesture) => {
+    const current = controller?.getState();
+    if (!current?.pageCount || current.activePage == null) return;
+    const step = current.viewMode === 'spread' ? 2 : 1;
+    goToPage(current.activePage + (gesture === 'next' ? step : -step));
+  }, [controller, goToPage]);
+  const gestureControl = useMemo(() => <HandGestureButton session={gestureSession} navigate={navigateByGesture} />,
+    [gestureSession, navigateByGesture]);
   // A pairing switch lands on the new row containing the current page; switching straight
   // back returns to the page the reader switched from (see spreadPairing.ts).
   const spreadToggleMemoryRef = useRef<SpreadToggleMemory>(null);
@@ -569,11 +582,12 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       {!uiHidden && !gpuUnavailable && <ReaderToolbar controller={controller} page={currentPage} pageCount={state.pageCount} zoom={state.zoom}
         deskew={state.deskew === true} viewMode={state.viewMode} scrollMode={state.scrollMode} spreadPairing={state.spreadPairing}
         colorAdjustments={colorAdjustments} onColorAdjustmentsChange={onColorAdjustmentsChange} outlineOpen={outlineOpen} outlineId={outlineId}
-        onOpenOutline={openOutline} documentActions={documentActions} pageOcrAction={pageOcrAction} scanBook={scanBook} goToPage={goToPage}
+        onOpenOutline={openOutline} documentActions={documentActions} gestureControl={state.pageCount ? gestureControl : undefined} pageOcrAction={pageOcrAction} scanBook={scanBook} goToPage={goToPage}
         changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll} botModel={botViewer?.model} />}
 
       <ViewerRenderStatus controller={controller} unavailable={gpuUnavailable} />
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative', visibility: gpuUnavailable ? 'hidden' : 'visible' }}>
+        {uiHidden && <HandGestureButton session={gestureSession} navigate={navigateByGesture} floating />}
         <ViewerBackground>
           <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip' }}>
             <PositionedCanvas position={canvasMove.model.position}>

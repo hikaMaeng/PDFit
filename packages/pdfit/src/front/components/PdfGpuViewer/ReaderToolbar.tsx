@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useState, type ReactNode } from 'react';
 import type { PdfGpuColorAdjustments, PdfGpuColorAdjustmentState, PdfGpuViewerController, PdfGpuViewerState } from '@pdfgpu/core';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { lastSpreadLead, type SpreadCover } from '../../viewer/spreadPairing.js';
@@ -20,6 +20,7 @@ type Props = {
   outlineId: string;
   onOpenOutline: () => void;
   documentActions?: RenderViewerDocumentActions;
+  gestureControl?: ReactNode;
   pageOcrAction?: RenderViewerDocumentActions;
   scanBook?: OcrScanBook;
   goToPage: (page: number) => void;
@@ -30,7 +31,7 @@ type Props = {
 };
 
 export const ReaderToolbar = memo(function ReaderToolbar({ controller, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
-  onColorAdjustmentsChange, outlineOpen, outlineId, onOpenOutline, documentActions, pageOcrAction, scanBook, goToPage, changePageLayout, selectSpreadCover, toggleContinuousScroll, botModel }: Props) {
+  onColorAdjustmentsChange, outlineOpen, outlineId, onOpenOutline, documentActions, gestureControl, pageOcrAction, scanBook, goToPage, changePageLayout, selectSpreadCover, toggleContinuousScroll, botModel }: Props) {
   const zoomValue = String(Math.round(zoom * 100));
   const [zoomInput, setZoomInput] = useState(zoomValue);
   const [pageInput, setPageInput] = useState(String(page));
@@ -64,6 +65,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, page, pag
     zoomInput={zoomInput}
     colorAdjustments={colorAdjustments}
     documentActions={documentActions?.(page, pageCount)}
+    gestureControl={gestureControl}
     pageOcrAction={pageOcrAction?.(page, pageCount)}
     scanBook={scanBook}
     outlineOpen={outlineOpen}

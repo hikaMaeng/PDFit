@@ -9,6 +9,7 @@ import { pageEditMessages } from './pageEditMessages.js';
 import { pageTranslationMessages } from './pageTranslationMessages.js';
 import { studyMessages } from './studyMessages.js';
 import { pageSpeechMessages } from './pageSpeechMessages.js';
+import { mediaInputMessages } from './mediaInputMessages.js';
 import { translateEnglishUi } from './uiText.js';
 import { RSC as SidebarRsc } from '../layout/resource.js';
 import { RSC as PageRsc } from '../pages/resource.js';
@@ -31,6 +32,7 @@ const rows = {
   ...pageTranslationMessages,
   ...pageSpeechMessages,
   ...studyMessages,
+  ...mediaInputMessages,
   clipPageDeleted: ['Page deleted', '원본 페이지 삭제됨', '原页面已删除', 'Página eliminada', 'पृष्ठ हटा दिया गया', 'الصفحة محذوفة', 'Page supprimée', 'Página excluída'],
   [PopupRsc.VIEWER_POPUP_RESIZE_BUTTON]: ['Resize popup', '팝업 크기 조절', '调整弹窗大小', 'Cambiar tamaño de la ventana', 'पॉपअप का आकार बदलें', 'تغيير حجم النافذة المنبثقة', 'Redimensionner la fenêtre', 'Redimensionar janela', 'Изменить размер окна', 'Ubah saiz tetingkap', 'পপআপের আকার বদলান', 'ポップアップのサイズ変更'],
   [PopupRsc.VIEWER_POPUP_FONT_DECREASE_BUTTON]: ['Decrease font size', '글자 크기 줄이기', '缩小字号', 'Reducir el tamaño del texto', 'फ़ॉन्ट का आकार घटाएँ', 'تصغير الخط', 'Réduire la taille du texte', 'Diminuir o tamanho do texto', 'Уменьшить размер шрифта', 'Kecilkan saiz fon', 'অক্ষরের আকার কমান', '文字を小さくする'],

@@ -59,6 +59,7 @@ type Props = {
   showBackgroundControl?: boolean;
   deskew?: ViewerDeskewControl;
   documentActions?: ReactNode;
+  gestureControl?: ReactNode;
   pageOcrAction?: ReactNode;
   scanBook?: OcrScanBook;
   botModel?: BookBotModel;
@@ -314,6 +315,7 @@ export function ViewerToolbar(props: Props) {
         onClick={props.onOpenOutline} disabled={props.outlineDisabled} color={props.outlineOpen ? 'primary' : 'default'} />
       {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)} botModel={props.botModel}
         pageCount={props.pageCount} onSubmitPage={props.onSubmitPage} />}
+      {props.gestureControl}
       <ToolbarButton icon={<NavigateBeforeIcon />} caption={labels.previous} label={t('previousPage')} tooltip={`${t('previousPage')} (←/PageUp)`} onClick={props.onPrevious} disabled={props.previousDisabled} />
       <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>
         <TextField
