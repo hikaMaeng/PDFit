@@ -1,6 +1,7 @@
 import { BOOKSTORE_TAG_TAXONOMY, DOCUMENT_TAG_TAXONOMY } from '../../shared/tagTaxonomy.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from './aiModelRequest.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
+import { decodeHtmlText, normalizedBookTitle, yes24BookCandidates } from '../bookstore-links/searchResults.js';
 
 export interface BookTagSuggestionRequest {
   title: string;
@@ -50,15 +51,6 @@ export interface Yes24TagSuggestionConfig {
 }
 
 const YES24_PUBLIC_SEARCH_URL = 'https://www.yes24.com/product/search';
-
-function decodeHtmlText(value: string): string {
-  return value
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&#(\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
-    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
-    .replace(/\s+/g, ' ').trim();
-}
 
 function tagForBookstoreCategories(categories: string[]): string | undefined {
   const path = categories.join(' > ');
@@ -149,11 +141,9 @@ export function createYes24PublicBookLookup(request: typeof fetch = fetch): (tit
     const searchResponse = await queuedRequest(() => request(searchUrl, { headers, signal: AbortSignal.timeout(10_000) }));
     if (!searchResponse.ok) throw new Error(`YES24 공개 도서 검색에 실패했습니다 (${searchResponse.status}).`);
     const searchHtml = await searchResponse.text();
-    const candidates: Array<{ itemId: string; title: string; score: number }> = [];
-    for (const match of searchHtml.matchAll(/<a\b(?=[^>]*\bclass=["'][^"']*\bgd_name\b[^"']*["'])(?=[^>]*\bhref=["']\/product\/goods\/(\d+)["'])[^>]*>([\s\S]*?)<\/a>/gi)) {
-      const candidateTitle = decodeHtmlText(match[2] ?? '');
-      candidates.push({ itemId: match[1], title: candidateTitle, score: scoreBookTitleMatch(title, candidateTitle) });
-    }
+    const candidates = yes24BookCandidates(searchHtml).map((candidate) => ({
+      ...candidate, score: scoreBookTitleMatch(title, candidate.title),
+    }));
     candidates.sort((left, right) => right.score - left.score);
     const preferred = !outline ? candidates.find(({ score }) => score >= 0.72) : matchOutlineTitle(title, candidates);
     const candidatesToCheck = outline?.isbn ? candidates.slice(0, 3) : preferred ? [preferred] : [];
@@ -175,10 +165,6 @@ export function createYes24PublicBookLookup(request: typeof fetch = fetch): (tit
     }
     throw Object.assign(new Error('YES24 공개 검색에서 제목이나 ISBN이 일치하는 도서를 찾지 못했습니다.'), { status: 404 });
   };
-}
-
-function normalizedBookTitle(title: string): string {
-  return title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 function matchOutlineTitle<T extends { title: string }>(title: string, candidates: T[]): T | undefined {

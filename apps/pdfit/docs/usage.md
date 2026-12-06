@@ -129,6 +129,14 @@ In list view, each row starts with the cover. In the filename column, select the
 
 Cover view shows a card grid. Open the card's information overlay for the last-opened time and, where supported, document info. Free uses the same server-rendered JPEG in both views. The hourly thumbnail task renders PDFs that need a new thumbnail, stores it in `/app/data/thumbnails`, and prioritizes missing covers requested by visible rows or cards.
 
+### Bookstore links
+
+In the Free library, hover over a cover or open its information overlay. The icons below the file size open matching YES24 and Kyobo Book Centre product pages in new tabs. A dashed outline means the store still needs to be checked. A gray icon means the store was checked and no matching title was found.
+
+Free queues newly indexed PDF titles as soon as registration commits. Opening the overlay queues older PDFs without a lookup. It sends the filename without the PDF extension to the stores and compares the returned titles. Results are stored by filename in PostgreSQL. The shared background worker pool runs two tasks at a time by default. A failed store request is eligible for retry after five minutes.
+
+[Queue and route](../../../packages/pdfit/src/server/bookstore-links/service.ts) · [Acceptance test](../tests/plans/bookstore-links-20261207.md)
+
 **Use a real book cover** replaces the rendered first page with the real book's cover. The dialog searches YES24 and Open Library for the filename without `.pdf`. The title can be edited and searched again. Candidates appear as sources respond and are ordered by title match. Select any displayed candidate to cancel the remaining searches and apply it immediately. If applying fails, the displayed candidates remain available for retry. **Restore first page** brings back the rendered page. PDFit keeps the chosen cover after a PDF edit, file rename, move, or folder rename. Deleting a file or folder in PDFit removes its chosen covers. Another open tab picks up a changed cover when it becomes visible again.
 
 ## Viewer toolbar

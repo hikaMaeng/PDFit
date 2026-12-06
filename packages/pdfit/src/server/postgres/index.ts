@@ -21,6 +21,7 @@ import { parseBookOutlineEntries, type BookOutlineEntry } from '../../common/pro
 import { bookClipCountFromRow, bookClipCountsSchema } from './bookClipCounts.js';
 import { listFavoriteBooks, listFavoriteKeys, setFavorite } from './favorites.js';
 import { bookCommentsSchema, createPostgresBookComments } from './bookComments.js';
+import { bookstoreLinksSchema, createPostgresBookstoreLinks } from './bookstoreLinks.js';
 import { createPostgresPageTranslation, pageTranslationSchema } from './pageTranslation.js';
 import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
 import { bookBotSchema, createPostgresBookBot } from './bookBot.js';
@@ -70,6 +71,7 @@ export { createStudyComicStore } from '../study-comic/store.js';
 export { createStudyEducationStore } from '../study-comic/educationStore.js';
 
 export class PostgresMetadataStore implements MetadataStore {
+  readonly bookstoreLinks: NonNullable<MetadataStore['bookstoreLinks']>;
   readonly bookComments: NonNullable<MetadataStore['bookComments']>;
   readonly pageTranslation: NonNullable<MetadataStore['pageTranslation']>;
   readonly bookIndex: NonNullable<MetadataStore['bookIndex']>;
@@ -78,6 +80,7 @@ export class PostgresMetadataStore implements MetadataStore {
   readonly pageEditJournal: NonNullable<MetadataStore['pageEditJournal']>;
 
   constructor(private readonly db: Pool, private readonly bookmarkAssetRoot: string) {
+    this.bookstoreLinks = createPostgresBookstoreLinks(db);
     this.bookComments = createPostgresBookComments(db);
     this.pageTranslation = createPostgresPageTranslation(db);
     this.bookIndex = createPostgresBookIndex(db);
@@ -1084,6 +1087,7 @@ export class PostgresMetadataStore implements MetadataStore {
       ALTER TABLE book_outlines ADD COLUMN IF NOT EXISTS is_manually_edited BOOLEAN;
       ${contentSearchSchema}
       ${bookCommentsSchema}
+      ${bookstoreLinksSchema}
       ${pageTranslationSchema}
       ${bookIndexSchema}
       ${bookBotSchema}

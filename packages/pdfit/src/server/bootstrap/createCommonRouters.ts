@@ -56,6 +56,8 @@ import { createBookBotOperations } from '../book-bot/operations.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, PAGE_TRANSLATION_PATH } from '../../common/protocol/page-translation/index.js';
 import { createPageTranslationRouter, type PageTranslationOptions } from '../page-translation/router.js';
 import { createPageTranslationService } from '../page-translation/service.js';
+import { BOOKSTORE_LINKS_PATH } from '../../common/protocol/bookstore-links/index.js';
+import { createBookstoreLinksService } from '../bookstore-links/service.js';
 
 import { STUDY_COMIC_PATH, STUDY_EDUCATION_PATH } from '../../common/protocol/study-comic/index.js';
 import { createStudyComicRouter, type StudyComicOptions } from '../study-comic/router.js';
@@ -158,6 +160,7 @@ export function createPdfitCommonRouterAssembly(options: {
   // One scheduler and one worker pool serve every periodic job. A job is added by
   // registering its definition here; thumbnails are the first.
   let tasks: TaskScheduler | undefined;
+  let bookstoreLinks: ReturnType<typeof createBookstoreLinksService> | undefined;
   let thumbnails: ReturnType<typeof createThumbnailService> | undefined;
   // Real-book covers live beside the rendered thumbnails and exist wherever they do.
   let covers: CoverOverrideStore | undefined;
@@ -175,6 +178,12 @@ export function createPdfitCommonRouterAssembly(options: {
   if (options.backgroundTasks) {
     const background = options.backgroundTasks;
     const scheduler = createPdfitTaskScheduler(background);
+    if (options.metadataStore.bookstoreLinks) {
+      const links = createBookstoreLinksService(options.metadataStore.bookstoreLinks, scheduler);
+      bookstoreLinks = links;
+      watcher.bus.on('change', (change) => { if (change === 'folders-changed') links.wake(); });
+      if (background.autoStart ?? true) links.wake();
+    }
     thumbnails = createThumbnailService({
       booksRoot: options.booksRoot,
       rootFolderName: filesystem.rootFolderName,
@@ -282,6 +291,7 @@ export function createPdfitCommonRouterAssembly(options: {
     watcher,
     tasks,
     routers: [
+      ...(bookstoreLinks ? [{ path: BOOKSTORE_LINKS_PATH, router: bookstoreLinks.router }] : []),
       { path: '/api/folders', router: createFoldersRouter(
         filesystem, watcher.refresh, (folder) => options.metadataStore.listBooksByFolder(folder),
         () => options.metadataStore.listFolderBookCounts(),

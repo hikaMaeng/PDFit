@@ -19,6 +19,7 @@ import BookThumbnail, { hasLocalServerCover } from './BookThumbnail.js';
 import BookCoverReplaceButton from './BookCoverReplaceButton.js';
 import { BookAutoTagButton, BookManageTagsButton } from './BookTagButtons.js';
 import type { LibraryBookProps } from './LibraryBookItem.js';
+import { BookstoreLinks } from './bookstore-links/BookstoreLinks.js';
 
 function formatBytes(bytes?: number): string {
   if (bytes === undefined) return '';
@@ -38,6 +39,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
   const pending = isPendingUploadDriveFileId(props.driveFileId);
   const { readOnlySource } = props;
   const [infoPinned, setInfoPinned] = useState(false);
+  const [infoHovered, setInfoHovered] = useState(false);
   const [infoRequested, setInfoRequested] = useState(false);
   const [lastPage, setLastPage] = useState<number | null>(null);
   const openedAt = useSyncExternalStore(subscribeDocumentOpenHistory, () => getDocumentOpenedAt({ folder: props.folder, filename: props.filename, driveFileId: props.driveFileId }), () => null);
@@ -82,7 +84,8 @@ export default function PdfCoverItem(props: LibraryBookProps) {
         event.dataTransfer.effectAllowed = 'copyMove';
         event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(dragPayload));
       }}
-      onMouseEnter={requestInfo}
+      onMouseEnter={() => { requestInfo(); setInfoHovered(true); }}
+      onMouseLeave={() => setInfoHovered(false)}
       sx={{
         position: 'relative',
         userSelect: 'none',
@@ -117,6 +120,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
               <Typography data-testid="pdf-cover-last-page" variant="caption" sx={OVERLAY_TEXT_SX}>{t('lastPage')}: {lastPageLabel}</Typography>
             </>}
             <Typography data-testid="pdf-cover-file-size" variant="caption" sx={OVERLAY_TEXT_SX}>{formatBytes(props.size)}</Typography>
+            {!readOnlySource && hasLocalServerCover(props) && <BookstoreLinks book={book} active={infoPinned || infoHovered} />}
           </Box>
         </ThemeProvider>
         <Box data-testid="pdf-cover-title-row" sx={{ flexShrink: 0, minHeight: TITLE_BAND_MIN_HEIGHT, display: 'flex', alignItems: 'center', gap: .5, px: 1, py: '6px', fontSize: '.85rem', lineHeight: 1.35, bgcolor: 'rgba(0,0,0,.62)', color: '#fff', pointerEvents: 'none' }}>

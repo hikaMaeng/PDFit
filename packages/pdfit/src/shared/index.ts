@@ -16,6 +16,7 @@ import type { TagDetailsPatch, TagDetailsUpdateResult, TagIconName } from './tag
 import type { BookSearchScope, ContentSearchResult, ContentSearchScope, SearchBook } from '../common/protocol/search/index.js';
 import type { EditTagFolderRequest, MoveTagFolderRequest, TagFolder } from '../common/protocol/tagFolders/index.js';
 import type { SavedTranslation, TranslationBook, TranslationLanguageChange, TranslationLanguages, TranslationPage, TranslationPageResponse } from '../common/protocol/page-translation/index.js';
+import type { BookstoreBook, BookstoreLinksResponse, BookstoreMatches } from '../common/protocol/bookstore-links/index.js';
 
 export type { BookmarkRecord, BookmarkRect, CreateBookmarkRequest, UpdateBookmarkRequest } from '../common/protocol/bookmarks/index.js';
 export type { Annotation, CreateAnnotationRequest, UpdateAnnotationRequest } from '../common/protocol/annotations/index.js';
@@ -77,6 +78,7 @@ export interface PageTranslationStore {
 }
 
 export interface MetadataStore {
+  bookstoreLinks?: BookstoreLinkStore;
   pageEditJournal?: import('../server/pdf-page-edit/journal.js').PageEditJournal;
   bookComments?: import('../common/protocol/book-comments/index.js').BookCommentStore;
   pageTranslation?: PageTranslationStore;
@@ -175,6 +177,13 @@ export interface MetadataStore {
   createAnnotation(annotation: import('../common/protocol/annotations/index.js').CreateAnnotationRequest): Promise<import('../common/protocol/annotations/index.js').Annotation>;
   updateAnnotation(id: string, update: import('../common/protocol/annotations/index.js').UpdateAnnotationRequest, expectedUpdatedAt?: string): Promise<import('../common/protocol/annotations/index.js').Annotation | null>;
   deleteAnnotation(id: string, expectedUpdatedAt?: string): Promise<void | boolean>;
+}
+
+export interface BookstoreLinkStore {
+  read(book: BookstoreBook, enqueue: boolean): Promise<BookstoreLinksResponse | null>;
+  ready(limit: number): Promise<string[]>;
+  prepare(filename: string): Promise<BookstoreMatches | null>;
+  settle(filename: string, matches: BookstoreMatches): Promise<void>;
 }
 
 export { parseBookIndex, type BookIndexStore } from '../common/protocol/book-index/index.js';
