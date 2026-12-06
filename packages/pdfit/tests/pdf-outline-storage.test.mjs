@@ -222,14 +222,14 @@ describe('/api/outlines', () => {
 });
 
 it('PostgresMetadataStore keeps an outline until the PDF changes, moves or is removed', { skip: !process.env.PDFIT_TEST_DATABASE_URL }, async () => {
-  const pool = new pg.Pool({ connectionString: process.env.PDFIT_TEST_DATABASE_URL });
+  const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
   const schema = `outlines_${process.pid}`;
+  const admin = new pg.Pool({ connectionString });
   try {
-    await pool.query(`CREATE SCHEMA ${schema}`);
-    const client = await pool.connect();
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const pool = new pg.Pool({ connectionString, options: `-c search_path=${schema}` });
     try {
-      await client.query(`SET search_path TO ${schema}`);
-      const store = new PostgresMetadataStore({ query: (...args) => client.query(...args), connect: async () => client }, '.');
+      const store = new PostgresMetadataStore(pool, '.');
       await store.ensureSchema();
       await store.syncBooks([
         { folder: 'Dev', filename: 'a.pdf', size: 100, modified_at: '2026-11-01T00:00:00.000Z' },
@@ -248,14 +248,14 @@ it('PostgresMetadataStore keeps an outline until the PDF changes, moves or is re
       await store.setBookOutline('Dev', 'b.pdf', volumes);
       assert.deepEqual(await store.getBookOutline('Dev', 'b.pdf'), volumes, 'numeric titles from a manual edit are preserved');
       assert.equal(await store.initializeBookOutline('Dev', 'b.pdf', ENTRIES), false);
-      await client.query("UPDATE book_outlines SET is_manually_edited = NULL WHERE folder = 'Dev' AND filename = 'b.pdf'");
+      await pool.query("UPDATE book_outlines SET is_manually_edited = NULL WHERE folder = 'Dev' AND filename = 'b.pdf'");
       assert.deepEqual(await store.getBookOutline('Dev', 'b.pdf'), volumes, 'older titles with unknown provenance are also preserved');
       assert.equal(await store.initializeBookOutline('Dev', 'b.pdf', ENTRIES), false);
 
       // Replacing the stored copy keeps one row per book.
       await store.setBookOutline('Dev', 'a.pdf', ENTRIES.slice(0, 1));
       assert.deepEqual(await store.getBookOutline('Dev', 'a.pdf'), ENTRIES.slice(0, 1));
-      const count = await client.query('SELECT COUNT(*)::int AS n FROM book_outlines');
+      const count = await pool.query('SELECT COUNT(*)::int AS n FROM book_outlines');
       assert.equal(count.rows[0].n, 2);
 
       await store.setBookOutline('Dev', 'a.pdf', []);
@@ -270,13 +270,18 @@ it('PostgresMetadataStore keeps an outline until the PDF changes, moves or is re
 
       // Move / delete path (folders router calls purgeFile on the old location) and folder removal.
       await store.purgeFile('Dev', 'a.pdf');
-      assert.equal((await client.query("SELECT COUNT(*)::int AS n FROM book_outlines WHERE filename = 'a.pdf'")).rows[0].n, 0);
+      assert.equal((await pool.query("SELECT COUNT(*)::int AS n FROM book_outlines WHERE filename = 'a.pdf'")).rows[0].n, 0);
       await store.setBookOutline('Dev', 'b.pdf', ENTRIES);
       await store.purgeFolder('Dev');
-      assert.equal((await client.query('SELECT COUNT(*)::int AS n FROM book_outlines')).rows[0].n, 0);
-    } finally { client.release(); }
+      assert.equal((await pool.query('SELECT COUNT(*)::int AS n FROM book_outlines')).rows[0].n, 0);
+    } finally {
+      await pool.end();
+    }
   } finally {
-    await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    await pool.end();
+    try {
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    } finally {
+      await admin.end();
+    }
   }
 });
