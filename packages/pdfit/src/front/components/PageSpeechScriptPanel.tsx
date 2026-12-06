@@ -49,10 +49,11 @@ export function PageSpeechScriptPanel() {
       </Typography>
       <Box aria-hidden="true" sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0,
         columnGap: lines?.length ? `min(2px, calc(20% / ${lines.length}))` : 0 }}>
-        {lines?.map(({ id, status }, index) => (
-          <Box key={id ?? index} data-testid="page-speech-progress-box" data-tts-state={status}
+        {lines?.map(({ id, status, playback }, index) => (
+          <Box key={id ?? index} data-testid="page-speech-progress-box" data-tts-state={status} data-playback-state={playback}
             title={t(statusStyle[status].label)}
-            sx={{ flex: '1 1 9px', minWidth: 0, maxWidth: 9, height: 8, borderRadius: .25, bgcolor: statusStyle[status].box }} />
+            sx={{ flex: '1 1 9px', minWidth: 0, maxWidth: 9, height: 8, borderRadius: .25, bgcolor: statusStyle[status].box,
+              outline: playback === 'playing' ? '1px solid #fff' : undefined, outlineOffset: '-1px' }} />
         ))}
       </Box>
       <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!lines || locked} onClick={() => {
