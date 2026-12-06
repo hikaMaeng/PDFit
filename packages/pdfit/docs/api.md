@@ -123,10 +123,6 @@ session. Adapters without those methods retain the multipart compatibility endpo
 embedded PostgreSQL/pgvector database for tags, reading progress, and viewer
 state.
 
-`migrateSqliteMetadata(sqlitePath, pool)` is a one-time compatibility path for
-existing installations. After a successful import it renames the source file to
-`app.db.migrated-<timestamp>` instead of deleting it.
-
 ## Tag endpoints
 
 The shared tags router in [`src/server/routes/tags.ts`](../src/server/routes/tags.ts) keeps `/api/tags` as the string-list compatibility endpoint. `GET /api/tags/summary` returns `{ name, color, bookCount }`. The Free store also returns a stable string `id` and an `icon` key. `DELETE /api/tags/:tag` removes the tag and its `book_tags` links through the database cascade.

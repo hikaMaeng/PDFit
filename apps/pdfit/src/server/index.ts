@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { createPdfitFreeDriveRouter, createPdfitServer, createTagSuggestionProviderFromEnvironment, EmbeddingService, EmbeddingStore, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
-import { createPostgresMetadataStore, migrateSqliteMetadata } from '@pdfit/pdfit/server/postgres';
+import { createPostgresMetadataStore } from '@pdfit/pdfit/server/postgres';
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import { createSettingsRouter } from './routes/settings.js';
 import { fetchAiModel } from './services/aiModelFetch.js';
@@ -57,8 +57,6 @@ const pool = new Pool({
   password: process.env.PGPASSWORD ?? 'books',
 });
 const metadataStore = await createPostgresMetadataStore(pool, bookmarksRoot);
-const migrated = await migrateSqliteMetadata(path.join(path.dirname(booksRoot), 'app.db'), pool);
-if (migrated) console.log('[pdfit] migrated SQLite metadata into PostgreSQL.');
 const settingsStore = new PostgresSettingsStore(pool);
 await settingsStore.ensureSchema();
 const embeddingStore = new EmbeddingStore(pool);

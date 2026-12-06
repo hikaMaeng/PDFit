@@ -1,4 +1,6 @@
-# Test Plan: sqlite-to-pgvector
+# SQLite to pgvector transition test
+
+Historical plan for the August 2026 storage transition. For current startup checks, see [Free PostgreSQL startup](postgres-only-startup-20261206.md).
 
 ## Created
 

@@ -8,7 +8,7 @@
 | --- | --- |
 | Docker 없이 기존 Free 기능 제공 | 가장 현실적인 경로. 두 OS에서 PostgreSQL 바이너리·확장·OS 파일 작업과 설치 수명 주기를 재현해야 한다. 공식 배포 경로는 있으나 PDFit과 결합한 설치는 미검증이다. [Windows 바이너리](https://www.postgresql.org/download/windows/) · [macOS 배포 경로](https://www.postgresql.org/download/macosx/) |
 | WebView 없는 네이티브 PDF 화면 | 서비스 검증 후 별도 시제품. 기존 API를 쓰는 뷰어부터 비교하면 서비스와 화면을 동시에 다시 쓰는 비용을 줄인다. 전체 라이브러리·설정 화면 이식은 시제품 결과와 화면별 기능 목록으로 별도 산정한다. |
-| PostgreSQL 프로세스까지 제거 | 장기 연구. 현재 PostgreSQL은 데이터와 함께 검색·잠금·이벤트 간 정합성을 맡는다. PGlite·SQLite는 설치형 Free의 출시 경로에서 제외한다. |
+| PostgreSQL 프로세스까지 제거 | 장기 연구. 현재 PostgreSQL은 데이터와 함께 검색·잠금·이벤트 간 정합성을 맡는다. 설치형 Free는 기존 PostgreSQL 저장소를 사용한다. |
 
 Free의 로컬·USB·SMB 사용을 대상으로 한다. Pro의 Google Drive·인증·결제와 상시 LAN 서비스는 기존 배포 경로가 담당한다. 기존 서버가 있는 사용자를 위한 별도 네이티브 클라이언트도 가능하다. 이 경우 파일 내용은 서버 스트리밍 계약으로 읽고 검색·OCR·PG는 서버에서 실행한다.
 
@@ -74,7 +74,6 @@ Lynxtron 공식 `v0.0.31` 런타임 ZIP은 Windows x64 33.6 MB, macOS arm64 22.7
 | --- | --- |
 | **앱 전용 PostgreSQL 17 + pgvector** | 1차 설치 경로. Windows는 재배포용 PG 바이너리와 동일 빌드 대상용 pgvector DLL을 고정한다. macOS는 arm64 바이너리, 동적 라이브러리와 서명·공증을 확인한다. 두 OS에서 `initdb`, `pg_ctl`, `pgcrypto`, `vector`, 비관리자 실행과 DB 복구를 확인한다. 패키지·DB 포트·데이터 폴더는 이 앱이 소유한다. [pgvector 설치](https://github.com/pgvector/pgvector#installation) · [pg_ctl](https://www.postgresql.org/docs/17/app-pg-ctl.html) |
 | **PGlite + pgvector** | 1차 출시 이후 검토할 후보. 단일 연결이므로 현재 `pg.Pool`의 트랜잭션과 동시 처리를 그대로 가정할 수 없다. 소켓 다중화 역시 한 연결 위에서 동작한다. 전체 스키마 복원, 설정·OCR·검색·배치 동시 실행, 작업 임대와 timeout, 강제 종료 복구를 비교해 손실과 절감 폭을 확인한다. [단일 연결](https://pglite.dev/docs/) · [소켓 다중화](https://pglite.dev/docs/pglite-socket) · [확장](https://pglite.dev/extensions/) |
-| **SQLite + FTS5** | 별도 저장소 재설계. 검색·집계·잠금·백필 큐·벡터 검색의 동등성을 다시 정의해야 한다. 기존 `migrateSqliteMetadata`는 과거 SQLite를 PostgreSQL로 가져오는 단방향 경로다. [FTS5](https://www.sqlite.org/fts5.html) · [기존 이관 함수](../packages/pdfit/src/server/postgres/index.ts#L1051) |
 
 - PostgreSQL끼리는 `pg_dump`/복원을 사용한다. 원본의 확장·버전과 백업/복원 순서를 먼저 기록한다. 다른 DB로 옮길 때는 버전 있는 논리 내보내기로 책 ID, 태그·태그 폴더, 읽기 위치·뷰어 설정, 주석·클립, 책 코멘트·목차·OCR 수정, Book Bot 기록을 이관한다. AI 인증정보는 내보내기에서 제외한다. 새 환경에서 자격 증명을 다시 입력한다. [pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html)
 - 대상 DB와 클립 파일을 임시 위치에 복원하고 레코드 수, 참조 관계, 첨부 해시, 실제 책 열기를 대조한다. 메타데이터와 사용자 파일이 맞으면 라이브러리를 바꾼다. 썸네일과 재생성 가능한 검색 색인은 후속 작업으로 다시 만든다. 이관을 재실행해 중복 여부를 확인한다. 이관 실패 시 기존 실행 환경으로 복귀하는 절차도 검증한다.

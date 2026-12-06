@@ -29,10 +29,6 @@ The PostgreSQL store keeps schema ownership for:
 
 The watcher reconciles missing files against tracked metadata and emits SSE notifications for front refreshes.
 
-On startup, an existing legacy `app.db` is imported into PostgreSQL and retained
-as a timestamped `.migrated-*` backup. New runtime reads and writes use only
-PostgreSQL.
-
 ## WebGPU viewer contract
 
 `@pdfgpu/core` is the performance path: PDFium produces a low-resolution preview
