@@ -8,6 +8,10 @@ Free와 Pro의 실행 화면, 통합 동작, 인수 및 회귀 검증은 실제 
 
 Chrome 또는 Browser Use에 연결할 수 없으면 실증 테스트를 미실행으로 기록한다. 빌드, 정적 검사, 격리 단위 테스트 결과는 따로 기록한다. [검증 절차](docs/08-verification-and-evidence.md#chrome-실증-테스트)
 
+## 리팩터링 단계 완료
+
+[리팩터링 계획](docs/11-refactoring-plan.md)의 각 단계는 `main`에 반영한 리비전을 공식 명령으로 배포하고, 실제 Google Chrome에서 Browser Use로 해당 단계의 인수테스트를 통과해야 완료다. 테스트 코드만 바꾼 단계에도 적용한다. 배포와 인수테스트 결과를 기록한 뒤 완료로 표시한다.
+
 ## Finishing a feature
 
 A feature is complete only after you have verified it, committed and pushed it, deployed it, and removed its temporary resources. Carry out these steps as part of the feature request, without asking the user to approve each step.
