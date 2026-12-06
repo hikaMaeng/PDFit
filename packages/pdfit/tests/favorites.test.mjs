@@ -48,14 +48,14 @@ test('favorites routes report 501 for stores without favorites', async () => {
 // 실제 PostgreSQL: DB(`books`)만으로 동작하고, 파일 점검이 부르는 purge가 즐겨찾기를 지우는지 본다.
 // 사용: PDFIT_TEST_DATABASE_URL=postgres://... node --test tests/favorites.test.mjs
 test('PostgresMetadataStore favorites follow the books table and purges', { skip: !process.env.PDFIT_TEST_DATABASE_URL }, async () => {
-  const pool = new pg.Pool({ connectionString: process.env.PDFIT_TEST_DATABASE_URL });
+  const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
   const schema = `favorites_${process.pid}`;
+  const admin = new pg.Pool({ connectionString });
   try {
-    await pool.query(`CREATE SCHEMA ${schema}`);
-    const client = await pool.connect();
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const pool = new pg.Pool({ connectionString, options: `-c search_path=${schema}` });
     try {
-      await client.query(`SET search_path TO ${schema}`);
-      const store = new PostgresMetadataStore({ query: (...args) => client.query(...args), connect: async () => client }, '.');
+      const store = new PostgresMetadataStore(pool, '.');
       await store.ensureSchema();
       await store.syncBooks([
         { folder: 'Dev', filename: 'a.pdf', size: 1, modified_at: 'a' },
@@ -81,26 +81,31 @@ test('PostgresMetadataStore favorites follow the books table and purges', { skip
       assert.deepEqual(await keys(), ['Dev/a.pdf', 'Etc/c.pdf']);
 
       // DB 기준: books에서 사라진 책은 purge 전에도 목록에 나오지 않는다(파일 시스템은 보지 않는다).
-      await client.query('DELETE FROM books WHERE folder = $1 AND filename = $2', ['Etc', 'c.pdf']);
+      await pool.query('DELETE FROM books WHERE folder = $1 AND filename = $2', ['Etc', 'c.pdf']);
       assert.deepEqual(await keys(), ['Dev/a.pdf']);
       // 파일 점검(감시기·삭제·이동)의 purge가 행 자체를 지운다.
       await store.purgeFile('Etc', 'c.pdf');
-      assert.equal((await client.query('SELECT 1 FROM book_favorites WHERE folder = $1', ['Etc'])).rows.length, 0);
+      assert.equal((await pool.query('SELECT 1 FROM book_favorites WHERE folder = $1', ['Etc'])).rows.length, 0);
 
       await store.setFavorite('Dev', 'b.pdf', true);
       await store.purgeFile('Dev', 'a.pdf');
       assert.deepEqual(await keys(), ['Dev/b.pdf']);
       await store.purgeFolder('Dev');
       assert.deepEqual(await keys(), []);
-      assert.equal((await client.query('SELECT 1 FROM book_favorites')).rows.length, 0);
+      assert.equal((await pool.query('SELECT 1 FROM book_favorites')).rows.length, 0);
 
       await store.syncBooks([{ folder: 'Dev', filename: 'a.pdf', size: 1, modified_at: 'a' }]);
       await store.setFavorite('Dev', 'a.pdf', true);
       assert.equal(await store.setFavorite('Dev', 'a.pdf', false), false);
       assert.deepEqual(await keys(), []);
-    } finally { client.release(); }
+    } finally {
+      await pool.end();
+    }
   } finally {
-    await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    await pool.end();
+    try {
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    } finally {
+      await admin.end();
+    }
   }
 });
