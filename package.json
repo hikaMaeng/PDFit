@@ -27,6 +27,7 @@
     "test:background-sync": "npm run test:background-sync --workspace=service",
     "test:optimistic-library": "npm run test:optimistic-library --workspace=service",
     "test:optimistic-upload": "npm run test:optimistic-upload --workspace=service",
+    "test:integration": "npm run build --workspace=@pdfit/pdfit && node packages/pdfit/scripts/test-integration.mjs",
     "test:pdfgpu": "node scripts/sync-pdfgpu.mjs && node scripts/verify-release-contract.mjs && npm run build --workspace=@pdfit/pdfit && node --test packages/pdfit/tests/pdfgpu-integration.test.mjs packages/pdfit/tests/spread-pairing.test.mjs",
     "test:tasks": "npm run build --workspace=@pdfit/pdfit && node --test packages/pdfit/tests/background-tasks.test.mjs",
     "test:ai-tags": "npm run build --workspace=@pdfit/pdfit && node --test packages/pdfit/tests/ai-tagging.test.mjs packages/pdfit/tests/tag-ai-server.test.mjs packages/pdfit/tests/auto-tags-multi.test.mjs",

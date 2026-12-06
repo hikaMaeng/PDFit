@@ -18,6 +18,10 @@ The immutable release record is selected from
 PDFit and PDFgpu versions and is checked by the build and repository verification
 commands.
 
+## PostgreSQL 통합 테스트
+
+Node.js 22.10 이상과 로컬 Docker 엔진을 사용한다. `npm ci` 후 `npm run test:integration`을 실행한다. 공유 패키지를 빌드하고 `pgvector/pgvector:pg17` 이미지로 루프백의 임시 포트에 PostgreSQL을 띄운다. 공유 패키지와 Free의 테스트 파일에서 각각 PostgreSQL 시험 환경 변수 이름을 찾아 대상에 넣는다. 명령은 새 DB 주소를 사용하며 시험이 건너뛰어지면 실패한다. 실행이 끝나면 시험 컨테이너와 임시 DB 볼륨을 제거한다.
+
 ## Chrome 실증 테스트
 
 1. 대상 에디션을 공식 명령으로 배포한다. Free는 `npm run deploy:standalone`, Pro는 `npm run deploy:service`를 쓴다. 데이터를 수정하는 시나리오는 별도 Compose 프로젝트와 시험 서재에서 실행한다.
