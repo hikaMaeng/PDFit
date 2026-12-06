@@ -69,13 +69,14 @@ test('OCR cache import accepts matching text results and skips malformed and old
 });
 
 test('PostgreSQL indexes existing and changed text independently and filters stale sources', { skip: !process.env.PDFIT_TEST_DATABASE_URL }, async () => {
-  const pool = new pg.Pool({ connectionString: process.env.PDFIT_TEST_DATABASE_URL });
-  const client = await pool.connect();
+  const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
   const schema = `content_search_${process.pid}`;
   const directory = await mkdtemp(path.join(os.tmpdir(), 'pdfit-content-search-'));
+  const admin = new pg.Pool({ connectionString });
+  const pool = new pg.Pool({ connectionString, options: `-c search_path=${schema}` });
   try {
-    await client.query(`CREATE SCHEMA ${schema}; SET search_path TO ${schema}`);
-    const store = new PostgresMetadataStore(client, directory);
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const store = new PostgresMetadataStore(pool, directory);
     await store.ensureSchema();
     const folder = 'A';
     const filename = '예제.pdf';
@@ -86,7 +87,7 @@ test('PostgreSQL indexes existing and changed text independently and filters sta
       { key: '0', title: '공통 목차'.normalize('NFD'), page: 4, depth: 0 },
       { key: '1', title: '공통 정리', page: null, depth: 0 },
     ]);
-    await client.query("DELETE FROM schema_migrations WHERE id = 'content-search-outline-v1'; DELETE FROM book_outline_search;");
+    await pool.query("DELETE FROM schema_migrations WHERE id = 'content-search-outline-v1'; DELETE FROM book_outline_search;");
     await store.ensureSchema();
     assert.equal((await hits('outline', '공통 목차'))[0].page, 4);
     assert.deepEqual(await hits('outline', '목차 정리'), [], 'terms must match within a single entry');
@@ -127,12 +128,14 @@ test('PostgreSQL indexes existing and changed text independently and filters sta
     await store.purgeFile(folder, filename);
     assert.deepEqual(await hits('page-ocr', '본문'), []);
 
-    const { rows } = await client.query("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexdef LIKE '% USING gin %' ORDER BY indexname", [schema]);
+    const { rows } = await pool.query("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexdef LIKE '% USING gin %' ORDER BY indexname", [schema]);
     assert.deepEqual(rows.map(({ indexname }) => indexname), ['idx_clip_memo_search_terms', 'idx_clip_ocr_search_terms', 'idx_outline_search_terms', 'idx_page_ocr_search_terms']);
   } finally {
-    await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    client.release();
-    await pool.end();
-    await rm(directory, { recursive: true, force: true });
+    try {
+      await pool.end();
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    } finally {
+      await Promise.all([admin.end(), rm(directory, { recursive: true, force: true })]);
+    }
   }
 });
