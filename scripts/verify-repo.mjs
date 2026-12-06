@@ -71,6 +71,9 @@ for (const dependency of standaloneBrowserTools) {
     `Use Google Chrome through Browser Use for runtime verification. Remove ${dependency} from the lockfile.`);
 }
 
+const imports = spawnSync(process.execPath, ['packages/pdfit/scripts/check-import-boundaries.mjs'], { cwd: root, encoding: 'utf-8' });
+assert(imports.status === 0, imports.stderr || imports.stdout || 'PDFit import boundary check failed');
+
 const compose = spawnSync('docker', ['compose', 'config'], { cwd: root, encoding: 'utf-8' });
 assert(compose.status === 0, 'docker compose config failed');
 assert(!compose.stdout.includes('pdfit-free') && !compose.stdout.includes('pdfit-pro'), 'compose config still exposes split services');
