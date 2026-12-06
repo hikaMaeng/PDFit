@@ -18,11 +18,6 @@ import {
   ListItemText,
   Menu,
   MenuItem,
-  FormControl,
-  InputLabel,
-  Select,
-  ToggleButton,
-  ToggleButtonGroup,
   TextField,
   Tooltip,
   Typography,
@@ -50,8 +45,6 @@ import TagFolderEditDialog from '../components/TagFolderEditDialog.js';
 import TagGlyph from '../components/TagGlyph.js';
 import TagNoticeSnackbar from '../components/TagNoticeSnackbar.js';
 import LanguageIcon from '@mui/icons-material/Language';
-import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
-import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
 import ClearIcon from '@mui/icons-material/Clear';
@@ -82,6 +75,7 @@ import { TAG_SUMMARY_OPTIMISTIC_EVENT, type TagSummaryOptimisticDetail } from '.
 import { subscribeTagDetailsChanges, tagNameFromPath, tagPath } from '../model/tagDetailsEvents.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { RSC } from './resource.js';
+import SidebarPreferencesDialog from './SidebarPreferencesDialog.js';
 import { pdfitAppearancePreferenceModel } from '../model/appearancePreference.js';
 import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
 import { useLibraryPointerDrag } from '../components/LibraryDragHandle.js';
@@ -1531,37 +1525,18 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
         onClose={() => setSidebarError(null)}
       />
 
-      <Dialog open={preferencesOpen} onClose={() => setPreferencesOpen(false)} maxWidth="xs" fullWidth aria-labelledby="pdfit-preferences-title" data-testid="preferences-dialog">
-        <DialogTitle id="pdfit-preferences-title">{t('settings')}</DialogTitle>
-        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          {languagePreference && selectedLanguage && (
-            <FormControl fullWidth size="small" sx={{ mt: 1 }}>
-              <InputLabel id="pdfit-preferences-language-label">{t('language')}</InputLabel>
-              <Select
-                data-testid="preferences-language"
-                labelId="pdfit-preferences-language-label"
-                label={t('language')}
-                value={selectedLanguage}
-                onChange={(event) => languagePreference.model.setLanguage(event.target.value as PdfitLanguage)}
-              >
-                {(Object.entries(languagePreference.labels(selectedLanguage)) as [PdfitLanguage, string][]).map(([option, label]) => <MenuItem key={option} value={option}>{label}</MenuItem>)}
-              </Select>
-            </FormControl>
-          )}
-          <ToggleButtonGroup
-            data-testid="preferences-color-mode"
-            exclusive
-            fullWidth
-            value={colorMode}
-            onChange={(_, value: 'light' | 'dark' | null) => { if (value) pdfitAppearancePreferenceModel.setMode(value); }}
-            aria-label={`${t('darkMode')} / ${t('lightMode')}`}
-          >
-            <ToggleButton value="dark" sx={{ gap: 1 }}><DarkModeOutlinedIcon fontSize="small" />{t('darkMode')}</ToggleButton>
-            <ToggleButton value="light" sx={{ gap: 1 }}><LightModeOutlinedIcon fontSize="small" />{t('lightMode')}</ToggleButton>
-          </ToggleButtonGroup>
-        </DialogContent>
-        <DialogActions><Button onClick={() => setPreferencesOpen(false)}>{t('close')}</Button></DialogActions>
-      </Dialog>
+      <SidebarPreferencesDialog
+        open={preferencesOpen}
+        onClose={() => setPreferencesOpen(false)}
+        t={t}
+        colorMode={colorMode}
+        onColorModeChange={(value) => pdfitAppearancePreferenceModel.setMode(value)}
+        language={languagePreference && selectedLanguage ? {
+          value: selectedLanguage,
+          labels: languagePreference.labels(selectedLanguage),
+          onChange: (value) => languagePreference.model.setLanguage(value),
+        } : undefined}
+      />
 
       {dialogOpen && <NameDialog title={t('createFolder')} label={t('folderName')} submitLabel={t('create')}
         pendingLabel={t('creating')} fallbackError={ui('요청에 실패했습니다.')}

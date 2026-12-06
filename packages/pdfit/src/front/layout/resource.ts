@@ -1,4 +1,9 @@
 export enum RSC {
+  SETTINGS = 'settings',
+  LANGUAGE = 'language',
+  CLOSE = 'close',
+  DARK_MODE = 'darkMode',
+  LIGHT_MODE = 'lightMode',
   SIDEBAR_FOLDERS_RECENT_BUTTON = 'sidebar.folders.recent.button',
   SIDEBAR_TAGFOLDER_MOVE_BUTTON = 'sidebar.tagFolder.move.button',
   SIDEBAR_TAGFOLDER_NOFOLDERS_MESSAGE = 'sidebar.tagFolder.noFolders.message',
