@@ -5,6 +5,8 @@ import test from 'node:test';
 import express from 'express';
 import pg from 'pg';
 import { FAVORITES_API_PATH, favoriteBookApiPath } from '../dist/common/protocol/favorites/index.js';
+import { createFavoritesRouter as exportedFavoritesRouter } from '../dist/server/api/favorites/index.js';
+import { createPdfitMetadataRouterMounts } from '../dist/server/bootstrap/index.js';
 import { createFavoritesRouter } from '../dist/server/routes/favorites.js';
 import { PostgresMetadataStore } from '../dist/server/postgres/index.js';
 
@@ -62,6 +64,81 @@ test('favorites routes report 501 for stores without favorites', async () => {
       assert.deepEqual(await response.json(), { error: 'Favorites are not available for this library.' });
     }
   });
+});
+
+test('the shared metadata mounts resolve favorites for each request', async () => {
+  const calls = [];
+  const book = (folder) => ({ folder, filename: 'x.pdf', size: 1, modified_at: '', tags: [] });
+  const store = (name) => ({
+    async listFavoriteKeys() {
+      calls.push([name, 'keys']);
+      return [{ folder: name, filename: 'x.pdf' }];
+    },
+    async listFavoriteBooks() {
+      calls.push([name, 'books']);
+      return [book(name)];
+    },
+    async setFavorite(folder, filename, favorite) {
+      calls.push([name, 'set', folder, filename, favorite]);
+      return favorite;
+    },
+  });
+  const stores = new Map([['A', store('A')], ['B', store('B')], ['unsupported', {}]]);
+  const bothKeyRequests = Promise.withResolvers();
+  let remainingKeyRequests = 2;
+  const bus = new EventEmitter();
+  bus.on('change', (event) => calls.push(['event', event]));
+  const mounts = createPdfitMetadataRouterMounts(async (request) => {
+    const name = request.get('X-Test-Store');
+    if (request.path === '/' && remainingKeyRequests > 0) {
+      remainingKeyRequests -= 1;
+      if (remainingKeyRequests === 0) bothKeyRequests.resolve();
+      await bothKeyRequests.promise;
+    }
+    return stores.get(name);
+  }, bus);
+  assert.equal(exportedFavoritesRouter, createFavoritesRouter);
+  assert.deepEqual(mounts.slice(1, 4).map(({ path }) => path), ['/api/tags', '/api/favorites', '/api/tag-folders']);
+
+  const router = express.Router();
+  for (const mount of mounts) router.use(mount.path.replace(/^\/api/, ''), mount.router);
+  const app = express();
+  app.use('/api', router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const base = `http://127.0.0.1:${server.address().port}/api/favorites`;
+    const request = async (name, path = '', method = 'GET') => {
+      const response = await fetch(base + path, {
+        method, headers: { 'X-Test-Store': name }, signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const [keysA, keysB] = await Promise.all([request('A'), request('B')]);
+    assert.equal(remainingKeyRequests, 0);
+    assert.deepEqual(keysA, [{ folder: 'A', filename: 'x.pdf' }]);
+    assert.deepEqual(keysB, [{ folder: 'B', filename: 'x.pdf' }]);
+    assert.deepEqual(calls.splice(0).sort(), [['A', 'keys'], ['B', 'keys']]);
+    assert.deepEqual(await request('B', '/Shelf/x.pdf', 'PUT'), { ok: true, favorite: true });
+    assert.deepEqual(await request('B', '/books'), [book('B')]);
+    assert.deepEqual(await request('A', '/Shelf/x.pdf', 'DELETE'), { ok: true, favorite: false });
+    assert.deepEqual(calls, [
+      ['B', 'set', 'Shelf', 'x.pdf', true],
+      ['event', 'favorites-changed'],
+      ['B', 'books'],
+      ['A', 'set', 'Shelf', 'x.pdf', false],
+      ['event', 'favorites-changed'],
+    ]);
+    const unsupported = await fetch(base, { headers: { 'X-Test-Store': 'unsupported' }, signal: AbortSignal.timeout(5000) });
+    assert.equal(unsupported.status, 501);
+    assert.deepEqual(await unsupported.json(), { error: 'Favorites are not available for this library.' });
+    assert.equal(calls.filter(([name]) => name === 'event').length, 2);
+  } finally {
+    bothKeyRequests.resolve();
+    server.close();
+    await once(server, 'close');
+  }
 });
 
 // 실제 PostgreSQL: DB(`books`)만으로 동작하고, 파일 점검이 부르는 purge가 즐겨찾기를 지우는지 본다.
