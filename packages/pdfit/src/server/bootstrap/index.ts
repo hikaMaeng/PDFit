@@ -31,6 +31,7 @@ export interface PdfitServerOptions {
   bookBot?: import('../book-bot/router.js').BookBotOptions;
   pageTranslation?: import('../page-translation/router.js').PageTranslationOptions;
   pageSpeech?: import('../page-speech/router.js').PageSpeechOptions;
+  studyComic?: import('../study-comic/router.js').StudyComicOptions;
   commonRouters?: PdfitServerRouterMount[];
   configureApp?: (app: Express) => void;
   defaultMiddlewareEnabled?: boolean;
@@ -91,6 +92,7 @@ export function createPdfitServer(options: PdfitServerOptions): Express {
       bookBot: options.bookBot,
       pageTranslation: options.pageTranslation,
       pageSpeech: options.pageSpeech,
+      studyComic: options.studyComic,
     }).routers;
   })();
 

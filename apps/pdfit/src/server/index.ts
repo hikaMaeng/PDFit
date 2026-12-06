@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { createPdfitFreeDriveRouter, createPdfitServer, createTagSuggestionProviderFromEnvironment, EmbeddingService, EmbeddingStore, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
-import { createPostgresMetadataStore } from '@pdfit/pdfit/server/postgres';
+import { createPostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import { createSettingsRouter } from './routes/settings.js';
 import { fetchAiModel } from './services/aiModelFetch.js';
@@ -59,6 +59,9 @@ const pool = new Pool({
 const metadataStore = await createPostgresMetadataStore(pool, bookmarksRoot);
 const settingsStore = new PostgresSettingsStore(pool);
 await settingsStore.ensureSchema();
+const studyComics = createStudyComicStore(pool);
+const studyEducation = createStudyEducationStore(pool);
+await Promise.all([studyComics.ensureSchema(), studyEducation.ensureSchema()]);
 const embeddingStore = new EmbeddingStore(pool);
 await embeddingStore.ensureSchema();
 const embedding = new EmbeddingService(embeddingStore, (choice) => settingsStore.embeddingEndpoint(choice));
@@ -118,6 +121,15 @@ const app = createPdfitServer({
   suggestBookTags,
   pageTranslation: { resolveModel: resolveChatModel, request: fetchAiModel },
   pageSpeech: { resolveModel: resolveChatModel, resolveSpeech: resolveSpeechModel, request: fetchAiModel },
+  studyComic: {
+    store: studyComics, education: studyEducation, request: fetchAiModel, resolveScriptModel: resolveChatModel,
+    resolveImageModel: async () => {
+      const server = (await settingsStore.listAiServers()).find(({ models }) => models.image?.trim());
+      const model = server?.models.image?.trim();
+      return server && model ? { baseUrl: server.url, model, headers: server.headers,
+        timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes), apibond: server.models.mediaApi === 'apibond' } : null;
+    },
+  },
   bookBot: {
     store: metadataStore.bookBot,
     resolveModel: resolveChatModel,

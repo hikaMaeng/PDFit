@@ -65,6 +65,7 @@ export interface PdfitFrontRuntimeConfig {
   recentBooks?: PdfitFrontExtension['recentBooks'];
   bookBotEnabled?: boolean;
   pageTranslationEnabled?: boolean;
+  studyComicEnabled?: boolean;
   bookResearchAccess?: PdfitFrontExtension['bookResearchAccess'];
   themeOptions?: ThemeOptions;
   languagePreference?: PdfitFrontExtension['languagePreference'];

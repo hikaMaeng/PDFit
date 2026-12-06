@@ -11,6 +11,7 @@ export interface PdfitViewerExtension {
   extraRoutes?: PdfitFrontExtension['extraRoutes'];
   bookBotEnabled?: boolean;
   pageTranslationEnabled?: boolean;
+  studyComicEnabled?: boolean;
   contentSearch?: boolean;
   appName?: string;
   appVersion?: string;

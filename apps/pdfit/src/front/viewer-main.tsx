@@ -10,6 +10,7 @@ const App = createPdfitViewerApp({
   appVersion: __APP_VERSION__,
   bookBotEnabled: true,
   pageTranslationEnabled: true,
+  studyComicEnabled: true,
   contentSearch: true,
 });
 

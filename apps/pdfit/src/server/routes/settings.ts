@@ -20,10 +20,12 @@ function validBotContextTokens(value: unknown) {
 const contextTokensError = `botContextTokens must be null or an integer from ${BOOK_BOT_MIN_CONTEXT_TOKENS} to ${BOOK_BOT_MAX_CONTEXT_TOKENS}.`;
 const requestTimeoutError = `requestTimeoutMinutes must be an integer from 1 to ${AI_MODEL_MAX_TIMEOUT_MINUTES}.`;
 
-function validSpeechModels(models: unknown): boolean {
+function validSpecializedModels(models: unknown): boolean {
   if (models === undefined) return true;
   if (!models || typeof models !== 'object' || Array.isArray(models)) return false;
-  return ['tts', 'ttsVoice'].every((key) => {
+  const mediaApi = (models as Record<string, unknown>).mediaApi;
+  if (mediaApi !== undefined && mediaApi !== '' && mediaApi !== 'apibond') return false;
+  return ['tts', 'ttsVoice', 'image', 'video'].every((key) => {
     const value = (models as Record<string, unknown>)[key];
     return value === undefined || (typeof value === 'string' && value.length <= TTS_SETTINGS_TEXT_LIMIT && !value.includes('\0'));
   });
@@ -119,7 +121,7 @@ export function createSettingsRouter(store: PostgresSettingsStore, embedding: Em
     }
     if (!validBotContextTokens(botContextTokens)) { res.status(400).json({ error: contextTokensError }); return; }
     if (!validCandidates(input)) { res.status(400).json({ error: 'Invalid model candidates' }); return; }
-    if (!validSpeechModels(models)) { res.status(400).json({ error: 'Invalid speech model or voice' }); return; }
+    if (!validSpecializedModels(models)) { res.status(400).json({ error: 'Invalid speech or media model settings' }); return; }
 
     try {
       const id = await store.createAiServer({
@@ -158,7 +160,7 @@ export function createSettingsRouter(store: PostgresSettingsStore, embedding: Em
     }
     if (!validBotContextTokens(patch.botContextTokens)) { res.status(400).json({ error: contextTokensError }); return; }
     if (!validCandidates(patch)) { res.status(400).json({ error: 'Invalid model candidates' }); return; }
-    if (!validSpeechModels(patch.models)) { res.status(400).json({ error: 'Invalid speech model or voice' }); return; }
+    if (!validSpecializedModels(patch.models)) { res.status(400).json({ error: 'Invalid speech or media model settings' }); return; }
     try {
       const updated = await store.updateAiServer(id, patch);
       if (!updated) {

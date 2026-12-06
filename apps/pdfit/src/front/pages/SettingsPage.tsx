@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Box, Tab, Tabs, Typography } from '@mui/material';
+import SchoolOutlinedIcon from '@mui/icons-material/SchoolOutlined';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import AIServersTab from './settings/AIServersTab';
-import { usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { educationKeys, StudyEducationSettings, usePdfitI18n } from '@pdfit/pdfit/client/service';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -43,11 +44,16 @@ export default function SettingsPage() {
             id="settings-tab-0"
             aria-controls="settings-tabpanel-0"
           />
+          <Tab icon={<SchoolOutlinedIcon fontSize="small" />} iconPosition="start" label={t(educationKeys.tab)}
+            id="settings-tab-1" aria-controls="settings-tabpanel-1" />
         </Tabs>
       </Box>
 
       <TabPanel value={tab} index={0}>
         <AIServersTab />
+      </TabPanel>
+      <TabPanel value={tab} index={1}>
+        <StudyEducationSettings />
       </TabPanel>
     </Box>
   );

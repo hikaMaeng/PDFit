@@ -4,6 +4,7 @@ import {
   List, ListItem, ListItemButton, ListItemText, Paper, TextField, Typography,
 } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
@@ -18,6 +19,10 @@ import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButt
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 import { PdfOutlineProgress } from './PdfOutlineProgress.js';
 import { RSC } from './resource.js';
+import { comicSection, type ComicSection } from '../../../common/protocol/study-comic/index.js';
+import { getStudyComicModel } from '../study-comic/model.js';
+import { StudyComicDialog } from '../study-comic/StudyComicDialog.js';
+import { comicKeys } from '../study-comic/resource.js';
 
 function defaultOutlineRect(bounds: { width: number }) {
   const width = 560;
@@ -30,6 +35,7 @@ type Props = {
   open: boolean;
   readOutline: OutlineReader;
   storage?: PdfOutlineStorage | null;
+  comicBook?: { folder: string; filename: string };
   pageCount: number;
   /** 1-based page of the reader's current position, used to mark the current chapter. */
   currentPage: number;
@@ -38,8 +44,8 @@ type Props = {
   onClose: () => void;
 };
 
-const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, readOutline, storage, pageCount, currentPage, onSelectPage, onClose }: Props) {
-  const { t } = usePdfitI18n();
+const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, readOutline, storage, comicBook, pageCount, currentPage, onSelectPage, onClose }: Props) {
+  const { t, language } = usePdfitI18n();
   const editorId = useId();
   const importId = useId();
   const titleId = useId();
@@ -53,6 +59,17 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const model = getOutlineModel(readOutline, storage);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { visibleOutline: result, canSave, draft, error, mode, pending, retained, stages } = model;
+  const comic = getStudyComicModel(model);
+  const comicSections = useMemo(() => {
+    const sections = new Map<string, ComicSection>();
+    if (!comicBook || mode !== 'view' || result?.status !== 'ok' || !(result.source === 'stored' || result.saved)) return sections;
+    for (const [index, entry] of result.entries.entries()) {
+      const section = comicSection(result.entries, index, pageCount);
+      if (section) sections.set(entry.key, section);
+    }
+    return sections;
+  }, [comicBook?.folder, comicBook?.filename, mode, result, pageCount]);
+  const showComic = (section: ComicSection) => { if (comicBook) comic.show(comicBook, section, language); };
   const chapterStarts = useMemo(() => {
     if (!open || result?.status !== 'ok' || (mode !== 'view' && mode !== 'review')) return [];
     return result.entries.filter((entry): entry is BookOutlineEntry & { page: number } => entry.page !== null)
@@ -109,6 +126,8 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     else end = middle;
   }
   const currentKey = chapterStarts[firstAfterPage - 1]?.key ?? null;
+  const currentSection = currentKey ? comicSections.get(currentKey) : undefined;
+  const comicLabel = t(comicKeys.open);
 
   return <Paper key={bookKey} ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
     elevation={16}
@@ -226,6 +245,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
           {result.entries.map((entry) => {
             const current = entry.key === currentKey;
             const { page } = entry;
+            const section = comicSections.get(entry.key);
             return <ListItem key={entry.key} disablePadding sx={{ paddingInlineEnd: setPageLabel ? 1 : 0, contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 34px' }}>
               <ListItemButton
                 component="button"
@@ -257,6 +277,10 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
                   <SaveOutlinedIcon sx={{ fontSize: 16 }} />
                 </IconButton>
               )}
+              {section && <IconButton type="button" size="small" aria-label={t(comicKeys.openSection, { title: entry.title })}
+                title={comicLabel} disabled={busy} onClick={() => showComic(section)}>
+                <AutoStoriesOutlinedIcon sx={{ fontSize: 18 }} />
+              </IconButton>}
             </ListItem>;
           })}
         </List></>
@@ -272,6 +296,8 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
         {!busy && result && <Button onClick={model.regenerate}>{t(RSC.VIEWER_OUTLINE_REGENERATE_BUTTON)}</Button>}
         {!busy && canSave && <Button onClick={model.openImport}>{t(RSC.VIEWER_OUTLINE_IMPORT_BUTTON)}</Button>}
         {!busy && canSave && <Button onClick={model.edit}>{t(RSC.VIEWER_OUTLINE_EDIT_BUTTON)}</Button>}
+        {comicBook && !busy && <IconButton type="button" size="small" aria-label={comicLabel} title={comicLabel}
+          disabled={!currentSection} onClick={() => { if (currentSection) showComic(currentSection); }}><AutoStoriesOutlinedIcon /></IconButton>}
         {!busy && canSave && result?.status === 'ok' && <Button color="error" onClick={model.confirmDelete}>{t(RSC.VIEWER_OUTLINE_DELETE_BUTTON)}</Button>}
       </> : mode === 'import' ? <>
         <Button onClick={model.cancel}>{t('cancel')}</Button>
@@ -293,6 +319,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       </Box>}
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />
+    {comicBook && <StudyComicDialog model={comic} onPage={onSelectPage} />}
   </Paper>;
 });
 

@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import sharp from 'sharp';
+import { comicSection, parseComicStoryboard, parseEducationCharacter } from '../dist/common/protocol/study-comic/index.js';
+import { createComicSource } from '../dist/server/study-comic/source.js';
+import { generateComicImage, generateComicStoryboard } from '../dist/server/study-comic/generate.js';
+import { DEFAULT_EDUCATION_BACKGROUND, DEFAULT_EDUCATION_CHARACTERS } from '../dist/server/study-comic/personas.js';
+
+const entries = [
+  { key: '0', title: 'Chapter', page: 1, depth: 0 },
+  { key: '0.0', title: 'Budget', page: 2, depth: 1 },
+  { key: '1', title: 'Next chapter', page: 3, depth: 0 },
+];
+const section = comicSection(entries, 1, 10);
+const book = { folder: 'test', filename: 'test.pdf', key: '0.0' };
+const characters = [{ id: 'c1', name: 'Asuna', persona: 'Explains the lesson', appearance: 'white coat' }];
+const panel = { scene: 'At a guild table', lesson: 'Opportunity cost', page: 2, cast: ['c1'],
+  dialogue: [{ speaker: 'c1', text: 'One burger for four tickets.' }] };
+const storyboard = { title: 'Budget', panels: [panel, panel, panel], characters, background: '' };
+
+describe('study comic', () => {
+  it('restricts generation to linked leaf sections with ordered physical pages', () => {
+    assert.equal(comicSection(entries, 0, 10), null);
+    assert.deepEqual(section, { key: '0.0', title: 'Budget', first: 2, last: 2, nextTitle: 'Next chapter' });
+    assert.equal(comicSection([{ ...entries[1], page: 3 }, entries[2]], 0, 10), null);
+    assert.equal(comicSection([entries[1], { ...entries[2], page: null }], 0, 10), null);
+  });
+
+  it('requires saved page OCR and refuses to commit after the source changes', async () => {
+    let saved;
+    const ocr = { pdfPageCount: async () => 10, getCachedPage: async (_folder, _filename, page) => {
+      assert.equal(page, 1);
+      return saved;
+    } };
+    const edits = { version: async () => 'rev1', write: async (_book, _version, callback) => callback() };
+    const source = createComicSource(ocr, edits, async () => entries);
+    await assert.rejects(() => source.snapshot(book), { code: 'ocr' });
+    saved = { text: 'Four tickets cost two dollars.', revision: 't1' };
+    const snapshot = await source.snapshot(book);
+    assert.equal(snapshot.pages[0].page, 2);
+    saved = { text: 'Changed source.', revision: 't2' };
+    await assert.rejects(() => source.commit(book, snapshot, () => assert.fail('must not write')), { code: 'changed' });
+  });
+
+  it('validates page and speaker instead of trusting generated or edited JSON', () => {
+    assert.ok(parseComicStoryboard(storyboard, section, characters));
+    assert.equal(parseComicStoryboard({ ...storyboard, panels: [panel, panel, { ...panel, page: 3 }] }, section, characters), null);
+    assert.equal(parseComicStoryboard({ ...storyboard, panels: [panel, panel, { ...panel, cast: ['not-in-cast'] }] }, section, characters), null);
+    assert.equal(parseEducationCharacter({ ...DEFAULT_EDUCATION_CHARACTERS[0], importance: 0.1 }), null);
+    assert.equal(DEFAULT_EDUCATION_CHARACTERS[0].name, '아스나');
+    assert.equal(DEFAULT_EDUCATION_CHARACTERS[1].name, '키리토');
+  });
+
+  it('sends the ordered cast, the world and only the selected source to the LLM', async () => {
+    const settings = { background: DEFAULT_EDUCATION_BACKGROUND, characters: DEFAULT_EDUCATION_CHARACTERS.map((character) => ({
+      ...character, id: 'ignored', photos: ['must-not-send'],
+    })) };
+    const request = async (_url, { body }) => {
+      const context = JSON.parse(JSON.parse(body).messages[1].content);
+      assert.equal(context.characters[0].name, '아스나');
+      assert.equal(context.characters[1].name, '키리토');
+      assert.equal(context.background, DEFAULT_EDUCATION_BACKGROUND);
+      assert.deepEqual(context.pages, [{ page: 2, text: 'A burger costs two dollars.' }]);
+      assert.ok(!body.includes('must-not-send'));
+      return Response.json({ choices: [{ message: { content: JSON.stringify(storyboard) }, finish_reason: 'stop' }] });
+    };
+    const draft = await generateComicStoryboard(request, { baseUrl: 'http://example.test/v1', model: 'text' }, section,
+      [{ page: 2, text: 'A burger costs two dollars.' }], 'ko', settings);
+    assert.equal(draft.characters[0].name, '아스나');
+  });
+
+  it('sends the ApiBond alias in the body, uses matching appearance and decodes bytes', async () => {
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'white' } }).png().toBuffer();
+    const request = async (url, options) => {
+      assert.equal(url, 'http://example.test/v1/images/generations');
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.model, 'unsloth-noobai-xl');
+      assert.equal(payload.steps, 24);
+      assert.equal(payload.response_format, 'b64_json');
+      assert.match(payload.prompt, /Asuna: white coat/);
+      assert.equal(options.headers.has('X-Apibond-Model'), false);
+      return Response.json({ data: [{ b64_json: png.toString('base64') }] });
+    };
+    const result = await generateComicImage(request, { baseUrl: 'http://example.test/v1', model: 'unsloth-noobai-xl',
+      apibond: true, headers: { 'X-Apibond-Model': 'unrelated' } }, panel, storyboard, 'fixture');
+    assert.equal((await sharp(result).metadata()).format, 'png');
+  });
+});

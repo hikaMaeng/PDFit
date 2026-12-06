@@ -28,6 +28,8 @@ capture preview, page jump, color/comment editing, and deletion. The same
 deletion action is available on the preview modal, viewer page overlay, and
 viewer bookmark-bar card.
 
+[학습 만화](docs/study-comics.md)는 목차와 저장한 OCR을 사용한다. 교육 탭의 캐릭터와 세계관으로 한 절의 콘티를 만들고, 그림을 생성해 뷰어에서 읽는다.
+
 ## Installation
 
 ### npm launcher

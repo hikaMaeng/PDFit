@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_TTS_MODEL, isAiModelTimeoutMinutes, TTS_SETTINGS_TEXT_LIMIT, type AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_TTS_MODEL, isAiModelTimeoutMinutes, TTS_SETTINGS_TEXT_LIMIT, APIBOND_MEDIA_PRESET, MEDIA_MODEL_TEXT_LIMIT, type AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
 import { BOOK_BOT_MAX_CONTEXT_TOKENS, BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '@pdfit/pdfit/common/protocol/book-bot';
 import {
   Box,
@@ -182,6 +182,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
     setError('');
     try {
       const models = { ...form.models,
+        image: form.models?.image?.trim() ?? '', video: form.models?.video?.trim() ?? '',
         tts: speechEnabled ? form.models?.tts?.trim() || DEFAULT_TTS_MODEL : '',
         ttsVoice: form.models?.ttsVoice?.trim() ?? '',
       };
@@ -278,6 +279,18 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
             size="small"
           />
           <ModelCandidatesEditor draft={candidates} />
+          <Divider />
+          <Button variant="outlined" type="button" sx={{ alignSelf: 'flex-start' }} onClick={() => setForm((current) => ({
+            ...current, type: 'openai-compat', name: current.name || 'ApiBond', url: APIBOND_MEDIA_PRESET.url,
+            models: { ...current.models, mediaApi: 'apibond', image: APIBOND_MEDIA_PRESET.image, video: APIBOND_MEDIA_PRESET.video },
+          }))}>{t(settingsKeys.apibondPreset)}</Button>
+          <FormControlLabel label={t(settingsKeys.apibondMedia)} control={<Switch checked={form.models?.mediaApi === 'apibond'}
+            onChange={(_, checked) => setModel('mediaApi', checked ? 'apibond' : '')} />} />
+          <TextField label={t(settingsKeys.imageModel)} value={form.models?.image ?? ''}
+            onChange={(event) => setModel('image', event.target.value)} inputProps={{ maxLength: MEDIA_MODEL_TEXT_LIMIT }} fullWidth size="small" />
+          <TextField label={t(settingsKeys.videoModel)} value={form.models?.video ?? ''} helperText={t(settingsKeys.videoHelp)}
+            onChange={(event) => setModel('video', event.target.value)} inputProps={{ maxLength: MEDIA_MODEL_TEXT_LIMIT }} fullWidth size="small" />
+          <Divider />
           <FormControlLabel label={t(settingsKeys.enableTts)}
             control={<Switch checked={speechEnabled} onChange={(_, checked) => setSpeechEnabled(checked)} />} />
           {speechEnabled ? <>
@@ -409,6 +422,8 @@ export default function AIServersTab() {
                   <TableCell>
                     <Stack direction="row" spacing={0.5} flexWrap="wrap">
                       {server.models.vision ? <Chip label={`${t('visionModel')} · ${server.models.vision}`} size="small" variant="outlined" /> : null}
+                      {server.models.image ? <Chip label={`${t(settingsKeys.imageModel)} · ${server.models.image}`} size="small" variant="outlined" /> : null}
+                      {server.models.video ? <Chip label={`${t(settingsKeys.videoModel)} · ${server.models.video}`} size="small" variant="outlined" /> : null}
                       {server.models.tts ? <Chip label={`${t(settingsKeys.ttsModel)} · ${server.models.tts}`} size="small" variant="outlined" /> : null}
                       {server.llmCandidates.map((model) => <Chip key={model.id} label={`${t('llmModel')} · ${model.name}`} size="small" variant="outlined" />)}
                       {server.embeddingCandidates.map((model) => <Chip key={model.id} label={`${t('embeddingModel')} · ${model.name}`} size="small" variant="outlined" />)}

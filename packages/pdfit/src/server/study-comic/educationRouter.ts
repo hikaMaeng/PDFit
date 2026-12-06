@@ -1,0 +1,71 @@
+import { Router, raw, type RequestHandler } from 'express';
+import sharp from 'sharp';
+import { parseEducationCharacter, STUDY_EDUCATION_PHOTO_BYTES, STUDY_EDUCATION_BACKGROUND_LIMIT, STUDY_ID } from '../../common/protocol/study-comic/index.js';
+import type { StudyEducationStore } from './educationStore.js';
+
+export const localStudyRequest: RequestHandler = (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  const origin = req.get('origin');
+  if (origin && (!URL.canParse(origin) || new URL(origin).host !== req.get('host'))) { res.sendStatus(403); return; }
+  next();
+};
+
+export function createStudyEducationRouter(store: StudyEducationStore) {
+  const router = Router();
+  router.use(localStudyRequest);
+  router.param('character', (req, res, next, id) => { if (STUDY_ID.test(id)) next(); else res.sendStatus(400); });
+  router.param('photo', (req, res, next, id) => { if (STUDY_ID.test(id)) next(); else res.sendStatus(400); });
+
+  router.get('/', async (_req, res, next) => {
+    try { res.json(await store.get()); } catch (error) { next(error); }
+  });
+  router.put('/background', async (req, res, next) => {
+    const background = req.body?.background;
+    if (typeof background !== 'string' || background.length > STUDY_EDUCATION_BACKGROUND_LIMIT || background.includes('\0')) { res.sendStatus(400); return; }
+    try { await store.setBackground(background.trim()); res.sendStatus(204); } catch (error) { next(error); }
+  });
+  router.post('/characters', saveCharacter(false));
+  router.put('/characters/:character', saveCharacter(true));
+
+  function saveCharacter(existing: boolean): RequestHandler {
+    return async (req, res, next) => {
+      const character = parseEducationCharacter(req.body);
+      if (!character) { res.sendStatus(400); return; }
+      try {
+        const id = await store.saveCharacter(character, existing ? req.params.character : undefined);
+        if (!id) res.sendStatus(404);
+        else res.status(existing ? 200 : 201).json({ id });
+      } catch (error) { next(error); }
+    };
+  }
+  router.delete('/characters/:character', async (req, res, next) => {
+    try { res.sendStatus(await store.removeCharacter(req.params.character) ? 204 : 404); } catch (error) { next(error); }
+  });
+  router.post('/characters/:character/photos', raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: STUDY_EDUCATION_PHOTO_BYTES }),
+    async (req, res, next) => {
+      if (!Buffer.isBuffer(req.body)) { res.sendStatus(415); return; }
+      let photo: Buffer;
+      try {
+        const image = sharp(req.body, { limitInputPixels: 20_000_000 });
+        const { format } = await image.metadata();
+        if (format !== 'png' && format !== 'jpeg' && format !== 'webp') { res.sendStatus(415); return; }
+        photo = await image.rotate().resize(1024, 1024, { fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+      } catch { res.sendStatus(415); return; }
+      try {
+        const id = await store.addPhoto(req.params.character, photo);
+        if (!id) res.sendStatus(404);
+        else res.status(201).json({ id });
+      } catch (error) { next(error); }
+    });
+  router.get('/characters/:character/photos/:photo', async (req, res, next) => {
+    try {
+      const photo = await store.photo(req.params.character, req.params.photo);
+      if (!photo) res.sendStatus(404);
+      else res.type('png').set('X-Content-Type-Options', 'nosniff').send(photo);
+    } catch (error) { next(error); }
+  });
+  router.delete('/characters/:character/photos/:photo', async (req, res, next) => {
+    try { res.sendStatus(await store.removePhoto(req.params.character, req.params.photo) ? 204 : 404); } catch (error) { next(error); }
+  });
+  return router;
+}

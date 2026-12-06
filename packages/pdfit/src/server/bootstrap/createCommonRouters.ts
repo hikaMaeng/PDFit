@@ -57,6 +57,11 @@ import { PAGE_TRANSLATION_CHANGE_EVENT, PAGE_TRANSLATION_PATH } from '../../comm
 import { createPageTranslationRouter, type PageTranslationOptions } from '../page-translation/router.js';
 import { createPageTranslationService } from '../page-translation/service.js';
 
+import { STUDY_COMIC_PATH, STUDY_EDUCATION_PATH } from '../../common/protocol/study-comic/index.js';
+import { createStudyComicRouter, type StudyComicOptions } from '../study-comic/router.js';
+import { createStudyEducationRouter } from '../study-comic/educationRouter.js';
+import { createComicSource } from '../study-comic/source.js';
+
 export interface PdfitServerRouterMount {
   path: string;
   router: Router;
@@ -128,6 +133,7 @@ export function createPdfitCommonRouterAssembly(options: {
   bookBot?: BookBotOptions;
   pageTranslation?: PageTranslationOptions;
   pageSpeech?: PageSpeechOptions;
+  studyComic?: StudyComicOptions;
 }): PdfitCommonRouterAssembly {
   const filesystem = createFilesystemService(options.booksRoot, options.booksRootName);
   filesystem.ensureBooksRoot();
@@ -307,6 +313,10 @@ export function createPdfitCommonRouterAssembly(options: {
         hasFile: async (folder, filename) => (await options.metadataStore.listBooksByFolder(folder)).some((book) => book.filename === filename),
       }) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
+      ...(options.studyComic ? [{ path: STUDY_EDUCATION_PATH, router: createStudyEducationRouter(options.studyComic.education) }] : []),
+      ...(ocr && pageEdits && options.studyComic && options.metadataStore.getBookOutline
+        ? [{ path: STUDY_COMIC_PATH, router: createStudyComicRouter(options.studyComic,
+          createComicSource(ocr, pageEdits, options.metadataStore.getBookOutline.bind(options.metadataStore))) }] : []),
       ...(ocr && options.pageSpeech ? [{ path: PAGE_SPEECH_PATH, router: createPageSpeechRouter(ocr, { ...options.pageSpeech, audioCache: speechAudio }, pageEdits) }] : []),
       ...(translation && translationStore && translationOptions && ocr ? [{ path: PAGE_TRANSLATION_PATH,
         router: createPageTranslationRouter(translationStore, ocr, translationOptions, pageEdits, translation) }] : []),

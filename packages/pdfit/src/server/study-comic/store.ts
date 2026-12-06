@@ -1,0 +1,53 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
+import type { ComicBook, ComicRecord, ComicStoryboard } from '../../common/protocol/study-comic/index.js';
+
+type Stored = ComicRecord & { source: string; publishedSource: string | null };
+type Publication = { storyboard: ComicStoryboard; images: Buffer[] };
+
+export function createStudyComicStore(db: Pool) {
+  const key = (book: ComicBook) => [book.folder, book.filename, book.key] as const;
+  return {
+    async ensureSchema() {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS study_comics (
+          folder TEXT NOT NULL, filename TEXT NOT NULL, section_key TEXT NOT NULL,
+          source TEXT NOT NULL, revision UUID NOT NULL, draft JSONB NOT NULL,
+          published JSONB, published_source TEXT, images BYTEA[],
+          PRIMARY KEY (folder, filename, section_key),
+          FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
+        )`);
+    },
+    async get(book: ComicBook): Promise<Stored | null> {
+      const { rows } = await db.query<Stored>(`SELECT revision, source, draft, published, published_source AS "publishedSource"
+        FROM study_comics WHERE (folder, filename, section_key) = ($1, $2, $3)`, [...key(book)]);
+      return rows[0] ?? null;
+    },
+    async save(book: ComicBook, previous: string | null, source: string, draft: ComicStoryboard, publication?: Publication) {
+      const revision = randomUUID();
+      const values = [...key(book), revision, source, JSON.stringify(draft)];
+      const result = previous
+        ? await db.query(`UPDATE study_comics SET revision = $4, source = $5, draft = $6,
+            published = COALESCE($8::jsonb, published), images = COALESCE($9::bytea[], images),
+            published_source = CASE WHEN $8::jsonb IS NULL THEN published_source ELSE $5 END
+            WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $7)`,
+          [...values, previous, publication && JSON.stringify(publication.storyboard), publication?.images])
+        : await db.query(`INSERT INTO study_comics (folder, filename, section_key, revision, source, draft, published, images, published_source)
+            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $5 END) ON CONFLICT DO NOTHING`,
+          [...values, publication && JSON.stringify(publication.storyboard), publication?.images]);
+      return result.rowCount === 1 ? revision : null;
+    },
+    async image(book: ComicBook, revision: string, panel: number): Promise<Buffer | null> {
+      const { rows } = await db.query<{ image: Buffer | null }>(`SELECT images[$5] AS image FROM study_comics
+        WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $4)`, [...key(book), revision, panel + 1]);
+      return rows[0]?.image ?? null;
+    },
+    async remove(book: ComicBook, revision: string) {
+      const result = await db.query(`DELETE FROM study_comics WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $4)`,
+        [...key(book), revision]);
+      return result.rowCount === 1;
+    },
+  };
+}
+
+export type StudyComicStore = ReturnType<typeof createStudyComicStore>;

@@ -96,6 +96,7 @@ type Props = {
   onBookmarkRefresh?: () => void | Promise<unknown>;
   /** Stored table of contents for this book. Without it the outline is read from the PDF each time and not stored. */
   outlineStorage?: PdfOutlineStorage | null;
+  comicBook?: { folder: string; filename: string };
   outlineLookup?: BookstoreOutlineLookup;
 };
 
@@ -167,6 +168,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   onBookmarkDeleted,
   onBookmarkRefresh,
   outlineStorage,
+  comicBook,
   outlineLookup,
 }: Props) {
   const { t, ui } = usePdfitI18n();
@@ -610,7 +612,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         {!uiHidden && annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} armed={clipArmed} onClose={annotation.closeClipPanel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
         {floatingPanel?.(goToPage, state.pageCount, currentPage)}
         <PdfOutlineDialog id={outlineId} bookKey={url} open={outlineOpen} readOutline={readOutline}
-          storage={outlineStorage} pageCount={state.pageCount} currentPage={currentPage}
+          storage={outlineStorage} comicBook={comicBook} pageCount={state.pageCount} currentPage={currentPage}
           onSelectPage={goToPage} onClose={closeOutline} />
       </Box>
       {(bookmark.captureBusy || bookmark.captureNotice) && <Box role={bookmark.captureNotice?.error ? 'alert' : 'status'} sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: 20, px: 1.5, py: 0.75, borderRadius: 1, bgcolor: bookmark.captureNotice?.error ? 'rgba(127,29,29,.95)' : bookmark.captureNotice ? 'rgba(20,83,45,.95)' : 'rgba(30,30,30,.9)', color: 'grey.100', fontSize: 12 }}>{bookmark.captureNotice?.message ?? ui("북마크를 저장하는 중입니다…")}</Box>}

@@ -1,0 +1,93 @@
+import type { BookOutlineEntry } from '../outlines/index.js';
+
+export const STUDY_COMIC_PATH = '/api/study-comics';
+export const STUDY_EDUCATION_PATH = '/api/study-education';
+export const STUDY_EDUCATION_PHOTO_BYTES = 5 * 1024 * 1024;
+export const STUDY_EDUCATION_BACKGROUND_LIMIT = 6000;
+export const STUDY_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+export type EducationCharacterInput = { name: string; persona: string; appearance: string; importance: number };
+export type EducationCharacter = EducationCharacterInput & { id: string; photos: string[] };
+export type EducationSettings = { background: string; characters: EducationCharacter[] };
+export type ComicCharacter = { id: string; name: string; persona: string; appearance: string };
+export const MAX_COMIC_PAGES = 16;
+export const MIN_COMIC_PANELS = 3;
+export const MAX_COMIC_PANELS = 6;
+
+export type ComicSection = { key: string; title: string; first: number; last: number; nextTitle?: string };
+export type ComicBook = { folder: string; filename: string; key: string };
+export type ComicPanel = {
+  scene: string;
+  lesson: string;
+  page: number;
+  cast: string[];
+  dialogue: Array<{ speaker: string; text: string }>;
+};
+export type ComicScript = { title: string; panels: ComicPanel[] };
+export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string };
+export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'busy' | 'changed' | 'script' | 'image' | 'failed';
+export type ComicRecord = {
+  revision: string;
+  draft: ComicStoryboard;
+  published: ComicStoryboard | null;
+};
+export type ComicProgress = { stage: 'script' } | { stage: 'images'; done: number; total: number };
+export type ComicStatus = {
+  section: ComicSection;
+  record: ComicRecord | null;
+  progress: ComicProgress | null;
+  error: ComicError | null;
+  stale: boolean;
+};
+export type ComicAction = { mode: 'initial' | 'rewrite' | 'render' | 'save'; revision: string | null; storyboard?: ComicScript };
+
+export function comicSection(entries: readonly BookOutlineEntry[], index: number, pageCount: number): ComicSection | null {
+  const entry = entries[index];
+  const next = entries[index + 1];
+  if (!entry || !entry.title.trim() || entry.page === null || entry.page < 1 || entry.page > pageCount ||
+      (next && (next.depth > entry.depth || next.page === null || next.page <= entry.page || next.page > pageCount))) return null;
+  const last = next ? next.page! - 1 : pageCount;
+  return { key: entry.key, title: entry.title, first: entry.page, last,
+    ...(next ? { nextTitle: next.title } : {}) };
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function word(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= limit && !value.includes('\0');
+}
+
+export function parseEducationCharacter(value: unknown): EducationCharacterInput | null {
+  const raw = record(value);
+  if (!raw || !word(raw.name, 120) || !word(raw.persona, 2400) || typeof raw.appearance !== 'string' ||
+      raw.appearance.length > 1200 || raw.appearance.includes('\0') || typeof raw.importance !== 'number' ||
+      !Number.isSafeInteger(raw.importance)) return null;
+  return { name: raw.name.trim(), persona: raw.persona.trim(), appearance: raw.appearance.trim(), importance: raw.importance };
+}
+
+export function parseComicStoryboard(value: unknown, section: ComicSection, characters: readonly ComicCharacter[]): ComicScript | null {
+  const validIds = new Set(characters.map(({ id }) => id));
+  const raw = record(value);
+  if (!raw || !word(raw.title, 200) || !Array.isArray(raw.panels) ||
+      raw.panels.length < MIN_COMIC_PANELS || raw.panels.length > MAX_COMIC_PANELS) return null;
+  const panels: ComicPanel[] = [];
+  for (const item of raw.panels) {
+    const panel = record(item);
+    if (!panel || !word(panel.scene, 800) || !word(panel.lesson, 300) ||
+        typeof panel.page !== 'number' || !Number.isInteger(panel.page) || panel.page < section.first || panel.page > section.last ||
+        !Array.isArray(panel.cast) || panel.cast.length > 5 || new Set(panel.cast).size !== panel.cast.length ||
+        !panel.cast.every((id) => typeof id === 'string' && validIds.has(id)) ||
+        !Array.isArray(panel.dialogue) || panel.dialogue.length < 1 || panel.dialogue.length > 4) return null;
+    const dialogue: ComicPanel['dialogue'] = [];
+    for (const line of panel.dialogue) {
+      const bubble = record(line);
+      if (!bubble || !word(bubble.text, 300) ||
+          (typeof bubble.speaker !== 'string' || (bubble.speaker !== 'narrator' && !panel.cast.includes(bubble.speaker)))) return null;
+      dialogue.push({ speaker: bubble.speaker, text: bubble.text.trim() });
+    }
+    panels.push({ scene: panel.scene.trim(), lesson: panel.lesson.trim(), page: panel.page, cast: panel.cast, dialogue });
+  }
+  return { title: raw.title.trim(), panels };
+}

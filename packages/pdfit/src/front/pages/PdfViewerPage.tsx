@@ -90,7 +90,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const { t, ui } = usePdfitI18n();
   const [fullscreen, setFullscreen] = useState(false);
   const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
-  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled } = usePdfitFrontConfig();
+  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled, studyComicEnabled } = usePdfitFrontConfig();
   const [resolvedDriveFileId, setResolvedDriveFileId] = useState<string | null>(requestedDriveFileId);
   const driveFileId = requestedDriveFileId ?? resolvedDriveFileId;
   const pendingUpload = isPendingUploadDriveFileId(driveFileId);
@@ -647,6 +647,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             onBookmarkUpdated={handleBookmarkUpdated}
             onBookmarkDeleted={handleBookmarkDeleted}
             outlineStorage={outlineStorage}
+            comicBook={localOcr && studyComicEnabled ? { folder: folderName, filename: fileName } : undefined}
             outlineLookup={sample ? undefined : outlineLookup}
             documentActions={documentActions}
             pageOcrAction={localOcr ? pageOcrAction : undefined}
