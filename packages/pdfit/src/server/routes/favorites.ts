@@ -1,5 +1,13 @@
 import type { EventEmitter } from 'node:events';
 import { Router, type Request, type Response } from 'express';
+import {
+  FAVORITES_BOOKS_ROUTE,
+  FAVORITE_BOOK_ROUTE,
+  type FavoriteBookKey,
+  type FavoriteBookRecord,
+  type FavoriteErrorResponse,
+  type FavoriteMutationResponse,
+} from '../../common/protocol/favorites/index.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
 
 /**
@@ -10,25 +18,25 @@ import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStor
 export function createFavoritesRouter(metadataStoreResolver: MetadataStoreResolver, bus?: EventEmitter): Router {
   const router = Router();
 
-  const unavailable = (res: Response) => res.status(501).json({ error: 'Favorites are not available for this library.' });
+  const unavailable = (res: Response) => res.status(501).json({ error: 'Favorites are not available for this library.' } satisfies FavoriteErrorResponse);
 
   router.get('/', async (req: Request, res: Response) => {
     try {
       const store = await resolveMetadataStore(metadataStoreResolver, req);
       if (!store.listFavoriteKeys) { unavailable(res); return; }
-      res.json(await store.listFavoriteKeys());
+      res.json(await store.listFavoriteKeys() satisfies FavoriteBookKey[]);
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      res.status(500).json({ error: String(error) } satisfies FavoriteErrorResponse);
     }
   });
 
-  router.get('/books', async (req: Request, res: Response) => {
+  router.get(FAVORITES_BOOKS_ROUTE, async (req: Request, res: Response) => {
     try {
       const store = await resolveMetadataStore(metadataStoreResolver, req);
       if (!store.listFavoriteBooks) { unavailable(res); return; }
-      res.json(await store.listFavoriteBooks());
+      res.json(await store.listFavoriteBooks() satisfies FavoriteBookRecord[]);
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      res.status(500).json({ error: String(error) } satisfies FavoriteErrorResponse);
     }
   });
 
@@ -39,14 +47,14 @@ export function createFavoritesRouter(metadataStoreResolver: MetadataStoreResolv
       const { folder, filename } = req.params;
       const value = await store.setFavorite(folder, filename, favorite);
       bus?.emit('change', 'favorites-changed');
-      res.json({ ok: true, favorite: value });
+      res.json({ ok: true, favorite: value } satisfies FavoriteMutationResponse);
     } catch (error) {
-      res.status(500).json({ error: String(error) });
+      res.status(500).json({ error: String(error) } satisfies FavoriteErrorResponse);
     }
   };
 
-  router.put('/:folder/:filename', toggle(true));
-  router.delete('/:folder/:filename', toggle(false));
+  router.put(FAVORITE_BOOK_ROUTE, toggle(true));
+  router.delete(FAVORITE_BOOK_ROUTE, toggle(false));
 
   return router;
 }

@@ -4,6 +4,7 @@ import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import pg from 'pg';
+import { FAVORITES_API_PATH, favoriteBookApiPath } from '../dist/common/protocol/favorites/index.js';
 import { createFavoritesRouter } from '../dist/server/routes/favorites.js';
 import { PostgresMetadataStore } from '../dist/server/postgres/index.js';
 
@@ -17,31 +18,49 @@ async function withServer(store, bus, run) {
 
 test('favorites routes read and write the store and announce a change', async () => {
   const calls = [];
+  const book = {
+    folder: 'A', filename: 'x.pdf', size: 1, modified_at: '', tags: ['t'], clipCount: 3, clipCountRevision: 8,
+  };
   const store = {
     listFavoriteKeys: async () => [{ folder: 'A', filename: 'x.pdf' }],
-    listFavoriteBooks: async () => [{ folder: 'A', filename: 'x.pdf', size: 1, modified_at: '', tags: ['t'] }],
+    listFavoriteBooks: async () => [book],
     setFavorite: async (folder, filename, favorite) => { calls.push([folder, filename, favorite]); return favorite; },
   };
   const bus = new EventEmitter();
   const events = [];
   bus.on('change', (event) => events.push(event));
   await withServer(store, bus, async (base) => {
-    assert.deepEqual(await (await fetch(base)).json(), [{ folder: 'A', filename: 'x.pdf' }]);
-    assert.equal((await (await fetch(`${base}/books`)).json())[0].tags[0], 't');
-    // 한글·공백이 든 이름도 인코딩된 그대로 왕복한다.
-    const name = encodeURIComponent('책 제목.pdf');
-    assert.deepEqual(await (await fetch(`${base}/${encodeURIComponent('이북')}/${name}`, { method: 'PUT' })).json(), { ok: true, favorite: true });
-    assert.deepEqual(await (await fetch(`${base}/${encodeURIComponent('이북')}/${name}`, { method: 'DELETE' })).json(), { ok: true, favorite: false });
+    assert.equal(FAVORITES_API_PATH, '/api/favorites');
+    const keys = await fetch(base);
+    assert.equal(keys.status, 200);
+    assert.deepEqual(await keys.json(), [{ folder: 'A', filename: 'x.pdf' }]);
+    const books = await fetch(`${base}/books`);
+    assert.equal(books.status, 200);
+    assert.deepEqual(await books.json(), [book]);
+
+    const encodedFolder = '%EC%9D%B4%EB%B6%81%2F%ED%95%98%EC%9C%84';
+    const encodedFilename = '%EC%B1%85%20%EC%A0%9C%EB%AA%A9.pdf';
+    const bookPath = favoriteBookApiPath('이북/하위', '책 제목.pdf');
+    assert.equal(bookPath, `/api/favorites/${encodedFolder}/${encodedFilename}`);
+    const url = new URL(bookPath, base);
+    const put = await fetch(url, { method: 'PUT' });
+    assert.equal(put.status, 200);
+    assert.deepEqual(await put.json(), { ok: true, favorite: true });
+    const remove = await fetch(url, { method: 'DELETE' });
+    assert.equal(remove.status, 200);
+    assert.deepEqual(await remove.json(), { ok: true, favorite: false });
   });
-  assert.deepEqual(calls, [['이북', '책 제목.pdf', true], ['이북', '책 제목.pdf', false]]);
+  assert.deepEqual(calls, [['이북/하위', '책 제목.pdf', true], ['이북/하위', '책 제목.pdf', false]]);
   assert.deepEqual(events, ['favorites-changed', 'favorites-changed']);
 });
 
 test('favorites routes report 501 for stores without favorites', async () => {
   await withServer({}, undefined, async (base) => {
-    assert.equal((await fetch(base)).status, 501);
-    assert.equal((await fetch(`${base}/books`)).status, 501);
-    assert.equal((await fetch(`${base}/A/x.pdf`, { method: 'PUT' })).status, 501);
+    for (const [path, method] of [['', 'GET'], ['/books', 'GET'], ['/A/x.pdf', 'PUT'], ['/A/x.pdf', 'DELETE']]) {
+      const response = await fetch(base + path, { method });
+      assert.equal(response.status, 501);
+      assert.deepEqual(await response.json(), { error: 'Favorites are not available for this library.' });
+    }
   });
 });
 
