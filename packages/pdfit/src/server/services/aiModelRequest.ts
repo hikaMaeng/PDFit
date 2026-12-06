@@ -51,6 +51,7 @@ type ModelOptions = {
   headers?: Record<string, string>;
   signal?: AbortSignal;
   queueSignal?: AbortSignal;
+  allowEmptyContent?: boolean;
   concurrency?: number;
   priority?: number;
   timeoutMs?: number | (() => number);
@@ -136,7 +137,7 @@ async function queueCompletion<T>(endpoint: string, options: ModelOptions,
 }
 
 async function readAiCompletion(endpoint: string, payload: object, {
-  headers: configuredHeaders, signal, request = fetch, onDelta, onHttpStatus, onReasoning, onReasoningDelta, onToolCallDelta,
+  headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onDelta, onHttpStatus, onReasoning, onReasoningDelta, onToolCallDelta,
 }: ModelOptions & { signal: AbortSignal }, allowToolCalls: boolean): Promise<AiChatCompletion> {
   let content = '';
   let reasoningLength = 0;
@@ -223,8 +224,14 @@ async function readAiCompletion(endpoint: string, payload: object, {
       keepReasoning(choice.message);
       keep(choice.message.content);
       keepToolCalls(choice.message.tool_calls, false);
-      if (typeof choice.message.content !== 'string' && !calls.size) throw new Error('AI model returned no message');
       finishReason = choice.finish_reason ?? null;
+      if (typeof choice.message.content !== 'string' && !calls.size && !(allowEmptyContent && finishReason === 'stop' && choice.message.content == null)) {
+        throw new Error('AI model returned no message');
+      }
+    }
+    signal.throwIfAborted();
+    if (finishReason === 'length') {
+      throw new AiModelRequestError('output-limit', 'AI model did not finish normally (length).', { backend, httpStatus, code: 'OUTPUT_LIMIT' });
     }
     if (finishReason && finishReason !== 'stop' && !(allowToolCalls && finishReason === 'tool_calls' && calls.size)) {
       throw new Error(`AI model did not finish normally (${finishReason}).`);

@@ -1,6 +1,6 @@
 import { clearTimeout, setTimeout } from 'node:timers';
 
-type FailureKind = 'model-unavailable' | 'transient-transport' | 'request-invalid' | 'upstream-error';
+type FailureKind = 'model-unavailable' | 'transient-transport' | 'request-invalid' | 'upstream-error' | 'output-limit';
 
 interface FailureDetails {
   httpStatus?: number;

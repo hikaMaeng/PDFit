@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter, once } from 'node:events';
+import { createServer } from 'node:http';
 import { setImmediate as settle, setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import { PDFDocument, TextRenderingMode, setTextRenderingMode } from 'pdf-lib';
@@ -785,6 +786,115 @@ test('cancelling a document scan drops its delayed retry without blocking anothe
   await delay(1_050);
   assert.deepEqual(calls, ['first.pdf', 'other.pdf']);
   assert.equal(scan.get('A', 'first.pdf').processedPages, 0);
+});
+
+test('document OCR saves no-text pages, closes the model stream and never scans them again', { timeout: 8_000 }, async (t) => {
+  const { base, blankPdf } = await fixture();
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const emptyPdf = await PDFDocument.create();
+  emptyPdf.addPage();
+  const emptyPath = path.join(base, 'empty.pdf');
+  await fs.writeFile(emptyPath, await emptyPdf.save());
+  const disconnected = Promise.withResolvers();
+  const calls = [];
+  const model = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push(JSON.parse(Buffer.concat(chunks)));
+    res.on('close', disconnected.resolve);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (const content of ['[[PDFIT_', 'NO_BODY_TEXT]]']) {
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+    }
+  });
+  model.listen(0, '127.0.0.1');
+  t.after(() => { model.closeAllConnections(); model.close(); });
+  await once(model, 'listening');
+  const finished = new EventEmitter();
+  const indexed = [];
+  let service;
+  const scheduler = inlineScheduler(() => service);
+  service = createOcrService({
+    resolveSourcePath: async (_, name) => name === 'empty.pdf' ? emptyPath : blankPdf,
+    sourceStamps: async () => ({ cacheStamp: '1-1', stamp: '1-1' }),
+    submit: scheduler.submit,
+    resolveVisionServer: async () => ({ ...visionServer, baseUrl: `http://127.0.0.1:${model.address().port}` }),
+    cacheRoot: path.join(base, 'ocr'),
+    pageSearchIndex: { listPages: async () => [], save: async (...entry) => indexed.push(entry) },
+    log(line) {
+      const event = JSON.parse(line.slice(5));
+      if (event.event === 'job.finished') finished.emit(event.jobId, event);
+    },
+  });
+  for (const name of ['empty.pdf', 'patterned.pdf', 'patterned.pdf']) {
+    const job = service.scan.start('A', name, 1);
+    const [result] = await once(finished, job.id);
+    assert.equal(result.status, 'completed');
+    assert.equal(result.processedPages, 1);
+    const saved = await service.getCachedPage('A', name, 0);
+    assert.equal(saved.source, 'blank');
+    assert.equal(saved.text, '');
+  }
+  await disconnected.promise;
+  assert.equal(calls.length, 1, 'a PDF with no drawing operators and a previously confirmed blank page need no model');
+  assert.match(calls[0].messages[0].content[0].text, /watermarks/);
+  assert.equal(calls[0].max_tokens, 8192);
+  assert.deepEqual(indexed, []);
+  assert.equal((await service.recognizePage('A', 'patterned.pdf', 0, undefined, undefined, 'empty')).source, 'blank');
+  assert.equal(calls.length, 1);
+});
+
+test('cancelling a document scan disconnects a running inference and releases its slot', { timeout: 8_000 }, async (t) => {
+  const { base, blankPdf } = await fixture();
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const disconnected = Promise.withResolvers();
+  let calls = 0;
+  const model = createServer((req, res) => {
+    req.resume();
+    calls += 1;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (calls === 1) {
+      res.on('close', disconnected.resolve);
+      res.write('data: {"choices":[{"delta":{"reasoning_content":"Still working."}}]}\n\n');
+    } else {
+      res.end('data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n');
+    }
+  });
+  model.listen(0, '127.0.0.1');
+  t.after(() => { model.closeAllConnections(); model.close(); });
+  await once(model, 'listening');
+  const events = [];
+  const log = new EventEmitter();
+  let service;
+  const scheduler = inlineScheduler(() => service);
+  service = createOcrService({
+    resolveSourcePath: async () => blankPdf,
+    sourceStamps: async () => ({ cacheStamp: '1-1', stamp: '1-1' }),
+    submit: scheduler.submit,
+    resolveVisionServer: async () => ({ ...visionServer, baseUrl: `http://127.0.0.1:${model.address().port}`, timeoutMs: 60_000 }),
+    cacheRoot: path.join(base, 'ocr'),
+    pageSearchIndex: { listPages: async () => [], save: async () => assert.fail('aborted and truncated results must not be indexed') },
+    log(line) {
+      const event = JSON.parse(line.slice(5));
+      events.push(event);
+      log.emit(`${event.jobId}:${event.phase ?? event.event}`, event);
+    },
+  });
+  const first = service.scan.start('A', 'first.pdf', 1);
+  await once(log, `${first.id}:vision-response`);
+  const second = service.scan.start('A', 'second.pdf', 1);
+  const firstFinished = once(log, `${first.id}:job.finished`);
+  const secondFinished = once(log, `${second.id}:job.finished`);
+  service.scan.cancel('A', 'first.pdf', first.id);
+  const [[result]] = await Promise.all([firstFinished, disconnected.promise]);
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.processedPages, 0);
+  assert.equal(await service.getCachedPage('A', 'first.pdf', 0), null);
+  await secondFinished;
+  assert.equal(await service.getCachedPage('A', 'second.pdf', 0), null);
+  assert.equal(calls, 2);
+  assert.ok(events.some((event) => event.jobId === first.id && event.outcome === 'aborted'));
+  assert.ok(events.some((event) => event.jobId === second.id && event.failureKind === 'output-limit' && !event.retryScheduled));
 });
 
 test('a waited-for page task is part of every plan, so a periodic plan cannot drop it', async () => {

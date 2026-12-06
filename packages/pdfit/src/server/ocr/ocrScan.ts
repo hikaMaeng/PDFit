@@ -21,7 +21,7 @@ interface ScanOptions {
   assertCurrent(document: OcrDocument): Promise<void>;
   prepare(document: OcrDocument): Promise<number>;
   listIndexedPages(document: OcrDocument, pageIndex?: number): Promise<number[]>;
-  recognizePage(document: OcrDocument, pageIndex: number, trace: OcrScanTrace, queueSignal: AbortSignal): Promise<void>;
+  recognizePage(document: OcrDocument, pageIndex: number, trace: OcrScanTrace, signal: AbortSignal): Promise<void>;
   concurrency(): Promise<number>;
   log(message: string): void;
 }
@@ -47,7 +47,7 @@ interface ScanState {
   retries: PageRetry[];
   retryTimer?: ReturnType<typeof setTimeout>;
   startedAt: number;
-  queuedPages: AbortController;
+  pageWork: AbortController;
   invalidated?: true;
 }
 
@@ -146,7 +146,7 @@ export function createOcrScan(options: ScanOptions) {
     state.retries.length = 0;
     clearTimeout(state.retryTimer);
     state.retryTimer = undefined;
-    state.queuedPages.abort();
+    state.pageWork.abort();
   }
 
   function recordFailure(state: ScanState, page: number, phase: string, phaseMs: number, error: unknown, attempt?: number) {
@@ -165,7 +165,7 @@ export function createOcrScan(options: ScanOptions) {
       stopDispatch(state);
     } else if (job.status === 'running' && !jobFatal && attempt !== undefined) {
       retryExhausted = attempt >= PAGE_ATTEMPT_LIMIT;
-      if (!retryExhausted && diagnostics.failureKind !== 'request-invalid') {
+      if (!retryExhausted && diagnostics.failureKind !== 'request-invalid' && diagnostics.failureKind !== 'output-limit') {
         const backOff = diagnostics.failureKind === 'model-unavailable' || diagnostics.failureKind === 'transient-transport';
         retryDelayMs = backOff ? PAGE_RETRY_DELAY_MS * 2 ** (attempt - 1) : PAGE_RETRY_DELAY_MS;
         state.retries.push({ page, attempt: attempt + 1, readyAt: performance.now() + retryDelayMs });
@@ -197,11 +197,14 @@ export function createOcrScan(options: ScanOptions) {
       trace('index-lookup');
       const indexed = await options.listIndexedPages(document, page - 1);
       if (job.status !== 'running') return;
-      if (!indexed.length) await options.recognizePage(document, page - 1, trace, state.queuedPages.signal);
+      if (!indexed.length) await options.recognizePage(document, page - 1, trace, state.pageWork.signal);
       job.processedPages += 1;
       outcome = indexed.length ? 'already-indexed' : 'processed';
     } catch (error) {
-      if (error === state.queuedPages.signal.reason && state.queuedPages.signal.aborted) return;
+      if (error === state.pageWork.signal.reason && state.pageWork.signal.aborted) {
+        outcome = 'aborted';
+        return;
+      }
       const retryScheduled = recordFailure(state, page, phase, Math.round(performance.now() - phaseStarted), error, attempt);
       outcome = retryScheduled ? 'retry-queued' : 'failed';
     } finally {
@@ -300,7 +303,7 @@ export function createOcrScan(options: ScanOptions) {
         id: id ?? randomUUID(), status: 'running', startPage, ...(endPage !== undefined && { endPage }),
         pageCount: null, activePages: [], modelPages: {}, processedPages: 0,
       };
-      const state: ScanState = { key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [], startedAt: performance.now(), queuedPages: new AbortController() };
+      const state: ScanState = { key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [], startedAt: performance.now(), pageWork: new AbortController() };
       recent.delete(key);
       running.set(key, state);
       log('job.started', state, { folder, filename, startPage, phase: 'resolve-document' });

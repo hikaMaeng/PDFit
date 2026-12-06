@@ -29,7 +29,7 @@ export interface PageTextTaskPayload {
   rect?: PageTextRect;
   normalizedRect?: PageTextRect;
   /** Render the area when it has no trusted text: target width in pixels (at most 4x the PDF size). */
-  render?: { width: number; quality: number; fullPageImage?: true };
+  render?: { width: number; quality: number; fullPageImage?: true; skipEmptyPage?: true };
 }
 
 export interface PageTextTaskResult {
@@ -46,6 +46,8 @@ export interface PageTextTaskResult {
   garble: GarbleSignals;
   /** A hidden layer whose text fails the quality check: prefer the vision model. */
   untrusted: boolean;
+  /** The whole page has neither extracted text nor drawing operators. */
+  emptyPage?: true;
   /** Present when `render` was requested and the area had no text or untrusted text. */
   image?: { jpegBase64: string; width: number; height: number };
 }
@@ -210,6 +212,9 @@ export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
       }
       const untrusted = isUntrustedTextLayer(textLayer, text);
       const result: PageTextTaskResult = { text, itemCount, matchedItems: positioned.length, pageCount: document.numPages, pageWidth: viewport.width, pageHeight: viewport.height, textLayer, garble: garbleSignals(text), untrusted };
+      if (!hasText && !rect && payload.render?.skipEmptyPage && !(await page.getOperatorList()).fnArray.length) {
+        return { ...result, emptyPage: true };
+      }
       if (payload.render && (!hasText || untrusted || payload.render.fullPageImage)) {
         const area = rect ?? { x: 0, y: 0, width: viewport.width, height: viewport.height };
         // At most 4x the PDF size: a small clip still reaches a readable resolution.
