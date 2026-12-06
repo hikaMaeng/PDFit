@@ -5,6 +5,8 @@
       "dependsOn": ["^build"],
       "inputs": [
         "src/**",
+        "scripts/**",
+        "$TURBO_ROOT$/scripts/sync-shared-runtime.mjs",
         "assets/**",
         "public/**",
         "docs/**",
@@ -36,6 +38,7 @@
       "inputs": [
         "src/server/**",
         "src/shared/**",
+        "scripts/**",
         "package.json",
         "tsconfig.server.json",
         "tsconfig.json"

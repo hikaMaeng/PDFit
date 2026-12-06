@@ -74,9 +74,9 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.front.json && node scripts/copy-assets.mjs",
+    "build": "node scripts/clean-server-dist.mjs && tsc -p tsconfig.json && tsc -p tsconfig.front.json && node scripts/copy-assets.mjs",
     "build:front": "tsc -p tsconfig.front.json && node scripts/copy-assets.mjs",
-    "build:server": "tsc -p tsconfig.json",
+    "build:server": "node scripts/clean-server-dist.mjs && tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "deploy": "npm run build"
   },
   "dependencies": {
