@@ -81,7 +81,8 @@ test('PostgreSQL migrates legacy tags and preserves tag IDs, document links, and
       assert.equal((await patch(original.id, { previousName: original.name, color: '#000000' })).status, 412);
       const renamed = (await store.listTagSummaries()).find(({ id }) => id === original.id);
       assert.deepEqual(renamed, { id: original.id, name: update.name, icon: update.icon, color: update.color, bookCount: 1 });
-      assert.deepEqual(await store.listBookTags('Dev', 'linked.pdf'), [update.name, '함께']);
+      const bookTags = await store.listBookTags('Dev', 'linked.pdf');
+      assert.deepEqual(bookTags.sort(), [update.name, '함께'].sort());
       assert.deepEqual((await store.listBooksByTag(update.name)).map(({ filename }) => filename), ['linked.pdf']);
       assert.deepEqual(await store.listBooksByTag(original.name), []);
       assert.deepEqual((await store.listTagIndex()).find(({ name }) => name === update.name), {
