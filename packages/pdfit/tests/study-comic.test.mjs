@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { once } from 'node:events';
+import express from 'express';
 import sharp from 'sharp';
 import { comicSection, parseComicStoryboard, parseEducationCharacter } from '../dist/common/protocol/study-comic/index.js';
 import { createComicSource } from '../dist/server/study-comic/source.js';
+import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
 import { generateComicImage, generateComicStoryboard } from '../dist/server/study-comic/generate.js';
 import { DEFAULT_EDUCATION_BACKGROUND, DEFAULT_EDUCATION_CHARACTERS } from '../dist/server/study-comic/personas.js';
 
@@ -67,6 +70,45 @@ describe('study comic', () => {
     const draft = await generateComicStoryboard(request, { baseUrl: 'http://example.test/v1', model: 'text' }, section,
       [{ page: 2, text: 'A burger costs two dollars.' }], 'ko', settings);
     assert.equal(draft.characters[0].name, '아스나');
+  });
+
+  it('accepts separate profile photo uploads and rejects unsupported bytes in an isolated router', async () => {
+    const profile = '51ba2340-9cf2-420a-bb1c-7ee8ccafc001';
+    const saved = new Map();
+    const app = express();
+    app.use(express.json());
+    app.use(createStudyEducationRouter({
+      addPhoto: async (character, bytes) => {
+        assert.equal(character, profile);
+        const id = `51ba2340-9cf2-420a-bb1c-7ee8ccafc00${2 + saved.size}`;
+        saved.set(id, bytes);
+        return id;
+      },
+      photo: async (character, id) => character === profile ? saved.get(id) : null,
+    }));
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const path = `http://127.0.0.1:${server.address().port}/characters/${profile}/photos`;
+      const opts = { method: 'POST', headers: { 'Content-Type': 'image/png' } };
+      const bad = await fetch(path, { ...opts, body: 'invalid' });
+      assert.equal(bad.status, 415);
+      await bad.body?.cancel();
+      for (const background of ['green', 'blue']) {
+        const png = await sharp({ create: { width: 8, height: 8, channels: 3, background } }).png().toBuffer();
+        const uploaded = await fetch(path, { ...opts, body: png });
+        assert.equal(uploaded.status, 201);
+        const { id } = await uploaded.json();
+        const recovered = await fetch(`${path}/${id}`);
+        assert.equal(recovered.headers.get('content-type'), 'image/png');
+        const bytes = Buffer.from(await recovered.arrayBuffer());
+        assert.equal((await sharp(bytes).metadata()).width, 8);
+      }
+      assert.equal(saved.size, 2);
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
   });
 
   it('sends the ApiBond alias in the body, uses matching appearance and decodes bytes', async () => {

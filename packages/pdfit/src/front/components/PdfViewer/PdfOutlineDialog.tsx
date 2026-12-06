@@ -62,7 +62,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const comic = getStudyComicModel(model);
   const comicSections = useMemo(() => {
     const sections = new Map<string, ComicSection>();
-    if (!comicBook || mode !== 'view' || result?.status !== 'ok' || !(result.source === 'stored' || result.saved)) return sections;
+    if (!comicBook || (mode !== 'view' && mode !== 'edit') || result?.status !== 'ok' || !(result.source === 'stored' || result.saved)) return sections;
     for (const [index, entry] of result.entries.entries()) {
       const section = comicSection(result.entries, index, pageCount);
       if (section) sections.set(entry.key, section);
@@ -199,9 +199,16 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
                 <TextField name={`level-${id}`} label={t(RSC.VIEWER_OUTLINE_ENTRY_LEVEL_LABEL)} type="number" size="small" required
                   defaultValue={(entry?.depth ?? 0) + 1} inputProps={{ min: 1, max: BOOK_OUTLINE_MAX_DEPTH, step: 1 }}
                   InputLabelProps={{ shrink: true }} />
-                <IconButton type="button" aria-label={t(RSC.VIEWER_OUTLINE_REMOVE_ENTRY_BUTTON, { number: index + 1 })} onClick={() => model.removeRow(index)}>
-                  <DeleteOutlineIcon fontSize="small" />
-                </IconButton>
+                <Box sx={{ display: 'flex', alignItems: 'center' }}>
+                  {entry && comicSections.has(entry.key) && <IconButton type="button" title={comicLabel}
+                    aria-label={t(comicKeys.openSection, { title: entry.title })}
+                    onClick={() => { const section = comicSections.get(entry.key); if (section) showComic(section); }}>
+                    <AutoStoriesOutlinedIcon fontSize="small" />
+                  </IconButton>}
+                  <IconButton type="button" aria-label={t(RSC.VIEWER_OUTLINE_REMOVE_ENTRY_BUTTON, { number: index + 1 })} onClick={() => model.removeRow(index)}>
+                    <DeleteOutlineIcon fontSize="small" />
+                  </IconButton>
+                </Box>
               </Box>
             ))}
             <Button type="button" disabled={changing || draft.length >= BOOK_OUTLINE_MAX_ENTRIES} onClick={model.addRow}>{t(RSC.VIEWER_OUTLINE_ADD_ENTRY_BUTTON)}</Button>
