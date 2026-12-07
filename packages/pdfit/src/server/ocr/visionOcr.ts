@@ -88,8 +88,6 @@ const PAGE_OCR_INSTRUCTION = [
   `If there is no readable page content, return exactly ${NO_PAGE_TEXT} and stop.`,
   'Otherwise return only the transcribed text, with line breaks. Do not explain your decision or repeat a line unless it occurs in the page content.',
 ].join(' ');
-const MAX_REASONING_CHARS = 24_000;
-const MAX_TEXT_CHARS = 48_000;
 const FIRST_TEXT_TIMEOUT_MS = 90_000;
 const MAX_OCR_TIME_MS = 5 * 60_000;
 
@@ -115,8 +113,6 @@ export async function recognizeImageText(
   const noText = Symbol('no-page-text');
   let firstTextTimer: ReturnType<typeof setTimeout> | undefined;
   let requestTimer: ReturnType<typeof setTimeout> | undefined;
-  let reasoningChars = 0;
-  let textChars = 0;
   let markerPrefix = pageOcr ? '' : undefined;
   const limitError = (message: string, code: string) => new AiModelRequestError('output-limit', message, { code });
   try {
@@ -150,15 +146,8 @@ export async function recognizeImageText(
           visionActive: active, visionPending: pending, visionLimit: limit });
       },
       onHttpStatus: (httpStatus, backend) => trace?.('vision-response', { httpStatus, backend }),
-      onReasoningDelta: (text) => {
-        reasoningChars += text.length;
-        if (reasoningChars > MAX_REASONING_CHARS) guard.abort(limitError('OCR reasoning exceeded the output limit.', 'OCR_REASONING_LIMIT'));
-        guard.signal.throwIfAborted();
-      },
       onDelta: (text) => {
         if (text.trim()) clearTimeout(firstTextTimer);
-        textChars += text.length;
-        if (textChars > MAX_TEXT_CHARS) guard.abort(limitError('OCR text exceeded the output limit.', 'OCR_TEXT_LIMIT'));
         if (markerPrefix !== undefined) {
           const prefix = (markerPrefix + text).trimStart();
           if (prefix.trimEnd() === NO_PAGE_TEXT || prefix.split(/\r?\n/, 1)[0].trimEnd() === NO_PAGE_TEXT) guard.abort(noText);

@@ -8,7 +8,6 @@ export { AiModelRequestError } from './aiModelFailure.js';
 
 export const AI_MODEL_REQUEST_TIMEOUT_MS = aiModelTimeoutMs();
 export const AI_MODEL_PRIORITY = { background: 0, interactive: 1, foreground: 2 } as const;
-const MAX_COMPLETION_LENGTH = 256 * 1024;
 const MAX_TOOL_CALL_LENGTH = 32 * 1024;
 const MAX_TOOL_CALLS = 16;
 const outputTokenPolicy = createRequire(import.meta.url)('./llm-output-token-parameters.json') as typeof OutputTokenParameterPolicy;
@@ -17,6 +16,7 @@ const exactOutputTokenKeys = new Set(outputTokenPolicy.exactNames);
 const providerOptions = new Set([
   'options', 'parameters', 'config', 'generationConfig', 'generation_config', 'inferenceConfig', 'inference_config',
   'textGenerationConfig', 'text_generation_config', 'extraBody', 'extra_body',
+  'reasoning', 'thinking', 'thinkingConfig', 'thinking_config',
 ]);
 
 function completionBody(payload: object): string {
@@ -162,7 +162,6 @@ async function readAiCompletion(endpoint: string, payload: object, {
   headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onDelta, onHttpStatus, onReasoning, onReasoningDelta, onToolCallDelta,
 }: ModelOptions & { signal: AbortSignal }, allowToolCalls: boolean): Promise<AiChatCompletion> {
   let content = '';
-  let reasoningLength = 0;
   let sawReasoning = false;
   let finishReason: string | null = null;
   const calls = new Map<number, AiChatToolCall>();
@@ -191,7 +190,6 @@ async function readAiCompletion(endpoint: string, payload: object, {
   const keep = (text: unknown) => {
     if (typeof text !== 'string') return;
     const clean = text.replaceAll('\0', '');
-    if (content.length + clean.length > MAX_COMPLETION_LENGTH) throw new Error('AI response exceeds the size limit');
     content += clean;
     if (clean) onDelta?.(clean);
   };
@@ -201,8 +199,6 @@ async function readAiCompletion(endpoint: string, payload: object, {
     if (!sawReasoning && !content) { sawReasoning = true; onReasoning?.(); }
     if (typeof text !== 'string' || !onReasoningDelta) return;
     const clean = text.replaceAll('\0', '');
-    reasoningLength += clean.length;
-    if (reasoningLength > MAX_COMPLETION_LENGTH) throw new Error('AI reasoning exceeds the size limit');
     if (clean) onReasoningDelta(clean);
   };
 

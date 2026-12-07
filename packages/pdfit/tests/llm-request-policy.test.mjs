@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { recognizeImageText } from '../dist/server/ocr/visionOcr.js';
 import { streamAiChatCompletion, streamAiCompletion } from '../dist/server/services/aiModelRequest.js';
 
 const url = 'http://example.test/v1/chat/completions';
@@ -16,6 +17,8 @@ test('model transport rejects output token parameters before sending the request
     { code: 'OUTPUT_TOKEN_PARAMETER' });
   await assert.rejects(streamAiCompletion(url, { options: { num_predict: 500 } }, { request }),
     { code: 'OUTPUT_TOKEN_PARAMETER' });
+  await assert.rejects(streamAiCompletion(url, { thinking: { budget_tokens: 500 } }, { request }),
+    { code: 'OUTPUT_TOKEN_PARAMETER' });
 });
 
 test('model transport treats tool schemas and quoted text as request data', async () => {
@@ -26,6 +29,21 @@ test('model transport treats tool schemas and quoted text as request data', asyn
     return Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'An output limit.' } }] });
   };
   assert.equal(await streamAiCompletion(url, { tools, messages }, { request }), 'An output limit.');
+});
+
+test('model transport and visual OCR read long answers and reasoning until completion', async () => {
+  const part = 'A'.repeat(64 * 1024);
+  const reasoning = 'R'.repeat(part.length);
+  const frame = (delta, finish_reason) => `data: ${JSON.stringify({ choices: [{ delta, finish_reason }] })}\n\n`;
+  const frames = Array(5).fill(frame({ reasoning_content: reasoning })).join('') +
+    Array(5).fill(frame({ content: part })).join('') + frame({ content: ' END' }, 'stop') + 'data: [DONE]\n\n';
+  const request = async () => new Response(frames, { headers: { 'Content-Type': 'text/event-stream' } });
+  let reasoningLength = 0;
+  const result = await streamAiCompletion(url, {}, { request, onReasoningDelta: text => { reasoningLength += text.length; } });
+  assert.equal(reasoningLength, reasoning.length * 5);
+  assert.equal(result, part.repeat(5) + ' END');
+  assert.equal(await recognizeImageText({ baseUrl: 'http://example.test/v1', model: 'test' },
+    { bytes: Buffer.from('image fixture'), type: 'image/png' }, request), result);
 });
 
 test('source verification rejects output token keys in all workspaces', async (t) => {
