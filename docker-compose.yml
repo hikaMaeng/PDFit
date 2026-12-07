@@ -130,6 +130,9 @@ services:
 networks:
   comic-art:
     internal: true
+    ipam:
+      config:
+        - subnet: ${PDFIT_COMIC_SUBNET:-}
   pdfit:
     name: pdfit
     internal: true
