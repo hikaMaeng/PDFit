@@ -1,4 +1,5 @@
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
+import { AiModelRequestError } from '../services/aiModelRequest.js';
 import type { ComicError, ComicJob } from '../../common/protocol/study-comic/index.js';
 import { generateComicImage } from './generate.js';
 import type { ComicQueue } from './jobs.js';
@@ -71,7 +72,19 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
                 await source.commit(task.book, expected, () => store.jobs.finishImage(client, task, stored.draft, image));
               }
             } catch (error) {
-              if (!controller.signal.aborted) await store.jobs.fail(client, task, comicErrorCode(error));
+              if (!controller.signal.aborted) {
+                const code = comicErrorCode(error);
+                if (error instanceof ComicFailure && code === 'script') {
+                  const { cause } = error;
+                  const failure = cause instanceof AiModelRequestError
+                    ? { reason: cause.code ?? cause.failureKind, backend: cause.backend, status: cause.httpStatus }
+                    : { reason: cause instanceof SyntaxError ? 'INVALID_JSON' :
+                      cause instanceof DOMException && cause.name === 'TimeoutError' ? 'TIMEOUT' :
+                      cause ? 'MODEL_REQUEST_FAILED' : 'INVALID_STAGE_OUTPUT' };
+                  console.warn('[study-comic] LLM stage failed', { task: task.id, stage: task.stage, ...failure });
+                }
+                await store.jobs.fail(client, task, code);
+              }
             } finally {
               controllers.delete(key);
             }

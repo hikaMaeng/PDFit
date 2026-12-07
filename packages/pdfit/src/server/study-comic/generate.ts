@@ -34,12 +34,14 @@ export async function requestComicJson(request: typeof fetch, endpoint: BookBotM
     const content = await streamAiCompletion(chatCompletionsUrl(endpoint.baseUrl), {
       model: endpoint.model,
       messages: [{ role: 'system', content: instruction }, { role: 'user', content: JSON.stringify(input) }],
+      // These aliases can use the entire completion budget for reasoning before emitting any JSON.
+      ...(/^qwen(?:4|36)-35b$/i.test(endpoint.model) ? { reasoning_effort: 'none' } : {}),
       max_tokens: 5000,
     }, { headers: endpoint.headers, timeoutMs: endpoint.timeoutMs, concurrency: endpoint.ocrConcurrency,
       priority: AI_MODEL_PRIORITY.interactive, request });
     return JSON.parse(content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, '')) as unknown;
-  } catch {
-    throw new ComicFailure('script');
+  } catch (cause) {
+    throw new ComicFailure('script', cause);
   }
 }
 
@@ -50,8 +52,8 @@ export async function generateComicStoryboard(request: typeof fetch, endpoint: B
 Adapt the supplied scenario and visual plan. Use 3–6 connected beats: establish the situation, show a misconception, demonstrate the source conditions, and apply the concept.
 Vary framing, camera placement and shot size with purpose. Preserve screen direction and contact with props. Each picture depicts one scene. Include any diagram plan's factual labels and values in the teaching text. Leave space for dialogue clear of faces and hands.
 ${POSE_PLANNING_INSTRUCTIONS}
-Return only valid JSON {"title":"...","panels":[{"page":1,"scene":"English framing and visual blocking with the characters named","cast":["c1","c2"],"lesson":"teaching point grounded in the cited PDF page","dialogue":[{"speaker":"c1","text":"line"}]}]}.
-Use physical PDF page numbers and 1–4 short dialogue lines per panel. Use character IDs or narrator for speakers. Use ${language} for title, lesson and dialogue. The image itself will be wordless.`,
+Return only valid JSON {"title":"...","panels":[{"page":${section.first},"scene":"English framing and visual blocking with the characters named","cast":["c1"],"lesson":"teaching point grounded in the cited PDF page","dialogue":[{"speaker":"c1","text":"line"}]}]}.
+Every page is a physical PDF page number from ${section.first} to ${section.last}. List up to 5 distinct character IDs in each cast. Use 1–4 short dialogue lines per panel. A speaker must appear in that panel's cast or be narrator. Use ${language} for title, lesson and dialogue. The image itself will be wordless.`,
   { ...stages, section: section.title, pages, characters, background: settings.background });
   const story = parseComicStoryboard(json, section, characters);
   if (!story) throw new ComicFailure('script');

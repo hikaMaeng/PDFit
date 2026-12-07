@@ -6,7 +6,7 @@ import type { OcrService } from '../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 
 export class ComicFailure extends Error {
-  constructor(readonly code: ComicError) { super(code); }
+  constructor(readonly code: ComicError, cause?: unknown) { super(code, { cause }); }
 }
 
 export type ReadOutline = (folder: string, filename: string) => Promise<BookOutlineEntry[] | null>;

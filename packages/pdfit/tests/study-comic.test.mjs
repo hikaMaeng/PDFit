@@ -7,6 +7,7 @@ import { comicSection, parseComicStoryboard, parseEducationCharacter } from '../
 import { createComicSource } from '../dist/server/study-comic/source.js';
 import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
 import { generateComicImage, generateComicStoryboard } from '../dist/server/study-comic/generate.js';
+import { generateComicStage } from '../dist/server/study-comic/pipeline.js';
 import { DEFAULT_EDUCATION_BACKGROUND, DEFAULT_EDUCATION_CHARACTERS } from '../dist/server/study-comic/personas.js';
 
 const entries = [
@@ -80,6 +81,8 @@ describe('study comic', () => {
     })) };
     const request = async (_url, { body }) => {
       assert.match(JSON.parse(body).messages[0].content, /Keep the positions of the two characters and their shared point of contact/);
+      assert.match(JSON.parse(body).messages[0].content, /"page":2/);
+      assert.equal(JSON.parse(body).reasoning_effort, undefined);
       const context = JSON.parse(JSON.parse(body).messages[1].content);
       assert.equal(context.characters[0].name, '아스나');
       assert.equal(context.characters[1].name, '키리토');
@@ -91,6 +94,28 @@ describe('study comic', () => {
     const draft = await generateComicStoryboard(request, { baseUrl: 'http://example.test/v1', model: 'text' }, section,
       [{ page: 2, text: 'A burger costs two dollars.' }], 'ko', settings);
     assert.equal(draft.characters[0].name, '아스나');
+  });
+
+  it('uses physical PDF page numbers and keeps every scenario scene within that section', async () => {
+    const selected = { ...section, first: 63, last: 64 };
+    const saved = { summary: { pages: [{ page: 63, text: 'A burger costs two dollars.' }], value: {} }, objectives: { items: [] } };
+    const settings = { background: '', characters: DEFAULT_EDUCATION_CHARACTERS };
+    async function run(model, lastPage) {
+      return generateComicStage(async (_url, { body }) => {
+        const payload = JSON.parse(body);
+        const instruction = payload.messages[0].content;
+        assert.match(instruction, /physical PDF page number from 63 to 64/);
+        assert.match(instruction, /"page":63/);
+        assert.match(instruction, /1–6 short dialogue lines/);
+        assert.equal(payload.reasoning_effort, 'none');
+        const scene = { action: 'Compare the tickets.', page: 63, dialogue: panel.dialogue };
+        const content = JSON.stringify({ scenes: [scene, { ...scene, page: lastPage }] });
+        return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
+      }, { baseUrl: 'http://example.test/v1', model }, 'scenario', selected, 'ko', settings, saved);
+    }
+    assert.deepEqual((await run('qwen36-35b', 64)).scenes.map(({ page }) => page), [63, 64]);
+    assert.deepEqual((await run('qwen4-35b', 64)).scenes.map(({ page }) => page), [63, 64]);
+    await assert.rejects(() => run('qwen4-35b', 1), { code: 'script' });
   });
 
   it('accepts separate profile photo uploads and rejects unsupported bytes in an isolated router', async () => {
