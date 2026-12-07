@@ -36,7 +36,6 @@ export async function requestComicJson(request: typeof fetch, endpoint: BookBotM
       messages: [{ role: 'system', content: instruction }, { role: 'user', content: JSON.stringify(input) }],
       // These aliases can use the entire completion budget for reasoning before emitting any JSON.
       ...(/^qwen(?:4|36)-35b$/i.test(endpoint.model) ? { reasoning_effort: 'none' } : {}),
-      max_tokens: 5000,
     }, { headers: endpoint.headers, timeoutMs: endpoint.timeoutMs, concurrency: endpoint.ocrConcurrency,
       priority: AI_MODEL_PRIORITY.interactive, request });
     return JSON.parse(content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, '')) as unknown;

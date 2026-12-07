@@ -108,6 +108,9 @@ describe('study comic', () => {
         assert.match(instruction, /"page":63/);
         assert.match(instruction, /1–6 short dialogue lines/);
         assert.equal(payload.reasoning_effort, 'none');
+        for (const key of ['max_tokens', 'max_completion_tokens', 'max_output_tokens']) {
+          assert.ok(!(key in payload));
+        }
         const scene = { action: 'Compare the tickets.', page: 63, dialogue: panel.dialogue };
         const content = JSON.stringify({ scenes: [scene, { ...scene, page: lastPage }] });
         return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
