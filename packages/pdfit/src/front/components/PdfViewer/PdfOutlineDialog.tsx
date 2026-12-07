@@ -22,7 +22,7 @@ import { PdfOutlineProgress } from './PdfOutlineProgress.js';
 import { RSC } from './resource.js';
 import { comicSection, type ComicSection } from '../../../common/protocol/study-comic/index.js';
 import { getStudyComicModel } from '../study-comic/model.js';
-import { StudyComicDialog } from '../study-comic/StudyComicDialog.js';
+import { StudyComicDialog, StudyComicEntryNotice } from '../study-comic/StudyComicDialog.js';
 import { StudyComicQueuePopup } from '../study-comic/StudyComicQueuePopup.js';
 import { comicKeys } from '../study-comic/resource.js';
 
@@ -313,6 +313,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       {logVisible && <PdfOutlineProgress id={logId} stages={stages.values()} linked={chapterStarts.length}
         total={result?.status === 'ok' ? result.entries.length : 0} retained={retained} />}
     </Box>
+    {comicBook && <StudyComicEntryNotice model={comic} />}
     {/* Remount the controls so switching modes cannot submit the newly opened form. */}
     <Box key={mode} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5, py: 0.75, paddingInlineStart: 1, paddingInlineEnd: 3, borderTop: 1, borderColor: 'divider' }}>
       {mode === 'view' ? <>

@@ -5,6 +5,8 @@ import express from 'express';
 import sharp from 'sharp';
 import { comicFigureLabels, comicSection, parseComicStoryboard, parseEducationCharacter } from '../dist/common/protocol/study-comic/index.js';
 import { StudyComicOutlineStatus } from '../dist/front/components/study-comic/outlineStatus.js';
+import { StudyComicModel } from '../dist/front/components/study-comic/model.js';
+import { studyComicQueue } from '../dist/front/components/study-comic/queue.js';
 import { createComicSource } from '../dist/server/study-comic/source.js';
 import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
 import { generateComicImage, generateComicStoryboard, requestComicJson } from '../dist/server/study-comic/generate.js';
@@ -266,5 +268,63 @@ describe('study comic', () => {
       assert.equal(outline.state(query, book.key), 'unpublished');
       assert.equal(outline.state(query, '2'), 'published');
     } finally { stop(); }
+  });
+
+  it('keeps the reader closed throughout a new comic lookup and admission', async (t) => {
+    let returnSaved;
+    let returnAdmission;
+    const lookup = new Promise((resolve) => { returnSaved = resolve; });
+    const admission = new Promise((resolve) => { returnAdmission = resolve; });
+    const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+      if (url.includes('/saved?')) return lookup;
+      assert.equal(options.method, 'POST');
+      assert.equal(JSON.parse(options.body).mode, 'initial');
+      return admission;
+    });
+    const model = new StudyComicModel();
+    const jobPopup = t.mock.method(studyComicQueue, 'admit', () => assert.equal(model.open, false));
+    const projected = [];
+    const unsubscribe = model.subscribe(() => projected.push(model.open));
+    const settle = () => new Promise(setImmediate);
+    try {
+      model.show(book, section, 'ko');
+      assert.equal(model.open, false);
+      model.show(book, section, 'ko');
+      assert.equal(request.mock.callCount(), 1);
+      returnSaved(Response.json({ record: null, progress: null, error: null }));
+      await settle();
+      assert.equal(request.mock.callCount(), 2);
+      assert.equal(model.open, false);
+      assert.equal(jobPopup.mock.callCount(), 0);
+      returnAdmission(Response.json({ id: 'fixture-job' }, { status: 202 }));
+      await settle();
+      assert.equal(jobPopup.mock.callCount(), 1);
+      assert.ok(projected.length > 0 && projected.every((open) => open === false));
+    } finally { unsubscribe(); model.close(); }
+  });
+
+  it('opens a stored comic and shows a missing-source error without opening an empty reader', async (t) => {
+    let record = { revision: 'saved-comic', draft: storyboard, published: storyboard };
+    const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+      if (url.includes('/saved?')) return Response.json({ record, progress: null, error: null });
+      if (url.includes('/freshness?')) return Response.json({ stale: false });
+      assert.equal(options.method, 'POST');
+      return Response.json({ code: 'ocr' }, { status: 409 });
+    });
+    const model = new StudyComicModel();
+    const settle = () => new Promise(setImmediate);
+    try {
+      model.show(book, section, 'ko');
+      assert.equal(model.open, false);
+      await settle();
+      assert.equal(model.status.record.published.title, storyboard.title);
+      assert.equal(model.open, true);
+      assert.equal(request.mock.calls.some(({ arguments: [, options] }) => options?.method === 'POST'), false);
+      record = null;
+      model.show(book, section, 'ko');
+      await settle();
+      assert.equal(model.open, false);
+      assert.equal(model.entryNotice, 'ocr');
+    } finally { model.close(); }
   });
 });

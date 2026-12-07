@@ -31,7 +31,10 @@ export class StudyComicModel extends Emitter {
   pipeline: ComicPipeline | null = null;
   stageEditor: { stage: ComicTaskStage; page: number; value: unknown } | null = null;
 
-  get open() { return this.#book !== null; }
+  get open() { return this.#book !== null && Boolean(this.status?.record || this.status?.job?.resumable); }
+  get entryNotice(): ComicError | null {
+    return this.open ? null : this.error ?? (this.status?.progress ? 'busy' : null);
+  }
 
   #url(suffix = '', revision?: string) {
     const query = new URLSearchParams(this.#book ?? undefined);
@@ -42,6 +45,8 @@ export class StudyComicModel extends Emitter {
   image = (index: number, revision: string) => this.#url(`/image/${index}`, revision);
 
   show(book: Omit<ComicBook, 'key'>, section: ComicSection, language: string) {
+    if (this.processing && this.#book?.folder === book.folder && this.#book.filename === book.filename &&
+        this.#book.key === section.key) return;
     this.close();
     this.#book = { ...book, key: section.key };
     this.#language = language;
@@ -71,7 +76,7 @@ export class StudyComicModel extends Emitter {
 
   async #load(serial: number, initial = false) {
     try {
-      const response = await fetch(this.#url('/saved'));
+      const response = await fetch(this.#url('/saved'), { cache: 'no-store' });
       if (serial !== this.#serial) return;
       if (!response.ok) {
         const error = await readError(response);
@@ -87,9 +92,10 @@ export class StudyComicModel extends Emitter {
       if (saved.record && !saved.progress && !this.sourceVerified) {
         void this.#checkSource(serial, saved.record.revision);
       }
-      if (saved.progress) this.#poll = setTimeout(() => void this.#load(serial), 1500);
-      else if (this.stagesOpen && !this.stageEditor) void this.#loadStages();
-      else if (initial && !saved.record && !saved.error && saved.job?.phase !== 'cancelled') {
+      if (saved.progress) {
+        if (this.open) this.#poll = setTimeout(() => void this.#load(serial), 1500);
+      } else if (this.stagesOpen && !this.stageEditor) void this.#loadStages();
+      else if (initial && !this.open) {
         this.processing = false;
         await this.run('initial');
       }
@@ -198,7 +204,7 @@ export class StudyComicModel extends Emitter {
   }
 
   async #submit(url: string, body?: object) {
-    if (!this.open || this.processing || this.status?.progress) return;
+    if (!this.#book || this.processing || this.status?.progress) return;
     const serial = this.#serial;
     this.error = null;
     this.processing = true;

@@ -9,6 +9,15 @@ import type { StudyComicModel } from './model.js';
 import { comicKeys as k, studyComicErrorKeys } from './resource.js';
 import { StudyComicPopup } from './StudyComicPopup.js';
 
+export function StudyComicEntryNotice({ model }: { model: StudyComicModel }) {
+  const { t } = usePdfitI18n();
+  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  const notice = model.entryNotice;
+  return notice && <Alert severity={notice === 'busy' ? 'info' : 'error'} sx={{ mx: 1, mb: 0.75 }}>
+    {t(studyComicErrorKeys[notice])}
+  </Alert>;
+}
+
 export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComicModel; bookKey: string; onPage: (page: number) => void }) {
   const { t } = usePdfitI18n();
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
