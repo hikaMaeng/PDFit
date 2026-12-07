@@ -5,13 +5,13 @@ import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { mediaIssueKey } from '../../components/media-inputs/resource.js';
 import { RSC } from './resource.js';
 import type { HandGestureSession } from './session.js';
-import type { PageGesture } from './recognizePose.js';
+import type { GestureCommand } from '../../model/media-inputs/gestureBindings.js';
 
 const visuallyHidden = { position: 'absolute', width: '1px', height: '1px', p: 0, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' };
 
-export function HandGestureButton({ session, navigate, floating = false }: {
+export function HandGestureButton({ session, runCommand, floating = false }: {
   session: HandGestureSession;
-  navigate: (gesture: PageGesture) => void;
+  runCommand: (command: Exclude<GestureCommand, 'none'>) => void;
   floating?: boolean;
 }) {
   const { t } = usePdfitI18n();
@@ -28,7 +28,7 @@ export function HandGestureButton({ session, navigate, floating = false }: {
   return <Box sx={floating ? { position: 'absolute', insetBlockStart: 8, insetInlineEnd: 8, zIndex: 6, bgcolor: 'background.paper', borderRadius: 2 } : { display: 'inline-flex' }}>
     <Tooltip title={statusText ? `${statusText} ${hint}` : hint} describeChild arrow>
       <IconButton size="small" aria-label={label} aria-pressed={active} color={active ? 'primary' : 'default'}
-        onClick={() => void session.toggle(navigate)}>
+        onClick={() => void session.toggle(runCommand)}>
         <PanToolIcon fontSize="small" />
       </IconButton>
     </Tooltip>

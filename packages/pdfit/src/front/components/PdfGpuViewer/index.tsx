@@ -42,7 +42,7 @@ import { ViewerLayers } from './ViewerLayers.js';
 import { ReaderToolbar } from './ReaderToolbar.js';
 import { HandGestureButton } from '../../viewer/hand-gestures/HandGestureButton.js';
 import { HandGestureSession } from '../../viewer/hand-gestures/session.js';
-import type { PageGesture } from '../../viewer/hand-gestures/recognizePose.js';
+import type { GestureCommand } from '../../model/media-inputs/gestureBindings.js';
 import { useViewerSnapshot } from './viewportUpdates.js';
 import { PageTextModel } from '../../viewer/text-selection/pageTextModel.js';
 import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
@@ -244,14 +244,24 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   }, [controller]);
   const gestureSession = useMemo(() => new HandGestureSession(), [documentId, controller]);
   useEffect(() => () => gestureSession.stop(), [gestureSession]);
-  const navigateByGesture = useCallback((gesture: PageGesture) => {
-    const current = controller?.getState();
-    if (!current?.pageCount || current.activePage == null) return;
+  const runGestureCommand = useCallback((command: Exclude<GestureCommand, 'none'>) => {
+    if (!controller) return;
+    const current = controller.getState();
+    if (!current.pageCount || current.activePage == null) return;
     const step = current.viewMode === 'spread' ? 2 : 1;
-    goToPage(current.activePage + (gesture === 'next' ? step : -step));
+    switch (command) {
+      case 'nextPage': return goToPage(current.activePage + step);
+      case 'previousPage': return goToPage(current.activePage - step);
+      case 'firstPage': return goToPage(1);
+      case 'lastPage': return goToPage(current.pageCount);
+      case 'zoomIn': return controller.zoomIn();
+      case 'zoomOut': return controller.zoomOut();
+      case 'fitWidth': return controller.fitWidth();
+      case 'fitHeight': return current.viewMode === 'spread' ? controller.fitPage() : controller.fitHeight();
+    }
   }, [controller, goToPage]);
-  const gestureControl = useMemo(() => <HandGestureButton session={gestureSession} navigate={navigateByGesture} />,
-    [gestureSession, navigateByGesture]);
+  const gestureControl = useMemo(() => <HandGestureButton session={gestureSession} runCommand={runGestureCommand} />,
+    [gestureSession, runGestureCommand]);
   // A pairing switch lands on the new row containing the current page; switching straight
   // back returns to the page the reader switched from (see spreadPairing.ts).
   const spreadToggleMemoryRef = useRef<SpreadToggleMemory>(null);
@@ -587,7 +597,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
 
       <ViewerRenderStatus controller={controller} unavailable={gpuUnavailable} />
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative', visibility: gpuUnavailable ? 'hidden' : 'visible' }}>
-        {uiHidden && <HandGestureButton session={gestureSession} navigate={navigateByGesture} floating />}
+        {uiHidden && <HandGestureButton session={gestureSession} runCommand={runGestureCommand} floating />}
         <ViewerBackground>
           <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip' }}>
             <PositionedCanvas position={canvasMove.model.position}>

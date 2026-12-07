@@ -1,6 +1,7 @@
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import { captureIssue, mediaIssue, openMediaInput, selectedDevice, type MediaIssue } from '../../model/media-inputs/devices.js';
-import { GestureLatch, type PageGesture } from './recognizePose.js';
+import { gestureBindings, type GestureCommand } from '../../model/media-inputs/gestureBindings.js';
+import { GestureLatch } from './recognizePose.js';
 import type { Delegate, WorkerInput, WorkerOutput } from './recognitionWorker.js';
 
 type Status = 'off' | 'starting' | 'GPU' | 'CPU' | 'setup' | 'recognitionFailed' | MediaIssue;
@@ -21,7 +22,7 @@ export class HandGestureSession extends Emitter {
     this.emit();
   };
 
-  async toggle(navigate: (gesture: PageGesture) => void): Promise<void> {
+  async toggle(runCommand: (command: Exclude<GestureCommand, 'none'>) => void): Promise<void> {
     if (this.active) return this.stop();
     const issue = mediaIssue();
     if (issue) return this.stop(issue);
@@ -97,7 +98,10 @@ export class HandGestureSession extends Emitter {
             this.emit();
           } else {
             const gesture = gate.accept(data.pose, data.timestampMs);
-            if (gesture) navigate(gesture);
+            if (gesture) {
+              const command = gestureBindings.commandFor(gesture);
+              if (command !== 'none') runCommand(command);
+            }
           }
           scheduleFrame(receiver);
         };

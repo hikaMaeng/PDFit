@@ -1,6 +1,8 @@
+import { isHandGesture, type HandGesture } from '../../model/media-inputs/handGestures.js';
+
 type Point = { x: number; y: number; z: number };
-export type PageGesture = 'next' | 'previous';
-export type Pose = PageGesture | 'neutral' | 'uncertain';
+type GestureCategory = { categoryName: string; score: number };
+export type Pose = HandGesture | 'neutral' | 'uncertain';
 
 function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -20,8 +22,11 @@ function fingerPose(points: readonly Point[], base: number, palmLength: number) 
   return 'uncertain';
 }
 
-export function recognizePose(points: readonly Point[] | undefined): Pose {
+export function recognizePose(points: readonly Point[] | undefined, category?: GestureCategory): Pose {
   if (points?.length !== 21) return 'uncertain';
+  const name = category?.categoryName;
+  const builtIn = category && category.score >= 0.65 && isHandGesture(name) ? name : undefined;
+  if (builtIn && builtIn !== 'Pointing_Up' && builtIn !== 'Victory') return builtIn;
   const palmLength = distance(points[0], points[9]);
   if (!(palmLength > 0)) return 'uncertain';
 
@@ -32,8 +37,8 @@ export function recognizePose(points: readonly Point[] | undefined): Pose {
     : thumbReach < 0.66 || thumbBend < 0.35 ? 'closed' : 'uncertain';
 
   if (index === 'closed' || thumb === 'open' || ring === 'open' || pinky === 'open') return 'neutral';
-  if (index === 'uncertain' || [thumb, middle, ring, pinky].includes('uncertain')) return 'uncertain';
-  return middle === 'open' ? 'previous' : 'next';
+  if (index === 'uncertain' || [thumb, middle, ring, pinky].includes('uncertain')) return builtIn ?? 'uncertain';
+  return middle === 'open' ? 'Victory' : 'Pointing_Up';
 }
 
 export class GestureLatch {
@@ -42,7 +47,7 @@ export class GestureLatch {
   private since = 0;
   private lastFrame = 0;
 
-  accept(pose: Pose, timestampMs: number): PageGesture | undefined {
+  accept(pose: Pose, timestampMs: number): HandGesture | undefined {
     const gap = timestampMs - this.lastFrame;
     this.lastFrame = timestampMs;
     if (pose !== this.candidate || gap > 350) {

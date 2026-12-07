@@ -1,4 +1,4 @@
-import { HandLandmarker } from '@mediapipe/tasks-vision';
+import { GestureRecognizer } from '@mediapipe/tasks-vision';
 import wasmLoader from '@mediapipe/tasks-vision/vision_wasm_module_internal.js?url&no-inline';
 import wasmBinary from '@mediapipe/tasks-vision/vision_wasm_module_internal.wasm?url&no-inline';
 import { recognizePose, type Pose } from './recognizePose.js';
@@ -11,18 +11,18 @@ const worker = self as unknown as {
   onmessage: ((event: MessageEvent<WorkerInput>) => void) | null;
   postMessage(message: WorkerOutput): void;
 };
-let landmarker: HandLandmarker;
+let recognizer: GestureRecognizer;
 
 worker.onmessage = async ({ data }) => {
   if ('delegate' in data) {
     try {
-      landmarker = await HandLandmarker.createFromOptions({
+      recognizer = await GestureRecognizer.createFromOptions({
         wasmLoaderPath: new URL(wasmLoader, self.location.href).href,
         wasmBinaryPath: new URL(wasmBinary, self.location.href).href,
       }, {
         baseOptions: {
           delegate: data.delegate,
-          modelAssetPath: new URL('./assets/hand_landmarker.task', import.meta.url).href,
+          modelAssetPath: new URL('./assets/gesture_recognizer.task', import.meta.url).href,
         },
         canvas: new OffscreenCanvas(1, 1),
         runningMode: 'VIDEO',
@@ -32,7 +32,7 @@ worker.onmessage = async ({ data }) => {
       });
       worker.postMessage({ ready: true });
     } catch (error) {
-      console.warn('Hand Landmarker could not start', data.delegate, error);
+      console.warn('Gesture Recognizer could not start', data.delegate, error);
       worker.postMessage({ failed: true });
     }
     return;
@@ -40,10 +40,10 @@ worker.onmessage = async ({ data }) => {
 
   const { frame, timestampMs } = data;
   try {
-    const result = landmarker.detectForVideo(frame, timestampMs);
-    worker.postMessage({ pose: recognizePose(result.worldLandmarks[0]), timestampMs });
+    const result = recognizer.recognizeForVideo(frame, timestampMs);
+    worker.postMessage({ pose: recognizePose(result.worldLandmarks[0], result.gestures[0]?.[0]), timestampMs });
   } catch (error) {
-    console.warn('Hand Landmarker could not process a frame', error);
+    console.warn('Gesture Recognizer could not process a frame', error);
     worker.postMessage({ failed: true });
   } finally {
     frame.close();

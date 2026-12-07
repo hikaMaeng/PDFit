@@ -15,6 +15,19 @@ export enum RSC {
   SETTINGS_MEDIA_DENIED_ALERT = 'settings.media.denied.alert',
   SETTINGS_MEDIA_UNAVAILABLE_ALERT = 'settings.media.unavailable.alert',
   SETTINGS_MEDIA_FAILED_ALERT = 'settings.media.failed.alert',
+  SETTINGS_GESTURES_TITLE_TEXT = 'settings.gestures.title.text',
+  SETTINGS_GESTURES_RESET_BUTTON = 'settings.gestures.reset.button',
+  SETTINGS_GESTURES_SAVE_ALERT = 'settings.gestures.save.alert',
+  SETTINGS_GESTURES_POINTING_LABEL = 'settings.gestures.pointing.label',
+  SETTINGS_GESTURES_VICTORY_LABEL = 'settings.gestures.victory.label',
+  SETTINGS_GESTURES_FIST_LABEL = 'settings.gestures.fist.label',
+  SETTINGS_GESTURES_PALM_LABEL = 'settings.gestures.palm.label',
+  SETTINGS_GESTURES_THUMBUP_LABEL = 'settings.gestures.thumbup.label',
+  SETTINGS_GESTURES_THUMBDOWN_LABEL = 'settings.gestures.thumbdown.label',
+  SETTINGS_GESTURES_ILOVEYOU_LABEL = 'settings.gestures.iloveyou.label',
+  SETTINGS_GESTURES_NONE_TEXT = 'settings.gestures.none.text',
+  SETTINGS_GESTURES_FIRST_TEXT = 'settings.gestures.first.text',
+  SETTINGS_GESTURES_LAST_TEXT = 'settings.gestures.last.text',
 }
 
 export const mediaIssueKey: Record<MediaIssue, RSC> = {

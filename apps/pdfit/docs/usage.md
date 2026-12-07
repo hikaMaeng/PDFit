@@ -175,18 +175,22 @@ specific camera, select it after the device names appear and test it again.
 Use the separate microphone control to save a device for future voice input.
 PDFit closes each device as soon as the check ends.
 
-Open a document and select the hand icon in the viewer toolbar. Extend only your
-index finger to go forward. Extend your index and middle fingers to go back.
-Change to a different pose, for example a fist, before repeating a gesture.
-Select the hand icon again to stop. Closing the viewer or switching to another
-tab also stops camera capture.
+Under **Hand gesture commands**, select an action for each listed gesture.
+You can move to the next, previous, first, or last page, zoom in or out, fit to
+width or height, or select **No action**. By default, the index finger advances
+one page and the index and middle fingers go back. **Restore defaults** restores
+these two commands. The choices are saved in this browser for this PDFit address.
 
-PDFit processes frames in the browser with MediaPipe Hand Landmarker. It tries
+Open a document and select the hand icon in the viewer toolbar. Change to a
+different pose before repeating a gesture. Select the hand icon again to stop.
+Closing the viewer or switching to another tab also stops camera capture.
+
+PDFit processes frames in the browser with MediaPipe Gesture Recognizer. It tries
 GPU inference first and can fall back to CPU. Use HTTPS or a loopback address
 such as `http://localhost`. The camera and microphone permissions belong to the
 PDFit address in the browser.
 
-[Gesture test plan](../tests/plans/hand-gestures-20261207.md)
+[Gesture mapping test plan](../tests/plans/gesture-bindings-20261207.md)
 
 ## Edit PDF pages
 
