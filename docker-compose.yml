@@ -36,6 +36,7 @@ services:
     networks:
       - pdfit
       - pdfit-host
+      - comic-art
 
   comic-illustrator:
     profiles: ["comic-illustrator"]
@@ -57,7 +58,7 @@ services:
               device_ids: ["${PDFIT_COMIC_GPU:-0}"]
               capabilities: [gpu]
     restart: unless-stopped
-    networks: [pdfit]
+    networks: [comic-art]
 
   service:
     init: true
@@ -127,6 +128,8 @@ services:
       - linker
 
 networks:
+  comic-art:
+    internal: true
   pdfit:
     name: pdfit
     internal: true
