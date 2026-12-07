@@ -3,7 +3,7 @@ import { AiModelRequestError } from '../services/aiModelRequest.js';
 import type { ComicError, ComicJob } from '../../common/protocol/study-comic/index.js';
 import { generateComicImage } from './generate.js';
 import { prepareComicLettering, type LetteredArt } from './balloons.js';
-import type { ComicQueue } from './jobs.js';
+import { SAVED_COMIC_DRAFT_VERSION, type ComicQueue } from './jobs.js';
 import { generateComicStage } from './pipeline.js';
 import { ComicFailure, type createComicSource } from './source.js';
 import type { StudyComicOptions } from './router.js';
@@ -64,8 +64,9 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
               } else {
                 const stored = await store.get(task.book);
                 const panel = stored?.draft.panels[task.page - 1];
-                if (!stored || stored.revision !== task.revision || !panel) throw new ComicFailure('changed');
-                await source.commit(task.book, expected, async () => undefined);
+                if (!stored || stored.revision !== task.revision || stored.source !== task.source || !panel) throw new ComicFailure('changed');
+                const frozenDraft = task.version === SAVED_COMIC_DRAFT_VERSION;
+                if (!frozenDraft) await source.commit(task.book, expected, async () => undefined);
                 const model = await options.resolveImageModel();
                 if (!model) throw new ComicFailure('config');
                 let art: LetteredArt | null = null;
@@ -78,7 +79,9 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
                 if (!art) throw new ComicFailure('balloons');
                 controller.signal.throwIfAborted();
                 const ready = art;
-                await source.commit(task.book, expected, () => store.jobs.finishImage(client, task, stored.draft, ready));
+                const finish = () => store.jobs.finishImage(client, task, stored.draft, ready);
+                if (frozenDraft) await finish();
+                else await source.commit(task.book, expected, finish);
               }
             } catch (error) {
               if (!controller.signal.aborted) {

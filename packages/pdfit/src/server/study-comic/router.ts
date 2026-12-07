@@ -7,6 +7,7 @@ import type { BookBotModelConfig } from '../book-bot/types.js';
 import { localStudyRequest } from './educationRouter.js';
 import type { StudyEducationStore } from './educationStore.js';
 import type { ComicImageModel } from './generate.js';
+import { SAVED_COMIC_DRAFT_VERSION } from './jobs.js';
 import { displayArtifacts } from './pipeline.js';
 import { ComicFailure, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
@@ -83,12 +84,17 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       }
     };
 
+  async function resumeJob(book: ComicBook, jobId: string, taskId?: string) {
+    if (await store.jobs.usesSavedDraft(jobId)) return store.jobs.resume(book, jobId, null, taskId);
+    const snapshot = await source.snapshot(book);
+    return source.commit(book, snapshot, () => store.jobs.resume(book, jobId, snapshot, taskId));
+  }
+
   router.post('/tasks/:id/retry', handle(async (book, req, res) => {
     const id = String(req.params.id);
     const task = await store.jobs.taskBook(id);
     if (!task) { res.sendStatus(404); return; }
-    const snapshot = await source.snapshot(book);
-    const job = await source.commit(book, snapshot, () => store.jobs.resume(book, task.jobId, snapshot, id));
+    const job = await resumeJob(book, task.jobId, id);
     workers.wake(job);
     res.status(202).json(job);
   }, (req) => {
@@ -113,10 +119,20 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       res.sendStatus(400);
       return;
     }
-    const snapshot = await source.snapshot(book);
     const settings = await education.get();
-    const input = { book, revision, section: snapshot.section, version: snapshot.version, source: snapshot.hash, language: 'ko', settings };
-    const job = await source.commit(book, snapshot, () => store.jobs.rework(input, from, stage as ComicTaskStage, page, value));
+    const base = { book, revision, language: 'ko', settings };
+    const work = async () => {
+      if (stage === 'image' && await store.jobs.usesSavedDraft(from)) {
+        const [stored, previous] = await Promise.all([store.get(book), store.jobs.latest(book)]);
+        if (!stored || previous?.id !== from) throw new ComicFailure('changed');
+        return store.jobs.rework({ ...base, section: previous.section, version: SAVED_COMIC_DRAFT_VERSION, source: stored.source },
+          from, stage, page, value);
+      }
+      const snapshot = await source.snapshot(book);
+      const input = { ...base, section: snapshot.section, version: snapshot.version, source: snapshot.hash };
+      return source.commit(book, snapshot, () => store.jobs.rework(input, from, stage as ComicTaskStage, page, value));
+    };
+    const job = await work();
     workers.wake(job);
     res.status(202).json(job);
   }));
@@ -164,14 +180,25 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       return;
     }
     if ((stored?.revision ?? null) !== revision) throw new ComicFailure('changed');
-    const snapshot = await source.snapshot(book);
     if (mode === 'resume') {
       if (!previousJob) throw new ComicFailure('changed');
-      const job = await source.commit(book, snapshot, () => store.jobs.resume(book, previousJob.id, snapshot));
+      const job = await resumeJob(book, previousJob.id);
       workers.wake(job);
       res.status(202).json(job);
       return;
     }
+    if (mode === 'render' && storyboard === undefined && stored) {
+      const section = previousJob?.section ?? await source.section(book);
+      const script = parseComicStoryboard(stored.draft, section, stored.draft.characters);
+      if (!script) throw new ComicFailure('script');
+      const settings = await education.get();
+      const job = await store.jobs.enqueue({ book, section, revision, language, settings,
+        version: SAVED_COMIC_DRAFT_VERSION, source: stored.source }, { ...stored.draft, ...script });
+      workers.wake(job);
+      res.status(202).json(job);
+      return;
+    }
+    const snapshot = await source.snapshot(book);
     const { section } = snapshot;
     const editing = mode === 'render' || mode === 'save';
     const parsed = editing && stored ? parseComicStoryboard(storyboard ?? stored.draft, section, stored.draft.characters) : null;

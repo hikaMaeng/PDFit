@@ -30,7 +30,7 @@ function BalloonText({ rect, speaker, text }: { rect: ComicBalloon; speaker: str
       width: `${100 * rect.width}%`, height: `${100 * rect.height}%`, display: 'grid', alignItems: 'center',
       color: '#17191d', textAlign: 'center' }}>
     <Box ref={words} component="p" dir="auto" sx={{ m: 0, fontSize: 10, lineHeight: 1.22, maxHeight: '100%',
-      overflow: 'auto', overflowWrap: 'anywhere', whiteSpace: 'pre-line', scrollbarWidth: 'thin' }}>{text}</Box>
+      overflow: 'auto', overflowWrap: 'anywhere', wordBreak: 'keep-all', whiteSpace: 'pre-line', scrollbarWidth: 'thin' }}>{text}</Box>
   </Box>;
 }
 

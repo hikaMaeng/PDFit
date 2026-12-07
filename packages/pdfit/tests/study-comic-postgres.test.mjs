@@ -122,10 +122,12 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const character = { id: 'ref', name: 'Test Guide', persona: 'A guide', appearance: 'Red coat', importance: 1, photos: [] };
     const pages = (key) => [{ page: Number(key) + 1, text: 'A source sentence.' }];
     let snapshots = 0;
+    let sourceAvailable = true;
     const source = {
       section: async ({ key }) => sections[Number(key)],
       snapshot: async ({ key }) => {
         snapshots++;
+        if (!sourceAvailable) throw new Error('The original OCR is unavailable');
         return { section: sections[Number(key)], pages: pages(key), version: 'v1', hash: `source-${key}` };
       },
       context: async (book, selected) => ({ pages: selected, outline: sections, preface: [{ title: 'Preface', pages: pages(book.key) }] }),
@@ -312,6 +314,15 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     assert.equal((await saved()).record.published.title, 'Edited');
     assert.equal((await pipeline()).artifacts.objectives.items[0].goal, 'My edited goal');
     assert.deepEqual((await tasks(rendered)).map(({ stage }) => stage), ['image', 'image', 'image']);
+
+    sourceAvailable = false;
+    const savedDraft = await saved();
+    const priorSnapshots = snapshots;
+    const redraw = await accepted(requestJob(0, 'render', savedDraft.record.revision));
+    assert.equal((await terminal(redraw)).done, 3);
+    assert.equal(snapshots, priorSnapshots);
+    assert.equal(scripts.length, 10);
+    assert.equal((await pipeline()).artifacts.objectives.items[0].goal, 'My edited goal');
   } finally {
     for (const release of controllers) release();
     if (server) await new Promise((resolve) => server.close(resolve));

@@ -17,6 +17,7 @@ export type ComicJobInput = {
 };
 export type ComicClaim = ComicJobInput & { jobId: string; id: string; stage: ComicTaskStage; page: number; slot: number; attempt: string };
 export type ComicQueue = 'llm' | 'image';
+export const SAVED_COMIC_DRAFT_VERSION = 'saved-comic-draft';
 type Publication = { storyboard: ComicStoryboard; images: Buffer[] };
 type JobRow = ComicJobInput & { id: string; total: number };
 type Save = (book: ComicBook, previous: string | null, source: string, draft: ComicStoryboard,
@@ -228,13 +229,19 @@ export function createStudyComicJobs(db: Pool, save: Save) {
 
     artifacts,
 
+    async usesSavedDraft(id: string) {
+      const result = await db.query('SELECT 1 FROM study_comic_jobs WHERE id=$1 AND version=$2', [id, SAVED_COMIC_DRAFT_VERSION]);
+      return Boolean(result.rowCount);
+    },
+
     enqueue(input: ComicJobInput, edited?: ComicStoryboard) {
       const { book, revision, source } = input;
       return guard(book, async (client) => {
         if (await currentRevision(client, book) !== revision) throw new ComicFailure('changed');
         const priorId = edited ? await latestId(client, book) : undefined;
         const prior = priorId ? await lockedJob(client, priorId) : null;
-        const previous = prior?.source === source && prior.version === input.version ? prior : null;
+        const previous = prior?.source === source &&
+          (prior.version === input.version || input.version === SAVED_COMIC_DRAFT_VERSION) ? prior : null;
         const prepared = edited ? await save(book, revision, source, edited, undefined, client) : revision;
         if (edited && !prepared) throw new ComicFailure('changed');
         const id = await insertJob(client, { ...input, settings: previous?.settings ?? input.settings, language: previous?.language ?? input.language },
@@ -254,7 +261,8 @@ export function createStudyComicJobs(db: Pool, save: Save) {
       return guard(book, async (client) => {
         if (await latestId(client, book) !== from || await currentRevision(client, book) !== revision) throw new ComicFailure('changed');
         const previous = await lockedJob(client, from);
-        if (!previous || previous.source !== input.source || previous.version !== input.version || previous.revision !== revision) {
+        if (!previous || previous.source !== input.source ||
+            (previous.version !== input.version && previous.version !== SAVED_COMIC_DRAFT_VERSION) || previous.revision !== revision) {
           throw new ComicFailure('changed');
         }
         const saved = await artifacts(from, client);
@@ -318,11 +326,11 @@ export function createStudyComicJobs(db: Pool, save: Save) {
       } finally { client.release(); }
     },
 
-    async resume(book: ComicBook, id: string, snapshot: { hash: string; version: string }, taskId: string | null = null) {
+    async resume(book: ComicBook, id: string, snapshot: { hash: string; version: string } | null, taskId: string | null = null) {
       return withBook(book, async (client) => {
         if (await latestId(client, book) !== id) throw new ComicFailure('changed');
         const job = await lockedJob(client, id);
-        if (!job || job.source !== snapshot.hash || job.version !== snapshot.version ||
+        if (!job || (snapshot ? job.source !== snapshot.hash || job.version !== snapshot.version : job.version !== SAVED_COMIC_DRAFT_VERSION) ||
             await currentRevision(client, book) !== job.revision) throw new ComicFailure('changed');
         const updated = await client.query(`UPDATE study_comic_tasks SET status='queued', error=NULL, slot=NULL, queue_order=DEFAULT
           WHERE job_id=$1 AND ${terminalRetry} AND ($2::uuid IS NULL OR id=$2)`, [id, taskId]);
