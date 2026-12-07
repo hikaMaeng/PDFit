@@ -25,7 +25,8 @@ type Save = (book: ComicBook, previous: string | null, source: string, draft: Co
 const jobColumns = `id, filename AS "bookTitle", section, phase,
   EXISTS (SELECT 1 FROM study_comic_tasks WHERE job_id=study_comic_jobs.id AND status='running') AS running,
   script_skipped AS "scriptSkipped", done, total, error,
-  pipeline_version>0 AND phase IN ('failed','cancelled') AS resumable`;
+  pipeline_version>0 AND phase IN ('failed','cancelled') AS resumable,
+  EXISTS (SELECT 1 FROM study_comic_tasks WHERE job_id=study_comic_jobs.id AND status='done') AS "hasCheckpoints"`;
 const active = `phase IN ('script','images')`;
 const waiting = `status IN ('queued','running')`;
 const taskQueue = (queue: ComicQueue) => queue === 'image' ? "stage='image'" : "stage<>'image'";

@@ -31,7 +31,10 @@ export class StudyComicModel extends Emitter {
   pipeline: ComicPipeline | null = null;
   stageEditor: { stage: ComicTaskStage; page: number; value: unknown } | null = null;
 
-  get open() { return this.#book !== null && Boolean(this.status?.record || this.status?.job?.resumable); }
+  get open() {
+    const job = this.status?.job;
+    return this.#book !== null && Boolean(this.status?.record || (job?.resumable && job.hasCheckpoints));
+  }
   get entryNotice(): ComicError | null {
     return this.open ? null : this.error ?? (this.status?.progress ? 'busy' : null);
   }
@@ -97,7 +100,7 @@ export class StudyComicModel extends Emitter {
       } else if (this.stagesOpen && !this.stageEditor) void this.#loadStages();
       else if (initial && !this.open) {
         this.processing = false;
-        await this.run('initial');
+        await this.run(saved.job?.resumable ? 'resume' : 'initial');
       }
     } catch {
       if (serial === this.#serial) this.error = 'failed';

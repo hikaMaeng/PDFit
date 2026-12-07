@@ -244,7 +244,9 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const [independentSummary] = await tasks(independent);
     assert.equal(independentSummary.status, 'queued');
     assert.equal((await fetch(`${url}/tasks/${independentSummary.id}`, { method: 'DELETE' })).status, 200);
-    assert.equal((await terminal(independent, 'cancelled')).resumable, true);
+    const cancelled = await terminal(independent, 'cancelled');
+    assert.equal(cancelled.resumable, true);
+    assert.equal(cancelled.hasCheckpoints, false);
     assert.equal((await tasks(independent)).length, 1);
     assert.equal(summary.canRetry, false);
 
@@ -261,6 +263,7 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     releasePageTwo.resolve();
     const failed = await terminal(first, 'failed');
     assert.equal(failed.done, 1);
+    assert.equal(failed.hasCheckpoints, true);
     const imageState = (await pipeline()).tasks.filter(({ stage }) => stage === 'image');
     assert.deepEqual(imageState.map(({ status, canRetry }) => [status, canRetry]), [['cancelled', true], ['done', false], ['failed', true]]);
     assert.equal((await saved()).record.published, null);

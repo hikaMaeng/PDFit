@@ -49,6 +49,7 @@ export type ComicJob = {
   total: number;
   error: ComicError | null;
   resumable?: boolean;
+  hasCheckpoints?: boolean;
 };
 export const COMIC_LLM_STAGES = ['summary', 'objectives', 'scenario', 'visuals', 'storyboard'] as const;
 export type ComicLlmStage = typeof COMIC_LLM_STAGES[number];

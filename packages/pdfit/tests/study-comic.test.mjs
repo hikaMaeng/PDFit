@@ -327,4 +327,27 @@ describe('study comic', () => {
       assert.equal(model.entryNotice, 'ocr');
     } finally { model.close(); }
   });
+
+  it('resumes an empty failed job directly and opens recovery when a stage result was saved', async (t) => {
+    const job = { id: 'existing-job', phase: 'failed', resumable: true, hasCheckpoints: false };
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      if (url.includes('/saved?')) return Response.json({ record: null, progress: null, error: 'config', job });
+      assert.equal(options.method, 'POST');
+      assert.equal(JSON.parse(options.body).mode, 'resume');
+      return Response.json(job, { status: 202 });
+    });
+    const model = new StudyComicModel();
+    const queue = t.mock.method(studyComicQueue, 'admit', () => assert.equal(model.open, false));
+    try {
+      model.show(book, section, 'ko');
+      await new Promise(setImmediate);
+      assert.equal(queue.mock.callCount(), 1);
+      assert.equal(model.open, false);
+      job.hasCheckpoints = true;
+      model.show(book, section, 'ko');
+      await new Promise(setImmediate);
+      assert.equal(queue.mock.callCount(), 1);
+      assert.equal(model.open, true);
+    } finally { model.close(); }
+  });
 });
