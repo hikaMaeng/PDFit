@@ -11,12 +11,11 @@ export const STUDY_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export type EducationCharacterInput = { name: string; persona: string; appearance: string; importance: number };
 export type EducationCharacter = EducationCharacterInput & { id: string; photos: string[] };
 export type EducationSettings = { background: string; characters: EducationCharacter[] };
-export type ComicCharacter = { id: string; name: string; persona: string; appearance: string };
-export const MAX_COMIC_PAGES = 16;
+export type ComicCharacter = { id: string; profileId?: string; name: string; persona: string; appearance: string };
 export const MIN_COMIC_PANELS = 3;
 export const MAX_COMIC_PANELS = 6;
 
-export type ComicSection = { key: string; title: string; first: number; last: number; nextTitle?: string };
+export type ComicSection = { key: string; title: string; first: number; last: number; nextTitle?: string; sharedEnd?: true };
 export type ComicBook = { folder: string; filename: string; key: string };
 export type ComicOutlineStatus = { published: string[] };
 export type ComicBalloon = { x: number; y: number; width: number; height: number };
@@ -24,6 +23,9 @@ export type ComicLettering = { revision: string; balloons: ComicBalloon[] | null
 export type ComicEditorPage = { hasImage: boolean; balloons: ComicBalloon[] | null };
 export type ComicEditorSnapshot = { revision: string | null; draft: ComicStoryboard; pages: ComicEditorPage[] };
 export type ComicPanel = {
+  frame?: 'wide' | 'beat';
+  pose?: { actor: string; id: string };
+  composedLettering?: boolean;
   scene: string;
   lesson: string;
   page: number;
@@ -68,6 +70,7 @@ export type ComicTask = {
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'pending';
   error: ComicError | null;
   canRetry: boolean;
+  artObservation?: string | null;
 };
 export type ComicPipeline = {
   id: string;
@@ -87,12 +90,21 @@ export type ComicAction = { mode: 'initial' | 'rewrite' | 'render' | 'save' | 'r
 
 export function comicSection(entries: readonly BookOutlineEntry[], index: number, pageCount: number): ComicSection | null {
   const entry = entries[index];
-  const next = entries[index + 1];
-  if (!entry || !entry.title.trim() || entry.page === null || entry.page < 1 || entry.page > pageCount ||
-      (next && (next.depth > entry.depth || next.page === null || next.page <= entry.page || next.page > pageCount))) return null;
-  const last = next ? next.page! - 1 : pageCount;
+  if (!entry || !entry.title.trim() || entry.page === null || entry.page < 1 || entry.page > pageCount) return null;
+  let boundary = index + 1;
+  let lastChildPage = entry.page;
+  while (boundary < entries.length && entries[boundary]!.depth > entry.depth) {
+    const childPage = entries[boundary++]!.page;
+    if (childPage !== null) {
+      if (childPage < lastChildPage || childPage > pageCount) return null;
+      lastChildPage = childPage;
+    }
+  }
+  const next = entries[boundary];
+  if (next && (next.page === null || next.page < lastChildPage || next.page > pageCount)) return null;
+  const last = next ? Math.max(lastChildPage, next.page! - 1) : pageCount;
   return { key: entry.key, title: entry.title, first: entry.page, last,
-    ...(next ? { nextTitle: next.title } : {}) };
+    ...(next ? { nextTitle: next.title } : {}), ...(next?.page === last ? { sharedEnd: true as const } : {}) };
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -142,7 +154,8 @@ export function parseComicStoryboard(value: unknown, section: ComicSection, char
         typeof panel.page !== 'number' || !Number.isInteger(panel.page) || panel.page < section.first || panel.page > section.last ||
         !Array.isArray(panel.cast) || panel.cast.length > 5 || new Set(panel.cast).size !== panel.cast.length ||
         !panel.cast.every((id) => typeof id === 'string' && validIds.has(id)) ||
-        !Array.isArray(panel.dialogue) || (!manual && panel.dialogue.length < 1) || panel.dialogue.length > 4) return null;
+        (panel.frame !== undefined && panel.frame !== 'wide' && panel.frame !== 'beat') ||
+        !Array.isArray(panel.dialogue) || panel.dialogue.length > 4) return null;
     const dialogue: ComicPanel['dialogue'] = [];
     for (const line of panel.dialogue) {
       const bubble = record(line);
@@ -151,9 +164,13 @@ export function parseComicStoryboard(value: unknown, section: ComicSection, char
       dialogue.push({ speaker: bubble.speaker, text: bubble.text.trim() });
     }
     const labels = panel.figureLabels;
+    const pose = record(panel.pose);
     if (labels !== undefined && (!Array.isArray(labels) || labels.length > 12 ||
         !labels.every((label) => typeof label === 'string' && label.length <= 180 && !label.includes('\0')))) return null;
     panels.push({ scene: panel.scene.trim(), lesson: panel.lesson.trim(), page: panel.page, cast: panel.cast, dialogue,
+      ...(panel.frame ? { frame: panel.frame } : {}),
+      ...(pose && typeof pose.actor === 'string' && panel.cast.includes(pose.actor) &&
+        typeof pose.id === 'string' && /^[\w-]{1,80}$/.test(pose.id) ? { pose: { actor: pose.actor, id: pose.id } } : {}),
       ...(Array.isArray(labels) ? { figureLabels: labels.map((label: string) => label.trim()).filter(Boolean) } : {}) });
   }
   return { title: raw.title.trim(), panels };

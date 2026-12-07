@@ -182,7 +182,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
     setError('');
     try {
       const models = { ...form.models,
-        image: form.models?.image?.trim() ?? '', video: form.models?.video?.trim() ?? '',
+        image: form.models?.image?.trim() ?? '', imageEdit: form.models?.imageEdit?.trim() ?? '', video: form.models?.video?.trim() ?? '',
         tts: speechEnabled ? form.models?.tts?.trim() || DEFAULT_TTS_MODEL : '',
         ttsVoice: form.models?.ttsVoice?.trim() ?? '',
       };
@@ -288,6 +288,8 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
             onChange={(_, checked) => setModel('mediaApi', checked ? 'apibond' : '')} />} />
           <TextField label={t(settingsKeys.imageModel)} value={form.models?.image ?? ''}
             onChange={(event) => setModel('image', event.target.value)} inputProps={{ maxLength: MEDIA_MODEL_TEXT_LIMIT }} fullWidth size="small" />
+          <TextField label={t(settingsKeys.imageEditModel)} value={form.models?.imageEdit ?? ''}
+            onChange={(event) => setModel('imageEdit', event.target.value)} inputProps={{ maxLength: MEDIA_MODEL_TEXT_LIMIT }} fullWidth size="small" />
           <TextField label={t(settingsKeys.videoModel)} value={form.models?.video ?? ''} helperText={t(settingsKeys.videoHelp)}
             onChange={(event) => setModel('video', event.target.value)} inputProps={{ maxLength: MEDIA_MODEL_TEXT_LIMIT }} fullWidth size="small" />
           <Divider />

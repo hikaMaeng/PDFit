@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isUntrustedTextLayer } from '../../common/ocr/textLayerQuality.js';
-import { comicSection, MAX_COMIC_PAGES, type ComicBook, type ComicError, type ComicSection } from '../../common/protocol/study-comic/index.js';
+import { comicSection, type ComicBook, type ComicError, type ComicSection } from '../../common/protocol/study-comic/index.js';
 import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
@@ -16,7 +16,6 @@ export type ComicSourceContext = {
   outline: Array<{ title: string; page: number | null; depth: number }>;
   preface: Array<{ title: string; pages: ComicSourcePage[] }>;
 };
-const MAX_SOURCE_CHARS = 28_000;
 const PREFACE_TITLE = /^(?:옮긴이\s*머릿?말|머릿?말|들어가며|들어가는\s*말|서문|서언|저자\s*서문|책을\s*펴내며|한국의\s*독자들에게|preface|foreword|introduction|prologue|はじめに|まえがき)(?:$|\s|[.:：])/iu;
 
 export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, readOutline: ReadOutline) {
@@ -28,18 +27,16 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
   }
 
   async function readSource(book: ComicBook, section: ComicSection) {
-    if (section.last - section.first + 1 > MAX_COMIC_PAGES) throw new ComicFailure('length');
     const pages: ComicSourcePage[] = [];
-    let length = 0;
     for (let page = section.first; page <= section.last; page += 1) {
       const cached = await ocr.getCachedPage(book.folder, book.filename, page - 1);
       const text = cached?.text.trim();
+      if (cached?.source === 'blank' && !cached.edited && !text) continue;
       // A scan/import must already have saved readable OCR for each page in the section.
       if (!cached || !text || (!cached.edited && cached.source === 'ocr-search-index' && isUntrustedTextLayer('hidden', text))) throw new ComicFailure('ocr');
-      length += text.length;
-      if (length > MAX_SOURCE_CHARS) throw new ComicFailure('length');
       pages.push({ page, text, revision: cached.revision });
     }
+    if (!pages.length) throw new ComicFailure('ocr');
     const hash = createHash('sha256').update(JSON.stringify([section, pages])).digest('hex');
     return { pages, hash };
   }

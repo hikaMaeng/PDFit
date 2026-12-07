@@ -23,6 +23,7 @@ export const settingsKeys = {
   apibondPreset: 'settings.media.preset.button',
   apibondMedia: 'settings.media.apibond.label',
   imageModel: 'settings.media.image.label',
+  imageEditModel: 'settings.media.image.edit',
   videoModel: 'settings.media.video.label',
   videoHelp: 'settings.media.video.message',
   enableTts: 'settings.speech.enable.label',

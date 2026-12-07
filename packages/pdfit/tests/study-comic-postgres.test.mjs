@@ -116,6 +116,7 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const store = createStudyComicStore(pool);
     await store.ensureSchema();
     const stages = ['summary', 'objectives', 'scenario', 'visuals', 'storyboard'];
+    const generationStages = ['summary', 'objectives', 'scenario', 'scenario', 'scenario', 'visuals', 'storyboard'];
     const sections = ['Primary section', 'Independent section'].map((title, index) => ({
       key: String(index), title, first: index + 1, last: index + 1,
     }));
@@ -150,6 +151,7 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const visions = [];
     let failThird = true;
     let missingBalloon = false;
+    let reviewOutage = true;
     const png = await sharp(Buffer.from(`<svg width="400" height="400" xmlns="http://www.w3.org/2000/svg">
       <rect width="400" height="400" fill="#6789ab"/>
       <ellipse cx="170" cy="115" rx="94" ry="48" fill="white" stroke="#15161a" stroke-width="4"/>
@@ -160,6 +162,15 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
         if (payload.model === 'vision') {
           const [slots, picture] = payload.messages[1].content;
           assert.ok(picture.image_url.url.startsWith('data:image/png;base64,'));
+          if (payload.messages[0].content.startsWith('Compare one actual wordless comic panel')) {
+            if (reviewOutage && slots.text.includes('Panel-2 new framing')) {
+              reviewOutage = false;
+              return Response.json({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] });
+            }
+            return Response.json({ choices: [{ message: { content: JSON.stringify({
+              action: 'visible', prop: 'not_required', observation: 'The guide raises a hand.', correction: '',
+            }) }, finish_reason: 'stop' }] });
+          }
           visions.push(JSON.parse(slots.text));
           const box = missingBalloon ? null : [260, 220, 590, 355];
           return Response.json({ choices: [{ message: { content: JSON.stringify({
@@ -178,11 +189,14 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
         const responses = {
           summary: { position: 'Book context', items: [{ page, text: 'Fact from the book' }] },
           objectives: { items: [{ page, goal: 'Explain the example', misconception: 'Assume the wrong condition', check: 'Give an example' }] },
-          scenario: { scenes: [{ page, action: 'Open the notebook', dialogue: [line] }, { page, action: 'Try an example', dialogue: [line] }] },
+          scenario: { scenes: [{ page, action: 'Open the notebook', dialogue: [line] }, { page, action: 'Try an example', dialogue: [line] },
+            { page, action: 'Check the result', dialogue: [line] }],
+            evidence: [{ objective: 1, scene: 2, source: 1, line: 0 }] },
           visuals: { items: [] },
           storyboard: { title: context.section, panels: [panel(1), panel(2), panel(3)] },
         };
-        return Response.json({ choices: [{ message: { content: JSON.stringify(responses[context.stage]) }, finish_reason: 'stop' }] });
+        const output = context.assignment === 'critique' ? { notes: [] } : responses[context.stage];
+        return Response.json({ choices: [{ message: { content: JSON.stringify(output) }, finish_reason: 'stop' }] });
       }
       const number = Number(/Panel-(\d+)/.exec(payload.prompt)?.[1]);
       images.push({ number, prompt: payload.prompt });
@@ -290,7 +304,7 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const imageState = (await pipeline()).tasks.filter(({ stage }) => stage === 'image');
     assert.deepEqual(imageState.map(({ status, canRetry }) => [status, canRetry]), [['cancelled', true], ['done', false], ['failed', true]]);
     assert.equal((await saved()).record.published, null);
-    assert.deepEqual(scripts.map(({ stage }) => stage), stages);
+    assert.deepEqual(scripts.map(({ stage }) => stage), generationStages);
 
     await accepted(post(`${url}/tasks/${imageState[2].id}/retry`));
     await terminal(first, 'cancelled');
@@ -300,7 +314,7 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     await accepted(requestJob(0, 'resume', partial.record.revision));
     assert.equal((await terminal(first)).done, 3);
     assert.deepEqual(images.slice(3).map(({ number }) => number), [3, 1]);
-    assert.equal(scripts.length, 5);
+    assert.equal(scripts.length, generationStages.length);
     const beforeRead = snapshots;
     const published = await saved();
     assert.equal(snapshots, beforeRead);
@@ -311,11 +325,17 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const pageRedo = await accepted(redo(first.id, 'image', published.record.revision, { page: 2, value: 'Primary section Panel-2 new framing' }));
     const redoReading = await saved();
     assert.equal((await fetch(`${url}/image/1?${query()}&revision=${redoReading.record.imageRevision}`)).status, 200);
+    assert.equal((await terminal(pageRedo, 'failed')).error, 'image');
+    const drawCount = images.length;
+    const savedCandidate = await pool.query("SELECT image IS NOT NULL AS pixels, art_review->>'round' AS round FROM study_comic_tasks WHERE job_id=$1 AND stage='image' AND page=2", [pageRedo.id]);
+    assert.deepEqual(savedCandidate.rows, [{ pixels: true, round: '1' }]);
+    await accepted(requestJob(0, 'resume', redoReading.record.revision));
     assert.equal((await terminal(pageRedo)).done, 3);
+    assert.equal(images.length, drawCount);
     assert.deepEqual((await tasks(pageRedo)).map(({ stage, page }) => [stage, page]), [['image', 2], ['lettering', 2]]);
     assert.deepEqual((await saved()).record.published.panels[0].balloons, published.record.published.panels[0].balloons);
     assert.match(images[5].prompt, /new framing/);
-    assert.equal(scripts.length, 5);
+    assert.equal(scripts.length, generationStages.length);
     const previous = await pipeline();
     assert.equal(previous.artifacts.summary.pages, undefined);
     assert.equal(previous.artifacts.summary.position, 'Book context');
@@ -325,18 +345,18 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const editedObjectives = { items: [{ page: 1, goal: 'My edited goal', misconception: 'Wrong idea', check: 'Explain it' }] };
     const edited = await accepted(redo(pageRedo.id, 'objectives', (await saved()).record.revision, { value: editedObjectives }));
     assert.equal((await terminal(edited)).done, 3);
-    assert.deepEqual(scripts.slice(5).map(({ stage }) => stage), ['scenario', 'visuals', 'storyboard']);
-    assert.deepEqual(scripts[5].objectives, editedObjectives);
+    assert.deepEqual(scripts.slice(generationStages.length).map(({ stage }) => stage), ['scenario', 'scenario', 'scenario', 'visuals', 'storyboard']);
+    assert.deepEqual(scripts[generationStages.length].objectives, editedObjectives);
     assert.deepEqual((await tasks(edited)).slice(0, 3).map(({ stage }) => stage), ['scenario', 'visuals', 'storyboard']);
 
     const rewrite = await accepted(redo(edited.id, 'visuals', (await saved()).record.revision));
     assert.equal((await terminal(rewrite)).done, 3);
-    assert.deepEqual(scripts.slice(8).map(({ stage }) => stage), ['visuals', 'storyboard']);
+    assert.deepEqual(scripts.slice(12).map(({ stage }) => stage), ['visuals', 'storyboard']);
     const end = await saved();
     const rendered = await accepted(requestJob(0, 'render', end.record.revision, { title: 'Edited', panels: end.record.draft.panels }));
     assert.equal(rendered.scriptSkipped, true);
     assert.equal((await terminal(rendered)).done, 3);
-    assert.equal(scripts.length, 10);
+    assert.equal(scripts.length, 14);
     assert.equal((await saved()).record.published.title, 'Edited');
     assert.equal((await pipeline()).artifacts.objectives.items[0].goal, 'My edited goal');
     assert.deepEqual((await tasks(rendered)).map(({ stage }) => stage), ['image', 'image', 'image', 'lettering', 'lettering', 'lettering']);
@@ -347,34 +367,55 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const redraw = await accepted(requestJob(0, 'render', savedDraft.record.revision));
     assert.equal((await terminal(redraw)).done, 3);
     assert.equal(snapshots, priorSnapshots);
-    assert.equal(scripts.length, 10);
+    assert.equal(scripts.length, 14);
     assert.equal((await pipeline()).artifacts.objectives.items[0].goal, 'My edited goal');
 
     const existing = await saved();
     const generationCalls = images.length;
+    // Simulate an image checkpoint saved by the older generator with baked-in balloons.
+    await pool.query("UPDATE study_comic_tasks SET composed=FALSE WHERE job_id=$1 AND stage='image' AND page=1", [redraw.id]);
     missingBalloon = true;
     const letteringRedo = await accepted(redo(redraw.id, 'lettering', existing.record.revision, { page: 1 }));
-    assert.equal((await terminal(letteringRedo, 'failed')).done, 2);
-    const [failedLettering] = await tasks(letteringRedo);
-    assert.equal(failedLettering.stage, 'lettering');
-    assert.equal(failedLettering.error, 'balloons');
+    assert.equal((await terminal(letteringRedo)).done, 3);
+    const [rescued] = await tasks(letteringRedo);
+    assert.equal(rescued.stage, 'lettering');
+    assert.equal(rescued.status, 'done');
     assert.equal(images.length, generationCalls);
-    assert.equal((await saved()).record.imageRevision, existing.record.imageRevision);
-    assert.equal((await fetch(`${url}/editor/art/1?${query()}&revision=${existing.record.revision}`)).status, 200);
+    const composed = await saved();
+    assert.notEqual(composed.record.imageRevision, existing.record.imageRevision);
+    assert.equal(composed.record.published.panels[0].composedLettering, true);
+    const editorArt = await fetch(`${url}/editor/art/1?${query()}&revision=${composed.record.revision}`);
+    assert.ok((await sharp(Buffer.from(await editorArt.arrayBuffer())).metadata()).height > 400);
     const oldPositions = await (await fetch(`${url}/editor/lettering/1?${query()}`)).json();
-    assert.equal(oldPositions.balloons, null);
+    assert.equal(oldPositions.balloons.length, 1);
     const manualPositions = [{ x: 0.25, y: 0.16, width: 0.35, height: 0.22 }];
     const putPositions = (revision, balloons) => fetch(`${url}/editor/lettering/1?${query()}`, { method: 'PUT',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision, balloons, clearInk: false }) });
-    assert.equal((await putPositions(existing.record.revision, [{ x: 0.9, y: 0, width: 0.4, height: 0.2 }])).status, 409);
-    assert.equal((await putPositions(existing.record.revision, manualPositions)).status, 204);
+    assert.equal((await putPositions(composed.record.revision, [{ x: 0.9, y: 0, width: 0.4, height: 0.2 }])).status, 409);
+    assert.equal((await putPositions(composed.record.revision, manualPositions)).status, 204);
     assert.equal((await terminal(letteringRedo)).done, 3);
     assert.deepEqual((await saved()).record.published.panels[0].balloons, manualPositions);
     assert.equal(images.length, generationCalls);
     const resultVision = await (await fetch(`${url}/editor/lettering/2?${query()}`)).json();
-    assert.equal(resultVision.balloons[0].x, 0.26);
-    assert.ok(visions.length >= 3);
+    assert.equal(resultVision.balloons.length, 1);
+    assert.equal(visions.length, 1);
 
+    const latest = await saved();
+    const beforeReview = await pool.query("SELECT page,composed,art_review FROM study_comic_tasks WHERE job_id=$1 AND stage='image' ORDER BY page", [letteringRedo.id]);
+    assert.equal(beforeReview.rows[1].composed, true);
+    assert.ok(beforeReview.rows[1].art_review?.review);
+    const retained = [2, 1];
+    const reorderForm = new FormData();
+    reorderForm.set('edit', JSON.stringify({ revision: latest.record.revision, language: 'ko',
+      storyboard: { ...latest.record.draft, panels: retained.map(page => latest.record.draft.panels[page - 1]) },
+      pages: retained.map(from => ({ from, upload: false, clearInk: false })) }));
+    assert.equal((await fetch(`${url}/editor?${query()}`, { method: 'POST', body: reorderForm })).status, 204);
+    const manualJob = (await saved()).job;
+    const afterReview = await pool.query("SELECT composed,art_review FROM study_comic_tasks WHERE job_id=$1 AND stage='image' ORDER BY page", [manualJob.id]);
+    assert.deepEqual(afterReview.rows, retained.map(page => {
+      const { composed, art_review } = beforeReview.rows[page - 1];
+      return { composed, art_review };
+    }));
     const noAiCalls = scripts.length + images.length + visions.length;
     const openEditor = async () => (await fetch(`${url}/editor?${query(1)}`)).json();
     const draft = await openEditor();

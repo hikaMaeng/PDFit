@@ -19,6 +19,7 @@ export interface AiServerModels {
   tts?: string;
   ttsVoice?: string;
   image?: string;
+  imageEdit?: string;
   video?: string;
   mediaApi?: 'apibond' | '';
 }

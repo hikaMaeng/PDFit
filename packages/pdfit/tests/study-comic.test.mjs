@@ -27,10 +27,11 @@ const panel = { scene: 'At a guild table', lesson: 'Opportunity cost', page: 2, 
 const storyboard = { title: 'Budget', panels: [panel, panel, panel], characters, background: '' };
 
 describe('study comic', () => {
-  it('restricts generation to linked leaf sections with ordered physical pages', () => {
-    assert.equal(comicSection(entries, 0, 10), null);
+  it('resolves a parent chapter, leaf section and headings that share a physical page', () => {
+    assert.deepEqual(comicSection(entries, 0, 10), { key: '0', title: 'Chapter', first: 1, last: 2, nextTitle: 'Next chapter' });
     assert.deepEqual(section, { key: '0.0', title: 'Budget', first: 2, last: 2, nextTitle: 'Next chapter' });
-    assert.equal(comicSection([{ ...entries[1], page: 3 }, entries[2]], 0, 10), null);
+    assert.equal(comicSection([{ ...entries[1], page: 3 }, entries[2]], 0, 10).last, 3);
+    assert.equal(comicSection([{ ...entries[1], page: 4 }, entries[2]], 0, 10), null);
     assert.equal(comicSection([entries[1], { ...entries[2], page: null }], 0, 10), null);
   });
 
@@ -102,11 +103,15 @@ describe('study comic', () => {
 
   it('uses physical PDF page numbers and keeps every scenario scene within that section', async () => {
     const selected = { ...section, first: 63, last: 64 };
-    const saved = { summary: { pages: [{ page: 63, text: 'A burger costs two dollars.' }], value: {} }, objectives: { items: [] } };
+    const saved = { summary: { pages: [{ page: 63, text: 'A burger costs two dollars.' }], value: {} },
+      objectives: { items: [{ page: 63, goal: 'Predict the price of two burgers', misconception: 'Count only one', check: 'Price a pair' }] } };
     const settings = { background: '', characters: DEFAULT_EDUCATION_CHARACTERS };
     async function run(model, lastPage) {
       return generateComicStage(async (_url, { body }) => {
         const payload = JSON.parse(body);
+        if (JSON.parse(payload.messages[1].content).assignment === 'critique') {
+          return Response.json({ choices: [{ message: { content: '{"notes":[]}' }, finish_reason: 'stop' }] });
+        }
         const instruction = payload.messages[0].content;
         assert.match(instruction, /physical PDF page number from 63 to 64/);
         assert.match(instruction, /"page":63/);
@@ -116,7 +121,8 @@ describe('study comic', () => {
           assert.ok(!(key in payload));
         }
         const scene = { action: 'Compare the tickets.', page: 63, dialogue: panel.dialogue };
-        const content = JSON.stringify({ scenes: [scene, { ...scene, page: lastPage }] });
+        const content = JSON.stringify({ scenes: [scene, { ...scene, page: lastPage }],
+          evidence: [{ objective: 1, scene: 1, source: 1, line: 0 }] });
         return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
       }, { baseUrl: 'http://example.test/v1', model }, 'scenario', selected, 'ko', settings, saved);
     }
@@ -208,8 +214,9 @@ describe('study comic', () => {
       assert.equal(payload.steps, 24);
       assert.equal(payload.response_format, 'b64_json');
       assert.match(payload.prompt, /Asuna: white coat/);
-      assert.match(payload.prompt, /^One large empty white speech balloon.*Full-bleed animated fantasy film still/);
-      assert.match(payload.negative_prompt, /filled speech balloons/);
+      assert.match(payload.prompt, /^One illustrated comic panel\. Asuna points/);
+      assert.match(payload.prompt, /No lettering, speech balloons/);
+      assert.match(payload.negative_prompt, /speech balloons/);
       assert.doesNotMatch(payload.prompt, /webcomic|에너지|Dialogue space|One burger|Exact label/);
       assert.equal(options.headers.has('X-Apibond-Model'), false);
       return Response.json({ data: [{ b64_json: png.toString('base64') }] });

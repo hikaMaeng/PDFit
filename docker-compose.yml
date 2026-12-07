@@ -18,6 +18,7 @@ services:
       PDFIT_TASK_CONCURRENCY: ${PDFIT_TASK_CONCURRENCY:-2}
       PDFIT_TASK_INITIAL_DELAY_SECONDS: ${PDFIT_TASK_INITIAL_DELAY_SECONDS:-30}
       PDFIT_TASK_COOLDOWN_MS: ${PDFIT_TASK_COOLDOWN_MS:-0}
+      PDFIT_COMIC_ILLUSTRATOR_URL: ${PDFIT_COMIC_ILLUSTRATOR_URL:-}
       MAX_UPLOAD_MB: ${PDFIT_MAX_UPLOAD_MB:-2048}
       SERVICE_AI_BASE_URL: ${SERVICE_AI_BASE_URL:-}
       SERVICE_AI_MODEL: ${SERVICE_AI_MODEL:-}
@@ -35,6 +36,28 @@ services:
     networks:
       - pdfit
       - pdfit-host
+
+  comic-illustrator:
+    profiles: ["comic-illustrator"]
+    init: true
+    build:
+      context: apps/pdfit/docker/comic-illustrator
+    volumes:
+      - type: bind
+        source: ${PDFIT_COMIC_MODEL_PATH:-./apps/pdfit/docker/comic-illustrator/model}
+        target: /models/flux2-klein-4b
+        read_only: true
+        bind:
+          create_host_path: false
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${PDFIT_COMIC_GPU:-0}"]
+              capabilities: [gpu]
+    restart: unless-stopped
+    networks: [pdfit]
 
   service:
     init: true

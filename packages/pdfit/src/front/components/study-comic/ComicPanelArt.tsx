@@ -4,7 +4,7 @@ import { comicFigureLabels, comicSceneWithoutLiteralText, type ComicBalloon, typ
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { comicKeys as k } from './resource.js';
 
-function BalloonText({ rect, speaker, text }: { rect: ComicBalloon; speaker: string; text: string }) {
+function BalloonText({ rect, speaker, text, showName }: { rect: ComicBalloon; speaker: string; text: string; showName: boolean }) {
   const frame = useRef<HTMLLIElement>(null);
   const words = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
@@ -24,13 +24,15 @@ function BalloonText({ rect, speaker, text }: { rect: ComicBalloon; speaker: str
     observer.observe(box);
     fit();
     return () => observer.disconnect();
-  }, [text]);
+  }, [text, speaker, showName]);
   return <Box ref={frame} component="li" data-comic-speech-balloon aria-label={speaker}
     sx={{ position: 'absolute', left: `${100 * rect.x}%`, top: `${100 * rect.y}%`,
       width: `${100 * rect.width}%`, height: `${100 * rect.height}%`, display: 'grid', alignItems: 'center',
       color: '#17191d', textAlign: 'center' }}>
     <Box ref={words} component="p" dir="auto" sx={{ m: 0, fontSize: 10, lineHeight: 1.22, maxHeight: '100%',
-      overflow: 'auto', overflowWrap: 'anywhere', wordBreak: 'keep-all', whiteSpace: 'pre-line', scrollbarWidth: 'thin' }}>{text}</Box>
+      overflow: 'auto', overflowWrap: 'anywhere', wordBreak: 'keep-all', whiteSpace: 'pre-line', scrollbarWidth: 'thin' }}>
+      {showName && <Box component="b" sx={{ display: 'block', fontSize: '0.82em', lineHeight: 1.15 }}>{speaker}</Box>}
+      {text}</Box>
   </Box>;
 }
 
@@ -48,7 +50,7 @@ export function ComicPanelArt({ panel, cast, src, eager }: {
       {balloons && <Box component="ol" aria-label={t(k.dialogue)}
         sx={{ position: 'absolute', inset: 0, p: 0, m: 0, listStyle: 'none', pointerEvents: 'none', '& p': { pointerEvents: 'auto' } }}>
         {panel.dialogue.map(({ speaker, text }, index) =>
-          <BalloonText key={index} rect={balloons[index]!} speaker={name(speaker)} text={text} />)}
+          <BalloonText key={index} rect={balloons[index]!} speaker={name(speaker)} text={text} showName={Boolean(panel.composedLettering && speaker !== 'narrator')} />)}
       </Box>}
     </Box>
     {!balloons && <Box component="ol" aria-label={t(k.dialogue)} sx={{ listStyle: 'none', m: 0, px: 2, pt: 1.25 }}>

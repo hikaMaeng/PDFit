@@ -88,6 +88,7 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
         <Box sx={{ flexGrow: 1 }}>
           <Typography variant="body2">{label}</Typography>
           <Typography variant="caption" color="text.secondary">{t(comicTaskStatusKeys[task.status])}</Typography>
+          {task.artObservation && <Typography variant="body2" dir="auto">{task.artObservation}</Typography>}
           {task.error && <Typography variant="body2" color="error">{t(studyComicErrorKeys[task.error])}</Typography>}
         </Box>
         {editable && <Button size="small" disabled={model.editorLoading || (disabled && task.stage !== 'lettering' && task.stage !== 'storyboard')}

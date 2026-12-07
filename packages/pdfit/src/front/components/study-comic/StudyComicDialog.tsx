@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
-import { parseComicBalloonRects, parseComicStoryboard } from '../../../common/protocol/study-comic/index.js';
+import { parseComicBalloonRects, parseComicStoryboard, type ComicPanel } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { StoryboardEditor } from './StoryboardEditor.js';
 import { ComicPanelArt } from './ComicPanelArt.js';
@@ -9,6 +9,17 @@ import type { StudyComicModel } from './model.js';
 import { comicKeys as k, studyComicErrorKeys } from './resource.js';
 import { StudyComicPopup } from './StudyComicPopup.js';
 import { BalloonPlacementEditor } from './BalloonPlacementEditor.js';
+
+function pairedBeats(panels: ComicPanel[]) {
+  const paired = new Set<number>();
+  for (let i = 0; i + 1 < panels.length; i++) {
+    if (panels[i]!.frame === 'beat' && panels[i + 1]!.frame === 'beat') {
+      paired.add(i);
+      paired.add(++i);
+    }
+  }
+  return paired;
+}
 
 export function StudyComicEntryNotice({ model }: { model: StudyComicModel }) {
   const { t } = usePdfitI18n();
@@ -26,6 +37,7 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
   const { section, status, error, processing, editor, confirmDelete, placement, editorLoading, editorSaving } = model;
   const record = status?.record;
   const published = record?.published;
+  const paired = pairedBeats(published?.panels ?? []);
   const progress = status?.progress;
   const busy = processing || Boolean(progress);
   const valid = editor && parseComicStoryboard(editor, section, editor.characters, true);
@@ -42,19 +54,26 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
       {confirmDelete && <Alert severity="warning" sx={{ m: 1 }}>{t(k.confirmDelete)}</Alert>}
       {placement ? <BalloonPlacementEditor model={model} /> : model.stagesOpen ? <PipelineEditor model={model} disabled={busy} />
       : editor ? <StoryboardEditor model={model} storyboard={editor} section={section} /> : record && published ? (
-        <Stack component="ol" spacing={0} sx={{ m: 0, p: 0, listStyle: 'none' }}>
-          {published.panels.map((panel, index) => <Box component="li" key={index} sx={{
-            bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider',
+        <Box sx={{ containerType: 'inline-size' }}>
+        <Box component="ol" sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: '1fr',
+          '@container (min-width: 560px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }}>
+          {published.panels.map((panel, index) => <Box component="li" key={index} data-comic-frame={panel.frame} sx={{
+            minWidth: 0, gridColumn: paired.has(index) ? 'auto' : '1 / -1',
+            bgcolor: 'background.paper', border: 1, borderColor: 'divider',
           }}>
             <ComicPanelArt panel={panel} cast={published.characters}
               src={model.image(index, record.imageRevision ?? record.revision)} eager={index === 0} />
             <Stack spacing={0.75} sx={{ px: 2, pt: 1.5, pb: 2 }}>
-              <Typography variant="body2" color="text.secondary">{panel.lesson}</Typography>
+              {panel.frame ? <Box component="details">
+                <Typography component="summary" variant="caption" sx={{ cursor: 'pointer' }}>{t(k.lesson)}</Typography>
+                <Typography variant="body2">{panel.lesson}</Typography>
+              </Box> : <Typography variant="body2" color="text.secondary">{panel.lesson}</Typography>}
               {model.sourceVerified && !status?.stale && <Button size="small" sx={{ alignSelf: 'flex-start' }} disabled={busy}
                 onClick={() => { model.close(); onPage(panel.page); }}>{t(k.sourcePage, { page: panel.page })}</Button>}
             </Stack>
           </Box>)}
-        </Stack>
+        </Box>
+        </Box>
       ) : !busy && record && !error && <Typography sx={{ px: 2, py: 1.5 }}>{t(k.draftOnly)}</Typography>}
     </Box>
     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, p: 1, paddingInlineEnd: 3, justifyContent: 'flex-end',

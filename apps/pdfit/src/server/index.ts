@@ -125,9 +125,12 @@ const app = createPdfitServer({
     store: studyComics, education: studyEducation, request: fetchAiModel, resolveScriptModel: resolveChatModel,
     resolveVisionModel,
     resolveImageModel: async () => {
+      if (process.env.PDFIT_COMIC_ILLUSTRATOR_URL) {
+        return { baseUrl: process.env.PDFIT_COMIC_ILLUSTRATOR_URL, model: 'flux2-klein-4b', editModel: 'flux2-klein-4b' };
+      }
       const server = (await settingsStore.listAiServers()).find(({ models }) => models.image?.trim());
       const model = server?.models.image?.trim();
-      return server && model ? { baseUrl: server.url, model, headers: server.headers,
+      return server && model ? { baseUrl: server.url, model, editModel: server.models.imageEdit?.trim(), headers: server.headers,
         timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes), apibond: server.models.mediaApi === 'apibond' } : null;
     },
   },

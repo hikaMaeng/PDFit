@@ -25,7 +25,7 @@ function validSpecializedModels(models: unknown): boolean {
   if (!models || typeof models !== 'object' || Array.isArray(models)) return false;
   const mediaApi = (models as Record<string, unknown>).mediaApi;
   if (mediaApi !== undefined && mediaApi !== '' && mediaApi !== 'apibond') return false;
-  return ['tts', 'ttsVoice', 'image', 'video'].every((key) => {
+  return ['tts', 'ttsVoice', 'image', 'imageEdit', 'video'].every((key) => {
     const value = (models as Record<string, unknown>)[key];
     return value === undefined || (typeof value === 'string' && value.length <= TTS_SETTINGS_TEXT_LIMIT && !value.includes('\0'));
   });

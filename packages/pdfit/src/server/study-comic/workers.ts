@@ -2,7 +2,10 @@ import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { AiModelRequestError } from '../services/aiModelRequest.js';
 import type { ComicError, ComicJob } from '../../common/protocol/study-comic/index.js';
 import { generateComicImage } from './generate.js';
-import { prepareComicLettering } from './balloons.js';
+import { reviewComicArt, selectComicArt } from './artReview.js';
+import { composeComicLettering } from './composedLettering.js';
+import { createReferenceDescriptions, panelReferences } from './references.js';
+import { prepareComicLettering, type LetteredArt } from './balloons.js';
 import { SAVED_COMIC_DRAFT_VERSION, type ComicQueue } from './jobs.js';
 import { generateComicStage } from './pipeline.js';
 import { ComicFailure, type createComicSource } from './source.js';
@@ -20,6 +23,7 @@ export const comicJobActive = (job?: ComicJob | null) => job?.phase === 'script'
 export function createStudyComicWorkers(options: StudyComicOptions, source: ReturnType<typeof createComicSource>) {
   const { store } = options;
   const request = options.request ?? fetch;
+  const describeReferences = createReferenceDescriptions();
   const controllers = new Map<string, AbortController>();
 
   function worker(queue: ComicQueue, slot: number) {
@@ -71,20 +75,38 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
                 if (task.stage === 'image') {
                   const model = await options.resolveImageModel();
                   if (!model) throw new ComicFailure('config');
-                  const image = await generateComicImage(jobRequest, model, panel, stored.draft,
-                    `${task.id}:${task.attempt}`, controller.signal);
+                  const vision = await options.resolveVisionModel();
+                  if (!vision) throw new ComicFailure('config');
+                  const prior = await store.jobs.artCandidate(client, task);
+                  const draw = async (correction?: string) => {
+                    const refs = await panelReferences(task.settings, panel, stored.draft, options.education);
+                    const descriptions = refs.length && !model.editModel ? await describeReferences(jobRequest, vision, refs, controller.signal) : [];
+                    return generateComicImage(jobRequest, model, panel, stored.draft,
+                      `${task.id}:${task.attempt}:${correction ? 'repair' : 'original'}`, controller.signal, refs, descriptions, correction);
+                  };
+                  const image = await selectComicArt(prior, draw,
+                    (image) => reviewComicArt(jobRequest, vision, panel, image, controller.signal, stored.draft.characters),
+                    (candidate) => store.jobs.saveArtCandidate(client, task, candidate), controller.signal);
                   controller.signal.throwIfAborted();
                   await commit(() => store.jobs.finishImage(client, task, image));
                   script();
                 } else {
                   const input = await store.jobs.imageForLettering(client, task.jobId, task.page);
                   if (!input?.image) throw new ComicFailure('image');
-                  const model = panel.dialogue.length > 0 ? await options.resolveVisionModel() : null;
-                  if (panel.dialogue.length > 0 && !model) throw new ComicFailure('balloonVision');
-                  const art = model ? await prepareComicLettering(jobRequest, model, input.image, panel, stored.draft.characters, controller.signal)
-                    : { image: null, balloons: [] };
+                  const vision = !input.composed && panel.dialogue.length ? await options.resolveVisionModel() : null;
+                  let art: LetteredArt | undefined;
+                  if (vision) {
+                    try {
+                      art = await prepareComicLettering(jobRequest, vision, input.image, panel, stored.draft.characters, controller.signal);
+                    } catch (error) {
+                      controller.signal.throwIfAborted();
+                      if (!(error instanceof ComicFailure) || !['balloons', 'balloonVision'].includes(error.code)) throw error;
+                    }
+                  }
+                  if (!art) art = { ...await composeComicLettering(input.image, panel, stored.draft.characters, input.speakers ?? {}), composed: true };
+                  const lettering = art;
                   controller.signal.throwIfAborted();
-                  await commit(() => store.jobs.finishLettering(client, task, stored.draft, art));
+                  await commit(() => store.jobs.finishLettering(client, task, stored.draft, lettering));
                 }
               }
             } catch (error) {

@@ -61,7 +61,7 @@ export function createManualComicRouter(store: StudyComicStore, education: Study
     if (generated) return generated;
     const original = matchingPublication(stored, page - 1);
     const image = original && await store.image(book, stored.revision, page - 1);
-    return image ? { id: null, image, lettered: null, balloons: original.balloons ?? null } : null;
+    return image ? { id: null, image, sourceComposed: false, artReview: null, lettered: original.composedLettering ? image : null, composed: original.composedLettering === true, balloons: original.balloons ?? null } : null;
   }
 
   router.get('/', handle(async (book, _req, res) => {
@@ -87,7 +87,7 @@ export function createManualComicRouter(store: StudyComicStore, education: Study
     const stored = await store.get(book);
     const saved = stored?.revision === req.query.revision && await artwork(book, stored, page);
     if (!saved) { res.sendStatus(404); return; }
-    res.type('png').set('X-Content-Type-Options', 'nosniff').send(saved.image);
+    res.type('png').set('X-Content-Type-Options', 'nosniff').send(saved.composed && saved.lettered ? saved.lettered : saved.image);
   }));
 
   router.get('/lettering/:page', handle(async (book, req, res) => {
@@ -109,8 +109,9 @@ export function createManualComicRouter(store: StudyComicStore, education: Study
     if (!positions) throw new ComicFailure('balloonVision');
     const saved = await artwork(book, stored, page);
     if (!saved?.id) throw new ComicFailure('image');
-    const image = clearInk ? await clearBalloonInk(saved.image, positions) : null;
-    cancel([await store.jobs.setLettering(book, saved.id, revision, page, stored.draft, { image, balloons: positions })]);
+    const canvas = saved.composed ? saved.lettered : null;
+    const image = clearInk ? await clearBalloonInk(canvas ?? saved.image, positions) ?? canvas : canvas;
+    cancel([await store.jobs.setLettering(book, saved.id, revision, page, stored.draft, { image, balloons: positions, composed: saved.composed })]);
     res.sendStatus(204);
   }));
 
@@ -149,12 +150,13 @@ export function createManualComicRouter(store: StudyComicStore, education: Study
       if (page.balloons !== undefined && page.balloons !== null) {
         const balloons = parseComicBalloonRects(page.balloons, panel.dialogue.length);
         if (!balloons) throw new ComicFailure('balloonVision');
-        lettering = { balloons, image: page.clearInk ? await clearBalloonInk(image, balloons) : null };
+        const canvas = previous?.composed ? previous.lettered : null;
+        lettering = { balloons, image: page.clearInk ? await clearBalloonInk(canvas ?? image, balloons) ?? canvas : canvas, composed: Boolean(canvas) };
       } else if (page.balloons === undefined && previous?.balloons && stored &&
           speakerOrder(stored.draft.panels[page.from - 1]!) === speakerOrder(panel)) {
-        lettering = { balloons: previous.balloons, image: previous.lettered };
+        lettering = { balloons: previous.balloons, image: previous.lettered, composed: previous.composed };
       }
-      result.push({ image, lettering });
+      result.push({ image, lettering, sourceComposed: previous?.sourceComposed, artReview: previous?.artReview });
     }
     if (usedFiles !== files.length) throw new ComicFailure('upload');
     cancel(await store.jobs.saveManual({ book, section, revision, settings, language,
