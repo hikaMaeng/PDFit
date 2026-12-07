@@ -33,6 +33,7 @@ export const comicKeys = {
   dialogue: 'viewer.studyComic.dialogue.label',
   figureLabels: 'viewer.studyComic.figureLabels.label',
   invalidPlot: 'viewer.studyComic.plot.invalid',
+  plotCaption: 'viewer.studyComic.plot.caption.label',
   plotSource: 'viewer.studyComic.plot.source',
   examplePlotSource: 'viewer.studyComic.plot.exampleSource',
   removePlot: 'viewer.studyComic.plot.remove',

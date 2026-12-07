@@ -2,6 +2,7 @@ import { comicKeys } from '../components/study-comic/resource.js';
 import { educationKeys } from '../components/study-education/resource.js';
 
 export const studyMessages = {
+  [comicKeys.plotCaption]: ["Chart caption","도해 설명","图表说明","Descripción del gráfico","ग्राफ़ का विवरण","وصف الرسم البياني","Légende du graphique","Descrição do gráfico"],
   [comicKeys.invalidPlot]: ["The chart data could not be read.","도표 데이터를 읽을 수 없습니다.","无法读取图表数据。","No se pudieron leer los datos del gráfico.","चार्ट का डेटा पढ़ा नहीं जा सका।","تعذرت قراءة بيانات الرسم البياني.","Les données du graphique sont illisibles.","Não foi possível ler os dados do gráfico."],
   [comicKeys.plotSource]: ["Source data · PDF p. {page}","교재 수치 · PDF {page}쪽","原文数据 · PDF 第 {page} 页","Datos de la fuente · PDF pág. {page}","स्रोत के आँकड़े · PDF पृष्ठ {page}","بيانات المصدر · صفحة PDF رقم {page}","Données du livre · PDF p. {page}","Dados da fonte · PDF pág. {page}"],
   [comicKeys.examplePlotSource]: ["Illustrative values · Concept from PDF p. {page}","가상 예시 · 개념 출처 PDF {page}쪽","示例数值 · 概念来自 PDF 第 {page} 页","Valores ilustrativos · Concepto de la pág. {page} del PDF","उदाहरण के आँकड़े · अवधारणा PDF पृष्ठ {page} से","قيم توضيحية · المفهوم من صفحة PDF رقم {page}","Valeurs fictives · Notion tirée du PDF p. {page}","Valores ilustrativos · Conceito da pág. {page} do PDF"],

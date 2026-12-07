@@ -15,6 +15,7 @@ export function StoryboardEditor({ model, storyboard, section }: {
       const cast = storyboard.characters.filter(({ id }) => panel.cast.includes(id));
       const image = model.editorPages[index]?.src;
       const candidate = model.editorPages[index]?.candidate;
+      const plot = panel.plot;
       return <Stack key={index} component="fieldset" spacing={1.25} sx={{ border: 1, borderColor: 'divider', borderRadius: 2, p: 2, minWidth: 0 }}>
         <Typography component="legend" variant="subtitle2">{t(k.panel, { number: index + 1 })}</Typography>
         {candidate && <Stack spacing={0.5}>
@@ -49,8 +50,10 @@ export function StoryboardEditor({ model, storyboard, section }: {
           onChange={(e) => model.updatePanel(index, { figureLabels: e.target.value.split('\n') })} />
         <TextField type="number" value={panel.page || ''} label={t(k.source)}
           inputProps={{ min: section.first, max: section.last, step: 1 }} onChange={(e) => model.updatePanel(index, { page: Number(e.target.value) })} />
-        {panel.plot !== undefined && <Box>
-          <ComicPlotFigure value={panel.plot} page={panel.page}/>
+        {plot !== undefined && <Box>
+          <ComicPlotFigure value={plot} page={panel.page}/>
+          {typeof plot?.caption === 'string' && <TextField fullWidth multiline label={t(k.plotCaption)} value={plot.caption}
+            inputProps={{ maxLength: 240 }} onChange={(event) => model.updatePanel(index, { plot: { ...plot, caption: event.target.value } })} />}
           <Button size="small" onClick={() => model.updatePanel(index, { plot: undefined })}>{t(k.removePlot)}</Button>
         </Box>}
         <Box role="group" aria-label={t(k.cast)}>
