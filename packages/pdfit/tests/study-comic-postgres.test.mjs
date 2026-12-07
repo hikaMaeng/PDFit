@@ -147,11 +147,12 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const releasePageOne = deferred();
     const pageOneCancelled = deferred();
     const scripts = [];
+    const copyedits = [];
     const images = [];
     const visions = [];
     let failThird = true;
     let missingBalloon = false;
-    let reviewOutage = true;
+    let missingReviewReplies = 2;
     const png = await sharp(Buffer.from(`<svg width="400" height="400" xmlns="http://www.w3.org/2000/svg">
       <rect width="400" height="400" fill="#6789ab"/>
       <ellipse cx="170" cy="115" rx="94" ry="48" fill="white" stroke="#15161a" stroke-width="4"/>
@@ -163,8 +164,8 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
           const [slots, picture] = payload.messages[1].content;
           assert.ok(picture.image_url.url.startsWith('data:image/png;base64,'));
           if (payload.messages[0].content.startsWith('Compare one actual wordless comic panel')) {
-            if (reviewOutage && slots.text.includes('Panel-2 new framing')) {
-              reviewOutage = false;
+            if (missingReviewReplies && slots.text.includes('Panel-2 new framing')) {
+              missingReviewReplies--;
               return Response.json({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] });
             }
             return Response.json({ choices: [{ message: { content: JSON.stringify({
@@ -178,6 +179,10 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
           }) }, finish_reason: 'stop' }] });
         }
         const context = JSON.parse(payload.messages[1].content);
+        if (context.assignment === 'copyedit') {
+          copyedits.push(context);
+          return Response.json({ choices: [{ message: { content: '{"edits":[]}' }, finish_reason: 'stop' }] });
+        }
         const page = context.section === sections[0].title ? 1 : 2;
         scripts.push(context);
         if (context.stage === 'summary' && page === 1) {
@@ -305,6 +310,8 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     assert.deepEqual(imageState.map(({ status, canRetry }) => [status, canRetry]), [['cancelled', true], ['done', false], ['failed', true]]);
     assert.equal((await saved()).record.published, null);
     assert.deepEqual(scripts.map(({ stage }) => stage), generationStages);
+    assert.equal(copyedits.length, 1);
+    assert.equal(copyedits[0].panels.length, 3);
 
     await accepted(post(`${url}/tasks/${imageState[2].id}/retry`));
     await terminal(first, 'cancelled');

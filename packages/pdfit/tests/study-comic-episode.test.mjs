@@ -16,16 +16,22 @@ const draft = { scenes: [{ page: 8, action: 'Point to the board', dialogue: [{ s
 const scenes = [{ page: 8, action: 'Connect the torn ends of the route', dialogue: [{ speaker: 'c1', text: 'Who took out this bit?' }] },
   { page: 8, action: 'The cart rolls through the gap on the repaired track.', dialogue: [] }];
 const evidence = { objective: 1, scene: 2, source: 1, line: 0 };
-function runEditorialReview(rows, saved = previous) {
+function runEditorialReview(rows, saved = previous, repairedRows = rows) {
   let calls = 0;
   return generateComicStage(async (_url, { body }) => {
     const input = JSON.parse(JSON.parse(body).messages[1].content);
+    if (input.assignment === 'citations') {
+      assert.deepEqual(input.scenes, scenes);
+      assert.equal(input.objectiveSources[0].page, 8);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ evidence: repairedRows }) }, finish_reason: 'stop' }] });
+    }
     assert.equal(input.background, settings.background);
     calls++;
-    if (calls === 1) assert.deepEqual(input.pages, saved.summary.pages);
+    if (calls === 1) assert.deepEqual(input.pages, [saved.summary.pages[0]]);
     else {
       assert.deepEqual(input.draft, draft);
-      assert.deepEqual(input.sources[0], { id: 1, page: 8, quote: saved.summary.pages[0].text });
+      if (input.assignment === 'critique') assert.deepEqual(input.sources[0], { id: 1, page: 8, quote: saved.summary.pages[0].text });
+      else assert.deepEqual(input.objectiveSources[0], { objective: 1, page: 8, sources: [{ id: 1, quote: saved.summary.pages[0].text }] });
     }
     const reply = calls === 1 ? draft : input.assignment === 'critique'
       ? { notes: [{ scene: 2, problem: 'The choice is hidden', fix: 'Show the trace' }] } : { scenes, evidence: rows };
@@ -53,6 +59,11 @@ describe('study comic episode editing', () => {
     for (const rows of [[], [evidence], [evidence, evidence]]) {
       await assert.rejects(() => runEditorialReview(rows, two), { code: 'script' });
     }
+  });
+  it('repairs a stray chapter-wide passage number without rewriting the approved scenes', async () => {
+    const result = await runEditorialReview([{ ...evidence, source: 160 }], previous, [evidence]);
+    assert.deepEqual(result.scenes, scenes);
+    assert.equal(result.evidence[0].sourceQuote, previous.summary.pages[0].text);
   });
 
   it('keeps the approved dialogue in reader order when the artist writes a later reveal into the opening', async () => {

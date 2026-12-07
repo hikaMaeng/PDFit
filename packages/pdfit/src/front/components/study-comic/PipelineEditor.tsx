@@ -1,6 +1,7 @@
 import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { COMIC_LLM_STAGES, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { ComicPlotFigure } from './ComicPlotFigure.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k, comicStageKeys, comicTaskStatusKeys, studyComicErrorKeys } from './resource.js';
 
@@ -20,6 +21,9 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
   const draft = pipeline.artifacts.storyboard as ComicStoryboard | undefined;
 
   function fields(value: unknown, path: Path, key: string): React.ReactNode {
+    if (key === 'plot' && typeof path[1] === 'number' && draft?.panels[path[1]]) {
+      return <ComicPlotFigure key={path.join('.')} value={value} page={draft.panels[path[1]]!.page}/>;
+    }
     if (Array.isArray(value) && key !== 'cast') {
       const first = section!.first;
       const sample = key === 'figureLabels' ? '' : key === 'dialogue' ? { speaker: 'narrator', text: '' } : key === 'scenes'

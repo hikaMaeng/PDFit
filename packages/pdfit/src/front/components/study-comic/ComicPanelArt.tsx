@@ -3,6 +3,7 @@ import { Box, Typography } from '@mui/material';
 import { comicFigureLabels, comicSceneWithoutLiteralText, type ComicBalloon, type ComicCharacter, type ComicPanel } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { comicKeys as k } from './resource.js';
+import { ComicPlotFigure } from './ComicPlotFigure.js';
 
 function BalloonText({ rect, speaker, text, showName }: { rect: ComicBalloon; speaker: string; text: string; showName: boolean }) {
   const frame = useRef<HTMLLIElement>(null);
@@ -58,6 +59,7 @@ export function ComicPanelArt({ panel, cast, src, eager }: {
         <Box component="b" sx={{ marginInlineEnd: 1 }}>{name(speaker)}</Box>{text}
       </Typography>)}
     </Box>}
+    {panel.plot !== undefined && <ComicPlotFigure value={panel.plot} page={panel.page}/>}
     {labels.length > 0 && <Box component="figcaption" sx={{ px: 2, pt: 1.25 }}>
       <Typography component="span" variant="caption" fontWeight={700}>{t(k.figureLabels)}</Typography>
       <Box component="ul" sx={{ my: 0, ps: 2, color: 'text.secondary', overflowWrap: 'anywhere' }}>

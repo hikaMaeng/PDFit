@@ -11,18 +11,32 @@ const repaired = Buffer.from('second');
 
 it('asks the vision model to inspect the real artwork and rejects an unusable verdict', async () => {
   const image = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).png().toBuffer();
-  const panel = { scene: 'Two hands tilt a glass tray.' };
+  const panel = { scene: 'Two hands tilt a glass tray.', lesson: 'Compare the two paths.', figureLabels: ['Path A', 'Path B'] };
   const endpoint = { model: 'vision', baseUrl: 'http://test/v1' };
   let verdict = missing;
   const inspect = async (_url, init) => {
     const { messages } = JSON.parse(init.body);
-    assert.equal(messages[1].content[0].text, panel.scene);
+    assert.deepEqual(JSON.parse(messages[1].content[0].text),
+      { scene: panel.scene, lesson: panel.lesson, externalLabels: panel.figureLabels, cast: [] });
     assert.match(messages[1].content[1].image_url.url, /^data:image\/png;base64,/);
     return Response.json({ choices: [{ message: { content: JSON.stringify(verdict) }, finish_reason: 'stop' }] });
   };
   assert.deepEqual(await reviewComicArt(inspect, endpoint, panel, image, signal), missing);
   verdict = { ...missing, correction: '' };
   await assert.rejects(reviewComicArt(inspect, endpoint, panel, image, signal), { code: 'image' });
+  const pictures = [];
+  const repaired = async (url, init) => {
+    const { messages } = JSON.parse(init.body);
+    pictures.push(messages[1].content[1].image_url.url);
+    if (pictures.length === 2) {
+      assert.match(messages[0].content, /previous verdict/);
+      verdict = visible;
+    }
+    return inspect(url, init);
+  };
+  assert.deepEqual(await reviewComicArt(repaired, endpoint, panel, image, signal), visible);
+  assert.equal(pictures.length, 2);
+  assert.equal(pictures[0], pictures[1]);
 });
 
 it('keeps the first acceptable drawing, and redraws at most once for a missing action', async () => {

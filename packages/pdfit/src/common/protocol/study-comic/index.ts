@@ -1,4 +1,5 @@
 import type { BookOutlineEntry } from '../outlines/index.js';
+import { parseComicPlot, type ComicPlot } from './plot.js';
 
 export const STUDY_COMIC_PATH = '/api/study-comics';
 export const STUDY_COMIC_OUTLINE_PATH = `${STUDY_COMIC_PATH}/published`;
@@ -23,6 +24,7 @@ export type ComicLettering = { revision: string; balloons: ComicBalloon[] | null
 export type ComicEditorPage = { hasImage: boolean; balloons: ComicBalloon[] | null };
 export type ComicEditorSnapshot = { revision: string | null; draft: ComicStoryboard; pages: ComicEditorPage[] };
 export type ComicPanel = {
+  plot?: ComicPlot;
   frame?: 'wide' | 'beat';
   pose?: { actor: string; id: string };
   composedLettering?: boolean;
@@ -163,12 +165,14 @@ export function parseComicStoryboard(value: unknown, section: ComicSection, char
           (typeof bubble.speaker !== 'string' || (bubble.speaker !== 'narrator' && !panel.cast.includes(bubble.speaker)))) return null;
       dialogue.push({ speaker: bubble.speaker, text: bubble.text.trim() });
     }
+    const plot = panel.plot === undefined ? undefined : parseComicPlot(panel.plot);
+    if (plot === null) return null;
     const labels = panel.figureLabels;
     const pose = record(panel.pose);
     if (labels !== undefined && (!Array.isArray(labels) || labels.length > 12 ||
         !labels.every((label) => typeof label === 'string' && label.length <= 180 && !label.includes('\0')))) return null;
     panels.push({ scene: panel.scene.trim(), lesson: panel.lesson.trim(), page: panel.page, cast: panel.cast, dialogue,
-      ...(panel.frame ? { frame: panel.frame } : {}),
+      ...(panel.frame ? { frame: panel.frame } : {}), ...(plot ? { plot } : {}),
       ...(pose && typeof pose.actor === 'string' && panel.cast.includes(pose.actor) &&
         typeof pose.id === 'string' && /^[\w-]{1,80}$/.test(pose.id) ? { pose: { actor: pose.actor, id: pose.id } } : {}),
       ...(Array.isArray(labels) ? { figureLabels: labels.map((label: string) => label.trim()).filter(Boolean) } : {}) });

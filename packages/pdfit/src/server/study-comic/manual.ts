@@ -1,5 +1,6 @@
 import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
+import { plotEvidenceMatches, plotsNeedEvidence } from '../../common/protocol/study-comic/plot.js';
 import sharp from 'sharp';
 import { MAX_COMIC_PANELS, parseComicBalloonRects, parseComicStoryboard, STUDY_COMIC_IMAGE_BYTES, STUDY_ID,
   type ComicBook, type ComicEditorSnapshot, type ComicLettering, type ComicPanel } from '../../common/protocol/study-comic/index.js';
@@ -126,6 +127,8 @@ export function createManualComicRouter(store: StudyComicStore, education: Study
     const characters = stored?.draft.characters ?? comicCast(settings, true);
     const parsed = parseComicStoryboard(storyboard, section, characters, true);
     if (!parsed || parsed.panels.length !== pages.length) throw new ComicFailure('script');
+    const addedPlots = plotsNeedEvidence(parsed.panels, stored?.draft.panels);
+    if (addedPlots.length && !plotEvidenceMatches(addedPlots, (await source.snapshot(book)).pages)) throw new ComicFailure('script');
     const draft = { ...parsed, characters, background: stored?.draft.background ?? settings.background };
     const files = (req.files ?? []) as Express.Multer.File[];
     const result: ManualComicPage[] = [];

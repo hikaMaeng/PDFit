@@ -11,6 +11,7 @@ import type { ComicImageModel } from './generate.js';
 import { MANUAL_COMIC_SOURCE, SAVED_COMIC_DRAFT_VERSION } from './jobs.js';
 import { createManualComicRouter } from './manual.js';
 import { displayArtifacts } from './pipeline.js';
+import { plotEvidenceMatches } from '../../common/protocol/study-comic/plot.js';
 import { ComicFailure, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
 import { comicErrorCode, comicJobActive, createStudyComicWorkers } from './workers.js';
@@ -208,7 +209,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     const { section } = snapshot;
     const editing = mode === 'render' || mode === 'save';
     const parsed = editing && stored ? parseComicStoryboard(storyboard ?? stored.draft, section, stored.draft.characters) : null;
-    if (editing && (!stored || !parsed)) throw new ComicFailure('script');
+    if (editing && (!stored || !parsed || !plotEvidenceMatches(parsed.panels, snapshot.pages))) throw new ComicFailure('script');
     const draft = parsed && stored ? { ...stored.draft, ...parsed } : undefined;
     if (editing && stored?.source !== snapshot.hash) throw new ComicFailure('changed');
     if (mode === 'save' && draft) {

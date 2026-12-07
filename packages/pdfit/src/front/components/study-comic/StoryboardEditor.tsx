@@ -3,6 +3,7 @@ import { comicFigureLabels, MAX_COMIC_PANELS, type ComicSection, type ComicStory
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k } from './resource.js';
+import { ComicPlotFigure } from './ComicPlotFigure.js';
 
 export function StoryboardEditor({ model, storyboard, section }: {
   model: StudyComicModel; storyboard: ComicStoryboard; section: ComicSection;
@@ -38,6 +39,10 @@ export function StoryboardEditor({ model, storyboard, section }: {
           onChange={(e) => model.updatePanel(index, { figureLabels: e.target.value.split('\n') })} />
         <TextField type="number" value={panel.page || ''} label={t(k.source)}
           inputProps={{ min: section.first, max: section.last, step: 1 }} onChange={(e) => model.updatePanel(index, { page: Number(e.target.value) })} />
+        {panel.plot !== undefined && <Box>
+          <ComicPlotFigure value={panel.plot} page={panel.page}/>
+          <Button size="small" onClick={() => model.updatePanel(index, { plot: undefined })}>{t(k.removePlot)}</Button>
+        </Box>}
         <Box role="group" aria-label={t(k.cast)}>
           {storyboard.characters.map(({ id, name }) => <FormControlLabel key={id} label={name} control={<Checkbox
             checked={panel.cast.includes(id)} disabled={panel.cast.length >= 5 && !panel.cast.includes(id)}

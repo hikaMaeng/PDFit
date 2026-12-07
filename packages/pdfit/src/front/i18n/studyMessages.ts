@@ -2,6 +2,10 @@ import { comicKeys } from '../components/study-comic/resource.js';
 import { educationKeys } from '../components/study-education/resource.js';
 
 export const studyMessages = {
+  [comicKeys.invalidPlot]: ["The chart data could not be read.","도표 데이터를 읽을 수 없습니다.","无法读取图表数据。","No se pudieron leer los datos del gráfico.","चार्ट का डेटा पढ़ा नहीं जा सका।","تعذرت قراءة بيانات الرسم البياني.","Les données du graphique sont illisibles.","Não foi possível ler os dados do gráfico."],
+  [comicKeys.plotSource]: ["Source data · PDF p. {page}","교재 수치 · PDF {page}쪽","原文数据 · PDF 第 {page} 页","Datos de la fuente · PDF pág. {page}","स्रोत के आँकड़े · PDF पृष्ठ {page}","بيانات المصدر · صفحة PDF رقم {page}","Données du livre · PDF p. {page}","Dados da fonte · PDF pág. {page}"],
+  [comicKeys.examplePlotSource]: ["Illustrative values · Concept from PDF p. {page}","가상 예시 · 개념 출처 PDF {page}쪽","示例数值 · 概念来自 PDF 第 {page} 页","Valores ilustrativos · Concepto de la pág. {page} del PDF","उदाहरण के आँकड़े · अवधारणा PDF पृष्ठ {page} से","قيم توضيحية · المفهوم من صفحة PDF رقم {page}","Valeurs fictives · Notion tirée du PDF p. {page}","Valores ilustrativos · Conceito da pág. {page} do PDF"],
+  [comicKeys.removePlot]: ["Remove chart","도표 삭제","删除图表","Eliminar gráfico","चार्ट हटाएँ","إزالة الرسم البياني","Supprimer le graphique","Remover gráfico"],
   [comicKeys.open]: ["Study comic","학습 만화","学习漫画","Cómic de estudio","अध्ययन कॉमिक","قصة مصورة تعليمية","BD pédagogique","Quadrinho de estudo"],
   [comicKeys.move]: ["Move the window","팝업 이동","移动窗口","Mover ventana","विंडो खिसकाएँ","حرّك النافذة","Déplacer la fenêtre","Mover janela"],
   [comicKeys.queue]: ["Study comic jobs","학습 만화 작업","学习漫画任务","Tareas de cómics","अध्ययन कॉमिक कार्य","مهام القصص التعليمية","Tâches de BD","Tarefas de quadrinhos"],
