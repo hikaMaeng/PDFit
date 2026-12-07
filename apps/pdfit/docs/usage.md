@@ -42,6 +42,20 @@ Use Free on a trusted LAN or serve it through HTTPS.
 
 [Drive connection test plan](../tests/plans/free-drive-20261202.md)
 
+## Camera gestures
+
+Open **Settings → Camera & microphone**, select a camera, and use **Allow and test Camera**. In **Gesture builder**, add a gesture and give it a name. Choose a body part and its pose or movement for each condition, then choose a viewer command. For example, combine an extended left index finger with the right palm facing the camera, and assign **Next page**.
+
+The editor accepts individual fingers on either hand, either surface of a hand, canned hand shapes, head motion and tilt, mouth shapes, and blink or gaze direction for each eye. Left and right refer to your own body. Gaze options describe direction. You can assign page navigation, zoom, fit width, or fit height.
+
+Use **Test** on any gesture card to check its conditions. You can leave several tests on. The panel below the cards shows the gestures that currently match and clears them when you release the pose. Testing leaves viewer commands inactive.
+
+Turn on **Camera gestures** in the viewer. With **Once**, release the pose before the command can run again. **Repeat while held** runs the command when the pose matches, then at the interval set in milliseconds. For example, at 500 ms the same pose can turn a page every half second.
+
+If several gestures match, the one with the most distinct conditions runs first. Ties follow the order in Settings. Enable **Run with other gestures** on a gesture to let it run even when another one takes priority. The browser keeps your gestures and carries over earlier hand-gesture commands.
+
+[Camera gesture test plan](../tests/plans/gesture-builder-20261207.md)
+
 ## Home and library tools
 
 On the [home page](../../../packages/pdfit/src/front/pages/HomePage.tsx), open

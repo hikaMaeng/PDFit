@@ -1,20 +1,21 @@
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import { captureIssue, mediaIssue, openMediaInput, selectedDevice, type MediaIssue } from '../../model/media-inputs/devices.js';
 import { gestureBindings, type GestureCommand } from '../../model/media-inputs/gestureBindings.js';
-import { GestureLatch } from './recognizePose.js';
+import { GestureRuleMatcher, recognitionPlan, type GestureFrame } from './matchGestureRules.js';
 import type { Delegate, WorkerInput, WorkerOutput } from './recognitionWorker.js';
 
-type Status = 'off' | 'starting' | 'GPU' | 'CPU' | 'setup' | 'recognitionFailed' | MediaIssue;
+export type GestureCameraStatus = 'off' | 'starting' | 'GPU' | 'CPU' | 'setup' | 'noRules' | 'recognitionFailed' | MediaIssue;
+type ReadFrame = (frame: GestureFrame, timestamp: number) => void;
 
-export class HandGestureSession extends Emitter {
-  status: Status = 'off';
+export class GestureCameraSession extends Emitter {
+  status: GestureCameraStatus = 'off';
   private release?: () => void;
 
   get active(): boolean {
     return ['starting', 'GPU', 'CPU'].includes(this.status);
   }
 
-  stop = (status: Status = 'off'): void => {
+  stop = (status: GestureCameraStatus = 'off'): void => {
     this.release?.();
     this.release = undefined;
     if (this.status === status) return;
@@ -22,8 +23,10 @@ export class HandGestureSession extends Emitter {
     this.emit();
   };
 
-  async toggle(runCommand: (command: Exclude<GestureCommand, 'none'>) => void): Promise<void> {
-    if (this.active) return this.stop();
+  async start(plan: ReturnType<typeof recognitionPlan>, onFrame: ReadFrame, watchRules?: () => () => void): Promise<void> {
+    this.release?.();
+    this.release = undefined;
+    if (!plan.hands && !plan.face) return this.stop('noRules');
     const issue = mediaIssue();
     if (issue) return this.stop(issue);
     if (typeof OffscreenCanvas === 'undefined' || typeof HTMLVideoElement.prototype.requestVideoFrameCallback !== 'function') {
@@ -36,16 +39,17 @@ export class HandGestureSession extends Emitter {
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
-    const gate = new GestureLatch();
     let stream: MediaStream | undefined;
     let worker: Worker | undefined;
     let videoFrame = 0;
     let timeout = 0;
     const onHidden = () => { if (document.hidden) this.stop(); };
     const onPageHide = () => this.stop();
+    const unsubscribe = watchRules?.();
     const release = () => {
       document.removeEventListener('visibilitychange', onHidden);
       window.removeEventListener('pagehide', onPageHide);
+      unsubscribe?.();
       clearTimeout(timeout);
       video.cancelVideoFrameCallback(videoFrame);
       worker?.terminate();
@@ -97,15 +101,11 @@ export class HandGestureSession extends Emitter {
             this.status = delegate;
             this.emit();
           } else {
-            const gesture = gate.accept(data.pose, data.timestampMs);
-            if (gesture) {
-              const command = gestureBindings.commandFor(gesture);
-              if (command !== 'none') runCommand(command);
-            }
+            onFrame(data.signals, data.timestampMs);
           }
-          scheduleFrame(receiver);
+          if (this.release === release && worker === receiver) scheduleFrame(receiver);
         };
-        receiver.postMessage({ delegate } satisfies WorkerInput);
+        receiver.postMessage({ delegate, plan } satisfies WorkerInput);
       } catch {
         fallback();
       }
@@ -126,5 +126,36 @@ export class HandGestureSession extends Emitter {
     } catch (error) {
       if (this.release === release) this.stop(captureIssue(error));
     }
+  }
+}
+
+export class HandGestureSession extends GestureCameraSession {
+  async toggle(runCommand: (command: Exclude<GestureCommand, 'none'>) => void): Promise<void> {
+    if (this.active) return this.stop();
+    const rules = gestureBindings.rules;
+    const assigned = rules.filter(({ command }) => command !== 'none');
+    const gate = new GestureRuleMatcher(assigned);
+    let repeatTimer = 0;
+    const scheduleRepeat = () => {
+      clearTimeout(repeatTimer);
+      const next = gate.nextRepeatAt();
+      if (!this.active || !Number.isFinite(next)) return;
+      repeatTimer = window.setTimeout(() => {
+        for (const command of gate.repeat(performance.now())) runCommand(command);
+        scheduleRepeat();
+      }, Math.max(0, Math.ceil(next - performance.now())));
+    };
+    await this.start(recognitionPlan(assigned), (frame) => {
+      for (const command of gate.accept(frame, performance.now()).commands) runCommand(command);
+      scheduleRepeat();
+    }, () => {
+      const unsubscribe = gestureBindings.subscribe(() => {
+        if (gestureBindings.rules !== rules) this.stop();
+      });
+      return () => {
+        clearTimeout(repeatTimer);
+        unsubscribe();
+      };
+    });
   }
 }

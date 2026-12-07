@@ -39,13 +39,13 @@ function InputRow({ model, labelKey }: { model: MediaInputSettings; labelKey: RS
 export function MediaInputsSettings() {
   const { t } = usePdfitI18n();
   const issue = mediaIssue();
-  return <Box sx={{ maxWidth: 600 }}>
+  return <Box sx={{ maxWidth: 850 }}>
     <Stack spacing={2}>
-      {issue ? <Alert severity="info">{t(mediaIssueKey[issue])}</Alert> : <>
+      {issue ? <Alert severity="info">{t(mediaIssueKey[issue])}</Alert> : <Stack spacing={2} sx={{ maxWidth: 600 }}>
         <InputRow model={mediaInputSettings.camera} labelKey={RSC.SETTINGS_MEDIA_CAMERA_LABEL} />
         <InputRow model={mediaInputSettings.microphone} labelKey={RSC.SETTINGS_MEDIA_MICROPHONE_LABEL} />
         <Typography variant="body2" color="text.secondary">{t(RSC.SETTINGS_MEDIA_MICROPHONE_MESSAGE)}</Typography>
-      </>}
+      </Stack>}
       <Divider />
       <GestureBindingsSettings />
     </Stack>
