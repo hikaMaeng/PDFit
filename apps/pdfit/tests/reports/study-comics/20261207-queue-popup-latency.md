@@ -23,7 +23,7 @@
 | 경로 | 표본 | 응답 시간 |
 |---|---:|---:|
 | 종전 저장본 조회 `GET /api/study-comics` | 3회 | 2.56~3.94초 |
-| 변경한 저장본 조회 `GET /api/study-comics/saved` | 5회 | 5.6~12.1ms |
+| 변경한 저장본 조회 `GET /api/study-comics/saved` | 9회 | 5.6~117.2ms, 중앙값 8.6ms |
 
 종전 DB 조회 실행 시간은 `EXPLAIN ANALYZE` 기준 0.076ms였다. 첫 컷 이미지 응답은 34~50ms였다. 원문 확인을 별도 요청으로 옮긴 뒤 DB에서 읽은 만화와 삽화가 먼저 표시됐다.
 
