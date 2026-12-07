@@ -1,5 +1,5 @@
 import { Box, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { comicFigureLabels, MAX_COMIC_PANELS, MIN_COMIC_PANELS, type ComicSection, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
+import { comicFigureLabels, MAX_COMIC_PANELS, type ComicSection, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k } from './resource.js';
@@ -12,8 +12,24 @@ export function StoryboardEditor({ model, storyboard, section }: {
     <TextField label={t(k.title)} value={storyboard.title} onChange={(e) => model.updateTitle(e.target.value)} fullWidth />
     {storyboard.panels.map((panel, index) => {
       const cast = storyboard.characters.filter(({ id }) => panel.cast.includes(id));
+      const image = model.editorPages[index]?.src;
       return <Stack key={index} component="fieldset" spacing={1.25} sx={{ border: 1, borderColor: 'divider', borderRadius: 2, p: 2, minWidth: 0 }}>
         <Typography component="legend" variant="subtitle2">{t(k.panel, { number: index + 1 })}</Typography>
+        {image && <Box component="img" src={image} alt={t(k.imagePage, { page: index + 1 })}
+          sx={{ display: 'block', maxWidth: '100%', maxHeight: 250, alignSelf: 'flex-start' }} />}
+        <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+          <Button component="label" tabIndex={0}>
+            {t(image ? k.replacePage : k.uploadPage)}
+            <Box component="input" type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              if (file) model.uploadPage(index, file);
+              event.currentTarget.value = '';
+            }} />
+          </Button>
+          {image && panel.dialogue.length > 0 && <Button onClick={() => model.editPageBalloons(index + 1)}>
+            {t(k.letteringPage, { page: index + 1 })}
+          </Button>}
+        </Stack>
         <TextField multiline minRows={2} value={panel.scene} label={t(k.scene)}
           onChange={(e) => model.updatePanel(index, { scene: e.target.value })} />
         <TextField multiline value={panel.lesson} label={t(k.lesson)}
@@ -38,20 +54,27 @@ export function StoryboardEditor({ model, storyboard, section }: {
           </TextField>
           <TextField fullWidth multiline label={t(k.dialogue)} value={line.text}
             onChange={(e) => model.updatePanel(index, { dialogue: panel.dialogue.map((item, idx) => idx === lineIndex ? { ...item, text: e.target.value } : item) })} />
-          <Button disabled={panel.dialogue.length === 1} onClick={() => model.updatePanel(index, { dialogue: panel.dialogue.filter((_, idx) => idx !== lineIndex) })}>
+          <Button onClick={() => model.updatePanel(index, { dialogue: panel.dialogue.filter((_, idx) => idx !== lineIndex) })}>
             {t(k.removeLine)}
           </Button>
         </Stack>)}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
           <Button disabled={panel.dialogue.length >= 4}
             onClick={() => model.updatePanel(index, { dialogue: [...panel.dialogue, { speaker: 'narrator', text: '' }] })}>{t(k.addLine)}</Button>
-          <Button color="error" disabled={storyboard.panels.length <= MIN_COMIC_PANELS}
-            onClick={() => model.updatePanels(storyboard.panels.filter((_, idx) => idx !== index))}>{t(k.removePanel)}</Button>
+          <Button color="error" onClick={() => model.removePanel(index)}>{t(k.removePanel)}</Button>
         </Box>
       </Stack>;
     })}
-    <Button disabled={storyboard.panels.length >= MAX_COMIC_PANELS} onClick={() => model.updatePanels([
-      ...storyboard.panels, { scene: '', lesson: '', page: section.first, cast: [], dialogue: [{ speaker: 'narrator', text: '' }] },
-    ])}>{t(k.addPanel)}</Button>
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+      <Button disabled={storyboard.panels.length >= MAX_COMIC_PANELS} onClick={() => model.addPanel()}>{t(k.addPanel)}</Button>
+      <Button component="label" tabIndex={0} disabled={storyboard.panels.length >= MAX_COMIC_PANELS}>
+        {t(k.addImagePage)}
+        <Box component="input" type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file) model.addPanel(file);
+          event.currentTarget.value = '';
+        }} />
+      </Button>
+    </Box>
   </Stack>;
 }

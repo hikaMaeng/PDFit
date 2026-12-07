@@ -53,6 +53,17 @@ export const comicKeys = {
   script: 'viewer.studyComic.script.alert',
   image: 'viewer.studyComic.image.alert',
   balloons: 'viewer.studyComic.balloons.alert',
+  balloonVision: 'viewer.studyComic.balloonVision.alert',
+  uploadError: 'viewer.studyComic.upload.alert',
+  manual: 'viewer.studyComic.manual.button',
+  uploadPage: 'viewer.studyComic.uploadPage.button',
+  replacePage: 'viewer.studyComic.replacePage.button',
+  addImagePage: 'viewer.studyComic.addImagePage.button',
+  saveAndStop: 'viewer.studyComic.saveAndStop.button',
+  drawBalloon: 'viewer.studyComic.drawBalloon.label',
+  clearBalloonInk: 'viewer.studyComic.clearBalloonInk.label',
+  clearBalloon: 'viewer.studyComic.clearBalloon.button',
+  pending: 'viewer.studyComic.queue.pending.status',
   failed: 'viewer.studyComic.failed.alert',
   stages: 'viewer.studyComic.stages.button',
   stagesEmpty: 'viewer.studyComic.stages.empty',
@@ -61,6 +72,7 @@ export const comicKeys = {
   editStage: 'viewer.studyComic.stages.edit.button',
   applyStage: 'viewer.studyComic.stages.apply.button',
   imagePage: 'viewer.studyComic.stages.image.label',
+  letteringPage: 'viewer.studyComic.stages.lettering.label',
   summary: 'viewer.studyComic.stages.summary.label',
   objectives: 'viewer.studyComic.stages.objectives.label',
   scenario: 'viewer.studyComic.stages.scenario.label',
@@ -87,11 +99,11 @@ export const comicStageKeys = {
 
 export const comicTaskStatusKeys = {
   queued: comicKeys.queueWaiting, running: comicKeys.queueRunning, done: comicKeys.queueDone,
-  failed: comicKeys.queueFailed, cancelled: comicKeys.queueCancelled,
+  failed: comicKeys.queueFailed, cancelled: comicKeys.queueCancelled, pending: comicKeys.pending,
 } as const;
 
 export const studyComicErrorKeys = {
   outline: comicKeys.outline, ocr: comicKeys.ocr, length: comicKeys.length, config: comicKeys.config,
   busy: comicKeys.busy, changed: comicKeys.changed, script: comicKeys.script,
-  image: comicKeys.image, balloons: comicKeys.balloons, failed: comicKeys.failed,
+  image: comicKeys.image, balloons: comicKeys.balloons, balloonVision: comicKeys.balloonVision, upload: comicKeys.uploadError, failed: comicKeys.failed,
 } as const;

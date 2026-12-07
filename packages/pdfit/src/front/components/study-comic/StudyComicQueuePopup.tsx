@@ -9,7 +9,8 @@ import { StudyComicPopup } from './StudyComicPopup.js';
 function QueueRow({ task }: { task: ComicTask }) {
   const { t } = usePdfitI18n();
   const { title, first, last } = task.section;
-  const stage = task.stage === 'image' ? t(k.imagePage, { page: task.page }) : t(comicStageKeys[task.stage]);
+  const stage = task.stage === 'image' ? t(k.imagePage, { page: task.page })
+    : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage]);
   const label = `${title} · ${stage}`;
   const error = queue.errors.get(task.id);
   const running = task.status === 'queued' || task.status === 'running';

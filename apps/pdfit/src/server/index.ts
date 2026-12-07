@@ -123,6 +123,7 @@ const app = createPdfitServer({
   pageSpeech: { resolveModel: resolveChatModel, resolveSpeech: resolveSpeechModel, request: fetchAiModel },
   studyComic: {
     store: studyComics, education: studyEducation, request: fetchAiModel, resolveScriptModel: resolveChatModel,
+    resolveVisionModel,
     resolveImageModel: async () => {
       const server = (await settingsStore.listAiServers()).find(({ models }) => models.image?.trim());
       const model = server?.models.image?.trim();

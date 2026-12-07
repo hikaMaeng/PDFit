@@ -15,9 +15,16 @@ export class StudyComicOutlineStatus extends Emitter {
   }
 
   removed(book: ComicBook) {
+    this.update(book, false);
+  }
+
+  update(book: ComicBook, published: boolean) {
     if (this.#bookKey !== bookQuery(book)) return;
     this.#revision += 1;
-    if (this.#published?.delete(book.key)) this.emit();
+    if (!this.#published || this.#published.has(book.key) === published) return;
+    if (published) this.#published.add(book.key);
+    else this.#published.delete(book.key);
+    this.emit();
   }
 
   watch(book: Omit<ComicBook, 'key'>) {

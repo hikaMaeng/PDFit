@@ -2,7 +2,7 @@ import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { AiModelRequestError } from '../services/aiModelRequest.js';
 import type { ComicError, ComicJob } from '../../common/protocol/study-comic/index.js';
 import { generateComicImage } from './generate.js';
-import { prepareComicLettering, type LetteredArt } from './balloons.js';
+import { prepareComicLettering } from './balloons.js';
 import { SAVED_COMIC_DRAFT_VERSION, type ComicQueue } from './jobs.js';
 import { generateComicStage } from './pipeline.js';
 import { ComicFailure, type createComicSource } from './source.js';
@@ -50,7 +50,7 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
             try {
               if (!await store.jobs.isRunning(task)) return;
               const expected = { version: task.version, hash: task.source };
-              if (task.stage !== 'image') {
+              if (task.stage !== 'image' && task.stage !== 'lettering') {
                 const model = await options.resolveScriptModel();
                 if (!model || !task.settings) throw new ComicFailure('config');
                 const stage = task.stage;
@@ -67,21 +67,25 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
                 if (!stored || stored.revision !== task.revision || stored.source !== task.source || !panel) throw new ComicFailure('changed');
                 const frozenDraft = task.version === SAVED_COMIC_DRAFT_VERSION;
                 if (!frozenDraft) await source.commit(task.book, expected, async () => undefined);
-                const model = await options.resolveImageModel();
-                if (!model) throw new ComicFailure('config');
-                let art: LetteredArt | null = null;
-                for (let attempt = 0; attempt < 2 && art === null; attempt++) {
+                const commit = (finish: () => Promise<void>) => frozenDraft ? finish() : source.commit(task.book, expected, finish);
+                if (task.stage === 'image') {
+                  const model = await options.resolveImageModel();
+                  if (!model) throw new ComicFailure('config');
                   const image = await generateComicImage(jobRequest, model, panel, stored.draft,
-                    `${task.id}:${task.attempt}:${attempt}`, controller.signal);
+                    `${task.id}:${task.attempt}`, controller.signal);
                   controller.signal.throwIfAborted();
-                  art = await prepareComicLettering(image, panel.dialogue.length);
+                  await commit(() => store.jobs.finishImage(client, task, image));
+                  script();
+                } else {
+                  const input = await store.jobs.imageForLettering(client, task.jobId, task.page);
+                  if (!input?.image) throw new ComicFailure('image');
+                  const model = panel.dialogue.length > 0 ? await options.resolveVisionModel() : null;
+                  if (panel.dialogue.length > 0 && !model) throw new ComicFailure('balloonVision');
+                  const art = model ? await prepareComicLettering(jobRequest, model, input.image, panel, stored.draft.characters, controller.signal)
+                    : { image: null, balloons: [] };
+                  controller.signal.throwIfAborted();
+                  await commit(() => store.jobs.finishLettering(client, task, stored.draft, art));
                 }
-                if (!art) throw new ComicFailure('balloons');
-                controller.signal.throwIfAborted();
-                const ready = art;
-                const finish = () => store.jobs.finishImage(client, task, stored.draft, ready);
-                if (frozenDraft) await finish();
-                else await source.commit(task.book, expected, finish);
               }
             } catch (error) {
               if (!controller.signal.aborted) {
@@ -123,7 +127,7 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
   script();
   images();
   return {
-    wake(job: ComicJob) { if (job.phase === 'script') script(); else images(); },
+    wake(job: ComicJob) { script(); if (job.phase === 'images') images(); },
     cancel(tasks: Array<{ id: string; slot: number | null }>) {
       for (const { id, slot } of tasks) controllers.get(`${id}:${slot}`)?.abort();
     },

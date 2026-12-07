@@ -4,10 +4,12 @@ import { COMIC_LLM_STAGES, MAX_COMIC_PANELS, parseComicStoryboard, STUDY_ID, typ
   type ComicPipeline, type ComicProgress, type ComicRecord, type ComicOutlineStatus, type ComicSaved,
   type ComicStatus, type ComicTaskStage } from '../../common/protocol/study-comic/index.js';
 import type { BookBotModelConfig } from '../book-bot/types.js';
+import type { VisionOcrServer } from '../ocr/visionOcr.js';
 import { localStudyRequest } from './educationRouter.js';
 import type { StudyEducationStore } from './educationStore.js';
 import type { ComicImageModel } from './generate.js';
-import { SAVED_COMIC_DRAFT_VERSION } from './jobs.js';
+import { MANUAL_COMIC_SOURCE, SAVED_COMIC_DRAFT_VERSION } from './jobs.js';
+import { createManualComicRouter } from './manual.js';
 import { displayArtifacts } from './pipeline.js';
 import { ComicFailure, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
@@ -18,6 +20,7 @@ export type StudyComicOptions = {
   education: StudyEducationStore;
   resolveScriptModel: () => Promise<BookBotModelConfig | null>;
   resolveImageModel: () => Promise<ComicImageModel | null>;
+  resolveVisionModel: () => Promise<VisionOcrServer | null>;
   request?: typeof fetch;
 };
 
@@ -38,6 +41,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
 
   const router = Router();
   router.use(localStudyRequest);
+  router.use('/editor', createManualComicRouter(store, education, source, parseBook, workers.cancel));
 
   router.get('/published', async (req, res, next) => {
     const book = parseTranslationBook(req.query);
@@ -111,18 +115,19 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
 
   router.post('/pipeline/rework', handle(async (book, req, res) => {
     const { from, stage, page, value, revision } = req.body ?? {};
+    const panelStage = stage === 'image' || stage === 'lettering';
     if (typeof from !== 'string' || !STUDY_ID.test(from) ||
         (revision !== null && (typeof revision !== 'string' || !STUDY_ID.test(revision))) ||
-        (stage !== 'image' && !COMIC_LLM_STAGES.includes(stage as ComicLlmStage)) ||
-        (stage === 'image' && (!Number.isInteger(page) || page < 1 || page > MAX_COMIC_PANELS ||
-          (value !== undefined && typeof value !== 'string')))) {
+        (!panelStage && !COMIC_LLM_STAGES.includes(stage as ComicLlmStage)) ||
+        (panelStage && (!Number.isInteger(page) || page < 1 || page > MAX_COMIC_PANELS ||
+          (value !== undefined && (stage === 'lettering' || typeof value !== 'string'))))) {
       res.sendStatus(400);
       return;
     }
     const settings = await education.get();
     const base = { book, revision, language: 'ko', settings };
     const work = async () => {
-      if (stage === 'image' && await store.jobs.usesSavedDraft(from)) {
+      if (panelStage && await store.jobs.usesSavedDraft(from)) {
         const [stored, previous] = await Promise.all([store.get(book), store.jobs.latest(book)]);
         if (!stored || previous?.id !== from) throw new ComicFailure('changed');
         return store.jobs.rework({ ...base, section: previous.section, version: SAVED_COMIC_DRAFT_VERSION, source: stored.source },
@@ -149,6 +154,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   async function stale(book: ComicBook) {
     const stored = await store.get(book);
     const expected = stored?.publishedSource ?? stored?.source;
+    if (expected === MANUAL_COMIC_SOURCE) return false;
     return Boolean(expected) && await source.snapshot(book).then((snapshot) => snapshot.hash !== expected, () => true);
   }
 
@@ -189,8 +195,8 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     }
     if (mode === 'render' && storyboard === undefined && stored) {
       const section = previousJob?.section ?? await source.section(book);
-      const script = parseComicStoryboard(stored.draft, section, stored.draft.characters);
-      if (!script) throw new ComicFailure('script');
+      const script = parseComicStoryboard(stored.draft, section, stored.draft.characters, true);
+      if (!script?.panels.length) throw new ComicFailure('script');
       const settings = await education.get();
       const job = await store.jobs.enqueue({ book, section, revision, language, settings,
         version: SAVED_COMIC_DRAFT_VERSION, source: stored.source }, { ...stored.draft, ...script });

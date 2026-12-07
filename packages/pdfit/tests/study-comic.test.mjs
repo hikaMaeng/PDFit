@@ -222,7 +222,7 @@ describe('study comic', () => {
     assert.equal((await sharp(result).metadata()).format, 'png');
   });
 
-  it('locates generated bubbles in reading order and clears pixels inside their outlines', async () => {
+  it('maps vision coordinates by dialogue slot and clears marks only inside the returned boxes', async () => {
     const image = await sharp(Buffer.from(`<svg width="512" height="512" xmlns="http://www.w3.org/2000/svg">
       <rect width="512" height="512" fill="#455b70"/>
       <g fill="white" stroke="#16191f" stroke-width="4">
@@ -232,13 +232,34 @@ describe('study comic', () => {
       <path d="M90 120h110v8H90z M306 106h110v8H306z" fill="#16191f"/>
       <circle cx="249" cy="352" r="31" fill="white"/>
     </svg>`)).png().toBuffer();
-    const result = await prepareComicLettering(image, 2);
-    assert.ok(result);
-    assert.ok(result.balloons[0].x < result.balloons[1].x);
-    assert.equal(await prepareComicLettering(image, 3), null);
+    const endpoint = { baseUrl: 'http://example.test/v1', model: 'vision' };
+    const panel = { dialogue: [{ speaker: 'c1', text: 'Exact first line' }, { speaker: 'narrator', text: 'Exact second line' }] };
+    const locations = [
+      { line: 2, box: [165, 210, 405, 280], clearInk: true },
+      { line: 1, box: [590, 185, 820, 245], clearInk: true },
+    ];
+    const request = async (url, init) => {
+      assert.match(String(url), /chat\/completions$/);
+      const payload = JSON.parse(init.body);
+      assert.equal(payload.model, 'vision');
+      assert.equal(payload.messages[1].content[1].type, 'image_url');
+      assert.match(payload.messages[1].content[1].image_url.url, /^data:image\/png;base64,/);
+      assert.equal(JSON.parse(payload.messages[1].content[0].text)[0].speaker, 'Guide');
+      assert.doesNotMatch(init.body, /Exact first line/);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ balloons: locations }) }, finish_reason: 'stop' }] });
+    };
+    const detect = () => prepareComicLettering(request, endpoint, image, panel, [{ id: 'c1', name: 'Guide' }], new AbortController().signal);
+    const result = await detect();
+    assert.equal(result.balloons[0].x, 0.59);
+    assert.equal(result.balloons[1].x, 0.165);
     const pixel = (x, y) => sharp(result.image).extract({ left: x, top: y, width: 1, height: 1 }).raw().toBuffer();
     assert.deepEqual([...(await pixel(130, 122))].slice(0, 3), [255, 255, 255]);
     assert.deepEqual([...(await pixel(82, 352))].slice(0, 3), [69, 91, 112]);
+    locations[0].box = locations[1].box;
+    await assert.rejects(detect(), { code: 'balloonVision' });
+    locations[0].box = null;
+    locations[0].clearInk = false;
+    await assert.rejects(detect(), { code: 'balloons' });
   });
 
   it('updates a deleted outline icon and ignores a poll that started before the deletion', async (t) => {

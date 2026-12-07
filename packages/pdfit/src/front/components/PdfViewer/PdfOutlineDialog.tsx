@@ -4,6 +4,7 @@ import {
   List, ListItem, ListItemButton, ListItemText, Paper, TextField, Typography,
 } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
 import AutoStoriesIcon from '@mui/icons-material/AutoStories';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
@@ -151,6 +152,13 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       <Icon sx={{ fontSize: 18 }} />
     </IconButton>;
   };
+  const manualComicButton = (section: ComicSection, disabled: boolean) => {
+    const label = t(comicKeys.manual, { title: section.title });
+    return <IconButton type="button" size="small" aria-label={label} title={label} disabled={disabled}
+      onClick={() => { if (comicBook) comic.show(comicBook, section, language, true); }}>
+      <EditOutlinedIcon sx={{ fontSize: 16 }} />
+    </IconButton>;
+  };
 
   return <>{keepOutline && <Paper key={bookKey} ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
     elevation={16}
@@ -224,7 +232,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
                   defaultValue={(entry?.depth ?? 0) + 1} inputProps={{ min: 1, max: BOOK_OUTLINE_MAX_DEPTH, step: 1 }}
                   InputLabelProps={{ shrink: true }} />
                 <Box sx={{ display: 'flex', alignItems: 'center' }}>
-                  {section && comicButton(section, changing)}
+                  {section && <>{manualComicButton(section, changing)}{comicButton(section, changing)}</>}
                   <IconButton type="button" aria-label={t(RSC.VIEWER_OUTLINE_REMOVE_ENTRY_BUTTON, { number: index + 1 })} onClick={() => model.removeRow(index)}>
                     <DeleteOutlineIcon fontSize="small" />
                   </IconButton>
@@ -304,7 +312,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
                   <SaveOutlinedIcon sx={{ fontSize: 16 }} />
                 </IconButton>
               )}
-              {section && comicButton(section, busy)}
+              {section && <>{manualComicButton(section, busy)}{comicButton(section, busy)}</>}
             </ListItem>;
           })}
         </List></>

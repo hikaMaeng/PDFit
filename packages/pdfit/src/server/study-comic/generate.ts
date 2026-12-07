@@ -17,7 +17,7 @@ export type ComicImageModel = {
   apibond?: boolean;
 };
 
-export function comicCast(settings: EducationSettings): ComicStoryboard['characters'] {
+export function comicCast(settings: EducationSettings, allowEmpty = false): ComicStoryboard['characters'] {
   const characters: ComicStoryboard['characters'] = [];
   let budget = 16_000 - settings.background.length;
   for (const { name, persona, appearance } of settings.characters) {
@@ -26,7 +26,7 @@ export function comicCast(settings: EducationSettings): ComicStoryboard['charact
     if (budget < 0) break;
     characters.push(character);
   }
-  if (!characters.length) throw new ComicFailure('config');
+  if (!characters.length && !allowEmpty) throw new ComicFailure('config');
   return characters;
 }
 
@@ -111,7 +111,8 @@ export async function generateComicImage(request: typeof fetch, endpoint: ComicI
   const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
   const count = panel.dialogue.length;
   const placement = count > 2 ? 'two on the upper row, the rest underneath' : 'side by side';
-  const balloonDirection = `${['', 'One', 'Two', 'Three', 'Four'][count]} large empty white speech ${count === 1 ? 'balloon' : 'balloons'} above the action. Wide ovals, dark outlines, blank interiors${count > 1 ? `, ${placement}` : ''}.`;
+  const balloonDirection = count === 0 ? 'No speech balloons or captions.' :
+    `${['', 'One', 'Two', 'Three', 'Four'][count]} large empty white speech ${count === 1 ? 'balloon' : 'balloons'} above the action. Wide ovals, dark outlines, blank interiors${count > 1 ? `, ${placement}` : ''}.`;
   const body = JSON.stringify({
     model: endpoint.model,
     ...(endpoint.apibond ? { steps: 24, guidance: 4.5, seed, output_format: 'png',

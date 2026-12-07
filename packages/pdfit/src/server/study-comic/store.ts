@@ -8,16 +8,17 @@ type Publication = { storyboard: ComicStoryboard; images: Buffer[] };
 
 export function createStudyComicStore(db: Pool) {
   const key = (book: ComicBook) => [book.folder, book.filename, book.key] as const;
-  async function save(book: ComicBook, previous: string | null, source: string, draft: ComicStoryboard, publication?: Publication, connection: Pool | PoolClient = db) {
+  async function save(book: ComicBook, previous: string | null, source: string, draft: ComicStoryboard, publication?: Publication | null, connection: Pool | PoolClient = db) {
     const revision = randomUUID();
     const values = [...key(book), revision, source, JSON.stringify(draft)];
     const result = previous
         ? await connection.query(`UPDATE study_comics SET revision = $4, source = $5, draft = $6,
-            published = COALESCE($8::jsonb, published), images = COALESCE($9::bytea[], images),
-            published_source = CASE WHEN $8::jsonb IS NULL THEN published_source ELSE $5 END,
-            published_revision = CASE WHEN $8::jsonb IS NULL THEN published_revision ELSE $4::uuid END
+            published = CASE WHEN $10 THEN $8::jsonb ELSE published END,
+            images = CASE WHEN $10 THEN $9::bytea[] ELSE images END,
+            published_source = CASE WHEN NOT $10 THEN published_source WHEN $8::jsonb IS NOT NULL THEN $5 END,
+            published_revision = CASE WHEN NOT $10 THEN published_revision WHEN $8::jsonb IS NOT NULL THEN $4::uuid END
             WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $7)`,
-          [...values, previous, publication && JSON.stringify(publication.storyboard), publication?.images])
+          [...values, previous, publication && JSON.stringify(publication.storyboard), publication?.images, publication !== undefined])
         : await connection.query(`INSERT INTO study_comics (folder, filename, section_key, revision, source, draft, published, images, published_source, published_revision)
             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $5 END,
               CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $4::uuid END) ON CONFLICT DO NOTHING`,

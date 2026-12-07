@@ -1,11 +1,12 @@
-import { comicFigureLabels, STUDY_COMIC_PATH, type ComicAction, type ComicBook, type ComicError, type ComicJob,
+import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMIC_IMAGE_BYTES, STUDY_COMIC_PATH,
+  type ComicBalloon, type ComicEditorSnapshot, type ComicLettering, type ComicAction, type ComicBook, type ComicError, type ComicJob,
   type ComicPanel, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
   type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
 import { studyComicQueue } from './queue.js';
 
-const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'busy', 'changed', 'script', 'image', 'balloons', 'failed']);
+const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'busy', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
 async function readError(response: Response): Promise<ComicError> {
@@ -13,18 +14,28 @@ async function readError(response: Response): Promise<ComicError> {
   return knownErrors.has(body?.code) ? body.code : 'failed';
 }
 
+type EditorPage = { from: number | null; src: string | null; file?: File; balloons?: ComicBalloon[] | null; clearInk: boolean };
+type Placement = { page: number; revision: string | null; src: string; panel: ComicPanel; line: number;
+  balloons: Array<ComicBalloon | null>; clearInk: boolean };
+
 export class StudyComicModel extends Emitter {
   readonly outline = new StudyComicOutlineStatus();
   #serial = 0;
   #poll?: ReturnType<typeof setTimeout>;
   #book: ComicBook | null = null;
   #language = 'ko';
+  #manual = false;
+  #editorRevision: string | null = null;
   section: ComicSection | null = null;
   status: ComicStatus | null = null;
   error: ComicError | null = null;
   processing = false;
   sourceVerified = false;
   editor: ComicStoryboard | null = null;
+  editorLoading = false;
+  editorSaving = false;
+  editorPages: EditorPage[] = [];
+  placement: Placement | null = null;
   confirmDelete = false;
   stagesOpen = false;
   stagesLoading = false;
@@ -33,7 +44,7 @@ export class StudyComicModel extends Emitter {
 
   get open() {
     const job = this.status?.job;
-    return this.#book !== null && Boolean(this.status?.record || (job?.resumable && job.hasCheckpoints));
+    return this.#book !== null && Boolean(this.#manual || this.status?.record || (job?.resumable && job.hasCheckpoints));
   }
   get entryNotice(): ComicError | null {
     return this.open ? null : this.error ?? (this.status?.progress ? 'busy' : null);
@@ -47,26 +58,32 @@ export class StudyComicModel extends Emitter {
 
   image = (index: number, revision: string) => this.#url(`/image/${index}`, revision);
 
-  show(book: Omit<ComicBook, 'key'>, section: ComicSection, language: string) {
+  show(book: Omit<ComicBook, 'key'>, section: ComicSection, language: string, manual = false) {
     if (this.processing && this.#book?.folder === book.folder && this.#book.filename === book.filename &&
         this.#book.key === section.key) return;
     this.close();
     this.#book = { ...book, key: section.key };
     this.#language = language;
+    this.#manual = manual;
     this.section = section;
     this.processing = true;
     this.emit();
-    void this.#load(this.#serial, true);
+    const serial = this.#serial;
+    void this.#load(serial, true).then(() => { if (manual && serial === this.#serial) void this.edit(); });
   }
 
   close = () => {
     this.#serial += 1;
     clearTimeout(this.#poll);
     this.#book = null;
+    this.#manual = false;
     this.section = null;
     this.status = null;
     this.error = null;
-    this.editor = null;
+    this.#resetEditor();
+    this.editorLoading = false;
+    this.editorSaving = false;
+    this.placement = null;
     this.confirmDelete = false;
     this.stagesOpen = false;
     this.stagesLoading = false;
@@ -97,8 +114,9 @@ export class StudyComicModel extends Emitter {
       }
       if (saved.progress) {
         if (this.open) this.#poll = setTimeout(() => void this.#load(serial), 1500);
-      } else if (this.stagesOpen && !this.stageEditor) void this.#loadStages();
-      else if (initial && !this.open) {
+      }
+      if (this.stagesOpen && !this.stageEditor && !this.placement) void this.#loadStages();
+      if (!saved.progress && initial && !this.open) {
         this.processing = false;
         await this.run(saved.job?.resumable ? 'resume' : 'initial');
       }
@@ -124,14 +142,39 @@ export class StudyComicModel extends Emitter {
     } catch { /* The saved copy stays readable if the source cannot be checked. */ }
   }
 
-  edit = () => {
-    const draft = this.status?.record?.draft;
-    if (!draft) return;
-    this.editor = structuredClone(draft);
-    this.stagesOpen = false;
+  edit = async () => {
+    if (!this.#book || this.editorLoading) return;
+    const serial = this.#serial;
+    this.editorLoading = true;
+    this.error = null;
     this.emit();
+    try {
+      const response = await fetch(this.#url('/editor'), { cache: 'no-store' });
+      if (!response.ok) throw await readError(response);
+      const { revision, draft, pages } = await response.json() as ComicEditorSnapshot;
+      if (serial !== this.#serial) return;
+      this.#resetEditor();
+      this.#editorRevision = revision;
+      this.editor = draft;
+      this.editorPages = pages.map(({ hasImage, balloons }, index) => ({
+        from: index + 1, src: hasImage && revision ? this.#url(`/editor/art/${index + 1}`, revision) : null,
+        clearInk: true, ...((!hasImage || balloons === null) ? { balloons: null } : {}),
+      }));
+      this.editorPages.forEach((page, index) => { if (pages[index]?.balloons) draft.panels[index]!.balloons = pages[index]!.balloons!; });
+      this.stagesOpen = false;
+    } catch (error) {
+      if (serial === this.#serial) this.error = typeof error === 'string' && knownErrors.has(error as ComicError) ? error as ComicError : 'failed';
+    } finally {
+      if (serial === this.#serial) { this.editorLoading = false; this.emit(); }
+    }
   };
-  closeEditor = () => { this.editor = null; this.emit(); };
+  #resetEditor() {
+    for (const page of this.editorPages) if (page.file && page.src) URL.revokeObjectURL(page.src);
+    this.editor = null;
+    this.editorPages = [];
+    this.#editorRevision = null;
+  }
+  closeEditor = () => { this.#resetEditor(); this.placement = null; this.emit(); };
   updateTitle = (title: string) => { if (this.editor) { this.editor.title = title; this.emit(); } };
   updatePanel(index: number, change: Partial<ComicPanel>) {
     const panel = this.editor?.panels[index];
@@ -139,10 +182,60 @@ export class StudyComicModel extends Emitter {
     Object.assign(panel, change);
     this.emit();
   }
-  updatePanels(panels: ComicPanel[]) {
-    if (!this.editor) return;
-    this.editor.panels = panels;
+  addPanel = (file?: File) => {
+    if (!this.editor || !this.section || this.editor.panels.length >= MAX_COMIC_PANELS) return;
+    if (file && !this.#validFile(file)) return;
+    this.editor.panels.push({ scene: '', lesson: '', page: this.section.first, cast: [], dialogue: [] });
+    this.editorPages.push({ from: null, src: file ? URL.createObjectURL(file) : null, file, clearInk: true, balloons: null });
     this.emit();
+  };
+  removePanel(index: number) {
+    if (!this.editor) return;
+    const page = this.editorPages[index];
+    if (page?.file && page.src) URL.revokeObjectURL(page.src);
+    this.editor.panels.splice(index, 1);
+    this.editorPages.splice(index, 1);
+    this.emit();
+  }
+  #validFile(file: File) {
+    if (file.size > 0 && file.size <= STUDY_COMIC_IMAGE_BYTES) return true;
+    this.error = 'upload';
+    this.emit();
+    return false;
+  }
+  uploadPage(index: number, file: File) {
+    const page = this.editorPages[index];
+    if (!page || !this.#validFile(file)) return;
+    if (page.file && page.src) URL.revokeObjectURL(page.src);
+    Object.assign(page, { file, src: URL.createObjectURL(file), balloons: null });
+    this.error = null;
+    this.emit();
+  }
+  async saveEditor(render = false) {
+    if (!this.editor || this.editorSaving) return;
+    const serial = this.#serial;
+    const body = new FormData();
+    body.append('edit', JSON.stringify({ revision: this.#editorRevision, storyboard: this.editor, language: this.#language,
+      stopActive: Boolean(this.status?.progress),
+      pages: this.editorPages.map(({ from, file, balloons, clearInk }) => ({ from, upload: Boolean(file), balloons, clearInk })) }));
+    for (const page of this.editorPages) if (page.file) body.append('image', page.file);
+    this.editorSaving = true;
+    this.error = null;
+    this.emit();
+    try {
+      const response = await fetch(this.#url('/editor'), { method: 'POST', body });
+      if (serial !== this.#serial) return;
+      if (!response.ok) { this.error = await readError(response); return; }
+      clearTimeout(this.#poll);
+      this.closeEditor();
+      await this.#load(serial);
+      if (serial === this.#serial && this.#book) this.outline.update(this.#book, Boolean(this.status?.record?.published));
+      if (render && serial === this.#serial) await this.run(this.status?.job?.resumable ? 'resume' : 'render');
+    } catch {
+      if (serial === this.#serial) this.error = 'failed';
+    } finally {
+      if (serial === this.#serial) { this.editorSaving = false; this.emit(); }
+    }
   }
   askDelete = (value: boolean) => { this.confirmDelete = value; this.emit(); };
 
@@ -171,8 +264,10 @@ export class StudyComicModel extends Emitter {
   }
 
   editStage(stage: ComicTaskStage, page = 0) {
+    if (stage === 'lettering') { void this.#editLettering(page); return; }
     const artifacts = this.pipeline?.artifacts;
-    const value = stage === 'image' ? (artifacts?.storyboard as ComicStoryboard | undefined)?.panels[page - 1]?.scene : artifacts?.[stage];
+    const value = stage === 'image' ? (artifacts?.storyboard as ComicStoryboard | undefined)?.panels[page - 1]?.scene :
+      artifacts?.[stage];
     if (!value) return;
     this.stageEditor = { stage, page, value: structuredClone(value) };
     if (stage === 'storyboard') {
@@ -191,6 +286,73 @@ export class StudyComicModel extends Emitter {
   }
 
   closeStageEditor = () => { this.stageEditor = null; this.emit(); };
+
+  editPageBalloons(page: number) {
+    const panel = this.editor?.panels[page - 1];
+    const asset = this.editorPages[page - 1];
+    if (!panel || !asset?.src) return;
+    this.#place(page, null, asset.src, panel, asset.balloons === undefined ? panel.balloons ?? null : asset.balloons, asset.clearInk);
+  }
+  async #editLettering(page: number) {
+    const serial = this.#serial;
+    const panel = (this.pipeline?.artifacts.storyboard as ComicStoryboard | undefined)?.panels[page - 1];
+    if (!panel || this.editorLoading) return;
+    this.editorLoading = true;
+    this.error = null;
+    this.emit();
+    try {
+      const response = await fetch(this.#url(`/editor/lettering/${page}`), { cache: 'no-store' });
+      if (!response.ok) { if (serial === this.#serial) this.error = await readError(response); return; }
+      const { revision, balloons } = await response.json() as ComicLettering;
+      if (serial === this.#serial) this.#place(page, revision, this.#url(`/editor/art/${page}`, revision), panel, balloons, true);
+    } catch {
+      if (serial === this.#serial) this.error = 'failed';
+    } finally {
+      if (serial === this.#serial) { this.editorLoading = false; this.emit(); }
+    }
+  }
+  #place(page: number, revision: string | null, src: string, panel: ComicPanel, balloons: ComicBalloon[] | null, clearInk: boolean) {
+    this.placement = { page, revision, src, panel, line: 0, balloons: panel.dialogue.map((_, index) => balloons?.[index] ?? null), clearInk };
+    this.emit();
+  }
+  closePlacement = () => { this.placement = null; this.emit(); };
+  selectBalloonLine(line: number) { if (this.placement) { this.placement.line = line; this.emit(); } }
+  updateBalloon(rect: ComicBalloon | null, line = this.placement?.line) {
+    if (this.placement && line !== undefined) { this.placement.balloons[line] = rect; this.emit(); }
+  }
+  setClearInk(value: boolean) { if (this.placement) { this.placement.clearInk = value; this.emit(); } }
+  async savePlacement() {
+    const placement = this.placement;
+    if (!placement || this.editorSaving) return;
+    const balloons = parseComicBalloonRects(placement.balloons, placement.panel.dialogue.length);
+    if (!balloons) return;
+    const { revision, page, clearInk } = placement;
+    if (!revision) {
+      const asset = this.editorPages[page - 1];
+      if (asset) Object.assign(asset, { balloons, clearInk });
+      this.closePlacement();
+      return;
+    }
+    const serial = this.#serial;
+    this.editorSaving = true;
+    this.error = null;
+    this.emit();
+    try {
+      const response = await fetch(this.#url(`/editor/lettering/${page}`), {
+        method: 'PUT', headers: jsonHeaders, body: JSON.stringify({ revision, balloons, clearInk }),
+      });
+      if (serial !== this.#serial) return;
+      if (!response.ok) { this.error = await readError(response); return; }
+      clearTimeout(this.#poll);
+      this.closePlacement();
+      await this.#load(serial);
+      if (serial === this.#serial && this.#book) this.outline.update(this.#book, Boolean(this.status?.record?.published));
+    } catch {
+      if (serial === this.#serial) this.error = 'failed';
+    } finally {
+      if (serial === this.#serial) { this.editorSaving = false; this.emit(); }
+    }
+  }
 
   rework(task: ComicTask, edited = false) {
     if (!this.pipeline) return;

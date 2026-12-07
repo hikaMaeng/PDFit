@@ -4,6 +4,7 @@ export const STUDY_COMIC_PATH = '/api/study-comics';
 export const STUDY_COMIC_OUTLINE_PATH = `${STUDY_COMIC_PATH}/published`;
 export const STUDY_EDUCATION_PATH = '/api/study-education';
 export const STUDY_EDUCATION_PHOTO_BYTES = 5 * 1024 * 1024;
+export const STUDY_COMIC_IMAGE_BYTES = 8 * 1024 * 1024;
 export const STUDY_EDUCATION_BACKGROUND_LIMIT = 6000;
 export const STUDY_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -19,6 +20,9 @@ export type ComicSection = { key: string; title: string; first: number; last: nu
 export type ComicBook = { folder: string; filename: string; key: string };
 export type ComicOutlineStatus = { published: string[] };
 export type ComicBalloon = { x: number; y: number; width: number; height: number };
+export type ComicLettering = { revision: string; balloons: ComicBalloon[] | null };
+export type ComicEditorPage = { hasImage: boolean; balloons: ComicBalloon[] | null };
+export type ComicEditorSnapshot = { revision: string | null; draft: ComicStoryboard; pages: ComicEditorPage[] };
 export type ComicPanel = {
   scene: string;
   lesson: string;
@@ -30,7 +34,7 @@ export type ComicPanel = {
 };
 export type ComicScript = { title: string; panels: ComicPanel[] };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string };
-export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'failed';
+export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
 export type ComicRecord = {
   revision: string;
   imageRevision?: string | null;
@@ -42,7 +46,7 @@ export type ComicJob = {
   id: string;
   bookTitle: string;
   section: ComicSection;
-  phase: 'script' | 'images' | 'done' | 'failed' | 'cancelled';
+  phase: 'script' | 'images' | 'done' | 'failed' | 'cancelled' | 'draft';
   running: boolean;
   scriptSkipped: boolean;
   done: number;
@@ -53,7 +57,7 @@ export type ComicJob = {
 };
 export const COMIC_LLM_STAGES = ['summary', 'objectives', 'scenario', 'visuals', 'storyboard'] as const;
 export type ComicLlmStage = typeof COMIC_LLM_STAGES[number];
-export type ComicTaskStage = ComicLlmStage | 'image';
+export type ComicTaskStage = ComicLlmStage | 'image' | 'lettering';
 export type ComicTask = {
   id: string;
   jobId: string;
@@ -61,7 +65,7 @@ export type ComicTask = {
   section: ComicSection;
   stage: ComicTaskStage;
   page: number;
-  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'pending';
   error: ComicError | null;
   canRetry: boolean;
 };
@@ -107,19 +111,38 @@ export function parseEducationCharacter(value: unknown): EducationCharacterInput
   return { name: raw.name.trim(), persona: raw.persona.trim(), appearance: raw.appearance.trim(), importance: raw.importance };
 }
 
-export function parseComicStoryboard(value: unknown, section: ComicSection, characters: readonly ComicCharacter[]): ComicScript | null {
+export function parseComicBalloonRects(value: unknown, expected: number): ComicBalloon[] | null {
+  if (!Array.isArray(value) || value.length !== expected) return null;
+  const regions: ComicBalloon[] = [];
+  for (const entry of value) {
+    const raw = record(entry);
+    if (!raw) return null;
+    const { x, y, width, height } = raw;
+    if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number' ||
+        ![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width <= 0 || height <= 0 ||
+        x + width > 1 + 1e-6 || y + height > 1 + 1e-6 ||
+        regions.some((r) => Math.min(x + width, r.x + r.width) - Math.max(x, r.x) > 1e-6 &&
+          Math.min(y + height, r.y + r.height) - Math.max(y, r.y) > 1e-6)) return null;
+    regions.push({ x, y, width, height });
+  }
+  return regions;
+}
+
+export function parseComicStoryboard(value: unknown, section: ComicSection, characters: readonly ComicCharacter[],
+  manual = false): ComicScript | null {
   const validIds = new Set(characters.map(({ id }) => id));
   const raw = record(value);
   if (!raw || !word(raw.title, 200) || !Array.isArray(raw.panels) ||
-      raw.panels.length < MIN_COMIC_PANELS || raw.panels.length > MAX_COMIC_PANELS) return null;
+      (!manual && raw.panels.length < MIN_COMIC_PANELS) || raw.panels.length > MAX_COMIC_PANELS) return null;
   const panels: ComicPanel[] = [];
   for (const item of raw.panels) {
     const panel = record(item);
-    if (!panel || !word(panel.scene, 800) || !word(panel.lesson, 300) ||
+    if (!panel || !(word(panel.scene, 800) || (manual && panel.scene === '')) ||
+        !(word(panel.lesson, 300) || (manual && panel.lesson === '')) ||
         typeof panel.page !== 'number' || !Number.isInteger(panel.page) || panel.page < section.first || panel.page > section.last ||
         !Array.isArray(panel.cast) || panel.cast.length > 5 || new Set(panel.cast).size !== panel.cast.length ||
         !panel.cast.every((id) => typeof id === 'string' && validIds.has(id)) ||
-        !Array.isArray(panel.dialogue) || panel.dialogue.length < 1 || panel.dialogue.length > 4) return null;
+        !Array.isArray(panel.dialogue) || (!manual && panel.dialogue.length < 1) || panel.dialogue.length > 4) return null;
     const dialogue: ComicPanel['dialogue'] = [];
     for (const line of panel.dialogue) {
       const bubble = record(line);
