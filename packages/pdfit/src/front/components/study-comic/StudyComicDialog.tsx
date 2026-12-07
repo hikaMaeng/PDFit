@@ -46,7 +46,8 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
 
   return <StudyComicPopup kind="study-comic" bookKey={bookKey} title={dialogTitle} onClose={model.close}
     subtitle={`${section.title} · ${t(k.range, { first: section.first, last: section.last })}`}>
-    <Box sx={{ p: editor ? 2 : 0, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
+    <Box sx={{ p: editor ? 2 : 0, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain',
+      containerType: 'size' }}>
       {progress && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{t(k.busy)}</Typography>}
       {(!progress && processing || editorLoading || editorSaving) && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{t(k.loading)}</Typography>}
       {error && <Alert severity="error" sx={{ m: 1 }}>{t(studyComicErrorKeys[error])}</Alert>}
@@ -54,11 +55,12 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
       {confirmDelete && <Alert severity="warning" sx={{ m: 1 }}>{t(k.confirmDelete)}</Alert>}
       {placement ? <BalloonPlacementEditor model={model} /> : model.stagesOpen ? <PipelineEditor model={model} disabled={busy} />
       : editor ? <StoryboardEditor model={model} storyboard={editor} section={section} /> : record && published ? (
-        <Box sx={{ containerType: 'inline-size' }}>
+        <Box sx={{ containerType: 'inline-size', mx: 'auto', maxWidth: 'min(100%, 1520px)' }}>
         <Box component="ol" sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: '1fr',
           '@container (min-width: 560px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }}>
           {published.panels.map((panel, index) => <Box component="li" key={index} data-comic-frame={panel.frame} sx={{
-            minWidth: 0, gridColumn: paired.has(index) ? 'auto' : '1 / -1',
+            minWidth: 0, width: 'min(100%, clamp(440px, 100cqh, 760px))', justifySelf: 'center',
+            boxSizing: 'border-box', gridColumn: paired.has(index) ? 'auto' : '1 / -1',
             bgcolor: 'background.paper', border: 1, borderColor: 'divider',
           }}>
             <ComicPanelArt panel={panel} cast={published.characters}

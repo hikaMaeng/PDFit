@@ -5,7 +5,7 @@ import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { comicKeys as k } from './resource.js';
 import { ComicPlotFigure } from './ComicPlotFigure.js';
 
-function BalloonText({ rect, speaker, text, showName }: { rect: ComicBalloon; speaker: string; text: string; showName: boolean }) {
+function BalloonText({ rect, speaker, text, showName, composed }: { rect: ComicBalloon; speaker: string; text: string; showName: boolean; composed: boolean }) {
   const frame = useRef<HTMLLIElement>(null);
   const words = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
@@ -15,8 +15,9 @@ function BalloonText({ rect, speaker, text, showName }: { rect: ComicBalloon; sp
     const fit = () => {
       const height = box.clientHeight;
       if (!height) return;
-      const preferred = Math.min(25, Math.max(10, Math.floor(box.clientWidth / 9)));
-      for (let size = preferred; size >= 10; size--) {
+      const min = composed ? 13 : 10;
+      const preferred = Math.min(20, Math.max(min, Math.round((box.parentElement?.clientWidth ?? box.clientWidth) * 0.037)));
+      for (let size = preferred; size >= min; size--) {
         line.style.fontSize = `${size}px`;
         if (line.scrollHeight <= height) break;
       }
@@ -25,14 +26,15 @@ function BalloonText({ rect, speaker, text, showName }: { rect: ComicBalloon; sp
     observer.observe(box);
     fit();
     return () => observer.disconnect();
-  }, [text, speaker, showName]);
+  }, [text, speaker, showName, composed]);
   return <Box ref={frame} component="li" data-comic-speech-balloon aria-label={speaker}
     sx={{ position: 'absolute', left: `${100 * rect.x}%`, top: `${100 * rect.y}%`,
       width: `${100 * rect.width}%`, height: `${100 * rect.height}%`, display: 'grid', alignItems: 'center',
       color: '#17191d', textAlign: 'center' }}>
     <Box ref={words} component="p" dir="auto" sx={{ m: 0, fontSize: 10, lineHeight: 1.22, maxHeight: '100%',
       overflow: 'auto', overflowWrap: 'anywhere', wordBreak: 'keep-all', whiteSpace: 'pre-line', scrollbarWidth: 'thin' }}>
-      {showName && <Box component="b" sx={{ display: 'block', fontSize: '0.82em', lineHeight: 1.15 }}>{speaker}</Box>}
+      {showName && <Box component="b" sx={{ display: 'block', fontSize: '0.82em', lineHeight: 1.15,
+        '@container (max-width: 360px)': { display: 'inline', marginInlineEnd: '0.5em' } }}>{speaker}</Box>}
       {text}</Box>
   </Box>;
 }
@@ -45,13 +47,14 @@ export function ComicPanelArt({ panel, cast, src, eager }: {
   const balloons = panel.balloons?.length === panel.dialogue.length ? panel.balloons : undefined;
   const name = (speaker: string) => cast.find(({ id }) => id === speaker)?.name ?? t(k.narrator);
   return <Box component="figure" sx={{ m: 0 }}>
-    <Box sx={{ position: 'relative' }}>
+    <Box sx={{ position: 'relative', containerType: 'inline-size' }}>
       <Box component="img" src={src} alt={comicSceneWithoutLiteralText(panel.scene)} loading={eager ? 'eager' : 'lazy'}
         width="1024" height="1024" sx={{ display: 'block', width: '100%', height: 'auto' }} />
       {balloons && <Box component="ol" aria-label={t(k.dialogue)}
         sx={{ position: 'absolute', inset: 0, p: 0, m: 0, listStyle: 'none', pointerEvents: 'none', '& p': { pointerEvents: 'auto' } }}>
         {panel.dialogue.map(({ speaker, text }, index) =>
-          <BalloonText key={index} rect={balloons[index]!} speaker={name(speaker)} text={text} showName={Boolean(panel.composedLettering && speaker !== 'narrator')} />)}
+          <BalloonText key={index} rect={balloons[index]!} speaker={name(speaker)} text={text}
+            composed={Boolean(panel.composedLettering)} showName={Boolean(panel.composedLettering && speaker !== 'narrator')} />)}
       </Box>}
     </Box>
     {!balloons && <Box component="ol" aria-label={t(k.dialogue)} sx={{ listStyle: 'none', m: 0, px: 2, pt: 1.25 }}>

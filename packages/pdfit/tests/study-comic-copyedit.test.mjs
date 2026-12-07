@@ -73,6 +73,29 @@ describe('final comic copyediting', () => {
     });
   });
 
+  it('corrects an existing time-plot caption and dialogue without touching axes, evidence or segment data', async () => {
+    const plot = { basis: 'example', title: '두 위치', xLabel: '경과 시간 (s)', yLabel: '위치 (m)',
+      caption: 't→0이면 위치가 다르다.', quote: '같은 시각을 사이에 둔 두 관찰을 비교한다.',
+      series: [{ name: '연속', segments: [[[0, 0], [1, 1], [2, 2]]] },
+        { name: '점프', segments: [[[0, 0], [1, 1]], [[1, 4], [2, 5]]] }] };
+    const plotted = { ...story, panels: [{ ...good, plot, dialogue: [speech('시간이 0이면 알 수 있겠지?')] }, ...story.panels.slice(1)] };
+    const edits = [{ panel: 1, field: 'plot.caption', text: '1초 직전과 직후의 관찰 간격을 줄여도 두 번째 경로의 위치 차이는 남는다.' },
+      { panel: 1, field: 'dialogue', line: 1, text: '딱 뛰는 순간 앞뒤로 재 봐. 간격을 좁혀도 여기선 차이가 나!' }];
+    const revised = await copyeditAutomaticStoryboard(plotted, source, 'ko', (_, input, parse) => {
+      assert.ok(input.reviewClues.some(clue => clue.field === 'plot.caption' && clue.check.includes('jump time(s) 1')));
+      if (input.assignment === 'copyedit') assert.ok(input.reviewClues.some(clue => clue.field === 'dialogue' && clue.line === 1 && clue.check.includes('Δt')));
+      return parse({ edits: input.assignment === 'copyedit' ? edits : [] });
+    });
+    assert.deepEqual(revised.panels[0].plot, { ...plot, caption: edits[0].text });
+    assert.equal(revised.panels[0].plot.series, plot.series);
+    assert.equal(revised.panels[0].dialogue[0].text, edits[1].text);
+    assert.equal(plotted.panels[0].plot.caption, 't→0이면 위치가 다르다.');
+    for (const bad of [{ ...edits[0], panel: 2 }, { ...edits[0], text: 'x'.repeat(241) },
+      { ...edits[0], field: 'plot.quote' }, { ...edits[0], line: 1 }, { ...edits[0], text: '' }]) {
+      await assert.rejects(copyeditAutomaticStoryboard(plotted, source, 'ko', (_, __, parse) => parse({ edits: [bad] })), { code: 'script' });
+    }
+  });
+
   it('reviews newly generated storyboard text after the scenario dialogue was restored and leaves manual saves alone', async () => {
     const previous = { summary: { value: {}, pages: source }, objectives: { items: [] }, visuals: {},
       scenario: { scenes: story.panels.map(p => ({ page: p.page, action: p.scene, dialogue: p.dialogue })) } };

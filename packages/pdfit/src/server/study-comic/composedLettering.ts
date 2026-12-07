@@ -9,15 +9,15 @@ import type { ComicBalloon, ComicPanel, ComicStoryboard } from '../../common/pro
 // Layout units are pixels of a 1024-wide canvas and scale with the real canvas width.
 const DESIGN_WIDTH = 1024;
 const MIN_CANVAS_WIDTH = 768;
-const MARGIN = 24;
-const GAP = 16;
+const MARGIN = 16;
+const GAP = 10;
 const FRAME = 6;
 const STROKE = 5;
 const PAD_X = 36;
-const PAD_Y = 22;
-const FONT = 40;
-const LINE_HEIGHT = FONT * 1.25;
-const TAIL = 28;
+const PAD_Y = 14;
+const FONT = 36;
+const LINE_HEIGHT = FONT * 1.4;
+const TAIL = 21;
 // The reader breaks at word boundaries, so a line is rarely filled to its full width.
 const LINE_FILL = 0.85;
 const SPEAKER_COLORS = ['#bfe3ff', '#ffd3df', '#d3f2c4', '#e4d6ff', '#ffdfb8'];
@@ -84,9 +84,10 @@ function layoutRow(line: Line, tailUp: boolean, top: number, canvasWidth: number
   const tip = Math.max(px(2), Math.min(canvasWidth - px(2), Math.max(tailX - px(38), Math.min(actorX, tailX + px(38)))));
   const tail = `<path d="M ${tailX - px(20)} ${base} L ${tip} ${edge + direction * px(TAIL - STROKE)} L ${tailX + px(20)} ${base}" fill="white" ${outline}/>`;
 
-  const accent = `<path d="M ${bubble.x + px(20)} ${bubble.y + px(40)} v${bubble.height - px(80)}" stroke="${line.color}" stroke-width="${px(12)}" stroke-linecap="round"/>`;
+  const radius = Math.round(Math.min(bubble.height * 0.46, bubble.width * 0.12));
+  const accent = `<path d="M ${bubble.x + px(18)} ${bubble.y + Math.round(bubble.height * 0.4)} v${Math.round(bubble.height * 0.2)}" stroke="${line.color}" stroke-width="${px(8)}" stroke-linecap="round"/>`;
   return { text, bottom,
-    svg: `<rect ${box} rx="${px(44)}" fill="white" ${outline}/>${tail}${accent}` };
+    svg: `<rect ${box} rx="${radius}" fill="white" ${outline}/>${tail}${accent}` };
 }
 
 export async function composeComicLettering(image: Buffer, panel: ComicPanel,
