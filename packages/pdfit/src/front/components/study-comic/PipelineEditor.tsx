@@ -7,7 +7,7 @@ import { comicKeys as k, comicStageKeys, comicTaskStatusKeys } from './resource.
 const fieldNames: Record<string, typeof k[keyof typeof k]> = {
   position: k.position, text: k.dialogue, goal: k.goal, misconception: k.misconception, check: k.check,
   action: k.action, page: k.source, kind: k.kind, brief: k.brief, scene: k.scene, title: k.title,
-  cast: k.cast, lesson: k.lesson, speaker: k.speaker,
+  cast: k.cast, lesson: k.lesson, speaker: k.speaker, figureLabels: k.figureLabels,
 };
 type Path = Array<string | number>;
 
@@ -22,9 +22,9 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
   function fields(value: unknown, path: Path, key: string): React.ReactNode {
     if (Array.isArray(value) && key !== 'cast') {
       const first = section!.first;
-      const sample = key === 'dialogue' ? { speaker: 'narrator', text: '' } : key === 'scenes'
+      const sample = key === 'figureLabels' ? '' : key === 'dialogue' ? { speaker: 'narrator', text: '' } : key === 'scenes'
         ? { action: '', page: first, dialogue: [{ speaker: 'narrator', text: '' }] } : key === 'panels'
-        ? { scene: '', lesson: '', page: first, cast: [], dialogue: [{ speaker: 'narrator', text: '' }] }
+        ? { scene: '', lesson: '', page: first, cast: [], figureLabels: [], dialogue: [{ speaker: 'narrator', text: '' }] }
         : editing?.stage === 'summary' ? { text: '', page: first }
         : editing?.stage === 'objectives' ? { goal: '', misconception: '', check: '', page: first }
         : { kind: 'diagram', scene: 1, page: first, brief: '' };

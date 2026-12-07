@@ -24,6 +24,7 @@ export type ComicPanel = {
   page: number;
   cast: string[];
   dialogue: Array<{ speaker: string; text: string }>;
+  figureLabels?: string[];
 };
 export type ComicScript = { title: string; panels: ComicPanel[] };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string };
@@ -123,7 +124,40 @@ export function parseComicStoryboard(value: unknown, section: ComicSection, char
           (typeof bubble.speaker !== 'string' || (bubble.speaker !== 'narrator' && !panel.cast.includes(bubble.speaker)))) return null;
       dialogue.push({ speaker: bubble.speaker, text: bubble.text.trim() });
     }
-    panels.push({ scene: panel.scene.trim(), lesson: panel.lesson.trim(), page: panel.page, cast: panel.cast, dialogue });
+    const labels = panel.figureLabels;
+    if (labels !== undefined && (!Array.isArray(labels) || labels.length > 12 ||
+        !labels.every((label) => typeof label === 'string' && label.length <= 180 && !label.includes('\0')))) return null;
+    panels.push({ scene: panel.scene.trim(), lesson: panel.lesson.trim(), page: panel.page, cast: panel.cast, dialogue,
+      ...(Array.isArray(labels) ? { figureLabels: labels.map((label: string) => label.trim()).filter(Boolean) } : {}) });
   }
   return { title: raw.title.trim(), panels };
+}
+
+const quotedFigureText = /"([^"\r\n]+)"|“([^”\r\n]+)”|‘([^’\r\n]+)’|(?<![\p{L}\p{N}])'([^'\r\n]+)'/gu;
+const figureTextContext = /\b(?:axes|axis|box|label(?:s|ed|led)?|caption|diagram|chart|graph|annotation|reads|reading)\b/i;
+
+export function comicFigureLabels(panel: ComicPanel): string[] {
+  if (panel.figureLabels) return panel.figureLabels;
+  const labels = new Set<string>();
+  for (const sentence of comicSceneSentences(panel.scene)) {
+    if (!figureTextContext.test(sentence)) continue;
+    for (const match of sentence.matchAll(quotedFigureText)) {
+      const label = match.slice(1).find(Boolean)?.trim();
+      if (label) labels.add(label);
+    }
+  }
+  return [...labels];
+}
+
+function comicSceneSentences(scene: string): string[] {
+  return scene.split(/(?<=[.!?])\s+(?=[A-Z])|\r?\n/);
+}
+
+export function comicSceneWithoutLiteralText(scene: string): string {
+  return comicSceneSentences(scene)
+    .filter((sentence) => !/^(?:(?:a|the|bottom|top|an)\s+)*(?:dialogue|speech|caption|annotation|lettering|text)\b/i.test(sentence.trim()))
+    .map((sentence) => sentence.replace(quotedFigureText, '')
+      .replace(/\b(?:labeled|labelled|marked|captioned)(?:\s+(?:above|below|with))?\s*(?=[.,;:]|$)/gi, '')
+      .replace(/\s+([.,;:])/g, '$1'))
+    .join(' ').trim();
 }

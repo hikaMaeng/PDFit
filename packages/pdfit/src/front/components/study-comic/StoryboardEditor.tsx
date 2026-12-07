@@ -1,5 +1,5 @@
 import { Box, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { MAX_COMIC_PANELS, MIN_COMIC_PANELS, type ComicSection, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
+import { comicFigureLabels, MAX_COMIC_PANELS, MIN_COMIC_PANELS, type ComicSection, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k } from './resource.js';
@@ -18,6 +18,8 @@ export function StoryboardEditor({ model, storyboard, section }: {
           onChange={(e) => model.updatePanel(index, { scene: e.target.value })} />
         <TextField multiline value={panel.lesson} label={t(k.lesson)}
           onChange={(e) => model.updatePanel(index, { lesson: e.target.value })} />
+        <TextField multiline value={comicFigureLabels(panel).join('\n')} label={t(k.figureLabels)}
+          onChange={(e) => model.updatePanel(index, { figureLabels: e.target.value.split('\n') })} />
         <TextField type="number" value={panel.page || ''} label={t(k.source)}
           inputProps={{ min: section.first, max: section.last, step: 1 }} onChange={(e) => model.updatePanel(index, { page: Number(e.target.value) })} />
         <Box role="group" aria-label={t(k.cast)}>

@@ -27,4 +27,4 @@ export const DEFAULT_EDUCATION_CHARACTERS: EducationCharacterInput[] = [
     appearance: 'Yui, small friendly AI navigation fairy with long black hair and a simple white dress' },
 ];
 
-export const COMIC_ART_STYLE = 'single panel, clean educational fantasy anime webcomic, bold ink contours, clear distinct faces, readable composition, consistent costume and proportions, wordless, no text, no speech bubbles, no logos, no watermark';
+export const COMIC_ART_STYLE = 'Full-bleed animated fantasy film still. One continuous setting from edge to edge, one camera view, clear distinct faces and gestures, clean line art, consistent costumes and proportions. Props and backgrounds have plain, unmarked surfaces.';

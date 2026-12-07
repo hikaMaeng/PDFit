@@ -3,6 +3,7 @@ import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { parseComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { StoryboardEditor } from './StoryboardEditor.js';
+import { ComicPanelArt } from './ComicPanelArt.js';
 import { PipelineEditor } from './PipelineEditor.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k, studyComicErrorKeys } from './resource.js';
@@ -35,16 +36,9 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
           {published.panels.map((panel, index) => <Box component="li" key={index} sx={{
             bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider',
           }}>
-            <Box component="img" src={model.image(index, record.imageRevision ?? record.revision)} alt={panel.scene}
-              loading={index === 0 ? 'eager' : 'lazy'} width="1024" height="1024"
-              sx={{ display: 'block', width: '100%', height: 'auto', aspectRatio: '1', objectFit: 'contain', bgcolor: 'action.hover' }} />
+            <ComicPanelArt panel={panel} cast={published.characters}
+              src={model.image(index, record.imageRevision ?? record.revision)} eager={index === 0} />
             <Stack spacing={0.75} sx={{ px: 2, pt: 1.5, pb: 2 }}>
-              {panel.dialogue.map((line, lineIndex) => <Typography component="p" key={lineIndex} variant="body2">
-                <Box component="span" sx={{ fontWeight: 700, marginInlineEnd: 1 }}>
-                  {published.characters.find(({ id }) => id === line.speaker)?.name ?? t(k.narrator)}
-                </Box>
-                {line.text}
-              </Typography>)}
               <Typography variant="body2" color="text.secondary">{panel.lesson}</Typography>
               {model.sourceVerified && !status?.stale && <Button size="small" sx={{ alignSelf: 'flex-start' }} disabled={busy}
                 onClick={() => { model.close(); onPage(panel.page); }}>{t(k.sourcePage, { page: panel.page })}</Button>}
@@ -70,6 +64,7 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
         {resumable && <Button variant="contained" disabled={busy}
           onClick={() => void model.run('resume')}>{t(k.resume)}</Button>}
         {record && <Button onClick={model.edit} disabled={busy}>{t(k.storyboard)}</Button>}
+        {record && <Button onClick={() => void model.run('render')} disabled={busy}>{t(k.redraw)}</Button>}
         {record && <Button color="error" onClick={() => model.askDelete(true)} disabled={busy}>{t(k.delete)}</Button>}
         {record && <Button onClick={() => void model.run('rewrite')} disabled={busy}>{t(k.rewrite)}</Button>}
         {!busy && !record && !resumable && (error || status?.job?.phase === 'cancelled') &&

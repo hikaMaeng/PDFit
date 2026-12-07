@@ -42,7 +42,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     const book = parseTranslationBook(req.query);
     if (!book) { res.sendStatus(400); return; }
     try {
-      res.json({ published: await store.publishedSections(book) } satisfies ComicOutlineStatus);
+      res.set('Cache-Control', 'no-store').json({ published: await store.publishedSections(book) } satisfies ComicOutlineStatus);
     } catch (error) { next(error); }
   });
 

@@ -305,6 +305,8 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     assert.equal((await terminal(rendered)).done, 3);
     assert.equal(scripts.length, 10);
     assert.equal((await saved()).record.published.title, 'Edited');
+    assert.equal((await pipeline()).artifacts.objectives.items[0].goal, 'My edited goal');
+    assert.deepEqual((await tasks(rendered)).map(({ stage }) => stage), ['image', 'image', 'image']);
   } finally {
     for (const release of controllers) release();
     if (server) await new Promise((resolve) => server.close(resolve));

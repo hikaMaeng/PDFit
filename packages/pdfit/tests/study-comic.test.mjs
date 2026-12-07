@@ -3,7 +3,8 @@ import { describe, it } from 'node:test';
 import { once } from 'node:events';
 import express from 'express';
 import sharp from 'sharp';
-import { comicSection, parseComicStoryboard, parseEducationCharacter } from '../dist/common/protocol/study-comic/index.js';
+import { comicFigureLabels, comicSection, parseComicStoryboard, parseEducationCharacter } from '../dist/common/protocol/study-comic/index.js';
+import { StudyComicOutlineStatus } from '../dist/front/components/study-comic/outlineStatus.js';
 import { createComicSource } from '../dist/server/study-comic/source.js';
 import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
 import { generateComicImage, generateComicStoryboard, requestComicJson } from '../dist/server/study-comic/generate.js';
@@ -204,11 +205,46 @@ describe('study comic', () => {
       assert.equal(payload.steps, 24);
       assert.equal(payload.response_format, 'b64_json');
       assert.match(payload.prompt, /Asuna: white coat/);
+      assert.match(payload.prompt, /^Full-bleed animated fantasy film still/);
+      assert.match(payload.negative_prompt, /speech balloons/);
+      assert.doesNotMatch(payload.prompt, /webcomic|에너지|Dialogue space|One burger|Exact label/);
       assert.equal(options.headers.has('X-Apibond-Model'), false);
       return Response.json({ data: [{ b64_json: png.toString('base64') }] });
     };
+    const legacy = { ...panel, scene: "Asuna points at a diagram labeled '에너지'. Dialogue space is the lower strip." };
+    assert.deepEqual(comicFigureLabels(legacy), ['에너지']);
+    assert.deepEqual(comicFigureLabels({ ...legacy, figureLabels: [] }), []);
     const result = await generateComicImage(request, { baseUrl: 'http://example.test/v1', model: 'unsloth-noobai-xl',
-      apibond: true, headers: { 'X-Apibond-Model': 'unrelated' } }, panel, storyboard, 'fixture');
+      apibond: true, headers: { 'X-Apibond-Model': 'unrelated' } }, { ...legacy, figureLabels: ['Exact label'] }, storyboard, 'fixture');
     assert.equal((await sharp(result).metadata()).format, 'png');
+  });
+
+  it('updates a deleted outline icon and ignores a poll that started before the deletion', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let deliverPoll;
+    const pendingPoll = new Promise((resolve) => { deliverPoll = resolve; });
+    const data = { published: [book.key, '2'] };
+    let calls = 0;
+    const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+      assert.equal(options.cache, 'no-store');
+      if (++calls === 1) return Response.json(data);
+      return pendingPoll;
+    });
+    const outline = new StudyComicOutlineStatus();
+    const query = new URLSearchParams({ folder: book.folder, filename: book.filename }).toString();
+    const stop = outline.watch(book);
+    const settle = () => new Promise(setImmediate);
+    try {
+      await settle();
+      assert.equal(outline.state(query, book.key), 'published');
+      t.mock.timers.tick(4000);
+      assert.equal(fetch.mock.callCount(), 2);
+      outline.removed(book);
+      assert.equal(outline.state(query, book.key), 'unpublished');
+      deliverPoll(Response.json(data));
+      await settle();
+      assert.equal(outline.state(query, book.key), 'unpublished');
+      assert.equal(outline.state(query, '2'), 'published');
+    } finally { stop(); }
   });
 });

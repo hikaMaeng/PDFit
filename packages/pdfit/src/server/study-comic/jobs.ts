@@ -92,6 +92,12 @@ export function createStudyComicJobs(db: Pool, save: Save) {
     await client.query("INSERT INTO study_comic_tasks(id,job_id,stage,page,status) VALUES ($1,$2,$3,0,'queued')",
       [randomUUID(), jobId, stage]);
   }
+  async function copyLlmCheckpoints(client: PoolClient, target: string, source: string, stages: readonly ComicLlmStage[]) {
+    await client.query(`INSERT INTO study_comic_tasks(id,job_id,stage,page,status,output,checkpoint)
+      SELECT gen_random_uuid(),$1,stage,0,'done',output,TRUE FROM study_comic_tasks
+      WHERE job_id=$2 AND status='done' AND stage=ANY($3::text[]) ORDER BY array_position($3::text[], stage)`,
+    [target, source, stages]);
+  }
   async function imageTasks(client: PoolClient, jobId: string, total: number) {
     await client.query(`INSERT INTO study_comic_tasks(id,job_id,stage,page,status)
       SELECT gen_random_uuid(),$1,'image',page,'queued' FROM generate_series(1,$2::int) page`, [jobId, total]);
@@ -225,10 +231,15 @@ export function createStudyComicJobs(db: Pool, save: Save) {
       const { book, revision, source } = input;
       return guard(book, async (client) => {
         if (await currentRevision(client, book) !== revision) throw new ComicFailure('changed');
+        const priorId = edited ? await latestId(client, book) : undefined;
+        const prior = priorId ? await lockedJob(client, priorId) : null;
+        const previous = prior?.source === source && prior.version === input.version ? prior : null;
         const prepared = edited ? await save(book, revision, source, edited, undefined, client) : revision;
         if (edited && !prepared) throw new ComicFailure('changed');
-        const id = await insertJob(client, input, prepared, edited?.panels.length ?? 0);
+        const id = await insertJob(client, { ...input, settings: previous?.settings ?? input.settings, language: previous?.language ?? input.language },
+          prepared, edited?.panels.length ?? 0);
         if (edited) {
+          if (previous) await copyLlmCheckpoints(client, id, previous.id, COMIC_LLM_STAGES.slice(0, -1));
           await client.query("INSERT INTO study_comic_tasks(id,job_id,stage,page,status,output,checkpoint) VALUES ($1,$2,'storyboard',0,'done',$3,TRUE)",
             [randomUUID(), id, edited]);
           await imageTasks(client, id, edited.panels.length);
@@ -257,9 +268,7 @@ export function createStudyComicJobs(db: Pool, save: Save) {
           throw new ComicFailure('script');
         }
         const id = await insertJob(client, { ...input, settings, language: previous.language }, revision, total);
-        await client.query(`INSERT INTO study_comic_tasks(id,job_id,stage,page,status,output,checkpoint)
-          SELECT gen_random_uuid(),$1,stage,0,'done',output,TRUE FROM study_comic_tasks
-          WHERE job_id=$2 AND status='done' AND stage=ANY($3::text[]) ORDER BY array_position($3::text[], stage)`, [id, from, prefix]);
+        await copyLlmCheckpoints(client, id, from, prefix);
         if (stage === 'image') {
           if (imageDraft && value !== undefined) {
             const panels = imageDraft.panels.map((panel, index) => index === page - 1 ? { ...panel, scene: value } : panel);

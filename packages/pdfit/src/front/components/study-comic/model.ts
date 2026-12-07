@@ -1,4 +1,4 @@
-import { STUDY_COMIC_PATH, type ComicAction, type ComicBook, type ComicError, type ComicJob,
+import { comicFigureLabels, STUDY_COMIC_PATH, type ComicAction, type ComicBook, type ComicError, type ComicJob,
   type ComicPanel, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
   type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
@@ -166,6 +166,9 @@ export class StudyComicModel extends Emitter {
     const value = stage === 'image' ? (artifacts?.storyboard as ComicStoryboard | undefined)?.panels[page - 1]?.scene : artifacts?.[stage];
     if (!value) return;
     this.stageEditor = { stage, page, value: structuredClone(value) };
+    if (stage === 'storyboard') {
+      for (const panel of (this.stageEditor.value as ComicStoryboard).panels) panel.figureLabels ??= comicFigureLabels(panel);
+    }
     this.emit();
   }
 
@@ -230,15 +233,16 @@ export class StudyComicModel extends Emitter {
 
   remove = async () => {
     const revision = this.status?.record?.revision;
-    if (!revision || this.processing || this.status?.progress) return;
+    const book = this.#book;
+    if (!revision || !book || this.processing || this.status?.progress) return;
     const serial = this.#serial;
     this.processing = true;
     this.emit();
     try {
       const response = await fetch(this.#url('', revision), { method: 'DELETE' });
-      if (serial !== this.#serial) return;
       if (!response.ok) throw new Error(await readError(response));
-      this.close();
+      this.outline.removed(book);
+      if (serial === this.#serial) this.close();
     } catch {
       if (serial === this.#serial) this.error = 'failed';
     } finally {
