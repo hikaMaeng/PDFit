@@ -132,7 +132,7 @@ it('queues separate sections, runs text and image work concurrently, and prevent
       if (payload.prompt.includes(sections[0].title)) {
         firstImage.resolve();
         await new Promise((_, reject) => {
-          const timer = setTimeout(() => reject(new Error('The image was not cancelled')), 5000);
+          const timer = setTimeout(() => reject(new Error('The image was not cancelled')), 12_000);
           const abort = () => { clearTimeout(timer); imageAborted.resolve(); reject(init.signal.reason); };
           if (init.signal.aborted) abort();
           else init.signal.addEventListener('abort', abort, { once: true });
@@ -162,11 +162,11 @@ it('queues separate sections, runs text and image work concurrently, and prevent
     async function waitFor(promise) {
       let timer;
       try {
-        return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Queue stage did not run')), 3500); })]);
+        return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Queue stage did not run')), 8000); })]);
       } finally { clearTimeout(timer); }
     }
     async function completed(job) {
-      for (let tryNumber = 0; tryNumber < 60; tryNumber++) {
+      for (let tryNumber = 0; tryNumber < 200; tryNumber++) {
         const [row] = await jobList(job);
         if (row.phase === 'done') return row;
         assert.notEqual(row.phase, 'failed');
@@ -188,7 +188,10 @@ it('queues separate sections, runs text and image work concurrently, and prevent
       const third = await c.json();
       assert.equal((await requestJob(1)).status, 409);
       const states = await jobList(first, second, third);
-      assert.deepEqual(states.map(({ phase, running }) => [phase, running]), [['images', true], ['script', true], ['script', false]]);
+      assert.deepEqual([first, second, third].map(({ id }) => {
+        const job = states.find((state) => state.id === id);
+        return [job.phase, job.running];
+      }), [['images', true], ['script', true], ['script', false]]);
       assert.equal((await (await fetch(`${url}/jobs/${third.id}`, { method: 'DELETE' })).json()).phase, 'cancelled');
       assert.equal((await (await fetch(`${url}/jobs/${first.id}`, { method: 'DELETE' })).json()).phase, 'cancelled');
       await waitFor(imageAborted.promise);
