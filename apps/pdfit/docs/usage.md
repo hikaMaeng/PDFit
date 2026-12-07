@@ -48,6 +48,8 @@ Open **Settings → Camera & microphone**, select a camera, and use **Allow and 
 
 The editor accepts individual fingers on either hand, either surface of a hand, canned hand shapes, head motion and tilt, mouth shapes, and blink or gaze direction for each eye. Left and right refer to your own body. Gaze options describe direction. You can assign page navigation, zoom, fit width, or fit height.
 
+Choose **Left fingers** or **Right fingers** for each finger you want to check. To require a V sign, set the index and middle fingers to **Extend** and the other three to **Fold**. Leave a finger out if its position does not matter. You can add conditions for both hands to one gesture.
+
 Use **Test** on any gesture card to check its conditions. You can leave several tests on. The panel below the cards shows the gestures that currently match and clears them when you release the pose. Testing leaves viewer commands inactive.
 
 Turn on **Camera gestures** in the viewer. With **Once**, release the pose before the command can run again. **Repeat while held** runs the command when the pose matches, then at the interval set in milliseconds. For example, at 500 ms the same pose can turn a page every half second.

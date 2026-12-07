@@ -24,6 +24,7 @@ type FrameMatches = { recognized: string[]; commands: ViewerCommand[] };
 const MAX_FRAME_GAP_MS = 700;
 type RuleState = {
   rule: GestureRule;
+  groups: { left: GestureCondition[]; right: GestureCondition[]; other: GestureCondition[] };
   specificity: number;
   candidate?: Match;
   since: number;
@@ -44,7 +45,12 @@ export function recognitionPlan(rules: readonly GestureRule[]) {
   };
 }
 
-function conditionMatches({ target, action, finger }: GestureCondition, frame: GestureFrame): Match {
+function sideOf(target: GestureCondition['target']): HandSignals['side'] {
+  if (target === 'leftHand' || target === 'leftFingers') return 'left';
+  if (target === 'rightHand' || target === 'rightFingers') return 'right';
+}
+
+function conditionMatches({ target, action, finger }: GestureCondition, frame: GestureFrame, hand?: HandSignals): Match {
   if (target === 'handPose') {
     if (frame.hands.some(({ pose }) => pose === action)) return true;
     if (!frame.hands.length || frame.hands.some(({ pose }) => pose === 'uncertain')) return;
@@ -54,8 +60,6 @@ function conditionMatches({ target, action, finger }: GestureCondition, frame: G
     const signals: Partial<Record<string, boolean>> | undefined = frame.face?.[target];
     return signals?.[action];
   }
-  const side = target === 'leftFingers' || target === 'leftHand' ? 'left' : 'right';
-  const hand = frame.hands.find((item) => item.side === side);
   if (finger) {
     const state = hand?.fingers?.[finger];
     if (!state || state === 'uncertain') return;
@@ -64,15 +68,31 @@ function conditionMatches({ target, action, finger }: GestureCondition, frame: G
   return hand?.surface && hand.surface === action;
 }
 
+function allMatch(conditions: Match[]): Match {
+  return conditions.includes(false) ? false : conditions.includes(undefined) ? undefined : true;
+}
+
+function handMatches(conditions: GestureCondition[], side: HandSignals['side'], frame: GestureFrame): Match {
+  if (!conditions.length) return true;
+  const matches = frame.hands.filter((hand) => hand.side === side)
+    .map((hand) => allMatch(conditions.map((condition) => conditionMatches(condition, frame, hand))));
+  if (matches.includes(true)) return true;
+  if (matches.length && !matches.includes(undefined)) return false;
+}
+
 export class GestureRuleMatcher {
   private readonly rules: RuleState[];
   private lastFrame = 0;
 
   constructor(rules: readonly GestureRule[]) {
-    this.rules = rules.map((rule) => ({
-      rule, specificity: new Set(rule.conditions.map(conditionKey)).size,
-      since: 0, held: false, repeating: false, repeatAt: -Infinity,
-    })).sort((a, b) => b.specificity - a.specificity);
+    this.rules = rules.map((rule) => {
+      const groups: RuleState['groups'] = { left: [], right: [], other: [] };
+      for (const condition of rule.conditions) groups[sideOf(condition.target) ?? 'other'].push(condition);
+      return {
+        rule, groups, specificity: new Set(rule.conditions.map(conditionKey)).size,
+        since: 0, held: false, repeating: false, repeatAt: -Infinity,
+      };
+    }).sort((a, b) => b.specificity - a.specificity);
   }
 
   accept(frame: GestureFrame, timestamp: number): FrameMatches {
@@ -82,11 +102,15 @@ export class GestureRuleMatcher {
     const recognized: string[] = [];
     const commands: ViewerCommand[] = [];
     for (const entry of this.rules) {
-      const { rule } = entry;
-      const conditions = rule.conditions.map((condition) => conditionMatches(condition, frame));
-      const match = conditions.includes(false) ? false : conditions.includes(undefined) ? undefined : true;
-      const eligible = rule.mix || !matchedAhead;
-      matchedAhead ||= match === true;
+      const { rule, groups } = entry;
+      const rawMatch = allMatch([
+        allMatch(groups.other.map((condition) => conditionMatches(condition, frame))),
+        handMatches(groups.left, 'left', frame),
+        handMatches(groups.right, 'right', frame),
+      ]);
+      // Overlap pauses an existing hold and leaves a gesture that has never run eligible later.
+      const match = rawMatch === true && matchedAhead && !rule.mix ? undefined : rawMatch;
+      matchedAhead ||= rawMatch === true;
       entry.repeating = false;
       if (match !== entry.candidate || gap > MAX_FRAME_GAP_MS) {
         entry.candidate = match;
@@ -100,16 +124,14 @@ export class GestureRuleMatcher {
       }
       // Missing or ambiguous input clears the preview without rearming one-shot commands.
       if (match !== true) continue;
-      if (eligible) {
-        recognized.push(rule.id);
-        if (rule.command !== 'none') {
-          if (rule.trigger === 'repeat') {
-            entry.repeating = true;
-            const command = this.takeRepeat(entry, timestamp);
-            if (command) commands.push(command);
-          } else if (!entry.held) {
-            commands.push(rule.command);
-          }
+      recognized.push(rule.id);
+      if (rule.command !== 'none') {
+        if (rule.trigger === 'repeat') {
+          entry.repeating = true;
+          const command = this.takeRepeat(entry, timestamp);
+          if (command) commands.push(command);
+        } else if (!entry.held) {
+          commands.push(rule.command);
         }
       }
       entry.held = true;

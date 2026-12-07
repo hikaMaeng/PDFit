@@ -63,12 +63,13 @@ worker.onmessage = async ({ data }) => {
     const hands = result?.worldLandmarks.map((points, index): HandSignals => {
       const handedness = result.handedness[index]?.[0];
       const side = handedness && handedness.score >= 0.7
-        ? handedness.categoryName === 'Left' ? 'left' : 'right'
+        ? handedness.categoryName === 'Left' ? 'left' : handedness.categoryName === 'Right' ? 'right' : undefined
         : undefined;
+      const fingers = recognizeFingers(points, result.landmarks[index], aspect);
       return {
         side,
-        fingers: recognizeFingers(points),
-        pose: recognizePose(points, result.gestures[index]?.[0]),
+        fingers,
+        pose: recognizePose(points, result.gestures[index]?.[0], fingers),
         surface: side && recognizeHandSurface(result.landmarks[index], side, aspect),
       };
     }) ?? [];

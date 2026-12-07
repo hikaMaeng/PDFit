@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { recognizeFingers, recognizeHandSurface, recognizePose } from '../dist/front/viewer/hand-gestures/recognizePose.js';
 import { parseGestureBindings, parseGestureRules } from '../dist/front/model/media-inputs/gestureBindings.js';
 import { GestureRuleMatcher, recognitionPlan } from '../dist/front/viewer/hand-gestures/matchGestureRules.js';
 import { FaceSignalsTracker } from '../dist/front/viewer/hand-gestures/recognizeFace.js';
 
+
+const recordedFingers = JSON.parse(readFileSync(new URL('./fixtures/gesture-finger-landmarks.json', import.meta.url), 'utf8'));
 
 function hand(extended, thumbOut = false) {
   const points = [{ x: 0, y: 0, z: 0 }];
@@ -155,6 +158,13 @@ test('mix lets a less specific gesture coexist while tests report and clear comm
   const exclusive = new GestureRuleMatcher([broad, narrow]);
   exclusive.accept(frame, 0);
   assert.deepEqual(exclusive.accept(frame, 60), { recognized: ['two'], commands: ['zoomIn'] });
+  const indexOnly = { hands: [{ side: 'left', fingers: recognizeFingers(hand([0])) }] };
+  assert.deepEqual(exclusive.accept(indexOnly, 120).commands, []);
+  assert.deepEqual(exclusive.accept(indexOnly, 180), { recognized: ['index'], commands: ['nextPage'] });
+  exclusive.accept(frame, 240);
+  assert.deepEqual(exclusive.accept(frame, 300).commands, ['zoomIn']);
+  exclusive.accept(indexOnly, 360);
+  assert.deepEqual(exclusive.accept(indexOnly, 420), { recognized: ['index'], commands: [] });
   const mixed = new GestureRuleMatcher([{ ...broad, mix: true }, narrow]);
   mixed.accept(frame, 0);
   assert.deepEqual(mixed.accept(frame, 60), { recognized: ['two', 'index'], commands: ['zoomIn', 'nextPage'] });
@@ -182,12 +192,47 @@ test('combined gestures require every condition and take precedence over an over
   assert.equal(matcher.accept(frame(true), 0).commands[0], undefined);
   assert.equal(matcher.accept(frame(true), 66).commands[0], 'zoomIn');
   assert.equal(matcher.accept(frame(false), 132).commands[0], undefined);
-  assert.equal(matcher.accept(frame(false), 198).commands[0], undefined);
+  assert.equal(matcher.accept(frame(false), 198).commands[0], 'nextPage');
   assert.equal(matcher.accept(frame(true, 'showBack'), 264).commands[0], undefined);
   assert.equal(matcher.accept(frame(true), 330).commands[0], undefined);
   assert.equal(matcher.accept(frame(true), 396).commands[0], 'zoomIn');
   assert.deepEqual(recognitionPlan(parseGestureRules(null, null)), { hands: 1, face: false });
   assert.deepEqual(recognitionPlan([{ ...rules[1], conditions: [mouth] }]), { hands: 0, face: true });
+});
+
+test('finger combinations use the same hand even if both detections have the same handedness', () => {
+  const conditions = ['index', 'middle'].map((finger) => ({ target: 'rightFingers', finger, action: 'extend' }));
+  const rule = { id: 'two', conditions, command: 'nextPage', trigger: 'once', mix: false };
+  const matcher = new GestureRuleMatcher([rule]);
+  const signals = (side, extended) => ({ side, fingers: recognizeFingers(hand(extended)) });
+  const first = signals('right', [0]);
+  const mismatched = { hands: [first, signals('right', [1])] };
+  assert.deepEqual(matcher.accept(mismatched, 0).commands, []);
+  assert.deepEqual(matcher.accept(mismatched, 66).commands, []);
+  const correct = { hands: [first, signals('right', [0, 1])] };
+  assert.deepEqual(matcher.accept(correct, 132).commands, []);
+  assert.deepEqual(matcher.accept(correct, 198).commands, ['nextPage']);
+
+  const bothSides = new GestureRuleMatcher([{ ...rule, conditions: [conditions[0], { ...conditions[1], target: 'leftFingers' }] }]);
+  assert.deepEqual(bothSides.accept(correct, 0).commands, []);
+  assert.deepEqual(bothSides.accept(correct, 66).commands, []);
+  const twoHands = { hands: [first, signals('left', [1])] };
+  assert.deepEqual(bothSides.accept(twoHands, 132).commands, []);
+  assert.deepEqual(bothSides.accept(twoHands, 198).commands, ['nextPage']);
+});
+
+test('recorded MediaPipe landmarks distinguish a tucked thumb, real thumb extension and an open hand', () => {
+  const twoFingers = { thumb: 'closed', index: 'open', middle: 'open', ring: 'closed', pinky: 'closed' };
+  const fromTriplets = (triplets) => triplets.map(([x, y, z]) => ({ x, y, z }));
+  for (const [name, expected] of Object.entries({
+    rightVictory: twoFingers,
+    leftVictory: twoFingers,
+    leftThumbUp: { thumb: 'open', index: 'closed', middle: 'closed', ring: 'closed', pinky: 'closed' },
+    leftOpenHand: { thumb: 'open', index: 'open', middle: 'open', ring: 'open', pinky: 'open' },
+  })) {
+    const { world, image } = recordedFingers[name];
+    assert.deepEqual(recognizeFingers(fromTriplets(world), fromTriplets(image)), expected, name);
+  }
 });
 
 test('finger and hand surface conditions use separate measurements', () => {
