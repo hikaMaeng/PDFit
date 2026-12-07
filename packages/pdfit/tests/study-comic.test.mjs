@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import { comicSection, parseComicStoryboard, parseEducationCharacter } from '../dist/common/protocol/study-comic/index.js';
 import { createComicSource } from '../dist/server/study-comic/source.js';
 import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
-import { generateComicImage, generateComicStoryboard } from '../dist/server/study-comic/generate.js';
+import { generateComicImage, generateComicStoryboard, requestComicJson } from '../dist/server/study-comic/generate.js';
 import { generateComicStage } from '../dist/server/study-comic/pipeline.js';
 import { DEFAULT_EDUCATION_BACKGROUND, DEFAULT_EDUCATION_CHARACTERS } from '../dist/server/study-comic/personas.js';
 
@@ -119,6 +119,41 @@ describe('study comic', () => {
     assert.deepEqual((await run('qwen36-35b', 64)).scenes.map(({ page }) => page), [63, 64]);
     assert.deepEqual((await run('qwen4-35b', 64)).scenes.map(({ page }) => page), [63, 64]);
     await assert.rejects(() => run('qwen4-35b', 1), { code: 'script' });
+  });
+
+  it('repairs a seven-panel storyboard with one new completion', async () => {
+    const prompts = [];
+    const settings = { background: '', characters: DEFAULT_EDUCATION_CHARACTERS };
+    const request = async (_url, { body }) => {
+      prompts.push(JSON.parse(body).messages[0].content);
+      const content = JSON.stringify({ ...storyboard, panels: Array(prompts.length === 1 ? 7 : 6).fill(panel) });
+      return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
+    };
+    const result = await generateComicStoryboard(request, { baseUrl: 'http://example.test/v1', model: 'qwen4-35b' },
+      section, [{ page: 2, text: 'A burger costs two dollars.' }], 'ko', settings);
+    assert.equal(result.panels.length, 6);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0], /panels array has 3 to 6 entries/);
+    assert.match(prompts[1], /previous response failed validation/);
+  });
+
+  it('retries malformed comic JSON once and surfaces a transport error without retrying it', async () => {
+    const model = { baseUrl: 'http://example.test/v1', model: 'text' };
+    let attempts = 0;
+    const request = async () => {
+      attempts++;
+      return Response.json({ choices: [{ message: { content: attempts === 1 ? '{' : '{"items":[]}' }, finish_reason: 'stop' }] });
+    };
+    assert.deepEqual(await requestComicJson(request, model, 'Return the plan.', {}, value => value), { items: [] });
+    assert.equal(attempts, 2);
+
+    attempts = 0;
+    const unavailable = async () => {
+      attempts++;
+      return new Response(null, { status: 503 });
+    };
+    await assert.rejects(requestComicJson(unavailable, model, 'Return the plan.', {}, value => value), { code: 'script' });
+    assert.equal(attempts, 1);
   });
 
   it('accepts separate profile photo uploads and rejects unsupported bytes in an isolated router', async () => {
