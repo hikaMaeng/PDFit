@@ -2,6 +2,7 @@ import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { AiModelRequestError } from '../services/aiModelRequest.js';
 import type { ComicError, ComicJob } from '../../common/protocol/study-comic/index.js';
 import { generateComicImage } from './generate.js';
+import { prepareComicLettering, type LetteredArt } from './balloons.js';
 import type { ComicQueue } from './jobs.js';
 import { generateComicStage } from './pipeline.js';
 import { ComicFailure, type createComicSource } from './source.js';
@@ -67,9 +68,17 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
                 await source.commit(task.book, expected, async () => undefined);
                 const model = await options.resolveImageModel();
                 if (!model) throw new ComicFailure('config');
-                const image = await generateComicImage(jobRequest, model, panel, stored.draft, `${task.jobId}:${task.page}`, controller.signal);
+                let art: LetteredArt | null = null;
+                for (let attempt = 0; attempt < 2 && art === null; attempt++) {
+                  const image = await generateComicImage(jobRequest, model, panel, stored.draft,
+                    `${task.id}:${task.attempt}:${attempt}`, controller.signal);
+                  controller.signal.throwIfAborted();
+                  art = await prepareComicLettering(image, panel.dialogue.length);
+                }
+                if (!art) throw new ComicFailure('balloons');
                 controller.signal.throwIfAborted();
-                await source.commit(task.book, expected, () => store.jobs.finishImage(client, task, stored.draft, image));
+                const ready = art;
+                await source.commit(task.book, expected, () => store.jobs.finishImage(client, task, stored.draft, ready));
               }
             } catch (error) {
               if (!controller.signal.aborted) {

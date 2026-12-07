@@ -18,6 +18,7 @@ export const MAX_COMIC_PANELS = 6;
 export type ComicSection = { key: string; title: string; first: number; last: number; nextTitle?: string };
 export type ComicBook = { folder: string; filename: string; key: string };
 export type ComicOutlineStatus = { published: string[] };
+export type ComicBalloon = { x: number; y: number; width: number; height: number };
 export type ComicPanel = {
   scene: string;
   lesson: string;
@@ -25,10 +26,11 @@ export type ComicPanel = {
   cast: string[];
   dialogue: Array<{ speaker: string; text: string }>;
   figureLabels?: string[];
+  balloons?: ComicBalloon[];
 };
 export type ComicScript = { title: string; panels: ComicPanel[] };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string };
-export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'busy' | 'changed' | 'script' | 'image' | 'failed';
+export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'failed';
 export type ComicRecord = {
   revision: string;
   imageRevision?: string | null;

@@ -146,7 +146,10 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const scripts = [];
     const images = [];
     let failThird = true;
-    const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: '#6789ab' } }).png().toBuffer();
+    const png = await sharp(Buffer.from(`<svg width="400" height="400" xmlns="http://www.w3.org/2000/svg">
+      <rect width="400" height="400" fill="#6789ab"/>
+      <ellipse cx="170" cy="115" rx="94" ry="48" fill="white" stroke="#15161a" stroke-width="4"/>
+    </svg>`)).png().toBuffer();
     const request = async (url, init) => {
       const payload = JSON.parse(init.body);
       if (String(url).endsWith('/chat/completions')) {
@@ -274,6 +277,7 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const published = await saved();
     assert.equal(snapshots, beforeRead);
     assert.equal(published.record.published.title, sections[0].title);
+    assert.equal(published.record.published.panels[0].balloons.length, 1);
     const redo = (from, stage, revision, extras = {}) => post(`${url}/pipeline/rework?${query()}`, { from, stage, revision, ...extras });
 
     const pageRedo = await accepted(redo(first.id, 'image', published.record.revision, { page: 2, value: 'Primary section Panel-2 new framing' }));
@@ -281,6 +285,7 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     assert.equal((await fetch(`${url}/image/1?${query()}&revision=${redoReading.record.imageRevision}`)).status, 200);
     assert.equal((await terminal(pageRedo)).done, 3);
     assert.deepEqual((await tasks(pageRedo)).map(({ stage, page }) => [stage, page]), [['image', 2]]);
+    assert.deepEqual((await saved()).record.published.panels[0].balloons, published.record.published.panels[0].balloons);
     assert.match(images[5].prompt, /new framing/);
     assert.equal(scripts.length, 5);
     const previous = await pipeline();

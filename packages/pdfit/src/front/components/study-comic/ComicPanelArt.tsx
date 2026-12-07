@@ -1,47 +1,61 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Box, Typography } from '@mui/material';
-import { comicFigureLabels, comicSceneWithoutLiteralText, type ComicCharacter, type ComicPanel } from '../../../common/protocol/study-comic/index.js';
+import { comicFigureLabels, comicSceneWithoutLiteralText, type ComicBalloon, type ComicCharacter, type ComicPanel } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { comicKeys as k } from './resource.js';
+
+function BalloonText({ rect, speaker, text }: { rect: ComicBalloon; speaker: string; text: string }) {
+  const frame = useRef<HTMLLIElement>(null);
+  const words = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const box = frame.current;
+    const line = words.current;
+    if (!box || !line) return;
+    const fit = () => {
+      const height = box.clientHeight;
+      if (!height) return;
+      const preferred = Math.min(25, Math.max(10, Math.floor(box.clientWidth / 9)));
+      for (let size = preferred; size >= 10; size--) {
+        line.style.fontSize = `${size}px`;
+        if (line.scrollHeight <= height) break;
+      }
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    fit();
+    return () => observer.disconnect();
+  }, [text]);
+  return <Box ref={frame} component="li" data-comic-speech-balloon aria-label={speaker}
+    sx={{ position: 'absolute', left: `${100 * rect.x}%`, top: `${100 * rect.y}%`,
+      width: `${100 * rect.width}%`, height: `${100 * rect.height}%`, display: 'grid', alignItems: 'center',
+      color: '#17191d', textAlign: 'center' }}>
+    <Box ref={words} component="p" dir="auto" sx={{ m: 0, fontSize: 10, lineHeight: 1.22, maxHeight: '100%',
+      overflow: 'auto', overflowWrap: 'anywhere', whiteSpace: 'pre-line', scrollbarWidth: 'thin' }}>{text}</Box>
+  </Box>;
+}
 
 export function ComicPanelArt({ panel, cast, src, eager }: {
   panel: ComicPanel; cast: ComicCharacter[]; src: string; eager: boolean;
 }) {
   const { t } = usePdfitI18n();
   const labels = comicFigureLabels(panel);
-  return <Box component="figure" sx={{ m: 0, containerType: 'inline-size' }}>
-    <Box sx={{ overflow: 'hidden', isolation: 'isolate', bgcolor: '#e6e3dc' }}>
-      <Box component="ol" aria-label={t(k.dialogue)} sx={{
-        position: 'relative', zIndex: 1, listStyle: 'none', m: 0,
-        p: 'clamp(10px, 3cqi, 20px)', pb: 'clamp(14px, 3.5cqi, 24px)',
-        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 14rem), 1fr))',
-        alignItems: 'start', gap: 'clamp(12px, 2.5cqi, 20px)',
-        background: 'linear-gradient(#e6e3dc 65%, transparent)',
-      }}>
-        {panel.dialogue.map(({ speaker, text }, index) => {
-          const character = cast.find(({ id }) => id === speaker);
-          return <Box component="li" key={index} data-comic-speech-balloon sx={{
-            position: 'relative', minWidth: 0, px: 1.6, py: 0.85,
-            border: '1.5px solid #25282e', borderRadius: character ? '20px' : '5px',
-            bgcolor: '#fffefa', color: '#17191d', boxShadow: '0 2px 3px #0002',
-            ...(character && { '&::after': {
-              content: '""', position: 'absolute', bottom: -6, insetInlineStart: '20%', width: 10, height: 10,
-              backgroundColor: 'inherit', borderRight: '1.5px solid #25282e', borderBottom: '1.5px solid #25282e',
-              transform: 'rotate(45deg)',
-            } }),
-          }}>
-            <Typography component="b" dir="auto" sx={{ display: 'block', fontSize: '0.72rem', lineHeight: 1.35, color: '#485160' }}>
-              {character?.name ?? t(k.narrator)}
-            </Typography>
-            <Typography component="p" dir="auto" sx={{
-              m: 0, fontSize: 'clamp(0.875rem, 2.7cqi, 1.075rem)', lineHeight: 1.45, whiteSpace: 'pre-line', overflowWrap: 'anywhere',
-            }}>{text}</Typography>
-          </Box>;
-        })}
-      </Box>
+  const balloons = panel.balloons?.length === panel.dialogue.length ? panel.balloons : undefined;
+  const name = (speaker: string) => cast.find(({ id }) => id === speaker)?.name ?? t(k.narrator);
+  return <Box component="figure" sx={{ m: 0 }}>
+    <Box sx={{ position: 'relative' }}>
       <Box component="img" src={src} alt={comicSceneWithoutLiteralText(panel.scene)} loading={eager ? 'eager' : 'lazy'}
-        width="1024" height="1024" sx={{ display: 'block', width: '100%', height: 'auto', aspectRatio: '1',
-          objectFit: 'contain', mt: '-28px' }} />
+        width="1024" height="1024" sx={{ display: 'block', width: '100%', height: 'auto' }} />
+      {balloons && <Box component="ol" aria-label={t(k.dialogue)}
+        sx={{ position: 'absolute', inset: 0, p: 0, m: 0, listStyle: 'none', pointerEvents: 'none', '& p': { pointerEvents: 'auto' } }}>
+        {panel.dialogue.map(({ speaker, text }, index) =>
+          <BalloonText key={index} rect={balloons[index]!} speaker={name(speaker)} text={text} />)}
+      </Box>}
     </Box>
+    {!balloons && <Box component="ol" aria-label={t(k.dialogue)} sx={{ listStyle: 'none', m: 0, px: 2, pt: 1.25 }}>
+      {panel.dialogue.map(({ speaker, text }, index) => <Typography component="li" key={index} variant="body2">
+        <Box component="b" sx={{ marginInlineEnd: 1 }}>{name(speaker)}</Box>{text}
+      </Typography>)}
+    </Box>}
     {labels.length > 0 && <Box component="figcaption" sx={{ px: 2, pt: 1.25 }}>
       <Typography component="span" variant="caption" fontWeight={700}>{t(k.figureLabels)}</Typography>
       <Box component="ul" sx={{ my: 0, ps: 2, color: 'text.secondary', overflowWrap: 'anywhere' }}>

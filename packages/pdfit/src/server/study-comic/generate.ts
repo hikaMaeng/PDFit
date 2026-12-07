@@ -109,12 +109,15 @@ export async function generateComicImage(request: typeof fetch, endpoint: ComicI
   const seed = createHash('sha256').update(seedKey).digest().readUInt32BE(0);
   const timeout = AbortSignal.timeout(endpoint.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS);
   const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
+  const count = panel.dialogue.length;
+  const placement = count > 2 ? 'two on the upper row, the rest underneath' : 'side by side';
+  const balloonDirection = `${['', 'One', 'Two', 'Three', 'Four'][count]} large empty white speech ${count === 1 ? 'balloon' : 'balloons'} above the action. Wide ovals, dark outlines, blank interiors${count > 1 ? `, ${placement}` : ''}.`;
   const body = JSON.stringify({
     model: endpoint.model,
     ...(endpoint.apibond ? { steps: 24, guidance: 4.5, seed, output_format: 'png',
-      negative_prompt: 'manga page, comic strip, split screen, collage, grids, panel borders, gutters, speech balloons, thought bubbles, captions, typography, glyphs, handwriting, numbers, words, lettering, logos, watermark, extra people, swapped costumes, duplicate faces' } : {}),
+      negative_prompt: 'manga page, comic strip, split screen, collage, panel borders, gutters, overlapping balloons, filled speech balloons, captions, typography, glyphs, handwriting, numbers, words, lettering, logos, watermark, extra people, swapped costumes, duplicate faces' } : {}),
     size: '1024x1024', n: 1, response_format: 'b64_json',
-    prompt: `${COMIC_ART_STYLE} ${comicSceneWithoutLiteralText(panel.scene)} Cast (${cast.length}): ${cast.join('; ')}.`,
+    prompt: `${balloonDirection} ${COMIC_ART_STYLE} Cast (${cast.length}): ${cast.join('; ')}. ${comicSceneWithoutLiteralText(panel.scene)}`,
   });
   try {
     for (let attempt = 0; ; attempt += 1) {

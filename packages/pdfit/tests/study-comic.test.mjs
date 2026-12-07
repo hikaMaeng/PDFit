@@ -8,6 +8,7 @@ import { StudyComicOutlineStatus } from '../dist/front/components/study-comic/ou
 import { createComicSource } from '../dist/server/study-comic/source.js';
 import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
 import { generateComicImage, generateComicStoryboard, requestComicJson } from '../dist/server/study-comic/generate.js';
+import { prepareComicLettering } from '../dist/server/study-comic/balloons.js';
 import { generateComicStage } from '../dist/server/study-comic/pipeline.js';
 import { DEFAULT_EDUCATION_BACKGROUND, DEFAULT_EDUCATION_CHARACTERS } from '../dist/server/study-comic/personas.js';
 
@@ -205,8 +206,8 @@ describe('study comic', () => {
       assert.equal(payload.steps, 24);
       assert.equal(payload.response_format, 'b64_json');
       assert.match(payload.prompt, /Asuna: white coat/);
-      assert.match(payload.prompt, /^Full-bleed animated fantasy film still/);
-      assert.match(payload.negative_prompt, /speech balloons/);
+      assert.match(payload.prompt, /^One large empty white speech balloon.*Full-bleed animated fantasy film still/);
+      assert.match(payload.negative_prompt, /filled speech balloons/);
       assert.doesNotMatch(payload.prompt, /webcomic|에너지|Dialogue space|One burger|Exact label/);
       assert.equal(options.headers.has('X-Apibond-Model'), false);
       return Response.json({ data: [{ b64_json: png.toString('base64') }] });
@@ -217,6 +218,25 @@ describe('study comic', () => {
     const result = await generateComicImage(request, { baseUrl: 'http://example.test/v1', model: 'unsloth-noobai-xl',
       apibond: true, headers: { 'X-Apibond-Model': 'unrelated' } }, { ...legacy, figureLabels: ['Exact label'] }, storyboard, 'fixture');
     assert.equal((await sharp(result).metadata()).format, 'png');
+  });
+
+  it('locates generated bubbles in reading order and clears pixels inside their outlines', async () => {
+    const image = await sharp(Buffer.from(`<svg width="512" height="512" xmlns="http://www.w3.org/2000/svg">
+      <rect width="512" height="512" fill="#455b70"/>
+      <g fill="white" stroke="#16191f" stroke-width="4">
+        <ellipse cx="148" cy="128" rx="89" ry="54"/>
+        <ellipse cx="361" cy="104" rx="91" ry="53"/>
+      </g>
+      <path d="M90 120h110v8H90z M306 106h110v8H306z" fill="#16191f"/>
+      <circle cx="249" cy="352" r="31" fill="white"/>
+    </svg>`)).png().toBuffer();
+    const result = await prepareComicLettering(image, 2);
+    assert.ok(result);
+    assert.ok(result.balloons[0].x < result.balloons[1].x);
+    assert.equal(await prepareComicLettering(image, 3), null);
+    const pixel = (x, y) => sharp(result.image).extract({ left: x, top: y, width: 1, height: 1 }).raw().toBuffer();
+    assert.deepEqual([...(await pixel(130, 122))].slice(0, 3), [255, 255, 255]);
+    assert.deepEqual([...(await pixel(82, 352))].slice(0, 3), [69, 91, 112]);
   });
 
   it('updates a deleted outline icon and ignores a poll that started before the deletion', async (t) => {

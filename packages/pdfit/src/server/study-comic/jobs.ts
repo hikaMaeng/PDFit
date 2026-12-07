@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { COMIC_LLM_STAGES, type ComicBook, type ComicError, type ComicJob, type ComicLlmStage, type ComicSection,
   type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings } from '../../common/protocol/study-comic/index.js';
 import { validateComicStage, type StageArtifacts } from './pipeline.js';
+import type { LetteredArt } from './balloons.js';
 import { ComicFailure } from './source.js';
 
 export type ComicJobInput = {
@@ -14,7 +15,7 @@ export type ComicJobInput = {
   language: string;
   settings: EducationSettings | null;
 };
-export type ComicClaim = ComicJobInput & { jobId: string; id: string; stage: ComicTaskStage; page: number; slot: number };
+export type ComicClaim = ComicJobInput & { jobId: string; id: string; stage: ComicTaskStage; page: number; slot: number; attempt: string };
 export type ComicQueue = 'llm' | 'image';
 type Publication = { storyboard: ComicStoryboard; images: Buffer[] };
 type JobRow = ComicJobInput & { id: string; total: number };
@@ -278,8 +279,8 @@ export function createStudyComicJobs(db: Pool, save: Save) {
             await client.query("UPDATE study_comic_jobs SET revision=$2 WHERE id=$1", [id, updatedRevision]);
             await client.query("UPDATE study_comic_tasks SET output=$2 WHERE job_id=$1 AND stage='storyboard'", [id, draft]);
           }
-          await client.query(`INSERT INTO study_comic_tasks(id,job_id,stage,page,status,image,checkpoint)
-            SELECT gen_random_uuid(),$1,'image',page,'done',image,TRUE
+          await client.query(`INSERT INTO study_comic_tasks(id,job_id,stage,page,status,image,output,checkpoint)
+            SELECT gen_random_uuid(),$1,'image',page,'done',image,output,TRUE
             FROM study_comic_tasks t
             WHERE t.job_id=$2 AND t.stage='image' AND page<>$3 AND t.status='done' AND t.image IS NOT NULL ORDER BY page`,
           [id, from, page]);
@@ -362,8 +363,8 @@ export function createStudyComicJobs(db: Pool, save: Save) {
             ORDER BY queue_order LIMIT 1 FOR UPDATE SKIP LOCKED
           ), taken AS (
             UPDATE study_comic_tasks t SET status='running', slot=$1 FROM picked p WHERE t.id=p.id
-            RETURNING t.id,t.job_id,t.stage,t.page,t.slot
-          ) SELECT t.id,t.job_id AS "jobId",t.stage,t.page,t.slot,j.folder,j.filename,j.section_key AS key,
+            RETURNING t.id,t.job_id,t.stage,t.page,t.slot,t.queue_order
+          ) SELECT t.id,t.job_id AS "jobId",t.stage,t.page,t.slot,t.queue_order AS attempt,j.folder,j.filename,j.section_key AS key,
             j.section,j.version,j.source,j.revision,j.language,j.settings
           FROM taken t JOIN study_comic_jobs j ON j.id=t.job_id`, [slot]);
         const row = pending[0];
@@ -400,19 +401,24 @@ export function createStudyComicJobs(db: Pool, save: Save) {
       });
     },
 
-    finishImage(client: PoolClient, task: ComicClaim, draft: ComicStoryboard, image: Buffer) {
+    finishImage(client: PoolClient, task: ComicClaim, draft: ComicStoryboard, art: LetteredArt) {
       return transaction(client, async () => {
         const job = await lockedJob(client, task.jobId);
         if (!job) return;
-        const updated = await client.query("UPDATE study_comic_tasks SET status='done',slot=NULL,image=$2 WHERE id=$1 AND status='running' AND slot=$3",
-          [task.id, image, task.slot]);
+        const updated = await client.query("UPDATE study_comic_tasks SET status='done',slot=NULL,image=$2,output=$4 WHERE id=$1 AND status='running' AND slot=$3",
+          [task.id, art.image, task.slot, JSON.stringify(art.balloons)]);
         if (!updated.rowCount) return;
         const { rows: [{ count }] } = await client.query<{ count: number }>(
           "SELECT count(*)::int AS count FROM study_comic_tasks WHERE job_id=$1 AND stage='image' AND status='done'", [job.id]);
         if (count === job.total) {
-          const { rows } = await client.query<{ image: Buffer }>("SELECT image FROM study_comic_tasks WHERE job_id=$1 AND stage='image' ORDER BY page", [job.id]);
+          const { rows } = await client.query<{ image: Buffer; output: LetteredArt['balloons'] | null }>(
+            "SELECT image,output FROM study_comic_tasks WHERE job_id=$1 AND stage='image' ORDER BY page", [job.id]);
           if (rows.length !== job.total || rows.some((row) => !Buffer.isBuffer(row.image))) throw new ComicFailure('image');
-          const revision = await save(job.book, job.revision, job.source, draft, { storyboard: draft, images: rows.map((row) => row.image) }, client);
+          const storyboard = { ...draft, panels: draft.panels.map((panel, index) => {
+            const balloons = rows[index]?.output;
+            return balloons ? { ...panel, balloons } : panel;
+          }) };
+          const revision = await save(job.book, job.revision, job.source, draft, { storyboard, images: rows.map((row) => row.image) }, client);
           if (!revision) throw new ComicFailure('changed');
           await client.query("UPDATE study_comic_jobs SET revision=$2 WHERE id=$1", [job.id, revision]);
           // Retain the latest images for selective redo and drop older copies after publication.
