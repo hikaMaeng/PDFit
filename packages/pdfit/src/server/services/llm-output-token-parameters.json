@@ -1,0 +1,21 @@
+{
+  "names": [
+    "max_tokens",
+    "max_completion_tokens",
+    "max_output_tokens",
+    "max_new_tokens",
+    "max_generated_tokens",
+    "max_response_tokens",
+    "max_tokens_to_sample",
+    "max_token_count",
+    "max_output_token_count",
+    "max_gen_len",
+    "max_prediction_tokens",
+    "max_decode_tokens",
+    "output_token_limit",
+    "completion_token_limit",
+    "num_predict",
+    "n_predict"
+  ],
+  "exactNames": ["max_length"]
+}

@@ -1,6 +1,8 @@
+import { createRequire } from 'node:module';
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
 import { aiModelTimeoutMs, type AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { AiModelRequestError, modelHttpFailure, modelStreamFailure, modelTransportFailure, safeModelBackend } from './aiModelFailure.js';
+import type OutputTokenParameterPolicy from './llm-output-token-parameters.json';
 
 export { AiModelRequestError } from './aiModelFailure.js';
 
@@ -9,6 +11,26 @@ export const AI_MODEL_PRIORITY = { background: 0, interactive: 1, foreground: 2 
 const MAX_COMPLETION_LENGTH = 256 * 1024;
 const MAX_TOOL_CALL_LENGTH = 32 * 1024;
 const MAX_TOOL_CALLS = 16;
+const outputTokenPolicy = createRequire(import.meta.url)('./llm-output-token-parameters.json') as typeof OutputTokenParameterPolicy;
+const outputTokenKeys = new Set(outputTokenPolicy.names.map((key) => key.replaceAll('_', '')));
+const exactOutputTokenKeys = new Set(outputTokenPolicy.exactNames);
+const providerOptions = new Set([
+  'options', 'parameters', 'config', 'generationConfig', 'generation_config', 'inferenceConfig', 'inference_config',
+  'textGenerationConfig', 'text_generation_config', 'extraBody', 'extra_body',
+]);
+
+function completionBody(payload: object): string {
+  const body = { ...payload, stream: true };
+  const settings = new WeakSet<object>([body]);
+  return JSON.stringify(body, function (key, value: unknown) {
+    if (!settings.has(this)) return value;
+    if (exactOutputTokenKeys.has(key) || outputTokenKeys.has(key.replaceAll('_', '').toLowerCase())) {
+      throw new AiModelRequestError('request-invalid', `LLM requests may not set ${key}.`, { code: 'OUTPUT_TOKEN_PARAMETER' });
+    }
+    if (providerOptions.has(key) && value && typeof value === 'object') settings.add(value);
+    return value;
+  });
+}
 
 export type AiChatToolCall = {
   id: string;
@@ -191,7 +213,7 @@ async function readAiCompletion(endpoint: string, payload: object, {
   try {
     const response = await request(endpoint, {
       method: 'POST', headers: { ...headers, Accept: 'text/event-stream, application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...payload, stream: true }), signal,
+      body: completionBody(payload), signal,
     });
     backend = safeModelBackend(response.headers.get('x-apibond-backend'));
     httpStatus = response.status;

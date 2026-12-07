@@ -6,6 +6,8 @@ Read `AGENTS.local.md` when present for this checkout's paths, deployment settin
 
 LLM 관련 기능을 구현하거나 수정할 때 PDFit의 모델 요청에 출력 토큰 수를 제한하는 파라미터를 보내지 않는다. `max_tokens`, `max_completion_tokens`, `max_output_tokens`와 공급자별 동등 옵션을 생략한다.
 
+`npm run verify:llm-requests`는 공유 패키지와 Free·Pro의 소스를 검사한다. 이 검사는 저장소 검증과 공식 빌드에서 실행한다. 공용 LLM 요청 함수도 출력 토큰 상한이 든 요청을 전송 전에 거절한다.
+
 ## 실증 테스트
 
 Free와 Pro의 실행 화면, 통합 동작, 인수 및 회귀 검증은 실제 Google Chrome 탭을 Browser Use로 조작해서만 수행한다. Playwright, Puppeteer, Selenium, 브라우저 직접 제어 스크립트, 헤드리스 브라우저와 직접 API 호출을 실증 검증의 대체 수단으로 사용하지 않는다.

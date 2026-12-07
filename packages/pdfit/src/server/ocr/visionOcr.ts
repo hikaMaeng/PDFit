@@ -88,7 +88,6 @@ const PAGE_OCR_INSTRUCTION = [
   `If there is no readable page content, return exactly ${NO_PAGE_TEXT} and stop.`,
   'Otherwise return only the transcribed text, with line breaks. Do not explain your decision or repeat a line unless it occurs in the page content.',
 ].join(' ');
-const MAX_OCR_TOKENS = 8_192;
 const MAX_REASONING_CHARS = 24_000;
 const MAX_TEXT_CHARS = 48_000;
 const FIRST_TEXT_TIMEOUT_MS = 90_000;
@@ -125,7 +124,6 @@ export async function recognizeImageText(
       model: server.model,
       temperature: 0,
       reasoning_effort: 'low',
-      max_tokens: MAX_OCR_TOKENS,
       messages: [{
         role: 'user',
         content: [

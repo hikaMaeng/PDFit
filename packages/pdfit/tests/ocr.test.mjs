@@ -838,7 +838,7 @@ test('document OCR saves no-text pages, closes the model stream and never scans 
   await disconnected.promise;
   assert.equal(calls.length, 1, 'a PDF with no drawing operators and a previously confirmed blank page need no model');
   assert.match(calls[0].messages[0].content[0].text, /watermarks/);
-  assert.equal(calls[0].max_tokens, 8192);
+  assert.ok(!Object.hasOwn(calls[0], 'max_tokens'));
   assert.deepEqual(indexed, []);
   assert.equal((await service.recognizePage('A', 'patterned.pdf', 0, undefined, undefined, 'empty')).source, 'blank');
   assert.equal(calls.length, 1);
