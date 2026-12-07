@@ -27,15 +27,15 @@ for (const asset of assets) {
   console.log(`[@pdfit/pdfit] copied ${readdirSync(target).length} files to ${asset.to}`);
 }
 
-const handModel = path.join(packageDir, 'dist/front/viewer/hand-gestures/assets/hand_landmarker.task');
-const modelSha256 = 'fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1';
+const handModel = path.join(packageDir, 'dist/front/viewer/hand-gestures/assets/gesture_recognizer.task');
+const modelSha256 = '97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 if (!existsSync(handModel) || sha256(readFileSync(handModel)) !== modelSha256) {
-  const response = await fetch('https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', {
+  const response = await fetch('https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task', {
     signal: AbortSignal.timeout(60_000),
   });
-  if (!response.ok) throw new Error(`Hand Landmarker model download failed (HTTP ${response.status})`);
+  if (!response.ok) throw new Error(`Gesture Recognizer model download failed (HTTP ${response.status})`);
   const bytes = Buffer.from(await response.arrayBuffer());
-  if (sha256(bytes) !== modelSha256) throw new Error('Hand Landmarker model SHA-256 mismatch');
+  if (sha256(bytes) !== modelSha256) throw new Error('Gesture Recognizer model SHA-256 mismatch');
   writeFileSync(handModel, bytes);
 }

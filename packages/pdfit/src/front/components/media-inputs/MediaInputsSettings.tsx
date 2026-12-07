@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { GestureBindingsSettings } from './GestureBindingsSettings.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { mediaIssue } from '../../model/media-inputs/devices.js';
 import { mediaInputSettings, type MediaInputSettings } from '../../model/media-inputs/settings.js';
@@ -39,10 +40,14 @@ export function MediaInputsSettings() {
   const { t } = usePdfitI18n();
   const issue = mediaIssue();
   return <Box sx={{ maxWidth: 600 }}>
-    {issue ? <Alert severity="info">{t(mediaIssueKey[issue])}</Alert> : <Stack spacing={2}>
-      <InputRow model={mediaInputSettings.camera} labelKey={RSC.SETTINGS_MEDIA_CAMERA_LABEL} />
-      <InputRow model={mediaInputSettings.microphone} labelKey={RSC.SETTINGS_MEDIA_MICROPHONE_LABEL} />
-      <Typography variant="body2" color="text.secondary">{t(RSC.SETTINGS_MEDIA_MICROPHONE_MESSAGE)}</Typography>
-    </Stack>}
+    <Stack spacing={2}>
+      {issue ? <Alert severity="info">{t(mediaIssueKey[issue])}</Alert> : <>
+        <InputRow model={mediaInputSettings.camera} labelKey={RSC.SETTINGS_MEDIA_CAMERA_LABEL} />
+        <InputRow model={mediaInputSettings.microphone} labelKey={RSC.SETTINGS_MEDIA_MICROPHONE_LABEL} />
+        <Typography variant="body2" color="text.secondary">{t(RSC.SETTINGS_MEDIA_MICROPHONE_MESSAGE)}</Typography>
+      </>}
+      <Divider />
+      <GestureBindingsSettings />
+    </Stack>
   </Box>;
 }
