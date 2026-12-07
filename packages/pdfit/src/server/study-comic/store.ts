@@ -23,6 +23,11 @@ export function createStudyComicStore(db: Pool) {
         FROM study_comics WHERE (folder, filename, section_key) = ($1, $2, $3)`, [...key(book)]);
       return rows[0] ?? null;
     },
+    async publishedSections({ folder, filename }: Omit<ComicBook, 'key'>): Promise<string[]> {
+      const { rows } = await db.query<{ section_key: string }>(`SELECT section_key FROM study_comics
+        WHERE folder = $1 AND filename = $2 AND published IS NOT NULL`, [folder, filename]);
+      return rows.map(({ section_key }) => section_key);
+    },
     async save(book: ComicBook, previous: string | null, source: string, draft: ComicStoryboard, publication?: Publication) {
       const revision = randomUUID();
       const values = [...key(book), revision, source, JSON.stringify(draft)];

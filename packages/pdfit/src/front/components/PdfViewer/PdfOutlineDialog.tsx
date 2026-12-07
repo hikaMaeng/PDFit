@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
+import AutoStoriesIcon from '@mui/icons-material/AutoStories';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
@@ -60,6 +61,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { visibleOutline: result, canSave, draft, error, mode, pending, retained, stages } = model;
   const comic = getStudyComicModel(model);
+  useSyncExternalStore(comic.outline.subscribe, comic.outline.getVersion, comic.outline.getVersion);
   const comicSections = useMemo(() => {
     const sections = new Map<string, ComicSection>();
     if (!comicBook || (mode !== 'view' && mode !== 'edit') || result?.status !== 'ok' || !(result.source === 'stored' || result.saved)) return sections;
@@ -69,6 +71,14 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     }
     return sections;
   }, [comicBook?.folder, comicBook?.filename, mode, result, pageCount]);
+  const comicFolder = comicBook?.folder;
+  const comicFilename = comicBook?.filename;
+  const comicQuery = comicBook ? new URLSearchParams({ folder: comicBook.folder, filename: comicBook.filename }).toString() : '';
+  const hasComicSections = comicSections.size > 0;
+  useEffect(() => {
+    if (!open || !hasComicSections || comicFolder === undefined || comicFilename === undefined) return;
+    return comic.outline.watch({ folder: comicFolder, filename: comicFilename });
+  }, [open, hasComicSections, comic, comicFolder, comicFilename]);
   const showComic = (section: ComicSection) => { if (comicBook) comic.show(comicBook, section, language); };
   const chapterStarts = useMemo(() => {
     if (!open || result?.status !== 'ok' || (mode !== 'view' && mode !== 'review')) return [];
@@ -128,6 +138,18 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const currentKey = chapterStarts[firstAfterPage - 1]?.key ?? null;
   const currentSection = currentKey ? comicSections.get(currentKey) : undefined;
   const comicLabel = t(comicKeys.open);
+  const comicButton = (section: ComicSection, disabled: boolean) => {
+    const state = comic.outline.state(comicQuery, section.key);
+    const labelKey = state === 'published' ? comicKeys.publishedSection
+      : state === 'unpublished' ? comicKeys.unpublishedSection : comicKeys.openSection;
+    const label = t(labelKey, { title: section.title });
+    const Icon = state === 'published' ? AutoStoriesIcon : AutoStoriesOutlinedIcon;
+    return <IconButton type="button" size="small" aria-label={label} title={label}
+      color={state === 'published' ? 'success' : 'default'} disabled={disabled}
+      data-comic-status={state} onClick={() => showComic(section)}>
+      <Icon sx={{ fontSize: 18 }} />
+    </IconButton>;
+  };
 
   return <Paper key={bookKey} ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
     elevation={16}
@@ -184,8 +206,9 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
           void model.save(new FormData(event.currentTarget), pageCount);
         }}>
           <Box component="fieldset" disabled={changing} sx={{ m: 0, p: 0, border: 0, minWidth: 0 }}>
-            {draft.map(({ id, entry }, index) => (
-              <Box key={id} data-testid="pdf-outline-edit-row" sx={{
+            {draft.map(({ id, entry }, index) => {
+              const section = entry ? comicSections.get(entry.key) : undefined;
+              return <Box key={id} data-testid="pdf-outline-edit-row" sx={{
                 display: 'grid', gridTemplateColumns: { xs: '1fr 1fr auto', sm: 'minmax(0, 1fr) 6rem 5rem auto' },
                 alignItems: 'center', gap: 1, mb: 2, contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 84px',
               }}>
@@ -200,17 +223,13 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
                   defaultValue={(entry?.depth ?? 0) + 1} inputProps={{ min: 1, max: BOOK_OUTLINE_MAX_DEPTH, step: 1 }}
                   InputLabelProps={{ shrink: true }} />
                 <Box sx={{ display: 'flex', alignItems: 'center' }}>
-                  {entry && comicSections.has(entry.key) && <IconButton type="button" title={comicLabel}
-                    aria-label={t(comicKeys.openSection, { title: entry.title })}
-                    onClick={() => { const section = comicSections.get(entry.key); if (section) showComic(section); }}>
-                    <AutoStoriesOutlinedIcon fontSize="small" />
-                  </IconButton>}
+                  {section && comicButton(section, changing)}
                   <IconButton type="button" aria-label={t(RSC.VIEWER_OUTLINE_REMOVE_ENTRY_BUTTON, { number: index + 1 })} onClick={() => model.removeRow(index)}>
                     <DeleteOutlineIcon fontSize="small" />
                   </IconButton>
                 </Box>
-              </Box>
-            ))}
+              </Box>;
+            })}
             <Button type="button" disabled={changing || draft.length >= BOOK_OUTLINE_MAX_ENTRIES} onClick={model.addRow}>{t(RSC.VIEWER_OUTLINE_ADD_ENTRY_BUTTON)}</Button>
           </Box>
         </Box>
@@ -284,10 +303,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
                   <SaveOutlinedIcon sx={{ fontSize: 16 }} />
                 </IconButton>
               )}
-              {section && <IconButton type="button" size="small" aria-label={t(comicKeys.openSection, { title: entry.title })}
-                title={comicLabel} disabled={busy} onClick={() => showComic(section)}>
-                <AutoStoriesOutlinedIcon sx={{ fontSize: 18 }} />
-              </IconButton>}
+              {section && comicButton(section, busy)}
             </ListItem>;
           })}
         </List></>
@@ -303,8 +319,11 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
         {!busy && result && <Button onClick={model.regenerate}>{t(RSC.VIEWER_OUTLINE_REGENERATE_BUTTON)}</Button>}
         {!busy && canSave && <Button onClick={model.openImport}>{t(RSC.VIEWER_OUTLINE_IMPORT_BUTTON)}</Button>}
         {!busy && canSave && <Button onClick={model.edit}>{t(RSC.VIEWER_OUTLINE_EDIT_BUTTON)}</Button>}
-        {comicBook && !busy && <IconButton type="button" size="small" aria-label={comicLabel} title={comicLabel}
-          disabled={!currentSection} onClick={() => { if (currentSection) showComic(currentSection); }}><AutoStoriesOutlinedIcon /></IconButton>}
+        {comicBook && !busy && (currentSection
+          ? comicButton(currentSection, false)
+          : <IconButton type="button" size="small" aria-label={comicLabel} title={comicLabel} disabled>
+            <AutoStoriesOutlinedIcon />
+          </IconButton>)}
         {!busy && canSave && result?.status === 'ok' && <Button color="error" onClick={model.confirmDelete}>{t(RSC.VIEWER_OUTLINE_DELETE_BUTTON)}</Button>}
       </> : mode === 'import' ? <>
         <Button onClick={model.cancel}>{t('cancel')}</Button>

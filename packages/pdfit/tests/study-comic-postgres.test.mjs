@@ -36,8 +36,11 @@ it('preserves published images across draft edits, and stores ordered profiles w
     const story = { title: 'Original', characters: [], background: '', panels: [] };
     const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x5c, 0x00]);
     const revOne = await comic.save(book, null, 'source', story);
+    assert.deepEqual(await comic.publishedSections(book), []);
     assert.equal(await comic.save(book, null, 'source', story), null);
     const publishedRev = await comic.save(book, revOne, 'source', story, { storyboard: story, images: [pngBytes] });
+    assert.deepEqual(await comic.publishedSections(book), [book.key]);
+    assert.deepEqual(await comic.publishedSections({ ...book, filename: 'other.pdf' }), []);
     assert.deepEqual(await comic.image(book, publishedRev, 0), pngBytes);
     const edited = { ...story, title: 'Edited' };
     const revision = await comic.save(book, publishedRev, 'new-source', edited);
@@ -49,6 +52,7 @@ it('preserves published images across draft edits, and stores ordered profiles w
     assert.equal(await comic.remove(book, publishedRev), false);
     assert.equal(await comic.remove(book, revision), true);
     assert.equal(await comic.get(book), null);
+    assert.deepEqual(await comic.publishedSections(book), []);
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

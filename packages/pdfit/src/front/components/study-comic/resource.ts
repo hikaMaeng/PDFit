@@ -1,6 +1,8 @@
 export const comicKeys = {
   open: 'viewer.studyComic.open.button',
   openSection: 'viewer.studyComic.section.open.button',
+  publishedSection: 'viewer.studyComic.section.published.button',
+  unpublishedSection: 'viewer.studyComic.section.unpublished.button',
   range: 'viewer.studyComic.range.text',
   loading: 'viewer.studyComic.loading.status',
   writing: 'viewer.studyComic.writing.status',

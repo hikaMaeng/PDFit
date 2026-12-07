@@ -39,6 +39,8 @@ COPY docker/package.json ./package.json
 RUN npm install --omit=dev --no-fund --no-audit
 
 COPY dist/ ./dist/
+COPY docker/study-poses/ /app/study-poses/
+RUN node /app/study-poses/verify.mjs
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

@@ -1,7 +1,7 @@
 import { Router, type RequestHandler } from 'express';
 import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
 import { parseComicStoryboard, STUDY_ID, type ComicBook, type ComicError, type ComicProgress, type ComicRecord,
-  type ComicSection, type ComicStatus, type ComicStoryboard } from '../../common/protocol/study-comic/index.js';
+  type ComicOutlineStatus, type ComicSection, type ComicStatus, type ComicStoryboard } from '../../common/protocol/study-comic/index.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { BookBotModelConfig } from '../book-bot/types.js';
 import { localStudyRequest } from './educationRouter.js';
@@ -45,6 +45,14 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
 
   const router = Router();
   router.use(localStudyRequest);
+
+  router.get('/published', async (req, res, next) => {
+    const book = parseTranslationBook(req.query);
+    if (!book) { res.sendStatus(400); return; }
+    try {
+      res.json({ published: await store.publishedSections(book) } satisfies ComicOutlineStatus);
+    } catch (error) { next(error); }
+  });
 
   const handle = (work: (book: ComicBook, key: string, ...args: Parameters<RequestHandler>) => Promise<void>): RequestHandler =>
     async (req, res, next) => {

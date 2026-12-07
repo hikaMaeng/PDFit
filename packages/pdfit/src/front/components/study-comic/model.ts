@@ -1,6 +1,7 @@
 import { STUDY_COMIC_PATH, type ComicAction, type ComicBook, type ComicError, type ComicPanel,
   type ComicSection, type ComicStatus, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
+import { StudyComicOutlineStatus } from './outlineStatus.js';
 
 const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'busy', 'changed', 'script', 'image', 'failed']);
 const jsonHeaders = { 'Content-Type': 'application/json' };
@@ -11,6 +12,7 @@ async function readError(response: Response): Promise<ComicError> {
 }
 
 export class StudyComicModel extends Emitter {
+  readonly outline = new StudyComicOutlineStatus();
   #serial = 0;
   #poll?: ReturnType<typeof setTimeout>;
   #book: ComicBook | null = null;

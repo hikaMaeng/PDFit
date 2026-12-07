@@ -4,6 +4,8 @@ import { educationKeys } from '../components/study-education/resource.js';
 export const studyMessages = {
   [comicKeys.open]: ["Study comic","학습 만화","学习漫画","Cómic de estudio","अध्ययन कॉमिक","قصة مصورة تعليمية","BD pédagogique","Quadrinho de estudo"],
   [comicKeys.openSection]: ["Study comic for {title}","{title} 학습 만화","{title} 学习漫画","Cómic de {title}","{title} की अध्ययन कॉमिक","قصة {title} التعليمية","BD de {title}","Quadrinho de {title}"],
+  [comicKeys.publishedSection]: ["{title}: open completed comic","{title}: 완성된 학습 만화 열기","{title}：打开已完成的漫画","{title}: abrir cómic terminado","{title}: पूरी कॉमिक खोलें","{title}: افتح القصة المكتملة","{title} : ouvrir la BD terminée","{title}: abrir quadrinho concluído"],
+  [comicKeys.unpublishedSection]: ["{title}: comic not yet complete","{title}: 학습 만화 미완성","{title}：漫画尚未完成","{title}: cómic aún sin terminar","{title}: कॉमिक अभी पूरी नहीं है","{title}: القصة غير مكتملة","{title} : BD non terminée","{title}: quadrinho ainda incompleto"],
   [comicKeys.range]: ["PDF pp. {first}–{last}","PDF {first}–{last}쪽","PDF 第 {first}–{last} 页","PDF, pp. {first}–{last}","PDF पृ. {first}–{last}","PDF، ص. {first}–{last}","PDF, p. {first}–{last}","PDF, pp. {first}–{last}"],
   [comicKeys.loading]: ["Loading comic…","만화를 불러오는 중…","正在加载漫画…","Cargando cómic…","कॉमिक लोड हो रही है…","جارٍ تحميل القصة…","Chargement de la BD…","Carregando quadrinho…"],
   [comicKeys.writing]: ["Writing the storyboard…","콘티를 쓰는 중…","正在编写分镜…","Escribiendo el guion gráfico…","स्टोरीबोर्ड लिखा जा रहा है…","جارٍ كتابة لوحة القصة…","Écriture du scénario…","Escrevendo o roteiro…"],

@@ -1,6 +1,7 @@
 import type { BookOutlineEntry } from '../outlines/index.js';
 
 export const STUDY_COMIC_PATH = '/api/study-comics';
+export const STUDY_COMIC_OUTLINE_PATH = `${STUDY_COMIC_PATH}/published`;
 export const STUDY_EDUCATION_PATH = '/api/study-education';
 export const STUDY_EDUCATION_PHOTO_BYTES = 5 * 1024 * 1024;
 export const STUDY_EDUCATION_BACKGROUND_LIMIT = 6000;
@@ -16,6 +17,7 @@ export const MAX_COMIC_PANELS = 6;
 
 export type ComicSection = { key: string; title: string; first: number; last: number; nextTitle?: string };
 export type ComicBook = { folder: string; filename: string; key: string };
+export type ComicOutlineStatus = { published: string[] };
 export type ComicPanel = {
   scene: string;
   lesson: string;

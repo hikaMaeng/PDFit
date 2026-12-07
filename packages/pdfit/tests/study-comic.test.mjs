@@ -59,6 +59,7 @@ describe('study comic', () => {
       ...character, id: 'ignored', photos: ['must-not-send'],
     })) };
     const request = async (_url, { body }) => {
+      assert.match(JSON.parse(body).messages[0].content, /Keep the positions of the two characters and their shared point of contact/);
       const context = JSON.parse(JSON.parse(body).messages[1].content);
       assert.equal(context.characters[0].name, '아스나');
       assert.equal(context.characters[1].name, '키리토');
