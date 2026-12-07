@@ -87,6 +87,7 @@ Adapt the supplied scenario and visual plan. Plan ${MIN_COMIC_PANELS} to ${MAX_C
 ${beats ? `Draw exactly ${beats.length} panels from panelBeats, one per entry in the given order. The actions and dialogue belong only to that beat. Begin the scene description with the observable action. Do not reveal a later object's location or a character's conclusion early. The lettering engine will use this beat's approved dialogue; draw each speaker in the cast. If the dialogue is empty, let the gesture convey the beat.` : ''}
 Vary framing, camera placement and shot size with purpose. Preserve screen direction and contact with props. Each image is one continuous view of one scene. Begin the English scene with the essential action and setting. Name who performs it, the teaching prop or shape, and the visible result. For a demonstration, show the action itself instead of a reaction or portrait. Keep all letters, words, axis labels, captions, numerical values to be printed, and dialogue directions out of the scene field. Put exact figure labels or values in figureLabels (up to 12 short strings) and the factual explanation in lesson. The viewer adds dialogue and figure labels separately.
 ${POSE_PLANNING_INSTRUCTIONS}
+Choose one drawable place from the configured world for a continuous sequence. Include a recurring landmark and the surface supporting the action in the scene direction, so the illustrator can establish the place and revisit it from another angle. A tight insert can show just an edge or reflection of that location.
 ${plotDirection}
 If a listed action fits the principal gesture, optionally set pose to {"actor":"c1","id":"<base>_<view>"} for that actor. Choose front, side, diag (three-quarter), high or low to match the camera. Omit pose when no catalog entry supports the action. Do not change the action to fit a reference.
 Direct the page rhythm. Set frame to wide for an establishing view, an important demonstration, or a reveal. Use two consecutive beat frames for a brief action and its reaction. Let a clear visual carry a silent beat with dialogue: []. Avoid rows of identical talking heads. Match character speech to the supplied persona and what the speaker wants right now.
@@ -160,11 +161,13 @@ export async function generateComicImage(request: typeof fetch, endpoint: ComicI
   const prompt = [
     correction ? `Redraw the demonstration. ${correction}` : '',
     `One illustrated comic panel. ${comicSceneWithoutLiteralText(panel.scene)}`,
+    edit ? 'Use the supplied photos for the identity and clothing of the actors. Replace the reference backdrop and standing poses with the location and action of this scene.' : '',
     `Cast (${cast.length}): ${cast.join('; ')}.`, mapping,
     panel.plot ? 'Show only the physical action. The reader will display the quantitative plot separately; leave graphs, axes and numerical marks out of the artwork.' : '',
     pose && posing ? `For ${posing.name}, adapt this body position and camera view to the scene: ${pose.prompt.split(', pose reference')[0]}.` : '',
     'Show the named action, posture and physical result in the stated camera view. Preserve costume and screen direction. No lettering, speech balloons, text boxes or frames.',
     COMIC_ART_STYLE,
+    storyboard.background?.trim() ? `Use the configured story world to ground this scene in one fitting location. Include its floor or work surface, light and a recognizable landmark. World and locations: ${storyboard.background.trim()}` : '',
   ].filter(Boolean).join(' ');
   const size = panel.frame === 'wide' && (endpoint.apibond || edit) ? '1536x1024' : '1024x1024';
   let body: BodyInit;

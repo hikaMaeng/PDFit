@@ -1,5 +1,5 @@
 import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMIC_IMAGE_BYTES, STUDY_COMIC_PATH,
-  type ComicBalloon, type ComicEditorSnapshot, type ComicLettering, type ComicAction, type ComicBook, type ComicError, type ComicJob,
+  type ComicBalloon, type ComicEditorSnapshot, type ComicRejectedArt, type ComicLettering, type ComicAction, type ComicBook, type ComicError, type ComicJob,
   type ComicPanel, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
   type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
@@ -14,7 +14,8 @@ async function readError(response: Response): Promise<ComicError> {
   return knownErrors.has(body?.code) ? body.code : 'failed';
 }
 
-type EditorPage = { from: number | null; src: string | null; file?: File; balloons?: ComicBalloon[] | null; clearInk: boolean };
+type EditorPage = { from: number | null; src: string | null; file?: File; balloons?: ComicBalloon[] | null; clearInk: boolean;
+  candidate?: ComicRejectedArt & { src: string; loaded: boolean; use: boolean } };
 type Placement = { page: number; revision: string | null; src: string; panel: ComicPanel; line: number;
   balloons: Array<ComicBalloon | null>; clearInk: boolean };
 
@@ -156,8 +157,10 @@ export class StudyComicModel extends Emitter {
       this.#resetEditor();
       this.#editorRevision = revision;
       this.editor = draft;
-      this.editorPages = pages.map(({ hasImage, balloons }, index) => ({
+      this.editorPages = pages.map(({ hasImage, balloons, candidate }, index) => ({
         from: index + 1, src: hasImage && revision ? this.#url(`/editor/art/${index + 1}`, revision) : null,
+        ...(candidate && revision && { candidate: { ...candidate, loaded: false, use: false,
+          src: `${this.#url(`/editor/candidate/${index + 1}`, revision)}&attempt=${encodeURIComponent(candidate.attempt)}` } }),
         clearInk: true, ...((!hasImage || balloons === null) ? { balloons: null } : {}),
       }));
       this.editorPages.forEach((page, index) => { if (pages[index]?.balloons) draft.panels[index]!.balloons = pages[index]!.balloons!; });
@@ -207,9 +210,17 @@ export class StudyComicModel extends Emitter {
     const page = this.editorPages[index];
     if (!page || !this.#validFile(file)) return;
     if (page.file && page.src) URL.revokeObjectURL(page.src);
-    Object.assign(page, { file, src: URL.createObjectURL(file), balloons: null });
+    Object.assign(page, { file, src: URL.createObjectURL(file), balloons: null, candidate: undefined });
     this.error = null;
     this.emit();
+  }
+  candidateLoaded(index: number, attempt: string) {
+    const candidate = this.editorPages[index]?.candidate;
+    if (candidate?.attempt === attempt && !candidate.loaded) { candidate.loaded = true; this.emit(); }
+  }
+  chooseCandidate(index: number, use: boolean) {
+    const candidate = this.editorPages[index]?.candidate;
+    if (candidate?.loaded) { candidate.use = use; this.emit(); }
   }
   async saveEditor(render = false) {
     if (!this.editor || this.editorSaving) return;
@@ -217,7 +228,8 @@ export class StudyComicModel extends Emitter {
     const body = new FormData();
     body.append('edit', JSON.stringify({ revision: this.#editorRevision, storyboard: this.editor, language: this.#language,
       stopActive: Boolean(this.status?.progress),
-      pages: this.editorPages.map(({ from, file, balloons, clearInk }) => ({ from, upload: Boolean(file), balloons, clearInk })) }));
+      pages: this.editorPages.map(({ from, file, balloons, clearInk, candidate }) => ({ from, upload: Boolean(file), clearInk,
+        ...(candidate ? { candidate: { attempt: candidate.attempt, use: candidate.use } } : { balloons }) })) }));
     for (const page of this.editorPages) if (page.file) body.append('image', page.file);
     this.editorSaving = true;
     this.error = null;

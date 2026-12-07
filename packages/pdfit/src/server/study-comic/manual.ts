@@ -20,6 +20,7 @@ const readUpload: RequestHandler = (req, res, next) => upload(req, res, (error) 
   else next();
 });
 const isRevision = (value: unknown): value is string => typeof value === 'string' && STUDY_ID.test(value);
+const isAttempt = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value);
 const validPage = (page: unknown): page is number => typeof page === 'number' && Number.isInteger(page) && page >= 1 && page <= MAX_COMIC_PANELS;
 const speakerOrder = (panel: ComicPanel) => JSON.stringify(panel.dialogue.map(({ speaker }) => speaker));
 
@@ -72,7 +73,9 @@ export function createManualComicRouter(store: StudyComicStore, education: Study
       const pages = stored.draft.panels.map((_, index) => {
         const match = generated.find(({ page }) => page === index + 1);
         const original = matchingPublication(stored, index);
-        return { hasImage: Boolean(match || original), balloons: match ? match.balloons : original?.balloons ?? null };
+        return { hasImage: Boolean((match && !match.candidate) || original),
+          balloons: match && !match.candidate ? match.balloons : original?.balloons ?? null,
+          ...(match?.candidate && { candidate: match.candidate }) };
       });
       res.json({ revision: stored.revision, draft: stored.draft, pages } satisfies ComicEditorSnapshot);
       return;
@@ -89,6 +92,16 @@ export function createManualComicRouter(store: StudyComicStore, education: Study
     const saved = stored?.revision === req.query.revision && await artwork(book, stored, page);
     if (!saved) { res.sendStatus(404); return; }
     res.type('png').set('X-Content-Type-Options', 'nosniff').send(saved.composed && saved.lettered ? saved.lettered : saved.image);
+  }));
+
+  router.get('/candidate/:page', handle(async (book, req, res) => {
+    const page = Number(req.params.page);
+    const { revision, attempt } = req.query;
+    if (!validPage(page) || !isRevision(revision) || !isAttempt(attempt)) { res.sendStatus(400); return; }
+    const stored = await store.get(book);
+    const image = stored?.revision === revision && await store.jobs.editorCandidate(book, revision, page, attempt);
+    if (!image) { res.sendStatus(404); return; }
+    res.type('png').set('Cache-Control', 'no-store').set('X-Content-Type-Options', 'nosniff').send(image);
   }));
 
   router.get('/lettering/:page', handle(async (book, req, res) => {
@@ -140,6 +153,13 @@ export function createManualComicRouter(store: StudyComicStore, education: Study
         throw new ComicFailure('script');
       }
       if (page.from !== null) retained.add(page.from);
+      if (page.candidate !== undefined) {
+        const choice = page.candidate;
+        if (!choice || !isAttempt(choice.attempt) || typeof choice.use !== 'boolean' || page.upload || !page.from
+          || page.balloons != null) throw new ComicFailure('script');
+        result.push({ candidate: { from: page.from, attempt: choice.attempt, use: choice.use } });
+        continue;
+      }
       const previous = !page.upload && stored && page.from !== null ? await artwork(book, stored, page.from) : null;
       const incoming = page.upload ? files[usedFiles++] : undefined;
       if (page.upload && !incoming) throw new ComicFailure('upload');
@@ -162,8 +182,13 @@ export function createManualComicRouter(store: StudyComicStore, education: Study
       result.push({ image, lettering, sourceComposed: previous?.sourceComposed, artReview: previous?.artReview });
     }
     if (usedFiles !== files.length) throw new ComicFailure('upload');
-    cancel(await store.jobs.saveManual({ book, section, revision, settings, language,
-      version: SAVED_COMIC_DRAFT_VERSION, source: stored?.source ?? MANUAL_COMIC_SOURCE }, draft, result, stopActive));
+    const save = () => store.jobs.saveManual({ book, section, revision, settings, language,
+      version: SAVED_COMIC_DRAFT_VERSION, source: stored?.source ?? MANUAL_COMIC_SOURCE }, draft, result, stopActive);
+    if (stored && stored.source !== MANUAL_COMIC_SOURCE && result.some(page => page && 'candidate' in page && page.candidate.use)) {
+      const snapshot = await source.snapshot(book);
+      if (snapshot.hash !== stored.source) throw new ComicFailure('changed');
+      cancel(await source.commit(book, snapshot, save));
+    } else cancel(await save());
     res.sendStatus(204);
   }));
 

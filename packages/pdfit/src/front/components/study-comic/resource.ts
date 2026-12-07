@@ -62,6 +62,8 @@ export const comicKeys = {
   manual: 'viewer.studyComic.manual.button',
   uploadPage: 'viewer.studyComic.uploadPage.button',
   replacePage: 'viewer.studyComic.replacePage.button',
+  rejectedArt: 'viewer.studyComic.candidate.rejected',
+  useCandidate: 'viewer.studyComic.candidate.use',
   addImagePage: 'viewer.studyComic.addImagePage.button',
   saveAndStop: 'viewer.studyComic.saveAndStop.button',
   drawBalloon: 'viewer.studyComic.drawBalloon.label',

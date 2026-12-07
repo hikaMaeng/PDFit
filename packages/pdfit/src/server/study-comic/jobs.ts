@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { COMIC_LLM_STAGES, type ComicBook, type ComicError, type ComicJob, type ComicLlmStage, type ComicSection,
-  type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings } from '../../common/protocol/study-comic/index.js';
+  type ComicRejectedArt, type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings } from '../../common/protocol/study-comic/index.js';
 import { validateComicStage, type StageArtifacts } from './pipeline.js';
 import type { ArtCandidate } from './artReview.js';
 import type { LetteredArt } from './balloons.js';
@@ -20,7 +20,8 @@ export type ComicClaim = ComicJobInput & { jobId: string; id: string; stage: Com
 export type ComicQueue = 'llm' | 'image';
 export const SAVED_COMIC_DRAFT_VERSION = 'saved-comic-draft';
 export const MANUAL_COMIC_SOURCE = 'manual';
-export type ManualComicPage = { image: Buffer; sourceComposed?: boolean; artReview?: Omit<ArtCandidate, 'image'> | null; lettering: LetteredArt | null } | null;
+export type ManualComicPage = { image: Buffer; sourceComposed?: boolean; artReview?: Omit<ArtCandidate, 'image'> | null; lettering: LetteredArt | null }
+  | { candidate: { from: number; attempt: string; use: boolean } } | null;
 type Publication = { storyboard: ComicStoryboard; images: Buffer[] };
 type JobRow = ComicJobInput & { id: string; total: number; phase: ComicJob['phase'] };
 type Save = (book: ComicBook, previous: string | null, source: string, draft: ComicStoryboard,
@@ -34,6 +35,8 @@ const active = `phase IN ('script','images')`;
 const waiting = `status IN ('queued','running')`;
 const taskQueue = (queue: ComicQueue) => queue === 'image' ? "stage='image'" : "stage<>'image'";
 const terminalRetry = "status IN ('failed','cancelled','pending')";
+const rejectedArt = `image.stage='image' AND image.status='failed' AND image.error='image' AND image.image IS NOT NULL
+  AND image.art_review->>'round'='2' AND (image.art_review->'review'->>'action'='missing' OR image.art_review->'review'->>'prop'='missing')`;
 
 export function createStudyComicJobs(db: Pool, save: Save) {
   async function transaction<T>(client: PoolClient, work: () => Promise<T>) {
@@ -305,6 +308,20 @@ export function createStudyComicJobs(db: Pool, save: Save) {
         await client.query("INSERT INTO study_comic_tasks(id,job_id,stage,page,status,output,checkpoint) VALUES ($1,$2,'storyboard',0,'done',$3,TRUE)",
           [randomUUID(), id, draft]);
         for (const [index, page] of pages.entries()) {
+          if (page && 'candidate' in page) {
+            const { from, attempt, use } = page.candidate;
+            if (!previous || previous.revision !== input.revision) throw new ComicFailure('changed');
+            const copied = await client.query(`INSERT INTO study_comic_tasks(id,job_id,stage,page,status,error,image,composed,art_review)
+              SELECT gen_random_uuid(),$1,'image',$2,CASE WHEN $3 THEN 'done' ELSE 'failed' END,
+                CASE WHEN $3 THEN NULL ELSE 'image' END,image.image,TRUE,
+                CASE WHEN $3 THEN image.art_review || '{"acceptedByEditor":true}'::jsonb ELSE image.art_review END
+              FROM study_comic_tasks image WHERE image.job_id=$4 AND image.page=$5 AND image.queue_order::text=$6 AND ${rejectedArt}`,
+            [id, index + 1, use, previous.id, from, attempt]);
+            if (!copied.rowCount) throw new ComicFailure('changed');
+            if (use) await client.query("INSERT INTO study_comic_tasks(id,job_id,stage,page,status) VALUES ($1,$2,'lettering',$3,'pending')",
+              [randomUUID(), id, index + 1]);
+            continue;
+          }
           await client.query("INSERT INTO study_comic_tasks(id,job_id,stage,page,status,image,composed,art_review) VALUES ($1,$2,'image',$3,$4,$5,$6,$7)",
             [randomUUID(), id, index + 1, page ? 'done' : 'pending', page?.image ?? null, Boolean(page?.sourceComposed), page?.artReview ?? null]);
           if (page) await client.query("INSERT INTO study_comic_tasks(id,job_id,stage,page,status,image,output,composed) VALUES ($1,$2,'lettering',$3,$4,$5,$6,$7)",
@@ -318,15 +335,26 @@ export function createStudyComicJobs(db: Pool, save: Save) {
     },
 
     async editorImages(book: ComicBook, revision: string) {
-      const { rows } = await db.query<{ page: number; balloons: LetteredArt['balloons'] | null }>(`
-        SELECT image.page, coalesce(lettering.output,image.output) AS balloons
+      const { rows } = await db.query<{ page: number; balloons: LetteredArt['balloons'] | null; candidate: ComicRejectedArt | null }>(`
+        SELECT image.page, coalesce(lettering.output,image.output) AS balloons, CASE WHEN image.status='failed' THEN
+          jsonb_build_object('attempt',image.queue_order::text,'observation',image.art_review->'review'->>'observation') END AS candidate
         FROM (
           SELECT id,revision FROM study_comic_jobs WHERE (folder,filename,section_key)=($1,$2,$3)
           ORDER BY created_at DESC,queue_order DESC LIMIT 1
-        ) job JOIN study_comic_tasks image ON image.job_id=job.id AND image.stage='image' AND image.status='done' AND image.image IS NOT NULL
+        ) job JOIN study_comic_tasks image ON image.job_id=job.id AND image.stage='image' AND image.image IS NOT NULL
+          AND (image.status='done' OR (${rejectedArt}))
         LEFT JOIN study_comic_tasks lettering ON lettering.job_id=job.id AND lettering.stage='lettering' AND lettering.page=image.page
         WHERE job.revision=$4 ORDER BY image.page`, [book.folder, book.filename, book.key, revision]);
       return rows;
+    },
+
+    async editorCandidate(book: ComicBook, revision: string, page: number, attempt: string) {
+      const { rows } = await db.query<{ image: Buffer }>(`SELECT image.image FROM
+        (SELECT id,revision FROM study_comic_jobs WHERE (folder,filename,section_key)=($1,$2,$3)
+         ORDER BY created_at DESC,queue_order DESC LIMIT 1) job JOIN study_comic_tasks image ON image.job_id=job.id
+        WHERE job.revision=$4 AND image.page=$5 AND image.queue_order::text=$6 AND ${rejectedArt}`,
+      [book.folder, book.filename, book.key, revision, page, attempt]);
+      return rows[0]?.image;
     },
 
     async editorArtwork(book: ComicBook, revision: string, page: number) {

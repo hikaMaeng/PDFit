@@ -21,7 +21,8 @@ export type ComicBook = { folder: string; filename: string; key: string };
 export type ComicOutlineStatus = { published: string[] };
 export type ComicBalloon = { x: number; y: number; width: number; height: number };
 export type ComicLettering = { revision: string; balloons: ComicBalloon[] | null };
-export type ComicEditorPage = { hasImage: boolean; balloons: ComicBalloon[] | null };
+export type ComicRejectedArt = { attempt: string; observation: string };
+export type ComicEditorPage = { hasImage: boolean; balloons: ComicBalloon[] | null; candidate?: ComicRejectedArt };
 export type ComicEditorSnapshot = { revision: string | null; draft: ComicStoryboard; pages: ComicEditorPage[] };
 export type ComicPanel = {
   plot?: ComicPlot;

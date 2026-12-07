@@ -26,6 +26,8 @@ it('selects references from the frozen cast and sends identified PNGs to an expl
     const form = await new Response(init.body, { headers: init.headers }).formData();
     assert.equal(form.get('model'), 'reference-capable');
     assert.equal(form.get('size'), '1536x1024');
+    assert.match(form.get('prompt'), /basalt observatory/);
+    assert.match(form.get('prompt'), /Replace the reference backdrop/);
     assert.match(form.get('prompt'), /Reference image 1 depicts Miner\. Reference image 2 depicts Pilot\./);
     const files = form.getAll('image[]');
     assert.equal(files.length, 2);
@@ -35,7 +37,8 @@ it('selects references from the frozen cast and sends identified PNGs to an expl
     }
     return Response.json({ data: [{ b64_json: png.toString('base64') }] });
   };
-  await generateComicImage(request, { ...endpoint, editModel: 'reference-capable' }, panel, { characters }, 'seed', signal, refs);
+  await generateComicImage(request, { ...endpoint, editModel: 'reference-capable' }, panel,
+    { characters, background: 'A basalt observatory with one brass telescope.' }, 'seed', signal, refs);
   const changed = [{ ...characters[0], name: 'Different character' }];
   assert.deepEqual(await panelReferences(settings, panel, { characters: changed }, { photo: () => assert.fail() }), []);
 });

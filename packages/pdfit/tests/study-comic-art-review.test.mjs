@@ -16,6 +16,7 @@ it('asks the vision model to inspect the real artwork and rejects an unusable ve
   let verdict = missing;
   const inspect = async (_url, init) => {
     const { messages } = JSON.parse(init.body);
+    assert.match(messages[0].content, /inspect the depicted relationship/);
     assert.deepEqual(JSON.parse(messages[1].content[0].text),
       { scene: panel.scene, lesson: panel.lesson, externalLabels: panel.figureLabels, cast: [] });
     assert.match(messages[1].content[1].image_url.url, /^data:image\/png;base64,/);
@@ -37,6 +38,24 @@ it('asks the vision model to inspect the real artwork and rejects an unusable ve
   assert.deepEqual(await reviewComicArt(repaired, endpoint, panel, image, signal), visible);
   assert.equal(pictures.length, 2);
   assert.equal(pictures[0], pictures[1]);
+});
+
+it('reviews the action and physical props while leaving a separately rendered plot to the reader', async () => {
+  const image = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'blue' } }).png().toBuffer();
+  const panel = { scene: 'Mira tilts the glass tray beside a graph with a jump.', cast: ['c1'],
+    lesson: 'Compare positions.', figureLabels: ['x', 'y'],
+    plot: { title: 'Continuous and discontinuous paths', quote: 'source evidence', series: [{ name: 'a', segments: [[[0, 0], [1, 1]]] }] } };
+  const characters = [{ id: 'c1', name: 'Mira', appearance: 'Red jacket' }];
+  const noTray = { action: 'visible', prop: 'missing', observation: 'Mira gestures with empty hands.', correction: 'Place a glass tray in her hands.' };
+  const inspect = async (_url, init) => {
+    const { messages } = JSON.parse(init.body);
+    assert.match(messages[0].content, /missing physical object or the wrong action as missing/);
+    assert.doesNotMatch(messages[0].content, /if both curves are joined/i);
+    assert.deepEqual(JSON.parse(messages[1].content[0].text),
+      { scene: panel.scene, cast: characters, separatePlotTitle: panel.plot.title });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(noTray) }, finish_reason: 'stop' }] });
+  };
+  assert.deepEqual(await reviewComicArt(inspect, { model: 'vision', baseUrl: 'http://test/v1' }, panel, image, signal, characters), noTray);
 });
 
 it('keeps the first acceptable drawing, and redraws at most once for a missing action', async () => {

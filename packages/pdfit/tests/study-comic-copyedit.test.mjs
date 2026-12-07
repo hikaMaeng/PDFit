@@ -96,6 +96,26 @@ describe('final comic copyediting', () => {
     }
   });
 
+  it('rechecks an untouched full-turn wager and preserves a valid negative control', async () => {
+    for (const mistaken of [true, false]) {
+      const line = mistaken ? '이걸 360도 돌려도 확률이 그대로라고 걸지!' : '한 바퀴 돌면 원래 모습이잖아. 그걸로 대칭을 어떻게 알아?';
+      const inputStory = { ...story, panels: [good, { ...good, page: 13, lesson: source[1].text, dialogue: [speech(line)] }, good] };
+      const correction = { panel: 2, field: 'dialogue', line: 1, text: '그 분자를 옆으로 돌려 봐. 그래도 확률이 같은지 보자고!' };
+      const calls = [];
+      const output = await copyeditAutomaticStoryboard(inputStory, source, 'ko', (_, input, parse) => {
+        calls.push(input.assignment);
+        if (input.assignment === 'copyedit') return parse({ edits: [] });
+        assert.deepEqual(input.changedPanels, []);
+        assert.deepEqual(input.reviewPanels, [2]);
+        assert.ok(input.reviewClues.some(clue => clue.line === 1 && clue.recheck));
+        return parse({ edits: mistaken ? [correction] : [] });
+      });
+      assert.deepEqual(calls, ['copyedit', 'verify-copyedit']);
+      assert.equal(output.panels[1].dialogue[0].text, mistaken ? correction.text : line);
+      if (!mistaken) assert.equal(output, inputStory);
+    }
+  });
+
   it('reviews newly generated storyboard text after the scenario dialogue was restored and leaves manual saves alone', async () => {
     const previous = { summary: { value: {}, pages: source }, objectives: { items: [] }, visuals: {},
       scenario: { scenes: story.panels.map(p => ({ page: p.page, action: p.scene, dialogue: p.dialogue })) } };

@@ -13,7 +13,7 @@ type Edit = { panel: number; field: Field; line?: number; text: string };
 type Ask = (instruction: string, input: object, validate: (reply: unknown) => Edit[]) => Promise<Edit[]>;
 
 function reviewClues(story: ComicStoryboard, pages: ComicSourcePage[], language: string) {
-  const clues: { panel: number; field: string; line?: number; check: string }[] = [];
+  const clues: { panel: number; field: string; line?: number; check: string; recheck?: boolean }[] = [];
   const preceding = new Set<string>();
   const timedJumpPlots = story.panels.flatMap(({ plot }) => {
     if (!plot || !/(?:시간|시각|time|\bt\b)/iu.test(plot.xLabel)) return [];
@@ -30,6 +30,11 @@ function reviewClues(story: ComicStoryboard, pages: ComicSourcePage[], language:
     const current = new Set<string>();
     for (const { field, text, line } of fields) {
       const clue = (check: string) => clues.push({ panel: i + 1, field, line, check });
+      if (/(?:360\s*(?:도|°|degrees?)|한\s*바퀴|full turn)/iu.test(text) &&
+          /(?:확률|대칭|불변|invarian|symmetr|probabilit)/iu.test(panel.lesson + ' ' + text)) {
+        clues.push({ panel: i + 1, field, line, recheck: true, check:
+          'A full turn ends in the starting orientation. Read this line together with its wager or demonstration. If the character uses that identical view as evidence, rewrite the wager to compare the same object at two genuinely different orientations. Keep a full turn when the character is explicitly pointing out why that control proves nothing.' });
+      }
       if (timedJumpPlots.length && (field === 'plot.caption' || /(?:시간|시각|duration|time|Δt|\bt\s*[→=])/iu.test(text))) {
         clue(`Check the plotted jump time(s) ${[...new Set(timedJumpPlots)].join(', ')}. For its comparison take two observations straddling the same jump and shrink their separation Δt. Explain that their position difference stays nonzero at a jump but tends to zero at a continuous point. Fix this particular field if it uses t→0 or time equal to zero to test this.`);
       }
@@ -97,13 +102,16 @@ export async function copyeditAutomaticStoryboard(story: ComicStoryboard, pages:
   const panels = story.panels.map((panel, i) => ({ ...panel, panel: i + 1 }));
   const context = { language, title, characters, source, panels, reviewClues: reviewClues(story, pages, language), assignment: 'copyedit' };
   const edits = await ask(editorialBrief, context, value => readEdits(value, story));
-  if (!edits.length) return story;
-  const revised = applyEdits(story, edits);
+  const revised = edits.length ? applyEdits(story, edits) : story;
   const changed = new Set(edits.map(edit => edit.panel));
+  const remaining = edits.length ? reviewClues(revised, pages, language) : context.reviewClues;
+  const reviewPanels = new Set([...changed, ...remaining.filter(clue => clue.recheck).map(clue => clue.panel)]);
+  if (!reviewPanels.size) return revised;
   const finalEdits = await ask(`${editorialBrief}
-The first editor's changes have already been applied. Read the revised panels beside their own OCR. Inspect ONLY the listed changedPanels for remaining consequential errors. Return empty edits if all the changes work. Supply a minimal final correction only where a revised panel still fails.`,
-    { ...context, assignment: 'verify-copyedit', changedPanels: [...changed], reviewClues: reviewClues(revised, pages, language).filter(clue => changed.has(clue.panel)),
-      panels: revised.panels.map((panel, index) => ({ ...panel, panel: index + 1 })).filter(panel => changed.has(panel.panel)) },
-    value => readEdits(value, revised, changed));
+The first editor's changes have already been applied. Inspect only reviewPanels: these either changed or still have a specific unresolved concern. Compare each concern with the actual line and its cited source. Return empty edits if all pass. Correct only the defective fields.`,
+    { ...context, assignment: 'verify-copyedit', changedPanels: [...changed], reviewPanels: [...reviewPanels],
+      reviewClues: remaining.filter(clue => reviewPanels.has(clue.panel)),
+      panels: revised.panels.map((panel, index) => ({ ...panel, panel: index + 1 })).filter(panel => reviewPanels.has(panel.panel)) },
+    value => readEdits(value, revised, reviewPanels));
   return finalEdits.length ? applyEdits(revised, finalEdits) : revised;
 }

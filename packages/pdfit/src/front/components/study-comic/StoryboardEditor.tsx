@@ -14,9 +14,19 @@ export function StoryboardEditor({ model, storyboard, section }: {
     {storyboard.panels.map((panel, index) => {
       const cast = storyboard.characters.filter(({ id }) => panel.cast.includes(id));
       const image = model.editorPages[index]?.src;
+      const candidate = model.editorPages[index]?.candidate;
       return <Stack key={index} component="fieldset" spacing={1.25} sx={{ border: 1, borderColor: 'divider', borderRadius: 2, p: 2, minWidth: 0 }}>
         <Typography component="legend" variant="subtitle2">{t(k.panel, { number: index + 1 })}</Typography>
-        {image && <Box component="img" src={image} alt={t(k.imagePage, { page: index + 1 })}
+        {candidate && <Stack spacing={0.5}>
+          <Typography variant="subtitle2">{t(k.rejectedArt)}</Typography>
+          <Box component="img" key={candidate.src} src={candidate.src} alt={t(k.imagePage, { page: index + 1 })}
+            onLoad={() => model.candidateLoaded(index, candidate.attempt)}
+            sx={{ display: 'block', maxWidth: '100%', maxHeight: 360, alignSelf: 'flex-start' }} />
+          <Typography variant="body2" dir="auto">{candidate.observation}</Typography>
+          <FormControlLabel label={t(k.useCandidate)} control={<Checkbox checked={candidate.use}
+            disabled={!candidate.loaded || model.editorSaving} onChange={(_, checked) => model.chooseCandidate(index, checked)} />} />
+        </Stack>}
+        {!candidate && image && <Box component="img" src={image} alt={t(k.imagePage, { page: index + 1 })}
           sx={{ display: 'block', maxWidth: '100%', maxHeight: 250, alignSelf: 'flex-start' }} />}
         <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5 }}>
           <Button component="label" tabIndex={0}>
@@ -27,7 +37,7 @@ export function StoryboardEditor({ model, storyboard, section }: {
               event.currentTarget.value = '';
             }} />
           </Button>
-          {image && panel.dialogue.length > 0 && <Button onClick={() => model.editPageBalloons(index + 1)}>
+          {!candidate && image && panel.dialogue.length > 0 && <Button onClick={() => model.editPageBalloons(index + 1)}>
             {t(k.letteringPage, { page: index + 1 })}
           </Button>}
         </Stack>

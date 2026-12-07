@@ -124,12 +124,13 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const pages = (key) => [{ page: Number(key) + 1, text: 'A source sentence.' }];
     let snapshots = 0;
     let sourceAvailable = true;
+    let sourceSuffix = '';
     const source = {
       section: async ({ key }) => sections[Number(key)],
       snapshot: async ({ key }) => {
         snapshots++;
         if (!sourceAvailable) throw new Error('The original OCR is unavailable');
-        return { section: sections[Number(key)], pages: pages(key), version: 'v1', hash: `source-${key}` };
+        return { section: sections[Number(key)], pages: pages(key), version: 'v1', hash: `source-${key}${sourceSuffix}` };
       },
       context: async (book, selected) => ({ pages: selected, outline: sections, preface: [{ title: 'Preface', pages: pages(book.key) }] }),
       commit: async (book, _snapshot, action) => action(pages(book.key)),
@@ -153,6 +154,7 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     let failThird = true;
     let missingBalloon = false;
     let missingReviewReplies = 2;
+    let rejectPanelTwo = false;
     const png = await sharp(Buffer.from(`<svg width="400" height="400" xmlns="http://www.w3.org/2000/svg">
       <rect width="400" height="400" fill="#6789ab"/>
       <ellipse cx="170" cy="115" rx="94" ry="48" fill="white" stroke="#15161a" stroke-width="4"/>
@@ -164,6 +166,9 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
           const [slots, picture] = payload.messages[1].content;
           assert.ok(picture.image_url.url.startsWith('data:image/png;base64,'));
           if (payload.messages[0].content.startsWith('Compare one actual wordless comic panel')) {
+            if (rejectPanelTwo && slots.text.includes('Panel-2') && !slots.text.includes('revised action')) return Response.json({ choices: [{ message: { content: JSON.stringify({
+              action: 'visible', prop: 'missing', observation: 'The hand is visible but the diagram is missing.', correction: 'Draw the diagram.',
+            }) }, finish_reason: 'stop' }] });
             if (missingReviewReplies && slots.text.includes('Panel-2 new framing')) {
               missingReviewReplies--;
               return Response.json({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] });
@@ -336,6 +341,7 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     const drawCount = images.length;
     const savedCandidate = await pool.query("SELECT image IS NOT NULL AS pixels, art_review->>'round' AS round FROM study_comic_tasks WHERE job_id=$1 AND stage='image' AND page=2", [pageRedo.id]);
     assert.deepEqual(savedCandidate.rows, [{ pixels: true, round: '1' }]);
+    assert.equal((await (await fetch(`${url}/editor?${query()}`)).json()).pages[1].candidate, undefined);
     await accepted(requestJob(0, 'resume', redoReading.record.revision));
     assert.equal((await terminal(pageRedo)).done, 3);
     assert.equal(images.length, drawCount);
@@ -458,6 +464,68 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     assert.deepEqual((await openEditor()).draft.panels, []);
     assert.equal((await (await fetch(`${url}/saved?${query(1)}`)).json()).record.published, null);
     assert.equal(scripts.length + images.length + visions.length, noAiCalls);
+
+    sourceAvailable = true;
+    rejectPanelTwo = true;
+    const activeManual = await saved();
+    const rejected = await accepted(redo(activeManual.job.id, 'image', activeManual.record.revision,
+      { page: 1 }));
+    await terminal(rejected, 'failed');
+    const editorial = async () => (await fetch(`${url}/editor?${query()}`)).json();
+    const preview = await editorial();
+    const choice = preview.pages[0].candidate;
+    assert.match(choice.observation, /diagram is missing/);
+    assert.equal(preview.pages[1].candidate, undefined);
+    const previewUrl = (index, attempt, revision) => `${url}/editor/candidate/${index}?${query()}&attempt=${attempt}&revision=${revision}`;
+    const pixels = await fetch(previewUrl(1, choice.attempt, preview.revision));
+    assert.equal(pixels.status, 200);
+    assert.deepEqual(Buffer.from(await pixels.arrayBuffer()), png);
+    assert.equal((await fetch(previewUrl(2, choice.attempt, preview.revision))).status, 404);
+    const saveChoice = (snapshot, attempt, use, upload = false) => {
+      const form = new FormData();
+      const pages = [{ from: 1, upload, clearInk: false, candidate: { attempt, use } }, { from: 2, upload: false, clearInk: false }];
+      form.set('edit', JSON.stringify({ revision: snapshot.revision, language: 'ko',
+        storyboard: { ...snapshot.draft, title: 'Edited after viewing the candidate' }, pages }));
+      return fetch(`${url}/editor?${query()}`, { method: 'POST', body: form });
+    };
+    assert.equal((await saveChoice(preview, choice.attempt, true, true)).status, 422);
+    assert.equal((await saveChoice(preview, choice.attempt, false)).status, 204);
+    const retainedCandidate = await editorial();
+    assert.ok(retainedCandidate.pages[0].candidate);
+    assert.notEqual(retainedCandidate.pages[0].candidate.attempt, choice.attempt);
+    assert.equal((await fetch(previewUrl(1, choice.attempt, preview.revision))).status, 404);
+    assert.equal((await saveChoice(retainedCandidate, choice.attempt, true)).status, 409);
+    sourceSuffix = '-edited';
+    assert.equal((await saveChoice(retainedCandidate, retainedCandidate.pages[0].candidate.attempt, true)).status, 409);
+    sourceSuffix = '';
+    const draws = images.length;
+    assert.equal((await saveChoice(retainedCandidate, retainedCandidate.pages[0].candidate.attempt, true)).status, 204);
+    assert.equal((await saveChoice(retainedCandidate, retainedCandidate.pages[0].candidate.attempt, true)).status, 409);
+    const pendingLettering = await saved();
+    const adopted = await pool.query("SELECT page,composed,art_review->>'acceptedByEditor' AS adopted FROM study_comic_tasks WHERE job_id=$1 AND stage='image' ORDER BY page", [pendingLettering.job.id]);
+    assert.deepEqual(adopted.rows.map(r => r.adopted), ['true', null]);
+    assert.equal(adopted.rows[0].composed, true);
+    assert.equal((await editorial()).pages[0].candidate, undefined);
+    await accepted(requestJob(0, 'resume', pendingLettering.record.revision));
+    assert.equal((await terminal(pendingLettering.job)).done, 2);
+    const handpicked = (await saved()).record.published;
+    assert.equal(handpicked.title, 'Edited after viewing the candidate');
+    assert.equal(handpicked.panels[0].composedLettering, true);
+    assert.equal(images.length, draws);
+
+    const publishedChoice = await saved();
+    const rejectedAgain = await accepted(redo(publishedChoice.job.id, 'image', publishedChoice.record.revision, { page: 1 }));
+    await terminal(rejectedAgain, 'failed');
+    const redrawEditor = await editorial();
+    redrawEditor.draft.panels[0].scene = 'Primary section Panel-2 revised action';
+    assert.equal((await saveChoice(redrawEditor, redrawEditor.pages[0].candidate.attempt, false)).status, 204);
+    const readyForFreshArt = await saved();
+    const beforeDraw = images.length;
+    await accepted(requestJob(0, 'resume', readyForFreshArt.record.revision));
+    assert.equal((await terminal(readyForFreshArt.job)).done, 2);
+    assert.equal(images.length, beforeDraw + 1);
+    assert.match(images.at(-1).prompt, /revised action/);
+    assert.equal((await saved()).record.published.panels[0].scene, 'Primary section Panel-2 revised action');
   } finally {
     for (const release of controllers) release();
     if (server) await new Promise((resolve) => server.close(resolve));
