@@ -34,13 +34,26 @@ export type ComicRecord = {
   published: ComicStoryboard | null;
 };
 export type ComicProgress = { stage: 'script' } | { stage: 'images'; done: number; total: number };
+export type ComicJob = {
+  id: string;
+  bookTitle: string;
+  section: ComicSection;
+  phase: 'script' | 'images' | 'done' | 'failed' | 'cancelled';
+  running: boolean;
+  scriptSkipped: boolean;
+  done: number;
+  total: number;
+  error: ComicError | null;
+};
 export type ComicStatus = {
   section: ComicSection;
   record: ComicRecord | null;
   progress: ComicProgress | null;
   error: ComicError | null;
   stale: boolean;
+  job?: ComicJob;
 };
+export type ComicSaved = Pick<ComicStatus, 'record' | 'progress' | 'error' | 'job'>;
 export type ComicAction = { mode: 'initial' | 'rewrite' | 'render' | 'save'; revision: string | null; storyboard?: ComicScript };
 
 export function comicSection(entries: readonly BookOutlineEntry[], index: number, pageCount: number): ComicSection | null {

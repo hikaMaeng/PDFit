@@ -1,5 +1,18 @@
 export const comicKeys = {
   open: 'viewer.studyComic.open.button',
+  move: 'viewer.studyComic.popup.move.label',
+  queue: 'viewer.studyComic.queue.title',
+  queueScript: 'viewer.studyComic.queue.script.label',
+  queueImages: 'viewer.studyComic.queue.images.label',
+  queueWaiting: 'viewer.studyComic.queue.waiting.status',
+  queueRunning: 'viewer.studyComic.queue.running.status',
+  queueDone: 'viewer.studyComic.queue.done.status',
+  queueFailed: 'viewer.studyComic.queue.failed.status',
+  queueCancelled: 'viewer.studyComic.queue.cancelled.status',
+  queueSkipped: 'viewer.studyComic.queue.skipped.status',
+  queueCancel: 'viewer.studyComic.queue.cancel.button',
+  queueCancelError: 'viewer.studyComic.queue.cancel.alert',
+  queueImageCount: 'viewer.studyComic.queue.images.count',
   openSection: 'viewer.studyComic.section.open.button',
   publishedSection: 'viewer.studyComic.section.published.button',
   unpublishedSection: 'viewer.studyComic.section.unpublished.button',
@@ -38,4 +51,10 @@ export const comicKeys = {
   script: 'viewer.studyComic.script.alert',
   image: 'viewer.studyComic.image.alert',
   failed: 'viewer.studyComic.failed.alert',
+} as const;
+
+export const studyComicErrorKeys = {
+  outline: comicKeys.outline, ocr: comicKeys.ocr, length: comicKeys.length, config: comicKeys.config,
+  busy: comicKeys.busy, changed: comicKeys.changed, script: comicKeys.script,
+  image: comicKeys.image, failed: comicKeys.failed,
 } as const;

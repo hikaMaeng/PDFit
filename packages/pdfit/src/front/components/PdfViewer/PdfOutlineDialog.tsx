@@ -23,6 +23,7 @@ import { RSC } from './resource.js';
 import { comicSection, type ComicSection } from '../../../common/protocol/study-comic/index.js';
 import { getStudyComicModel } from '../study-comic/model.js';
 import { StudyComicDialog } from '../study-comic/StudyComicDialog.js';
+import { StudyComicQueuePopup } from '../study-comic/StudyComicQueuePopup.js';
 import { comicKeys } from '../study-comic/resource.js';
 
 function defaultOutlineRect(bounds: { width: number }) {
@@ -125,7 +126,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   };
 
   // Keep the existing list and its measured rows for the next open. See docs/api.md#table-of-contents-endpoints.
-  if (!open && (mode !== 'view' || result?.status !== 'ok')) return null;
+  const keepOutline = open || (mode === 'view' && result?.status === 'ok');
 
   // Equal starts keep the original outline order, so the last one remains the current chapter.
   let firstAfterPage = 0;
@@ -151,7 +152,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     </IconButton>;
   };
 
-  return <Paper key={bookKey} ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
+  return <>{keepOutline && <Paper key={bookKey} ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
     elevation={16}
     onKeyDown={(event) => {
       event.stopPropagation();
@@ -345,8 +346,12 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       </Box>}
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />
-    {comicBook && <StudyComicDialog model={comic} onPage={onSelectPage} />}
-  </Paper>;
+  </Paper>}
+  {comicBook && <>
+    <StudyComicDialog model={comic} bookKey={bookKey} onPage={onSelectPage} />
+    <StudyComicQueuePopup />
+  </>}
+  </>;
 });
 
 export default PdfOutlineDialog;

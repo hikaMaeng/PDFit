@@ -1,7 +1,8 @@
-import { STUDY_COMIC_PATH, type ComicAction, type ComicBook, type ComicError, type ComicPanel,
+import { STUDY_COMIC_PATH, type ComicAction, type ComicBook, type ComicError, type ComicJob, type ComicPanel, type ComicSaved,
   type ComicSection, type ComicStatus, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
+import { studyComicQueue } from './queue.js';
 
 const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'busy', 'changed', 'script', 'image', 'failed']);
 const jsonHeaders = { 'Content-Type': 'application/json' };
@@ -21,6 +22,7 @@ export class StudyComicModel extends Emitter {
   status: ComicStatus | null = null;
   error: ComicError | null = null;
   processing = false;
+  sourceVerified = false;
   editor: ComicStoryboard | null = null;
   confirmDelete = false;
 
@@ -54,25 +56,31 @@ export class StudyComicModel extends Emitter {
     this.editor = null;
     this.confirmDelete = false;
     this.processing = false;
+    this.sourceVerified = false;
     this.emit();
   };
 
   async #load(serial: number, initial = false) {
     try {
-      const response = await fetch(this.#url());
+      const response = await fetch(this.#url('/saved'));
       if (serial !== this.#serial) return;
       if (!response.ok) {
         const error = await readError(response);
         if (serial === this.#serial) this.error = error;
         return;
       }
-      const status = await response.json() as ComicStatus;
-      if (serial !== this.#serial) return;
-      this.status = status;
-      this.section = status.section;
-      this.error = status.error;
-      if (status.progress) this.#poll = setTimeout(() => void this.#load(serial), 1500);
-      else if (initial && !status.record && !status.error) {
+      const saved = await response.json() as ComicSaved;
+      if (serial !== this.#serial || !this.section) return;
+      const changed = saved.record?.revision !== this.status?.record?.revision;
+      this.status = { ...saved, section: this.section, stale: changed ? false : this.status?.stale ?? false };
+      this.error = saved.error;
+      if (saved.job && studyComicQueue.jobs.has(saved.job.id)) studyComicQueue.observe(saved.job);
+      if (changed) this.sourceVerified = false;
+      if (saved.record && !saved.progress && !this.sourceVerified) {
+        void this.#checkSource(serial, saved.record.revision);
+      }
+      if (saved.progress) this.#poll = setTimeout(() => void this.#load(serial), 1500);
+      else if (initial && !saved.record && !saved.error && saved.job?.phase !== 'cancelled') {
         this.processing = false;
         await this.run('initial');
       }
@@ -84,6 +92,18 @@ export class StudyComicModel extends Emitter {
         this.emit();
       }
     }
+  }
+
+  async #checkSource(serial: number, revision: string) {
+    try {
+      const response = await fetch(this.#url('/freshness'));
+      if (!response.ok) return;
+      const { stale } = await response.json() as { stale: boolean };
+      if (serial !== this.#serial || this.status?.record?.revision !== revision) return;
+      this.status.stale = stale;
+      this.sourceVerified = true;
+      this.emit();
+    } catch { /* The saved copy stays readable if the source cannot be checked. */ }
   }
 
   edit = () => {
@@ -117,6 +137,12 @@ export class StudyComicModel extends Emitter {
     this.emit();
     try {
       const response = await fetch(this.#url(), { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...action, language: this.#language }) });
+      if (response.status === 202) {
+        const job = await response.json() as ComicJob;
+        if (serial === this.#serial) this.close();
+        studyComicQueue.admit(job);
+        return;
+      }
       if (serial !== this.#serial) return;
       if (!response.ok) {
         const error = await readError(response);

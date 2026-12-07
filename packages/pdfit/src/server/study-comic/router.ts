@@ -1,14 +1,14 @@
 import { Router, type RequestHandler } from 'express';
 import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
-import { parseComicStoryboard, STUDY_ID, type ComicBook, type ComicError, type ComicProgress, type ComicRecord,
-  type ComicOutlineStatus, type ComicSection, type ComicStatus, type ComicStoryboard } from '../../common/protocol/study-comic/index.js';
-import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
+import { parseComicStoryboard, STUDY_ID, type ComicBook, type ComicProgress, type ComicRecord,
+  type ComicOutlineStatus, type ComicSaved, type ComicStatus } from '../../common/protocol/study-comic/index.js';
 import type { BookBotModelConfig } from '../book-bot/types.js';
 import { localStudyRequest } from './educationRouter.js';
 import type { StudyEducationStore } from './educationStore.js';
-import { generateComicImage, generateComicStoryboard, type ComicImageModel } from './generate.js';
+import type { ComicImageModel } from './generate.js';
 import { ComicFailure, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
+import { comicErrorCode, comicJobActive, createStudyComicWorkers } from './workers.js';
 
 export type StudyComicOptions = {
   store: StudyComicStore;
@@ -18,9 +18,6 @@ export type StudyComicOptions = {
   request?: typeof fetch;
 };
 
-type Job = { section: ComicSection; progress: ComicProgress; record: ComicRecord | null };
-const MAX_PARALLEL_JOBS = 1;
-const MAX_TRACKED_FAILURES = 64;
 const LANGUAGES = new Set(['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja']);
 
 function parseBook(value: Record<string, unknown>): ComicBook | null {
@@ -29,18 +26,9 @@ function parseBook(value: Record<string, unknown>): ComicBook | null {
   return book && typeof key === 'string' && key.length <= 240 && /^\d+(?:\.\d+)*$/.test(key) ? { ...book, key } : null;
 }
 
-function errorCode(error: unknown): ComicError {
-  if (error instanceof ComicFailure) return error.code;
-  if (error instanceof PdfPageEditError) return 'changed';
-  console.warn('[study-comic] Operation failed:', error instanceof Error ? error.name : 'Error');
-  return 'failed';
-}
-
 export function createStudyComicRouter(options: StudyComicOptions, source: ReturnType<typeof createComicSource>) {
-  const { store, education, request = fetch } = options;
-  const jobs = new Map<string, Job>();
-  const failures = new Map<string, ComicError>();
-  const keyFor = ({ folder, filename, key }: ComicBook) => JSON.stringify([folder, filename, key]);
+  const { store, education } = options;
+  const workers = createStudyComicWorkers(options, source);
   const serialize = (stored: ComicRecord | null) => stored && { revision: stored.revision, draft: stored.draft, published: stored.published };
 
   const router = Router();
@@ -54,94 +42,103 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     } catch (error) { next(error); }
   });
 
-  const handle = (work: (book: ComicBook, key: string, ...args: Parameters<RequestHandler>) => Promise<void>): RequestHandler =>
+  router.get('/jobs', async (req, res, next) => {
+    const { ids: raw, active } = req.query;
+    const ids = typeof raw === 'string' ? raw.split(',') : [];
+    if ((raw !== undefined && typeof raw !== 'string') || ids.length > 100 || !ids.every((id) => STUDY_ID.test(id))) {
+      res.sendStatus(400); return;
+    }
+    try { res.json(await store.jobs.list(ids, active === '1')); } catch (error) { next(error); }
+  });
+
+  router.delete('/jobs/:id', async (req, res, next) => {
+    const { id } = req.params;
+    if (!STUDY_ID.test(id)) { res.sendStatus(400); return; }
+    try {
+      const job = await store.jobs.cancel(id);
+      if (!job) { res.sendStatus(409); return; }
+      workers.cancel(id);
+      res.json(job);
+    } catch (error) { next(error); }
+  });
+
+  const handle = (work: (book: ComicBook, ...args: Parameters<RequestHandler>) => Promise<void>): RequestHandler =>
     async (req, res, next) => {
       const book = parseBook(req.query);
       if (!book) { res.sendStatus(400); return; }
-      try { await work(book, keyFor(book), req, res, next); }
+      try { await work(book, req, res, next); }
       catch (error) {
-        const code = errorCode(error);
+        const code = comicErrorCode(error);
         res.status(code === 'failed' ? 500 : code === 'outline' ? 422 : 409).json({ code });
       }
     };
 
-  router.get('/', handle(async (book, key, _req, res) => {
-    const active = jobs.get(key);
-    if (active) {
-      res.json({ ...active, error: null, stale: false } satisfies ComicStatus);
-      return;
-    }
-    const [section, stored] = await Promise.all([source.section(book), store.get(book)]);
+  async function readSaved(book: ComicBook): Promise<ComicSaved> {
+    const [stored, job] = await Promise.all([store.get(book), store.jobs.latest(book)]);
+    const activeJob = job && comicJobActive(job) ? job : null;
+    const progress: ComicProgress | null = activeJob
+      ? activeJob.phase === 'script' ? { stage: 'script' } : { stage: 'images', done: activeJob.done, total: activeJob.total }
+      : null;
+    return { record: serialize(stored), progress, error: job?.error ?? null, ...(job ? { job } : {}) };
+  }
+
+  async function stale(book: ComicBook) {
+    const stored = await store.get(book);
     const expected = stored?.publishedSource ?? stored?.source;
-    const fresh = expected ? await source.snapshot(book).then((snap) => snap.hash === expected, () => false) : true;
-    res.json({ section, record: serialize(stored), progress: null, error: failures.get(key) ?? null, stale: !fresh } satisfies ComicStatus);
+    return Boolean(expected) && await source.snapshot(book).then((snapshot) => snapshot.hash !== expected, () => true);
+  }
+
+  router.get('/saved', handle(async (book, _req, res) => {
+    res.json(await readSaved(book));
   }));
 
-  router.post('/', handle(async (book, key, req, res) => {
+  router.get('/freshness', handle(async (book, _req, res) => {
+    res.json({ stale: await stale(book) });
+  }));
+
+  router.get('/', handle(async (book, _req, res) => {
+    const [section, saved] = await Promise.all([source.section(book), readSaved(book)]);
+    res.json({ ...saved, section, stale: !saved.progress && await stale(book) } satisfies ComicStatus);
+  }));
+
+  router.post('/', handle(async (book, req, res) => {
     const { mode, revision, storyboard, language } = req.body ?? {};
     if (!['initial', 'rewrite', 'render', 'save'].includes(mode) || typeof language !== 'string' ||
         !LANGUAGES.has(language) || (revision !== null && (typeof revision !== 'string' || !STUDY_ID.test(revision)))) {
       res.sendStatus(400);
       return;
     }
-    if (jobs.has(key) || (mode !== 'save' && jobs.size >= MAX_PARALLEL_JOBS)) throw new ComicFailure('busy');
-    const [section, stored] = await Promise.all([source.section(book), store.get(book)]);
-    if (jobs.has(key) || (mode !== 'save' && jobs.size >= MAX_PARALLEL_JOBS)) throw new ComicFailure('busy');
+    const [stored, previousJob] = await Promise.all([store.get(book), store.jobs.latest(book)]);
+    if (comicJobActive(previousJob)) throw new ComicFailure('busy');
     if (mode === 'initial' && stored) {
+      const section = await source.section(book);
       res.json({ section, record: serialize(stored), progress: null, error: null, stale: false } satisfies ComicStatus);
       return;
     }
     if ((stored?.revision ?? null) !== revision) throw new ComicFailure('changed');
+    const snapshot = await source.snapshot(book);
+    const { section } = snapshot;
     const editing = mode === 'render' || mode === 'save';
     const parsed = editing && stored ? parseComicStoryboard(storyboard ?? stored.draft, section, stored.draft.characters) : null;
     if (editing && (!stored || !parsed)) throw new ComicFailure('script');
-    const job: Job = { section, record: serialize(stored), progress: { stage: 'script' } };
-    jobs.set(key, job);
-    failures.delete(key);
-
-    const run = async () => {
-      try {
-        const snapshot = await source.snapshot(book);
-        if (JSON.stringify(section) !== JSON.stringify(snapshot.section)) throw new ComicFailure('changed');
-        if (editing && stored?.source !== snapshot.hash) throw new ComicFailure('changed');
-        const image = mode === 'save' ? null : await options.resolveImageModel();
-        if (mode !== 'save' && !image) throw new ComicFailure('config');
-        let draft: ComicStoryboard;
-        if (parsed && stored) draft = { ...stored.draft, ...parsed };
-        else {
-          const script = await options.resolveScriptModel();
-          if (!script) throw new ComicFailure('config');
-          const settings = await education.get();
-          draft = await generateComicStoryboard(request, script, snapshot.section, snapshot.pages, language, settings);
-        }
-        const draftRevision = await source.commit(book, snapshot, () => store.save(book, revision, snapshot.hash, draft));
-        if (!draftRevision) throw new ComicFailure('changed');
-        job.record = { revision: draftRevision, draft, published: stored?.published ?? null };
-        if (!image) return;
-
-        const images: Buffer[] = [];
-        for (const [index, panel] of draft.panels.entries()) {
-          job.progress = { stage: 'images', done: index, total: draft.panels.length };
-          images.push(await generateComicImage(request, image, panel, draft, `${snapshot.hash}:${draftRevision}:${index}`));
-        }
-        const saved = await source.commit(book, snapshot, () => store.save(book, draftRevision, snapshot.hash, draft, { storyboard: draft, images }));
-        if (!saved) throw new ComicFailure('changed');
-      } catch (error) {
-        if (mode === 'save') throw error;
-        if (failures.size >= MAX_TRACKED_FAILURES) failures.delete(failures.keys().next().value!);
-        failures.set(key, errorCode(error));
-      } finally { jobs.delete(key); }
-    };
-    if (mode === 'save') {
-      await run();
+    const draft = parsed && stored ? { ...stored.draft, ...parsed } : undefined;
+    if (editing && stored?.source !== snapshot.hash) throw new ComicFailure('changed');
+    if (mode === 'save' && draft) {
+      const saved = await source.commit(book, snapshot, () => store.jobs.guard(book,
+        (client) => store.save(book, revision, snapshot.hash, draft, undefined, client)));
+      if (!saved) throw new ComicFailure('changed');
       res.sendStatus(204);
       return;
     }
-    void run();
-    res.status(202).json({ ...job, error: null, stale: false } satisfies ComicStatus);
+    const settings = draft ? null : await education.get();
+    const job = await store.jobs.enqueue({
+      book, section, source: snapshot.hash, version: snapshot.version, revision, language, settings,
+    }, draft);
+    workers.wake(job);
+    res.status(202).json(job);
   }));
 
-  router.get('/image/:panel', handle(async (book, _key, req, res) => {
+  router.get('/image/:panel', handle(async (book, req, res) => {
     const revision = req.query.revision;
     const panel = Number(req.params.panel);
     if (typeof revision !== 'string' || !STUDY_ID.test(revision) || !Number.isInteger(panel) || panel < 0 || panel > 5) {
@@ -153,12 +150,13 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     else res.type('png').set('X-Content-Type-Options', 'nosniff').send(image);
   }));
 
-  router.delete('/', handle(async (book, key, req, res) => {
+  router.delete('/', handle(async (book, req, res) => {
     const revision = req.query.revision;
     if (typeof revision !== 'string' || !STUDY_ID.test(revision)) { res.sendStatus(400); return; }
-    if (jobs.has(key)) throw new ComicFailure('busy');
-    if (!await store.remove(book, revision)) throw new ComicFailure('changed');
-    failures.delete(key);
+    await store.jobs.guard(book, async (client) => {
+      if (!await store.remove(book, revision, client)) throw new ComicFailure('changed');
+      await store.jobs.clearHistory(book, client);
+    });
     res.sendStatus(204);
   }));
   return router;
