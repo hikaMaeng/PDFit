@@ -52,7 +52,7 @@ Free Docker 이미지의 `/app/study-poses`에 전신 365장과 상반신 125장
 
 ## 등록 사진으로 그리는 로컬 모델
 
-CUDA GPU와 FLUX.2-klein-4B의 Diffusers 가중치가 있는 Free 서버에서는 만화 전용 그림 모델을 실행한다. 루트 `.env`의 `PDFIT_COMIC_MODEL_PATH`에 `model_index.json`이 들어 있는 모델 폴더의 절대 경로를 적고 `PDFIT_COMIC_ILLUSTRATOR_URL=http://comic-illustrator:8000/v1`을 설정한다. `npm run deploy:comic-illustrator`를 실행한 뒤 `npm run deploy:standalone`으로 Free에 연결한다. 다른 GPU를 쓰려면 `PDFIT_COMIC_GPU`에 장치 번호를 적는다. 기본값은 0이다. 두 컨테이너는 서재 전용 내부망을 사용한다. Docker의 자동 할당 주소가 소진된 호스트에서는 겹치지 않는 CIDR을 골라 `PDFIT_COMIC_SUBNET`에 적는다.
+CUDA GPU와 FLUX.2-klein-4B의 Diffusers 가중치가 있는 Free 서버에서는 만화 전용 그림 모델을 실행한다. 루트 `.env`의 `PDFIT_COMIC_MODEL_PATH`에 `model_index.json`이 들어 있는 모델 폴더의 절대 경로를 적고 `PDFIT_COMIC_ILLUSTRATOR_URL=http://comic-illustrator:8000/v1`을 설정한다. `npm run deploy:comic-illustrator`를 실행한 뒤 `npm run deploy:standalone`으로 Free에 연결한다. 다른 GPU를 쓰려면 `PDFIT_COMIC_GPU`에 nvidia-smi 장치 번호나 GPU UUID를 적는다. 작화 서버는 모델을 불러오기 전에 PyTorch가 같은 장치를 선택했는지 확인한다. 기본값은 0이다. 두 컨테이너는 서재 전용 내부망을 사용한다. Docker의 자동 할당 주소가 소진된 호스트에서는 겹치지 않는 CIDR을 골라 `PDFIT_COMIC_SUBNET`에 적는다.
 
 그림을 검수하려면 이미지 인식 모델도 설정해야 한다. 모델은 실제 그림에서 콘티의 행동과 교구를 찾아본다. 시연에 쓸 물체가 없거나 요청한 동작을 알아볼 수 없으면 지적한 부분을 한 번 다시 그린다. 두 번째 그림도 통과하지 못하면 해당 컷을 실패로 표시한다. **단계별 재작업**에서 검수 의견을 읽고 컷의 장면을 고친다. 검수 도중 연결이 끊긴 경우 재시도에 이미 받은 그림을 사용한다.
 

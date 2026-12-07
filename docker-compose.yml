@@ -43,6 +43,8 @@ services:
     init: true
     build:
       context: apps/pdfit/docker/comic-illustrator
+    environment:
+      PDFIT_COMIC_GPU: ${PDFIT_COMIC_GPU:-0}
     volumes:
       - type: bind
         source: ${PDFIT_COMIC_MODEL_PATH:-./apps/pdfit/docker/comic-illustrator/model}

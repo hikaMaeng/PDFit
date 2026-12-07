@@ -9,10 +9,9 @@ import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-import torch
 from aiohttp import BodyPartReader, web
-from diffusers import Flux2KleinPipeline
 from PIL import Image, UnidentifiedImageError
+from gpu import bind_model_gpu
 
 
 MODEL = "flux2-klein-4b"
@@ -113,8 +112,10 @@ def reference(data):
 
 class Illustrator:
     def __init__(self):
-        if not torch.cuda.is_available():
-            raise RuntimeError("The comic illustrator requires one CUDA device")
+        self.gpu = bind_model_gpu()
+        import torch
+        from diffusers import Flux2KleinPipeline
+        print(f"Comic illustrator GPU: {self.gpu['name']} ({self.gpu['uuid']}, PCI {self.gpu['pci']})", flush=True)
         self.pipe = Flux2KleinPipeline.from_pretrained(CHECKPOINT, dtype=torch.bfloat16,
                                                        use_safetensors=True, local_files_only=True)
         self.pipe.enable_model_cpu_offload()
@@ -124,6 +125,7 @@ class Illustrator:
         self.admitted = 0
 
     def draw(self, args, uploads):
+        import torch
         prompt, width, height, seed = args
         photos = [reference(data) for data in uploads]
         try:
@@ -168,10 +170,6 @@ class Illustrator:
         self.worker.shutdown(wait=True, cancel_futures=True)
 
 
-async def health(_):
-    return web.json_response({"status": "ok", "model": MODEL})
-
-
 async def models(_):
     return web.json_response({"object": "list", "data": [{"id": MODEL, "object": "model", "owned_by": "local"}]})
 
@@ -179,6 +177,9 @@ async def models(_):
 def app():
     illustrator = Illustrator()
     application = web.Application(client_max_size=MAX_BODY)
+    async def health(_):
+        return web.json_response({"status": "ok", "model": MODEL, "gpu": illustrator.gpu})
+
     application.router.add_get("/health", health)
     application.router.add_get("/v1/models", models)
     application.router.add_post("/v1/images/edits", illustrator.generate)
