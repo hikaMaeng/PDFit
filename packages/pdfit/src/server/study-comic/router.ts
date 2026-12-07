@@ -1,11 +1,13 @@
 import { Router, type RequestHandler } from 'express';
 import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
-import { parseComicStoryboard, STUDY_ID, type ComicBook, type ComicProgress, type ComicRecord,
-  type ComicOutlineStatus, type ComicSaved, type ComicStatus } from '../../common/protocol/study-comic/index.js';
+import { COMIC_LLM_STAGES, MAX_COMIC_PANELS, parseComicStoryboard, STUDY_ID, type ComicBook, type ComicLlmStage,
+  type ComicPipeline, type ComicProgress, type ComicRecord, type ComicOutlineStatus, type ComicSaved,
+  type ComicStatus, type ComicTaskStage } from '../../common/protocol/study-comic/index.js';
 import type { BookBotModelConfig } from '../book-bot/types.js';
 import { localStudyRequest } from './educationRouter.js';
 import type { StudyEducationStore } from './educationStore.js';
 import type { ComicImageModel } from './generate.js';
+import { displayArtifacts } from './pipeline.js';
 import { ComicFailure, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
 import { comicErrorCode, comicJobActive, createStudyComicWorkers } from './workers.js';
@@ -29,7 +31,9 @@ function parseBook(value: Record<string, unknown>): ComicBook | null {
 export function createStudyComicRouter(options: StudyComicOptions, source: ReturnType<typeof createComicSource>) {
   const { store, education } = options;
   const workers = createStudyComicWorkers(options, source);
-  const serialize = (stored: ComicRecord | null) => stored && { revision: stored.revision, draft: stored.draft, published: stored.published };
+  const serialize = (stored: ComicRecord | null) => stored && {
+    revision: stored.revision, imageRevision: stored.imageRevision, draft: stored.draft, published: stored.published,
+  };
 
   const router = Router();
   router.use(localStudyRequest);
@@ -42,36 +46,80 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     } catch (error) { next(error); }
   });
 
-  router.get('/jobs', async (req, res, next) => {
+  router.get(['/jobs', '/tasks'], async (req, res, next) => {
     const { ids: raw, active } = req.query;
     const ids = typeof raw === 'string' ? raw.split(',') : [];
     if ((raw !== undefined && typeof raw !== 'string') || ids.length > 100 || !ids.every((id) => STUDY_ID.test(id))) {
       res.sendStatus(400); return;
     }
-    try { res.json(await store.jobs.list(ids, active === '1')); } catch (error) { next(error); }
-  });
-
-  router.delete('/jobs/:id', async (req, res, next) => {
-    const { id } = req.params;
-    if (!STUDY_ID.test(id)) { res.sendStatus(400); return; }
     try {
-      const job = await store.jobs.cancel(id);
-      if (!job) { res.sendStatus(409); return; }
-      workers.cancel(id);
-      res.json(job);
+      const result = req.path === '/tasks' ? await store.jobs.tasks(ids, active === '1') : await store.jobs.list(ids, active === '1');
+      res.json(result);
     } catch (error) { next(error); }
   });
 
-  const handle = (work: (book: ComicBook, ...args: Parameters<RequestHandler>) => Promise<void>): RequestHandler =>
+  router.delete(['/jobs/:id', '/tasks/:id'], async (req, res, next) => {
+    const { id } = req.params;
+    if (!STUDY_ID.test(id)) { res.sendStatus(400); return; }
+    try {
+      const result = await store.jobs.cancel(id, req.path.startsWith('/jobs/'));
+      if (!result) { res.sendStatus(409); return; }
+      workers.cancel(result.tasks);
+      res.json(result.job);
+    } catch (error) { next(error); }
+  });
+
+  const handle = (work: (book: ComicBook, ...args: Parameters<RequestHandler>) => Promise<void>,
+    findBook: (req: Parameters<RequestHandler>[0]) => ComicBook | null | Promise<ComicBook | null> = (req) => parseBook(req.query)): RequestHandler =>
     async (req, res, next) => {
-      const book = parseBook(req.query);
-      if (!book) { res.sendStatus(400); return; }
-      try { await work(book, req, res, next); }
+      try {
+        const book = await findBook(req);
+        if (!book) { res.sendStatus(400); return; }
+        await work(book, req, res, next);
+      }
       catch (error) {
         const code = comicErrorCode(error);
         res.status(code === 'failed' ? 500 : code === 'outline' ? 422 : 409).json({ code });
       }
     };
+
+  router.post('/tasks/:id/retry', handle(async (book, req, res) => {
+    const id = String(req.params.id);
+    const task = await store.jobs.taskBook(id);
+    if (!task) { res.sendStatus(404); return; }
+    const snapshot = await source.snapshot(book);
+    const job = await source.commit(book, snapshot, () => store.jobs.resume(book, task.jobId, snapshot, id));
+    workers.wake(job);
+    res.status(202).json(job);
+  }, (req) => {
+    const id = String(req.params.id);
+    return STUDY_ID.test(id) ? store.jobs.taskBook(id) : null;
+  }));
+
+  router.get('/pipeline', handle(async (book, _req, res) => {
+    const job = await store.jobs.latest(book);
+    if (!job) { res.json(null); return; }
+    const [tasks, artifacts] = await Promise.all([store.jobs.tasks([job.id], false, true), store.jobs.artifacts(job.id)]);
+    res.json({ id: job.id, tasks, artifacts: displayArtifacts(artifacts) } satisfies ComicPipeline);
+  }));
+
+  router.post('/pipeline/rework', handle(async (book, req, res) => {
+    const { from, stage, page, value, revision } = req.body ?? {};
+    if (typeof from !== 'string' || !STUDY_ID.test(from) ||
+        (revision !== null && (typeof revision !== 'string' || !STUDY_ID.test(revision))) ||
+        (stage !== 'image' && !COMIC_LLM_STAGES.includes(stage as ComicLlmStage)) ||
+        (stage === 'image' && (!Number.isInteger(page) || page < 1 || page > MAX_COMIC_PANELS ||
+          (value !== undefined && typeof value !== 'string')))) {
+      res.sendStatus(400);
+      return;
+    }
+    const snapshot = await source.snapshot(book);
+    const settings = await education.get();
+    const input = { book, revision, section: snapshot.section, version: snapshot.version, source: snapshot.hash, language: 'ko', settings };
+    const job = await source.commit(book, snapshot, () => store.jobs.rework(input, from, stage as ComicTaskStage, page, value));
+    workers.wake(job);
+    res.status(202).json(job);
+  }));
 
   async function readSaved(book: ComicBook): Promise<ComicSaved> {
     const [stored, job] = await Promise.all([store.get(book), store.jobs.latest(book)]);
@@ -103,7 +151,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
 
   router.post('/', handle(async (book, req, res) => {
     const { mode, revision, storyboard, language } = req.body ?? {};
-    if (!['initial', 'rewrite', 'render', 'save'].includes(mode) || typeof language !== 'string' ||
+    if (!['initial', 'rewrite', 'render', 'save', 'resume'].includes(mode) || typeof language !== 'string' ||
         !LANGUAGES.has(language) || (revision !== null && (typeof revision !== 'string' || !STUDY_ID.test(revision)))) {
       res.sendStatus(400);
       return;
@@ -117,6 +165,13 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     }
     if ((stored?.revision ?? null) !== revision) throw new ComicFailure('changed');
     const snapshot = await source.snapshot(book);
+    if (mode === 'resume') {
+      if (!previousJob) throw new ComicFailure('changed');
+      const job = await source.commit(book, snapshot, () => store.jobs.resume(book, previousJob.id, snapshot));
+      workers.wake(job);
+      res.status(202).json(job);
+      return;
+    }
     const { section } = snapshot;
     const editing = mode === 'render' || mode === 'save';
     const parsed = editing && stored ? parseComicStoryboard(storyboard ?? stored.draft, section, stored.draft.characters) : null;
@@ -130,7 +185,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       res.sendStatus(204);
       return;
     }
-    const settings = draft ? null : await education.get();
+    const settings = await education.get();
     const job = await store.jobs.enqueue({
       book, section, source: snapshot.hash, version: snapshot.version, revision, language, settings,
     }, draft);

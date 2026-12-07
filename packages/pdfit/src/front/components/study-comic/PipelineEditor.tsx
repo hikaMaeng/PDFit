@@ -1,0 +1,97 @@
+import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { COMIC_LLM_STAGES, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
+import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import type { StudyComicModel } from './model.js';
+import { comicKeys as k, comicStageKeys, comicTaskStatusKeys } from './resource.js';
+
+const fieldNames: Record<string, typeof k[keyof typeof k]> = {
+  position: k.position, text: k.dialogue, goal: k.goal, misconception: k.misconception, check: k.check,
+  action: k.action, page: k.source, kind: k.kind, brief: k.brief, scene: k.scene, title: k.title,
+  cast: k.cast, lesson: k.lesson, speaker: k.speaker,
+};
+type Path = Array<string | number>;
+
+export function PipelineEditor({ model, disabled }: { model: StudyComicModel; disabled: boolean }) {
+  const { t } = usePdfitI18n();
+  const { pipeline, stageEditor: editing, section } = model;
+  if (model.stagesLoading) return <Typography role="status" sx={{ p: 1.5 }}>{t(k.loading)}</Typography>;
+  if (!pipeline?.tasks.length || !section) return <Typography sx={{ p: 1.5 }}>{t(k.stagesEmpty)}</Typography>;
+  const found = editing && pipeline.tasks.find((task) => task.stage === editing.stage && task.page === editing.page);
+  const draft = pipeline.artifacts.storyboard as ComicStoryboard | undefined;
+
+  function fields(value: unknown, path: Path, key: string): React.ReactNode {
+    if (Array.isArray(value) && key !== 'cast') {
+      const first = section!.first;
+      const sample = key === 'dialogue' ? { speaker: 'narrator', text: '' } : key === 'scenes'
+        ? { action: '', page: first, dialogue: [{ speaker: 'narrator', text: '' }] } : key === 'panels'
+        ? { scene: '', lesson: '', page: first, cast: [], dialogue: [{ speaker: 'narrator', text: '' }] }
+        : editing?.stage === 'summary' ? { text: '', page: first }
+        : editing?.stage === 'objectives' ? { goal: '', misconception: '', check: '', page: first }
+        : { kind: 'diagram', scene: 1, page: first, brief: '' };
+      return <Stack key={path.join('.')} spacing={1.25}>
+        {value.map((entry, index) => <Box key={index} component="fieldset" sx={{ display: 'grid', gap: 1.25,
+          px: 1, pb: 1, minWidth: 0, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+          <Typography component="legend" variant="caption">{t(key === 'panels' ? k.panel : k.listEntry, { number: index + 1 })}</Typography>
+          {fields(entry, [...path, index], key)}
+          {!disabled && <Button size="small" sx={{ justifySelf: 'start' }}
+            onClick={() => model.updateStageValue(path, value.filter((_, item) => item !== index))}>{t(k.removeEntry)}</Button>}
+        </Box>)}
+        <Button size="small" sx={{ alignSelf: 'start' }} disabled={disabled}
+          onClick={() => model.updateStageValue(path, [...value, sample])}>{t(k.addEntry)}</Button>
+      </Stack>;
+    }
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.entries(value).filter(([property]) => property !== 'background' && property !== 'characters')
+        .map(([property, item]) => fields(item, [...path, property], property));
+    }
+    const label = t(key === 'scene' && typeof value === 'number' ? k.sceneNumber :
+      key === 'text' && editing?.stage === 'summary' ? k.summary : (fieldNames[key] ?? k.scene));
+    const choices = key === 'kind' ? [{ value: 'diagram', name: t(k.diagram) }, { value: 'reference', name: t(k.reference) }]
+      : key === 'speaker' && draft ? [{ value: 'narrator', name: t(k.narrator) },
+        ...draft.characters.map(({ id, name }) => ({ value: id, name }))] : null;
+    return <TextField key={path.join('.')} label={label} size="small" fullWidth disabled={disabled}
+      select={Boolean(choices)} multiline={!choices && typeof value === 'string' && key !== 'speaker'}
+      maxRows={6} type={typeof value === 'number' ? 'number' : 'text'}
+      value={Array.isArray(value) ? value.join(', ') : value}
+      onChange={(event) => {
+        const next = event.target.value;
+        model.updateStageValue(path, typeof value === 'number' ? Number(next) :
+          Array.isArray(value) ? next.split(',').map((id) => id.trim()) : next);
+      }}>
+      {choices?.map(({ value: option, name }) => <MenuItem key={option} value={option}>{name}</MenuItem>)}
+    </TextField>;
+  }
+
+  if (editing && found) {
+    const label = editing.stage === 'image' ? t(k.imagePage, { page: editing.page }) : t(comicStageKeys[editing.stage]);
+    return <Stack spacing={1.5} component="section" aria-label={t(k.editStage, { stage: label })} sx={{ p: 1.5 }}>
+      <Typography component="h3" variant="subtitle2">{label}</Typography>
+      {fields(editing.value, [], editing.stage === 'image' ? 'scene' : '')}
+      <Stack direction="row" gap={1} justifyContent="end">
+        <Button onClick={model.closeStageEditor}>{t('cancel')}</Button>
+        <Button variant="contained" disabled={disabled} onClick={() => void model.rework(found, true)}>{t(k.applyStage)}</Button>
+      </Stack>
+    </Stack>;
+  }
+
+  const tasks = [...pipeline.tasks].sort((a, b) => (a.stage === 'image' ? 5 : COMIC_LLM_STAGES.indexOf(a.stage)) -
+    (b.stage === 'image' ? 5 : COMIC_LLM_STAGES.indexOf(b.stage)) || a.page - b.page);
+  return <Stack component="ul" aria-label={t(k.stages)} sx={{ p: 0, m: 0, listStyle: 'none' }}>
+    {tasks.map((task) => {
+      const label = task.stage === 'image' ? t(k.imagePage, { page: task.page }) : t(comicStageKeys[task.stage]);
+      const editable = task.stage === 'image' ? Boolean(draft?.panels[task.page - 1]) : Boolean(pipeline.artifacts[task.stage]);
+      const canRedo = task.stage !== 'storyboard' || Boolean(pipeline.artifacts.visuals) || task.canRetry;
+      return <Stack key={task.id} component="li" direction="row" flexWrap="wrap" alignItems="center"
+        sx={{ py: 0.5, px: 1.5, gap: 0.5, borderBottom: 1, borderColor: 'divider' }}>
+        <Box sx={{ flexGrow: 1 }}>
+          <Typography variant="body2">{label}</Typography>
+          <Typography variant="caption" color="text.secondary">{t(comicTaskStatusKeys[task.status])}</Typography>
+        </Box>
+        {editable && <Button size="small" disabled={disabled}
+          onClick={() => model.editStage(task.stage, task.page)}>{t(k.editStage, { stage: label })}</Button>}
+        {canRedo && <Button size="small" disabled={disabled}
+          onClick={() => void model.rework(task)}>{t(k.reworkStage, { stage: label })}</Button>}
+      </Stack>;
+    })}
+  </Stack>;
+}

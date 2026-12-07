@@ -1,10 +1,10 @@
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { ComicError, ComicJob } from '../../common/protocol/study-comic/index.js';
-import { generateComicImage, generateComicStoryboard } from './generate.js';
+import { generateComicImage } from './generate.js';
+import type { ComicQueue } from './jobs.js';
+import { generateComicStage } from './pipeline.js';
 import { ComicFailure, type createComicSource } from './source.js';
 import type { StudyComicOptions } from './router.js';
-
-type Stage = 'script' | 'images';
 
 export function comicErrorCode(error: unknown): ComicError {
   if (error instanceof ComicFailure) return error.code;
@@ -20,7 +20,7 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
   const request = options.request ?? fetch;
   const controllers = new Map<string, AbortController>();
 
-  function worker(stage: Stage) {
+  function worker(queue: ComicQueue, slot: number) {
     let active = false;
     let requested = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -37,40 +37,43 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
       try {
         while (requested) {
           requested = false;
-          const outcome = await store.jobs.run(stage, async (job, client) => {
+          const outcome = await store.jobs.run(queue, slot, async (task, client) => {
+            const key = `${task.id}:${task.slot}`;
             const controller = new AbortController();
-            controllers.set(job.id, controller);
+            controllers.set(key, controller);
             const jobRequest: typeof fetch = (input, init) => request(input, {
               ...init, signal: init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal,
             });
 
             try {
-              const [current] = await store.jobs.list([job.id]);
-              if (!current || current.phase !== stage || !current.running) return;
-              if (stage === 'script') {
-                const snapshot = await source.snapshot(job.book);
-                if (snapshot.hash !== job.source || snapshot.version !== job.version) throw new ComicFailure('changed');
+              if (!await store.jobs.isRunning(task)) return;
+              const expected = { version: task.version, hash: task.source };
+              if (task.stage !== 'image') {
                 const model = await options.resolveScriptModel();
-                if (!model || !job.settings) throw new ComicFailure('config');
-                const draft = await generateComicStoryboard(jobRequest, model, job.section, snapshot.pages, job.language, job.settings);
-                await source.commit(job.book, { version: job.version, hash: job.source }, () => store.jobs.finishScript(client, job, draft));
-                images();
+                if (!model || !task.settings) throw new ComicFailure('config');
+                const stage = task.stage;
+                const artifacts = await store.jobs.artifacts(task.jobId);
+                const context = stage === 'summary' ? await source.commit(task.book, expected,
+                  async (pages) => source.context(task.book, pages)) : undefined;
+                const output = await generateComicStage(jobRequest, model, stage, task.section, task.language, task.settings, artifacts, context);
+                controller.signal.throwIfAborted();
+                await source.commit(task.book, expected, () => store.jobs.finishLlm(client, task, stage, output));
+                if (stage === 'storyboard') images();
               } else {
-                const stored = await store.get(job.book);
-                const panel = stored?.draft.panels[job.done];
-                if (!stored || stored.revision !== job.revision || !panel) throw new ComicFailure('changed');
-                if (job.done === 0) {
-                  await source.commit(job.book, { version: job.version, hash: job.source }, async () => undefined);
-                }
+                const stored = await store.get(task.book);
+                const panel = stored?.draft.panels[task.page - 1];
+                if (!stored || stored.revision !== task.revision || !panel) throw new ComicFailure('changed');
+                await source.commit(task.book, expected, async () => undefined);
                 const model = await options.resolveImageModel();
                 if (!model) throw new ComicFailure('config');
-                const image = await generateComicImage(jobRequest, model, panel, stored.draft, `${job.source}:${job.revision}:${job.done}`);
-                await source.commit(job.book, { version: job.version, hash: job.source }, () => store.jobs.finishImage(client, job, stored.draft, image));
+                const image = await generateComicImage(jobRequest, model, panel, stored.draft, `${task.jobId}:${task.page}`, controller.signal);
+                controller.signal.throwIfAborted();
+                await source.commit(task.book, expected, () => store.jobs.finishImage(client, task, stored.draft, image));
               }
             } catch (error) {
-              if (!controller.signal.aborted) await store.jobs.fail(client, job.id, stage, comicErrorCode(error));
+              if (!controller.signal.aborted) await store.jobs.fail(client, task, comicErrorCode(error));
             } finally {
-              controllers.delete(job.id);
+              controllers.delete(key);
             }
           });
           if (outcome === 'worked') requested = true;
@@ -88,12 +91,16 @@ export function createStudyComicWorkers(options: StudyComicOptions, source: Retu
     return wake;
   }
 
-  const script = worker('script');
-  const images = worker('images');
+  const script = worker('llm', 1);
+  const drawFirst = worker('image', 2);
+  const drawSecond = worker('image', 3);
+  function images() { drawFirst(); drawSecond(); }
   script();
   images();
   return {
     wake(job: ComicJob) { if (job.phase === 'script') script(); else images(); },
-    cancel(id: string) { controllers.get(id)?.abort(); },
+    cancel(tasks: Array<{ id: string; slot: number | null }>) {
+      for (const { id, slot } of tasks) controllers.get(`${id}:${slot}`)?.abort();
+    },
   };
 }

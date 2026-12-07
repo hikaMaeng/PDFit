@@ -30,6 +30,7 @@ export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; back
 export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'busy' | 'changed' | 'script' | 'image' | 'failed';
 export type ComicRecord = {
   revision: string;
+  imageRevision?: string | null;
   draft: ComicStoryboard;
   published: ComicStoryboard | null;
 };
@@ -44,6 +45,26 @@ export type ComicJob = {
   done: number;
   total: number;
   error: ComicError | null;
+  resumable?: boolean;
+};
+export const COMIC_LLM_STAGES = ['summary', 'objectives', 'scenario', 'visuals', 'storyboard'] as const;
+export type ComicLlmStage = typeof COMIC_LLM_STAGES[number];
+export type ComicTaskStage = ComicLlmStage | 'image';
+export type ComicTask = {
+  id: string;
+  jobId: string;
+  bookTitle: string;
+  section: ComicSection;
+  stage: ComicTaskStage;
+  page: number;
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  error: ComicError | null;
+  canRetry: boolean;
+};
+export type ComicPipeline = {
+  id: string;
+  tasks: ComicTask[];
+  artifacts: Partial<Record<ComicLlmStage, unknown>>;
 };
 export type ComicStatus = {
   section: ComicSection;
@@ -54,7 +75,7 @@ export type ComicStatus = {
   job?: ComicJob;
 };
 export type ComicSaved = Pick<ComicStatus, 'record' | 'progress' | 'error' | 'job'>;
-export type ComicAction = { mode: 'initial' | 'rewrite' | 'render' | 'save'; revision: string | null; storyboard?: ComicScript };
+export type ComicAction = { mode: 'initial' | 'rewrite' | 'render' | 'save' | 'resume'; revision: string | null; storyboard?: ComicScript };
 
 export function comicSection(entries: readonly BookOutlineEntry[], index: number, pageCount: number): ComicSection | null {
   const entry = entries[index];

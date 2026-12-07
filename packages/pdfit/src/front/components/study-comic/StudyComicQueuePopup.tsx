@@ -1,20 +1,36 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, LinearProgress, Stack, Typography } from '@mui/material';
-import type { ComicJob } from '../../../common/protocol/study-comic/index.js';
+import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+import type { ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { activeComicJob, studyComicQueue as queue } from './queue.js';
-import { comicKeys as k, studyComicErrorKeys } from './resource.js';
+import { studyComicQueue as queue } from './queue.js';
+import { comicKeys as k, comicStageKeys, comicTaskStatusKeys, studyComicErrorKeys } from './resource.js';
 import { StudyComicPopup } from './StudyComicPopup.js';
 
-function stageLabels(job: ComicJob) {
-  const live = job.running ? k.queueRunning : k.queueWaiting;
-  const terminal = job.phase === 'cancelled' ? k.queueCancelled : k.queueFailed;
-  const script = job.scriptSkipped ? k.queueSkipped
-    : job.phase === 'script' ? live
-    : job.total > 0 || job.phase === 'done' ? k.queueDone : terminal;
-  const images = job.phase === 'images' ? live : job.phase === 'done' ? k.queueDone
-    : job.total > 0 || job.phase === 'cancelled' ? terminal : k.queueWaiting;
-  return { script, images };
+function QueueRow({ task }: { task: ComicTask }) {
+  const { t } = usePdfitI18n();
+  const { title, first, last } = task.section;
+  const stage = task.stage === 'image' ? t(k.imagePage, { page: task.page }) : t(comicStageKeys[task.stage]);
+  const label = `${title} · ${stage}`;
+  const error = queue.errors.get(task.id);
+  const running = task.status === 'queued' || task.status === 'running';
+  return <Stack component="li" data-comic-task-stage={task.stage} data-comic-task-state={task.status}
+    spacing={0.5} sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: 'divider' }}>
+    <Stack direction="row" alignItems="center" gap={1}>
+      <Box sx={{ flex: 1, overflowWrap: 'anywhere' }}>
+        <Typography component="h3" variant="subtitle2">{title}</Typography>
+        <Typography variant="caption" color="text.secondary">{task.bookTitle} · {t(k.range, { first, last })}</Typography>
+      </Box>
+      {running && <Button size="small" color="error" onClick={() => void queue.change(task, 'cancel')}
+        aria-label={t(k.queueCancel, { title: label })} disabled={queue.pending.has(task.id)}>{t('cancel')}</Button>}
+      {task.canRetry && <Button size="small" onClick={() => void queue.change(task, 'retry')}
+        aria-label={t(k.reworkStage, { stage: label })} disabled={queue.pending.has(task.id)}>{t(k.retry)}</Button>}
+    </Stack>
+    <Typography component="div" role="status" variant="caption" color="text.secondary">
+      {stage} · {t(comicTaskStatusKeys[task.status])}
+    </Typography>
+    {task.error && <Alert severity="error">{t(studyComicErrorKeys[task.error])}</Alert>}
+    {error && <Alert severity="error">{t(error === 'cancel' ? k.queueCancelError : k.failed)}</Alert>}
+  </Stack>;
 }
 
 export function StudyComicQueuePopup() {
@@ -22,33 +38,19 @@ export function StudyComicQueuePopup() {
   useSyncExternalStore(queue.subscribe, queue.getVersion, queue.getVersion);
   useEffect(() => { if (queue.open) return queue.watch(); }, [queue.open]);
   if (!queue.open) return null;
+  const tasks = [...queue.tasks.values()];
 
   return <StudyComicPopup kind="study-comic-queue" bookKey="all" title={t(k.queue)} onClose={queue.close}>
-    <Stack component="ul" spacing={0} sx={{ listStyle: 'none', p: 0, pb: 3, m: 0, flex: 1, minHeight: 0, overflowY: 'auto' }}>
-      {Array.from(queue.jobs.values(), (job) => {
-        const { script, images } = stageLabels(job);
-        const { title } = job.section;
-        return <Stack key={job.id} component="li" data-comic-job-state={job.phase} spacing={0.75}
-          sx={{ px: 1.5, py: 1.25, borderBottom: 1, borderColor: 'divider' }}>
-          <Stack direction="row" alignItems="start" gap={1}>
-            <Box sx={{ flex: 1, overflowWrap: 'anywhere' }}>
-              <Typography component="h3" variant="subtitle2">{title}</Typography>
-              <Typography variant="caption" color="text.secondary">{job.bookTitle}</Typography>
-            </Box>
-            {activeComicJob(job) && <Button size="small" color="error" onClick={() => void queue.cancel(job.id)}
-              aria-label={t(k.queueCancel, { title })} disabled={queue.cancelling.has(job.id)}>{t('cancel')}</Button>}
+    <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pb: 3 }}>
+      {[false, true].map((images) => {
+        const title = t(images ? k.queueImages : k.queueScript);
+        return <Box key={String(images)} component="section" aria-label={title}>
+          <Typography component="h2" variant="subtitle2" sx={{ px: 1.5, py: 1, bgcolor: 'action.hover' }}>{title}</Typography>
+          <Stack component="ul" aria-label={title} sx={{ listStyle: 'none', p: 0, m: 0 }}>
+            {tasks.filter((task) => (task.stage === 'image') === images).map((task) => <QueueRow key={task.id} task={task} />)}
           </Stack>
-          <Box role="status" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, color: 'text.secondary' }}>
-            <Typography variant="caption">{t(k.queueScript)} · {t(script)}</Typography>
-            <Typography variant="caption">{t(k.queueImages)} · {t(images)}{job.total > 0
-              ? ` · ${t(k.queueImageCount, { done: job.done, total: job.total })}` : ''}</Typography>
-          </Box>
-          {job.phase === 'images' && job.total > 0 && <LinearProgress aria-label={t(k.queueImages)}
-            variant="determinate" value={job.done / job.total * 100} />}
-          {job.error && <Alert severity="error">{t(studyComicErrorKeys[job.error])}</Alert>}
-          {queue.cancelErrors.has(job.id) && <Alert severity="error">{t(k.queueCancelError)}</Alert>}
-        </Stack>;
+        </Box>;
       })}
-    </Stack>
+    </Box>
   </StudyComicPopup>;
 }

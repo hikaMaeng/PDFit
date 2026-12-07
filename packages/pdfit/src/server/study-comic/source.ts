@@ -10,7 +10,14 @@ export class ComicFailure extends Error {
 }
 
 export type ReadOutline = (folder: string, filename: string) => Promise<BookOutlineEntry[] | null>;
+export type ComicSourcePage = { page: number; text: string; revision?: string };
+export type ComicSourceContext = {
+  pages: ComicSourcePage[];
+  outline: Array<{ title: string; page: number | null; depth: number }>;
+  preface: Array<{ title: string; pages: ComicSourcePage[] }>;
+};
 const MAX_SOURCE_CHARS = 28_000;
+const PREFACE_TITLE = /^(?:옮긴이\s*머릿?말|머릿?말|들어가며|들어가는\s*말|서문|서언|저자\s*서문|책을\s*펴내며|한국의\s*독자들에게|preface|foreword|introduction|prologue|はじめに|まえがき)(?:$|\s|[.:：])/iu;
 
 export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, readOutline: ReadOutline) {
   async function readSection(book: ComicBook) {
@@ -22,7 +29,7 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
 
   async function readSource(book: ComicBook, section: ComicSection) {
     if (section.last - section.first + 1 > MAX_COMIC_PAGES) throw new ComicFailure('length');
-    const pages: Array<{ page: number; text: string; revision?: string }> = [];
+    const pages: ComicSourcePage[] = [];
     let length = 0;
     for (let page = section.first; page <= section.last; page += 1) {
       const cached = await ocr.getCachedPage(book.folder, book.filename, page - 1);
@@ -39,6 +46,30 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
 
   return {
     async section(book: ComicBook) { return readSection(book); },
+    async context(book: ComicBook, pages: ComicSourcePage[]): Promise<ComicSourceContext> {
+      const entries = await readOutline(book.folder, book.filename);
+      if (!entries) throw new ComicFailure('outline');
+      const outline = entries.map(({ title, page, depth }) => ({ title, page, depth }));
+      const preface: ComicSourceContext['preface'] = [];
+      let budget = 12_000;
+      for (const [index, entry] of entries.entries()) {
+        const first = entry.page;
+        if (!PREFACE_TITLE.test(entry.title.trim()) || first === null || first < 1) continue;
+        const next = entries.slice(index + 1).find(({ page, depth }) => page !== null && page > first && depth <= entry.depth);
+        const last = Math.min(next?.page ? next.page - 1 : first, first + 5);
+        const excerpt: ComicSourcePage[] = [];
+        for (let page = first; page <= last && budget > 0; page++) {
+          const cached = await ocr.getCachedPage(book.folder, book.filename, page - 1);
+          const text = cached?.text.trim().slice(0, budget);
+          if (!text || (!cached?.edited && cached?.source === 'ocr-search-index' && isUntrustedTextLayer('hidden', text))) continue;
+          budget -= text.length;
+          excerpt.push({ page, text });
+        }
+        preface.push({ title: entry.title, pages: excerpt });
+        if (budget <= 0) break;
+      }
+      return { pages, outline, preface };
+    },
     async snapshot(book: ComicBook) {
       const version = await edits.version(book);
       return edits.write(book, version, async () => {
@@ -47,11 +78,12 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
         return { pages, hash: `${version}:${hash}`, section, version };
       });
     },
-    async commit<T>(book: ComicBook, snapshot: { version: string; hash: string }, save: () => Promise<T>) {
+    async commit<T>(book: ComicBook, snapshot: { version: string; hash: string }, save: (pages: ComicSourcePage[]) => Promise<T>) {
       return edits.write(book, snapshot.version, async () => {
         const section = await readSection(book);
-        if (`${snapshot.version}:${(await readSource(book, section)).hash}` !== snapshot.hash) throw new ComicFailure('changed');
-        return save();
+        const { hash, pages } = await readSource(book, section);
+        if (`${snapshot.version}:${hash}` !== snapshot.hash) throw new ComicFailure('changed');
+        return save(pages);
       });
     },
   };

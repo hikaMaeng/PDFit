@@ -1,5 +1,6 @@
-import { STUDY_COMIC_PATH, type ComicAction, type ComicBook, type ComicError, type ComicJob, type ComicPanel, type ComicSaved,
-  type ComicSection, type ComicStatus, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
+import { STUDY_COMIC_PATH, type ComicAction, type ComicBook, type ComicError, type ComicJob,
+  type ComicPanel, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
+  type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
 import { studyComicQueue } from './queue.js';
@@ -25,6 +26,10 @@ export class StudyComicModel extends Emitter {
   sourceVerified = false;
   editor: ComicStoryboard | null = null;
   confirmDelete = false;
+  stagesOpen = false;
+  stagesLoading = false;
+  pipeline: ComicPipeline | null = null;
+  stageEditor: { stage: ComicTaskStage; page: number; value: unknown } | null = null;
 
   get open() { return this.#book !== null; }
 
@@ -55,6 +60,10 @@ export class StudyComicModel extends Emitter {
     this.error = null;
     this.editor = null;
     this.confirmDelete = false;
+    this.stagesOpen = false;
+    this.stagesLoading = false;
+    this.pipeline = null;
+    this.stageEditor = null;
     this.processing = false;
     this.sourceVerified = false;
     this.emit();
@@ -74,12 +83,12 @@ export class StudyComicModel extends Emitter {
       const changed = saved.record?.revision !== this.status?.record?.revision;
       this.status = { ...saved, section: this.section, stale: changed ? false : this.status?.stale ?? false };
       this.error = saved.error;
-      if (saved.job && studyComicQueue.jobs.has(saved.job.id)) studyComicQueue.observe(saved.job);
       if (changed) this.sourceVerified = false;
       if (saved.record && !saved.progress && !this.sourceVerified) {
         void this.#checkSource(serial, saved.record.revision);
       }
       if (saved.progress) this.#poll = setTimeout(() => void this.#load(serial), 1500);
+      else if (this.stagesOpen && !this.stageEditor) void this.#loadStages();
       else if (initial && !saved.record && !saved.error && saved.job?.phase !== 'cancelled') {
         this.processing = false;
         await this.run('initial');
@@ -110,6 +119,7 @@ export class StudyComicModel extends Emitter {
     const draft = this.status?.record?.draft;
     if (!draft) return;
     this.editor = structuredClone(draft);
+    this.stagesOpen = false;
     this.emit();
   };
   closeEditor = () => { this.editor = null; this.emit(); };
@@ -127,16 +137,71 @@ export class StudyComicModel extends Emitter {
   }
   askDelete = (value: boolean) => { this.confirmDelete = value; this.emit(); };
 
-  async run(mode: ComicAction['mode']) {
-    if (!this.open || this.processing || this.status?.progress) return;
+  toggleStages = () => {
+    this.stagesOpen = !this.stagesOpen;
+    this.stageEditor = null;
+    this.emit();
+    if (this.stagesOpen) void this.#loadStages();
+  };
+
+  async #loadStages() {
+    if (this.stagesLoading) return;
     const serial = this.#serial;
+    this.stagesLoading = true;
+    this.emit();
+    try {
+      const response = await fetch(this.#url('/pipeline'));
+      if (!response.ok) throw new Error(await readError(response));
+      const pipeline = await response.json() as ComicPipeline | null;
+      if (serial === this.#serial) this.pipeline = pipeline;
+    } catch {
+      if (serial === this.#serial) this.error = 'failed';
+    } finally {
+      if (serial === this.#serial) { this.stagesLoading = false; this.emit(); }
+    }
+  }
+
+  editStage(stage: ComicTaskStage, page = 0) {
+    const artifacts = this.pipeline?.artifacts;
+    const value = stage === 'image' ? (artifacts?.storyboard as ComicStoryboard | undefined)?.panels[page - 1]?.scene : artifacts?.[stage];
+    if (!value) return;
+    this.stageEditor = { stage, page, value: structuredClone(value) };
+    this.emit();
+  }
+
+  updateStageValue(path: Array<string | number>, value: unknown) {
+    if (!this.stageEditor) return;
+    if (path.length === 0) { this.stageEditor.value = value; this.emit(); return; }
+    let parent = this.stageEditor.value as Record<string | number, unknown>;
+    for (const key of path.slice(0, -1)) parent = parent[key] as typeof parent;
+    parent[path[path.length - 1]!] = value;
+    this.emit();
+  }
+
+  closeStageEditor = () => { this.stageEditor = null; this.emit(); };
+
+  rework(task: ComicTask, edited = false) {
+    if (!this.pipeline) return;
+    if (!edited && task.canRetry) return this.#submit(`${STUDY_COMIC_PATH}/tasks/${task.id}/retry`);
+    const body = { from: this.pipeline.id, stage: task.stage, page: task.page,
+      revision: this.status?.record?.revision ?? null, value: edited ? this.stageEditor?.value : undefined };
+    return this.#submit(this.#url('/pipeline/rework'), body);
+  }
+
+  async run(mode: ComicAction['mode']) {
     const action: ComicAction = { mode, revision: this.status?.record?.revision ?? null };
     if (this.editor && (mode === 'render' || mode === 'save')) action.storyboard = { title: this.editor.title, panels: this.editor.panels };
+    await this.#submit(this.#url(), { ...action, language: this.#language });
+  }
+
+  async #submit(url: string, body?: object) {
+    if (!this.open || this.processing || this.status?.progress) return;
+    const serial = this.#serial;
     this.error = null;
     this.processing = true;
     this.emit();
     try {
-      const response = await fetch(this.#url(), { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...action, language: this.#language }) });
+      const response = await fetch(url, { method: 'POST', ...(body && { headers: jsonHeaders, body: JSON.stringify(body) }) });
       if (response.status === 202) {
         const job = await response.json() as ComicJob;
         if (serial === this.#serial) this.close();

@@ -54,6 +54,26 @@ describe('study comic', () => {
     assert.equal(DEFAULT_EDUCATION_CHARACTERS[1].name, '키리토');
   });
 
+  it('loads the whole outline and the saved preface OCR beside the selected pages', async () => {
+    const outline = [
+      { key: '0', title: '머릿말', page: 1, depth: 0 },
+      { key: '1', title: 'Chapter', page: 3, depth: 0 },
+      { key: '1.0', title: 'Budget', page: 3, depth: 1 },
+      { key: '2', title: 'Next chapter', page: 4, depth: 0 },
+    ];
+    const reads = [];
+    const ocr = { getCachedPage: async (_folder, _filename, page) => {
+      reads.push(page);
+      return page === 0 ? { text: 'Purpose of the book.' } : null;
+    } };
+    const selected = [{ page: 3, text: 'Only selected OCR.' }];
+    const context = await createComicSource(ocr, {}, async () => outline).context(book, selected);
+    assert.deepEqual(reads, [0, 1]);
+    assert.equal(context.outline.length, 4);
+    assert.deepEqual(context.pages, selected);
+    assert.deepEqual(context.preface, [{ title: outline[0].title, pages: [{ page: 1, text: 'Purpose of the book.' }] }]);
+  });
+
   it('sends the ordered cast, the world and only the selected source to the LLM', async () => {
     const settings = { background: DEFAULT_EDUCATION_BACKGROUND, characters: DEFAULT_EDUCATION_CHARACTERS.map((character) => ({
       ...character, id: 'ignored', photos: ['must-not-send'],

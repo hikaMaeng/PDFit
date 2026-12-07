@@ -1,26 +1,22 @@
-import { STUDY_COMIC_PATH, type ComicJob } from '../../../common/protocol/study-comic/index.js';
+import { STUDY_COMIC_PATH, type ComicJob, type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 
-const url = `${STUDY_COMIC_PATH}/jobs`;
-export const activeComicJob = (job?: ComicJob) => job?.phase === 'script' || job?.phase === 'images';
+const url = `${STUDY_COMIC_PATH}/tasks`;
+const isActive = (task: ComicTask) => task.status === 'queued' || task.status === 'running';
 
 export class StudyComicQueue extends Emitter {
   open = false;
-  readonly jobs = new Map<string, ComicJob>();
-  readonly cancelling = new Set<string>();
-  readonly cancelErrors = new Set<string>();
-
-  // A lookup can report a job already started in another tab. It does not open the popup.
-  observe(job: ComicJob) {
-    const previous = this.jobs.get(job.id);
-    if (previous && !activeComicJob(previous)) return;
-    this.jobs.set(job.id, job);
-    this.emit();
-  }
+  readonly tasks = new Map<string, ComicTask>();
+  readonly pending = new Set<string>();
+  readonly errors = new Map<string, 'cancel' | 'retry'>();
+  #jobs = new Set<string>();
+  #refresh?: () => void;
+  #version = 0;
 
   admit(job: ComicJob) {
+    this.#jobs.add(job.id);
     this.open = true;
-    this.observe(job);
+    this.#refresh?.();
     this.emit();
   }
 
@@ -32,54 +28,69 @@ export class StudyComicQueue extends Emitter {
   watch = () => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let polling = false;
     const refresh = async () => {
+      if (polling || controller.signal.aborted) return;
+      polling = true;
+      clearTimeout(timer);
+      const version = this.#version;
       try {
-        const active = [...this.jobs.values()].filter(activeComicJob).map(({ id }) => id);
-        for (let start = 0; start < Math.max(1, active.length); start += 100) {
-          const ids = active.slice(start, start + 100);
+        const tracked = [...this.#jobs];
+        const chunks = [];
+        for (let start = 0; start < Math.max(1, tracked.length); start += 100) {
           const query = new URLSearchParams();
+          const ids = tracked.slice(start, start + 100);
           if (ids.length) query.set('ids', ids.join(','));
           if (start === 0) query.set('active', '1');
-          const response = await fetch(`${url}?${query}`, { signal: controller.signal });
-          if (!response.ok) continue;
-          const jobs = await response.json() as ComicJob[];
-          if (controller.signal.aborted) return;
-          for (const job of jobs) this.observe(job);
+          chunks.push(fetch(`${url}?${query}`, { signal: controller.signal }).then(async (response) => {
+            if (!response.ok) throw new Error();
+            return await response.json() as ComicTask[];
+          }));
         }
-      } catch {
-        // A brief connection loss must not dismiss the popup or alter job state.
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), 1200);
+        const rows = (await Promise.all(chunks)).flat();
+        if (controller.signal.aborted || version !== this.#version) return;
+        this.tasks.clear();
+        for (const task of rows) {
+          this.#jobs.add(task.jobId);
+          this.tasks.set(task.id, task);
+        }
+        this.emit();
+      } catch { /* Keep the previous queue visible while disconnected. */ }
+      finally {
+        polling = false;
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 1000);
       }
     };
-    void refresh();
+    this.#refresh = () => void refresh();
+    this.#refresh();
     return () => {
+      this.#refresh = undefined;
       controller.abort();
       clearTimeout(timer);
     };
   };
 
-  async cancel(id: string) {
-    if (!activeComicJob(this.jobs.get(id)) || this.cancelling.has(id)) return;
-    this.cancelling.add(id);
-    this.cancelErrors.delete(id);
+  async change(task: ComicTask, action: 'cancel' | 'retry') {
+    if (this.pending.has(task.id) || (action === 'cancel' ? !isActive(task) : !task.canRetry)) return;
+    this.pending.add(task.id);
+    this.errors.delete(task.id);
     this.emit();
     try {
-      const response = await fetch(`${url}/${id}`, { method: 'DELETE' });
+      const response = await fetch(`${url}/${task.id}${action === 'retry' ? '/retry' : ''}`, {
+        method: action === 'retry' ? 'POST' : 'DELETE',
+      });
       if (!response.ok) {
-        // The job may have finished while the user was clicking.
-        const latest = await fetch(`${url}?ids=${id}`);
-        if (!latest.ok) throw new Error();
-        const [job] = await latest.json() as ComicJob[];
-        if (!job || activeComicJob(job)) throw new Error();
-        this.observe(job);
-        return;
+        if (action === 'cancel' && response.status === 409) return;
+        throw new Error();
       }
-      this.observe(await response.json() as ComicJob);
+      this.#version++;
+      this.tasks.set(task.id, { ...task, status: action === 'retry' ? 'queued' : 'cancelled',
+        error: null, canRetry: action === 'cancel' });
     } catch {
-      this.cancelErrors.add(id);
+      this.errors.set(task.id, action);
     } finally {
-      this.cancelling.delete(id);
+      this.pending.delete(task.id);
+      this.#refresh?.();
       this.emit();
     }
   }

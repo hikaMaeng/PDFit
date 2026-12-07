@@ -50,6 +50,8 @@ it('preserves published images across draft edits, and stores ordered profiles w
     const edited = { ...story, title: 'Edited' };
     const revision = await comic.save(book, publishedRev, 'new-source', edited);
     const record = await comic.get(book);
+    assert.equal(record.imageRevision, publishedRev);
+    assert.deepEqual(await comic.image(book, publishedRev, 0), pngBytes);
     assert.equal(record.draft.title, 'Edited');
     assert.equal(record.published.title, 'Original');
     assert.equal(record.publishedSource, 'source');
@@ -60,16 +62,40 @@ it('preserves published images across draft edits, and stores ordered profiles w
     assert.deepEqual(await comic.publishedSections(book), []);
 
     const section = { key: book.key, title: 'Recovery', first: 1, last: 1 };
-    const job = await comic.jobs.enqueue({ book, section, version: 'v1', source: 'source', revision: null, language: 'ko', settings: null });
-    assert.equal(await comic.jobs.run('script', async () => {}), 'worked');
-    assert.equal((await comic.jobs.latest(book)).running, true);
+    const input = { book, section, version: 'v1', source: 'source', revision: null, language: 'ko', settings: null };
+    const job = await comic.jobs.enqueue(input);
+    assert.equal(await comic.jobs.run('llm', 1, async () => {}), 'worked');
+    assert.deepEqual((await comic.jobs.tasks([job.id])).map(({ status }) => status), ['running']);
     const resumed = createStudyComicStore(pool);
+    await resumed.ensureSchema();
+    assert.equal(await resumed.jobs.run('llm', 1, async (claimed, client) => {
+      assert.equal(claimed.stage, 'summary');
+      await resumed.jobs.finishLlm(client, claimed, 'summary', { pages: [], value: {} });
+    }), 'worked');
+    assert.deepEqual((await comic.jobs.tasks([job.id])).map(({ stage, status }) => [stage, status]), [
+      ['summary', 'done'], ['objectives', 'queued'],
+    ]);
+    await resumed.jobs.cancel(job.id, true);
     const draft = { ...story, panels: [{}] };
-    assert.equal(await resumed.jobs.run('script', (claimed, client) => resumed.jobs.finishScript(client, claimed, draft)), 'worked');
-    assert.equal((await resumed.jobs.latest(book)).phase, 'images');
-    assert.equal(await resumed.jobs.run('images', async () => {}), 'worked');
-    assert.equal(await comic.jobs.run('images', async () => assert.fail('An unconfirmed image request must not be repeated')), 'idle');
-    assert.equal((await comic.jobs.list([job.id]))[0].phase, 'failed');
+    const imageJob = await resumed.jobs.enqueue(input, draft);
+    assert.equal(await resumed.jobs.run('image', 2, async () => {}), 'worked');
+    assert.equal(await comic.jobs.run('image', 2, async () => assert.fail('An unconfirmed image request must not be repeated')), 'idle');
+    assert.equal((await comic.jobs.list([imageJob.id]))[0].phase, 'failed');
+
+    const legacy = randomUUID();
+    const storedDraft = await comic.get(book);
+    await pool.query(`INSERT INTO study_comic_jobs
+      (id, folder, filename, section_key, section, version, source, revision, language, phase, running, script_skipped, done, total, images)
+      VALUES ($1,'test','book.pdf','0',$2,'v1','source',$3,'ko','images',true,false,1,3,$4)`,
+    [legacy, section, storedDraft.revision, [pngBytes]]);
+    await resumed.ensureSchema();
+    await resumed.ensureSchema();
+    const migrated = await resumed.jobs.tasks([legacy], false, true);
+    assert.deepEqual(migrated.map(({ stage, page, status }) => [stage, page, status]), [
+      ['storyboard', 0, 'done'], ['image', 1, 'done'], ['image', 2, 'failed'], ['image', 3, 'queued'],
+    ]);
+    const received = await pool.query("SELECT image FROM study_comic_tasks WHERE job_id=$1 AND stage='image' AND page=1", [legacy]);
+    assert.deepEqual(received.rows[0].image, pngBytes);
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
@@ -77,70 +103,89 @@ it('preserves published images across draft edits, and stores ordered profiles w
   }
 });
 
-it('queues separate sections, runs text and image work concurrently, and prevents a cancelled job from publishing', { skip: !database }, async () => {
-  const schema = `study_comic_queue_${randomUUID().replaceAll('-', '')}`;
+it('persists each checkpoint, resumes a cancelled page and redoes only downstream work', { skip: !database }, async () => {
+  const schema = `study_comic_pipeline_${randomUUID().replaceAll('-', '')}`;
   const admin = new Pool({ connectionString: database });
   await admin.query(`CREATE SCHEMA "${schema}"`);
   const pool = new Pool({ connectionString: database, options: `-c search_path=${schema},public` });
   let server;
+  const controllers = [];
   try {
     await pool.query('CREATE TABLE books (folder TEXT NOT NULL, filename TEXT NOT NULL, PRIMARY KEY (folder, filename))');
-    await pool.query('INSERT INTO books VALUES ($1, $2)', ['test', 'queue.pdf']);
+    await pool.query("INSERT INTO books VALUES ('test','queue.pdf')");
     const store = createStudyComicStore(pool);
     await store.ensureSchema();
-    const sections = ['First image task', 'Second script task', 'Queued to cancel'].map((title, index) => ({
+    const stages = ['summary', 'objectives', 'scenario', 'visuals', 'storyboard'];
+    const sections = ['Primary section', 'Independent section'].map((title, index) => ({
       key: String(index), title, first: index + 1, last: index + 1,
     }));
-    const character = { id: 'ref', name: 'Asuna', persona: 'A guide', appearance: 'Red coat', importance: 1, photos: [] };
+    const character = { id: 'ref', name: 'Test Guide', persona: 'A guide', appearance: 'Red coat', importance: 1, photos: [] };
+    const pages = (key) => [{ page: Number(key) + 1, text: 'A source sentence.' }];
     let snapshots = 0;
     const source = {
       section: async ({ key }) => sections[Number(key)],
       snapshot: async ({ key }) => {
         snapshots++;
-        const section = sections[Number(key)];
-        return { section, pages: [{ page: section.first, text: 'A source sentence.' }], version: 'v1', hash: `source-${key}` };
+        return { section: sections[Number(key)], pages: pages(key), version: 'v1', hash: `source-${key}` };
       },
-      commit: async (_book, _snapshot, action) => action(),
+      context: async (book, selected) => ({ pages: selected, outline: sections, preface: [{ title: 'Preface', pages: pages(book.key) }] }),
+      commit: async (book, _snapshot, action) => action(pages(book.key)),
     };
     function deferred() {
       let resolve;
       const promise = new Promise((done) => { resolve = done; });
+      controllers.push(resolve);
       return { promise, resolve };
     }
-    const firstImage = deferred();
-    const imageAborted = deferred();
-    const secondScript = deferred();
-    const releaseSecond = deferred();
+    const summaryStarted = deferred();
+    const releaseSummary = deferred();
+    const parallelImages = deferred();
+    const releasePageTwo = deferred();
+    const releasePageOne = deferred();
+    const pageOneCancelled = deferred();
     const scripts = [];
     const images = [];
+    let failThird = true;
     const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: '#6789ab' } }).png().toBuffer();
     const request = async (url, init) => {
       const payload = JSON.parse(init.body);
       if (String(url).endsWith('/chat/completions')) {
         const context = JSON.parse(payload.messages[1].content);
-        scripts.push(context.section);
-        if (context.section === sections[1].title) {
-          secondScript.resolve();
-          await releaseSecond.promise;
+        const page = context.section === sections[0].title ? 1 : 2;
+        scripts.push(context);
+        if (context.stage === 'summary' && page === 1) {
+          summaryStarted.resolve();
+          await releaseSummary.promise;
         }
-        const panel = { scene: context.section, lesson: 'A source sentence.', page: context.pages[0].page, cast: ['c1'],
-          dialogue: [{ speaker: 'c1', text: 'A line.' }] };
-        const storyboard = { title: context.section, panels: [panel, panel, panel] };
-        return Response.json({ choices: [{ message: { content: JSON.stringify(storyboard) }, finish_reason: 'stop' }] });
+        const line = { speaker: 'c1', text: 'A line.' };
+        const panel = (index) => ({ scene: `${context.section} Panel-${index}`, lesson: 'A source sentence.', page, cast: ['c1'], dialogue: [line] });
+        const responses = {
+          summary: { position: 'Book context', items: [{ page, text: 'Fact from the book' }] },
+          objectives: { items: [{ page, goal: 'Explain the example', misconception: 'Assume the wrong condition', check: 'Give an example' }] },
+          scenario: { scenes: [{ page, action: 'Open the notebook', dialogue: [line] }, { page, action: 'Try an example', dialogue: [line] }] },
+          visuals: { items: [] },
+          storyboard: { title: context.section, panels: [panel(1), panel(2), panel(3)] },
+        };
+        return Response.json({ choices: [{ message: { content: JSON.stringify(responses[context.stage]) }, finish_reason: 'stop' }] });
       }
-      images.push(payload.prompt);
-      if (payload.prompt.includes(sections[0].title)) {
-        firstImage.resolve();
-        await new Promise((_, reject) => {
-          const timer = setTimeout(() => reject(new Error('The image was not cancelled')), 12_000);
-          const abort = () => { clearTimeout(timer); imageAborted.resolve(); reject(init.signal.reason); };
+      const number = Number(/Panel-(\d+)/.exec(payload.prompt)?.[1]);
+      images.push({ number, prompt: payload.prompt });
+      if (images.length === 2) parallelImages.resolve();
+      if (images.length <= 2 && number === 1) {
+        await Promise.race([releasePageOne.promise, new Promise((_, reject) => {
+          const abort = () => { pageOneCancelled.resolve(); reject(init.signal.reason); };
           if (init.signal.aborted) abort();
           else init.signal.addEventListener('abort', abort, { once: true });
-        });
+        })]);
+      } else if (images.length <= 2 && number === 2) {
+        await releasePageTwo.promise;
+      }
+      if (number === 3 && failThird) {
+        failThird = false;
+        return Response.json({ error: true }, { status: 422 });
       }
       return Response.json({ data: [{ b64_json: png.toString('base64') }] });
     };
-
     const app = express();
     app.use(express.json());
     app.use('/comic', createStudyComicRouter({
@@ -151,13 +196,19 @@ it('queues separate sections, runs text and image work concurrently, and prevent
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const url = `http://127.0.0.1:${server.address().port}/comic`;
-    const query = (key) => `folder=test&filename=queue.pdf&key=${key}`;
-    const requestJob = (key, mode = 'initial', revision = null, storyboard) => fetch(`${url}?${query(key)}`,
-      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode, revision, storyboard, language: 'ko' }) });
-    const jobList = async (...jobs) => {
-      const result = await fetch(`${url}/jobs?ids=${jobs.map(({ id }) => id).join(',')}`);
-      assert.equal(result.status, 200);
-      return result.json();
+    const query = (key = 0) => `folder=test&filename=queue.pdf&key=${key}`;
+    const post = (address, body) => fetch(address, { method: 'POST',
+      ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+    const requestJob = (key, mode = 'initial', revision = null, storyboard) => post(`${url}?${query(key)}`,
+      { mode, revision, storyboard, language: 'ko' });
+    const tasks = async (job) => (await fetch(`${url}/tasks?ids=${job.id}`)).json();
+    const pipeline = async () => (await fetch(`${url}/pipeline?${query()}`)).json();
+    const saved = async () => (await fetch(`${url}/saved?${query()}`)).json();
+    const accepted = async (result) => {
+      const response = await result;
+      const data = await response.json();
+      assert.equal(response.status, 202, JSON.stringify(data));
+      return data;
     };
     async function waitFor(promise) {
       let timer;
@@ -165,54 +216,97 @@ it('queues separate sections, runs text and image work concurrently, and prevent
         return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Queue stage did not run')), 8000); })]);
       } finally { clearTimeout(timer); }
     }
-    async function completed(job) {
-      for (let tryNumber = 0; tryNumber < 200; tryNumber++) {
-        const [row] = await jobList(job);
-        if (row.phase === 'done') return row;
-        assert.notEqual(row.phase, 'failed');
-        await delay(25);
+    async function terminal(job, expected = 'done') {
+      for (let tryNumber = 0; tryNumber < 160; tryNumber++) {
+        const [row] = await store.jobs.list([job.id]);
+        if (!['script', 'images'].includes(row.phase)) {
+          assert.equal(row.phase, expected, JSON.stringify(await tasks(job)));
+          return row;
+        }
+        await delay(30);
       }
-      assert.fail('The accepted job was not published');
+      assert.fail('The job did not finish');
     }
-    try {
-      const a = await requestJob(0);
-      assert.equal(a.status, 202);
-      const first = await a.json();
-      await waitFor(firstImage.promise);
-      const b = await requestJob(1);
-      assert.equal(b.status, 202);
-      const second = await b.json();
-      await waitFor(secondScript.promise);
-      const c = await requestJob(2);
-      assert.equal(c.status, 202);
-      const third = await c.json();
-      assert.equal((await requestJob(1)).status, 409);
-      const states = await jobList(first, second, third);
-      assert.deepEqual([first, second, third].map(({ id }) => {
-        const job = states.find((state) => state.id === id);
-        return [job.phase, job.running];
-      }), [['images', true], ['script', true], ['script', false]]);
-      assert.equal((await (await fetch(`${url}/jobs/${third.id}`, { method: 'DELETE' })).json()).phase, 'cancelled');
-      assert.equal((await (await fetch(`${url}/jobs/${first.id}`, { method: 'DELETE' })).json()).phase, 'cancelled');
-      await waitFor(imageAborted.promise);
-      releaseSecond.resolve();
-      assert.equal((await completed(second)).done, 3);
-      assert.deepEqual(scripts, sections.slice(0, 2).map(({ title }) => title));
-      assert.equal(images.length, 4);
-      assert.deepEqual(await store.publishedSections({ folder: 'test', filename: 'queue.pdf' }), ['1']);
-      const beforeRead = snapshots;
-      const saved = await (await fetch(`${url}/saved?${query(1)}`)).json();
-      assert.equal(saved.record.published.title, sections[1].title);
-      assert.equal(snapshots, beforeRead);
-      const rendered = await requestJob(1, 'render', saved.record.revision, { title: 'Edited', panels: saved.record.draft.panels });
-      assert.equal(rendered.status, 202);
-      const renderedJob = await rendered.json();
-      assert.equal(renderedJob.scriptSkipped, true);
-      assert.equal((await completed(renderedJob)).done, 3);
-      assert.equal(scripts.length, 2);
-      assert.equal((await store.get({ folder: 'test', filename: 'queue.pdf', key: '1' })).published.title, 'Edited');
-    } finally { releaseSecond.resolve(); }
+
+    const first = await accepted(requestJob(0));
+    await waitFor(summaryStarted.promise);
+    const [summary] = await tasks(first);
+    assert.deepEqual((await tasks(first)).map(({ stage, status }) => [stage, status]), [['summary', 'running']]);
+    assert.equal(scripts[0].outline.length, 2);
+    assert.equal(scripts[0].preface[0].title, 'Preface');
+    const independent = await accepted(requestJob(1));
+    assert.equal((await requestJob(1)).status, 409);
+    const [independentSummary] = await tasks(independent);
+    assert.equal(independentSummary.status, 'queued');
+    assert.equal((await fetch(`${url}/tasks/${independentSummary.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await terminal(independent, 'cancelled')).resumable, true);
+    assert.equal((await tasks(independent)).length, 1);
+    assert.equal(summary.canRetry, false);
+
+    releaseSummary.resolve();
+    await waitFor(parallelImages.promise);
+    const initial = await tasks(first);
+    assert.deepEqual(initial.slice(0, 5).map(({ stage, status }) => [stage, status]), stages.map((stage) => [stage, 'done']));
+    const queuedImages = initial.filter(({ stage }) => stage === 'image');
+    assert.deepEqual(queuedImages.map(({ status }) => status), ['running', 'running', 'queued']);
+    assert.deepEqual(images.map(({ number }) => number).sort(), [1, 2]);
+    assert.equal((await saved()).record.published, null);
+    assert.equal((await fetch(`${url}/tasks/${queuedImages[0].id}`, { method: 'DELETE' })).status, 200);
+    await waitFor(pageOneCancelled.promise);
+    releasePageTwo.resolve();
+    const failed = await terminal(first, 'failed');
+    assert.equal(failed.done, 1);
+    const imageState = (await pipeline()).tasks.filter(({ stage }) => stage === 'image');
+    assert.deepEqual(imageState.map(({ status, canRetry }) => [status, canRetry]), [['cancelled', true], ['done', false], ['failed', true]]);
+    assert.equal((await saved()).record.published, null);
+    assert.deepEqual(scripts.map(({ stage }) => stage), stages);
+
+    await accepted(post(`${url}/tasks/${imageState[2].id}/retry`));
+    await terminal(first, 'cancelled');
+    const partial = await saved();
+    assert.equal(partial.record.published, null);
+    assert.equal(partial.job.done, 2);
+    await accepted(requestJob(0, 'resume', partial.record.revision));
+    assert.equal((await terminal(first)).done, 3);
+    assert.deepEqual(images.slice(3).map(({ number }) => number), [3, 1]);
+    assert.equal(scripts.length, 5);
+    const beforeRead = snapshots;
+    const published = await saved();
+    assert.equal(snapshots, beforeRead);
+    assert.equal(published.record.published.title, sections[0].title);
+    const redo = (from, stage, revision, extras = {}) => post(`${url}/pipeline/rework?${query()}`, { from, stage, revision, ...extras });
+
+    const pageRedo = await accepted(redo(first.id, 'image', published.record.revision, { page: 2, value: 'Primary section Panel-2 new framing' }));
+    const redoReading = await saved();
+    assert.equal((await fetch(`${url}/image/1?${query()}&revision=${redoReading.record.imageRevision}`)).status, 200);
+    assert.equal((await terminal(pageRedo)).done, 3);
+    assert.deepEqual((await tasks(pageRedo)).map(({ stage, page }) => [stage, page]), [['image', 2]]);
+    assert.match(images[5].prompt, /new framing/);
+    assert.equal(scripts.length, 5);
+    const previous = await pipeline();
+    assert.equal(previous.artifacts.summary.pages, undefined);
+    assert.equal(previous.artifacts.summary.position, 'Book context');
+    const bad = await redo(pageRedo.id, 'objectives', (await saved()).record.revision, { value: { items: [] } });
+    assert.equal(bad.status, 409);
+    assert.equal((await pipeline()).id, pageRedo.id);
+    const editedObjectives = { items: [{ page: 1, goal: 'My edited goal', misconception: 'Wrong idea', check: 'Explain it' }] };
+    const edited = await accepted(redo(pageRedo.id, 'objectives', (await saved()).record.revision, { value: editedObjectives }));
+    assert.equal((await terminal(edited)).done, 3);
+    assert.deepEqual(scripts.slice(5).map(({ stage }) => stage), ['scenario', 'visuals', 'storyboard']);
+    assert.deepEqual(scripts[5].objectives, editedObjectives);
+    assert.deepEqual((await tasks(edited)).slice(0, 3).map(({ stage }) => stage), ['scenario', 'visuals', 'storyboard']);
+
+    const rewrite = await accepted(redo(edited.id, 'visuals', (await saved()).record.revision));
+    assert.equal((await terminal(rewrite)).done, 3);
+    assert.deepEqual(scripts.slice(8).map(({ stage }) => stage), ['visuals', 'storyboard']);
+    const end = await saved();
+    const rendered = await accepted(requestJob(0, 'render', end.record.revision, { title: 'Edited', panels: end.record.draft.panels }));
+    assert.equal(rendered.scriptSkipped, true);
+    assert.equal((await terminal(rendered)).done, 3);
+    assert.equal(scripts.length, 10);
+    assert.equal((await saved()).record.published.title, 'Edited');
   } finally {
+    for (const release of controllers) release();
     if (server) await new Promise((resolve) => server.close(resolve));
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

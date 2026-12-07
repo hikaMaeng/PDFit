@@ -51,6 +51,40 @@ export const comicKeys = {
   script: 'viewer.studyComic.script.alert',
   image: 'viewer.studyComic.image.alert',
   failed: 'viewer.studyComic.failed.alert',
+  stages: 'viewer.studyComic.stages.button',
+  stagesEmpty: 'viewer.studyComic.stages.empty',
+  resume: 'viewer.studyComic.resume.button',
+  reworkStage: 'viewer.studyComic.stages.redo.button',
+  editStage: 'viewer.studyComic.stages.edit.button',
+  applyStage: 'viewer.studyComic.stages.apply.button',
+  imagePage: 'viewer.studyComic.stages.image.label',
+  summary: 'viewer.studyComic.stages.summary.label',
+  objectives: 'viewer.studyComic.stages.objectives.label',
+  scenario: 'viewer.studyComic.stages.scenario.label',
+  visuals: 'viewer.studyComic.stages.visuals.label',
+  position: 'viewer.studyComic.fields.position.label',
+  goal: 'viewer.studyComic.fields.goal.label',
+  misconception: 'viewer.studyComic.fields.misconception.label',
+  check: 'viewer.studyComic.fields.check.label',
+  action: 'viewer.studyComic.fields.action.label',
+  kind: 'viewer.studyComic.fields.kind.label',
+  diagram: 'viewer.studyComic.fields.diagram.label',
+  reference: 'viewer.studyComic.fields.reference.label',
+  brief: 'viewer.studyComic.fields.brief.label',
+  sceneNumber: 'viewer.studyComic.fields.sceneNumber.label',
+  listEntry: 'viewer.studyComic.fields.listEntry.label',
+  addEntry: 'viewer.studyComic.fields.addEntry.button',
+  removeEntry: 'viewer.studyComic.fields.removeEntry.button',
+} as const;
+
+export const comicStageKeys = {
+  summary: comicKeys.summary, objectives: comicKeys.objectives, scenario: comicKeys.scenario,
+  visuals: comicKeys.visuals, storyboard: comicKeys.storyboard,
+} as const;
+
+export const comicTaskStatusKeys = {
+  queued: comicKeys.queueWaiting, running: comicKeys.queueRunning, done: comicKeys.queueDone,
+  failed: comicKeys.queueFailed, cancelled: comicKeys.queueCancelled,
 } as const;
 
 export const studyComicErrorKeys = {

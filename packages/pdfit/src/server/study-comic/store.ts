@@ -14,11 +14,13 @@ export function createStudyComicStore(db: Pool) {
     const result = previous
         ? await connection.query(`UPDATE study_comics SET revision = $4, source = $5, draft = $6,
             published = COALESCE($8::jsonb, published), images = COALESCE($9::bytea[], images),
-            published_source = CASE WHEN $8::jsonb IS NULL THEN published_source ELSE $5 END
+            published_source = CASE WHEN $8::jsonb IS NULL THEN published_source ELSE $5 END,
+            published_revision = CASE WHEN $8::jsonb IS NULL THEN published_revision ELSE $4::uuid END
             WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $7)`,
           [...values, previous, publication && JSON.stringify(publication.storyboard), publication?.images])
-        : await connection.query(`INSERT INTO study_comics (folder, filename, section_key, revision, source, draft, published, images, published_source)
-            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $5 END) ON CONFLICT DO NOTHING`,
+        : await connection.query(`INSERT INTO study_comics (folder, filename, section_key, revision, source, draft, published, images, published_source, published_revision)
+            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $5 END,
+              CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $4::uuid END) ON CONFLICT DO NOTHING`,
           [...values, publication && JSON.stringify(publication.storyboard), publication?.images]);
     return result.rowCount === 1 ? revision : null;
   }
@@ -34,11 +36,14 @@ export function createStudyComicStore(db: Pool) {
           published JSONB, published_source TEXT, images BYTEA[],
           PRIMARY KEY (folder, filename, section_key),
           FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
-        )`);
+        );
+        ALTER TABLE study_comics ADD COLUMN IF NOT EXISTS published_revision UUID;
+        UPDATE study_comics SET published_revision=revision WHERE published IS NOT NULL AND published_revision IS NULL`);
       await jobs.ensureSchema();
     },
     async get(book: ComicBook): Promise<Stored | null> {
-      const { rows } = await db.query<Stored>(`SELECT revision, source, draft, published, published_source AS "publishedSource"
+      const { rows } = await db.query<Stored>(`SELECT revision, source, draft, published, published_source AS "publishedSource",
+        published_revision AS "imageRevision"
         FROM study_comics WHERE (folder, filename, section_key) = ($1, $2, $3)`, [...key(book)]);
       return rows[0] ?? null;
     },
@@ -49,7 +54,7 @@ export function createStudyComicStore(db: Pool) {
     },
     async image(book: ComicBook, revision: string, panel: number): Promise<Buffer | null> {
       const { rows } = await db.query<{ image: Buffer | null }>(`SELECT images[$5] AS image FROM study_comics
-        WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $4)`, [...key(book), revision, panel + 1]);
+        WHERE (folder, filename, section_key) = ($1, $2, $3) AND (published_revision=$4 OR revision=$4)`, [...key(book), revision, panel + 1]);
       return rows[0]?.image ?? null;
     },
     async remove(book: ComicBook, revision: string, connection: Pool | PoolClient = db) {

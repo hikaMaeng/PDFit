@@ -3,6 +3,7 @@ import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { parseComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { StoryboardEditor } from './StoryboardEditor.js';
+import { PipelineEditor } from './PipelineEditor.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k, studyComicErrorKeys } from './resource.js';
 import { StudyComicPopup } from './StudyComicPopup.js';
@@ -18,6 +19,7 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
   const busy = processing || Boolean(progress);
   const valid = editor && parseComicStoryboard(editor, section, editor.characters);
   const dialogTitle = editor ? t(k.storyboard) : published?.title ?? t(k.open);
+  const resumable = status?.job?.resumable;
 
   return <StudyComicPopup kind="study-comic" bookKey={bookKey} title={dialogTitle} onClose={model.close}
     subtitle={`${section.title} · ${t(k.range, { first: section.first, last: section.last })}`}>
@@ -27,12 +29,13 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
       {error && <Alert severity="error" sx={{ m: 1 }}>{t(studyComicErrorKeys[error])}</Alert>}
       {status?.stale && <Alert severity="warning" sx={{ m: 1 }}>{t(k.changed)}</Alert>}
       {confirmDelete && <Alert severity="warning" sx={{ m: 1 }}>{t(k.confirmDelete)}</Alert>}
-      {editor ? <StoryboardEditor model={model} storyboard={editor} section={section} /> : record && published ? (
+      {model.stagesOpen ? <PipelineEditor model={model} disabled={busy} />
+      : editor ? <StoryboardEditor model={model} storyboard={editor} section={section} /> : record && published ? (
         <Stack component="ol" spacing={0} sx={{ m: 0, p: 0, listStyle: 'none' }}>
           {published.panels.map((panel, index) => <Box component="li" key={index} sx={{
             bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider',
           }}>
-            <Box component="img" src={model.image(index, record.revision)} alt={panel.scene}
+            <Box component="img" src={model.image(index, record.imageRevision ?? record.revision)} alt={panel.scene}
               loading={index === 0 ? 'eager' : 'lazy'} width="1024" height="1024"
               sx={{ display: 'block', width: '100%', height: 'auto', aspectRatio: '1', objectFit: 'contain', bgcolor: 'action.hover' }} />
             <Stack spacing={0.75} sx={{ px: 2, pt: 1.5, pb: 2 }}>
@@ -55,15 +58,21 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
       {confirmDelete ? <>
         <Button onClick={() => model.askDelete(false)} disabled={busy}>{t('cancel')}</Button>
         <Button color="error" onClick={model.remove} disabled={busy}>{t(k.delete)}</Button>
+      </> : model.stagesOpen ? <>
+        <Button onClick={model.toggleStages}>{t(k.back)}</Button>
+        {resumable && !model.stageEditor && <Button disabled={busy} onClick={() => void model.run('resume')}>{t(k.resume)}</Button>}
       </> : editor ? <>
         <Button onClick={model.closeEditor} disabled={busy}>{t(k.back)}</Button>
         <Button disabled={busy || !valid} onClick={() => void model.run('save')}>{t('save')}</Button>
         <Button variant="contained" disabled={busy || !valid} onClick={() => void model.run('render')}>{t(k.render)}</Button>
       </> : <>
+        {status?.job && <Button onClick={model.toggleStages} disabled={processing}>{t(k.stages)}</Button>}
+        {resumable && <Button variant="contained" disabled={busy}
+          onClick={() => void model.run('resume')}>{t(k.resume)}</Button>}
         {record && <Button onClick={model.edit} disabled={busy}>{t(k.storyboard)}</Button>}
         {record && <Button color="error" onClick={() => model.askDelete(true)} disabled={busy}>{t(k.delete)}</Button>}
         {record && <Button onClick={() => void model.run('rewrite')} disabled={busy}>{t(k.rewrite)}</Button>}
-        {!busy && !record && (error || status?.job?.phase === 'cancelled') &&
+        {!busy && !record && !resumable && (error || status?.job?.phase === 'cancelled') &&
           <Button variant="contained" onClick={() => void model.run('initial')}>{t(k.retry)}</Button>}
       </>}
     </Stack>
