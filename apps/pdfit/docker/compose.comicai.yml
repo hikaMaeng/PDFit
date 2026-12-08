@@ -1,0 +1,22 @@
+services:
+  pdfit:
+    build:
+      target: comicai
+    environment:
+      PDFIT_COMIC_PYTHON: /opt/comicai/bin/python
+      PDFIT_COMIC_MODEL_PATH: /models/flux2-klein-4b
+      PDFIT_COMIC_GPU: ${PDFIT_COMIC_GPU:-0}
+    volumes:
+      - type: bind
+        source: ${PDFIT_COMIC_MODEL_PATH:?Set PDFIT_COMIC_MODEL_PATH to a local Diffusers checkpoint}
+        target: /models/flux2-klein-4b
+        read_only: true
+        bind:
+          create_host_path: false
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${PDFIT_COMIC_GPU:-0}"]
+              capabilities: [gpu]

@@ -5,6 +5,10 @@ import ts from 'typescript';
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const sourceRoot = path.join(packageRoot, 'src');
 const protocolRoot = 'src/common/protocol/';
+const comicProtocolRoot = '../../node_modules/@comicai/core/';
+const comicProtocolModules = ['plot', 'story'];
+const comicProtocolSources = comicProtocolModules.map(name => comicProtocolRoot + 'src/' + name + '.ts');
+const comicProtocolDeclarations = comicProtocolModules.map(name => comicProtocolRoot + 'dist/' + name + '.d.ts');
 const browserLayers = new Set(['client', 'front']);
 const canonical = ts.sys.useCaseSensitiveFileNames ? (file) => file : (file) => file.toLowerCase();
 
@@ -61,7 +65,11 @@ function isLegacyJournalType(importer, target, node) {
 }
 
 function violatesBoundary(importer, target, node) {
-  if (importer.startsWith(protocolRoot)) return !target?.startsWith(protocolRoot);
+  if (comicProtocolSources.includes(importer)) return !comicProtocolSources.includes(target);
+  if (importer.startsWith(protocolRoot)) {
+    return !target?.startsWith(protocolRoot)
+      && !(importer.startsWith(protocolRoot + 'study-comic/') && comicProtocolDeclarations.includes(target));
+  }
   const from = layer(importer);
   const to = layer(target);
   if (from === 'shared' && (to === 'server' || browserLayers.has(to))) {
@@ -73,12 +81,13 @@ function violatesBoundary(importer, target, node) {
 const resolveServer = resolverFor('tsconfig.json');
 const resolveFront = resolverFor('tsconfig.front.json');
 const files = ts.sys.readDirectory(sourceRoot, ['.ts', '.tsx', '.mts', '.cts'], undefined, ['**/*']).sort();
+files.push(...comicProtocolSources.map(file => path.resolve(packageRoot, file)));
 const violations = [];
 
 for (const file of files) {
   const importer = relativePath(file);
   const from = layer(importer);
-  if (!browserLayers.has(from) && from !== 'server' && from !== 'shared' && !importer.startsWith(protocolRoot)) {
+  if (!browserLayers.has(from) && from !== 'server' && from !== 'shared' && !importer.startsWith(protocolRoot) && !comicProtocolSources.includes(importer)) {
     continue;
   }
 

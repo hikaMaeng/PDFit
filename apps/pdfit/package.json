@@ -9,10 +9,11 @@
     "build:front": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "build": "npm run build:front && npm run build:server && node ../../scripts/sync-shared-runtime.mjs apps/pdfit",
-    "deploy": "npm run build && docker compose -f ../../docker-compose.yml --profile standalone rm -sf pdfit && docker compose -f ../../docker-compose.yml --profile standalone up -d --build --force-recreate pdfit"
+    "deploy": "npm --prefix ../.. run deploy:standalone"
   },
   "dependencies": {
     "@pdfit/pdfit": "*",
+    "@comicai/core": "file:../../vendor/comicai/comicai-core-0.1.0.tgz",
     "@emotion/react": "11.13.0",
     "@emotion/styled": "11.13.0",
     "@mui/icons-material": "5.16.0",

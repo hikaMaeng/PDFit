@@ -6,7 +6,7 @@ import { MAX_COMIC_PANELS, parseComicBalloonRects, parseComicStoryboard, STUDY_C
   type ComicBook, type ComicEditorSnapshot, type ComicLettering, type ComicPanel } from '../../common/protocol/study-comic/index.js';
 import { clearBalloonInk, type LetteredArt } from './balloons.js';
 import type { StudyEducationStore } from './educationStore.js';
-import { comicCast } from './generate.js';
+import { comicCast } from '@comicai/core/storyboard';
 import { MANUAL_COMIC_SOURCE, SAVED_COMIC_DRAFT_VERSION, type ManualComicPage } from './jobs.js';
 import { ComicFailure, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';

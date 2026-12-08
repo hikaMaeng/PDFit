@@ -1,6 +1,0 @@
-accelerate==1.15.0
-aiohttp>=3.12,<4
-diffusers==0.41.0
-pillow==12.3.0
-safetensors==0.8.0
-transformers==5.20.2

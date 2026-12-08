@@ -1,5 +1,6 @@
 import { cpSync, existsSync, mkdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const [, , appDirArg] = process.argv;
@@ -36,5 +37,14 @@ if (existsSync(runtimeDist)) {
 }
 cpSync(sourceDist, runtimeDist, { recursive: true });
 cpSync(sourcePackageJson, path.join(runtimePackageDir, 'package.json'), { force: true });
+
+// The tarball is a file dependency in the workspace. Deploy real files so a
+// container or an extracted release never depends on the checkout's install.
+const fromShared = createRequire(sourcePackageJson);
+const comicai = path.resolve(path.dirname(fromShared.resolve('@comicai/core/story')), '..');
+const compiledComicai = path.join(appDir, 'dist/node_modules/@comicai/core');
+mkdirSync(compiledComicai, { recursive: true });
+cpSync(path.join(comicai, 'dist'), path.join(compiledComicai, 'dist'), { recursive: true });
+cpSync(path.join(comicai, 'package.json'), path.join(compiledComicai, 'package.json'), { force: true });
 
 console.log(`Synced shared runtime into ${path.relative(root, runtimePackageDir)}`);

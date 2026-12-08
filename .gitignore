@@ -29,5 +29,4 @@ test/
 # Local release staging and Python bytecode
 /release/
 /release-bundles/
-/apps/pdfit/docker/comic-illustrator/model/
 __pycache__/

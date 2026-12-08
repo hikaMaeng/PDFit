@@ -1,21 +1,14 @@
 import { createHash } from 'node:crypto';
 import { isUntrustedTextLayer } from '../../common/ocr/textLayerQuality.js';
-import { comicSection, type ComicBook, type ComicError, type ComicSection } from '../../common/protocol/study-comic/index.js';
+import { comicSection, type ComicBook, type ComicSection } from '../../common/protocol/study-comic/index.js';
 import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 
-export class ComicFailure extends Error {
-  constructor(readonly code: ComicError, cause?: unknown) { super(code, { cause }); }
-}
+import { ComicFailure, type ComicSourcePage, type ComicSourceContext } from '@comicai/core/story';
+export { ComicFailure, type ComicSourcePage, type ComicSourceContext } from '@comicai/core/story';
 
 export type ReadOutline = (folder: string, filename: string) => Promise<BookOutlineEntry[] | null>;
-export type ComicSourcePage = { page: number; text: string; revision?: string };
-export type ComicSourceContext = {
-  pages: ComicSourcePage[];
-  outline: Array<{ title: string; page: number | null; depth: number }>;
-  preface: Array<{ title: string; pages: ComicSourcePage[] }>;
-};
 const PREFACE_TITLE = /^(?:옮긴이\s*머릿?말|머릿?말|들어가며|들어가는\s*말|서문|서언|저자\s*서문|책을\s*펴내며|한국의\s*독자들에게|preface|foreword|introduction|prologue|はじめに|まえがき)(?:$|\s|[.:：])/iu;
 
 export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, readOutline: ReadOutline) {
