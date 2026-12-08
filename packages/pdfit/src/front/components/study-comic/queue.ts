@@ -9,6 +9,7 @@ export class StudyComicQueue extends Emitter {
   readonly tasks = new Map<string, ComicTask>();
   readonly pending = new Set<string>();
   readonly errors = new Map<string, 'cancel' | 'retry'>();
+  #reviewJob?: string;
   #jobs = new Set<string>();
   #refresh?: () => void;
   #version = 0;
@@ -20,7 +21,13 @@ export class StudyComicQueue extends Emitter {
     this.emit();
   }
 
+  review(job: ComicJob) {
+    this.#reviewJob = job.id;
+    this.admit(job);
+  }
+
   close = () => {
+    this.#reviewJob = undefined;
     this.open = false;
     this.emit();
   };
@@ -41,6 +48,7 @@ export class StudyComicQueue extends Emitter {
           const query = new URLSearchParams();
           const ids = tracked.slice(start, start + 100);
           if (ids.length) query.set('ids', ids.join(','));
+          if (this.#reviewJob && ids.includes(this.#reviewJob)) query.set('review', this.#reviewJob);
           if (start === 0) query.set('active', '1');
           chunks.push(fetch(`${url}?${query}`, { signal: controller.signal }).then(async (response) => {
             if (!response.ok) throw new Error();

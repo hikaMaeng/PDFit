@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { COMIC_LLM_STAGES, type ComicBook, type ComicError, type ComicJob, type ComicLlmStage, type ComicSection,
   type ComicRejectedArt, type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings } from '../../common/protocol/study-comic/index.js';
-import { validateComicStage, type StageArtifacts } from './pipeline.js';
+import { displayArtifacts, validateComicStage, type StageArtifacts } from './pipeline.js';
 import type { ArtCandidate } from './artReview.js';
 import type { LetteredArt } from './balloons.js';
 import { ComicFailure } from './source.js';
@@ -250,15 +250,15 @@ export function createStudyComicJobs(db: Pool, save: Save) {
       return rows;
     },
 
-    async tasks(ids: string[], includeActive = false, includeCheckpoints = false) {
+    async tasks(ids: string[], includeActive = false, includeCheckpoints: boolean | string = false) {
       const { rows } = await db.query<ComicTask>(`SELECT t.id, t.job_id AS "jobId", j.filename AS "bookTitle", j.section,
         t.stage, t.page, t.status, t.error, t.art_review->'review'->>'observation' AS "artObservation",
         t.status IN ('failed','cancelled','pending') AND NOT EXISTS (
           SELECT 1 FROM study_comic_jobs newer WHERE newer.folder=j.folder AND newer.filename=j.filename
             AND newer.section_key=j.section_key AND (newer.created_at,newer.queue_order)>(j.created_at,j.queue_order)) AS "canRetry"
         FROM study_comic_jobs j JOIN study_comic_tasks t ON t.job_id=j.id
-        WHERE (j.id=ANY($1::uuid[]) OR ($2 AND j.${active})) AND ($3 OR (NOT t.checkpoint AND t.status<>'pending'))
-        ORDER BY t.queue_order`, [ids, includeActive, includeCheckpoints]);
+        WHERE (j.id=ANY($1::uuid[]) OR ($2 AND j.${active})) AND ($3 OR (j.id=$4 AND t.status='done') OR (NOT t.checkpoint AND t.status<>'pending'))
+        ORDER BY t.queue_order`, [ids, includeActive, includeCheckpoints === true, typeof includeCheckpoints === 'string' ? includeCheckpoints : null]);
       return rows;
     },
 
@@ -466,6 +466,32 @@ export function createStudyComicJobs(db: Pool, save: Save) {
         await refresh(client, id);
         return (await readJob(client, id))!;
       });
+    },
+
+    async taskResult(id: string) {
+      const { rows } = await db.query<{ stage: ComicTaskStage; output: unknown; panel: ComicStoryboard['panels'][number] | null;
+        characters: ComicStoryboard['characters'] | null; composed: boolean }>(`SELECT t.stage,t.output,t.composed,
+        draft.output->'panels'->(t.page-1) AS panel, draft.output->'characters' AS characters
+        FROM study_comic_tasks t LEFT JOIN study_comic_tasks draft ON t.stage='lettering'
+          AND draft.job_id=t.job_id AND draft.stage='storyboard' AND draft.page=0 AND draft.status='done'
+        WHERE t.id=$1 AND t.status='done'`, [id]);
+      const row = rows[0];
+      if (!row || row.stage === 'image') return null;
+      if (row.stage === 'lettering') {
+        if (!row.panel) return null;
+        return { stage: row.stage, panel: { ...row.panel, balloons: row.output ?? undefined, composedLettering: row.composed },
+          characters: row.characters ?? [] };
+      }
+      const value = displayArtifacts({ [row.stage]: row.output })[row.stage];
+      return value == null ? null : { stage: row.stage, value };
+    },
+
+    async taskArt(id: string) {
+      const { rows } = await db.query<{ image: Buffer | null }>(`SELECT coalesce(t.image, original.image) AS image
+        FROM study_comic_tasks t LEFT JOIN study_comic_tasks original ON t.stage='lettering'
+          AND original.job_id=t.job_id AND original.stage='image' AND original.page=t.page AND original.status='done'
+        WHERE t.id=$1 AND t.stage IN ('image','lettering') AND t.status='done'`, [id]);
+      return rows[0]?.image ?? null;
     },
 
     async taskBook(id: string) {

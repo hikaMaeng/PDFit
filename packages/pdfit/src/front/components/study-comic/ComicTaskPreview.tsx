@@ -1,0 +1,97 @@
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Alert, Box, Dialog, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
+import { STUDY_COMIC_PATH, type ComicPanel, type ComicStoryboard, type ComicTask } from '../../../common/protocol/study-comic/index.js';
+import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { ComicPanelArt } from './ComicPanelArt.js';
+import { ComicPlotFigure } from './ComicPlotFigure.js';
+import { comicKeys as k } from './resource.js';
+
+type Scene = { action: string; page: number; dialogue: ComicPanel['dialogue'] };
+type Result =
+  | { stage: 'summary'; value: { position: string; items: { text: string; page: number }[] } }
+  | { stage: 'objectives'; value: { items: { goal: string; misconception: string; check: string; page: number }[] } }
+  | { stage: 'scenario'; value: { scenes: Scene[] } }
+  | { stage: 'visuals'; value: { items: { kind: 'diagram' | 'reference'; scene: number; brief: string; page: number }[] } }
+  | { stage: 'storyboard'; value: ComicStoryboard }
+  | { stage: 'lettering'; panel: ComicPanel; characters: ComicStoryboard['characters'] };
+
+function ResultBody({ result, art }: { result: Result; art: string }) {
+  const { t } = usePdfitI18n();
+  const item = (index: number, page: number, content: ReactNode) => <Box key={index} sx={{ py: 1,
+    '& + &': { borderTop: 1, borderColor: 'divider' } }}>
+    {content}
+    <Typography variant="caption" color="text.secondary">{t(k.source)} · {page}</Typography>
+  </Box>;
+  const lines = (dialogue: ComicPanel['dialogue'], cast: ComicStoryboard['characters'] = []) =>
+    dialogue.map(({ speaker, text }, i) => <Typography key={i} variant="body2" dir="auto">
+      <b>{speaker === 'narrator' ? t(k.narrator) : cast.find(c => c.id === speaker)?.name ?? speaker}</b> · {text}
+    </Typography>);
+  switch (result.stage) {
+    case 'summary': return <><Typography>{result.value.position}</Typography>
+      {result.value.items.map((v, i) => item(i, v.page, <Typography variant="body2">{v.text}</Typography>))}</>;
+    case 'objectives': return <>{result.value.items.map((v, i) => item(i, v.page, <>
+      <Typography variant="subtitle2">{v.goal}</Typography>
+      <Typography variant="body2"><b>{t(k.misconception)}</b> · {v.misconception}</Typography>
+      <Typography variant="body2"><b>{t(k.check)}</b> · {v.check}</Typography>
+    </>))}</>;
+    case 'scenario': return <>{result.value.scenes.map((v, i) => item(i, v.page, <>
+      <Typography variant="subtitle2">{v.action}</Typography>{lines(v.dialogue)}
+    </>))}</>;
+    case 'visuals': return result.value.items.length ? <>{result.value.items.map((v, i) => item(i, v.page, <>
+      <Typography variant="subtitle2">{t(k.sceneNumber)} {v.scene} · {t(k[v.kind])}</Typography>
+      <Typography variant="body2">{v.brief}</Typography>
+    </>))}</> : <Typography variant="body2">{t(k.noVisuals)}</Typography>;
+    case 'storyboard': return <><Typography variant="subtitle1">{result.value.title}</Typography>
+      {result.value.panels.map((v, i) => item(i, v.page, <>
+        <Typography variant="subtitle2">{t(k.panel, { number: i + 1 })}</Typography>
+        <Typography variant="body2">{v.scene}</Typography><Typography variant="body2">{v.lesson}</Typography>
+        {lines(v.dialogue, result.value.characters)}
+        {v.figureLabels?.map((label, j) => <Typography key={j} variant="body2">{label}</Typography>)}
+        {v.plot && <ComicPlotFigure value={v.plot} page={v.page} />}
+      </>))}</>;
+    case 'lettering': return <ComicPanelArt src={art} eager panel={result.panel} cast={result.characters} />;
+  }
+}
+
+export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; stage: string; onClose: () => void }) {
+  const { t } = usePdfitI18n();
+  const titleId = useId();
+  const [result, setResult] = useState<Result | null>(null);
+  const [failed, setFailed] = useState(false);
+  const url = `${STUDY_COMIC_PATH}/tasks/${task.id}`;
+  useEffect(() => {
+    if (task.stage === 'image') return;
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch(`${url}/result`, { signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const data: Result = await response.json();
+        if (data.stage !== task.stage) throw new Error();
+        if (!controller.signal.aborted) setResult(data);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [url, task.stage]);
+  return <Dialog open onClose={onClose} aria-labelledby={titleId} maxWidth="xs" fullWidth
+    container={document.fullscreenElement ?? undefined} PaperProps={{ sx: { maxHeight: 'min(72dvh, 560px)', borderRadius: 2 } }}>
+    <DialogTitle id={titleId} sx={{ px: 2, py: 1 }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+        <Box component="span" sx={{ typography: 'subtitle1', fontWeight: 700 }}>{stage}</Box>
+        <ViewerPopupCloseButton onClose={onClose} />
+      </Stack>
+      <Typography component="span" variant="caption" color="text.secondary">{task.bookTitle} · {task.section.title}</Typography>
+    </DialogTitle>
+    <DialogContent dividers sx={{ px: 2, py: 1.5, overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}
+      onErrorCapture={() => setFailed(true)}>
+      {failed ? <Alert severity="info">{t(k.resultUnavailable)}</Alert> : task.stage === 'image'
+        ? <Box component="img" src={`${url}/art`} alt={stage} sx={{ width: '100%', height: 'auto', display: 'block' }} />
+        : result ? <ResultBody result={result} art={`${url}/art`} />
+        : <Typography role="status" variant="body2">{t(k.loading)}</Typography>}
+    </DialogContent>
+  </Dialog>;
+}

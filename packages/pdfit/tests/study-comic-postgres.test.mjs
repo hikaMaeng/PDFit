@@ -273,6 +273,8 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     await waitFor(summaryStarted.promise);
     const [summary] = await tasks(first);
     assert.deepEqual((await tasks(first)).map(({ stage, status }) => [stage, status]), [['summary', 'running']]);
+    const taskPreview = (task, part = 'result') => fetch(`${url}/tasks/${task.id}/${part}`);
+    assert.equal((await taskPreview(summary)).status, 404);
     assert.equal(scripts[0].outline.length, 2);
     assert.equal(scripts[0].preface[0].title, 'Preface');
     const independent = await accepted(requestJob(1));
@@ -300,6 +302,12 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     await waitFor(parallelImages.promise);
     const initial = await tasks(first);
     assert.deepEqual(initial.slice(0, 5).map(({ stage, status }) => [stage, status]), stages.map((stage) => [stage, 'done']));
+    const visible = (await pipeline()).artifacts;
+    for (const task of initial.filter(task => stages.includes(task.stage))) {
+      const result = await (await taskPreview(task)).json();
+      assert.deepEqual(result, { stage: task.stage, value: visible[task.stage] });
+    }
+    assert.equal(visible.summary.pages, undefined);
     const queuedImages = initial.filter(({ stage }) => stage === 'image');
     assert.deepEqual(queuedImages.map(({ status }) => status), ['running', 'running', 'queued']);
     assert.equal(initial.some(({ stage }) => stage === 'lettering'), false);
@@ -317,6 +325,16 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     assert.deepEqual(scripts.map(({ stage }) => stage), generationStages);
     assert.equal(copyedits.length, 1);
     assert.equal(copyedits[0].panels.length, 3);
+
+    assert.equal((await taskPreview(imageState[0], 'art')).status, 404);
+    const imageResponse = await taskPreview(imageState[1], 'art');
+    assert.equal(imageResponse.headers.get('content-type'), 'image/png');
+    assert.ok((await imageResponse.arrayBuffer()).byteLength);
+    const lettered = (await tasks(first)).find(task => task.stage === 'lettering' && task.page === 2);
+    const placed = await (await taskPreview(lettered)).json();
+    assert.equal(placed.panel.dialogue[0].text, 'A line.');
+    assert.equal(placed.panel.balloons.length, 1);
+    assert.equal((await taskPreview(lettered, 'art')).status, 200);
 
     await accepted(post(`${url}/tasks/${imageState[2].id}/retry`));
     await terminal(first, 'cancelled');
@@ -349,6 +367,11 @@ it('persists each checkpoint, resumes a cancelled page and redoes only downstrea
     assert.deepEqual((await saved()).record.published.panels[0].balloons, published.record.published.panels[0].balloons);
     assert.match(images[5].prompt, /new framing/);
     assert.equal(scripts.length, generationStages.length);
+    assert.equal((await taskPreview(imageState[1], 'art')).status, 404);
+    assert.equal((await taskPreview(lettered, 'art')).status, 404);
+    assert.deepEqual((await (await taskPreview(summary)).json()).value, visible.summary);
+    const reviewTasks = await (await fetch(`${url}/tasks?ids=${pageRedo.id}&review=${pageRedo.id}`)).json();
+    assert.ok(reviewTasks.some(task => task.stage === 'summary' && task.status === 'done'));
     const previous = await pipeline();
     assert.equal(previous.artifacts.summary.pages, undefined);
     assert.equal(previous.artifacts.summary.position, 'Book context');

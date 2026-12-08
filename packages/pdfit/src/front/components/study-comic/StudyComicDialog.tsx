@@ -4,6 +4,7 @@ import { parseComicBalloonRects, parseComicStoryboard, type ComicPanel } from '.
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { StoryboardEditor } from './StoryboardEditor.js';
 import { ComicPanelArt } from './ComicPanelArt.js';
+import { studyComicQueue } from './queue.js';
 import { PipelineEditor } from './PipelineEditor.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k, studyComicErrorKeys } from './resource.js';
@@ -42,7 +43,8 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
   const busy = processing || Boolean(progress);
   const valid = editor && parseComicStoryboard(editor, section, editor.characters, true);
   const dialogTitle = placement ? t(k.letteringPage, { page: placement.page }) : editor ? t(k.storyboard) : published?.title ?? t(k.open);
-  const resumable = status?.job?.resumable;
+  const job = status?.job;
+  const resumable = job?.resumable;
 
   return <StudyComicPopup kind="study-comic" bookKey={bookKey} title={dialogTitle} onClose={model.close}
     subtitle={`${section.title} · ${t(k.range, { first: section.first, last: section.last })}`}>
@@ -88,6 +90,7 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
         <Button variant="contained" disabled={editorSaving || !parseComicBalloonRects(placement.balloons, placement.panel.dialogue.length)}
           onClick={() => void model.savePlacement()}>{t('save')}</Button>
       </> : model.stagesOpen ? <>
+        {job && <Button onClick={() => studyComicQueue.review(job)}>{t(k.queue)}</Button>}
         <Button onClick={() => void model.edit()} disabled={editorLoading}>{t(k.storyboard)}</Button>
         <Button onClick={model.toggleStages}>{t(k.back)}</Button>
         {resumable && !model.stageEditor && <Button disabled={busy} onClick={() => void model.run('resume')}>{t(k.resume)}</Button>}

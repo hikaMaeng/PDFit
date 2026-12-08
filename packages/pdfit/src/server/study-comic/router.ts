@@ -53,14 +53,31 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   });
 
   router.get(['/jobs', '/tasks'], async (req, res, next) => {
-    const { ids: raw, active } = req.query;
+    const { ids: raw, active, review } = req.query;
     const ids = typeof raw === 'string' ? raw.split(',') : [];
-    if ((raw !== undefined && typeof raw !== 'string') || ids.length > 100 || !ids.every((id) => STUDY_ID.test(id))) {
+    if ((raw !== undefined && typeof raw !== 'string') || (review !== undefined && (typeof review !== 'string' || !ids.includes(review)))
+        || ids.length > 100 || !ids.every((id) => STUDY_ID.test(id))) {
       res.sendStatus(400); return;
     }
     try {
-      const result = req.path === '/tasks' ? await store.jobs.tasks(ids, active === '1') : await store.jobs.list(ids, active === '1');
+      const result = req.path === '/tasks' ? await store.jobs.tasks(ids, active === '1', typeof review === 'string' ? review : false) : await store.jobs.list(ids, active === '1');
       res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.get(['/tasks/:id/result', '/tasks/:id/art'], async (req, res, next) => {
+    const { id } = req.params;
+    if (!STUDY_ID.test(id)) { res.sendStatus(400); return; }
+    try {
+      if (req.path.endsWith('/art')) {
+        const image = await store.jobs.taskArt(id);
+        if (!image) { res.sendStatus(404); return; }
+        res.type('png').set('X-Content-Type-Options', 'nosniff').send(image);
+      } else {
+        const result = await store.jobs.taskResult(id);
+        if (!result) { res.sendStatus(404); return; }
+        res.json(result);
+      }
     } catch (error) { next(error); }
   });
 

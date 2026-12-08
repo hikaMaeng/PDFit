@@ -1,12 +1,16 @@
-import { useEffect, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Alert, Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
 import type { ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { studyComicQueue as queue } from './queue.js';
 import { comicKeys as k, comicStageKeys, comicTaskStatusKeys, studyComicErrorKeys } from './resource.js';
 import { StudyComicPopup } from './StudyComicPopup.js';
 
-function QueueRow({ task }: { task: ComicTask }) {
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import { ComicTaskPreview } from './ComicTaskPreview.js';
+
+type Selection = { task: ComicTask; stage: string };
+function QueueRow({ task, preview }: { task: ComicTask; preview: (selection: Selection) => void }) {
   const { t } = usePdfitI18n();
   const { title, first, last } = task.section;
   const stage = task.stage === 'image' ? t(k.imagePage, { page: task.page })
@@ -15,12 +19,18 @@ function QueueRow({ task }: { task: ComicTask }) {
   const error = queue.errors.get(task.id);
   const running = task.status === 'queued' || task.status === 'running';
   return <Stack component="li" data-comic-task-stage={task.stage} data-comic-task-state={task.status}
-    spacing={0.5} sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: 'divider' }}>
+    spacing={0.5} sx={{ position: 'relative', px: 1.5, py: 1, borderBottom: 1, borderColor: 'divider' }}>
     <Stack direction="row" alignItems="center" gap={1}>
-      <Box sx={{ flex: 1, overflowWrap: 'anywhere' }}>
+      <Box sx={{ flex: 1, paddingInlineEnd: task.status === 'done' ? 3 : 0, overflowWrap: 'anywhere' }}>
         <Typography component="h3" variant="subtitle2">{title}</Typography>
         <Typography variant="caption" color="text.secondary">{task.bookTitle} · {t(k.range, { first, last })}</Typography>
       </Box>
+      {task.status === 'done' && <ButtonBase aria-haspopup="dialog" aria-label={t(k.previewTask, { stage: label })}
+        onClick={() => preview({ task, stage })} sx={{ position: 'absolute', inset: 0, width: '100%',
+          justifyContent: 'flex-end', px: 1, color: 'text.secondary', '&:hover': { bgcolor: 'action.hover' },
+          '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } }}>
+        <ChevronRightIcon fontSize="small" />
+      </ButtonBase>}
       {running && <Button size="small" color="error" onClick={() => void queue.change(task, 'cancel')}
         aria-label={t(k.queueCancel, { title: label })} disabled={queue.pending.has(task.id)}>{t('cancel')}</Button>}
       {task.canRetry && <Button size="small" onClick={() => void queue.change(task, 'retry')}
@@ -36,22 +46,25 @@ function QueueRow({ task }: { task: ComicTask }) {
 
 export function StudyComicQueuePopup() {
   const { t } = usePdfitI18n();
+  const [selected, select] = useState<Selection | null>(null);
   useSyncExternalStore(queue.subscribe, queue.getVersion, queue.getVersion);
   useEffect(() => { if (queue.open) return queue.watch(); }, [queue.open]);
   if (!queue.open) return null;
   const tasks = [...queue.tasks.values()];
 
-  return <StudyComicPopup kind="study-comic-queue" bookKey="all" title={t(k.queue)} onClose={queue.close}>
+  return <><StudyComicPopup kind="study-comic-queue" bookKey="all" title={t(k.queue)} onClose={() => { select(null); queue.close(); }}>
     <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pb: 3 }}>
       {[false, true].map((images) => {
         const title = t(images ? k.queueImages : k.queueScript);
         return <Box key={String(images)} component="section" aria-label={title}>
           <Typography component="h2" variant="subtitle2" sx={{ px: 1.5, py: 1, bgcolor: 'action.hover' }}>{title}</Typography>
           <Stack component="ul" aria-label={title} sx={{ listStyle: 'none', p: 0, m: 0 }}>
-            {tasks.filter((task) => (task.stage === 'image') === images).map((task) => <QueueRow key={task.id} task={task} />)}
+            {tasks.filter((task) => (task.stage === 'image') === images).map((task) => <QueueRow key={task.id} task={task} preview={select} />)}
           </Stack>
         </Box>;
       })}
     </Box>
-  </StudyComicPopup>;
+  </StudyComicPopup>
+    {selected && <ComicTaskPreview key={selected.task.id} {...selected} onClose={() => select(null)} />}
+  </>;
 }
