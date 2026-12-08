@@ -1,5 +1,5 @@
 import type { BookOutlineEntry } from '../outlines/index.js';
-import type { ComicBalloon, ComicSection, ComicStoryboard, ComicError, ComicLlmStage, EducationCharacterInput } from '@comicai/core/story';
+import type { ComicBalloon, ComicScript, ComicSection, ComicStoryboard, ComicError, ComicLlmStage, EducationCharacterInput } from '@comicai/core/story';
 export type { ComicBalloon, ComicCharacter, ComicError, ComicLlmStage, ComicPanel, ComicScript, ComicSection, ComicStoryboard, EducationCharacter, EducationCharacterInput, EducationSettings } from '@comicai/core/story';
 export { MIN_COMIC_PANELS, MAX_COMIC_PANELS, COMIC_LLM_STAGES, parseComicStoryboard, parseComicBalloonRects, comicFigureLabels, comicSceneWithoutLiteralText } from '@comicai/core/story';
 
