@@ -1,0 +1,103 @@
+import { STUDY_ID, type ComicLlmStage } from '../../common/protocol/study-comic/index.js';
+import { ComicFailure } from './source.js';
+
+export type ComicAiStage = ComicLlmStage | 'art' | 'review' | 'lettering';
+export type ComicAiRetry = { from?: ComicAiStage; panel?: number; previous?: Partial<Record<ComicLlmStage, unknown>> };
+export type ComicAiJob = {
+  id: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  stage: ComicAiStage | null;
+  artifacts: Partial<Record<ComicAiStage, unknown>>;
+  error: { code: string } | null;
+};
+
+const maxJson = 16 * 1024 * 1024;
+const maxPng = 8 * 1024 * 1024;
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
+
+async function readBody(response: Response, limit: number) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new ComicFailure('comicaiConnection');
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return Buffer.concat(chunks, bytes);
+      bytes += value.length;
+      if (bytes > limit) throw new ComicFailure('comicaiConnection');
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+export function comicAiClient(url: string, token: string | undefined, request: typeof fetch = fetch) {
+  async function send(path: string, body?: object, contentType = 'application/json', idempotencyKey?: string) {
+    try {
+      const encoded = body && JSON.stringify(body);
+      if (encoded && Buffer.byteLength(encoded) > 32 * 1024 * 1024) throw new ComicFailure('length');
+      const response = await request(url + '/v1/jobs' + path, {
+        method: body ? 'POST' : 'GET',
+        headers: {
+          Accept: contentType,
+          ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+          ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: encoded,
+        signal: AbortSignal.timeout(20_000), redirect: 'error',
+      });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new ComicFailure(response.status === 409 ? 'busy' : 'comicaiConnection');
+      }
+      return response;
+    } catch (error) {
+      if (error instanceof ComicFailure) throw error;
+      throw new ComicFailure('comicaiConnection', error);
+    }
+  }
+
+  async function readJson(path: string, body?: object, idempotencyKey?: string): Promise<unknown> {
+    try {
+      return JSON.parse((await readBody(await send(path, body, 'application/json', idempotencyKey), maxJson)).toString('utf8'));
+    } catch (error) {
+      if (error instanceof ComicFailure) throw error;
+      throw new ComicFailure('comicaiConnection', error);
+    }
+  }
+
+  async function submit(path: string, body: object, key?: string): Promise<string> {
+    const result = await readJson(path, body, key) as { id?: unknown } | null;
+    if (typeof result?.id !== 'string' || !STUDY_ID.test(result.id)) throw new ComicFailure('comicaiConnection');
+    return result.id;
+  }
+
+  const readJob = async (id: string, path = '', body?: object): Promise<ComicAiJob> => {
+    const result = await readJson('/' + id + path, body) as Partial<ComicAiJob> | null;
+    if (result?.id !== id || !['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(result.status ?? '') ||
+      !result.artifacts || typeof result.artifacts !== 'object' || Array.isArray(result.artifacts)) throw new ComicFailure('comicaiConnection');
+    return result as ComicAiJob;
+  };
+
+  return {
+    start: (body: object, key: string) => submit('', body, key),
+    retry: (id: string, body: ComicAiRetry, key: string) => submit('/' + id + '/retry', body, key),
+    cancel: (id: string) => readJob(id, '/cancel', {}),
+    job: (id: string) => readJob(id),
+    async png(id: string, panel: number, variant?: 'art'): Promise<Buffer> {
+      try {
+        const path = '/' + id + '/images/' + panel + (variant === 'art' ? '?variant=art' : '');
+        const image = await readBody(await send(path, undefined, 'image/png'), maxPng);
+        if (!image.subarray(0, pngSignature.length).equals(pngSignature)) throw new ComicFailure('image');
+        return image;
+      } catch (error) {
+        if (error instanceof ComicFailure) throw error;
+        throw new ComicFailure('comicaiConnection', error);
+      }
+    },
+  };
+}

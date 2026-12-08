@@ -1,6 +1,6 @@
 FROM node:22-bookworm-slim AS node-runtime
 
-FROM pgvector/pgvector:pg17 AS base
+FROM pgvector/pgvector:pg17
 
 RUN apt-get update && apt-get install -y \
     curl make g++ patch git \
@@ -34,23 +34,11 @@ RUN printf '#!/bin/sh\nexec node /usr/local/lib/node_modules/npm/bin/npm-cli.js 
     && printf '#!/bin/sh\nexec node /usr/local/lib/node_modules/npm/bin/npx-cli.js "$@"\n' > /usr/local/bin/npx \
     && chmod +x /usr/local/bin/npm /usr/local/bin/npx
 
-FROM base AS comicai-python
-RUN apt-get update && apt-get install -y --no-install-recommends python3-venv libgomp1 \
-    && rm -rf /var/lib/apt/lists/* \
-    && python3 -m venv /opt/comicai \
-    && /opt/comicai/bin/pip install --no-cache-dir --upgrade pip==25.3 && /opt/comicai/bin/pip install --no-cache-dir torch==2.11.0+cu128 --extra-index-url https://download.pytorch.org/whl/cu128
-COPY docker/comicai/comicai-0.1.0-py3-none-any.whl /tmp/
-RUN /opt/comicai/bin/pip install --no-cache-dir /tmp/comicai-0.1.0-py3-none-any.whl \
-    && /opt/comicai/bin/pip check
-
-FROM base AS standalone
 WORKDIR /app
 COPY docker/package.json ./package.json
 RUN npm install --omit=dev --no-fund --no-audit
 
 COPY dist/ ./dist/
-COPY docker/study-poses/ /app/study-poses/
-RUN node /app/study-poses/verify.mjs
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
@@ -76,12 +64,3 @@ EXPOSE 15201
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:15201/health').then((response) => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
 
 ENTRYPOINT ["/entrypoint.sh"]
-
-
-FROM standalone AS comicai
-RUN apt-get update && apt-get install -y --no-install-recommends python3 libgomp1 \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=comicai-python /opt/comicai /opt/comicai
-ENV HF_HUB_OFFLINE=1 HF_HOME=/tmp/huggingface PYTHONDONTWRITEBYTECODE=1
-
-FROM standalone AS default-runtime

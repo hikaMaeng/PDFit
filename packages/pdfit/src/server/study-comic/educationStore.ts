@@ -13,6 +13,7 @@ export function createStudyEducationStore(db: Pool) {
           CREATE TABLE IF NOT EXISTS study_education (
             singleton BOOLEAN PRIMARY KEY CHECK (singleton), background TEXT NOT NULL
           );
+          ALTER TABLE study_education ADD COLUMN IF NOT EXISTS comicai_url TEXT NOT NULL DEFAULT '';
           CREATE TABLE IF NOT EXISTS study_characters (
             id UUID PRIMARY KEY, position BIGSERIAL UNIQUE, name TEXT NOT NULL, persona TEXT NOT NULL,
             appearance TEXT NOT NULL, importance BIGINT NOT NULL
@@ -45,6 +46,13 @@ export function createStudyEducationStore(db: Pool) {
         ) ORDER BY c.importance DESC, c.position) FROM study_characters c), '[]') AS characters
         FROM study_education WHERE singleton`);
       return row;
+    },
+    async comicAiUrl(): Promise<string> {
+      const { rows } = await db.query<{ comicai_url: string }>('SELECT comicai_url FROM study_education WHERE singleton');
+      return rows[0]?.comicai_url ?? '';
+    },
+    async setComicAiUrl(url: string) {
+      await db.query('UPDATE study_education SET comicai_url = $1 WHERE singleton', [url]);
     },
     async setBackground(background: string) {
       await db.query('UPDATE study_education SET background = $1 WHERE singleton', [background]);

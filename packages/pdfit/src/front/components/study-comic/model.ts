@@ -6,7 +6,7 @@ import { Emitter } from '../../model/page-translation/Emitter.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
 import { studyComicQueue } from './queue.js';
 
-const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'busy', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
+const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'comicai', 'comicaiConnection', 'busy', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
 async function readError(response: Response): Promise<ComicError> {

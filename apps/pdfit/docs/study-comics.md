@@ -62,9 +62,9 @@ Free Docker 이미지의 `/app/study-poses`에 전신 365장과 상반신 125장
 
 ## 등록 사진으로 그리는 로컬 모델
 
-Free에서 로컬 작화를 쓰려면 루트 `.env`의 `PDFIT_COMIC_MODEL_PATH`에 `model_index.json`이 든 Diffusers 체크포인트의 절대 경로를 적는다. `PDFIT_COMIC_GPU`에는 NVIDIA 장치 번호나 GPU UUID를 넣는다. 기본값은 0이다. `npm run deploy:standalone`이 GPU 지원 이미지를 만들어 같은 PDFit 컨테이너 안에 ComicAI를 설치한다. PDFit이 Python 워커를 호출하고, 워커는 체크포인트를 처음 쓸 때 읽는다. 모델 경로가 비어 있으면 Free의 AI 서버 설정에서 작화 모델을 찾는다.
+Free의 **설정 → 교육 → ComicAI 서버 URL**에 ComicAI 서비스의 기본 주소를 저장한다. 주소를 지우면 새 만화 생성, 재작화, 재시도를 거부한다. 서재에서는 기존 발행본을 계속 표시한다.
 
-ComicAI의 각 단계는 원문, 모델 설정, 이전 단계 산출물과 필요한 이미지를 입력으로 받는다. PDFit은 책과 OCR 조회, 작업 대기열, 중간 산출물 저장, 편집본 발행을 맡는다. Node와 Python의 ComicAI 0.1.0 배포 파일은 각각 [Node 의존성](../../../vendor/comicai/)과 [PDFit 이미지 입력](../docker/comicai/)에 있다. 설치에 ComicAI 소스 체크아웃은 필요하지 않다. [단일 컨테이너 시험 계획](../tests/plans/comicai-20261208.md)
+ComicAI의 API 토큰을 Free의 배포 환경 변수 `PDFIT_COMICAI_API_TOKEN`에 넣는다. ComicAI가 있는 호스트에서 Docker Desktop으로 PDFit을 실행한다면 URL에 컨테이너에서 닿는 호스트 이름을 사용한다. PDFit은 선택한 절의 OCR·목차와 교육 설정·참조 사진을 지정한 서버로 보내고, 완료한 콘티와 컷을 서재에 저장한다. 모델과 작업 실행 설정은 ComicAI 대시보드에서 관리한다.
 
 그림을 검수하려면 이미지 인식 모델도 설정해야 한다. 모델은 실제 그림에서 콘티의 행동과 교구를 찾아본다. 시연에 쓸 물체가 없거나 요청한 동작을 알아볼 수 없으면 지적한 부분을 한 번 다시 그린다. 두 번째 그림도 통과하지 못하면 해당 컷을 실패로 표시한다. **단계별 재작업**에서 검수 의견을 읽고 컷의 장면을 고친다. 검수 도중 연결이 끊긴 경우 재시도에 이미 받은 그림을 사용한다.
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { copyeditAutomaticStoryboard } from '@comicai/core/copyedit';
+import { copyeditAutomaticStoryboard } from '../dist/server/study-comic/copyedit.js';
 import { generateComicStage, validateComicStage } from '../dist/server/study-comic/pipeline.js';
 
 const source = [{ page: 12, text: '복잡한 분포에서는 샘플링에 매우 오랜 시간이 걸린다.' },

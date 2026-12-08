@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@pdfit/pdfit": "*",
-    "@comicai/core": "file:../../vendor/comicai/comicai-core-0.1.0.tgz",
     "@emotion/react": "11.13.0",
     "@emotion/styled": "11.13.0",
     "@mui/icons-material": "5.16.0",

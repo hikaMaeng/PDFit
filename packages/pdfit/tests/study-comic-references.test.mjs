@@ -94,25 +94,3 @@ it('describes a real photo once for a text-only image model and passes the visib
     return Response.json({ data: [{ b64_json: png.toString('base64') }] });
   }, endpoint, panel, { characters }, 'seed', signal, [ref], descriptions);
 });
-
-it('draws with a local dependency without sending the prompt or reference over HTTP', async () => {
-  const references = [{ name: 'Miner', id: 'photo-0', png }];
-  const inputs = [];
-  const model = {
-    model: 'flux',
-    editModel: 'flux',
-    async draw(input, abort) {
-      assert.equal(abort.aborted, false);
-      inputs.push(input);
-      return png;
-    },
-  };
-  const source = { characters, background: 'The observatory' };
-  const image = await generateComicImage(assert.fail, model, panel, source, 'local-seed', signal, references);
-  await generateComicImage(assert.fail, model, panel, source, 'local-seed', signal, references);
-  assert.deepEqual(inputs[0], inputs[1]);
-  assert.deepEqual([inputs[0].width, inputs[0].height], [1536, 1024]);
-  assert.deepEqual(inputs[0].references, [png]);
-  assert.match(inputs[0].prompt, /The observatory/);
-  assert.deepEqual((await sharp(image).metadata()).format, 'png');
-});

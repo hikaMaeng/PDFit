@@ -3,25 +3,20 @@ import { parseTranslationBook } from '../../common/protocol/page-translation/ind
 import { COMIC_LLM_STAGES, MAX_COMIC_PANELS, parseComicStoryboard, STUDY_ID, type ComicBook, type ComicLlmStage,
   type ComicPipeline, type ComicProgress, type ComicRecord, type ComicOutlineStatus, type ComicSaved,
   type ComicStatus, type ComicTaskStage } from '../../common/protocol/study-comic/index.js';
-import type { BookBotModelConfig } from '../book-bot/types.js';
-import type { VisionOcrServer } from '../ocr/visionOcr.js';
 import { localStudyRequest } from './educationRouter.js';
 import type { StudyEducationStore } from './educationStore.js';
-import type { ComicImageModel } from './generate.js';
-import { MANUAL_COMIC_SOURCE, SAVED_COMIC_DRAFT_VERSION } from './jobs.js';
+import { MANUAL_COMIC_SOURCE } from './jobs.js';
 import { createManualComicRouter } from './manual.js';
 import { displayArtifacts } from './pipeline.js';
 import { plotEvidenceMatches } from '../../common/protocol/study-comic/plot.js';
-import { ComicFailure, type createComicSource } from './source.js';
+import { ComicFailure, comicErrorCode, comicJobActive, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
-import { comicErrorCode, comicJobActive, createStudyComicWorkers } from './workers.js';
+import { createComicAiJobs, parseComicAiTask, projectComicAiJob, projectComicAiTasks } from './comicAiJobs.js';
 
 export type StudyComicOptions = {
   store: StudyComicStore;
   education: StudyEducationStore;
-  resolveScriptModel: () => Promise<BookBotModelConfig | null>;
-  resolveImageModel: () => Promise<ComicImageModel | null>;
-  resolveVisionModel: () => Promise<VisionOcrServer | null>;
+  comicAiToken?: string;
   request?: typeof fetch;
 };
 
@@ -35,14 +30,21 @@ function parseBook(value: Record<string, unknown>): ComicBook | null {
 
 export function createStudyComicRouter(options: StudyComicOptions, source: ReturnType<typeof createComicSource>) {
   const { store, education } = options;
-  const workers = createStudyComicWorkers(options, source);
+  const comicai = createComicAiJobs(store, education, options.comicAiToken, options.request);
   const serialize = (stored: ComicRecord | null) => stored && {
     revision: stored.revision, imageRevision: stored.imageRevision, draft: stored.draft, published: stored.published,
   };
 
   const router = Router();
   router.use(localStudyRequest);
-  router.use('/editor', createManualComicRouter(store, education, source, parseBook, workers.cancel));
+  router.use('/editor', createManualComicRouter(store, education, source, parseBook, async (book, stopActive) => {
+    const latest = await comicai.latest(book);
+    if (!latest || !comicJobActive(latest)) return;
+    if (!stopActive) throw new ComicFailure('busy');
+    const url = await comicai.requireUrl();
+    const link = await comicai.target(latest.id, url);
+    if (link) await comicai.cancel(link, url);
+  }));
 
   router.get('/published', async (req, res, next) => {
     const book = parseTranslationBook(req.query);
@@ -60,15 +62,36 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       res.sendStatus(400); return;
     }
     try {
-      const result = req.path === '/tasks' ? await store.jobs.tasks(ids, active === '1', typeof review === 'string' ? review : false) : await store.jobs.list(ids, active === '1');
-      res.json(result);
+      const remote = await comicai.list(ids, active === '1');
+      if (req.path === '/tasks') {
+        const legacy = await store.jobs.tasks(ids, active === '1', typeof review === 'string' ? review : false);
+        res.json([...legacy, ...remote.flatMap(({ link, job }) => projectComicAiTasks(link, job)
+          .filter(task => task.status !== 'pending' || link.id === review))]);
+      } else {
+        res.json([...(await store.jobs.list(ids, active === '1')), ...remote.map(({ link, job }) => projectComicAiJob(link, job))]);
+      }
     } catch (error) { next(error); }
   });
 
   router.get(['/tasks/:id/result', '/tasks/:id/art'], async (req, res, next) => {
     const { id } = req.params;
-    if (!STUDY_ID.test(id)) { res.sendStatus(400); return; }
+    const task = parseComicAiTask(id);
+    if (!task && !STUDY_ID.test(id)) { res.sendStatus(400); return; }
     try {
+      if (task) {
+        const url = await comicai.requireUrl();
+        const link = await comicai.target(task.jobId, url);
+        if (!link) { res.sendStatus(404); return; }
+        if (req.path.endsWith('/art')) {
+          if (!task.page) { res.sendStatus(404); return; }
+          res.type('png').set('X-Content-Type-Options', 'nosniff').send(await comicai.art(link, url, task.stage, task.page));
+        } else {
+          const result = await comicai.result(link, url, task.stage, task.page);
+          if (result) res.json(result);
+          else res.sendStatus(404);
+        }
+        return;
+      }
       if (req.path.endsWith('/art')) {
         const image = await store.jobs.taskArt(id);
         if (!image) { res.sendStatus(404); return; }
@@ -83,11 +106,15 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
 
   router.delete(['/jobs/:id', '/tasks/:id'], async (req, res, next) => {
     const { id } = req.params;
-    if (!STUDY_ID.test(id)) { res.sendStatus(400); return; }
+    const task = parseComicAiTask(id);
+    if (!task && !STUDY_ID.test(id)) { res.sendStatus(400); return; }
     try {
+      const url = await education.comicAiUrl();
+      const link = url && await comicai.target(task?.jobId ?? id, url);
+      if (link) { res.json(await comicai.cancel(link, url)); return; }
+      if (task) { res.sendStatus(404); return; }
       const result = await store.jobs.cancel(id, req.path.startsWith('/jobs/'));
       if (!result) { res.sendStatus(409); return; }
-      workers.cancel(result.tasks);
       res.json(result.job);
     } catch (error) { next(error); }
   });
@@ -102,29 +129,27 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       }
       catch (error) {
         const code = comicErrorCode(error);
-        res.status(code === 'failed' ? 500 : code === 'outline' ? 422 : 409).json({ code });
+        res.status(code === 'failed' ? 500 : code === 'comicaiConnection' ? 502 : code === 'comicai' ? 503 : code === 'outline' ? 422 : 409).json({ code });
       }
     };
 
-  async function resumeJob(book: ComicBook, jobId: string, taskId?: string) {
-    if (await store.jobs.usesSavedDraft(jobId)) return store.jobs.resume(book, jobId, null, taskId);
-    const snapshot = await source.snapshot(book);
-    return source.commit(book, snapshot, () => store.jobs.resume(book, jobId, snapshot, taskId));
-  }
-
-  router.post('/tasks/:id/retry', handle(async (book, req, res) => {
-    const id = String(req.params.id);
-    const task = await store.jobs.taskBook(id);
-    if (!task) { res.sendStatus(404); return; }
-    const job = await resumeJob(book, task.jobId, id);
-    workers.wake(job);
-    res.status(202).json(job);
-  }, (req) => {
-    const id = String(req.params.id);
-    return STUDY_ID.test(id) ? store.jobs.taskBook(id) : null;
-  }));
+  router.post('/tasks/:id/retry', async (req, res, next) => {
+    try {
+      const url = await comicai.requireUrl();
+      const task = parseComicAiTask(req.params.id);
+      const link = task && await comicai.target(task.jobId, url);
+      if (!task || !link) { res.sendStatus(404); return; }
+      res.status(202).json(await comicai.retry(link, url, task.stage, task.page));
+    } catch (error) {
+      const code = comicErrorCode(error);
+      if (code === 'failed') next(error);
+      else res.status(code === 'comicai' ? 503 : code === 'comicaiConnection' ? 502 : 409).json({ code });
+    }
+  });
 
   router.get('/pipeline', handle(async (book, _req, res) => {
+    const external = await comicai.pipeline(book);
+    if (external) { res.json(external); return; }
     const job = await store.jobs.latest(book);
     if (!job) { res.json(null); return; }
     const [tasks, artifacts] = await Promise.all([store.jobs.tasks([job.id], false, true), store.jobs.artifacts(job.id)]);
@@ -142,26 +167,17 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       res.sendStatus(400);
       return;
     }
-    const settings = await education.get();
-    const base = { book, revision, language: 'ko', settings };
-    const work = async () => {
-      if (panelStage && await store.jobs.usesSavedDraft(from)) {
-        const [stored, previous] = await Promise.all([store.get(book), store.jobs.latest(book)]);
-        if (!stored || previous?.id !== from) throw new ComicFailure('changed');
-        return store.jobs.rework({ ...base, section: previous.section, version: SAVED_COMIC_DRAFT_VERSION, source: stored.source },
-          from, stage, page, value);
-      }
-      const snapshot = await source.snapshot(book);
-      const input = { ...base, section: snapshot.section, version: snapshot.version, source: snapshot.hash };
-      return source.commit(book, snapshot, () => store.jobs.rework(input, from, stage as ComicTaskStage, page, value));
-    };
-    const job = await work();
-    workers.wake(job);
-    res.status(202).json(job);
+    const url = await comicai.requireUrl();
+    const link = await comicai.target(from, url);
+    const stored = await store.get(book);
+    if (!link || link.folder !== book.folder || link.filename !== book.filename || link.key !== book.key ||
+        (stored?.revision ?? null) !== revision) throw new ComicFailure('changed');
+    res.status(202).json(await comicai.rework(link, url, stage as ComicTaskStage, page, value));
   }));
 
   async function readSaved(book: ComicBook): Promise<ComicSaved> {
-    const [stored, job] = await Promise.all([store.get(book), store.jobs.latest(book)]);
+    const job = await comicai.latest(book) ?? await store.jobs.latest(book);
+    const stored = await store.get(book);
     const activeJob = job && comicJobActive(job) ? job : null;
     const progress: ComicProgress | null = activeJob
       ? activeJob.phase === 'script' ? { stage: 'script' } : { stage: 'images', done: activeJob.done, total: activeJob.total }
@@ -196,8 +212,10 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       res.sendStatus(400);
       return;
     }
-    const [stored, previousJob] = await Promise.all([store.get(book), store.jobs.latest(book)]);
+    const url = mode === 'save' ? '' : await comicai.requireUrl();
+    const previousJob = await comicai.latest(book);
     if (comicJobActive(previousJob)) throw new ComicFailure('busy');
+    const stored = await store.get(book);
     if (mode === 'initial' && stored) {
       const section = await source.section(book);
       res.json({ section, record: serialize(stored), progress: null, error: null, stale: false } satisfies ComicStatus);
@@ -206,9 +224,9 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     if ((stored?.revision ?? null) !== revision) throw new ComicFailure('changed');
     if (mode === 'resume') {
       if (!previousJob) throw new ComicFailure('changed');
-      const job = await resumeJob(book, previousJob.id);
-      workers.wake(job);
-      res.status(202).json(job);
+      const link = await comicai.target(previousJob.id, url);
+      if (!link) throw new ComicFailure('changed');
+      res.status(202).json(await comicai.retry(link, url));
       return;
     }
     if (mode === 'render' && storyboard === undefined && stored) {
@@ -216,10 +234,8 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       const script = parseComicStoryboard(stored.draft, section, stored.draft.characters, true);
       if (!script?.panels.length) throw new ComicFailure('script');
       const settings = await education.get();
-      const job = await store.jobs.enqueue({ book, section, revision, language, settings,
-        version: SAVED_COMIC_DRAFT_VERSION, source: stored.source }, { ...stored.draft, ...script });
-      workers.wake(job);
-      res.status(202).json(job);
+      res.status(202).json(await comicai.submit(book, url, { section, language, settings,
+        previous: { storyboard: { ...stored.draft, ...script } } }, revision, stored.source, 'art'));
       return;
     }
     const snapshot = await source.snapshot(book);
@@ -236,12 +252,9 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       res.sendStatus(204);
       return;
     }
-    const settings = await education.get();
-    const job = await store.jobs.enqueue({
-      book, section, source: snapshot.hash, version: snapshot.version, revision, language, settings,
-    }, draft);
-    workers.wake(job);
-    res.status(202).json(job);
+    const [settings, context] = await Promise.all([education.get(), source.context(book, snapshot.pages)]);
+    res.status(202).json(await comicai.submit(book, url, { section, language, settings, context,
+      ...(draft ? { previous: { storyboard: draft } } : {}) }, revision, snapshot.hash, draft ? 'art' : undefined));
   }));
 
   router.get('/image/:panel', handle(async (book, req, res) => {
@@ -259,9 +272,11 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   router.delete('/', handle(async (book, req, res) => {
     const revision = req.query.revision;
     if (typeof revision !== 'string' || !STUDY_ID.test(revision)) { res.sendStatus(400); return; }
+    if (comicJobActive(await comicai.latest(book))) throw new ComicFailure('busy');
     await store.jobs.guard(book, async (client) => {
       if (!await store.remove(book, revision, client)) throw new ComicFailure('changed');
       await store.jobs.clearHistory(book, client);
+      await store.comicAiLinks.clear(book, client);
     });
     res.sendStatus(204);
   }));

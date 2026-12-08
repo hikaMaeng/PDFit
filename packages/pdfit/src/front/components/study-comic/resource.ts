@@ -55,6 +55,8 @@ export const comicKeys = {
   outline: 'viewer.studyComic.outline.alert',
   ocr: 'viewer.studyComic.ocr.alert',
   length: 'viewer.studyComic.length.alert',
+  comicaiConnection: 'viewer.studyComic.comicai.connection.alert',
+  comicai: 'viewer.studyComic.comicai.alert',
   config: 'viewer.studyComic.config.alert',
   busy: 'viewer.studyComic.busy.alert',
   changed: 'viewer.studyComic.changed.alert',
@@ -113,7 +115,7 @@ export const comicTaskStatusKeys = {
 } as const;
 
 export const studyComicErrorKeys = {
-  outline: comicKeys.outline, ocr: comicKeys.ocr, length: comicKeys.length, config: comicKeys.config,
+  outline: comicKeys.outline, ocr: comicKeys.ocr, length: comicKeys.length, config: comicKeys.config, comicai: comicKeys.comicai, comicaiConnection: comicKeys.comicaiConnection,
   busy: comicKeys.busy, changed: comicKeys.changed, script: comicKeys.script,
   image: comicKeys.image, balloons: comicKeys.balloons, balloonVision: comicKeys.balloonVision, upload: comicKeys.uploadError, failed: comicKeys.failed,
 } as const;

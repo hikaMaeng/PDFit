@@ -1,4 +1,4 @@
-import { parseEducationCharacter, STUDY_EDUCATION_PATH, STUDY_EDUCATION_PHOTO_BYTES,
+import { parseEducationCharacter, parseStudyComicAiUrl, STUDY_EDUCATION_COMICAI_PATH, type StudyComicAiSettings, STUDY_EDUCATION_PATH, STUDY_EDUCATION_PHOTO_BYTES,
   type EducationCharacterInput, type EducationSettings } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 
@@ -13,6 +13,8 @@ const json = (method: string, body: object) => ({ method, headers: { 'Content-Ty
 export class StudyEducationModel extends Emitter {
   settings: EducationSettings | null = null;
   background = '';
+  comicAiUrl = '';
+  savedComicAiUrl = '';
   selected: string | null = null;
   draft = blank();
   busy = false;
@@ -34,7 +36,13 @@ export class StudyEducationModel extends Emitter {
   }
 
   load = async () => {
-    if (!this.settings) await this.#run(() => this.#reload(this.selected));
+    if (!this.settings) await this.#run(async () => {
+      const response = await fetch(STUDY_EDUCATION_COMICAI_PATH);
+      if (!response.ok) throw new Error('Could not load ComicAI settings');
+      const { url } = await response.json() as StudyComicAiSettings;
+      this.comicAiUrl = this.savedComicAiUrl = url;
+      await this.#reload(this.selected);
+    });
   };
 
   select = (id: string | null) => {
@@ -43,6 +51,19 @@ export class StudyEducationModel extends Emitter {
     this.removing = false;
     this.emit();
   };
+
+  setComicAiUrl = (value: string) => { this.comicAiUrl = value; this.emit(); };
+
+  get comicAiUrlChanged() { return this.comicAiUrl.trim() !== this.savedComicAiUrl; }
+  get comicAiUrlValid() { return parseStudyComicAiUrl(this.comicAiUrl) !== null; }
+
+  saveComicAiUrl = () => this.#run(async () => {
+    const url = parseStudyComicAiUrl(this.comicAiUrl);
+    if (url === null || url === this.savedComicAiUrl) return;
+    const response = await fetch(STUDY_EDUCATION_COMICAI_PATH, json('PUT', { url }));
+    if (!response.ok) throw new Error('Could not save ComicAI URL');
+    this.comicAiUrl = this.savedComicAiUrl = (await response.json() as StudyComicAiSettings).url;
+  });
 
   setBackground = (value: string) => { this.background = value; this.emit(); };
   update(field: keyof CharacterDraft, value: string) { this.draft[field] = value; this.emit(); }

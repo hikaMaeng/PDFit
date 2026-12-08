@@ -1,14 +1,31 @@
 import { createHash } from 'node:crypto';
 import { isUntrustedTextLayer } from '../../common/ocr/textLayerQuality.js';
-import { comicSection, type ComicBook, type ComicSection } from '../../common/protocol/study-comic/index.js';
+import { comicSection, type ComicBook, type ComicError, type ComicJob, type ComicSection } from '../../common/protocol/study-comic/index.js';
 import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
+import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 
-import { ComicFailure, type ComicSourcePage, type ComicSourceContext } from '@comicai/core/story';
-export { ComicFailure, type ComicSourcePage, type ComicSourceContext } from '@comicai/core/story';
+export class ComicFailure extends Error {
+  constructor(readonly code: ComicError, cause?: unknown) { super(code, { cause }); }
+}
+
+export function comicErrorCode(error: unknown): ComicError {
+  if (error instanceof ComicFailure) return error.code;
+  if (error instanceof PdfPageEditError) return 'changed';
+  console.warn('[study-comic] Operation failed:', error instanceof Error ? error.name : 'Error');
+  return 'failed';
+}
+
+export const comicJobActive = (job?: ComicJob | null) => job?.phase === 'script' || job?.phase === 'images';
 
 export type ReadOutline = (folder: string, filename: string) => Promise<BookOutlineEntry[] | null>;
+export type ComicSourcePage = { page: number; text: string; revision?: string };
+export type ComicSourceContext = {
+  pages: ComicSourcePage[];
+  outline: Array<{ title: string; page: number | null; depth: number }>;
+  preface: Array<{ title: string; pages: ComicSourcePage[] }>;
+};
 const PREFACE_TITLE = /^(?:옮긴이\s*머릿?말|머릿?말|들어가며|들어가는\s*말|서문|서언|저자\s*서문|책을\s*펴내며|한국의\s*독자들에게|preface|foreword|introduction|prologue|はじめに|まえがき)(?:$|\s|[.:：])/iu;
 
 export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, readOutline: ReadOutline) {

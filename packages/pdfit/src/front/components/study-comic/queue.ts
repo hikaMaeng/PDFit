@@ -92,8 +92,12 @@ export class StudyComicQueue extends Emitter {
         throw new Error();
       }
       this.#version++;
-      this.tasks.set(task.id, { ...task, status: action === 'retry' ? 'queued' : 'cancelled',
-        error: null, canRetry: action === 'cancel' });
+      if (action === 'retry') {
+        const job = await response.json() as ComicJob;
+        this.#jobs.add(job.id);
+      } else {
+        this.tasks.set(task.id, { ...task, status: 'cancelled', error: null, canRetry: true });
+      }
     } catch {
       this.errors.set(task.id, action);
     } finally {

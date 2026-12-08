@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Card, CardContent, IconButton, LinearProgress, List, ListItemButton, ListItemText, Stack, TextField, Typography } from '@mui/material';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import { STUDY_EDUCATION_BACKGROUND_LIMIT } from '../../../common/protocol/study-comic/index.js';
+import { STUDY_EDUCATION_BACKGROUND_LIMIT, STUDY_COMICAI_URL_LIMIT } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { studyEducationModel as model } from './model.js';
 import { educationKeys as k } from './resource.js';
@@ -18,6 +18,16 @@ export function StudyEducationSettings() {
       {t(error === 'photo' ? k.photoError : k.error)}
     </Alert>}
     {settings && <>
+      <Card variant="outlined"><CardContent>
+        <Stack component="form" spacing={1.5} onSubmit={(event) => { event.preventDefault(); void model.saveComicAiUrl(); }}>
+          <TextField type="url" fullWidth label={t(k.comicAiUrl)} value={model.comicAiUrl}
+            onChange={(event) => model.setComicAiUrl(event.target.value)}
+            inputProps={{ maxLength: STUDY_COMICAI_URL_LIMIT }} disabled={busy} error={!model.comicAiUrlValid}
+            helperText={t(model.comicAiUrlValid ? k.comicAiHelp : k.comicAiInvalid)} />
+          <Button type="submit" disabled={busy || !model.comicAiUrlChanged || !model.comicAiUrlValid}
+            sx={{ alignSelf: 'flex-start' }}>{t(k.comicAiSave)}</Button>
+        </Stack>
+      </CardContent></Card>
       <Card variant="outlined"><CardContent>
         <Stack spacing={1.5}>
           <TextField label={t(k.background)} value={background} onChange={(event) => model.setBackground(event.target.value)}

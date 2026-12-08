@@ -1,5 +1,4 @@
 import 'dotenv/config';
-import { createFluxWorker } from '@comicai/core/worker';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
@@ -103,14 +102,6 @@ const suggestBookTags = createTagSuggestionProviderFromEnvironment(process.env, 
   },
 });
 const freeDrive = await createPdfitFreeDriveRouter(pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN);
-const comicCheckpoint = process.env.PDFIT_COMIC_MODEL_PATH;
-const comicWorker = comicCheckpoint ? createFluxWorker({
-  checkpoint: comicCheckpoint,
-  gpu: process.env.PDFIT_COMIC_GPU || '0',
-  python: process.env.PDFIT_COMIC_PYTHON || 'python3',
-  allowRenumberedGpu: Boolean(process.env.PDFIT_COMIC_PYTHON),
-  ...(process.getuid?.() === 0 ? { uid: 65534, gid: 65534 } : {}),
-}) : null;
 const app = createPdfitServer({
   metadataStore,
   booksRoot,
@@ -131,17 +122,7 @@ const app = createPdfitServer({
   pageTranslation: { resolveModel: resolveChatModel, request: fetchAiModel },
   pageSpeech: { resolveModel: resolveChatModel, resolveSpeech: resolveSpeechModel, request: fetchAiModel },
   studyComic: {
-    store: studyComics, education: studyEducation, request: fetchAiModel, resolveScriptModel: resolveChatModel,
-    resolveVisionModel,
-    resolveImageModel: async () => {
-      if (comicWorker) {
-        return { draw: comicWorker.draw, model: 'flux2-klein-4b', editModel: 'flux2-klein-4b' };
-      }
-      const server = (await settingsStore.listAiServers()).find(({ models }) => models.image?.trim());
-      const model = server?.models.image?.trim();
-      return server && model ? { baseUrl: server.url, model, editModel: server.models.imageEdit?.trim(), headers: server.headers,
-        timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes), apibond: server.models.mediaApi === 'apibond' } : null;
-    },
+    store: studyComics, education: studyEducation, comicAiToken: process.env.PDFIT_COMICAI_API_TOKEN,
   },
   bookBot: {
     store: metadataStore.bookBot,

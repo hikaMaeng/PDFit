@@ -1,6 +1,6 @@
 import { Router, raw, type RequestHandler } from 'express';
 import sharp from 'sharp';
-import { parseEducationCharacter, STUDY_EDUCATION_PHOTO_BYTES, STUDY_EDUCATION_BACKGROUND_LIMIT, STUDY_ID } from '../../common/protocol/study-comic/index.js';
+import { parseEducationCharacter, parseStudyComicAiUrl, STUDY_EDUCATION_COMICAI_ROUTE, type StudyComicAiSettings, STUDY_EDUCATION_PHOTO_BYTES, STUDY_EDUCATION_BACKGROUND_LIMIT, STUDY_ID } from '../../common/protocol/study-comic/index.js';
 import type { StudyEducationStore } from './educationStore.js';
 
 export const localStudyRequest: RequestHandler = (req, res, next) => {
@@ -18,6 +18,17 @@ export function createStudyEducationRouter(store: StudyEducationStore) {
 
   router.get('/', async (_req, res, next) => {
     try { res.json(await store.get()); } catch (error) { next(error); }
+  });
+  router.get(STUDY_EDUCATION_COMICAI_ROUTE, async (_req, res, next) => {
+    try { res.json({ url: await store.comicAiUrl() } satisfies StudyComicAiSettings); } catch (error) { next(error); }
+  });
+  router.put(STUDY_EDUCATION_COMICAI_ROUTE, async (req, res, next) => {
+    const url = parseStudyComicAiUrl(req.body?.url);
+    if (url === null) { res.sendStatus(400); return; }
+    try {
+      await store.setComicAiUrl(url);
+      res.json({ url } satisfies StudyComicAiSettings);
+    } catch (error) { next(error); }
   });
   router.put('/background', async (req, res, next) => {
     const background = req.body?.background;

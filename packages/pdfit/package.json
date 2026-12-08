@@ -80,7 +80,6 @@
     "deploy": "npm run build"
   },
   "dependencies": {
-    "@comicai/core": "file:../../vendor/comicai/comicai-core-0.1.0.tgz",
     "@emotion/react": "11.13.0",
     "@emotion/styled": "11.13.0",
     "@huggingface/tokenizers": "0.2.0",

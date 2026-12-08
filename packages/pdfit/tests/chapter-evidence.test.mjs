@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { chapterEvidence } from '@comicai/core/chapterEvidence';
-import { comicJsonModel } from '../dist/server/study-comic/generate.js';
+import { chapterEvidence } from '../dist/server/study-comic/chapterEvidence.js';
 import { createComicSource } from '../dist/server/study-comic/source.js';
 
 const chapter = { key: '0', title: 'Flow', first: 63, last: 82 };
 const model = { baseUrl: 'http://example.test/v1', model: 'test' };
 
 it('keeps only the selected heading when two sections share a physical OCR page', async () => {
-  const selected = await chapterEvidence(comicJsonModel(assert.fail, model), { ...chapter, last: 63, nextTitle: 'Density', sharedEnd: true },
+  const selected = await chapterEvidence(assert.fail, model, { ...chapter, last: 63, nextTitle: 'Density', sharedEnd: true },
     'en', [{ page: 63, text: 'Introduction\nEarlier concept.\nFlow\nTrace a moving point.\nDensity\nLater concept.' }]);
   assert.equal(selected[0].text, 'Flow\nTrace a moving point.');
 });
@@ -35,7 +34,7 @@ it('considers the entire OCR before selecting original passages from long inputs
     for (const passage of passages) seen.add(passage.page);
     return Response.json({ choices: [{ message: { content: JSON.stringify({ ids: [passages.length] }) }, finish_reason: 'stop' }] });
   };
-  const result = await chapterEvidence(comicJsonModel(select, model), { ...chapter, first: 1, last: 30 }, 'en', pages);
+  const result = await chapterEvidence(select, model, { ...chapter, first: 1, last: 30 }, 'en', pages);
   assert.equal(seen.size, 30);
   assert.equal(result.at(-1).page, 30);
   assert.ok(result.length < pages.length && result.every(({ page, text }) => pages[page - 1].text.includes(text)));

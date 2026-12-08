@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ComicBook, ComicRecord, ComicStoryboard } from '../../common/protocol/study-comic/index.js';
+import { createComicAiLinks } from './comicAiLinks.js';
 import { createStudyComicJobs } from './jobs.js';
 
 type Stored = ComicRecord & { source: string; publishedSource: string | null };
@@ -26,9 +27,11 @@ export function createStudyComicStore(db: Pool) {
     return result.rowCount === 1 ? revision : null;
   }
   const jobs = createStudyComicJobs(db, save);
+  const comicAiLinks = createComicAiLinks(db);
   return {
     save,
     jobs,
+    comicAiLinks,
     async ensureSchema() {
       await db.query(`
         CREATE TABLE IF NOT EXISTS study_comics (
@@ -41,6 +44,7 @@ export function createStudyComicStore(db: Pool) {
         ALTER TABLE study_comics ADD COLUMN IF NOT EXISTS published_revision UUID;
         UPDATE study_comics SET published_revision=revision WHERE published IS NOT NULL AND published_revision IS NULL`);
       await jobs.ensureSchema();
+      await comicAiLinks.ensureSchema();
     },
     async get(book: ComicBook): Promise<Stored | null> {
       const { rows } = await db.query<Stored>(`SELECT revision, source, draft, published, published_source AS "publishedSource",
