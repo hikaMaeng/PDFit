@@ -176,9 +176,11 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   }));
 
   async function readSaved(book: ComicBook): Promise<ComicSaved> {
-    const job = await comicai.latest(book) ?? await store.jobs.latest(book);
+    const external = await comicai.latest(book);
+    const legacy = external ? null : await store.jobs.latest(book);
+    const job = external ?? (legacy && { ...legacy, running: false, resumable: false });
     const stored = await store.get(book);
-    const activeJob = job && comicJobActive(job) ? job : null;
+    const activeJob = external && comicJobActive(external) ? external : null;
     const progress: ComicProgress | null = activeJob
       ? activeJob.phase === 'script' ? { stage: 'script' } : { stage: 'images', done: activeJob.done, total: activeJob.total }
       : null;

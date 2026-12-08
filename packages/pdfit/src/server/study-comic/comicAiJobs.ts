@@ -37,7 +37,7 @@ export function projectComicAiJob(link: ComicAiLink, job: ComicAiJob): ComicJob 
     : imageStages.has(job.stage ?? '') || job.artifacts.storyboard ? 'images' : 'script';
   return {
     id: link.id, bookTitle: link.filename, section: link.section, phase, running: job.status === 'running',
-    scriptSkipped: false, done: phase === 'done' ? panelCount(job) : 0, total: panelCount(job),
+    scriptSkipped: Boolean(job.artifacts.storyboard && !job.artifacts.summary), done: phase === 'done' ? panelCount(job) : 0, total: panelCount(job),
     error: errorCode(job), resumable: job.status === 'failed' || job.status === 'cancelled',
     hasCheckpoints: Object.keys(job.artifacts).length > 0,
   };
@@ -64,8 +64,7 @@ export function projectComicAiTasks(link: ComicAiLink, job: ComicAiJob): ComicTa
     stages.push({ stage: 'lettering', page, complete: hasPanel(job.artifacts.lettering, page) });
   }
   const activeStage = job.stage === 'art' || job.stage === 'review' ? 'image' : job.stage;
-  const current = stages.findIndex(row => !row.complete && row.stage === activeStage);
-  const target = current < 0 ? stages.findIndex(row => !row.complete) : current;
+  const target = stages.findIndex(row => !row.complete && (activeStage ? row.stage === activeStage : !job.artifacts.storyboard || row.page > 0));
   return stages.map(({ stage, page, complete }, index) => ({
     stage, page, id: link.id + ':' + stage + ':' + page, jobId: link.id, bookTitle: link.filename, section: link.section,
     status: complete ? 'done' : index !== target || job.status === 'succeeded' ? 'pending' : job.status,

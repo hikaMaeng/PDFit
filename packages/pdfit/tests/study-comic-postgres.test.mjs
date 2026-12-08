@@ -199,8 +199,11 @@ it('refuses generation without a ComicAI URL and imports the result from the con
     assert.equal(resumed.status, 202);
     const second = await resumed.json();
     assert.notEqual(first.id, second.id);
-    jobs.set(second.id, { id: second.id, status: 'succeeded', stage: 'lettering',
-      artifacts: { storyboard: story, art: {}, lettering: { panels: [{ panel: 1, balloons, composed: true }] } }, error: null });
+    const artifacts = { storyboard: story, art: { panels: [{ panel: 1 }] }, lettering: { panels: [{ panel: 1, balloons, composed: true }] } };
+    jobs.set(second.id, { id: second.id, status: 'running', stage: 'lettering', artifacts, error: null });
+    const progressRows = await (await fetch(root + '/comic/tasks?ids=' + second.id)).json();
+    assert.equal(progressRows.some(task => task.stage === 'summary'), false);
+    jobs.get(second.id).status = 'succeeded';
     const completed = await (await fetch(root + '/comic/saved?' + query)).json();
     assert.equal(completed.record.published.title, 'External result');
     assert.deepEqual(completed.record.published.panels[0].balloons, balloons);
@@ -210,6 +213,13 @@ it('refuses generation without a ComicAI URL and imports the result from the con
     const legacy = await (await fetch(root + '/comic/saved?' + query)).json();
     assert.equal(legacy.record.published.title, 'External result');
     assert.equal((await start()).status, 503);
+
+    const manualBook = { ...book, key: '1' };
+    await store.jobs.saveManual({ book: manualBook, section: { ...section, key: '1' }, revision: null, language: 'ko',
+      version: 'saved-draft', source: 'manual', settings: null }, story, [null], false);
+    const manual = await (await fetch(root + '/comic/saved?' + new URLSearchParams(manualBook))).json();
+    assert.equal(manual.job.resumable, false);
+    assert.equal(manual.progress, null);
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     await pool.end();
