@@ -49,7 +49,7 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
   const resumable = job?.resumable;
   const task = model.pipeline?.tasks.find(row => row.status === 'running') ?? model.pipeline?.tasks.find(row => row.status === 'queued');
   const progressLabel = task ? (task.stage === 'image' ? t(k.imagePage, { page: task.page })
-    : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage])) : t(k.busy);
+    : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage])) : t(k.loading);
   const openSource = model.sourceVerified && !status?.stale && !busy ? (page: number) => { model.close(); onPage(page); } : undefined;
 
   return <StudyComicPopup kind="study-comic" bookKey={bookKey} title={dialogTitle} onClose={model.close}
