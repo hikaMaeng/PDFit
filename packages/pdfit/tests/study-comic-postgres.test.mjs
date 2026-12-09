@@ -236,6 +236,24 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     const otherSet = (await (await json(setsPath, 'POST', { ...localSet, name: 'Empty set' })).json()).id;
     const setPath = setsPath + '/' + setId;
     const list = () => fetch(root + setsPath).then(response => response.json());
+    assert.equal((await json(setsPath, 'POST', { name: ' ', settings: {} })).status, 422);
+    const draftResponse = await json(setsPath, 'POST', { name: ' New draft ' });
+    assert.equal(draftResponse.status, 201);
+    const draft = await draftResponse.json();
+    const draftPath = setsPath + '/' + draft.id;
+    assert.ok((await list()).sets.some(set => set.id === draft.id && set.name === 'New draft' && set.episodeCount === 0));
+    const draftSnapshot = await fetch(root + draftPath).then(response => response.json());
+    assert.deepEqual(draftSnapshot.set, { name: 'New draft', settings: { background: '', characters: [] }, references: [] });
+    assert.equal((await json(draftPath + '/generate', 'POST', { count: 1, language: 'ko', key: randomUUID() })).status, 422);
+    const rename = await json(draftPath, 'PATCH', { name: 'Draft renamed', revision: draft.revision });
+    assert.equal(rename.status, 200);
+    const renamedDraft = await rename.json();
+    assert.equal((await json(draftPath, 'PATCH', { name: 'Stale draft', revision: draft.revision })).status, 409);
+    const fillDraft = await json(draftPath, 'PUT', { ...localSet, name: 'Draft renamed', revision: renamedDraft.revision });
+    assert.equal(fillDraft.status, 200);
+    const filledDraft = await fetch(root + draftPath).then(response => response.json());
+    assert.equal(filledDraft.set.settings.characters.length, localSet.settings.characters.length);
+    assert.equal((await fetch(root + draftPath, { method: 'DELETE' })).status, 204);
     assert.equal((await list()).comicAiConfigured, false);
     assert.equal((await list()).sets.length, 2);
     const start = (set = setId, bookSummary = readerSummary) => json('/comic?' + query, 'POST', {

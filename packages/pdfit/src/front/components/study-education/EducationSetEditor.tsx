@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { Alert, Box, Button, IconButton, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, IconButton, Stack, TextField, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -9,20 +9,17 @@ import { educationKeys as k } from './resource.js';
 export function EducationSetEditor() {
   const { t } = usePdfitI18n();
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { draft, activeCharacter, busy, selected, removing, generating } = model;
+  const { draft, activeCharacter, busy, generating } = model;
   if (!draft) return null;
   const { settings, references } = draft;
   const photos = references.map((photo, index) => ({ ...photo, index })).filter(photo => photo.profileId === activeCharacter?.id);
   return <Stack spacing={2}>
-    <TextField required size="small" label={t(k.setName)} value={draft.name}
-      disabled={busy} inputProps={{ maxLength: 120 }} onChange={event => model.editSet('name', event.target.value)} />
     <TextField required fullWidth multiline minRows={3} maxRows={10} size="small" label={t(k.background)}
       value={settings.background} disabled={busy} inputProps={{ maxLength: 8000 }}
-      onChange={event => model.editSet('background', event.target.value)} />
+      onChange={event => model.editBackground(event.target.value)} />
     <Stack spacing={1}>
-      <Typography component="h3" variant="subtitle1">{t(k.characters)}</Typography>
       <Typography variant="body2" color="text.secondary">{t(k.castMinimum)}</Typography>
-      <Stack direction="row" gap={1} flexWrap="wrap">
+      <Stack role="group" aria-label={t(k.characters)} direction="row" gap={1} flexWrap="wrap">
         {settings.characters.map(person => <Button variant={person.id === model.character ? 'contained' : 'outlined'}
           key={person.id} aria-pressed={person.id === model.character}
           onClick={() => model.chooseCharacter(person.id)} disabled={busy}>
@@ -59,15 +56,7 @@ export function EducationSetEditor() {
         {model.characterInUse(activeCharacter.id) && <Typography variant="caption">{t(k.characterInUse)}</Typography>}
       </Stack>}
     </Stack>
-    {removing === 'set' && <Alert severity="warning">{t(k.confirmSetDelete)}</Alert>}
-    <Stack direction="row" flexWrap="wrap" gap={1}>
-      {removing === 'set' ? <>
-        <Button disabled={busy} onClick={() => model.confirmRemoval(null)}>{t('cancel')}</Button>
-        <Button color="error" disabled={busy || generating} onClick={model.deleteConfirmed}>{t(k.deleteSet)}</Button>
-      </> : <>
-        <Button variant="contained" disabled={busy || !model.canSaveSet || generating} onClick={model.saveSet}>{t(k.saveSet)}</Button>
-        {selected && <Button color="error" disabled={busy || generating} onClick={() => model.confirmRemoval('set')}>{t(k.deleteSet)}</Button>}
-      </>}
-    </Stack>
+    <Button variant="contained" sx={{ alignSelf: 'flex-start' }}
+      disabled={busy || !model.canSaveSet || generating} onClick={model.saveSet}>{t(k.saveSet)}</Button>
   </Stack>;
 }

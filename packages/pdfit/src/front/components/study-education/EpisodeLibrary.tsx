@@ -1,6 +1,6 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import {
-  Alert, Box, Button, Card, CardContent, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, FormGroup, List, ListItemButton, ListItemText, Stack, TextField, Typography,
 } from '@mui/material';
 import { EPISODE_TEXT_FIELDS, type EpisodeGeneration } from '../../../common/protocol/study-comic/education.js';
@@ -17,26 +17,20 @@ const generationStatus = {
 export function EpisodeLibrary() {
   const { t, language } = usePdfitI18n();
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { busy, generating, generation, episodes, episode, selected } = model;
-  useEffect(() => {
-    if (!generating) return;
-    void model.pollGeneration();
-    const timer = setInterval(model.pollGeneration, 1500);
-    return () => clearInterval(timer);
-  }, [generating, selected, generation?.id]);
-  if (!selected) return null;
-  return <Card variant="outlined"><CardContent>
+  const { busy, generating, generation, episodes, episode, readyForEpisodes } = model;
+  return <>
     <Stack spacing={1.5}>
-      <Typography component="h2" variant="h6">{t(k.episodes)}</Typography>
       <Typography variant="body2" color="text.secondary">{t(k.episodesHelp)}</Typography>
+      {!readyForEpisodes && <Alert severity="info">{t(k.episodesNeedCharacters)}</Alert>}
       {!model.savedComicAiUrl && <Alert severity="info">{t(comic.comicai)}</Alert>}
       <Stack component="form" direction="row" alignItems="center" flexWrap="wrap" gap={1}
         onSubmit={event => { event.preventDefault(); void model.generate(language); }}>
         <TextField size="small" type="number" label={t(k.generateCount)} value={model.generationCount}
-          inputProps={{ min: 1, step: 1 }} disabled={busy || generating} sx={{ width: 155 }}
+          inputProps={{ min: 1, step: 1 }} disabled={busy || generating || !readyForEpisodes} sx={{ width: 155 }}
           onChange={event => model.setGenerationCount(event.target.value)} />
-        <Button type="submit" variant="contained" disabled={busy || generating || !model.countIsValid || !model.savedComicAiUrl}>{t(k.generate)}</Button>
-        <Button onClick={() => model.openEpisode()} disabled={busy}>{t(k.addEpisode)}</Button>
+        <Button type="submit" variant="contained"
+          disabled={busy || generating || !readyForEpisodes || !model.countIsValid || !model.savedComicAiUrl}>{t(k.generate)}</Button>
+        <Button onClick={() => model.openEpisode()} disabled={busy || !readyForEpisodes}>{t(k.addEpisode)}</Button>
       </Stack>
       {generation && <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
         <Typography role="status" variant="body2">{t(generationStatus[generation.status])}
@@ -49,10 +43,10 @@ export function EpisodeLibrary() {
         {episodes.map(saved => <ListItemButton key={saved.id} disabled={busy} onClick={() => model.openEpisode(saved)}>
           <ListItemText primary={saved.title} secondary={saved.premise} secondaryTypographyProps={{ noWrap: true }} />
         </ListItemButton>)}
-      </List> : <Typography variant="body2" role="status">{t(k.noEpisodes)}</Typography>}
+      </List> : readyForEpisodes && <Typography variant="body2" role="status">{t(k.noEpisodes)}</Typography>}
     </Stack>
     {episode && <EpisodeEditor />}
-  </CardContent></Card>;
+  </>;
 }
 
 function EpisodeEditor() {

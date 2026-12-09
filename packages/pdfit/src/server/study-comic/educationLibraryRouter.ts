@@ -2,7 +2,7 @@ import { Router, raw, type RequestHandler } from 'express';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { STUDY_EDUCATION_PHOTO_BYTES, STUDY_ID } from '../../common/protocol/study-comic/index.js';
-import { EDUCATION_LANGUAGES, type EducationSet, type EpisodeGeneration, type PreparedEpisode, type ResolveComicAiText } from '../../common/protocol/study-comic/education.js';
+import { EDUCATION_LANGUAGES, emptyEducationSet, parseEducationSetName, validSetDraft, type EducationSet, type EpisodeGeneration, type PreparedEpisode, type ResolveComicAiText } from '../../common/protocol/study-comic/education.js';
 import { comicAiClient, ComicAiHttpFailure } from './comicAiClient.js';
 import { EducationLibraryError } from './educationLibraryStore.js';
 import { parseEducationSet, parseEpisode } from './educationLibraryValidation.js';
@@ -108,9 +108,11 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
     }));
 
   router.post('/sets', handle(async (req, res) => {
-    const set = parseEducationSet(req.body);
+    const name = parseEducationSetName(req.body?.name);
+    const nameOnly = name && Object.keys(req.body).length === 1;
+    const set = nameOnly ? emptyEducationSet(name) : parseEducationSet(req.body);
     if (!set) throw new EducationLibraryError('invalid');
-    res.status(201).json({ id: await library.create(set) });
+    res.status(201).json(await library.create(set));
   }));
   router.get('/sets/:set', handle(async (req, res) => {
     const result = await library.snapshot(req.params.set);
@@ -122,7 +124,13 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
     const set = parseEducationSet(req.body);
     const revision = req.body?.revision;
     if (!set || !idValid(revision)) throw new EducationLibraryError('invalid');
-    res.json({ id: await library.update(req.params.set, revision, set) });
+    res.json(await library.update(req.params.set, revision, set));
+  }));
+  router.patch('/sets/:set', handle(async (req, res) => {
+    const name = parseEducationSetName(req.body?.name);
+    const revision = req.body?.revision;
+    if (!name || !idValid(revision)) throw new EducationLibraryError('invalid');
+    res.json(await library.rename(req.params.set, revision, name));
   }));
   router.delete('/sets/:set', handle(async (req, res) => {
     await library.remove(req.params.set);
@@ -152,6 +160,7 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
     const setId = req.params.set;
     const result = await library.changeGeneration(setId, async (prior, { set, episodes }) => {
       if (prior && active(prior)) return prior;
+      if (!validSetDraft(set)) throw new EducationLibraryError('invalid');
       const { url, api } = await remote();
       const pdfitText = await textSelection();
       const id = await call(() => api.generateEpisodes({

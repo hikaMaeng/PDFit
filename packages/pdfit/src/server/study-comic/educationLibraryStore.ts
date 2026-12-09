@@ -79,15 +79,26 @@ export function createEducationLibraryStore(db: Pool) {
     snapshot,
     async create(set: EducationSet) {
       const id = randomUUID();
-      await db.query('INSERT INTO study_education_sets VALUES ($1,$2,$3)', [id, randomUUID(), JSON.stringify(set)]);
-      return id;
+      const revision = randomUUID();
+      await db.query('INSERT INTO study_education_sets VALUES ($1,$2,$3)', [id, revision, JSON.stringify(set)]);
+      return { id, revision };
     },
     update(id: string, revision: string, set: EducationSet) {
       return guard(id, async (connection, current) => {
         if (current.revision !== revision) throw new EducationLibraryError('busy');
         if (current.episodes.some(episode => !episodeFitsSet(episode, set))) throw new EducationLibraryError('invalid');
-        await connection.query('UPDATE study_education_sets SET body=$2, revision=$3 WHERE id=$1', [id, JSON.stringify(set), randomUUID()]);
-        return id;
+        const nextRevision = randomUUID();
+        await connection.query('UPDATE study_education_sets SET body=$2, revision=$3 WHERE id=$1', [id, JSON.stringify(set), nextRevision]);
+        return { id, revision: nextRevision };
+      });
+    },
+    rename(id: string, revision: string, name: string) {
+      return guard(id, async (connection, current) => {
+        if (current.revision !== revision) throw new EducationLibraryError('busy');
+        const nextRevision = randomUUID();
+        await connection.query(`UPDATE study_education_sets SET body=jsonb_set(body, '{name}', to_jsonb($2::text)),
+          revision=$3 WHERE id=$1`, [id, name, nextRevision]);
+        return { id, revision: nextRevision };
       });
     },
     remove(id: string) {

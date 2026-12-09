@@ -1,4 +1,4 @@
-import { EPISODE_TEXT_FIELDS, type EducationSet, type EpisodeDraft } from '../../common/protocol/study-comic/education.js';
+import { EPISODE_TEXT_FIELDS, parseEducationSetName, type EducationSet, type EpisodeDraft } from '../../common/protocol/study-comic/education.js';
 
 const text = (value: unknown, max: number) => typeof value === 'string' && !value.includes('\0') && Array.from(value.trim()).length <= max ? value.trim() : '';
 const object = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -7,7 +7,7 @@ export const titleKey = (title: string) => title.normalize('NFKC').replace(/[^\p
 export function parseEducationSet(value: unknown): EducationSet | null {
   const input = object(value);
   const settings = object(input?.settings);
-  const name = text(input?.name, 120);
+  const name = parseEducationSetName(input?.name);
   const background = text(settings?.background, 8000);
   if (!name || !background || !Array.isArray(settings?.characters) || settings.characters.length < 2 ||
       !Array.isArray(input?.references)) return null;
