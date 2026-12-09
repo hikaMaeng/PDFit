@@ -56,6 +56,7 @@ export function StudyComicQueuePopup() {
 
   return <><StudyComicPopup kind="study-comic-queue" bookKey="all" title={t(k.queue)} onClose={() => { select(null); queue.close(); }}>
     <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pb: 3 }}>
+      {!tasks.length && <Typography role="status" variant="body2" sx={{ p: 1.5 }}>{t(k.loading)}</Typography>}
       {[false, true].map((images) => {
         const title = t(images ? k.queueImages : k.queueScript);
         return <Box key={String(images)} component="section" aria-label={title}>

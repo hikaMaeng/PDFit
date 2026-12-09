@@ -331,19 +331,17 @@ describe('study comic', () => {
     const lookup = new Promise((resolve) => { returnSaved = resolve; });
     const admission = new Promise((resolve) => { returnAdmission = resolve; });
     const remote = { id: 'fixture-job', kind: 'production', phase: 'script' };
-    let submitted = false;
     const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
-      if (url.includes('/saved?')) return submitted ? Response.json({ record: null, job: remote, progress: { stage: 'script' } }) : lookup;
+      if (url.includes('/saved?')) return lookup;
       if (url.endsWith('/library/sets')) return Response.json({ comicAiConfigured: true, sets: [
         { id: 'a', name: 'Lab', episodeCount: 1 }, { id: 'b', name: 'River', episodeCount: 2 }, { id: 'c', name: 'Empty', episodeCount: 0 },
       ] });
-      if (url.includes('/pipeline?')) return Response.json({ id: remote.id, kind: 'production', tasks: [], artifacts: {} });
       assert.equal(options.method, 'POST');
       assert.deepEqual(JSON.parse(options.body), { mode: 'initial', setId: 'b', language: 'ko', revision: null });
-      submitted = true;
       return admission;
     });
     const model = new StudyComicModel();
+    const review = t.mock.method(studyComicQueue, 'review', () => assert.equal(model.open, false));
     const settle = () => new Promise(setImmediate);
     try {
       model.show(book, section, 'ko');
@@ -363,9 +361,37 @@ describe('study comic', () => {
       returnAdmission(Response.json(remote, { status: 202 }));
       await first;
       assert.equal(request.mock.calls.filter(({ arguments: [, opts] }) => opts?.method === 'POST').length, 1);
-      assert.equal(model.status.job.id, remote.id);
+      assert.equal(request.mock.callCount(), 3);
+      assert.deepEqual(review.mock.calls.map(call => call.arguments[0]), [remote]);
       assert.equal(model.picker, null);
+      assert.equal(model.open, false);
+    } finally { model.close(); }
+  });
+
+  it('opens the queue for an existing production job in progress and the reader after completion', async (t) => {
+    const job = { id: 'tracked-production', kind: 'production', phase: 'script' };
+    const record = { revision: 'previous-edition', draft: storyboard, published: storyboard };
+    let progress = { stage: 'script' };
+    const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+      assert.equal(options?.method, undefined);
+      if (url.includes('/saved?')) return Response.json({ record, progress, job });
+      if (url.includes('/freshness?')) return Response.json({ stale: false });
+      throw Error('Unexpected comic request');
+    });
+    const model = new StudyComicModel();
+    const review = t.mock.method(studyComicQueue, 'review', () => assert.equal(model.open, false));
+    try {
+      model.show(book, section, 'ko');
+      await new Promise(setImmediate);
+      assert.deepEqual(review.mock.calls.map(call => call.arguments[0]), [job]);
+      assert.equal(fetch.mock.callCount(), 1);
+      progress = null;
+      job.phase = 'done';
+      model.show(book, section, 'ko');
+      await new Promise(setImmediate);
+      assert.equal(review.mock.callCount(), 1);
       assert.equal(model.open, true);
+      assert.equal(model.status.record.published.title, storyboard.title);
     } finally { model.close(); }
   });
 

@@ -125,6 +125,10 @@ export class StudyComicModel extends Emitter {
       }
       const saved = await response.json() as ComicSaved;
       if (!current() || !this.section) return;
+      if (initial && !this.#manual && saved.progress && saved.job?.kind === 'production') {
+        this.#monitorProduction(saved.job);
+        return;
+      }
       const changed = saved.record?.revision !== this.status?.record?.revision;
       if (this.status?.job?.id !== saved.job?.id) this.pipeline = null;
       this.status = { ...saved, section: this.section, stale: changed ? false : this.status?.stale ?? false };
@@ -479,6 +483,11 @@ export class StudyComicModel extends Emitter {
     await this.#submit(this.#url(), { ...action, language: this.#language });
   }
 
+  #monitorProduction(job: ComicJob) {
+    this.close();
+    studyComicQueue.review(job);
+  }
+
   async #submit(url: string, body?: object) {
     if (!this.#book || this.processing || this.status?.progress) return;
     const serial = this.#serial;
@@ -490,17 +499,7 @@ export class StudyComicModel extends Emitter {
       if (response.status === 202) {
         const job = await response.json() as ComicJob;
         if (job.kind === 'production') {
-          if (serial !== this.#serial) return;
-          this.picker = null;
-          this.stageEditor = null;
-          this.stagesOpen = false;
-          this.pipeline = null;
-          if (this.status) {
-            this.status.job = job;
-            this.status.progress = job.phase === 'images' ? { stage: 'images', done: job.done, total: job.total } : { stage: 'script' };
-          }
-          clearTimeout(this.#poll);
-          await this.#load(serial);
+          if (serial === this.#serial) this.#monitorProduction(job);
         } else {
           if (serial === this.#serial) this.close();
           studyComicQueue.admit(job);
@@ -514,6 +513,11 @@ export class StudyComicModel extends Emitter {
         if (error === 'busy') {
           this.picker = null;
           await this.#load(serial);
+          const job = this.status?.job;
+          if (serial === this.#serial && this.status?.progress && job?.kind === 'production') {
+            this.#monitorProduction(job);
+            return;
+          }
         }
         if (serial === this.#serial && !this.status?.progress) this.error = error;
         return;
