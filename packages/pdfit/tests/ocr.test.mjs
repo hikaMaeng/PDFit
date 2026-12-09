@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { setImmediate as settle, setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import { PDFDocument, TextRenderingMode, setTextRenderingMode } from 'pdf-lib';
@@ -65,6 +66,8 @@ async function fixture() {
   return { base, textPdf, blankPdf };
 }
 
+const testRevision = (label) => createHash('sha256').update(label).digest('hex');
+
 test('open page OCR follows scoped changes without overwriting a draft or a newer page', async (t) => {
   const book = { folder: 'Popup', filename: 'book.pdf' };
   const request = [];
@@ -76,8 +79,8 @@ test('open page OCR follows scoped changes without overwriting a draft or a newe
   });
   t.after(pageOcrModel.close);
   const notify = (revision, pageIndex = 0, scope = book) =>
-    handlePageOcrChange({ ...scope, pageIndex, revision, scan: true });
-  const result = (text, revision, pageIndex = 0) => Response.json({ text, revision, pageIndex, source: 'text-layer' });
+    handlePageOcrChange({ ...scope, pageIndex, revision: testRevision(revision), scan: true });
+  const result = (text, revision, pageIndex = 0) => Response.json({ text, revision: testRevision(revision), pageIndex, source: 'text-layer', cached: true, durationMs: 1, pageCount: 3 });
 
   pageOcrModel.open(book.folder, book.filename, 1, 3, 'pdf-revision');
   pageOcrModel.open(book.folder, book.filename, 1, 3, 'pdf-revision');
@@ -132,7 +135,7 @@ test('auto-follow coalesces viewer moves, keeps a draft and only reads the lates
   });
   t.after(pageOcrModel.close);
   const replyPage = (request, pageIndex) => request.reply(Response.json({
-    text: `Page ${pageIndex + 1}`, revision: `ocr-${pageIndex}`, pageIndex, source: 'text-layer',
+    text: `Page ${pageIndex + 1}`, revision: testRevision(String(pageIndex)), pageIndex, source: 'text-layer', cached: true, durationMs: 1, pageCount: 4,
   }));
   const body = (request) => JSON.parse(request.options.body);
 
@@ -176,7 +179,7 @@ test('auto-follow coalesces viewer moves, keeps a draft and only reads the lates
   await settle();
   const latestSpeech = requests.shift();
   assert.equal(body(latestSpeech).pageIndex, 2);
-  assert.equal(body(latestSpeech).revision, 'ocr-2');
+  assert.equal(body(latestSpeech).revision, testRevision('2'));
   assert.equal(pageOcrModel.state.result.text, 'Page 3');
 
   pageOcrModel.followViewerPage(book, 4);
@@ -786,6 +789,83 @@ test('cancelling a document scan drops its delayed retry without blocking anothe
   await delay(1_050);
   assert.deepEqual(calls, ['first.pdf', 'other.pdf']);
   assert.equal(scan.get('A', 'first.pdf').processedPages, 0);
+});
+
+test('marking an OCR page blank persists a status, removes indexed text and is reversible', async (t) => {
+  const { base, textPdf } = await fixture();
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  await fs.writeFile(textPdf, buildPdf({ labels: ['First page', 'Second page'] }));
+  const indexed = new Map();
+  const changes = [];
+  const cacheRoot = path.join(base, 'ocr');
+  let service;
+  const scheduler = inlineScheduler(() => service);
+  service = createOcrService({
+    resolveSourcePath: async () => textPdf,
+    sourceStamps: async () => ({ cacheStamp: '1-1', stamp: '1-1' }),
+    submit: scheduler.submit,
+    cacheRoot,
+    onPageChanged: (change) => changes.push(change),
+    request: async () => { assert.fail('marking blank must not invoke a model'); },
+    pageSearchIndex: {
+      listBooks: async () => [{ folder: 'A', filename: 'text.pdf' }],
+      save: async (_folder, _filename, _stamp, page, text) => indexed.set(page, text),
+      removePage: async (_folder, _filename, _stamp, page) => indexed.delete(page),
+      readPage: async (_folder, _filename, _stamp, page) => indexed.get(page) ?? null,
+      listPages: async (_folder, _filename, _stamp, page) => page === undefined
+        ? [...indexed.keys()] : indexed.has(page) ? [page] : [],
+    },
+  });
+  const app = express().use(express.json()).use('/api/ocr', createOcrRouter(service));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}/api/ocr/page`;
+  const write = (fields) => fetch(url, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder: 'A', filename: 'text.pdf', pageIndex: 0, source: 'blank', revision: null, ...fields }),
+  });
+
+  assert.equal((await write({ text: 'OCR 결과 없음' })).status, 400, 'the blank command takes no text');
+  assert.equal((await write({ pageIndex: 2 })).status, 400, 'reject pages outside the PDF');
+  const response = await write({});
+  assert.equal(response.status, 200);
+  const blank = await response.json();
+  assert.equal(blank.source, 'blank');
+  assert.equal(blank.text, '');
+  assert.equal(blank.edited, true);
+  assert.equal(blank.pageCount, 2);
+  assert.equal(changes.at(-1).revision, blank.revision);
+  assert.equal((await (await write({})).json()).revision, blank.revision, 'retry is idempotent');
+  assert.ok(scheduler.submitted.every(({ payload }) => payload.pageIndex === null), 'only the page count was read');
+  const saved = await fetch(url + '?folder=A&filename=text.pdf&pageIndex=0').then((r) => r.json());
+  assert.equal(saved.revision, blank.revision);
+  const cachePath = path.join(cacheRoot, pageOcrCacheName('A', 'text.pdf', 'v2-1-1', 0));
+  assert.equal(JSON.parse(await fs.readFile(cachePath, 'utf8')).text, '');
+  assert.deepEqual([...indexed], []);
+
+  const prior = await service.recognizePage('A', 'text.pdf', 1);
+  assert.equal(indexed.get(1), 'Second page');
+  assert.equal((await write({ pageIndex: 1 })).status, 409, 'a concurrent result cannot be overwritten with a null revision');
+  assert.equal((await write({ pageIndex: 1, revision: prior.revision })).status, 200);
+  assert.deepEqual([...indexed], []);
+
+  const scanned = new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (service.scan.get('A', 'text.pdf')?.status !== 'running') { clearInterval(timer); resolve(); }
+    }, 10);
+    t.after(() => clearInterval(timer));
+  });
+  service.scan.start('A', 'text.pdf', 1);
+  await scanned;
+  assert.equal(service.scan.get('A', 'text.pdf').status, 'completed');
+  assert.deepEqual([...indexed], [], 'a document scan does not index blank pages');
+  assert.ok(scheduler.submitted.filter(({ payload }) => payload.pageIndex !== null).length === 1);
+  assert.equal((await service.recognizePage('A', 'text.pdf', 0, undefined, undefined, 'empty')).revision, blank.revision);
+
+  await service.deletePageText('A', 'text.pdf', 0, blank.revision);
+  assert.equal(await service.getCachedPage('A', 'text.pdf', 0), null);
+  assert.equal((await service.recognizePage('A', 'text.pdf', 0)).text, 'First page');
 });
 
 test('document OCR saves no-text pages, closes the model stream and never scans them again', { timeout: 8_000 }, async (t) => {

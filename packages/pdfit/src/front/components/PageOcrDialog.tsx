@@ -52,12 +52,17 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   const editing = editor !== null;
   const confirming = state.status === 'ready' && state.deletePrompt;
   const deleting = state.status === 'ready' && state.deleting;
-  const blocked = editing || confirming || speechLocked;
+  const markingBlank = state.status === 'marking-blank';
+  const blocked = editing || confirming || markingBlank || speechLocked;
+  const isBlank = state.status === 'ready' && state.result.source === 'blank';
+  const canMarkBlank = (state.status === 'failed' && state.during === 'scan') ||
+    (state.status === 'ready' && state.result.source === 'none');
+  const markError = 'markError' in state && state.markError;
   const canEdit = !blocked && state.status === 'ready' && !!state.result.revision;
   useLayoutEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [page, editing]);
   useEffect(() => { if (!editing) moveHandleRef.current?.focus(); }, [editing]);
   const close = () => {
-    if (editor?.saving || deleting) return;
+    if (editor?.saving || deleting || markingBlank) return;
     pageOcrModel.close();
     const trigger = document.querySelector<HTMLButtonElement>('[data-testid="page-ocr-open"]');
     trigger?.focus();
@@ -76,7 +81,8 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   if (state.status === 'failed' && state.during === 'scan') panel = { status: 'failed', error: reason };
   if (state.status === 'ready') {
     const { source, text } = state.result;
-    panel = source === 'none' ? { status: 'unavailable' } : { status: 'done', text, source };
+    if (source === 'none') panel = { status: 'unavailable' };
+    else if (source !== 'blank') panel = { status: 'done', text, source };
   }
   const showSpeech = continuingSpeech || (state.status === 'ready' && panel?.status === 'done'
     && state.result.revision && panel.text.trim());
@@ -129,7 +135,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
         </IconButton>
       </Box>
       <ViewerPopupRefreshButton onRefresh={pageOcrModel.checkPage} disabled={blocked || state.status === 'pending'} busy={state.status === 'checking'} />
-      <ViewerPopupCloseButton onClose={close} disabled={editor?.saving || deleting} />
+      <ViewerPopupCloseButton onClose={close} disabled={editor?.saving || deleting || markingBlank} />
     </Box>
     <Box ref={scrollRef} data-testid="page-ocr-scroll" sx={{
       display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, p: 2,
@@ -141,10 +147,19 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
           <Typography variant="body2">{t(RSC.VIEWER_OCR_CHECKING_STATUS)}</Typography>
         </Box>
       ) : null}
+      {markingBlank ? <Typography role="status" variant="body2">{t('saving')}</Typography> : null}
+      {markError ? <Alert severity="warning">{t(RSC.VIEWER_OCR_MARK_NO_RESULT_ALERT)}</Alert> : null}
+      {isBlank ? <Typography role="status" variant="body2" color="text.secondary" data-testid="page-ocr-empty">
+        {t(RSC.VIEWER_OCR_NO_RESULT_STATUS)}
+      </Typography> : null}
       {state.status === 'unscanned' ? (
         <Box sx={{ display: 'grid', gap: 1, justifyItems: 'start' }}>
           <Typography role="status" variant="body2" color="text.secondary">{t(RSC.VIEWER_OCR_UNSCANNED_STATUS)}</Typography>
-          <Button variant="outlined" onClick={pageOcrModel.scanPage}>{t(RSC.VIEWER_OCR_SCAN_BUTTON)}</Button>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+            <Button variant="outlined" onClick={pageOcrModel.scanPage}>{t(RSC.VIEWER_OCR_SCAN_BUTTON)}</Button>
+            <Button variant="outlined" disabled={blocked}
+              onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button>
+          </Box>
         </Box>
       ) : null}
       {state.status === 'failed' && state.during === 'lookup' ? (
@@ -159,6 +174,8 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
         <Button size="small" color="error" disabled={deleting} onClick={() => void pageOcrModel.delete()}>{t('delete')}</Button>
       </Box> : null}
       {panel ? <OcrTextContent testId="page-ocr" bookKey={bookKey} state={panel} maxHeight="none" renderText={renderMarkdown} labelledBy="page-ocr-dialog-title" /> : null}
+      {canMarkBlank ? <Button size="small" sx={{ alignSelf: 'flex-start', mt: 1 }} disabled={blocked}
+        onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
       {editor ? <>
         {editor.saveError && <Alert severity="error" sx={{ mb: 1 }}>{t(editor.saveError === 'conflict' ? RSC.VIEWER_OCR_CONFLICT_ALERT : RSC.VIEWER_OCR_SAVE_ALERT)}</Alert>}
         <Box component="textarea" autoFocus aria-label={t(RSC.VIEWER_OCR_EDITOR_LABEL)} dir="auto" spellCheck={false}
@@ -168,7 +185,10 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
             font: 'inherit', fontSize: '.875rem', lineHeight: 1.6, color: 'text.primary', bgcolor: 'background.paper',
             border: 1, borderColor: 'divider', borderRadius: 1,
           }} />
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: .5, mt: 1 }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: .5, mt: 1 }}>
+          {editor.result.source !== 'blank' ? <Button size="small" sx={{ mr: 'auto' }}
+            disabled={editor.saving || editor.saveError === 'conflict'}
+            onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
           <Button size="small" disabled={editor.saving} onClick={pageOcrModel.cancelEdit}>{t('cancel')}</Button>
           <Button size="small" variant="contained" disabled={editor.saving || editor.saveError === 'conflict' || editor.draft === editor.result.text}
             onClick={() => void pageOcrModel.save()}>{t(editor.saving ? 'saving' : 'save')}</Button>

@@ -41,7 +41,7 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
     for (let page = section.first; page <= section.last; page += 1) {
       const cached = await ocr.getCachedPage(book.folder, book.filename, page - 1);
       const text = cached?.text.trim();
-      if (cached?.source === 'blank' && !cached.edited && !text) continue;
+      if (cached?.source === 'blank') continue;
       // A scan/import must already have saved readable OCR for each page in the section.
       if (!cached || !text || (!cached.edited && cached.source === 'ocr-search-index' && isUntrustedTextLayer('hidden', text))) throw new ComicFailure('ocr');
       pages.push({ page, text, revision: cached.revision });

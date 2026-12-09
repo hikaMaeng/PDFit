@@ -1,6 +1,7 @@
-import { deletePageText, getCachedPageText, OcrSaveConflictError, recognizePageText, savePageText, type PageOcrResult } from '../api/ocr.js';
+import { deletePageText, getCachedPageText, OcrSaveConflictError, recognizePageText, writePageOcr } from '../api/ocr.js';
 import { fetchPageSpeechScript } from '../api/pageSpeech.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
+import type { PageOcrResult } from '../../common/protocol/ocr/index.js';
 import type { PageOcrChange } from '../../common/protocol/ocr/change.js';
 import type { PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 import { refreshExistingOcrScan } from './ocrScanModel.js';
@@ -9,11 +10,12 @@ import { pageSpeechScriptModel } from './pageSpeechScript.js';
 
 type PageOcrState =
   | { status: 'checking' }
-  | { status: 'unscanned' }
+  | { status: 'unscanned'; markError?: boolean }
+  | { status: 'marking-blank' }
   | { status: 'pending'; slowHint: boolean; modelPhase?: AiModelProgress }
-  | { status: 'ready'; result: PageOcrResult; deletePrompt?: boolean; deleting?: boolean; deleteError?: boolean }
+  | { status: 'ready'; result: PageOcrResult; deletePrompt?: boolean; deleting?: boolean; deleteError?: boolean; markError?: boolean }
   | { status: 'editing'; result: PageOcrResult; draft: string; saving: boolean; saveError?: 'failed' | 'conflict' }
-  | { status: 'failed'; during: 'lookup' | 'scan'; error: unknown };
+  | { status: 'failed'; during: 'lookup' | 'scan'; error: unknown; markError?: boolean };
 
 type Target = { folder: string; filename: string; page: number; pageCount: number; revision?: string | null };
 type Scan = { controller: AbortController; slowHint: boolean; modelPhase?: AiModelProgress; changedRevision?: string | null };
@@ -91,7 +93,7 @@ class PageOcrModel {
   };
 
   move(offset: number) {
-    if (!this.target || !offset || this.state.status === 'editing') return;
+    if (!this.target || !offset || this.state.status === 'editing' || this.state.status === 'marking-blank') return;
     const page = this.target.page + offset;
     if (page < 1 || page > this.target.pageCount) return;
     this.continuingSpeech = false;
@@ -114,7 +116,8 @@ class PageOcrModel {
     const target = this.target;
     if (!this.autoFollow || !target || target.folder !== book.folder || target.filename !== book.filename) return;
     if (page < 1 || page > target.pageCount) return;
-    if (this.state.status === 'editing' || (this.state.status === 'ready' && this.state.deleting)) {
+    if (this.state.status === 'editing' || this.state.status === 'marking-blank' ||
+      (this.state.status === 'ready' && this.state.deleting)) {
       this.deferredViewerPage = page;
       return;
     }
@@ -180,7 +183,7 @@ class PageOcrModel {
   }
 
   refresh = () => {
-    if (!this.target || this.lookup || this.scans.has(this.target.page)) return;
+    if (!this.target || this.lookup || this.scans.has(this.target.page) || this.state.status === 'marking-blank') return;
     if (this.state.status === 'editing' || (this.state.status === 'ready' && this.state.deleting)) {
       this.changedRevision ??= this.state.result.revision;
       return;
@@ -189,7 +192,7 @@ class PageOcrModel {
   };
 
   checkPage = () => {
-    if (!this.lookup && this.state.status !== 'pending') return this.loadPage(false);
+    if (!this.lookup && this.state.status !== 'pending' && this.state.status !== 'marking-blank') return this.loadPage(false);
   };
 
   readAloud = (navigate?: (page: number) => void) => {
@@ -291,7 +294,7 @@ class PageOcrModel {
   }
 
   private loadPage(background: boolean) {
-    if (!this.target || this.state.status === 'editing') return;
+    if (!this.target || this.state.status === 'editing' || this.state.status === 'marking-blank') return;
     const { folder, filename, page, revision } = this.target;
     this.lookup?.abort();
     this.lookup = undefined;
@@ -394,21 +397,49 @@ class PageOcrModel {
     this.finishEdit(result, saveError === 'conflict');
   };
 
-  save = async () => {
+  markBlank = async () => {
+    const { target, state } = this;
+    if (!target) return;
+    if (state.status === 'editing') return this.save(true);
+    if (state.status !== 'unscanned' && !(state.status === 'failed' && state.during === 'scan') &&
+      !(state.status === 'ready' && state.result.source === 'none')) return;
+    this.lookup?.abort();
+    this.lookup = undefined;
+    const saving = { status: 'marking-blank' } as const;
+    this.publish(saving);
+    try {
+      const result = await writePageOcr({
+        folder: target.folder, filename: target.filename, pageIndex: target.page - 1, revision: null, source: 'blank',
+      }, target.revision);
+      if (this.state === saving) this.finishWrite(result);
+    } catch (error) {
+      if (this.state !== saving) return;
+      const page = this.deferredViewerPage;
+      this.deferredViewerPage = undefined;
+      this.publish({ ...state, markError: true });
+      if (page !== undefined && page !== target.page) this.showPage(target, page);
+      else if (error instanceof OcrSaveConflictError || this.changedRevision !== undefined) this.refresh();
+    }
+  };
+
+  save = async (blank = false) => {
     const { target, state } = this;
     if (!target || state.status !== 'editing' || state.saving || state.saveError === 'conflict' || !state.result.revision) return;
     const saving = { ...state, saving: true, saveError: undefined };
     this.publish(saving);
     try {
-      const result = await savePageText(target.folder, target.filename, target.page - 1, state.result.revision, state.draft, target.revision);
-      if (this.state === saving) {
-        if (this.changedRevision === result.revision) this.changedRevision = undefined;
-        this.finishEdit(result);
-      }
+      const page = { folder: target.folder, filename: target.filename, pageIndex: target.page - 1, revision: state.result.revision };
+      const result = await writePageOcr(blank ? { ...page, source: 'blank' } : { ...page, text: state.draft }, target.revision);
+      if (this.state === saving) this.finishWrite(result);
     } catch (error) {
       if (this.state === saving) this.publish({ ...state, saveError: error instanceof OcrSaveConflictError ? 'conflict' : 'failed' });
     }
   };
+
+  private finishWrite(result: PageOcrResult) {
+    if (this.changedRevision === result.revision) this.changedRevision = undefined;
+    this.finishEdit(result);
+  }
 
   private finishEdit(result: PageOcrResult, conflict = false) {
     const { target, deferredViewerPage: page } = this;
@@ -420,7 +451,7 @@ class PageOcrModel {
   }
 
   scanPage = () => {
-    if (!this.target || this.state.status === 'checking' || this.state.status === 'pending' || this.state.status === 'editing') return;
+    if (!this.target || this.state.status === 'checking' || this.state.status === 'pending' || this.state.status === 'editing' || this.state.status === 'marking-blank') return;
     const { folder, filename, page, revision } = this.target;
     this.lookup?.abort();
     this.lookup = undefined;

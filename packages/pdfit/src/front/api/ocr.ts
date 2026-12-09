@@ -2,18 +2,10 @@ import type { OcrScanJob } from '../../common/protocol/ocr/scan.js';
 import { AI_MODEL_PROGRESS_MEDIA_TYPE, type AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { readAiProgressResponse } from './aiProgress.js';
 import { pageRevisionHeaders } from './pageRevision.js';
+import { PAGE_OCR_PATH, PAGE_OCR_WRITE_ROUTE, parsePageOcrResult, type PageOcrResult, type PageOcrWriteRequest } from '../../common/protocol/ocr/index.js';
 
 /** Page OCR (local runtime): the PDF text layer, else the Settings vision model. */
-export interface PageOcrResult {
-  text: string;
-  source: 'text-layer' | 'vision' | 'ocr-search-index' | 'blank' | 'none';
-  cached: boolean;
-  pageIndex: number;
-  pageCount: number | null;
-  durationMs: number;
-  edited?: true;
-  revision?: string;
-}
+const PAGE_OCR_URL = '/api/ocr' + PAGE_OCR_PATH;
 
 /**
  * A page request that never reached the server: the runtime was restarting, or a reverse
@@ -57,7 +49,7 @@ async function requestPageOcr(url: string, init: RequestInit, onProgress?: (phas
   response = await readAiProgressResponse(response, onProgress);
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: string } | null;
-    if ((init.method === 'PUT' || init.method === 'DELETE') && response.status === 409) throw new OcrSaveConflictError(payload?.error);
+    if ((init.method === PAGE_OCR_WRITE_ROUTE.method || init.method === 'DELETE') && response.status === 409) throw new OcrSaveConflictError(payload?.error);
     // A gateway answer carries no API error field: the request never reached the runtime.
     if (!payload?.error && GATEWAY_STATUSES.has(response.status)) throw new OcrUnreachableError(response.status);
     throw new Error(payload?.error ?? `HTTP ${response.status}`);
@@ -65,24 +57,30 @@ async function requestPageOcr(url: string, init: RequestInit, onProgress?: (phas
   return response;
 }
 
-export async function getCachedPageText(folder: string, filename: string, pageIndex: number, signal: AbortSignal, fileRevision?: string | null): Promise<PageOcrResult | null> {
-  const query = new URLSearchParams({ folder, filename, pageIndex: String(pageIndex) });
-  const response = await requestPageOcr(`/api/ocr/page?${query}`, { signal, headers: pageRevisionHeaders(fileRevision) });
-  return response.status === 204 ? null : response.json() as Promise<PageOcrResult>;
+async function readPageOcrResult(response: Response): Promise<PageOcrResult> {
+  const result = parsePageOcrResult(await response.json());
+  if (!result) throw new Error('Invalid page OCR result.');
+  return result;
 }
 
-export async function savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string, fileRevision?: string | null): Promise<PageOcrResult> {
-  const response = await requestPageOcr('/api/ocr/page', {
-    method: 'PUT',
+export async function getCachedPageText(folder: string, filename: string, pageIndex: number, signal: AbortSignal, fileRevision?: string | null): Promise<PageOcrResult | null> {
+  const query = new URLSearchParams({ folder, filename, pageIndex: String(pageIndex) });
+  const response = await requestPageOcr(`${PAGE_OCR_URL}?${query}`, { signal, headers: pageRevisionHeaders(fileRevision) });
+  return response.status === 204 ? null : readPageOcrResult(response);
+}
+
+export async function writePageOcr(input: PageOcrWriteRequest, fileRevision?: string | null): Promise<PageOcrResult> {
+  const response = await requestPageOcr(PAGE_OCR_URL, {
+    method: PAGE_OCR_WRITE_ROUTE.method,
     headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(fileRevision) },
-    body: JSON.stringify({ folder, filename, pageIndex, revision, text }),
+    body: JSON.stringify(input),
     signal: AbortSignal.timeout(15_000),
   });
-  return response.json() as Promise<PageOcrResult>;
+  return readPageOcrResult(response);
 }
 
 export async function deletePageText(folder: string, filename: string, pageIndex: number, revision: string, fileRevision?: string | null) {
-  await requestPageOcr('/api/ocr/page', {
+  await requestPageOcr(PAGE_OCR_URL, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(fileRevision) },
     body: JSON.stringify({ folder, filename, pageIndex, revision }),
@@ -97,13 +95,13 @@ export async function deletePageText(folder: string, filename: string, pageIndex
 export async function recognizePageText(folder: string, filename: string, pageIndex: number, signal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void, fileRevision?: string | null, refreshEmpty = false): Promise<PageOcrResult> {
   for (let index = 0; ; index += 1) {
     try {
-      const response = await requestPageOcr('/api/ocr/page', {
+      const response = await requestPageOcr(PAGE_OCR_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_PROGRESS_MEDIA_TYPE, ...pageRevisionHeaders(fileRevision) },
         body: JSON.stringify({ folder, filename, pageIndex, ...(refreshEmpty && { refreshEmpty }) }),
         signal,
       }, onProgress);
-      return await response.json() as PageOcrResult;
+      return await readPageOcrResult(response);
     } catch (error) {
       if (!(error instanceof OcrUnreachableError) || index >= RETRY_DELAYS_MS.length) throw error;
       await sleep(RETRY_DELAYS_MS[index], signal);

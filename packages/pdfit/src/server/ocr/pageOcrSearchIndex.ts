@@ -51,9 +51,12 @@ export async function restorePageOcrSearchIndex(
       }
       if (!record || typeof record !== 'object') return;
       const { text, source, pageIndex: recordedIndex, metadataStamp, edited } = record as Record<string, unknown>;
-      if (typeof text === 'string' && (edited === true || text.trim()) && recordedIndex === pageIndex
-        && (source === 'text-layer' || source === 'vision' || ((source === 'ocr-search-index' || source === 'blank') && edited === true))) {
-        const indexStamp = typeof metadataStamp === 'string' ? metadataStamp : stamp;
+      if (typeof text !== 'string' || recordedIndex !== pageIndex) return;
+      const indexStamp = typeof metadataStamp === 'string' ? metadataStamp : stamp;
+      if (source === 'blank' && !(edited === true && text.trim())) {
+        await index.removePage?.(book.folder, book.filename, indexStamp, pageIndex);
+      } else if ((edited === true || text.trim()) &&
+        (source === 'text-layer' || source === 'vision' || ((source === 'ocr-search-index' || source === 'blank') && edited === true))) {
         await index.save(book.folder, book.filename, indexStamp, pageIndex, text);
       }
     });

@@ -10,7 +10,7 @@ const modelPhaseKeys = { queued: 'aiModelQueued', running: 'aiModelRunning' } as
 
 export type OcrPanelState =
   | { status: 'pending'; slowHint?: boolean; modelPhase?: AiModelProgress }
-  | { status: 'done'; text: string; source: 'text-layer' | 'vision' | 'ocr-search-index' | 'blank' }
+  | { status: 'done'; text: string; source: 'text-layer' | 'vision' | 'ocr-search-index' }
   | { status: 'unavailable' }
   | { status: 'failed'; error: string };
 

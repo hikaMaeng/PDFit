@@ -9,6 +9,7 @@ import { meaningfulLength } from './pdfPageTextTask.worker.js';
 import { createVisionBackoff, recognizeImageText, visionOcrConcurrency, type VisionImageType, type VisionOcrServer } from './visionOcr.js';
 import { AI_MODEL_PRIORITY } from '../services/aiModelRequest.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
+import type { PageOcrResult } from '../../common/protocol/ocr/index.js';
 import type { ClipOcrChange, PageOcrChange } from '../../common/protocol/ocr/change.js';
 import { thumbnailIdentityHash } from '../thumbnails/thumbnailStore.js';
 import { restorePageOcrSearchIndex, type PageOcrSearchIndex } from './pageOcrSearchIndex.js';
@@ -38,20 +39,7 @@ const SPEECH_SCRIPT_VERSION = 3;
 const PAGE_TEXT_WAIT_MS = 10 * 60 * 1000;
 const PENDING_BOOKMARKS_PER_PLAN = 200;
 
-export type OcrSource = 'text-layer' | 'vision' | 'ocr-search-index' | 'blank';
-
-export interface PageOcrResult {
-  text: string;
-  /** `none` when the page has no text layer and no vision model is configured. */
-  source: OcrSource | 'none';
-  cached: boolean;
-  pageIndex: number;
-  /** The search index does not store the document page count. */
-  pageCount: number | null;
-  durationMs: number;
-  edited?: true;
-  revision?: string;
-}
+export type { OcrSource, PageOcrResult } from '../../common/protocol/ocr/index.js';
 
 type CachedPageOcrRecord = Omit<PageOcrResult, 'cached' | 'durationMs' | 'revision'> & { speech?: StoredPageSpeechScript };
 
@@ -128,6 +116,7 @@ export interface OcrService {
   pdfPageCount(folder: string, filename: string): Promise<number>;
   readPdfPageText(folder: string, filename: string, pageIndex: number, region?: PageTextTaskPayload['rect']): Promise<PageTextTaskResult>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
+  markPageBlank(folder: string, filename: string, pageIndex: number, revision: string | null): Promise<PageOcrResult>;
   deletePageText(folder: string, filename: string, pageIndex: number, revision: string): Promise<void>;
   /** Text of one page: cache, then text layer, then the vision model on a rendering. */
   recognizePage(folder: string, filename: string, pageIndex: number, onProgress?: (phase: AiModelProgress) => void,
@@ -161,12 +150,15 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (typeof cached?.text !== 'string' || (cached.source !== 'text-layer' && cached.source !== 'vision'
         && cached.source !== 'ocr-search-index' && cached.source !== 'blank')) return null;
       if (cached.metadataStamp !== undefined && cached.metadataStamp !== stamp) return null;
-      const speechVersion = cached.speech?.version;
+      // Older builds could keep the blank source after a user supplied real text.
+      const source = cached.source === 'blank' && cached.edited && cached.text.trim() ? 'ocr-search-index' : cached.source;
+      const text = source === 'blank' ? '' : cached.text;
+      const speechVersion = source === 'blank' ? undefined : cached.speech?.version;
       const speech = speechVersion === 2 || speechVersion === SPEECH_SCRIPT_VERSION ? parseStoredPageSpeechScript(cached.speech) : null;
       if (speechVersion === 2 && speech?.sentences && hasLegacySpeechBoundaries(cached.text, speech.sentences)) {
         speech.sentences = null;
       }
-      const record = { text: cached.text, source: cached.source, pageCount: cached.pageCount, pageIndex, ...(speech && { speech }) };
+      const record = { text, source, pageCount: cached.pageCount ?? null, pageIndex, ...(speech && { speech }) };
       return cached.edited === true ? { ...record, edited: true } : record;
     } catch (error) {
       if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -175,7 +167,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }
 
   async function indexPage(folder: string, filename: string, stamp: string, result: PageOcrResult) {
-    if (pageSearchIndex && result.source !== 'none' && (result.edited || result.text.trim())) {
+    if (pageSearchIndex && result.source !== 'none' && result.source !== 'blank' && (result.edited || result.text.trim())) {
       await pageSearchIndex.save(folder, filename, stamp, result.pageIndex, result.text)
         .catch(() => { restoringPageIndex = undefined; log('Could not index page OCR text.'); });
     }
@@ -440,7 +432,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     // Configuring a vision model takes effect on the next request when OCR was unavailable.
     if (result.cached || result.source === 'none') return;
     const previous = await cachedPage(document, result.pageIndex);
-    const speech = previous?.text === result.text ? previous.speech : undefined;
+    const speech = result.source !== 'blank' && previous?.text === result.text ? previous.speech : undefined;
     await writeCachedPage(document, { ...result, speech }, cleanup);
     if (!speech) await removeSpeechAudio(speechLineIds(previous?.speech));
   }
@@ -481,18 +473,18 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     listIndexedPages: ({ folder, filename, stamp }, pageIndex) => queryIndexedPages(folder, filename, stamp, pageIndex),
     async recognizePage(document, pageIndex, trace, signal) {
       const result = await readPage(document, pageIndex, true, trace, signal);
-      if (result.source === 'none') throw new OcrScanError('unavailable', 'No vision model could read the page.');
       trace('persist-queued', { source: result.source, cached: result.cached });
       await persistPage(async () => {
         trace('verify-source');
         await assertCurrent(document);
         const current = await preferEditedPage(document, result);
+        if (current.source === 'none') throw new OcrScanError('unavailable', 'No vision model could read the page.');
         signal.throwIfAborted();
         trace('cache-write');
         await cachePage(document, current, false);
         let indexed = false;
         try {
-          if (!current.edited && !current.text.trim()) return;
+          if (current.source === 'blank' || (!current.edited && !current.text.trim())) return;
           const { folder, filename, stamp } = document;
           trace('index-write');
           await pageSearchIndex.save(folder, filename, stamp, pageIndex, current.text);
@@ -508,6 +500,15 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     concurrency: async () => visionOcrConcurrency(await resolveVision()),
     log,
   }) : undefined;
+
+  async function readPageCount(document: OcrDocument): Promise<number> {
+    const { folder, filename, cacheStamp, sourcePath } = document;
+    const result = await runPageText(JSON.stringify(['pdf-count', folder, filename, cacheStamp]), {
+      sourcePath, folder, filename, pageIndex: null,
+    }, INTERACTIVE_PRIORITY);
+    await assertCurrent(document);
+    return result.pageCount;
+  }
 
   return {
     withPageEdit: persistPage,
@@ -621,22 +622,18 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       return result;
     },
     async pdfPageCount(folder, filename) {
-      const document = await resolveDocument(folder, filename);
-      const result = await runPageText(JSON.stringify(['pdf-count', folder, filename, document.cacheStamp]), {
-        sourcePath: document.sourcePath, folder, filename, pageIndex: null,
-      }, INTERACTIVE_PRIORITY);
-      await assertCurrent(document);
-      return result.pageCount;
+      return readPageCount(await resolveDocument(folder, filename));
     },
     async savePageText(folder, filename, pageIndex, revision, text) {
       const started = Date.now();
       return persistPage(async () => {
         const document = await resolveDocument(folder, filename);
         const cached = await savedPage(document, pageIndex);
-        if (!cached || (pageRevision(cached, document.stamp) !== revision && !(cached.edited && cached.text === text))) {
+        if (!cached || (pageRevision(cached, document.stamp) !== revision && !(cached.edited && cached.source !== 'blank' && cached.text === text))) {
           throw Object.assign(new Error('The saved page text has changed.'), { status: 409 });
         }
-        const result = pageResult({ ...cached, text, edited: true }, document.stamp, false, started);
+        const source = cached.source === 'blank' ? 'ocr-search-index' : cached.source;
+        const result = pageResult({ ...cached, source, text, edited: true }, document.stamp, false, started);
         await assertCurrent(document);
         await cachePage(document, result, false);
         try {
@@ -646,6 +643,34 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
           throw error;
         } finally {
           pageChanged(document, result);
+        }
+        return { ...result, cached: true, durationMs: Date.now() - started };
+      });
+    },
+    async markPageBlank(folder, filename, pageIndex, revision) {
+      const started = Date.now();
+      return persistPage(async () => {
+        const document = await resolveDocument(folder, filename);
+        const cached = await savedPage(document, pageIndex);
+        const alreadyMarked = cached?.source === 'blank' && cached.edited;
+        if (!alreadyMarked && (cached ? pageRevision(cached, document.stamp) : null) !== revision) {
+          throw Object.assign(new Error('The saved page text has changed.'), { status: 409 });
+        }
+        const pageCount = cached?.pageCount ?? await readPageCount(document);
+        if (pageIndex >= pageCount) {
+          throw Object.assign(new Error('The page is outside the PDF.'), { status: 400 });
+        }
+        const record = { text: '', source: 'blank', edited: true, pageIndex, pageCount } as const;
+        const result = pageResult(record, document.stamp, false, started);
+        await assertCurrent(document);
+        await cachePage(document, result, false);
+        try {
+          await pageSearchIndex?.removePage?.(folder, filename, document.stamp, pageIndex);
+        } catch (error) {
+          restoringPageIndex = undefined;
+          throw error;
+        } finally {
+          if (!alreadyMarked) pageChanged(document, result);
         }
         return { ...result, cached: true, durationMs: Date.now() - started };
       });
@@ -672,7 +697,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       const before = rescan ? await cachedPage(document, pageIndex) : null;
       if (rescan === 'empty') {
         const saved = before ?? await savedPage(document, pageIndex);
-        if (saved && (saved.text.trim() || (saved.source === 'blank' && !saved.edited))) return pageResult(saved, document.stamp, true, started);
+        if (saved && (saved.text.trim() || saved.source === 'blank')) return pageResult(saved, document.stamp, true, started);
       }
       const reread = rescan === true || (rescan === 'empty' && before !== null);
       const result = await readPage(document, pageIndex, false, undefined, undefined, onProgress, reread);
@@ -687,7 +712,9 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         const current = reread ? result : await preferEditedPage(document, result);
         await cachePage(document, current, true);
         try {
-          if (reread && pageSearchIndex && current.source !== 'none') {
+          if (reread && current.source === 'blank') {
+            await pageSearchIndex?.removePage?.(folder, filename, document.stamp, pageIndex);
+          } else if (reread && pageSearchIndex && current.source !== 'none') {
             await pageSearchIndex.save(folder, filename, document.stamp, pageIndex, current.text);
           } else await indexPage(folder, filename, document.stamp, current);
         } finally {

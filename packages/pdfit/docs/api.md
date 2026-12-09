@@ -345,7 +345,7 @@ Lookups start no PDF or vision task and perform no writes.
 See [the OCR route](../src/server/routes/ocr.ts).
 
 `POST /api/ocr/page` `{ folder, filename, pageIndex }` (0-based) returns
-`{ text, source, cached, pageIndex, pageCount, durationMs }`. `source: 'blank'` records an empty page or a vision result with no readable page text. `source: 'none'` means vision was required and no model was configured. Errors: `400` invalid
+`{ text, source, cached, pageIndex, pageCount, durationMs }`. `source: 'blank'` records an empty page or a vision result with no readable page text. Its `text` field is empty. `source: 'none'` means vision was required and no model was configured. Errors: `400` invalid
 body or page out of range, `404` file not found, `502` task or model failure.
 With `refreshEmpty: true`, **Run OCR** in the translation popup reuses nonblank
 saved text and confirmed blank pages. It reruns recognition for other empty results.
@@ -359,6 +359,14 @@ It returns `409` when the base result changed and the requested text has not
 already been saved. The [OCR service](../src/server/ocr/ocrService.ts#createOcrService)
 stores the raw Markdown against the current PDF stamp and updates the search index.
 Subsequent scans preserve the saved edit for that stamp.
+
+To mark a page as having no OCR text, send `PUT /api/ocr/page` with
+`{ folder, filename, pageIndex, revision, source: 'blank' }`. Use `revision: null`
+for an unscanned page and the saved revision to replace a result. The response
+contains `source: 'blank'`, `text: ''`, and `edited: true`. The server removes
+any previous text from the search index and clears the cached speech script and
+audio. Both document scans and OCR refresh reuse the saved blank status.
+
 `DELETE /api/ocr/page` takes `{ folder, filename, pageIndex, revision }`. It clears
 the saved OCR, search entry, script and speech audio for that page. A stale revision
 returns `409`. Success and a retry after deletion return `204`.
