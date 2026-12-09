@@ -8,6 +8,7 @@ export const STUDY_EDUCATION_PATH = '/api/study-education';
 export const STUDY_EDUCATION_COMICAI_ROUTE = '/comicai';
 export const STUDY_EDUCATION_COMICAI_PATH = STUDY_EDUCATION_PATH + STUDY_EDUCATION_COMICAI_ROUTE;
 export const STUDY_EDUCATION_LIBRARY_PATH = STUDY_EDUCATION_PATH + '/library';
+export const STUDY_EDUCATION_MODEL_PATH = STUDY_EDUCATION_PATH + '/comicai-model';
 export const STUDY_EDUCATION_SETS_PATH = STUDY_EDUCATION_LIBRARY_PATH + '/sets';
 export const STUDY_EDUCATION_COMICAI_SETS_PATH = STUDY_EDUCATION_COMICAI_PATH + '/sets';
 export const STUDY_EDUCATION_LAYOUTS_PATH = STUDY_EDUCATION_COMICAI_PATH + '/layouts';
@@ -61,7 +62,7 @@ export type ComicScript = { title: string; panels: ComicPanel[] };
 export type ComicAssembledPage = { page: number; layoutId: string; width: number; height: number };
 export type ComicProductionDetails = { setName?: string; episodeTitle?: string };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string; assembledPages?: ComicAssembledPage[]; production?: ComicProductionDetails };
-export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'comicai' | 'comicaiConnection' | 'educationSet' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
+export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'comicai' | 'comicaiConnection' | 'educationSet' | 'educationLlm' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
 export type ComicRecord = {
   revision: string;
   imageRevision?: string | null;

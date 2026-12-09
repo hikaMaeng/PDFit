@@ -17,6 +17,8 @@ export type EpisodeDraft = {
 };
 export type PreparedEpisode = EpisodeDraft & { id: string };
 export type EducationSetSnapshot = { set: EducationSet; episodes: PreparedEpisode[]; revision?: string };
+export type ComicAiTextSelection = { serverId: number; modelId: string; connectionVersion: string; model: string };
+export type ResolveComicAiText = () => Promise<ComicAiTextSelection | null>;
 export const EPISODE_TEXT_FIELDS = ['premise', 'conflict', 'turningPoint', 'resolution'] as const;
 export const COMICAI_REFERENCE_LIMIT = 20;
 export const EDUCATION_LANGUAGES = ['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja'] as const;

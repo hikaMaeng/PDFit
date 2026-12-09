@@ -6,10 +6,10 @@ import {
 import { createBrowserUuid } from '../../browserUuid.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 
-type EducationError = 'request' | 'photo' | 'invalid' | 'missing' | 'busy' | 'comicai' | 'comicaiConnection';
+type EducationError = 'request' | 'photo' | 'invalid' | 'missing' | 'busy' | 'comicai' | 'comicaiConnection' | 'educationLlm';
 type EpisodeForm = { id?: string; draft: EpisodeDraft; hooks: string };
 type LibrarySet = EducationSetSnapshot & { generation?: EpisodeGeneration | null };
-const errors = new Set<string>(['invalid', 'missing', 'busy', 'comicai', 'comicaiConnection']);
+const errors = new Set<string>(['invalid', 'missing', 'busy', 'comicai', 'comicaiConnection', 'educationLlm']);
 const settingsPath = STUDY_EDUCATION_COMICAI_PATH;
 const libraryPath = STUDY_EDUCATION_LIBRARY_PATH;
 const json = (method: string, body: object) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

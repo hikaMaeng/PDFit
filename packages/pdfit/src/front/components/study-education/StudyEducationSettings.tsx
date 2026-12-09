@@ -10,7 +10,7 @@ import { educationKeys as k } from './resource.js';
 
 const errors = {
   request: k.error, photo: k.photoError, invalid: k.invalid, comicai: comicKeys.comicai,
-  missing: k.missing, busy: comicKeys.busy, comicaiConnection: comicKeys.comicaiConnection,
+  missing: k.missing, busy: comicKeys.busy, comicaiConnection: comicKeys.comicaiConnection, educationLlm: comicKeys.educationLlm,
 };
 
 export function StudyEducationSettings() {

@@ -12,12 +12,13 @@ import { plotEvidenceMatches } from '../../common/protocol/study-comic/plot.js';
 import { ComicFailure, comicErrorCode, comicJobActive, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
 import { createComicAiJobs, parseComicAiTask, projectComicAiJob, projectComicAiTasks } from './comicAiJobs.js';
-import { EDUCATION_LANGUAGES } from '../../common/protocol/study-comic/education.js';
+import { EDUCATION_LANGUAGES, type ResolveComicAiText } from '../../common/protocol/study-comic/education.js';
 
 export type StudyComicOptions = {
   store: StudyComicStore;
   education: StudyEducationStore;
   comicAiToken?: string;
+  resolveComicAiText?: ResolveComicAiText;
   request?: typeof fetch;
 };
 
@@ -31,7 +32,7 @@ function parseBook(value: Record<string, unknown>): ComicBook | null {
 
 export function createStudyComicRouter(options: StudyComicOptions, source: ReturnType<typeof createComicSource>) {
   const { store, education } = options;
-  const comicai = createComicAiJobs(store, education, options.comicAiToken, options.request);
+  const comicai = createComicAiJobs(store, education, options.comicAiToken, options.request, options.resolveComicAiText);
   const serialize = (stored: ComicRecord | null) => stored && {
     revision: stored.revision, imageRevision: stored.imageRevision, draft: stored.draft, published: stored.published,
   };
@@ -130,7 +131,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       }
       catch (error) {
         const code = comicErrorCode(error);
-        res.status(code === 'failed' ? 500 : code === 'comicaiConnection' ? 502 : code === 'comicai' ? 503 : code === 'outline' ? 422 : 409).json({ code });
+        res.status(code === 'failed' ? 500 : code === 'comicaiConnection' ? 502 : code === 'comicai' || code === 'educationLlm' ? 503 : code === 'outline' ? 422 : 409).json({ code });
       }
     };
 
@@ -144,7 +145,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     } catch (error) {
       const code = comicErrorCode(error);
       if (code === 'failed') next(error);
-      else res.status(code === 'comicai' ? 503 : code === 'comicaiConnection' ? 502 : 409).json({ code });
+      else res.status(code === 'comicai' || code === 'educationLlm' ? 503 : code === 'comicaiConnection' ? 502 : 409).json({ code });
     }
   });
 

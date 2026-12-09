@@ -6,7 +6,7 @@ import { episodeFitsSet, titleKey } from './educationLibraryValidation.js';
 type GenerationRow = EpisodeGeneration & { setId: string; url: string; requested: number };
 type Db = Pool | PoolClient;
 export class EducationLibraryError extends Error {
-  constructor(readonly code: 'invalid' | 'missing' | 'busy' | 'comicai' | 'comicaiConnection') { super(code); }
+  constructor(readonly code: 'invalid' | 'missing' | 'busy' | 'comicai' | 'comicaiConnection' | 'educationLlm') { super(code); }
 }
 
 export function createEducationLibraryStore(db: Pool) {

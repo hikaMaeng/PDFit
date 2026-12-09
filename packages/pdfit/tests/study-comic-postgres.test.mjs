@@ -116,6 +116,10 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
   const readerSummary = 'Reader-supplied overview outside the chapter evidence.';
   const legacyJob = randomUUID();
   const retries = [];
+  const firstText = { serverId: 1, modelId: 'a', connectionVersion: 'v1', model: 'first' };
+  const laterText = { serverId: 2, modelId: 'b', connectionVersion: 'v2', model: 'later' };
+  let selectedText = null;
+  const resolveComicAiText = async () => selectedText;
   const downloads = [];
   const pages = [{ page: 1, text: 'The text of the section.' }];
   const context = { pages, outline: [], preface: [] };
@@ -148,20 +152,27 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
       assert.equal(init.redirect, 'error');
       const target = new URL(url);
       assert.equal(target.origin, 'http://comicai.test');
+      if (target.pathname === '/service/v1/episodes/generate') {
+        assert.equal(init.method, 'POST');
+        assert.ok(new Headers(init.headers).get('Idempotency-Key'));
+        const body = JSON.parse(init.body);
+        assert.deepEqual(Object.keys(body).sort(), ['count', 'language', 'library', 'pdfitText']);
+        assert.equal(body.count, 1);
+        assert.equal(body.language, 'ko');
+        assert.deepEqual(body.pdfitText, firstText);
+        assert.deepEqual(body.library.set, { ...localSet, references: [] });
+        assert.deepEqual(body.library.episodes, []);
+        const newId = randomUUID();
+        jobs.set(newId, { id: newId, kind: 'episode_drafts', status: 'failed', stage: 'episode_ideas', artifacts: {} });
+        return Response.json({ id: newId }, { status: 202 });
+      }
       const match = /^\/service\/v1\/jobs(?:\/([a-z0-9-]+)(.*))?$/.exec(target.pathname);
       assert.ok(match, target.pathname);
       const [, id, operation] = match;
       if (!id) {
         assert.equal(init.method, 'POST');
         const body = JSON.parse(init.body);
-        if (body.kind === 'episode_drafts') {
-          assert.deepEqual(body.library.set, { ...localSet, references: [] });
-          assert.deepEqual(body.library.episodes, []);
-          const newId = randomUUID();
-          jobs.set(newId, { id: newId, kind: 'episode_drafts', status: 'succeeded', stage: 'episode_ideas', error: null,
-            artifacts: { episode_ideas: { episodes: [{ ...episode, id: randomUUID() }] } } });
-          return Response.json({ id: newId }, { status: 202 });
-        }
+        assert.deepEqual(body.pdfitText, laterText);
         assert.deepEqual(body.library.set.settings, localSet.settings);
         assert.equal(body.library.set.name, localSet.name);
         assert.equal(body.library.set.references.length, 20);
@@ -182,8 +193,15 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
         return Response.json({ id: newId, status: 'queued' }, { status: 202 });
       }
       if (operation === '/retry') {
-        retries.push({ id, body: JSON.parse(init.body) });
         const newId = randomUUID();
+        const body = JSON.parse(init.body);
+        if (jobs.get(id)?.kind === 'episode_drafts') {
+          assert.deepEqual(body, { pdfitText: laterText });
+          jobs.set(newId, { id: newId, kind: 'episode_drafts', status: 'succeeded', stage: 'episode_ideas',
+            artifacts: { episode_ideas: { episodes: [{ ...episode, id: randomUUID() }] } } });
+          return Response.json({ id: newId }, { status: 202 });
+        }
+        retries.push({ id, body });
         jobs.set(newId, { id: newId, status: 'queued', stage: 'objectives', artifacts: {}, error: null });
         return Response.json({ id: newId, status: 'queued' }, { status: 202 });
       }
@@ -202,8 +220,8 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     };
     const app = express();
     app.use(express.json());
-    app.use('/education', createStudyEducationRouter(education, assertToken, request));
-    app.use('/comic', createStudyComicRouter({ store, education, comicAiToken: assertToken, request }, {
+    app.use('/education', createStudyEducationRouter(education, assertToken, request, resolveComicAiText));
+    app.use('/comic', createStudyComicRouter({ store, education, comicAiToken: assertToken, request, resolveComicAiText }, {
       section: async () => section,
       snapshot: async () => ({ section, pages, version: 'v1', hash: 'source' }),
       context: async () => context,
@@ -235,9 +253,17 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     assert.equal(await education.comicAiUrl(), 'http://comicai.test/service');
     assert.equal((await list()).comicAiConfigured, true);
     assert.equal((await start(otherSet)).status, 409);
-    const generated = await json(setPath + '/generate', 'POST', { count: 1, language: 'ko', key: randomUUID() });
-    assert.equal(generated.status, 202);
+    const generate = () => json(setPath + '/generate', 'POST', { count: 1, language: 'ko', key: randomUUID() });
+    const noDefault = await generate();
+    assert.equal(noDefault.status, 503);
+    assert.deepEqual(await noDefault.json(), { code: 'educationLlm' });
+    selectedText = firstText;
+    assert.equal((await generate()).status, 202);
     const sync = () => fetch(root + setPath + '/generation').then(response => response.json());
+    const failed = await sync();
+    assert.equal(failed.status, 'failed');
+    selectedText = laterText;
+    assert.equal((await json(setPath + '/generation/retry', 'POST', { id: failed.id })).status, 202);
     const [finished, concurrent, refreshed] = await Promise.all([sync(), sync(), list()]);
     const done = [finished, concurrent];
     assert.deepEqual(done.map(job => [job.status, job.count]), [['succeeded', 1], ['succeeded', 1]]);
@@ -263,7 +289,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     assert.equal(resumed.status, 202);
     const second = await resumed.json();
     assert.notEqual(first.id, second.id);
-    assert.deepEqual(retries, [{ id: first.id, body: {} }]);
+    assert.deepEqual(retries, [{ id: first.id, body: { pdfitText: laterText } }]);
     const artifacts = { storyboard: story, art: { panels: [{ panel: 1 }, { panel: 2 }] }, assemble: { pages: assembledPages },
       episode_match: { episode, reason: 'The idea fits' } };
     jobs.set(second.id, { id: second.id, status: 'running', stage: 'assemble', artifacts, error: null });
@@ -293,10 +319,11 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     });
     assert.equal((await rework(randomUUID())).status, 409);
     assert.equal((await rework(completed.record.revision, new URLSearchParams({ ...book, key: '1' }))).status, 409);
+    selectedText = firstText;
     const retryResponse = await rework(completed.record.revision);
     assert.equal(retryResponse.status, 202);
     const retry = await retryResponse.json();
-    assert.deepEqual(retries[1], { id: second.id, body: { from: 'art', panel: 2, previous: {
+    assert.deepEqual(retries[1], { id: second.id, body: { pdfitText: firstText, from: 'art', panel: 2, previous: {
       storyboard: { ...story, panels: [story.panels[0], { ...story.panels[1], scene }] },
     } } });
     assert.deepEqual(Buffer.from(await (await readPage(oldRevision)).arrayBuffer()), original);

@@ -2,6 +2,7 @@ import { comicKeys } from '../components/study-comic/resource.js';
 import { educationKeys } from '../components/study-education/resource.js';
 
 export const studyMessages = {
+  [comicKeys.educationLlm]: ['Choose a default LLM in PDFit’s AI Server settings.','PDFit의 AI 서버 설정에서 기본 LLM을 선택하세요.','请在 PDFit 的 AI 服务器设置中选择默认 LLM。','Elige un LLM predeterminado en los ajustes de servidores de IA de PDFit.','PDFit की AI सर्वर सेटिंग में डिफ़ॉल्ट LLM चुनें।','اختر نموذج اللغة الافتراضي في إعدادات خادم الذكاء الاصطناعي في PDFit.','Choisissez le LLM par défaut dans les réglages des serveurs IA de PDFit.','Escolha o LLM padrão nas configurações de servidores de IA do PDFit.','Выберите модель по умолчанию в настройках ИИ-серверов PDFit.','Pilih LLM lalai dalam tetapan Pelayan AI PDFit.','PDFit-এর AI সার্ভার সেটিংসে ডিফল্ট LLM বেছে নিন।','PDFit の AI サーバー設定で既定の LLM を選択してください。'],
   [educationKeys.episodeTitle]: ['Episode title','에피소드 제목','故事标题','Título del episodio','एपिसोड का शीर्षक','عنوان الحلقة','Titre de l’épisode','Título do episódio','Название эпизода','Tajuk episod','পর্বের শিরোনাম','エピソードの題名'],
   [educationKeys.episodeCast]: ['Episode characters','등장인물','故事角色','Personajes del episodio','एपिसोड के पात्र','شخصيات الحلقة','Personnages de l’épisode','Personagens do episódio','Персонажи эпизода','Watak episod','পর্বের চরিত্র','登場人物'],
   [educationKeys.sets]: ["Education sets","교육 세트","教学套组","Conjuntos educativos","शिक्षण सेट","المجموعات التعليمية","Ensembles pédagogiques","Conjuntos educacionais","Учебные наборы","Set pendidikan","শিক্ষণ সেট","教育セット"],

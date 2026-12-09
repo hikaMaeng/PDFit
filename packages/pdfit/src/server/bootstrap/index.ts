@@ -49,6 +49,8 @@ export type { PdfitBackgroundTaskOptions, PdfitServerRouterMount } from './creat
 export { AI_MODEL_PRIORITY, AI_MODEL_REQUEST_TIMEOUT_MS, aiModelQueueKey, chatCompletionsUrl, streamAiCompletion } from '../services/aiModelRequest.js';
 export { createAiProgressResponse } from '../services/aiProgressResponse.js';
 export type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
+export { STUDY_EDUCATION_MODEL_PATH } from '../../common/protocol/study-comic/index.js';
+export type { ComicAiTextSelection } from '../../common/protocol/study-comic/education.js';
 export { defineTask, DEFAULT_TASK_PRIORITY, INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
 export type { TaskEnvelope, TaskFailure, TaskOutcome, TaskRunContext, TaskScript } from '../tasks/taskProtocol.js';
 export { TaskScheduler } from '../tasks/taskScheduler.js';

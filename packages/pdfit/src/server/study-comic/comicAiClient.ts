@@ -1,8 +1,9 @@
 import { STUDY_ID, type ComicLlmStage, type ComicProductionStage } from '../../common/protocol/study-comic/index.js';
 import { ComicFailure } from './source.js';
+import type { ComicAiTextSelection } from '../../common/protocol/study-comic/education.js';
 
 export type ComicAiStage = ComicLlmStage | ComicProductionStage | 'lettering';
-export type ComicAiRetry = { from?: ComicAiStage; panel?: number; previous?: Partial<Record<ComicAiStage, unknown>> };
+export type ComicAiRetry = { from?: ComicAiStage; panel?: number; previous?: Partial<Record<ComicAiStage, unknown>>; pdfitText?: ComicAiTextSelection };
 export type ComicAiJob = {
   id: string;
   kind?: string;
@@ -103,6 +104,7 @@ export function comicAiClient(url: string, token: string | undefined, request: t
   }
   return {
     start: (body: object, key: string) => submit('jobs', body, key),
+    generateEpisodes: (body: object, key: string) => submit('episodes/generate', body, key),
     retry: (id: string, body: ComicAiRetry, key: string) => submit('jobs/' + id + '/retry', body, key),
     cancel: (id: string) => readJob(id, '/cancel', {}),
     job: (id: string) => readJob(id),

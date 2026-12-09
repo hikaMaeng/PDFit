@@ -5,6 +5,7 @@ import type { StudyEducationStore } from './educationStore.js';
 import { comicAiClient } from './comicAiClient.js';
 import { comicErrorCode } from './source.js';
 import { createEducationLibraryRouter } from './educationLibraryRouter.js';
+import type { ResolveComicAiText } from '../../common/protocol/study-comic/education.js';
 
 export const localStudyRequest: RequestHandler = (req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -13,10 +14,10 @@ export const localStudyRequest: RequestHandler = (req, res, next) => {
   next();
 };
 
-export function createStudyEducationRouter(store: StudyEducationStore, token?: string, request?: typeof fetch) {
+export function createStudyEducationRouter(store: StudyEducationStore, token?: string, request?: typeof fetch, resolveText?: ResolveComicAiText) {
   const router = Router();
   router.use(localStudyRequest);
-  router.use('/library', createEducationLibraryRouter(store, token, request));
+  router.use('/library', createEducationLibraryRouter(store, token, request, resolveText));
   router.get(STUDY_EDUCATION_COMICAI_ROUTE + '/layouts/:layout', async (req, res) => {
     if (!/^[a-zA-Z0-9_-]{1,120}$/.test(req.params.layout)) { res.sendStatus(400); return; }
     try {

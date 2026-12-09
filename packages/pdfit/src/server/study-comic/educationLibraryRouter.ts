@@ -2,7 +2,7 @@ import { Router, raw, type RequestHandler } from 'express';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { STUDY_EDUCATION_PHOTO_BYTES, STUDY_ID } from '../../common/protocol/study-comic/index.js';
-import { EDUCATION_LANGUAGES, type EducationSet, type EpisodeGeneration, type PreparedEpisode } from '../../common/protocol/study-comic/education.js';
+import { EDUCATION_LANGUAGES, type EducationSet, type EpisodeGeneration, type PreparedEpisode, type ResolveComicAiText } from '../../common/protocol/study-comic/education.js';
 import { comicAiClient, ComicAiHttpFailure } from './comicAiClient.js';
 import { EducationLibraryError } from './educationLibraryStore.js';
 import { parseEducationSet, parseEpisode } from './educationLibraryValidation.js';
@@ -35,7 +35,7 @@ function returnedEpisodes(artifact: unknown): PreparedEpisode[] | undefined {
   return result;
 }
 
-export function createEducationLibraryRouter(store: StudyEducationStore, token?: string, request?: typeof fetch) {
+export function createEducationLibraryRouter(store: StudyEducationStore, token?: string, request?: typeof fetch, resolveText?: ResolveComicAiText) {
   const router = Router();
   const library = store.library;
   const handle = (work: (...args: Parameters<RequestHandler>) => Promise<void>): RequestHandler =>
@@ -44,7 +44,7 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
       catch (error) {
         if (error instanceof EducationLibraryError) {
           const { code } = error;
-          const status = { invalid: 422, missing: 404, busy: 409, comicai: 503, comicaiConnection: 502 }[code];
+          const status = { invalid: 422, missing: 404, busy: 409, comicai: 503, comicaiConnection: 502, educationLlm: 503 }[code];
           res.status(status).json({ code });
         } else next(error);
       }
@@ -67,6 +67,11 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
       const status = error instanceof ComicAiHttpFailure ? error.status : 502;
       throw new EducationLibraryError(status === 404 ? 'missing' : status === 409 ? 'busy' : status === 422 ? 'invalid' : 'comicaiConnection');
     }
+  }
+  async function textSelection() {
+    const selection = await resolveText?.();
+    if (resolveText && !selection) throw new EducationLibraryError('educationLlm');
+    return selection ?? undefined;
   }
   for (const name of ['set', 'episode']) {
     router.param(name, (_req, res, next, id) => {
@@ -148,8 +153,9 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
     const result = await library.changeGeneration(setId, async (prior, { set, episodes }) => {
       if (prior && active(prior)) return prior;
       const { url, api } = await remote();
-      const id = await call(() => api.start({
-        kind: 'episode_drafts', count, language, library: { set: { ...set, references: [] }, episodes },
+      const pdfitText = await textSelection();
+      const id = await call(() => api.generateEpisodes({
+        count, language, library: { set: { ...set, references: [] }, episodes }, pdfitText,
       }, key));
       return { id, url, setId, status: 'queued', requested: count };
     });
@@ -193,7 +199,8 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
         return { ...stored, status: job.status === 'succeeded' ? 'running' : job.status };
       }
       const key = createHash('sha256').update(stored.id + ':episode_drafts').digest('hex');
-      const id = await call(() => api.retry(stored.id, {}, key));
+      const pdfitText = await textSelection();
+      const id = await call(() => api.retry(stored.id, { pdfitText }, key));
       return { ...stored, id, status: 'queued' };
     });
     res.status(action === 'retry' ? 202 : 200).json(summary(result));

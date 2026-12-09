@@ -3,12 +3,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
-import { createPdfitFreeDriveRouter, createPdfitServer, createTagSuggestionProviderFromEnvironment, EmbeddingService, EmbeddingStore, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
+import { createPdfitFreeDriveRouter, createPdfitServer, createTagSuggestionProviderFromEnvironment, EmbeddingService, EmbeddingStore, readPdfitTaskSchedulerEnvironment, STUDY_EDUCATION_MODEL_PATH } from '@pdfit/pdfit/server';
 import { createPostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import { createSettingsRouter } from './routes/settings.js';
 import { fetchAiModel } from './services/aiModelFetch.js';
 import { comicAiRequest } from './services/comicAiRequest.js';
+import { createComicAiText } from './services/comicAiText.js';
 import { aiServerConcurrency, PostgresSettingsStore } from './services/settingsStore.js';
 
 function readPort(value: string | undefined): number {
@@ -60,6 +61,7 @@ const pool = new Pool({
 const metadataStore = await createPostgresMetadataStore(pool, bookmarksRoot);
 const settingsStore = new PostgresSettingsStore(pool);
 await settingsStore.ensureSchema();
+const comicAiText = createComicAiText(settingsStore, process.env.PDFIT_COMICAI_API_TOKEN, fetchAiModel);
 const studyComics = createStudyComicStore(pool);
 const studyEducation = createStudyEducationStore(pool);
 await Promise.all([studyComics.ensureSchema(), studyEducation.ensureSchema()]);
@@ -115,6 +117,7 @@ const app = createPdfitServer({
   logLabel: 'pdfit',
   extraRouters: [
     { path: '/api/settings', router: createSettingsRouter(settingsStore, embedding) },
+    { path: STUDY_EDUCATION_MODEL_PATH, router: comicAiText.router },
     { path: FREE_DRIVE_PATH, router: freeDrive },
   ],
   watcherEnabled: true,
@@ -127,6 +130,7 @@ const app = createPdfitServer({
   studyComic: {
     store: studyComics, education: studyEducation, comicAiToken: process.env.PDFIT_COMICAI_API_TOKEN,
     request: comicAiRequest(process.env.PDFIT_COMICAI_TOKEN_ORIGIN),
+    resolveComicAiText: comicAiText.resolve,
   },
   bookBot: {
     store: metadataStore.bookBot,
