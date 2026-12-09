@@ -1,5 +1,5 @@
 import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
-import type { AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
+import type { AiMediaModel, AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
 
 // ─── 공유 타입 ─────────────────────────────────────────────────
 export type AiServerType = 'lm-studio' | 'openai-compat';
@@ -16,6 +16,7 @@ export interface AiServer {
   botContextTokens: number | null;
   llmCandidates: LanguageModelCandidate[];
   embeddingCandidates: EmbeddingModel[];
+  mediaCandidates: AiMediaModel[];
   created_at: number;
   updated_at: number;
 }
@@ -31,6 +32,7 @@ export interface AiServerInput {
   botContextTokens?: number | null;
   llmCandidates?: LanguageModelCandidate[];
   embeddingCandidates?: EmbeddingModel[];
+  mediaCandidates?: AiMediaModel[];
 }
 
 export async function readDefaultAiModels(): Promise<DefaultAiModels> {
@@ -54,13 +56,26 @@ export async function listAiServers(): Promise<AiServer[]> {
   return res.json();
 }
 
+export class AiServerSaveError extends Error {
+  constructor(readonly activeRole?: 'llm' | 'embedding') { super('AI server settings could not be saved'); }
+}
+
+async function checkSaveResponse(response: Response): Promise<void> {
+  if (response.ok) return;
+  if (response.status === 409) {
+    const body = await response.json().catch(() => null);
+    if (body?.role === 'embedding' || body?.role === 'llm') throw new AiServerSaveError(body.role);
+  }
+  throw new AiServerSaveError();
+}
+
 export async function createAiServer(input: AiServerInput): Promise<{ id: number }> {
   const res = await fetch('/api/settings/ai-servers', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(await res.text());
+  await checkSaveResponse(res);
   return res.json();
 }
 
@@ -73,7 +88,7 @@ export async function updateAiServer(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(await res.text());
+  await checkSaveResponse(res);
 }
 
 export async function deleteAiServer(id: number): Promise<void> {

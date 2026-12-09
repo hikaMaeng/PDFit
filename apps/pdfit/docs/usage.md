@@ -6,6 +6,29 @@ npm run deploy:standalone
 npm run verify:pdfit
 ```
 
+## AI servers and models
+
+In **Settings → AI servers**, enter the base URL that PDFit can reach and any
+headers the provider requires. Select **OpenAI compatible** for a server that
+implements the OpenAI-style routes used by the models you register. Image and
+speech servers can have separate URLs, and a gateway can serve several roles
+through one URL.
+
+Use the add button for each model role and enter the name the server expects.
+A speech model can also carry a voice ID. Page read-aloud calls
+`/audio/speech` under the registered base URL using the first speech model in
+server and registration order. Leave the voice ID empty to send `alloy`.
+
+The media model list records image generation, image editing and video model
+names. ComicAI chooses the models for new study comics in its own configuration.
+[Study comics](study-comics.md#comicai-연결과-세트-선택)
+
+Choose the default LLM and embedding model above the server list. Enable
+Matryoshka (MRL) only when the model supports using fewer dimensions for the
+search index. You can update the MRL checkbox without changing the dimensions.
+To edit settings that affect the active index, choose another default embedding
+model or clear the selection before saving.
+
 ## Local library folders
 
 In the local, USB, or SMB library, use **Create folder** in the sidebar to add a top-level folder. Open that folder and use **Create folder** in its header to add a subfolder. The subfolder appears under its parent in the sidebar and in the parent's folder list. Open it from either place. Select the parent's name in the subfolder header to go back.

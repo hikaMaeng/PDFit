@@ -76,12 +76,14 @@ const resolveChatModel = async () => {
   } : null;
 };
 const resolveSpeechModel = async () => {
-  const server = (await settingsStore.listAiServers()).find(({ models }) => models.tts?.trim());
-  const model = server?.models.tts?.trim();
-  return server && model ? {
-    baseUrl: server.url, model, voice: server.models.ttsVoice?.trim() || DEFAULT_TTS_VOICE, headers: server.headers,
-    timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
-  } : null;
+  for (const server of await settingsStore.listAiServers()) {
+    const speech = server.mediaCandidates.find((model) => model.role === 'tts');
+    if (speech) return {
+      baseUrl: server.url, model: speech.name, voice: speech.voice || DEFAULT_TTS_VOICE, headers: server.headers,
+      timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
+    };
+  }
+  return null;
 };
 // OCR can use a multimodal LLM when no vision model is set.
 const resolveVisionModel = async () => {

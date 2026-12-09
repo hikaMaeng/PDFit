@@ -1,10 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField } from '@mui/material';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
-import type { EmbeddingModel, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
+import { isAiMediaModel, MEDIA_MODEL_LIMIT, MEDIA_MODEL_ROLES, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
+import { isEmbeddingModel, type EmbeddingModel, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 import type { AiServer } from '../../api/settings';
 import { CandidateDraft, DefaultModelsModel } from './aiModelSettingsModel';
-import { settingsKeys as keys } from './resource';
+import { mediaModelLabels, addMediaModelLabels, settingsKeys as keys } from './resource';
 
 const choiceValue = (choice: ModelChoice | null) => choice ? `${choice.serverId}:${choice.modelId}` : '';
 
@@ -46,13 +47,15 @@ export function ModelCandidatesEditor({ draft }: { draft: CandidateDraft }) {
   useSyncExternalStore(draft.subscribe, draft.getVersion);
   return <Stack spacing={1.5}>
     {draft.llm.map((model, index) => <Stack direction="row" spacing={1} key={index}>
-      <TextField fullWidth size="small" label={t('llmModel')} value={model.name} onChange={(event) => draft.setLlm(index, event.target.value)} />
+      <TextField fullWidth size="small" required label={t('llmModel')} value={model.name} error={!model.name.trim()}
+        inputProps={{ maxLength: 300 }} onChange={(event) => draft.setLlm(index, event.target.value)} />
       <Button onClick={() => draft.removeLlm(index)}>{t('delete')}</Button>
     </Stack>)}
     <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => draft.addLlm()}>{t(keys.addLlm)}</Button>
     {draft.embedding.map((model, index) => <Stack key={index} spacing={1.5} sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
       <Stack direction="row" spacing={1}>
-        <TextField fullWidth size="small" label={t('embeddingModel')} value={model.name}
+        <TextField fullWidth size="small" required label={t('embeddingModel')} value={model.name} error={!model.name.trim()}
+          inputProps={{ maxLength: 300 }}
           onChange={(event) => draft.setEmbedding(index, { name: event.target.value })} />
         <Button onClick={() => draft.removeEmbedding(index)}>{t('delete')}</Button>
       </Stack>
@@ -64,8 +67,31 @@ export function ModelCandidatesEditor({ draft }: { draft: CandidateDraft }) {
         onChange={(event) => draft.setEmbedding(index, { matryoshka: event.target.checked })} />} />
       {TEXT.map(([field, key]) => <TextField key={field} fullWidth size="small" label={t(key)} value={model[field]}
         onChange={(event) => draft.setEmbedding(index, { [field]: event.target.value } satisfies Partial<EmbeddingModel>)} />)}
+      {!isEmbeddingModel(model) && <Alert severity="error">{t(keys.invalidEmbedding)}</Alert>}
     </Stack>)}
     {draft.embedding.length > 0 && <Alert severity="info">{t(keys.modelNotice)}</Alert>}
     <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => draft.addEmbedding()}>{t(keys.addEmbedding)}</Button>
+  </Stack>;
+}
+
+export function MediaModelCandidatesEditor({ draft }: { draft: CandidateDraft }) {
+  const { t } = usePdfitI18n();
+  useSyncExternalStore(draft.subscribe, draft.getVersion);
+  return <Stack spacing={1}>
+    {draft.media.map((model, index) => <Stack key={index} spacing={1}>
+      <Stack direction="row" spacing={1}>
+        <TextField fullWidth size="small" required label={t(mediaModelLabels[model.role])} value={model.name}
+          error={!isAiMediaModel(model)} inputProps={{ maxLength: MEDIA_MODEL_TEXT_LIMIT }}
+          onChange={(event) => draft.setMediaName(index, event.target.value)} />
+        <Button onClick={() => draft.removeMedia(index)}>{t('delete')}</Button>
+      </Stack>
+      {model.role === 'tts' && <TextField fullWidth size="small" label={t(keys.ttsVoice)}
+        value={model.voice ?? ''} helperText={t(keys.ttsVoiceHelp)} inputProps={{ maxLength: MEDIA_MODEL_TEXT_LIMIT }}
+        onChange={(event) => draft.setMediaVoice(index, event.target.value)} />}
+    </Stack>)}
+    <Stack direction="row" flexWrap="wrap" useFlexGap spacing={0.5}>
+      {MEDIA_MODEL_ROLES.map((role) => <Button key={role} size="small" disabled={draft.media.length >= MEDIA_MODEL_LIMIT}
+        onClick={() => draft.addMedia(role)}>{t(addMediaModelLabels[role])}</Button>)}
+    </Stack>
   </Stack>;
 }

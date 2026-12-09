@@ -52,7 +52,9 @@ export function isEmbeddingModel(value: unknown): value is EmbeddingModel {
     && integer(model.dimensions, 1, 16_000) && integer(model.indexDimensions, 1, Math.min(model.dimensions!, 2000))
     && typeof model.matryoshka === 'boolean' && (model.dimensions === model.indexDimensions || model.matryoshka)
     && integer(model.embeddingConcurrency, 1, 64) && integer(model.maxInputTokens, 32, 262_144)
-    && text(model.revision, 100) && text(model.documentPrefix, 256) && text(model.queryPrefix, 256);
+    && text(model.revision, 100) && text(model.documentPrefix, 256) && text(model.queryPrefix, 256)
+    && new TextEncoder().encode(model.documentPrefix).length + 12 <= Math.min(512, model.maxInputTokens!)
+    && new TextEncoder().encode(model.queryPrefix).length + 12 <= model.maxInputTokens!;
 }
 
 export function parseSemanticSearchResult(value: unknown): SemanticSearchResult {

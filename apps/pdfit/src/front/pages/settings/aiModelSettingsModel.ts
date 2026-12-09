@@ -1,4 +1,5 @@
 import { isEmbeddingModel, type DefaultAiModels, type EmbeddingModel, type LanguageModelCandidate, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
+import { isAiMediaModel, legacyMediaModels, type AiMediaModel, type AiMediaModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 import { readDefaultAiModels, selectDefaultAiModel, type AiServer } from '../../api/settings';
 
 class SettingsModel {
@@ -36,12 +37,14 @@ export class DefaultModelsModel extends SettingsModel {
 export class CandidateDraft extends SettingsModel {
   llm: LanguageModelCandidate[] = [];
   embedding: EmbeddingModel[] = [];
+  media: AiMediaModel[] = [];
   private legacyEmbedding = '';
 
   reset(server?: AiServer | null) {
     this.llm = [...(server?.llmCandidates ?? [])];
     this.embedding = [...(server?.embeddingCandidates ?? [])];
     this.legacyEmbedding = server?.models.embedding ?? '';
+    this.media = [...(server?.mediaCandidates ?? legacyMediaModels(server?.models ?? {}))];
     this.emit();
   }
 
@@ -62,5 +65,24 @@ export class CandidateDraft extends SettingsModel {
 
   removeEmbedding(index: number) { this.embedding.splice(index, 1); this.emit(); }
 
-  get valid() { return this.llm.every(({ name }) => name.trim() && name.length <= 300) && this.embedding.every(isEmbeddingModel); }
+  addMedia(role: AiMediaModelRole) { this.media.push({ role, name: '' }); this.emit(); }
+
+  setMediaName(index: number, name: string) {
+    this.media[index] = { ...this.media[index], name };
+    this.emit();
+  }
+
+  setMediaVoice(index: number, voice: string) {
+    const model = this.media[index];
+    if (model.role !== 'tts') return;
+    this.media[index] = { ...model, voice };
+    this.emit();
+  }
+
+  removeMedia(index: number) { this.media.splice(index, 1); this.emit(); }
+
+  get valid() {
+    return this.llm.every(({ name }) => name.trim() && name.length <= 300 && !name.includes('\0'))
+      && this.embedding.every(isEmbeddingModel) && this.media.every(isAiMediaModel);
+  }
 }

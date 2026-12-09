@@ -4,13 +4,32 @@ export const AI_MODEL_PROGRESS_MEDIA_TYPE = 'application/vnd.pdfit.ai-progress+e
 export const AI_MODEL_EVENT_STREAM = 'text/event-stream';
 export const AI_MODEL_DEFAULT_TIMEOUT_MINUTES = 20;
 export const AI_MODEL_MAX_TIMEOUT_MINUTES = Math.floor(2_147_483_647 / 60_000);
-export const DEFAULT_TTS_MODEL = 'qwen3-tts-1.7b-base';
 export const DEFAULT_TTS_VOICE = 'alloy';
-export const TTS_SETTINGS_TEXT_LIMIT = 300;
 export const MEDIA_MODEL_TEXT_LIMIT = 300;
-export const APIBOND_MEDIA_PRESET = {
-  url: 'http://host.docker.internal:18180/v1', image: 'unsloth-noobai-xl', video: 'unsloth-ltx-2.5',
-} as const;
+export const MEDIA_MODEL_ROLES = ['image', 'imageEdit', 'video', 'tts'] as const;
+export const MEDIA_MODEL_LIMIT = 64;
+
+export type AiMediaModelRole = typeof MEDIA_MODEL_ROLES[number];
+export type AiMediaModel =
+  | { role: Exclude<AiMediaModelRole, 'tts'>; name: string; voice?: never }
+  | { role: 'tts'; name: string; voice?: string };
+
+export function isAiMediaModel(value: unknown): value is AiMediaModel {
+  if (!value || typeof value !== 'object') return false;
+  const model = value as Partial<AiMediaModel>;
+  const isText = (text: unknown): text is string =>
+    typeof text === 'string' && text.length <= MEDIA_MODEL_TEXT_LIMIT && !text.includes('\0');
+  return MEDIA_MODEL_ROLES.some((role) => role === model.role) && isText(model.name) && !!model.name.trim()
+    && (model.voice === undefined || (model.role === 'tts' && isText(model.voice)));
+}
+
+export function legacyMediaModels(models: AiServerModels): AiMediaModel[] {
+  return MEDIA_MODEL_ROLES.flatMap((role): AiMediaModel[] => {
+    const name = models[role]?.trim();
+    if (!name) return [];
+    return [role === 'tts' ? { role, name, voice: models.ttsVoice?.trim() } : { role, name }];
+  });
+}
 
 export interface AiServerModels {
   vision?: string;

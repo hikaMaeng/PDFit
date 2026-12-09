@@ -20,14 +20,24 @@ export const settingsKeys = {
   documentPrefix: 'embeddingDocumentPrefix',
   queryPrefix: 'embeddingQueryPrefix',
   modelNotice: 'embeddingModelNotice',
-  apibondPreset: 'settings.media.preset.button',
-  apibondMedia: 'settings.media.apibond.label',
-  imageModel: 'settings.media.image.label',
-  imageEditModel: 'settings.media.image.edit',
-  videoModel: 'settings.media.video.label',
-  videoHelp: 'settings.media.video.message',
-  enableTts: 'settings.speech.enable.label',
-  ttsModel: 'settings.speech.model.label',
+  invalidEmbedding: 'settings.embedding.invalid.alert',
+  activeEmbeddingConflict: 'settings.embedding.active.alert',
+  activeLlmConflict: 'settings.llm.active.alert',
+  serverSaveError: 'settings.server.save.alert',
   ttsVoice: 'settings.speech.voice.label',
   ttsVoiceHelp: 'settings.speech.voice.message',
+} as const;
+
+export const mediaModelLabels = {
+  image: 'settings.media.image.label',
+  imageEdit: 'settings.media.image.edit',
+  video: 'settings.media.video.label',
+  tts: 'settings.speech.model.label',
+} as const;
+
+export const addMediaModelLabels = {
+  image: 'settings.media.image.add.button',
+  imageEdit: 'settings.media.imageEdit.add.button',
+  video: 'settings.media.video.add.button',
+  tts: 'settings.media.tts.add.button',
 } as const;
