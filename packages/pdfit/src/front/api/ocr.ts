@@ -1,4 +1,4 @@
-import type { OcrScanJob } from '../../common/protocol/ocr/scan.js';
+import type { OcrScanJob, OcrScanPages } from '../../common/protocol/ocr/scan.js';
 import { AI_MODEL_PROGRESS_MEDIA_TYPE, type AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { readAiProgressResponse } from './aiProgress.js';
 import { pageRevisionHeaders } from './pageRevision.js';
@@ -124,8 +124,11 @@ export function getOcrScan(book: OcrScanBook) {
   return requestScan<{ job: OcrScanJob | null }>(`?${new URLSearchParams({ folder: book.folder, filename: book.filename })}`);
 }
 
-export function listOcrScanPages(book: OcrScanBook, signal?: AbortSignal) {
-  return requestScan<{ pages: number[] }>(`/pages?${new URLSearchParams({ folder: book.folder, filename: book.filename })}`, { signal });
+export async function listOcrScanPages(book: OcrScanBook, signal?: AbortSignal): Promise<OcrScanPages> {
+  const { pages, blankPages = [] } = await requestScan<Partial<OcrScanPages> & Pick<OcrScanPages, 'pages'>>(
+    `/pages?${new URLSearchParams({ folder: book.folder, filename: book.filename })}`, { signal },
+  );
+  return { pages, blankPages };
 }
 
 export function changeOcrScan(book: OcrScanBook, change: { startPage: number } | { id: string }) {

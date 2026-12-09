@@ -212,13 +212,20 @@ test('scan status refreshes again after a terminal job arrives during a page-lis
   assert.equal(requests.pages.length, 2);
   requests.pages[1](Response.json({ pages: [0] }));
   await settle();
-  assert.deepEqual([...model.pages], [0]);
+  assert.deepEqual([...model.pages], [[0, 'saved']]);
 
   const refresh = model.refresh();
   requests.job[1](Response.json({ job: { ...job, failure: 'source-changed' } }));
   await refresh;
   assert.equal(model.job.failure, 'source-changed');
   assert.equal(requests.pages.length, 2, 'job diagnostics do not request the same page list');
+
+  const version = model.getVersion();
+  const refreshPages = model.refreshPages();
+  requests.pages[2](Response.json({ pages: [], blankPages: [0] }));
+  await refreshPages;
+  assert.deepEqual([...model.pages], [[0, 'blank']]);
+  assert.ok(model.getVersion() > version, 'text-to-blank changes must update the grid even at the same page count');
 });
 
 test('server events carry scoped page OCR freshness without exposing page text', async (t) => {
@@ -821,6 +828,7 @@ test('marking an OCR page blank persists a status, removes indexed text and is r
   t.after(() => { server.closeAllConnections(); server.close(); });
   await once(server, 'listening');
   const url = `http://127.0.0.1:${server.address().port}/api/ocr/page`;
+  const scanPages = () => fetch(`http://127.0.0.1:${server.address().port}/api/ocr/scan/pages?folder=A&filename=text.pdf`).then((r) => r.json());
   const write = (fields) => fetch(url, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ folder: 'A', filename: 'text.pdf', pageIndex: 0, source: 'blank', revision: null, ...fields }),
@@ -843,12 +851,15 @@ test('marking an OCR page blank persists a status, removes indexed text and is r
   const cachePath = path.join(cacheRoot, pageOcrCacheName('A', 'text.pdf', 'v2-1-1', 0));
   assert.equal(JSON.parse(await fs.readFile(cachePath, 'utf8')).text, '');
   assert.deepEqual([...indexed], []);
+  assert.deepEqual(await scanPages(), { pages: [], blankPages: [0] });
 
   const prior = await service.recognizePage('A', 'text.pdf', 1);
   assert.equal(indexed.get(1), 'Second page');
+  assert.deepEqual(await scanPages(), { pages: [1], blankPages: [0] });
   assert.equal((await write({ pageIndex: 1 })).status, 409, 'a concurrent result cannot be overwritten with a null revision');
   assert.equal((await write({ pageIndex: 1, revision: prior.revision })).status, 200);
   assert.deepEqual([...indexed], []);
+  assert.deepEqual(await scanPages(), { pages: [], blankPages: [0, 1] });
 
   const scanned = new Promise((resolve) => {
     const timer = setInterval(() => {
@@ -865,6 +876,7 @@ test('marking an OCR page blank persists a status, removes indexed text and is r
 
   await service.deletePageText('A', 'text.pdf', 0, blank.revision);
   assert.equal(await service.getCachedPage('A', 'text.pdf', 0), null);
+  assert.deepEqual(await scanPages(), { pages: [], blankPages: [1] });
   assert.equal((await service.recognizePage('A', 'text.pdf', 0)).text, 'First page');
 });
 
@@ -954,6 +966,7 @@ test('document OCR saves no-text pages, closes the model stream and never scans 
     const saved = await service.getCachedPage('A', name, 0);
     assert.equal(saved.source, 'blank');
     assert.equal(saved.text, '');
+    assert.deepEqual(await service.listScanPages('A', name), { pages: [], blankPages: [0] });
   }
   await disconnected.promise;
   assert.equal(calls.length, 1, 'a PDF with no drawing operators and a previously confirmed blank page need no model');

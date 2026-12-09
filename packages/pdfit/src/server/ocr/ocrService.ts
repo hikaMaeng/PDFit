@@ -11,6 +11,7 @@ import { AI_MODEL_PRIORITY } from '../services/aiModelRequest.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import type { PageOcrResult } from '../../common/protocol/ocr/index.js';
 import type { ClipOcrChange, PageOcrChange } from '../../common/protocol/ocr/change.js';
+import type { OcrScanPages } from '../../common/protocol/ocr/scan.js';
 import { thumbnailIdentityHash } from '../thumbnails/thumbnailStore.js';
 import { restorePageOcrSearchIndex, type PageOcrSearchIndex } from './pageOcrSearchIndex.js';
 import { createOcrScan, OcrScanError, type OcrDocument, type OcrScanService, type OcrScanTrace } from './ocrScan.js';
@@ -100,6 +101,7 @@ export interface OcrService {
   publishPageEdit(book: PageEditBook, current: PageEditSource): Promise<void>;
   definition: PeriodicTaskDefinition<PageTextOcrPayload, PageTextWorkerResult>;
   scan?: OcrScanService;
+  listScanPages(folder: string, filename: string): Promise<OcrScanPages>;
   bookmarkModelPhase(id: string): AiModelProgress | undefined;
   /** Marks the bookmark pending and queues it. Returns false for a non-local file. */
   enqueueBookmark(bookmark: BookmarkRecord): Promise<boolean>;
@@ -320,6 +322,21 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     return readCachedPage(cachedPagePath(document, pageIndex), document.stamp, pageIndex);
   }
 
+  async function listCachedPageIndices({ folder, filename, cacheStamp }: OcrDocument) {
+    const prefix = `${thumbnailIdentityHash(folder, filename)}.${PAGE_CACHE_VERSION}-${cacheStamp}.p`;
+    const names = await fs.readdir(options.cacheRoot).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const pages: number[] = [];
+    for (const name of names) {
+      if (!name.startsWith(prefix)) continue;
+      const index = /^(\d+)\.json$/.exec(name.slice(prefix.length));
+      if (index) pages.push(Number(index[1]));
+    }
+    return pages;
+  }
+
   async function savedPage(document: OcrDocument, pageIndex: number): Promise<CachedPageOcrRecord | null> {
     const cached = await cachedPage(document, pageIndex);
     if (cached) return cached;
@@ -516,19 +533,11 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       const from = { ...book, sourcePath: '', cacheStamp: previous.cacheStamp, stamp: thumbnailSourceStamp(Date.parse(previous.modifiedAt), previous.size) };
       const to = { ...book, sourcePath: '', cacheStamp: current.cacheStamp, stamp: thumbnailSourceStamp(Date.parse(current.modifiedAt), current.size) };
       if (from.cacheStamp === to.cacheStamp) throw new Error('Could not distinguish OCR cache generations.');
-      const first = `${thumbnailIdentityHash(book.folder, book.filename)}.${PAGE_CACHE_VERSION}-${from.cacheStamp}.p`;
-      const names = await fs.readdir(options.cacheRoot).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return [];
-        throw error;
-      });
-      for (const name of names) {
-        if (!name.startsWith(first)) continue;
-        const index = /^(\d+)\.json$/.exec(name.slice(first.length));
-        if (!index) continue;
-        const page = Number(index[1]) + 1;
+      for (const pageIndex of await listCachedPageIndices(from)) {
+        const page = pageIndex + 1;
         const target = mapEditedPage(page, change);
         if (target === null || target > change.pageCount || (change.operation === 'replace' && page === change.page)) continue;
-        const record = await cachedPage(from, page - 1);
+        const record = await cachedPage(from, pageIndex);
         if (record) await writeCachedPage(to, { ...record, pageIndex: target - 1, pageCount: change.pageCount }, false);
       }
     },
@@ -538,6 +547,21 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     },
     definition,
     scan,
+    async listScanPages(folder, filename) {
+      const document = await resolveDocument(folder, filename);
+      const pages = await queryIndexedPages?.(folder, filename, document.stamp) ?? [];
+      const indexed = new Set(pages);
+      const candidates = (await listCachedPageIndices(document)).filter((page) => !indexed.has(page));
+      const blankPages: number[] = [];
+      // Blank results are kept in the OCR cache without a search index row.
+      for (let i = 0; i < candidates.length; i += 32) {
+        const records = await Promise.all(candidates.slice(i, i + 32).map((page) => cachedPage(document, page)));
+        for (const record of records) {
+          if (record?.source === 'blank') blankPages.push(record.pageIndex);
+        }
+      }
+      return { pages, blankPages: blankPages.sort((a, b) => a - b) };
+    },
     bookmarkModelPhase: (id) => bookmarkModelPhases.get(id) ?? undefined,
     async enqueueBookmark(bookmark) {
       if (!options.bookmarks) return false;

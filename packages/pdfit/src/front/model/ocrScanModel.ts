@@ -1,8 +1,17 @@
-import { isOcrScanActive, type OcrScanJob } from '../../common/protocol/ocr/scan.js';
+import { isOcrScanActive, type OcrScanJob, type OcrScanPages } from '../../common/protocol/ocr/scan.js';
 import { changeOcrScan, getOcrScan, listOcrScanPages, type OcrScanBook } from '../api/ocr.js';
 
 const ACTIVE_POLL_MS = 750;
 const IDLE_POLL_MS = 5_000;
+
+export type SavedScanPages = ReadonlyMap<number, 'saved' | 'blank'>;
+
+function savedPageStatuses({ pages, blankPages }: OcrScanPages): SavedScanPages {
+  const statuses = new Map<number, 'saved' | 'blank'>();
+  for (const page of pages) statuses.set(page, 'saved');
+  for (const page of blankPages) statuses.set(page, 'blank');
+  return statuses;
+}
 
 interface ScanWorkload {
   jobId: string;
@@ -22,13 +31,13 @@ class OcrScanModel {
   private currentJob: OcrScanJob | null = null;
   private changePending: 'start' | 'cancel' | null = null;
   private requestFailed = false;
-  private savedPages: ReadonlySet<number> | null = null;
+  private savedPages: SavedScanPages | null = null;
   private pagesPending = false;
   private pagesChanged = false;
   private pagesRequestFailed = false;
   private lastPagesRequest = 0;
   private pagesViewers = 0;
-  private scanStart: { jobId: string; startedAt: number; pages: ReadonlySet<number> } | null = null;
+  private scanStart: { jobId: string; startedAt: number; pages: SavedScanPages } | null = null;
   private workload: ScanWorkload | null = null;
 
   constructor(readonly book: OcrScanBook) {}
@@ -88,7 +97,7 @@ class OcrScanModel {
   }
 
   // see apps/pdfit/docs/usage.md#document-scan
-  private updateWorkload(pages: ReadonlySet<number> | null) {
+  private updateWorkload(pages: SavedScanPages | null) {
     const job = this.job;
     if (!job || job.pageCount === null || !pages) return;
     const now = performance.now();
@@ -172,12 +181,11 @@ class OcrScanModel {
     this.pagesPending = true;
     this.lastPagesRequest = Date.now();
     try {
-      const { pages } = await listOcrScanPages(this.book);
-      const saved = new Set(pages);
+      const saved = savedPageStatuses(await listOcrScanPages(this.book));
       const previous = this.pages;
       const workload = this.workload;
       this.updateWorkload(saved);
-      if (!this.pagesFailed && previous?.size === saved.size && pages.every((page) => previous.has(page))) {
+      if (!this.pagesFailed && previous?.size === saved.size && [...saved].every(([page, status]) => previous.get(page) === status)) {
         if (this.workload !== workload) this.emit();
         return;
       }
@@ -225,7 +233,7 @@ class OcrScanModel {
     try {
       // A slow page-status request must not stop the scan from starting.
       const indexed = 'startPage' in change
-        ? await listOcrScanPages(this.book, AbortSignal.timeout(ACTIVE_POLL_MS)).then(({ pages }) => new Set(pages), () => null)
+        ? await listOcrScanPages(this.book, AbortSignal.timeout(ACTIVE_POLL_MS)).then(savedPageStatuses, () => null)
         : null;
       const startedAt = performance.now();
       const { job } = await changeOcrScan(this.book, change);

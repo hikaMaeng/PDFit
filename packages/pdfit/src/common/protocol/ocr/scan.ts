@@ -1,5 +1,10 @@
 import type { AiModelProgress } from '../ai-model/index.js';
 
+export interface OcrScanPages {
+  pages: number[];
+  blankPages: number[];
+}
+
 export interface OcrScanJob {
   id: string;
   status: 'running' | 'cancelling' | 'stopping' | 'completed' | 'cancelled' | 'failed';
