@@ -9,6 +9,12 @@ import type { PostgresSettingsStore } from './settingsStore.js';
 type Settings = Pick<PostgresSettingsStore, 'defaultModels' | 'listAiServers'>;
 const hash = (secret: string) => createHash('sha256').update(secret).digest();
 
+function validLogitBias(value: unknown): boolean {
+  return value === undefined || Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.entries(value).every(([id, bias]) => /^(0|[1-9][0-9]{0,9})$/.test(id) &&
+      typeof bias === 'number' && Number.isFinite(bias) && bias >= -100 && bias <= 100));
+}
+
 export function createComicAiText(settings: Settings, apiToken: string | undefined, request: typeof fetch) {
   // docs/study-comics.md#기본-llm
   const router = Router();
@@ -32,7 +38,8 @@ export function createComicAiText(settings: Settings, apiToken: string | undefin
         typeof selection.connectionVersion !== 'string' || typeof selection.model !== 'string' ||
         !Array.isArray(input?.messages) || input.messages.length !== 2 ||
         input.messages[0]?.role !== 'system' || input.messages[1]?.role !== 'user' ||
-        input.messages.some((message: { content?: unknown }) => typeof message.content !== 'string')) {
+        input.messages.some((message: { content?: unknown }) => typeof message.content !== 'string') ||
+        !validLogitBias(input.logit_bias)) {
       res.sendStatus(400);
       return;
     }
@@ -52,7 +59,7 @@ export function createComicAiText(settings: Settings, apiToken: string | undefin
         // ComicAI submits two text messages. Authentication and destination come from PDFit settings.
         body: JSON.stringify({
           model: model.name, messages: input.messages.map(({ role, content }: { role: string; content: string }) => ({ role, content })),
-          response_format: input.response_format, reasoning_effort: input.reasoning_effort,
+          response_format: input.response_format, reasoning_effort: input.reasoning_effort, logit_bias: input.logit_bias,
         }),
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(aiModelTimeoutMs(server.requestTimeoutMinutes))]),
         redirect: 'error',

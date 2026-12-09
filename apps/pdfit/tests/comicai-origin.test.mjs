@@ -42,17 +42,21 @@ test('relay uses the specified saved choice and keeps both credentials on their 
   await once(listener, 'listening');
   const url = 'http://127.0.0.1:' + listener.address().port + '/chat/completions';
   const messages = [{ role: 'system', content: 'instruction' }, { role: 'user', content: 'context' }];
-  const call = (selection, token = 'comicai-token') => fetch(url, {
+  const call = (selection, token = 'comicai-token', logitBias) => fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-    body: JSON.stringify({ selection, request: { model: 'ignored', messages } }),
+    body: JSON.stringify({ selection, request: { model: 'ignored', messages, logit_bias: logitBias } }),
   });
   try {
     assert.equal((await call(first, 'untrusted')).status, 401);
     assert.equal((await call({ ...first, connectionVersion: 'old' })).status, 409);
+    assert.equal((await call(first, 'comicai-token', { invalid: -90 })).status, 400);
     assert.equal(sent.length, 0);
     assert.equal((await call(first)).status, 200);
-    assert.equal((await call(second)).status, 200);
+    const logitBias = { '36298': -80, '85951': -80 };
+    assert.equal((await call(second, 'comicai-token', logitBias)).status, 200);
     assert.deepEqual(sent.map(({ body }) => body.model), ['first', 'second']);
+    assert.equal(sent[0].body.logit_bias, undefined);
+    assert.deepEqual(sent[1].body.logit_bias, logitBias);
     assert.ok(sent.every(({ url, init }) => url === 'http://models.test/v1/chat/completions' &&
       init.headers.Authorization === 'Bearer upstream' && init.redirect === 'error'));
   } finally {
