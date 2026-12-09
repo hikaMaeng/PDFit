@@ -1,6 +1,6 @@
 import { parseStudyComicAiUrl, STUDY_EDUCATION_COMICAI_PATH, STUDY_EDUCATION_LIBRARY_PATH } from '../../../common/protocol/study-comic/index.js';
 import {
-  EDUCATION_REFERENCE_LIMIT, validEpisodeDraft, validSetDraft,
+  validEpisodeDraft, validSetDraft,
   type ComicAiSet, type EducationSet, type EducationSetSnapshot, type EpisodeDraft, type EpisodeGeneration, type PreparedEpisode, type SetCharacter,
 } from '../../../common/protocol/study-comic/education.js';
 import { createBrowserUuid } from '../../browserUuid.js';
@@ -160,7 +160,7 @@ export class StudyEducationModel extends Emitter {
     this.#touch();
   }
   addPhotos = (person: SetCharacter, files: File[]) => this.#run(async () => {
-    if (!this.draft || files.length + this.draft.references.length > EDUCATION_REFERENCE_LIMIT) throw new Error();
+    if (!this.draft) return;
     const additions = [];
     for (const file of files) {
       const { image } = await read<{ image: string }>(libraryPath + '/reference', { method: 'POST', body: file });

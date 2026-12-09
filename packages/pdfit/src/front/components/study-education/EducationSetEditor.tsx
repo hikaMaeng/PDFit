@@ -2,7 +2,6 @@ import { useSyncExternalStore } from 'react';
 import { Alert, Box, Button, IconButton, Stack, TextField, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
-import { EDUCATION_REFERENCE_LIMIT } from '../../../common/protocol/study-comic/education.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { studyEducationModel as model } from './model.js';
 import { educationKeys as k } from './resource.js';
@@ -13,6 +12,7 @@ export function EducationSetEditor() {
   const { draft, activeCharacter, busy, selected, removing, generating } = model;
   if (!draft) return null;
   const { settings, references } = draft;
+  const photos = references.map((photo, index) => ({ ...photo, index })).filter(photo => photo.profileId === activeCharacter?.id);
   return <Stack spacing={2}>
     <TextField required size="small" label={t(k.setName)} value={draft.name}
       disabled={busy} inputProps={{ maxLength: 120 }} onChange={event => model.editSet('name', event.target.value)} />
@@ -36,17 +36,17 @@ export function EducationSetEditor() {
           inputProps={{ maxLength: field === 'name' ? 120 : 1600 }}
           onChange={event => model.editCharacter(field, event.target.value)} />)}
         <Stack direction="row" gap={1} flexWrap="wrap">
-          {references.map(({ profileId, image }, index) => profileId === activeCharacter.id &&
+          {photos.map(({ image, index }, position) =>
             <Box key={index} sx={{ position: 'relative', width: 88, height: 88 }}>
               <Box component="img" src={image.startsWith('iVBOR') ? 'data:image/png;base64,' + image
                 : image.startsWith('UklGR') ? 'data:image/webp;base64,' + image : 'data:image/jpeg;base64,' + image}
-                width={88} height={88} alt={t(k.photo, { number: index + 1 })} sx={{ objectFit: 'contain' }} />
+                width={88} height={88} alt={t(k.photo, { number: position + 1 })} sx={{ objectFit: 'contain' }} />
               <IconButton size="small" aria-label={t(k.removePhoto)} disabled={busy} onClick={() => model.removePhoto(index)}
                 sx={{ position: 'absolute', top: 0, insetInlineEnd: 0, bgcolor: 'background.paper' }}><DeleteOutlineIcon fontSize="small" /></IconButton>
             </Box>)}
         </Stack>
         <Stack direction="row" gap={1} flexWrap="wrap">
-          <Button component="label" startIcon={<AddPhotoAlternateIcon />} disabled={busy || references.length >= EDUCATION_REFERENCE_LIMIT}>
+          <Button component="label" startIcon={<AddPhotoAlternateIcon />} disabled={busy}>
             {t(k.addPhotos)}
             <input type="file" hidden multiple accept="image/png,image/jpeg,image/webp" onChange={event => {
               const files = [...(event.target.files ?? [])]; event.target.value = '';

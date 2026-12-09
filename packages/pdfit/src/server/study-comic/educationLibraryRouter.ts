@@ -2,7 +2,7 @@ import { Router, raw, type RequestHandler } from 'express';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { STUDY_EDUCATION_PHOTO_BYTES, STUDY_ID } from '../../common/protocol/study-comic/index.js';
-import { EDUCATION_LANGUAGES, EDUCATION_REFERENCE_LIMIT, type EducationSet, type EpisodeGeneration, type PreparedEpisode } from '../../common/protocol/study-comic/education.js';
+import { EDUCATION_LANGUAGES, type EducationSet, type EpisodeGeneration, type PreparedEpisode } from '../../common/protocol/study-comic/education.js';
 import { comicAiClient, ComicAiHttpFailure } from './comicAiClient.js';
 import { EducationLibraryError } from './educationLibraryStore.js';
 import { parseEducationSet, parseEpisode } from './educationLibraryValidation.js';
@@ -84,12 +84,8 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
   router.get('/legacy', handle(async (_req, res) => {
     const legacy = await store.get();
     const references: EducationSet['references'] = [];
-    const rounds = legacy.characters.reduce((max, person) => Math.max(max, person.photos.length), 0);
-    for (let index = 0; index < rounds && references.length < EDUCATION_REFERENCE_LIMIT; index++) {
-      for (const person of legacy.characters) {
-        if (references.length >= EDUCATION_REFERENCE_LIMIT) break;
-        const id = person.photos[index];
-        if (!id) continue;
+    for (const person of legacy.characters) {
+      for (const id of person.photos) {
         const image = await store.photo(person.id, id);
         if (image) references.push({ profileId: person.id, image: await referencePhoto(image) });
       }

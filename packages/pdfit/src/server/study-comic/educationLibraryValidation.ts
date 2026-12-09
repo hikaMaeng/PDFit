@@ -1,4 +1,4 @@
-import { EDUCATION_REFERENCE_LIMIT, EPISODE_TEXT_FIELDS, type EducationSet, type EpisodeDraft } from '../../common/protocol/study-comic/education.js';
+import { EPISODE_TEXT_FIELDS, type EducationSet, type EpisodeDraft } from '../../common/protocol/study-comic/education.js';
 
 const text = (value: unknown, max: number) => typeof value === 'string' && !value.includes('\0') && Array.from(value.trim()).length <= max ? value.trim() : '';
 const object = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -10,7 +10,7 @@ export function parseEducationSet(value: unknown): EducationSet | null {
   const name = text(input?.name, 120);
   const background = text(settings?.background, 8000);
   if (!name || !background || !Array.isArray(settings?.characters) || settings.characters.length < 2 ||
-      !Array.isArray(input?.references) || input.references.length > EDUCATION_REFERENCE_LIMIT) return null;
+      !Array.isArray(input?.references)) return null;
   const ids = new Set<string>();
   const characters: EducationSet['settings']['characters'] = [];
   for (const item of settings.characters) {

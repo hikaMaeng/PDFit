@@ -18,7 +18,7 @@ export type EpisodeDraft = {
 export type PreparedEpisode = EpisodeDraft & { id: string };
 export type EducationSetSnapshot = { set: EducationSet; episodes: PreparedEpisode[]; revision?: string };
 export const EPISODE_TEXT_FIELDS = ['premise', 'conflict', 'turningPoint', 'resolution'] as const;
-export const EDUCATION_REFERENCE_LIMIT = 20;
+export const COMICAI_REFERENCE_LIMIT = 20;
 export const EDUCATION_LANGUAGES = ['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja'] as const;
 
 export type EpisodeGeneration = {
@@ -27,10 +27,9 @@ export type EpisodeGeneration = {
   count?: number;
 };
 
-export function validSetDraft({ name, settings, references }: EducationSet): boolean {
+export function validSetDraft({ name, settings }: EducationSet): boolean {
   return Boolean(name.trim() && settings.background.trim() && settings.characters.length >= 2
-    && settings.characters.every(({ name, persona, appearance }) => name.trim() && persona.trim() && appearance.trim())
-    && references.length <= EDUCATION_REFERENCE_LIMIT);
+    && settings.characters.every(({ name, persona, appearance }) => name.trim() && persona.trim() && appearance.trim()));
 }
 
 export function validEpisodeDraft(draft: EpisodeDraft): boolean {

@@ -141,6 +141,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     const makePage = background => sharp({ create: { width: 96, height: 128, channels: 3, background } }).png().toBuffer();
     const original = await makePage('#6699aa');
     const redrawn = await makePage('#887755');
+    localSet.references = Array.from({ length: 24 }, (_, index) => ({ profileId: index < 22 ? 'a' : 'b', image: original.toString('base64') }));
     const request = async (url, init) => {
       calls++;
       assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer ' + assertToken);
@@ -154,14 +155,17 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
         assert.equal(init.method, 'POST');
         const body = JSON.parse(init.body);
         if (body.kind === 'episode_drafts') {
-          assert.deepEqual(body.library.set, localSet);
+          assert.deepEqual(body.library.set, { ...localSet, references: [] });
           assert.deepEqual(body.library.episodes, []);
           const newId = randomUUID();
           jobs.set(newId, { id: newId, kind: 'episode_drafts', status: 'succeeded', stage: 'episode_ideas', error: null,
             artifacts: { episode_ideas: { episodes: [{ ...episode, id: randomUUID() }] } } });
           return Response.json({ id: newId }, { status: 202 });
         }
-        assert.deepEqual(body.library.set, localSet);
+        assert.deepEqual(body.library.set.settings, localSet.settings);
+        assert.equal(body.library.set.name, localSet.name);
+        assert.equal(body.library.set.references.length, 20);
+        assert.deepEqual(body.library.set.references.slice(0, 4).map(photo => photo.profileId), ['a', 'b', 'a', 'b']);
         assert.deepEqual(body.library.episodes.map(({ id: _id, ...draft }) => draft), [episode]);
         assert.deepEqual(body.input.source.pages, pages);
         assert.match(body.input.source.overview, /Fixture/u);
@@ -241,6 +245,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     assert.deepEqual((await list()).sets.map(row => row.episodeCount), [0, 1]);
     const savedSet = await (await fetch(root + setPath)).json();
     assert.equal(savedSet.episodes.length, 1);
+    assert.equal(savedSet.set.references.length, 24);
     const episodePath = setPath + '/episodes/' + savedSet.episodes[0].id;
     assert.equal((await json(episodePath, 'PUT', episode)).status, 200);
     assert.equal((await json(setsPath + '/' + otherSet + '/episodes', 'POST', { ...episode, characterIds: ['a', 'outside'] })).status, 422);

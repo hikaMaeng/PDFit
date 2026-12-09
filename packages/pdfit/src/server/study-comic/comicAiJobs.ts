@@ -12,7 +12,7 @@ import type { StudyComicStore } from './store.js';
 import type { ComicAiLink } from './comicAiLinks.js';
 import { comicAiClient, ComicAiHttpFailure, type ComicAiJob, type ComicAiStage, type ComicAiRetry } from './comicAiClient.js';
 import { productionSource } from './productionSource.js';
-import type { EducationSetSnapshot } from '../../common/protocol/study-comic/education.js';
+import { COMICAI_REFERENCE_LIMIT, type EducationSet, type EducationSetSnapshot, type SetReference } from '../../common/protocol/study-comic/education.js';
 
 type JobInput = {
   section: ComicSection;
@@ -24,6 +24,24 @@ type JobInput = {
 
 const idempotencyKey = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const imageStages = new Set(['art', 'review', 'lettering', 'assemble']);
+
+function productionReferences(set: EducationSet): SetReference[] {
+  const photos = new Map(set.settings.characters.map(character => [character.id, [] as SetReference[]]));
+  for (const reference of set.references) photos.get(reference.profileId)?.push(reference);
+  const byCharacter = [...photos.values()];
+  const maximum = byCharacter.reduce((count, group) => Math.max(count, group.length), 0);
+  const selected: SetReference[] = [];
+  // Give each character a first photo before using spare slots for additional photos.
+  for (let i = 0; i < maximum; i++) {
+    for (const group of byCharacter) {
+      const photo = group[i];
+      if (!photo) continue;
+      selected.push(photo);
+      if (selected.length === COMICAI_REFERENCE_LIMIT) return selected;
+    }
+  }
+  return selected;
+}
 
 function panelCount(job: ComicAiJob) {
   const panels = (job.artifacts.storyboard as { panels?: unknown[] } | undefined)?.panels;
@@ -172,9 +190,10 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
   function submitProduction(book: ComicBook, url: string, section: ComicSection, language: string,
     revision: string | null, sourceHash: string, library: EducationSetSnapshot, context: ComicSourceContext, bookSummary?: string, summaryOrigin?: ComicSummaryOrigin) {
     const source = productionSource(section, context, book.filename, bookSummary, summaryOrigin);
+    const set = { ...library.set, references: productionReferences(library.set) };
     return start(book, url, section, language, revision, sourceHash, 'production',
-      { kind: 'production', input: { section, language, source }, library: { set: library.set, episodes: library.episodes }, through: 'assemble' },
-      'objectives', {}, library.set.name);
+      { kind: 'production', input: { section, language, source }, library: { set, episodes: library.episodes }, through: 'assemble' },
+      'objectives', {}, set.name);
   }
 
   function start(book: ComicBook, url: string, section: ComicSection, language: string, revision: string | null,
