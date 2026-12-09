@@ -6,9 +6,11 @@ export type EducationSet = {
   settings: { background: string; characters: SetCharacter[] };
   references: SetReference[];
 };
+export type DramaOutline = { id: string; family: string; setup: string; turn: string; payoff: string };
 export type EpisodeDraft = {
   title: string;
   characterIds: string[];
+  outline?: DramaOutline;
   premise: string;
   conflict: string;
   turningPoint: string;

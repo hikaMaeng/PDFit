@@ -102,7 +102,9 @@ export function createEducationLibraryStore(db: Pool) {
         if (!episodeFitsSet(draft, current.set) || current.episodes.some(episode => episode.id !== id && titleKey(episode.title) === titleKey(draft.title))) {
           throw new EducationLibraryError('invalid');
         }
-        return writeEpisode(connection, setId, draft, id, id !== undefined);
+        const { outline: _supplied, ...story } = draft;
+        const outline = current.episodes.find(episode => episode.id === id)?.outline;
+        return writeEpisode(connection, setId, { ...story, ...(outline && { outline }) }, id, id !== undefined);
       });
     },
     removeEpisode(setId: string, id: string) {

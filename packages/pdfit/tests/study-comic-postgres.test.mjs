@@ -135,7 +135,8 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
       { id: 'a', name: 'Ada', persona: 'Curious', appearance: 'Green scarf' },
       { id: 'b', name: 'Bo', persona: 'Careful', appearance: 'White shirt' },
     ] }, references: [] };
-    const episode = { title: 'Surprise', characterIds: ['a', 'b'], premise: 'The cup is missing', conflict: 'Two accounts differ',
+    const outline = { id: 'two-witnesses', family: 'mystery', setup: 'Two accounts differ', turn: 'A third witness appears', payoff: 'Both answer to the witness' };
+    const episode = { title: 'Surprise', characterIds: ['a', 'b'], outline, premise: 'The cup is missing', conflict: 'Two accounts differ',
       turningPoint: 'The dent reveals the cup', resolution: 'The owners get it back', adaptationHooks: ['Use the idea as the test'] };
     const character = { id: 'c1', name: 'Learner', persona: 'Curious', appearance: 'Blue shirt' };
     const panel = { scene: 'A learner lifts a cup.', page: 1, lesson: 'Hold the cup.', cast: ['c1'], dialogue: [{ speaker: 'c1', text: 'I can lift it.' }] };
@@ -156,12 +157,17 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
         assert.equal(init.method, 'POST');
         assert.ok(new Headers(init.headers).get('Idempotency-Key'));
         const body = JSON.parse(init.body);
-        assert.deepEqual(Object.keys(body).sort(), ['count', 'language', 'library', 'pdfitText']);
         assert.equal(body.count, 1);
         assert.equal(body.language, 'ko');
-        assert.deepEqual(body.pdfitText, firstText);
         assert.deepEqual(body.library.set, { ...localSet, references: [] });
-        assert.deepEqual(body.library.episodes, []);
+        if (body.library.episodes.length) {
+          assert.deepEqual(body.pdfitText, laterText);
+          assert.deepEqual(body.usedOutlineIds, [outline.id]);
+          assert.deepEqual(body.library.episodes[0].outline, outline);
+        } else {
+          assert.deepEqual(Object.keys(body).sort(), ['count', 'language', 'library', 'pdfitText']);
+          assert.deepEqual(body.pdfitText, firstText);
+        }
         const newId = randomUUID();
         jobs.set(newId, { id: newId, kind: 'episode_drafts', status: 'failed', stage: 'episode_ideas', artifacts: {} });
         return Response.json({ id: newId }, { status: 202 });
@@ -271,9 +277,14 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     assert.deepEqual((await list()).sets.map(row => row.episodeCount), [0, 1]);
     const savedSet = await (await fetch(root + setPath)).json();
     assert.equal(savedSet.episodes.length, 1);
+    assert.deepEqual(savedSet.episodes[0].outline, outline);
     assert.equal(savedSet.set.references.length, 24);
     const episodePath = setPath + '/episodes/' + savedSet.episodes[0].id;
-    assert.equal((await json(episodePath, 'PUT', episode)).status, 200);
+    const { outline: _outline, ...edited } = episode;
+    assert.equal((await json(episodePath, 'PUT', edited)).status, 200);
+    assert.deepEqual((await (await fetch(root + setPath)).json()).episodes[0].outline, outline);
+    assert.equal((await generate()).status, 202);
+    assert.equal((await sync()).status, 'failed');
     assert.equal((await json(setsPath + '/' + otherSet + '/episodes', 'POST', { ...episode, characterIds: ['a', 'outside'] })).status, 422);
     assert.equal((await json(setPath, 'PUT', { ...localSet, revision: randomUUID() })).status, 409);
     assert.equal((await start(null)).status, 400);

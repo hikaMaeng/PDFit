@@ -154,8 +154,10 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
       if (prior && active(prior)) return prior;
       const { url, api } = await remote();
       const pdfitText = await textSelection();
+      const usedOutlineIds = episodes.flatMap(episode => episode.outline ? [episode.outline.id] : []);
       const id = await call(() => api.generateEpisodes({
         count, language, library: { set: { ...set, references: [] }, episodes }, pdfitText,
+        ...(usedOutlineIds.length > 0 && { usedOutlineIds }),
       }, key));
       return { id, url, setId, status: 'queued', requested: count };
     });

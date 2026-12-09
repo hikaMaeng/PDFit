@@ -48,6 +48,17 @@ export function parseEpisode(value: unknown): EpisodeDraft | null {
       !Array.isArray(hooks) || hooks.length < 1 || hooks.length > 8) return null;
   const adaptationHooks = hooks.map(hook => text(hook, 500));
   const draft: EpisodeDraft = { title, characterIds, adaptationHooks, premise: '', conflict: '', turningPoint: '', resolution: '' };
+  if (candidate?.outline !== undefined) {
+    const outline = object(candidate.outline);
+    const id = text(outline?.id, 80);
+    const family = text(outline?.family, 80);
+    const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+    const setup = text(outline?.setup, 500);
+    const turn = text(outline?.turn, 500);
+    const payoff = text(outline?.payoff, 500);
+    if (!slug.test(id) || !slug.test(family) || !setup || !turn || !payoff) return null;
+    draft.outline = { id, family, setup, turn, payoff };
+  }
   for (const key of EPISODE_TEXT_FIELDS) draft[key] = text(candidate?.[key], 2000);
   return adaptationHooks.every(Boolean) && EPISODE_TEXT_FIELDS.every(key => draft[key]) ? draft : null;
 }
