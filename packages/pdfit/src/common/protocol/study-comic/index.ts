@@ -34,7 +34,8 @@ export type ComicPanel = {
 };
 export type ComicScript = { title: string; panels: ComicPanel[] };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string };
-export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
+export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'busy' | 'changed' | 'script' | 'image' |
+  'imageBalloons' | 'imageScene' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
 export type ComicRecord = {
   revision: string;
   imageRevision?: string | null;
@@ -65,7 +66,7 @@ export type ComicTask = {
   section: ComicSection;
   stage: ComicTaskStage;
   page: number;
-  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'pending';
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'pending' | 'review' | 'blocked';
   error: ComicError | null;
   canRetry: boolean;
 };
