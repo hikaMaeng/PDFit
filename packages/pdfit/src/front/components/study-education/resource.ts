@@ -22,6 +22,8 @@ export const educationKeys = {
   addEpisode: 'settings.education.library.addEpisode',
   episodeTitle: 'settings.education.library.episodeTitle.label',
   episodeCast: 'settings.education.library.episodeCast.label',
+  dramaOutline: 'settings.education.library.dramaOutline.label',
+  noDramaOutline: 'settings.education.library.dramaOutline.empty',
   editEpisode: 'settings.education.library.editEpisode',
   deleteEpisode: 'settings.education.library.deleteEpisode',
   confirmEpisodeDelete: 'settings.education.library.confirmEpisodeDelete',

@@ -41,7 +41,12 @@ export function EpisodeLibrary() {
       </Stack>}
       {episodes.length > 0 ? <List dense aria-label={t(k.episodes)} disablePadding>
         {episodes.map(saved => <ListItemButton key={saved.id} disabled={busy} onClick={() => model.openEpisode(saved)}>
-          <ListItemText primary={saved.title} secondary={saved.premise} secondaryTypographyProps={{ noWrap: true }} />
+          <ListItemText primary={<Box component="span" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1 }}>
+            <span>{saved.title}</span>
+            {saved.outline && <Typography component="span" variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+              {t(k.dramaOutline)} · <bdi>{saved.outline.id}</bdi>
+            </Typography>}
+          </Box>} secondary={saved.premise} secondaryTypographyProps={{ noWrap: true }} />
         </ListItemButton>)}
       </List> : readyForEpisodes && <Typography variant="body2" role="status">{t(k.noEpisodes)}</Typography>}
     </Stack>
@@ -54,6 +59,7 @@ function EpisodeEditor() {
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { savedCharacters, busy, removing, episode } = model;
   if (!episode) return null;
+  const { outline } = episode.draft;
   return <Dialog fullWidth maxWidth="sm" open onClose={busy ? undefined : model.closeEpisode} aria-labelledby="study-episode-heading">
     <DialogTitle id="study-episode-heading">{t(episode.id ? k.editEpisode : k.addEpisode)}</DialogTitle>
     <DialogContent dividers>
@@ -61,6 +67,25 @@ function EpisodeEditor() {
         {model.error && <Alert severity="error">{t(model.error === 'invalid' ? k.invalid : k.error)}</Alert>}
         <TextField required size="small" label={t(k.episodeTitle)} value={episode.draft.title} disabled={busy}
           inputProps={{ maxLength: 120 }} onChange={event => model.editEpisode('title', event.target.value)} />
+        {outline ? <Box component="details" sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
+          <Typography component="summary" variant="body2" sx={{ cursor: 'pointer', overflowWrap: 'anywhere' }}>
+            {t(k.dramaOutline)} · <bdi>{outline.id}</bdi>
+          </Typography>
+          <Stack component="dl" spacing={1} sx={{ m: 0, mt: 1 }}>
+            <Box>
+              <Typography component="dt" variant="caption" color="text.secondary">{t(k.premise)}</Typography>
+              <Typography component="dd" variant="body2" sx={{ m: 0 }}>{outline.setup}</Typography>
+            </Box>
+            <Box>
+              <Typography component="dt" variant="caption" color="text.secondary">{t(k.turningPoint)}</Typography>
+              <Typography component="dd" variant="body2" sx={{ m: 0 }}>{outline.turn}</Typography>
+            </Box>
+            <Box>
+              <Typography component="dt" variant="caption" color="text.secondary">{t(k.resolution)}</Typography>
+              <Typography component="dd" variant="body2" sx={{ m: 0 }}>{outline.payoff}</Typography>
+            </Box>
+          </Stack>
+        </Box> : episode.id && <Typography variant="body2" color="text.secondary">{t(k.noDramaOutline)}</Typography>}
         <Box component="fieldset" sx={{ m: 0, border: 1, borderColor: 'divider', borderRadius: 1 }}>
           <Typography component="legend" variant="body2">{t(k.episodeCast)} · {t(k.castMinimum)}</Typography>
           <FormGroup row>{savedCharacters.map(person => <FormControlLabel key={person.id} label={person.name}
