@@ -5,6 +5,7 @@ export const comicKeys = {
   create: 'viewer.studyComic.create.button',
   createWith: 'viewer.studyComic.createWithComicAI.button',
   noSets: 'viewer.studyComic.educationSets.empty.message',
+  educationSetUnavailable: 'viewer.studyComic.educationSets.unavailable.alert',
   redrawPanel: 'viewer.studyComic.redrawPanel.button',
   redrawChoice: 'viewer.studyComic.redrawPanel.label',
   assembledPage: 'viewer.studyComic.assembledPage.label',
@@ -130,6 +131,7 @@ export const comicTaskStatusKeys = {
 
 export const studyComicErrorKeys = {
   outline: comicKeys.outline, ocr: comicKeys.ocr, length: comicKeys.length, config: comicKeys.config, comicai: comicKeys.comicai, comicaiConnection: comicKeys.comicaiConnection,
+  educationSet: comicKeys.educationSetUnavailable,
   busy: comicKeys.busy, changed: comicKeys.changed, script: comicKeys.script,
   image: comicKeys.image, balloons: comicKeys.balloons, balloonVision: comicKeys.balloonVision, upload: comicKeys.uploadError, failed: comicKeys.failed,
 } as const;

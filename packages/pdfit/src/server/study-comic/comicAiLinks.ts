@@ -3,6 +3,7 @@ import type { ComicBook, ComicSection } from '../../common/protocol/study-comic/
 
 export type ComicAiLink = {
   kind: 'production' | 'episode';
+  setName?: string | null;
   id: string;
   folder: string;
   filename: string;
@@ -16,7 +17,7 @@ export type ComicAiLink = {
   publishedRevision?: string | null;
 };
 
-const columns = 'id, folder, filename, section_key AS key, section, url, language, revision, source, imported, kind, published_revision AS "publishedRevision"';
+const columns = 'id, folder, filename, section_key AS key, section, url, language, revision, source, imported, kind, set_name AS "setName", published_revision AS "publishedRevision"';
 
 export function createComicAiLinks(db: Pool) {
   return {
@@ -28,15 +29,16 @@ export function createComicAiLinks(db: Pool) {
         'imported BOOLEAN NOT NULL DEFAULT FALSE, job_order BIGINT GENERATED ALWAYS AS IDENTITY, ' +
         'FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE); ' +
         "ALTER TABLE study_comicai_jobs ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'episode'; " +
+        'ALTER TABLE study_comicai_jobs ADD COLUMN IF NOT EXISTS set_name TEXT; ' +
         'ALTER TABLE study_comicai_jobs ADD COLUMN IF NOT EXISTS published_revision UUID; ' +
         'CREATE INDEX IF NOT EXISTS study_comicai_jobs_book ON study_comicai_jobs(folder, filename, section_key, job_order DESC)',
       );
     },
     async add(link: Omit<ComicAiLink, 'imported'>, connection: PoolClient) {
       const { rows } = await connection.query<ComicAiLink>(
-        'INSERT INTO study_comicai_jobs(id, folder, filename, section_key, section, url, language, revision, source, kind) ' +
-        'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING ' + columns,
-        [link.id, link.folder, link.filename, link.key, link.section, link.url, link.language, link.revision, link.source, link.kind],
+        'INSERT INTO study_comicai_jobs(id, folder, filename, section_key, section, url, language, revision, source, kind, set_name) ' +
+        'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ' + columns,
+        [link.id, link.folder, link.filename, link.key, link.section, link.url, link.language, link.revision, link.source, link.kind, link.setName],
       );
       return rows[0]!;
     },

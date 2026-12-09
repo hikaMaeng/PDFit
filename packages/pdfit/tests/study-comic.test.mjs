@@ -62,7 +62,7 @@ describe('study comic', () => {
 
   it('loads the whole outline and the saved preface OCR beside the selected pages', async () => {
     const outline = [
-      { key: '0', title: '머릿말', page: 1, depth: 0 },
+      { key: '0', title: '이 책에 대해', page: 1, depth: 0 },
       { key: '1', title: 'Chapter', page: 3, depth: 0 },
       { key: '1.0', title: 'Budget', page: 3, depth: 1 },
       { key: '2', title: 'Next chapter', page: 4, depth: 0 },
@@ -307,7 +307,9 @@ describe('study comic', () => {
     let submitted = false;
     const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
       if (url.includes('/saved?')) return submitted ? Response.json({ record: null, job: remote, progress: { stage: 'script' } }) : lookup;
-      if (url.endsWith('/sets')) return Response.json({ sets: [{ id: 'a', name: 'Lab' }, { id: 'b', name: 'River' }] });
+      if (url.endsWith('/library/sets')) return Response.json({ comicAiConfigured: true, sets: [
+        { id: 'a', name: 'Lab', episodeCount: 1 }, { id: 'b', name: 'River', episodeCount: 2 }, { id: 'c', name: 'Empty', episodeCount: 0 },
+      ] });
       if (url.includes('/pipeline?')) return Response.json({ id: remote.id, kind: 'production', tasks: [], artifacts: {} });
       assert.equal(options.method, 'POST');
       assert.deepEqual(JSON.parse(options.body), { mode: 'initial', setId: 'b', language: 'ko', revision: null });
@@ -325,7 +327,9 @@ describe('study comic', () => {
       await settle();
       assert.equal(request.mock.callCount(), 2);
       assert.equal(model.open, true);
-      assert.equal(model.picker.selected, 'a');
+      assert.equal(model.picker.selected, '');
+      model.selectSet('c');
+      assert.equal(model.canCreateProduction, false);
       model.selectSet('b');
       const first = model.createProduction();
       await model.createProduction();
@@ -344,7 +348,7 @@ describe('study comic', () => {
     t.mock.method(globalThis, 'fetch', async (url, init) => {
       assert.doesNotMatch(url, /driveFileId|summary-test/);
       if (url.includes('/saved?')) return Response.json({ record: null, progress: null });
-      if (url.endsWith('/sets')) return Response.json({ sets: [{ id: 'set', name: 'Set' }] });
+      if (url.endsWith('/library/sets')) return Response.json({ comicAiConfigured: true, sets: [{ id: 'set', name: 'Set', episodeCount: 1 }] });
       assert.equal(init.method, 'POST');
       requests.push(JSON.parse(init.body));
       return Response.json({ code: 'ocr' }, { status: 409 });
@@ -412,7 +416,7 @@ describe('study comic', () => {
     const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
       if (url.includes('/saved?')) return Response.json({ record, progress: null, error: null });
       if (url.includes('/freshness?')) return Response.json({ stale: false });
-      if (url.endsWith('/sets')) return Response.json({ sets: [{ id: 'lab', name: 'Lab' }] });
+      if (url.endsWith('/library/sets')) return Response.json({ comicAiConfigured: true, sets: [{ id: 'lab', name: 'Lab', episodeCount: 1 }] });
       assert.equal(options.method, 'POST');
       return Response.json({ code: 'ocr' }, { status: 409 });
     });

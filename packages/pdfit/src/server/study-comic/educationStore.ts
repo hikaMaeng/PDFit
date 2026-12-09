@@ -2,9 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { EducationCharacter, EducationCharacterInput, EducationSettings } from '../../common/protocol/study-comic/index.js';
 import { DEFAULT_EDUCATION_BACKGROUND, DEFAULT_EDUCATION_CHARACTERS } from './personas.js';
+import { createEducationLibraryStore } from './educationLibraryStore.js';
 
 export function createStudyEducationStore(db: Pool) {
+  const library = createEducationLibraryStore(db);
   return {
+    library,
     async ensureSchema() {
       const client = await db.connect();
       try {
@@ -24,6 +27,7 @@ export function createStudyEducationStore(db: Pool) {
           );
           CREATE INDEX IF NOT EXISTS study_character_photos_character ON study_character_photos(character_id, position)
         `);
+        await library.ensureSchema(client);
         const seeded = await client.query(`INSERT INTO study_education (singleton, background)
           VALUES (TRUE, $1) ON CONFLICT DO NOTHING`, [DEFAULT_EDUCATION_BACKGROUND]);
         if (seeded.rowCount) {

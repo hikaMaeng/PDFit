@@ -1,16 +1,19 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Alert, Box, Dialog, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
-import { STUDY_COMIC_PATH, type ComicPanel, type ComicStoryboard, type ComicTask } from '../../../common/protocol/study-comic/index.js';
+import { STUDY_COMIC_PATH, STUDY_EDUCATION_LAYOUTS_PATH, type ComicPanel, type ComicStoryboard, type ComicTask } from '../../../common/protocol/study-comic/index.js';
+import { EPISODE_TEXT_FIELDS, type PreparedEpisode } from '../../../common/protocol/study-comic/education.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ComicPanelArt } from './ComicPanelArt.js';
 import { ComicPlotFigure } from './ComicPlotFigure.js';
 import { comicKeys as k } from './resource.js';
+import { educationKeys as education } from '../study-education/resource.js';
+import { ProductionDetails } from './ProductionReader.js';
 
 type Scene = { action: string; page: number; dialogue: ComicPanel['dialogue'] };
 type Result =
-  | { stage: 'episode_match'; value: { episode: { title: string; premise: string }; reason: string } }
-  | { stage: 'layout'; value: { layout: { label: string }; panels: { direction: string }[] } }
+  | { stage: 'episode_match'; value: { episode: PreparedEpisode; reason: string } }
+  | { stage: 'layout'; value: { layout: { id?: string; label: string }; panels: { direction: string }[] } }
   | { stage: 'review'; value: { panels: { panel: number; review: { observation: string } }[] } }
   | { stage: 'assemble'; value: { pages: { page: number; width: number; height: number }[] } }
   | { stage: 'summary'; value: { position: string; items: { text: string; page: number }[] } }
@@ -34,10 +37,23 @@ function ResultBody({ result, art }: { result: Result; art: string }) {
   switch (result.stage) {
     case 'episode_match': return <Stack spacing={1}>
       <Typography variant="subtitle1">{result.value.episode.title}</Typography>
-      <Typography>{result.value.episode.premise}</Typography><Typography>{result.value.reason}</Typography>
+      <Box><Typography variant="subtitle2">{t(education.reason)}</Typography><Typography>{result.value.reason}</Typography></Box>
+      {EPISODE_TEXT_FIELDS.map(field => result.value.episode[field] && <Box key={field}>
+        <Typography variant="subtitle2">{t(education[field])}</Typography>
+        <Typography>{result.value.episode[field]}</Typography>
+      </Box>)}
+      {!!result.value.episode.adaptationHooks?.length && <Box>
+        <Typography variant="subtitle2">{t(education.hooks)}</Typography>
+        <Box component="ul" sx={{ mt: 0 }}>
+          {result.value.episode.adaptationHooks.map((hook, index) => <li key={index}>{hook}</li>)}
+        </Box>
+      </Box>}
     </Stack>;
     case 'layout': return <Stack spacing={1}>
       <Typography variant="subtitle1">{result.value.layout.label}</Typography>
+      {result.value.layout.id && <Box component="img"
+        src={STUDY_EDUCATION_LAYOUTS_PATH + '/' + encodeURIComponent(result.value.layout.id)}
+        alt={result.value.layout.label} sx={{ maxWidth: '100%', maxHeight: 340, objectFit: 'contain' }} />}
       {result.value.panels.map((v, index) => <Typography key={index} variant="body2">
         <b>{t(k.panel, { number: index + 1 })}</b> {v.direction}</Typography>)}
     </Stack>;
@@ -96,12 +112,13 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
   }, [url, task.stage]);
   return <Dialog open onClose={onClose} aria-labelledby={titleId} maxWidth="xs" fullWidth
     container={document.fullscreenElement ?? undefined} PaperProps={{ sx: { maxHeight: 'min(72dvh, 560px)', borderRadius: 2 } }}>
-    <DialogTitle id={titleId} sx={{ px: 2, py: 1 }}>
+    <DialogTitle sx={{ px: 2, py: 1 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
-        <Box component="span" sx={{ typography: 'subtitle1', fontWeight: 700 }}>{stage}</Box>
+        <Box id={titleId} component="span" sx={{ typography: 'subtitle1', fontWeight: 700 }}>{stage}</Box>
         <ViewerPopupCloseButton onClose={onClose} />
       </Stack>
       <Typography component="span" variant="caption" color="text.secondary">{task.bookTitle} · {task.section.title}</Typography>
+      <ProductionDetails details={task.production} />
     </DialogTitle>
     <DialogContent dividers sx={{ px: 2, py: 1.5, overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}
       onErrorCapture={() => setFailed(true)}>

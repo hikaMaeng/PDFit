@@ -12,6 +12,7 @@ import type { StudyComicStore } from './store.js';
 import type { ComicAiLink } from './comicAiLinks.js';
 import { comicAiClient, ComicAiHttpFailure, type ComicAiJob, type ComicAiStage, type ComicAiRetry } from './comicAiClient.js';
 import { productionSource } from './productionSource.js';
+import type { EducationSetSnapshot } from '../../common/protocol/study-comic/education.js';
 
 type JobInput = {
   section: ComicSection;
@@ -34,6 +35,15 @@ function errorCode(job: ComicAiJob): ComicError | null {
   return imageStages.has(job.stage ?? '') ? 'image' : 'script';
 }
 
+function productionDetails(link: ComicAiLink, job: ComicAiJob) {
+  if (link.kind !== 'production') return undefined;
+  const published = (job.artifacts.storyboard as ComicStoryboard | undefined)?.production;
+  const title = (job.artifacts.episode_match as { episode?: { title?: unknown } } | undefined)?.episode?.title;
+  const setName = published?.setName ?? job.setName ?? link.setName ?? undefined;
+  const episodeTitle = published?.episodeTitle ?? (typeof title === 'string' ? title : undefined);
+  return setName || episodeTitle ? { setName, episodeTitle } : undefined;
+}
+
 export function projectComicAiJob(link: ComicAiLink, job: ComicAiJob): ComicJob {
   const phase = job.status === 'succeeded' ? 'done' : job.status === 'failed' || job.status === 'cancelled' ? job.status
     : imageStages.has(job.stage ?? '') || job.artifacts.storyboard ? 'images' : 'script';
@@ -42,6 +52,7 @@ export function projectComicAiJob(link: ComicAiLink, job: ComicAiJob): ComicJob 
     .filter(page => hasPanel(link.kind === 'production' ? job.artifacts.review : job.artifacts.lettering, page)).length;
   return {
     kind: link.kind,
+    production: productionDetails(link, job),
     id: link.id, bookTitle: link.filename, section: link.section, phase, running: job.status === 'running',
     scriptSkipped: link.kind !== 'production' && Boolean(job.artifacts.storyboard && !job.artifacts.summary), done, total,
     error: errorCode(job), resumable: job.status === 'failed' || job.status === 'cancelled',
@@ -63,6 +74,7 @@ function hasPanel(artifact: unknown, page: number): boolean {
 }
 
 export function projectComicAiTasks(link: ComicAiLink, job: ComicAiJob): ComicTask[] {
+  const production = productionDetails(link, job);
   const stages: Array<{ stage: ComicTaskStage; page: number; complete: boolean }> = [];
   const sequence: readonly ComicAiStage[] = link.kind === 'production' ? COMIC_PRODUCTION_STAGES : [...COMIC_LLM_STAGES, 'art', 'lettering'];
   for (const stage of sequence) {
@@ -76,6 +88,7 @@ export function projectComicAiTasks(link: ComicAiLink, job: ComicAiJob): ComicTa
   const target = stages.findIndex(row => !row.complete && (activeStage ? row.stage === activeStage : !job.artifacts.storyboard || row.page > 0));
   return stages.map(({ stage, page, complete }, index) => ({
     stage, page, id: link.id + ':' + stage + ':' + page, jobId: link.id, bookTitle: link.filename, section: link.section,
+    production,
     status: complete ? 'done' : index !== target || job.status === 'succeeded' ? 'pending' : job.status,
     error: index === target ? errorCode(job) : null,
     canRetry: index === target && (job.status === 'failed' || job.status === 'cancelled'),
@@ -157,14 +170,15 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
   }
 
   function submitProduction(book: ComicBook, url: string, section: ComicSection, language: string,
-    revision: string | null, sourceHash: string, setId: string, context: ComicSourceContext, bookSummary?: string, summaryOrigin?: ComicSummaryOrigin) {
+    revision: string | null, sourceHash: string, library: EducationSetSnapshot, context: ComicSourceContext, bookSummary?: string, summaryOrigin?: ComicSummaryOrigin) {
     const source = productionSource(section, context, book.filename, bookSummary, summaryOrigin);
     return start(book, url, section, language, revision, sourceHash, 'production',
-      { kind: 'production', input: { setId, section, language, source }, through: 'assemble' }, 'objectives', {});
+      { kind: 'production', input: { section, language, source }, library: { set: library.set, episodes: library.episodes }, through: 'assemble' },
+      'objectives', {}, library.set.name);
   }
 
   function start(book: ComicBook, url: string, section: ComicSection, language: string, revision: string | null,
-    sourceHash: string, kind: ComicAiLink['kind'], body: object, stage: ComicAiStage, artifacts: ComicAiJob['artifacts']) {
+    sourceHash: string, kind: ComicAiLink['kind'], body: object, stage: ComicAiStage, artifacts: ComicAiJob['artifacts'], setName?: string) {
     return store.jobs.guard(book, async connection => {
       if (((await store.get(book, connection))?.revision ?? null) !== revision) throw new ComicFailure('changed');
       const prior = await links.latest(book, connection);
@@ -180,7 +194,7 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const remote = client(url);
       const key = idempotencyKey([book.folder, book.filename, book.key, revision, sourceHash, prior?.id, body]);
       const id = await remote.start(body, key);
-      const link = await links.add({ ...book, id, section, url, kind, language, revision, source: sourceHash }, connection);
+      const link = await links.add({ ...book, id, section, url, kind, language, revision, source: sourceHash, setName }, connection);
       return projectComicAiJob(link, { id, status: 'queued', stage, artifacts, error: null });
     });
   }
@@ -201,7 +215,7 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       if (((await store.get(link, connection))?.revision ?? null) !== link.revision) throw new ComicFailure('changed');
       const remote = client(link.url);
       const pages = link.kind === 'production' ? assembledPages(job.artifacts.assemble) : undefined;
-      const published = pages ? { ...story, assembledPages: pages } : withLettering(story, job);
+      const published = pages ? { ...story, assembledPages: pages, production: productionDetails(link, job) } : withLettering(story, job);
       const images = pages ? [] : await Promise.all(story.panels.map((_, index) => remote.png(link.id, index + 1)));
       const assembledImages = pages && await Promise.all(pages.map(page => remote.page(link.id, page.page)));
       const revision = await store.save(link, link.revision, link.source, story, { storyboard: published, images, assembledImages }, connection);
@@ -220,7 +234,7 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       if (job.status === 'queued' || job.status === 'running') throw new ComicFailure('busy');
       if (!retry.from && (job.status !== 'failed' && job.status !== 'cancelled')) throw new ComicFailure('changed');
       const id = await client(url).retry(link.id, retry, idempotencyKey([link.id, retry]));
-      const next = await links.add({ ...link, id, revision: current?.revision ?? null }, connection);
+      const next = await links.add({ ...link, id, setName: job.setName ?? link.setName, revision: current?.revision ?? null }, connection);
       return projectComicAiJob(next, { id, status: 'queued', stage: retry.from ?? null, artifacts: retry.previous ?? {}, error: null });
     });
   }

@@ -1,13 +1,15 @@
-import { STUDY_ID, type ComicAiSet, type ComicLlmStage, type ComicProductionStage } from '../../common/protocol/study-comic/index.js';
+import { STUDY_ID, type ComicLlmStage, type ComicProductionStage } from '../../common/protocol/study-comic/index.js';
 import { ComicFailure } from './source.js';
 
 export type ComicAiStage = ComicLlmStage | ComicProductionStage | 'lettering';
 export type ComicAiRetry = { from?: ComicAiStage; panel?: number; previous?: Partial<Record<ComicAiStage, unknown>> };
 export type ComicAiJob = {
   id: string;
+  kind?: string;
+  setName?: string | null;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-  stage: ComicAiStage | null;
-  artifacts: Partial<Record<ComicAiStage, unknown>>;
+  stage: ComicAiStage | 'episode_ideas' | null;
+  artifacts: Partial<Record<ComicAiStage | 'episode_ideas', unknown>>;
   error: { code: string } | null;
 };
 
@@ -100,16 +102,12 @@ export function comicAiClient(url: string, token: string | undefined, request: t
     }
   }
   return {
-    async sets(): Promise<ComicAiSet[]> {
-      const raw = await readJson('sets') as { sets?: ComicAiSet[] } | null;
-      if (!Array.isArray(raw?.sets) || raw.sets.some(set => !set || !STUDY_ID.test(set.id) || typeof set.name !== 'string' || !set.name.trim())) throw new ComicFailure('comicaiConnection');
-      return raw.sets.map(({ id, name }) => ({ id, name }));
-    },
     start: (body: object, key: string) => submit('jobs', body, key),
     retry: (id: string, body: ComicAiRetry, key: string) => submit('jobs/' + id + '/retry', body, key),
     cancel: (id: string) => readJob(id, '/cancel', {}),
     job: (id: string) => readJob(id),
     png: (id: string, panel: number, variant?: 'art') => png('jobs/' + id + '/images/' + panel + (variant === 'art' ? '?variant=art' : '')),
     page: (id: string, page: number) => png('jobs/' + id + '/pages/' + page),
+    layout: (id: string) => png('layouts/' + id + '/preview'),
   };
 }

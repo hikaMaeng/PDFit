@@ -47,14 +47,15 @@ export function productionSource(section: ComicSection, context: ComicSourceCont
   }
   const position = path[path.length - 1]?.title === section.title
     ? path.map(entry => entry.title).join(' → ') : section.title;
-  const preface = context.preface.flatMap(entry => entry.pages.map(page => clean(page.text))).filter(Boolean).join('\n');
+  const preface = context.preface.map(entry => [clean(entry.title),
+    ...entry.pages.map(page => `PDF ${page.page}: ${clean(page.text)}`)].join('\n')).join('\n\n');
   const summary = clean(bookSummary ?? '');
   const label = summaryOrigin === 'reader' ? 'Reader-provided book summary: ' : 'Saved book summary: ';
   const overview = [clean(bookTitle ?? ''), summary
     ? label + excerpt(summary, 21_000)
-    : 'Book context from outline and preface (no saved book summary).',
+    : preface ? 'Book context from the table of contents and introductory OCR.' : 'Book context from the table of contents.',
     !summary && structure && 'Book outline: ' + excerpt(structure, 6_000),
     'Selected section: ' + excerpt(position, 1_000) + ' (PDF ' + section.first + '–' + section.last + ')',
-    !summary && preface && 'Preface excerpts: ' + excerpt(preface, 4_000)].filter(Boolean).join('\n');
+    !summary && preface && 'Introductory OCR excerpts: ' + excerpt(preface, 12_000)].filter(Boolean).join('\n');
   return { overview: excerpt(clean(overview), 24_000), pages };
 }

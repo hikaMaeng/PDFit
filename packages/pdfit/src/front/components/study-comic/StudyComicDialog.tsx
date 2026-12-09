@@ -8,7 +8,7 @@ import { studyComicQueue } from './queue.js';
 import { PipelineEditor } from './PipelineEditor.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k, comicStageKeys, studyComicErrorKeys } from './resource.js';
-import { EducationSetPicker, ProductionReader } from './ProductionReader.js';
+import { EducationSetPicker, ProductionDetails, ProductionReader } from './ProductionReader.js';
 import { StudyComicPopup } from './StudyComicPopup.js';
 import { BalloonPlacementEditor } from './BalloonPlacementEditor.js';
 
@@ -57,6 +57,8 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
     <Box sx={{ p: editor ? 2 : 0, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain',
       containerType: 'size' }}>
       {progress && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{progressLabel}</Typography>}
+      {!model.picker && job?.production && (progress || model.stagesOpen || !published?.production) &&
+        <Box sx={{ px: 2, py: 0.75 }}><ProductionDetails details={job.production} /></Box>}
       {(!progress && processing || editorLoading || editorSaving) && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{t(k.loading)}</Typography>}
       {error && <Alert severity="error" sx={{ m: 1 }}>{t(studyComicErrorKeys[error])}</Alert>}
       {status?.stale && <Alert severity="warning" sx={{ m: 1 }}>{t(k.changed)}</Alert>}

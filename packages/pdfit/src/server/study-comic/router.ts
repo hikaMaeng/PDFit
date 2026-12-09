@@ -12,6 +12,7 @@ import { plotEvidenceMatches } from '../../common/protocol/study-comic/plot.js';
 import { ComicFailure, comicErrorCode, comicJobActive, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
 import { createComicAiJobs, parseComicAiTask, projectComicAiJob, projectComicAiTasks } from './comicAiJobs.js';
+import { EDUCATION_LANGUAGES } from '../../common/protocol/study-comic/education.js';
 
 export type StudyComicOptions = {
   store: StudyComicStore;
@@ -20,7 +21,7 @@ export type StudyComicOptions = {
   request?: typeof fetch;
 };
 
-const LANGUAGES = new Set(['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja']);
+const LANGUAGES = new Set<string>(EDUCATION_LANGUAGES);
 
 function parseBook(value: Record<string, unknown>): ComicBook | null {
   const book = parseTranslationBook(value);
@@ -236,9 +237,11 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     }
     if (mode === 'initial' || mode === 'rewrite') {
       if (typeof setId !== 'string' || !STUDY_ID.test(setId)) { res.sendStatus(400); return; }
+      const library = await education.library.snapshot(setId);
+      if (!library?.episodes.length) throw new ComicFailure('educationSet');
       const snapshot = await source.snapshot(book);
       const context = await source.context(book, snapshot.pages);
-      res.status(202).json(await comicai.submitProduction(book, url, snapshot.section, language, revision, snapshot.hash, setId, context, bookSummary, summaryOrigin));
+      res.status(202).json(await comicai.submitProduction(book, url, snapshot.section, language, revision, snapshot.hash, library, context, bookSummary, summaryOrigin));
       return;
     }
     if (mode === 'render' && stored?.published?.assembledPages) {

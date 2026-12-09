@@ -112,7 +112,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
   const section = { key: '0', first: 1, last: 1, title: 'Fixture' };
   const assertToken = 'fixture-token';
   const jobs = new Map();
-  const setId = randomUUID();
+  let setId;
   const readerSummary = 'Reader-supplied overview outside the chapter evidence.';
   const legacyJob = randomUUID();
   const retries = [];
@@ -127,6 +127,12 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     const store = createStudyComicStore(pool);
     const education = createStudyEducationStore(pool);
     await Promise.all([store.ensureSchema(), education.ensureSchema()]);
+    const localSet = { name: 'Test set', settings: { background: 'Observation deck', characters: [
+      { id: 'a', name: 'Ada', persona: 'Curious', appearance: 'Green scarf' },
+      { id: 'b', name: 'Bo', persona: 'Careful', appearance: 'White shirt' },
+    ] }, references: [] };
+    const episode = { title: 'Surprise', characterIds: ['a', 'b'], premise: 'The cup is missing', conflict: 'Two accounts differ',
+      turningPoint: 'The dent reveals the cup', resolution: 'The owners get it back', adaptationHooks: ['Use the idea as the test'] };
     const character = { id: 'c1', name: 'Learner', persona: 'Curious', appearance: 'Blue shirt' };
     const panel = { scene: 'A learner lifts a cup.', page: 1, lesson: 'Hold the cup.', cast: ['c1'], dialogue: [{ speaker: 'c1', text: 'I can lift it.' }] };
     const story = { title: 'External result', characters: [character], background: 'A table',
@@ -141,22 +147,27 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
       assert.equal(init.redirect, 'error');
       const target = new URL(url);
       assert.equal(target.origin, 'http://comicai.test');
-      if (target.pathname === '/service/v1/sets') {
-        assert.equal(init.method, 'GET');
-        return Response.json({ sets: [{ id: setId, name: 'Test set' }] });
-      }
       const match = /^\/service\/v1\/jobs(?:\/([a-z0-9-]+)(.*))?$/.exec(target.pathname);
       assert.ok(match, target.pathname);
       const [, id, operation] = match;
       if (!id) {
         assert.equal(init.method, 'POST');
         const body = JSON.parse(init.body);
-        assert.equal(body.input.setId, setId);
+        if (body.kind === 'episode_drafts') {
+          assert.deepEqual(body.library.set, localSet);
+          assert.deepEqual(body.library.episodes, []);
+          const newId = randomUUID();
+          jobs.set(newId, { id: newId, kind: 'episode_drafts', status: 'succeeded', stage: 'episode_ideas', error: null,
+            artifacts: { episode_ideas: { episodes: [{ ...episode, id: randomUUID() }] } } });
+          return Response.json({ id: newId }, { status: 202 });
+        }
+        assert.deepEqual(body.library.set, localSet);
+        assert.deepEqual(body.library.episodes.map(({ id: _id, ...draft }) => draft), [episode]);
         assert.deepEqual(body.input.source.pages, pages);
         assert.match(body.input.source.overview, /Fixture/u);
         assert.ok(body.input.source.overview.includes(readerSummary));
         assert.equal(body.input.language, 'ko');
-        assert.deepEqual(Object.keys(body.input).sort(), ['language', 'section', 'setId', 'source']);
+        assert.deepEqual(Object.keys(body.input).sort(), ['language', 'section', 'source']);
         assert.deepEqual(body.input.section, section);
         assert.equal(body.kind, 'production');
         assert.equal(body.through, 'assemble');
@@ -198,6 +209,13 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     const root = 'http://127.0.0.1:' + server.address().port;
     const query = new URLSearchParams(book);
     const json = (url, method, content) => fetch(root + url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(content) });
+    const setsPath = '/education/library/sets';
+    setId = (await (await json(setsPath, 'POST', localSet)).json()).id;
+    const otherSet = (await (await json(setsPath, 'POST', { ...localSet, name: 'Empty set' })).json()).id;
+    const setPath = setsPath + '/' + setId;
+    const list = () => fetch(root + setsPath).then(response => response.json());
+    assert.equal((await list()).comicAiConfigured, false);
+    assert.equal((await list()).sets.length, 2);
     const start = (set = setId, bookSummary = readerSummary) => json('/comic?' + query, 'POST', {
       mode: 'initial', revision: null, language: 'ko', setId: set, bookSummary, summaryOrigin: 'reader',
     });
@@ -211,7 +229,22 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     assert.deepEqual(await configured.json(), { url: 'http://comicai.test/service' });
     await education.ensureSchema();
     assert.equal(await education.comicAiUrl(), 'http://comicai.test/service');
-    assert.deepEqual(await (await fetch(root + '/education/comicai/sets')).json(), { sets: [{ id: setId, name: 'Test set' }] });
+    assert.equal((await list()).comicAiConfigured, true);
+    assert.equal((await start(otherSet)).status, 409);
+    const generated = await json(setPath + '/generate', 'POST', { count: 1, language: 'ko', key: randomUUID() });
+    assert.equal(generated.status, 202);
+    const sync = () => fetch(root + setPath + '/generation').then(response => response.json());
+    const [finished, concurrent, refreshed] = await Promise.all([sync(), sync(), list()]);
+    const done = [finished, concurrent];
+    assert.deepEqual(done.map(job => [job.status, job.count]), [['succeeded', 1], ['succeeded', 1]]);
+    assert.deepEqual(refreshed.sets.map(row => row.episodeCount), [0, 1]);
+    assert.deepEqual((await list()).sets.map(row => row.episodeCount), [0, 1]);
+    const savedSet = await (await fetch(root + setPath)).json();
+    assert.equal(savedSet.episodes.length, 1);
+    const episodePath = setPath + '/episodes/' + savedSet.episodes[0].id;
+    assert.equal((await json(episodePath, 'PUT', episode)).status, 200);
+    assert.equal((await json(setsPath + '/' + otherSet + '/episodes', 'POST', { ...episode, characterIds: ['a', 'outside'] })).status, 422);
+    assert.equal((await json(setPath, 'PUT', { ...localSet, revision: randomUUID() })).status, 409);
     assert.equal((await start(null)).status, 400);
     assert.equal((await start(setId, 'x'.repeat(24_001))).status, 400);
     const admitted = await start();
@@ -226,7 +259,8 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     const second = await resumed.json();
     assert.notEqual(first.id, second.id);
     assert.deepEqual(retries, [{ id: first.id, body: {} }]);
-    const artifacts = { storyboard: story, art: { panels: [{ panel: 1 }, { panel: 2 }] }, assemble: { pages: assembledPages } };
+    const artifacts = { storyboard: story, art: { panels: [{ panel: 1 }, { panel: 2 }] }, assemble: { pages: assembledPages },
+      episode_match: { episode, reason: 'The idea fits' } };
     jobs.set(second.id, { id: second.id, status: 'running', stage: 'assemble', artifacts, error: null });
     const progressRows = await (await fetch(root + '/comic/tasks?ids=' + second.id)).json();
     assert.equal(progressRows.some(task => task.stage === 'summary'), false);
@@ -237,6 +271,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     jobs.get(second.id).status = 'succeeded';
     const completed = await (await fetch(root + '/comic/saved?' + query)).json();
     assert.equal(completed.record.published.title, 'External result');
+    assert.deepEqual(completed.record.published.production, { setName: 'Test set', episodeTitle: episode.title });
     assert.deepEqual(completed.record.published.assembledPages, assembledPages);
     const readPage = async (revision, page = 1) => fetch(root + '/comic/page/' + page + '?' + query + '&revision=' + revision);
     const oldRevision = completed.record.imageRevision;

@@ -1,4 +1,4 @@
-import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMIC_IMAGE_BYTES, STUDY_COMIC_PATH, STUDY_EDUCATION_COMICAI_SETS_PATH,
+import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMIC_IMAGE_BYTES, STUDY_COMIC_PATH, STUDY_EDUCATION_SETS_PATH,
   type ComicBalloon, type ComicAiSet, type ComicEditorSnapshot, type ComicRejectedArt, type ComicLettering, type ComicAction, type ComicBook, type ComicError, type ComicJob,
   type ComicPanel, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
   type ComicTask } from '../../../common/protocol/study-comic/index.js';
@@ -7,7 +7,7 @@ import type { BookMetadataRecord } from '../../api/bookMetadata.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
 import { studyComicQueue } from './queue.js';
 
-const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'comicai', 'comicaiConnection', 'busy', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
+const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'comicai', 'comicaiConnection', 'educationSet', 'busy', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
 async function readError(response: Response): Promise<ComicError> {
@@ -47,7 +47,7 @@ export class StudyComicModel extends Emitter {
   stagesLoading = false;
   pipeline: ComicPipeline | null = null;
   stageEditor: { stage: ComicTaskStage; page: number; value: unknown } | null = null;
-  picker: { loading: boolean; error: ComicError | null; sets: ComicAiSet[]; selected: string;
+  picker: { loading: boolean; error: ComicError | null; sets: ComicAiSet[]; selected: string; comicAiConfigured: boolean;
     summary: string; savedSummary: string; summaryEdited: boolean; summaryLoading: boolean } | null = null;
   redrawIndex = 1;
 
@@ -154,19 +154,24 @@ export class StudyComicModel extends Emitter {
 
   chooseEducationSet = async () => {
     if (!this.#book || this.status?.progress || this.processing) return;
-    const picker: NonNullable<StudyComicModel['picker']> = { loading: true, error: null, sets: [], selected: '',
+    const picker: NonNullable<StudyComicModel['picker']> = this.picker ?? { loading: true, error: null, sets: [], selected: '', comicAiConfigured: false,
       summary: '', savedSummary: '', summaryEdited: false, summaryLoading: Boolean(this.#driveFileId) };
+    const opening = !this.picker;
     this.picker = picker;
+    picker.loading = true;
+    picker.error = null;
     this.error = null;
     this.emit();
-    if (this.#driveFileId) void this.#readBookSummary(this.#driveFileId, picker);
+    if (opening && this.#driveFileId) void this.#readBookSummary(this.#driveFileId, picker);
     try {
-      const response = await fetch(STUDY_EDUCATION_COMICAI_SETS_PATH, { cache: 'no-store' });
+      const response = await fetch(STUDY_EDUCATION_SETS_PATH, { cache: 'no-store' });
       if (!response.ok) throw await readError(response);
-      const { sets } = await response.json() as { sets: ComicAiSet[] };
+      const { sets, comicAiConfigured } = await response.json() as { sets: ComicAiSet[]; comicAiConfigured: boolean };
       if (this.picker !== picker) return;
       picker.sets = sets;
-      picker.selected = sets[0]?.id ?? '';
+      picker.comicAiConfigured = comicAiConfigured;
+      const ready = sets.filter(set => set.episodeCount > 0);
+      if (!ready.some(set => set.id === picker.selected)) picker.selected = ready.length === 1 ? ready[0]!.id : '';
     } catch (error) {
       if (this.picker === picker) picker.error = knownErrors.has(error as ComicError) ? error as ComicError : 'comicaiConnection';
     } finally {
@@ -190,10 +195,11 @@ export class StudyComicModel extends Emitter {
   };
   get canCreateProduction() {
     const picker = this.picker;
-    return Boolean(picker?.selected && (!picker.summaryLoading || picker.summary.trim()));
+    return Boolean(picker?.comicAiConfigured && !picker.loading && !picker.error &&
+      picker.sets.some(set => set.id === picker.selected && set.episodeCount > 0) && (!picker.summaryLoading || picker.summary.trim()));
   }
   selectSet(id: string) {
-    if (!this.picker?.sets.some(set => set.id === id)) return;
+    if (!this.picker?.sets.some(set => set.id === id && set.episodeCount > 0)) return;
     this.picker.selected = id;
     this.emit();
   }

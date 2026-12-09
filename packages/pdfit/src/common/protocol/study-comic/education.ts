@@ -1,0 +1,41 @@
+export type ComicAiSet = { id: string; name: string; episodeCount: number };
+export type SetCharacter = { id: string; name: string; persona: string; appearance: string; importance?: number; photos?: string[] };
+export type SetReference = { profileId: string; image: string };
+export type EducationSet = {
+  name: string;
+  settings: { background: string; characters: SetCharacter[] };
+  references: SetReference[];
+};
+export type EpisodeDraft = {
+  title: string;
+  characterIds: string[];
+  premise: string;
+  conflict: string;
+  turningPoint: string;
+  resolution: string;
+  adaptationHooks: string[];
+};
+export type PreparedEpisode = EpisodeDraft & { id: string };
+export type EducationSetSnapshot = { set: EducationSet; episodes: PreparedEpisode[]; revision?: string };
+export const EPISODE_TEXT_FIELDS = ['premise', 'conflict', 'turningPoint', 'resolution'] as const;
+export const EDUCATION_REFERENCE_LIMIT = 20;
+export const EDUCATION_LANGUAGES = ['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja'] as const;
+
+export type EpisodeGeneration = {
+  id: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  count?: number;
+};
+
+export function validSetDraft({ name, settings, references }: EducationSet): boolean {
+  return Boolean(name.trim() && settings.background.trim() && settings.characters.length >= 2
+    && settings.characters.every(({ name, persona, appearance }) => name.trim() && persona.trim() && appearance.trim())
+    && references.length <= EDUCATION_REFERENCE_LIMIT);
+}
+
+export function validEpisodeDraft(draft: EpisodeDraft): boolean {
+  return Boolean(draft.title.trim() && draft.characterIds.length >= 2
+    && EPISODE_TEXT_FIELDS.every(field => draft[field].trim())
+    && draft.adaptationHooks.length >= 1 && draft.adaptationHooks.length <= 8
+    && draft.adaptationHooks.every(hook => Array.from(hook).length <= 500));
+}

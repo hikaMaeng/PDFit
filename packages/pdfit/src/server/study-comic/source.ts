@@ -26,7 +26,7 @@ export type ComicSourceContext = {
   outline: Array<{ title: string; page: number | null; depth: number }>;
   preface: Array<{ title: string; pages: ComicSourcePage[] }>;
 };
-const PREFACE_TITLE = /^(?:옮긴이\s*머릿?말|머릿?말|들어가며|들어가는\s*말|서문|서언|저자\s*서문|책을\s*펴내며|한국의\s*독자들에게|preface|foreword|introduction|prologue|はじめに|まえがき)(?:$|\s|[.:：])/iu;
+const PREFACE_TITLE = /^(?:옮긴이\s*머릿?말|머릿?말|들어가며|들어가는\s*말|시작하며|서문|서언|저자\s*서문|책을\s*펴내며|한국의\s*독자들에게|(?:이\s*책|본서)(?:의\s*(?:구성|개요|소개)|에\s*(?:대해|관해|대하여|관하여))|책\s*소개|about\s+(?:this|the)\s+book|preface|foreword|introduction|prologue|はじめに|まえがき)(?:$|\s|[.:：])/iu;
 
 export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, readOutline: ReadOutline) {
   async function readSection(book: ComicBook) {
@@ -59,6 +59,7 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
       const outline = entries.map(({ title, page, depth }) => ({ title, page, depth }));
       const preface: ComicSourceContext['preface'] = [];
       let budget = 12_000;
+      const covered = new Set<number>();
       for (const [index, entry] of entries.entries()) {
         const first = entry.page;
         if (!PREFACE_TITLE.test(entry.title.trim()) || first === null || first < 1) continue;
@@ -66,13 +67,15 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
         const last = Math.min(next?.page ? next.page - 1 : first, first + 5);
         const excerpt: ComicSourcePage[] = [];
         for (let page = first; page <= last && budget > 0; page++) {
+          if (covered.has(page)) continue;
           const cached = await ocr.getCachedPage(book.folder, book.filename, page - 1);
           const text = cached?.text.trim().slice(0, budget);
-          if (!text || (!cached?.edited && cached?.source === 'ocr-search-index' && isUntrustedTextLayer('hidden', text))) continue;
+          if (!text || cached?.source === 'blank' || (!cached?.edited && cached?.source === 'ocr-search-index' && isUntrustedTextLayer('hidden', text))) continue;
           budget -= text.length;
+          covered.add(page);
           excerpt.push({ page, text });
         }
-        preface.push({ title: entry.title, pages: excerpt });
+        if (excerpt.length) preface.push({ title: entry.title, pages: excerpt });
         if (budget <= 0) break;
       }
       return { pages, outline, preface };

@@ -4,6 +4,7 @@ import { parseEducationCharacter, parseStudyComicAiUrl, STUDY_EDUCATION_COMICAI_
 import type { StudyEducationStore } from './educationStore.js';
 import { comicAiClient } from './comicAiClient.js';
 import { comicErrorCode } from './source.js';
+import { createEducationLibraryRouter } from './educationLibraryRouter.js';
 
 export const localStudyRequest: RequestHandler = (req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -15,11 +16,19 @@ export const localStudyRequest: RequestHandler = (req, res, next) => {
 export function createStudyEducationRouter(store: StudyEducationStore, token?: string, request?: typeof fetch) {
   const router = Router();
   router.use(localStudyRequest);
-  router.get(STUDY_EDUCATION_COMICAI_ROUTE + '/sets', async (_req, res) => {
+  router.use('/library', createEducationLibraryRouter(store, token, request));
+  router.get(STUDY_EDUCATION_COMICAI_ROUTE + '/layouts/:layout', async (req, res) => {
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(req.params.layout)) { res.sendStatus(400); return; }
     try {
       const url = await store.comicAiUrl();
-      if (!url) { res.status(503).json({ code: 'comicai' }); return; }
-      res.json({ sets: await comicAiClient(url, token, request).sets() });
+      if (!url) { res.sendStatus(503); return; }
+      const preview = await comicAiClient(url, token, request).layout(req.params.layout);
+      res.type('png').set('X-Content-Type-Options', 'nosniff').send(preview);
+    } catch { res.sendStatus(502); }
+  });
+  router.get(STUDY_EDUCATION_COMICAI_ROUTE + '/sets', async (_req, res) => {
+    try {
+      res.json({ sets: await store.library.list() });
     } catch (error) { res.status(502).json({ code: comicErrorCode(error) }); }
   });
   router.param('character', (req, res, next, id) => { if (STUDY_ID.test(id)) next(); else res.sendStatus(400); });

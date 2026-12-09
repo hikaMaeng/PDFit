@@ -1,25 +1,45 @@
 import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import type { ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
+import type { ComicProductionDetails, ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k, studyComicErrorKeys } from './resource.js';
+import { educationKeys as education } from '../study-education/resource.js';
 
 export function EducationSetPicker({ picker, disabled, select, setSummary, retry }: {
   picker: NonNullable<StudyComicModel['picker']>; disabled: boolean; select(id: string): void; setSummary(text: string): void; retry(): void;
 }) {
   const { t } = usePdfitI18n();
+  const ready = picker.sets.some(set => set.episodeCount > 0);
   return <Stack spacing={1.5} sx={{ p: 2 }}>
     {picker.loading ? <Typography role="status">{t(k.loading)}</Typography>
       : picker.error ? <Alert severity="error">{t(studyComicErrorKeys[picker.error])}</Alert>
       : !picker.sets.length ? <Typography role="status">{t(k.noSets)}</Typography>
       : <TextField select fullWidth size="small" label={t(k.set)} value={picker.selected}
           disabled={disabled} onChange={e => select(e.target.value)}>
-          {picker.sets.map(set => <MenuItem key={set.id} value={set.id}>{set.name}</MenuItem>)}
+          <MenuItem value="" disabled>{t(education.chooseSet)}</MenuItem>
+          {picker.sets.map(set => <MenuItem key={set.id} value={set.id} disabled={!set.episodeCount}>
+            {set.name} · {t(education.episodeCount, { count: set.episodeCount })}
+          </MenuItem>)}
         </TextField>}
-    {!!picker.sets.length && <TextField multiline minRows={3} maxRows={8} fullWidth size="small"
+    {!picker.loading && !picker.error && !picker.comicAiConfigured && <Alert severity="info">{t(k.comicai)}</Alert>}
+    {!picker.loading && !picker.error && picker.sets.length > 0 && !ready &&
+      <Alert severity="info">{t(education.noEpisodes)}</Alert>}
+    {ready && <TextField multiline minRows={3} maxRows={8} fullWidth size="small"
       label={t(k.bookSummary)} helperText={t(k.bookSummaryHelp)} value={picker.summary}
       disabled={disabled} onChange={e => setSummary(e.target.value)} />}
-    {!picker.loading && !picker.sets.length && <Button sx={{ alignSelf: 'start' }} onClick={retry}>{t(k.retry)}</Button>}
+    {!picker.loading && <Stack direction="row" flexWrap="wrap" gap={1}>
+      <Button component="a" href="/settings?tab=education" target="_blank" rel="noopener">{t(education.manage)}</Button>
+      <Button onClick={retry} disabled={disabled}>{t(k.retry)}</Button>
+    </Stack>}
+  </Stack>;
+}
+
+export function ProductionDetails({ details }: { details?: ComicProductionDetails }) {
+  const { t } = usePdfitI18n();
+  if (!details?.setName && !details?.episodeTitle) return null;
+  return <Stack spacing={0.25}>
+    {details.setName && <Typography variant="caption" color="text.secondary">{t(k.set)} · {details.setName}</Typography>}
+    {details.episodeTitle && <Typography variant="caption" color="text.secondary">{t(k.episodeMatch)} · {details.episodeTitle}</Typography>}
   </Stack>;
 }
 
@@ -28,6 +48,7 @@ export function ProductionReader({ story, image, onPage }: {
 }) {
   const { t } = usePdfitI18n();
   return <Stack spacing={1} sx={{ py: 1 }}>
+    {story.production && <Box sx={{ mx: 1.5 }}><ProductionDetails details={story.production} /></Box>}
     {story.assembledPages?.map(({ page, width, height }) => <Box component="img" key={page}
       src={image(page)} alt={t(k.assembledPage, { title: story.title, page })} width={width} height={height}
       sx={{ display: 'block', mx: 'auto', maxWidth: '100%', width, height: 'auto' }} />)}

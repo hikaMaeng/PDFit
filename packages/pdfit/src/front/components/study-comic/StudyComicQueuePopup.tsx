@@ -8,6 +8,7 @@ import { StudyComicPopup } from './StudyComicPopup.js';
 
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { ComicTaskPreview } from './ComicTaskPreview.js';
+import { ProductionDetails } from './ProductionReader.js';
 
 type Selection = { task: ComicTask; stage: string };
 function QueueRow({ task, preview }: { task: ComicTask; preview: (selection: Selection) => void }) {
@@ -24,6 +25,7 @@ function QueueRow({ task, preview }: { task: ComicTask; preview: (selection: Sel
       <Box sx={{ flex: 1, paddingInlineEnd: task.status === 'done' ? 3 : 0, overflowWrap: 'anywhere' }}>
         <Typography component="h3" variant="subtitle2">{title}</Typography>
         <Typography variant="caption" color="text.secondary">{task.bookTitle} · {t(k.range, { first, last })}</Typography>
+        <ProductionDetails details={task.production} />
       </Box>
       {task.status === 'done' && <ButtonBase aria-haspopup="dialog" aria-label={t(k.previewTask, { stage: label })}
         onClick={() => preview({ task, stage })} sx={{ position: 'absolute', inset: 0, width: '100%',

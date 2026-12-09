@@ -1,7 +1,9 @@
 import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
+import { useState } from 'react';
+import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, type ComicStoryboard, type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { ComicPlotFigure } from './ComicPlotFigure.js';
+import { ComicTaskPreview } from './ComicTaskPreview.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k, comicStageKeys, comicTaskStatusKeys, studyComicErrorKeys } from './resource.js';
 
@@ -14,6 +16,7 @@ type Path = Array<string | number>;
 
 export function PipelineEditor({ model, disabled }: { model: StudyComicModel; disabled: boolean }) {
   const { t } = usePdfitI18n();
+  const [preview, selectPreview] = useState<{ task: ComicTask; stage: string } | null>(null);
   const { pipeline, stageEditor: editing, section } = model;
   if (model.stagesLoading && !pipeline) return <Typography role="status" sx={{ p: 1.5 }}>{t(k.loading)}</Typography>;
   if (!pipeline?.tasks.length || !section) return <Typography sx={{ p: 1.5 }}>{t(k.stagesEmpty)}</Typography>;
@@ -82,7 +85,7 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
     ? COMIC_PRODUCTION_STAGES.map(stage => stage === 'art' ? 'image' : stage) : [...COMIC_LLM_STAGES, 'image', 'lettering'];
   const rank = (stage: typeof pipeline.tasks[number]['stage']) => stageOrder.indexOf(stage);
   const tasks = [...pipeline.tasks].sort((a, b) => rank(a.stage) - rank(b.stage) || a.page - b.page);
-  return <Stack component="ul" aria-label={t(k.stages)} sx={{ p: 0, m: 0, listStyle: 'none' }}>
+  return <><Stack component="ul" aria-label={t(k.stages)} sx={{ p: 0, m: 0, listStyle: 'none' }}>
     {tasks.map((task) => {
       const label = task.stage === 'image' ? t(k.imagePage, { page: task.page })
         : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage]);
@@ -97,6 +100,8 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
           {task.artObservation && <Typography variant="body2" dir="auto">{task.artObservation}</Typography>}
           {task.error && <Typography variant="body2" color="error">{t(studyComicErrorKeys[task.error])}</Typography>}
         </Box>
+        {pipeline.kind === 'production' && task.status === 'done' &&
+          <Button size="small" onClick={() => selectPreview({ task, stage: label })}>{t(k.previewTask, { stage: label })}</Button>}
         {editable && <Button size="small" disabled={model.editorLoading || (disabled && task.stage !== 'lettering' && task.stage !== 'storyboard')}
           onClick={() => task.stage === 'storyboard' ? void model.edit() : model.editStage(task.stage, task.page)}>
           {t(k.editStage, { stage: label })}</Button>}
@@ -104,5 +109,5 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
           onClick={() => void model.rework(task)}>{t(k.reworkStage, { stage: label })}</Button>}
       </Stack>;
     })}
-  </Stack>;
+  </Stack>{preview && <ComicTaskPreview key={preview.task.id} {...preview} onClose={() => selectPreview(null)} />}</>;
 }
