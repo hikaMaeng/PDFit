@@ -1,8 +1,8 @@
-import { STUDY_ID, type ComicLlmStage } from '../../common/protocol/study-comic/index.js';
+import { STUDY_ID, type ComicAiSet, type ComicLlmStage, type ComicProductionStage } from '../../common/protocol/study-comic/index.js';
 import { ComicFailure } from './source.js';
 
-export type ComicAiStage = ComicLlmStage | 'art' | 'review' | 'lettering';
-export type ComicAiRetry = { from?: ComicAiStage; panel?: number; previous?: Partial<Record<ComicLlmStage, unknown>> };
+export type ComicAiStage = ComicLlmStage | ComicProductionStage | 'lettering';
+export type ComicAiRetry = { from?: ComicAiStage; panel?: number; previous?: Partial<Record<ComicAiStage, unknown>> };
 export type ComicAiJob = {
   id: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -14,6 +14,12 @@ export type ComicAiJob = {
 const maxJson = 16 * 1024 * 1024;
 const maxPng = 8 * 1024 * 1024;
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
+
+export class ComicAiHttpFailure extends ComicFailure {
+  constructor(readonly status: number) {
+    super(status === 409 ? 'busy' : status === 422 ? 'script' : 'comicaiConnection');
+  }
+}
 
 async function readBody(response: Response, limit: number) {
   const reader = response.body?.getReader();
@@ -39,7 +45,7 @@ export function comicAiClient(url: string, token: string | undefined, request: t
     try {
       const encoded = body && JSON.stringify(body);
       if (encoded && Buffer.byteLength(encoded) > 32 * 1024 * 1024) throw new ComicFailure('length');
-      const response = await request(url + '/v1/jobs' + path, {
+      const response = await request(url + '/v1/' + path, {
         method: body ? 'POST' : 'GET',
         headers: {
           Accept: contentType,
@@ -52,7 +58,7 @@ export function comicAiClient(url: string, token: string | undefined, request: t
       });
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
-        throw new ComicFailure(response.status === 409 ? 'busy' : 'comicaiConnection');
+        throw new ComicAiHttpFailure(response.status);
       }
       return response;
     } catch (error) {
@@ -77,27 +83,33 @@ export function comicAiClient(url: string, token: string | undefined, request: t
   }
 
   const readJob = async (id: string, path = '', body?: object): Promise<ComicAiJob> => {
-    const result = await readJson('/' + id + path, body) as Partial<ComicAiJob> | null;
+    const result = await readJson('jobs/' + id + path, body) as Partial<ComicAiJob> | null;
     if (result?.id !== id || !['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(result.status ?? '') ||
       !result.artifacts || typeof result.artifacts !== 'object' || Array.isArray(result.artifacts)) throw new ComicFailure('comicaiConnection');
     return result as ComicAiJob;
   };
 
+  async function png(path: string): Promise<Buffer> {
+    try {
+      const image = await readBody(await send(path, undefined, 'image/png'), maxPng);
+      if (!image.subarray(0, pngSignature.length).equals(pngSignature)) throw new ComicFailure('image');
+      return image;
+    } catch (error) {
+      if (error instanceof ComicFailure) throw error;
+      throw new ComicFailure('comicaiConnection', error);
+    }
+  }
   return {
-    start: (body: object, key: string) => submit('', body, key),
-    retry: (id: string, body: ComicAiRetry, key: string) => submit('/' + id + '/retry', body, key),
+    async sets(): Promise<ComicAiSet[]> {
+      const raw = await readJson('sets') as { sets?: ComicAiSet[] } | null;
+      if (!Array.isArray(raw?.sets) || raw.sets.some(set => !set || !STUDY_ID.test(set.id) || typeof set.name !== 'string' || !set.name.trim())) throw new ComicFailure('comicaiConnection');
+      return raw.sets.map(({ id, name }) => ({ id, name }));
+    },
+    start: (body: object, key: string) => submit('jobs', body, key),
+    retry: (id: string, body: ComicAiRetry, key: string) => submit('jobs/' + id + '/retry', body, key),
     cancel: (id: string) => readJob(id, '/cancel', {}),
     job: (id: string) => readJob(id),
-    async png(id: string, panel: number, variant?: 'art'): Promise<Buffer> {
-      try {
-        const path = '/' + id + '/images/' + panel + (variant === 'art' ? '?variant=art' : '');
-        const image = await readBody(await send(path, undefined, 'image/png'), maxPng);
-        if (!image.subarray(0, pngSignature.length).equals(pngSignature)) throw new ComicFailure('image');
-        return image;
-      } catch (error) {
-        if (error instanceof ComicFailure) throw error;
-        throw new ComicFailure('comicaiConnection', error);
-      }
-    },
+    png: (id: string, panel: number, variant?: 'art') => png('jobs/' + id + '/images/' + panel + (variant === 'art' ? '?variant=art' : '')),
+    page: (id: string, page: number) => png('jobs/' + id + '/pages/' + page),
   };
 }

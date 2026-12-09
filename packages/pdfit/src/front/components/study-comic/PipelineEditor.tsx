@@ -1,5 +1,5 @@
 import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { COMIC_LLM_STAGES, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
+import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { ComicPlotFigure } from './ComicPlotFigure.js';
 import type { StudyComicModel } from './model.js';
@@ -78,14 +78,16 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
     </Stack>;
   }
 
-  const rank = (stage: typeof pipeline.tasks[number]['stage']) =>
-    stage === 'image' ? 5 : stage === 'lettering' ? 6 : COMIC_LLM_STAGES.indexOf(stage);
+  const stageOrder: readonly string[] = pipeline.kind === 'production'
+    ? COMIC_PRODUCTION_STAGES.map(stage => stage === 'art' ? 'image' : stage) : [...COMIC_LLM_STAGES, 'image', 'lettering'];
+  const rank = (stage: typeof pipeline.tasks[number]['stage']) => stageOrder.indexOf(stage);
   const tasks = [...pipeline.tasks].sort((a, b) => rank(a.stage) - rank(b.stage) || a.page - b.page);
   return <Stack component="ul" aria-label={t(k.stages)} sx={{ p: 0, m: 0, listStyle: 'none' }}>
     {tasks.map((task) => {
       const label = task.stage === 'image' ? t(k.imagePage, { page: task.page })
         : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage]);
-      const editable = task.stage === 'lettering' || (task.stage === 'image' ? Boolean(draft?.panels[task.page - 1]) : Boolean(pipeline.artifacts[task.stage]));
+      const editable = (pipeline.kind !== 'production' || task.stage === 'scenario' || task.stage === 'image') &&
+        (task.stage === 'lettering' || (task.stage === 'image' ? Boolean(draft?.panels[task.page - 1]) : Boolean(pipeline.artifacts[task.stage])));
       const canRedo = task.stage !== 'storyboard' || Boolean(pipeline.artifacts.visuals) || task.canRetry;
       return <Stack key={task.id} component="li" direction="row" flexWrap="wrap" alignItems="center"
         sx={{ py: 0.5, px: 1.5, gap: 0.5, borderBottom: 1, borderColor: 'divider' }}>

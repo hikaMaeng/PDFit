@@ -298,21 +298,23 @@ describe('study comic', () => {
     } finally { stop(); }
   });
 
-  it('keeps the reader closed throughout a new comic lookup and admission', async (t) => {
+  it('looks up a chapter before opening set selection and submits exactly the selected set once', async (t) => {
     let returnSaved;
     let returnAdmission;
     const lookup = new Promise((resolve) => { returnSaved = resolve; });
     const admission = new Promise((resolve) => { returnAdmission = resolve; });
+    const remote = { id: 'fixture-job', kind: 'production', phase: 'script' };
+    let submitted = false;
     const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
-      if (url.includes('/saved?')) return lookup;
+      if (url.includes('/saved?')) return submitted ? Response.json({ record: null, job: remote, progress: { stage: 'script' } }) : lookup;
+      if (url.endsWith('/sets')) return Response.json({ sets: [{ id: 'a', name: 'Lab' }, { id: 'b', name: 'River' }] });
+      if (url.includes('/pipeline?')) return Response.json({ id: remote.id, kind: 'production', tasks: [], artifacts: {} });
       assert.equal(options.method, 'POST');
-      assert.equal(JSON.parse(options.body).mode, 'initial');
+      assert.deepEqual(JSON.parse(options.body), { mode: 'initial', setId: 'b', language: 'ko', revision: null });
+      submitted = true;
       return admission;
     });
     const model = new StudyComicModel();
-    const jobPopup = t.mock.method(studyComicQueue, 'admit', () => assert.equal(model.open, false));
-    const projected = [];
-    const unsubscribe = model.subscribe(() => projected.push(model.open));
     const settle = () => new Promise(setImmediate);
     try {
       model.show(book, section, 'ko');
@@ -322,20 +324,95 @@ describe('study comic', () => {
       returnSaved(Response.json({ record: null, progress: null, error: null }));
       await settle();
       assert.equal(request.mock.callCount(), 2);
-      assert.equal(model.open, false);
-      assert.equal(jobPopup.mock.callCount(), 0);
-      returnAdmission(Response.json({ id: 'fixture-job' }, { status: 202 }));
-      await settle();
-      assert.equal(jobPopup.mock.callCount(), 1);
-      assert.ok(projected.length > 0 && projected.every((open) => open === false));
-    } finally { unsubscribe(); model.close(); }
+      assert.equal(model.open, true);
+      assert.equal(model.picker.selected, 'a');
+      model.selectSet('b');
+      const first = model.createProduction();
+      await model.createProduction();
+      returnAdmission(Response.json(remote, { status: 202 }));
+      await first;
+      assert.equal(request.mock.calls.filter(({ arguments: [, opts] }) => opts?.method === 'POST').length, 1);
+      assert.equal(model.status.job.id, remote.id);
+      assert.equal(model.picker, null);
+      assert.equal(model.open, true);
+    } finally { model.close(); }
   });
 
-  it('opens a stored comic and shows a missing-source error without opening an empty reader', async (t) => {
+  it('uses the reader input, matching saved book summary, then the server fallback, without exposing the metadata id', async (t) => {
+    const requests = [];
+    const metadata = new Map();
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      assert.doesNotMatch(url, /driveFileId|summary-test/);
+      if (url.includes('/saved?')) return Response.json({ record: null, progress: null });
+      if (url.endsWith('/sets')) return Response.json({ sets: [{ id: 'set', name: 'Set' }] });
+      assert.equal(init.method, 'POST');
+      requests.push(JSON.parse(init.body));
+      return Response.json({ code: 'ocr' }, { status: 409 });
+    });
+    const model = new StudyComicModel(async id => {
+      assert.ok(metadata.has(id));
+      return metadata.get(id);
+    });
+    const open = async (id) => {
+      model.show(id ? { ...book, driveFileId: id } : book, section, 'ko');
+      await new Promise(setImmediate);
+    };
+    try {
+      await open();
+      model.setBookSummary('  독자가 입력한 책 개요  ');
+      await model.createProduction();
+      assert.equal(requests.at(-1).summaryOrigin, 'reader');
+      assert.equal(requests.at(-1).bookSummary, '독자가 입력한 책 개요');
+      let deliver;
+      const id = 'summary-test-current';
+      metadata.set(id, new Promise(resolve => { deliver = resolve; }));
+      await open(id);
+      assert.equal(model.canCreateProduction, false);
+      await model.createProduction();
+      assert.equal(requests.length, 1);
+      model.setBookSummary('직접 작성 중');
+      deliver({ driveFileId: id, summary: '서재의 책 요약' });
+      await new Promise(setImmediate);
+      assert.equal(model.picker.summary, '직접 작성 중');
+      await model.createProduction();
+      assert.equal(requests.at(-1).bookSummary, '직접 작성 중');
+      assert.equal(requests.at(-1).summaryOrigin, 'reader');
+      model.setBookSummary('  ');
+      await model.createProduction();
+      assert.equal(requests.at(-1).bookSummary, '서재의 책 요약');
+      assert.equal(requests.at(-1).summaryOrigin, 'metadata');
+      await open(id);
+      assert.equal(model.picker.summary, '서재의 책 요약');
+      await model.createProduction();
+      assert.equal(requests.at(-1).summaryOrigin, 'metadata');
+      metadata.set('summary-test-wrong', { driveFileId: 'other', summary: '다른 책' });
+      metadata.set('summary-test-missing', null);
+      metadata.set('summary-test-inaccessible', { then: (_, reject) => reject(new Error('403')) });
+      for (const other of ['summary-test-wrong', 'summary-test-missing', 'summary-test-inaccessible']) {
+        await open(other);
+        await model.createProduction();
+        assert.equal(requests.at(-1).bookSummary, undefined);
+        assert.equal(requests.at(-1).summaryOrigin, undefined);
+      }
+      const stale = 'summary-test-stale';
+      metadata.set(stale, new Promise(resolve => { deliver = resolve; }));
+      await open(stale);
+      model.closePicker();
+      await open();
+      deliver({ driveFileId: stale, summary: '이전 책' });
+      await new Promise(setImmediate);
+      assert.equal(model.picker.summary, '');
+      await model.createProduction();
+      assert.equal(requests.at(-1).bookSummary, undefined);
+    } finally { model.close(); }
+  });
+
+  it('opens a stored comic without contacting ComicAI and keeps the chosen set when OCR is missing', async (t) => {
     let record = { revision: 'saved-comic', draft: storyboard, published: storyboard };
     const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
       if (url.includes('/saved?')) return Response.json({ record, progress: null, error: null });
       if (url.includes('/freshness?')) return Response.json({ stale: false });
+      if (url.endsWith('/sets')) return Response.json({ sets: [{ id: 'lab', name: 'Lab' }] });
       assert.equal(options.method, 'POST');
       return Response.json({ code: 'ocr' }, { status: 409 });
     });
@@ -351,8 +428,10 @@ describe('study comic', () => {
       record = null;
       model.show(book, section, 'ko');
       await settle();
-      assert.equal(model.open, false);
-      assert.equal(model.entryNotice, 'ocr');
+      await model.createProduction();
+      assert.equal(model.open, true);
+      assert.equal(model.error, 'ocr');
+      assert.equal(model.picker.selected, 'lab');
     } finally { model.close(); }
   });
 
@@ -376,6 +455,43 @@ describe('study comic', () => {
       await new Promise(setImmediate);
       assert.equal(queue.mock.callCount(), 1);
       assert.equal(model.open, true);
+    } finally { model.close(); }
+  });
+
+  it('ignores a delayed set lookup after switching chapters and redraws the selected panel of the current publication', async (t) => {
+    let finishSets;
+    const sets = new Promise(resolve => { finishSets = resolve; });
+    const record = { revision: 'published-r1', imageRevision: 'published-r1', draft: storyboard,
+      published: { ...storyboard, assembledPages: [{ page: 1, layoutId: 'r', width: 900, height: 1300 }] } };
+    const job = { id: 'completed', kind: 'production', phase: 'done' };
+    const sent = [];
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (url.endsWith('/sets')) return sets;
+      if (url.includes('/saved?')) return Response.json(url.includes('key=second') ?
+        { record, job, progress: null } : { record: null, progress: null });
+      if (url.includes('/freshness?')) return Response.json({ stale: false });
+      if (url.includes('/pipeline/rework?')) {
+        sent.push(JSON.parse(init.body));
+        return Response.json({ code: 'changed' }, { status: 409 });
+      }
+      throw Error('Unexpected call');
+    });
+    const model = new StudyComicModel();
+    try {
+      model.show(book, section, 'ko');
+      await new Promise(setImmediate);
+      assert.equal(model.picker.loading, true);
+      model.show(book, { ...section, key: 'second' }, 'ko');
+      await new Promise(setImmediate);
+      finishSets(Response.json({ sets: [{ id: 'old', name: 'Old' }] }));
+      await new Promise(setImmediate);
+      assert.equal(model.picker, null);
+      assert.match(model.assembledPage(1, record.imageRevision), /\/page\/1\?.*key=second.*revision=published-r1/);
+      model.selectRedraw(2);
+      await model.redrawPanel();
+      assert.deepEqual(sent, [{ from: job.id, stage: 'image', page: 2, revision: record.revision }]);
+      assert.equal(model.error, 'changed');
+      assert.equal(model.status.record.published.title, record.published.title);
     } finally { model.close(); }
   });
 });

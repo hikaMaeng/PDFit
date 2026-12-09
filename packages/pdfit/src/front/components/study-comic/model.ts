@@ -1,8 +1,9 @@
-import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMIC_IMAGE_BYTES, STUDY_COMIC_PATH,
-  type ComicBalloon, type ComicEditorSnapshot, type ComicRejectedArt, type ComicLettering, type ComicAction, type ComicBook, type ComicError, type ComicJob,
+import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMIC_IMAGE_BYTES, STUDY_COMIC_PATH, STUDY_EDUCATION_COMICAI_SETS_PATH,
+  type ComicBalloon, type ComicAiSet, type ComicEditorSnapshot, type ComicRejectedArt, type ComicLettering, type ComicAction, type ComicBook, type ComicError, type ComicJob,
   type ComicPanel, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
   type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
+import type { BookMetadataRecord } from '../../api/bookMetadata.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
 import { studyComicQueue } from './queue.js';
 
@@ -20,10 +21,14 @@ type Placement = { page: number; revision: string | null; src: string; panel: Co
   balloons: Array<ComicBalloon | null>; clearInk: boolean };
 
 export class StudyComicModel extends Emitter {
+  constructor(private readonly getMetadata: (id: string) => Promise<Pick<BookMetadataRecord, 'driveFileId' | 'summary'> | null> =
+    async id => (await import('../../api/bookMetadata.js')).bookMetadataApi.get(id)) { super(); }
   readonly outline = new StudyComicOutlineStatus();
   #serial = 0;
+  #readVersion = 0;
   #poll?: ReturnType<typeof setTimeout>;
   #book: ComicBook | null = null;
+  #driveFileId?: string;
   #language = 'ko';
   #manual = false;
   #editorRevision: string | null = null;
@@ -42,10 +47,13 @@ export class StudyComicModel extends Emitter {
   stagesLoading = false;
   pipeline: ComicPipeline | null = null;
   stageEditor: { stage: ComicTaskStage; page: number; value: unknown } | null = null;
+  picker: { loading: boolean; error: ComicError | null; sets: ComicAiSet[]; selected: string;
+    summary: string; savedSummary: string; summaryEdited: boolean; summaryLoading: boolean } | null = null;
+  redrawIndex = 1;
 
   get open() {
     const job = this.status?.job;
-    return this.#book !== null && Boolean(this.#manual || this.status?.record || (job?.resumable && job.hasCheckpoints));
+    return this.#book !== null && Boolean(this.#manual || this.picker || this.status?.record || job?.kind === 'production' || (job?.resumable && job.hasCheckpoints));
   }
   get entryNotice(): ComicError | null {
     return this.open ? null : this.error ?? (this.status?.progress ? 'busy' : null);
@@ -58,25 +66,32 @@ export class StudyComicModel extends Emitter {
   }
 
   image = (index: number, revision: string) => this.#url(`/image/${index}`, revision);
+  assembledPage = (page: number, revision: string) => this.#url(`/page/${page}`, revision);
 
-  show(book: Omit<ComicBook, 'key'>, section: ComicSection, language: string, manual = false) {
+  show(book: Omit<ComicBook, 'key'> & { driveFileId?: string }, section: ComicSection, language: string, manual = false) {
     if (this.processing && this.#book?.folder === book.folder && this.#book.filename === book.filename &&
-        this.#book.key === section.key) return;
+        this.#book.key === section.key && this.#driveFileId === book.driveFileId) return;
     this.close();
-    this.#book = { ...book, key: section.key };
+    this.#book = { folder: book.folder, filename: book.filename, key: section.key };
+    this.#driveFileId = book.driveFileId;
     this.#language = language;
     this.#manual = manual;
     this.section = section;
     this.processing = true;
     this.emit();
     const serial = this.#serial;
-    void this.#load(serial, true).then(() => { if (manual && serial === this.#serial) void this.edit(); });
+    void this.#load(serial, true).then(() => {
+      if (!manual || serial !== this.#serial) return;
+      if (this.status?.job?.kind === 'production') this.toggleStages();
+      else void this.edit();
+    });
   }
 
   close = () => {
     this.#serial += 1;
     clearTimeout(this.#poll);
     this.#book = null;
+    this.#driveFileId = undefined;
     this.#manual = false;
     this.section = null;
     this.status = null;
@@ -86,6 +101,8 @@ export class StudyComicModel extends Emitter {
     this.editorSaving = false;
     this.placement = null;
     this.confirmDelete = false;
+    this.picker = null;
+    this.redrawIndex = 1;
     this.stagesOpen = false;
     this.stagesLoading = false;
     this.pipeline = null;
@@ -96,40 +113,115 @@ export class StudyComicModel extends Emitter {
   };
 
   async #load(serial: number, initial = false) {
+    const version = ++this.#readVersion;
+    const current = () => serial === this.#serial && version === this.#readVersion;
     try {
       const response = await fetch(this.#url('/saved'), { cache: 'no-store' });
-      if (serial !== this.#serial) return;
+      if (!current()) return;
       if (!response.ok) {
         const error = await readError(response);
-        if (serial === this.#serial) this.error = error;
+        if (current()) this.error = error;
         return;
       }
       const saved = await response.json() as ComicSaved;
-      if (serial !== this.#serial || !this.section) return;
+      if (!current() || !this.section) return;
       const changed = saved.record?.revision !== this.status?.record?.revision;
+      if (this.status?.job?.id !== saved.job?.id) this.pipeline = null;
       this.status = { ...saved, section: this.section, stale: changed ? false : this.status?.stale ?? false };
       this.error = saved.error;
       if (changed) this.sourceVerified = false;
       if (saved.record && !saved.progress && !this.sourceVerified) {
         void this.#checkSource(serial, saved.record.revision);
       }
-      if (saved.progress) {
-        if (this.open) this.#poll = setTimeout(() => void this.#load(serial), 1500);
-      }
-      if (this.stagesOpen && !this.stageEditor && !this.placement) void this.#loadStages();
+      if (changed && this.#book && saved.record) this.outline.update(this.#book, Boolean(saved.record.published));
+      if ((this.stagesOpen || (saved.job?.kind === 'production' && saved.progress)) && !this.stageEditor && !this.placement) void this.#loadStages();
       if (!saved.progress && initial && !this.open) {
         this.processing = false;
-        await this.run(saved.job?.resumable ? 'resume' : 'initial');
+        if (saved.job?.resumable) await this.run('resume');
+        else await this.chooseEducationSet();
       }
     } catch {
-      if (serial === this.#serial) this.error = 'failed';
+      if (current()) this.error = 'failed';
     } finally {
-      if (serial === this.#serial) {
+      if (current()) {
+        clearTimeout(this.#poll);
+        if (this.status?.progress && this.open) this.#poll = setTimeout(() => void this.#load(serial), 1500);
         this.processing = false;
         this.emit();
       }
     }
   }
+
+  chooseEducationSet = async () => {
+    if (!this.#book || this.status?.progress || this.processing) return;
+    const picker: NonNullable<StudyComicModel['picker']> = { loading: true, error: null, sets: [], selected: '',
+      summary: '', savedSummary: '', summaryEdited: false, summaryLoading: Boolean(this.#driveFileId) };
+    this.picker = picker;
+    this.error = null;
+    this.emit();
+    if (this.#driveFileId) void this.#readBookSummary(this.#driveFileId, picker);
+    try {
+      const response = await fetch(STUDY_EDUCATION_COMICAI_SETS_PATH, { cache: 'no-store' });
+      if (!response.ok) throw await readError(response);
+      const { sets } = await response.json() as { sets: ComicAiSet[] };
+      if (this.picker !== picker) return;
+      picker.sets = sets;
+      picker.selected = sets[0]?.id ?? '';
+    } catch (error) {
+      if (this.picker === picker) picker.error = knownErrors.has(error as ComicError) ? error as ComicError : 'comicaiConnection';
+    } finally {
+      if (this.picker === picker) { picker.loading = false; this.emit(); }
+    }
+  };
+  async #readBookSummary(id: string, picker: NonNullable<StudyComicModel['picker']>) {
+    try {
+      const metadata = await this.getMetadata(id);
+      if (this.picker !== picker || metadata?.driveFileId !== id || typeof metadata.summary !== 'string') return;
+      picker.savedSummary = Array.from(metadata.summary.trim()).slice(0, 24_000).join('');
+      if (!picker.summaryEdited) picker.summary = picker.savedSummary;
+    } catch { /* A book without accessible metadata can still use the chapter source. */ }
+    finally { if (this.picker === picker) { picker.summaryLoading = false; this.emit(); } }
+  }
+  setBookSummary = (text: string) => {
+    if (!this.picker || this.processing) return;
+    this.picker.summary = Array.from(text).slice(0, 24_000).join('');
+    this.picker.summaryEdited = true;
+    this.emit();
+  };
+  get canCreateProduction() {
+    const picker = this.picker;
+    return Boolean(picker?.selected && (!picker.summaryLoading || picker.summary.trim()));
+  }
+  selectSet(id: string) {
+    if (!this.picker?.sets.some(set => set.id === id)) return;
+    this.picker.selected = id;
+    this.emit();
+  }
+  closePicker = () => {
+    this.picker = null;
+    if (!this.open) this.close();
+    else this.emit();
+  };
+  createProduction = async () => {
+    const picker = this.picker;
+    if (!picker || !this.canCreateProduction || !picker.sets.some(set => set.id === picker.selected)) return;
+    const readerSummary = picker.summaryEdited ? picker.summary.trim() : '';
+    const bookSummary = readerSummary || picker.savedSummary;
+    await this.#submit(this.#url(), { mode: this.status?.record ? 'rewrite' : 'initial', setId: picker.selected,
+      ...(bookSummary && { bookSummary, summaryOrigin: readerSummary ? 'reader' : 'metadata' }),
+      language: this.#language, revision: this.status?.record?.revision ?? null });
+  };
+  selectRedraw(index: number) {
+    if (!(index >= 1 && index <= (this.status?.record?.published?.panels.length ?? 0) && Number.isInteger(index))) return;
+    this.redrawIndex = index;
+    this.emit();
+  }
+  redrawPanel = async () => {
+    const { job, record } = this.status ?? {};
+    if (!record?.published?.assembledPages?.length || job?.kind !== 'production' || job.phase !== 'done' ||
+        !record.published.panels[this.redrawIndex - 1] || record.revision !== record.imageRevision) return;
+    await this.#submit(this.#url('/pipeline/rework'), { from: job.id, stage: 'image', page: this.redrawIndex, revision: record.revision });
+  };
 
   async #checkSource(serial: number, revision: string) {
     try {
@@ -261,13 +353,14 @@ export class StudyComicModel extends Emitter {
   async #loadStages() {
     if (this.stagesLoading) return;
     const serial = this.#serial;
+    const jobId = this.status?.job?.id;
     this.stagesLoading = true;
     this.emit();
     try {
       const response = await fetch(this.#url('/pipeline'));
       if (!response.ok) throw new Error(await readError(response));
       const pipeline = await response.json() as ComicPipeline | null;
-      if (serial === this.#serial) this.pipeline = pipeline;
+      if (serial === this.#serial && jobId === this.status?.job?.id) this.pipeline = pipeline;
     } catch {
       if (serial === this.#serial) this.error = 'failed';
     } finally {
@@ -390,18 +483,36 @@ export class StudyComicModel extends Emitter {
       const response = await fetch(url, { method: 'POST', ...(body && { headers: jsonHeaders, body: JSON.stringify(body) }) });
       if (response.status === 202) {
         const job = await response.json() as ComicJob;
-        if (serial === this.#serial) this.close();
-        studyComicQueue.admit(job);
+        if (job.kind === 'production') {
+          if (serial !== this.#serial) return;
+          this.picker = null;
+          this.stageEditor = null;
+          this.stagesOpen = false;
+          this.pipeline = null;
+          if (this.status) {
+            this.status.job = job;
+            this.status.progress = job.phase === 'images' ? { stage: 'images', done: job.done, total: job.total } : { stage: 'script' };
+          }
+          clearTimeout(this.#poll);
+          await this.#load(serial);
+        } else {
+          if (serial === this.#serial) this.close();
+          studyComicQueue.admit(job);
+        }
         return;
       }
       if (serial !== this.#serial) return;
       if (!response.ok) {
         const error = await readError(response);
         if (serial !== this.#serial) return;
-        if (error === 'busy') await this.#load(serial);
-        if (!this.status?.progress) this.error = error;
+        if (error === 'busy') {
+          this.picker = null;
+          await this.#load(serial);
+        }
+        if (serial === this.#serial && !this.status?.progress) this.error = error;
         return;
       }
+      this.picker = null;
       this.editor = null;
       await this.#load(serial);
     } catch {

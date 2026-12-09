@@ -9,6 +9,10 @@ import { comicKeys as k } from './resource.js';
 
 type Scene = { action: string; page: number; dialogue: ComicPanel['dialogue'] };
 type Result =
+  | { stage: 'episode_match'; value: { episode: { title: string; premise: string }; reason: string } }
+  | { stage: 'layout'; value: { layout: { label: string }; panels: { direction: string }[] } }
+  | { stage: 'review'; value: { panels: { panel: number; review: { observation: string } }[] } }
+  | { stage: 'assemble'; value: { pages: { page: number; width: number; height: number }[] } }
   | { stage: 'summary'; value: { position: string; items: { text: string; page: number }[] } }
   | { stage: 'objectives'; value: { items: { goal: string; misconception: string; check: string; page: number }[] } }
   | { stage: 'scenario'; value: { scenes: Scene[] } }
@@ -28,6 +32,19 @@ function ResultBody({ result, art }: { result: Result; art: string }) {
       <b>{speaker === 'narrator' ? t(k.narrator) : cast.find(c => c.id === speaker)?.name ?? speaker}</b> · {text}
     </Typography>);
   switch (result.stage) {
+    case 'episode_match': return <Stack spacing={1}>
+      <Typography variant="subtitle1">{result.value.episode.title}</Typography>
+      <Typography>{result.value.episode.premise}</Typography><Typography>{result.value.reason}</Typography>
+    </Stack>;
+    case 'layout': return <Stack spacing={1}>
+      <Typography variant="subtitle1">{result.value.layout.label}</Typography>
+      {result.value.panels.map((v, index) => <Typography key={index} variant="body2">
+        <b>{t(k.panel, { number: index + 1 })}</b> {v.direction}</Typography>)}
+    </Stack>;
+    case 'review': return <Stack spacing={1}>{result.value.panels.map(v => <Typography key={v.panel} variant="body2">
+      <b>{t(k.panel, { number: v.panel })}</b> {v.review.observation}</Typography>)}</Stack>;
+    case 'assemble': return <Stack>{result.value.pages.map(v => <Typography key={v.page}>
+      {t(k.assembledPage, { title: t(k.assemble), page: v.page })} · {v.width} × {v.height}</Typography>)}</Stack>;
     case 'summary': return <><Typography>{result.value.position}</Typography>
       {result.value.items.map((v, i) => item(i, v.page, <Typography variant="body2">{v.text}</Typography>))}</>;
     case 'objectives': return <>{result.value.items.map((v, i) => item(i, v.page, <>

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { parseComicBalloonRects, parseComicStoryboard, type ComicPanel } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { StoryboardEditor } from './StoryboardEditor.js';
@@ -7,7 +7,8 @@ import { ComicPanelArt } from './ComicPanelArt.js';
 import { studyComicQueue } from './queue.js';
 import { PipelineEditor } from './PipelineEditor.js';
 import type { StudyComicModel } from './model.js';
-import { comicKeys as k, studyComicErrorKeys } from './resource.js';
+import { comicKeys as k, comicStageKeys, studyComicErrorKeys } from './resource.js';
+import { EducationSetPicker, ProductionReader } from './ProductionReader.js';
 import { StudyComicPopup } from './StudyComicPopup.js';
 import { BalloonPlacementEditor } from './BalloonPlacementEditor.js';
 
@@ -38,25 +39,34 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
   const { section, status, error, processing, editor, confirmDelete, placement, editorLoading, editorSaving } = model;
   const record = status?.record;
   const published = record?.published;
+  const assembled = Boolean(published?.assembledPages?.length);
   const paired = pairedBeats(published?.panels ?? []);
   const progress = status?.progress;
   const busy = processing || Boolean(progress);
   const valid = editor && parseComicStoryboard(editor, section, editor.characters, true);
-  const dialogTitle = placement ? t(k.letteringPage, { page: placement.page }) : editor ? t(k.storyboard) : published?.title ?? t(k.open);
+  const dialogTitle = model.picker ? t(k.createWith) : placement ? t(k.letteringPage, { page: placement.page }) : editor ? t(k.storyboard) : published?.title ?? t(k.open);
   const job = status?.job;
   const resumable = job?.resumable;
+  const task = model.pipeline?.tasks.find(row => row.status === 'running') ?? model.pipeline?.tasks.find(row => row.status === 'queued');
+  const progressLabel = task ? (task.stage === 'image' ? t(k.imagePage, { page: task.page })
+    : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage])) : t(k.busy);
+  const openSource = model.sourceVerified && !status?.stale && !busy ? (page: number) => { model.close(); onPage(page); } : undefined;
 
   return <StudyComicPopup kind="study-comic" bookKey={bookKey} title={dialogTitle} onClose={model.close}
     subtitle={`${section.title} · ${t(k.range, { first: section.first, last: section.last })}`}>
     <Box sx={{ p: editor ? 2 : 0, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain',
       containerType: 'size' }}>
-      {progress && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{t(k.busy)}</Typography>}
+      {progress && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{progressLabel}</Typography>}
       {(!progress && processing || editorLoading || editorSaving) && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{t(k.loading)}</Typography>}
       {error && <Alert severity="error" sx={{ m: 1 }}>{t(studyComicErrorKeys[error])}</Alert>}
       {status?.stale && <Alert severity="warning" sx={{ m: 1 }}>{t(k.changed)}</Alert>}
       {confirmDelete && <Alert severity="warning" sx={{ m: 1 }}>{t(k.confirmDelete)}</Alert>}
-      {placement ? <BalloonPlacementEditor model={model} /> : model.stagesOpen ? <PipelineEditor model={model} disabled={busy} />
-      : editor ? <StoryboardEditor model={model} storyboard={editor} section={section} /> : record && published ? (
+      {model.picker ? <EducationSetPicker picker={model.picker} disabled={busy} select={value => model.selectSet(value)} setSummary={model.setBookSummary} retry={model.chooseEducationSet}/>
+      : placement ? <BalloonPlacementEditor model={model} /> : model.stagesOpen ? <PipelineEditor model={model} disabled={busy} />
+      : editor ? <StoryboardEditor model={model} storyboard={editor} section={section} />
+      : record && published && assembled ? <ProductionReader story={published}
+        image={page => model.assembledPage(page, record.imageRevision ?? record.revision)} onPage={openSource} />
+      : record && published ? (
         <Box sx={{ containerType: 'inline-size', mx: 'auto', maxWidth: 'min(100%, 1520px)' }}>
         <Box component="ol" sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: '1fr',
           '@container (min-width: 560px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }}>
@@ -82,7 +92,10 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
     </Box>
     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, p: 1, paddingInlineEnd: 3, justifyContent: 'flex-end',
       borderTop: 1, borderColor: 'divider' }}>
-      {confirmDelete ? <>
+      {model.picker ? <>
+        <Button onClick={model.closePicker} disabled={busy}>{t('cancel')}</Button>
+        <Button variant="contained" disabled={busy || !model.canCreateProduction} onClick={model.createProduction}>{t(k.create)}</Button>
+      </> : confirmDelete ? <>
         <Button onClick={() => model.askDelete(false)} disabled={busy}>{t('cancel')}</Button>
         <Button color="error" onClick={model.remove} disabled={busy}>{t(k.delete)}</Button>
       </> : placement ? <>
@@ -91,7 +104,7 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
           onClick={() => void model.savePlacement()}>{t('save')}</Button>
       </> : model.stagesOpen ? <>
         {job && <Button onClick={() => studyComicQueue.review(job)}>{t(k.queue)}</Button>}
-        <Button onClick={() => void model.edit()} disabled={editorLoading}>{t(k.storyboard)}</Button>
+        {model.pipeline?.kind !== 'production' && <Button onClick={() => void model.edit()} disabled={editorLoading}>{t(k.storyboard)}</Button>}
         <Button onClick={model.toggleStages}>{t(k.back)}</Button>
         {resumable && !model.stageEditor && <Button disabled={busy} onClick={() => void model.run('resume')}>{t(k.resume)}</Button>}
       </> : editor ? <>
@@ -103,12 +116,19 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
         {status?.job && <Button onClick={model.toggleStages} disabled={processing}>{t(k.stages)}</Button>}
         {resumable && <Button variant="contained" disabled={busy}
           onClick={() => void model.run('resume')}>{t(k.resume)}</Button>}
-        <Button onClick={() => void model.edit()} disabled={editorLoading}>{t(k.storyboard)}</Button>
-        {record && <Button onClick={() => void model.run('render')} disabled={busy}>{t(k.redraw)}</Button>}
+        {!assembled && job?.kind !== 'production' && <Button onClick={() => void model.edit()} disabled={editorLoading}>{t(k.storyboard)}</Button>}
+        {!assembled && record && job?.kind !== 'production' && <Button onClick={() => void model.run('render')} disabled={busy}>{t(k.redraw)}</Button>}
+        {assembled && published && job?.kind === 'production' && job.phase === 'done' && record?.revision === record?.imageRevision && <>
+          <TextField select size="small" label={t(k.redrawChoice)} value={model.redrawIndex}
+            disabled={busy} onChange={e => model.selectRedraw(Number(e.target.value))} sx={{ minWidth: 122 }}>
+            {published.panels.map((_, i) => <MenuItem key={i} value={i + 1}>{t(k.panel, { number: i + 1 })}</MenuItem>)}
+          </TextField>
+          <Button disabled={busy} onClick={model.redrawPanel}>{t(k.redrawPanel)}</Button>
+        </>}
         {record && <Button color="error" onClick={() => model.askDelete(true)} disabled={busy}>{t(k.delete)}</Button>}
-        {record && <Button onClick={() => void model.run('rewrite')} disabled={busy}>{t(k.rewrite)}</Button>}
-        {!busy && !record && !resumable && (error || status?.job?.phase === 'cancelled') &&
-          <Button variant="contained" onClick={() => void model.run('initial')}>{t(k.retry)}</Button>}
+        {record && <Button onClick={model.chooseEducationSet} disabled={busy}>{t(k.createWith)}</Button>}
+        {!busy && !record && (job?.kind === 'production' || !resumable) && (error || status?.job?.phase === 'cancelled') &&
+          <Button variant="contained" onClick={model.chooseEducationSet}>{t(k.createWith)}</Button>}
       </>}
     </Stack>
   </StudyComicPopup>;

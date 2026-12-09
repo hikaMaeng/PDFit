@@ -103,7 +103,7 @@ it('preserves published images across draft edits, and stores ordered profiles w
   }
 });
 
-it('refuses generation without a ComicAI URL and imports the result from the configured server', { skip: !database }, async () => {
+it('submits a production set, imports assembled pages, and redraws one panel without replacing the previous edition early', { skip: !database }, async () => {
   const schema = 'study_comic_' + randomUUID().replaceAll('-', '');
   const admin = new Pool({ connectionString: database });
   await admin.query('CREATE SCHEMA "' + schema + '"');
@@ -112,6 +112,11 @@ it('refuses generation without a ComicAI URL and imports the result from the con
   const section = { key: '0', first: 1, last: 1, title: 'Fixture' };
   const assertToken = 'fixture-token';
   const jobs = new Map();
+  const setId = randomUUID();
+  const readerSummary = 'Reader-supplied overview outside the chapter evidence.';
+  const legacyJob = randomUUID();
+  const retries = [];
+  const downloads = [];
   const pages = [{ page: 1, text: 'The text of the section.' }];
   const context = { pages, outline: [], preface: [] };
   let calls = 0;
@@ -124,50 +129,66 @@ it('refuses generation without a ComicAI URL and imports the result from the con
     await Promise.all([store.ensureSchema(), education.ensureSchema()]);
     const character = { id: 'c1', name: 'Learner', persona: 'Curious', appearance: 'Blue shirt' };
     const panel = { scene: 'A learner lifts a cup.', page: 1, lesson: 'Hold the cup.', cast: ['c1'], dialogue: [{ speaker: 'c1', text: 'I can lift it.' }] };
-    const story = { title: 'External result', characters: [character], background: 'A table', panels: [panel] };
-    const balloons = [{ x: 0.1, y: 0.1, width: 0.4, height: 0.2 }];
-    const png = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#6699aa' } }).png().toBuffer();
+    const story = { title: 'External result', characters: [character], background: 'A table',
+      panels: [panel, { ...panel, scene: 'The cup tips.' }] };
+    const assembledPages = [{ page: 1, layoutId: 'two-panel', width: 96, height: 128 }];
+    const makePage = background => sharp({ create: { width: 96, height: 128, channels: 3, background } }).png().toBuffer();
+    const original = await makePage('#6699aa');
+    const redrawn = await makePage('#887755');
+    const request = async (url, init) => {
+      calls++;
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer ' + assertToken);
+      assert.equal(init.redirect, 'error');
+      const target = new URL(url);
+      assert.equal(target.origin, 'http://comicai.test');
+      if (target.pathname === '/service/v1/sets') {
+        assert.equal(init.method, 'GET');
+        return Response.json({ sets: [{ id: setId, name: 'Test set' }] });
+      }
+      const match = /^\/service\/v1\/jobs(?:\/([a-z0-9-]+)(.*))?$/.exec(target.pathname);
+      assert.ok(match, target.pathname);
+      const [, id, operation] = match;
+      if (!id) {
+        assert.equal(init.method, 'POST');
+        const body = JSON.parse(init.body);
+        assert.equal(body.input.setId, setId);
+        assert.deepEqual(body.input.source.pages, pages);
+        assert.match(body.input.source.overview, /Fixture/u);
+        assert.ok(body.input.source.overview.includes(readerSummary));
+        assert.equal(body.input.language, 'ko');
+        assert.deepEqual(Object.keys(body.input).sort(), ['language', 'section', 'setId', 'source']);
+        assert.deepEqual(body.input.section, section);
+        assert.equal(body.kind, 'production');
+        assert.equal(body.through, 'assemble');
+        assert.ok(new Headers(init.headers).get('Idempotency-Key'));
+        const newId = randomUUID();
+        const job = { id: newId, status: 'queued', stage: 'objectives', artifacts: {}, error: null };
+        jobs.set(newId, job);
+        return Response.json({ id: newId, status: 'queued' }, { status: 202 });
+      }
+      if (operation === '/retry') {
+        retries.push({ id, body: JSON.parse(init.body) });
+        const newId = randomUUID();
+        jobs.set(newId, { id: newId, status: 'queued', stage: 'objectives', artifacts: {}, error: null });
+        return Response.json({ id: newId, status: 'queued' }, { status: 202 });
+      }
+      if (id === legacyJob && operation === '/images/1') {
+        return new Response(original, { headers: { 'Content-Type': 'image/png' } });
+      }
+      if (operation === '/pages/1') {
+        downloads.push(id);
+        return new Response(retries.length > 1 ? redrawn : original, { headers: { 'Content-Type': 'image/png' } });
+      }
+      const job = jobs.get(id);
+      if (!job) return new Response(null, { status: 404 });
+      if (operation === '/cancel') job.status = 'cancelled';
+      else assert.equal(operation, '');
+      return Response.json(job);
+    };
     const app = express();
     app.use(express.json());
-    app.use('/education', createStudyEducationRouter(education));
-    app.use('/comic', createStudyComicRouter({
-      store, education, comicAiToken: assertToken,
-      request: async (url, init) => {
-        calls++;
-        assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer ' + assertToken);
-        assert.equal(init.redirect, 'error');
-        const target = new URL(url);
-        assert.equal(target.origin, 'http://comicai.test');
-        const match = /^\/service\/v1\/jobs(?:\/([a-z0-9-]+)(.*))?$/.exec(target.pathname);
-        assert.ok(match, target.pathname);
-        const [, id, operation] = match;
-        if (!id) {
-          assert.equal(init.method, 'POST');
-          const body = JSON.parse(init.body);
-          assert.deepEqual(body.input.context, context);
-          assert.deepEqual(body.input.section, section);
-          assert.equal(body.kind, 'episode');
-          assert.equal(body.through, 'lettering');
-          assert.equal(body.input.model, undefined);
-          const newId = randomUUID();
-          const job = { id: newId, status: 'queued', stage: 'summary', artifacts: {}, error: null };
-          jobs.set(newId, job);
-          return Response.json({ id: newId, status: 'queued' }, { status: 202 });
-        }
-        if (operation === '/retry') {
-          assert.deepEqual(JSON.parse(init.body), {});
-          const newId = randomUUID();
-          jobs.set(newId, { id: newId, status: 'queued', stage: 'summary', artifacts: {}, error: null });
-          return Response.json({ id: newId, status: 'queued' }, { status: 202 });
-        }
-        if (operation === '/images/1') return new Response(png, { headers: { 'Content-Type': 'image/png' } });
-        const job = jobs.get(id);
-        if (!job) return new Response(null, { status: 404 });
-        if (operation === '/cancel') job.status = 'cancelled';
-        else assert.equal(operation, '');
-        return Response.json(job);
-      },
-    }, {
+    app.use('/education', createStudyEducationRouter(education, assertToken, request));
+    app.use('/comic', createStudyComicRouter({ store, education, comicAiToken: assertToken, request }, {
       section: async () => section,
       snapshot: async () => ({ section, pages, version: 'v1', hash: 'source' }),
       context: async () => context,
@@ -177,7 +198,9 @@ it('refuses generation without a ComicAI URL and imports the result from the con
     const root = 'http://127.0.0.1:' + server.address().port;
     const query = new URLSearchParams(book);
     const json = (url, method, content) => fetch(root + url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(content) });
-    const start = () => json('/comic?' + query, 'POST', { mode: 'initial', revision: null, language: 'ko' });
+    const start = (set = setId, bookSummary = readerSummary) => json('/comic?' + query, 'POST', {
+      mode: 'initial', revision: null, language: 'ko', setId: set, bookSummary, summaryOrigin: 'reader',
+    });
     const blocked = await start();
     assert.equal(blocked.status, 503);
     assert.deepEqual(await blocked.json(), { code: 'comicai' });
@@ -188,6 +211,9 @@ it('refuses generation without a ComicAI URL and imports the result from the con
     assert.deepEqual(await configured.json(), { url: 'http://comicai.test/service' });
     await education.ensureSchema();
     assert.equal(await education.comicAiUrl(), 'http://comicai.test/service');
+    assert.deepEqual(await (await fetch(root + '/education/comicai/sets')).json(), { sets: [{ id: setId, name: 'Test set' }] });
+    assert.equal((await start(null)).status, 400);
+    assert.equal((await start(setId, 'x'.repeat(24_001))).status, 400);
     const admitted = await start();
     assert.equal(admitted.status, 202);
     const first = await admitted.json();
@@ -199,16 +225,65 @@ it('refuses generation without a ComicAI URL and imports the result from the con
     assert.equal(resumed.status, 202);
     const second = await resumed.json();
     assert.notEqual(first.id, second.id);
-    const artifacts = { storyboard: story, art: { panels: [{ panel: 1 }] }, lettering: { panels: [{ panel: 1, balloons, composed: true }] } };
-    jobs.set(second.id, { id: second.id, status: 'running', stage: 'lettering', artifacts, error: null });
+    assert.deepEqual(retries, [{ id: first.id, body: {} }]);
+    const artifacts = { storyboard: story, art: { panels: [{ panel: 1 }, { panel: 2 }] }, assemble: { pages: assembledPages } };
+    jobs.set(second.id, { id: second.id, status: 'running', stage: 'assemble', artifacts, error: null });
     const progressRows = await (await fetch(root + '/comic/tasks?ids=' + second.id)).json();
     assert.equal(progressRows.some(task => task.stage === 'summary'), false);
+    const pipeline = await (await fetch(root + '/comic/pipeline?' + query)).json();
+    for (const stage of ['episode_match', 'layout', 'review', 'assemble']) {
+      assert.ok(pipeline.tasks.some(task => task.stage === stage), 'missing stage ' + stage);
+    }
     jobs.get(second.id).status = 'succeeded';
     const completed = await (await fetch(root + '/comic/saved?' + query)).json();
     assert.equal(completed.record.published.title, 'External result');
-    assert.deepEqual(completed.record.published.panels[0].balloons, balloons);
-    assert.deepEqual(await store.image(book, completed.record.imageRevision, 0), png);
+    assert.deepEqual(completed.record.published.assembledPages, assembledPages);
+    const readPage = async (revision, page = 1) => fetch(root + '/comic/page/' + page + '?' + query + '&revision=' + revision);
+    const oldRevision = completed.record.imageRevision;
+    const firstPage = await readPage(oldRevision);
+    assert.equal(firstPage.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await firstPage.arrayBuffer()), original);
+    assert.equal((await readPage(oldRevision, 2)).status, 404);
+    await fetch(root + '/comic/saved?' + query);
+    assert.deepEqual(downloads, [second.id]);
     assert.ok((await store.comicAiLinks.byId(second.id)).imported);
+    const scene = 'Only the second panel shows a falling cup.';
+    const rework = (rev, scoped = query) => json('/comic/pipeline/rework?' + scoped, 'POST', {
+      from: second.id, stage: 'image', page: 2, value: scene, revision: rev,
+    });
+    assert.equal((await rework(randomUUID())).status, 409);
+    assert.equal((await rework(completed.record.revision, new URLSearchParams({ ...book, key: '1' }))).status, 409);
+    const retryResponse = await rework(completed.record.revision);
+    assert.equal(retryResponse.status, 202);
+    const retry = await retryResponse.json();
+    assert.deepEqual(retries[1], { id: second.id, body: { from: 'art', panel: 2, previous: {
+      storyboard: { ...story, panels: [story.panels[0], { ...story.panels[1], scene }] },
+    } } });
+    assert.deepEqual(Buffer.from(await (await readPage(oldRevision)).arrayBuffer()), original);
+    jobs.set(retry.id, { id: retry.id, status: 'succeeded', stage: 'assemble', artifacts: { ...artifacts, assemble: { pages: [] } }, error: null });
+    const incomplete = await (await fetch(root + '/comic/saved?' + query)).json();
+    assert.equal(incomplete.record.imageRevision, oldRevision);
+    assert.equal(incomplete.job.error, 'image');
+    assert.equal((await store.comicAiLinks.byId(retry.id)).imported, false);
+    jobs.get(retry.id).artifacts = artifacts;
+    const next = await (await fetch(root + '/comic/saved?' + query)).json();
+    assert.notEqual(next.record.imageRevision, oldRevision);
+    assert.deepEqual(Buffer.from(await (await readPage(next.record.imageRevision)).arrayBuffer()), redrawn);
+    assert.deepEqual(downloads, [second.id, retry.id]);
+    // A job created before production imports has no kind column in its INSERT.
+    const legacyBook = { ...book, key: '2' };
+    const legacySection = { ...section, key: legacyBook.key };
+    await pool.query(`INSERT INTO study_comicai_jobs(id,folder,filename,section_key,section,url,language,source)
+      VALUES($1,$2,$3,$4,$5,$6,'ko','source')`,
+    [legacyJob, book.folder, book.filename, legacyBook.key, legacySection, await education.comicAiUrl()]);
+    const rectangles = [{ x: 0.1, y: 0.1, width: 0.4, height: 0.2 }];
+    jobs.set(legacyJob, { id: legacyJob, status: 'succeeded', stage: 'lettering', error: null,
+      artifacts: { storyboard: { ...story, panels: [panel] }, lettering: { panels: [{ panel: 1, composed: true, balloons: rectangles }] } } });
+    const classic = await (await fetch(root + '/comic/saved?' + new URLSearchParams(legacyBook))).json();
+    assert.equal(classic.job.kind, 'episode');
+    assert.deepEqual(classic.record.published.panels[0].balloons, rectangles);
+    assert.deepEqual(await store.image(legacyBook, classic.record.imageRevision, 0), original);
+    assert.equal(classic.record.published.assembledPages, undefined);
     await json('/education/comicai', 'PUT', { url: '' });
     const legacy = await (await fetch(root + '/comic/saved?' + query)).json();
     assert.equal(legacy.record.published.title, 'External result');
@@ -216,7 +291,7 @@ it('refuses generation without a ComicAI URL and imports the result from the con
 
     const manualBook = { ...book, key: '1' };
     await store.jobs.saveManual({ book: manualBook, section: { ...section, key: '1' }, revision: null, language: 'ko',
-      version: 'saved-draft', source: 'manual', settings: null }, story, [null], false);
+      version: 'saved-draft', source: 'manual', settings: null }, story, [null, null], false);
     const manual = await (await fetch(root + '/comic/saved?' + new URLSearchParams(manualBook))).json();
     assert.equal(manual.job.resumable, false);
     assert.equal(manual.progress, null);

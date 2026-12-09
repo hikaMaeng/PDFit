@@ -323,7 +323,7 @@ export function createPdfitCommonRouterAssembly(options: {
         hasFile: async (folder, filename) => (await options.metadataStore.listBooksByFolder(folder)).some((book) => book.filename === filename),
       }) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
-      ...(options.studyComic ? [{ path: STUDY_EDUCATION_PATH, router: createStudyEducationRouter(options.studyComic.education) }] : []),
+      ...(options.studyComic ? [{ path: STUDY_EDUCATION_PATH, router: createStudyEducationRouter(options.studyComic.education, options.studyComic.comicAiToken, options.studyComic.request) }] : []),
       ...(ocr && pageEdits && options.studyComic && options.metadataStore.getBookOutline
         ? [{ path: STUDY_COMIC_PATH, router: createStudyComicRouter(options.studyComic,
           createComicSource(ocr, pageEdits, options.metadataStore.getBookOutline.bind(options.metadataStore))) }] : []),

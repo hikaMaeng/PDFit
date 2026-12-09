@@ -1,6 +1,6 @@
 import { Router, type RequestHandler } from 'express';
 import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
-import { COMIC_LLM_STAGES, MAX_COMIC_PANELS, parseComicStoryboard, STUDY_ID, type ComicBook, type ComicLlmStage,
+import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, MAX_COMIC_PANELS, parseComicStoryboard, STUDY_ID, type ComicBook,
   type ComicPipeline, type ComicProgress, type ComicRecord, type ComicOutlineStatus, type ComicSaved,
   type ComicStatus, type ComicTaskStage } from '../../common/protocol/study-comic/index.js';
 import { localStudyRequest } from './educationRouter.js';
@@ -161,7 +161,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     const panelStage = stage === 'image' || stage === 'lettering';
     if (typeof from !== 'string' || !STUDY_ID.test(from) ||
         (revision !== null && (typeof revision !== 'string' || !STUDY_ID.test(revision))) ||
-        (!panelStage && !COMIC_LLM_STAGES.includes(stage as ComicLlmStage)) ||
+        (!panelStage && ![...COMIC_LLM_STAGES, ...COMIC_PRODUCTION_STAGES].some(name => name === stage && name !== 'art')) ||
         (panelStage && (!Number.isInteger(page) || page < 1 || page > MAX_COMIC_PANELS ||
           (value !== undefined && (stage === 'lettering' || typeof value !== 'string'))))) {
       res.sendStatus(400);
@@ -208,12 +208,15 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   }));
 
   router.post('/', handle(async (book, req, res) => {
-    const { mode, revision, storyboard, language } = req.body ?? {};
+    const { mode, revision, storyboard, language, setId, bookSummary, summaryOrigin } = req.body ?? {};
     if (!['initial', 'rewrite', 'render', 'save', 'resume'].includes(mode) || typeof language !== 'string' ||
         !LANGUAGES.has(language) || (revision !== null && (typeof revision !== 'string' || !STUDY_ID.test(revision)))) {
       res.sendStatus(400);
       return;
     }
+    if (bookSummary !== undefined && (typeof bookSummary !== 'string' || bookSummary.includes('\0') ||
+      Array.from(bookSummary).length > 24_000)) { res.sendStatus(400); return; }
+    if (summaryOrigin !== undefined && summaryOrigin !== 'reader' && summaryOrigin !== 'metadata') { res.sendStatus(400); return; }
     const url = mode === 'save' ? '' : await comicai.requireUrl();
     const previousJob = await comicai.latest(book);
     if (comicJobActive(previousJob)) throw new ComicFailure('busy');
@@ -229,6 +232,23 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       const link = await comicai.target(previousJob.id, url);
       if (!link) throw new ComicFailure('changed');
       res.status(202).json(await comicai.retry(link, url));
+      return;
+    }
+    if (mode === 'initial' || mode === 'rewrite') {
+      if (typeof setId !== 'string' || !STUDY_ID.test(setId)) { res.sendStatus(400); return; }
+      const snapshot = await source.snapshot(book);
+      const context = await source.context(book, snapshot.pages);
+      res.status(202).json(await comicai.submitProduction(book, url, snapshot.section, language, revision, snapshot.hash, setId, context, bookSummary, summaryOrigin));
+      return;
+    }
+    if (mode === 'render' && stored?.published?.assembledPages) {
+      if (previousJob?.kind !== 'production') throw new ComicFailure('changed');
+      const link = await comicai.target(previousJob.id, url);
+      if (!link) throw new ComicFailure('changed');
+      const job = storyboard === undefined
+        ? await comicai.retry(link, url, 'image')
+        : await comicai.rework(link, url, 'storyboard', 0, storyboard);
+      res.status(202).json(job);
       return;
     }
     if (mode === 'render' && storyboard === undefined && stored) {
@@ -269,6 +289,17 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     const image = await store.image(book, revision, panel);
     if (!image) res.sendStatus(404);
     else res.type('png').set('X-Content-Type-Options', 'nosniff').send(image);
+  }));
+
+  router.get('/page/:page', handle(async (book, req, res) => {
+    const { revision } = req.query;
+    const page = Number(req.params.page);
+    if (typeof revision !== 'string' || !STUDY_ID.test(revision) || !Number.isInteger(page) || page < 1 || page > MAX_COMIC_PANELS) {
+      res.sendStatus(400); return;
+    }
+    const image = await store.assembledPage(book, revision, page);
+    if (!image) { res.sendStatus(404); return; }
+    res.type('png').set('X-Content-Type-Options', 'nosniff').send(image);
   }));
 
   router.delete('/', handle(async (book, req, res) => {

@@ -2,9 +2,44 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { chapterEvidence } from '../dist/server/study-comic/chapterEvidence.js';
 import { createComicSource } from '../dist/server/study-comic/source.js';
+import { productionSource } from '../dist/server/study-comic/productionSource.js';
 
 const chapter = { key: '0', title: 'Flow', first: 63, last: 82 };
 const model = { baseUrl: 'http://example.test/v1', model: 'test' };
+
+it('keeps the book overview outside the selected OCR evidence sent to ComicAI', () => {
+  const section = { ...chapter, last: 63, sharedEnd: true, nextTitle: 'Density' };
+  const source = productionSource(section, {
+    outline: [
+      { title: 'Models', page: 1, depth: 0 }, { title: 'Flow', page: 63, depth: 1 },
+      { title: 'Density', page: 63, depth: 1 }, { title: 'Diffusion', page: 100, depth: 1 },
+    ],
+    preface: [{ title: 'Preface', pages: [{ page: 2, text: 'A guide to models.' }] }],
+    pages: [{ page: 63, text: 'Earlier topic\nFlow\nTrack a particle.\nDensity\nAnother topic' }],
+  }, 'Generative AI');
+  assert.deepEqual(source.pages, [{ page: 63, text: 'Flow\nTrack a particle.' }]);
+  for (const term of ['Generative AI', 'Models → Flow', 'Diffusion', 'A guide to models.']) {
+    assert.ok(source.overview.includes(term));
+  }
+  assert.match(source.overview, /no saved book summary/);
+  const withSummary = productionSource(chapter, { outline: [], preface: [], pages: source.pages },
+    'Generative AI', 'The book compares several families of models.');
+  assert.match(withSummary.overview, /Saved book summary: The book compares several families of models/);
+  assert.deepEqual(withSummary.pages, source.pages);
+  const readerSummary = productionSource(chapter, { outline: [], preface: [], pages: source.pages },
+    'Generative AI', 'Readers compare energy, flow and diffusion.', 'reader');
+  assert.match(readerSummary.overview, /Reader-provided book summary: Readers compare energy, flow and diffusion/);
+  assert.deepEqual(readerSummary.pages, source.pages);
+});
+
+it('bounds oversized production OCR and retains evidence from the end of a long chapter', () => {
+  const pages = Array.from({ length: 400 }, (_, i) => ({ page: i + 1, text: 'A'.repeat(500) + '🧪end' }));
+  const source = productionSource({ ...chapter, first: 1, last: 400 }, { pages, preface: [], outline: [] });
+  assert.equal(source.pages[0].page, 1);
+  assert.equal(source.pages.at(-1).page, 400);
+  assert.ok(source.pages.at(-1).text.endsWith('🧪end'));
+  assert.ok(source.pages.reduce((sum, p) => sum + Array.from(p.text).length, 0) <= 100_000);
+});
 
 it('keeps only the selected heading when two sections share a physical OCR page', async () => {
   const selected = await chapterEvidence(assert.fail, model, { ...chapter, last: 63, nextTitle: 'Density', sharedEnd: true },

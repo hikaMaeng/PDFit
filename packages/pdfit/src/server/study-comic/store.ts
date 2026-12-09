@@ -5,7 +5,7 @@ import { createComicAiLinks } from './comicAiLinks.js';
 import { createStudyComicJobs } from './jobs.js';
 
 type Stored = ComicRecord & { source: string; publishedSource: string | null };
-type Publication = { storyboard: ComicStoryboard; images: Buffer[] };
+type Publication = { storyboard: ComicStoryboard; images: Buffer[]; assembledImages?: Buffer[] };
 
 export function createStudyComicStore(db: Pool) {
   const key = (book: ComicBook) => [book.folder, book.filename, book.key] as const;
@@ -16,14 +16,15 @@ export function createStudyComicStore(db: Pool) {
         ? await connection.query(`UPDATE study_comics SET revision = $4, source = $5, draft = $6,
             published = CASE WHEN $10 THEN $8::jsonb ELSE published END,
             images = CASE WHEN $10 THEN $9::bytea[] ELSE images END,
+            assembled_images = CASE WHEN $10 THEN $11::bytea[] ELSE assembled_images END,
             published_source = CASE WHEN NOT $10 THEN published_source WHEN $8::jsonb IS NOT NULL THEN $5 END,
             published_revision = CASE WHEN NOT $10 THEN published_revision WHEN $8::jsonb IS NOT NULL THEN $4::uuid END
             WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $7)`,
-          [...values, previous, publication && JSON.stringify(publication.storyboard), publication?.images, publication !== undefined])
-        : await connection.query(`INSERT INTO study_comics (folder, filename, section_key, revision, source, draft, published, images, published_source, published_revision)
+          [...values, previous, publication && JSON.stringify(publication.storyboard), publication?.images, publication !== undefined, publication?.assembledImages])
+        : await connection.query(`INSERT INTO study_comics (folder, filename, section_key, revision, source, draft, published, images, published_source, published_revision, assembled_images)
             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $5 END,
-              CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $4::uuid END) ON CONFLICT DO NOTHING`,
-          [...values, publication && JSON.stringify(publication.storyboard), publication?.images]);
+              CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $4::uuid END, $9::bytea[]) ON CONFLICT DO NOTHING`,
+          [...values, publication && JSON.stringify(publication.storyboard), publication?.images, publication?.assembledImages]);
     return result.rowCount === 1 ? revision : null;
   }
   const jobs = createStudyComicJobs(db, save);
@@ -42,12 +43,13 @@ export function createStudyComicStore(db: Pool) {
           FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
         );
         ALTER TABLE study_comics ADD COLUMN IF NOT EXISTS published_revision UUID;
+        ALTER TABLE study_comics ADD COLUMN IF NOT EXISTS assembled_images BYTEA[];
         UPDATE study_comics SET published_revision=revision WHERE published IS NOT NULL AND published_revision IS NULL`);
       await jobs.ensureSchema();
       await comicAiLinks.ensureSchema();
     },
-    async get(book: ComicBook): Promise<Stored | null> {
-      const { rows } = await db.query<Stored>(`SELECT revision, source, draft, published, published_source AS "publishedSource",
+    async get(book: ComicBook, connection: Pool | PoolClient = db): Promise<Stored | null> {
+      const { rows } = await connection.query<Stored>(`SELECT revision, source, draft, published, published_source AS "publishedSource",
         published_revision AS "imageRevision"
         FROM study_comics WHERE (folder, filename, section_key) = ($1, $2, $3)`, [...key(book)]);
       return rows[0] ?? null;
@@ -60,6 +62,11 @@ export function createStudyComicStore(db: Pool) {
     async image(book: ComicBook, revision: string, panel: number): Promise<Buffer | null> {
       const { rows } = await db.query<{ image: Buffer | null }>(`SELECT images[$5] AS image FROM study_comics
         WHERE (folder, filename, section_key) = ($1, $2, $3) AND (published_revision=$4 OR revision=$4)`, [...key(book), revision, panel + 1]);
+      return rows[0]?.image ?? null;
+    },
+    async assembledPage(book: ComicBook, revision: string, page: number): Promise<Buffer | null> {
+      const { rows } = await db.query<{ image: Buffer | null }>(`SELECT assembled_images[$5] AS image FROM study_comics
+        WHERE (folder, filename, section_key, published_revision) = ($1, $2, $3, $4)`, [...key(book), revision, page]);
       return rows[0]?.image ?? null;
     },
     async remove(book: ComicBook, revision: string, connection: Pool | PoolClient = db) {

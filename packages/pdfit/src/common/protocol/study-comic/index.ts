@@ -6,6 +6,8 @@ export const STUDY_COMIC_OUTLINE_PATH = `${STUDY_COMIC_PATH}/published`;
 export const STUDY_EDUCATION_PATH = '/api/study-education';
 export const STUDY_EDUCATION_COMICAI_ROUTE = '/comicai';
 export const STUDY_EDUCATION_COMICAI_PATH = STUDY_EDUCATION_PATH + STUDY_EDUCATION_COMICAI_ROUTE;
+export const STUDY_EDUCATION_COMICAI_SETS_PATH = STUDY_EDUCATION_COMICAI_PATH + '/sets';
+export type ComicAiSet = { id: string; name: string };
 export type StudyComicAiSettings = { url: string };
 export const STUDY_COMICAI_URL_LIMIT = 2048;
 
@@ -53,7 +55,8 @@ export type ComicPanel = {
   balloons?: ComicBalloon[];
 };
 export type ComicScript = { title: string; panels: ComicPanel[] };
-export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string };
+export type ComicAssembledPage = { page: number; layoutId: string; width: number; height: number };
+export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string; assembledPages?: ComicAssembledPage[] };
 export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'comicai' | 'comicaiConnection' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
 export type ComicRecord = {
   revision: string;
@@ -63,6 +66,7 @@ export type ComicRecord = {
 };
 export type ComicProgress = { stage: 'script' } | { stage: 'images'; done: number; total: number };
 export type ComicJob = {
+  kind?: 'episode' | 'production';
   id: string;
   bookTitle: string;
   section: ComicSection;
@@ -77,7 +81,9 @@ export type ComicJob = {
 };
 export const COMIC_LLM_STAGES = ['summary', 'objectives', 'scenario', 'visuals', 'storyboard'] as const;
 export type ComicLlmStage = typeof COMIC_LLM_STAGES[number];
-export type ComicTaskStage = ComicLlmStage | 'image' | 'lettering';
+export const COMIC_PRODUCTION_STAGES = ['objectives', 'episode_match', 'scenario', 'visuals', 'layout', 'storyboard', 'art', 'review', 'assemble'] as const;
+export type ComicProductionStage = typeof COMIC_PRODUCTION_STAGES[number];
+export type ComicTaskStage = ComicLlmStage | 'image' | 'lettering' | Exclude<ComicProductionStage, 'art'>;
 export type ComicTask = {
   id: string;
   jobId: string;
@@ -91,9 +97,10 @@ export type ComicTask = {
   artObservation?: string | null;
 };
 export type ComicPipeline = {
+  kind?: 'episode' | 'production';
   id: string;
   tasks: ComicTask[];
-  artifacts: Partial<Record<ComicLlmStage, unknown>>;
+  artifacts: Partial<Record<ComicTaskStage, unknown>>;
 };
 export type ComicStatus = {
   section: ComicSection;
@@ -104,7 +111,8 @@ export type ComicStatus = {
   job?: ComicJob;
 };
 export type ComicSaved = Pick<ComicStatus, 'record' | 'progress' | 'error' | 'job'>;
-export type ComicAction = { mode: 'initial' | 'rewrite' | 'render' | 'save' | 'resume'; revision: string | null; storyboard?: ComicScript };
+export type ComicSummaryOrigin = 'reader' | 'metadata';
+export type ComicAction = { mode: 'initial' | 'rewrite' | 'render' | 'save' | 'resume'; revision: string | null; storyboard?: ComicScript; setId?: string; bookSummary?: string; summaryOrigin?: ComicSummaryOrigin };
 
 export function comicSection(entries: readonly BookOutlineEntry[], index: number, pageCount: number): ComicSection | null {
   const entry = entries[index];

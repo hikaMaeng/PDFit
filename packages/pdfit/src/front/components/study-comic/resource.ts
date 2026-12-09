@@ -1,4 +1,17 @@
 export const comicKeys = {
+  set: 'viewer.studyComic.educationSet.label',
+  bookSummary: 'viewer.studyComic.bookSummary.label',
+  bookSummaryHelp: 'viewer.studyComic.bookSummary.message',
+  create: 'viewer.studyComic.create.button',
+  createWith: 'viewer.studyComic.createWithComicAI.button',
+  noSets: 'viewer.studyComic.educationSets.empty.message',
+  redrawPanel: 'viewer.studyComic.redrawPanel.button',
+  redrawChoice: 'viewer.studyComic.redrawPanel.label',
+  assembledPage: 'viewer.studyComic.assembledPage.label',
+  episodeMatch: 'viewer.studyComic.episodeMatch.label',
+  layout: 'viewer.studyComic.layout.label',
+  review: 'viewer.studyComic.review.label',
+  assemble: 'viewer.studyComic.assemble.label',
   open: 'viewer.studyComic.open.button',
   move: 'viewer.studyComic.popup.move.label',
   queue: 'viewer.studyComic.queue.title',
@@ -105,6 +118,7 @@ export const comicKeys = {
 } as const;
 
 export const comicStageKeys = {
+  episode_match: comicKeys.episodeMatch, layout: comicKeys.layout, review: comicKeys.review, assemble: comicKeys.assemble,
   summary: comicKeys.summary, objectives: comicKeys.objectives, scenario: comicKeys.scenario,
   visuals: comicKeys.visuals, storyboard: comicKeys.storyboard,
 } as const;

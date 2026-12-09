@@ -8,6 +8,7 @@ import { createPostgresMetadataStore, createStudyComicStore, createStudyEducatio
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import { createSettingsRouter } from './routes/settings.js';
 import { fetchAiModel } from './services/aiModelFetch.js';
+import { comicAiRequest } from './services/comicAiRequest.js';
 import { aiServerConcurrency, PostgresSettingsStore } from './services/settingsStore.js';
 
 function readPort(value: string | undefined): number {
@@ -123,6 +124,7 @@ const app = createPdfitServer({
   pageSpeech: { resolveModel: resolveChatModel, resolveSpeech: resolveSpeechModel, request: fetchAiModel },
   studyComic: {
     store: studyComics, education: studyEducation, comicAiToken: process.env.PDFIT_COMICAI_API_TOKEN,
+    request: comicAiRequest(process.env.PDFIT_COMICAI_TOKEN_ORIGIN),
   },
   bookBot: {
     store: metadataStore.bookBot,

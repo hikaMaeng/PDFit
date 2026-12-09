@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { COMIC_LLM_STAGES, type ComicBook, type ComicError, type ComicJob, type ComicLlmStage, type ComicSection,
-  type ComicRejectedArt, type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings } from '../../common/protocol/study-comic/index.js';
+  type ComicRejectedArt, type ComicStoryboard, type ComicTask, type EducationSettings } from '../../common/protocol/study-comic/index.js';
 import { displayArtifacts, validateComicStage, type StageArtifacts } from './pipeline.js';
 import type { ArtCandidate } from './artReview.js';
 import type { LetteredArt } from './balloons.js';
 import { ComicFailure } from './source.js';
 
+type ComicTaskStage = ComicLlmStage | 'image' | 'lettering';
 export type ComicJobInput = {
   book: ComicBook;
   section: ComicSection;

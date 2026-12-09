@@ -22,8 +22,7 @@ function headingBounds(lines: string[], title: string, from = 0) {
   return null;
 }
 
-export async function chapterEvidence(request: typeof fetch, model: BookBotModelConfig, section: ComicSection,
-  language: string, source: ComicSourcePage[]): Promise<ComicSourcePage[]> {
+export function sectionEvidence(section: ComicSection, source: ComicSourcePage[]): ComicSourcePage[] {
   const pages = source.flatMap(page => {
     if (page.page !== section.first && !(section.sharedEnd && page.page === section.last)) return [page];
     const lines = page.text.split(/\r?\n/);
@@ -34,6 +33,12 @@ export async function chapterEvidence(request: typeof fetch, model: BookBotModel
     return text ? [{ ...page, text }] : [];
   });
   if (!pages.length) throw new ComicFailure('ocr');
+  return pages;
+}
+
+export async function chapterEvidence(request: typeof fetch, model: BookBotModelConfig, section: ComicSection,
+  language: string, source: ComicSourcePage[]): Promise<ComicSourcePage[]> {
+  const pages = sectionEvidence(section, source);
   const length = (items: ComicSourcePage[]) => items.reduce((sum, item) => sum + item.text.length, 0);
   if (length(pages) <= INPUT_CHARS) return pages;
 
