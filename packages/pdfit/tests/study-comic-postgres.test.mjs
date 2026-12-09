@@ -41,11 +41,11 @@ it('preserves published images across draft edits, and stores ordered profiles w
     const story = { title: 'Original', characters: [], background: '', panels: [] };
     const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x5c, 0x00]);
     const revOne = await comic.save(book, null, 'source', story);
-    assert.deepEqual(await comic.publishedSections(book), []);
+    assert.deepEqual(await comic.outlineSections(book, ''), { published: [], existing: [book.key] });
     assert.equal(await comic.save(book, null, 'source', story), null);
     const publishedRev = await comic.save(book, revOne, 'source', story, { storyboard: story, images: [pngBytes] });
-    assert.deepEqual(await comic.publishedSections(book), [book.key]);
-    assert.deepEqual(await comic.publishedSections({ ...book, filename: 'other.pdf' }), []);
+    assert.deepEqual(await comic.outlineSections(book, ''), { published: [book.key], existing: [book.key] });
+    assert.deepEqual(await comic.outlineSections({ ...book, filename: 'other.pdf' }, ''), { published: [], existing: [] });
     assert.deepEqual(await comic.image(book, publishedRev, 0), pngBytes);
     const edited = { ...story, title: 'Edited' };
     const revision = await comic.save(book, publishedRev, 'new-source', edited);
@@ -59,7 +59,7 @@ it('preserves published images across draft edits, and stores ordered profiles w
     assert.equal(await comic.remove(book, publishedRev), false);
     assert.equal(await comic.remove(book, revision), true);
     assert.equal(await comic.get(book), null);
-    assert.deepEqual(await comic.publishedSections(book), []);
+    assert.deepEqual(await comic.outlineSections(book, ''), { published: [], existing: [] });
 
     const section = { key: book.key, title: 'Recovery', first: 1, last: 1 };
     const input = { book, section, version: 'v1', source: 'source', revision: null, language: 'ko', settings: null };
@@ -242,6 +242,26 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     const otherSet = (await (await json(setsPath, 'POST', { ...localSet, name: 'Empty set' })).json()).id;
     const setPath = setsPath + '/' + setId;
     const list = () => fetch(root + setsPath).then(response => response.json());
+    const outlineStatus = () => fetch(root + '/comic/published?' + query).then(response => response.json());
+    assert.deepEqual(await outlineStatus(), { published: [], existing: [], comicAiConfigured: false, hasPreparedEpisodes: false });
+    assert.equal((await json(setsPath, 'POST', { name: ' ', settings: {} })).status, 422);
+    const draftResponse = await json(setsPath, 'POST', { name: ' New draft ' });
+    assert.equal(draftResponse.status, 201);
+    const draft = await draftResponse.json();
+    const draftPath = setsPath + '/' + draft.id;
+    assert.ok((await list()).sets.some(set => set.id === draft.id && set.name === 'New draft' && set.episodeCount === 0));
+    const draftSnapshot = await fetch(root + draftPath).then(response => response.json());
+    assert.deepEqual(draftSnapshot.set, { name: 'New draft', settings: { background: '', characters: [] }, references: [] });
+    assert.equal((await json(draftPath + '/generate', 'POST', { count: 1, language: 'ko', key: randomUUID() })).status, 422);
+    const rename = await json(draftPath, 'PATCH', { name: 'Draft renamed', revision: draft.revision });
+    assert.equal(rename.status, 200);
+    const renamedDraft = await rename.json();
+    assert.equal((await json(draftPath, 'PATCH', { name: 'Stale draft', revision: draft.revision })).status, 409);
+    const fillDraft = await json(draftPath, 'PUT', { ...localSet, name: 'Draft renamed', revision: renamedDraft.revision });
+    assert.equal(fillDraft.status, 200);
+    const filledDraft = await fetch(root + draftPath).then(response => response.json());
+    assert.equal(filledDraft.set.settings.characters.length, localSet.settings.characters.length);
+    assert.equal((await fetch(root + draftPath, { method: 'DELETE' })).status, 204);
     assert.equal((await list()).comicAiConfigured, false);
     assert.equal((await list()).sets.length, 2);
     const start = (set = setId, bookSummary = readerSummary) => json('/comic?' + query, 'POST', {
@@ -258,6 +278,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     await education.ensureSchema();
     assert.equal(await education.comicAiUrl(), 'http://comicai.test/service');
     assert.equal((await list()).comicAiConfigured, true);
+    assert.deepEqual(await outlineStatus(), { published: [], existing: [], comicAiConfigured: true, hasPreparedEpisodes: false });
     assert.equal((await start(otherSet)).status, 409);
     const generate = () => json(setPath + '/generate', 'POST', { count: 1, language: 'ko', key: randomUUID() });
     const noDefault = await generate();
@@ -275,6 +296,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     assert.deepEqual(done.map(job => [job.status, job.count]), [['succeeded', 1], ['succeeded', 1]]);
     assert.deepEqual(refreshed.sets.map(row => row.episodeCount), [0, 1]);
     assert.deepEqual((await list()).sets.map(row => row.episodeCount), [0, 1]);
+    assert.deepEqual(await outlineStatus(), { published: [], existing: [], comicAiConfigured: true, hasPreparedEpisodes: true });
     const savedSet = await (await fetch(root + setPath)).json();
     assert.equal(savedSet.episodes.length, 1);
     assert.deepEqual(savedSet.episodes[0].outline, outline);
@@ -293,6 +315,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     assert.equal(admitted.status, 202);
     const first = await admitted.json();
     assert.equal(first.phase, 'script');
+    assert.deepEqual(await outlineStatus(), { published: [], existing: [book.key], comicAiConfigured: true, hasPreparedEpisodes: true });
     assert.equal((await start()).status, 409);
     const cancelled = await fetch(root + '/comic/jobs/' + first.id, { method: 'DELETE' });
     assert.equal((await cancelled.json()).phase, 'cancelled');
@@ -313,6 +336,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     jobs.get(second.id).status = 'succeeded';
     const completed = await (await fetch(root + '/comic/saved?' + query)).json();
     assert.equal(completed.record.published.title, 'External result');
+    assert.deepEqual(await outlineStatus(), { published: [book.key], existing: [book.key], comicAiConfigured: true, hasPreparedEpisodes: true });
     assert.deepEqual(completed.record.published.production, { setName: 'Test set', episodeTitle: episode.title });
     assert.deepEqual(completed.record.published.assembledPages, assembledPages);
     const readPage = async (revision, page = 1) => fetch(root + '/comic/page/' + page + '?' + query + '&revision=' + revision);

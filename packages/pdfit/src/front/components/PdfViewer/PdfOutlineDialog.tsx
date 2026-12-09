@@ -1,12 +1,13 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Alert, AlertTitle, Box, Button, IconButton, LinearProgress,
-  List, ListItem, ListItemButton, ListItemText, Paper, TextField, Typography,
+  List, ListItem, ListItemButton, ListItemText, Paper, TextField, Tooltip, Typography,
 } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
 import AutoStoriesIcon from '@mui/icons-material/AutoStories';
+import BlockOutlinedIcon from '@mui/icons-material/BlockOutlined';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
@@ -145,6 +146,15 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     const labelKey = state === 'published' ? comicKeys.publishedSection
       : state === 'unpublished' ? comicKeys.unpublishedSection : comicKeys.openSection;
     const label = t(labelKey, { title: section.title });
+    const blockers = comic.outline.creationBlockers(comicQuery, section.key);
+    if (blockers.length) return <Tooltip describeChild title={<Box sx={{ display: 'grid', gap: 0.5 }}>
+      {blockers.map(reason => <span key={reason}>{t(comicKeys[reason])}</span>)}
+    </Box>}>
+      <IconButton type="button" size="small" aria-label={label} aria-disabled
+        data-comic-status={state} disableRipple sx={{ color: 'text.disabled', cursor: 'not-allowed' }}>
+        <BlockOutlinedIcon sx={{ fontSize: 18 }} />
+      </IconButton>
+    </Tooltip>;
     const Icon = state === 'published' ? AutoStoriesIcon : AutoStoriesOutlinedIcon;
     return <IconButton type="button" size="small" aria-label={label} title={label}
       color={state === 'published' ? 'success' : 'default'} disabled={disabled}

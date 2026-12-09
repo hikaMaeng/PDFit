@@ -23,6 +23,7 @@ export type ComicAiTextSelection = { serverId: number; modelId: string; connecti
 export type ResolveComicAiText = () => Promise<ComicAiTextSelection | null>;
 export const EPISODE_TEXT_FIELDS = ['premise', 'conflict', 'turningPoint', 'resolution'] as const;
 export const COMICAI_REFERENCE_LIMIT = 20;
+export const EDUCATION_SET_NAME_LIMIT = 120;
 export const EDUCATION_LANGUAGES = ['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja'] as const;
 
 export type EpisodeGeneration = {
@@ -34,6 +35,16 @@ export type EpisodeGeneration = {
 export function validSetDraft({ name, settings }: EducationSet): boolean {
   return Boolean(name.trim() && settings.background.trim() && settings.characters.length >= 2
     && settings.characters.every(({ name, persona, appearance }) => name.trim() && persona.trim() && appearance.trim()));
+}
+
+export function parseEducationSetName(value: unknown): string | null {
+  if (typeof value !== 'string' || value.includes('\0')) return null;
+  const name = value.trim();
+  return name && Array.from(name).length <= EDUCATION_SET_NAME_LIMIT ? name : null;
+}
+
+export function emptyEducationSet(name: string): EducationSet {
+  return { name, settings: { background: '', characters: [] }, references: [] };
 }
 
 export function validEpisodeDraft(draft: EpisodeDraft): boolean {

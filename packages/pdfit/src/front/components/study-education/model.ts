@@ -1,6 +1,6 @@
 import { parseStudyComicAiUrl, STUDY_EDUCATION_COMICAI_PATH, STUDY_EDUCATION_LIBRARY_PATH } from '../../../common/protocol/study-comic/index.js';
 import {
-  validEpisodeDraft, validSetDraft,
+  emptyEducationSet, parseEducationSetName, validEpisodeDraft, validSetDraft,
   type ComicAiSet, type EducationSet, type EducationSetSnapshot, type EpisodeDraft, type EpisodeGeneration, type PreparedEpisode, type SetCharacter,
 } from '../../../common/protocol/study-comic/education.js';
 import { createBrowserUuid } from '../../browserUuid.js';
@@ -9,12 +9,13 @@ import { Emitter } from '../../model/page-translation/Emitter.js';
 type EducationError = 'request' | 'photo' | 'invalid' | 'missing' | 'busy' | 'comicai' | 'comicaiConnection' | 'educationLlm';
 type EpisodeForm = { id?: string; draft: EpisodeDraft; hooks: string };
 type LibrarySet = EducationSetSnapshot & { generation?: EpisodeGeneration | null };
+type SavedSet = { id: string; revision: string };
+type EducationSection = 'characters' | 'episodes';
 const errors = new Set<string>(['invalid', 'missing', 'busy', 'comicai', 'comicaiConnection', 'educationLlm']);
 const settingsPath = STUDY_EDUCATION_COMICAI_PATH;
 const libraryPath = STUDY_EDUCATION_LIBRARY_PATH;
 const json = (method: string, body: object) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const isRunning = (generation?: EpisodeGeneration) => generation?.status === 'queued' || generation?.status === 'running';
-const emptySet = (): EducationSet => ({ name: '', settings: { background: '', characters: [] }, references: [] });
 const emptyEpisode = (): EpisodeDraft => ({ title: '', characterIds: [], premise: '', conflict: '', turningPoint: '', resolution: '', adaptationHooks: [] });
 
 async function read<T>(url: string, init?: RequestInit): Promise<T> {
@@ -35,6 +36,8 @@ export class StudyEducationModel extends Emitter {
   sets: ComicAiSet[] = [];
   selected = '';
   draft: EducationSet | null = null;
+  section: EducationSection = 'characters';
+  setNameForm: { mode: 'add' | 'rename'; name: string } | null = null;
   character = '';
   episodes: PreparedEpisode[] = [];
   episode: EpisodeForm | null = null;
@@ -51,6 +54,11 @@ export class StudyEducationModel extends Emitter {
   get comicAiUrlChanged() { return parseStudyComicAiUrl(this.comicAiUrl) !== this.savedComicAiUrl; }
   get activeCharacter() { return this.draft?.settings.characters.find(person => person.id === this.character); }
   get canSaveSet() { return this.draft && this.#dirty && validSetDraft(this.draft); }
+  get readyForEpisodes() { return this.#stored !== null && validSetDraft(this.#stored); }
+  get canSaveSetName() {
+    const name = parseEducationSetName(this.setNameForm?.name);
+    return name !== null && (this.setNameForm?.mode === 'add' || name !== this.#stored?.name);
+  }
   get savedCharacters() { return this.#stored?.settings.characters ?? []; }
   get canSaveEpisode() { return this.episode && validEpisodeDraft(this.episode.draft); }
   get generating() { return isRunning(this.generation); }
@@ -81,6 +89,11 @@ export class StudyEducationModel extends Emitter {
       this.loaded = true;
     }
     await this.#list();
+    if (!this.sets.some(set => set.id === this.selected)) {
+      const first = this.sets[0];
+      if (first) await this.#loadSet(first.id);
+      else this.#show('', null);
+    }
   });
 
   setComicAiUrl(url: string) { this.comicAiUrl = url; this.emit(); }
@@ -98,44 +111,70 @@ export class StudyEducationModel extends Emitter {
     this.draft = snapshot?.set ?? null;
     this.#stored = id && this.draft ? structuredClone(this.draft) : null;
     this.#revision = snapshot?.revision;
-    this.#dirty = !id && this.draft !== null;
+    this.#dirty = false;
     this.episodes = snapshot?.episodes ?? [];
+    this.section = 'characters';
     this.character = this.draft?.settings.characters[0]?.id ?? '';
     this.episode = this.removing = null;
     this.generation = snapshot?.generation ?? undefined;
   }
 
   #setPath() { return libraryPath + '/sets/' + this.selected; }
-  select = (id: string) => this.#run(async () => {
+  async #loadSet(id: string) {
     const snapshot = await read<LibrarySet>(libraryPath + '/sets/' + id);
     this.#show(id, snapshot);
+  }
+  select = (id: string) => this.#run(() => this.#loadSet(id));
+  chooseSection(section: EducationSection) { this.section = section; this.emit(); }
+
+  openSetName(mode: 'add' | 'rename') {
+    this.error = null;
+    this.setNameForm = { mode, name: mode === 'rename' ? this.#stored?.name ?? '' : '' };
+    this.emit();
+  }
+  changeSetName(name: string) {
+    if (!this.setNameForm) return;
+    this.setNameForm.name = name;
+    this.emit();
+  }
+  closeSetName = () => { this.setNameForm = null; this.error = null; this.emit(); };
+  saveSetName = () => this.#run(async () => {
+    const form = this.setNameForm;
+    const name = parseEducationSetName(form?.name);
+    if (!form || !name || !this.canSaveSetName) return;
+    if (form.mode === 'add') {
+      const { id, revision } = await read<SavedSet>(libraryPath + '/sets', json('POST', { name }));
+      this.sets.push({ id, name, episodeCount: 0 });
+      this.#show(id, { set: emptyEducationSet(name), revision, episodes: [] });
+    } else if (this.draft && this.#stored) {
+      const { revision } = await read<SavedSet>(this.#setPath(), json('PATCH', { name, revision: this.#revision }));
+      this.#revision = revision;
+      this.draft.name = this.#stored.name = name;
+      const summary = this.sets.find(set => set.id === this.selected);
+      if (summary) summary.name = name;
+    }
+    this.setNameForm = null;
   });
-  newSet = () => { this.error = null; this.#show('', { set: emptySet(), episodes: [] }); this.emit(); };
-  importLegacy = () => this.#run(async () => {
-    const draft = await read<EducationSet>(libraryPath + '/legacy');
-    this.#show('', { set: draft, episodes: [] });
-  });
-  editSet(field: 'name' | 'background', text: string) {
+  editBackground(text: string) {
     if (!this.draft) return;
-    if (field === 'name') this.draft.name = text;
-    else this.draft.settings.background = text;
+    this.draft.settings.background = text;
     this.#touch();
   }
   #touch() { this.#dirty = true; this.emit(); }
   saveSet = () => this.#run(async () => {
     if (!this.draft || !this.canSaveSet) return;
     const input = structuredClone(this.draft);
-    input.name = input.name.trim();
     input.settings.background = input.settings.background.trim();
     for (const character of input.settings.characters) {
       character.name = character.name.trim();
       character.persona = character.persona.trim();
       character.appearance = character.appearance.trim();
     }
-    const result = await read<{ id: string }>(this.selected ? this.#setPath() : libraryPath + '/sets',
-      json(this.selected ? 'PUT' : 'POST', { ...input, revision: this.#revision }));
-    this.#show(result.id, await read<LibrarySet>(libraryPath + '/sets/' + result.id));
-    await this.#list();
+    const { revision } = await read<SavedSet>(this.#setPath(), json('PUT', { ...input, revision: this.#revision }));
+    this.draft = input;
+    this.#stored = structuredClone(input);
+    this.#revision = revision;
+    this.#dirty = false;
   });
   chooseCharacter(id: string) { this.character = id; this.emit(); }
   addCharacter() {
@@ -172,6 +211,7 @@ export class StudyEducationModel extends Emitter {
   removePhoto(index: number) { this.draft?.references.splice(index, 1); this.#touch(); }
 
   openEpisode(saved?: PreparedEpisode) {
+    if (!this.readyForEpisodes) return;
     const { id, ...draft } = saved ? structuredClone(saved) : { id: undefined, ...emptyEpisode() };
     this.episode = { id, draft, hooks: draft.adaptationHooks.join('\n') };
     this.emit();
@@ -218,14 +258,17 @@ export class StudyEducationModel extends Emitter {
       await this.#refreshEpisodes();
     } else if (this.removing === 'set') {
       await read(this.#setPath(), { method: 'DELETE' });
+      const index = this.sets.findIndex(set => set.id === this.selected);
+      this.sets = this.sets.filter(set => set.id !== this.selected);
+      const next = this.sets[index] ?? this.sets.at(-1);
       this.#show('', null);
-      await this.#list();
+      if (next) await this.#loadSet(next.id);
     }
   });
 
   setGenerationCount(value: string) { this.generationCount = value; this.emit(); }
   generate = (language: string) => this.#run(async () => {
-    if (!this.selected || !this.savedComicAiUrl || !this.countIsValid || this.generating) return;
+    if (!this.selected || !this.readyForEpisodes || !this.savedComicAiUrl || !this.countIsValid || this.generating) return;
     const count = Number(this.generationCount);
     const input = JSON.stringify([this.savedComicAiUrl, this.selected, count, language]);
     if (this.#generationKey?.input !== input) this.#generationKey = { input, key: createBrowserUuid() };

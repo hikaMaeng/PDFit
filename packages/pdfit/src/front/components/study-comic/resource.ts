@@ -5,6 +5,7 @@ export const comicKeys = {
   create: 'viewer.studyComic.create.button',
   createWith: 'viewer.studyComic.createWithComicAI.button',
   noSets: 'viewer.studyComic.educationSets.empty.message',
+  noPreparedEpisodes: 'viewer.studyComic.noPreparedEpisodes.message',
   educationSetUnavailable: 'viewer.studyComic.educationSets.unavailable.alert',
   educationLlm: 'viewer.studyComic.educationLlm.alert',
   redrawPanel: 'viewer.studyComic.redrawPanel.button',

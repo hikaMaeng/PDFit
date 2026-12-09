@@ -273,7 +273,7 @@ describe('study comic', () => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     let deliverPoll;
     const pendingPoll = new Promise((resolve) => { deliverPoll = resolve; });
-    const data = { published: [book.key, '2'] };
+    const data = { published: [book.key, '2'], existing: [book.key, '2'], comicAiConfigured: false, hasPreparedEpisodes: false };
     let calls = 0;
     const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
       assert.equal(options.cache, 'no-store');
@@ -287,14 +287,41 @@ describe('study comic', () => {
     try {
       await settle();
       assert.equal(outline.state(query, book.key), 'published');
+      assert.deepEqual(outline.creationBlockers(query, book.key), []);
       t.mock.timers.tick(4000);
       assert.equal(fetch.mock.callCount(), 2);
       outline.removed(book);
       assert.equal(outline.state(query, book.key), 'unpublished');
+      assert.deepEqual(outline.creationBlockers(query, book.key), ['comicai', 'noPreparedEpisodes']);
       deliverPoll(Response.json(data));
       await settle();
       assert.equal(outline.state(query, book.key), 'unpublished');
       assert.equal(outline.state(query, '2'), 'published');
+    } finally { stop(); }
+  });
+
+  it('refreshes generation blockers independently and keeps existing chapters accessible', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const data = { published: [], existing: ['2'], comicAiConfigured: false, hasPreparedEpisodes: true };
+    t.mock.method(globalThis, 'fetch', async () => Response.json(data));
+    const outline = new StudyComicOutlineStatus();
+    const query = new URLSearchParams({ folder: book.folder, filename: book.filename }).toString();
+    const stop = outline.watch(book);
+    const settle = () => new Promise(setImmediate);
+    try {
+      assert.deepEqual(outline.creationBlockers(query, book.key), ['loading']);
+      await settle();
+      assert.deepEqual(outline.creationBlockers(query, book.key), ['comicai']);
+      assert.deepEqual(outline.creationBlockers(query, '2'), []);
+      data.comicAiConfigured = true;
+      data.hasPreparedEpisodes = false;
+      t.mock.timers.tick(4000);
+      await settle();
+      assert.deepEqual(outline.creationBlockers(query, book.key), ['noPreparedEpisodes']);
+      data.hasPreparedEpisodes = true;
+      t.mock.timers.tick(4000);
+      await settle();
+      assert.deepEqual(outline.creationBlockers(query, book.key), []);
     } finally { stop(); }
   });
 

@@ -54,10 +54,24 @@ export function createStudyComicStore(db: Pool) {
         FROM study_comics WHERE (folder, filename, section_key) = ($1, $2, $3)`, [...key(book)]);
       return rows[0] ?? null;
     },
-    async publishedSections({ folder, filename }: Omit<ComicBook, 'key'>): Promise<string[]> {
-      const { rows } = await db.query<{ section_key: string }>(`SELECT section_key FROM study_comics
-        WHERE folder = $1 AND filename = $2 AND published IS NOT NULL`, [folder, filename]);
-      return rows.map(({ section_key }) => section_key);
+    async outlineSections({ folder, filename }: Omit<ComicBook, 'key'>, comicAiUrl: string) {
+      const { rows } = await db.query<{ section_key: string; published: boolean }>(`
+        WITH latest_jobs AS (
+          SELECT DISTINCT ON (section_key) section_key, url, kind FROM study_comicai_jobs
+          WHERE folder = $1 AND filename = $2 ORDER BY section_key, job_order DESC
+        )
+        SELECT section_key, published IS NOT NULL AS published FROM study_comics
+        WHERE folder = $1 AND filename = $2
+        UNION ALL
+        SELECT section_key, false AS published FROM latest_jobs WHERE url = $3 AND kind = 'production'`,
+        [folder, filename, comicAiUrl || null]);
+      const published: string[] = [];
+      const existing = new Set<string>();
+      for (const row of rows) {
+        existing.add(row.section_key);
+        if (row.published) published.push(row.section_key);
+      }
+      return { published, existing: [...existing] };
     },
     async image(book: ComicBook, revision: string, panel: number): Promise<Buffer | null> {
       const { rows } = await db.query<{ image: Buffer | null }>(`SELECT images[$5] AS image FROM study_comics
