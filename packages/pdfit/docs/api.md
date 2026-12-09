@@ -453,7 +453,7 @@ The [PDFit dispatcher](../src/server/ocr/ocrScan.ts#createOcrScan) admits pages 
 
 Job snapshots expose `id`, `status`, `startPage`, `pageCount`, 1-based `activePages`, and `processedPages` (including saved blank pages and skipped DB hits). The worker determines the page count. A retryable page error puts that page at the back of the document queue for up to three retries. A request validation error or OCR output or time limit ends work on that page. `/scan/pages` lists pages in the search index. Blank results stay in the source-stamped OCR cache and count as processed without adding searchable text.
 
-The [vision request](../src/server/ocr/visionOcr.ts#recognizeImageText) asks for readable page content and lets the model signal no text explicitly. OCR asks for at most 8,192 tokens, waits up to 90 seconds for the first text after dispatch, and caps the configured request deadline at five minutes. The client also caps reasoning and text separately.
+The [vision request](../src/server/ocr/visionOcr.ts#recognizeImageText) asks for readable page content and lets the model signal no text explicitly. OCR waits up to five minutes from dispatch for the first non-whitespace text. Reasoning frames leave that deadline in place. The configured AI server timeout covers the full request, including time spent waiting for the first text.
 
 The [dispatcher](../src/server/ocr/ocrScan.ts#createOcrScan) aborts queued and in-flight vision requests when a scan is cancelled. `cancelling` lasts until admitted work settles. A document error such as a source change, inaccessible source, or missing vision model also stops dispatch and records `failure` and `failedPage`. Job progress lives in memory. The OCR cache and search index retain saved results through a restart.
 

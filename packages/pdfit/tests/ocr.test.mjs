@@ -14,7 +14,7 @@ import { buildPdf } from './fixtures/pdfFixture.mjs';
 import pageTextTask, { joinTextItems, meaningfulLength } from '../dist/server/ocr/pdfPageTextTask.worker.js';
 import { createOcrScan } from '../dist/server/ocr/ocrScan.js';
 import { createOcrService, pageOcrCacheName } from '../dist/server/ocr/ocrService.js';
-import { cleanOcrOutput } from '../dist/server/ocr/visionOcr.js';
+import { cleanOcrOutput, recognizeImageText } from '../dist/server/ocr/visionOcr.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
 import { createEventsRouter } from '../dist/server/routes/events.js';
 import { parseClipOcrChange, parsePageOcrChange } from '../dist/common/protocol/ocr/change.js';
@@ -866,6 +866,46 @@ test('marking an OCR page blank persists a status, removes indexed text and is r
   await service.deletePageText('A', 'text.pdf', 0, blank.revision);
   assert.equal(await service.getCachedPage('A', 'text.pdf', 0), null);
   assert.equal((await service.recognizePage('A', 'text.pdf', 0)).text, 'First page');
+});
+
+test('vision OCR waits five minutes for text, then keeps streaming within the configured timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const image = { bytes: Buffer.from('page fixture'), type: 'image/png' };
+  const encoder = new TextEncoder();
+  const stream = () => {
+    const opened = Promise.withResolvers();
+    const request = async (_url, { signal }) => new Response(new ReadableStream({
+      start(controller) {
+        signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+        const send = (choice) => controller.enqueue(encoder.encode('data: ' + JSON.stringify({ choices: [choice] }) + '\n\n'));
+        send({ delta: { reasoning_content: 'Reading the image' } });
+        opened.resolve({ signal, send, close: () => controller.close() });
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } });
+    return { result: recognizeImageText({ ...visionServer, timeoutMs: 20 * 60_000 }, image, request), opened: opened.promise };
+  };
+
+  const delayed = stream();
+  const first = await delayed.opened;
+  await settle();
+  t.mock.timers.tick(299_999);
+  assert.equal(first.signal.aborted, false);
+  first.send({ delta: { content: 'Delayed OCR text' } });
+  await settle();
+  t.mock.timers.tick(60_000);
+  assert.equal(first.signal.aborted, false, 'the response can continue past five minutes');
+  first.send({ delta: { content: ' continues' }, finish_reason: 'stop' });
+  first.close();
+  assert.equal(await delayed.result, 'Delayed OCR text continues');
+
+  const missingText = stream();
+  const rejected = assert.rejects(missingText.result, { code: 'OCR_FIRST_TEXT_TIMEOUT' });
+  const second = await missingText.opened;
+  await settle();
+  t.mock.timers.tick(299_999);
+  assert.equal(second.signal.aborted, false);
+  t.mock.timers.tick(1);
+  await rejected;
 });
 
 test('document OCR saves no-text pages, closes the model stream and never scans them again', { timeout: 8_000 }, async (t) => {

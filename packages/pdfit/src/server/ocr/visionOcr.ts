@@ -88,8 +88,7 @@ const PAGE_OCR_INSTRUCTION = [
   `If there is no readable page content, return exactly ${NO_PAGE_TEXT} and stop.`,
   'Otherwise return only the transcribed text, with line breaks. Do not explain your decision or repeat a line unless it occurs in the page content.',
 ].join(' ');
-const FIRST_TEXT_TIMEOUT_MS = 90_000;
-const MAX_OCR_TIME_MS = 5 * 60_000;
+const FIRST_TEXT_TIMEOUT_MS = 5 * 60_000;
 
 /** Removes a wrapping code fence some models add around plain output. */
 export function cleanOcrOutput(content: string): string {
@@ -107,12 +106,10 @@ export async function recognizeImageText(
   pageOcr = false,
 ): Promise<string> {
   const endpoint = chatCompletionsUrl(server.baseUrl);
-  const configuredTimeoutMs = server.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS;
-  const timeoutMs = Math.min(configuredTimeoutMs, MAX_OCR_TIME_MS);
+  const timeoutMs = server.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS;
   const guard = new AbortController();
   const noText = Symbol('no-page-text');
   let firstTextTimer: ReturnType<typeof setTimeout> | undefined;
-  let requestTimer: ReturnType<typeof setTimeout> | undefined;
   let markerPrefix = pageOcr ? '' : undefined;
   const limitError = (message: string, code: string) => new AiModelRequestError('output-limit', message, { code });
   try {
@@ -130,7 +127,7 @@ export async function recognizeImageText(
     }, {
       headers: server.headers,
       request,
-      timeoutMs: configuredTimeoutMs, concurrency: visionOcrConcurrency(server), priority, onProgress,
+      timeoutMs, concurrency: visionOcrConcurrency(server), priority, onProgress,
       signal: signal ? AbortSignal.any([signal, guard.signal]) : guard.signal,
       allowEmptyContent: pageOcr,
       onQueued: trace && (({ active, pending, limit }) =>
@@ -138,10 +135,6 @@ export async function recognizeImageText(
       onStarted: ({ active, pending, limit }) => {
         firstTextTimer = setTimeout(() => guard.abort(limitError('OCR returned no text before its deadline.', 'OCR_FIRST_TEXT_TIMEOUT')), FIRST_TEXT_TIMEOUT_MS);
         firstTextTimer.unref();
-        if (configuredTimeoutMs > MAX_OCR_TIME_MS) {
-          requestTimer = setTimeout(() => guard.abort(limitError('OCR exceeded its request deadline.', 'OCR_REQUEST_TIMEOUT')), MAX_OCR_TIME_MS);
-          requestTimer.unref();
-        }
         trace?.('vision-request', { endpoint: new URL(endpoint).origin, model: server.model, timeoutMs,
           visionActive: active, visionPending: pending, visionLimit: limit });
       },
@@ -164,6 +157,5 @@ export async function recognizeImageText(
     throw error;
   } finally {
     clearTimeout(firstTextTimer);
-    clearTimeout(requestTimer);
   }
 }
