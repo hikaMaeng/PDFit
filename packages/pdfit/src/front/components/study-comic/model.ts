@@ -339,7 +339,7 @@ export class StudyComicModel extends Emitter {
       clearTimeout(this.#poll);
       this.closeEditor();
       await this.#load(serial);
-      if (serial === this.#serial && this.#book) this.outline.update(this.#book, Boolean(this.status?.record?.published));
+      if (serial === this.#serial && this.#book && this.status?.record) this.outline.update(this.#book, Boolean(this.status.record.published));
       if (render && serial === this.#serial) await this.run(this.status?.job?.resumable ? 'resume' : 'render');
     } catch {
       if (serial === this.#serial) this.error = 'failed';
@@ -457,7 +457,7 @@ export class StudyComicModel extends Emitter {
       clearTimeout(this.#poll);
       this.closePlacement();
       await this.#load(serial);
-      if (serial === this.#serial && this.#book) this.outline.update(this.#book, Boolean(this.status?.record?.published));
+      if (serial === this.#serial && this.#book && this.status?.record) this.outline.update(this.#book, Boolean(this.status.record.published));
     } catch {
       if (serial === this.#serial) this.error = 'failed';
     } finally {

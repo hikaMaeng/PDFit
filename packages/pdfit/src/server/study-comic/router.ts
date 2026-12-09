@@ -52,7 +52,11 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     const book = parseTranslationBook(req.query);
     if (!book) { res.sendStatus(400); return; }
     try {
-      res.set('Cache-Control', 'no-store').json({ published: await store.publishedSections(book) } satisfies ComicOutlineStatus);
+      const [url, hasPreparedEpisodes] = await Promise.all([education.comicAiUrl(), education.library.hasPreparedEpisodes()]);
+      const sections = await store.outlineSections(book, url);
+      res.set('Cache-Control', 'no-store').json({
+        ...sections, comicAiConfigured: Boolean(url), hasPreparedEpisodes,
+      } satisfies ComicOutlineStatus);
     } catch (error) { next(error); }
   });
 

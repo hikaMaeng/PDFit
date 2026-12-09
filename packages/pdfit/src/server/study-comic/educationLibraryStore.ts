@@ -76,6 +76,12 @@ export function createEducationLibraryStore(db: Pool) {
         FROM study_education_sets s ORDER BY name,s.id`);
       return rows;
     },
+    async hasPreparedEpisodes() {
+      const { rows: [row] } = await db.query<{ ready: boolean }>(
+        'SELECT EXISTS (SELECT 1 FROM study_education_episodes) AS ready',
+      );
+      return row.ready;
+    },
     snapshot,
     async create(set: EducationSet) {
       const id = randomUUID();

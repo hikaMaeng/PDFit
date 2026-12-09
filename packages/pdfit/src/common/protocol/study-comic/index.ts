@@ -39,7 +39,12 @@ export const MAX_COMIC_PANELS = 6;
 
 export type ComicSection = { key: string; title: string; first: number; last: number; nextTitle?: string; sharedEnd?: true };
 export type ComicBook = { folder: string; filename: string; key: string };
-export type ComicOutlineStatus = { published: string[] };
+export type ComicOutlineStatus = {
+  published: string[];
+  existing: string[];
+  comicAiConfigured: boolean;
+  hasPreparedEpisodes: boolean;
+};
 export type ComicBalloon = { x: number; y: number; width: number; height: number };
 export type ComicLettering = { revision: string; balloons: ComicBalloon[] | null };
 export type ComicRejectedArt = { attempt: string; observation: string };
