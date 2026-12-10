@@ -76,7 +76,9 @@ export async function createAccountWorkspace(
   const comicText = createComicAiText(settings, modelRequest, settings.queues.llm);
   const textOnlyImages = new Set(process.env.PDFIT_COMICAI_TEXT_ONLY_IMAGE_MODELS?.split(',').map(name => name.trim()).filter(Boolean));
   comicText.router.post('/images', createComicAiImageHandler(settings, modelRequest, {
-    textOnlyModels: textOnlyImages, negativePrompt: process.env.PDFIT_COMICAI_TEXT_ONLY_IMAGE_NEGATIVE_PROMPT?.trim(),
+    modelOverride: process.env.PDFIT_COMICAI_IMAGE_MODEL?.trim(),
+    textOnlyModels: textOnlyImages,
+    negativePrompt: process.env.PDFIT_COMICAI_TEXT_ONLY_IMAGE_NEGATIVE_PROMPT?.trim(),
   }));
   const resolveChat = async () => {
     const server = await settings.resolveLlm();

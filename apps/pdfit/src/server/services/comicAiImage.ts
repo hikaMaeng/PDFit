@@ -10,7 +10,7 @@ const maxReferenceLength = Math.ceil(4 * 1024 * 1024 / 3) * 4;
 
 // apps/pdfit/docs/api.md#기본-ai-모델
 export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 'resolveMedia'>,
-  request: typeof fetch, options: { textOnlyModels?: ReadonlySet<string>; negativePrompt?: string } = {}): RequestHandler {
+  request: typeof fetch, options: { modelOverride?: string; textOnlyModels?: ReadonlySet<string>; negativePrompt?: string } = {}): RequestHandler {
   return async (req, res, next) => {
     const { prompt, size, quality, references } = req.body ?? {};
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 64_000 ||
@@ -28,9 +28,10 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
         res.status(503).json({ error: 'Select a default image generation model in PDFit AI settings.' });
         return;
       }
-      const { server, model, requestQueue, timeoutMs } = endpoint;
+      const { server, requestQueue, timeoutMs } = endpoint;
+      const model = options.modelOverride || endpoint.model.name;
       const url = new URL(server.url);
-      const textOnly = options.textOnlyModels?.has(model.name) === true;
+      const textOnly = options.textOnlyModels?.has(model) === true;
       const omitReferences = references.length > 0 && textOnly;
       const route = references.length && !textOnly ? 'edits' : 'generations';
       url.pathname = url.pathname.replace(/\/$/, '') + '/images/' + route;
@@ -41,7 +42,7 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
       let body: string | FormData;
       if (route === 'edits') {
         body = new FormData();
-        for (const [key, value] of Object.entries({ model: model.name, prompt, size, quality, output_format: 'png', n: '1' })) {
+        for (const [key, value] of Object.entries({ model, prompt, size, quality, output_format: 'png', n: '1' })) {
           body.set(key, value);
         }
         for (const [index, reference] of references.entries()) {
@@ -51,7 +52,7 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
       } else {
         headers.set('Content-Type', 'application/json');
         body = JSON.stringify({
-          model: model.name,
+          model,
           prompt: omitReferences ? prompt + ' No reference images are attached. Use the written cast and costume descriptions.' : prompt,
           size, quality, output_format: 'png', n: 1,
           ...(textOnly && { response_format: 'b64_json' }),
@@ -60,7 +61,7 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
       }
       await requestQueue.run({ signal: abort.signal, priority: AI_MODEL_PRIORITY.interactive, timeoutMs }, async (signal) => {
         const response = await request(url, { method: 'POST', headers, body, redirect: 'error', signal });
-        console.info('[comicai-image]', JSON.stringify({ serverId: server.id, model: model.name, route,
+        console.info('[comicai-image]', JSON.stringify({ serverId: server.id, model, route,
           omittedReferences: omitReferences ? references.length : 0, status: response.status }));
         res.status(response.status).type('application/json');
         if (!response.body) res.end();

@@ -28,6 +28,8 @@ PDFit은 세트와 편수를 ComicAI의 `POST /v1/episodes/generate`로 보내�
 
 ### 참조 사진을 받지 않는 이미지 모델
 
+ComicAI의 작화에만 다른 모델을 쓰려면 Free의 `.env`에서 `PDFIT_COMICAI_IMAGE_MODEL`을 지정한다. 기본 이미지 모델에 연결된 제공기의 주소와 인증을 사용해 지정한 모델 이름으로 요청한다.
+
 이미지 모델이 텍스트로만 새 그림을 만든다면 Free의 `.env`에 `PDFIT_COMICAI_TEXT_ONLY_IMAGE_MODELS`를 추가하고 모델 이름을 쉼표로 구분해 적는다. 작화와 다시 그리기에서 인물 외형과 장면 설명만 보내고 PNG 본문(`b64_json`)을 요청한다. 세트에 저장한 사진은 보존한다. 목록에 없는 모델에는 참조 사진이 있을 때 이미지 편집 요청을 보낸다.
 
 목록의 모델이 `negative_prompt`를 지원하면 `PDFIT_COMICAI_TEXT_ONLY_IMAGE_NEGATIVE_PROMPT`에 그림에서 제외할 요소를 적는다. PDFit은 이 목록의 모델에만 설정값을 보낸다. ComicAI는 받은 그림을 검수한 뒤 페이지를 조립한다.

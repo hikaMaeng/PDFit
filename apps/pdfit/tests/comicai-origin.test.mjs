@@ -108,16 +108,16 @@ test('image generation and redraw resolve the selected model and share its reque
   assert.deepEqual(queueRun.mock.calls.map(({ arguments: [options] }) => options.timeoutMs), [60_000, 60_000, 60_000, 60_000]);
 });
 
-test('an image model configured as text-only receives the cast prompt without reference photos', async (t) => {
+test('a ComicAI model override on the selected provider uses its own text-only settings', async (t) => {
   const settings = { resolveMedia: async () => ({
-    server: { id: 1, url: 'http://images.test/v1' }, model: { name: 'text-only' },
+    server: { id: 1, url: 'http://images.test/v1' }, model: { name: 'server-default' },
     requestQueue: new AiModelQueue(), timeoutMs: 60_000,
   }) };
   const forwarded = [];
   const handler = createComicAiImageHandler(settings, async (url, init) => {
     forwarded.push({ route: url.pathname, body: JSON.parse(init.body) });
     return Response.json({ data: [{ b64_json: 'cG5n' }] });
-  }, { textOnlyModels: new Set(['text-only']), negativePrompt: 'printed forms, inset portraits' });
+  }, { modelOverride: 'text-only', textOnlyModels: new Set(['text-only']), negativePrompt: 'printed forms, inset portraits' });
   const base = await listenForRelay(t, handler);
   const response = await fetch(base + STUDY_EDUCATION_MODEL_PATH + '/images', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer comicai-token' },
@@ -126,6 +126,7 @@ test('an image model configured as text-only receives the cast prompt without re
   assert.equal(response.status, 200);
   assert.equal(forwarded.length, 1);
   assert.equal(forwarded[0].route, '/v1/images/generations');
+  assert.equal(forwarded[0].body.model, 'text-only');
   assert.match(forwarded[0].body.prompt, /^Sujin wears a green coat\..*No reference images are attached\./);
   assert.equal(forwarded[0].body.references, undefined);
   assert.equal(forwarded[0].body.response_format, 'b64_json');
