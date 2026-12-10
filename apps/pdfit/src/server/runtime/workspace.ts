@@ -43,6 +43,7 @@ export async function createAccountWorkspace(
   maximumUpload: number,
   scheduler: ReturnType<TaskScheduler['forAccount']>,
   installationOwner: boolean,
+  onPhysicalSourceChange?: () => void,
 ) {
   const memoryCache = new WorkspaceMemoryCache();
   const bookmarkRoot = path.join(scope.assetsRoot, 'bookmarks');
@@ -111,7 +112,7 @@ export async function createAccountWorkspace(
   const assembly = createPdfitCommonRouterAssembly({
     metadataStore, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
     bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
-    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache,
+    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache, onPhysicalSourceChange,
     backgroundTasks: {
       scheduler, autoStart: false, thumbnailRoot: path.join(scope.assetsRoot, 'thumbnails'),
       resolveVisionServer: resolveVision, requestVision: modelRequest, embedding,

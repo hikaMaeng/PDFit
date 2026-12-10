@@ -107,7 +107,7 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
           await mkdir(booksRoot, { recursive: true });
         }
         const workspace = await createAccountWorkspace(lease.scope, booksRoot, config.booksRootName,
-          config.maximumUpload, index, owner.rowCount === 1);
+          config.maximumUpload, index, owner.rowCount === 1, grant ? sourceSync.physicalWriteCompleted : undefined);
         return { workspace, grant, release: lease.release, readers: 1, used: Date.now() };
       } catch (error) {
         workspaces.delete(accountId);

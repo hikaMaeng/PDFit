@@ -93,5 +93,16 @@ export function createPhysicalSourceSync(
     writes = next.catch(() => undefined);
     return next;
   }
-  return { apply, refresh, ensureScanned, write };
+  function physicalWriteCompleted(): void {
+    // A queued rename or delete can finish after the HTTP response and its first observation.
+    const beforeCompletion = observing;
+    void (async () => {
+      await beforeCompletion?.catch(() => undefined);
+      await refresh();
+    })().catch((error: unknown) => {
+      console.warn('[pdfit] could not observe a completed source operation:', error instanceof Error ? error.message : 'unknown');
+    });
+  }
+
+  return { apply, refresh, ensureScanned, write, physicalWriteCompleted };
 }

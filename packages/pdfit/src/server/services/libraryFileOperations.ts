@@ -65,6 +65,7 @@ export function createLibraryFileOperations(
   scheduler: TaskSchedulerPort,
   covers?: CoverOverrideStore,
   cache?: PdfFileCache,
+  onPhysicalSourceChange?: () => void,
 ) {
   const cacheKey = ({ folder, filename }: LibraryFileRef) => filesystem.getFilePath(folder, filename);
   const checkLocalPath = filesystem.checkLocalPath;
@@ -88,6 +89,7 @@ export function createLibraryFileOperations(
       return operation;
     },
     async onSettled({ payload }, outcome) {
+      onPhysicalSourceChange?.();
       if (!outcome.ok) {
         await store.fail(payload.id, outcome.error.message);
         console.warn(`[library-file-operation] ${payload.id}: ${outcome.error.message}`);

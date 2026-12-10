@@ -137,6 +137,7 @@ export function createPdfitCommonRouterAssembly(options: {
   maxUploadBytes?: number;
   pdfCacheRoot?: string;
   memoryCache?: WorkspaceMemoryCache;
+  onPhysicalSourceChange?: () => void;
   suggestBookTags?: BookTagSuggestionProvider;
   backgroundTasks?: PdfitBackgroundTaskOptions;
   bookBot?: BookBotOptions;
@@ -207,7 +208,8 @@ export function createPdfitCommonRouterAssembly(options: {
     covers = createCoverOverrideStore(path.join(background.thumbnailRoot, 'covers'));
     const store = options.metadataStore;
     if (store.libraryFileOperations) {
-      fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler, covers, pdfCache);
+      fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler,
+        covers, pdfCache, options.onPhysicalSourceChange);
     }
     const resolveSourcePath = async (folder: string, filename: string) => {
       try {
