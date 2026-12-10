@@ -128,6 +128,7 @@ test('an image model configured as text-only receives the cast prompt without re
   assert.equal(forwarded[0].route, '/v1/images/generations');
   assert.match(forwarded[0].body.prompt, /^Sujin wears a green coat\..*No reference images are attached\./);
   assert.equal(forwarded[0].body.references, undefined);
+  assert.equal(forwarded[0].body.response_format, 'b64_json');
 });
 
 test('relay uses the saved choice and the LLM role timeout', async (t) => {

@@ -30,8 +30,9 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
       }
       const { server, model, requestQueue, timeoutMs } = endpoint;
       const url = new URL(server.url);
-      const omitReferences = references.length > 0 && textOnlyModels.has(model.name);
-      const route = references.length && !omitReferences ? 'edits' : 'generations';
+      const textOnly = textOnlyModels.has(model.name);
+      const omitReferences = references.length > 0 && textOnly;
+      const route = references.length && !textOnly ? 'edits' : 'generations';
       url.pathname = url.pathname.replace(/\/$/, '') + '/images/' + route;
       const headers = new Headers(endpoint.headers);
       headers.set('Accept', 'application/json');
@@ -53,6 +54,7 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
           model: model.name,
           prompt: omitReferences ? prompt + ' No reference images are attached. Use the written cast and costume descriptions.' : prompt,
           size, quality, output_format: 'png', n: 1,
+          ...(textOnly && { response_format: 'b64_json' }),
         });
       }
       await requestQueue.run({ signal: abort.signal, priority: AI_MODEL_PRIORITY.interactive, timeoutMs }, async (signal) => {
