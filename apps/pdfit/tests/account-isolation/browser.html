@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDFit account isolation fixture</title>
+  <style>
+    body { margin: 2rem auto; max-width: 64rem; padding: 0 1rem; font: 1rem system-ui, sans-serif; }
+    form { display: grid; gap: .5rem; max-width: 26rem; margin-bottom: 1.25rem; }
+    button, input, select { font: inherit; padding: .35rem .5rem; }
+    button { width: fit-content; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { padding: .4rem; border-bottom: 1px solid #888; text-align: left; }
+    pre { overflow: auto; }
+  </style>
+  <script type="module" src="/browser.mjs"></script>
+</head>
+<body>
+  <main>
+    <h1>PDFit account isolation fixture</h1>
+    <p id="status" role="status">Checking session…</p>
+    <p id="error" role="alert" hidden></p>
+    <section id="authentication" aria-labelledby="authentication-title" hidden>
+      <h2 id="authentication-title">Account access</h2>
+      <form id="sign-in" aria-label="Sign in">
+        <label for="login-email">Email</label>
+        <input id="login-email" name="email" type="email" autocomplete="username" required>
+        <label for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Sign in</button>
+      </form>
+      <form id="enrollment-start" aria-label="Start enrollment">
+        <label for="enrollment-email">Enrollment email</label>
+        <input id="enrollment-email" name="email" type="email" autocomplete="email" required>
+        <button type="submit">Send enrollment code</button>
+      </form>
+      <form id="enrollment-finish" aria-label="Finish enrollment">
+        <label for="verification-email">Verification email</label>
+        <input id="verification-email" name="email" type="email" autocomplete="username" required>
+        <label for="verification-code">Verification code</label>
+        <input id="verification-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required>
+        <label for="enrollment-password">New password</label>
+        <input id="enrollment-password" name="password" type="password" autocomplete="new-password" required>
+        <button type="submit">Finish enrollment</button>
+      </form>
+    </section>
+    <section id="proof" aria-labelledby="proof-title" hidden>
+      <h2 id="proof-title">Account proof</h2>
+      <p>Signed in as <strong id="active-email"></strong></p>
+      <button id="refresh-proof" type="button">Refresh proof</button>
+      <button id="reconcile-folder" type="button">Reconcile folder</button>
+      <button id="sign-out" type="button">Sign out</button>
+      <h3>Account cache</h3>
+      <p id="cache-display">Cache is empty.</p>
+      <form id="cache-form" aria-label="Write account cache">
+        <label for="cache-value">Cache value</label>
+        <input id="cache-value" name="value" required>
+        <button type="submit">Save cache</button>
+      </form>
+      <h3>Shared files</h3>
+      <p id="empty-files">No files.</p>
+      <table id="files" aria-label="Shared files" hidden>
+        <thead>
+          <tr><th scope="col">Path</th><th scope="col">Revision</th><th scope="col">Personal label</th></tr>
+        </thead>
+        <tbody id="file-rows"></tbody>
+      </table>
+      <form id="label-form" aria-label="Set personal label">
+        <label for="label-path">Label file path</label>
+        <input id="label-path" name="path" required>
+        <label for="label-value">Personal label</label>
+        <input id="label-value" name="label" required>
+        <button type="submit">Save label</button>
+      </form>
+      <form id="source-form" aria-label="Change shared source">
+        <label for="source-path">Source file path</label>
+        <input id="source-path" name="path" required>
+        <label for="source-action">Source action</label>
+        <select id="source-action" name="action">
+          <option value="add">Add file</option>
+          <option value="delete">Delete file</option>
+        </select>
+        <button type="submit">Apply source change</button>
+      </form>
+      <details>
+        <summary>Proof details</summary>
+        <pre id="proof-details"></pre>
+      </details>
+    </section>
+  </main>
+</body>
+</html>
