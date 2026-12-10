@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { RequestHandler } from 'express';
@@ -8,18 +7,11 @@ import type { PostgresSettingsStore } from './settingsStore.js';
 const sizes = new Set(['1024x1024', '1536x1024', '1024x1536']);
 const qualities = new Set(['auto', 'low', 'medium', 'high']);
 const maxReferenceLength = Math.ceil(4 * 1024 * 1024 / 3) * 4;
-const hash = (value: string) => createHash('sha256').update(value).digest();
 
 // apps/pdfit/docs/api.md#기본-ai-모델
 export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 'resolveMedia'>,
-  token: string | undefined, request: typeof fetch): RequestHandler {
-  const tokenHash = token ? hash('Bearer ' + token) : null;
+  request: typeof fetch): RequestHandler {
   return async (req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    if (!tokenHash || !timingSafeEqual(tokenHash, hash(req.get('authorization') ?? ''))) {
-      res.sendStatus(401);
-      return;
-    }
     const { prompt, size, quality, references } = req.body ?? {};
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 64_000 ||
         !sizes.has(size) || !qualities.has(quality) || !Array.isArray(references) || references.length > 20 ||

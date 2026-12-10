@@ -5,7 +5,7 @@ import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
   createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
-  EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, STUDY_EDUCATION_MODEL_PATH, type TaskScheduler,
+  EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
 } from '@pdfit/pdfit/server';
 import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { createSettingsRouter } from '../routes/settings.js';
@@ -73,8 +73,8 @@ export async function createAccountWorkspace(
   const studyComics = createStudyComicStore(pool);
   const studyEducation = createStudyEducationStore(pool);
   const token = installationOwner ? process.env.PDFIT_COMICAI_API_TOKEN : undefined;
-  const comicText = createComicAiText(settings, token, modelRequest, settings.queues.llm);
-  comicText.router.post('/images', createComicAiImageHandler(settings, token, modelRequest));
+  const comicText = createComicAiText(settings, modelRequest, settings.queues.llm);
+  comicText.router.post('/images', createComicAiImageHandler(settings, modelRequest));
   const resolveChat = async () => {
     const server = await settings.resolveLlm();
     return server?.models.llm && permitted(server.url) ? {
@@ -132,9 +132,8 @@ export async function createAccountWorkspace(
   router.use('/api/settings', createSettingsRouter(
     settings, embedding, installationOwner ? undefined : { permits: permitted, request: modelRequest },
   ));
-  router.use(STUDY_EDUCATION_MODEL_PATH, comicText.router);
   router.use(FREE_DRIVE_PATH, await createPdfitFreeDriveRouter(
     pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, fetch, false, memoryCache,
   ));
-  return { router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache };
+  return { router, comicAiModelRouter: comicText.router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache };
 }

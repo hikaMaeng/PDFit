@@ -3,10 +3,42 @@ import test from 'node:test';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
-import { AiModelQueue } from '@pdfit/pdfit/server';
+import { AiModelQueue, STUDY_EDUCATION_MODEL_PATH } from '@pdfit/pdfit/server';
+import { createComicAiRelayRouter } from '../dist/server/runtime/comicAiRelay.js';
 import { comicAiRequest } from '../dist/server/services/comicAiRequest.js';
 import { createComicAiText } from '../dist/server/services/comicAiText.js';
 import { createComicAiImageHandler } from '../dist/server/services/comicAiImage.js';
+
+async function listenForRelay(t, handler, token = 'comicai-token') {
+  const server = express().use(STUDY_EDUCATION_MODEL_PATH, createComicAiRelayRouter(token, handler));
+  server.use((_req, res) => res.status(401).json({ error: 'AUTH_REQUIRED' }));
+  const listener = server.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  t.after(() => {
+    listener.closeAllConnections();
+    return new Promise(resolve => listener.close(resolve));
+  });
+  return 'http://127.0.0.1:' + listener.address().port;
+}
+
+test('only the two relay POSTs accept a service token before browser authorization', async (t) => {
+  const paths = [];
+  const handle = (req, res) => { paths.push(req.path); res.sendStatus(204); };
+  const base = await listenForRelay(t, handle);
+  const url = base + STUDY_EDUCATION_MODEL_PATH;
+  const call = (address, method = 'POST', token = 'comicai-token') => fetch(address, {
+    method, headers: { Authorization: 'Bearer ' + token },
+  });
+  assert.equal((await call(url + '/chat/completions')).status, 204);
+  assert.equal((await call(url + '/images')).status, 204);
+  assert.equal((await call(url + '/images', 'POST', 'bad')).status, 401);
+  assert.equal((await call(url + '/images', 'GET')).status, 401);
+  assert.deepEqual(await (await call(url + '/other')).json(), { error: 'AUTH_REQUIRED' });
+  assert.deepEqual(await (await call(base + '/api/settings')).json(), { error: 'AUTH_REQUIRED' });
+  const unconfigured = await listenForRelay(t, handle, '');
+  assert.equal((await call(unconfigured + STUDY_EDUCATION_MODEL_PATH + '/images')).status, 401);
+  assert.deepEqual(paths, ['/chat/completions', '/images']);
+});
 
 test('only the configured origin receives authenticated ComicAI requests', async () => {
   const requests = [];
@@ -30,7 +62,7 @@ test('image generation and redraw resolve the selected model and share its reque
   const handler = createComicAiImageHandler({ resolveMedia: async (role) => {
     assert.equal(role, 'image');
     return selected;
-  } }, 'comicai-token', async (url, init) => {
+  } }, async (url, init) => {
     forwarded.push({ route: url.pathname, auth: init.headers.get('authorization'),
       model: typeof init.body === 'string' ? JSON.parse(init.body).model : init.body.get('model'),
       references: typeof init.body === 'string' ? 0 : init.body.getAll('image[]').length });
@@ -40,13 +72,8 @@ test('image generation and redraw resolve the selected model and share its reque
     } }));
     return Response.json({ data: [{ b64_json: 'cG5n' }] });
   });
-  const listener = express().use(express.json()).post('/images', handler).listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  t.after(() => {
-    listener.closeAllConnections();
-    return new Promise((resolve) => listener.close(resolve));
-  });
-  const call = (references, token = 'comicai-token') => fetch(`http://127.0.0.1:${listener.address().port}/images`, {
+  const base = await listenForRelay(t, handler);
+  const call = (references, token = 'comicai-token') => fetch(base + STUDY_EDUCATION_MODEL_PATH + '/images', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
     body: JSON.stringify({ model: 'ignored', prompt: 'Draw a cup', size: '1024x1024', quality: 'auto', references }),
   });
@@ -91,7 +118,7 @@ test('relay uses the saved choice and the LLM role timeout', async (t) => {
   const { router, resolve } = createComicAiText({
     defaultModels: async () => ({ llm: choice, timeoutMinutes: { llm: 9 } }),
     listAiServers: async (_db, id) => id === server.id ? [server] : [],
-  }, 'comicai-token', async (url, init) => {
+  }, async (url, init) => {
     sent.push({ url, init, body: JSON.parse(init.body) });
     return Response.json({ choices: [{ message: { content: 'hello' } }] });
   }, queue);
@@ -104,29 +131,24 @@ test('relay uses the saved choice and the LLM role timeout', async (t) => {
   assert.equal(second.model, 'second');
   assert.deepEqual(Object.keys(second).sort(), ['connectionVersion', 'model', 'modelId', 'serverId']);
 
-  const listener = express().use(express.json()).use(router).listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const url = 'http://127.0.0.1:' + listener.address().port + '/chat/completions';
+  const base = await listenForRelay(t, router);
+  const url = base + STUDY_EDUCATION_MODEL_PATH + '/chat/completions';
   const messages = [{ role: 'system', content: 'instruction' }, { role: 'user', content: 'context' }];
   const call = (selection, token = 'comicai-token', logitBias) => fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
     body: JSON.stringify({ selection, request: { model: 'ignored', messages, logit_bias: logitBias } }),
   });
-  try {
-    assert.equal((await call(first, 'untrusted')).status, 401);
-    assert.equal((await call({ ...first, connectionVersion: 'old' })).status, 409);
-    assert.equal((await call(first, 'comicai-token', { invalid: -90 })).status, 400);
-    assert.equal(sent.length, 0);
-    assert.equal((await call(first)).status, 200);
-    const logitBias = { '36298': -80, '85951': -80 };
-    assert.equal((await call(second, 'comicai-token', logitBias)).status, 200);
-    assert.deepEqual(sent.map(({ body }) => body.model), ['first', 'second']);
-    assert.equal(sent[0].body.logit_bias, undefined);
-    assert.deepEqual(sent[1].body.logit_bias, logitBias);
-    assert.deepEqual(queueRun.mock.calls.map(({ arguments: [options] }) => options.timeoutMs), [540_000, 540_000]);
-    assert.ok(sent.every(({ url, init }) => url === 'http://models.test/v1/chat/completions' &&
-      init.headers.Authorization === 'Bearer upstream' && init.redirect === 'error'));
-  } finally {
-    await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
-  }
+  assert.equal((await call(first, 'untrusted')).status, 401);
+  assert.equal((await call({ ...first, connectionVersion: 'old' })).status, 409);
+  assert.equal((await call(first, 'comicai-token', { invalid: -90 })).status, 400);
+  assert.equal(sent.length, 0);
+  assert.equal((await call(first)).status, 200);
+  const logitBias = { '36298': -80, '85951': -80 };
+  assert.equal((await call(second, 'comicai-token', logitBias)).status, 200);
+  assert.deepEqual(sent.map(({ body }) => body.model), ['first', 'second']);
+  assert.equal(sent[0].body.logit_bias, undefined);
+  assert.deepEqual(sent[1].body.logit_bias, logitBias);
+  assert.deepEqual(queueRun.mock.calls.map(({ arguments: [options] }) => options.timeoutMs), [540_000, 540_000]);
+  assert.ok(sent.every(({ url, init }) => url === 'http://models.test/v1/chat/completions' &&
+    init.headers.Authorization === 'Bearer upstream' && init.redirect === 'error'));
 });

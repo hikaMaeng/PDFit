@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
@@ -7,7 +6,6 @@ import { AI_MODEL_PRIORITY, AiModelQueue, chatCompletionsUrl, type ComicAiTextSe
 import type { PostgresSettingsStore } from './settingsStore.js';
 
 type Settings = Pick<PostgresSettingsStore, 'defaultModels' | 'listAiServers'>;
-const hash = (secret: string) => createHash('sha256').update(secret).digest();
 
 function validLogitBias(value: unknown): boolean {
   return value === undefined || Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
@@ -15,11 +13,10 @@ function validLogitBias(value: unknown): boolean {
       typeof bias === 'number' && Number.isFinite(bias) && bias >= -100 && bias <= 100));
 }
 
-export function createComicAiText(settings: Settings, apiToken: string | undefined, request: typeof fetch,
+export function createComicAiText(settings: Settings, request: typeof fetch,
   queue = new AiModelQueue()) {
   // docs/study-comics.md#기본-llm
   const router = Router();
-  const tokenHash = apiToken ? hash('Bearer ' + apiToken) : null;
   async function resolve(): Promise<ComicAiTextSelection | null> {
     const choice = (await settings.defaultModels()).llm;
     if (!choice) return null;
@@ -29,11 +26,6 @@ export function createComicAiText(settings: Settings, apiToken: string | undefin
   }
 
   router.post('/chat/completions', async (req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    if (!tokenHash || !timingSafeEqual(tokenHash, hash(req.get('authorization') ?? ''))) {
-      res.sendStatus(401);
-      return;
-    }
     const { selection, request: input } = req.body ?? {};
     if (!Number.isSafeInteger(selection?.serverId) || selection.serverId < 1 || typeof selection.modelId !== 'string' ||
         typeof selection.connectionVersion !== 'string' || typeof selection.model !== 'string' ||

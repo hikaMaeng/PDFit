@@ -3,12 +3,13 @@ import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
+import { createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment, STUDY_EDUCATION_MODEL_PATH } from '@pdfit/pdfit/server';
 import { createFreeAuth } from './auth/index.js';
 import { createAccountScopeRegistry } from './accounts/index.js';
 import { accountMaintenance } from './runtime/maintenanceClient.js';
 import { createAccountWorkspace } from './runtime/workspace.js';
 import { createPrivateSourceSync } from './runtime/sourceSync.js';
+import { createComicAiRelayRouter } from './runtime/comicAiRelay.js';
 import { ACCOUNT_DATABASE, AUTH_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './runtime/config.js';
 
 const config = accountRuntimeConfig();
@@ -31,13 +32,29 @@ interface MountedWorkspace {
   used: number;
 }
 const workspaces = new Map<string, Promise<MountedWorkspace>>();
-const inflight = new Map<string, Set<{ response: Response; sessionId: string }>>();
+const inflight = new Map<string, Set<{ response: Response; sessionId: string | null }>>();
 let workspaceMutation: Promise<unknown> = Promise.resolve();
 
-function hardClose(accountId: string, session?: string) {
+function hardClose(accountId: string, session?: string, includeRelay = false) {
   for (const { response, sessionId } of inflight.get(accountId) ?? []) {
-    if (!session || sessionId === session) response.destroy();
+    if (sessionId === null ? includeRelay : !session || sessionId === session) response.destroy();
   }
+}
+
+function trackWorkspaceRequest(accountId: string, mounted: MountedWorkspace, response: Response, sessionId: string | null) {
+  if (response.destroyed) { mounted.readers--; return false; }
+  const streams = inflight.get(accountId) ?? new Set();
+  inflight.set(accountId, streams);
+  const entry = { response, sessionId };
+  streams.add(entry);
+  const release = () => {
+    if (!streams.delete(entry)) return;
+    mounted.readers--;
+    if (!streams.size) inflight.delete(accountId);
+  };
+  response.once('finish', release);
+  response.once('close', release);
+  return true;
 }
 
 async function removeWorkspace(accountId: string) {
@@ -46,7 +63,7 @@ async function removeWorkspace(accountId: string) {
   workspaces.delete(accountId);
   const mounted = await entry.catch(() => null);
   if (!mounted) return;
-  hardClose(accountId);
+  hardClose(accountId, undefined, true);
   try {
     await mounted.workspace.scheduler.stop();
     await mounted.workspace.assembly.closePdfCache();
@@ -143,6 +160,17 @@ const app = createPdfitServer({
       next();
     });
     auth.mount(server);
+    server.use(STUDY_EDUCATION_MODEL_PATH, createComicAiRelayRouter(process.env.PDFIT_COMICAI_API_TOKEN, (req, res, next) => {
+      void (async () => {
+        const owner = await control.query<{ account_id: string }>(
+          "SELECT b.account_id FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state = 'ready'",
+        );
+        if (owner.rows.length !== 1) { res.sendStatus(503); return; }
+        const accountId = owner.rows[0].account_id;
+        const mounted = await workspaceFor(accountId);
+        if (trackWorkspaceRequest(accountId, mounted, res, null)) mounted.workspace.comicAiModelRouter(req, res, next);
+      })().catch(next);
+    }));
     server.use(express.json({ limit: '20mb' }));
     server.use((req, res, next) => {
       if (safeMethod(req.method) && (req.path === '/' || req.path === '/login' || req.path === '/index.html' ||
@@ -177,18 +205,7 @@ const app = createPdfitServer({
           res.status(403).end(); return;
         }
         const mounted = await workspaceFor(session.accountId);
-        if (res.destroyed) { mounted.readers--; return; }
-        const streams = inflight.get(session.accountId) ?? new Set();
-        inflight.set(session.accountId, streams);
-        const entry = { response: res, sessionId: session.sessionId };
-        streams.add(entry);
-        const release = () => {
-          if (!streams.delete(entry)) return;
-          mounted.readers--;
-          if (!streams.size) inflight.delete(session.accountId);
-        };
-        res.once('finish', release);
-        res.once('close', release);
+        if (!trackWorkspaceRequest(session.accountId, mounted, res, session.sessionId)) return;
         if (req.method === 'POST' && /^\/api\/folders\/refresh\/?$/i.test(req.path)) await mounted.refresh();
         if (!res.destroyed) mounted.workspace.router(req, res, next);
       })().catch((error: unknown) => {
