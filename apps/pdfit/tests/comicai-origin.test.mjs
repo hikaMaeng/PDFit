@@ -108,6 +108,28 @@ test('image generation and redraw resolve the selected model and share its reque
   assert.deepEqual(queueRun.mock.calls.map(({ arguments: [options] }) => options.timeoutMs), [60_000, 60_000, 60_000, 60_000]);
 });
 
+test('an image model configured as text-only receives the cast prompt without reference photos', async (t) => {
+  const settings = { resolveMedia: async () => ({
+    server: { id: 1, url: 'http://images.test/v1' }, model: { name: 'text-only' },
+    requestQueue: new AiModelQueue(), timeoutMs: 60_000,
+  }) };
+  const forwarded = [];
+  const handler = createComicAiImageHandler(settings, async (url, init) => {
+    forwarded.push({ route: url.pathname, body: JSON.parse(init.body) });
+    return Response.json({ data: [{ b64_json: 'cG5n' }] });
+  }, new Set(['text-only']));
+  const base = await listenForRelay(t, handler);
+  const response = await fetch(base + STUDY_EDUCATION_MODEL_PATH + '/images', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer comicai-token' },
+    body: JSON.stringify({ prompt: 'Sujin wears a green coat.', size: '1024x1024', quality: 'auto', references: ['cG5n'] }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0].route, '/v1/images/generations');
+  assert.match(forwarded[0].body.prompt, /^Sujin wears a green coat\..*No reference images are attached\./);
+  assert.equal(forwarded[0].body.references, undefined);
+});
+
 test('relay uses the saved choice and the LLM role timeout', async (t) => {
   const server = { id: 1, url: 'http://models.test/v1', connectionVersion: 'v1', headers: { Authorization: 'Bearer upstream' },
     llmCandidates: [{ id: 'a', name: 'first' }, { id: 'b', name: 'second' }] };

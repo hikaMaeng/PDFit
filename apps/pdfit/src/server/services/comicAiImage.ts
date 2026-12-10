@@ -10,7 +10,7 @@ const maxReferenceLength = Math.ceil(4 * 1024 * 1024 / 3) * 4;
 
 // apps/pdfit/docs/api.md#기본-ai-모델
 export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 'resolveMedia'>,
-  request: typeof fetch): RequestHandler {
+  request: typeof fetch, textOnlyModels: ReadonlySet<string> = new Set()): RequestHandler {
   return async (req, res, next) => {
     const { prompt, size, quality, references } = req.body ?? {};
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 64_000 ||
@@ -30,7 +30,8 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
       }
       const { server, model, requestQueue, timeoutMs } = endpoint;
       const url = new URL(server.url);
-      const route = references.length ? 'edits' : 'generations';
+      const omitReferences = references.length > 0 && textOnlyModels.has(model.name);
+      const route = references.length && !omitReferences ? 'edits' : 'generations';
       url.pathname = url.pathname.replace(/\/$/, '') + '/images/' + route;
       const headers = new Headers(endpoint.headers);
       headers.set('Accept', 'application/json');
@@ -48,11 +49,16 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
         }
       } else {
         headers.set('Content-Type', 'application/json');
-        body = JSON.stringify({ model: model.name, prompt, size, quality, output_format: 'png', n: 1 });
+        body = JSON.stringify({
+          model: model.name,
+          prompt: omitReferences ? prompt + ' No reference images are attached. Use the written cast and costume descriptions.' : prompt,
+          size, quality, output_format: 'png', n: 1,
+        });
       }
       await requestQueue.run({ signal: abort.signal, priority: AI_MODEL_PRIORITY.interactive, timeoutMs }, async (signal) => {
         const response = await request(url, { method: 'POST', headers, body, redirect: 'error', signal });
-        console.info('[comicai-image]', JSON.stringify({ serverId: server.id, model: model.name, route, status: response.status }));
+        console.info('[comicai-image]', JSON.stringify({ serverId: server.id, model: model.name, route,
+          omittedReferences: omitReferences ? references.length : 0, status: response.status }));
         res.status(response.status).type('application/json');
         if (!response.body) res.end();
         else await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res, { signal });

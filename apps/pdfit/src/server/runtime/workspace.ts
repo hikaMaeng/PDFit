@@ -74,7 +74,8 @@ export async function createAccountWorkspace(
   const studyEducation = createStudyEducationStore(pool);
   const token = installationOwner ? process.env.PDFIT_COMICAI_API_TOKEN : undefined;
   const comicText = createComicAiText(settings, modelRequest, settings.queues.llm);
-  comicText.router.post('/images', createComicAiImageHandler(settings, modelRequest));
+  const textOnlyImages = new Set(process.env.PDFIT_COMICAI_TEXT_ONLY_IMAGE_MODELS?.split(',').map(name => name.trim()).filter(Boolean));
+  comicText.router.post('/images', createComicAiImageHandler(settings, modelRequest, textOnlyImages));
   const resolveChat = async () => {
     const server = await settings.resolveLlm();
     return server?.models.llm && permitted(server.url) ? {

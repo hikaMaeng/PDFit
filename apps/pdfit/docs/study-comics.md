@@ -26,6 +26,10 @@ PDFit PostgreSQL에서 세트와 에피소드를 관리한다. 목차에서 고�
 
 PDFit은 세트와 편수를 ComicAI의 `POST /v1/episodes/generate`로 보내고, 완료된 에피소드를 세트에 저장한다. ComicAI의 `COMICAI_PDFIT_TEXT_RELAY_URL`에는 PDFit의 `/api/study-education/comicai-model` 주소를 지정한다. ComicAI는 이 주소의 `POST /chat/completions`와 `POST /images`에 서비스 토큰(`COMICAI_PDFIT_RELAY_KEY`)을 보낸다. PDFit은 토큰을 `PDFIT_COMICAI_API_TOKEN`으로 검증하고 설치 관리자 계정의 모델 설정을 사용한다. 교육 설정과 학습 만화 작업 화면을 열려면 브라우저에서 PDFit에 로그인한다. [PDFit 모델 릴레이](../src/server/runtime/comicAiRelay.ts)
 
+### 참조 사진을 받지 않는 이미지 모델
+
+이미지 모델이 텍스트로만 새 그림을 만든다면 Free의 `.env`에 `PDFIT_COMICAI_TEXT_ONLY_IMAGE_MODELS`를 추가하고 모델 이름을 쉼표로 구분해 적는다. 목록에 있는 모델에는 작화와 다시 그리기에서 인물 외형과 장면 설명을 보내고, 사진은 요청에서 뺀다. 세트에 저장한 사진은 보존한다. 목록에 없는 모델에는 참조 사진이 있을 때 이미지 편집 요청을 보낸다.
+
 ## OCR과 발행
 
 세트 선택 창에서 적은 책 전체 요약을 우선한다. 입력란을 비워 두면 저장된 도서 요약을 쓴다. 둘 다 없으면 목차에서 ‘들어가며’, ‘이 책에 대해’, ‘서문’ 같은 절을 찾아 저장된 OCR과 목차를 책 개요로 보낸다. 소개 글의 OCR이 비어 있으면 목차를 사용한다. 선택한 장의 본문 OCR은 별도 필드에 담는다.
