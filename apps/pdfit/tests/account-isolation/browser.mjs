@@ -129,7 +129,6 @@ byId('reconcile-folder').addEventListener('click', () => void run(() =>
   changeProof('/proof/refresh', {}, 'Folder reconciled.')));
 
 byId('sign-out').addEventListener('click', () => void run(async () => {
-  await refreshProof();
   await request('/api/auth/sign-out', { body: {} });
   setAccount(null);
   return 'Signed out.';

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { transaction } from './transaction.js';
 import { assertId, assertPrefix, copyChanges, type SharedChange } from './validation.js';
 
@@ -32,6 +32,37 @@ const JOURNAL_SCHEMA = `
 
 type ChangeRow = { sequence: string; path: string; revision: string | null };
 
+async function lockRoot(client: PoolClient, rootId: string): Promise<string> {
+  await client.query('INSERT INTO shared_folder_roots (root_id) VALUES ($1) ON CONFLICT DO NOTHING', [rootId]);
+  const root = await client.query<{ last_sequence: string }>(
+    'SELECT last_sequence FROM shared_folder_roots WHERE root_id = $1 FOR UPDATE', [rootId]);
+  return root.rows[0].last_sequence;
+}
+
+async function appendChanges(
+  client: PoolClient, rootId: string, operationId: string, sequence: string, batch: readonly SharedChange[],
+): Promise<void> {
+  const hash = createHash('sha256').update(JSON.stringify(batch.map(({ path, revision }) => [path, revision]))).digest('hex');
+  const previous = await client.query<{ payload_hash: string }>(
+    'SELECT payload_hash FROM shared_folder_operations WHERE root_id = $1 AND operation_id = $2',
+    [rootId, operationId]);
+  if (previous.rows[0]) {
+    if (previous.rows[0].payload_hash !== hash) throw new Error('Operation ID reused with a different payload');
+    return;
+  }
+  await client.query(
+    'INSERT INTO shared_folder_operations (root_id, operation_id, payload_hash) VALUES ($1, $2, $3)',
+    [rootId, operationId, hash]);
+  await client.query(
+    `INSERT INTO shared_folder_changes (root_id, sequence, path, revision)
+     SELECT $1, $2::bigint + change.ordinal, change.path, change.revision
+     FROM unnest($3::text[], $4::text[]) WITH ORDINALITY AS change(path, revision, ordinal)`,
+    [rootId, sequence, batch.map((change) => change.path), batch.map((change) => change.revision)]);
+  await client.query(
+    'UPDATE shared_folder_roots SET last_sequence = last_sequence + $2 WHERE root_id = $1',
+    [rootId, batch.length]);
+}
+
 export function createSharedFolderJournal(control: Pool) {
   return {
     async initialize(): Promise<void> {
@@ -46,37 +77,31 @@ export function createSharedFolderJournal(control: Pool) {
       assertId(rootId, 'rootId');
       assertId(operationId, 'operationId');
       const batch = copyChanges(changes);
-      // Order is part of the payload.
-      const hash = createHash('sha256')
-        .update(JSON.stringify(batch.map(({ path, revision }) => [path, revision])))
-        .digest('hex');
-
       await transaction(control, async (client) => {
-        await client.query('INSERT INTO shared_folder_roots (root_id) VALUES ($1) ON CONFLICT DO NOTHING', [rootId]);
-        // Held until commit, so a root's sequences become visible in assignment order with no gaps.
-        const root = await client.query<{ last_sequence: string }>(
-          'SELECT last_sequence FROM shared_folder_roots WHERE root_id = $1 FOR UPDATE', [rootId]);
-        const previous = await client.query<{ payload_hash: string }>(
-          'SELECT payload_hash FROM shared_folder_operations WHERE root_id = $1 AND operation_id = $2',
-          [rootId, operationId]);
-        if (previous.rows[0]) {
-          if (previous.rows[0].payload_hash !== hash) throw new Error('Operation ID reused with a different payload');
-          return;
-        }
-        await client.query(
-          'INSERT INTO shared_folder_operations (root_id, operation_id, payload_hash) VALUES ($1, $2, $3)',
-          [rootId, operationId, hash]);
-        await client.query(
-          `INSERT INTO shared_folder_changes (root_id, sequence, path, revision)
-           SELECT $1, $2::bigint + change.ordinal, change.path, change.revision
-           FROM unnest($3::text[], $4::text[]) WITH ORDINALITY AS change(path, revision, ordinal)`,
-          [rootId, root.rows[0].last_sequence, batch.map((change) => change.path), batch.map((change) => change.revision)]);
-        await client.query(
-          'UPDATE shared_folder_roots SET last_sequence = last_sequence + $2 WHERE root_id = $1',
-          [rootId, batch.length]);
+        const sequence = await lockRoot(client, rootId);
+        await appendChanges(client, rootId, operationId, sequence, batch);
       });
     },
 
+    async reconcile(
+      rootId: string,
+      operationId: string,
+      scan: (previous: Array<{ path: string; revision: string }>) => Promise<readonly SharedChange[]>,
+    ): Promise<void> {
+      assertId(rootId, 'rootId');
+      assertId(operationId, 'operationId');
+      await transaction(control, async (client) => {
+        // Serialize observation, fixture mutations and journal append for this physical root.
+        const sequence = await lockRoot(client, rootId);
+        const current = await client.query<{ path: string; revision: string }>(
+          `SELECT path, revision FROM (
+             SELECT DISTINCT ON (path) path, revision FROM shared_folder_changes
+             WHERE root_id = $1 ORDER BY path, sequence DESC
+           ) AS newest WHERE revision IS NOT NULL`, [rootId]);
+        const changes = copyChanges(await scan(current.rows));
+        if (changes.length) await appendChanges(client, rootId, operationId, sequence, changes);
+      });
+    },
     // The caller must have verified the account's membership for this root and prefix.
     async sync(scope: { pool: Pool; rootId: string; prefix: string }): Promise<void> {
       const { pool, rootId, prefix } = scope;
