@@ -76,10 +76,14 @@ async function sha256(file: string): Promise<string> {
   return hash.digest('hex');
 }
 
-async function inspectTree(target: string, hashFiles: boolean, expectedDevice?: number): Promise<TreeEntry[]> {
+async function inspectTree(target: string, hashFiles: boolean, options: {
+  expectedDevice?: number;
+  settleCopiedTimes?: boolean;
+} = {}): Promise<TreeEntry[]> {
   const entries: TreeEntry[] = [];
-  const device = expectedDevice ?? (await lstat(target)).dev;
-  async function visit(file: string, relative: string): Promise<void> {
+  const device = options.expectedDevice ?? (await lstat(target)).dev;
+  async function visit(file: string, relative: string, settleCopiedTimes = options.settleCopiedTimes): Promise<void> {
+    const start = entries.length;
     const stat = await lstat(file);
     if (stat.dev !== device || stat.isSymbolicLink() || path.relative(await realpath(file), file)) {
       throw new Error('Book-root tree contains a link or mounted subtree: ' + file);
@@ -96,10 +100,18 @@ async function inspectTree(target: string, hashFiles: boolean, expectedDevice?: 
       throw new Error('Book-root tree contains a special file: ' + file);
     }
     const current = await lstat(file);
-    if (current.ino !== stat.ino || current.dev !== stat.dev || current.size !== stat.size ||
-        current.mtimeMs !== stat.mtimeMs || current.ctimeMs !== stat.ctimeMs) {
-      throw new Error('Book-root source changed during verification: ' + file);
+    if (current.ino !== stat.ino || current.dev !== stat.dev || current.size !== stat.size) {
+      throw new Error('Book-root file changed during verification: ' + file);
     }
+    if (current.mtimeMs === stat.mtimeMs && current.ctimeMs === stat.ctimeMs) return;
+    // CIFS may first return cached utimes values and reveal the server's second-precision values on read.
+    if (settleCopiedTimes && current.mtimeMs % 1000 === 0 && current.ctimeMs === current.mtimeMs &&
+        Math.abs(current.mtimeMs - stat.mtimeMs) < 1000) {
+      entries.length = start;
+      await visit(file, relative, false);
+      return;
+    }
+    throw new Error('Book-root timestamps changed during verification: ' + file);
   }
   await visit(target, '');
   return entries;
@@ -142,7 +154,7 @@ async function copyEntries(source: string, destination: string, entries: TreeEnt
       continue;
     }
     if (await getStat(target)) {
-      checkTree(await inspectTree(target, true), [{ ...entry, relative: '' }], 2, target);
+      checkTree(await inspectTree(target, true, { settleCopiedTimes: true }), [{ ...entry, relative: '' }], 2, target);
       continue;
     }
     const staged = await getStat(scratch);
@@ -155,7 +167,7 @@ async function copyEntries(source: string, destination: string, entries: TreeEnt
     await checkedDirectory(path.dirname(scratch));
     await pipeline(createReadStream(original), createWriteStream(scratch, { flags: 'wx', mode: 0o660, flush: true }));
     await utimes(scratch, entry.modifiedMs / 1000, entry.modifiedMs / 1000);
-    checkTree(await inspectTree(scratch, true), [{ ...entry, relative: '' }], 2, scratch);
+    checkTree(await inspectTree(scratch, true, { settleCopiedTimes: true }), [{ ...entry, relative: '' }], 2, scratch);
     await checkedDirectory(path.dirname(target));
     if (await getStat(target)) throw new Error('Book-root copy destination appeared during migration: ' + target);
     await rename(scratch, target);
@@ -163,7 +175,7 @@ async function copyEntries(source: string, destination: string, entries: TreeEnt
   for (const entry of [...entries].reverse()) {
     if (entry.kind === 'directory') await utimes(treePath(destination, entry.relative), entry.modifiedMs / 1000, entry.modifiedMs / 1000);
   }
-  checkTree(await inspectTree(destination, true), entries, 2, destination);
+  checkTree(await inspectTree(destination, true, { settleCopiedTimes: true }), entries, 2, destination);
 }
 
 export async function copyVerifiedBookRootTree(source: string, destination: string): Promise<void> {
@@ -248,7 +260,7 @@ export async function migrateBookRootFiles(options: {
     const ownerTrees: PlannedTree[] = [];
     if (owner) {
       for (const name of unclaimed) {
-        ownerTrees.push({ name, entries: await inspectTree(path.join(root, name), false, rootDevice) });
+        ownerTrees.push({ name, entries: await inspectTree(path.join(root, name), false, { expectedDevice: rootDevice }) });
       }
     }
     const plannedAccounts: BookRootPlan['accounts'] = [];
@@ -280,11 +292,11 @@ export async function migrateBookRootFiles(options: {
         const targetStat = await getStat(target);
         if (Boolean(sourceStat) === Boolean(targetStat)) throw new Error('Ambiguous legacy owner book location: ' + tree.name);
         if (sourceStat) {
-          checkTree(await inspectTree(source, false, rootDevice), tree.entries, 0, source);
+          checkTree(await inspectTree(source, false, { expectedDevice: rootDevice }), tree.entries, 0, source);
           if (await getStat(target)) throw new Error('Book-root rename target appeared during migration: ' + target);
           await rename(source, target);
         }
-        checkTree(await inspectTree(target, false, rootDevice), tree.entries, 0, target);
+        checkTree(await inspectTree(target, false, { expectedDevice: rootDevice }), tree.entries, 0, target);
       }
     }
     for (const tree of account.trees) {
