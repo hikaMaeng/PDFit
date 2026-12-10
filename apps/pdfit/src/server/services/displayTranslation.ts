@@ -21,7 +21,10 @@ function parseTranslationResult(content: string, expectedLength: number): string
 }
 
 /** Translates display-only user labels without changing their persisted identifiers. */
-export async function translateDisplayTexts(server: AiServer, texts: string[], language: DisplayTranslationLanguage, onProgress?: (phase: AiModelProgress) => void): Promise<string[]> {
+export async function translateDisplayTexts(
+  server: AiServer, texts: string[], language: DisplayTranslationLanguage,
+  onProgress?: (phase: AiModelProgress) => void, request: typeof fetch = fetchAiModel,
+): Promise<string[]> {
   const model = server.models.llm;
   if (!model) throw new Error('The selected AI server has no LLM model configured.');
 
@@ -37,7 +40,7 @@ export async function translateDisplayTexts(server: AiServer, texts: string[], l
     ],
   }, {
     headers: server.headers,
-    request: fetchAiModel,
+    request,
     concurrency: server.ocrConcurrency, timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
     priority: AI_MODEL_PRIORITY.background, onProgress,
   });

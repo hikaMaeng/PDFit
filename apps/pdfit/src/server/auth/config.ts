@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { BetterAuthOptions } from 'better-auth';
-import { emailOTP } from 'better-auth/plugins/email-otp';
+import { admin } from 'better-auth/plugins/admin';
 import type { Pool } from 'pg';
 
 export const USER_TABLE = 'pdfit_auth_user';
@@ -8,16 +8,21 @@ export const SESSION_TABLE = 'pdfit_auth_session';
 export const CREDENTIAL_TABLE = 'pdfit_auth_credential';
 export const VERIFICATION_TABLE = 'pdfit_auth_verification';
 export const BUDGET_TABLE = 'pdfit_auth_request_budget';
+export const BOOTSTRAP_TABLE = 'pdfit_auth_bootstrap';
 export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 128;
 
 export interface FreeAuthOptions {
   pool: Pool;
   baseURL: string;
+  trustedOrigins?: string[];
   secret: string;
   provisionAccount: (accountId: string) => Promise<void>;
   isAccountReady: (accountId: string) => Promise<boolean>;
-  sendSignupCode?: (email: string, code: string) => Promise<void>;
+  isRegistrationOpen?: () => Promise<boolean>;
+  beginAccountDeletion?: (accountId: string) => Promise<void>;
+  deleteAccount?: (accountId: string) => Promise<void>;
+  onSessionsRevoked?: (scope: { accountId: string; onlySessionId?: string }) => void | Promise<void>;
 }
 
 export function hmac(secret: string, scope: string, value: string): string {
@@ -31,6 +36,16 @@ export function identityOrigin(value: string): URL {
     throw new Error('PDFit authentication requires an HTTPS origin or a loopback HTTP origin.');
   }
   return url;
+}
+
+export function readEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
+}
+
+export function readPassword(value: unknown, minimum = MIN_PASSWORD_LENGTH): string | null {
+  return typeof value === 'string' && value.length >= minimum && value.length <= MAX_PASSWORD_LENGTH ? value : null;
 }
 
 export function betterAuthConfig(options: FreeAuthOptions, pool = options.pool) {
@@ -48,12 +63,21 @@ export function betterAuthConfig(options: FreeAuthOptions, pool = options.pool) 
     telemetry: { enabled: false },
     emailAndPassword: {
       enabled: true,
-      disableSignUp: true,
-      requireEmailVerification: true,
+      requireEmailVerification: false,
       minPasswordLength: MIN_PASSWORD_LENGTH,
       maxPasswordLength: MAX_PASSWORD_LENGTH,
     },
-    user: { modelName: USER_TABLE },
+    user: {
+      modelName: USER_TABLE,
+      deleteUser: {
+        enabled: Boolean(options.beginAccountDeletion && options.deleteAccount),
+        async beforeDelete(user) {
+          await options.beginAccountDeletion?.(user.id);
+          await options.onSessionsRevoked?.({ accountId: user.id });
+        },
+        async afterDelete(user) { await options.deleteAccount?.(user.id); },
+      },
+    },
     account: { modelName: CREDENTIAL_TABLE },
     verification: { modelName: VERIFICATION_TABLE },
     session: {
@@ -63,22 +87,11 @@ export function betterAuthConfig(options: FreeAuthOptions, pool = options.pool) 
       cookieCache: { enabled: false },
     },
     advanced: {
+      ipAddress: { ipAddressHeaders: [] },
       database: { generateId: 'uuid' },
       useSecureCookies: origin.protocol === 'https:',
       cookiePrefix: 'pdfit',
     },
-    plugins: [
-      emailOTP({
-        expiresIn: 300,
-        allowedAttempts: 5,
-        storeOTP: { hash: (code) => Promise.resolve(hmac(options.secret, 'signup-code', code)) },
-        async sendVerificationOTP({ email, otp, type }) {
-          if (type !== 'sign-in' || !options.sendSignupCode) {
-            throw new Error('PDFit signup code delivery is unavailable.');
-          }
-          await options.sendSignupCode(email, otp);
-        },
-      }),
-    ],
+    plugins: [admin()],
   } satisfies BetterAuthOptions;
 }

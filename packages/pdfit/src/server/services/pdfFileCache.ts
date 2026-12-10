@@ -4,6 +4,7 @@ import { mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { openLocalPdfVersion } from '../pdf-page-edit/localFile.js';
 import type { LibraryVolumeGuard } from './libraryVolume.js';
+import type { LibraryPathCheck } from './types.js';
 
 const MiB = 1024 * 1024;
 const DISK_BOOKS = 20;
@@ -68,7 +69,8 @@ async function readPdf(volume: LibraryVolumeGuard, handle: FileHandle, stat: Big
 
 // See apps/pdfit/docs/api.md#local-pdf-cache. The cache owns only its private directory.
 export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
-  { memoryLimit = 256 * MiB, diskLimit = 8 * 1024 * MiB } = {}) {
+  { memoryLimit = 256 * MiB, diskLimit = 8 * 1024 * MiB, checkSourcePath }:
+  { memoryLimit?: number; diskLimit?: number; checkSourcePath?: LibraryPathCheck } = {}) {
   const entries = new Map<string, Entry>();
   const memory = new Map<Entry, MemoryCopy>();
   const queue = new Map<string, Job>();
@@ -201,7 +203,7 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
     let registered = false;
     try {
       await mkdir(root, { recursive: true, mode: 0o700 });
-      const { handle, stat } = await openLocalPdfVersion(volume, job.source);
+      const { handle, stat } = await openLocalPdfVersion(volume, job.source, undefined, checkSourcePath);
       let digest: string;
       try {
         if (version(stat) !== version(job.stat) || job.cancelled) return;
@@ -212,7 +214,7 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
           }, () => !!job.cancelled);
         } finally { await target.close(); }
       } finally { await handle.close(); }
-      const current = await openLocalPdfVersion(volume, job.source);
+      const current = await openLocalPdfVersion(volume, job.source, undefined, checkSourcePath);
       await current.handle.close();
       if (job.cancelled || version(current.stat) !== version(stat)) return;
       await rename(temporary, file);

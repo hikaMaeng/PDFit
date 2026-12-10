@@ -13,7 +13,7 @@ export interface SourceFileChange {
   revision: string | null;
 }
 
-export async function readPdfSource(root: string): Promise<SourceFileRevision[]> {
+export async function readPdfSource(root: string, contents = true): Promise<SourceFileRevision[]> {
   const resolved = await realpath(root);
   const rootHandle = await stat(resolved, { bigint: true });
   if (!rootHandle.isDirectory()) throw new Error('The shared source is not a directory.');
@@ -38,7 +38,8 @@ export async function readPdfSource(root: string): Promise<SourceFileRevision[]>
           throw new Error('A shared file changed type during the scan.');
         }
         const hash = createHash('sha256');
-        for await (const chunk of createReadStream(file)) hash.update(chunk);
+        if (contents) for await (const chunk of createReadStream(file)) hash.update(chunk);
+        else hash.update([before.size, before.mtimeNs, before.ctimeNs, before.ino].join(':'));
         const after = await lstat(file, { bigint: true });
         if (before.dev !== after.dev || before.ino !== after.ino ||
             before.size !== after.size || before.mtimeNs !== after.mtimeNs) {

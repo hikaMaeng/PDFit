@@ -73,6 +73,14 @@ export function createSharedFolderJournal(control: Pool) {
       });
     },
 
+    async latestSequence(rootId: string): Promise<string> {
+      assertId(rootId, 'rootId');
+      const result = await control.query<{ last_sequence: string }>(
+        'SELECT last_sequence FROM shared_folder_roots WHERE root_id=$1', [rootId],
+      );
+      return result.rows[0]?.last_sequence ?? '0';
+    },
+
     async record(rootId: string, operationId: string, changes: ReadonlyArray<SharedChange>): Promise<void> {
       assertId(rootId, 'rootId');
       assertId(operationId, 'operationId');

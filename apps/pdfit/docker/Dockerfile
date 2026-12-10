@@ -40,7 +40,7 @@ RUN npm install --omit=dev --no-fund --no-audit
 
 COPY dist/ ./dist/
 COPY docker/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+RUN chmod +x /entrypoint.sh && groupadd --gid 10000 pdfit && useradd --uid 10000 --gid pdfit --no-create-home pdfit && usermod -a -G pdfit postgres
 
 ENV SERVER_PORT=15201
 # A hung SMB call holds one libuv thread; keep headroom above the library guard's 12 so local files and covers stay served.
@@ -61,6 +61,6 @@ ENV POSTGRES_PASSWORD=books
 VOLUME ["/app/data"]
 EXPOSE 15201
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:15201/health').then((response) => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
+HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:15201/health').then((response) => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
 
 ENTRYPOINT ["/entrypoint.sh"]

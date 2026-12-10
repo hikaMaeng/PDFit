@@ -1,6 +1,11 @@
-import { PdfitSettingsPage, StudyEducationSettings } from '@pdfit/pdfit/client/service';
+import { PdfitSettingsPage, StudyEducationSettings, usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { accountText, RSC } from '../auth/resource';
+import AccountTab from './settings/AccountTab';
 import AIServersTab from './settings/AIServersTab';
 
 export default function SettingsPage() {
-  return <PdfitSettingsPage aiSettings={<AIServersTab />} educationSettings={<StudyEducationSettings />} />;
+  const { language } = usePdfitI18n();
+  return <PdfitSettingsPage
+    accountSettings={{ label: accountText(language, RSC.ACCOUNT_SETTINGS_TAB), content: <AccountTab /> }}
+    aiSettings={<AIServersTab />} educationSettings={<StudyEducationSettings />} />;
 }

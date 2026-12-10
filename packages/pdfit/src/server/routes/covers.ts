@@ -64,7 +64,10 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     }
     try {
       const filePath = path.resolve(filesystem.getFolderPath(folder), sanitizeName(filename));
-      return (await fs.promises.stat(filePath)).isFile();
+      return (await filesystem.volume.run(async () => {
+        await filesystem.checkLocalPath?.(filePath);
+        return fs.promises.stat(filePath);
+      })).isFile();
     } catch {
       return false;
     }

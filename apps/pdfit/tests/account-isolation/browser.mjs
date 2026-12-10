@@ -102,13 +102,7 @@ async function authenticate(path, values, form) {
 
 onSubmit('sign-in', (values, form) => authenticate('/api/auth/sign-in/email', values, form));
 
-onSubmit('enrollment-start', async (values) => {
-  await request('/api/auth/enroll/start', { body: values });
-  byId('verification-email').value = values.email;
-  return 'Enrollment code requested.';
-});
-
-onSubmit('enrollment-finish', (values, form) => authenticate('/api/auth/enroll/finish', values, form));
+onSubmit('sign-up', (values, form) => authenticate('/api/auth/sign-up/email', values, form));
 
 async function changeProof(path, body, message) {
   await request(path, { body, proofRequest: true });
@@ -129,7 +123,7 @@ byId('reconcile-folder').addEventListener('click', () => void run(() =>
   changeProof('/proof/refresh', {}, 'Folder reconciled.')));
 
 byId('sign-out').addEventListener('click', () => void run(async () => {
-  await request('/api/auth/sign-out', { body: {} });
+  await request('/api/auth/sign-out', { body: {}, proofRequest: true });
   setAccount(null);
   return 'Signed out.';
 }));

@@ -37,7 +37,12 @@ function createUpload(
   return multer({
     storage: multer.diskStorage({
       destination: (req, _file, callback) => {
-        callback(null, filesystem.getFolderPath(getFolderName(req as ReqWithParams)));
+        const directory = filesystem.getFolderPath(getFolderName(req as ReqWithParams));
+        if (!filesystem.checkLocalPath) { callback(null, directory); return; }
+        void filesystem.volume.run(() => filesystem.checkLocalPath!(directory)).then(
+          () => callback(null, directory),
+          (error: Error) => callback(error, directory),
+        );
       },
       filename: (_req, _file, callback) => callback(null, `${UPLOAD_STAGING_PREFIX}${randomUUID()}.part`),
     }),
@@ -391,9 +396,14 @@ export function createFoldersRouter(
         for (const file of files) {
           const filename = uploadedFilename(file);
           await pageEdits?.ready({ folder, filename });
-          const stat = await filesystem.volume.run(() => fs.promises.stat(file.path));
           const destination = filesystem.getFilePath(folder, filename);
-          await filesystem.volume.run(() => fs.promises.rename(file.path, destination));
+          const stat = await filesystem.volume.run(async () => {
+            await filesystem.checkLocalPath?.(file.path);
+            await filesystem.checkLocalPath?.(destination, true);
+            const info = await fs.promises.stat(file.path);
+            await fs.promises.rename(file.path, destination);
+            return info;
+          });
           await pdfCache?.invalidate(destination);
           staged.delete(file.path);
           books.set(filename, { folder, filename, size: stat.size, modified_at: stat.mtime.toISOString() });
@@ -411,7 +421,10 @@ export function createFoldersRouter(
       } catch (error) {
         fail(res, error, 500);
       } finally {
-        await Promise.allSettled([...staged].map((file) => filesystem.volume.run(() => fs.promises.unlink(file))));
+        await Promise.allSettled([...staged].map((file) => filesystem.volume.run(async () => {
+          await filesystem.checkLocalPath?.(file, true);
+          await fs.promises.unlink(file);
+        })));
       }
     },
   );
@@ -488,7 +501,7 @@ export function createFoldersRouter(
     return {
       version: () => pageEdits.version({ folder, filename }),
       save: (revision, input) => editPdfPage(
-        () => readLocalPdf(volume, source, revision), input,
+        () => readLocalPdf(volume, source, revision, filesystem.checkLocalPath), input,
         (bytes, change) => withPaths([{ folder, filename }],
           () => mutateFiles(() => pageEdits.save({ folder, filename }, revision, bytes, change, req.get('host')))),
       ),
@@ -498,6 +511,10 @@ export function createFoldersRouter(
   router.get('/:name/files/:filename', async (req: Request, res: Response) => {
     const folder = req.params.name;
     const filename = sanitizeName(decodeRouteParam(req.params.filename));
+    if (filesystem.checkLocalPath && (!filename || filename === '.' || filename === '..' || filename.includes('\0'))) {
+      res.status(404).json({ error: 'File not found.' });
+      return;
+    }
     try { await pageEdits?.ready({ folder, filename }); }
     catch (error) { fail(res, error, 503); return; }
     const requestedPath = path.resolve(filesystem.getFolderPath(folder), filename);
@@ -512,7 +529,7 @@ export function createFoldersRouter(
             let opened: Awaited<ReturnType<typeof openLocalPdfVersion>>;
             try {
               source = await fileOperations?.readablePath({ folder, filename }) ?? requestedPath;
-              opened = await openLocalPdfVersion(filesystem.volume, source, revision);
+              opened = await openLocalPdfVersion(filesystem.volume, source, revision, filesystem.checkLocalPath);
             } catch (error) {
               if (error instanceof PdfPageEditError && error.code === 'missing' && attempt === 0 && fileOperations) continue;
               if (!read.isCurrent()) continue;
@@ -539,14 +556,20 @@ export function createFoldersRouter(
       try { filePath = await fileOperations.readablePath({ folder, filename }); }
       catch (error) { fail(res, error, 500); return; }
     }
-    if (typeof req.query.pageEditRevision === 'string') {
+    const revision = typeof req.query.pageEditRevision === 'string' ? req.query.pageEditRevision : undefined;
+    if (revision !== undefined || filesystem.checkLocalPath) {
       try {
-        const { handle, stat } = await openLocalPdfVersion(filesystem.volume, filePath, req.query.pageEditRevision);
+        const { handle, stat } = await openLocalPdfVersion(filesystem.volume, filePath, revision, filesystem.checkLocalPath);
         try {
           const size = Number(stat.size);
           const rangeHeader = req.get('Range');
           const range = parsePdfitByteRange(rangeHeader, size);
-          res.type('application/pdf').set({ 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-cache' });
+          if (filesystem.checkLocalPath && req.query.download === '1') {
+            res.attachment(filename).type('application/octet-stream').set('X-Content-Type-Options', 'nosniff');
+          } else {
+            res.type(revision !== undefined || filePath !== requestedPath ? 'application/pdf' : filename);
+          }
+          res.set({ 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-cache' });
           if (rangeHeader && !range) {
             res.set('Content-Range', `bytes */${size}`).status(416).end();
           } else {
@@ -563,8 +586,10 @@ export function createFoldersRouter(
         }
       } catch (error) {
         if (res.headersSent || res.destroyed) return;
-        if (error instanceof PdfPageEditError) res.status(error.code === 'conflict' ? 409 : 404).json({ code: error.code });
-        else fail(res, error, 500);
+        if (error instanceof PdfPageEditError) {
+          if (revision !== undefined) res.status(error.code === 'conflict' ? 409 : 404).json({ code: error.code });
+          else res.status(404).json({ error: 'File not found.' });
+        } else fail(res, error, 500);
       }
       return;
     }

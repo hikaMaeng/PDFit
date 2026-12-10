@@ -37,7 +37,13 @@ function modelIdentity(choice: ModelChoice, endpoint: EmbeddingEndpoint) {
 export class EmbeddingStore {
   private iterativeScan = false;
 
-  constructor(private readonly db: Pool) {}
+  constructor(private readonly db: Pool, private readonly options: { hideUnavailableBooks?: boolean } = {}) {}
+
+  private get availableSource() {
+    return this.options.hideUnavailableBooks ? `AND NOT EXISTS (
+      SELECT 1 FROM books b WHERE (b.folder,b.filename)=(src.folder,src.filename) AND NOT b.available
+    )` : '';
+  }
 
   async ensureSchema(): Promise<void> {
     await this.db.query(embeddingSchema);
@@ -328,7 +334,7 @@ export class EmbeddingStore {
           JOIN embedding_sources s ON s.id = m.source AND s.revision = m.revision
           JOIN embedding_work w ON w.profile = m.profile AND w.source = m.source AND w.revision = m.revision AND w.ready
           JOIN LATERAL (${lookupSource}) src ON true
-          WHERE ($5::text IS NULL OR s.scope = $5) AND EXISTS (SELECT 1 FROM embedding_control WHERE singleton AND generation = $6)
+          WHERE ($5::text IS NULL OR s.scope = $5) ${this.availableSource} AND EXISTS (SELECT 1 FROM embedding_control WHERE singleton AND generation = $6)
         ) SELECT id, scope, folder, filename, page, snippet FROM ranked WHERE occurrence = 1 ORDER BY distance, scope, id LIMIT $7
       `, [JSON.stringify(query.slice(0, dimensions)), cap, JSON.stringify(query), active.profile, scope ?? null, active.generation, limit]);
       // Keep the scope and revision filter inside the ordered scan so pgvector can keep scanning past filtered rows.
@@ -368,7 +374,7 @@ export class EmbeddingStore {
           JOIN embedding_chunks m ON m.profile = w.profile AND m.source = w.source AND m.revision = w.revision
           JOIN ${table} hit ON hit.id = m.id
           JOIN LATERAL (${lookupSource}) src ON true
-          WHERE (src.folder, src.filename) = ($1, $2)
+          WHERE (src.folder, src.filename) = ($1, $2) ${this.availableSource}
             AND EXISTS (SELECT 1 FROM embedding_control WHERE singleton AND generation = $5)
         ) SELECT id, scope, folder, filename, page, snippet
         FROM ranked WHERE occurrence = 1 ORDER BY distance, scope, id LIMIT $6

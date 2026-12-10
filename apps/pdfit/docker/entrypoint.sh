@@ -1,49 +1,57 @@
 #!/bin/bash
 set -euo pipefail
+umask 0007
 
-PG_USER="${POSTGRES_USER:-books}"
-PG_PASS="${POSTGRES_PASSWORD:-books}"
-PG_DB="${PGDATABASE:-books}"
+STORAGE="${PDFIT_ACCOUNT_DATA:-/app/data/pdfit-accounts}"
+MAINTENANCE_SOCKET="${PDFIT_MAINTENANCE_SOCKET:-/run/pdfit-account/maintenance.sock}"
+LEGACY_DB="${PGDATABASE:-books}"
+if [[ ! "$LEGACY_DB" =~ ^[a-z][a-z0-9_]{0,62}$ ]]; then
+  echo '[pdfit] Invalid PostgreSQL legacy database name.' >&2
+  exit 1
+fi
 
-mkdir -p "$PGDATA"
-chown -R postgres:postgres "$PGDATA"
-chmod 700 "$PGDATA"
-
+install -d -o postgres -g postgres -m 0700 "$PGDATA"
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
-  echo "[pg] initdb $PGDATA"
-  su -s /bin/bash postgres -c "initdb -D $PGDATA --auth-host=md5 --auth-local=trust --locale=C.UTF-8"
-  echo "host all all 127.0.0.1/32 md5" >> "$PGDATA/pg_hba.conf"
+  runuser -u postgres -- initdb -D "$PGDATA" --auth-host=scram-sha-256 --auth-local=peer --locale=C.UTF-8
+fi
+# Old Free installations used socket trust. The HTTP process now has its own OS identity.
+sed -i -E 's/^(local[[:space:]]+all[[:space:]]+all[[:space:]]+)trust([[:space:]]*.*)$/\1peer\2/' "$PGDATA/pg_hba.conf"
+runuser -u postgres -- pg_ctl -D "$PGDATA" -l "$PGDATA/pg.log" -o '-h 127.0.0.1' -t 240 start -w
+
+postgres_psql() {
+  runuser -u postgres -- env -u PGHOST -u PGUSER -u PGDATABASE -u PGPASSWORD psql -X -v ON_ERROR_STOP=1 "$@"
+}
+if [ -z "$(postgres_psql -At -d postgres -c "SELECT 1 FROM pg_database WHERE datname='$LEGACY_DB'")" ]; then
+  postgres_psql -d postgres -c "CREATE DATABASE \"$LEGACY_DB\""
 fi
 
-echo "[pg] starting postgres"
-su -s /bin/bash postgres -c "pg_ctl -D $PGDATA -l $PGDATA/pg.log start -w"
+install -d -o postgres -g pdfit -m 2750 "$STORAGE" "$STORAGE/config"
+install -d -o postgres -g pdfit -m 2770 "$STORAGE/assets" "$STORAGE/cache" "$(dirname "$MAINTENANCE_SOCKET")"
+export PDFIT_MAINTENANCE_SOCKET="$MAINTENANCE_SOCKET"
+runuser -u postgres -- env -u PGPASSWORD -u POSTGRES_PASSWORD node /app/dist/server/maintenance-main.js &
+maintenance_pid=$!
+web_pid=
+shutdown() {
+  trap - TERM INT EXIT
+  if [ -n "$web_pid" ]; then kill "$web_pid" 2>/dev/null || true; fi
+  kill "$maintenance_pid" 2>/dev/null || true
+  if [ -n "$web_pid" ]; then wait "$web_pid" 2>/dev/null || true; fi
+  wait "$maintenance_pid" 2>/dev/null || true
+  runuser -u postgres -- pg_ctl -D "$PGDATA" stop -m fast -w || true
+}
+trap 'shutdown; exit 0' TERM INT
+trap shutdown EXIT
 
-su -s /bin/bash postgres -c "
-  unset PGHOST PGPASSWORD PGUSER PGDATABASE PGPORT;
-  psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='$PG_USER'\" | grep -q 1 \\
-    || psql -c \"CREATE USER \\\"$PG_USER\\\" WITH PASSWORD '$PG_PASS';\"
-  psql -tc \"SELECT 1 FROM pg_database WHERE datname='$PG_DB'\" | grep -q 1 \\
-    || psql -c \"CREATE DATABASE \\\"$PG_DB\\\" OWNER \\\"$PG_USER\\\";\"
-  psql -d \"$PG_DB\" -c 'CREATE EXTENSION IF NOT EXISTS vector;'
-  psql -d \"$PG_DB\" -c 'CREATE EXTENSION IF NOT EXISTS textsearch_ko;' || true
-"
-
-su -s /bin/bash postgres -c "
-  psql -d \"$PG_DB\" -c \"CREATE TABLE IF NOT EXISTS ai_servers (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'openai-compat', url TEXT NOT NULL, headers JSONB NOT NULL DEFAULT '{}'::jsonb, created_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT, updated_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT);\"
-  psql -d \"$PG_DB\" -c \"CREATE TABLE IF NOT EXISTS ai_server_models (id BIGSERIAL PRIMARY KEY, server_id BIGINT NOT NULL REFERENCES ai_servers(id) ON DELETE CASCADE, role TEXT NOT NULL, model_name TEXT NOT NULL DEFAULT '', UNIQUE(server_id, role));\"
-  psql -d \"$PG_DB\" -c \"CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '', updated_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT);\"
-  psql -d \"$PG_DB\" -c \"GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO \\\"$PG_USER\\\";\"
-  psql -d \"$PG_DB\" -c \"GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO \\\"$PG_USER\\\";\"
-"
-
-echo "[pg] runtime ready on localhost:5432"
-# No mount backs this directory. The writable layer survives docker restart.
-export PDFIT_PDF_CACHE_ROOT=/var/cache/pdfit/pdf-files
-if ! rm -rf -- /var/cache/pdfit/pdf-files || ! install -d -m 0700 /var/cache/pdfit/pdf-files; then
-  echo '[pdf-cache] Could not initialize cache directory; serving PDFs from the library.' >&2
-  unset PDFIT_PDF_CACHE_ROOT
+for ((attempt=0; attempt<180; attempt++)); do
+  if [ -S "$MAINTENANCE_SOCKET" ] && [ "$(stat -c '%a' "$MAINTENANCE_SOCKET")" = 660 ]; then break; fi
+  kill -0 "$maintenance_pid" 2>/dev/null || { echo '[pdfit] Account maintenance failed to start.' >&2; exit 1; }
+  sleep 1
+done
+if [ ! -S "$MAINTENANCE_SOCKET" ]; then
+  echo '[pdfit] Account maintenance did not become ready.' >&2
+  exit 1
 fi
-# Background task workers allocate and free large image buffers. With glibc's default
-# dynamic thresholds that memory stays in the process heap after the work is done
-# (measured: 367 MB kept vs 117 MB with these fixed thresholds, same throughput).
-exec env MALLOC_MMAP_THRESHOLD_=65536 MALLOC_TRIM_THRESHOLD_=131072 node /app/dist/server/index.js
+
+runuser -u pdfit -- env -u PGPASSWORD -u POSTGRES_PASSWORD MALLOC_MMAP_THRESHOLD_=65536 MALLOC_TRIM_THRESHOLD_=131072 node /app/dist/server/index.js &
+web_pid=$!
+wait -n "$web_pid" "$maintenance_pid"

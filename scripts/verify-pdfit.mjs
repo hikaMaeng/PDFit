@@ -19,10 +19,22 @@ const serviceEntry = manifest['index.html'];
 const viewerEntry = manifest['viewer/index.html'];
 assert(serviceEntry?.file && viewerEntry?.file, 'Integrated manifest is missing service/viewer entries.');
 
-const serviceBundle = readFileSync(path.join(dist, serviceEntry.file), 'utf8');
-const viewerBundle = readFileSync(path.join(dist, viewerEntry.file), 'utf8');
+function includesInEntry(entry, text) {
+  const pending = [entry];
+  const visited = new Set();
+  while (pending.length) {
+    const key = pending.pop();
+    if (visited.has(key)) continue;
+    visited.add(key);
+    const chunk = manifest[key];
+    assert(chunk?.file, `Integrated manifest is missing ${key}.`);
+    if (readFileSync(path.join(dist, chunk.file), 'utf8').includes(text)) return true;
+    pending.push(...(chunk.imports ?? []), ...(chunk.dynamicImports ?? []));
+  }
+  return false;
+}
 assert(serviceEntry.file !== viewerEntry.file, 'The integrated app needs separate service and viewer entries.');
-assert(serviceBundle.includes('/settings'), 'Integrated service bundle is missing the settings route.');
-assert(viewerBundle.includes('PDF Viewer'), 'Integrated viewer bundle is missing viewer entry content.');
+assert(includesInEntry('index.html', '/settings'), 'Integrated service bundle is missing the settings route.');
+assert(includesInEntry('viewer/index.html', 'PDF Viewer'), 'Integrated viewer bundle is missing viewer entry content.');
 
 console.log('verify:pdfit artifact checks passed');

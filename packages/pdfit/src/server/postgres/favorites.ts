@@ -7,7 +7,7 @@ export async function listFavoriteKeys(db: Pool): Promise<Array<{ folder: string
   const result = await db.query(`
       SELECT f.folder, f.filename
       FROM book_favorites f
-      JOIN books b ON b.folder = f.folder AND b.filename = f.filename
+      JOIN books b ON b.folder = f.folder AND b.filename = f.filename AND b.available
       ORDER BY f.created_at DESC, f.folder, f.filename
     `);
   return result.rows.map((row) => ({ folder: String(row.folder), filename: String(row.filename) }));
@@ -18,7 +18,7 @@ export async function listFavoriteBooks(db: Pool): Promise<TaggedBookRecord[]> {
       SELECT b.folder, b.filename, b.size, b.modified_at, b.clip_count, b.clip_count_revision, f.created_at,
         COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.name IS NOT NULL), '{}') AS tags
       FROM book_favorites f
-      JOIN books b ON b.folder = f.folder AND b.filename = f.filename
+      JOIN books b ON b.folder = f.folder AND b.filename = f.filename AND b.available
       LEFT JOIN book_tags bt ON bt.folder = b.folder AND bt.filename = b.filename
       LEFT JOIN tags t ON t.id = bt.tag_id
       GROUP BY b.folder, b.filename, b.size, b.modified_at, f.created_at

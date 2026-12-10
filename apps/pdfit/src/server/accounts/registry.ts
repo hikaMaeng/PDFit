@@ -1,7 +1,8 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
-import { accountDatabasesTable, databaseIdentity } from './identity.js';
+import { accountDatabasesTable, accountMountsTable, databaseIdentity, validateMountGrant } from './identity.js';
+import type { AccountMountGrant } from './identity.js';
 import type { AccountDatabaseConnection } from './database.js';
 
 interface AccountScopeRegistryOptions {
@@ -22,6 +23,29 @@ export interface AccountScope {
   pool: Pool;
   cacheRoot: string;
   assetsRoot: string;
+  booksRoot: string;
+}
+
+export interface AccountScopeLease {
+  scope: AccountScope;
+  release(): void;
+}
+
+interface ActiveScope {
+  pending: Promise<AccountScope>;
+  leases: number;
+  lastUsed: number;
+}
+
+interface MountRow {
+  account_id: string;
+  mount_id: string;
+  prefix: string;
+  writable: boolean;
+}
+
+function mountGrant(row: MountRow): AccountMountGrant {
+  return { accountId: row.account_id, mountId: row.mount_id, prefix: row.prefix, writable: row.writable };
 }
 
 export class AccountScopeUnavailableError extends Error {
@@ -30,7 +54,7 @@ export class AccountScopeUnavailableError extends Error {
   }
 }
 
-async function privateDirectory(root: string, directory: string, kind: 'cache' | 'assets'): Promise<string> {
+async function privateDirectory(root: string, directory: string, kind: 'cache' | 'assets' | 'books'): Promise<string> {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const base = await realpath(root);
   const target = path.join(base, directory + '_' + kind);
@@ -54,14 +78,22 @@ export function createAccountScopeRegistry(options: AccountScopeRegistryOptions)
     throw new Error('Account pool limits must be positive integers');
   }
 
-  const scopes = new Map<string, Promise<AccountScope>>();
+  const scopes = new Map<string, ActiveScope>();
   let closed = false;
+  let activity = 0;
+
+  async function prepareStorage(accountId: string): Promise<Pick<AccountScope, 'cacheRoot' | 'assetsRoot' | 'booksRoot'>> {
+    const { database } = databaseIdentity(accountId, options.secret);
+    const [cacheRoot, assetsRoot, booksRoot] = await Promise.all([
+      privateDirectory(options.cacheRoot, database, 'cache'),
+      privateDirectory(options.assetsRoot, database, 'assets'),
+      privateDirectory(options.assetsRoot, database, 'books'),
+    ]);
+    return { cacheRoot, assetsRoot, booksRoot };
+  }
 
   async function createScope(accountId: string, identity: ReturnType<typeof databaseIdentity>): Promise<AccountScope> {
-    const [cacheRoot, assetsRoot] = await Promise.all([
-      privateDirectory(options.cacheRoot, identity.database, 'cache'),
-      privateDirectory(options.assetsRoot, identity.database, 'assets'),
-    ]);
+    const storage = await prepareStorage(accountId);
     const pool = new Pool({
       ...options.connection,
       user: identity.role,
@@ -79,39 +111,107 @@ export function createAccountScopeRegistry(options: AccountScopeRegistryOptions)
       if (result.rows[0].database !== identity.database || result.rows[0].role !== identity.role) {
         throw new Error('Account database pool does not match its registration');
       }
-      return { accountId, database: identity.database, role: identity.role, pool, cacheRoot, assetsRoot };
+      return { accountId, database: identity.database, role: identity.role, pool, ...storage };
     } catch (error) {
       await pool.end();
       throw error;
     }
   }
 
-  async function get(accountId: string): Promise<AccountScope> {
-    if (closed) throw new AccountScopeUnavailableError('CLOSED');
+  async function isReady(accountId: string): Promise<boolean> {
+    if (closed) return false;
     const identity = databaseIdentity(accountId, options.secret);
     const result = await options.control.query(
       'SELECT 1 FROM ' + accountDatabasesTable + " WHERE account_id = $1 AND database_name = $2 AND runtime_role = $3 AND state = 'ready'",
       [accountId, identity.database, identity.role],
     );
-    if (closed) throw new AccountScopeUnavailableError('CLOSED');
-    if (result.rowCount !== 1) throw new AccountScopeUnavailableError('NOT_READY');
+    return !closed && result.rowCount === 1;
+  }
 
+  async function listReady(): Promise<string[]> {
+    const result = await options.control.query<{ account_id: string }>(
+      'SELECT account_id FROM ' + accountDatabasesTable + " WHERE state = 'ready' ORDER BY account_id",
+    );
+    return result.rows.map(({ account_id }) => account_id);
+  }
+
+  async function listAccountsForMount(mountId = 'local-books'): Promise<AccountMountGrant[]> {
+    validateMountGrant(mountId);
+    const result = await options.control.query<MountRow>(
+      `SELECT m.account_id, m.mount_id, m.prefix, m.writable FROM ${accountMountsTable} m
+       JOIN ${accountDatabasesTable} d USING (account_id)
+       WHERE m.mount_id = $1 AND d.state = 'ready' ORDER BY m.account_id`, [mountId],
+    );
+    return result.rows.map(mountGrant);
+  }
+
+  async function getMount(accountId: string, mountId = 'local-books'): Promise<AccountMountGrant | null> {
+    validateMountGrant(mountId);
+    const result = await options.control.query<MountRow>(
+      `SELECT m.account_id, m.mount_id, m.prefix, m.writable FROM ${accountMountsTable} m
+       JOIN ${accountDatabasesTable} d USING (account_id)
+       WHERE m.mount_id = $1 AND m.account_id = $2 AND d.state = 'ready'`, [mountId, accountId],
+    );
+    return result.rows[0] ? mountGrant(result.rows[0]) : null;
+  }
+
+  function reserve(accountId: string): ActiveScope {
     const cached = scopes.get(accountId);
-    if (cached) return cached;
-    if (scopes.size >= maxAccounts) throw new AccountScopeUnavailableError('CAPACITY');
-    const scope = createScope(accountId, identity).catch((error: unknown) => {
-      scopes.delete(accountId);
-      throw error;
+    if (cached) {
+      cached.leases += 1;
+      return cached;
+    }
+
+    let retire: ActiveScope | undefined;
+    if (scopes.size >= maxAccounts) {
+      const candidate = [...scopes.entries()].filter(([, slot]) => slot.leases === 0)
+        .sort(([, left], [, right]) => left.lastUsed - right.lastUsed)[0];
+      if (!candidate) throw new AccountScopeUnavailableError('CAPACITY');
+      scopes.delete(candidate[0]);
+      retire = candidate[1];
+    }
+
+    const capacity = retire ? retire.pending.then((scope) => scope.pool.end()) : Promise.resolve();
+    const pending = capacity.then(() => createScope(accountId, databaseIdentity(accountId, options.secret)));
+    const active = { pending, leases: 1, lastUsed: ++activity };
+    scopes.set(accountId, active);
+    pending.catch(() => {
+      if (scopes.get(accountId) === active) scopes.delete(accountId);
     });
-    scopes.set(accountId, scope);
-    return scope;
+    return active;
+  }
+
+  async function acquire(accountId: string): Promise<AccountScopeLease> {
+    const ready = await isReady(accountId);
+    if (closed) throw new AccountScopeUnavailableError('CLOSED');
+    if (!ready) throw new AccountScopeUnavailableError('NOT_READY');
+
+    const active = reserve(accountId);
+    const scope = await active.pending;
+    let held = true;
+    return {
+      scope,
+      release() {
+        if (!held) return;
+        held = false;
+        active.leases -= 1;
+        active.lastUsed = ++activity;
+      },
+    };
+  }
+
+  async function get(accountId: string): Promise<AccountScope> {
+    const lease = await acquire(accountId);
+    lease.release();
+    return lease.scope;
   }
 
   async function close(): Promise<void> {
+    if (closed) return;
     closed = true;
-    await Promise.allSettled([...scopes.values()].map(async (pending) => (await pending).pool.end()));
+    await Promise.allSettled([...scopes.values()].map(async ({ pending }) => (await pending).pool.end()));
     scopes.clear();
   }
 
-  return { get, close };
+  return { acquire, close, get, getMount, isReady, listAccountsForMount, listReady, prepareStorage };
 }

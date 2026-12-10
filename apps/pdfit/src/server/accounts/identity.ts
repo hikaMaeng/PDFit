@@ -14,3 +14,17 @@ export function databaseIdentity(accountId: string, secret: string) {
 }
 
 export const accountDatabasesTable = 'public.pdfit_account_databases';
+
+
+export const accountMountsTable = 'public.pdfit_account_mounts';
+
+export interface AccountMountGrant {
+  accountId: string;
+  mountId: string;
+  prefix: string;
+  writable: boolean;
+}
+
+export function validateMountGrant(mountId: string, prefix = ''): void {
+  if (!/^[a-z][a-z0-9_-]{0,62}$/.test(mountId) || prefix !== '') throw new Error('Invalid account mount scope');
+}

@@ -1,0 +1,154 @@
+import { getSession, type FreeSession } from './api';
+import { loginPath } from './path';
+
+const SESSION_CHANGED_KEY = 'pdfit.free.session.changed';
+const ACCOUNT_HEADER = 'X-Pdfit-Account';
+const accountQuery = 'pdfitAccount';
+
+let currentSession: FreeSession | null = null;
+let stopRequests: (() => void) | undefined;
+
+export function activeSession(): FreeSession {
+  if (!currentSession) throw new Error('PDFit account scope is not initialized.');
+  return currentSession;
+}
+
+export function notifySessionChanged(): void {
+  try {
+    window.localStorage.setItem(SESSION_CHANGED_KEY, String(Date.now()) + Math.random());
+  } catch { /* Visible pages also verify the session on focus and periodically. */ }
+}
+
+export function leaveAccount(): void {
+  stopRequests?.();
+  window.location.replace(loginPath());
+}
+
+function scopedApiUrl(input: RequestInfo | URL): URL | null {
+  const raw = typeof input === 'string' || input instanceof URL ? input : input.url;
+  const url = new URL(raw, window.location.origin);
+  return url.origin === window.location.origin && url.pathname.startsWith('/api/')
+      && !url.pathname.startsWith('/api/auth/') ? url : null;
+}
+
+async function scopeWasRejected(response: Response): Promise<boolean> {
+  if (response.status !== 401 && response.status !== 409) return false;
+  const value = await response.clone().json().catch(() => ({})) as { error?: unknown };
+  return value.error === 'AUTH_REQUIRED' || value.error === 'UNAUTHENTICATED' || value.error === 'ACCOUNT_MISMATCH';
+}
+
+export function startAccountScope(session: FreeSession, root: HTMLElement): void {
+  currentSession = session;
+  const abort = new AbortController();
+  const send = window.fetch.bind(window);
+  const NativeEventSource = window.EventSource;
+  const xhrOpen = XMLHttpRequest.prototype.open;
+  const xhrSend = XMLHttpRequest.prototype.send;
+  const xhrScoped = new WeakSet<XMLHttpRequest>();
+  const reads = new Set<XMLHttpRequest>();
+  const events = new Set<EventSource>();
+  let verifyInFlight: Promise<void> | undefined;
+  let checkVersion = 0;
+
+  const verify = () => {
+    if (abort.signal.aborted || verifyInFlight) return;
+    const version = checkVersion;
+    verifyInFlight = getSession().then((checked) => {
+      if (abort.signal.aborted || version !== checkVersion) return;
+      if (checked?.accountId !== session.accountId) leaveAccount();
+      else if (!document.hidden) root.hidden = false;
+    }).catch(() => {
+      // A page returning from the background stays hidden until it can confirm its account.
+    }).finally(() => {
+      verifyInFlight = undefined;
+      if (version !== checkVersion) verify();
+    });
+  };
+  const hideUntilChecked = () => {
+    root.hidden = true;
+    checkVersion += 1;
+    if (!document.hidden) verify();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === SESSION_CHANGED_KEY || event.key === null) hideUntilChecked();
+  };
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) hideUntilChecked();
+  };
+  const onPageHide = (event: PageTransitionEvent) => {
+    if (event.persisted) root.hidden = true;
+  };
+
+  window.addEventListener('storage', onStorage);
+  window.addEventListener('pageshow', onPageShow);
+  window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', hideUntilChecked);
+  const interval = window.setInterval(() => {
+    if (!document.hidden) verify();
+  }, 30_000);
+
+  window.fetch = async (input, init) => {
+    if (!scopedApiUrl(input)) return send(input, init);
+    const request = new Request(input, init);
+    const headers = new Headers(request.headers);
+    headers.set(ACCOUNT_HEADER, session.accountId);
+    const response = await send(request, { headers, signal: AbortSignal.any([abort.signal, request.signal]) });
+    if (await scopeWasRejected(response)) leaveAccount();
+    else if (response.status === 401) verify();
+    return response;
+  };
+
+  XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, input: string | URL, async: boolean = true, username?: string | null, password?: string | null) {
+    const url = scopedApiUrl(input);
+    xhrScoped.delete(this);
+    if (url) url.searchParams.set(accountQuery, session.accountId);
+    xhrOpen.call(this, method, url ?? input, async, username, password);
+    if (url) {
+      xhrScoped.add(this);
+      this.setRequestHeader(ACCOUNT_HEADER, session.accountId);
+    }
+  };
+  XMLHttpRequest.prototype.send = function (body) {
+    if (xhrScoped.has(this)) {
+      if (abort.signal.aborted) {
+        this.abort();
+        return;
+      }
+      reads.add(this);
+      this.addEventListener('loadend', () => {
+        reads.delete(this);
+        if (this.status === 401 || this.status === 409) verify();
+      }, { once: true });
+    }
+    xhrSend.call(this, body);
+  };
+
+  window.EventSource = class extends NativeEventSource {
+    constructor(input: string | URL, init?: EventSourceInit) {
+      const url = scopedApiUrl(input);
+      if (url) url.searchParams.set(accountQuery, session.accountId);
+      super(url ?? input, init);
+      if (url) {
+        events.add(this);
+        this.addEventListener('error', verify);
+      }
+    }
+
+    close(): void {
+      events.delete(this);
+      super.close();
+    }
+  };
+
+  stopRequests = () => {
+    root.hidden = true;
+    abort.abort();
+    for (const read of reads) read.abort();
+    for (const event of events) event.close();
+    window.clearInterval(interval);
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener('pageshow', onPageShow);
+    window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', hideUntilChecked);
+  };
+}

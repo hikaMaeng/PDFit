@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -19,7 +19,6 @@ if (!Number.isSafeInteger(port) || port < 10000 || port > 59999) throw new Error
 const baseURL = 'http://127.0.0.1:' + port;
 const temp = await mkdtemp(path.join(tmpdir(), 'pdfit-account-proof-'));
 const books = path.join(temp, 'books');
-const mail = path.join(temp, 'mail');
 let postgres, authPool, journalPool, registry, server;
 let startup;
 let cleaned = false;
@@ -48,7 +47,6 @@ async function shutdown() {
 
 async function run() {
   await mkdir(books);
-  await mkdir(mail);
   await writeFile(path.join(books, 'initial.pdf'), '%PDF-1.7\n% isolation fixture\n%%EOF\n');
   postgres = await startPostgresFixture();
   const { pool, database, connection, connectAdmin } = postgres;
@@ -73,10 +71,6 @@ async function run() {
     async provisionAccount(accountId) {
       await provisioner.provision(accountId);
       grants.set(accountId, { prefix: '', writable: true });
-    },
-    async sendSignupCode(email, otp) {
-      const key = createHash('sha256').update(email).digest('hex');
-      await writeFile(path.join(mail, key + '.txt'), otp, { mode: 0o600 });
     },
   };
   await migrateFreeAuth(options, pool);
@@ -169,7 +163,7 @@ async function run() {
   });
   server = app.listen(port, '127.0.0.1');
   await once(server, 'listening');
-  console.log(JSON.stringify({ url: baseURL, mailDirectory: mail, sharedDirectory: books, container: postgres.name }));
+  console.log(JSON.stringify({ url: baseURL, sharedDirectory: books, container: postgres.name }));
 }
 
 for (const signal of ['SIGINT', 'SIGTERM', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) {

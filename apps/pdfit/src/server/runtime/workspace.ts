@@ -1,0 +1,138 @@
+import { Router } from 'express';
+import path from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
+import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
+import {
+  createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
+  EmbeddingClient, EmbeddingService, EmbeddingStore, STUDY_EDUCATION_MODEL_PATH, type TaskScheduler,
+} from '@pdfit/pdfit/server';
+import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
+import { createSettingsRouter } from '../routes/settings.js';
+import { fetchAiModel } from '../services/aiModelFetch.js';
+import { aiServerConcurrency, PostgresSettingsStore } from '../services/settingsStore.js';
+import { comicAiRequest } from '../services/comicAiRequest.js';
+import { createComicAiText } from '../services/comicAiText.js';
+import { createComicAiImageHandler } from '../services/comicAiImage.js';
+import type { AccountScope } from '../accounts/index.js';
+
+function parseAiUrl(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function allowedAiOrigins(): Set<string> {
+  const origins = new Set<string>();
+  for (const setting of (process.env.PDFIT_AI_ALLOWED_ORIGINS ?? '').split(',')) {
+    const url = parseAiUrl(setting.trim());
+    if (url && url.pathname === '/' && !url.search && !url.hash) origins.add(url.origin);
+  }
+  return origins;
+}
+
+const routingHeader = /^(?:host|forwarded|x-forwarded-.*|x-original-url|x-rewrite-url|proxy-.*|connection|upgrade|transfer-encoding|content-length)$/i;
+
+export async function createAccountWorkspace(
+  scope: AccountScope,
+  booksRoot: string,
+  booksRootName: string,
+  maximumUpload: number,
+  scheduler: ReturnType<TaskScheduler['forAccount']>,
+  installationOwner: boolean,
+) {
+  const bookmarkRoot = path.join(scope.assetsRoot, 'bookmarks');
+  await mkdir(bookmarkRoot, { recursive: true });
+  const pool = scope.pool;
+  const metadataStore = new PostgresMetadataStore(pool, bookmarkRoot);
+  const settings = new PostgresSettingsStore(pool);
+  const embeddings = new EmbeddingStore(pool, { hideUnavailableBooks: true });
+  const permittedOrigins = allowedAiOrigins();
+  const permitted = (value: string | URL | Request): boolean => {
+    if (installationOwner) return true;
+    const address = typeof value === 'string' ? value : value instanceof URL ? value.href : value.url;
+    const url = parseAiUrl(address);
+    return url !== null && permittedOrigins.has(url.origin);
+  };
+  const modelRequest: typeof fetch = (input, init) => {
+    if (!permitted(input)) return Promise.reject(new Error('This AI origin is not enabled for this account.'));
+    if (installationOwner) return fetchAiModel(input, { ...init, redirect: 'error' });
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    for (const name of [...headers.keys()]) if (routingHeader.test(name)) headers.delete(name);
+    return fetchAiModel(input, { ...init, headers, redirect: 'error' });
+  };
+  const embedding = new EmbeddingService(embeddings, async (choice) => {
+    const endpoint = await settings.embeddingEndpoint(choice);
+    return endpoint && permitted(endpoint.baseUrl) ? endpoint : null;
+  }, installationOwner ? undefined : new EmbeddingClient(modelRequest));
+  const studyComics = createStudyComicStore(pool);
+  const studyEducation = createStudyEducationStore(pool);
+  const token = installationOwner ? process.env.PDFIT_COMICAI_API_TOKEN : undefined;
+  const comicText = createComicAiText(settings, token, modelRequest);
+  comicText.router.post('/images', createComicAiImageHandler(settings, token, modelRequest));
+  const resolveChat = async () => {
+    const servers = await settings.listAiServers();
+    const server = await settings.resolveLlm(servers);
+    return server?.models.llm && permitted(server.url) ? {
+      baseUrl: server.url, model: server.models.llm, headers: server.headers,
+      ocrConcurrency: aiServerConcurrency(servers, server.url), contextTokens: server.botContextTokens,
+      timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
+    } : null;
+  };
+  const resolveSpeech = async () => {
+    const endpoint = await settings.resolveMedia('tts');
+    if (!endpoint || !permitted(endpoint.server.url)) return null;
+    const { server, model, headers } = endpoint;
+    return { baseUrl: server.url, model: model.name, voice: model.voice || DEFAULT_TTS_VOICE, headers,
+      timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes), cacheKey: server.id + ':' + model.id };
+  };
+  const resolveVision = async () => {
+    const endpoint = await settings.resolveMedia('ocr');
+    if (!endpoint || !permitted(endpoint.server.url)) return null;
+    const { server, model, headers } = endpoint;
+    return { baseUrl: server.url, model: model.name, headers,
+      ocrConcurrency: aiServerConcurrency(await settings.listAiServers(), server.url),
+      timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes) };
+  };
+  const suggestBookTags = createTagSuggestionProviderFromEnvironment(installationOwner ? process.env : {}, fetch, {
+    requestAi: modelRequest,
+    useEnvironmentClassifier: async () => !(await settings.defaultModels()).llmExplicit,
+    resolveEnvironmentConcurrency: async (baseUrl) => aiServerConcurrency(await settings.listAiServers(), baseUrl),
+    resolveAiServer: async () => {
+      const model = await resolveChat();
+      return model ? { ...model, reasoningEffort: 'low' } : null;
+    },
+  });
+  const assembly = createPdfitCommonRouterAssembly({
+    metadataStore, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
+    bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
+    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags,
+    backgroundTasks: {
+      scheduler, autoStart: false, thumbnailRoot: path.join(scope.assetsRoot, 'thumbnails'),
+      resolveVisionServer: resolveVision, requestVision: modelRequest, embedding,
+    },
+    pageTranslation: { resolveModel: resolveChat, request: modelRequest },
+    pageSpeech: { resolveModel: resolveChat, resolveSpeech, request: modelRequest },
+    studyComic: {
+      store: studyComics, education: studyEducation, comicAiToken: token,
+      request: installationOwner ? comicAiRequest(process.env.PDFIT_COMICAI_TOKEN_ORIGIN) : modelRequest,
+      resolveComicAiText: comicText.resolve,
+      hasDefaultImage: async () => Boolean(await settings.resolveMedia('image')),
+    },
+    bookBot: { store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest,
+      searchBook: (book, query, progress) => embedding.searchBook(book, query, progress) },
+  });
+  const router = Router();
+  for (const mount of assembly.routers) router.use(mount.path, mount.router);
+  router.use('/api/settings', createSettingsRouter(
+    settings, embedding, installationOwner ? undefined : { permits: permitted, request: modelRequest },
+  ));
+  router.use(STUDY_EDUCATION_MODEL_PATH, comicText.router);
+  router.use(FREE_DRIVE_PATH, await createPdfitFreeDriveRouter(
+    pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, fetch, false,
+  ));
+  return { router, assembly, metadataStore, scheduler, scope, booksRoot };
+}

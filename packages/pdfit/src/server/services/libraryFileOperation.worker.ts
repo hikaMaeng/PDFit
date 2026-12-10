@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { defineTask } from '../tasks/taskProtocol.js';
+import { createLibraryPathCheck } from './filesystem.js';
 import type { LibraryFileOperationResult } from '../../shared/libraryFileOperations.js';
 
 export interface LibraryDiskOperation {
@@ -12,6 +13,7 @@ export interface LibraryDiskOperation {
   staging: string;
   size: number;
   modifiedAt: string;
+  libraryRoot?: string;
 }
 
 const exec = promisify(execFile);
@@ -50,11 +52,26 @@ const sameFile = (left: Stats, right: Stats) => left.ino !== 0 && left.ino === r
 export default defineTask<LibraryDiskOperation, LibraryFileOperationResult>({
   async run(operation) {
     const { source, destination, staging } = operation;
-    let held = await stat(staging);
+    const check = operation.libraryRoot ? createLibraryPathCheck(operation.libraryRoot) : undefined;
+    const lookup = async (file: string) => {
+      await check?.(file, true);
+      return stat(file);
+    };
+    const move = async (from: string, to: string) => {
+      await check?.(from);
+      await check?.(to, true);
+      return moveExclusive(from, to);
+    };
+    const remove = async (file: string) => {
+      await check?.(file);
+      await fs.unlink(file);
+    };
+    let held = await lookup(staging);
     if (!held) {
-      let original = await stat(source);
-      let target = destination && await stat(destination);
+      let original = await lookup(source);
+      let target = destination && await lookup(destination);
       if (destination && path.dirname(source) === path.dirname(destination) && source.toLowerCase() === destination.toLowerCase()) {
+        await check?.(path.dirname(source));
         const names = await fs.readdir(path.dirname(source));
         if (!names.includes(path.basename(source))) original = null;
         if (!names.includes(path.basename(destination))) target = null;
@@ -64,31 +81,31 @@ export default defineTask<LibraryDiskOperation, LibraryFileOperationResult>({
         throw new Error('The PDF is missing at both the original and destination paths.');
       }
       if (!expected(original, operation)) return changed(original);
-      if (target || (destination && !(await stat(path.dirname(destination)))?.isDirectory())) return { status: 'restore' };
-      if (!await moveExclusive(source, staging)) throw new Error('The staging path is already in use.');
-      held = await stat(staging);
+      if (target || (destination && !(await lookup(path.dirname(destination)))?.isDirectory())) return { status: 'restore' };
+      if (!await move(source, staging)) throw new Error('The staging path is already in use.');
+      held = await lookup(staging);
     }
 
     if (!held) throw new Error('The staged PDF is missing.');
     if (!expected(held, operation)) {
-      if (!held.isFile() || !await moveExclusive(staging, source)) throw new Error('The staged file does not match the indexed PDF.');
+      if (!held.isFile() || !await move(staging, source)) throw new Error('The staged file does not match the indexed PDF.');
       return changed(held);
     }
     // On platforms using a link followed by unlink, a process exit may leave both names.
-    const original = await stat(source);
-    if (original && sameFile(original, held)) await fs.unlink(source);
+    const original = await lookup(source);
+    if (original && sameFile(original, held)) await remove(source);
     if (!destination) {
-      await fs.unlink(staging);
+      await remove(staging);
       return { status: 'applied' };
     }
 
-    const target = await stat(destination);
+    const target = await lookup(destination);
     if (target && sameFile(target, held)) {
-      await fs.unlink(staging);
+      await remove(staging);
       return { status: 'applied' };
     }
-    if (!target && (await stat(path.dirname(destination)))?.isDirectory() && await moveExclusive(staging, destination)) return { status: 'applied' };
-    if (await moveExclusive(staging, source)) return { status: 'restore' };
+    if (!target && (await lookup(path.dirname(destination)))?.isDirectory() && await move(staging, destination)) return { status: 'applied' };
+    if (await move(staging, source)) return { status: 'restore' };
     throw new Error('Both the original and destination paths are occupied; the PDF remains staged.');
   },
 });

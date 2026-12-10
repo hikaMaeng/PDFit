@@ -21,13 +21,13 @@ function sameEntry(previous: IndexedDriveEntry | undefined, entry: IndexedDriveE
     (!entry.resourceKey || previous.resourceKey === entry.resourceKey);
 }
 
-export async function createPdfitFreeDriveRouter(pool: Pool, origin: string, send = fetch): Promise<ReturnType<typeof Router>> {
+export async function createPdfitFreeDriveRouter(pool: Pool, origin: string, send = fetch, initializeSchema = true): Promise<ReturnType<typeof Router>> {
   const bridgeOrigin = new URL(origin);
   if (bridgeOrigin.protocol !== 'https:' || bridgeOrigin.origin !== origin) {
     throw new Error('The Free Drive OAuth bridge must be an HTTPS origin.');
   }
   const store = createFreeDriveStore(pool);
-  await store.ensureSchema();
+  if (initializeSchema) await store.ensureSchema();
   const router = Router();
   const tokens = new Map<string, { accessToken: string; expiresAt: number }>();
   const pending = new Map<string, Promise<string>>();

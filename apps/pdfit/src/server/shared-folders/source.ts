@@ -7,6 +7,7 @@ export async function createSharedPdfSource(
   rootId: string,
   path: string,
   journal: ReturnType<typeof createSharedFolderJournal>,
+  contents = true,
 ) {
   const root = await realpath(path);
   const identity = await stat(root, { bigint: true });
@@ -19,7 +20,7 @@ export async function createSharedPdfSource(
         throw new Error('The registered source directory is unavailable.');
       }
       if (mutate) await mutate(root);
-      return diffPdfSource(previous, await readPdfSource(root));
+      return diffPdfSource(previous, await readPdfSource(root, contents));
     });
   }
 

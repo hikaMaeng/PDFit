@@ -24,10 +24,10 @@ export function onPdfitBrowserAccountConfigured(listener: () => void): void {
 
 /** Marks a relative same-origin `/api/` URL with the account so the server can reject a mismatching session. */
 export function accountScopedResourceUrl(path: string): string {
-  if (configuredAccountId === null || !path.startsWith('/api/')) return path;
+  if (configuredAccountId === null || !/^\/(?:api|viewer)\//.test(path)) return path;
   const url = new URL(path, 'http://pdfit.invalid');
   // Dot segments can leave /api/, and an existing marker must not be repeated.
-  if (!url.pathname.startsWith('/api/') || url.searchParams.has('pdfitAccount')) return path;
+  if (!/^\/(?:api|viewer)\//.test(url.pathname) || url.searchParams.has('pdfitAccount')) return path;
   const hashStart = path.indexOf('#');
   const resource = hashStart < 0 ? path : path.slice(0, hashStart);
   const fragment = hashStart < 0 ? '' : path.slice(hashStart);

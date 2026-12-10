@@ -1,5 +1,5 @@
 // see docs/internals.md#reused-viewer-window-contract
-import { accountScopedName } from '../model/browserAccount.js';
+import { accountScopedName, accountScopedResourceUrl } from '../model/browserAccount.js';
 
 export interface OpenViewerRequest {
   folder: string;
@@ -67,7 +67,7 @@ export function viewerUrl({ folder, filename, page, driveFileId, sample }: OpenV
   if (driveFileId) query.set('driveFileId', driveFileId);
   if (sample) query.set('sample', '1');
   const search = query.toString();
-  return search ? `${path}?${search}` : path;
+  return accountScopedResourceUrl(search ? `${path}?${search}` : path);
 }
 
 export function registerViewerWindow(folder: string, filename: string, driveFileId?: string | null, sample?: boolean) {

@@ -29,19 +29,12 @@
         <input id="login-password" name="password" type="password" autocomplete="current-password" required>
         <button type="submit">Sign in</button>
       </form>
-      <form id="enrollment-start" aria-label="Start enrollment">
-        <label for="enrollment-email">Enrollment email</label>
-        <input id="enrollment-email" name="email" type="email" autocomplete="email" required>
-        <button type="submit">Send enrollment code</button>
-      </form>
-      <form id="enrollment-finish" aria-label="Finish enrollment">
-        <label for="verification-email">Verification email</label>
-        <input id="verification-email" name="email" type="email" autocomplete="username" required>
-        <label for="verification-code">Verification code</label>
-        <input id="verification-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required>
-        <label for="enrollment-password">New password</label>
-        <input id="enrollment-password" name="password" type="password" autocomplete="new-password" required>
-        <button type="submit">Finish enrollment</button>
+      <form id="sign-up" aria-label="Create account">
+        <label for="signup-email">Account email</label>
+        <input id="signup-email" name="email" type="email" autocomplete="username" required>
+        <label for="signup-password">New password</label>
+        <input id="signup-password" name="password" type="password" autocomplete="new-password" required>
+        <button type="submit">Create account</button>
       </form>
     </section>
     <section id="proof" aria-labelledby="proof-title" hidden>

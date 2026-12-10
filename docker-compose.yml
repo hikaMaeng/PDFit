@@ -9,6 +9,10 @@ services:
     # 로컬 PDFit 전용: 호스트 서재 볼륨과 표시 이름만 전달합니다.
     environment:
       BOOKS_ROOT: /app/data/books/${PDFIT_BOOKS_SUBPATH:-}
+      PDFIT_STANDALONE_PORT: ${PDFIT_STANDALONE_PORT:-15203}
+      PDFIT_AUTH_ORIGIN: ${PDFIT_AUTH_ORIGIN:-}
+      PDFIT_AI_ALLOWED_ORIGINS: ${PDFIT_AI_ALLOWED_ORIGINS:-}
+      PDFIT_REQUIRE_OWNER_BOOTSTRAP: ${PDFIT_REQUIRE_OWNER_BOOTSTRAP:-0}
       PDFIT_FREE_DRIVE_BRIDGE_ORIGIN: ${PDFIT_FREE_DRIVE_BRIDGE_ORIGIN:-https://pdfitdrive.neurondev.net}
       BOOKS_ROOT_NAME: ${PDFIT_BOOKS_ROOT_NAME:-PDF library}
       BOOKMARKS_ROOT: /app/data/bookmarks
@@ -34,6 +38,7 @@ services:
       - ${PDFIT_BOOKS_SOURCE:-books}:/app/data/books
       - ${PDFIT_BOOKMARKS_PATH:-./apps/pdfit/docker/volumes/data/bookmarks}:/app/data/bookmarks
     restart: unless-stopped
+    stop_grace_period: 180s
     networks:
       - pdfit
       - pdfit-host

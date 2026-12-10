@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { TaskQueue, type TaskSubmitResult } from './taskQueue.js';
 import { DEFAULT_TASK_PRIORITY, DEFAULT_TASK_TIMEOUT_MS, taskIdentity, type TaskEnvelope, type TaskOutcome } from './taskProtocol.js';
 import { TaskWorkerPool, type TaskRunner } from './taskWorkerPool.js';
@@ -78,6 +79,7 @@ export interface TaskSchedulerStatus {
 }
 
 export type TaskSubmitOutcome = TaskSubmitResult | 'running' | 'unknown-type';
+export type TaskSchedulerPort = Pick<TaskScheduler, 'register' | 'start' | 'submit' | 'status'>;
 
 interface TypeState {
   definition: PeriodicTaskDefinition;
@@ -193,6 +195,45 @@ export class TaskScheduler {
     return result;
   }
 
+  forAccount(accountId: string): TaskSchedulerPort & { stop(): Promise<void> } {
+    const prefix = encodeURIComponent(accountId) + '/';
+    const original = <T>(task: TaskEnvelope<T>): TaskEnvelope<T> => ({ ...task, type: task.type.slice(prefix.length) });
+    let stopped = false;
+    return {
+      register: <Payload, Result>(definition: PeriodicTaskDefinition<Payload, Result>) => {
+        if (stopped) throw new Error('This account task scope is closed.');
+        this.register<Payload, Result>({
+          ...definition,
+          type: prefix + definition.type,
+          prepare: definition.prepare ? (task) => definition.prepare!(original(task)) : undefined,
+          onSettled: definition.onSettled ? (task, outcome) => definition.onSettled!(original(task), outcome) : undefined,
+        });
+      },
+      start: () => this.start(),
+      submit: (type, task) => stopped ? 'unknown-type' : this.submit(prefix + type, task),
+      status: () => {
+        const current = this.status();
+        const types = current.types.filter(({ type }) => type.startsWith(prefix))
+          .map((item) => ({ ...item, type: item.type.slice(prefix.length) }));
+        return {
+          ...current, types,
+          pending: types.reduce((total, item) => total + item.pending, 0),
+          active: types.reduce((total, item) => total + item.running, 0),
+        };
+      },
+      stop: async () => {
+        stopped = true;
+        for (const type of this.types.keys()) {
+          if (!type.startsWith(prefix)) continue;
+          this.types.delete(type);
+          this.queue.replaceType(type, []);
+        }
+        await this.planning;
+        while ([...this.running.values()].some(({ type }) => type.startsWith(prefix))) await delay(100);
+      },
+    };
+  }
+
   /** Resolves when nothing is pending, running, cooling down, or being planned. */
   whenIdle(): Promise<void> {
     if (this.isIdle()) return Promise.resolve();
@@ -234,6 +275,7 @@ export class TaskScheduler {
       const started = this.now();
       try {
         const planned = await definition.plan();
+        if (this.types.get(definition.type) !== state) continue;
         // A task still in a worker from the previous plan finishes there; queueing it again would run it twice.
         const envelopes = planned
           .filter((task) => !this.running.has(taskIdentity(definition.type, task.key)))
