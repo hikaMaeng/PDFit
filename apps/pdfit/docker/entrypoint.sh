@@ -28,20 +28,42 @@ fi
 install -d -o postgres -g pdfit -m 2750 "$STORAGE" "$STORAGE/config"
 install -d -o postgres -g pdfit -m 2770 "$STORAGE/accounts" "$(dirname "$MAINTENANCE_SOCKET")"
 export PDFIT_MAINTENANCE_SOCKET="$MAINTENANCE_SOCKET"
-runuser -u postgres -- env -u PGPASSWORD -u POSTGRES_PASSWORD node /app/dist/server/maintenance-main.js &
-maintenance_pid=$!
+if [ -e "$MAINTENANCE_SOCKET" ] || [ -L "$MAINTENANCE_SOCKET" ]; then
+  if [ -L "$MAINTENANCE_SOCKET" ] || [ ! -S "$MAINTENANCE_SOCKET" ]; then
+    echo '[pdfit] Unexpected account maintenance socket path.' >&2
+    exit 1
+  fi
+  rm -- "$MAINTENANCE_SOCKET"
+fi
+maintenance_pid=
+migration_pid=
 web_pid=
 shutdown() {
   trap - TERM INT EXIT
-  if [ -n "$web_pid" ]; then kill "$web_pid" 2>/dev/null || true; fi
-  kill "$maintenance_pid" 2>/dev/null || true
-  if [ -n "$web_pid" ]; then wait "$web_pid" 2>/dev/null || true; fi
-  wait "$maintenance_pid" 2>/dev/null || true
+  for child in "$web_pid" "$maintenance_pid" "$migration_pid"; do
+    if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; fi
+  done
+  for child in "$web_pid" "$maintenance_pid" "$migration_pid"; do
+    if [ -n "$child" ]; then wait "$child" 2>/dev/null || true; fi
+  done
   runuser -u postgres -- pg_ctl -D "$PGDATA" stop -m fast -w || true
 }
 trap 'shutdown; exit 0' TERM INT
 trap shutdown EXIT
 
+if [ "${PDFIT_MIGRATE_BOOK_ROOT:-0}" = 1 ]; then
+  # CIFS can map file ownership to the HTTP UID. Only this short-lived maintenance
+  # process needs to restore mtimes on such a mount, while retaining PostgreSQL peer auth.
+  setpriv --reuid=postgres --regid=pdfit --clear-groups --no-new-privs \
+    --bounding-set=-all,+fowner --inh-caps=-all,+fowner --ambient-caps=-all,+fowner \
+    env -u PGPASSWORD -u POSTGRES_PASSWORD node /app/dist/server/maintenance-main.js book-root-migrate &
+  migration_pid=$!
+  wait "$migration_pid"
+  migration_pid=
+fi
+
+runuser -u postgres -g pdfit -- env -u PGPASSWORD -u POSTGRES_PASSWORD node /app/dist/server/maintenance-main.js &
+maintenance_pid=$!
 for ((attempt=0; attempt<180; attempt++)); do
   if [ -S "$MAINTENANCE_SOCKET" ] && [ "$(stat -c '%a' "$MAINTENANCE_SOCKET")" = 660 ]; then break; fi
   kill -0 "$maintenance_pid" 2>/dev/null || { echo '[pdfit] Account maintenance failed to start.' >&2; exit 1; }

@@ -10,6 +10,7 @@ interface AccountScopeRegistryOptions {
   connection: AccountDatabaseConnection;
   secret: string;
   accountsRoot: string;
+  bookVolumeRoot?: string;
   maxActiveAccounts?: number;
   maxConnectionsPerAccount?: number;
   onPoolError?: (error: Error) => void;
@@ -54,10 +55,10 @@ export class AccountScopeUnavailableError extends Error {
   }
 }
 
-async function privateDirectory(root: string, directory: string): Promise<string> {
+async function privateDirectory(root: string, directory: string, mode = 0o700): Promise<string> {
   const target = path.join(root, directory);
   try {
-    await mkdir(target, { mode: 0o700 });
+    await mkdir(target, { mode });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   }
@@ -85,6 +86,18 @@ export function createAccountScopeRegistry(options: AccountScopeRegistryOptions)
     await mkdir(options.accountsRoot, { recursive: true, mode: 0o700 });
     const root = await realpath(options.accountsRoot);
     const accountRoot = await privateDirectory(root, database);
+    if (options.bookVolumeRoot) {
+      const volume = path.resolve(options.bookVolumeRoot);
+      if (await realpath(volume) !== volume) throw new Error('The configured book root redirects to another path');
+      const storage = await privateDirectory(volume, '.pdfit-data', 0o2770);
+      const accountStorage = await privateDirectory(storage, database, 0o2770);
+      const [cacheRoot, assetsRoot, booksRoot] = await Promise.all([
+        privateDirectory(accountStorage, 'cache', 0o2770),
+        privateDirectory(accountStorage, 'assets', 0o2770),
+        privateDirectory(volume, database, 0o2770),
+      ]);
+      return { accountRoot, cacheRoot, assetsRoot, booksRoot };
+    }
     const [cacheRoot, assetsRoot, booksRoot] = await Promise.all([
       privateDirectory(accountRoot, 'cache'),
       privateDirectory(accountRoot, 'assets'),

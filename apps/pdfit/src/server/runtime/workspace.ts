@@ -38,13 +38,12 @@ const routingHeader = /^(?:host|forwarded|x-forwarded-.*|x-original-url|x-rewrit
 
 export async function createAccountWorkspace(
   scope: AccountScope,
-  booksRoot: string,
   booksRootName: string,
   maximumUpload: number,
   scheduler: ReturnType<TaskScheduler['forAccount']>,
   installationOwner: boolean,
-  onPhysicalSourceChange?: () => void,
 ) {
+  const booksRoot = scope.booksRoot;
   const memoryCache = new WorkspaceMemoryCache();
   const bookmarkRoot = path.join(scope.assetsRoot, 'bookmarks');
   await mkdir(bookmarkRoot, { recursive: true });
@@ -112,7 +111,7 @@ export async function createAccountWorkspace(
   const assembly = createPdfitCommonRouterAssembly({
     metadataStore, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
     bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
-    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache, onPhysicalSourceChange,
+    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache,
     backgroundTasks: {
       scheduler, autoStart: false, thumbnailRoot: path.join(scope.assetsRoot, 'thumbnails'),
       resolveVisionServer: resolveVision, requestVision: modelRequest, embedding,

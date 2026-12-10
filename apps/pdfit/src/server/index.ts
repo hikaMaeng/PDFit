@@ -1,33 +1,31 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
-import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment } from '@pdfit/pdfit/server';
 import { createFreeAuth } from './auth/index.js';
-import { createAccountScopeRegistry, type AccountMountGrant } from './accounts/index.js';
-import { createSharedFolderJournal } from './shared-folders/index.js';
+import { createAccountScopeRegistry } from './accounts/index.js';
 import { accountMaintenance } from './runtime/maintenanceClient.js';
 import { createAccountWorkspace } from './runtime/workspace.js';
-import { createPhysicalSourceSync } from './runtime/sourceSync.js';
-import { ACCOUNT_DATABASE, AUTH_ROLE, JOURNAL_ROLE, LOCAL_MOUNT, accountRuntimeConfig, readRuntimeSecrets } from './runtime/config.js';
+import { createPrivateSourceSync } from './runtime/sourceSync.js';
+import { ACCOUNT_DATABASE, AUTH_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './runtime/config.js';
 
 const config = accountRuntimeConfig();
 const secrets = await readRuntimeSecrets(config.runtimeFile);
 const connection = { host: '127.0.0.1', port: config.pgPort };
 const control = new Pool({ ...connection, database: ACCOUNT_DATABASE, user: AUTH_ROLE, password: secrets.authPassword, max: 8 });
-const journalPool = new Pool({ ...connection, database: ACCOUNT_DATABASE, user: JOURNAL_ROLE, password: secrets.journalPassword, max: 4 });
-for (const pool of [control, journalPool]) pool.on('error', (error) => console.error('[pdfit] database pool', error.message));
+control.on('error', (error) => console.error('[pdfit] database pool', error.message));
 const registry = createAccountScopeRegistry({
-  control, connection, secret: secrets.secret, accountsRoot: config.accountsRoot, maxActiveAccounts: 12,
+  control, connection, secret: secrets.secret, accountsRoot: config.accountsRoot,
+  bookVolumeRoot: config.booksRoot, maxActiveAccounts: 12,
 });
 const schedulerOptions = readPdfitTaskSchedulerEnvironment(process.env);
 const scheduler = createPdfitTaskScheduler(schedulerOptions);
 type Workspace = Awaited<ReturnType<typeof createAccountWorkspace>>;
 interface MountedWorkspace {
   workspace: Workspace;
-  grant: AccountMountGrant | null;
+  refresh: () => Promise<void>;
   release: () => void;
   readers: number;
   used: number;
@@ -79,14 +77,12 @@ const auth = await createFreeAuth(options);
 
 function workspaceFor(accountId: string): Promise<MountedWorkspace> {
   const operation = workspaceMutation.then(async () => {
-    const grant = await registry.getMount(accountId, LOCAL_MOUNT);
     const current = await workspaces.get(accountId);
-    if (current?.grant?.prefix === grant?.prefix && current?.grant?.writable === grant?.writable && current) {
+    if (current) {
       current.used = Date.now();
       current.readers++;
       return current;
     }
-    if (current) await removeWorkspace(accountId);
     if (workspaces.size >= 8) {
       const idle = (await Promise.all([...workspaces.values()])).filter(({ readers }) => readers === 0);
       idle.sort((left, right) => left.used - right.used);
@@ -98,17 +94,15 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
     const pending = (async () => {
       try {
         const owner = await control.query('SELECT 1 FROM pdfit_auth_bootstrap WHERE account_id=$1', [accountId]);
-        let booksRoot = lease.scope.booksRoot;
-        if (grant) {
-          const root = await realpath(config.booksRoot);
-          booksRoot = await realpath(path.join(root, grant.prefix));
-          if (booksRoot !== root && !booksRoot.startsWith(root + path.sep)) throw new Error('Invalid account library root.');
-        } else {
-          await mkdir(booksRoot, { recursive: true });
-        }
-        const workspace = await createAccountWorkspace(lease.scope, booksRoot, config.booksRootName,
-          config.maximumUpload, index, owner.rowCount === 1, grant ? sourceSync.physicalWriteCompleted : undefined);
-        return { workspace, grant, release: lease.release, readers: 1, used: Date.now() };
+        const workspace = await createAccountWorkspace(lease.scope, config.booksRootName,
+          config.maximumUpload, index, owner.rowCount === 1);
+        const refresh = createPrivateSourceSync(workspace);
+        index.register({
+          type: 'private-library-reconcile',
+          script: new URL('./shared-folders/refresh.worker.js', import.meta.url), timeoutMs: 5000,
+          async plan() { await refresh(); return []; },
+        });
+        return { workspace, refresh, release: lease.release, readers: 1, used: Date.now() };
       } catch (error) {
         workspaces.delete(accountId);
         await index.stop();
@@ -123,25 +117,6 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
   return operation;
 }
 
-const sourceSync = createPhysicalSourceSync(config.booksRoot, config.booksRootName,
-  createSharedFolderJournal(journalPool), async () => {
-    const grants = await registry.listAccountsForMount(LOCAL_MOUNT);
-    const accounts: Array<{ workspace: Workspace; grant: AccountMountGrant; release(): void }> = [];
-    for (const grant of grants) {
-      // Inactive accounts replay the journal the next time their workspace is acquired.
-      const active = await workspaces.get(grant.accountId);
-      if (!active || active.grant?.prefix !== grant.prefix) continue;
-      active.readers++;
-      accounts.push({ workspace: active.workspace, grant, release: () => { active.readers--; } });
-    }
-    return accounts;
-  },
-);
-const periodic = new URL('./shared-folders/refresh.worker.js', import.meta.url);
-scheduler.register({
-  type: 'physical-source-reconcile', script: periodic, timeoutMs: 5000,
-  async plan() { await sourceSync.refresh(); return []; },
-});
 scheduler.start();
 
 const browsers = new Map([config.baseURL, ...config.trustedOrigins].map((value) => {
@@ -151,13 +126,6 @@ const browsers = new Map([config.baseURL, ...config.trustedOrigins].map((value) 
 const publicAssets = /^\/(?:assets|viewer\/assets)\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$/;
 const isApi = (pathname: string) => /^\/api(?:\/|$)/i.test(pathname);
 const safeMethod = (method: string) => method === 'GET' || method === 'HEAD';
-function fileWrite(request: Request) {
-  if (safeMethod(request.method)) return false;
-  const pathname = request.path.toLowerCase().replace(/\/$/, '');
-  if (pathname !== '/api/folders' && !pathname.startsWith('/api/folders/')) return false;
-  if (request.method === 'POST' && pathname === '/api/folders/refresh') return false;
-  return request.method !== 'PATCH' || !/^\/api\/folders\/[^/]+\/color$/.test(pathname);
-}
 function statusFor(error: unknown): number {
   if (error && typeof error === 'object' && 'status' in error && error.status === 503) return 503;
   return 500;
@@ -221,24 +189,7 @@ const app = createPdfitServer({
         };
         res.once('finish', release);
         res.once('close', release);
-        if (mounted.grant) {
-          await sourceSync.ensureScanned();
-          await sourceSync.apply(mounted.workspace, mounted.grant);
-          if (/^\/api\/folders\/refresh\/?$/i.test(req.path) && req.method === 'POST') await sourceSync.refresh();
-        }
-        if (mounted.grant && fileWrite(req)) {
-          if (!mounted.grant.writable) { res.status(403).end(); return; }
-          await sourceSync.write((reconcile) => {
-            reconcile(() => res.statusCode < 400);
-            return new Promise<void>((resolve) => {
-              if (res.destroyed) { resolve(); return; }
-              res.once('close', resolve);
-              res.once('finish', resolve);
-              mounted.workspace.router(req, res, next);
-            });
-          });
-          return;
-        }
+        if (req.method === 'POST' && /^\/api\/folders\/refresh\/?$/i.test(req.path)) await mounted.refresh();
         if (!res.destroyed) mounted.workspace.router(req, res, next);
       })().catch((error: unknown) => {
         console.error('[pdfit account]', error instanceof Error ? error.message : 'operation failed');

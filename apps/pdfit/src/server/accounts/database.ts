@@ -18,6 +18,7 @@ interface AccountDatabaseProvisionerOptions {
   initializeAccount?: (pool: Pool, accountId: string) => Promise<void>;
   allowTenantSchemaCreate?: boolean;
   allowTenantTempTables?: boolean;
+  grantLegacyBookRoot?: boolean;
 }
 
 interface DatabaseRegistration {
@@ -62,7 +63,7 @@ async function unlockAccount(client: PoolClient, database: string): Promise<void
 export function createAccountDatabaseProvisioner(options: AccountDatabaseProvisionerOptions) {
   const {
     admin, secret, connectAdmin, controlRole, protectedDatabases = [], initializeAccount,
-    allowTenantSchemaCreate = false, allowTenantTempTables = false,
+    allowTenantSchemaCreate = false, allowTenantTempTables = false, grantLegacyBookRoot = true,
   } = options;
 
   async function initialize(): Promise<void> {
@@ -244,7 +245,7 @@ export function createAccountDatabaseProvisioner(options: AccountDatabaseProvisi
           const privileges = allowTenantTempTables ? 'CONNECT, TEMPORARY' : 'CONNECT';
           await client.query('GRANT ' + privileges + ' ON DATABASE ' + database + ' TO ' + runtime);
           await verifyDatabaseBoundary(client, identity.role, identity.database);
-          if (legacy) {
+          if (legacy && grantLegacyBookRoot) {
             await client.query(
               `INSERT INTO ${accountMountsTable} (account_id, mount_id, prefix, writable) VALUES ($1, 'local-books', '', true)`,
               [accountId],

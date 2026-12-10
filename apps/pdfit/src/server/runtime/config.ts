@@ -21,6 +21,7 @@ export function accountRuntimeConfig(env = process.env) {
     runtimeFile: path.join(state, 'config', 'runtime.json'),
     accountsRoot: path.join(state, 'accounts'),
     booksRoot: path.resolve(env.BOOKS_ROOT),
+    migrateBookRoot: env.PDFIT_MIGRATE_BOOK_ROOT === '1',
     booksRootName: env.BOOKS_ROOT_NAME ?? 'PDF library',
     legacyDatabase: env.PGDATABASE ?? 'books',
     legacyDirectory: path.resolve(env.PDFIT_LEGACY_DATA_ROOT ?? '/app/data'),
