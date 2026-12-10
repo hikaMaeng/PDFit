@@ -26,10 +26,21 @@ export const COMICAI_REFERENCE_LIMIT = 20;
 export const EDUCATION_SET_NAME_LIMIT = 120;
 export const EDUCATION_LANGUAGES = ['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja'] as const;
 
+export type EpisodeDraftPhase = 'preparing' | 'assigning' | 'generating' | 'validating';
+export type EpisodeGenerationIssue = 'provider' | 'invalidDraft' | 'invalidInput' | 'comicAiStorage' |
+  'missingJob' | 'invalidResults' | 'saveFailed';
+export type EpisodeGenerationProgress = {
+  phase: EpisodeDraftPhase | 'saving';
+  completed?: number;
+  active?: { index: number; status: 'generating' | 'validating' }[];
+};
 export type EpisodeGeneration = {
   id: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  requested: number;
   count?: number;
+  progress?: EpisodeGenerationProgress | null;
+  issue?: { code: EpisodeGenerationIssue; index?: number } | null;
 };
 
 export function validSetDraft({ name, settings }: EducationSet): boolean {

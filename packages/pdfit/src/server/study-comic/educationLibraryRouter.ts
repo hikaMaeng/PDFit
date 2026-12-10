@@ -6,6 +6,7 @@ import { EDUCATION_LANGUAGES, emptyEducationSet, parseEducationSetName, validSet
 import { comicAiClient, ComicAiHttpFailure } from './comicAiClient.js';
 import { EducationLibraryError } from './educationLibraryStore.js';
 import { parseEducationSet, parseEpisode } from './educationLibraryValidation.js';
+import { episodeGenerationProgress } from './episodeGenerationProgress.js';
 import type { StudyEducationStore } from './educationStore.js';
 
 async function referencePhoto(buffer: Buffer): Promise<string> {
@@ -19,7 +20,9 @@ async function referencePhoto(buffer: Buffer): Promise<string> {
 
 const idValid = (id: unknown): id is string => typeof id === 'string' && STUDY_ID.test(id);
 const active = (value: EpisodeGeneration) => value.status === 'queued' || value.status === 'running';
-const summary = ({ id, status, count }: EpisodeGeneration): EpisodeGeneration => ({ id, status, ...(count != null && { count: Number(count) }) });
+const summary = ({ id, status, requested, count, progress, issue }: EpisodeGeneration): EpisodeGeneration => ({
+  id, status, requested, ...(count != null && { count }), ...(progress && { progress }), ...(issue && { issue }),
+});
 
 function returnedEpisodes(artifact: unknown): PreparedEpisode[] | undefined {
   const items = (artifact as { episodes?: unknown } | undefined)?.episodes;
@@ -115,9 +118,9 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
     res.status(201).json(await library.create(set));
   }));
   router.get('/sets/:set', handle(async (req, res) => {
+    const job = await library.generation(req.params.set);
     const result = await library.snapshot(req.params.set);
     if (!result) throw new EducationLibraryError('missing');
-    const job = await library.generation(req.params.set);
     res.json({ ...result, generation: job && summary(job) });
   }));
   router.put('/sets/:set', handle(async (req, res) => {
@@ -168,7 +171,7 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
         count, language, library: { set: { ...set, references: [] }, episodes }, pdfitText,
         ...(usedOutlineIds.length > 0 && { usedOutlineIds }),
       }, key));
-      return { id, url, setId, status: 'queued', requested: count };
+      return { id, url, setId, status: 'queued', requested: count, progress: { phase: 'preparing' } };
     });
     res.status(202).json(summary(result));
   }));
@@ -177,15 +180,26 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
     const stored = await library.generation(setId);
     if (!stored || !active(stored)) return stored;
     const { api } = await remote(stored.url, timeout);
+    let job;
     try {
-      const job = await call(() => api.job(stored.id));
+      job = await call(() => api.job(stored.id));
       if (job.kind !== 'episode_drafts') throw new EducationLibraryError('missing');
-      return await library.finishGeneration(setId, stored.id, job.status, returnedEpisodes(job.artifacts.episode_ideas));
     } catch (error) {
       if (error instanceof EducationLibraryError && error.code === 'missing') {
-        return library.finishGeneration(setId, stored.id, 'failed');
+        return library.finishGeneration(stored, { status: 'failed', issue: { code: 'missingJob' } });
       }
       throw error;
+    }
+    const update = { status: job.status, ...episodeGenerationProgress(job, stored) };
+    if (job.status !== 'succeeded') return library.finishGeneration(stored, update);
+    try {
+      return await library.finishGeneration(stored, update, returnedEpisodes(job.artifacts.episode_ideas), timeout === undefined);
+    } catch (error) {
+      if (error instanceof EducationLibraryError) throw error;
+      console.error('[study-education] Unable to save generated episodes', error);
+      return library.finishGeneration(stored, {
+        status: 'failed', progress: { phase: 'saving', completed: update.progress?.completed }, issue: { code: 'saveFailed' },
+      });
     }
   }
 
@@ -201,18 +215,22 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
     if (!idValid(body?.id)) throw new EducationLibraryError('invalid');
     const result = await library.changeGeneration(setId, async stored => {
       if (!stored || stored.id !== body.id) throw new EducationLibraryError('missing');
-      if (action === 'cancel' && !active(stored)) return stored;
+      if (action === 'cancel' && (!active(stored) || stored.progress?.phase === 'saving')) return stored;
       if (action === 'retry' && stored.status !== 'failed' && stored.status !== 'cancelled') throw new EducationLibraryError('busy');
+      if (action === 'retry' && (stored.issue?.code === 'saveFailed' || stored.issue?.code === 'invalidResults')) {
+        return { ...stored, status: 'running', issue: null };
+      }
       const { api } = await remote(stored.url);
       if (action === 'cancel') {
         const job = await call(() => api.cancel(stored.id));
         // A job which won the race with cancellation is imported by the next poll.
-        return { ...stored, status: job.status === 'succeeded' ? 'running' : job.status };
+        const details = episodeGenerationProgress(job, stored);
+        return { ...stored, ...details, status: job.status === 'succeeded' ? 'running' : job.status };
       }
       const key = createHash('sha256').update(stored.id + ':episode_drafts').digest('hex');
       const pdfitText = await textSelection();
       const id = await call(() => api.retry(stored.id, { pdfitText }, key));
-      return { ...stored, id, status: 'queued' };
+      return { ...stored, id, status: 'queued', count: undefined, progress: { phase: 'preparing' }, issue: null };
     });
     res.status(action === 'retry' ? 202 : 200).json(summary(result));
   }));

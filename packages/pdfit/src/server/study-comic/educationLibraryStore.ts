@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { ComicAiSet, EducationSet, EducationSetSnapshot, EpisodeDraft, EpisodeGeneration, PreparedEpisode } from '../../common/protocol/study-comic/education.js';
+import type {
+  ComicAiSet, EducationSet, EducationSetSnapshot, EpisodeDraft, EpisodeGeneration, EpisodeGenerationProgress, PreparedEpisode,
+} from '../../common/protocol/study-comic/education.js';
 import { episodeFitsSet, titleKey } from './educationLibraryValidation.js';
 
-type GenerationRow = EpisodeGeneration & { setId: string; url: string; requested: number };
+type GenerationRow = EpisodeGeneration & { setId: string; url: string };
+type GenerationUpdate = Pick<EpisodeGeneration, 'status' | 'progress' | 'issue'>;
 type Db = Pool | PoolClient;
 export class EducationLibraryError extends Error {
   constructor(readonly code: 'invalid' | 'missing' | 'busy' | 'comicai' | 'comicaiConnection' | 'educationLlm') { super(code); }
@@ -42,15 +45,16 @@ export function createEducationLibraryStore(db: Pool) {
   }
   async function generation(setId: string, connection: Db = db): Promise<GenerationRow | null> {
     const { rows: [row] } = await connection.query<GenerationRow>(`
-      SELECT id, set_id AS "setId", url, requested, imported_count AS count, status
+      SELECT id, set_id AS "setId", url, requested::float8 AS requested, imported_count::float8 AS count, status, progress, issue
       FROM study_episode_generations WHERE set_id=$1`, [setId]);
     return row ?? null;
   }
   async function putGeneration(connection: Db, row: GenerationRow) {
-    await connection.query(`INSERT INTO study_episode_generations (id,set_id,url,requested,status,imported_count)
-      VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (set_id) DO UPDATE SET
-      id=EXCLUDED.id, url=EXCLUDED.url, requested=EXCLUDED.requested, status=EXCLUDED.status, imported_count=EXCLUDED.imported_count`,
-      [row.id, row.setId, row.url, row.requested, row.status, row.count ?? null]);
+    await connection.query(`INSERT INTO study_episode_generations (id,set_id,url,requested,status,imported_count,progress,issue)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (set_id) DO UPDATE SET
+      id=EXCLUDED.id, url=EXCLUDED.url, requested=EXCLUDED.requested, status=EXCLUDED.status, imported_count=EXCLUDED.imported_count,
+      progress=EXCLUDED.progress, issue=EXCLUDED.issue`,
+      [row.id, row.setId, row.url, row.requested, row.status, row.count ?? null, row.progress ?? null, row.issue ?? null]);
     return row;
   }
   return {
@@ -68,6 +72,8 @@ export function createEducationLibraryStore(db: Pool) {
           set_id UUID PRIMARY KEY REFERENCES study_education_sets(id) ON DELETE CASCADE,
           id UUID NOT NULL, url TEXT NOT NULL, requested BIGINT NOT NULL, status TEXT NOT NULL, imported_count BIGINT
         );
+        ALTER TABLE study_episode_generations ADD COLUMN IF NOT EXISTS progress JSONB;
+        ALTER TABLE study_episode_generations ADD COLUMN IF NOT EXISTS issue JSONB;
       `);
     },
     async list(): Promise<ComicAiSet[]> {
@@ -143,21 +149,36 @@ export function createEducationLibraryStore(db: Pool) {
         return putGeneration(connection, next);
       });
     },
-    finishGeneration(setId: string, job: string, status: EpisodeGeneration['status'], drafts?: PreparedEpisode[]) {
+    finishGeneration(observed: GenerationRow, update: GenerationUpdate, drafts?: PreparedEpisode[], reportSaving = false) {
+      const { setId, id } = observed;
       return guard(setId, async (connection, current) => {
         const stored = await generation(setId, connection);
-        if (!stored || stored.id !== job) throw new EducationLibraryError('missing');
+        if (!stored) throw new EducationLibraryError('missing');
+        if (stored.id !== id) return stored;
         if (stored.status !== 'queued' && stored.status !== 'running') return stored;
-        if (status !== 'succeeded') return putGeneration(connection, { ...stored, status });
+        if (update.status !== 'succeeded') {
+          const polling = update.status === 'queued' || update.status === 'running';
+          if (polling && (stored.status !== observed.status || stored.progress?.phase === 'saving' ||
+              JSON.stringify(stored.progress) !== JSON.stringify(observed.progress) ||
+              JSON.stringify(stored.issue) !== JSON.stringify(observed.issue))) return stored;
+          return putGeneration(connection, { ...stored, ...update, progress: update.progress ?? stored.progress });
+        }
+        const progress: EpisodeGenerationProgress = {
+          phase: 'saving',
+          completed: drafts?.length === stored.requested ? stored.requested : update.progress?.completed,
+        };
+        if (reportSaving && stored.progress?.phase !== 'saving') {
+          return putGeneration(connection, { ...stored, status: 'running', progress, issue: null });
+        }
         const titles = new Set(current.episodes.map(episode => titleKey(episode.title)));
-        if (!drafts || drafts.length !== Number(stored.requested) || drafts.some(draft => {
+        if (!drafts || drafts.length !== stored.requested || drafts.some(draft => {
           const key = titleKey(draft.title);
           if (titles.has(key) || !episodeFitsSet(draft, current.set)) return true;
           titles.add(key);
           return false;
-        })) return putGeneration(connection, { ...stored, status: 'failed' });
+        })) return putGeneration(connection, { ...stored, status: 'failed', progress, issue: { code: 'invalidResults' } });
         for (const { id: _remote, ...draft } of drafts) await writeEpisode(connection, setId, draft);
-        return putGeneration(connection, { ...stored, status, count: drafts.length });
+        return putGeneration(connection, { ...stored, status: 'succeeded', count: drafts.length, progress, issue: null });
       });
     },
   };

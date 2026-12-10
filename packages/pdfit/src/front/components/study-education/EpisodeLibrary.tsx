@@ -3,21 +3,17 @@ import {
   Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, FormGroup, List, ListItemButton, ListItemText, Stack, TextField, Typography,
 } from '@mui/material';
-import { EPISODE_TEXT_FIELDS, type EpisodeGeneration } from '../../../common/protocol/study-comic/education.js';
+import { EPISODE_TEXT_FIELDS } from '../../../common/protocol/study-comic/education.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { comicKeys as comic } from '../study-comic/resource.js';
+import { EpisodeGenerationStatus } from './EpisodeGenerationStatus.js';
 import { studyEducationModel as model } from './model.js';
 import { educationKeys as k } from './resource.js';
-
-const generationStatus = {
-  queued: comic.queueWaiting, running: comic.queueRunning, succeeded: comic.queueDone,
-  failed: k.generationFailed, cancelled: comic.queueCancelled,
-} satisfies Record<EpisodeGeneration['status'], string>;
 
 export function EpisodeLibrary() {
   const { t, language } = usePdfitI18n();
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { busy, generating, generation, episodes, episode, readyForEpisodes } = model;
+  const { busy, generating, episodes, episode, readyForEpisodes } = model;
   return <>
     <Stack spacing={1.5}>
       <Typography variant="body2" color="text.secondary">{t(k.episodesHelp)}</Typography>
@@ -32,13 +28,7 @@ export function EpisodeLibrary() {
           disabled={busy || generating || !readyForEpisodes || !model.countIsValid || !model.savedComicAiUrl}>{t(k.generate)}</Button>
         <Button onClick={() => model.openEpisode()} disabled={busy || !readyForEpisodes}>{t(k.addEpisode)}</Button>
       </Stack>
-      {generation && <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
-        <Typography role="status" variant="body2">{t(generationStatus[generation.status])}
-          {generation.count !== undefined && ' · ' + t(k.episodeCount, { count: generation.count })}</Typography>
-        {generating && <Button disabled={busy} onClick={() => model.changeGeneration('cancel')}>{t('cancel')}</Button>}
-        {(generation.status === 'failed' || generation.status === 'cancelled') &&
-          <Button disabled={busy} onClick={() => model.changeGeneration('retry')}>{t(k.retry)}</Button>}
-      </Stack>}
+      <EpisodeGenerationStatus />
       {episodes.length > 0 ? <List dense aria-label={t(k.episodes)} disablePadding>
         {episodes.map(saved => <ListItemButton key={saved.id} disabled={busy} onClick={() => model.openEpisode(saved)}>
           <ListItemText primary={<Box component="span" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1 }}>
@@ -48,7 +38,8 @@ export function EpisodeLibrary() {
             </Typography>}
           </Box>} secondary={saved.premise} secondaryTypographyProps={{ noWrap: true }} />
         </ListItemButton>)}
-      </List> : readyForEpisodes && <Typography variant="body2" role="status">{t(k.noEpisodes)}</Typography>}
+      </List> : readyForEpisodes && !generating && !model.generationAction &&
+        <Typography variant="body2" role="status">{t(k.noEpisodes)}</Typography>}
     </Stack>
     {episode && <EpisodeEditor />}
   </>;

@@ -12,6 +12,7 @@ export type ComicAiJob = {
   stage: ComicAiStage | 'episode_ideas' | null;
   artifacts: Partial<Record<ComicAiStage | 'episode_ideas', unknown>>;
   error: { code: string } | null;
+  episodeProgress?: unknown;
 };
 
 const maxJson = 16 * 1024 * 1024;

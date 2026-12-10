@@ -169,7 +169,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
           assert.deepEqual(body.pdfitText, firstText);
         }
         const newId = randomUUID();
-        jobs.set(newId, { id: newId, kind: 'episode_drafts', status: 'failed', stage: 'episode_ideas', artifacts: {} });
+        jobs.set(newId, { id: newId, kind: 'episode_drafts', status: 'running', stage: 'episode_ideas', artifacts: {} });
         return Response.json({ id: newId }, { status: 202 });
       }
       const match = /^\/service\/v1\/jobs(?:\/([a-z0-9-]+)(.*))?$/.exec(target.pathname);
@@ -285,12 +285,31 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     assert.equal(noDefault.status, 503);
     assert.deepEqual(await noDefault.json(), { code: 'educationLlm' });
     selectedText = firstText;
-    assert.equal((await generate()).status, 202);
+    const submitted = await generate();
+    assert.equal(submitted.status, 202);
+    const queued = await submitted.json();
+    assert.deepEqual(queued, { id: queued.id, status: 'queued', requested: 1, progress: { phase: 'preparing' } });
     const sync = () => fetch(root + setPath + '/generation').then(response => response.json());
+    const job = jobs.get(queued.id);
+    const active = [{ index: 1, status: 'validating' }];
+    job.episodeProgress = { phase: 'validating', requested: 1, completed: 0,
+      active: [...active, { index: 2, status: 'generating' }] };
+    const progress = { phase: 'validating', completed: 0, active };
+    assert.deepEqual((await sync()).progress, progress);
+    delete job.episodeProgress;
+    job.status = 'failed';
+    job.error = { code: 'script', message: 'Raw model diagnostics' };
     const failed = await sync();
-    assert.equal(failed.status, 'failed');
+    assert.deepEqual(failed, { ...queued, status: 'failed', progress, issue: { code: 'invalidDraft' } });
+    assert.deepEqual((await fetch(root + setPath).then(response => response.json())).generation, failed);
     selectedText = laterText;
-    assert.equal((await json(setPath + '/generation/retry', 'POST', { id: failed.id })).status, 202);
+    const retried = await json(setPath + '/generation/retry', 'POST', { id: failed.id });
+    assert.equal(retried.status, 202);
+    const generationRetry = await retried.json();
+    assert.notEqual(generationRetry.id, failed.id);
+    assert.deepEqual(generationRetry.progress, { phase: 'preparing' });
+    assert.equal(generationRetry.issue, undefined);
+    assert.deepEqual(await sync(), { ...generationRetry, status: 'running', progress: { phase: 'saving', completed: 1 } });
     const [finished, concurrent, refreshed] = await Promise.all([sync(), sync(), list()]);
     const done = [finished, concurrent];
     assert.deepEqual(done.map(job => [job.status, job.count]), [['succeeded', 1], ['succeeded', 1]]);
@@ -305,8 +324,17 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     const { outline: _outline, ...edited } = episode;
     assert.equal((await json(episodePath, 'PUT', edited)).status, 200);
     assert.deepEqual((await (await fetch(root + setPath)).json()).episodes[0].outline, outline);
-    assert.equal((await generate()).status, 202);
-    assert.equal((await sync()).status, 'failed');
+    const nextGeneration = await generate();
+    assert.equal(nextGeneration.status, 202);
+    const nextJob = await nextGeneration.json();
+    assert.deepEqual((await sync()).progress, { phase: 'generating' });
+    jobs.get(nextJob.id).episodeProgress = { phase: 'validating', requested: 1, completed: 0, active,
+      issue: { code: 'invalid_draft', index: 1 } };
+    const cancelledGeneration = await json(setPath + '/generation/cancel', 'POST', { id: nextJob.id });
+    assert.equal(cancelledGeneration.status, 200);
+    const stopped = await cancelledGeneration.json();
+    assert.deepEqual(stopped, { ...nextJob, status: 'cancelled', progress, issue: { code: 'invalidDraft', index: 1 } });
+    assert.deepEqual((await fetch(root + setPath).then(response => response.json())).generation, stopped);
     assert.equal((await json(setsPath + '/' + otherSet + '/episodes', 'POST', { ...episode, characterIds: ['a', 'outside'] })).status, 422);
     assert.equal((await json(setPath, 'PUT', { ...localSet, revision: randomUUID() })).status, 409);
     assert.equal((await start(null)).status, 400);

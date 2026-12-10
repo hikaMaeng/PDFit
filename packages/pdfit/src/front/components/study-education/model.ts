@@ -44,6 +44,7 @@ export class StudyEducationModel extends Emitter {
   removing: 'set' | 'episode' | null = null;
   generationCount = '3';
   generation: EpisodeGeneration | undefined;
+  generationAction: 'start' | 'retry' | 'cancel' | null = null;
   #stored: EducationSet | null = null;
   #revision?: string;
   #dirty = false;
@@ -272,16 +273,26 @@ export class StudyEducationModel extends Emitter {
     const count = Number(this.generationCount);
     const input = JSON.stringify([this.savedComicAiUrl, this.selected, count, language]);
     if (this.#generationKey?.input !== input) this.#generationKey = { input, key: createBrowserUuid() };
-    const result = await read<EpisodeGeneration>(this.#setPath() + '/generate',
-      json('POST', { count, language, key: this.#generationKey.key }));
-    this.#generationKey = null;
-    this.generation = result;
+    this.generationAction = 'start';
+    this.emit();
+    try {
+      this.generation = await read<EpisodeGeneration>(this.#setPath() + '/generate',
+        json('POST', { count, language, key: this.#generationKey.key }));
+      this.#generationKey = null;
+    } finally {
+      this.generationAction = null;
+    }
   });
   changeGeneration = (action: 'retry' | 'cancel') => this.#run(async () => {
     if (!this.generation) return;
-    const result = await read<EpisodeGeneration>(this.#setPath() + '/generation/' + action, json('POST', { id: this.generation.id }));
-    if (!isRunning(result)) await this.#refreshEpisodes();
-    this.generation = result;
+    this.generationAction = action;
+    this.emit();
+    try {
+      this.generation = await read<EpisodeGeneration>(this.#setPath() + '/generation/' + action, json('POST', { id: this.generation.id }));
+      if (this.generation.status === 'succeeded') await this.#refreshEpisodes();
+    } finally {
+      this.generationAction = null;
+    }
   });
   pollGeneration = async () => {
     const generation = this.generation;
