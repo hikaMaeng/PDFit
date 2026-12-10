@@ -8,7 +8,7 @@ Free enables Bot from [the viewer entry](../../../apps/pdfit/src/front/viewer-ma
 
 Open **Chat history** or **New chat** while Bot is answering. The original reply continues in the background. It appears in its own chat, with any partial reply visible when you return before it finishes. Drafts and attachments stay with their chats while the viewer is open. Closing and reopening the Bot panel restores the selected chat. Reloading the viewer opens the latest saved chat.
 
-Each chat accepts one pending question at a time. Separate chats can submit questions independently. The configured AI server concurrency determines how many model calls run at once. Chat history shows the first question while it waits for a reply and title. PostgreSQL stores the initial chat with its first successful reply, or earlier if a tool schedules a scan in it.
+Each chat accepts one pending question at a time. Separate chats can submit questions independently. In Free, the default LLM concurrency determines how many model calls run at once. Chat history shows the first question while it waits for a reply and title. PostgreSQL stores the initial chat with its first successful reply, or earlier if a tool schedules a scan in it.
 
 ## Answer context
 

@@ -1,6 +1,6 @@
-import { isEmbeddingModel, type DefaultAiModels, type EmbeddingModel, type LanguageModelCandidate, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
-import { isAiMediaModel, legacyMediaModels, type AiMediaModel, type AiMediaModelRole, type DefaultAiModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
-import { readDefaultAiModels, selectDefaultAiModel, type AiServer } from '../../api/settings';
+import { isEmbeddingModel, type DefaultAiModels, type DefaultAiModelUpdate, type EmbeddingModel, type LanguageModelCandidate } from '@pdfit/pdfit/common/protocol/embedding-search';
+import { isAiMediaModel, isAiModelConcurrency, legacyMediaModels, type AiMediaModel, type AiMediaModelRole, type DefaultAiModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
+import { readDefaultAiModels, updateDefaultAiModel, type AiServer } from '../../api/settings';
 
 class SettingsModel {
   private readonly listeners = new Set<() => void>();
@@ -12,6 +12,7 @@ class SettingsModel {
 
 export class DefaultModelsModel extends SettingsModel {
   defaults: DefaultAiModels | null = null;
+  private readonly concurrencyDrafts: Partial<Record<DefaultAiModelRole, string>> = {};
   pending = false;
   error = false;
 
@@ -23,12 +24,31 @@ export class DefaultModelsModel extends SettingsModel {
     finally { this.pending = false; this.emit(); }
   }
 
-  async select(role: DefaultAiModelRole, choice: ModelChoice | null) {
+  concurrencyValue(role: DefaultAiModelRole) {
+    return this.concurrencyDrafts[role] ?? String(this.defaults?.concurrency[role] ?? '');
+  }
+
+  editConcurrency(role: DefaultAiModelRole, value: string) {
+    this.concurrencyDrafts[role] = value;
+    this.emit();
+  }
+
+  async saveConcurrency(role: DefaultAiModelRole) {
+    const concurrency = Number(this.concurrencyValue(role));
+    if (isAiModelConcurrency(concurrency) && concurrency !== this.defaults?.concurrency[role]) {
+      await this.update({ role, concurrency });
+    }
+  }
+
+  async update(update: DefaultAiModelUpdate) {
     if (this.pending) return;
     this.pending = true;
     this.error = false;
     this.emit();
-    try { this.defaults = await selectDefaultAiModel(role, choice); }
+    try {
+      this.defaults = await updateDefaultAiModel(update);
+      if (update.concurrency !== undefined) delete this.concurrencyDrafts[update.role];
+    }
     catch { this.error = true; }
     finally { this.pending = false; this.emit(); }
   }

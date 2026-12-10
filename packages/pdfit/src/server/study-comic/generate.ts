@@ -49,7 +49,7 @@ export async function requestComicJson<T>(request: typeof fetch, endpoint: BookB
         ...(jsonGrammar ? { response_format: { type: 'json_schema', json_schema: {
           name: 'comic_object', schema: { type: 'object', additionalProperties: true },
         } } } : {}),
-      }, { headers: endpoint.headers, timeoutMs: endpoint.timeoutMs, concurrency: endpoint.ocrConcurrency,
+      }, { headers: endpoint.headers, timeoutMs: endpoint.timeoutMs, requestQueue: endpoint.requestQueue, concurrency: endpoint.ocrConcurrency,
         priority: AI_MODEL_PRIORITY.interactive, request });
       // Some editors append their notes after a correctly fenced JSON object.
       const trimmed = content.trim();

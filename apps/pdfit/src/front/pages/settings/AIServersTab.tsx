@@ -119,7 +119,6 @@ interface ServerDialogProps {
 function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
   const { t } = usePdfitI18n();
   const [form, setForm] = useState<AiServerInput>(EMPTY_INPUT);
-  const [ocrConcurrency, setOcrConcurrency] = useState('1');
   const [requestTimeout, setRequestTimeout] = useState(String(AI_MODEL_DEFAULT_TIMEOUT_MINUTES));
   const [botContext, setBotContext] = useState('');
   const [saving, setSaving] = useState(false);
@@ -145,7 +144,6 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
             headers: {},
           },
     );
-    setOcrConcurrency(String(initial?.ocrConcurrency ?? 1));
     setRequestTimeout(String(initial?.requestTimeoutMinutes ?? AI_MODEL_DEFAULT_TIMEOUT_MINUTES));
     setBotContext(initial?.botContextTokens == null ? '' : String(initial.botContextTokens));
     candidates.reset(initial);
@@ -171,7 +169,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
     try {
       await onSave({
         ...form, llmCandidates: candidates.llm, embeddingCandidates: candidates.embedding, mediaCandidates: candidates.media,
-        ocrConcurrency: limit, requestTimeoutMinutes, botContextTokens: contextTokens,
+        requestTimeoutMinutes, botContextTokens: contextTokens,
       }, initial?.id);
       onClose();
     } catch (caught) {
@@ -183,8 +181,6 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
     }
   }
 
-  const limit = Number(ocrConcurrency);
-  const validLimit = Number.isInteger(limit) && limit >= 1 && limit <= 2_147_483_647;
   const requestTimeoutMinutes = Number(requestTimeout);
   const validRequestTimeout = isAiModelTimeoutMinutes(requestTimeoutMinutes);
   const contextTokens = botContext.trim() ? Number(botContext) : null;
@@ -226,16 +222,6 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
           <Divider />
 
           <TextField
-            label={t(settingsKeys.ocrConcurrency)}
-            type="number"
-            value={ocrConcurrency}
-            onChange={(event) => setOcrConcurrency(event.target.value)}
-            inputProps={{ min: 1, max: 2_147_483_647, step: 1 }}
-            error={!validLimit}
-            fullWidth
-            size="small"
-          />
-          <TextField
             label={t(settingsKeys.requestTimeoutMinutes)}
             type="number"
             value={requestTimeout}
@@ -269,7 +255,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
         <Button onClick={onClose} disabled={saving}>
           {t('cancel')}
         </Button>
-        <Button onClick={() => void handleSave()} variant="contained" disabled={saving || !validLimit || !validRequestTimeout || !validContext || !candidatesValid}>
+        <Button onClick={() => void handleSave()} variant="contained" disabled={saving || !validRequestTimeout || !validContext || !candidatesValid}>
           {saving ? t('saving') : t('save')}
         </Button>
       </DialogActions>

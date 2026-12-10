@@ -135,7 +135,7 @@ The shared tags router in [`src/server/routes/tags.ts`](../src/server/routes/tag
 
 `POST /api/tags/book/:folder/:filename/auto` derives the book title from the PDF filename, selects one bookstore category plus up to five subject tags (4 to 6 with an AI server; one category from the rule-based classifiers), persists only new normalized tags, and returns `title`, `suggestedTags` (category first), `addedTags` and `removedTags` (old controlled categories). A configured OpenAI-compatible endpoint supplies the tags; its first tag must come from the shared bookstore taxonomy, and subject tags reuse matching library tag names. Without one, the shared zero-configuration category classifier is used so local and hosted Docker runtimes remain functional.
 
-`POST /api/tags/folder/:folder/auto` accepts 1-500 `{ filename, driveFileId? }` book references, classifies them with concurrency limited to three, and persists all successful tag relations through one metadata batch when the storage adapter supports it. The response includes processed/failed counts, the total number of added tags, per-book results (`assignedTag` is the category, `assignedTags` every applied tag, category first), and per-book classifier errors.
+`POST /api/tags/folder/:folder/auto` accepts 1-500 `{ filename, driveFileId? }` book references, classifies them concurrently (using the default LLM limit in Free), and persists all successful tag relations through one metadata batch when the storage adapter supports it. The response includes processed/failed counts, the total number of added tags, per-book results (`assignedTag` is the category, `assignedTags` every applied tag, category first), and per-book classifier errors.
 
 ## Title search endpoint
 
@@ -288,7 +288,7 @@ The shared [AI completion transport](../src/server/services/aiModelRequest.ts#st
 
 The [completion transport](../src/server/services/aiModelRequest.ts#completionBody) rejects requests that set an [output token limit](../src/server/services/llm-output-token-parameters.json) before contacting the model. The [source check](../scripts/check-llm-request-parameters.mjs) applies the same list in the official builds and `verify:repo`. The transport reads the complete answer and reasoning stream without a cumulative character limit.
 
-Every model call goes through the [completion queue](../src/server/services/aiModelRequest.ts#streamAiCompletion). Each upstream endpoint shares one pool across its models and features, sized by **Concurrent AI requests** in Free Settings. The legacy Settings field remains `ocrConcurrency`. When multiple Settings entries share an endpoint, the smallest configured limit applies. An environment-only endpoint defaults to one worker. Bot and automatic tagging have highest priority, explicit page OCR follows, and scans, clip OCR, and passive display translation use background priority. Equal-priority requests start in enqueue order. Each worker holds its slot through the end of the model response.
+Free gives each account's default LLM, OCR, embedding, TTS, and image role its own [request queue](../src/server/services/aiModelQueue.ts#AiModelQueue). Roles use their own limits even when the URL and model match. Book Bot and tagging take precedence over background LLM work. Explicit page OCR takes precedence over scans. Equal-priority requests start in enqueue order. A request holds its slot until its response body settles. [Default AI model settings](../../../apps/pdfit/docs/api.md#기본-ai-모델)
 
 The [model deadline](../src/server/services/aiModelRequest.ts#streamAiCompletion) starts when a worker takes the request and covers response headers and the full body. Free passes the selected server's `requestTimeoutMinutes` to OCR, Bot, display translation, and model-based tagging. Calls without a configured deadline get 20 minutes. A Bot turn shares the deadline across its upstream model calls and counts only execution time. The [Free transport](../../../apps/pdfit/src/server/services/aiModelFetch.ts#fetchAiModel) uses the request's abort signal for both headers and body.
 
@@ -333,7 +333,7 @@ Mounted with the thumbnail routes (`backgroundTasks`). Text is read in two steps
    rendering exists). Without a vision server an untrusted layer's text is returned
    as `text-layer`. The model comes from `backgroundTasks.resolveVisionServer()`,
    called on every use. Free reads the default OCR candidate, headers, timeout,
-   and endpoint concurrency from AI settings.
+   and the OCR role’s request queue from AI settings.
 
 `GET /api/ocr/page?folder=…&filename=…&pageIndex=…` reads the saved result for
 the current file stamp from the local OCR cache or the PostgreSQL row used by scan status.

@@ -4,6 +4,8 @@ export const AI_MODEL_PROGRESS_MEDIA_TYPE = 'application/vnd.pdfit.ai-progress+e
 export const AI_MODEL_EVENT_STREAM = 'text/event-stream';
 export const AI_MODEL_DEFAULT_TIMEOUT_MINUTES = 20;
 export const AI_MODEL_MAX_TIMEOUT_MINUTES = Math.floor(2_147_483_647 / 60_000);
+export const DEFAULT_AI_MODEL_CONCURRENCY = 1;
+export const MAX_AI_MODEL_CONCURRENCY = 2_147_483_647;
 export const DEFAULT_TTS_VOICE = 'alloy';
 export const MEDIA_MODEL_TEXT_LIMIT = 300;
 export const MEDIA_MODEL_ROLES = ['ocr', 'image', 'imageEdit', 'video', 'tts'] as const;
@@ -14,6 +16,11 @@ export const MEDIA_MODEL_LIMIT = 64;
 export type AiMediaModelRole = typeof MEDIA_MODEL_ROLES[number];
 export type DefaultMediaModelRole = typeof DEFAULT_MEDIA_MODEL_ROLES[number];
 export type DefaultAiModelRole = typeof DEFAULT_AI_MODEL_ROLES[number];
+export type DefaultAiModelConcurrency = Record<DefaultAiModelRole, number>;
+
+export function isAiModelConcurrency(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_AI_MODEL_CONCURRENCY;
+}
 export type AiMediaModel = { id?: string } & (
   | { role: Exclude<AiMediaModelRole, 'tts'>; name: string; voice?: never }
   | { role: 'tts'; name: string; voice?: string });

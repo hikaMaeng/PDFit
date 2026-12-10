@@ -1,7 +1,7 @@
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion, type AiModelProgress } from '@pdfit/pdfit/server';
 import { aiModelTimeoutMs } from '@pdfit/pdfit/common/protocol/ai-model';
 import { fetchAiModel } from './aiModelFetch.js';
-import type { AiServer } from './settingsStore.js';
+import type { ResolvedLlm } from './settingsStore.js';
 
 const LANGUAGE_NAMES = {
   en: 'English', ko: 'Korean', zh: 'Simplified Chinese', es: 'Spanish',
@@ -22,7 +22,7 @@ function parseTranslationResult(content: string, expectedLength: number): string
 
 /** Translates display-only user labels without changing their persisted identifiers. */
 export async function translateDisplayTexts(
-  server: AiServer, texts: string[], language: DisplayTranslationLanguage,
+  server: ResolvedLlm, texts: string[], language: DisplayTranslationLanguage,
   onProgress?: (phase: AiModelProgress) => void, request: typeof fetch = fetchAiModel,
 ): Promise<string[]> {
   const model = server.models.llm;
@@ -41,7 +41,7 @@ export async function translateDisplayTexts(
   }, {
     headers: server.headers,
     request,
-    concurrency: server.ocrConcurrency, timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
+    requestQueue: server.requestQueue, timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
     priority: AI_MODEL_PRIORITY.background, onProgress,
   });
   if (!content) throw new Error('AI server returned an empty translation response.');

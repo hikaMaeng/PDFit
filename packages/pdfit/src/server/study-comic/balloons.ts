@@ -52,7 +52,7 @@ export async function prepareComicLettering(request: typeof fetch, endpoint: Vis
         { type: 'text', text: JSON.stringify(speakers) },
         { type: 'image_url', image_url: { url: `data:image/png;base64,${input.toString('base64')}` } },
       ] }],
-    }, { request, signal, headers: endpoint.headers, timeoutMs: endpoint.timeoutMs, concurrency: endpoint.ocrConcurrency,
+    }, { request, signal, headers: endpoint.headers, timeoutMs: endpoint.timeoutMs, requestQueue: endpoint.requestQueue, concurrency: endpoint.ocrConcurrency,
       priority: AI_MODEL_PRIORITY.interactive });
     locations = parseLocations(content, speakers.length);
   } catch (error) {

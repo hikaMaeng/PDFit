@@ -74,7 +74,13 @@ The shared route factories are exported by `@pdfit/pdfit/server`; app-owned sett
 
 ## 기본 AI 모델
 
-`/api/settings/ai-servers`의 `llmCandidates`, `embeddingCandidates`, `mediaCandidates`에 서버별 후보를 저장한다. `GET /api/settings/ai-models/defaults`는 역할별 선택값을 반환한다. 같은 주소에 `PATCH`로 `{ role, choice }`를 보낸다. `role`은 `llm`, `embedding`, `ocr`, `tts`, `image` 중 하나이고 `choice`는 `{ serverId, modelId }` 또는 `null`이다. 기본값으로 선택된 후보와 서버를 삭제하려면 먼저 선택을 바꾼다. 임베딩을 고르면 배열 요청과 테이블 준비를 확인한 뒤 선택값을 저장한다. 활성 임베딩을 다른 배포로 바꿀 때는 새 후보를 추가하고 선택한다. 배치 크기만 바꾸면 기존 테이블을 쓴다. [설정 라우터](../src/server/routes/settings.ts#createSettingsRouter)
+`/api/settings/ai-servers`의 `llmCandidates`, `embeddingCandidates`, `mediaCandidates`에 서버별 후보를 저장한다. `GET /api/settings/ai-models/defaults`는 역할별 선택값과 동시 요청 수를 담은 `concurrency`를 반환한다. 역할은 `llm`, `embedding`, `ocr`, `tts`, `image`다.
+
+같은 주소에 `PATCH`로 `{ role, choice }` 또는 `{ role, concurrency }`를 보낸다. 모델을 고르려면 `{ serverId, modelId }`, 해제하려면 `null`을 `choice`에 넣는다. 기본값으로 선택된 후보와 서버를 삭제하려면 먼저 선택을 바꾼다. 임베딩을 고르면 배열 요청과 테이블 준비를 확인한 뒤 선택값을 저장한다. 활성 임베딩을 다른 배포로 바꾸려면 새 후보를 선택한다.
+
+동시 요청 수는 역할마다 1~2,147,483,647의 정수다. 저장 후 새로 착수하는 요청에 적용한다. 값을 낮추면 실행 중인 호출이 끝나 자리가 날 때까지 새 호출이 기다린다. 모델 선택을 바꿔도 그 역할의 수치는 이어진다. 임베딩 동시 요청 수나 요청당 텍스트 수를 바꾸면 기존 색인 테이블을 이어 쓴다.
+
+기존 설치에서는 LLM과 OCR에 각각 기존 공용 대기열의 상한을 옮긴다. 이미 선택된 TTS는 3으로 이관한다. 나머지 역할과 새 설치는 1로 시작한다. [설정 라우터](../src/server/routes/settings.ts#createSettingsRouter) · [설정 이관](../src/server/services/settingsStore.ts#migrateDefaults)
 
 ComicAI는 `POST /api/study-education/comicai-model/images`에 서비스 토큰으로 인증한다. 요청에는 프롬프트, 크기, 화질, 참고 이미지가 들어간다. PDFit은 현재 `image` 기본값에서 모델 서버와 인증 헤더를 읽고 그림을 요청한다. [이미지 릴레이](../src/server/services/comicAiImage.ts#createComicAiImageHandler)
 

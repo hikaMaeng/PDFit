@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { AI_MODEL_PRIORITY, AiModelQueue } from '../services/aiModelQueue.js';
 import { aiModelTimeoutMs } from '../../common/protocol/ai-model/index.js';
 import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_OPENING_SENTENCES as OPENING_SENTENCES, type PageSpeechProgress } from '../../common/protocol/ocr/speech.js';
 
@@ -7,38 +8,14 @@ export type SpeechEndpoint = {
   baseUrl: string;
   model: string;
   cacheKey?: string;
+  requestQueue?: AiModelQueue;
   voice: string;
   headers?: Record<string, string>;
   timeoutMs?: number;
 };
 
-const VOICE_MAX_PARALLEL = 24;
 // Give the first sentence its own turn in Voice's opening batch when its worker is warm.
 const OPENING_HEAD_START_MS = 650;
-
-async function synthesisParallelism(url: URL, model: string, request: typeof fetch, signal: AbortSignal) {
-  // ApiBond exposes the shared Voice route's admission capacity separately from GPU batching.
-  const statusUrl = new URL(url);
-  statusUrl.pathname = statusUrl.pathname.replace(/\/v1\/audio\/speech$/, '/status');
-  if (statusUrl.pathname === url.pathname) return OPENING_SENTENCES;
-  try {
-    const status = await request(statusUrl.toString(), {
-      method: 'GET', signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
-      redirect: 'error', headers: { Accept: 'application/json' },
-    });
-    if (!status.ok || !status.headers.get('content-type')?.includes('application/json')) {
-      await status.body?.cancel();
-      return OPENING_SENTENCES;
-    }
-    const data = await status.json() as { models?: Record<string, unknown>; backends?: { id?: string; capacity?: number }[] } | null;
-    if (!data?.models || !Object.hasOwn(data.models, model) || !Array.isArray(data.backends)) return OPENING_SENTENCES;
-    const capacity = data.backends.find((backend) => backend?.id === 'voice-tts')?.capacity;
-    if (capacity && Number.isSafeInteger(capacity) && capacity > 0) return Math.min(capacity, VOICE_MAX_PARALLEL);
-  } catch {
-    // Direct Voice and other OpenAI-compatible providers may not expose an ApiBond status endpoint.
-  }
-  return OPENING_SENTENCES;
-}
 
 export async function streamPageSpeech(
   sentences: readonly string[],
@@ -60,8 +37,7 @@ export async function streamPageSpeech(
   const signal = AbortSignal.any([client, timeout, siblings.signal]);
   signal.throwIfAborted();
   const qwenOpeningPriority = /^qwen3-tts-(?:1\.7|0\.6)b-base$/.test(speech.model);
-  const followupParallelism = sentences.length > OPENING_SENTENCES && (qwenOpeningPriority || speech.model === 'omnivoice')
-    ? synthesisParallelism(url, speech.model, request, signal) : Promise.resolve(OPENING_SENTENCES);
+  const queue = speech.requestQueue ?? new AiModelQueue(OPENING_SENTENCES);
   const segments = sentences.map((input, index) => ({
     input,
     index,
@@ -89,39 +65,41 @@ export async function streamPageSpeech(
         return;
       }
     }
-    const response = request(url.toString(), {
-      method: 'POST', headers, signal,
-      body: JSON.stringify({
-        model: speech.model,
-        voice: speech.voice,
-        input: segment.input,
-        response_format: 'mp3',
-        ...(segment.firstAudio ? { priority: 'first_audio' } : {}),
-      }),
-    });
-    progress?.({ type: 'progress', index: segment.index, state: 'requested' });
-    const audio = await response;
-    if (!audio.ok || audio.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== PAGE_SPEECH_MEDIA_TYPE || !audio.body) {
-      await audio.body?.cancel();
-      console.warn('[page-speech] Unexpected synthesis response', audio.status);
-      throw new Error('Unexpected synthesis response');
-    }
+    await queue.run({ signal, timeoutMs: speech.timeoutMs, priority: AI_MODEL_PRIORITY.interactive }, async (admittedSignal) => {
+      const response = request(url.toString(), {
+        method: 'POST', headers, signal: admittedSignal,
+        body: JSON.stringify({
+          model: speech.model,
+          voice: speech.voice,
+          input: segment.input,
+          response_format: 'mp3',
+          ...(segment.firstAudio ? { priority: 'first_audio' } : {}),
+        }),
+      });
+      progress?.({ type: 'progress', index: segment.index, state: 'requested' });
+      const audio = await response;
+      if (!audio.ok || audio.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== PAGE_SPEECH_MEDIA_TYPE || !audio.body) {
+        await audio.body?.cancel();
+        console.warn('[page-speech] Unexpected synthesis response', audio.status);
+        throw new Error('Unexpected synthesis response');
+      }
 
-    let received = false;
-    const parts: Buffer[] = [];
-    for await (const chunk of Readable.fromWeb(audio.body as Parameters<typeof Readable.fromWeb>[0], { signal })) {
-      signal.throwIfAborted();
-      if (!chunk.length) continue;
-      received = true;
-      if (cache) parts.push(chunk);
-      enqueue(segment, chunk);
-    }
-    signal.throwIfAborted();
-    if (!received) throw new Error('Empty synthesis response');
-    if (cache) await cache.write(segment.index, Buffer.concat(parts));
-    signal.throwIfAborted();
-    progress?.({ type: 'progress', index: segment.index, state: 'received' });
-    segment.audio.push(null);
+      let received = false;
+      const parts: Buffer[] = [];
+      for await (const chunk of Readable.fromWeb(audio.body as Parameters<typeof Readable.fromWeb>[0], { signal: admittedSignal })) {
+        admittedSignal.throwIfAborted();
+        if (!chunk.length) continue;
+        received = true;
+        if (cache) parts.push(chunk);
+        enqueue(segment, chunk);
+      }
+      admittedSignal.throwIfAborted();
+      if (!received) throw new Error('Empty synthesis response');
+      if (cache) await cache.write(segment.index, Buffer.concat(parts));
+      admittedSignal.throwIfAborted();
+      progress?.({ type: 'progress', index: segment.index, state: 'received' });
+      segment.audio.push(null);
+    });
   }
 
   const run = async (segment: typeof segments[number]) => {
@@ -135,24 +113,21 @@ export async function streamPageSpeech(
   const closeQueues = () => { for (const segment of segments) segment.audio.destroy(); };
   signal.addEventListener('abort', closeQueues, { once: true });
   const produce = (async () => {
-    const opening = segments.slice(0, OPENING_SENTENCES);
-    const first = opening.shift();
-    if (!first) return;
-    const firstTask = run(first);
-    if (qwenOpeningPriority && opening.length) {
+    if (!segments.length) return;
+    let next = 1;
+    const limit = Math.min(queue.limit, segments.length);
+    const fill = async () => {
+      while (!signal.aborted && next < segments.length) await run(segments[next++]);
+    };
+    const first = run(segments[0]);
+    if (qwenOpeningPriority && limit > 1) {
       const headStart = new AbortController();
-      await Promise.race([firstTask, delay(OPENING_HEAD_START_MS, undefined, {
+      await Promise.race([first, delay(OPENING_HEAD_START_MS, undefined, {
         signal: AbortSignal.any([signal, headStart.signal]),
       }).catch(() => undefined)]);
       headStart.abort();
     }
-    await Promise.all([firstTask, ...opening.map(run)]);
-    let next = OPENING_SENTENCES;
-    if (signal.aborted || next >= segments.length) return;
-    const limit = Math.min(await followupParallelism, segments.length - next);
-    await Promise.all(Array.from({ length: limit }, async () => {
-      while (!signal.aborted && next < segments.length) await run(segments[next++]);
-    }));
+    await Promise.all([first.then(fill), ...Array.from({ length: limit - 1 }, fill)]);
   })().catch((error: unknown) => { siblings.abort(error); });
 
   try {

@@ -1,4 +1,4 @@
-import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
+import { DEFAULT_AI_MODELS_ROUTE, parseDefaultAiModels, type DefaultAiModelUpdate, type DefaultAiModels, type EmbeddingModel, type LanguageModelCandidate } from '@pdfit/pdfit/common/protocol/embedding-search';
 import { DEFAULT_AI_MODEL_ROLES, type AiMediaModel, type AiServerModels, type DefaultAiModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 
 // ─── 공유 타입 ─────────────────────────────────────────────────
@@ -11,7 +11,6 @@ export interface AiServer {
   url: string;
   headers: Record<string, string>;
   models: AiServerModels;
-  ocrConcurrency: number;
   requestTimeoutMinutes: number;
   botContextTokens: number | null;
   llmCandidates: LanguageModelCandidate[];
@@ -27,7 +26,6 @@ export interface AiServerInput {
   url: string;
   headers?: Record<string, string>;
   models?: AiServerModels;
-  ocrConcurrency?: number;
   requestTimeoutMinutes?: number;
   botContextTokens?: number | null;
   llmCandidates?: LanguageModelCandidate[];
@@ -36,17 +34,17 @@ export interface AiServerInput {
 }
 
 export async function readDefaultAiModels(): Promise<DefaultAiModels> {
-  const res = await fetch('/api/settings/ai-models/defaults');
+  const res = await fetch('/api/settings' + DEFAULT_AI_MODELS_ROUTE);
   if (!res.ok) throw new Error('Could not load default AI models');
-  return res.json();
+  return parseDefaultAiModels(await res.json());
 }
 
-export async function selectDefaultAiModel(role: DefaultAiModelRole, choice: ModelChoice | null): Promise<DefaultAiModels> {
-  const res = await fetch('/api/settings/ai-models/defaults', {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role, choice }),
+export async function updateDefaultAiModel(update: DefaultAiModelUpdate): Promise<DefaultAiModels> {
+  const res = await fetch('/api/settings' + DEFAULT_AI_MODELS_ROUTE, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(update),
   });
   if (!res.ok) throw new Error('Could not select the default AI model');
-  return res.json();
+  return parseDefaultAiModels(await res.json());
 }
 
 // ─── AI 서버 API ───────────────────────────────────────────────

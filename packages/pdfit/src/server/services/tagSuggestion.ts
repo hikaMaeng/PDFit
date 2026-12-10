@@ -1,3 +1,4 @@
+import type { AiModelQueue } from './aiModelQueue.js';
 import { BOOKSTORE_TAG_TAXONOMY, DOCUMENT_TAG_TAXONOMY } from '../../shared/tagTaxonomy.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from './aiModelRequest.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
@@ -27,6 +28,7 @@ export interface OpenAiCompatibleTagSuggestionConfig {
   baseUrl: string;
   model: string;
   headers?: Record<string, string>;
+  requestQueue?: AiModelQueue;
   ocrConcurrency?: number;
   timeoutMs?: number;
   /**
@@ -299,7 +301,7 @@ export function createOpenAiCompatibleTagSuggestionProvider(
       request,
       headers: config.headers,
       timeoutMs: config.timeoutMs,
-      concurrency: config.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground, onProgress: onModelProgress,
+      requestQueue: config.requestQueue, concurrency: config.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground, onProgress: onModelProgress,
     });
     if (!content) throw new Error('AI server returned an empty tag response.');
     return parseTagResponse(content);
@@ -526,7 +528,7 @@ export interface TagSuggestionRuntimeOptions {
   memoryCache?: WorkspaceMemoryCache;
   /** Transport for model inference. Bookstore and subject lookups use the main request function. */
   requestAi?: typeof fetch;
-  resolveEnvironmentConcurrency?: (baseUrl: string) => Promise<number | undefined>;
+  environmentRequestQueue?: AiModelQueue;
   /**
    * AI server resolved on every request, for example from the Settings database, so a
    * server added or changed there applies without a restart. Used only when SERVICE_AI_*
@@ -569,9 +571,8 @@ export function createTagSuggestionProviderFromEnvironment(
       throw new Error('SERVICE_AI_BASE_URL must use HTTPS unless it targets the local host.');
     }
     environmentClassifier = async (input) => {
-      const ocrConcurrency = await options.resolveEnvironmentConcurrency?.(baseUrl).catch(() => undefined);
       return createOpenAiCompatibleTagSuggestionProvider(
-        { baseUrl, model, ocrConcurrency, headers: { Authorization: `Bearer ${apiKey}` } }, requestAi,
+        { baseUrl, model, requestQueue: options.environmentRequestQueue, headers: { Authorization: `Bearer ${apiKey}` } }, requestAi,
       )(input);
     };
   }

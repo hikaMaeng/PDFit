@@ -23,11 +23,30 @@ test('media defaults survive upgrade, switch across servers, and prevent deletin
     name: 'Existing', url: 'http://first.test/v1', type: 'openai-compat',
     models: { llm: 'legacy-llm', tts: 'legacy-tts', ttsVoice: 'old-voice' },
   });
-  await pool.query("DELETE FROM app_settings WHERE key IN ('default-ocr-v1', 'default-tts-v1', 'default-image-v1')");
+  await pool.query("UPDATE ai_servers SET ocr_concurrency = 5 WHERE id = $1", [old]);
+  const alias = await settings.createAiServer({ name: 'Alias', url: 'http://first.test/v1/', type: 'openai-compat' });
+  await pool.query("UPDATE ai_servers SET ocr_concurrency = 3 WHERE id = $1", [alias]);
+  await pool.query("DELETE FROM app_settings WHERE key IN ('default-ocr-v1', 'default-tts-v1', 'default-image-v1') OR key LIKE 'default-%-concurrency-v1'");
   await settings.ensureSchema();
   assert.equal((await settings.resolveMedia('ocr')).model.name, 'legacy-llm');
   assert.equal((await settings.resolveMedia('tts')).model.voice, 'old-voice');
   assert.equal(await settings.resolveMedia('image'), null);
+  assert.deepEqual((await settings.defaultModels()).concurrency, { llm: 3, ocr: 3, embedding: 1, tts: 3, image: 1 });
+  assert.equal((await settings.listAiServers())[0].ocrConcurrency, undefined);
+  await settings.loadConcurrency();
+  assert.equal((await settings.resolveLlm()).requestQueue.limit, 3);
+  await Promise.all([
+    settings.setDefaultConcurrency('llm', 2),
+    settings.setDefaultConcurrency('ocr', 4),
+    settings.setDefaultConcurrency('tts', 6),
+  ]);
+  assert.equal((await settings.resolveMedia('ocr')).requestQueue.limit, 4);
+  assert.equal((await settings.resolveLlm()).requestQueue.limit, 2);
+  await settings.ensureSchema();
+  const restarted = new PostgresSettingsStore(pool);
+  await restarted.loadConcurrency();
+  assert.equal((await restarted.resolveMedia('tts')).requestQueue.limit, 6);
+  assert.deepEqual((await restarted.defaultModels()).concurrency, { llm: 2, ocr: 4, embedding: 1, tts: 6, image: 1 });
 
   const next = await settings.createAiServer({
     name: 'New', url: 'http://second.test/v1', type: 'openai-compat',
@@ -54,6 +73,7 @@ test('media defaults survive upgrade, switch across servers, and prevent deletin
     assert.equal(selected.server.id, next);
     assert.equal(selected.model.name, `new-${role}`);
     assert.deepEqual(selected.headers, { 'X-Fixture': 'selected-server' });
+    assert.equal(selected.requestQueue, settings.queues[role]);
   }
   await assert.rejects(settings.deleteAiServer(next), /active model/);
   await assert.rejects(settings.updateAiServer(next, { mediaCandidates: [] }), { role: 'ocr' });

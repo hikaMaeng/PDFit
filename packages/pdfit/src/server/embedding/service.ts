@@ -89,10 +89,11 @@ export class EmbeddingService {
         if (!endpoint) throw new Error('Selected embedding model is unavailable');
         const refilled = await this.store.refill(active, this.admissionOpen);
         const width = embeddingBatchWidth(endpoint.model);
-        const work = await this.store.reserve(active, width);
+        const batches = Math.min(endpoint.requestQueue?.limit ?? 1, this.remaining + 1);
+        const work = await this.store.reserve(active, width * batches, width);
         if (work.jobs.length) {
           this.reservation = { active, endpoint, work };
-          this.pendingWorker = { width, inputs: work.jobs.map(({ text, position }) => ({ text, offset: position,
+          this.pendingWorker = { width: width * batches, firstBatchWidth: width, inputs: work.jobs.map(({ text, position }) => ({ text, offset: position,
             prefixBytes: Buffer.byteLength(endpoint.model.documentPrefix), maxInputTokens: endpoint.model.maxInputTokens })) };
           this.submitPending();
           return;
@@ -121,7 +122,23 @@ export class EmbeddingService {
       if (!eligible.length) return;
       const texts = eligible.filter(({ chunk }) => chunk.contents.trim()).map(({ chunk }) => endpoint.model.documentPrefix + chunk.contents);
       // Recursive retry splits share one deadline shorter than the reservation.
-      const vectors = texts.length ? await this.embedBatch(endpoint, texts, AbortSignal.timeout(100_000)) : [];
+      const width = embeddingBatchWidth(endpoint.model);
+      const batches = Array.from({ length: Math.ceil(texts.length / width) }, (_, i) => texts.slice(i * width, (i + 1) * width));
+      this.remaining = Math.max(0, this.remaining - Math.max(0, batches.length - 1));
+      const abort = new AbortController();
+      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(100_000)]);
+      const results: (number[] | null)[][] = [];
+      let nextBatch = 0;
+      const parallelism = Math.min(batches.length, endpoint.requestQueue?.limit ?? 1);
+      await Promise.all(Array.from({ length: parallelism }, async () => {
+        while (!signal.aborted && nextBatch < batches.length) {
+          const batch = nextBatch++;
+          try { results[batch] = await this.embedBatch(endpoint, batches[batch], signal); }
+          catch (error) { abort.abort(error); }
+        }
+      }));
+      signal.throwIfAborted();
+      const vectors = results.flat();
       let index = 0;
       const invalid = new Set<string>();
       const items = eligible.map(({ chunk, job }) => {

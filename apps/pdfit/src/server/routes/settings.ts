@@ -1,17 +1,13 @@
 import { Router, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
-import { ActiveModelConflict, aiServerConcurrency, type AiServerInput, type PostgresSettingsStore } from '../services/settingsStore.js';
+import { ActiveModelConflict, type AiServerInput, type PostgresSettingsStore } from '../services/settingsStore.js';
 import { createAiProgressResponse, type EmbeddingService } from '@pdfit/pdfit/server';
-import { AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_ROLES, isAiMediaModel, isAiModelTimeoutMinutes, MEDIA_MODEL_LIMIT, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_MAX_TIMEOUT_MINUTES, isAiMediaModel, isAiModelTimeoutMinutes, MEDIA_MODEL_LIMIT, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import { translateDisplayTexts, type DisplayTranslationLanguage } from '../services/displayTranslation.js';
 import { BOOK_BOT_MAX_CONTEXT_TOKENS, BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '@pdfit/pdfit/common/protocol/book-bot';
-import { isEmbeddingModel, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
+import { DEFAULT_AI_MODELS_ROUTE, isEmbeddingModel, parseDefaultAiModelUpdate } from '@pdfit/pdfit/common/protocol/embedding-search';
 
 const DISPLAY_TRANSLATION_LANGUAGES = new Set<DisplayTranslationLanguage>(['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja']);
-
-function validOcrConcurrency(value: unknown) {
-  return value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 2_147_483_647);
-}
 
 function validBotContextTokens(value: unknown) {
   return value == null || isBookBotContextTokens(value);
@@ -57,20 +53,18 @@ export function createSettingsRouter(
 ): Router {
   const router = Router();
 
-  router.get('/ai-models/defaults', async (_req, res, next) => {
+  router.get(DEFAULT_AI_MODELS_ROUTE, async (_req, res, next) => {
     try { res.json(await store.defaultModels()); } catch (error) { next(error); }
   });
 
-  router.patch('/ai-models/defaults', async (req, res, next) => {
-    const { role, choice } = req.body ?? {};
-    const modelRole = DEFAULT_AI_MODEL_ROLES.find((candidate) => candidate === role);
-    if (!modelRole || (choice !== null && (!choice || !Number.isSafeInteger(choice.serverId)
-      || choice.serverId < 1 || typeof choice.modelId !== 'string' || !choice.modelId || choice.modelId.length > 100))) {
-      res.sendStatus(400); return;
-    }
-    const selected: ModelChoice | null = choice;
+  router.patch(DEFAULT_AI_MODELS_ROUTE, async (req, res, next) => {
+    const update = parseDefaultAiModelUpdate(req.body);
+    if (!update) { res.sendStatus(400); return; }
+    const { role: modelRole, choice: selected, concurrency } = update;
     try {
-      if (modelRole !== 'embedding') {
+      if (concurrency !== undefined) {
+        await store.setDefaultConcurrency(modelRole, concurrency);
+      } else if (modelRole !== 'embedding') {
         await embedding.store.transaction(async (client) => {
           await store.lockDefaults(client);
           if (modelRole === 'llm') await store.selectLlm(client, selected);
@@ -120,17 +114,13 @@ export function createSettingsRouter(
 
   router.post('/ai-servers', async (req: Request, res: Response) => {
     const input = (req.body ?? {}) as Partial<AiServerInput>;
-    const { name, type, url, headers = {}, models = {}, ocrConcurrency, requestTimeoutMinutes, botContextTokens } = input;
+    const { name, type, url, headers = {}, models = {}, requestTimeoutMinutes, botContextTokens } = input;
 
     if (!name || typeof url !== 'string' || !url) {
       res.status(400).json({ error: 'name and url are required.' });
       return;
     }
     if (policy && !policy.permits(url)) { res.status(403).json(aiOriginError); return; }
-    if (!validOcrConcurrency(ocrConcurrency)) {
-      res.status(400).json({ error: 'ocrConcurrency must be a positive integer.' });
-      return;
-    }
     if (requestTimeoutMinutes !== undefined && !isAiModelTimeoutMinutes(requestTimeoutMinutes)) {
       res.status(400).json({ error: requestTimeoutError });
       return;
@@ -146,7 +136,6 @@ export function createSettingsRouter(
         url,
         headers,
         models,
-        ocrConcurrency,
         requestTimeoutMinutes,
         botContextTokens,
         llmCandidates: input.llmCandidates,
@@ -172,10 +161,6 @@ export function createSettingsRouter(
     }
     if (patch.url !== undefined && policy && !policy.permits(patch.url)) {
       res.status(403).json(aiOriginError); return;
-    }
-    if (!validOcrConcurrency(patch.ocrConcurrency)) {
-      res.status(400).json({ error: 'ocrConcurrency must be a positive integer.' });
-      return;
     }
     if (patch.requestTimeoutMinutes !== undefined && !isAiModelTimeoutMinutes(patch.requestTimeoutMinutes)) {
       res.status(400).json({ error: requestTimeoutError });
@@ -232,16 +217,14 @@ export function createSettingsRouter(
 
     const progress = createAiProgressResponse(req, res);
     try {
-      const servers = await store.listAiServers();
-      const server = await store.resolveLlm(servers);
+      const server = await store.resolveLlm();
       if (!server) {
         res.status(503).json({ error: 'Configure an AI server with an LLM model to translate display names.' });
         return;
       }
       if (policy && !policy.permits(server.url)) { progress.send(403, aiOriginError); return; }
-      const modelServer = { ...server, ocrConcurrency: aiServerConcurrency(servers, server.url) ?? server.ocrConcurrency };
       const translations = await translateDisplayTexts(
-        modelServer, texts as string[], language as DisplayTranslationLanguage, progress.report, policy?.request,
+        server, texts as string[], language as DisplayTranslationLanguage, progress.report, policy?.request,
       );
       progress.send(200, { translations });
     } catch (error) {

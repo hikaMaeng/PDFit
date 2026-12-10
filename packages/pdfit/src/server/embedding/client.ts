@@ -1,3 +1,4 @@
+import { AI_MODEL_PRIORITY, AiModelQueue } from '../services/aiModelQueue.js';
 import type { EmbeddingModel } from '../../common/protocol/embedding-search/index.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 
@@ -5,6 +6,7 @@ export interface EmbeddingEndpoint {
   model: EmbeddingModel;
   baseUrl: string;
   headers: Record<string, string>;
+  requestQueue?: AiModelQueue;
 }
 
 export class EmbeddingUpstreamError extends Error {
@@ -33,10 +35,8 @@ function parseVectors(data: unknown, count: number, dimensions: number, indexDim
   return output;
 }
 
-/** One in-flight embeddings request across activation checks, searches and indexing. */
 export class EmbeddingClient {
-  private running = false;
-  private readonly pending: { priority: number; start: () => Promise<void> }[] = [];
+  private readonly defaultQueue = new AiModelQueue();
 
   constructor(private readonly request: typeof fetch = fetch) {}
 
@@ -46,36 +46,12 @@ export class EmbeddingClient {
     if (!input.length || input.length > embeddingBatchWidth(endpoint.model) || Buffer.byteLength(body) > EMBEDDING_REQUEST_BYTES) {
       return Promise.reject(new EmbeddingUpstreamError(400));
     }
-    if (this.pending.length >= 32) return Promise.reject(new EmbeddingUpstreamError(429));
-    return new Promise((resolve, reject) => {
-      const item = { priority: background ? 0 : 1, start: async () => {
-        signal?.removeEventListener('abort', abort);
-        try {
-          const deadline = AbortSignal.timeout(background ? 30_000 : 20_000);
-          onProgress?.('running');
-          resolve(await this.send(endpoint, input.length, body, signal ? AbortSignal.any([deadline, signal]) : deadline));
-        }
-        catch (error) { reject(error); }
-      } };
-      const abort = () => {
-        const position = this.pending.indexOf(item);
-        if (position >= 0) this.pending.splice(position, 1);
-        reject(signal?.reason);
-      };
-      if (signal?.aborted) { abort(); return; }
-      if (this.running) onProgress?.('queued');
-      signal?.addEventListener('abort', abort, { once: true });
-      this.pending.push(item);
-      this.pump();
-    });
-  }
-
-  private pump(): void {
-    if (this.running || !this.pending.length) return;
-    const foreground = this.pending.findIndex(({ priority }) => priority === 1);
-    const [item] = this.pending.splice(Math.max(0, foreground), 1);
-    this.running = true;
-    void item.start().finally(() => { this.running = false; this.pump(); });
+    const queue = endpoint.requestQueue ?? this.defaultQueue;
+    if (queue.waiting >= 32) return Promise.reject(new EmbeddingUpstreamError(429));
+    return queue.run({
+      signal, onProgress, timeoutMs: background ? 30_000 : 20_000,
+      priority: background ? AI_MODEL_PRIORITY.background : AI_MODEL_PRIORITY.foreground,
+    }, (activeSignal) => this.send(endpoint, input.length, body, activeSignal));
   }
 
   private async send(endpoint: EmbeddingEndpoint, count: number, body: string, signal: AbortSignal): Promise<number[][]> {

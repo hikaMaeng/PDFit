@@ -1,5 +1,6 @@
 export const settingsKeys = {
-  ocrConcurrency: 'ocrConcurrency',
+  modelConcurrency: 'ocrConcurrency',
+  save: 'save',
   requestTimeoutMinutes: 'aiRequestTimeoutMinutes',
   botContextTokens: 'bookBotContextTokens',
   openaiCompatible: 'aiServerOpenAiCompatible',

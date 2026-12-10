@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
 import { aiModelTimeoutMs } from '@pdfit/pdfit/common/protocol/ai-model';
-import { chatCompletionsUrl, type ComicAiTextSelection } from '@pdfit/pdfit/server';
+import { AI_MODEL_PRIORITY, AiModelQueue, chatCompletionsUrl, type ComicAiTextSelection } from '@pdfit/pdfit/server';
 import type { PostgresSettingsStore } from './settingsStore.js';
 
 type Settings = Pick<PostgresSettingsStore, 'defaultModels' | 'listAiServers'>;
@@ -15,7 +15,8 @@ function validLogitBias(value: unknown): boolean {
       typeof bias === 'number' && Number.isFinite(bias) && bias >= -100 && bias <= 100));
 }
 
-export function createComicAiText(settings: Settings, apiToken: string | undefined, request: typeof fetch) {
+export function createComicAiText(settings: Settings, apiToken: string | undefined, request: typeof fetch,
+  queue = new AiModelQueue()) {
   // docs/study-comics.md#기본-llm
   const router = Router();
   const tokenHash = apiToken ? hash('Bearer ' + apiToken) : null;
@@ -53,20 +54,22 @@ export function createComicAiText(settings: Settings, apiToken: string | undefin
         res.status(409).json({ error: 'The PDFit model connection changed. Retry with the current default LLM.' });
         return;
       }
-      const response = await request(chatCompletionsUrl(server.url), {
-        method: 'POST',
-        headers: { ...server.headers, 'Content-Type': 'application/json', Accept: 'application/json' },
-        // ComicAI submits two text messages. Authentication and destination come from PDFit settings.
-        body: JSON.stringify({
-          model: model.name, messages: input.messages.map(({ role, content }: { role: string; content: string }) => ({ role, content })),
-          response_format: input.response_format, reasoning_effort: input.reasoning_effort, logit_bias: input.logit_bias,
-        }),
-        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(aiModelTimeoutMs(server.requestTimeoutMinutes))]),
-        redirect: 'error',
+      await queue.run({ signal: abort.signal, priority: AI_MODEL_PRIORITY.interactive,
+        timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes) }, async (signal) => {
+        const response = await request(chatCompletionsUrl(server.url), {
+          method: 'POST',
+          headers: { ...server.headers, 'Content-Type': 'application/json', Accept: 'application/json' },
+          // ComicAI submits two text messages. Authentication and destination come from PDFit settings.
+          body: JSON.stringify({
+            model: model.name, messages: input.messages.map(({ role, content }: { role: string; content: string }) => ({ role, content })),
+            response_format: input.response_format, reasoning_effort: input.reasoning_effort, logit_bias: input.logit_bias,
+          }),
+          signal, redirect: 'error',
+        });
+        res.status(response.status).type('application/json');
+        if (!response.body) res.end();
+        else await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res, { signal });
       });
-      res.status(response.status).type('application/json');
-      if (!response.body) res.end();
-      else await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res);
     } catch (error) {
       if (res.destroyed) return;
       if (res.headersSent) next(error);

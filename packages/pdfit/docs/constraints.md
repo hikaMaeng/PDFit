@@ -162,7 +162,7 @@ pinned PDFGPU package, source commit, and artifact digest.
   `front/viewer/spreadPairing.ts` only derives the visible row, the last row and the
   switch-back memory from them. In `paired`, the core ignores `spreadPlacement`.
 * AI automatic tagging sends only the title derived from the filename, the fixed bookstore taxonomy, and existing tag names. Model output is untrusted and restricted to one to three shared taxonomy values. Titles, authors, proper nouns, and arbitrary title tokens must never become generated categories.
-* Folder-wide automatic tagging classifies at most three books concurrently, then persists successful relations in one storage batch. It reports classifier failures without discarding successful results. Empty remote-AI configuration falls back to the deterministic shared title classifier; partially configured remote credentials fail at startup.
+* Folder-wide automatic tagging classifies up to three books concurrently by default. Free uses the default LLM concurrency. Successful classifications are persisted as each book finishes. It reports classifier failures without discarding successful results. Empty remote-AI configuration falls back to the deterministic shared title classifier; partially configured remote credentials fail at startup.
 
 ## Clip mutation IDs
 

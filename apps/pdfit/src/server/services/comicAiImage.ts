@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { RequestHandler } from 'express';
 import { aiModelTimeoutMs } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_PRIORITY } from '@pdfit/pdfit/server';
 import type { PostgresSettingsStore } from './settingsStore.js';
 
 const sizes = new Set(['1024x1024', '1536x1024', '1024x1536']);
@@ -36,7 +37,7 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
         res.status(503).json({ error: 'Select a default image generation model in PDFit AI settings.' });
         return;
       }
-      const { server, model } = endpoint;
+      const { server, model, requestQueue } = endpoint;
       const url = new URL(server.url);
       const route = references.length ? 'edits' : 'generations';
       url.pathname = url.pathname.replace(/\/$/, '') + '/images/' + route;
@@ -58,14 +59,14 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
         headers.set('Content-Type', 'application/json');
         body = JSON.stringify({ model: model.name, prompt, size, quality, output_format: 'png', n: 1 });
       }
-      const response = await request(url, {
-        method: 'POST', headers, body, redirect: 'error',
-        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(aiModelTimeoutMs(server.requestTimeoutMinutes))]),
+      await requestQueue.run({ signal: abort.signal, priority: AI_MODEL_PRIORITY.interactive,
+        timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes) }, async (signal) => {
+        const response = await request(url, { method: 'POST', headers, body, redirect: 'error', signal });
+        console.info('[comicai-image]', JSON.stringify({ serverId: server.id, model: model.name, route, status: response.status }));
+        res.status(response.status).type('application/json');
+        if (!response.body) res.end();
+        else await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res, { signal });
       });
-      console.info('[comicai-image]', JSON.stringify({ serverId: server.id, model: model.name, route, status: response.status }));
-      res.status(response.status).type('application/json');
-      if (!response.body) res.end();
-      else await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res);
     } catch (error) {
       if (res.destroyed) return;
       if (res.headersSent) next(error);

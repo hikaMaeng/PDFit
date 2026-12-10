@@ -431,7 +431,7 @@ const rows = {
   addEmbeddingCandidate: ['Add embedding model', '임베딩 모델 추가', '添加嵌入模型', 'Añadir modelo de embeddings', 'एम्बेडिंग मॉडल जोड़ें', 'إضافة نموذج تضمين', 'Ajouter un modèle d’embedding', 'Adicionar modelo de embedding'],
   embeddingDimensions: ['Original dimensions', '기본 차원', '原始维数', 'Dimensiones originales', 'मूल आयाम', 'الأبعاد الأصلية', 'Dimensions d’origine', 'Dimensões originais'],
   embeddingIndexDimensions: ['Index dimensions', '인덱스 차원', '索引维数', 'Dimensiones del índice', 'इंडेक्स के आयाम', 'أبعاد الفهرس', 'Dimensions de l’index', 'Dimensões do índice'],
-  embeddingBatchWidth: ['Texts per request', '임베딩 동시성 (요청당 텍스트 수)', '每次请求的文本数', 'Textos por solicitud', 'प्रति अनुरोध टेक्स्ट', 'النصوص لكل طلب', 'Textes par requête', 'Textos por solicitação'],
+  embeddingBatchWidth: ['Texts per request', '요청당 텍스트 수', '每次请求的文本数', 'Textos por solicitud', 'प्रति अनुरोध टेक्स्ट', 'النصوص لكل طلب', 'Textes par requête', 'Textos por solicitação'],
   embeddingMaxInput: ['Input token limit', '입력 토큰 한도', '输入词元上限', 'Límite de tokens de entrada', 'इनपुट टोकन सीमा', 'حد رموز الإدخال', 'Limite de jetons en entrée', 'Limite de tokens de entrada'],
   embeddingMatryoshka: ['Supports Matryoshka (MRL)', 'Matryoshka (MRL) 지원', '支持 Matryoshka（MRL）', 'Admite Matryoshka (MRL)', 'Matryoshka (MRL) का समर्थन', 'يدعم Matryoshka ‏(MRL)', 'Compatible Matryoshka (MRL)', 'Compatível com Matryoshka (MRL)'],
   embeddingDeploymentRevision: ['Deployment revision', '배포 리비전', '部署版本', 'Revisión del despliegue', 'डिप्लॉयमेंट संशोधन', 'إصدار النشر', 'Révision du déploiement', 'Revisão da implantação'],

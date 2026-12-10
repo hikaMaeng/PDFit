@@ -1,13 +1,14 @@
 import { createRequire } from 'node:module';
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
-import { aiModelTimeoutMs, type AiModelProgress } from '../../common/protocol/ai-model/index.js';
+import { aiModelTimeoutMs } from '../../common/protocol/ai-model/index.js';
+import { AiModelQueue, type AiModelQueueOptions } from './aiModelQueue.js';
 import { AiModelRequestError, modelHttpFailure, modelStreamFailure, modelTransportFailure, safeModelBackend } from './aiModelFailure.js';
 import type OutputTokenParameterPolicy from './llm-output-token-parameters.json';
 
 export { AiModelRequestError } from './aiModelFailure.js';
 
 export const AI_MODEL_REQUEST_TIMEOUT_MS = aiModelTimeoutMs();
-export const AI_MODEL_PRIORITY = { background: 0, interactive: 1, foreground: 2 } as const;
+export { AI_MODEL_PRIORITY } from './aiModelQueue.js';
 const MAX_TOOL_CALL_LENGTH = 32 * 1024;
 const MAX_TOOL_CALLS = 16;
 const outputTokenPolicy = createRequire(import.meta.url)('./llm-output-token-parameters.json') as typeof OutputTokenParameterPolicy;
@@ -40,23 +41,7 @@ export type AiChatToolCall = {
 
 export type AiChatCompletion = { content: string; toolCalls: AiChatToolCall[] };
 
-type QueueStats = { active: number; pending: number; limit: number };
-type QueueEntry = { priority: number; start(stats: QueueStats): Promise<void> };
-type ModelQueue = { limit: number; active: number; pending: QueueEntry[] };
-const modelQueues = new Map<string, ModelQueue>();
-
-function pumpModelQueue(key: string, queue: ModelQueue) {
-  while (queue.active < queue.limit) {
-    const entry = queue.pending.shift();
-    if (!entry) break;
-    queue.active += 1;
-    void entry.start({ active: queue.active, pending: queue.pending.length, limit: queue.limit }).finally(() => {
-      queue.active -= 1;
-      pumpModelQueue(key, queue);
-    });
-  }
-  if (queue.active === 0 && queue.pending.length === 0 && modelQueues.get(key) === queue) modelQueues.delete(key);
-}
+const modelQueues = new Map<string, AiModelQueue>();
 
 export function chatCompletionsUrl(baseUrl: string): string {
   const url = new URL(baseUrl);
@@ -69,17 +54,11 @@ export function aiModelQueueKey(endpoint: string): string {
   return url.origin + url.pathname;
 }
 
-type ModelOptions = {
+type ModelOptions = AiModelQueueOptions & {
   headers?: Record<string, string>;
-  signal?: AbortSignal;
-  queueSignal?: AbortSignal;
   allowEmptyContent?: boolean;
   concurrency?: number;
-  priority?: number;
-  timeoutMs?: number | (() => number);
-  onQueued?: (stats: QueueStats) => void;
-  onStarted?: (stats: QueueStats) => void;
-  onProgress?: (phase: AiModelProgress) => void;
+  requestQueue?: AiModelQueue;
   request?: typeof fetch;
   onHttpStatus?: (status: number, backend?: string) => void;
   onDelta?: (text: string) => void;
@@ -108,53 +87,19 @@ export function streamAiChatCompletion(endpoint: string, payload: object, option
   return queueCompletion(endpoint, options, (active) => readAiCompletion(endpoint, payload, active, true));
 }
 
-async function queueCompletion<T>(endpoint: string, options: ModelOptions,
+function queueCompletion<T>(endpoint: string, options: ModelOptions,
   read: (active: ModelOptions & { signal: AbortSignal }) => Promise<T>): Promise<T> {
-  const { concurrency, queueSignal, priority = AI_MODEL_PRIORITY.background, onQueued, onStarted } = options;
-  const waitingSignal = queueSignal ?? options.signal;
-  waitingSignal?.throwIfAborted();
+  const work = (signal: AbortSignal) => read({ ...options, signal });
+  if (options.requestQueue) return options.requestQueue.run(options, work);
   const key = aiModelQueueKey(endpoint);
-  const queue = modelQueues.get(key) ?? { limit: 1, active: 0, pending: [] };
-  if (concurrency !== undefined && Number.isSafeInteger(concurrency) && concurrency > 0) queue.limit = concurrency;
-  modelQueues.set(key, queue);
-  return new Promise((resolve, reject) => {
-    const entry: QueueEntry = {
-      priority,
-      async start(stats) {
-        waitingSignal?.removeEventListener('abort', abortWaiting);
-        try {
-          const timeoutMs = typeof options.timeoutMs === 'function' ? options.timeoutMs() : options.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS;
-          const deadline = AbortSignal.timeout(timeoutMs);
-          const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
-          onStarted?.(stats);
-          options.onProgress?.('running');
-          signal.throwIfAborted();
-          resolve(await read({ ...options, signal }));
-        } catch (error) { reject(error); }
-      },
-    };
-    function abortWaiting() {
-      const index = queue.pending.indexOf(entry);
-      if (index < 0) return;
-      queue.pending.splice(index, 1);
-      reject(waitingSignal?.reason);
-      pumpModelQueue(key, queue);
-    }
-    const firstLower = queue.pending.findIndex((pending) => pending.priority < priority);
-    const position = firstLower < 0 ? queue.pending.length : firstLower;
-    queue.pending.splice(position, 0, entry);
-    waitingSignal?.addEventListener('abort', abortWaiting, { once: true });
-    try {
-      onQueued?.({ active: queue.active, pending: queue.pending.length, limit: queue.limit });
-      if (queue.active + position >= queue.limit) options.onProgress?.('queued');
-    }
-    catch (error) {
-      waitingSignal?.removeEventListener('abort', abortWaiting);
-      const index = queue.pending.indexOf(entry);
-      if (index >= 0) queue.pending.splice(index, 1);
-      reject(error);
-    }
-    pumpModelQueue(key, queue);
+  let queue = modelQueues.get(key);
+  if (!queue) {
+    queue = new AiModelQueue(undefined, () => modelQueues.delete(key));
+    modelQueues.set(key, queue);
+  }
+  if (options.concurrency !== undefined) queue.setLimit(options.concurrency);
+  return queue.run(options, work).finally(() => {
+    if (queue.idle && modelQueues.get(key) === queue) modelQueues.delete(key);
   });
 }
 

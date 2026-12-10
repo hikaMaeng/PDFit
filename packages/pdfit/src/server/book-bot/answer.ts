@@ -191,7 +191,7 @@ export async function answerBookQuestion({
         model: model.model, messages, temperature: 0.2, ...extra,
       }, {
         headers: model.headers, request, ...callbacks,
-        priority: AI_MODEL_PRIORITY.foreground, concurrency: model.ocrConcurrency,
+        priority: AI_MODEL_PRIORITY.foreground, requestQueue: model.requestQueue, concurrency: model.ocrConcurrency,
         timeoutMs: () => {
           if (remainingMs <= 0) throw new DOMException('The model deadline elapsed.', 'TimeoutError');
           startedAt = performance.now();

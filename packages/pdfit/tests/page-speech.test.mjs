@@ -10,6 +10,7 @@ import express from 'express';
 import { createPageSpeechRouter } from '../dist/server/page-speech/router.js';
 import { hasLegacySpeechBoundaries, pageSpeechCandidates, pageSpeechMessages, readPageSpeechSelection, splitPageSpeechText } from '../dist/server/page-speech/prompt.js';
 import { streamPageSpeech } from '../dist/server/page-speech/synthesis.js';
+import { AiModelQueue } from '../dist/server/services/aiModelQueue.js';
 import { createPageSpeechAudioCache, speechAudioProfile } from '../dist/server/page-speech/audioCache.js';
 import { createOcrService } from '../dist/server/ocr/ocrService.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
@@ -275,13 +276,12 @@ test('the three opening sentences finish before follow-up synthesis and failures
   send(0, false);
   await turn();
   assert.deepEqual(bytes, [1]);
-  assert.equal(requests.size, 3);
-  assert.deepEqual(progress, [[0, 'requested'], [1, 'requested'], [2, 'requested'], [2, 'received'], [1, 'received']]);
-  requests.get(words[0]).close();
   while (requests.size < 5) await delay(5);
-  assert.deepEqual(bytes, [1, 2, 3]);
+  assert.deepEqual(progress.slice(0, 5), [[0, 'requested'], [1, 'requested'], [2, 'requested'], [2, 'received'], [1, 'received']]);
+  assert.deepEqual(bytes, [1]);
   send(4);
   send(3);
+  requests.get(words[0]).close();
   await result;
   assert.deepEqual(bytes, [1, 2, 3, 4, 5]);
   assert.deepEqual(boundaries, [1, 2, 3, 4, 5]);
@@ -302,15 +302,12 @@ test('the three opening sentences finish before follow-up synthesis and failures
   assert.ok(signals.slice(8).every((signal) => signal.aborted));
 });
 
-test('OmniVoice refills the ApiBond follow-up window at its advertised capacity', { timeout: 5000 }, async () => {
-  const words = Array.from({ length: 30 }, (_, index) => `Sentence ${index}.`);
+test('concurrent pages share the configured voice limit and keep each page in order', { timeout: 5000 }, async () => {
+  const words = Array.from({ length: 8 }, (_, index) => `Sentence ${index}.`);
   const active = new Map();
   let maximum = 0;
-  const request = async (url, init) => {
-    if (init.method === 'GET') {
-      assert.equal(url, 'http://fixture/status');
-      return Response.json({ models: { omnivoice: 0 }, backends: [{ id: 'voice-tts', capacity: 24 }] });
-    }
+  const request = async (_url, init) => {
+    assert.equal(init.method, 'POST');
     const { input } = JSON.parse(init.body);
     const index = words.indexOf(input);
     return new Response(new ReadableStream({ start(controller) {
@@ -324,28 +321,26 @@ test('OmniVoice refills the ApiBond follow-up window at its advertised capacity'
     stream.close();
     active.delete(index);
   }
-  const bytes = [];
-  const result = streamPageSpeech(words, { baseUrl: 'http://fixture/v1', model: 'omnivoice', voice: 'sample' },
-    request, new AbortController().signal, (chunk) => bytes.push(...chunk));
-  assert.deepEqual([...active.keys()], [0, 1, 2]);
-  finish(2);
+  const endpoint = { baseUrl: 'http://fixture/v1', model: 'omnivoice', voice: 'sample', requestQueue: new AiModelQueue(2) };
+  const signal = new AbortController().signal;
+  const [first, second] = [[], []];
+  const results = Promise.all([
+    streamPageSpeech(words.slice(0, 4), endpoint, request, signal, (chunk) => first.push(...chunk)),
+    streamPageSpeech(words.slice(4), endpoint, request, signal, (chunk) => second.push(...chunk)),
+  ]);
+  assert.deepEqual([...active.keys()], [0, 1]);
   finish(1);
-  await delay(10);
-  assert.deepEqual([...active.keys()], [0]);
-  finish(0);
-  while (active.size < 24) await delay(5);
-  assert.deepEqual([...active.keys()], Array.from({ length: 24 }, (_, index) => index + 3));
-  finish(26);
-  while (!active.has(27)) await delay(5);
-  assert.equal(active.size, 24);
-  for (const index of [27, 28, 29]) {
-    while (!active.has(index)) await delay(5);
-    finish(index);
+  while (!active.has(4)) await delay(5);
+  assert.deepEqual([...active.keys()], [0, 4]);
+  for (let completed = 1; completed < words.length; completed++) {
+    while (!active.size) await delay(5);
+    finish([...active.keys()].at(-1));
+    await delay(0);
   }
-  for (const index of [...active.keys()].reverse()) finish(index);
-  await result;
-  assert.deepEqual(bytes, Array.from({ length: 30 }, (_, index) => index));
-  assert.equal(maximum, 24);
+  await results;
+  assert.deepEqual(first, [0, 1, 2, 3]);
+  assert.deepEqual(second, [4, 5, 6, 7]);
+  assert.equal(maximum, 2);
 });
 
 test('the browser model starts after buffering the opening three sentences', { timeout: 5000 }, async (t) => {

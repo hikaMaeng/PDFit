@@ -1,3 +1,4 @@
+import type { AiModelQueue } from '../services/aiModelQueue.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AI_MODEL_PRIORITY, AI_MODEL_REQUEST_TIMEOUT_MS, chatCompletionsUrl, streamAiCompletion } from '../services/aiModelRequest.js';
 import { AiModelRequestError } from '../services/aiModelFailure.js';
@@ -12,6 +13,7 @@ export interface VisionOcrServer {
   model: string;
   headers?: Record<string, string>;
   /** Maximum simultaneous OCR requests to this endpoint. */
+  requestQueue?: AiModelQueue;
   ocrConcurrency?: number;
   /** Local reasoning models can need minutes per image. */
   timeoutMs?: number;
@@ -71,7 +73,7 @@ export function createVisionBackoff() {
 }
 
 export function visionOcrConcurrency(server: VisionOcrServer | null): number {
-  const limit = server?.ocrConcurrency ?? 1;
+  const limit = server?.requestQueue?.limit ?? server?.ocrConcurrency ?? 1;
   return Number.isSafeInteger(limit) && limit > 0 ? limit : 1;
 }
 
@@ -127,7 +129,7 @@ export async function recognizeImageText(
     }, {
       headers: server.headers,
       request,
-      timeoutMs, concurrency: visionOcrConcurrency(server), priority, onProgress,
+      timeoutMs, requestQueue: server.requestQueue, concurrency: visionOcrConcurrency(server), priority, onProgress,
       signal: signal ? AbortSignal.any([signal, guard.signal]) : guard.signal,
       allowEmptyContent: pageOcr,
       onQueued: trace && (({ active, pending, limit }) =>

@@ -109,10 +109,11 @@ export function createPdfitMetadataRouterMounts(
   suggestBookTags?: BookTagSuggestionProvider,
   automaticTagUsage?: AutomaticTagUsage,
   bookmarkOcr?: BookmarkOcrQueue,
+  autoTagConcurrency?: () => number,
 ): PdfitServerRouterMount[] {
   return [
     { path: '/api/progress', router: createProgressRouter(metadataStore) },
-    { path: '/api/tags', router: createTagsRouter(metadataStore, suggestBookTags, automaticTagUsage) },
+    { path: '/api/tags', router: createTagsRouter(metadataStore, suggestBookTags, automaticTagUsage, autoTagConcurrency) },
     createFavoritesMount(metadataStore, eventBus),
     { path: TAG_FOLDERS_PATH, router: createTagFoldersRouter(metadataStore, eventBus) },
     { path: SEARCH_PATH, router: createSearchRouter(metadataStore) },
@@ -139,6 +140,7 @@ export function createPdfitCommonRouterAssembly(options: {
   memoryCache?: WorkspaceMemoryCache;
   onPhysicalSourceChange?: () => void;
   suggestBookTags?: BookTagSuggestionProvider;
+  autoTagConcurrency?: () => number;
   backgroundTasks?: PdfitBackgroundTaskOptions;
   bookBot?: BookBotOptions;
   pageTranslation?: PageTranslationOptions;
@@ -382,7 +384,7 @@ export function createPdfitCommonRouterAssembly(options: {
       ...(options.backgroundTasks?.embedding ? [{ path: SEMANTIC_SEARCH_PATH, router: options.backgroundTasks.embedding.router() }] : []),
       ...createPdfitMetadataRouterMounts(pageEdits
         ? (req) => pageRevisionMetadata(options.metadataStore, pageEdits, req)
-        : options.metadataStore, watcher.bus, options.suggestBookTags, undefined, ocr),
+        : options.metadataStore, watcher.bus, options.suggestBookTags, undefined, ocr, options.autoTagConcurrency),
       { path: '/api/bookmark-assets', router: options.legacyBookmarkAssets === false
         ? express.Router().use(express.static(bookmarkAssetRoot))
         : express.Router().use(express.static(bookmarkAssetRoot)).use(express.static(legacyBookmarkAssetRoot)) },

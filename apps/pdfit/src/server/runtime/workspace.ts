@@ -10,7 +10,7 @@ import {
 import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { createSettingsRouter } from '../routes/settings.js';
 import { fetchAiModel } from '../services/aiModelFetch.js';
-import { aiServerConcurrency, PostgresSettingsStore } from '../services/settingsStore.js';
+import { PostgresSettingsStore } from '../services/settingsStore.js';
 import { comicAiRequest } from '../services/comicAiRequest.js';
 import { createComicAiText } from '../services/comicAiText.js';
 import { createComicAiImageHandler } from '../services/comicAiImage.js';
@@ -50,6 +50,7 @@ export async function createAccountWorkspace(
   const pool = scope.pool;
   const metadataStore = new PostgresMetadataStore(pool, bookmarkRoot);
   const settings = new PostgresSettingsStore(pool);
+  await settings.loadConcurrency();
   const embeddings = new EmbeddingStore(pool, { hideUnavailableBooks: true });
   const permittedOrigins = allowedAiOrigins();
   const permitted = (value: string | URL | Request): boolean => {
@@ -72,37 +73,36 @@ export async function createAccountWorkspace(
   const studyComics = createStudyComicStore(pool);
   const studyEducation = createStudyEducationStore(pool);
   const token = installationOwner ? process.env.PDFIT_COMICAI_API_TOKEN : undefined;
-  const comicText = createComicAiText(settings, token, modelRequest);
+  const comicText = createComicAiText(settings, token, modelRequest, settings.queues.llm);
   comicText.router.post('/images', createComicAiImageHandler(settings, token, modelRequest));
   const resolveChat = async () => {
-    const servers = await settings.listAiServers();
-    const server = await settings.resolveLlm(servers);
+    const server = await settings.resolveLlm();
     return server?.models.llm && permitted(server.url) ? {
       baseUrl: server.url, model: server.models.llm, headers: server.headers,
-      ocrConcurrency: aiServerConcurrency(servers, server.url), contextTokens: server.botContextTokens,
+      requestQueue: server.requestQueue, contextTokens: server.botContextTokens,
       timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
     } : null;
   };
   const resolveSpeech = async () => {
     const endpoint = await settings.resolveMedia('tts');
     if (!endpoint || !permitted(endpoint.server.url)) return null;
-    const { server, model, headers } = endpoint;
-    return { baseUrl: server.url, model: model.name, voice: model.voice || DEFAULT_TTS_VOICE, headers,
+    const { server, model, headers, requestQueue } = endpoint;
+    return { baseUrl: server.url, model: model.name, voice: model.voice || DEFAULT_TTS_VOICE, headers, requestQueue,
       timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes), cacheKey: server.id + ':' + model.id };
   };
   const resolveVision = async () => {
     const endpoint = await settings.resolveMedia('ocr');
     if (!endpoint || !permitted(endpoint.server.url)) return null;
-    const { server, model, headers } = endpoint;
+    const { server, model, headers, requestQueue } = endpoint;
     return { baseUrl: server.url, model: model.name, headers,
-      ocrConcurrency: aiServerConcurrency(await settings.listAiServers(), server.url),
+      requestQueue,
       timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes) };
   };
   const suggestBookTags = createTagSuggestionProviderFromEnvironment(installationOwner ? process.env : {}, fetch, {
     requestAi: modelRequest,
     memoryCache,
     useEnvironmentClassifier: async () => !(await settings.defaultModels()).llmExplicit,
-    resolveEnvironmentConcurrency: async (baseUrl) => aiServerConcurrency(await settings.listAiServers(), baseUrl),
+    environmentRequestQueue: settings.queues.llm,
     resolveAiServer: async () => {
       const model = await resolveChat();
       return model ? { ...model, reasoningEffort: 'low' } : null;
@@ -112,6 +112,7 @@ export async function createAccountWorkspace(
     metadataStore, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
     bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
     pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache,
+    autoTagConcurrency: () => settings.queues.llm.limit,
     backgroundTasks: {
       scheduler, autoStart: false, thumbnailRoot: path.join(scope.assetsRoot, 'thumbnails'),
       resolveVisionServer: resolveVision, requestVision: modelRequest, embedding,

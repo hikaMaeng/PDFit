@@ -57,7 +57,7 @@ export function createPageTranslationService(store: PageTranslationStore, ocr: O
       const markdown = (await streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
         model: model.model, messages: pageTranslationMessages(request.languages, text), temperature: 0.2,
       }, {
-        headers: model.headers, request: options.request, concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
+        headers: model.headers, request: options.request, requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
         priority: AI_MODEL_PRIORITY.foreground, ...callbacks,
       })).trim();
       if (!isEditableTranslationMarkdown(markdown)) throw new PageTranslationFailure('failed');

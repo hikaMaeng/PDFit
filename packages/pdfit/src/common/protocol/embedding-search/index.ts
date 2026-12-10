@@ -1,4 +1,4 @@
-import type { DefaultMediaModelRole } from '../ai-model/index.js';
+import { DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, type DefaultAiModelConcurrency, type DefaultAiModelRole, type DefaultMediaModelRole } from '../ai-model/index.js';
 
 export const SEMANTIC_SEARCH_PATH = '/api/search/semantic';
 export const SEMANTIC_BOOK_SEARCH_PATH = '/book';
@@ -24,6 +24,39 @@ export interface DefaultAiModels extends Record<DefaultMediaModelRole, ModelChoi
   llm: ModelChoice | null;
   llmExplicit: boolean;
   embedding: ModelChoice | null;
+  concurrency: DefaultAiModelConcurrency;
+}
+
+export const DEFAULT_AI_MODELS_ROUTE = '/ai-models/defaults';
+
+export type DefaultAiModelUpdate = { role: DefaultAiModelRole } & (
+  | { choice: ModelChoice | null; concurrency?: never }
+  | { concurrency: number; choice?: never });
+
+function isModelChoice(value: unknown): value is ModelChoice | null {
+  if (value === null) return true;
+  if (!value || typeof value !== 'object') return false;
+  const { serverId, modelId } = value as Partial<ModelChoice>;
+  return typeof serverId === 'number' && Number.isSafeInteger(serverId) && serverId > 0
+    && typeof modelId === 'string' && modelId.length > 0 && modelId.length <= 100;
+}
+
+export function parseDefaultAiModelUpdate(value: unknown): DefaultAiModelUpdate | null {
+  if (!value || typeof value !== 'object') return null;
+  const { role, choice, concurrency } = value as Partial<DefaultAiModelUpdate>;
+  if (!role || !DEFAULT_AI_MODEL_ROLES.includes(role)) return null;
+  if (choice === undefined && isAiModelConcurrency(concurrency)) return { role, concurrency };
+  if (concurrency === undefined && isModelChoice(choice)) return { role, choice };
+  return null;
+}
+
+export function parseDefaultAiModels(value: unknown): DefaultAiModels {
+  const settings = value as Partial<DefaultAiModels> | null;
+  if (!settings || typeof settings.llmExplicit !== 'boolean' || !settings.concurrency
+    || !DEFAULT_AI_MODEL_ROLES.every((role) => isModelChoice(settings[role]) && isAiModelConcurrency(settings.concurrency?.[role]))) {
+    throw new Error('Invalid default AI model settings');
+  }
+  return settings as DefaultAiModels;
 }
 
 export interface SemanticHit {

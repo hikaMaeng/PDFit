@@ -64,7 +64,8 @@ async function applyAutomaticTags(
 export type AutomaticTagDocument = { filename: string; driveFileId?: string; assignedTag?: string };
 export type AutomaticTagUsage = (request: Request, documents: AutomaticTagDocument[]) => Promise<{ finish(successful: AutomaticTagDocument[]): Promise<void> }>;
 
-export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, suggestBookTags?: BookTagSuggestionProvider, automaticTagUsage?: AutomaticTagUsage): Router {
+export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, suggestBookTags?: BookTagSuggestionProvider,
+  automaticTagUsage?: AutomaticTagUsage, autoTagConcurrency?: () => number): Router {
   const router = Router();
 
   router.get('/', async (req: Request, res: Response) => {
@@ -376,7 +377,7 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
           }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(3, parsed.length) }, () => worker()));
+      await Promise.all(Array.from({ length: Math.min(autoTagConcurrency?.() ?? 3, parsed.length) }, worker));
       successful.push(...results);
       await usage?.finish(successful);
       usage = undefined;

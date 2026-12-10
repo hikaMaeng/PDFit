@@ -7,7 +7,8 @@ import test from 'node:test';
 import pg from 'pg';
 import { EmbeddingStore } from '../dist/server/embedding/store.js';
 import { EmbeddingService } from '../dist/server/embedding/service.js';
-import { EmbeddingUpstreamError } from '../dist/server/embedding/client.js';
+import { EmbeddingClient, EmbeddingUpstreamError } from '../dist/server/embedding/client.js';
+import { AiModelQueue } from '../dist/server/services/aiModelQueue.js';
 import { PostgresMetadataStore } from '../dist/server/postgres/index.js';
 import { TaskScheduler } from '../dist/server/tasks/taskScheduler.js';
 
@@ -47,6 +48,38 @@ async function until(check, description) {
   }
   throw new Error(`Timed out waiting for ${description}`);
 }
+
+test('default embedding concurrency indexes multiple HTTP batches while preserving the configured batch width', { skip: !database }, async () => {
+  await fixture(async (db, store) => {
+    const endpoint = { baseUrl: 'http://fixture.test/v1', headers: {}, model: { ...model, embeddingConcurrency: 2 },
+      requestQueue: new AiModelQueue(2) };
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const inputs = [];
+    const client = new EmbeddingClient(async (_url, { body }) => {
+      const { input } = JSON.parse(body);
+      inputs.push(input);
+      await held;
+      return Response.json({ data: input.map((_, index) => ({ index, embedding: [1, 2, 3, 4] })) });
+    });
+    const scheduler = new TaskScheduler({ intervalMs: 60_000, concurrency: 1 });
+    const service = new EmbeddingService(store, async () => endpoint, client);
+    service.register(scheduler);
+    try {
+      await store.transaction((connection) => store.activate(connection, choice, endpoint));
+      for (let index = 1; index <= 4; index++) await insertComment(db, `Document ${index}`);
+      service.wake();
+      await until(() => inputs.length >= 2, 'two embedding requests before either finishes');
+      assert.deepEqual(inputs, [['Document 1', 'Document 2'], ['Document 3', 'Document 4']]);
+      release();
+      await until(async () => (await db.query('SELECT id FROM embedding_chunks')).rowCount === 4, 'four persisted vectors');
+    } finally {
+      release();
+      await until(async () => !(await service.status()).working, 'embedding service idle');
+      await scheduler.stop();
+    }
+  });
+});
 
 test('ticks during an in-progress check only request one drain pass', async () => {
   let release;

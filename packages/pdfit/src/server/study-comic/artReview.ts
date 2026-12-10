@@ -45,7 +45,7 @@ Return only JSON {"action":"visible|missing","prop":"visible|missing|not_require
         { role: 'user', content: [{ type: 'text', text: JSON.stringify(context) },
           { type: 'image_url', image_url: { url: `data:image/png;base64,${preview.toString('base64')}` } }] }],
     }, { request, signal, headers: vision.headers, timeoutMs: vision.timeoutMs,
-      concurrency: vision.ocrConcurrency, priority: AI_MODEL_PRIORITY.interactive });
+      requestQueue: vision.requestQueue, concurrency: vision.ocrConcurrency, priority: AI_MODEL_PRIORITY.interactive });
     try {
       return parseArtVerdict(content, castIds);
     } catch (cause) {

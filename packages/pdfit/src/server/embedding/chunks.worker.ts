@@ -35,10 +35,10 @@ export function splitEmbeddingChunk({ text, offset, prefixBytes, maxInputTokens 
   return { contents: points.slice(0, end).join(''), start: offset, end: offset + end, next: offset + next, finished };
 }
 
-export interface ChunkBatch { inputs: ChunkInput[]; width: number }
+export interface ChunkBatch { inputs: ChunkInput[]; width: number; firstBatchWidth?: number }
 export interface PlannedChunk { job: number; chunk: Chunk }
 
-export default defineTask<ChunkBatch, PlannedChunk[]>({ run({ inputs, width }) {
+export default defineTask<ChunkBatch, PlannedChunk[]>({ run({ inputs, width, firstBatchWidth = width }) {
   const result: PlannedChunk[] = [];
   const configured = inputs.map((input) => ({ input, points: Array.from(input.text), position: 0 }));
   for (const [job, state] of configured.entries()) {
@@ -47,10 +47,10 @@ export default defineTask<ChunkBatch, PlannedChunk[]>({ run({ inputs, width }) {
       const chunk = splitEmbeddingChunk({ ...input, offset: input.offset + position,
         text: points.slice(position, position + SOURCE_WINDOW).join('') });
       result.push({ job, chunk });
-      if (chunk.finished || job !== 0) break;
+      if (chunk.finished || job !== 0 || result.length >= firstBatchWidth) break;
       state.position = chunk.next - input.offset;
       // A full SQL window may end before the end of the source. Continue next slice.
-      if (points.length - state.position < SOURCE_WINDOW && points.length >= width * SOURCE_WINDOW) break;
+      if (points.length - state.position < SOURCE_WINDOW && points.length >= firstBatchWidth * SOURCE_WINDOW) break;
     }
   }
   return result;

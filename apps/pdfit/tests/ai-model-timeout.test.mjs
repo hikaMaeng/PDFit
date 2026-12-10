@@ -14,6 +14,7 @@ import { runBookAgent } from '../../../packages/pdfit/dist/server/book-bot/agent
 import { parseBookBotStreamEvent } from '../../../packages/pdfit/dist/common/protocol/book-bot/index.js';
 import { readServerSentData } from '../../../packages/pdfit/dist/common/protocol/server-sent-data.js';
 import { EmbeddingClient } from '../../../packages/pdfit/dist/server/embedding/client.js';
+import { AiModelQueue } from '../../../packages/pdfit/dist/server/services/aiModelQueue.js';
 import { bookBotPromptTokenCounter } from '../../../packages/pdfit/dist/server/book-bot/promptTokens.js';
 import { createVisionBackoff, recognizeImageText } from '../../../packages/pdfit/dist/server/ocr/visionOcr.js';
 import { createOpenAiCompatibleTagSuggestionProvider, createTagSuggestionProviderFromEnvironment } from '../../../packages/pdfit/dist/server/services/tagSuggestion.js';
@@ -22,6 +23,39 @@ import { fetchAiModel } from '../dist/server/services/aiModelFetch.js';
 import { translateDisplayTexts } from '../dist/server/services/displayTranslation.js';
 
 const completion = (content) => Response.json({ choices: [{ message: { content } }] });
+test('default roles have independent queues at the same URL and apply a lowered limit to waiting requests', async () => {
+  const llm = new AiModelQueue(2);
+  const ocr = new AiModelQueue(1);
+  const started = [];
+  const releases = new Map();
+  const request = async (_url, init) => {
+    const [{ content }] = JSON.parse(init.body).messages;
+    started.push(content);
+    await new Promise((resolve) => releases.set(content, resolve));
+    return completion(content);
+  };
+  function call(requestQueue, content, signal) {
+    return streamAiCompletion('http://same.test/v1/chat/completions', {
+      model: 'same-model', messages: [{ role: 'user', content }],
+    }, { request, requestQueue, signal, timeoutMs: 5000 });
+  }
+  const abort = new AbortController();
+  const calls = [call(llm, 'llm-1'), call(llm, 'llm-2'), call(llm, 'llm-3'), call(ocr, 'ocr-1')];
+  const cancelled = assert.rejects(call(ocr, 'ocr-cancelled', abort.signal), { name: 'AbortError' });
+  abort.abort();
+  assert.deepEqual(started, ['llm-1', 'llm-2', 'ocr-1']);
+  llm.setLimit(1);
+  releases.get('llm-2')();
+  await calls[1];
+  await new Promise(setImmediate);
+  assert.equal(releases.has('llm-3'), false);
+  llm.setLimit(2);
+  assert.equal(releases.has('llm-3'), true);
+  for (const key of ['llm-1', 'llm-3', 'ocr-1']) releases.get(key)();
+  await cancelled;
+  assert.deepEqual(await Promise.all(calls), ['llm-1', 'llm-2', 'llm-3', 'ocr-1']);
+});
+
 test('a prepared Bot write stops a scan in the same tool batch', async () => {
   const book = { folder: 'Fixture', filename: 'Book.pdf' };
   const store = { markEditApplied() {} };

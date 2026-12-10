@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Pool, type PoolClient } from 'pg';
-import { aiModelQueueKey, chatCompletionsUrl, type EmbeddingEndpoint } from '@pdfit/pdfit/server';
-import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_MEDIA_MODEL_ROLES, legacyMediaModelField, legacyMediaModels, MEDIA_MODEL_ROLES, type AiMediaModel, type AiServerModels, type DefaultAiModelRole, type DefaultMediaModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AiModelQueue, aiModelQueueKey, chatCompletionsUrl, type EmbeddingEndpoint } from '@pdfit/pdfit/server';
+import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_CONCURRENCY, DEFAULT_AI_MODEL_ROLES, DEFAULT_MEDIA_MODEL_ROLES, legacyMediaModelField, legacyMediaModels, MEDIA_MODEL_ROLES, type AiMediaModel, type AiServerModels, type DefaultAiModelRole, type DefaultMediaModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 
 export type AiServerType = 'lm-studio' | 'openai-compat';
@@ -14,7 +14,6 @@ export interface AiServer {
   url: string;
   headers: Record<string, string>;
   models: AiServerModels;
-  ocrConcurrency: number;
   requestTimeoutMinutes: number;
   botContextTokens: number | null;
   llmCandidates: LanguageModelCandidate[];
@@ -31,7 +30,6 @@ export interface AiServerInput {
   url: string;
   headers?: Record<string, string>;
   models?: AiServerModels;
-  ocrConcurrency?: number;
   requestTimeoutMinutes?: number;
   botContextTokens?: number | null;
   llmCandidates?: LanguageModelCandidate[];
@@ -39,18 +37,9 @@ export interface AiServerInput {
   mediaCandidates?: AiMediaModel[];
 }
 
-// Multiple Settings entries can point to the same upstream with different model roles.
-export function aiServerConcurrency(servers: readonly AiServer[], baseUrl: string): number | undefined {
-  if (!URL.canParse(baseUrl)) return undefined;
-  const endpoint = aiModelQueueKey(chatCompletionsUrl(baseUrl));
-  let limit: number | undefined;
-  for (const { url, ocrConcurrency } of servers) {
-    if (URL.canParse(url) && aiModelQueueKey(chatCompletionsUrl(url)) === endpoint) {
-      limit = Math.min(limit ?? ocrConcurrency, ocrConcurrency);
-    }
-  }
-  return limit;
-}
+const concurrencyKeys = DEFAULT_AI_MODEL_ROLES.map((role) => 'default-' + role + '-concurrency-v1');
+
+export type ResolvedLlm = AiServer & { requestQueue: AiModelQueue };
 
 export class ActiveModelConflict extends Error {
   constructor(message: string, readonly role?: DefaultAiModelRole) { super(message); }
@@ -89,7 +78,31 @@ export function candidatesWithIds<T extends { id?: string }>(candidates: T[] | u
 }
 
 export class PostgresSettingsStore {
+  readonly queues = {
+    llm: new AiModelQueue(),
+    embedding: new AiModelQueue(),
+    ocr: new AiModelQueue(),
+    tts: new AiModelQueue(),
+    image: new AiModelQueue(),
+  };
+  private concurrencyWrites: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly pool: Pool) {}
+
+  async loadConcurrency() {
+    const { concurrency } = await this.defaultModels();
+    for (const role of DEFAULT_AI_MODEL_ROLES) this.queues[role].setLimit(concurrency[role]);
+  }
+
+  setDefaultConcurrency(role: DefaultAiModelRole, limit: number): Promise<void> {
+    const write = this.concurrencyWrites.then(async () => {
+      await this.pool.query('INSERT INTO app_settings(key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+        ['default-' + role + '-concurrency-v1', String(limit)]);
+      this.queues[role].setLimit(limit);
+    });
+    this.concurrencyWrites = write.catch(() => undefined);
+    return write;
+  }
 
   async ensureSchema(): Promise<void> {
     await this.pool.query(`
@@ -142,16 +155,17 @@ export class PostgresSettingsStore {
         END IF;
       END $$;
     `);
-    await this.migrateMediaDefaults();
+    await this.migrateDefaults();
   }
 
-  private async migrateMediaDefaults() {
+  private async migrateDefaults() {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
       await client.query('LOCK TABLE app_settings IN SHARE ROW EXCLUSIVE MODE');
       const { rows } = await client.query<{ key: string; value: string }>(
-        "SELECT key, value FROM app_settings WHERE key IN ('default-ocr-v1','default-tts-v1','default-image-v1','default-llm-v1')");
+        "SELECT key, value FROM app_settings WHERE key IN ('default-ocr-v1','default-tts-v1','default-image-v1','default-llm-v1') OR key = ANY($1)",
+        [concurrencyKeys]);
       const settings = new Map(rows.map(({ key, value }) => [key, value]));
       const servers = await this.listAiServers(client);
       for (const role of DEFAULT_MEDIA_MODEL_ROLES) {
@@ -161,7 +175,38 @@ export class PostgresSettingsStore {
         const modelId = server?.mediaCandidates.find((model) => model.role === role)?.id;
         const choice = server && modelId ? { serverId: server.id, modelId }
           : role === 'ocr' ? await this.migrateLlmOcr(client, servers, settings.get('default-llm-v1')) : null;
-        await client.query('INSERT INTO app_settings(key, value) VALUES ($1, $2)', [key, JSON.stringify(choice)]);
+        const value = JSON.stringify(choice);
+        await client.query('INSERT INTO app_settings(key, value) VALUES ($1, $2)', [key, value]);
+        settings.set(key, value);
+      }
+      if (concurrencyKeys.some((key) => !settings.has(key))) {
+        const { rows: legacy } = await client.query<{ url: string; ocr_concurrency: number }>(
+          'SELECT url, ocr_concurrency FROM ai_servers');
+        const llmStored = settings.get('default-llm-v1');
+        const llm: ModelChoice | null = llmStored === undefined ? null : JSON.parse(llmStored);
+        const ocr: ModelChoice | null = JSON.parse(settings.get('default-ocr-v1') ?? 'null');
+        const tts: ModelChoice | null = JSON.parse(settings.get('default-tts-v1') ?? 'null');
+        const chosen = {
+          llm: llmStored === undefined ? servers.find((server) => server.llmCandidates.length) : servers.find((server) => server.id === llm?.serverId),
+          ocr: servers.find((server) => server.id === ocr?.serverId),
+        };
+        for (const [index, role] of DEFAULT_AI_MODEL_ROLES.entries()) {
+          const key = concurrencyKeys[index];
+          if (settings.has(key)) continue;
+          let limit = DEFAULT_AI_MODEL_CONCURRENCY;
+          if (role === 'tts' && tts) limit = 3;
+          if (role === 'llm' || role === 'ocr') {
+            const server = chosen[role];
+            if (server && URL.canParse(server.url)) {
+              const endpoint = aiModelQueueKey(chatCompletionsUrl(server.url));
+              limit = legacy.reduce<number | undefined>((minimum, row) => {
+                if (!URL.canParse(row.url) || aiModelQueueKey(chatCompletionsUrl(row.url)) !== endpoint) return minimum;
+                return Math.min(minimum ?? row.ocr_concurrency, row.ocr_concurrency);
+              }, undefined) ?? limit;
+            }
+          }
+          await client.query('INSERT INTO app_settings(key, value) VALUES ($1, $2)', [key, String(limit)]);
+        }
       }
       await client.query('COMMIT');
     } catch (error) {
@@ -201,7 +246,6 @@ export class PostgresSettingsStore {
       embeddingCandidates: row.embedding_candidates,
       mediaCandidates: readMediaModels(row.models, row.media_candidates),
       connectionVersion: row.connection_version,
-      ocrConcurrency: row.ocr_concurrency,
       requestTimeoutMinutes: row.request_timeout_minutes,
       botContextTokens: row.bot_context_tokens,
       created_at: Number(row.created_at),
@@ -217,11 +261,11 @@ export class PostgresSettingsStore {
       const models = media ? { ...input.models, ...legacyMediaFields(media) } : input.models;
       const inserted = await client.query(
         `
-          INSERT INTO ai_servers (name, type, url, headers, ocr_concurrency, request_timeout_minutes, bot_context_tokens, llm_candidates, embedding_candidates, media_candidates)
-          VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10)
+          INSERT INTO ai_servers (name, type, url, headers, request_timeout_minutes, bot_context_tokens, llm_candidates, embedding_candidates, media_candidates)
+          VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)
           RETURNING id
         `,
-        [input.name, input.type, input.url, JSON.stringify(input.headers ?? {}), input.ocrConcurrency ?? 1,
+        [input.name, input.type, input.url, JSON.stringify(input.headers ?? {}),
           input.requestTimeoutMinutes ?? AI_MODEL_DEFAULT_TIMEOUT_MINUTES, input.botContextTokens ?? null,
           input.llmCandidates ? candidatesWithIds(input.llmCandidates) : null, candidatesWithIds(input.embeddingCandidates),
           media ? JSON.stringify(media) : null],
@@ -303,10 +347,6 @@ export class PostgresSettingsStore {
       if (input.headers !== undefined) {
         fields.push(`headers = $${fields.length + 1}::jsonb`);
         values.push(JSON.stringify(input.headers));
-      }
-      if (input.ocrConcurrency !== undefined) {
-        fields.push(`ocr_concurrency = $${fields.length + 1}`);
-        values.push(input.ocrConcurrency);
       }
       if (input.requestTimeoutMinutes !== undefined) {
         fields.push(`request_timeout_minutes = $${fields.length + 1}`);
@@ -404,14 +444,15 @@ export class PostgresSettingsStore {
   async defaultModels(db: Pool | PoolClient = this.pool): Promise<DefaultAiModels> {
     const { rows: [row] } = await db.query<DefaultAiModels>(`
       SELECT llm.value::jsonb AS llm, llm.key IS NOT NULL AS "llmExplicit", c.model_choice AS embedding,
-        ocr.value::jsonb AS ocr, tts.value::jsonb AS tts, image.value::jsonb AS image
+        ocr.value::jsonb AS ocr, tts.value::jsonb AS tts, image.value::jsonb AS image,
+        (SELECT jsonb_object_agg(split_part(key, '-', 2), value::int) FROM app_settings WHERE key = ANY($1)) AS concurrency
       FROM embedding_control c
       LEFT JOIN app_settings llm ON llm.key = 'default-llm-v1'
       LEFT JOIN app_settings ocr ON ocr.key = 'default-ocr-v1'
       LEFT JOIN app_settings tts ON tts.key = 'default-tts-v1'
       LEFT JOIN app_settings image ON image.key = 'default-image-v1'
       WHERE c.singleton
-    `);
+    `, [concurrencyKeys]);
     return row;
   }
 
@@ -436,7 +477,7 @@ export class PostgresSettingsStore {
     const { server, model } = endpoint;
     // APIBond also accepts a model override in the headers. The default owns model selection.
     const headers = Object.fromEntries(Object.entries(server.headers).filter(([name]) => name.toLowerCase() !== 'x-apibond-model'));
-    return { server, model, headers };
+    return { server, model, headers, requestQueue: this.queues[role] };
   }
 
   async selectLlm(client: PoolClient, choice: ModelChoice | null): Promise<void> {
@@ -450,18 +491,18 @@ export class PostgresSettingsStore {
   async embeddingEndpoint(choice: ModelChoice, db: Pool | PoolClient = this.pool): Promise<(EmbeddingEndpoint & { version: string }) | null> {
     const [server] = await this.listAiServers(db, choice.serverId);
     const model = server?.embeddingCandidates.find((candidate) => candidate.id === choice.modelId);
-    return model ? { model, baseUrl: server.url, headers: server.headers, version: server.connectionVersion } : null;
+    return model ? { model, baseUrl: server.url, headers: server.headers, version: server.connectionVersion, requestQueue: this.queues.embedding } : null;
   }
 
-  async resolveLlm(servers?: AiServer[]): Promise<AiServer | null> {
+  async resolveLlm(servers?: AiServer[]): Promise<ResolvedLlm | null> {
     const settings = await this.defaultModels();
     servers ??= await this.listAiServers();
     if (!settings.llmExplicit) {
       const server = servers.find((candidate) => candidate.llmCandidates.length > 0);
-      return server ? { ...server, models: { ...server.models, llm: server.llmCandidates[0].name } } : null;
+      return server ? { ...server, requestQueue: this.queues.llm, models: { ...server.models, llm: server.llmCandidates[0].name } } : null;
     }
     const server = servers.find((candidate) => candidate.id === settings.llm?.serverId);
     const model = server?.llmCandidates.find((candidate) => candidate.id === settings.llm?.modelId);
-    return server && model ? { ...server, models: { ...server.models, llm: model.name } } : null;
+    return server && model ? { ...server, requestQueue: this.queues.llm, models: { ...server.models, llm: model.name } } : null;
   }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField } from '@mui/material';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
-import { DEFAULT_AI_MODEL_ROLES, isAiMediaModel, MEDIA_MODEL_LIMIT, MEDIA_MODEL_ROLES, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
+import { DEFAULT_AI_MODEL_ROLES, isAiMediaModel, isAiModelConcurrency, MAX_AI_MODEL_CONCURRENCY, MEDIA_MODEL_LIMIT, MEDIA_MODEL_ROLES, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import { isEmbeddingModel, type EmbeddingModel, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 import type { AiServer } from '../../api/settings';
 import { CandidateDraft, DefaultModelsModel } from './aiModelSettingsModel';
@@ -30,15 +30,32 @@ export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
         const selected = choiceValue(settings?.[role] ?? null);
         const legacy = role === 'llm' && settings && !settings.llmExplicit;
         const value = legacy ? 'legacy' : options.some((option) => choiceValue(option) === selected) ? selected : '';
-        return <TextField key={role} select fullWidth size="small" label={t(defaultModelLabels[role])}
-          value={value} disabled={model.pending || !settings} onChange={(event) => {
-            const option = options.find((item) => choiceValue(item) === event.target.value);
-            void model.select(role, option ? { serverId: option.serverId, modelId: option.modelId } : null);
+        const label = t(defaultModelLabels[role]);
+        const concurrency = model.concurrencyValue(role);
+        const valid = isAiModelConcurrency(Number(concurrency));
+        const disabled = model.pending || !settings;
+        return <Stack key={role} spacing={1}>
+          <TextField select fullWidth size="small" label={label} value={value} disabled={disabled} onChange={(event) => {
+              const option = options.find((item) => choiceValue(item) === event.target.value);
+              const choice = option ? { serverId: option.serverId, modelId: option.modelId } : null;
+              void model.update({ role, choice });
+            }}>
+            {legacy && <MenuItem value="legacy" disabled>{t(keys.legacyDefault)}{options[0] ? ` · ${options[0].name}` : ''}</MenuItem>}
+            <MenuItem value="">{t(keys.noDefaultModel)}</MenuItem>
+            {options.map((option) => <MenuItem key={choiceValue(option)} value={choiceValue(option)}>{option.name}</MenuItem>)}
+          </TextField>
+          <Stack component="form" direction="row" spacing={0.5} onSubmit={(event) => {
+            event.preventDefault();
+            void model.saveConcurrency(role);
           }}>
-          {legacy && <MenuItem value="legacy" disabled>{t(keys.legacyDefault)}{options[0] ? ` · ${options[0].name}` : ''}</MenuItem>}
-          <MenuItem value="">{t(keys.noDefaultModel)}</MenuItem>
-          {options.map((option) => <MenuItem key={choiceValue(option)} value={choiceValue(option)}>{option.name}</MenuItem>)}
-        </TextField>;
+            <TextField fullWidth size="small" type="number" label={t(keys.modelConcurrency)} value={concurrency}
+              inputProps={{ min: 1, max: MAX_AI_MODEL_CONCURRENCY, step: 1, 'aria-label': `${label} · ${t(keys.modelConcurrency)}` }}
+              disabled={disabled} error={Boolean(settings && !valid)} onChange={(event) => model.editConcurrency(role, event.target.value)} />
+            <Button type="submit" disabled={disabled || !valid || Number(concurrency) === settings?.concurrency[role]}>
+              {t(keys.save)}
+            </Button>
+          </Stack>
+        </Stack>;
       })}
     </Box>
     {model.error && <Alert severity="error">{t(keys.modelError)}</Alert>}

@@ -207,7 +207,7 @@ export class EmbeddingStore {
     });
   }
 
-  async reserve(active: ActiveIndex, width: number): Promise<ReservedWork> {
+  async reserve(active: ActiveIndex, width: number, firstBatchWidth = width): Promise<ReservedWork> {
     const lease = randomUUID();
     const { rows: jobs } = await this.transaction((client) => client.query<Work>(`
       WITH picked AS MATERIALIZED (
@@ -222,7 +222,7 @@ export class EmbeddingStore {
         COALESCE(substring(src.body FROM w.position + 1 FOR (CASE WHEN w.ordinal = 1 THEN $4::int ELSE $5::int END)), '') AS text
       FROM numbered w JOIN embedding_sources s ON s.id = w.source
       LEFT JOIN LATERAL (${lookupSource}) src ON true ORDER BY w.ordinal
-    `, [active.profile, width, lease, width * SOURCE_WINDOW, SOURCE_WINDOW]));
+    `, [active.profile, width, lease, firstBatchWidth * SOURCE_WINDOW, SOURCE_WINDOW]));
     return { lease, jobs };
   }
 

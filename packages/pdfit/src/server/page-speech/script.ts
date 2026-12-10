@@ -38,7 +38,7 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
             model: model.model, messages: pageSpeechMessages(candidates), temperature: 0, reasoning_effort: 'low',
           }, {
             signal: abort.signal, request: options.request, headers: model.headers, timeoutMs: model.timeoutMs,
-            concurrency: model.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground,
+            requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground,
           });
           selected = readPageSpeechSelection(answer, candidates);
         }
