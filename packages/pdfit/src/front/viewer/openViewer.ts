@@ -1,4 +1,5 @@
 // see docs/internals.md#reused-viewer-window-contract
+import { accountScopedName, accountScopedResourceUrl } from '../model/browserAccount.js';
 
 export interface OpenViewerRequest {
   folder: string;
@@ -33,7 +34,7 @@ export function viewerDocumentKey(folder: string, filename: string, driveFileId?
 
 function readRegistry(): Record<string, ViewerWindowRecord> {
   try {
-    const value = window.localStorage.getItem(REGISTRY_KEY);
+    const value = window.localStorage.getItem(accountScopedName(REGISTRY_KEY));
     return value ? JSON.parse(value) as Record<string, ViewerWindowRecord> : {};
   } catch {
     return {};
@@ -42,7 +43,7 @@ function readRegistry(): Record<string, ViewerWindowRecord> {
 
 function writeRegistry(registry: Record<string, ViewerWindowRecord>) {
   try {
-    window.localStorage.setItem(REGISTRY_KEY, JSON.stringify(registry));
+    window.localStorage.setItem(accountScopedName(REGISTRY_KEY), JSON.stringify(registry));
   } catch {
     // Opening a viewer still works when browser storage is unavailable.
   }
@@ -53,7 +54,10 @@ function randomId() {
 }
 
 export function viewerWindowName(folder: string, filename: string, driveFileId?: string | null, sample?: boolean) {
-  return `${TARGET_PREFIX}${encodeURIComponent(viewerDocumentKey(folder, filename, driveFileId, sample))}`;
+  const scoped = accountScopedName(TARGET_PREFIX);
+  // ':' never appears in an encoded account id or key, so the two parts cannot run together.
+  const prefix = scoped === TARGET_PREFIX ? TARGET_PREFIX : `${scoped}:`;
+  return `${prefix}${encodeURIComponent(viewerDocumentKey(folder, filename, driveFileId, sample))}`;
 }
 
 export function viewerUrl({ folder, filename, page, driveFileId, sample }: OpenViewerRequest) {
@@ -63,7 +67,7 @@ export function viewerUrl({ folder, filename, page, driveFileId, sample }: OpenV
   if (driveFileId) query.set('driveFileId', driveFileId);
   if (sample) query.set('sample', '1');
   const search = query.toString();
-  return search ? `${path}?${search}` : path;
+  return accountScopedResourceUrl(search ? `${path}?${search}` : path);
 }
 
 export function registerViewerWindow(folder: string, filename: string, driveFileId?: string | null, sample?: boolean) {

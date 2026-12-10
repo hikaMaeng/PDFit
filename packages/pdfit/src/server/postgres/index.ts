@@ -155,7 +155,7 @@ export class PostgresMetadataStore implements MetadataStore {
         COALESCE(array_agg(all_tags.name ORDER BY all_tags.name) FILTER (WHERE all_tags.name IS NOT NULL), '{}') AS tags
       FROM book_tags bt
       JOIN tags selected_tag ON selected_tag.id = bt.tag_id AND selected_tag.name = $1
-      JOIN books b ON b.folder = bt.folder AND b.filename = bt.filename
+      JOIN books b ON b.folder = bt.folder AND b.filename = bt.filename AND b.available
       LEFT JOIN book_tags all_bt ON all_bt.folder = b.folder AND all_bt.filename = b.filename
       LEFT JOIN tags all_tags ON all_tags.id = all_bt.tag_id
       GROUP BY b.folder, b.filename, b.size, b.modified_at
@@ -173,7 +173,7 @@ export class PostgresMetadataStore implements MetadataStore {
       SELECT t.name, t.color, t.icon, b.folder, b.filename
       FROM tags t
       JOIN book_tags bt ON bt.tag_id = t.id
-      JOIN books b ON b.folder = bt.folder AND b.filename = bt.filename
+      JOIN books b ON b.folder = bt.folder AND b.filename = bt.filename AND b.available
       ORDER BY t.name, b.folder, b.filename
     `);
     const byName = new Map<string, TagIndexEntry>();
@@ -193,7 +193,7 @@ export class PostgresMetadataStore implements MetadataStore {
     const result = await this.db.query(`
       SELECT b.folder, b.filename, b.size, b.modified_at, b.clip_count, b.clip_count_revision
       FROM books b
-      WHERE NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.folder = b.folder AND bt.filename = b.filename)
+      WHERE b.available AND NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.folder = b.folder AND bt.filename = b.filename)
       ORDER BY b.folder, b.filename
     `);
     return result.rows.map((row) => ({
@@ -206,7 +206,7 @@ export class PostgresMetadataStore implements MetadataStore {
     const result = await this.db.query(`
       SELECT COUNT(*)::int AS untagged_count
       FROM books b
-      WHERE NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.folder = b.folder AND bt.filename = b.filename)
+      WHERE b.available AND NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.folder = b.folder AND bt.filename = b.filename)
     `);
     return Number(result.rows[0]?.untagged_count ?? 0);
   }
@@ -230,7 +230,7 @@ export class PostgresMetadataStore implements MetadataStore {
       FROM (
         SELECT folder, filename, size, modified_at, clip_count, clip_count_revision, registered_at
         FROM books
-        WHERE registered_at IS NOT NULL
+        WHERE available AND registered_at IS NOT NULL
         ORDER BY registered_at DESC, folder, filename
         LIMIT 30
       ) recent
@@ -346,7 +346,7 @@ export class PostgresMetadataStore implements MetadataStore {
       SELECT b.folder, b.filename, b.size, b.modified_at, b.clip_count, b.clip_count_revision,
         COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.name IS NOT NULL), '{}') AS tags,
         COUNT(*) OVER ()::int AS total
-      FROM books b
+      FROM (SELECT * FROM books WHERE available) b
       LEFT JOIN book_tags bt ON bt.folder = b.folder AND bt.filename = b.filename
       LEFT JOIN tags t ON t.id = bt.tag_id
       WHERE position(lower(normalize($1::text, NFC)) IN lower(normalize(regexp_replace(b.filename, '\\.pdf$', '', 'i'), NFC))) > 0
@@ -392,7 +392,7 @@ export class PostgresMetadataStore implements MetadataStore {
     const result = await this.db.query(`
       SELECT folder, filename, size, modified_at, clip_count, clip_count_revision
       FROM books
-      WHERE folder = $1
+      WHERE folder = $1 AND available
       ORDER BY filename
     `, [folder]);
     return result.rows.map((row) => ({
@@ -405,6 +405,7 @@ export class PostgresMetadataStore implements MetadataStore {
     const result = await this.db.query(`
       SELECT folder, COUNT(*)::int AS pdf_count
       FROM books
+      WHERE available
       GROUP BY folder
     `);
     return Object.fromEntries(result.rows.map((row) => [String(row.folder), Number(row.pdf_count)]));
@@ -930,6 +931,7 @@ export class PostgresMetadataStore implements MetadataStore {
       CREATE INDEX IF NOT EXISTS idx_books_folder ON books (folder);
       ALTER TABLE books ADD COLUMN IF NOT EXISTS title_choseong TEXT;
       ALTER TABLE books ADD COLUMN IF NOT EXISTS registered_at TIMESTAMPTZ;
+      ALTER TABLE books ADD COLUMN IF NOT EXISTS available BOOLEAN NOT NULL DEFAULT TRUE;
       CREATE TABLE IF NOT EXISTS schema_migrations (
         id TEXT PRIMARY KEY,
         applied_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT

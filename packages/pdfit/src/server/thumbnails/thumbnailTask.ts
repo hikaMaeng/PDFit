@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isLibraryFolderPath, parentLibraryFolder } from '../../common/protocol/library-folder/index.js';
 import { createLibraryVolumeGuard, type LibraryVolumeGuard } from '../services/libraryVolume.js';
+import type { LibraryPathCheck } from '../services/types.js';
 import { INTERACTIVE_TASK_PRIORITY, type TaskEnvelope, type TaskOutcome } from '../tasks/taskProtocol.js';
 import type { PeriodicTaskDefinition, PlannedTask, TaskSubmitOutcome } from '../tasks/taskScheduler.js';
 import {
@@ -77,6 +78,7 @@ export function createThumbnailService(options: {
   booksRoot: string;
   /** Guard for every read of the library volume; a private one is made when omitted. */
   volume?: LibraryVolumeGuard;
+  checkLocalPath?: LibraryPathCheck;
   rootFolderName: string;
   store: ThumbnailStore;
   /** Queues one task on the shared scheduler; wired after the scheduler exists. */
@@ -84,8 +86,12 @@ export function createThumbnailService(options: {
   failureRetryMs?: number;
   log?: (message: string) => void;
 }): ThumbnailService {
-  const { booksRoot, rootFolderName, store } = options;
+  const { booksRoot, rootFolderName, store, checkLocalPath } = options;
   const volume = options.volume ?? createLibraryVolumeGuard();
+  const sourceStat = (file: string) => volume.run(async () => {
+    await checkLocalPath?.(file);
+    return fs.stat(file);
+  });
   const failureRetryMs = options.failureRetryMs ?? THUMBNAIL_FAILURE_RETRY_MS;
   const log = options.log ?? (() => undefined);
   let lastPlan: ThumbnailPlanSummary | null = null;
@@ -104,7 +110,7 @@ export function createThumbnailService(options: {
         folder: source.folder,
         filename: source.filename,
         stamp: source.stamp,
-        source: { kind: 'file', path: source.sourcePath },
+        source: { kind: 'file', path: source.sourcePath, ...(checkLocalPath && { libraryRoot: booksRoot }) },
         outputPath: store.imagePath(source.folder, source.filename, source.stamp),
         width: THUMBNAIL_WIDTH,
         quality: THUMBNAIL_JPEG_QUALITY,
@@ -117,7 +123,10 @@ export function createThumbnailService(options: {
     let complete = true;
     const candidates: Array<{ folder: string; filename: string; sourcePath: string }> = [];
     async function collect(directory: string, folder?: string): Promise<void> {
-      const entries = await volume.run(() => fs.readdir(directory, { withFileTypes: true }));
+      const entries = await volume.run(async () => {
+        await checkLocalPath?.(directory);
+        return fs.readdir(directory, { withFileTypes: true });
+      });
       for (const entry of entries) {
         const sourcePath = path.join(directory, entry.name);
         if (entry.isFile() && isPdfName(entry.name)) candidates.push({ folder: folder ?? rootFolderName, filename: entry.name, sourcePath });
@@ -139,7 +148,7 @@ export function createThumbnailService(options: {
       while (next < candidates.length) {
         const candidate = candidates[next++];
         try {
-          const stat = await volume.run(() => fs.stat(candidate.sourcePath));
+          const stat = await sourceStat(candidate.sourcePath);
           if (stat.isFile()) sources.push({ ...candidate, stamp: thumbnailSourceStamp(stat.mtime.getTime(), stat.size) });
         } catch {
           complete = false;
@@ -216,7 +225,7 @@ export function createThumbnailService(options: {
       const sourcePath = path.join(directory, filename);
       let stamp: string;
       try {
-        const stat = await volume.run(() => fs.stat(sourcePath));
+        const stat = await sourceStat(sourcePath);
         if (!stat.isFile()) return { state: 'missing' };
         stamp = thumbnailSourceStamp(stat.mtime.getTime(), stat.size);
       } catch {

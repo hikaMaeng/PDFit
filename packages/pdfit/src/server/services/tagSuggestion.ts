@@ -2,6 +2,7 @@ import { BOOKSTORE_TAG_TAXONOMY, DOCUMENT_TAG_TAXONOMY } from '../../shared/tagT
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from './aiModelRequest.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { decodeHtmlText, normalizedBookTitle, yes24BookCandidates } from '../bookstore-links/searchResults.js';
+import type { WorkspaceMemoryCache } from './workspaceMemoryCache.js';
 
 export interface BookTagSuggestionRequest {
   title: string;
@@ -410,8 +411,10 @@ interface WikidataEntitySearch {
 }
 
 /** Resolves an otherwise unmatched title's subject, not an arbitrary search-result book. */
-export function createWikidataSubjectTagSuggestionProvider(request: typeof fetch = fetch): BookTagSuggestionProvider {
-  const cache = new Map<string, string[]>();
+export function createWikidataSubjectTagSuggestionProvider(
+  request: typeof fetch = fetch, memoryCache?: WorkspaceMemoryCache,
+): BookTagSuggestionProvider {
+  const cache = memoryCache?.namespace<string, string[]>('wikidata-subject-tags') ?? new Map<string, string[]>();
   return async ({ title }) => {
     const tokens = [...new Set(title.normalize('NFKC').split(/[^\p{L}\p{N}]+/u).filter((token) =>
       /[가-힣]{3,}/u.test(token) || /[a-z]{4,}/i.test(token),
@@ -520,6 +523,7 @@ export function createYes24TagSuggestionProvider(
 }
 
 export interface TagSuggestionRuntimeOptions {
+  memoryCache?: WorkspaceMemoryCache;
   /** Transport for model inference. Bookstore and subject lookups use the main request function. */
   requestAi?: typeof fetch;
   resolveEnvironmentConcurrency?: (baseUrl: string) => Promise<number | undefined>;
@@ -572,7 +576,7 @@ export function createTagSuggestionProviderFromEnvironment(
     };
   }
   const publicLookup = createYes24PublicBookLookup(request);
-  const subjectFallback = createWikidataSubjectTagSuggestionProvider(request);
+  const subjectFallback = createWikidataSubjectTagSuggestionProvider(request, options.memoryCache);
   const resolveClassifier = async (): Promise<BookTagSuggestionProvider | null> => {
     if (environmentClassifier && (await options.useEnvironmentClassifier?.() ?? true)) return environmentClassifier;
     const server = options.resolveAiServer ? await options.resolveAiServer().catch(() => null) : null;

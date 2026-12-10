@@ -11,6 +11,7 @@ import { configureMetadataOutbox } from '../../../front/cache/metadataOutbox.js'
 import { PDFIT_LANGUAGES, pdfitLanguagePreferenceModel, type PdfitLanguage } from '../../../front/model/languagePreference.js';
 import { ensureCredentialFreeBase } from '../../../front/api/credentialFreeBase.js';
 
+export { accountScopedResourceUrl, configurePdfitBrowserAccount } from '../../../front/model/browserAccount.js';
 export type { PdfitViewerExtension } from '../../shared/runtime.js';
 export { usePdfitI18n, useTranslatedDisplayText } from '../../../front/i18n/usePdfitI18n.js';
 

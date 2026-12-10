@@ -78,6 +78,7 @@ import { RSC } from './resource.js';
 import SidebarPreferencesDialog from './SidebarPreferencesDialog.js';
 import { pdfitAppearancePreferenceModel } from '../model/appearancePreference.js';
 import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
+import { backgroundSyncModel } from '../model/backgroundSyncModel.js';
 import { useLibraryPointerDrag } from '../components/LibraryDragHandle.js';
 import { sameSnapshot } from '../model/sameSnapshot.js';
 
@@ -215,7 +216,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const activeTag = tagNameFromPath(location.pathname);
-  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, extraFolderAction, extraFolderRows, navigationGuard, onAiTagRemoved, contentSearch, recentBooks } = usePdfitFrontConfig();
+  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, extraFolderAction, extraFolderRows, navigationGuard, onAiTagRemoved, contentSearch, recentBooks, metadataCache } = usePdfitFrontConfig();
   const go = (path: string) => navigate(navigationGuard?.(path) ?? path);
   const { languagePreference } = usePdfitFrontConfig();
   const sidebarLabel = (item: { path: string; label: string; localizedLabels?: Partial<Record<PdfitLanguage, string>> }) => item.path === '/settings'
@@ -486,12 +487,26 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   useEffect(() => {
     let source: EventSource | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let folderChangesPending = false;
+
+    const revalidateFolders = () => {
+      if (!folderChangesPending || backgroundSyncModel.getEntries().some((entry) => entry.status !== 'synced')) return;
+      folderChangesPending = false;
+      // The open folder loads the new snapshot through its existing model subscription.
+      folderLibraryModel.invalidateFiles();
+    };
+    const disconnectSync = metadataCache ? undefined : backgroundSyncModel.subscribe(revalidateFolders);
 
     const connect = () => {
       source = new EventSource('/api/events');
       source.onmessage = (event) => {
         if (event.data === 'folders-changed') {
           void loadFolders();
+          // Cached libraries revalidate through the existing outbox-aware metadata sync.
+          if (!metadataCache) {
+            folderChangesPending = true;
+            revalidateFolders();
+          }
           if (recentBooks) window.dispatchEvent(new Event(RECENT_BOOKS_CHANGED_EVENT));
         }
         if (event.data === 'tags-changed') {
@@ -522,11 +537,12 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     connect();
     return () => {
       source?.close();
+      disconnectSync?.();
       if (retryTimer) {
         clearTimeout(retryTimer);
       }
     };
-  }, [loadFolders, loadTags, recentBooks]);
+  }, [loadFolders, loadTags, metadataCache, recentBooks]);
 
   // Resolve old name-based preferences and remove records of deleted folders.
   useEffect(() => {

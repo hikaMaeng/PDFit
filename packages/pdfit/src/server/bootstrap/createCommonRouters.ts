@@ -20,6 +20,7 @@ import { createBookCommentsRouter } from '../routes/bookComments.js';
 import { BOOK_COMMENTS_PATH } from '../../common/protocol/book-comments/index.js';
 import { createFilesystemService } from '../services/filesystem.js';
 import { createPdfFileCache } from '../services/pdfFileCache.js';
+import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import { createWatcher } from '../services/watcher.js';
 import { createLibraryFileOperations, type LibraryFileOperations } from '../services/libraryFileOperations.js';
 import express from 'express';
@@ -30,7 +31,7 @@ import { createYes24PublicBookLookup } from '../services/tagSuggestion.js';
 import type { AutomaticTagUsage } from '../routes/tags.js';
 import { createTasksRouter } from '../api/tasks/index.js';
 import { createPdfitTaskScheduler, type PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
-import type { TaskScheduler } from '../tasks/taskScheduler.js';
+import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import { createThumbnailStore } from '../thumbnails/thumbnailStore.js';
 import { createThumbnailService, THUMBNAIL_TASK_TYPE } from '../thumbnails/thumbnailTask.js';
 import { createCoverOverrideStore, type CoverOverrideStore } from '../covers/coverOverrideStore.js';
@@ -72,9 +73,10 @@ export interface PdfitServerRouterMount {
 export interface PdfitCommonRouterAssembly {
   routers: PdfitServerRouterMount[];
   filesystem: ReturnType<typeof createFilesystemService>;
+  closePdfCache(): Promise<void>;
   watcher: ReturnType<typeof createWatcher>;
   /** Present when `backgroundTasks` was configured. */
-  tasks?: TaskScheduler;
+  tasks?: TaskSchedulerPort;
 }
 
 /**
@@ -83,6 +85,8 @@ export interface PdfitCommonRouterAssembly {
  * `createPdfitTaskScheduler` and registers its own jobs.
  */
 export interface PdfitBackgroundTaskOptions extends PdfitTaskSchedulerOptions {
+  /** Shared scheduler port supplied by runtimes with isolated account scopes. */
+  scheduler?: TaskSchedulerPort;
   /** Directory for generated first-page thumbnails. */
   thumbnailRoot: string;
   /** Set false to build the scheduler without starting its timers. */
@@ -126,10 +130,14 @@ export function createPdfitCommonRouterAssembly(options: {
   metadataStore: MetadataStore;
   booksRoot: string;
   bookmarkAssetRoot?: string;
+  legacyBookmarkAssets?: boolean;
+  strictLocalPaths?: boolean;
   booksRootName?: string;
   watcherEnabled?: boolean;
   maxUploadBytes?: number;
   pdfCacheRoot?: string;
+  memoryCache?: WorkspaceMemoryCache;
+  onPhysicalSourceChange?: () => void;
   suggestBookTags?: BookTagSuggestionProvider;
   backgroundTasks?: PdfitBackgroundTaskOptions;
   bookBot?: BookBotOptions;
@@ -137,12 +145,15 @@ export function createPdfitCommonRouterAssembly(options: {
   pageSpeech?: PageSpeechOptions;
   studyComic?: StudyComicOptions;
 }): PdfitCommonRouterAssembly {
-  const filesystem = createFilesystemService(options.booksRoot, options.booksRootName);
+  const filesystem = createFilesystemService(options.booksRoot, options.booksRootName, undefined, options.strictLocalPaths);
   filesystem.ensureBooksRoot();
   const bookmarkAssetRoot = path.resolve(options.bookmarkAssetRoot ?? path.resolve(options.booksRoot, '..', 'bookmarks'));
   const legacyBookmarkAssetRoot = path.resolve(options.booksRoot, '..', '..', 'bookmarks');
 
-  const pdfCache = options.pdfCacheRoot ? createPdfFileCache(options.pdfCacheRoot, filesystem.volume) : undefined;
+  const pdfCache = options.pdfCacheRoot ? createPdfFileCache(options.pdfCacheRoot, filesystem.volume, {
+    checkSourcePath: filesystem.checkLocalPath,
+    memoryCache: options.memoryCache,
+  }) : undefined;
   const watcher = createWatcher({
     booksRoot: options.booksRoot,
     rootFolderName: filesystem.rootFolderName,
@@ -159,7 +170,7 @@ export function createPdfitCommonRouterAssembly(options: {
 
   // One scheduler and one worker pool serve every periodic job. A job is added by
   // registering its definition here; thumbnails are the first.
-  let tasks: TaskScheduler | undefined;
+  let tasks: TaskSchedulerPort | undefined;
   let bookstoreLinks: ReturnType<typeof createBookstoreLinksService> | undefined;
   let thumbnails: ReturnType<typeof createThumbnailService> | undefined;
   // Real-book covers live beside the rendered thumbnails and exist wherever they do.
@@ -177,7 +188,7 @@ export function createPdfitCommonRouterAssembly(options: {
   }, pdfCache?.invalidate);
   if (options.backgroundTasks) {
     const background = options.backgroundTasks;
-    const scheduler = createPdfitTaskScheduler(background);
+    const scheduler = background.scheduler ?? createPdfitTaskScheduler(background);
     if (options.metadataStore.bookstoreLinks) {
       const links = createBookstoreLinksService(options.metadataStore.bookstoreLinks, scheduler);
       bookstoreLinks = links;
@@ -188,6 +199,7 @@ export function createPdfitCommonRouterAssembly(options: {
       booksRoot: options.booksRoot,
       rootFolderName: filesystem.rootFolderName,
       volume: filesystem.volume,
+      checkLocalPath: filesystem.checkLocalPath,
       store: createThumbnailStore(background.thumbnailRoot),
       submit: (task) => scheduler.submit(THUMBNAIL_TASK_TYPE, task),
       log: (message) => console.log(`[tasks] ${message}`),
@@ -196,7 +208,8 @@ export function createPdfitCommonRouterAssembly(options: {
     covers = createCoverOverrideStore(path.join(background.thumbnailRoot, 'covers'));
     const store = options.metadataStore;
     if (store.libraryFileOperations) {
-      fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler, covers, pdfCache);
+      fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler,
+        covers, pdfCache, options.onPhysicalSourceChange);
     }
     const resolveSourcePath = async (folder: string, filename: string) => {
       try {
@@ -204,7 +217,11 @@ export function createPdfitCommonRouterAssembly(options: {
         const sourcePath = fileOperations
           ? await fileOperations.readablePath({ folder, filename: path.basename(filename) })
           : path.resolve(filesystem.getFolderPath(folder), path.basename(filename));
-        return (await filesystem.volume.run(() => fs.promises.stat(sourcePath))).isFile() ? sourcePath : null;
+        const stat = await filesystem.volume.run(async () => {
+          await filesystem.checkLocalPath?.(sourcePath);
+          return fs.promises.stat(sourcePath);
+        });
+        return stat.isFile() ? sourcePath : null;
       } catch {
         return null;
       }
@@ -212,7 +229,10 @@ export function createPdfitCommonRouterAssembly(options: {
     ocr = createOcrService({
       resolveSourcePath,
       sourceStamps: async (sourcePath) => {
-        const stat = await filesystem.volume.run(() => fs.promises.stat(sourcePath));
+        const stat = await filesystem.volume.run(async () => {
+          await filesystem.checkLocalPath?.(sourcePath);
+          return fs.promises.stat(sourcePath);
+        });
         // Keep existing OCR cache names and match the Date used by the library index.
         return { cacheStamp: thumbnailSourceStamp(stat.mtimeMs, stat.size), stamp: thumbnailSourceStamp(stat.mtime.getTime(), stat.size) };
       },
@@ -224,6 +244,7 @@ export function createPdfitCommonRouterAssembly(options: {
       onPageChanged: (event) => watcher.bus.emit('page-ocr.changed', event),
       recoverPageEdits: pageEdits?.sweep,
       cacheRoot: background.ocrCacheRoot ?? path.join(path.dirname(background.thumbnailRoot), 'ocr'),
+      memoryCache: options.memoryCache,
       speechAudio,
       pageSearchIndex: store.savePageOcrText ? {
         listBooks: () => store.listTrackedBooks(),
@@ -281,7 +302,7 @@ export function createPdfitCommonRouterAssembly(options: {
     };
     try { return await fs.promises.readFile(locate(bookmarkAssetRoot)); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (options.legacyBookmarkAssets === false || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return fs.promises.readFile(locate(legacyBookmarkAssetRoot));
     }
   }, botContentChanged, !!covers) : undefined;
@@ -290,6 +311,7 @@ export function createPdfitCommonRouterAssembly(options: {
     filesystem,
     watcher,
     tasks,
+    closePdfCache: async () => { await pdfCache?.close(); },
     routers: [
       ...(bookstoreLinks ? [{ path: BOOKSTORE_LINKS_PATH, router: bookstoreLinks.router }] : []),
       { path: '/api/folders', router: createFoldersRouter(
@@ -313,6 +335,7 @@ export function createPdfitCommonRouterAssembly(options: {
         options.metadataStore.listRecentBooks?.bind(options.metadataStore),
         pageEdits,
         pdfCache,
+        options.memoryCache,
       ) },
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,
@@ -344,7 +367,7 @@ export function createPdfitCommonRouterAssembly(options: {
           lookupYes24: createYes24PublicBookLookup(),
           getPdfFile: async ({ folder, filename }) => {
             const file = filesystem.getFilePath(folder, filename);
-            const stat = await localPdfStat(filesystem.volume, file);
+            const stat = await localPdfStat(filesystem.volume, file, filesystem.checkLocalPath);
             return { path: file, sizeBytes: Number(stat.size) };
           },
         },
@@ -360,7 +383,9 @@ export function createPdfitCommonRouterAssembly(options: {
       ...createPdfitMetadataRouterMounts(pageEdits
         ? (req) => pageRevisionMetadata(options.metadataStore, pageEdits, req)
         : options.metadataStore, watcher.bus, options.suggestBookTags, undefined, ocr),
-      { path: '/api/bookmark-assets', router: express.Router().use(express.static(bookmarkAssetRoot)).use(express.static(legacyBookmarkAssetRoot)) },
+      { path: '/api/bookmark-assets', router: options.legacyBookmarkAssets === false
+        ? express.Router().use(express.static(bookmarkAssetRoot))
+        : express.Router().use(express.static(bookmarkAssetRoot)).use(express.static(legacyBookmarkAssetRoot)) },
     ],
   };
 }

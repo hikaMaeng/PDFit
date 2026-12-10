@@ -10,6 +10,7 @@ The service header and favicon use [`public/brand/pdfit-logo-dark.png`](public/b
 | Architecture | docs/architecture.md |
 | API | docs/api.md |
 | Usage | docs/usage.md |
+| Free accounts and database migration | [docs/accounts.md](docs/accounts.md) |
 | Constraints | docs/constraints.md |
 | Internals | docs/internals.md |
 | Testing | docs/testing.md |

@@ -11,6 +11,7 @@ import { configurePdfitMetadataCache, refreshPdfitMetadataCache } from '../../..
 import { configureMetadataOutbox } from '../../../front/cache/metadataOutbox.js';
 import { ensureCredentialFreeBase } from '../../../front/api/credentialFreeBase.js';
 
+export { accountScopedResourceUrl, configurePdfitBrowserAccount } from '../../../front/model/browserAccount.js';
 export type { PdfitServiceExtension, PdfitSidebarItem } from '../../shared/runtime.js';
 export type { PdfitLanguage } from '../../../front/model/languagePreference.js';
 export { StudyEducationSettings } from '../../../front/components/study-education/StudyEducationSettings.js';

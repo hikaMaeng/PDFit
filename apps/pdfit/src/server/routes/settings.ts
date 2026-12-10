@@ -45,7 +45,16 @@ function validCandidates(input: Partial<AiServerInput>): boolean {
         === input.mediaCandidates.filter((model) => model.id).length));
 }
 
-export function createSettingsRouter(store: PostgresSettingsStore, embedding: EmbeddingService): Router {
+interface AiSettingsPolicy {
+  permits: (url: string) => boolean;
+  request: typeof fetch;
+}
+
+const aiOriginError = { error: 'This AI origin is not enabled for this account.' };
+
+export function createSettingsRouter(
+  store: PostgresSettingsStore, embedding: EmbeddingService, policy?: AiSettingsPolicy,
+): Router {
   const router = Router();
 
   router.get('/ai-models/defaults', async (_req, res, next) => {
@@ -73,9 +82,11 @@ export function createSettingsRouter(store: PostgresSettingsStore, embedding: Em
           await store.lockDefaults(client);
           const candidate = selected ? await store.embeddingEndpoint(selected, client) : null;
           if (selected && !candidate) throw new ActiveModelConflict('Embedding candidate no longer exists');
+          if (candidate && policy && !policy.permits(candidate.baseUrl)) return 'blocked' as const;
           await client.query('UPDATE embedding_control SET selection = $1 WHERE singleton', [token]);
           return candidate;
         });
+        if (endpoint === 'blocked') { res.status(403).json(aiOriginError); return; }
         if (endpoint) {
           try {
             const input = ['PDFit index check', 'PDFit search check'].slice(0, endpoint.model.embeddingConcurrency);
@@ -111,10 +122,11 @@ export function createSettingsRouter(store: PostgresSettingsStore, embedding: Em
     const input = (req.body ?? {}) as Partial<AiServerInput>;
     const { name, type, url, headers = {}, models = {}, ocrConcurrency, requestTimeoutMinutes, botContextTokens } = input;
 
-    if (!name || !url) {
+    if (!name || typeof url !== 'string' || !url) {
       res.status(400).json({ error: 'name and url are required.' });
       return;
     }
+    if (policy && !policy.permits(url)) { res.status(403).json(aiOriginError); return; }
     if (!validOcrConcurrency(ocrConcurrency)) {
       res.status(400).json({ error: 'ocrConcurrency must be a positive integer.' });
       return;
@@ -155,6 +167,12 @@ export function createSettingsRouter(store: PostgresSettingsStore, embedding: Em
     }
 
     const patch = req.body ?? {};
+    if (patch.url !== undefined && (typeof patch.url !== 'string' || !patch.url)) {
+      res.status(400).json({ error: 'Invalid server URL.' }); return;
+    }
+    if (patch.url !== undefined && policy && !policy.permits(patch.url)) {
+      res.status(403).json(aiOriginError); return;
+    }
     if (!validOcrConcurrency(patch.ocrConcurrency)) {
       res.status(400).json({ error: 'ocrConcurrency must be a positive integer.' });
       return;
@@ -220,8 +238,12 @@ export function createSettingsRouter(store: PostgresSettingsStore, embedding: Em
         res.status(503).json({ error: 'Configure an AI server with an LLM model to translate display names.' });
         return;
       }
+      if (policy && !policy.permits(server.url)) { progress.send(403, aiOriginError); return; }
       const modelServer = { ...server, ocrConcurrency: aiServerConcurrency(servers, server.url) ?? server.ocrConcurrency };
-      progress.send(200, { translations: await translateDisplayTexts(modelServer, texts as string[], language as DisplayTranslationLanguage, progress.report) });
+      const translations = await translateDisplayTexts(
+        modelServer, texts as string[], language as DisplayTranslationLanguage, progress.report, policy?.request,
+      );
+      progress.send(200, { translations });
     } catch (error) {
       progress.send(502, { error: String(error) });
     }

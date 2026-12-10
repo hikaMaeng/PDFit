@@ -1,3 +1,4 @@
+import { accountScopedName } from './browserAccount.js';
 import { publishWindowSyncMessage, subscribeWindowSyncMessage } from './windowSync.js';
 
 const histories = new Map<string, RecentTagHistory>();
@@ -42,7 +43,7 @@ class RecentTagHistory {
 
 /** Manual additions share a browser history within one library account. See docs/usage.md#manage-tags. */
 export function recentTagsForScope(scope: string): RecentTagHistory {
-  const key = `pdfit.recent-tags.v1.${encodeURIComponent(scope)}`;
+  const key = accountScopedName(`pdfit.recent-tags.v1.${encodeURIComponent(scope)}`);
   let history = histories.get(key);
   if (!history) {
     history = new RecentTagHistory(key);

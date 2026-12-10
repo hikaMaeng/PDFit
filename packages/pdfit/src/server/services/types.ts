@@ -8,6 +8,9 @@ export interface PdfInfo {
   driveFileId?: string;
 }
 
+/** Checks a physical path inside the caller's existing volume-guard operation. */
+export type LibraryPathCheck = (target: string, allowMissing?: boolean) => Promise<void>;
+
 export interface FilesystemService {
   booksRoot: string;
   rootFolderName: string;
@@ -18,6 +21,7 @@ export interface FilesystemService {
   isRootFolder(name: string): boolean;
   getFolderPath(folder: string): string;
   getFilePath(folder: string, filename: string): string;
+  checkLocalPath?: LibraryPathCheck;
   /** Child folder names on disk. Rejects with `LibraryOfflineError` when the volume is unreachable. */
   listChildFolderNames(): Promise<string[]>;
   listFolders(): Promise<FolderInfo[]>;

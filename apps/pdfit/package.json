@@ -1,6 +1,6 @@
 {
   "name": "pdfit",
-  "version": "0.4.32",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +17,7 @@
     "@emotion/styled": "11.13.0",
     "@mui/icons-material": "5.16.0",
     "@mui/material": "5.16.0",
+    "better-auth": "1.7.30",
     "cors": "2.8.5",
     "dotenv": "16.4.5",
     "multer": "2.2.0",

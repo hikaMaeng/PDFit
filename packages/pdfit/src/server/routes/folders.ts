@@ -18,6 +18,7 @@ import { openLocalPdfVersion, readLocalPdf } from '../pdf-page-edit/localFile.js
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
 import type { PdfFileCache } from '../services/pdfFileCache.js';
+import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import { serveCachedPdf } from './cachedPdf.js';
 import { parsePdfitByteRange } from './remoteFolders.js';
 
@@ -37,7 +38,12 @@ function createUpload(
   return multer({
     storage: multer.diskStorage({
       destination: (req, _file, callback) => {
-        callback(null, filesystem.getFolderPath(getFolderName(req as ReqWithParams)));
+        const directory = filesystem.getFolderPath(getFolderName(req as ReqWithParams));
+        if (!filesystem.checkLocalPath) { callback(null, directory); return; }
+        void filesystem.volume.run(() => filesystem.checkLocalPath!(directory)).then(
+          () => callback(null, directory),
+          (error: Error) => callback(error, directory),
+        );
       },
       filename: (_req, _file, callback) => callback(null, `${UPLOAD_STAGING_PREFIX}${randomUUID()}.part`),
     }),
@@ -89,6 +95,7 @@ export function createFoldersRouter(
   listRecentBooks?: MetadataStore['listRecentBooks'],
   pageEdits?: PageEditCoordinator,
   pdfCache?: PdfFileCache,
+  memoryCache?: WorkspaceMemoryCache,
 ): Router {
   const router = Router();
   router.param('name', (_req, res, next, name: string) => {
@@ -99,37 +106,41 @@ export function createFoldersRouter(
   const mutateFiles = metadataMutation?.mutateFiles ?? (<T>(operation: () => Promise<T>) => operation());
   const withPaths = fileOperations?.withPaths ?? (<T>(_refs: Array<{ folder: string; filename?: string }>, operation: () => Promise<T>) => operation());
 
-  // Folder names last seen on disk. Key: folder name; scope: this router (one library root);
-  // bound: the number of directories in the first two levels; replaced on every
-  // successful read and kept as is while the volume is unreachable.
-  let diskFolders = new Set<string>();
+  // Only the last known directory names are retained when the volume is unreachable.
+  type FolderSnapshot = { names: Set<string>; checkedAt: number };
+  const presence = memoryCache?.namespace<'last', FolderSnapshot>('folder-presence') ?? new Map<'last', FolderSnapshot>();
+  const diskSnapshot = (): FolderSnapshot => presence.get('last') ?? { names: new Set(), checkedAt: 0 };
   let diskFolderChanges: Map<string, boolean> | undefined;
-  let diskFoldersCheckedAt = 0;
   const DISK_FOLDERS_MIN_INTERVAL_MS = 30_000;
 
   // Keep confirmed mutations visible even if an older disk read is still running.
   function setDiskFolder(name: string, present: boolean): void {
-    if (present) diskFolders.add(name);
-    else diskFolders.delete(name);
+    const snapshot = diskSnapshot();
+    if (present) snapshot.names.add(name);
+    else snapshot.names.delete(name);
+    presence.set('last', snapshot);
     diskFolderChanges?.set(name, present);
   }
 
   function refreshDiskFolders(): void {
-    if (diskFolderChanges || Date.now() - diskFoldersCheckedAt < DISK_FOLDERS_MIN_INTERVAL_MS) return;
+    const snapshot = diskSnapshot();
+    const checkedAt = Date.now();
+    if (diskFolderChanges || checkedAt - snapshot.checkedAt < DISK_FOLDERS_MIN_INTERVAL_MS) return;
     const changes = new Map<string, boolean>();
     diskFolderChanges = changes;
-    diskFoldersCheckedAt = Date.now();
+    presence.set('last', { names: snapshot.names, checkedAt });
     // The in-flight flag follows the real read, not the timeout, so a hung mount
     // holds at most one worker thread instead of one per attempt.
     const read = filesystem.listChildFolderNames();
     read.then((names) => {
-      const previous = diskFolders;
-      diskFolders = new Set(names);
+      const previous = diskSnapshot().names;
+      const confirmed = new Set(names);
       for (const [name, present] of changes) {
-        if (present) diskFolders.add(name);
-        else diskFolders.delete(name);
+        if (present) confirmed.add(name);
+        else confirmed.delete(name);
       }
-      if (previous.size !== diskFolders.size || [...diskFolders].some((name) => !previous.has(name))) {
+      presence.set('last', { names: confirmed, checkedAt });
+      if (previous.size !== confirmed.size || [...confirmed].some((name) => !previous.has(name))) {
         notifyChange?.('folders-changed');
       }
     }, () => { /* volume unreachable: keep the last known list */ })
@@ -189,7 +200,7 @@ export function createFoldersRouter(
       await fileOperations?.retry();
       const folders = await filesystem.listFolders();
       const onDisk = new Set(folders.filter((folder) => !folder.isRoot).map((folder) => folder.name));
-      for (const name of diskFolders) if (!onDisk.has(name)) setDiskFolder(name, false);
+      for (const name of diskSnapshot().names) if (!onDisk.has(name)) setDiskFolder(name, false);
       for (const name of onDisk) setDiskFolder(name, true);
       res.json(folders);
     } catch (error) {
@@ -224,7 +235,7 @@ export function createFoldersRouter(
         { name: filesystem.rootFolderName, pdfCount: counts[filesystem.rootFolderName] ?? 0, createdAt: '', isRoot: true, color: '#3b82f6' },
       ];
       const known = new Set<string>(folders.map((folder) => folder.name));
-      for (const name of new Set([...Object.keys(counts), ...diskFolders])) {
+      for (const name of new Set([...Object.keys(counts), ...diskSnapshot().names])) {
         if (!isLibraryFolderPath(name)) continue;
         const parent = parentLibraryFolder(name);
         if (parent && !known.has(parent)) {
@@ -312,7 +323,7 @@ export function createFoldersRouter(
           if (moved.length) notifyChange?.('covers-changed');
         }
       }));
-      for (const name of [...diskFolders]) {
+      for (const name of [...diskSnapshot().names]) {
         if (!isFolderOrChild(name, folder)) continue;
         setDiskFolder(name, false);
         setDiskFolder(safeName + name.slice(folder.length), true);
@@ -336,7 +347,7 @@ export function createFoldersRouter(
         const records = (await covers?.list())?.filter((record) => isFolderOrChild(record.folder, folder)) ?? [];
         await filesystem.deleteFolder(folder);
         await pdfCache?.invalidateFolder(filesystem.getFolderPath(folder));
-        for (const name of [...diskFolders]) if (isFolderOrChild(name, folder)) setDiskFolder(name, false);
+        for (const name of [...diskSnapshot().names]) if (isFolderOrChild(name, folder)) setDiskFolder(name, false);
         setDiskFolder(folder, false);
         await metadataMutation?.purgeFolder(folder);
         try {
@@ -391,9 +402,14 @@ export function createFoldersRouter(
         for (const file of files) {
           const filename = uploadedFilename(file);
           await pageEdits?.ready({ folder, filename });
-          const stat = await filesystem.volume.run(() => fs.promises.stat(file.path));
           const destination = filesystem.getFilePath(folder, filename);
-          await filesystem.volume.run(() => fs.promises.rename(file.path, destination));
+          const stat = await filesystem.volume.run(async () => {
+            await filesystem.checkLocalPath?.(file.path);
+            await filesystem.checkLocalPath?.(destination, true);
+            const info = await fs.promises.stat(file.path);
+            await fs.promises.rename(file.path, destination);
+            return info;
+          });
           await pdfCache?.invalidate(destination);
           staged.delete(file.path);
           books.set(filename, { folder, filename, size: stat.size, modified_at: stat.mtime.toISOString() });
@@ -411,7 +427,10 @@ export function createFoldersRouter(
       } catch (error) {
         fail(res, error, 500);
       } finally {
-        await Promise.allSettled([...staged].map((file) => filesystem.volume.run(() => fs.promises.unlink(file))));
+        await Promise.allSettled([...staged].map((file) => filesystem.volume.run(async () => {
+          await filesystem.checkLocalPath?.(file, true);
+          await fs.promises.unlink(file);
+        })));
       }
     },
   );
@@ -488,7 +507,7 @@ export function createFoldersRouter(
     return {
       version: () => pageEdits.version({ folder, filename }),
       save: (revision, input) => editPdfPage(
-        () => readLocalPdf(volume, source, revision), input,
+        () => readLocalPdf(volume, source, revision, filesystem.checkLocalPath), input,
         (bytes, change) => withPaths([{ folder, filename }],
           () => mutateFiles(() => pageEdits.save({ folder, filename }, revision, bytes, change, req.get('host')))),
       ),
@@ -498,6 +517,10 @@ export function createFoldersRouter(
   router.get('/:name/files/:filename', async (req: Request, res: Response) => {
     const folder = req.params.name;
     const filename = sanitizeName(decodeRouteParam(req.params.filename));
+    if (filesystem.checkLocalPath && (!filename || filename === '.' || filename === '..' || filename.includes('\0'))) {
+      res.status(404).json({ error: 'File not found.' });
+      return;
+    }
     try { await pageEdits?.ready({ folder, filename }); }
     catch (error) { fail(res, error, 503); return; }
     const requestedPath = path.resolve(filesystem.getFolderPath(folder), filename);
@@ -512,7 +535,7 @@ export function createFoldersRouter(
             let opened: Awaited<ReturnType<typeof openLocalPdfVersion>>;
             try {
               source = await fileOperations?.readablePath({ folder, filename }) ?? requestedPath;
-              opened = await openLocalPdfVersion(filesystem.volume, source, revision);
+              opened = await openLocalPdfVersion(filesystem.volume, source, revision, filesystem.checkLocalPath);
             } catch (error) {
               if (error instanceof PdfPageEditError && error.code === 'missing' && attempt === 0 && fileOperations) continue;
               if (!read.isCurrent()) continue;
@@ -539,14 +562,20 @@ export function createFoldersRouter(
       try { filePath = await fileOperations.readablePath({ folder, filename }); }
       catch (error) { fail(res, error, 500); return; }
     }
-    if (typeof req.query.pageEditRevision === 'string') {
+    const revision = typeof req.query.pageEditRevision === 'string' ? req.query.pageEditRevision : undefined;
+    if (revision !== undefined || filesystem.checkLocalPath) {
       try {
-        const { handle, stat } = await openLocalPdfVersion(filesystem.volume, filePath, req.query.pageEditRevision);
+        const { handle, stat } = await openLocalPdfVersion(filesystem.volume, filePath, revision, filesystem.checkLocalPath);
         try {
           const size = Number(stat.size);
           const rangeHeader = req.get('Range');
           const range = parsePdfitByteRange(rangeHeader, size);
-          res.type('application/pdf').set({ 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-cache' });
+          if (filesystem.checkLocalPath && req.query.download === '1') {
+            res.attachment(filename).type('application/octet-stream').set('X-Content-Type-Options', 'nosniff');
+          } else {
+            res.type(revision !== undefined || filePath !== requestedPath ? 'application/pdf' : filename);
+          }
+          res.set({ 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-cache' });
           if (rangeHeader && !range) {
             res.set('Content-Range', `bytes */${size}`).status(416).end();
           } else {
@@ -563,8 +592,10 @@ export function createFoldersRouter(
         }
       } catch (error) {
         if (res.headersSent || res.destroyed) return;
-        if (error instanceof PdfPageEditError) res.status(error.code === 'conflict' ? 409 : 404).json({ code: error.code });
-        else fail(res, error, 500);
+        if (error instanceof PdfPageEditError) {
+          if (revision !== undefined) res.status(error.code === 'conflict' ? 409 : 404).json({ code: error.code });
+          else res.status(404).json({ error: 'File not found.' });
+        } else fail(res, error, 500);
       }
       return;
     }

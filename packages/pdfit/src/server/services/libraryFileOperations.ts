@@ -4,7 +4,7 @@ import type { PdfFileCache } from './pdfFileCache.js';
 import type { LibraryFileOperation, LibraryFileOperationResult, LibraryFileOperationStore, LibraryFileRef } from '../../shared/libraryFileOperations.js';
 import type { CoverOverrideRecord, CoverOverrideStore } from '../covers/coverOverrideStore.js';
 import { INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
-import type { TaskScheduler } from '../tasks/taskScheduler.js';
+import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import { sanitizeName, UPLOAD_STAGING_PREFIX } from './filesystem.js';
 import { isFolderOrChild, isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
 import { LibraryOfflineError } from './libraryVolume.js';
@@ -44,7 +44,7 @@ export function touches(operation: LibraryFileOperation, ref: Reservation): bool
 
 function isMissingLibraryPath(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === 'ENOENT' || code === 'ENOTDIR';
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP';
 }
 
 function toDiskOperation(operation: LibraryFileOperation, filesystem: FilesystemService): LibraryDiskOperation {
@@ -54,6 +54,7 @@ function toDiskOperation(operation: LibraryFileOperation, filesystem: Filesystem
     source, destination,
     staging: path.join(path.dirname(source), `${UPLOAD_STAGING_PREFIX}${operation.id}.part`),
     size: operation.size, modifiedAt: operation.modifiedAt,
+    ...(filesystem.checkLocalPath && { libraryRoot: filesystem.booksRoot }),
   };
 }
 
@@ -61,11 +62,19 @@ export function createLibraryFileOperations(
   store: LibraryFileOperationStore,
   filesystem: FilesystemService,
   watcher: WatcherController,
-  scheduler: TaskScheduler,
+  scheduler: TaskSchedulerPort,
   covers?: CoverOverrideStore,
   cache?: PdfFileCache,
+  onPhysicalSourceChange?: () => void,
 ) {
   const cacheKey = ({ folder, filename }: LibraryFileRef) => filesystem.getFilePath(folder, filename);
+  const checkLocalPath = filesystem.checkLocalPath;
+  const checkPaths = async (targets: string[]): Promise<void> => {
+    if (!checkLocalPath) return;
+    await filesystem.volume.run(async () => {
+      for (const target of targets) await checkLocalPath(target, true);
+    });
+  };
   const reservations = new Set<Reservation[]>();
   const plannedTask = (operation: LibraryFileOperation) => ({ key: operation.id, payload: operation, priority: INTERACTIVE_TASK_PRIORITY });
 
@@ -73,11 +82,14 @@ export function createLibraryFileOperations(
     type: LIBRARY_FILE_OPERATION_TASK,
     script: new URL('./libraryFileOperation.worker.js', import.meta.url),
     async plan() { return (await store.list()).map(plannedTask); },
-    prepare({ payload }) {
+    async prepare({ payload }) {
       if (filesystem.volume.isOffline()) throw new LibraryOfflineError();
-      return toDiskOperation(payload, filesystem);
+      const operation = toDiskOperation(payload, filesystem);
+      await checkPaths(operation.destination ? [operation.source, operation.staging, operation.destination] : [operation.source, operation.staging]);
+      return operation;
     },
     async onSettled({ payload }, outcome) {
+      onPhysicalSourceChange?.();
       if (!outcome.ok) {
         await store.fail(payload.id, outcome.error.message);
         console.warn(`[library-file-operation] ${payload.id}: ${outcome.error.message}`);
@@ -118,6 +130,12 @@ export function createLibraryFileOperations(
         if (busy) throw new LibraryFileOperationError(409, 'A file operation is already using this path.');
         await recover?.(source);
         if (destination && (source.folder !== destination.folder || source.filename !== destination.filename)) await recover?.(destination);
+        try {
+          await checkPaths(destination ? [cacheKey(source), cacheKey(destination)] : [cacheKey(source)]);
+        } catch (error) {
+          if (!isMissingLibraryPath(error)) throw error;
+          throw new LibraryFileOperationError(404, 'File path is unavailable.');
+        }
         const queued = await store.enqueue(source, destination);
         if (!destination) await cache?.invalidate(cacheKey(source));
         else if (queued.operation) cache?.relocate(cacheKey(source), cacheKey(destination));
@@ -166,10 +184,19 @@ export function createLibraryFileOperations(
       const operation = await (cache && store.findForRead ? store.findForRead(ref) : store.findDestination(ref));
       if (operation && !operation.destination) throw new LibraryFileOperationError(404, 'File not found.');
       const direct = filesystem.getFilePath(ref.folder, ref.filename);
-      if (!operation) return direct;
+      if (!operation) {
+        await checkPaths([direct]).catch((error: unknown) => {
+          if (!isMissingLibraryPath(error)) throw error;
+          throw new LibraryFileOperationError(404, 'File not found.');
+        });
+        return direct;
+      }
       const { source, staging, size, modifiedAt } = toDiskOperation(operation, filesystem);
       for (const candidate of [direct, source, staging, direct]) {
-        const stat = await filesystem.volume.run(() => fs.lstat(candidate)).catch((error: unknown) => {
+        const stat = await filesystem.volume.run(async () => {
+          await checkLocalPath?.(candidate);
+          return fs.lstat(candidate);
+        }).catch((error: unknown) => {
           if (isMissingLibraryPath(error)) return null;
           throw error;
         });

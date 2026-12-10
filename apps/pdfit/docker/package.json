@@ -1,11 +1,12 @@
 {
   "name": "pdfit-runtime",
-  "version": "0.4.32",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "dependencies": {
     "@huggingface/tokenizers": "0.2.0",
     "@napi-rs/canvas": "1.0.6",
+    "better-auth": "1.7.30",
     "cors": "2.8.5",
     "dotenv": "16.4.5",
     "express": "4.22.2",

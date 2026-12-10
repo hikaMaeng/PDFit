@@ -3,10 +3,10 @@ import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.
 import { parseBookstoreLinkChanges, type BookstoreMatches } from '../../common/protocol/bookstore-links/index.js';
 import type { BookstoreLinkStore } from '../../shared/index.js';
 import { INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
-import type { TaskScheduler } from '../tasks/taskScheduler.js';
+import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import type { BookstoreLookup } from './lookup.worker.js';
 
-export function createBookstoreLinksService(store: BookstoreLinkStore, scheduler: TaskScheduler) {
+export function createBookstoreLinksService(store: BookstoreLinkStore, scheduler: TaskSchedulerPort) {
   const type = 'bookstore-links';
   const batchSize = 32;
   const load = async () => (await store.ready(batchSize)).map((filename) => ({

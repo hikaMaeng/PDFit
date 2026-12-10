@@ -9,6 +9,7 @@ import {
   parseDrivePairing, secretPattern, uuidPattern, type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
 import { parsePdfitByteRange } from '../routes/remoteFolders.js';
+import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import { createFreeDriveStore, type Grant, type MountedFolder } from './store.js';
 import { createFreeDriveClient, DriveRouteError, parseFolderReference, type IndexedDriveEntry } from './drive.js';
 
@@ -21,15 +22,18 @@ function sameEntry(previous: IndexedDriveEntry | undefined, entry: IndexedDriveE
     (!entry.resourceKey || previous.resourceKey === entry.resourceKey);
 }
 
-export async function createPdfitFreeDriveRouter(pool: Pool, origin: string, send = fetch): Promise<ReturnType<typeof Router>> {
+export async function createPdfitFreeDriveRouter(
+  pool: Pool, origin: string, send = fetch, initializeSchema = true, memoryCache?: WorkspaceMemoryCache,
+): Promise<ReturnType<typeof Router>> {
   const bridgeOrigin = new URL(origin);
   if (bridgeOrigin.protocol !== 'https:' || bridgeOrigin.origin !== origin) {
     throw new Error('The Free Drive OAuth bridge must be an HTTPS origin.');
   }
   const store = createFreeDriveStore(pool);
-  await store.ensureSchema();
+  if (initializeSchema) await store.ensureSchema();
   const router = Router();
-  const tokens = new Map<string, { accessToken: string; expiresAt: number }>();
+  type AccessToken = { accessToken: string; expiresAt: number };
+  const tokens = memoryCache?.namespace<string, AccessToken>('free-drive-access-tokens') ?? new Map<string, AccessToken>();
   const pending = new Map<string, Promise<string>>();
 
   function bridge(path: string, secret: string, method = 'POST') {

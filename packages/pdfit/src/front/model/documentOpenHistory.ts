@@ -1,4 +1,6 @@
-type DocumentIdentity = { folder: string; filename: string; driveFileId?: string | null };
+import { accountScopedName } from './browserAccount.js';
+
+type DocumentIdentity ={ folder: string; filename: string; driveFileId?: string | null };
 let scopeForHistory: () => string = () => 'local';
 const CHANGE_EVENT = 'pdfit-document-opened';
 
@@ -8,7 +10,7 @@ export function configureDocumentOpenHistory(scope?: () => string): void {
 }
 
 function storageKey(): string {
-  return `pdfit.opened-at.v1.${encodeURIComponent(scopeForHistory() || 'local')}`;
+  return accountScopedName(`pdfit.opened-at.v1.${encodeURIComponent(scopeForHistory() || 'local')}`);
 }
 
 function identityKey(document: DocumentIdentity): string {

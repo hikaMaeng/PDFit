@@ -3,8 +3,9 @@ import {
   FREE_DRIVE_PATH, freeDriveMountedFolders, parseDriveFolderPage, parseDrivePairing, parseDriveState, uuidPattern,
   type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
+import { accountScopedName } from './browserAccount.js';
 
-const pendingKey = 'pdfit.free-drive.pending';
+const pendingKey = () => accountScopedName('pdfit.free-drive.pending');
 export const freeDriveFolderHref = (mountId: string, folderId?: string | null) => '/drive/' + encodeURIComponent(mountId)
   + (folderId ? '?' + new URLSearchParams({ folder: folderId }) : '');
 const listeners = () => {
@@ -54,14 +55,14 @@ class DriveLibraryModel {
     this.started = true;
     void this.load();
     try {
-      const saved = JSON.parse(sessionStorage.getItem(pendingKey) ?? 'null') as { id?: string; expiresAt?: number } | null;
+      const saved = JSON.parse(sessionStorage.getItem(pendingKey()) ?? 'null') as { id?: string; expiresAt?: number } | null;
       if (saved?.id && uuidPattern.test(saved.id) && typeof saved.expiresAt === 'number' && saved.expiresAt > Date.now()) {
         this.pairingId = saved.id;
         this.waiting = true;
         this.events.changed();
         void this.poll(saved.id, saved.expiresAt);
       } else {
-        sessionStorage.removeItem(pendingKey);
+        sessionStorage.removeItem(pendingKey());
       }
     } catch { /* The session still works when browser storage is disabled. */ }
   }
@@ -84,7 +85,7 @@ class DriveLibraryModel {
       this.pairingId = pairing.id;
       this.authorizationUrl = pairing.authorizationUrl;
       this.waiting = true;
-      try { sessionStorage.setItem(pendingKey, JSON.stringify({ id: pairing.id, expiresAt })); } catch {}
+      try { sessionStorage.setItem(pendingKey(), JSON.stringify({ id: pairing.id, expiresAt })); } catch {}
       go(pairing.authorizationUrl);
       void this.poll(pairing.id, expiresAt);
     });
@@ -104,7 +105,7 @@ class DriveLibraryModel {
     this.waiting = false;
     this.pairingId = '';
     this.authorizationUrl = '';
-    try { sessionStorage.removeItem(pendingKey); } catch {}
+    try { sessionStorage.removeItem(pendingKey()); } catch {}
     this.events.changed();
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "@pdfit/pdfit",
-  "version": "0.4.32",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -47,6 +47,10 @@
     "./front/i18n/uiText": {
       "types": "./dist/front/i18n/uiText.d.ts",
       "default": "./dist/front/i18n/uiText.js"
+    },
+    "./front/pages/home/Introduction": {
+      "types": "./dist/front/pages/home/Introduction.d.ts",
+      "default": "./dist/front/pages/home/Introduction.js"
     },
     "./front/pages/FreeDriveReader": {
       "types": "./dist/front/pages/FreeDriveReader.d.ts",

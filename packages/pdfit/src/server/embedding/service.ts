@@ -3,7 +3,7 @@ import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { SEMANTIC_BOOK_SEARCH_PATH, isSemanticScope, type ModelChoice, type SemanticScope, type SemanticSearchResult } from '../../common/protocol/embedding-search/index.js';
 import { parseCommentBook } from '../../common/protocol/book-comments/index.js';
 import { SEARCH_QUERY_MAX_LENGTH } from '../../common/protocol/search/index.js';
-import type { TaskScheduler } from '../tasks/taskScheduler.js';
+import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import type { ChunkBatch, PlannedChunk } from './chunks.worker.js';
 import { EmbeddingClient, EmbeddingUpstreamError, embeddingBatchWidth, type EmbeddingEndpoint } from './client.js';
 import { EmbeddingStore, type ActiveIndex, type ReservedWork } from './store.js';
@@ -14,7 +14,7 @@ type Run = 'period' | 'drain' | 'activation';
 class SearchInputTooLong extends Error {}
 
 export class EmbeddingService {
-  private scheduler?: TaskScheduler;
+  private scheduler?: TaskSchedulerPort;
   private remaining = 0;
   private nextRun: Run | null = null;
   private admissionOpen = false;
@@ -27,7 +27,7 @@ export class EmbeddingService {
   constructor(readonly store: EmbeddingStore, private readonly getEndpoint: (choice: ModelChoice) => Promise<EmbeddingEndpoint | null>,
     readonly client = new EmbeddingClient()) {}
 
-  register(scheduler: TaskScheduler): void {
+  register(scheduler: TaskSchedulerPort): void {
     this.scheduler = scheduler;
     scheduler.register<ChunkBatch, PlannedChunk[]>({
       type: TASK, script: new URL('./chunks.worker.js', import.meta.url), preservePending: true, timeoutMs: 10_000,

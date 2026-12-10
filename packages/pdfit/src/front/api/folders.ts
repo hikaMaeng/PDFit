@@ -2,6 +2,7 @@ import { uiText } from '../i18n/uiText.js';
 import { pdfitMessage } from '../i18n/messages.js';
 import { normalizeNewFolderName, type CreateLibraryFolderRequest, type FolderInfo } from '../../common/protocol/library-folder/index.js';
 import { createBrowserUuid } from '../browserUuid.js';
+import { accountScopedResourceUrl } from '../model/browserAccount.js';
 import { pdfitLanguagePreferenceModel } from '../model/languagePreference.js';
 import type { RecentBookRecord } from '../../shared/index.js';
 export type { FolderInfo } from '../../common/protocol/library-folder/index.js';
@@ -437,9 +438,9 @@ export const foldersApi = {
     if (!driveFileId || driveFileId.startsWith('pending-upload-')) return undefined;
     const base = `/api/folders/by-id/${encodeURIComponent(driveFileId)}/thumbnail`;
     const modifiedAtMs = modifiedAt ? Date.parse(modifiedAt) : Number.NaN;
-    return Number.isFinite(modifiedAtMs) && typeof size === 'number' && Number.isFinite(size)
+    return accountScopedResourceUrl(Number.isFinite(modifiedAtMs) && typeof size === 'number' && Number.isFinite(size)
       ? `${base}?v=${Math.trunc(modifiedAtMs)}-${Math.trunc(size)}`
-      : base;
+      : base);
   },
 
   /**
@@ -450,8 +451,8 @@ export const foldersApi = {
   localThumbnailUrl: (folder: string, filename: string, modifiedAt?: string, size?: number) => {
     const base = `/api/folders/${encodeURIComponent(folder)}/files/${encodeURIComponent(filename)}/thumbnail`;
     const modifiedAtMs = modifiedAt ? Date.parse(modifiedAt) : Number.NaN;
-    return Number.isFinite(modifiedAtMs) && typeof size === 'number' && Number.isFinite(size)
+    return accountScopedResourceUrl(Number.isFinite(modifiedAtMs) && typeof size === 'number' && Number.isFinite(size)
       ? `${base}?v=${Math.trunc(modifiedAtMs)}-${Math.trunc(size)}`
-      : base;
+      : base);
   },
 };

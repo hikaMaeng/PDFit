@@ -9,6 +9,7 @@ import { isUntrustedTextLayer } from '../../common/ocr/textLayerQuality.js';
 import { meaningfulLength } from './pdfPageTextTask.worker.js';
 import { createVisionBackoff, recognizeImageText, visionOcrConcurrency, type VisionImageType, type VisionOcrServer } from './visionOcr.js';
 import { AI_MODEL_PRIORITY } from '../services/aiModelRequest.js';
+import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import type { PageOcrResult } from '../../common/protocol/ocr/index.js';
 import type { ClipOcrChange, PageOcrChange } from '../../common/protocol/ocr/change.js';
@@ -71,6 +72,7 @@ export interface OcrServiceOptions {
   resolveVisionServer?: () => Promise<VisionOcrServer | null>;
   /** Directory for cached page results. */
   cacheRoot: string;
+  memoryCache?: WorkspaceMemoryCache;
   speechAudio?: PageSpeechAudioCache;
   pageSearchIndex?: PageOcrSearchIndex;
   bookmarks?: BookmarkOcrStore & {
@@ -477,6 +479,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       ? { ...pageResult(latest, document.stamp, true, Date.now()), durationMs: result.durationMs } : result;
   }
   const scan = pageSearchIndex && queryIndexedPages ? createOcrScan({
+    memoryCache: options.memoryCache,
     resolveDocument,
     assertCurrent,
     async prepare(document) {

@@ -23,7 +23,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
   ocr: () => OcrService | undefined, changed: (event: PdfPageEditEvent) => void,
   invalidatePdf?: (path: string) => Promise<void>) {
   const tails = new Map<string, Promise<unknown>>();
-  const { volume } = filesystem;
+  const { volume, checkLocalPath } = filesystem;
   const file = ({ folder, filename }: PageEditBook) => filesystem.getFilePath(folder, filename);
   const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
@@ -48,18 +48,18 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
   async function recover(book: PageEditBook) {
     const entry = await journal.pending(book);
     if (!entry) return;
-    const current = sourceOf(await localPdfStat(volume, file(book)));
+    const current = sourceOf(await localPdfStat(volume, file(book), checkLocalPath));
     if (current.revision === entry.previous.revision) {
       if (entry.staged.startsWith(UPLOAD_STAGING_PREFIX) && /^[\w.-]+\.part$/.test(entry.staged)) {
         const staged = path.join(path.dirname(file(book)), entry.staged);
-        await volume.run(() => unlink(staged)).catch((error: NodeJS.ErrnoException) => {
+        await volume.run(async () => { await checkLocalPath?.(staged, true); await unlink(staged); }).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'ENOENT') throw error;
         });
       }
       await journal.discard(entry);
       return;
     }
-    if (digest(await readLocalPdf(volume, file(book), current.revision)) !== entry.digest) {
+    if (digest(await readLocalPdf(volume, file(book), current.revision, checkLocalPath)) !== entry.digest) {
       throw new PdfPageEditError('conflict');
     }
     const service = ocr();
@@ -71,7 +71,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     async version(book: PageEditBook) {
       return serial(book, async () => {
         await recover(book);
-        return localPdfRevision(await localPdfStat(volume, file(book)));
+        return localPdfRevision(await localPdfStat(volume, file(book), checkLocalPath));
       });
     },
     async ready(book: PageEditBook) {
@@ -92,7 +92,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     async write<T>(book: PageEditBook, revision: string | undefined, work: () => Promise<T>): Promise<T> {
       return serial(book, async () => {
         await recover(book);
-        if ((revision && localPdfRevision(await localPdfStat(volume, file(book))) !== revision) ||
+        if ((revision && localPdfRevision(await localPdfStat(volume, file(book), checkLocalPath)) !== revision) ||
           (!revision && await journal.requiresRevision(book))) throw new PdfPageEditError('conflict');
         return work();
       });
@@ -111,7 +111,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
           };
           const service = ocr();
           return service ? service.withPageEdit(commit) : commit();
-        });
+        }, checkLocalPath);
       });
     },
   };

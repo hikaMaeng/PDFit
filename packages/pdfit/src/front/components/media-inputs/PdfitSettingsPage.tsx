@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Tab, Tabs, Typography } from '@mui/material';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
+import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import VideocamOutlinedIcon from '@mui/icons-material/VideocamOutlined';
 import SchoolOutlinedIcon from '@mui/icons-material/SchoolOutlined';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -9,15 +10,25 @@ import { educationKeys } from '../study-education/resource.js';
 import { MediaInputsSettings } from './MediaInputsSettings.js';
 import { RSC } from './resource.js';
 
-export function PdfitSettingsPage({ aiSettings, educationSettings }: { aiSettings?: ReactNode; educationSettings?: ReactNode }) {
+interface PdfitSettingsPageProps {
+  accountSettings?: { label: string; content: ReactNode };
+  aiSettings?: ReactNode;
+  educationSettings?: ReactNode;
+}
+
+export function PdfitSettingsPage({ accountSettings, aiSettings, educationSettings }: PdfitSettingsPageProps) {
   const { t } = usePdfitI18n();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
-  const tab = requested === 'media' || !aiSettings ? 'media' : requested === 'education' && educationSettings ? 'education' : 'ai';
+  const tabs = ['media', ...(aiSettings ? ['ai'] : []), ...(educationSettings && (aiSettings || accountSettings) ? ['education'] : []),
+    ...(accountSettings ? ['account'] : [])];
+  const tab = requested && tabs.includes(requested) ? requested : accountSettings ? 'account' : aiSettings ? 'ai' : 'media';
   return <Box>
     <Typography variant="h5" fontWeight={700} gutterBottom>{t('settings')}</Typography>
     <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
       <Tabs value={tab} onChange={(_event, value: string) => setParams({ tab: value }, { replace: true })} aria-label={t('settings')}>
+        {accountSettings && <Tab value="account" id="settings-tab-account" aria-controls="settings-panel-account"
+          icon={<PersonOutlineIcon fontSize="small" />} iconPosition="start" label={accountSettings.label} />}
         {aiSettings && <Tab value="ai" id="settings-tab-ai" aria-controls="settings-panel-ai"
           icon={<SmartToyIcon fontSize="small" />} iconPosition="start" label={t('aiServers')} />}
         {educationSettings && <Tab value="education" id="settings-tab-education" aria-controls="settings-panel-education"
@@ -26,6 +37,9 @@ export function PdfitSettingsPage({ aiSettings, educationSettings }: { aiSetting
           icon={<VideocamOutlinedIcon fontSize="small" />} iconPosition="start" label={t(RSC.SETTINGS_MEDIA_INPUTS_TEXT)} />
       </Tabs>
     </Box>
+    {accountSettings && <Box role="tabpanel" hidden={tab !== 'account'} id="settings-panel-account" aria-labelledby="settings-tab-account" sx={{ pt: 3 }}>
+      {tab === 'account' && accountSettings.content}
+    </Box>}
     {aiSettings && <Box role="tabpanel" hidden={tab !== 'ai'} id="settings-panel-ai" aria-labelledby="settings-tab-ai" sx={{ pt: 3 }}>
       {tab === 'ai' && aiSettings}
     </Box>}

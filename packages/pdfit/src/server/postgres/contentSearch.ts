@@ -93,26 +93,26 @@ export const contentSearchSchema = `
 function clipSource(column: 'ocr_text' | 'comment', predicate: string) {
   return {
     id: 'c.id::text', page: 'c.page_index + 1', body: `c.${column}`, terms: vector(`c.${column}`),
-    from: 'bookmarks c JOIN books b USING (folder, filename)', predicate: `NOT c.page_deleted AND (${predicate})`,
+    from: 'bookmarks c JOIN (SELECT * FROM books WHERE available) b USING (folder, filename)', predicate: `NOT c.page_deleted AND (${predicate})`,
   };
 }
 
 const sources = {
   outline: {
     id: 's.entry_key', page: 's.page', body: 's.title', terms: 's.terms',
-    from: 'book_outline_search s JOIN book_outlines o USING (folder, filename) JOIN books b USING (folder, filename)',
+    from: 'book_outline_search s JOIN book_outlines o USING (folder, filename) JOIN (SELECT * FROM books WHERE available) b USING (folder, filename)',
     predicate: `o.source_size = b.size AND o.source_modified_at = b.modified_at AND NOT (${LEGACY_PLACEHOLDER_OUTLINE})`,
   },
   'page-ocr': {
     id: 's.page_index::text', page: 's.page_index + 1', body: 's.body', terms: 's.terms',
-    from: 'book_page_ocr_search s JOIN books b USING (folder, filename)',
+    from: 'book_page_ocr_search s JOIN (SELECT * FROM books WHERE available) b USING (folder, filename)',
     predicate: 's.source_size = b.size AND s.source_modified_at = b.modified_at',
   },
   'clip-ocr': clipSource('ocr_text', "c.ocr_status = 'done' AND c.ocr_text IS NOT NULL"),
   'clip-memo': clipSource('comment', 'c.comment IS NOT NULL'),
   'book-comment': {
     id: 'c.id::text', page: 'NULL::int', body: 'c.body', terms: vector('c.body'),
-    from: 'book_comments c JOIN books b USING (folder, filename)', predicate: "c.body <> ''",
+    from: 'book_comments c JOIN (SELECT * FROM books WHERE available) b USING (folder, filename)', predicate: "c.body <> ''",
   },
 };
 

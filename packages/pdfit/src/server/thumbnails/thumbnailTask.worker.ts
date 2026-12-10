@@ -17,9 +17,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { threadId } from 'node:worker_threads';
 import { defineTask } from '../tasks/taskProtocol.js';
+import { openLocalPdfVersion } from '../pdf-page-edit/localFile.js';
+import { createLibraryPathCheck } from '../services/filesystem.js';
+import { createLibraryVolumeGuard } from '../services/libraryVolume.js';
 
 export type ThumbnailTaskSource =
-  | { kind: 'file'; path: string }
+  | { kind: 'file'; path: string; libraryRoot?: string }
   | { kind: 'http'; url: string; headers?: Record<string, string> };
 
 export interface ThumbnailTaskPayload {
@@ -56,8 +59,14 @@ export default defineTask<ThumbnailTaskPayload, ThumbnailTaskResult>({
   async run(payload) {
     const { api, assetUrl } = await loadPdfJs();
     const { source } = payload;
-    const loading = api.getDocument({
-      url: source.kind === 'file' ? pathToFileURL(source.path).href : source.url,
+    const opened = source.kind === 'file' && source.libraryRoot
+      ? await openLocalPdfVersion(createLibraryVolumeGuard(), source.path, undefined, createLibraryPathCheck(source.libraryRoot))
+      : undefined;
+    let loading: ReturnType<PdfJs['getDocument']> | undefined;
+    try {
+      const filename = opened && process.platform === 'linux' ? '/proc/self/fd/' + opened.handle.fd : source.kind === 'file' ? source.path : null;
+      loading = api.getDocument({
+      url: source.kind === 'file' ? pathToFileURL(filename!).href : source.url,
       httpHeaders: source.kind === 'http' ? source.headers : undefined,
       disableAutoFetch: true,
       disableStream: true,
@@ -67,8 +76,7 @@ export default defineTask<ThumbnailTaskPayload, ThumbnailTaskResult>({
       wasmUrl: assetUrl('wasm'),
       iccUrl: assetUrl('iccs'),
       verbosity: 0,
-    });
-    try {
+      });
       const document = await loading.promise;
       const page = await document.getPage(1);
       const base = page.getViewport({ scale: 1 });
@@ -85,7 +93,8 @@ export default defineTask<ThumbnailTaskPayload, ThumbnailTaskResult>({
       await fs.rename(temporaryPath, payload.outputPath);
       return { width: canvas.width, height: canvas.height, bytes: jpeg.length, pages: document.numPages };
     } finally {
-      await loading.destroy().catch(() => undefined);
+      try { await loading?.destroy().catch(() => undefined); }
+      finally { await opened?.handle.close(); }
     }
   },
 });

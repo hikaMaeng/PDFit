@@ -57,9 +57,10 @@ export { TaskScheduler } from '../tasks/taskScheduler.js';
 export { createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment } from '../tasks/backgroundTasks.js';
 export type { PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
 export { createTasksRouter } from '../routes/tasks.js';
+export { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 export { EmbeddingStore } from '../embedding/store.js';
 export { EmbeddingService } from '../embedding/service.js';
-export type { EmbeddingEndpoint } from '../embedding/client.js';
+export { EmbeddingClient, type EmbeddingEndpoint } from '../embedding/client.js';
 export { THUMBNAIL_TASK_SCRIPT_URL } from '../thumbnails/thumbnailTask.js';
 export { THUMBNAIL_FORMAT_VERSION, THUMBNAIL_JPEG_QUALITY, THUMBNAIL_WIDTH } from '../thumbnails/thumbnailStore.js';
 export type { ThumbnailTaskPayload, ThumbnailTaskResult, ThumbnailTaskSource } from '../thumbnails/thumbnailTask.worker.js';
@@ -167,8 +168,9 @@ export function createPdfitServer(options: PdfitServerOptions): Express {
   return app;
 }
 
-export { createPdfitMetadataRouterMounts } from './createCommonRouters.js';
+export { createPdfitCommonRouterAssembly, createPdfitMetadataRouterMounts } from './createCommonRouters.js';
 export type { MetadataStoreResolver } from '../routes/metadataStoreResolver.js';
+export { createFreeDriveStore } from '../free-drive/store.js';
 export { createPdfitFreeDriveRouter } from '../free-drive/router.js';
 export { createPdfitRemoteFoldersRouter, parsePdfitByteRange } from '../routes/remoteFolders.js';
 export { DestinationFileExistsError } from '../services/filesystem.js';
