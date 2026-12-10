@@ -1,6 +1,6 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, cp, lstat, mkdir, open, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -8,19 +8,17 @@ import express from 'express';
 import { escapeIdentifier, escapeLiteral, Pool } from 'pg';
 import { bootstrapFreeAuthAccount, completeFreeAuthDeletion, migrateFreeAuth, type FreeAuthOptions } from '../auth/index.js';
 import { createAccountDatabaseProvisioner, createAccountScopeRegistry } from '../accounts/index.js';
+import { databaseIdentity } from '../accounts/identity.js';
 import { createSharedFolderJournal, initializeSharedFileProjection } from '../shared-folders/index.js';
 import { initializeAccountSchema } from './accountSchema.js';
-import { ACCOUNT_DATABASE, AUTH_ROLE, JOURNAL_ROLE, LOCAL_MOUNT, accountRuntimeConfig, readRuntimeSecrets } from './config.js';
+import { ACCOUNT_DATABASE, AUTH_ROLE, JOURNAL_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './config.js';
+import { ensureBookRootLayout } from './bookRootLayout.js';
+import { copyVerifiedBookRootTree, migrateBookRootFiles } from './bookRootMigration.js';
 
 const exec = promisify(execFile);
 const postgresSocket = process.env.PDFIT_POSTGRES_SOCKET ?? '/var/run/postgresql';
 const controlTables = ['pdfit_account_databases', 'pdfit_account_mounts'];
 const journalTables = ['shared_folder_roots', 'shared_folder_operations', 'shared_folder_changes'];
-
-async function grantImportedStorage(directory: string): Promise<void> {
-  await exec('chmod', ['-R', 'u+rwX,g+rwX,o-rwx', directory]);
-  await exec('find', [directory, '-type', 'd', '-exec', 'chmod', 'g+s', '{}', '+']);
-}
 
 function socketPool(database: string, port: number): Pool {
   return new Pool({ host: postgresSocket, port, database, user: 'postgres', max: 4, connectionTimeoutMillis: 5000 });
@@ -65,14 +63,11 @@ export async function createMaintenance() {
   const control = socketPool(ACCOUNT_DATABASE, config.pgPort);
   const safeStorage = createAccountScopeRegistry({
     control, connection: { host: '127.0.0.1', port: config.pgPort }, secret: secrets.secret,
-    accountsRoot: config.accountsRoot,
+    accountsRoot: config.accountsRoot, bookVolumeRoot: config.booksRoot,
   });
   const initSchema = async (pool: Pool, accountId: string) => {
     const storage = await safeStorage.prepareStorage(accountId);
-    await Promise.all([
-      chmod(storage.accountRoot, 0o2770),
-      ...[storage.assetsRoot, storage.cacheRoot, storage.booksRoot].map((dir) => chmod(dir, 0o2770)),
-    ]);
+    await chmod(storage.accountRoot, 0o2770);
     const pdfCache = path.join(storage.cacheRoot, 'pdf-files');
     await mkdir(pdfCache, { mode: 0o2770, recursive: true });
     const pdfCacheInfo = await lstat(pdfCache);
@@ -83,6 +78,7 @@ export async function createMaintenance() {
   const provisioner = createAccountDatabaseProvisioner({
     admin: control, secret: secrets.secret, connectAdmin: (database) => socketPool(database, config.pgPort),
     controlRole: AUTH_ROLE, protectedDatabases: [config.legacyDatabase], allowTenantSchemaCreate: true, allowTenantTempTables: true,
+    grantLegacyBookRoot: false,
     initializeAccount: initSchema,
   });
 
@@ -109,6 +105,9 @@ export async function createMaintenance() {
       const storage = await safeStorage.prepareStorage(accountId);
       const expected = path.relative(config.accountsRoot, storage.accountRoot);
       if (!/^pdfit_a_[0-9a-f]{40}$/.test(expected)) throw new Error('Deletion escaped account storage.');
+      const generated = path.dirname(storage.assetsRoot);
+      if (generated !== path.join(config.booksRoot, '.pdfit-data', expected)) throw new Error('Deletion escaped generated assets.');
+      await rm(generated, { recursive: true, force: true });
       await rm(storage.accountRoot, { recursive: true, force: true });
     });
   }
@@ -156,6 +155,13 @@ export async function createMaintenance() {
         archivePath, sha256: hash.digest('hex'),
         connection: { host: postgresSocket, port: config.pgPort, user: 'postgres' },
         beforeActivate: async () => {
+          const directory = databaseIdentity(accountId, secrets.secret).database;
+          const stateDirectory = path.join(config.state, 'config', 'legacy-owner-book-root');
+          await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
+          await migrateBookRootFiles({
+            booksRoot: config.booksRoot, stateDirectory, legacyOwnerDirectory: directory,
+            accounts: [{ directory, legacyBooks: path.join(config.accountsRoot, directory, 'books') }],
+          });
           const scope = await safeStorage.prepareStorage(accountId);
           await Promise.all(['bookmarks', 'thumbnails', 'ocr', 'speech-audio'].map(async (name) => {
             const source = config.legacyDirectory + '/' + name;
@@ -166,11 +172,8 @@ export async function createMaintenance() {
               if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
               throw error;
             }
-            await cp(source, path.join(scope.assetsRoot, name), {
-              recursive: true, filter: async (file) => !(await lstat(file)).isSymbolicLink(),
-            });
+            await copyVerifiedBookRootTree(source, path.join(scope.assetsRoot, name));
           }));
-          await grantImportedStorage(scope.assetsRoot);
         },
       });
     } : provisioner.provision;
@@ -179,25 +182,20 @@ export async function createMaintenance() {
     if (migrate) {
       const recorded = await control.query('SELECT 1 FROM pdfit_legacy_owner WHERE account_id=$1', [owner.accountId]);
       if (recorded.rowCount !== 1) throw new Error('Existing account was not provisioned from the legacy database.');
-    } else {
-      await provisioner.grantMount(owner.accountId, { mountId: LOCAL_MOUNT, prefix: '', writable: true });
     }
     return owner;
   }
 
-  async function grantMount(accountId: string, writable: boolean) {
-    if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(accountId) || !await safeStorage.isReady(accountId)) {
-      throw new Error('An active PDFit account is required.');
-    }
-    await provisioner.grantMount(accountId, { mountId: LOCAL_MOUNT, prefix: '', writable });
-  }
+  const migrateLibrary = () => ensureBookRootLayout(control, config, secrets.secret,
+    (database) => socketPool(database, config.pgPort), safeStorage.prepareStorage);
 
-  return { config, provisioner, upgradeExisting, bootstrapOwner, grantMount, deleteAccount,
+  return { config, provisioner, upgradeExisting, bootstrapOwner, migrateLibrary, deleteAccount,
     close: async () => { await safeStorage.close(); await control.end(); } };
 }
 
 export async function launchMaintenance() {
   const service = await createMaintenance();
+  await service.migrateLibrary();
   await service.upgradeExisting();
   const app = express();
   app.use(express.json({ limit: '1kb' }));

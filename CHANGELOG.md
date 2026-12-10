@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.1] - 2026-12-10
+
+- Store each account's PDF files under the book root configured for the installation. Move existing books and generated files there while keeping catalog and reading metadata in their account databases.
+
 ## [0.5.0] - 2026-12-10
 
 - Sign in to PDFit Free with an email address and password. A remembered session opens the library directly.

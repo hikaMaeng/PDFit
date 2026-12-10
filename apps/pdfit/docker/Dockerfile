@@ -61,6 +61,6 @@ ENV POSTGRES_PASSWORD=books
 VOLUME ["/app/data"]
 EXPOSE 15201
 
-HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:15201/health').then((response) => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
+HEALTHCHECK --interval=15s --timeout=5s --start-period=1250s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:15201/health').then((response) => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
 
 ENTRYPOINT ["/entrypoint.sh"]
