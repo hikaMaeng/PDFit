@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isBookPreface } from '../../common/outlines/preface.js';
 import { isUntrustedTextLayer } from '../../common/ocr/textLayerQuality.js';
 import { comicSection, type ComicBook, type ComicError, type ComicJob, type ComicSection } from '../../common/protocol/study-comic/index.js';
 import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
@@ -26,7 +27,6 @@ export type ComicSourceContext = {
   outline: Array<{ title: string; page: number | null; depth: number }>;
   preface: Array<{ title: string; pages: ComicSourcePage[] }>;
 };
-const PREFACE_TITLE = /^(?:옮긴이\s*머릿?말|머릿?말|들어가며|들어가는\s*말|시작하며|서문|서언|저자\s*서문|책을\s*펴내며|한국의\s*독자들에게|(?:이\s*책|본서)(?:의\s*(?:구성|개요|소개)|에\s*(?:대해|관해|대하여|관하여))|책\s*소개|about\s+(?:this|the)\s+book|preface|foreword|introduction|prologue|はじめに|まえがき)(?:$|\s|[.:：])/iu;
 
 export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, readOutline: ReadOutline) {
   async function readSection(book: ComicBook) {
@@ -62,7 +62,7 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
       const covered = new Set<number>();
       for (const [index, entry] of entries.entries()) {
         const first = entry.page;
-        if (!PREFACE_TITLE.test(entry.title.trim()) || first === null || first < 1) continue;
+        if (!isBookPreface(entry.title) || first === null || first < 1) continue;
         const next = entries.slice(index + 1).find(({ page, depth }) => page !== null && page > first && depth <= entry.depth);
         const last = Math.min(next?.page ? next.page - 1 : first, first + 5);
         const excerpt: ComicSourcePage[] = [];

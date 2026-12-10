@@ -5,6 +5,7 @@ import { DEFAULT_TASK_PRIORITY, INTERACTIVE_TASK_PRIORITY, type TaskEnvelope, ty
 import type { PeriodicTaskDefinition, PlannedTask, TaskSubmitOutcome } from '../tasks/taskScheduler.js';
 import type { BookmarkOcr, BookmarkRecord } from '../../common/protocol/bookmarks/index.js';
 import type { PageTextRect, PageTextTaskPayload, PageTextTaskResult, PageTextWorkerResult, PdfInspection } from './pdfPageTextTask.worker.js';
+import { isUntrustedTextLayer } from '../../common/ocr/textLayerQuality.js';
 import { meaningfulLength } from './pdfPageTextTask.worker.js';
 import { createVisionBackoff, recognizeImageText, visionOcrConcurrency, type VisionImageType, type VisionOcrServer } from './visionOcr.js';
 import { AI_MODEL_PRIORITY } from '../services/aiModelRequest.js';
@@ -116,6 +117,7 @@ export interface OcrService {
     jpegBase64: string; width: number; height: number; pageWidth: number; pageHeight: number;
   }>;
   pdfPageCount(folder: string, filename: string): Promise<number>;
+  readReferencePage(folder: string, filename: string, pageIndex: number): Promise<string | null>;
   readPdfPageText(folder: string, filename: string, pageIndex: number, region?: PageTextTaskPayload['rect']): Promise<PageTextTaskResult>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
   markPageBlank(folder: string, filename: string, pageIndex: number, revision: string | null): Promise<PageOcrResult>;
@@ -400,7 +402,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     }
   }
 
-  async function readPage(document: OcrDocument, pageIndex: number, background: boolean, trace?: OcrScanTrace, signal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void, rescan = false): Promise<PageOcrResult> {
+  async function readPage(document: OcrDocument, pageIndex: number, background: boolean, trace?: OcrScanTrace, signal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void, rescan = false, requireReliableText = false): Promise<PageOcrResult> {
     const started = Date.now();
     const { folder, filename, sourcePath, stamp, cacheStamp } = document;
     const cacheName = pageOcrCacheName(folder, filename, `${PAGE_CACHE_VERSION}-${cacheStamp}`, pageIndex);
@@ -423,7 +425,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       const recognized = result.image ? await vision({ bytes: Buffer.from(result.image.jpegBase64, 'base64'), type: 'image/jpeg' }, background ? AI_MODEL_PRIORITY.background : AI_MODEL_PRIORITY.interactive, trace, signal, onProgress, true) : null;
       if (recognized !== null) { text = recognized; source = recognized ? 'vision' : 'blank'; }
       // Without a vision server a garbled layer is still returned as the layer's text.
-      else if (!hasLayerText) { text = ''; source = 'none'; }
+      else if (!hasLayerText || requireReliableText) { text = ''; source = 'none'; }
     }
     const record = { text, source, pageIndex, pageCount: result.pageCount };
     return pageResult(record, stamp, false, started);
@@ -635,6 +637,16 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       await assertCurrent(document);
       if (!('image' in result) || !result.image) throw new Error('Missing PDF page image');
       return { ...result.image, pageWidth: result.pageWidth, pageHeight: result.pageHeight };
+    },
+    async readReferencePage(folder, filename, pageIndex) {
+      const document = await resolveDocument(folder, filename);
+      const saved = await savedPage(document, pageIndex);
+      if (saved?.source === 'blank') return '';
+      const text = saved?.text.trim();
+      if (saved && text && (saved.edited || saved.source !== 'ocr-search-index' || !isUntrustedTextLayer('hidden', text))) return text;
+      const result = await readPage(document, pageIndex, false, undefined, undefined, undefined, true, true);
+      await assertCurrent(document);
+      return result.source === 'blank' ? '' : result.text.trim() || null;
     },
     async readPdfPageText(folder, filename, pageIndex, region) {
       const document = await resolveDocument(folder, filename);

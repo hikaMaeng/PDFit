@@ -112,6 +112,12 @@ Clip and comment regions use fractions of the PDF page with a top-left origin. T
 
 The [translation service](../src/server/page-translation/service.ts#createPageTranslationService) serves both the page translation panel and Bot. It compares the original OCR revision and the saved result before writing. The page translation event refreshes the open panel. A fresh OCR scan runs as a separate job. Its follow-up message has read access and reports the result.
 
+## Ideas from the current page
+
+**Ideas** sends the current PDF page to the [idea request handler](../src/server/book-bot/ideas.ts#answerBookIdea). Bot reads that page, the full range of its most specific linked contents entry, and linked introductions or prefaces. When the outline has no linked introduction, Bot checks the first six pages for opening material. The request uses saved OCR or reads the PDF. If needed, it uses the configured vision model without saving the OCR. A long range is summarized in batches before the final question.
+
+An unreadable current page returns 422. An unreadable page elsewhere is counted in its range. No Bot tools are enabled for this request. The generated question is saved in the current chat. [Chrome test plan](../../../apps/pdfit/tests/plans/viewer-bot-ideas-20261210.md)
+
 ## Images in chat
 
 Paste an image into **Question** or open **Attach images** to paste, choose files, preview or remove attachments. A message can contain only images. The [image handler](../src/server/book-bot/images.ts#prepareBookBotImages) accepts up to three PNG, JPEG or WebP files of 3 MiB each. The configured Bot LLM receives resized images in OpenAI-compatible `image_url` parts. Choose a model that accepts images and tool calls. The transcript retains attachment names. Image bytes are sent for the current message and removed from the draft after it saves.
@@ -131,7 +137,7 @@ The [wire contract](../src/common/protocol/book-bot/index.ts) identifies each bo
 | GET `/api/book-bot/updates?id=<session UUID>` | Session change notifications over SSE. On connection or notification the viewer reloads the session and preserves the reader's draft. |
 | GET `/api/book-bot/sessions?id=<uuid>` | Full visible transcript and base book context. |
 | POST `/api/book-bot/sessions?id=<uuid>` | Start an empty session with a retry-safe operation ID and read the base book context. |
-| POST `/api/book-bot/turns` | Send the message, `sessionId`, `turnId`, `revision`, and optional `currentPage` and `images`. The saved turn can include an edit card and attachment names. |
+| POST `/api/book-bot/turns` | Send the message, `sessionId`, `turnId`, `revision`, and optional `currentPage` and `images`. With `idea: true`, send `currentPage` and a localized request label in `question`. Omit images, viewer state and selected text. The saved turn can include an edit card and attachment names. |
 | POST `/api/book-bot/edits` | Apply a pending edit from an earlier chat or client, identified by `sessionId` and `turnId`. Returns 204 on apply or replay, 409 when the source has changed. |
 
 Send `Accept: text/event-stream` and `X-PDFit-Bot-Progress: 5` for `part` frames and the `saved` receipt. The [part format](../src/common/protocol/book-bot/transcript.ts) uses `index` for position and identity within the turn. Append `text` and `thinking` fragments to their part, and replace `tool` parts with their latest snapshot. The `saved` receipt carries the complete `parts` array. If it exceeds the SSE frame limit, the receipt carries `partsDeferred` and the viewer fetches the saved session. Version `4` uses final-answer `delta` frames and `tool` frames for start and finish. Earlier versions retain their prior progress and final-answer formats. After the stream opens, generation or persistence failures arrive as a terminal `error` frame. Without the SSE accept header, the route returns the JSON session document.

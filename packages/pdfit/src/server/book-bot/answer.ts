@@ -3,6 +3,7 @@ import { BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens, type BookBotBook, 
 import { bookBotPromptTokenCounter, textOnlyPrompt, type BotPromptMessage } from './promptTokens.js';
 import { HISTORY_SUMMARY_RULE, PLAN_RULE, parseTurnPlan } from './turnPlan.js';
 import type { BookBotHistorySummary, BookBotModelConfig, BookBotStore, BookBotStoredTurn, BookBotVectorSearch } from './types.js';
+import { answerBookIdea } from './ideas.js';
 import { lookupOutlineMaterial } from './outlineLookup.js';
 import { assertBookBotAnswerText, filterBookBotAnswerDeltas, hasBookBotControlText } from './answerText.js';
 import { BOOK_AGENT_RULE, BOOK_TOOLS, runBookAgent, type BookBotToolFailureReporter } from './agent.js';
@@ -75,6 +76,7 @@ interface AnswerOptions {
   libraryTools?: BookBotLibraryTools;
   turns: BookBotStoredTurn[];
   historySummary: BookBotHistorySummary | null;
+  idea?: { page: number; count: () => Promise<number>; read: (page: number) => Promise<string | null> };
   pageText?: (page: number) => Promise<string | null>;
   request: typeof fetch;
   onAnswerDelta?: (text: string) => void;
@@ -92,7 +94,7 @@ function prompt(system: string, context: object): BotPromptMessage[] {
 
 // See docs/book-bot.md#answer-context.
 export async function answerBookQuestion({
-  model, book, source, store, searchBook, question, currentPage, images, libraryTools, turns, historySummary, pageText, request, onAnswerDelta, onProgress, onToolActivity, onToolFailure, onPart,
+  model, book, source, store, searchBook, question, currentPage, images, libraryTools, turns, historySummary, idea, pageText, request, onAnswerDelta, onProgress, onToolActivity, onToolFailure, onPart,
 }: AnswerOptions) {
   const canEditOutline = libraryTools?.tools.some(({ function: fn }) => fn.name === 'edit_book_outline');
   // A standalone request with no field qualifier needs the reader's choice before any automatic edit.
@@ -215,6 +217,17 @@ export async function answerBookQuestion({
     count(messages) + outputTokens + CHAT_TEMPLATE_HEADROOM + (messages.some((message) => Array.isArray(message.content)) ? images?.tokens ?? 0 : 0) <= inputLimit;
   const contextOverflow = () => Object.assign(new Error('The Bot prompt exceeds the configured context limit.'), { code: 'context_limit' });
   const first = turns.length === 0;
+  if (idea) {
+    const result = await answerBookIdea({
+      source, currentPage: idea.page, pageCount: await idea.count(), question,
+      read: idea.read, complete, fits: (messages) => fits(messages, ANSWER_RESERVE), onProgress,
+    });
+    assertBookBotAnswerText(result.answer);
+    const part = { kind: 'text', index: 0, text: result.answer } as const;
+    onPart?.(part);
+    onAnswerDelta?.(result.answer);
+    return { ...result, title: first ? question.slice(0, 80) : null, historySummary: null, parts: onPart ? [part] : undefined };
+  }
   const bookContext = { title: source.title, outline: source.outline ?? [], currentPage };
   const tools = [...(searchBook ? BOOK_TOOLS : []), ...(libraryTools?.tools ?? [])];
   const useAgent = tools.length > 0;

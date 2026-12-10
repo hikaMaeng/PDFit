@@ -70,13 +70,14 @@ export type BookBotStreamEvent =
   | ({ type: 'tool' } & BookBotToolActivity)
   | ({ type: 'progress' } & BookBotProgress)
   | { type: 'saved'; session: BookBotSessionSummary; turn: BookBotTurn; revision: number; partsDeferred?: true }
-  | { type: 'error'; status: 409 | 500 | 502 };
+  | { type: 'error'; status: 409 | 422 | 500 | 502 };
 
 export interface BookBotQuestion {
   sessionId: string | null;
   turnId: string;
   revision: number;
   question: string;
+  idea?: true;
   embeddedOutline?: BookOutlineEntry[];
   images?: BookBotImage[];
   currentPage?: number;
@@ -125,7 +126,7 @@ export function parseBookBotBook(value: unknown): BookBotBook | null {
 
 export function parseBookBotQuestion(value: unknown): BookBotQuestion | null {
   if (!value || typeof value !== 'object') return null;
-  const { sessionId, turnId, revision, question, embeddedOutline, images, currentPage, viewer, selectedText } = value as Record<string, unknown>;
+  const { sessionId, turnId, revision, question, idea, embeddedOutline, images, currentPage, viewer, selectedText } = value as Record<string, unknown>;
   if (sessionId !== null && (typeof sessionId !== 'string' || !BOOK_BOT_ID.test(sessionId))) return null;
   if (typeof turnId !== 'string' || !BOOK_BOT_ID.test(turnId) || typeof revision !== 'number' ||
     !Number.isSafeInteger(revision) || revision < 0 || (sessionId === null && revision !== 0) ||
@@ -134,10 +135,11 @@ export function parseBookBotQuestion(value: unknown): BookBotQuestion | null {
   const attachments = images === undefined ? undefined : parseImages(images);
   const state = viewer === undefined ? undefined : parseViewer(viewer);
   if (outline === null || attachments === null || state === null || (!question.trim() && !attachments?.length) ||
+    (idea !== undefined && (idea !== true || !currentPage || attachments?.length || state || selectedText !== undefined)) ||
     (selectedText !== undefined && (typeof selectedText !== 'string' || selectedText.length > 32_000 || selectedText.includes('\0'))) ||
     (currentPage !== undefined && (typeof currentPage !== 'number' || !Number.isSafeInteger(currentPage) || currentPage < 1 || currentPage > 2_147_483_647))) return null;
   return { sessionId: sessionId?.toLowerCase() ?? null, turnId: turnId.toLowerCase(), revision, question: question.trim(),
-    embeddedOutline: outline, images: attachments, currentPage, viewer: state, selectedText };
+    ...(idea === true && { idea }), embeddedOutline: outline, images: attachments, currentPage, viewer: state, selectedText };
 }
 
 function parseSummary(value: unknown): BookBotSessionSummary | null {
@@ -231,7 +233,7 @@ export function parseBookBotStreamEvent(value: unknown): BookBotStreamEvent | nu
     return session && turn && typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0
       ? { type: 'saved', session, turn, revision, ...('partsDeferred' in value && value.partsDeferred === true && { partsDeferred: true }) } : null;
   }
-  if (value.type === 'error' && 'status' in value && (value.status === 409 || value.status === 500 || value.status === 502)) {
+  if (value.type === 'error' && 'status' in value && (value.status === 409 || value.status === 422 || value.status === 500 || value.status === 502)) {
     return { type: 'error', status: value.status };
   }
   return null;

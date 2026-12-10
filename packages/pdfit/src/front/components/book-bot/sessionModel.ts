@@ -14,7 +14,7 @@ import type { ViewerCommandInput } from './viewerCommands.js';
 import { viewerOperationDefinition } from '../../../common/protocol/book-bot/operation.js';
 
 type Phase = 'ready' | 'sending' | 'applying';
-type Failure = 'send' | 'settings' | 'conflict' | 'image';
+type Failure = 'send' | 'settings' | 'conflict' | 'image' | 'ideaSource';
 
 async function readTurnStream(response: Response, events: {
   delta(text: string): void;
@@ -248,13 +248,21 @@ export class BookBotSessionModel {
     }
   }
 
-  private clearDraft() {
-    this.draft = '';
+  get pendingImageNames() {
+    return this.attempted?.input.images?.map(({ name }) => name);
+  }
+
+  private clearPending() {
     this.pending = '';
-    this.images = [];
-    this.imageError = false;
     this.pendingTurnId = null;
     this.pendingParts.length = 0;
+  }
+
+  private clearDraft() {
+    this.draft = '';
+    this.images = [];
+    this.imageError = false;
+    this.clearPending();
   }
 
   private updatePart(part: BookBotTranscriptPart) {
@@ -277,21 +285,28 @@ export class BookBotSessionModel {
     const result = refreshed.ok ? parseBookBotSession(await refreshed.json()) : null;
     if (result?.session?.id !== sessionId || result.session.turns.length === input.revision) return;
     if (result.session.turns.some((turn) => turn.id === input.turnId)) {
-      this.clearDraft();
+      if (input.idea) this.clearPending();
+      else this.clearDraft();
       this.error = null;
     }
     this.attempted = null;
     this.setSession(result.session);
   }
 
-  async send(documentUrl: string, currentPage?: number) {
-    const question = this.draft.trim();
-    if (!this.canSend) return;
-    const retry = this.attempted?.documentUrl === documentUrl ? this.attempted.input : null;
-    const input: BookBotQuestion = retry ?? {
+  async send(documentUrl: string, currentPage?: number, ideaRequest?: string) {
+    const idea = ideaRequest !== undefined;
+    if (idea ? (!currentPage || this.phase !== 'ready' || this.readingImages) : !this.canSend) return;
+    const question = ideaRequest ?? this.draft.trim();
+    const attempt = this.attempted;
+    const retry = attempt?.documentUrl === documentUrl && attempt.input.idea === (idea ? true : undefined) &&
+      (!idea || (attempt.input.currentPage === currentPage && attempt.input.question === question));
+    const input: BookBotQuestion = retry ? attempt.input : {
       question, sessionId: this.session?.id ?? null, turnId: createBrowserUuid(),
-      revision: this.session?.turns.length ?? 0, currentPage, images: this.images.length ? [...this.images] : undefined,
-      ...this.owner.snapshotViewer(),
+      revision: this.session?.turns.length ?? 0, currentPage,
+      ...(idea ? { idea: true } : {
+        images: this.images.length ? [...this.images] : undefined,
+        ...this.owner.snapshotViewer(),
+      }),
     };
     this.attempted = { input, documentUrl };
     this.pending = question;
@@ -310,6 +325,7 @@ export class BookBotSessionModel {
           ...pageRevisionHeaders(pageRevisionFromUrl(documentUrl)) },
         body: JSON.stringify(input),
       });
+      if (response.status === 422 && input.idea) { this.error = 'ideaSource'; return; }
       if (response.status === 503) { this.error = 'settings'; return; }
       if (response.status === 409) { await this.handleConflict(input); return; }
       if (response.status === 400 && input.images?.length) { this.error = 'image'; return; }
@@ -323,6 +339,7 @@ export class BookBotSessionModel {
           tool: (activity) => this.updatePart({ ...activity, kind: 'tool', index: activity.step - 1 }),
         });
         if (event.type === 'error') {
+          if (event.status === 422 && input.idea) { this.error = 'ideaSource'; return; }
           if (event.status === 409) { await this.handleConflict(input); return; }
           throw new Error('Failed to complete Bot message');
         }
@@ -345,7 +362,8 @@ export class BookBotSessionModel {
       const turn = saved.turns.find(turn => turn.id === input.turnId);
       if (saved.id !== (input.sessionId ?? input.turnId) || !turn) throw new Error('Bot response confirmed a different turn');
       if (turn.edit?.applied) this.owner.refreshEdit(turn.edit);
-      this.clearDraft();
+      if (input.idea) this.clearPending();
+      else this.clearDraft();
       this.attempted = null;
       this.setSession(saved);
       if (turn.edit?.viewerRevision) await this.executeViewerTurn(turn, input);

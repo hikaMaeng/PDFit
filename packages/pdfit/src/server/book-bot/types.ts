@@ -15,6 +15,7 @@ export type BookBotComment = { id: string; body: string; createdAt: string };
 export type BookBotHistoryPage = { page: number; tokens: number };
 export type BookBotStoredTurn = Omit<BookBotTurn, 'edit'> & {
   outlineKeys?: string[]; addedPages?: BookBotHistoryPage[]; preparedEdit?: PreparedBookBotEdit;
+  ideaPage?: number;
   autoApply?: boolean; editApplied?: boolean; imageFingerprint?: string;
 };
 export type BookBotHistorySummary = { through: number; text: string };

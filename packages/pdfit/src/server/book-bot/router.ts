@@ -4,6 +4,7 @@ import {
   BOOK_BOT_EDITS, BOOK_BOT_ID, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION, BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, parseBookBotBook, parseBookBotQuestion,
   type BookBotBook, type BookBotProgress, type BookBotSession, type BookBotStreamEvent, type BookBotTurn, type BookBotSessionPayload, type BookBotSessionsPayload,
 } from '../../common/protocol/book-bot/index.js';
+import { IdeaSourceError } from './ideas.js';
 import { answerBookQuestion } from './answer.js';
 import { createBotScanQueue, sessionKey } from './scanQueue.js';
 import { openEventStream } from '../services/eventStream.js';
@@ -165,6 +166,9 @@ export function createBookBotRouter(options: BookBotOptions): Router {
     const input = parseBookBotQuestion(req.body);
     if (!book || book.driveFileId || !input) { res.status(400).end(); return; }
     const { sessionId, turnId, revision, question, images, currentPage } = input;
+    const ideaPage = input.idea ? currentPage : undefined;
+    const ocr = options.library?.ocr;
+    if (ideaPage && !ocr) { res.status(422).end(); return; }
     const key = sessionKey(book, sessionId ?? turnId);
     if (running.has(key)) { res.status(409).end(); return; }
     running.add(key);
@@ -190,7 +194,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
           : receipt);
       } else if (!res.destroyed) res.json({ session: publicSession(session) } satisfies BookBotSessionPayload);
     };
-    const fail = (status: 409 | 500 | 502) => {
+    const fail = (status: 409 | 422 | 500 | 502) => {
       if (stream) stream.write({ type: 'error', status });
       else if (!res.destroyed) res.status(status).end();
     };
@@ -201,7 +205,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       const replay = existing?.turns.find((turn) => turn.id === turnId);
       const imageFingerprint = bookBotImageFingerprint(images);
       if (existing && replay) {
-        if (replay.question !== question || replay.imageFingerprint !== imageFingerprint) { res.status(409).end(); return; }
+        if (replay.question !== question || replay.imageFingerprint !== imageFingerprint || replay.ideaPage !== ideaPage) { res.status(409).end(); return; }
         if (hasBookBotControlText(replay.answer)) { fail(502); return; }
         if (replay.autoApply && !replay.editApplied && replay.preparedEdit && pageEdits) {
           const asset = await options.library?.edits?.materialize?.(book, replay.preparedEdit);
@@ -237,9 +241,9 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         }
         return scans.enqueue(targetSession, turnId, page, scanRevision, question);
       } : undefined;
-      const libraryTools = options.library && createBookBotLibraryTools({ ...options.library, requestScan }, store, book, source.title, question,
+      const libraryTools = !input.idea && options.library ? createBookBotLibraryTools({ ...options.library, requestScan }, store, book, source.title, question,
         source.outline, pageEdits ? fileRevision : undefined, input.embeddedOutline,
-        { viewer: input.viewer, selectedText: input.selectedText, images });
+        { viewer: input.viewer, selectedText: input.selectedText, images }) : undefined;
       if (wantsStream && !res.destroyed) stream = openEventStream(res, BOOK_BOT_STREAM_TYPE);
       reportProgress?.({ phase: 'preparing' });
       const tools: BookBotToolActivity[] = [];
@@ -247,6 +251,11 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         model, book, source: { ...source, outline: source.outline ?? input.embeddedOutline ?? null },
         store, question, currentPage, images: attachments, libraryTools, turns: existing?.turns ?? [], historySummary: existing?.historySummary ?? null, request,
         searchBook: options.searchBook,
+        idea: ideaPage && ocr ? {
+          page: ideaPage,
+          count: () => ocr.pdfPageCount(book.folder, book.filename),
+          read: page => ocr.readReferencePage(book.folder, book.filename, page - 1),
+        } : undefined,
         pageText: (page) => options.getCachedPageText?.(book, page) ?? Promise.resolve(null),
         onAnswerDelta: stream && !transcript ? (text) => stream?.write({ type: 'delta', text }) : undefined,
         onPart: transcript ? (part) => stream?.write({ type: 'part', part }) : undefined,
@@ -257,18 +266,20 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         },
         onToolFailure: (step, tool, reason) => console.warn('[book-bot] tool failed:', { turnId, step, tool, reason }),
       }).catch((error: unknown) => {
+        if (error instanceof IdeaSourceError) { fail(422); return null; }
         console.warn('[book-bot] generation failed:', {
           turnId, name: error instanceof Error ? error.name : 'unknown',
           code: error instanceof Error && 'code' in error ? error.code : undefined,
           ...(error instanceof AiModelRequestError && { backend: error.backend, httpStatus: error.httpStatus }),
         });
+        fail(502);
         return null;
       });
-      if (!result) { fail(502); return; }
+      if (!result) return;
       reportProgress?.({ phase: 'saving' });
       // A closed browser connection may be retried by turn ID. Finish saving upstream success.
       const turn: BookBotStoredTurn = { id: turnId, question, answer: result.answer, imageNames: images?.length ? images.map(({ name }) => name) : undefined,
-        imageFingerprint, preparedEdit: libraryTools?.preparedEdit, autoApply: libraryTools?.preparedEdit ? true : undefined,
+        imageFingerprint, ideaPage, preparedEdit: libraryTools?.preparedEdit, autoApply: libraryTools?.preparedEdit ? true : undefined,
         tools: tools.length ? tools : undefined, parts: result.parts };
       if (isViewerCommand(turn)) turn.autoApply = undefined;
       const asset = turn.preparedEdit && await options.library?.edits?.materialize?.(book, turn.preparedEdit);

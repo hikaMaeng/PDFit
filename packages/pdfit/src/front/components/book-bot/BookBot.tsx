@@ -5,6 +5,7 @@ import HistoryIcon from '@mui/icons-material/History';
 import AddCommentOutlinedIcon from '@mui/icons-material/AddCommentOutlined';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined';
 import SendOutlinedIcon from '@mui/icons-material/SendOutlined';
 import Markdown from 'react-markdown';
 import { BOOK_BOT_QUESTION_LIMIT } from '../../../common/protocol/book-bot/index.js';
@@ -45,7 +46,7 @@ export function BookBotPanel(props: PanelProps) {
   return model.open ? <FloatingChat {...props} /> : null;
 }
 
-const errorKeys = { send: BOT.SEND_ERROR, settings: BOT.SETTINGS_ERROR, conflict: BOT.CONFLICT, image: BOT.IMAGE_ERROR };
+const errorKeys = { send: BOT.SEND_ERROR, settings: BOT.SETTINGS_ERROR, conflict: BOT.CONFLICT, image: BOT.IMAGE_ERROR, ideaSource: BOT.IDEA_SOURCE_ERROR };
 
 function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, currentPage, onPage }: PanelProps) {
   const { t } = usePdfitI18n();
@@ -180,7 +181,7 @@ function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onP
           {!turn.answer && !turn.scanNotice && <Alert severity="error">{t(turn.edit?.savePending ? BOT.EDIT_FAILED : BOT.SEND_ERROR)}</Alert>}
           {turn.edit && <BookBotEditCard turn={turn} model={model} onPage={onPage} />}
         </Stack>), model.pendingTurnId && (sending || model.pendingParts.length > 0) && <Stack key={model.pendingTurnId} gap={1.25}>
-          <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.images.map(({ name }) => name)} reader />
+          <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.pendingImageNames} reader />
           <BotTranscript parts={model.pendingParts} pageCount={pageCount} onPage={onPage} live={sending} />
           {sending && <Stack role="status" direction="row" alignItems="center" gap={1} sx={{ color: 'text.secondary' }}>
             <CircularProgress size={14} aria-hidden="true" />
@@ -193,6 +194,11 @@ function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onP
       onSubmit={(event) => { event.preventDefault(); send(); }}
       sx={{ borderTop: 1, borderColor: 'divider', p: 1, pr: 3, bgcolor: 'background.paper' }}>
       {model.imageError && <Alert severity="error">{t(BOT.IMAGE_ERROR)}</Alert>}
+      <Button type="button" size="small" variant="outlined" startIcon={<LightbulbOutlinedIcon />}
+        sx={{ alignSelf: 'start' }} disabled={busy || model.readingImages || !pageCount || !currentPage}
+        onClick={() => void model.send(documentUrl, currentPage, t(BOT.IDEA_REQUEST, { page: currentPage }))}>
+        {t(BOT.IDEAS)}
+      </Button>
       <Stack direction="row" alignItems="end" gap={0.5}>
       <BookBotAttachments model={model} disabled={busy} />
       <TextField size="small" multiline minRows={2} maxRows={4} fullWidth
