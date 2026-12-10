@@ -1,5 +1,5 @@
 import { isEmbeddingModel, type DefaultAiModels, type DefaultAiModelUpdate, type EmbeddingModel, type LanguageModelCandidate } from '@pdfit/pdfit/common/protocol/embedding-search';
-import { isAiMediaModel, isAiModelConcurrency, legacyMediaModels, type AiMediaModel, type AiMediaModelRole, type DefaultAiModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
+import { isAiMediaModel, isAiModelConcurrency, isAiModelTimeoutMinutes, legacyMediaModels, type AiMediaModel, type AiMediaModelRole, type DefaultAiModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 import { readDefaultAiModels, updateDefaultAiModel, type AiServer } from '../../api/settings';
 
 class SettingsModel {
@@ -10,9 +10,13 @@ class SettingsModel {
   protected emit() { this.version += 1; this.listeners.forEach((listener) => listener()); }
 }
 
+type LimitField = 'concurrency' | 'timeoutMinutes';
+
 export class DefaultModelsModel extends SettingsModel {
   defaults: DefaultAiModels | null = null;
-  private readonly concurrencyDrafts: Partial<Record<DefaultAiModelRole, string>> = {};
+  private readonly limitDrafts: Record<LimitField, Partial<Record<DefaultAiModelRole, string>>> = {
+    concurrency: {}, timeoutMinutes: {},
+  };
   pending = false;
   error = false;
 
@@ -24,20 +28,24 @@ export class DefaultModelsModel extends SettingsModel {
     finally { this.pending = false; this.emit(); }
   }
 
-  concurrencyValue(role: DefaultAiModelRole) {
-    return this.concurrencyDrafts[role] ?? String(this.defaults?.concurrency[role] ?? '');
+  limitValue(role: DefaultAiModelRole, field: LimitField) {
+    return this.limitDrafts[field][role] ?? String(this.defaults?.[field][role] ?? '');
   }
 
-  editConcurrency(role: DefaultAiModelRole, value: string) {
-    this.concurrencyDrafts[role] = value;
+  editLimit(role: DefaultAiModelRole, field: LimitField, value: string) {
+    this.limitDrafts[field][role] = value;
     this.emit();
   }
 
-  async saveConcurrency(role: DefaultAiModelRole) {
-    const concurrency = Number(this.concurrencyValue(role));
-    if (isAiModelConcurrency(concurrency) && concurrency !== this.defaults?.concurrency[role]) {
-      await this.update({ role, concurrency });
-    }
+  async saveLimits(role: DefaultAiModelRole) {
+    if (!this.defaults) return;
+    const concurrency = Number(this.limitValue(role, 'concurrency'));
+    const timeoutMinutes = Number(this.limitValue(role, 'timeoutMinutes'));
+    if (!isAiModelConcurrency(concurrency) || !isAiModelTimeoutMinutes(timeoutMinutes)) return;
+    const changedTimeout = timeoutMinutes !== this.defaults.timeoutMinutes[role];
+    if (concurrency !== this.defaults.concurrency[role]) {
+      await this.update({ role, concurrency, ...(changedTimeout && { timeoutMinutes }) });
+    } else if (changedTimeout) await this.update({ role, timeoutMinutes });
   }
 
   async update(update: DefaultAiModelUpdate) {
@@ -47,7 +55,10 @@ export class DefaultModelsModel extends SettingsModel {
     this.emit();
     try {
       this.defaults = await updateDefaultAiModel(update);
-      if (update.concurrency !== undefined) delete this.concurrencyDrafts[update.role];
+      if (update.choice === undefined) {
+        delete this.limitDrafts.concurrency[update.role];
+        delete this.limitDrafts.timeoutMinutes[update.role];
+      }
     }
     catch { this.error = true; }
     finally { this.pending = false; this.emit(); }

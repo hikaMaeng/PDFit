@@ -302,7 +302,10 @@ test('the three opening sentences finish before follow-up synthesis and failures
   assert.ok(signals.slice(8).every((signal) => signal.aborted));
 });
 
-test('concurrent pages share the configured voice limit and keep each page in order', { timeout: 5000 }, async () => {
+test('concurrent pages share voice slots and time each synthesis request separately', { timeout: 5000 }, async (t) => {
+  const deadlines = [];
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', (ms) => { deadlines.push(ms); return timeout(ms); });
   const words = Array.from({ length: 8 }, (_, index) => `Sentence ${index}.`);
   const active = new Map();
   let maximum = 0;
@@ -321,7 +324,7 @@ test('concurrent pages share the configured voice limit and keep each page in or
     stream.close();
     active.delete(index);
   }
-  const endpoint = { baseUrl: 'http://fixture/v1', model: 'omnivoice', voice: 'sample', requestQueue: new AiModelQueue(2) };
+  const endpoint = { baseUrl: 'http://fixture/v1', model: 'omnivoice', voice: 'sample', requestQueue: new AiModelQueue(2), timeoutMs: 300_000 };
   const signal = new AbortController().signal;
   const [first, second] = [[], []];
   const results = Promise.all([
@@ -329,6 +332,7 @@ test('concurrent pages share the configured voice limit and keep each page in or
     streamPageSpeech(words.slice(4), endpoint, request, signal, (chunk) => second.push(...chunk)),
   ]);
   assert.deepEqual([...active.keys()], [0, 1]);
+  assert.deepEqual(deadlines, [300_000, 300_000]);
   finish(1);
   while (!active.has(4)) await delay(5);
   assert.deepEqual([...active.keys()], [0, 4]);
@@ -341,6 +345,7 @@ test('concurrent pages share the configured voice limit and keep each page in or
   assert.deepEqual(first, [0, 1, 2, 3]);
   assert.deepEqual(second, [4, 5, 6, 7]);
   assert.equal(maximum, 2);
+  assert.deepEqual(deadlines, Array(words.length).fill(300_000));
 });
 
 test('the browser model starts after buffering the opening three sentences', { timeout: 5000 }, async (t) => {

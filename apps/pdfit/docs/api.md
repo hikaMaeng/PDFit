@@ -68,19 +68,19 @@ Insertion and deletion adjust reading position, the table of contents, printed i
 
 Before replacing the PDF, the server commits a pending edit record with the expected file hash. If the metadata transaction fails after replacing the file, the edit returns an error. PDF reads retry the pending transaction before serving the file and return `503` if recovery still fails. The normal background task also retries pending edits and clip asset cleanup.
 
-AI server records also accept `requestTimeoutMinutes` on create and update. List responses return the saved whole-minute value. Create requests that omit it and existing records default to 20 minutes. An update that omits it keeps the saved value. Fractional, nonnumeric, or out-of-range values return HTTP 400. The valid range is 1 to 35,791. [Settings routes](../src/server/routes/settings.ts#createSettingsRouter)
+AI server records retain the legacy `requestTimeoutMinutes` field for compatibility. The model role settings control inference timeouts after migration. [Settings routes](../src/server/routes/settings.ts#createSettingsRouter)
 
 The shared route factories are exported by `@pdfit/pdfit/server`; app-owned settings are wired in `src/server/index.ts`.
 
 ## 기본 AI 모델
 
-`/api/settings/ai-servers`의 `llmCandidates`, `embeddingCandidates`, `mediaCandidates`에 서버별 후보를 저장한다. `GET /api/settings/ai-models/defaults`는 역할별 선택값과 동시 요청 수를 담은 `concurrency`를 반환한다. 역할은 `llm`, `embedding`, `ocr`, `tts`, `image`다.
+`/api/settings/ai-servers`의 `llmCandidates`, `embeddingCandidates`, `mediaCandidates`에 서버별 후보를 저장한다. `GET /api/settings/ai-models/defaults`는 역할별 모델 선택값, 동시 요청 수(`concurrency`), 타임아웃(`timeoutMinutes`)을 반환한다. 역할은 `llm`, `embedding`, `ocr`, `tts`, `image`다.
 
-같은 주소에 `PATCH`로 `{ role, choice }` 또는 `{ role, concurrency }`를 보낸다. 모델을 고르려면 `{ serverId, modelId }`, 해제하려면 `null`을 `choice`에 넣는다. 기본값으로 선택된 후보와 서버를 삭제하려면 먼저 선택을 바꾼다. 임베딩을 고르면 배열 요청과 테이블 준비를 확인한 뒤 선택값을 저장한다. 활성 임베딩을 다른 배포로 바꾸려면 새 후보를 선택한다.
+같은 주소에 `PATCH`로 `{ role, choice }` 또는 `{ role, concurrency?, timeoutMinutes? }`를 보낸다. 제한을 바꿀 때는 두 필드 중 하나 이상을 보낸다. 모델을 고르려면 `{ serverId, modelId }`, 해제하려면 `null`을 `choice`에 넣는다. 기본값으로 선택된 후보와 서버를 삭제하려면 먼저 선택을 바꾼다. 임베딩을 고르면 배열 요청과 테이블 준비를 확인한 뒤 선택값을 저장한다. 활성 임베딩을 다른 배포로 바꾸려면 새 후보를 선택한다.
 
-동시 요청 수는 역할마다 1~2,147,483,647의 정수다. 저장 후 새로 착수하는 요청에 적용한다. 값을 낮추면 실행 중인 호출이 끝나 자리가 날 때까지 새 호출이 기다린다. 모델 선택을 바꿔도 그 역할의 수치는 이어진다. 임베딩 동시 요청 수나 요청당 텍스트 수를 바꾸면 기존 색인 테이블을 이어 쓴다.
+동시 요청 수는 역할마다 1~2,147,483,647의 정수다. 값을 낮추면 실행 중인 호출이 끝나 자리가 날 때까지 새 호출이 기다린다. 타임아웃은 1~35,791분의 정수다. 저장 뒤 준비한 요청에 적용하며, 대기열에서 실행 자리를 얻은 시점부터 모델 응답이 끝날 때까지 잰다. 모델 선택을 바꿔도 그 역할의 수치는 이어진다. 임베딩의 동시 요청 수, 타임아웃, 요청당 텍스트 수를 바꿔도 기존 색인 테이블을 이어 쓴다.
 
-기존 설치에서는 LLM과 OCR에 각각 기존 공용 대기열의 상한을 옮긴다. 이미 선택된 TTS는 3으로 이관한다. 나머지 역할과 새 설치는 1로 시작한다. [설정 라우터](../src/server/routes/settings.ts#createSettingsRouter) · [설정 이관](../src/server/services/settingsStore.ts#migrateDefaults)
+동시 요청 수는 이전 설치의 LLM과 OCR에 기존 공용 대기열 상한을 옮기고, 이미 선택된 TTS는 3으로 이관한다. 나머지 역할과 새 설치는 1로 시작한다. LLM·OCR·TTS·이미지의 타임아웃은 이관 시 선택된 서버의 값으로 시작하며, 모델이 없으면 20분이다. 임베딩 타임아웃은 1분으로 시작한다. [설정 라우터](../src/server/routes/settings.ts#createSettingsRouter) · [설정 이관](../src/server/services/settingsStore.ts#migrateDefaults)
 
 ComicAI는 `POST /api/study-education/comicai-model/images`에 서비스 토큰으로 인증한다. 요청에는 프롬프트, 크기, 화질, 참고 이미지가 들어간다. PDFit은 현재 `image` 기본값에서 모델 서버와 인증 헤더를 읽고 그림을 요청한다. [이미지 릴레이](../src/server/services/comicAiImage.ts#createComicAiImageHandler)
 

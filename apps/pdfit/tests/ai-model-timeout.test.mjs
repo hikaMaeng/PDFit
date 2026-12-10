@@ -365,7 +365,7 @@ test('Bot describes reset scope from the prepared change without a second model 
   }
 });
 
-test('Free AI features use the selected server deadline and fall back to 20 minutes', async (t) => {
+test('Free AI features use the role deadline and fall back to 20 minutes', async (t) => {
   const defaultTimeout = AbortSignal.timeout;
   const deadlines = [];
   t.mock.method(AbortSignal, 'timeout', (ms) => {
@@ -402,7 +402,7 @@ test('Free AI features use the selected server deadline and fall back to 20 minu
   await once(translator, 'listening');
   try {
     const url = `http://127.0.0.1:${translator.address().port}/v1`;
-    assert.deepEqual(await translateDisplayTexts({ url, models: { llm: server.model }, requestTimeoutMinutes: 45 }, ['Example'], 'en'), ['Translated']);
+    assert.deepEqual(await translateDisplayTexts({ url, models: { llm: server.model }, timeoutMs }, ['Example'], 'en'), ['Translated']);
   } finally {
     translator.closeAllConnections();
     await new Promise((resolve) => translator.close(resolve));
@@ -411,13 +411,13 @@ test('Free AI features use the selected server deadline and fall back to 20 minu
   const environment = { SERVICE_AI_BASE_URL: server.baseUrl, SERVICE_AI_MODEL: server.model, SERVICE_AI_API_KEY: 'fixture-key' };
   for (const config of [environment, {}]) {
     const suggest = createTagSuggestionProviderFromEnvironment(config, async () => new Response(null, { status: 404 }), {
-      requestAi: modelReply('["프로', '그래밍"]'), resolveAiServer: async () => server,
+      requestAi: modelReply('["프로', '그래밍"]'), resolveAiServer: async () => server, environmentTimeoutMs: async () => 420_000,
     });
     assert.deepEqual(await suggest({ title: 'Fixture', availableTags: [], currentTags: [] }), ['프로그래밍']);
   }
   assert.equal(await recognizeImageText({ ...server, timeoutMs: undefined }, image, modelReply('Default')), 'Default');
   const modelDeadlines = deadlines.filter((ms) => ms > 10_000);
-  assert.deepEqual(modelDeadlines.map((ms) => Math.ceil(ms / 1_000)), [2700, 2700, 2700, 2700, 1200, 2700, 1200]);
+  assert.deepEqual(modelDeadlines.map((ms) => Math.ceil(ms / 1_000)), [2700, 2700, 2700, 2700, 420, 2700, 1200]);
   assert.equal(modelDeadlines[0], timeoutMs);
   assert.ok(modelDeadlines[2] <= modelDeadlines[1], 'Bot calls share the server deadline');
 });
@@ -698,17 +698,17 @@ test('a queued embedding starts its deadline when the shared worker takes it', a
     if (++requests === 1) await release.promise;
     return Response.json({ data: [{ index: 0, embedding: [1, 0] }] });
   });
-  const endpoint = { baseUrl: 'http://embedding.test/v1', headers: {},
+  const endpoint = { baseUrl: 'http://embedding.test/v1', headers: {}, timeoutMs: 120_000,
     model: { name: 'fixture', dimensions: 2, indexDimensions: 2, embeddingConcurrency: 2 } };
   const phases = [];
   const background = client.embed(endpoint, ['Indexing'], true);
   const foreground = client.embed(endpoint, ['Book Bot query'], false, undefined, (phase) => phases.push(phase));
   assert.deepEqual(phases, ['queued']);
-  assert.deepEqual(deadlines, [30_000]);
+  assert.deepEqual(deadlines, [120_000]);
   release.resolve();
   await Promise.all([background, foreground]);
   assert.deepEqual(phases, ['queued', 'running']);
-  assert.deepEqual(deadlines, [30_000, 20_000]);
+  assert.deepEqual(deadlines, [120_000, 120_000]);
 });
 
 test('Bot sends chosen OCR before the original question and streams only the reply', async () => {

@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField } from '@mui/material';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
-import { DEFAULT_AI_MODEL_ROLES, isAiMediaModel, isAiModelConcurrency, MAX_AI_MODEL_CONCURRENCY, MEDIA_MODEL_LIMIT, MEDIA_MODEL_ROLES, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_ROLES, isAiMediaModel, isAiModelConcurrency, isAiModelTimeoutMinutes, MAX_AI_MODEL_CONCURRENCY, MEDIA_MODEL_LIMIT, MEDIA_MODEL_ROLES, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import { isEmbeddingModel, type EmbeddingModel, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 import type { AiServer } from '../../api/settings';
 import { CandidateDraft, DefaultModelsModel } from './aiModelSettingsModel';
@@ -31,8 +31,11 @@ export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
         const legacy = role === 'llm' && settings && !settings.llmExplicit;
         const value = legacy ? 'legacy' : options.some((option) => choiceValue(option) === selected) ? selected : '';
         const label = t(defaultModelLabels[role]);
-        const concurrency = model.concurrencyValue(role);
-        const valid = isAiModelConcurrency(Number(concurrency));
+        const concurrency = model.limitValue(role, 'concurrency');
+        const timeout = model.limitValue(role, 'timeoutMinutes');
+        const validConcurrency = isAiModelConcurrency(Number(concurrency));
+        const validTimeout = isAiModelTimeoutMinutes(Number(timeout));
+        const changed = Number(concurrency) !== settings?.concurrency[role] || Number(timeout) !== settings?.timeoutMinutes[role];
         const disabled = model.pending || !settings;
         return <Stack key={role} spacing={1}>
           <TextField select fullWidth size="small" label={label} value={value} disabled={disabled} onChange={(event) => {
@@ -44,17 +47,20 @@ export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
             <MenuItem value="">{t(keys.noDefaultModel)}</MenuItem>
             {options.map((option) => <MenuItem key={choiceValue(option)} value={choiceValue(option)}>{option.name}</MenuItem>)}
           </TextField>
-          <Stack component="form" direction="row" spacing={0.5} onSubmit={(event) => {
+          <Box component="form" sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto', gap: 0.5 }} onSubmit={(event) => {
             event.preventDefault();
-            void model.saveConcurrency(role);
+            void model.saveLimits(role);
           }}>
             <TextField fullWidth size="small" type="number" label={t(keys.modelConcurrency)} value={concurrency}
               inputProps={{ min: 1, max: MAX_AI_MODEL_CONCURRENCY, step: 1, 'aria-label': `${label} · ${t(keys.modelConcurrency)}` }}
-              disabled={disabled} error={Boolean(settings && !valid)} onChange={(event) => model.editConcurrency(role, event.target.value)} />
-            <Button type="submit" disabled={disabled || !valid || Number(concurrency) === settings?.concurrency[role]}>
+              disabled={disabled} error={Boolean(settings && !validConcurrency)} onChange={(event) => model.editLimit(role, 'concurrency', event.target.value)} />
+            <TextField fullWidth size="small" type="number" label={t(keys.requestTimeoutMinutes)} value={timeout}
+              inputProps={{ min: 1, max: AI_MODEL_MAX_TIMEOUT_MINUTES, step: 1, 'aria-label': `${label} · ${t(keys.requestTimeoutMinutes)}` }}
+              disabled={disabled} error={Boolean(settings && !validTimeout)} onChange={(event) => model.editLimit(role, 'timeoutMinutes', event.target.value)} />
+            <Button type="submit" disabled={disabled || !validConcurrency || !validTimeout || !changed}>
               {t(keys.save)}
             </Button>
-          </Stack>
+          </Box>
         </Stack>;
       })}
     </Box>

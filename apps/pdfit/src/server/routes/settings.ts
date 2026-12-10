@@ -60,10 +60,10 @@ export function createSettingsRouter(
   router.patch(DEFAULT_AI_MODELS_ROUTE, async (req, res, next) => {
     const update = parseDefaultAiModelUpdate(req.body);
     if (!update) { res.sendStatus(400); return; }
-    const { role: modelRole, choice: selected, concurrency } = update;
+    const { role: modelRole, choice: selected, concurrency, timeoutMinutes } = update;
     try {
-      if (concurrency !== undefined) {
-        await store.setDefaultConcurrency(modelRole, concurrency);
+      if (selected === undefined) {
+        await store.setDefaultLimits(modelRole, concurrency, timeoutMinutes);
       } else if (modelRole !== 'embedding') {
         await embedding.store.transaction(async (client) => {
           await store.lockDefaults(client);

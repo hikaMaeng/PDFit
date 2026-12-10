@@ -17,6 +17,8 @@ export interface VisionOcrServer {
   ocrConcurrency?: number;
   /** Local reasoning models can need minutes per image. */
   timeoutMs?: number;
+  /** Null leaves the request deadline as the only time limit. */
+  firstTextTimeoutMs?: number | null;
 }
 
 export type VisionImageType = 'image/jpeg' | 'image/png' | 'image/webp';
@@ -135,8 +137,11 @@ export async function recognizeImageText(
       onQueued: trace && (({ active, pending, limit }) =>
         trace('vision-queued', { visionActive: active, visionPending: pending, visionLimit: limit })),
       onStarted: ({ active, pending, limit }) => {
-        firstTextTimer = setTimeout(() => guard.abort(limitError('OCR returned no text before its deadline.', 'OCR_FIRST_TEXT_TIMEOUT')), FIRST_TEXT_TIMEOUT_MS);
-        firstTextTimer.unref();
+        if (server.firstTextTimeoutMs !== null) {
+          firstTextTimer = setTimeout(() => guard.abort(limitError('OCR returned no text before its deadline.', 'OCR_FIRST_TEXT_TIMEOUT')),
+            server.firstTextTimeoutMs ?? FIRST_TEXT_TIMEOUT_MS);
+          firstTextTimer.unref();
+        }
         trace?.('vision-request', { endpoint: new URL(endpoint).origin, model: server.model, timeoutMs,
           visionActive: active, visionPending: pending, visionLimit: limit });
       },

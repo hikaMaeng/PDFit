@@ -1,4 +1,4 @@
-import { DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, type DefaultAiModelConcurrency, type DefaultAiModelRole, type DefaultMediaModelRole } from '../ai-model/index.js';
+import { DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, isAiModelTimeoutMinutes, type DefaultAiModelConcurrency, type DefaultAiModelRole, type DefaultMediaModelRole } from '../ai-model/index.js';
 
 export const SEMANTIC_SEARCH_PATH = '/api/search/semantic';
 export const SEMANTIC_BOOK_SEARCH_PATH = '/book';
@@ -25,13 +25,15 @@ export interface DefaultAiModels extends Record<DefaultMediaModelRole, ModelChoi
   llmExplicit: boolean;
   embedding: ModelChoice | null;
   concurrency: DefaultAiModelConcurrency;
+  timeoutMinutes: Record<DefaultAiModelRole, number>;
 }
 
 export const DEFAULT_AI_MODELS_ROUTE = '/ai-models/defaults';
 
 export type DefaultAiModelUpdate = { role: DefaultAiModelRole } & (
-  | { choice: ModelChoice | null; concurrency?: never }
-  | { concurrency: number; choice?: never });
+  | { choice: ModelChoice | null; concurrency?: never; timeoutMinutes?: never }
+  | { choice?: never; concurrency: number; timeoutMinutes?: number }
+  | { choice?: never; concurrency?: never; timeoutMinutes: number });
 
 function isModelChoice(value: unknown): value is ModelChoice | null {
   if (value === null) return true;
@@ -43,17 +45,20 @@ function isModelChoice(value: unknown): value is ModelChoice | null {
 
 export function parseDefaultAiModelUpdate(value: unknown): DefaultAiModelUpdate | null {
   if (!value || typeof value !== 'object') return null;
-  const { role, choice, concurrency } = value as Partial<DefaultAiModelUpdate>;
+  const { role, choice, concurrency, timeoutMinutes } = value as Partial<DefaultAiModelUpdate>;
   if (!role || !DEFAULT_AI_MODEL_ROLES.includes(role)) return null;
-  if (choice === undefined && isAiModelConcurrency(concurrency)) return { role, concurrency };
-  if (concurrency === undefined && isModelChoice(choice)) return { role, choice };
+  if (choice !== undefined) return concurrency === undefined && timeoutMinutes === undefined && isModelChoice(choice) ? { role, choice } : null;
+  if (timeoutMinutes !== undefined && !isAiModelTimeoutMinutes(timeoutMinutes)) return null;
+  if (isAiModelConcurrency(concurrency)) return { role, concurrency, timeoutMinutes };
+  if (concurrency === undefined && timeoutMinutes !== undefined) return { role, timeoutMinutes };
   return null;
 }
 
 export function parseDefaultAiModels(value: unknown): DefaultAiModels {
   const settings = value as Partial<DefaultAiModels> | null;
-  if (!settings || typeof settings.llmExplicit !== 'boolean' || !settings.concurrency
-    || !DEFAULT_AI_MODEL_ROLES.every((role) => isModelChoice(settings[role]) && isAiModelConcurrency(settings.concurrency?.[role]))) {
+  if (!settings || typeof settings.llmExplicit !== 'boolean'
+    || !DEFAULT_AI_MODEL_ROLES.every((role) => isModelChoice(settings[role]) && isAiModelConcurrency(settings.concurrency?.[role])
+      && isAiModelTimeoutMinutes(settings.timeoutMinutes?.[role]))) {
     throw new Error('Invalid default AI model settings');
   }
   return settings as DefaultAiModels;

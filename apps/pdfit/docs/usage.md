@@ -128,7 +128,7 @@ Open `http://127.0.0.1:15203` (or `PDFIT_STANDALONE_PORT`). The selected host fo
 
 Use `/settings` for AI server configuration. The URL is the OpenAI-compatible base that ends before `/chat/completions`. For LM Studio or apibond on the Docker host at port 18180, use `http://host.docker.internal:18180/v1` or the host's LAN address. Automatic tag classification uses the default LLM unless an environment endpoint is configured. It gives the model the matched YES24 book's description, table of contents and genre path, and falls back to the YES24 genre rule when the model is unavailable or answers outside the category list. The globe icon at the upper left opens the language and light/dark dialog. Use `/viewer` for the dedicated viewer entry.
 
-Edit a server under **Settings → AI Servers** and enter a whole number in **AI request timeout (minutes)**. The default is 20. Saving applies the value to new OCR, Bot, translation, automatic tagging, and read-aloud requests that use that server. The timer starts when the request reaches the model and covers the full response. [AI server settings API](api.md#server-routes)
+Under **Settings → AI Servers**, set **Concurrent AI requests** and **Timeout (min)** below each default model, then choose **Save** on the same row. Each role keeps its own whole-minute timeout, even when roles share a server or you select another model. The timer starts when the request leaves the queue and covers the full response. [Default AI model settings](api.md#기본-ai-모델)
 
 ## Manage a document's tags
 
@@ -353,7 +353,7 @@ In a local PDF viewer, enter a start page next to **Scan** in the **OCR** group,
 
 Beside **Scan**, the browser shows the current scan’s completion percentage and estimated time left. The percentage counts newly saved pages against the pages that needed scanning at the start. The estimate starts at `00:00`. Each time the browser sees new results, it divides elapsed time by the number saved and multiplies by the number still queued or in progress. On reload, the browser starts measuring from the pages still pending. A page that fails and leaves the queue lowers the final percentage and drops out of the time estimate. [Browser scan model](../../../packages/pdfit/src/front/model/ocrScanModel.ts)
 
-**Settings → AI Servers → Concurrent AI requests** sets each model endpoint's shared worker count. The default is 1. Chat and automatic tagging take the next available worker ahead of scan pages. The viewer distinguishes an AI queue wait from active inference, and the model deadline starts with inference. The in-flight scan dialog lists pages in each state. When several documents are scanning, a completed page opens room for one more page and books with fewer in-flight pages get the next admission.
+The **Default OCR model** row sets the number of OCR requests that can run at once. The viewer distinguishes waiting pages from active inference. When several documents are scanning, each completed page frees a slot, and books with fewer in-flight pages get the next slot first.
 
 A document has one active scan shared by every viewer of that document. A retryable failure goes to the back of the queue up to three times. When the model is still loading or the connection drops, OCR briefly waits before sending more images. Invalid requests and pages that hit an OCR output or time limit leave the queue. Cancelling the scan removes waiting model calls and disconnects active ones. A restart clears active jobs and keeps saved OCR results for the next scan.
 

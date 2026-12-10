@@ -1,7 +1,6 @@
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AI_MODEL_PRIORITY, AiModelQueue } from '../services/aiModelQueue.js';
-import { aiModelTimeoutMs } from '../../common/protocol/ai-model/index.js';
 import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_OPENING_SENTENCES as OPENING_SENTENCES, type PageSpeechProgress } from '../../common/protocol/ocr/speech.js';
 
 export type SpeechEndpoint = {
@@ -33,8 +32,7 @@ export async function streamPageSpeech(
   headers.set('Content-Type', 'application/json');
   headers.set('Accept', PAGE_SPEECH_MEDIA_TYPE);
   const siblings = new AbortController();
-  const timeout = AbortSignal.timeout(speech.timeoutMs ?? aiModelTimeoutMs());
-  const signal = AbortSignal.any([client, timeout, siblings.signal]);
+  const signal = AbortSignal.any([client, siblings.signal]);
   signal.throwIfAborted();
   const qwenOpeningPriority = /^qwen3-tts-(?:1\.7|0\.6)b-base$/.test(speech.model);
   const queue = speech.requestQueue ?? new AiModelQueue(OPENING_SENTENCES);

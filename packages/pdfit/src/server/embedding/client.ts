@@ -7,6 +7,7 @@ export interface EmbeddingEndpoint {
   baseUrl: string;
   headers: Record<string, string>;
   requestQueue?: AiModelQueue;
+  timeoutMs?: number;
 }
 
 export class EmbeddingUpstreamError extends Error {
@@ -49,7 +50,7 @@ export class EmbeddingClient {
     const queue = endpoint.requestQueue ?? this.defaultQueue;
     if (queue.waiting >= 32) return Promise.reject(new EmbeddingUpstreamError(429));
     return queue.run({
-      signal, onProgress, timeoutMs: background ? 30_000 : 20_000,
+      signal, onProgress, timeoutMs: endpoint.timeoutMs ?? (background ? 30_000 : 20_000),
       priority: background ? AI_MODEL_PRIORITY.background : AI_MODEL_PRIORITY.foreground,
     }, (activeSignal) => this.send(endpoint, input.length, body, activeSignal));
   }

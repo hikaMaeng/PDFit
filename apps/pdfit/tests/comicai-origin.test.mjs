@@ -25,6 +25,7 @@ test('image generation and redraw resolve the selected model and share its reque
   let responseBody;
   let holdResponse = false;
   const requestQueue = new AiModelQueue();
+  const queueRun = t.mock.method(requestQueue, 'run');
   const forwarded = [];
   const handler = createComicAiImageHandler({ resolveMedia: async (role) => {
     assert.equal(role, 'image');
@@ -52,8 +53,8 @@ test('image generation and redraw resolve the selected model and share its reque
   assert.equal((await call([], 'wrong-token')).status, 401);
   assert.equal((await call([])).status, 503);
   function select(id, name) {
-    selected = { server: { id, url: 'http://images.test/v1', requestTimeoutMinutes: 1 }, model: { name },
-      headers: { Authorization: `Bearer model-${id}` }, requestQueue };
+    selected = { server: { id, url: 'http://images.test/v1' }, model: { name },
+      headers: { Authorization: `Bearer model-${id}` }, requestQueue, timeoutMs: 60_000 };
   }
   select(1, 'first');
   assert.equal((await call([])).status, 200);
@@ -77,20 +78,23 @@ test('image generation and redraw resolve the selected model and share its reque
   await generated.text();
   assert.equal((await redraw).status, 200);
   assert.equal(forwarded.at(-1).route, '/v1/images/edits');
+  assert.deepEqual(queueRun.mock.calls.map(({ arguments: [options] }) => options.timeoutMs), [60_000, 60_000, 60_000, 60_000]);
 });
 
-test('relay uses the specified saved choice and keeps both credentials on their own connections', async () => {
+test('relay uses the saved choice and the LLM role timeout', async (t) => {
   const server = { id: 1, url: 'http://models.test/v1', connectionVersion: 'v1', headers: { Authorization: 'Bearer upstream' },
     llmCandidates: [{ id: 'a', name: 'first' }, { id: 'b', name: 'second' }] };
   let choice = null;
   const sent = [];
+  const queue = new AiModelQueue();
+  const queueRun = t.mock.method(queue, 'run');
   const { router, resolve } = createComicAiText({
-    defaultModels: async () => ({ llm: choice }),
+    defaultModels: async () => ({ llm: choice, timeoutMinutes: { llm: 9 } }),
     listAiServers: async (_db, id) => id === server.id ? [server] : [],
   }, 'comicai-token', async (url, init) => {
     sent.push({ url, init, body: JSON.parse(init.body) });
     return Response.json({ choices: [{ message: { content: 'hello' } }] });
-  });
+  }, queue);
   assert.equal(await resolve(), null);
   choice = { serverId: 1, modelId: 'a' };
   const first = await resolve();
@@ -119,6 +123,7 @@ test('relay uses the specified saved choice and keeps both credentials on their 
     assert.deepEqual(sent.map(({ body }) => body.model), ['first', 'second']);
     assert.equal(sent[0].body.logit_bias, undefined);
     assert.deepEqual(sent[1].body.logit_bias, logitBias);
+    assert.deepEqual(queueRun.mock.calls.map(({ arguments: [options] }) => options.timeoutMs), [540_000, 540_000]);
     assert.ok(sent.every(({ url, init }) => url === 'http://models.test/v1/chat/completions' &&
       init.headers.Authorization === 'Bearer upstream' && init.redirect === 'error'));
   } finally {

@@ -529,6 +529,7 @@ export interface TagSuggestionRuntimeOptions {
   /** Transport for model inference. Bookstore and subject lookups use the main request function. */
   requestAi?: typeof fetch;
   environmentRequestQueue?: AiModelQueue;
+  environmentTimeoutMs?: () => Promise<number>;
   /**
    * AI server resolved on every request, for example from the Settings database, so a
    * server added or changed there applies without a restart. Used only when SERVICE_AI_*
@@ -572,7 +573,8 @@ export function createTagSuggestionProviderFromEnvironment(
     }
     environmentClassifier = async (input) => {
       return createOpenAiCompatibleTagSuggestionProvider(
-        { baseUrl, model, requestQueue: options.environmentRequestQueue, headers: { Authorization: `Bearer ${apiKey}` } }, requestAi,
+        { baseUrl, model, requestQueue: options.environmentRequestQueue, timeoutMs: await options.environmentTimeoutMs?.(),
+          headers: { Authorization: `Bearer ${apiKey}` } }, requestAi,
       )(input);
     };
   }

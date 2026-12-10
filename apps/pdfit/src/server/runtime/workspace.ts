@@ -80,29 +80,28 @@ export async function createAccountWorkspace(
     return server?.models.llm && permitted(server.url) ? {
       baseUrl: server.url, model: server.models.llm, headers: server.headers,
       requestQueue: server.requestQueue, contextTokens: server.botContextTokens,
-      timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
+      timeoutMs: server.timeoutMs,
     } : null;
   };
   const resolveSpeech = async () => {
     const endpoint = await settings.resolveMedia('tts');
     if (!endpoint || !permitted(endpoint.server.url)) return null;
-    const { server, model, headers, requestQueue } = endpoint;
+    const { server, model, headers, requestQueue, timeoutMs } = endpoint;
     return { baseUrl: server.url, model: model.name, voice: model.voice || DEFAULT_TTS_VOICE, headers, requestQueue,
-      timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes), cacheKey: server.id + ':' + model.id };
+      timeoutMs, cacheKey: server.id + ':' + model.id };
   };
   const resolveVision = async () => {
     const endpoint = await settings.resolveMedia('ocr');
     if (!endpoint || !permitted(endpoint.server.url)) return null;
-    const { server, model, headers, requestQueue } = endpoint;
-    return { baseUrl: server.url, model: model.name, headers,
-      requestQueue,
-      timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes) };
+    const { server, model, headers, requestQueue, timeoutMs } = endpoint;
+    return { baseUrl: server.url, model: model.name, headers, requestQueue, timeoutMs, firstTextTimeoutMs: null };
   };
   const suggestBookTags = createTagSuggestionProviderFromEnvironment(installationOwner ? process.env : {}, fetch, {
     requestAi: modelRequest,
     memoryCache,
     useEnvironmentClassifier: async () => !(await settings.defaultModels()).llmExplicit,
     environmentRequestQueue: settings.queues.llm,
+    environmentTimeoutMs: async () => aiModelTimeoutMs((await settings.defaultModels()).timeoutMinutes.llm),
     resolveAiServer: async () => {
       const model = await resolveChat();
       return model ? { ...model, reasoningEffort: 'low' } : null;

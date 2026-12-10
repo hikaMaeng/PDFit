@@ -54,8 +54,9 @@ export function createComicAiText(settings: Settings, apiToken: string | undefin
         res.status(409).json({ error: 'The PDFit model connection changed. Retry with the current default LLM.' });
         return;
       }
+      const { timeoutMinutes } = await settings.defaultModels();
       await queue.run({ signal: abort.signal, priority: AI_MODEL_PRIORITY.interactive,
-        timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes) }, async (signal) => {
+        timeoutMs: aiModelTimeoutMs(timeoutMinutes.llm) }, async (signal) => {
         const response = await request(chatCompletionsUrl(server.url), {
           method: 'POST',
           headers: { ...server.headers, 'Content-Type': 'application/json', Accept: 'application/json' },
