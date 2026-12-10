@@ -3,7 +3,7 @@ import { ComicFailure } from './source.js';
 import type { ComicAiTextSelection } from '../../common/protocol/study-comic/education.js';
 
 export type ComicAiStage = ComicLlmStage | ComicProductionStage | 'lettering';
-export type ComicAiRetry = { from?: ComicAiStage; panel?: number; previous?: Partial<Record<ComicAiStage, unknown>>; pdfitText?: ComicAiTextSelection };
+export type ComicAiRetry = { from?: ComicAiStage; panel?: number; previous?: Partial<Record<ComicAiStage, unknown>>; pdfitText?: ComicAiTextSelection; pdfitImage?: true };
 export type ComicAiJob = {
   id: string;
   kind?: string;

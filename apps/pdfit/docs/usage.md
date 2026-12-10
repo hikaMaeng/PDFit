@@ -15,15 +15,17 @@ speech servers can have separate URLs, and a gateway can serve several roles
 through one URL.
 
 Use the add button for each model role and enter the name the server expects.
-A speech model can also carry a voice ID. Page read-aloud calls
-`/audio/speech` under the registered base URL using the first speech model in
-server and registration order. Leave the voice ID empty to send `alloy`.
+Choose the default LLM, embedding, OCR, TTS, and image generation models above
+the server list. Each menu lists the candidates for its role across all registered
+servers. Clear a selection or choose a replacement before removing its model or server.
 
-The media model list records image generation, image editing and video model
-names. ComicAI chooses the models for new study comics in its own configuration.
-[Study comics](study-comics.md#comicai-연결과-세트-선택)
+New OCR model calls and read-aloud requests use the current selections. The TTS
+candidate carries the voice ID. Leave it empty to send `alloy`. Existing OCR
+results can still be opened. PDFit copies the previous OCR and TTS choices into
+the defaults on the first upgrade. Choose the image generation model for
+ComicAI in the same settings tab. [Study comics](study-comics.md#comicai-연결과-세트-선택)
 
-Choose the default LLM and embedding model above the server list. Enable
+Enable
 Matryoshka (MRL) only when the model supports using fewer dimensions for the
 search index. You can update the MRL checkbox without changing the dimensions.
 To edit settings that affect the active index, choose another default embedding
@@ -323,7 +325,7 @@ PDFit reopens each page with its last saved translation and source selection. If
 
 ## Clip and page text (OCR)
 
-A saved clip is read in the background. The text comes from the PDF itself when the clip covers real text. Many scanned books carry an invisible OCR layer added by whoever scanned them; when that layer looks damaged (split words such as "pr i ntf", stray ideographs, "댜" for "다."), it is not used. Then, or when there is no text, the Settings AI server reads the clip area rendered again from the PDF at up to 4x (about 1600 px for a column-wide clip): the first server with a `vision` model, else the first with an `llm` model. In **My clips** the card shows a badge while the text is being read, once it is ready, and when it could not be read. In the clip detail, the header has the book title, page, and buttons for OCR, deletion and opening the page in the viewer. **Show text** opens a separate dialog with selectable text, its source, **Copy**, and **Read again**. For a clip saved before OCR existed, **Read text** queues OCR. The collection re-reads its scope every 5 seconds while OCR is pending, for up to 5 minutes.
+A saved clip is read in the background. The text comes from the PDF itself when the clip covers real text. Many scanned books carry an invisible OCR layer that can contain split words or stray characters. When the layer looks damaged or is missing, PDFit renders the clip area at up to 4x and sends it to the default OCR model. In **My clips** the card shows a badge while the text is being read, once it is ready, and when it could not be read. In the clip detail, the header has the book title, page, and buttons for OCR, deletion and opening the page in the viewer. **Show text** opens a separate dialog with selectable text, its source, **Copy**, and **Read again**. For a clip saved before OCR existed, **Read text** queues OCR. The collection re-reads its scope every 5 seconds while OCR is pending, for up to 5 minutes.
 
 Open the paperclip beside a cover card's filename to see just that book's clips. Switch between **Date added** and **Page order** above the grid. A clip opens the same detail as **My clips**. Write in **Memo** under the capture and press **Save** to persist the text. **Reset** restores the last saved memo.
 
@@ -343,7 +345,7 @@ During playback, each script line shows when PDFit requests synthesis and when t
 
 In Chrome, PDFit starts playback when the first three sentences are buffered. On shorter pages, it starts when all sentences are buffered. The server synthesizes the remaining sentences in parallel while the page plays. Playback waits for more audio if it catches up with the buffer. The left footer button pauses or resumes playback and cancels audio while it is preparing. The viewer can load the next page's audio in advance. It advances when playback ends and stops at the last page. Closing the popup or editing OCR ends the reading session.
 
-In **Settings → AI Servers**, edit the APIbond server and turn on **Enable speech synthesis**. An empty model field uses `qwen3-tts-1.7b-base`. Enter a registered **Voice ID** if APIbond has no default voice. PDFit uses the first server with speech synthesis enabled. The default LLM and the speech model can use different servers. [Read-aloud API](../../../packages/pdfit/docs/api.md#page-read-aloud)
+In **Settings → AI servers**, register a speech model and choose it under **Default TTS model**. The TTS model and the LLM that prepares the script can use different servers. A new playback request looks up the current TTS model and uses only audio cached for that model and voice. [Read-aloud API](../../../packages/pdfit/docs/api.md#page-read-aloud)
 
 ### Document scan
 

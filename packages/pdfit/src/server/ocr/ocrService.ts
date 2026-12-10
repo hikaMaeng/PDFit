@@ -256,7 +256,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (text === null) {
         // Without a vision server a garbled layer still beats nothing.
         if (layerText !== null) await save({ status: 'done', text: layerText, source: 'text-layer', error: null });
-        else await save({ status: 'unavailable', text: null, source: null, error: 'No AI server with a vision or LLM model is configured.' });
+        else await save({ status: 'unavailable', text: null, source: null, error: 'Select a default OCR model in AI settings.' });
         return;
       }
       await save({ status: 'done', text, source: 'vision', error: null });

@@ -7,7 +7,7 @@ import type { BookMetadataRecord } from '../../api/bookMetadata.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
 import { studyComicQueue } from './queue.js';
 
-const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'comicai', 'comicaiConnection', 'educationSet', 'educationLlm', 'busy', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
+const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'comicai', 'comicaiConnection', 'educationSet', 'educationLlm', 'educationImage', 'busy', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
 async function readError(response: Response): Promise<ComicError> {

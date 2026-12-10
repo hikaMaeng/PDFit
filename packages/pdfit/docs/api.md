@@ -331,10 +331,9 @@ Mounted with the thumbnail routes (`backgroundTasks`). Text is read in two steps
    from the PDF: 1600 px wide for a page or a clip, at most 4x the PDF size (a
    column-wide clip reaches about 1600 px; its screen capture is used only if no
    rendering exists). Without a vision server an untrusted layer's text is returned
-   as `text-layer` rather than nothing. The model comes from
-   `backgroundTasks.resolveVisionServer()`, called on every use. The Free app picks the
-   first Settings server with a `vision` model, else the first with an `llm` model,
-   with a 300 s limit. Vision requests run one at a time.
+   as `text-layer`. The model comes from `backgroundTasks.resolveVisionServer()`,
+   called on every use. Free reads the default OCR candidate, headers, timeout,
+   and endpoint concurrency from AI settings.
 
 `GET /api/ocr/page?folder=…&filename=…&pageIndex=…` reads the saved result for
 the current file stamp from the local OCR cache or the PostgreSQL row used by scan status.

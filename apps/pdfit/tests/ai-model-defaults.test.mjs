@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import pg from 'pg';
+import { PostgresSettingsStore } from '../dist/server/services/settingsStore.js';
+
+const database = process.env.FREE_DRIVE_TEST_DATABASE_URL;
+
+test('media defaults survive upgrade, switch across servers, and prevent deleting active candidates', { skip: !database }, async (t) => {
+  const schema = `media_defaults_${randomUUID().replaceAll('-', '')}`;
+  const admin = new pg.Pool({ connectionString: database });
+  const pool = new pg.Pool({ connectionString: database, options: `-c search_path=${schema},public` });
+  t.after(async () => {
+    await pool.end();
+    await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await admin.end();
+  });
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  await pool.query('CREATE TABLE embedding_control(singleton boolean PRIMARY KEY, model_choice jsonb); INSERT INTO embedding_control VALUES (true, NULL)');
+  const settings = new PostgresSettingsStore(pool);
+  await settings.ensureSchema();
+  const old = await settings.createAiServer({
+    name: 'Existing', url: 'http://first.test/v1', type: 'openai-compat',
+    models: { llm: 'legacy-llm', tts: 'legacy-tts', ttsVoice: 'old-voice' },
+  });
+  await pool.query("DELETE FROM app_settings WHERE key IN ('default-ocr-v1', 'default-tts-v1', 'default-image-v1')");
+  await settings.ensureSchema();
+  assert.equal((await settings.resolveMedia('ocr')).model.name, 'legacy-llm');
+  assert.equal((await settings.resolveMedia('tts')).model.voice, 'old-voice');
+  assert.equal(await settings.resolveMedia('image'), null);
+
+  const next = await settings.createAiServer({
+    name: 'New', url: 'http://second.test/v1', type: 'openai-compat',
+    headers: { 'X-ApiBond-Model': 'old-override', 'X-Fixture': 'selected-server' },
+    mediaCandidates: [{ id: 'ocr', role: 'ocr', name: 'new-ocr' }, { id: 'tts', role: 'tts', name: 'new-tts' },
+      { id: 'image', role: 'image', name: 'new-image' }],
+  });
+  async function select(role, choice) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await settings.lockDefaults(client);
+      await settings.selectMedia(client, role, choice);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+  await assert.rejects(select('ocr', { serverId: next, modelId: 'tts' }), { role: 'ocr' });
+  for (const role of ['ocr', 'tts', 'image']) {
+    await select(role, { serverId: next, modelId: role });
+    const selected = await settings.resolveMedia(role);
+    assert.equal(selected.server.id, next);
+    assert.equal(selected.model.name, `new-${role}`);
+    assert.deepEqual(selected.headers, { 'X-Fixture': 'selected-server' });
+  }
+  await assert.rejects(settings.deleteAiServer(next), /active model/);
+  await assert.rejects(settings.updateAiServer(next, { mediaCandidates: [] }), { role: 'ocr' });
+  for (const role of ['ocr', 'tts', 'image']) await select(role, null);
+  await settings.ensureSchema();
+  for (const role of ['ocr', 'tts', 'image']) assert.equal(await settings.resolveMedia(role), null);
+  assert.equal(await settings.deleteAiServer(next), true);
+  assert.equal((await settings.listAiServers())[0].id, old);
+});

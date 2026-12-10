@@ -1,5 +1,5 @@
 import { isEmbeddingModel, type DefaultAiModels, type EmbeddingModel, type LanguageModelCandidate, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
-import { isAiMediaModel, legacyMediaModels, type AiMediaModel, type AiMediaModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
+import { isAiMediaModel, legacyMediaModels, type AiMediaModel, type AiMediaModelRole, type DefaultAiModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 import { readDefaultAiModels, selectDefaultAiModel, type AiServer } from '../../api/settings';
 
 class SettingsModel {
@@ -23,7 +23,7 @@ export class DefaultModelsModel extends SettingsModel {
     finally { this.pending = false; this.emit(); }
   }
 
-  async select(role: 'llm' | 'embedding', choice: ModelChoice | null) {
+  async select(role: DefaultAiModelRole, choice: ModelChoice | null) {
     if (this.pending) return;
     this.pending = true;
     this.error = false;

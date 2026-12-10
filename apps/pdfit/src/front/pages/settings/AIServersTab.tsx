@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, isAiModelTimeoutMinutes, legacyMediaModels, type AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, isAiModelTimeoutMinutes } from '@pdfit/pdfit/common/protocol/ai-model';
 import { BOOK_BOT_MAX_CONTEXT_TOKENS, BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '@pdfit/pdfit/common/protocol/book-bot';
 import {
   Alert,
@@ -107,7 +107,6 @@ const EMPTY_INPUT: AiServerInput = {
   type: 'openai-compat',
   url: '',
   headers: {},
-  models: { vision: '', llm: '', embedding: '' },
 };
 
 interface ServerDialogProps {
@@ -140,12 +139,10 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
             type: initial.type,
             url: initial.url,
             headers: { ...initial.headers },
-            models: { vision: initial.models.vision },
           }
         : {
             ...EMPTY_INPUT,
             headers: {},
-            models: { vision: '', llm: '', embedding: '' },
           },
     );
     setOcrConcurrency(String(initial?.ocrConcurrency ?? 1));
@@ -157,13 +154,6 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
 
   function setField<K extends keyof AiServerInput>(key: K, value: AiServerInput[K]) {
     setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  function setModel(key: keyof AiServerModels, value: string) {
-    setForm((current) => ({
-      ...current,
-      models: { ...current.models, [key]: value },
-    }));
   }
 
   async function handleSave() {
@@ -187,7 +177,7 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
     } catch (caught) {
       const role = caught instanceof AiServerSaveError ? caught.activeRole : undefined;
       setError(t(role === 'embedding' ? settingsKeys.activeEmbeddingConflict
-        : role === 'llm' ? settingsKeys.activeLlmConflict : settingsKeys.serverSaveError));
+        : role === 'llm' ? settingsKeys.activeLlmConflict : role ? settingsKeys.activeMediaConflict : settingsKeys.serverSaveError));
     } finally {
       setSaving(false);
     }
@@ -269,13 +259,6 @@ function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
           <Typography variant="caption" color="text.secondary">
             {t('modelMapping')}
           </Typography>
-          <TextField
-            label={t('visionModel')}
-            value={form.models?.vision ?? ''}
-            onChange={(event) => setModel('vision', event.target.value)}
-            fullWidth
-            size="small"
-          />
           <ModelCandidatesEditor draft={candidates} />
           <Divider />
           <MediaModelCandidatesEditor draft={candidates} />
@@ -394,8 +377,7 @@ export default function AIServersTab() {
                   </TableCell>
                   <TableCell>
                     <Stack direction="row" spacing={0.5} flexWrap="wrap">
-                      {server.models.vision ? <Chip label={`${t('visionModel')} · ${server.models.vision}`} size="small" variant="outlined" /> : null}
-                      {(server.mediaCandidates ?? legacyMediaModels(server.models)).map((model, index) =>
+                      {server.mediaCandidates.map((model, index) =>
                         <Chip key={index} label={`${t(mediaModelLabels[model.role])} · ${model.name}`} size="small" variant="outlined" />)}
                       {server.llmCandidates.map((model) => <Chip key={model.id} label={`${t('llmModel')} · ${model.name}`} size="small" variant="outlined" />)}
                       {server.embeddingCandidates.map((model) => <Chip key={model.id} label={`${t('embeddingModel')} · ${model.name}`} size="small" variant="outlined" />)}

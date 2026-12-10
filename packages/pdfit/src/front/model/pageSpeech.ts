@@ -287,15 +287,11 @@ class PageSpeechModel {
 
   async start(input: PageSpeechRequest, fileRevision?: string | null, hooks?: PlaybackHooks) {
     const key = pageKey(input, fileRevision);
-    if (this.current?.key === key && !this.current.error && !this.current.interrupted) {
+    if (this.current?.key === key && !this.current.error && !this.current.interrupted && this.state.status !== 'ready') {
       if (this.state.status === 'preparing' || this.state.status === 'playing') return;
       this.current.hooks = hooks;
       if (this.current.script) hooks?.onScript(this.current.script);
       if (this.current.done) hooks?.onReceived();
-      if (this.state.status === 'ready') {
-        this.current.lines.completed = 0;
-        this.current.lines.active = undefined;
-      }
       await this.play(this.current);
       return;
     }

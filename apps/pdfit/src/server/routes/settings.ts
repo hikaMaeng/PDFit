@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { ActiveModelConflict, aiServerConcurrency, type AiServerInput, type PostgresSettingsStore } from '../services/settingsStore.js';
 import { createAiProgressResponse, type EmbeddingService } from '@pdfit/pdfit/server';
-import { AI_MODEL_MAX_TIMEOUT_MINUTES, isAiMediaModel, isAiModelTimeoutMinutes, MEDIA_MODEL_LIMIT, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_ROLES, isAiMediaModel, isAiModelTimeoutMinutes, MEDIA_MODEL_LIMIT, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import { translateDisplayTexts, type DisplayTranslationLanguage } from '../services/displayTranslation.js';
 import { BOOK_BOT_MAX_CONTEXT_TOKENS, BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '@pdfit/pdfit/common/protocol/book-bot';
 import { isEmbeddingModel, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
@@ -25,7 +25,7 @@ function validSpecializedModels(models: unknown): boolean {
   if (!models || typeof models !== 'object' || Array.isArray(models)) return false;
   const mediaApi = (models as Record<string, unknown>).mediaApi;
   if (mediaApi !== undefined && mediaApi !== '' && mediaApi !== 'apibond') return false;
-  return ['tts', 'ttsVoice', 'image', 'imageEdit', 'video'].every((key) => {
+  return ['vision', 'tts', 'ttsVoice', 'image', 'imageEdit', 'video'].every((key) => {
     const value = (models as Record<string, unknown>)[key];
     return value === undefined || (typeof value === 'string' && value.length <= MEDIA_MODEL_TEXT_LIMIT && !value.includes('\0'));
   });
@@ -40,7 +40,9 @@ function validCandidates(input: Partial<AiServerInput>): boolean {
     && (model.id === undefined || (typeof model.id === 'string' && model.id.length <= 100))))
     && (input.embeddingCandidates === undefined || input.embeddingCandidates.every(isEmbeddingModel))
     && (input.mediaCandidates === undefined || (Array.isArray(input.mediaCandidates)
-      && input.mediaCandidates.length <= MEDIA_MODEL_LIMIT && input.mediaCandidates.every(isAiMediaModel)));
+      && input.mediaCandidates.length <= MEDIA_MODEL_LIMIT && input.mediaCandidates.every(isAiMediaModel)
+      && new Set(input.mediaCandidates.flatMap((model) => model.id ? [model.id] : [])).size
+        === input.mediaCandidates.filter((model) => model.id).length));
 }
 
 export function createSettingsRouter(store: PostgresSettingsStore, embedding: EmbeddingService): Router {
@@ -52,16 +54,18 @@ export function createSettingsRouter(store: PostgresSettingsStore, embedding: Em
 
   router.patch('/ai-models/defaults', async (req, res, next) => {
     const { role, choice } = req.body ?? {};
-    if ((role !== 'llm' && role !== 'embedding') || (choice !== null && (!choice || !Number.isSafeInteger(choice.serverId)
+    const modelRole = DEFAULT_AI_MODEL_ROLES.find((candidate) => candidate === role);
+    if (!modelRole || (choice !== null && (!choice || !Number.isSafeInteger(choice.serverId)
       || choice.serverId < 1 || typeof choice.modelId !== 'string' || !choice.modelId || choice.modelId.length > 100))) {
       res.sendStatus(400); return;
     }
     const selected: ModelChoice | null = choice;
     try {
-      if (role === 'llm') {
+      if (modelRole !== 'embedding') {
         await embedding.store.transaction(async (client) => {
           await store.lockDefaults(client);
-          await store.selectLlm(client, selected);
+          if (modelRole === 'llm') await store.selectLlm(client, selected);
+          else await store.selectMedia(client, modelRole, selected);
         });
       } else {
         const token = randomUUID();

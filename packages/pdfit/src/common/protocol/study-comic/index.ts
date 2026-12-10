@@ -67,7 +67,7 @@ export type ComicScript = { title: string; panels: ComicPanel[] };
 export type ComicAssembledPage = { page: number; layoutId: string; width: number; height: number };
 export type ComicProductionDetails = { setName?: string; episodeTitle?: string };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string; assembledPages?: ComicAssembledPage[]; production?: ComicProductionDetails };
-export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'comicai' | 'comicaiConnection' | 'educationSet' | 'educationLlm' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
+export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'comicai' | 'comicaiConnection' | 'educationSet' | 'educationLlm' | 'educationImage' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
 export type ComicRecord = {
   revision: string;
   imageRevision?: string | null;

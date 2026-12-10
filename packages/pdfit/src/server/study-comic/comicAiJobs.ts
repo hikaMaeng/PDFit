@@ -150,13 +150,18 @@ function withLettering(story: ComicStoryboard, job: ComicAiJob): ComicStoryboard
 }
 
 export function createComicAiJobs(store: StudyComicStore, education: StudyEducationStore,
-  token: string | undefined, request?: typeof fetch, resolveText?: ResolveComicAiText) {
+  token: string | undefined, request?: typeof fetch, resolveText?: ResolveComicAiText, hasDefaultImage?: () => Promise<boolean>) {
   const links = store.comicAiLinks;
   const client = (url: string) => comicAiClient(url, token, request);
   async function textSelection() {
     const selection = await resolveText?.();
     if (resolveText && !selection) throw new ComicFailure('educationLlm');
     return selection ?? undefined;
+  }
+  async function imageRouting(): Promise<{ pdfitImage?: true }> {
+    if (!hasDefaultImage) return {};
+    if (!await hasDefaultImage()) throw new ComicFailure('educationImage');
+    return { pdfitImage: true };
   }
   const requireUrl = async () => {
     const url = await education.comicAiUrl();
@@ -216,8 +221,9 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
         }
       }
       const remote = client(url);
-      const key = idempotencyKey([book.folder, book.filename, book.key, revision, sourceHash, prior?.id, body]);
-      const payload = kind === 'production' ? { ...body, pdfitText: await textSelection() } : body;
+      const input = { ...body, ...await imageRouting() };
+      const key = idempotencyKey([book.folder, book.filename, book.key, revision, sourceHash, prior?.id, input]);
+      const payload = { ...input, ...(kind === 'production' ? { pdfitText: await textSelection() } : {}) };
       const id = await remote.start(payload, key);
       const link = await links.add({ ...book, id, section, url, kind, language, revision, source: sourceHash, setName }, connection);
       return projectComicAiJob(link, { id, status: 'queued', stage, artifacts, error: null });
@@ -258,8 +264,9 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const job = await show(link, url);
       if (job.status === 'queued' || job.status === 'running') throw new ComicFailure('busy');
       if (!retry.from && (job.status !== 'failed' && job.status !== 'cancelled')) throw new ComicFailure('changed');
-      const payload = link.kind === 'production' ? { ...retry, pdfitText: await textSelection() } : retry;
-      const id = await client(url).retry(link.id, payload, idempotencyKey([link.id, retry]));
+      const input = { ...retry, ...await imageRouting() };
+      const payload = { ...input, ...(link.kind === 'production' ? { pdfitText: await textSelection() } : {}) };
+      const id = await client(url).retry(link.id, payload, idempotencyKey([link.id, input]));
       const next = await links.add({ ...link, id, setName: job.setName ?? link.setName, revision: current?.revision ?? null }, connection);
       return projectComicAiJob(next, { id, status: 'queued', stage: retry.from ?? null, artifacts: retry.previous ?? {}, error: null });
     });

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import express from 'express';
 import { comicAiRequest } from '../dist/server/services/comicAiRequest.js';
 import { createComicAiText } from '../dist/server/services/comicAiText.js';
+import { createComicAiImageHandler } from '../dist/server/services/comicAiImage.js';
 
 test('only the configured origin receives authenticated ComicAI requests', async () => {
   const requests = [];
@@ -15,6 +16,41 @@ test('only the configured origin receives authenticated ComicAI requests', async
   assert.throws(() => send('http://comicai.test:19490/v1/sets', { headers }));
   await send('http://comicai.test:18330/v1/sets', { headers });
   assert.deepEqual(requests, [['http://comicai.test:18330/v1/sets', { headers, redirect: 'error' }]]);
+});
+
+test('image relay resolves the current model for both generation and reference-guided redraw', async (t) => {
+  let selected;
+  const forwarded = [];
+  const handler = createComicAiImageHandler({ resolveMedia: async (role) => {
+    assert.equal(role, 'image');
+    return selected;
+  } }, 'comicai-token', async (url, init) => {
+    forwarded.push({ route: url.pathname, auth: init.headers.get('authorization'),
+      model: typeof init.body === 'string' ? JSON.parse(init.body).model : init.body.get('model'),
+      references: typeof init.body === 'string' ? 0 : init.body.getAll('image[]').length });
+    return Response.json({ data: [{ b64_json: 'cG5n' }] });
+  });
+  const listener = express().use(express.json()).post('/images', handler).listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  t.after(() => new Promise((resolve) => listener.close(resolve)));
+  const call = (references, token = 'comicai-token') => fetch(`http://127.0.0.1:${listener.address().port}/images`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ model: 'ignored', prompt: 'Draw a cup', size: '1024x1024', quality: 'auto', references }),
+  });
+  assert.equal((await call([], 'wrong-token')).status, 401);
+  assert.equal((await call([])).status, 503);
+  function select(id, name) {
+    selected = { server: { id, url: 'http://images.test/v1', requestTimeoutMinutes: 1 }, model: { name },
+      headers: { Authorization: `Bearer model-${id}` } };
+  }
+  select(1, 'first');
+  assert.equal((await call([])).status, 200);
+  select(2, 'second');
+  assert.equal((await call(['cG5n'])).status, 200);
+  assert.deepEqual(forwarded, [
+    { route: '/v1/images/generations', auth: 'Bearer model-1', model: 'first', references: 0 },
+    { route: '/v1/images/edits', auth: 'Bearer model-2', model: 'second', references: 1 },
+  ]);
 });
 
 test('relay uses the specified saved choice and keeps both credentials on their own connections', async () => {

@@ -1,3 +1,5 @@
+import type { DefaultMediaModelRole } from '../ai-model/index.js';
+
 export const SEMANTIC_SEARCH_PATH = '/api/search/semantic';
 export const SEMANTIC_BOOK_SEARCH_PATH = '/book';
 export const SEMANTIC_SCOPES = ['page-ocr', 'clip-ocr', 'clip-memo', 'book-comment'] as const;
@@ -18,7 +20,7 @@ export interface EmbeddingModel {
 
 export interface LanguageModelCandidate { id?: string; name: string }
 export interface ModelChoice { serverId: number; modelId: string }
-export interface DefaultAiModels {
+export interface DefaultAiModels extends Record<DefaultMediaModelRole, ModelChoice | null> {
   llm: ModelChoice | null;
   llmExplicit: boolean;
   embedding: ModelChoice | null;

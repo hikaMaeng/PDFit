@@ -1,11 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField } from '@mui/material';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
-import { isAiMediaModel, MEDIA_MODEL_LIMIT, MEDIA_MODEL_ROLES, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
+import { DEFAULT_AI_MODEL_ROLES, isAiMediaModel, MEDIA_MODEL_LIMIT, MEDIA_MODEL_ROLES, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import { isEmbeddingModel, type EmbeddingModel, type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 import type { AiServer } from '../../api/settings';
 import { CandidateDraft, DefaultModelsModel } from './aiModelSettingsModel';
-import { mediaModelLabels, addMediaModelLabels, settingsKeys as keys } from './resource';
+import { defaultModelLabels, mediaModelLabels, addMediaModelLabels, settingsKeys as keys } from './resource';
 
 const choiceValue = (choice: ModelChoice | null) => choice ? `${choice.serverId}:${choice.modelId}` : '';
 
@@ -15,15 +15,22 @@ export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
   useSyncExternalStore(model.subscribe, model.getVersion);
   useEffect(() => { void model.load(); }, [model]);
   return <Stack spacing={1.5} sx={{ mb: 2 }}>
-    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-      {(['llm', 'embedding'] as const).map((role) => {
-        const options = servers.flatMap((server) => (role === 'llm' ? server.llmCandidates : server.embeddingCandidates)
-          .flatMap((candidate) => candidate.id ? [{ name: `${server.name} · ${candidate.name}`, serverId: server.id, modelId: candidate.id }] : []));
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
+      {DEFAULT_AI_MODEL_ROLES.map((role) => {
+        const options = servers.flatMap((server) => {
+          const candidates = role === 'llm' ? server.llmCandidates : role === 'embedding' ? server.embeddingCandidates
+            : server.mediaCandidates.filter((candidate) => candidate.role === role);
+          return candidates.flatMap((candidate) => {
+            if (!candidate.id) return [];
+            const voice = 'voice' in candidate && candidate.voice ? ` · ${candidate.voice}` : '';
+            return [{ name: `${server.name} · ${candidate.name}${voice}`, serverId: server.id, modelId: candidate.id }];
+          });
+        });
         const settings = model.defaults;
         const selected = choiceValue(settings?.[role] ?? null);
         const legacy = role === 'llm' && settings && !settings.llmExplicit;
         const value = legacy ? 'legacy' : options.some((option) => choiceValue(option) === selected) ? selected : '';
-        return <TextField key={role} select fullWidth size="small" label={t(role === 'llm' ? keys.defaultLlm : keys.defaultEmbedding)}
+        return <TextField key={role} select fullWidth size="small" label={t(defaultModelLabels[role])}
           value={value} disabled={model.pending || !settings} onChange={(event) => {
             const option = options.find((item) => choiceValue(item) === event.target.value);
             void model.select(role, option ? { serverId: option.serverId, modelId: option.modelId } : null);
@@ -33,7 +40,7 @@ export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
           {options.map((option) => <MenuItem key={choiceValue(option)} value={choiceValue(option)}>{option.name}</MenuItem>)}
         </TextField>;
       })}
-    </Stack>
+    </Box>
     {model.error && <Alert severity="error">{t(keys.modelError)}</Alert>}
   </Stack>;
 }

@@ -1,5 +1,5 @@
 import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
-import type { AiMediaModel, AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
+import { DEFAULT_AI_MODEL_ROLES, type AiMediaModel, type AiServerModels, type DefaultAiModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 
 // ─── 공유 타입 ─────────────────────────────────────────────────
 export type AiServerType = 'lm-studio' | 'openai-compat';
@@ -41,7 +41,7 @@ export async function readDefaultAiModels(): Promise<DefaultAiModels> {
   return res.json();
 }
 
-export async function selectDefaultAiModel(role: 'llm' | 'embedding', choice: ModelChoice | null): Promise<DefaultAiModels> {
+export async function selectDefaultAiModel(role: DefaultAiModelRole, choice: ModelChoice | null): Promise<DefaultAiModels> {
   const res = await fetch('/api/settings/ai-models/defaults', {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role, choice }),
   });
@@ -57,14 +57,14 @@ export async function listAiServers(): Promise<AiServer[]> {
 }
 
 export class AiServerSaveError extends Error {
-  constructor(readonly activeRole?: 'llm' | 'embedding') { super('AI server settings could not be saved'); }
+  constructor(readonly activeRole?: DefaultAiModelRole) { super('AI server settings could not be saved'); }
 }
 
 async function checkSaveResponse(response: Response): Promise<void> {
   if (response.ok) return;
   if (response.status === 409) {
     const body = await response.json().catch(() => null);
-    if (body?.role === 'embedding' || body?.role === 'llm') throw new AiServerSaveError(body.role);
+    throw new AiServerSaveError(DEFAULT_AI_MODEL_ROLES.find((role) => role === body?.role));
   }
   throw new AiServerSaveError();
 }

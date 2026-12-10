@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Pool, type PoolClient } from 'pg';
 import { aiModelQueueKey, chatCompletionsUrl, type EmbeddingEndpoint } from '@pdfit/pdfit/server';
-import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, legacyMediaModels, MEDIA_MODEL_ROLES, type AiMediaModel, type AiServerModels } from '@pdfit/pdfit/common/protocol/ai-model';
+import { AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_MEDIA_MODEL_ROLES, legacyMediaModelField, legacyMediaModels, MEDIA_MODEL_ROLES, type AiMediaModel, type AiServerModels, type DefaultAiModelRole, type DefaultMediaModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 
 export type AiServerType = 'lm-studio' | 'openai-compat';
@@ -53,7 +53,7 @@ export function aiServerConcurrency(servers: readonly AiServer[], baseUrl: strin
 }
 
 export class ActiveModelConflict extends Error {
-  constructor(message: string, readonly role?: 'llm' | 'embedding') { super(message); }
+  constructor(message: string, readonly role?: DefaultAiModelRole) { super(message); }
 }
 
 function embeddingIndexSettings({ embeddingConcurrency, matryoshka, ...settings }: EmbeddingModel) {
@@ -65,14 +65,23 @@ function legacyMediaFields(candidates: AiMediaModel[]): AiServerModels {
   const voice = candidates.find((candidate) => candidate.role === 'tts')?.voice;
   const models: AiServerModels = { ttsVoice: voice ?? '' };
   for (const role of MEDIA_MODEL_ROLES) {
-    models[role] = candidates.find((candidate) => candidate.role === role)?.name ?? '';
+    models[legacyMediaModelField(role)] = candidates.find((candidate) => candidate.role === role)?.name ?? '';
   }
   return models;
 }
 
 function canonicalMediaModels(candidates: AiMediaModel[]): AiMediaModel[] {
-  return candidates.map(({ role, name, voice }) =>
-    role === 'tts' ? { role, name: name.trim(), voice: voice?.trim() } : { role, name: name.trim() });
+  return candidates.map(({ id = randomUUID(), role, name, voice }) =>
+    role === 'tts' ? { id, role, name: name.trim(), voice: voice?.trim() } : { id, role, name: name.trim() });
+}
+
+function readMediaModels(models: AiServerModels, stored: AiMediaModel[] | null): AiMediaModel[] {
+  const legacy = legacyMediaModels(models);
+  const candidates = stored ?? legacy;
+  const ocr = stored && !stored.some((model) => model.role === 'ocr') ? legacy.find((model) => model.role === 'ocr') : undefined;
+  return (ocr ? [...candidates, ocr] : candidates).map((model, index) => ({
+    ...model, id: model.id ?? `legacy-${model.role}-${index}`,
+  }));
 }
 
 export function candidatesWithIds<T extends { id?: string }>(candidates: T[] | undefined): string {
@@ -133,6 +142,47 @@ export class PostgresSettingsStore {
         END IF;
       END $$;
     `);
+    await this.migrateMediaDefaults();
+  }
+
+  private async migrateMediaDefaults() {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('LOCK TABLE app_settings IN SHARE ROW EXCLUSIVE MODE');
+      const { rows } = await client.query<{ key: string; value: string }>(
+        "SELECT key, value FROM app_settings WHERE key IN ('default-ocr-v1','default-tts-v1','default-image-v1','default-llm-v1')");
+      const settings = new Map(rows.map(({ key, value }) => [key, value]));
+      const servers = await this.listAiServers(client);
+      for (const role of DEFAULT_MEDIA_MODEL_ROLES) {
+        const key = `default-${role}-v1`;
+        if (settings.has(key)) continue;
+        const server = role === 'image' ? undefined : servers.find((entry) => entry.mediaCandidates.some((model) => model.role === role));
+        const modelId = server?.mediaCandidates.find((model) => model.role === role)?.id;
+        const choice = server && modelId ? { serverId: server.id, modelId }
+          : role === 'ocr' ? await this.migrateLlmOcr(client, servers, settings.get('default-llm-v1')) : null;
+        await client.query('INSERT INTO app_settings(key, value) VALUES ($1, $2)', [key, JSON.stringify(choice)]);
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+
+  private async migrateLlmOcr(client: PoolClient, servers: AiServer[], stored?: string): Promise<ModelChoice | null> {
+    // Older PDFit versions sent OCR to the LLM when no vision model was registered.
+    const choice: ModelChoice | null = stored === undefined ? null : JSON.parse(stored);
+    const server = stored === undefined ? servers.find((entry) => entry.llmCandidates.length)
+      : servers.find((entry) => entry.id === choice?.serverId);
+    const model = stored === undefined ? server?.llmCandidates[0]
+      : server?.llmCandidates.find((candidate) => candidate.id === choice?.modelId);
+    if (!server || !model) return null;
+    const modelId = randomUUID();
+    const candidate: AiMediaModel = { id: modelId, role: 'ocr', name: model.name };
+    await client.query('UPDATE ai_servers SET media_candidates = $1 WHERE id = $2',
+      [JSON.stringify([...server.mediaCandidates, candidate]), server.id]);
+    return { serverId: server.id, modelId };
   }
 
   async listAiServers(db: Pool | PoolClient = this.pool, id?: number): Promise<AiServer[]> {
@@ -149,7 +199,7 @@ export class PostgresSettingsStore {
       models: row.models,
       llmCandidates: row.llm_candidates ?? (row.models.llm?.trim() ? [{ id: `legacy-${row.id}`, name: row.models.llm }] : []),
       embeddingCandidates: row.embedding_candidates,
-      mediaCandidates: row.media_candidates ?? legacyMediaModels(row.models),
+      mediaCandidates: readMediaModels(row.models, row.media_candidates),
       connectionVersion: row.connection_version,
       ocrConcurrency: row.ocr_concurrency,
       requestTimeoutMinutes: row.request_timeout_minutes,
@@ -217,16 +267,19 @@ export class PostgresSettingsStore {
       let media = input.mediaCandidates && canonicalMediaModels(input.mediaCandidates);
       if (!media && models) {
         // Older clients may still edit the single model per role.
-        const changedRoles = MEDIA_MODEL_ROLES.filter((role) =>
-          (models?.[role] !== undefined && models[role] !== (before.models[role] ?? ''))
-          || (role === 'tts' && models?.ttsVoice !== undefined && models.ttsVoice !== (before.models.ttsVoice ?? '')));
+        const changedRoles = MEDIA_MODEL_ROLES.filter((role) => {
+          const field = legacyMediaModelField(role);
+          return (models?.[field] !== undefined && models[field] !== (before.models[field] ?? ''))
+            || (role === 'tts' && models?.ttsVoice !== undefined && models.ttsVoice !== (before.models.ttsVoice ?? ''));
+        });
         if (changedRoles.length > 0) {
           const replacements = legacyMediaModels({ ...before.models, ...models });
           media = before.mediaCandidates.filter((model) => !changedRoles.includes(model.role));
           for (const role of changedRoles) {
             const replacement = replacements.find((model) => model.role === role);
             if (replacement) {
-              media.push(replacement, ...before.mediaCandidates.filter((model) => model.role === role).slice(1));
+              const [previous, ...others] = before.mediaCandidates.filter((model) => model.role === role);
+              media.push({ ...replacement, id: previous?.id ?? randomUUID() }, ...others);
             }
           }
         }
@@ -311,6 +364,12 @@ export class PostgresSettingsStore {
           throw new ActiveModelConflict('Choose another default embedding model or clear the selection', 'embedding');
         }
       }
+      for (const role of DEFAULT_MEDIA_MODEL_ROLES) {
+        const choice = defaults[role];
+        if (choice?.serverId === id && !after.mediaCandidates.some((model) => model.role === role && model.id === choice.modelId)) {
+          throw new ActiveModelConflict('Choose another default model or clear the selection', role);
+        }
+      }
       await client.query('COMMIT');
       return true;
     } catch (error) {
@@ -326,7 +385,8 @@ export class PostgresSettingsStore {
     try {
       await client.query('BEGIN');
       const defaults = await this.lockDefaults(client);
-      if (defaults.llm?.serverId === id || defaults.embedding?.serverId === id) throw new ActiveModelConflict('Clear the active model selections first');
+      if ([defaults.llm, defaults.embedding, ...DEFAULT_MEDIA_MODEL_ROLES.map((role) => defaults[role])]
+        .some((choice) => choice?.serverId === id)) throw new ActiveModelConflict('Clear the active model selections first');
       const result = await client.query('DELETE FROM ai_servers WHERE id = $1', [id]);
       await client.query('COMMIT');
       return (result.rowCount ?? 0) > 0;
@@ -342,11 +402,41 @@ export class PostgresSettingsStore {
   }
 
   async defaultModels(db: Pool | PoolClient = this.pool): Promise<DefaultAiModels> {
-    const { rows: [row] } = await db.query<{ llm: ModelChoice | null; llmExplicit: boolean; embedding: ModelChoice | null }>(`
-      SELECT (s.value::jsonb) AS llm, s.key IS NOT NULL AS "llmExplicit", c.model_choice AS embedding
-      FROM embedding_control c LEFT JOIN app_settings s ON s.key = 'default-llm-v1' WHERE c.singleton
+    const { rows: [row] } = await db.query<DefaultAiModels>(`
+      SELECT llm.value::jsonb AS llm, llm.key IS NOT NULL AS "llmExplicit", c.model_choice AS embedding,
+        ocr.value::jsonb AS ocr, tts.value::jsonb AS tts, image.value::jsonb AS image
+      FROM embedding_control c
+      LEFT JOIN app_settings llm ON llm.key = 'default-llm-v1'
+      LEFT JOIN app_settings ocr ON ocr.key = 'default-ocr-v1'
+      LEFT JOIN app_settings tts ON tts.key = 'default-tts-v1'
+      LEFT JOIN app_settings image ON image.key = 'default-image-v1'
+      WHERE c.singleton
     `);
     return row;
+  }
+
+  async selectMedia(client: PoolClient, role: DefaultMediaModelRole, choice: ModelChoice | null): Promise<void> {
+    if (choice && !await this.mediaEndpoint(role, choice, client)) {
+      throw new ActiveModelConflict('Model candidate no longer exists', role);
+    }
+    await client.query(`INSERT INTO app_settings(key, value) VALUES ($1, $2)
+      ON CONFLICT (key) DO UPDATE SET value = excluded.value`, [`default-${role}-v1`, JSON.stringify(choice)]);
+  }
+
+  private async mediaEndpoint(role: DefaultMediaModelRole, choice: ModelChoice, db: Pool | PoolClient = this.pool) {
+    const [server] = await this.listAiServers(db, choice.serverId);
+    const model = server?.mediaCandidates.find((candidate) => candidate.role === role && candidate.id === choice.modelId);
+    return model ? { server, model } : null;
+  }
+
+  async resolveMedia(role: DefaultMediaModelRole) {
+    const choice = (await this.defaultModels())[role];
+    const endpoint = choice && await this.mediaEndpoint(role, choice);
+    if (!endpoint) return null;
+    const { server, model } = endpoint;
+    // APIBond also accepts a model override in the headers. The default owns model selection.
+    const headers = Object.fromEntries(Object.entries(server.headers).filter(([name]) => name.toLowerCase() !== 'x-apibond-model'));
+    return { server, model, headers };
   }
 
   async selectLlm(client: PoolClient, choice: ModelChoice | null): Promise<void> {

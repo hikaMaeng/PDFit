@@ -10,6 +10,7 @@ import { createSettingsRouter } from './routes/settings.js';
 import { fetchAiModel } from './services/aiModelFetch.js';
 import { comicAiRequest } from './services/comicAiRequest.js';
 import { createComicAiText } from './services/comicAiText.js';
+import { createComicAiImageHandler } from './services/comicAiImage.js';
 import { aiServerConcurrency, PostgresSettingsStore } from './services/settingsStore.js';
 
 function readPort(value: string | undefined): number {
@@ -62,6 +63,7 @@ const metadataStore = await createPostgresMetadataStore(pool, bookmarksRoot);
 const settingsStore = new PostgresSettingsStore(pool);
 await settingsStore.ensureSchema();
 const comicAiText = createComicAiText(settingsStore, process.env.PDFIT_COMICAI_API_TOKEN, fetchAiModel);
+comicAiText.router.post('/images', createComicAiImageHandler(settingsStore, process.env.PDFIT_COMICAI_API_TOKEN, fetchAiModel));
 const studyComics = createStudyComicStore(pool);
 const studyEducation = createStudyEducationStore(pool);
 await Promise.all([studyComics.ensureSchema(), studyEducation.ensureSchema()]);
@@ -78,24 +80,23 @@ const resolveChatModel = async () => {
   } : null;
 };
 const resolveSpeechModel = async () => {
-  for (const server of await settingsStore.listAiServers()) {
-    const speech = server.mediaCandidates.find((model) => model.role === 'tts');
-    if (speech) return {
-      baseUrl: server.url, model: speech.name, voice: speech.voice || DEFAULT_TTS_VOICE, headers: server.headers,
-      timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
-    };
-  }
-  return null;
+  const endpoint = await settingsStore.resolveMedia('tts');
+  if (!endpoint) return null;
+  const { server, model, headers } = endpoint;
+  return {
+    baseUrl: server.url, model: model.name, voice: model.voice || DEFAULT_TTS_VOICE, headers,
+    timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes), cacheKey: `${server.id}:${model.id}`,
+  };
 };
-// OCR can use a multimodal LLM when no vision model is set.
 const resolveVisionModel = async () => {
-  const servers = await settingsStore.listAiServers();
-  const server = servers.find((candidate) => Boolean(candidate.models.vision)) ?? await settingsStore.resolveLlm(servers);
-  const model = server?.models.vision || server?.models.llm;
-  return server && model ? {
-    baseUrl: server.url, model, headers: server.headers, ocrConcurrency: aiServerConcurrency(servers, server.url),
+  const endpoint = await settingsStore.resolveMedia('ocr');
+  if (!endpoint) return null;
+  const { server, model, headers } = endpoint;
+  return {
+    baseUrl: server.url, model: model.name, headers,
+    ocrConcurrency: aiServerConcurrency(await settingsStore.listAiServers(), server.url),
     timeoutMs: aiModelTimeoutMs(server.requestTimeoutMinutes),
-  } : null;
+  };
 };
 const suggestBookTags = createTagSuggestionProviderFromEnvironment(process.env, fetch, {
   requestAi: fetchAiModel,
@@ -131,6 +132,7 @@ const app = createPdfitServer({
     store: studyComics, education: studyEducation, comicAiToken: process.env.PDFIT_COMICAI_API_TOKEN,
     request: comicAiRequest(process.env.PDFIT_COMICAI_TOKEN_ORIGIN),
     resolveComicAiText: comicAiText.resolve,
+    hasDefaultImage: async () => Boolean(await settingsStore.resolveMedia('image')),
   },
   bookBot: {
     store: metadataStore.bookBot,

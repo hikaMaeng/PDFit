@@ -6,6 +6,7 @@ import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_OPENIN
 export type SpeechEndpoint = {
   baseUrl: string;
   model: string;
+  cacheKey?: string;
   voice: string;
   headers?: Record<string, string>;
   timeoutMs?: number;

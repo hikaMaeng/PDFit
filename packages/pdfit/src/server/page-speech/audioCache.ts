@@ -13,8 +13,10 @@ export function speechLineIds(script?: StoredPageSpeechScript): string[] {
   });
 }
 
-export function speechAudioProfile({ baseUrl, model, voice }: SpeechEndpoint) {
-  return createHash('sha256').update(JSON.stringify([baseUrl.replace(/\/$/, ''), model, voice])).digest('hex');
+export function speechAudioProfile({ baseUrl, model, voice, headers, cacheKey }: SpeechEndpoint) {
+  const endpoint = [baseUrl.replace(/\/$/, ''), model, voice];
+  const profile = cacheKey ? [...endpoint, cacheKey, Object.entries(headers ?? {}).sort()] : endpoint;
+  return createHash('sha256').update(JSON.stringify(profile)).digest('hex');
 }
 
 export function createPageSpeechAudioCache(root: string) {
