@@ -1,4 +1,5 @@
 // see docs/internals.md#cross-window-message-router
+import { accountScopedName, onPdfitBrowserAccountConfigured } from './browserAccount.js';
 
 const LOCAL_EVENT_NAME = 'pdfit-window-sync';
 const CHANNEL_NAME = 'pdfit-window-sync';
@@ -36,7 +37,7 @@ class WindowSyncRouter {
     if (localOnly) return;
     this.channel?.postMessage(message);
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(message));
+      window.localStorage.setItem(accountScopedName(STORAGE_KEY), JSON.stringify(message));
     } catch {
       // The local router and BroadcastChannel still deliver where available.
     }
@@ -59,8 +60,19 @@ class WindowSyncRouter {
     this.listening = true;
     window.addEventListener(LOCAL_EVENT_NAME, this.onLocalEvent);
     window.addEventListener('storage', this.onStorage);
+    this.openChannel();
+  }
+
+  /** A subscription made before the account was configured holds the unscoped channel. */
+  rescope() {
+    if (!this.listening) return;
+    this.channel?.close();
+    this.openChannel();
+  }
+
+  private openChannel() {
     try {
-      this.channel = new BroadcastChannel(CHANNEL_NAME);
+      this.channel = new BroadcastChannel(accountScopedName(CHANNEL_NAME));
       this.channel.addEventListener('message', this.onChannelMessage);
     } catch {
       this.channel = null;
@@ -79,7 +91,7 @@ class WindowSyncRouter {
   private onChannelMessage = (event: MessageEvent) => this.receive(event.data);
 
   private onStorage = (event: StorageEvent) => {
-    if (event.key !== STORAGE_KEY || !event.newValue) return;
+    if (event.key !== accountScopedName(STORAGE_KEY) || !event.newValue) return;
     try {
       this.receive(JSON.parse(event.newValue));
     } catch {
@@ -89,6 +101,7 @@ class WindowSyncRouter {
 }
 
 const router = new WindowSyncRouter();
+onPdfitBrowserAccountConfigured(() => router.rescope());
 
 export function publishWindowSyncMessage<TPayload>(topic: string, payload: TPayload) {
   router.publish(topic, payload);

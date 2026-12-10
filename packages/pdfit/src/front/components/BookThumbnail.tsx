@@ -5,6 +5,7 @@ import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { coverStateKey, ensureCoverOverrides, subscribeCovers, withCoverVersion } from '../api/covers.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
+import { accountScopedName, accountScopedResourceUrl } from '../model/browserAccount.js';
 import { useThumbnailSlot } from './thumbnailLoadQueue.js';
 
 const THUMBNAIL_SX = { position: 'relative', display: 'grid', placeItems: 'center', width: '100%', aspectRatio: '3 / 4', overflow: 'hidden', bgcolor: 'action.hover' } as const;
@@ -173,7 +174,7 @@ function FirstPageThumbnail({ url, thumbnailUrl, title, modifiedAt, driveFileId,
       try {
         const cacheRequest = coverCacheRequest(url, modifiedAt);
         if ('caches' in window) {
-          const cache = await caches.open(COVER_CACHE).catch(() => undefined);
+          const cache = await caches.open(accountScopedName(COVER_CACHE)).catch(() => undefined);
           const cached = await cache?.match(cacheRequest).catch(() => undefined);
           const canvas = canvasRef.current;
           if (cached && canvas && !cancelled) {
@@ -199,7 +200,7 @@ function FirstPageThumbnail({ url, thumbnailUrl, title, modifiedAt, driveFileId,
             if (cancelled || expired) return;
             const pdfjs = await loadPdfJs();
             if (cancelled || expired) return;
-            const loadingTask = pdfjs.getDocument({ url, rangeChunkSize: 256 * 1024, disableAutoFetch: true, disableStream: false });
+            const loadingTask = pdfjs.getDocument({ url: accountScopedResourceUrl(url), rangeChunkSize: 256 * 1024, disableAutoFetch: true, disableStream: false });
             destroyDocument = () => loadingTask.destroy();
             const document = await loadingTask.promise;
             if (cancelled || expired) { await loadingTask.destroy(); return; }
@@ -223,7 +224,7 @@ function FirstPageThumbnail({ url, thumbnailUrl, title, modifiedAt, driveFileId,
               if ('caches' in window) {
                 const blob = await canvasBlob(canvas);
                 if (blob && !expired) {
-                  await caches.open(COVER_CACHE).then((cache) => cache.put(cacheRequest, new Response(blob, { headers: { 'Content-Type': blob.type } }))).catch(() => undefined);
+                  await caches.open(accountScopedName(COVER_CACHE)).then((cache) => cache.put(cacheRequest, new Response(blob, { headers: { 'Content-Type': blob.type } }))).catch(() => undefined);
                   if (thumbnailUrl) void persistCoverThumbnail(thumbnailUrl, blob);
                 }
               }
