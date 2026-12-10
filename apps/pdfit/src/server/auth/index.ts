@@ -26,6 +26,7 @@ export async function migrateFreeAuth(options: FreeAuthOptions, migratePool: Poo
       expires_at timestamptz NOT NULL
     )
   `);
+  await migratePool.query(`CREATE INDEX IF NOT EXISTS ${BUDGET_TABLE}_expires ON ${BUDGET_TABLE} (expires_at)`);
 }
 
 function readEmail(value: unknown): string | null {
@@ -100,8 +101,8 @@ export async function createFreeAuth(options: FreeAuthOptions) {
   const auth = betterAuth(betterAuthConfig(options));
   const router = Router();
 
-  async function reserve(key: string, max: number, seconds: number): Promise<boolean> {
-    const { rowCount } = await options.pool.query(`
+  async function reserve(key: string, max: number, seconds: number): Promise<number | undefined> {
+    const { rows } = await options.pool.query<{ hits: number }>(`
       INSERT INTO ${BUDGET_TABLE} (key, hits, expires_at)
       VALUES ($1, 1, clock_timestamp() + make_interval(secs => $3))
       ON CONFLICT (key) DO UPDATE
@@ -111,7 +112,16 @@ export async function createFreeAuth(options: FreeAuthOptions) {
       WHERE ${BUDGET_TABLE}.expires_at <= clock_timestamp() OR ${BUDGET_TABLE}.hits < $2
       RETURNING hits
     `, [key, max, seconds]);
-    return rowCount === 1;
+    return rows[0]?.hits;
+  }
+
+  async function clearExpiredBudgets(): Promise<void> {
+    await options.pool.query(`
+      DELETE FROM ${BUDGET_TABLE} WHERE key IN (
+        SELECT key FROM ${BUDGET_TABLE} WHERE expires_at <= clock_timestamp()
+        ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED
+      )
+    `);
   }
 
   async function limit(request: Request, response: Response, kind: 'mail' | 'enroll' | 'login', email: string): Promise<boolean> {
@@ -119,10 +129,12 @@ export async function createFreeAuth(options: FreeAuthOptions) {
     const limits = kind === 'mail' ? [30, 12, 2] : [120, 36, 10];
     const keys = ['all', hmac(options.secret, 'request-ip', ip), hmac(options.secret, 'request-email', email)];
     for (const [index, key] of keys.entries()) {
-      if (!await reserve(`${kind}:${index}:${key}`, limits[index], 60)) {
+      const hits = await reserve(`${kind}:${index}:${key}`, limits[index], 60);
+      if (hits === undefined) {
         response.set('Retry-After', '60').status(429).json({ error: 'TRY_LATER' });
         return false;
       }
+      if (index === 0 && hits === 1) await clearExpiredBudgets();
     }
     return true;
   }
@@ -192,10 +204,12 @@ export async function createFreeAuth(options: FreeAuthOptions) {
     }
     if (!await limit(request, response, 'mail', email)) return;
 
-    if (!await hasPassword(email)) {
-      await auth.api.sendVerificationOTP({ body: { email, type: 'sign-in' } });
-    }
     response.status(202).json({ accepted: true });
+    void (async () => {
+      if (!await hasPassword(email)) {
+        await auth.api.sendVerificationOTP({ body: { email, type: 'sign-in' } });
+      }
+    })().catch(() => console.error('[pdfit] could not dispatch an enrollment code'));
   }));
 
   router.post('/enroll/finish', run(async (request, response) => {
