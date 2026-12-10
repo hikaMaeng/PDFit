@@ -24,11 +24,13 @@ PDFit PostgreSQL에서 세트와 에피소드를 관리한다. 목차에서 고�
 
 사전 에피소드 자동 생성과 교육 만화 제작의 텍스트 단계는 **설정 → AI 서버 → 기본 LLM**을 사용한다. 작업 접수와 재시도 때 현재 설정을 읽는다. 기본 LLM 선택은 접수한 작업에 기록한다. 접수 후 설정을 바꿨다면 새 작업이나 재시도부터 반영된다.
 
-PDFit은 세트와 편수를 ComicAI의 `POST /v1/episodes/generate`로 보내고, 완료된 에피소드를 세트에 저장한다. ComicAI의 `COMICAI_PDFIT_TEXT_RELAY_URL`에는 PDFit의 `/api/study-education/comicai-model` 주소를 지정한다. ComicAI는 이 주소의 `POST /chat/completions`와 `POST /images`에 서비스 토큰(`COMICAI_PDFIT_RELAY_KEY`)을 보낸다. PDFit은 토큰을 `PDFIT_COMICAI_API_TOKEN`으로 검증하고 설치 관리자 계정의 모델 설정을 사용한다. 교육 설정과 학습 만화 작업 화면을 열려면 브라우저에서 PDFit에 로그인한다. [PDFit 모델 릴레이](../src/server/runtime/comicAiRelay.ts)
+PDFit은 세트와 편수를 ComicAI의 `POST /v1/episodes/generate`로 보내고 완료된 에피소드를 세트에 저장한다. ComicAI의 `COMICAI_PDFIT_TEXT_RELAY_URL`에는 PDFit의 `/api/study-education/comicai-model` 주소를 지정한다. ComicAI는 이 주소의 `POST /chat/completions`와 `POST /images`에 서비스 토큰(`COMICAI_PDFIT_RELAY_KEY`)을 보낸다. PDFit은 토큰을 `PDFIT_COMICAI_API_TOKEN`으로 검증하고 설치 관리자 계정의 모델 설정을 사용한다. 교육 설정과 학습 만화 작업 화면을 열려면 브라우저에서 PDFit에 로그인한다. [PDFit 모델 릴레이](../src/server/runtime/comicAiRelay.ts)
 
 ### 참조 사진을 받지 않는 이미지 모델
 
-이미지 모델이 텍스트로만 새 그림을 만든다면 Free의 `.env`에 `PDFIT_COMICAI_TEXT_ONLY_IMAGE_MODELS`를 추가하고 모델 이름을 쉼표로 구분해 적는다. 목록에 있는 모델에는 작화와 다시 그리기에서 인물 외형과 장면 설명을 보내고, 사진은 요청에서 뺀다. 세트에 저장한 사진은 보존한다. 목록에 없는 모델에는 참조 사진이 있을 때 이미지 편집 요청을 보낸다.
+이미지 모델이 텍스트로만 새 그림을 만든다면 Free의 `.env`에 `PDFIT_COMICAI_TEXT_ONLY_IMAGE_MODELS`를 추가하고 모델 이름을 쉼표로 구분해 적는다. 작화와 다시 그리기에서 인물 외형과 장면 설명만 보내고 PNG 본문(`b64_json`)을 요청한다. 세트에 저장한 사진은 보존한다. 목록에 없는 모델에는 참조 사진이 있을 때 이미지 편집 요청을 보낸다.
+
+목록의 모델이 `negative_prompt`를 지원하면 `PDFIT_COMICAI_TEXT_ONLY_IMAGE_NEGATIVE_PROMPT`에 그림에서 제외할 요소를 적는다. PDFit은 이 목록의 모델에만 설정값을 보낸다. ComicAI는 받은 그림을 검수한 뒤 페이지를 조립한다.
 
 ## OCR과 발행
 

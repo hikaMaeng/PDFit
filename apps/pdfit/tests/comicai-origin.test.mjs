@@ -117,7 +117,7 @@ test('an image model configured as text-only receives the cast prompt without re
   const handler = createComicAiImageHandler(settings, async (url, init) => {
     forwarded.push({ route: url.pathname, body: JSON.parse(init.body) });
     return Response.json({ data: [{ b64_json: 'cG5n' }] });
-  }, new Set(['text-only']));
+  }, { textOnlyModels: new Set(['text-only']), negativePrompt: 'printed forms, inset portraits' });
   const base = await listenForRelay(t, handler);
   const response = await fetch(base + STUDY_EDUCATION_MODEL_PATH + '/images', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer comicai-token' },
@@ -129,6 +129,7 @@ test('an image model configured as text-only receives the cast prompt without re
   assert.match(forwarded[0].body.prompt, /^Sujin wears a green coat\..*No reference images are attached\./);
   assert.equal(forwarded[0].body.references, undefined);
   assert.equal(forwarded[0].body.response_format, 'b64_json');
+  assert.equal(forwarded[0].body.negative_prompt, 'printed forms, inset portraits');
 });
 
 test('relay uses the saved choice and the LLM role timeout', async (t) => {

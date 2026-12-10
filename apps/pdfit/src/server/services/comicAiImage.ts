@@ -10,7 +10,7 @@ const maxReferenceLength = Math.ceil(4 * 1024 * 1024 / 3) * 4;
 
 // apps/pdfit/docs/api.md#기본-ai-모델
 export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 'resolveMedia'>,
-  request: typeof fetch, textOnlyModels: ReadonlySet<string> = new Set()): RequestHandler {
+  request: typeof fetch, options: { textOnlyModels?: ReadonlySet<string>; negativePrompt?: string } = {}): RequestHandler {
   return async (req, res, next) => {
     const { prompt, size, quality, references } = req.body ?? {};
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 64_000 ||
@@ -30,7 +30,7 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
       }
       const { server, model, requestQueue, timeoutMs } = endpoint;
       const url = new URL(server.url);
-      const textOnly = textOnlyModels.has(model.name);
+      const textOnly = options.textOnlyModels?.has(model.name) === true;
       const omitReferences = references.length > 0 && textOnly;
       const route = references.length && !textOnly ? 'edits' : 'generations';
       url.pathname = url.pathname.replace(/\/$/, '') + '/images/' + route;
@@ -55,6 +55,7 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
           prompt: omitReferences ? prompt + ' No reference images are attached. Use the written cast and costume descriptions.' : prompt,
           size, quality, output_format: 'png', n: 1,
           ...(textOnly && { response_format: 'b64_json' }),
+          ...(textOnly && options.negativePrompt && { negative_prompt: options.negativePrompt }),
         });
       }
       await requestQueue.run({ signal: abort.signal, priority: AI_MODEL_PRIORITY.interactive, timeoutMs }, async (signal) => {
