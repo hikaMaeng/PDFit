@@ -18,6 +18,7 @@ import { openLocalPdfVersion, readLocalPdf } from '../pdf-page-edit/localFile.js
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
 import type { PdfFileCache } from '../services/pdfFileCache.js';
+import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import { serveCachedPdf } from './cachedPdf.js';
 import { parsePdfitByteRange } from './remoteFolders.js';
 
@@ -94,6 +95,7 @@ export function createFoldersRouter(
   listRecentBooks?: MetadataStore['listRecentBooks'],
   pageEdits?: PageEditCoordinator,
   pdfCache?: PdfFileCache,
+  memoryCache?: WorkspaceMemoryCache,
 ): Router {
   const router = Router();
   router.param('name', (_req, res, next, name: string) => {
@@ -104,37 +106,41 @@ export function createFoldersRouter(
   const mutateFiles = metadataMutation?.mutateFiles ?? (<T>(operation: () => Promise<T>) => operation());
   const withPaths = fileOperations?.withPaths ?? (<T>(_refs: Array<{ folder: string; filename?: string }>, operation: () => Promise<T>) => operation());
 
-  // Folder names last seen on disk. Key: folder name; scope: this router (one library root);
-  // bound: the number of directories in the first two levels; replaced on every
-  // successful read and kept as is while the volume is unreachable.
-  let diskFolders = new Set<string>();
+  // Only the last known directory names are retained when the volume is unreachable.
+  type FolderSnapshot = { names: Set<string>; checkedAt: number };
+  const presence = memoryCache?.namespace<'last', FolderSnapshot>('folder-presence') ?? new Map<'last', FolderSnapshot>();
+  const diskSnapshot = (): FolderSnapshot => presence.get('last') ?? { names: new Set(), checkedAt: 0 };
   let diskFolderChanges: Map<string, boolean> | undefined;
-  let diskFoldersCheckedAt = 0;
   const DISK_FOLDERS_MIN_INTERVAL_MS = 30_000;
 
   // Keep confirmed mutations visible even if an older disk read is still running.
   function setDiskFolder(name: string, present: boolean): void {
-    if (present) diskFolders.add(name);
-    else diskFolders.delete(name);
+    const snapshot = diskSnapshot();
+    if (present) snapshot.names.add(name);
+    else snapshot.names.delete(name);
+    presence.set('last', snapshot);
     diskFolderChanges?.set(name, present);
   }
 
   function refreshDiskFolders(): void {
-    if (diskFolderChanges || Date.now() - diskFoldersCheckedAt < DISK_FOLDERS_MIN_INTERVAL_MS) return;
+    const snapshot = diskSnapshot();
+    const checkedAt = Date.now();
+    if (diskFolderChanges || checkedAt - snapshot.checkedAt < DISK_FOLDERS_MIN_INTERVAL_MS) return;
     const changes = new Map<string, boolean>();
     diskFolderChanges = changes;
-    diskFoldersCheckedAt = Date.now();
+    presence.set('last', { names: snapshot.names, checkedAt });
     // The in-flight flag follows the real read, not the timeout, so a hung mount
     // holds at most one worker thread instead of one per attempt.
     const read = filesystem.listChildFolderNames();
     read.then((names) => {
-      const previous = diskFolders;
-      diskFolders = new Set(names);
+      const previous = diskSnapshot().names;
+      const confirmed = new Set(names);
       for (const [name, present] of changes) {
-        if (present) diskFolders.add(name);
-        else diskFolders.delete(name);
+        if (present) confirmed.add(name);
+        else confirmed.delete(name);
       }
-      if (previous.size !== diskFolders.size || [...diskFolders].some((name) => !previous.has(name))) {
+      presence.set('last', { names: confirmed, checkedAt });
+      if (previous.size !== confirmed.size || [...confirmed].some((name) => !previous.has(name))) {
         notifyChange?.('folders-changed');
       }
     }, () => { /* volume unreachable: keep the last known list */ })
@@ -194,7 +200,7 @@ export function createFoldersRouter(
       await fileOperations?.retry();
       const folders = await filesystem.listFolders();
       const onDisk = new Set(folders.filter((folder) => !folder.isRoot).map((folder) => folder.name));
-      for (const name of diskFolders) if (!onDisk.has(name)) setDiskFolder(name, false);
+      for (const name of diskSnapshot().names) if (!onDisk.has(name)) setDiskFolder(name, false);
       for (const name of onDisk) setDiskFolder(name, true);
       res.json(folders);
     } catch (error) {
@@ -229,7 +235,7 @@ export function createFoldersRouter(
         { name: filesystem.rootFolderName, pdfCount: counts[filesystem.rootFolderName] ?? 0, createdAt: '', isRoot: true, color: '#3b82f6' },
       ];
       const known = new Set<string>(folders.map((folder) => folder.name));
-      for (const name of new Set([...Object.keys(counts), ...diskFolders])) {
+      for (const name of new Set([...Object.keys(counts), ...diskSnapshot().names])) {
         if (!isLibraryFolderPath(name)) continue;
         const parent = parentLibraryFolder(name);
         if (parent && !known.has(parent)) {
@@ -317,7 +323,7 @@ export function createFoldersRouter(
           if (moved.length) notifyChange?.('covers-changed');
         }
       }));
-      for (const name of [...diskFolders]) {
+      for (const name of [...diskSnapshot().names]) {
         if (!isFolderOrChild(name, folder)) continue;
         setDiskFolder(name, false);
         setDiskFolder(safeName + name.slice(folder.length), true);
@@ -341,7 +347,7 @@ export function createFoldersRouter(
         const records = (await covers?.list())?.filter((record) => isFolderOrChild(record.folder, folder)) ?? [];
         await filesystem.deleteFolder(folder);
         await pdfCache?.invalidateFolder(filesystem.getFolderPath(folder));
-        for (const name of [...diskFolders]) if (isFolderOrChild(name, folder)) setDiskFolder(name, false);
+        for (const name of [...diskSnapshot().names]) if (isFolderOrChild(name, folder)) setDiskFolder(name, false);
         setDiskFolder(folder, false);
         await metadataMutation?.purgeFolder(folder);
         try {

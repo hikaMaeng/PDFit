@@ -9,8 +9,7 @@ interface AccountScopeRegistryOptions {
   control: Pool;
   connection: AccountDatabaseConnection;
   secret: string;
-  cacheRoot: string;
-  assetsRoot: string;
+  accountsRoot: string;
   maxActiveAccounts?: number;
   maxConnectionsPerAccount?: number;
   onPoolError?: (error: Error) => void;
@@ -21,6 +20,7 @@ export interface AccountScope {
   database: string;
   role: string;
   pool: Pool;
+  accountRoot: string;
   cacheRoot: string;
   assetsRoot: string;
   booksRoot: string;
@@ -54,10 +54,8 @@ export class AccountScopeUnavailableError extends Error {
   }
 }
 
-async function privateDirectory(root: string, directory: string, kind: 'cache' | 'assets' | 'books'): Promise<string> {
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const base = await realpath(root);
-  const target = path.join(base, directory + '_' + kind);
+async function privateDirectory(root: string, directory: string): Promise<string> {
+  const target = path.join(root, directory);
   try {
     await mkdir(target, { mode: 0o700 });
   } catch (error) {
@@ -82,14 +80,17 @@ export function createAccountScopeRegistry(options: AccountScopeRegistryOptions)
   let closed = false;
   let activity = 0;
 
-  async function prepareStorage(accountId: string): Promise<Pick<AccountScope, 'cacheRoot' | 'assetsRoot' | 'booksRoot'>> {
+  async function prepareStorage(accountId: string): Promise<Pick<AccountScope, 'accountRoot' | 'cacheRoot' | 'assetsRoot' | 'booksRoot'>> {
     const { database } = databaseIdentity(accountId, options.secret);
+    await mkdir(options.accountsRoot, { recursive: true, mode: 0o700 });
+    const root = await realpath(options.accountsRoot);
+    const accountRoot = await privateDirectory(root, database);
     const [cacheRoot, assetsRoot, booksRoot] = await Promise.all([
-      privateDirectory(options.cacheRoot, database, 'cache'),
-      privateDirectory(options.assetsRoot, database, 'assets'),
-      privateDirectory(options.assetsRoot, database, 'books'),
+      privateDirectory(accountRoot, 'cache'),
+      privateDirectory(accountRoot, 'assets'),
+      privateDirectory(accountRoot, 'books'),
     ]);
-    return { cacheRoot, assetsRoot, booksRoot };
+    return { accountRoot, cacheRoot, assetsRoot, booksRoot };
   }
 
   async function createScope(accountId: string, identity: ReturnType<typeof databaseIdentity>): Promise<AccountScope> {

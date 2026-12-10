@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0] - 2026-12-10
+
+- Sign in to PDFit Free with an email address and password. A remembered session opens the library directly.
+- Manage your password, sign out, or delete your account from the first Settings tab.
+- Store each account's library database, private PDFs, assets, and caches separately. Physical changes to a shared folder appear in every account with access.
+- Move an existing standalone library into its installation owner's account while retaining the original database.
+
 ## [0.4.32] - 2026-12-03
 
 - Open the library or tag index from the home page. Browse reading, clips, OCR, translation, search, and Bot features in separate tabs.

@@ -20,7 +20,7 @@ const control = new Pool({ ...connection, database: ACCOUNT_DATABASE, user: AUTH
 const journalPool = new Pool({ ...connection, database: ACCOUNT_DATABASE, user: JOURNAL_ROLE, password: secrets.journalPassword, max: 4 });
 for (const pool of [control, journalPool]) pool.on('error', (error) => console.error('[pdfit] database pool', error.message));
 const registry = createAccountScopeRegistry({
-  control, connection, secret: secrets.secret, assetsRoot: config.assetsRoot, cacheRoot: config.cacheRoot, maxActiveAccounts: 12,
+  control, connection, secret: secrets.secret, accountsRoot: config.accountsRoot, maxActiveAccounts: 12,
 });
 const schedulerOptions = readPdfitTaskSchedulerEnvironment(process.env);
 const scheduler = createPdfitTaskScheduler(schedulerOptions);
@@ -49,8 +49,13 @@ async function removeWorkspace(accountId: string) {
   const mounted = await entry.catch(() => null);
   if (!mounted) return;
   hardClose(accountId);
-  try { await mounted.workspace.scheduler.stop(); }
-  finally { mounted.release(); }
+  try {
+    await mounted.workspace.scheduler.stop();
+    await mounted.workspace.assembly.closePdfCache();
+  } finally {
+    mounted.workspace.memoryCache.dispose();
+    mounted.release();
+  }
 }
 
 const options = {
@@ -68,7 +73,7 @@ const options = {
   },
   onSessionsRevoked: ({ accountId, onlySessionId }: { accountId: string; onlySessionId?: string }) => hardClose(accountId, onlySessionId),
   isRegistrationOpen: async () => !config.requireOwnerBootstrap ||
-    (await control.query("SELECT 1 FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d USING (account_id) WHERE d.state IN ('ready','deleting','deleted')")).rowCount === 1,
+    (await control.query("SELECT 1 FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state IN ('ready','deleting','deleted')")).rowCount === 1,
 };
 const auth = await createFreeAuth(options);
 

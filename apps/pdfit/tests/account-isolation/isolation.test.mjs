@@ -5,11 +5,31 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Client } from 'pg';
+import { WorkspaceMemoryCache } from '@pdfit/pdfit/server';
 import { createAccountDatabaseProvisioner, createAccountScopeRegistry } from '../../dist/server/accounts/index.js';
 import { createSharedFolderJournal, initializeSharedFileProjection } from '../../dist/server/shared-folders/index.js';
 import { createSharedPdfSource } from '../../dist/server/shared-folders/source.js';
 import { createAccountLibrary, SharedSourceForbiddenError } from '../../dist/server/shared-folders/accountLibrary.js';
 import { createJournalFixturePool, startPostgresFixture } from './pg-fixture.mjs';
+
+test('an account shares one memory cache and disposal cannot affect another account', () => {
+  const first = new WorkspaceMemoryCache();
+  const second = new WorkspaceMemoryCache();
+  const folderA = first.namespace('folders');
+  const sameFolderA = first.namespace('folders');
+  const folderB = second.namespace('folders');
+  const pdfA = first.namespace('pdf');
+  folderA.set('same', 'A');
+  folderB.set('same', 'B');
+  pdfA.set('same', 'PDF');
+  assert.equal(sameFolderA.get('same'), 'A');
+  pdfA.clear();
+  assert.equal(folderA.get('same'), 'A');
+  first.dispose();
+  sameFolderA.set('late', 'A');
+  assert.equal(folderA.size, 0);
+  assert.equal(folderB.get('same'), 'B');
+});
 
 test('two databases isolate identical keys while a shared source converges', async () => {
   const temp = await mkdtemp(path.join(tmpdir(), 'pdfit-account-integration-'));
@@ -34,13 +54,19 @@ test('two databases isolate identical keys while a shared source converges', asy
     await Promise.all([provisioner.provision(a), provisioner.provision(b), provisioner.provision(a)]);
     scopes = createAccountScopeRegistry({
       control: pool, connection, secret,
-      cacheRoot: path.join(temp, 'cache'), assetsRoot: path.join(temp, 'assets'),
+      accountsRoot: path.join(temp, 'accounts'),
     });
     const [scopeA, scopeB] = await Promise.all([scopes.get(a), scopes.get(b)]);
     assert.notEqual(scopeA.database, scopeB.database);
     assert.notEqual(scopeA.role, scopeB.role);
     assert.notEqual(scopeA.cacheRoot, scopeB.cacheRoot);
     assert.notEqual(scopeA.assetsRoot, scopeB.assetsRoot);
+    assert.notEqual(scopeA.accountRoot, scopeB.accountRoot);
+    for (const scope of [scopeA, scopeB]) {
+      assert.equal(scope.cacheRoot, path.join(scope.accountRoot, 'cache'));
+      assert.equal(scope.assetsRoot, path.join(scope.accountRoot, 'assets'));
+      assert.equal(scope.booksRoot, path.join(scope.accountRoot, 'books'));
+    }
     for (const [scope, other] of [[scopeA, scopeB], [scopeB, scopeA]]) {
       for (const target of [other.database, database]) {
         const client = new Client({ ...scope.pool.options, password: scope.pool.options.password, database: target });

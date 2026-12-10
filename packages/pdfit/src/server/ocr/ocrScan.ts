@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { OcrScanJob } from '../../common/protocol/ocr/scan.js';
 import { AiModelRequestError, safeModelBackend } from '../services/aiModelFailure.js';
+import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 
 export interface OcrDocument {
   folder: string;
@@ -17,6 +18,7 @@ export class OcrScanError extends Error {
 }
 
 interface ScanOptions {
+  memoryCache?: WorkspaceMemoryCache;
   resolveDocument(folder: string, filename: string): Promise<OcrDocument>;
   assertCurrent(document: OcrDocument): Promise<void>;
   prepare(document: OcrDocument): Promise<number>;
@@ -85,7 +87,7 @@ function errorFields(error: unknown) {
 export function createOcrScan(options: ScanOptions) {
   const running = new Map<string, ScanState>();
   const ready = new Set<ScanState>();
-  const recent = new Map<string, OcrScanJob>();
+  const recent = options.memoryCache?.namespace<string, OcrScanJob>('ocr-completed-scans') ?? new Map<string, OcrScanJob>();
   let active = 0;
   let pumping = false;
   let sourceChecks = Promise.resolve();

@@ -26,7 +26,8 @@ docker compose --profile standalone exec -T --user postgres pdfit node /app/dist
 
 ## 데이터 경계
 
-- 설치 제어 DB에는 인증 정보, 마운트 권한, 공유 파일 변경 이력을 기록한다. 서재 메타데이터와 원본 캐시는 계정별 PostgreSQL DB와 디렉터리에 둔다.
+- 설치 제어 DB에는 인증 정보, 마운트 권한, 공유 파일 변경 이력을 기록한다. 서재 메타데이터는 계정별 PostgreSQL DB에 둔다. Docker 데이터 볼륨에서는 각 계정의 `pdfit-accounts/accounts/<계정 식별자>/` 아래에 원본을 위한 `books/`, 표지와 북마크 등을 위한 `assets/`, PDF 캐시를 위한 `cache/`가 있다. 이미 연결된 NAS 등 공유 원본은 제 위치에 두고, 그 파일을 볼 수 있는 계정을 따로 지정한다.
+- 서버는 활성 계정마다 메모리 캐시 하나를 만들고 그 계정의 요청이 함께 쓴다. 서재 존재 여부, PDF, OCR 작업 결과, 태그 제안, Drive 토큰을 같은 캐시에 저장한다. 계정 작업공간을 닫으면 메모리 캐시를 비운다.
 - 파일 변경은 공통 마운트에 권한이 있는 계정에 반영된다. 제목, 라벨, 표지, 주석은 계정마다 따로 저장한다. 원본이 사라지면 다른 계정의 개인 정보는 기존 경로에 보존하고, 파일은 서재에서 숨긴다. 이름을 바꾸거나 옮긴 파일은 다른 계정에서 새 경로에 나타난다.
 - 계정 삭제는 쿠키와 세션을 끊고 그 계정의 DB와 개인 자산을 지운다. 원본 PDF와 이전 전 `books` DB는 보존한다.
 - Docker의 PostgreSQL 초기화 및 관리자 작업은 [개별 계정의 관리 경로](../src/server/runtime/maintenance.ts)에서 실행한다. [Free HTTP 진입점](../src/server/index.ts)은 계정별 런타임 DB 역할로 동작한다. 운영 테스트와 복원은 [계정 격리 시험계획](../tests/plans/account-isolation-20261210.md)을 따른다.

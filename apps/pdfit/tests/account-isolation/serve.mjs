@@ -83,7 +83,7 @@ async function run() {
   await provisioner.initialize();
   registry = createAccountScopeRegistry({
     control: authPool, connection, secret,
-    cacheRoot: path.join(temp, 'cache'), assetsRoot: path.join(temp, 'assets'),
+    accountsRoot: path.join(temp, 'accounts'),
   });
   await createSharedFolderJournal(pool).initialize();
   journalPool = await createJournalFixturePool(postgres);

@@ -5,7 +5,7 @@ import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
   createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
-  EmbeddingClient, EmbeddingService, EmbeddingStore, STUDY_EDUCATION_MODEL_PATH, type TaskScheduler,
+  EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, STUDY_EDUCATION_MODEL_PATH, type TaskScheduler,
 } from '@pdfit/pdfit/server';
 import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { createSettingsRouter } from '../routes/settings.js';
@@ -44,6 +44,7 @@ export async function createAccountWorkspace(
   scheduler: ReturnType<TaskScheduler['forAccount']>,
   installationOwner: boolean,
 ) {
+  const memoryCache = new WorkspaceMemoryCache();
   const bookmarkRoot = path.join(scope.assetsRoot, 'bookmarks');
   await mkdir(bookmarkRoot, { recursive: true });
   const pool = scope.pool;
@@ -99,6 +100,7 @@ export async function createAccountWorkspace(
   };
   const suggestBookTags = createTagSuggestionProviderFromEnvironment(installationOwner ? process.env : {}, fetch, {
     requestAi: modelRequest,
+    memoryCache,
     useEnvironmentClassifier: async () => !(await settings.defaultModels()).llmExplicit,
     resolveEnvironmentConcurrency: async (baseUrl) => aiServerConcurrency(await settings.listAiServers(), baseUrl),
     resolveAiServer: async () => {
@@ -109,7 +111,7 @@ export async function createAccountWorkspace(
   const assembly = createPdfitCommonRouterAssembly({
     metadataStore, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
     bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
-    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags,
+    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache,
     backgroundTasks: {
       scheduler, autoStart: false, thumbnailRoot: path.join(scope.assetsRoot, 'thumbnails'),
       resolveVisionServer: resolveVision, requestVision: modelRequest, embedding,
@@ -132,7 +134,7 @@ export async function createAccountWorkspace(
   ));
   router.use(STUDY_EDUCATION_MODEL_PATH, comicText.router);
   router.use(FREE_DRIVE_PATH, await createPdfitFreeDriveRouter(
-    pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, fetch, false,
+    pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, fetch, false, memoryCache,
   ));
-  return { router, assembly, metadataStore, scheduler, scope, booksRoot };
+  return { router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache };
 }

@@ -57,6 +57,7 @@ export { TaskScheduler } from '../tasks/taskScheduler.js';
 export { createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment } from '../tasks/backgroundTasks.js';
 export type { PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
 export { createTasksRouter } from '../routes/tasks.js';
+export { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 export { EmbeddingStore } from '../embedding/store.js';
 export { EmbeddingService } from '../embedding/service.js';
 export { EmbeddingClient, type EmbeddingEndpoint } from '../embedding/client.js';

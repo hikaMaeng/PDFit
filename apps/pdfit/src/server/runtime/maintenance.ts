@@ -65,11 +65,14 @@ export async function createMaintenance() {
   const control = socketPool(ACCOUNT_DATABASE, config.pgPort);
   const safeStorage = createAccountScopeRegistry({
     control, connection: { host: '127.0.0.1', port: config.pgPort }, secret: secrets.secret,
-    assetsRoot: config.assetsRoot, cacheRoot: config.cacheRoot,
+    accountsRoot: config.accountsRoot,
   });
   const initSchema = async (pool: Pool, accountId: string) => {
     const storage = await safeStorage.prepareStorage(accountId);
-    await Promise.all([storage.assetsRoot, storage.cacheRoot, storage.booksRoot].map((dir) => chmod(dir, 0o2770)));
+    await Promise.all([
+      chmod(storage.accountRoot, 0o2770),
+      ...[storage.assetsRoot, storage.cacheRoot, storage.booksRoot].map((dir) => chmod(dir, 0o2770)),
+    ]);
     const pdfCache = path.join(storage.cacheRoot, 'pdf-files');
     await mkdir(pdfCache, { mode: 0o2770, recursive: true });
     const pdfCacheInfo = await lstat(pdfCache);
@@ -104,11 +107,9 @@ export async function createMaintenance() {
   async function deleteAccount(accountId: string) {
     await provisioner.deleteAccount(accountId, async () => {
       const storage = await safeStorage.prepareStorage(accountId);
-      for (const directory of [storage.assetsRoot, storage.cacheRoot, storage.booksRoot]) {
-        const expected = path.relative(config.state, directory);
-        if (expected.startsWith('..') || expected === '' || path.isAbsolute(expected)) throw new Error('Deletion escaped account storage.');
-        await rm(directory, { recursive: true, force: true });
-      }
+      const expected = path.relative(config.accountsRoot, storage.accountRoot);
+      if (!/^pdfit_a_[0-9a-f]{40}$/.test(expected)) throw new Error('Deletion escaped account storage.');
+      await rm(storage.accountRoot, { recursive: true, force: true });
     });
   }
 

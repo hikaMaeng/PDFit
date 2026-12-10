@@ -26,7 +26,7 @@ if [ -z "$(postgres_psql -At -d postgres -c "SELECT 1 FROM pg_database WHERE dat
 fi
 
 install -d -o postgres -g pdfit -m 2750 "$STORAGE" "$STORAGE/config"
-install -d -o postgres -g pdfit -m 2770 "$STORAGE/assets" "$STORAGE/cache" "$(dirname "$MAINTENANCE_SOCKET")"
+install -d -o postgres -g pdfit -m 2770 "$STORAGE/accounts" "$(dirname "$MAINTENANCE_SOCKET")"
 export PDFIT_MAINTENANCE_SOCKET="$MAINTENANCE_SOCKET"
 runuser -u postgres -- env -u PGPASSWORD -u POSTGRES_PASSWORD node /app/dist/server/maintenance-main.js &
 maintenance_pid=$!

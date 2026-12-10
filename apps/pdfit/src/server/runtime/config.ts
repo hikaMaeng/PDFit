@@ -19,7 +19,7 @@ export function accountRuntimeConfig(env = process.env) {
     requireOwnerBootstrap: env.PDFIT_REQUIRE_OWNER_BOOTSTRAP === '1',
     socketPath: env.PDFIT_MAINTENANCE_SOCKET ?? '/run/pdfit-account/maintenance.sock',
     runtimeFile: path.join(state, 'config', 'runtime.json'),
-    assetsRoot: path.join(state, 'assets'), cacheRoot: path.join(state, 'cache'),
+    accountsRoot: path.join(state, 'accounts'),
     booksRoot: path.resolve(env.BOOKS_ROOT),
     booksRootName: env.BOOKS_ROOT_NAME ?? 'PDF library',
     legacyDatabase: env.PGDATABASE ?? 'books',

@@ -20,6 +20,7 @@ import { createBookCommentsRouter } from '../routes/bookComments.js';
 import { BOOK_COMMENTS_PATH } from '../../common/protocol/book-comments/index.js';
 import { createFilesystemService } from '../services/filesystem.js';
 import { createPdfFileCache } from '../services/pdfFileCache.js';
+import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import { createWatcher } from '../services/watcher.js';
 import { createLibraryFileOperations, type LibraryFileOperations } from '../services/libraryFileOperations.js';
 import express from 'express';
@@ -72,6 +73,7 @@ export interface PdfitServerRouterMount {
 export interface PdfitCommonRouterAssembly {
   routers: PdfitServerRouterMount[];
   filesystem: ReturnType<typeof createFilesystemService>;
+  closePdfCache(): Promise<void>;
   watcher: ReturnType<typeof createWatcher>;
   /** Present when `backgroundTasks` was configured. */
   tasks?: TaskSchedulerPort;
@@ -134,6 +136,7 @@ export function createPdfitCommonRouterAssembly(options: {
   watcherEnabled?: boolean;
   maxUploadBytes?: number;
   pdfCacheRoot?: string;
+  memoryCache?: WorkspaceMemoryCache;
   suggestBookTags?: BookTagSuggestionProvider;
   backgroundTasks?: PdfitBackgroundTaskOptions;
   bookBot?: BookBotOptions;
@@ -146,7 +149,10 @@ export function createPdfitCommonRouterAssembly(options: {
   const bookmarkAssetRoot = path.resolve(options.bookmarkAssetRoot ?? path.resolve(options.booksRoot, '..', 'bookmarks'));
   const legacyBookmarkAssetRoot = path.resolve(options.booksRoot, '..', '..', 'bookmarks');
 
-  const pdfCache = options.pdfCacheRoot ? createPdfFileCache(options.pdfCacheRoot, filesystem.volume, { checkSourcePath: filesystem.checkLocalPath }) : undefined;
+  const pdfCache = options.pdfCacheRoot ? createPdfFileCache(options.pdfCacheRoot, filesystem.volume, {
+    checkSourcePath: filesystem.checkLocalPath,
+    memoryCache: options.memoryCache,
+  }) : undefined;
   const watcher = createWatcher({
     booksRoot: options.booksRoot,
     rootFolderName: filesystem.rootFolderName,
@@ -236,6 +242,7 @@ export function createPdfitCommonRouterAssembly(options: {
       onPageChanged: (event) => watcher.bus.emit('page-ocr.changed', event),
       recoverPageEdits: pageEdits?.sweep,
       cacheRoot: background.ocrCacheRoot ?? path.join(path.dirname(background.thumbnailRoot), 'ocr'),
+      memoryCache: options.memoryCache,
       speechAudio,
       pageSearchIndex: store.savePageOcrText ? {
         listBooks: () => store.listTrackedBooks(),
@@ -302,6 +309,7 @@ export function createPdfitCommonRouterAssembly(options: {
     filesystem,
     watcher,
     tasks,
+    closePdfCache: async () => { await pdfCache?.close(); },
     routers: [
       ...(bookstoreLinks ? [{ path: BOOKSTORE_LINKS_PATH, router: bookstoreLinks.router }] : []),
       { path: '/api/folders', router: createFoldersRouter(
@@ -325,6 +333,7 @@ export function createPdfitCommonRouterAssembly(options: {
         options.metadataStore.listRecentBooks?.bind(options.metadataStore),
         pageEdits,
         pdfCache,
+        options.memoryCache,
       ) },
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,

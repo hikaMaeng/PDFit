@@ -19,7 +19,7 @@ test('legacy archive is restored once to the owner and deletion leaves the sourc
   const fixtureRoot = await mkdtemp(path.join(tmpdir(), 'pdfit-legacy-fixture-'));
   const secret = 'fixture-local-account-secret-placeholder';
   const registry = createAccountScopeRegistry({
-    control, connection, secret, assetsRoot: path.join(fixtureRoot, 'assets'), cacheRoot: path.join(fixtureRoot, 'cache'),
+    control, connection, secret, accountsRoot: path.join(fixtureRoot, 'accounts'),
     maxActiveAccounts: 1,
   });
   t.after(async () => {

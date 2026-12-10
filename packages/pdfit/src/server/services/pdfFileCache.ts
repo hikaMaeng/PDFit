@@ -5,6 +5,7 @@ import path from 'node:path';
 import { openLocalPdfVersion } from '../pdf-page-edit/localFile.js';
 import type { LibraryVolumeGuard } from './libraryVolume.js';
 import type { LibraryPathCheck } from './types.js';
+import type { WorkspaceMemoryCache } from './workspaceMemoryCache.js';
 
 const MiB = 1024 * 1024;
 const DISK_BOOKS = 20;
@@ -32,7 +33,6 @@ interface Entry {
   size: number;
   digest: string;
   moved: boolean;
-  memory?: MemoryCopy;
   verification?: { stamp: string; promise: Promise<string> };
   diskReaders: number;
   unlinked: boolean;
@@ -69,29 +69,30 @@ async function readPdf(volume: LibraryVolumeGuard, handle: FileHandle, stat: Big
 
 // See apps/pdfit/docs/api.md#local-pdf-cache. The cache owns only its private directory.
 export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
-  { memoryLimit = 256 * MiB, diskLimit = 8 * 1024 * MiB, checkSourcePath }:
-  { memoryLimit?: number; diskLimit?: number; checkSourcePath?: LibraryPathCheck } = {}) {
-  const entries = new Map<string, Entry>();
-  const memory = new Map<Entry, MemoryCopy>();
+  { memoryLimit = 256 * MiB, diskLimit = 8 * 1024 * MiB, checkSourcePath, memoryCache }:
+  { memoryLimit?: number; diskLimit?: number; checkSourcePath?: LibraryPathCheck; memoryCache?: WorkspaceMemoryCache } = {}) {
+  const entries = memoryCache?.namespace<string, Entry>('pdf-file-entries') ?? new Map<string, Entry>();
+  const memory = memoryCache?.namespace<string, MemoryCopy>('pdf-file-bytes') ?? new Map<string, MemoryCopy>();
   const queue = new Map<string, Job>();
   const reads = new Map<string, Set<{ valid: boolean }>>();
   let diskBytes = 0;
   let memoryBytes = 0;
   let active: Job | undefined;
-  let promoting = false;
+  let filling: Promise<void> | undefined;
+  let promoting: Promise<void> | undefined;
   let nextPromotion: Entry | undefined;
+  let closed = false;
 
-  const isCached = (entry: Entry) => entries.get(entry.key) === entry;
+  const isCached = (entry: Entry) => !closed && entries.get(entry.key) === entry;
   const touch = (entry: Entry) => {
     entries.delete(entry.key);
     entries.set(entry.key, entry);
   };
 
-  function dropMemory(entry: Entry): void {
-    const copy = entry.memory;
+  function dropMemory(file: string): void {
+    const copy = memory.get(file);
     if (!copy) return;
-    memory.delete(entry);
-    entry.memory = undefined;
+    memory.delete(file);
     copy.cached = false;
     if (!copy.readers) memoryBytes -= copy.bytes.length;
   }
@@ -105,7 +106,7 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
   async function evict(entry: Entry): Promise<void> {
     if (!isCached(entry)) return;
     entries.delete(entry.key);
-    dropMemory(entry);
+    dropMemory(entry.file);
     try {
       await unlinkFile(entry.file);
       entry.unlinked = true;
@@ -129,7 +130,7 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
   }
 
   function relocate(from: string, to: string, folder = false): void {
-    if (from === to) return;
+    if (closed || from === to) return;
     const matches = (key: string) => folder ? key.startsWith(from + path.sep) : key === from;
     const target = (key: string) => folder ? key.startsWith(to + path.sep) : key === to;
     cancel((key) => matches(key) || target(key));
@@ -146,15 +147,14 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
   }
 
   function promote(entry: Entry): void {
-    if (entry.memory || entry.size > memoryLimit) return;
+    if (closed || memory.has(entry.file) || entry.size > memoryLimit) return;
     nextPromotion = entry;
     if (promoting) return;
-    promoting = true;
-    void (async () => {
+    promoting = (async () => {
       while (nextPromotion) {
         const candidate = nextPromotion;
         nextPromotion = undefined;
-        if (!isCached(candidate) || candidate.memory) continue;
+        if (!isCached(candidate) || memory.has(candidate.file)) continue;
         for (const older of memory.keys()) {
           if (memory.size < MEMORY_BOOKS && memoryBytes + candidate.size <= memoryLimit) break;
           dropMemory(older);
@@ -175,9 +175,8 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
             }
             if (offset === bytes.length && isCached(candidate)) {
               const copy = { bytes, readers: 0, cached: true };
-              memory.set(candidate, copy);
-              candidate.memory = copy;
-              loaded = true;
+              memory.set(candidate.file, copy);
+              loaded = memory.get(candidate.file) === copy;
             }
           } finally { await file.close(); }
         } catch { /* The next request can use disk or the original. */ }
@@ -186,7 +185,7 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
           if (!loaded) memoryBytes -= candidate.size;
         }
       }
-    })().finally(() => { promoting = false; });
+    })().finally(() => { promoting = undefined; });
   }
 
   async function fill(job: Job): Promise<void> {
@@ -226,8 +225,8 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
       }
       const entry = { key: job.key, file, stat, size, digest, moved: job.source !== job.key, diskReaders: 0, unlinked: false };
       entries.set(job.key, entry);
-      registered = true;
-      promote(entry);
+      registered = isCached(entry);
+      if (registered) promote(entry);
     } catch (error) {
       if (!job.cancelled) console.warn('[pdf-cache] Could not fill from original:', error);
     } finally {
@@ -241,19 +240,20 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
   }
 
   function runQueue(): void {
-    if (active) return;
+    if (closed || active) return;
     const job = queue.values().next().value;
     if (!job) return;
     queue.delete(job.key);
     active = job;
-    void fill(job).finally(() => {
+    filling = fill(job).finally(() => {
       active = undefined;
+      filling = undefined;
       runQueue();
     });
   }
 
   function schedule(key: string, source: string, stat: BigIntStats): void {
-    if (!stat.size || stat.size > BigInt(diskLimit) || entries.has(key)) return;
+    if (closed || !stat.size || stat.size > BigInt(diskLimit) || entries.has(key)) return;
     if (active?.key === key && !active.cancelled && version(active.stat) === version(stat)) return;
     if (active?.key === key) active.cancelled = true;
     queue.delete(key);
@@ -264,7 +264,7 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
 
   async function lookup(key: string, sourcePath: string, source: FileHandle, stat: BigIntStats): Promise<PdfCacheRead | undefined> {
     const entry = entries.get(key);
-    if (!entry) return;
+    if (!entry || closed) return;
     const stamp = version(stat);
     if (stamp !== version(entry.stat) || (entry.moved && stat.ino === 0n)) {
       let sameBytes = false;
@@ -279,17 +279,17 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
         }
         sameBytes = (await entry.verification.promise.catch(() => '')) === entry.digest;
       }
-      if (entries.get(key) !== entry) return;
+      if (closed || entries.get(key) !== entry) return;
       if (!sameBytes) { await evict(entry); return; }
       entry.stat = stat;
     }
     // The queued move can still be serving its original or staging path.
     if (sourcePath === key) entry.moved = false;
     touch(entry);
-    const copy = entry.memory;
+    const copy = memory.get(entry.file);
     if (copy) {
-      memory.delete(entry);
-      memory.set(entry, copy);
+      memory.delete(entry.file);
+      memory.set(entry.file, copy);
       copy.readers++;
       return { tier: 'memory', bytes: copy.bytes, async release() {
         if (--copy.readers === 0 && !copy.cached) memoryBytes -= copy.bytes.length;
@@ -304,7 +304,7 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
       if (isCached(entry)) await evict(entry);
       return;
     }
-    if (entries.get(key) !== entry) {
+    if (closed || entries.get(key) !== entry) {
       try { await handle.close(); } finally { release(); }
       return;
     }
@@ -342,9 +342,19 @@ export function createPdfFileCache(root: string, volume: LibraryVolumeGuard,
     for (const [key, job] of queue) if (changed(job)) queue.delete(key);
   }
 
+  async function close(): Promise<void> {
+    closed = true;
+    cancel(() => true);
+    nextPromotion = undefined;
+    await Promise.allSettled([filling, promoting]);
+    for (const file of memory.keys()) dropMemory(file);
+    entries.clear();
+  }
+
   return {
+    close,
     trackRead(key: string) {
-      const token = { valid: true };
+      const token = { valid: !closed };
       const tokens = reads.get(key) ?? new Set();
       reads.set(key, tokens);
       tokens.add(token);
