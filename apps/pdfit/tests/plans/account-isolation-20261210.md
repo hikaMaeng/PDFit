@@ -9,6 +9,17 @@
 - A와 B는 같은 경로에 있는 PDF 한 권을 공유한다. 각 계정에서 읽기 위치와 태그를 다르게 지정한다. 동일한 키가 충돌하는지 보기 위해 계정별 캐시에 서로 다른 시험 표식을 쓴다. 다른 폴더에 둔 PDF는 A만 읽도록 권한을 준다.
 - 통합 시험은 공유·Free 빌드 산출물을 준비한 뒤 후보의 등록된 테스트 명령으로 실행한다. PG 시험이 건너뛰어지면 격리 검증은 미실행으로 기록한다. 브라우저는 실제 Google Chrome 탭을 Browser Use로 조작한다. 화면 기능을 열 수 없으면 해당 실증 항목을 미실행으로 기록한다.
 
+
+## 1차 검증판 실행
+
+`npm run build:pdfit` 뒤 아래 두 명령을 사용한다. 첫 명령은 로컬 Docker에 임시 PostgreSQL을 열어 DB 권한·캐시·원본 파일 처리를 검증한다. 두 번째 명령은 별도 루프백 주소를 출력한다. 실제 Chrome으로 그 주소를 열고 시험용 메일 보관함에 적힌 코드를 입력한다. 두 계정의 `Account cache`, `Shared files`, `Personal label` 값과 계정 전환 오류를 기록한다. 작업 후 `Ctrl+C`로 시험 서버와 임시 PostgreSQL을 정리한다.
+
+~~~powershell
+node --test apps/pdfit/tests/shared-folder-journal.test.mjs apps/pdfit/tests/account-isolation/isolation.test.mjs
+node apps/pdfit/tests/account-isolation/serve.mjs 15379
+~~~
+
+제품의 실제 서재와 뷰어를 연결한 뒤에는 아래 Chrome 인수 절차를 다시 수행한다.
 ## 격리 통합 시험
 
 | 사례 | 수행 | 기대 결과 |
