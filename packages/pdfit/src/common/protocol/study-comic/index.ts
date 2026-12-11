@@ -186,14 +186,14 @@ export function parseComicPanelEdit(value: unknown): ComicPanelEdit | null {
   if (!raw || !keys(raw, ['scene', 'lesson', 'dialogue', 'scenario', 'visuals', 'directions']) ||
       !field(raw.scene, 800) || !field(raw.lesson, 300)) return null;
   const dialogue = edits(raw.dialogue, 'line', 'text', 300);
-  const visuals = edits(raw.visuals, 'item', 'brief', 800);
-  const directions = edits(raw.directions, 'panel', 'text', 800);
+  const visuals = edits(raw.visuals, 'item', 'brief', 1600);
+  const directions = edits(raw.directions, 'panel', 'text', 600);
   if (dialogue === null || visuals === null || directions === null) return null;
   let scenario: ComicPanelEdit['scenario'];
   if (raw.scenario !== undefined) {
     const nested = record(raw.scenario);
     if (!nested || !keys(nested, ['scene', 'action', 'dialogue']) ||
-        !number(nested.scene) || !field(nested.action, 800)) return null;
+        !number(nested.scene) || !field(nested.action, 1600)) return null;
     const lines = edits(nested.dialogue, 'line', 'text', 300);
     if (lines === null || (!nested.action && !lines)) return null;
     scenario = { scene: nested.scene, ...(typeof nested.action === 'string' && { action: nested.action.trim() }),

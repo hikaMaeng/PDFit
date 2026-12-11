@@ -69,6 +69,8 @@ describe('study comic', () => {
     assert.equal(parseComicPanelEdit({ ...edit, scenario: { ...edit.scenario, scene: 0 } }), null);
     assert.equal(parseComicPanelEdit({ dialogue: [...edit.dialogue, ...edit.dialogue] }), null);
     assert.equal(parseComicPanelEdit({ directions: [{ panel: 11, text: '' }] }), null);
+    assert.equal(parseComicPanelEdit({ directions: [{ panel: 11, text: 'x'.repeat(601) }] }), null);
+    assert.ok(parseComicPanelEdit({ visuals: [{ item: 1, brief: 'x'.repeat(1600) }] }));
     assert.equal(parseComicPanelEdit({}), null);
   });
 
