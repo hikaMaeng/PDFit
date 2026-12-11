@@ -8,8 +8,8 @@ function preview(page) {
     'X-Pdfit-Preview-Revision': 'r1',
     'X-Pdfit-Preview-Page': String(page),
     'X-Pdfit-Preview-Page-Count': '100',
-    'X-Pdfit-Preview-Width': '1000',
-    'X-Pdfit-Preview-Height': '1400',
+    'X-Pdfit-Preview-Width-Points': '612.5',
+    'X-Pdfit-Preview-Height-Points': '792',
   } });
 }
 
@@ -33,10 +33,13 @@ test('loads two neighbors per side only after the first image was presented', as
   const opening = new ViewerOpeningModel('/file?pageEditRevision=r1', 'r1');
   try {
     await opening.start(50, () => assert.fail('unexpected revision conflict'));
+    assert.equal(opening.image.widthPoints, 612.5);
     assert.deepEqual(requests, [50]);
     opening.markImagePainted(50);
     await waitFor(() => opening.prefetchedPages.length === 4);
     assert.deepEqual(requests, [50, 51, 49, 52, 48]);
+    assert.equal(opening.getImage(49).page, 49);
+    assert.equal(opening.getImage(53), undefined);
     opening.navigate(52);
     assert.equal(opening.image.page, 52);
     opening.navigate(79);
@@ -44,6 +47,7 @@ test('loads two neighbors per side only after the first image was presented', as
     assert.equal(opening.image.page, 52);
     opening.complete();
     assert.equal(opening.image, undefined);
+    assert.equal(opening.getImage(49), undefined);
     assert.equal(opening.locked, false);
     assert.equal(opening.page, 79);
   } finally {

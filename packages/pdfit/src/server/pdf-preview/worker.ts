@@ -60,15 +60,17 @@ async function render({ handle, size, page: requested }: PreviewJob): Promise<Pr
     const pageNumber = Math.min(requested, pageCount);
     page = pdf.FPDF_LoadPage(document, pageNumber - 1);
     if (!page || readFailed) throw new Error('Could not open preview page');
-    const widthPoints = pdf.FPDF_GetPageWidthF(page);
-    const heightPoints = pdf.FPDF_GetPageHeightF(page);
+    const rawWidth = pdf.FPDF_GetPageWidthF(page);
+    const rawHeight = pdf.FPDF_GetPageHeightF(page);
     // Match the orientation and pixel order of the in-memory PDFGPU engine.
     const rotation = pdf.EPDF_GetPageRotationByIndex(document, pageNumber - 1);
     const rotated = rotation === 90 || rotation === 270;
+    const widthPoints = rotated ? rawHeight : rawWidth;
+    const heightPoints = rotated ? rawWidth : rawHeight;
     const scale = longEdge / Math.max(widthPoints, heightPoints);
     if (!Number.isFinite(scale) || scale <= 0 || widthPoints <= 0 || heightPoints <= 0) throw new Error('Invalid preview dimensions');
-    const width = Math.min(longEdge, Math.max(1, Math.ceil((rotated ? heightPoints : widthPoints) * scale)));
-    const height = Math.min(longEdge, Math.max(1, Math.ceil((rotated ? widthPoints : heightPoints) * scale)));
+    const width = Math.min(longEdge, Math.max(1, Math.ceil(widthPoints * scale)));
+    const height = Math.min(longEdge, Math.max(1, Math.ceil(heightPoints * scale)));
     bitmap = pdf.FPDFBitmap_Create(width, height, 1);
     if (!bitmap) throw new Error('Could not allocate preview bitmap');
     pdf.FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff);
@@ -89,7 +91,7 @@ async function render({ handle, size, page: requested }: PreviewJob): Promise<Pr
       throw new Error('Preview source changed');
     }
     if (jpeg.length > 1024 * 1024) throw new Error('Preview image is too large');
-    return { jpeg: Uint8Array.from(jpeg), page: pageNumber, pageCount, width, height };
+    return { jpeg: Uint8Array.from(jpeg), page: pageNumber, pageCount, width, height, widthPoints, heightPoints };
   } finally {
     if (bitmap) pdf.FPDFBitmap_Destroy(bitmap);
     if (page) pdf.FPDF_ClosePage(page);

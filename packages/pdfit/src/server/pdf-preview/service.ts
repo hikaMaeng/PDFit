@@ -15,6 +15,8 @@ export interface PreviewImage {
   pageCount: number;
   width: number;
   height: number;
+  widthPoints: number;
+  heightPoints: number;
 }
 
 /** One active open/render for the Free process, including workers still shutting down. */

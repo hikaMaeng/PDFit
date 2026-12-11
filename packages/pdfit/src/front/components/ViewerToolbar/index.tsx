@@ -46,7 +46,7 @@ import { BOOK_SEARCH } from '../book-search/resource.js';
 
 type PageLayout = 'single' | 'double';
 export type RenderViewerDocumentActions = (page?: number, pageCount?: number) => ReactNode;
-type ViewerDeskewControl = { enabled: boolean; onToggle: () => void };
+type ViewerDeskewControl = { enabled: boolean; disabled?: boolean; onToggle: () => void };
 
 type Props = {
   pageLayout: PageLayout;
@@ -67,6 +67,7 @@ type Props = {
   outlineDisabled: boolean;
   outlineId: string;
   pageInput: string;
+  pageInputDisabled?: boolean;
   pageCount: number;
   previousDisabled: boolean;
   nextDisabled: boolean;
@@ -84,7 +85,7 @@ type Props = {
   onPrevious: () => void;
   onNext: () => void;
   onPageInputChange: (value: string) => void;
-  onSubmitPage: (value: string) => void;
+  onSubmitPage: (value: string, explicit?: boolean) => void;
   onNavigateToPage: (page: number) => void;
 };
 
@@ -296,7 +297,7 @@ export function ViewerToolbar(props: Props) {
       <ImageAdjustmentControl colors={props.colorAdjustments} onChange={props.onColorAdjustmentsChange} />
       {props.showBackgroundControl && <ViewerBackgroundControl />}
       {props.deskew && <ToolbarButton icon={<StraightenIcon />} caption={labels.deskew} label={t(deskewKeys.toggle)}
-        aria-pressed={props.deskew.enabled} disabled={props.pageCount === 0}
+        aria-pressed={props.deskew.enabled} disabled={props.pageCount === 0 || props.deskew.disabled}
         color={props.deskew.enabled ? 'primary' : 'default'} onClick={props.deskew.onToggle}
         sx={{ ...buttonStyle, '&[aria-pressed="true"]': { bgcolor: 'action.selected' } }} />}
       {props.documentActions}
@@ -321,8 +322,9 @@ export function ViewerToolbar(props: Props) {
         <TextField
           size="small"
           value={props.pageInput}
+          disabled={props.pageInputDisabled}
           onChange={(event) => props.onPageInputChange(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) props.onSubmitPage(event.target.value); }}
+          onKeyDown={(event) => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) props.onSubmitPage(event.target.value, true); }}
           onBlur={(event) => props.onSubmitPage(event.target.value)}
           inputProps={{ style: { textAlign: 'center', width: 40, padding: '2px 4px', fontSize: '0.8rem' }, 'aria-label': t('pageNumber') }}
           sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1 } }}

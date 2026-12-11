@@ -184,7 +184,9 @@ Free queues newly indexed PDF titles as soon as registration commits. Opening th
 
 ## Viewer toolbar
 
-Free can show a read-only preview of the requested or saved page of a PDF of at least 32 MiB while preparing the full viewer. The preview also loads up to two pages on each side. Paging within those images is available while the full document opens. Requests for a page outside the prepared images wait for the full viewer. Editing, text selection, and capture become available once WebGPU draws the requested page from the same file revision. If preview preparation fails, the full viewer continues opening the PDF.
+Free can preview the requested or saved page of a PDF of at least 32 MiB while opening the full document. The progress bar sits below the toolbar. Use the regular page controls to read the preview and up to two pages on each side. A request outside those pages shows a waiting message and keeps the current image on screen until WebGPU is ready.
+
+One-page and two-page views, continuous scrolling, fit controls, zoom, image adjustments, background colors, and canvas movement also work in the preview. You can open the original download, comments, Bot, and saved clips while loading. Drawing, editing, text selection, clip capture, deskew, OCR, and translation require the full page. They become available when WebGPU draws the requested page from the same file revision. If preview preparation fails, the full viewer continues opening the PDF. [Preview acceptance test](../tests/plans/viewer-startup-preview-20261211.md)
 
 The viewer uses PDFium and WebGPU. Open it over HTTPS or from `http://localhost` or `http://127.0.0.1` on the server PC. A plain HTTP LAN address can serve the library but cannot open the WebGPU viewer.
 

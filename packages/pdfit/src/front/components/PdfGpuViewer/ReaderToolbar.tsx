@@ -7,6 +7,7 @@ import type { BookBotModel } from '../book-bot/model.js';
 
 type Props = {
   controller: PdfGpuViewerController | null;
+  startup: boolean;
   page: number;
   pageCount: number;
   zoom: number;
@@ -24,14 +25,18 @@ type Props = {
   pageOcrAction?: RenderViewerDocumentActions;
   scanBook?: OcrScanBook;
   goToPage: (page: number) => void;
+  setZoom: (zoom: number) => void;
+  stepZoom: (direction: -1 | 1) => void;
+  fit: (mode: 'width' | 'height' | 'page') => void;
   changePageLayout: (next: 'single' | 'double') => void;
   selectSpreadCover: (next: SpreadCover) => void;
   toggleContinuousScroll: () => void;
   botModel?: BookBotModel;
 };
 
-export const ReaderToolbar = memo(function ReaderToolbar({ controller, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
-  onColorAdjustmentsChange, outlineOpen, outlineId, onOpenOutline, documentActions, gestureControl, pageOcrAction, scanBook, goToPage, changePageLayout, selectSpreadCover, toggleContinuousScroll, botModel }: Props) {
+export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
+  onColorAdjustmentsChange, outlineOpen, outlineId, onOpenOutline, documentActions, gestureControl, pageOcrAction, scanBook, goToPage, setZoom, stepZoom, fit,
+  changePageLayout, selectSpreadCover, toggleContinuousScroll, botModel }: Props) {
   const zoomValue = String(Math.round(zoom * 100));
   const [zoomInput, setZoomInput] = useState(zoomValue);
   const [pageInput, setPageInput] = useState(String(page));
@@ -43,22 +48,18 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, page, pag
   const lastPage = isSpread ? lastSpreadLead(pageCount, spreadPairing) : pageCount;
   const submitZoom = () => {
     const percentage = Number.parseFloat(zoomInput);
-    if (Number.isFinite(percentage)) controller?.setZoom(Math.min(800, Math.max(25, percentage)) / 100);
+    if (Number.isFinite(percentage) && zoomInput !== zoomValue) setZoom(percentage / 100);
     else setZoomInput(zoomValue);
   };
-  const submitPage = (value: string) => {
+  const submitPage = (value: string, explicit = false) => {
     const requestedPage = Number.parseInt(value, 10);
-    if (Number.isFinite(requestedPage)) goToPage(requestedPage);
-    else setPageInput(String(page));
-  };
-  const fitHeight = () => {
-    if (isSpread) controller?.fitPage();
-    else controller?.fitHeight();
+    if (Number.isFinite(requestedPage) && (!startup || explicit || requestedPage !== page)) goToPage(requestedPage);
+    if (startup || !Number.isFinite(requestedPage)) setPageInput(String(page));
   };
   return <ViewerToolbar
     showBackgroundControl
     botModel={botModel}
-    deskew={{ enabled: deskew, onToggle: () => controller?.setDeskew(!deskew) }}
+    deskew={{ enabled: deskew, disabled: startup, onToggle: () => controller?.setDeskew(!deskew) }}
     pageLayout={isSpread ? 'double' : 'single'}
     coverAloneSelected={isSpread ? spreadPairing === 'alone' : undefined}
     continuousScroll={scrollMode === 'continuous'}
@@ -66,22 +67,23 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, page, pag
     colorAdjustments={colorAdjustments}
     documentActions={documentActions?.(page, pageCount)}
     gestureControl={gestureControl}
-    pageOcrAction={pageOcrAction?.(page, pageCount)}
+    pageOcrAction={pageOcrAction?.(page, startup ? 0 : pageCount)}
     scanBook={scanBook}
     outlineOpen={outlineOpen}
     outlineDisabled={!pageCount}
     outlineId={outlineId}
     pageInput={pageInput}
+    pageInputDisabled={startup && !pageCount}
     pageCount={pageCount}
     previousDisabled={page <= 1}
     nextDisabled={!pageCount || page >= lastPage}
     onPageLayoutChange={changePageLayout}
     onToggleSpreadCover={() => selectSpreadCover(spreadPairing === 'alone' ? 'paired' : 'alone')}
     onToggleContinuousScroll={toggleContinuousScroll}
-    onFitWidth={() => controller?.fitWidth()}
-    onFitHeight={fitHeight}
-    onZoomOut={() => controller?.zoomOut()}
-    onZoomIn={() => controller?.zoomIn()}
+    onFitWidth={() => fit('width')}
+    onFitHeight={() => fit(isSpread ? 'page' : 'height')}
+    onZoomOut={() => stepZoom(-1)}
+    onZoomIn={() => stepZoom(1)}
     onZoomInputChange={setZoomInput}
     onSubmitZoom={submitZoom}
     onColorAdjustmentsChange={onColorAdjustmentsChange}

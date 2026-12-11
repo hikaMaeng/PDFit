@@ -62,6 +62,7 @@ type Props = {
   canUndo: boolean;
   canRedo: boolean;
   canRetry: boolean;
+  pageSurfaceLocked?: boolean;
   onToolChange: (tool: AnnotationTool) => void;
   onStyleChange: (style: Partial<AnnotationStyle>) => void;
   onUndo: () => void;
@@ -208,6 +209,7 @@ export function AnnotationControls(props: Props) {
             key={value}
             value={value}
             selected={tool === value}
+            disabled={props.pageSurfaceLocked && value !== 'bookmark'}
             aria-label={t(label)}
             aria-expanded={value === 'bookmark' ? clipPanelOpen : undefined}
             aria-controls={value === 'bookmark' && clipPanelOpen ? clipPanelId : undefined}

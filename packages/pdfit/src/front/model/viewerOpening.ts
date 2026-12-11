@@ -2,8 +2,8 @@ export interface OpeningPageImage {
   page: number;
   pageCount: number;
   imageUrl: string;
-  width: number;
-  height: number;
+  widthPoints: number;
+  heightPoints: number;
 }
 
 export class ViewerOpeningModel {
@@ -23,6 +23,7 @@ export class ViewerOpeningModel {
 
   get page() { return this.nextPage; }
   get locked() { return this.status !== 'ready'; }
+  getImage(page: number) { return this.images.get(page); }
   getSnapshot = () => this.version;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -90,9 +91,10 @@ export class ViewerOpeningModel {
       const number = (key: string) => Number(response.headers.get('X-Pdfit-Preview-' + key));
       const shown = number('Page');
       const pageCount = number('Page-Count');
-      const width = number('Width');
-      const height = number('Height');
-      if (![shown, pageCount, width, height].every(value => Number.isSafeInteger(value) && value > 0) || shown > pageCount) return;
+      const widthPoints = number('Width-Points');
+      const heightPoints = number('Height-Points');
+      if (![shown, pageCount].every(value => Number.isSafeInteger(value) && value > 0) || shown > pageCount ||
+          ![widthPoints, heightPoints].every(value => Number.isFinite(value) && value > 0)) return;
       const blob = await response.blob();
       if (blob.type !== 'image/jpeg' || blob.size > 1024 * 1024 || signal.aborted) return;
       imageUrl = URL.createObjectURL(blob);
@@ -100,7 +102,7 @@ export class ViewerOpeningModel {
       image.src = imageUrl;
       await image.decode();
       if (signal.aborted) return;
-      const result = { page: shown, pageCount, imageUrl, width, height };
+      const result = { page: shown, pageCount, imageUrl, widthPoints, heightPoints };
       imageUrl = undefined;
       return result;
     } catch {

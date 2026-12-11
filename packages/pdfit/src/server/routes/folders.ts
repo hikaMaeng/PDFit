@@ -547,6 +547,8 @@ export function createFoldersRouter(
         'X-Pdfit-Preview-Page-Count': String(image.pageCount),
         'X-Pdfit-Preview-Width': String(image.width),
         'X-Pdfit-Preview-Height': String(image.height),
+        'X-Pdfit-Preview-Width-Points': String(image.widthPoints),
+        'X-Pdfit-Preview-Height-Points': String(image.heightPoints),
       }).type('image/jpeg').send(Buffer.from(image.jpeg.buffer, image.jpeg.byteOffset, image.jpeg.byteLength));
     } catch (error) {
       if (res.destroyed || res.headersSent) return;

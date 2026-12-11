@@ -44,6 +44,8 @@ test('renders requested page from a transferred PDF handle and rejects an overla
     assert.equal(result.page, 2);
     assert.equal(result.pageCount, 2);
     assert.ok(result.width > result.height);
+    assert.equal(result.widthPoints, 150);
+    assert.equal(result.heightPoints, 100);
     assert.deepEqual([...result.jpeg.subarray(0, 2)], [0xff, 0xd8]);
   } finally {
     await unlink(path);
