@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import {
   COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, MAX_COMIC_PANELS, parseComicAssembledPages,
-  parseComicBalloonRects, parseComicLayoutPreview, parseComicPanelEdit, parseComicStoryboard, STUDY_ID,
+  parseComicBalloonRects, parseComicLayoutPreview, parseComicPanelEdit, parseComicStoryboard, parseComicTailEdit, STUDY_ID,
   type ComicSummaryOrigin,
   type ComicBook, type ComicError, type ComicJob, type ComicLlmStage, type ComicPipeline,
   type ComicSection, type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings,
@@ -343,6 +343,11 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       if (value === undefined) return retry(link, url, stage, page);
       const job = await show(link, url);
       const story = storyboardResult(link, job);
+      if (stage === 'review' && link.kind === 'production') {
+        const tailEdit = story && page === 0 ? parseComicTailEdit(value, story) : null;
+        if (!tailEdit) throw new ComicFailure('script');
+        return restart(link, url, { from: 'review', tailEdit });
+      }
       if (stage === 'image') {
         const panel = story?.panels[page - 1];
         if (!story || !panel) throw new ComicFailure('script');

@@ -65,6 +65,11 @@ export type ComicPanel = {
   figureLabels?: string[];
   balloons?: ComicBalloon[];
 };
+export type ComicTailSide = 'left' | 'right';
+export type ComicTailEdit = {
+  panel: number;
+  lines: Array<{ line: number; speaker: string; side: ComicTailSide }>;
+};
 export type ComicLineEdit = { line: number; text: string };
 export type ComicPanelEdit = {
   scene?: string;
@@ -162,6 +167,25 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function word(value: unknown, limit: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= limit && !value.includes('\0');
+}
+
+export function parseComicTailEdit(value: unknown, story: ComicStoryboard): ComicTailEdit | null {
+  const raw = record(value);
+  if (!raw || Object.keys(raw).some(key => key !== 'panel' && key !== 'lines') ||
+      typeof raw.panel !== 'number' || !Number.isSafeInteger(raw.panel) || raw.panel < 1 ||
+      !Array.isArray(raw.lines) || !raw.lines.length) return null;
+  const dialogue = story.panels[raw.panel - 1]?.dialogue;
+  if (!dialogue || raw.lines.length > dialogue.length) return null;
+  const lines: ComicTailEdit['lines'] = [];
+  for (const entry of raw.lines) {
+    const tail = record(entry);
+    if (!tail || Object.keys(tail).some(key => key !== 'line' && key !== 'speaker' && key !== 'side') ||
+        typeof tail.line !== 'number' || !Number.isSafeInteger(tail.line) || tail.line < 1 ||
+        typeof tail.speaker !== 'string' || tail.speaker === 'narrator' || dialogue[tail.line - 1]?.speaker !== tail.speaker ||
+        (tail.side !== 'left' && tail.side !== 'right') || lines.some(line => line.line === tail.line)) return null;
+    lines.push({ line: tail.line, speaker: tail.speaker, side: tail.side });
+  }
+  return { panel: raw.panel, lines };
 }
 
 export function parseComicPanelEdit(value: unknown): ComicPanelEdit | null {

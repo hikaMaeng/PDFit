@@ -1,7 +1,7 @@
 import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMIC_IMAGE_BYTES, STUDY_COMIC_PATH, STUDY_EDUCATION_SETS_PATH,
   type ComicBalloon, type ComicAiSet, type ComicEditorSnapshot, type ComicRejectedArt, type ComicLettering, type ComicAction, type ComicBook, type ComicError, type ComicJob,
   type ComicLineEdit, type ComicPanel, type ComicPanelEdit, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
-  type ComicTask } from '../../../common/protocol/study-comic/index.js';
+  type ComicTailEdit, type ComicTailSide, type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import type { BookMetadataRecord } from '../../api/bookMetadata.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
@@ -19,6 +19,12 @@ type EditorPage = { from: number | null; src: string | null; file?: File; balloo
   candidate?: ComicRejectedArt & { src: string; loaded: boolean; use: boolean } };
 type Placement = { page: number; revision: string | null; src: string; panel: ComicPanel; line: number;
   balloons: Array<ComicBalloon | null>; clearInk: boolean };
+
+export type ProductionTailDraft = { panel: number; sides: Array<ComicTailSide | ''> };
+
+function productionTailDraft(story: ComicStoryboard, panel: number): ProductionTailDraft {
+  return { panel, sides: story.panels[panel - 1]?.dialogue.map(() => '') ?? [] };
+}
 
 type ProductionCutDraft = {
   scene: string;
@@ -415,7 +421,13 @@ export class StudyComicModel extends Emitter {
   editStage(stage: ComicTaskStage, page = 0) {
     if (stage === 'lettering') { void this.#editLettering(page); return; }
     const artifacts = this.pipeline?.artifacts;
-    const panel = (artifacts?.storyboard as ComicStoryboard | undefined)?.panels[page - 1];
+    const story = artifacts?.storyboard as ComicStoryboard | undefined;
+    if (stage === 'review' && this.pipeline?.kind === 'production' && story) {
+      this.stageEditor = { stage, page, value: productionTailDraft(story, 1) };
+      this.emit();
+      return;
+    }
+    const panel = story?.panels[page - 1];
     const value = stage === 'image' ? panel && (this.pipeline?.kind === 'production' ? productionCutDraft(panel) : panel.scene) :
       artifacts?.[stage];
     if (!value) return;
@@ -423,6 +435,13 @@ export class StudyComicModel extends Emitter {
     if (stage === 'storyboard') {
       for (const panel of (this.stageEditor.value as ComicStoryboard).panels) panel.figureLabels ??= comicFigureLabels(panel);
     }
+    this.emit();
+  }
+
+  setTailPanel(panel: number) {
+    const story = this.pipeline?.artifacts.storyboard as ComicStoryboard | undefined;
+    if (!story || this.stageEditor?.stage !== 'review') return;
+    this.stageEditor.value = productionTailDraft(story, panel);
     this.emit();
   }
 
@@ -512,6 +531,17 @@ export class StudyComicModel extends Emitter {
       const panel = (this.pipeline.artifacts.storyboard as ComicStoryboard | undefined)?.panels[task.page - 1];
       if (!panel) return;
       value = productionCutEdit(value as ProductionCutDraft, panel);
+    }
+    if (value && task.stage === 'review' && this.pipeline.kind === 'production') {
+      const tail = value as ProductionTailDraft;
+      const panel = (this.pipeline.artifacts.storyboard as ComicStoryboard | undefined)?.panels[tail.panel - 1];
+      if (!panel) return;
+      const lines = panel.dialogue.flatMap(({ speaker }, index) => {
+        const side = tail.sides[index];
+        return side ? [{ line: index + 1, speaker, side }] : [];
+      });
+      if (!lines.length) return;
+      value = { panel: tail.panel, lines } satisfies ComicTailEdit;
     }
     const body = { from: this.pipeline.id, stage: task.stage, page: task.page,
       revision: this.status?.record?.revision ?? null, value };

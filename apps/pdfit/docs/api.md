@@ -94,6 +94,8 @@ ComicAI는 컷의 `seed`를 `0`~`4294967295` 정수로 보낼 수 있다. PDFit�
 
 `value.dialogue`는 `{ line, text }` 배열이다. 필요한 경우 `scenario`에 `{ scene, action?, dialogue? }`, `visuals`에 `{ item, brief }` 배열, `directions`에 `{ panel, text }` 배열을 함께 보낸다. 줄, 장면, 시각 자료 번호는 각각 1부터 시작한다. ComicAI는 선택한 원고를 검증한 뒤 지정한 컷의 그림을 다시 그린다. [재작업 라우터](../../../packages/pdfit/src/server/study-comic/router.ts)
 
+작화 검수에서 여백형 단독 컷의 말풍선 꼬리를 고칠 때는 `stage: "review"`, `page: 0`으로 `value`에 `{ panel, lines: [{ line, speaker, side }] }`를 보낸다. `speaker`는 현재 대사의 화자 ID이며 `side`는 `left` 또는 `right`다. ComicAI는 이미 승인한 원화와 대사를 사용해 해당 쪽을 재검수한다.
+
 ## Startup page preview
 
 `POST /api/folders/:name/files/:filename/preview` accepts the one-based `page` and the current `revision` from the page-edit metadata endpoint. The account-scoped response is a JPEG with the revision, page number, page count, and dimensions under the `X-Pdfit-Preview-*` headers. This endpoint serves one read-only image. The full PDF still opens with its revision-bound file URL. [Folder route](../../../packages/pdfit/src/server/routes/folders.ts)

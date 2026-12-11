@@ -494,8 +494,20 @@ it('imports legacy and multi-page comics and keeps the previous edition until ev
       scenario: { scene: 5, action: 'Two rows total 94.', dialogue: [{ line: 3, text: 'Count the rows.' }] },
       visuals: [{ item: 3, brief: 'Two rows with a sum of 94.' }],
       directions: [{ panel: 12, text: 'Keep both rows visible.' }] };
-    assert.equal((await editCut(panelEdit)).status, 202);
+    const editedCutResponse = await editCut(panelEdit);
+    assert.equal(editedCutResponse.status, 202);
     assert.deepEqual(retries.at(-1), { id: failedCut.id, body: { from: 'art', panel: 12, panelEdit, pdfitText: laterText } });
+    const editedCut = await editedCutResponse.json();
+    jobs.set(editedCut.id, { id: editedCut.id, status: 'failed', stage: 'review', artifacts: finalArtifacts, error: { code: 'image' } });
+    const editTails = value => json('/comic/pipeline/rework?' + query, 'POST', {
+      from: editedCut.id, stage: 'review', page: 0, revision: validPages.record.revision, value,
+    });
+    const tailEdit = { panel: 12, lines: [{ line: 1, speaker: 'c1', side: 'right' }] };
+    const beforeTail = retries.length;
+    assert.equal((await editTails({ ...tailEdit, lines: [{ line: 1, speaker: 'c2', side: 'right' }] })).ok, false);
+    assert.equal(retries.length, beforeTail);
+    assert.equal((await editTails(tailEdit)).status, 202);
+    assert.deepEqual(retries.at(-1), { id: editedCut.id, body: { from: 'review', tailEdit, pdfitText: laterText } });
     assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, pageCount)).arrayBuffer()), redrawn);
 
     // A job created before production imports has no kind column in its INSERT.
