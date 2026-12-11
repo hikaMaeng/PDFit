@@ -1,9 +1,9 @@
-import { STUDY_ID, type ComicLlmStage, type ComicProductionStage } from '../../common/protocol/study-comic/index.js';
+import { STUDY_ID, type ComicLlmStage, type ComicPanelEdit, type ComicProductionStage } from '../../common/protocol/study-comic/index.js';
 import { ComicFailure } from './source.js';
 import type { ComicAiTextSelection } from '../../common/protocol/study-comic/education.js';
 
 export type ComicAiStage = ComicLlmStage | ComicProductionStage | 'lettering';
-export type ComicAiRetry = { from?: ComicAiStage; panel?: number; previous?: Partial<Record<ComicAiStage, unknown>>; pdfitText?: ComicAiTextSelection; pdfitImage?: true };
+export type ComicAiRetry = { from?: ComicAiStage; panel?: number; panelEdit?: ComicPanelEdit; previous?: Partial<Record<ComicAiStage, unknown>>; pdfitText?: ComicAiTextSelection; pdfitImage?: true };
 export type ComicAiJob = {
   id: string;
   kind?: string;

@@ -481,6 +481,23 @@ it('imports legacy and multi-page comics and keeps the previous edition until ev
     assert.equal(retryLater.status, 202);
     assert.deepEqual(retries.at(-1), { id: multi.id, body: { from: 'art', panel: 12, pdfitText: laterText } });
 
+    const failedCut = await retryLater.json();
+    jobs.set(failedCut.id, { id: failedCut.id, status: 'failed', stage: 'review', artifacts: finalArtifacts, error: { code: 'image' } });
+    const editCut = value => json('/comic/pipeline/rework?' + query, 'POST', {
+      from: failedCut.id, stage: 'image', page: 12, revision: validPages.record.revision, value,
+    });
+    const previousCalls = retries.length;
+    assert.equal((await editCut({ dialogue: [{ line: 1, text: 'Rejected speaker change.', speaker: 'c2' }] })).ok, false);
+    assert.equal(retries.length, previousCalls);
+    const panelEdit = { scene: 'Show two rows on the table.', lesson: '73 plus 21 totals 94.',
+      dialogue: [{ line: 1, text: 'A total of 94.' }],
+      scenario: { scene: 5, action: 'Two rows total 94.', dialogue: [{ line: 3, text: 'Count the rows.' }] },
+      visuals: [{ item: 3, brief: 'Two rows with a sum of 94.' }],
+      directions: [{ panel: 12, text: 'Keep both rows visible.' }] };
+    assert.equal((await editCut(panelEdit)).status, 202);
+    assert.deepEqual(retries.at(-1), { id: failedCut.id, body: { from: 'art', panel: 12, panelEdit, pdfitText: laterText } });
+    assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, pageCount)).arrayBuffer()), redrawn);
+
     // A job created before production imports has no kind column in its INSERT.
     const legacyBook = { ...book, key: '2' };
     const legacySection = { ...section, key: legacyBook.key };

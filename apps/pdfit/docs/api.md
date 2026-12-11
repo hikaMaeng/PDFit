@@ -88,6 +88,12 @@ ComicAI는 컷의 `seed`를 `0`~`4294967295` 정수로 보낼 수 있다. PDFit�
 
 `POST /api/search/semantic`은 `{ q, scope?, limit? }`를 받는다. `scope`는 `page-ocr`, `clip-ocr`, `clip-memo`, `book-comment` 중 하나이며 생략하면 모두 검색한다. `limit`은 1~50이다. 응답은 `status`와 `hits`를 담는다. 색인과 원격 호출 상태는 `/api/tasks/status`의 `details.embedding`에서 읽는다. [임베딩 검색과 원문 연결](../../../packages/pdfit/docs/content-search.md#의미-검색)
 
+## 학습 만화 컷 수정
+
+`POST /api/study-comics/pipeline/rework`에서 `stage`가 `image`일 때 `page`는 1부터 시작하는 에피소드 전체의 컷 번호다. 장면과 구도만 바꿀 때는 `value`에 새 문장을 담는다. 대사나 학습 내용을 함께 고칠 때는 변경한 필드만 객체에 담는다.
+
+`value.dialogue`는 `{ line, text }` 배열이다. 필요한 경우 `scenario`에 `{ scene, action?, dialogue? }`, `visuals`에 `{ item, brief }` 배열, `directions`에 `{ panel, text }` 배열을 함께 보낸다. 줄, 장면, 시각 자료 번호는 각각 1부터 시작한다. ComicAI는 선택한 원고를 검증한 뒤 지정한 컷의 그림을 다시 그린다. [재작업 라우터](../../../packages/pdfit/src/server/study-comic/router.ts)
+
 ## Startup page preview
 
 `POST /api/folders/:name/files/:filename/preview` accepts the one-based `page` and the current `revision` from the page-edit metadata endpoint. The account-scoped response is a JPEG with the revision, page number, page count, and dimensions under the `X-Pdfit-Preview-*` headers. This endpoint serves one read-only image. The full PDF still opens with its revision-bound file URL. [Folder route](../../../packages/pdfit/src/server/routes/folders.ts)

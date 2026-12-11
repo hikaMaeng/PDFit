@@ -166,11 +166,12 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   router.post('/pipeline/rework', handle(async (book, req, res) => {
     const { from, stage, page, value, revision } = req.body ?? {};
     const panelStage = stage === 'image' || stage === 'lettering';
+    const invalidPanelValue = value !== undefined && (stage === 'lettering' ||
+      (typeof value !== 'string' && (value === null || typeof value !== 'object' || Array.isArray(value))));
     if (typeof from !== 'string' || !STUDY_ID.test(from) ||
         (revision !== null && (typeof revision !== 'string' || !STUDY_ID.test(revision))) ||
         (!panelStage && ![...COMIC_LLM_STAGES, ...COMIC_PRODUCTION_STAGES].some(name => name === stage && name !== 'art')) ||
-        (panelStage && (!Number.isSafeInteger(page) || page < 1 ||
-          (value !== undefined && (stage === 'lettering' || typeof value !== 'string'))))) {
+        (panelStage && (!Number.isSafeInteger(page) || page < 1 || invalidPanelValue))) {
       res.sendStatus(400);
       return;
     }

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import {
   COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, MAX_COMIC_PANELS, parseComicAssembledPages,
-  parseComicBalloonRects, parseComicLayoutPreview, parseComicStoryboard, STUDY_ID,
+  parseComicBalloonRects, parseComicLayoutPreview, parseComicPanelEdit, parseComicStoryboard, STUDY_ID,
   type ComicSummaryOrigin,
   type ComicBook, type ComicError, type ComicJob, type ComicLlmStage, type ComicPipeline,
   type ComicSection, type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings,
@@ -345,7 +345,13 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const story = storyboardResult(link, job);
       if (stage === 'image') {
         const panel = story?.panels[page - 1];
-        if (!story || !panel || typeof value !== 'string' || !value.trim() || value.length > 800) throw new ComicFailure('script');
+        if (!story || !panel) throw new ComicFailure('script');
+        if (typeof value !== 'string') {
+          const panelEdit = link.kind === 'production' ? parseComicPanelEdit(value) : null;
+          if (!panelEdit) throw new ComicFailure('script');
+          return restart(link, url, { from: 'art', panel: page, panelEdit });
+        }
+        if (!value.trim() || value.length > 800) throw new ComicFailure('script');
         const previous = job.artifacts.storyboard as ComicStoryboard;
         const panels = [...previous.panels];
         panels[page - 1] = { ...panels[page - 1]!, scene: value.trim() };

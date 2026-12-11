@@ -65,6 +65,15 @@ export type ComicPanel = {
   figureLabels?: string[];
   balloons?: ComicBalloon[];
 };
+export type ComicLineEdit = { line: number; text: string };
+export type ComicPanelEdit = {
+  scene?: string;
+  lesson?: string;
+  dialogue?: ComicLineEdit[];
+  scenario?: { scene: number; action?: string; dialogue?: ComicLineEdit[] };
+  visuals?: Array<{ item: number; brief: string }>;
+  directions?: Array<{ panel: number; text: string }>;
+};
 export type ComicScript = { title: string; panels: ComicPanel[] };
 export type ComicProductionDetails = { setName?: string; episodeTitle?: string };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string; assembledPages?: ComicAssembledPage[]; production?: ComicProductionDetails };
@@ -153,6 +162,49 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function word(value: unknown, limit: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= limit && !value.includes('\0');
+}
+
+export function parseComicPanelEdit(value: unknown): ComicPanelEdit | null {
+  const keys = (raw: Record<string, unknown>, allowed: string[]) => Object.keys(raw).every(key => allowed.includes(key));
+  const number = (raw: unknown): raw is number => typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0;
+  const field = (raw: unknown, limit: number) => raw === undefined || word(raw, limit);
+  function edits<I extends string, T extends string>(raw: unknown, index: I, text: T, limit: number) {
+    if (raw === undefined) return undefined;
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    const seen = new Set<number>();
+    const entries: Array<Record<I, number> & Record<T, string>> = [];
+    for (const entry of raw) {
+      const item = record(entry);
+      const id = item?.[index], content = item?.[text];
+      if (!item || !keys(item, [index, text]) || !number(id) || seen.has(id) || !word(content, limit)) return null;
+      seen.add(id);
+      entries.push({ [index]: id, [text]: content.trim() } as Record<I, number> & Record<T, string>);
+    }
+    return entries;
+  }
+  const raw = record(value);
+  if (!raw || !keys(raw, ['scene', 'lesson', 'dialogue', 'scenario', 'visuals', 'directions']) ||
+      !field(raw.scene, 800) || !field(raw.lesson, 300)) return null;
+  const dialogue = edits(raw.dialogue, 'line', 'text', 300);
+  const visuals = edits(raw.visuals, 'item', 'brief', 800);
+  const directions = edits(raw.directions, 'panel', 'text', 800);
+  if (dialogue === null || visuals === null || directions === null) return null;
+  let scenario: ComicPanelEdit['scenario'];
+  if (raw.scenario !== undefined) {
+    const nested = record(raw.scenario);
+    if (!nested || !keys(nested, ['scene', 'action', 'dialogue']) ||
+        !number(nested.scene) || !field(nested.action, 800)) return null;
+    const lines = edits(nested.dialogue, 'line', 'text', 300);
+    if (lines === null || (!nested.action && !lines)) return null;
+    scenario = { scene: nested.scene, ...(typeof nested.action === 'string' && { action: nested.action.trim() }),
+      ...(lines && { dialogue: lines }) };
+  }
+  if (!raw.scene && !raw.lesson && !dialogue && !visuals && !directions && !scenario) return null;
+  return {
+    ...(typeof raw.scene === 'string' && { scene: raw.scene.trim() }),
+    ...(typeof raw.lesson === 'string' && { lesson: raw.lesson.trim() }),
+    ...(dialogue && { dialogue }), ...(scenario && { scenario }), ...(visuals && { visuals }), ...(directions && { directions }),
+  };
 }
 
 export function parseEducationCharacter(value: unknown): EducationCharacterInput | null {

@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { once } from 'node:events';
 import express from 'express';
 import sharp from 'sharp';
-import { comicFigureLabels, comicSection, parseComicStoryboard, parseEducationCharacter } from '../dist/common/protocol/study-comic/index.js';
+import { comicFigureLabels, comicSection, parseComicPanelEdit, parseComicStoryboard, parseEducationCharacter } from '../dist/common/protocol/study-comic/index.js';
 import { StudyComicOutlineStatus } from '../dist/front/components/study-comic/outlineStatus.js';
 import { StudyComicModel } from '../dist/front/components/study-comic/model.js';
 import { studyComicQueue } from '../dist/front/components/study-comic/queue.js';
@@ -58,6 +58,18 @@ describe('study comic', () => {
     assert.equal(parseEducationCharacter({ ...DEFAULT_EDUCATION_CHARACTERS[0], importance: 0.1 }), null);
     assert.equal(DEFAULT_EDUCATION_CHARACTERS[0].name, '아스나');
     assert.equal(DEFAULT_EDUCATION_CHARACTERS[1].name, '키리토');
+  });
+
+  it('accepts only scoped text patches for a production cut and linked source', () => {
+    const edit = { dialogue: [{ line: 1, text: ' 73 plus 21 is 94. ' }],
+      scenario: { scene: 5, dialogue: [{ line: 3, text: 'A total of 94.' }] },
+      directions: [{ panel: 11, text: 'Compare 73 and 21.' }] };
+    assert.deepEqual(parseComicPanelEdit(edit), { ...edit, dialogue: [{ line: 1, text: '73 plus 21 is 94.' }] });
+    assert.equal(parseComicPanelEdit({ ...edit, dialogue: [{ ...edit.dialogue[0], speaker: 'c2' }] }), null);
+    assert.equal(parseComicPanelEdit({ ...edit, scenario: { ...edit.scenario, scene: 0 } }), null);
+    assert.equal(parseComicPanelEdit({ dialogue: [...edit.dialogue, ...edit.dialogue] }), null);
+    assert.equal(parseComicPanelEdit({ directions: [{ panel: 11, text: '' }] }), null);
+    assert.equal(parseComicPanelEdit({}), null);
   });
 
   it('loads the whole outline and the saved preface OCR beside the selected pages', async () => {

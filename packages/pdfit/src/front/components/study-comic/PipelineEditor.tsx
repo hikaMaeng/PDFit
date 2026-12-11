@@ -8,7 +8,8 @@ import type { StudyComicModel } from './model.js';
 import { comicKeys as k, comicStageKeys, comicTaskStatusKeys, studyComicErrorKeys } from './resource.js';
 
 const fieldNames: Record<string, typeof k[keyof typeof k]> = {
-  position: k.position, text: k.dialogue, goal: k.goal, misconception: k.misconception, check: k.check,
+  position: k.position, line: k.position, item: k.position, panel: k.position, dialogue: k.dialogue,
+  text: k.dialogue, goal: k.goal, misconception: k.misconception, check: k.check,
   action: k.action, page: k.source, kind: k.kind, brief: k.brief, scene: k.scene, title: k.title,
   cast: k.cast, lesson: k.lesson, speaker: k.speaker, figureLabels: k.figureLabels,
 };
@@ -22,6 +23,8 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
   if (!pipeline?.tasks.length || !section) return <Typography sx={{ p: 1.5 }}>{t(k.stagesEmpty)}</Typography>;
   const found = editing && pipeline.tasks.find((task) => task.stage === editing.stage && task.page === editing.page);
   const draft = pipeline.artifacts.storyboard as ComicStoryboard | undefined;
+  const productionCut = pipeline.kind === 'production' && editing?.stage === 'image';
+  const cutFields = productionCut ? editing?.value as Record<string, unknown> : null;
 
   function fields(value: unknown, path: Path, key: string): React.ReactNode {
     if (key === 'plot' && typeof path[1] === 'number' && draft?.panels[path[1]]) {
@@ -29,7 +32,10 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
     }
     if (Array.isArray(value) && key !== 'cast') {
       const first = section!.first;
-      const sample = key === 'figureLabels' ? '' : key === 'dialogue' ? { speaker: 'narrator', text: '' } : key === 'scenes'
+      const fixedDialogue = productionCut && path.length === 1 && key === 'dialogue';
+      const sample = key === 'visuals' ? { item: 0, brief: '' } :
+        key === 'directions' ? { panel: editing?.page ?? 0, text: '' } :
+        key === 'figureLabels' ? '' : key === 'dialogue' ? (productionCut ? { line: 0, text: '' } : { speaker: 'narrator', text: '' }) : key === 'scenes'
         ? { action: '', page: first, dialogue: [{ speaker: 'narrator', text: '' }] } : key === 'panels'
         ? { scene: '', lesson: '', page: first, cast: [], figureLabels: [], dialogue: [{ speaker: 'narrator', text: '' }] }
         : editing?.stage === 'summary' ? { text: '', page: first }
@@ -40,11 +46,11 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
           px: 1, pb: 1, minWidth: 0, border: 1, borderColor: 'divider', borderRadius: 1 }}>
           <Typography component="legend" variant="caption">{t(key === 'panels' ? k.panel : k.listEntry, { number: index + 1 })}</Typography>
           {fields(entry, [...path, index], key)}
-          {!disabled && <Button size="small" sx={{ justifySelf: 'start' }}
+          {!fixedDialogue && !disabled && <Button size="small" sx={{ justifySelf: 'start' }}
             onClick={() => model.updateStageValue(path, value.filter((_, item) => item !== index))}>{t(k.removeEntry)}</Button>}
         </Box>)}
-        <Button size="small" sx={{ alignSelf: 'start' }} disabled={disabled}
-          onClick={() => model.updateStageValue(path, [...value, sample])}>{t(k.addEntry)}</Button>
+        {!fixedDialogue && <Button size="small" sx={{ alignSelf: 'start' }} disabled={disabled}
+          onClick={() => model.updateStageValue(path, [...value, sample])}>{t(k.addEntry)}</Button>}
       </Stack>;
     }
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
@@ -52,7 +58,8 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
         .map(([property, item]) => fields(item, [...path, property], property));
     }
     const label = t(key === 'scene' && typeof value === 'number' ? k.sceneNumber :
-      key === 'text' && editing?.stage === 'summary' ? k.summary : (fieldNames[key] ?? k.scene));
+      key === 'text' && editing?.stage === 'summary' ? k.summary :
+      key === 'text' && path[0] === 'directions' ? k.scene : (fieldNames[key] ?? k.scene));
     const choices = key === 'kind' ? [{ value: 'diagram', name: t(k.diagram) }, { value: 'reference', name: t(k.reference) }]
       : key === 'speaker' && draft ? [{ value: 'narrator', name: t(k.narrator) },
         ...draft.characters.map(({ id, name }) => ({ value: id, name }))] : null;
@@ -73,7 +80,23 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
     const label = editing.stage === 'image' ? t(pipeline.kind === 'production' ? k.panelImage : k.imagePage, { page: editing.page }) : t(comicStageKeys[editing.stage]);
     return <Stack spacing={1.5} component="section" aria-label={t(k.editStage, { stage: label })} sx={{ p: 1.5 }}>
       <Typography component="h3" variant="subtitle2">{label}</Typography>
-      {fields(editing.value, [], editing.stage === 'image' ? 'scene' : '')}
+      {cutFields ? <>
+          {fields(cutFields.scene, ['scene'], 'scene')}
+          {fields(cutFields.lesson, ['lesson'], 'lesson')}
+          {fields(cutFields.dialogue, ['dialogue'], 'dialogue')}
+          <Box component="details">
+            <Box component="summary">{t(k.scenario)}</Box>
+            {fields(cutFields.scenario, ['scenario'], 'scenario')}
+          </Box>
+          <Box component="details">
+            <Box component="summary">{t(k.visuals)}</Box>
+            {fields(cutFields.visuals, ['visuals'], 'visuals')}
+          </Box>
+          <Box component="details">
+            <Box component="summary">{t(k.layout)}</Box>
+            {fields(cutFields.directions, ['directions'], 'directions')}
+          </Box>
+      </> : fields(editing.value, [], editing.stage === 'image' ? 'scene' : '')}
       <Stack direction="row" gap={1} justifyContent="end">
         <Button onClick={model.closeStageEditor}>{t('cancel')}</Button>
         <Button variant="contained" disabled={disabled} onClick={() => void model.rework(found, true)}>{t(k.applyStage)}</Button>

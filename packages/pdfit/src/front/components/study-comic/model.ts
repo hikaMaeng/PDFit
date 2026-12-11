@@ -1,6 +1,6 @@
 import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMIC_IMAGE_BYTES, STUDY_COMIC_PATH, STUDY_EDUCATION_SETS_PATH,
   type ComicBalloon, type ComicAiSet, type ComicEditorSnapshot, type ComicRejectedArt, type ComicLettering, type ComicAction, type ComicBook, type ComicError, type ComicJob,
-  type ComicPanel, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
+  type ComicLineEdit, type ComicPanel, type ComicPanelEdit, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
   type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import type { BookMetadataRecord } from '../../api/bookMetadata.js';
@@ -19,6 +19,40 @@ type EditorPage = { from: number | null; src: string | null; file?: File; balloo
   candidate?: ComicRejectedArt & { src: string; loaded: boolean; use: boolean } };
 type Placement = { page: number; revision: string | null; src: string; panel: ComicPanel; line: number;
   balloons: Array<ComicBalloon | null>; clearInk: boolean };
+
+type ProductionCutDraft = {
+  scene: string;
+  lesson: string;
+  dialogue: string[];
+  scenario: { scene: number; action: string; dialogue: ComicLineEdit[] };
+  visuals: NonNullable<ComicPanelEdit['visuals']>;
+  directions: NonNullable<ComicPanelEdit['directions']>;
+};
+
+function productionCutDraft(panel: ComicPanel): ProductionCutDraft {
+  return {
+    scene: panel.scene, lesson: panel.lesson, dialogue: panel.dialogue.map(line => line.text),
+    scenario: { scene: 0, action: '', dialogue: [] }, visuals: [], directions: [],
+  };
+}
+
+function productionCutEdit(draft: ProductionCutDraft, original: ComicPanel): string | ComicPanelEdit {
+  const dialogue = draft.dialogue.flatMap((text, index) =>
+    text.trim() === original.dialogue[index]?.text.trim() ? [] : [{ line: index + 1, text }]);
+  const lessonChanged = draft.lesson.trim() !== original.lesson.trim();
+  const { scenario, visuals, directions } = draft;
+  const scenarioChanged = scenario.action.trim() !== '' || scenario.dialogue.length > 0;
+  if (!lessonChanged && !dialogue.length && !scenarioChanged && !visuals.length && !directions.length) return draft.scene;
+  return {
+    ...(draft.scene.trim() !== original.scene.trim() && { scene: draft.scene }),
+    ...(lessonChanged && { lesson: draft.lesson }),
+    ...(dialogue.length && { dialogue }),
+    ...(scenarioChanged && { scenario: { scene: scenario.scene,
+      ...(scenario.action.trim() && { action: scenario.action }),
+      ...(scenario.dialogue.length && { dialogue: scenario.dialogue }) } }),
+    ...(visuals.length && { visuals }), ...(directions.length && { directions }),
+  };
+}
 
 export class StudyComicModel extends Emitter {
   constructor(private readonly getMetadata: (id: string) => Promise<Pick<BookMetadataRecord, 'driveFileId' | 'summary'> | null> =
@@ -381,7 +415,8 @@ export class StudyComicModel extends Emitter {
   editStage(stage: ComicTaskStage, page = 0) {
     if (stage === 'lettering') { void this.#editLettering(page); return; }
     const artifacts = this.pipeline?.artifacts;
-    const value = stage === 'image' ? (artifacts?.storyboard as ComicStoryboard | undefined)?.panels[page - 1]?.scene :
+    const panel = (artifacts?.storyboard as ComicStoryboard | undefined)?.panels[page - 1];
+    const value = stage === 'image' ? panel && (this.pipeline?.kind === 'production' ? productionCutDraft(panel) : panel.scene) :
       artifacts?.[stage];
     if (!value) return;
     this.stageEditor = { stage, page, value: structuredClone(value) };
@@ -472,8 +507,14 @@ export class StudyComicModel extends Emitter {
   rework(task: ComicTask, edited = false) {
     if (!this.pipeline) return;
     if (!edited && task.canRetry) return this.#submit(`${STUDY_COMIC_PATH}/tasks/${task.id}/retry`);
+    let value = edited ? this.stageEditor?.value : undefined;
+    if (value && task.stage === 'image' && this.pipeline.kind === 'production') {
+      const panel = (this.pipeline.artifacts.storyboard as ComicStoryboard | undefined)?.panels[task.page - 1];
+      if (!panel) return;
+      value = productionCutEdit(value as ProductionCutDraft, panel);
+    }
     const body = { from: this.pipeline.id, stage: task.stage, page: task.page,
-      revision: this.status?.record?.revision ?? null, value: edited ? this.stageEditor?.value : undefined };
+      revision: this.status?.record?.revision ?? null, value };
     return this.#submit(this.#url('/pipeline/rework'), body);
   }
 
