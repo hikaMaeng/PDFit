@@ -7,14 +7,16 @@ import type { PostgresSettingsStore } from './settingsStore.js';
 const sizes = new Set(['1024x1024', '1536x1024', '1024x1536']);
 const qualities = new Set(['auto', 'low', 'medium', 'high']);
 const maxReferenceLength = Math.ceil(4 * 1024 * 1024 / 3) * 4;
+const seededImageModel = 'unsloth-flux2-klein-9b';
 
 // apps/pdfit/docs/api.md#기본-ai-모델
 export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 'resolveMedia'>,
   request: typeof fetch, options: { modelOverride?: string; textOnlyModels?: ReadonlySet<string>; negativePrompt?: string } = {}): RequestHandler {
   return async (req, res, next) => {
-    const { prompt, size, quality, references } = req.body ?? {};
+    const { prompt, size, quality, references, seed } = req.body ?? {};
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 64_000 ||
         !sizes.has(size) || !qualities.has(quality) || !Array.isArray(references) || references.length > 20 ||
+        (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > 0xffff_ffff)) ||
         references.some((value) => typeof value !== 'string' || !value.length || value.length > maxReferenceLength)) {
       res.sendStatus(400);
       return;
@@ -55,6 +57,7 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
           model,
           prompt: omitReferences ? prompt + ' No reference images are attached. Use the written cast and costume descriptions.' : prompt,
           size, quality, output_format: 'png', n: 1,
+          ...(model === seededImageModel && seed !== undefined && { seed }),
           ...(textOnly && { response_format: 'b64_json' }),
           ...(textOnly && options.negativePrompt && { negative_prompt: options.negativePrompt }),
         });

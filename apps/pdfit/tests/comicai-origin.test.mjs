@@ -133,6 +133,34 @@ test('a ComicAI model override on the selected provider uses its own text-only s
   assert.equal(forwarded[0].body.negative_prompt, 'printed forms, inset portraits');
 });
 
+test('the ComicAI image relay passes an optional unsigned seed to FLUX generations', async (t) => {
+  const flux = 'unsloth-flux2-klein-9b';
+  const requestQueue = new AiModelQueue();
+  const forwarded = [];
+  let model = flux;
+  const handler = createComicAiImageHandler({ resolveMedia: async () => ({
+    server: { id: 1, url: 'http://images.test/v1' }, model: { name: model }, requestQueue, timeoutMs: 60_000,
+  }) }, async (url, init) => {
+    assert.equal(url.pathname, '/v1/images/generations');
+    forwarded.push(JSON.parse(init.body));
+    return Response.json({ data: [{ b64_json: 'cG5n' }] });
+  }, { textOnlyModels: new Set([flux]) });
+  const base = await listenForRelay(t, handler);
+  const call = (seed) => fetch(base + STUDY_EDUCATION_MODEL_PATH + '/images', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer comicai-token' },
+    body: JSON.stringify({ prompt: 'Draw a cup.', size: '1024x1024', quality: 'auto', references: [], seed }),
+  });
+  for (const seed of [-1, 0x1_0000_0000, 0.5, '12', null]) {
+    assert.equal((await call(seed)).status, 400);
+  }
+  for (const seed of [undefined, 0, 0xffff_ffff]) {
+    assert.equal((await call(seed)).status, 200);
+  }
+  model = 'other-image-model';
+  assert.equal((await call(42)).status, 200);
+  assert.deepEqual(forwarded.map(({ seed }) => seed), [undefined, 0, 0xffff_ffff, undefined]);
+});
+
 test('relay uses the saved choice and the LLM role timeout', async (t) => {
   const server = { id: 1, url: 'http://models.test/v1', connectionVersion: 'v1', headers: { Authorization: 'Bearer upstream' },
     llmCandidates: [{ id: 'a', name: 'first' }, { id: 'b', name: 'second' }] };

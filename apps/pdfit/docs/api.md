@@ -84,6 +84,8 @@ The shared route factories are exported by `@pdfit/pdfit/server`; app-owned sett
 
 ComicAI는 `POST /api/study-education/comicai-model/images`에 서비스 토큰으로 인증한다. 요청에는 프롬프트, 크기, 화질, 참고 이미지가 들어간다. PDFit은 현재 `image` 기본값에서 모델 서버와 인증 헤더를 읽고 그림을 요청한다. [이미지 릴레이](../src/server/services/comicAiImage.ts#createComicAiImageHandler)
 
+ComicAI는 컷의 `seed`를 `0`~`4294967295` 정수로 보낼 수 있다. PDFit은 `unsloth-flux2-klein-9b`의 `/images/generations` 요청에 그 값을 전달한다. 값이 생략되면 제공기의 기본 시드를 사용한다.
+
 `POST /api/search/semantic`은 `{ q, scope?, limit? }`를 받는다. `scope`는 `page-ocr`, `clip-ocr`, `clip-memo`, `book-comment` 중 하나이며 생략하면 모두 검색한다. `limit`은 1~50이다. 응답은 `status`와 `hits`를 담는다. 색인과 원격 호출 상태는 `/api/tasks/status`의 `details.embedding`에서 읽는다. [임베딩 검색과 원문 연결](../../../packages/pdfit/docs/content-search.md#의미-검색)
 
 ## Startup page preview
