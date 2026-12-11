@@ -8,7 +8,7 @@ import type { StudyComicModel } from './model.js';
 import { comicKeys as k, comicStageKeys, comicTaskStatusKeys, studyComicErrorKeys } from './resource.js';
 
 const fieldNames: Record<string, typeof k[keyof typeof k]> = {
-  position: k.position, line: k.position, item: k.position, panel: k.position, dialogue: k.dialogue,
+  position: k.position, line: k.lineNumber, item: k.visualNumber, panel: k.cutNumber, dialogue: k.dialogue,
   text: k.dialogue, goal: k.goal, misconception: k.misconception, check: k.check,
   action: k.action, page: k.source, kind: k.kind, brief: k.brief, scene: k.scene, title: k.title,
   cast: k.cast, lesson: k.lesson, speaker: k.speaker, figureLabels: k.figureLabels,
