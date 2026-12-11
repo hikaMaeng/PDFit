@@ -132,7 +132,7 @@ Paste an image into **Question** or open **Attach images** to paste, choose file
 
 ## Related book citations
 
-The [agent loop](../src/server/book-bot/agent.ts#runBookAgent) supplies ready-to-use Markdown citations for the other-book page URLs it returns to the model. Before streaming and saving a final reply, [citation normalization](../src/server/book-bot/answerText.ts#normalizeBookBotOtherCitations) can link a bare URL that matches one of those results. It can also repair a plain page marker when the matching URL makes the book unambiguous in that paragraph. Explicit Markdown links, code and ambiguous page markers retain their original meaning. The viewer's plain PDF page notation still refers to the open book.
+The [agent loop](../src/server/book-bot/agent.ts#runBookAgent) supplies ready-to-use Markdown citations for the other-book page URLs it returns to the model. Before saving the final reply, [citation normalization](../src/server/book-bot/answerText.ts#normalizeBookBotOtherCitations) links matching bare URLs and page markers written beside a unique result's title or filename, including `「Other book」(p. 105)`. Explicit Markdown links, code and ambiguous page markers retain their original meaning. The viewer's plain PDF page notation refers to the open book when no source book is resolved.
 
 ## API
 

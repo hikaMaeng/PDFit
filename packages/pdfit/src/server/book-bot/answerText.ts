@@ -2,11 +2,12 @@ export const CONTROL_MARKERS = ['<tool_call>', '</tool_call>', '<function='];
 const INLINE_MARKUP = /(`+).*?\1|!?\[(?:\\.|[^\\\]])*\][ \t]*(?:\((?:\\.|[^()\\]|\([^()]*\))*\)|\[[^\]]*\])|<[^>]*>/g;
 const BARE_VIEWER_URL = /(?:^|(?<=[\t (]))\/viewer\/[^\s<>()[\]`"']+\?page=[1-9]\d*(?=$|[\s).,!?;:\]])/g;
 const PDF_PAGE_MARKER = /(?<!\\)\[\s*PDF\s+p\.\s*([1-9]\d*)\s*\]/gi;
-const NAMED_PAGE_SUFFIX = /[ \t]+(?:(?:p{1,2}\.[ \t]*|pages?[ \t]+)([1-9]\d*)|([1-9]\d*)[ \t]*(?:페이지|쪽))(?=$|[^\p{L}\p{N}])/giu;
+const NAMED_PAGE_SUFFIX = /([ \t」』”’"'*_\[(]+)(?:PDF[ \t]+)?(?:(?:p{1,2}\.[ \t]*|pages?[ \t]+)([1-9]\d*)|([1-9]\d*)[ \t]*(?:페이지|쪽))(?=$|[^\p{L}\p{N}])/giu;
 const MAX_CITATION_LINE_LENGTH = 4096;
 
 export interface BookBotOtherCitation {
   filename: string;
+  title?: string;
   page: number;
   markdown: string;
 }
@@ -20,11 +21,14 @@ export function bookBotCitationMarkdown(label: string, url: string): string {
 export function normalizeBookBotOtherCitations(answer: string, currentFilename: string, citations: ReadonlyMap<string, BookBotOtherCitation>): string {
   if (!citations.size) return answer;
   const currentName = currentFilename.replace(/\.pdf$/i, '').toLowerCase();
-  const namedCitations = new Map<number, Array<{ filename: string; url: string }>>();
-  for (const [url, { filename, page }] of citations) {
+  const currentTitle = currentName.normalize('NFC').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  const namedCitations = new Map<number, Array<{ names: string[]; url: string }>>();
+  for (const [url, { filename, title, page }] of citations) {
     if (filename.toLowerCase() === currentFilename.toLowerCase()) continue;
     const references = namedCitations.get(page) ?? [];
-    references.push({ filename, url });
+    const names = [filename.toLowerCase()];
+    if (title && title.toLowerCase() !== currentTitle) names.push(title.toLowerCase());
+    references.push({ names, url });
     namedCitations.set(page, references);
   }
   let fence = '';
@@ -51,15 +55,19 @@ export function normalizeBookBotOtherCitations(answer: string, currentFilename: 
         pages.push({ start: start + match.index, end: start + match.index + match[0].length, page: Number(match[1]) });
       }
       for (const match of prose.matchAll(NAMED_PAGE_SUFFIX)) {
-        const references = namedCitations.get(Number(match[1] ?? match[2])) ?? [];
-        const named = references.filter(({ filename }) => {
-          const first = match.index - filename.length;
-          return first >= 0 && (first === 0 || /[\s([{"'“‘]/u.test(prose[first - 1])) &&
-            prose.slice(first, match.index).toLowerCase() === filename.toLowerCase();
+        const [, separator, englishPage, koreanPage] = match;
+        const references = namedCitations.get(Number(englishPage ?? koreanPage)) ?? [];
+        const named = references.flatMap(({ names, url }) => {
+          const name = names.find(name => {
+            const first = match.index - name.length;
+            return first >= 0 && (first === 0 || /[\s([{"'“‘「『*_]/u.test(prose[first - 1])) &&
+              prose.slice(first, match.index).toLowerCase() === name;
+          });
+          return name ? [{ name, url }] : [];
         });
         if (named.length !== 1) continue;
-        const [{ filename, url }] = named;
-        const first = match.index - filename.length;
+        const [{ name, url }] = named;
+        const first = /^[ \t]+$/.test(separator) ? match.index - name.length : match.index + separator.length;
         const last = match.index + match[0].length;
         edits.push({ start: start + first, end: start + last, text: bookBotCitationMarkdown(prose.slice(first, last), url) });
       }

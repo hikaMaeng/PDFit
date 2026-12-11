@@ -5,6 +5,7 @@ import { viewerOperations } from '../dist/common/protocol/book-bot/operation.js'
 import { bookBotSearchTools, runBookAgent } from '../dist/server/book-bot/agent.js';
 import { createBookBotLibraryTools } from '../dist/server/book-bot/libraryTools.js';
 import { searchDuckDuckGo } from '../dist/server/book-bot/webSearch.js';
+import { normalizeBookBotOtherCitations } from '../dist/server/book-bot/answerText.js';
 import { bookBotWebCitationUrls } from '../dist/front/components/book-bot/pageCitations.js';
 
 const book = { folder: 'Fixture', filename: 'Manual.pdf' };
@@ -127,6 +128,19 @@ test('DuckDuckGo results become scoped citations and an upstream challenge stays
   assert.equal(bookBotWebCitationUrls([{ ...tool, name: 'search_library_ocr' }]), undefined);
   assert.equal(await searchDuckDuckGo('PDF', async () => new Response('<form id="challenge-form"></form>', { status: 202 })), null);
   assert.deepEqual(await searchDuckDuckGo('PDF', async () => new Response('<div class="no-results"></div>')), []);
+});
+
+test('a quoted other-book title and parenthesized PDF page link to the returned source', () => {
+  const url = '/viewer/AI/Other_Book.pdf?page=105';
+  const citation = { filename: 'Other_Book.pdf', title: 'Other Book', page: 105, markdown: `[Other Book p. 105](${url})` };
+  const sources = new Map([[url, citation]]);
+  const normalize = text => normalizeBookBotOtherCitations(text, 'Current.pdf', sources);
+  assert.equal(normalize('참고로 「Other Book」(p. 105, 같은 주제)도 있습니다.'),
+    `참고로 「Other Book」([p. 105](${url}), 같은 주제)도 있습니다.`);
+  assert.equal(normalize('Other_Book.pdf p. 105'), `[Other&#95;Book.pdf p. 105](${url})`);
+  assert.equal(normalize('현재 책 [PDF p. 105]'), '현재 책 [PDF p. 105]');
+  const ambiguous = new Map([...sources, ['/viewer/Other/Other_Book.pdf?page=105', citation]]);
+  assert.equal(normalizeBookBotOtherCitations('「Other Book」(p. 105)', 'Current.pdf', ambiguous), '「Other Book」(p. 105)');
 });
 
 test('the model-facing schemas accept the same action variants the server dispatches', async () => {

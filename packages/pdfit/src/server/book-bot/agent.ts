@@ -230,7 +230,7 @@ export async function runBookAgent({ messages, book, store, searchBook, searchLi
             if (sameBook(match.book, book)) {
               if (!pages.has(match.page)) pages.set(match.page, { page: match.page, tokens: countMaterial(match) });
             } else {
-              otherCitations.set(match.viewerUrl, { filename: match.book.filename, page: match.page, markdown: match.citation });
+              otherCitations.set(match.viewerUrl, { filename: match.book.filename, title: match.book.title, page: match.page, markdown: match.citation });
             }
           }
           continue;
@@ -275,7 +275,7 @@ export async function runBookAgent({ messages, book, store, searchBook, searchLi
             pages.set(match.page, { page: match.page, tokens: countMaterial(match) });
           }
           if (matchedBook && match.page !== null && 'viewerUrl' in match) {
-            otherCitations.set(match.viewerUrl, { filename: matchedBook.filename, page: match.page, markdown: match.citation });
+            otherCitations.set(match.viewerUrl, { filename: matchedBook.filename, title: matchedBook.title, page: match.page, markdown: match.citation });
           }
         }
       } catch (error) {
