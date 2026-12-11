@@ -7,7 +7,7 @@ import { Router, type Request, type Response } from 'express';
 import { DestinationFileExistsError, sanitizeName, UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
 import { isFolderOrChild, isLibraryFolderPath, normalizeNewFolderName, parentLibraryFolder, type FolderInfo } from '../../common/protocol/library-folder/index.js';
 import { FILE_RENAME_PATH, parseRenamePdfRequest } from '../../common/protocol/file-rename/index.js';
-import { LibraryOfflineError } from '../services/libraryVolume.js';
+import { LIBRARY_VOLUME_COOLDOWN_MS, LibraryOfflineError } from '../services/libraryVolume.js';
 import { LibraryFileOperationError, type LibraryFileOperations } from '../services/libraryFileOperations.js';
 import type { FilesystemService } from '../services/types.js';
 import type { WatcherController } from '../services/watcher.js';
@@ -539,7 +539,7 @@ export function createFoldersRouter(
       }, abort.signal);
       if (abort.signal.aborted) return;
       if (read && !read.isCurrent()) { res.status(409).json({ code: 'conflict' }); return; }
-      if (!image) { res.status(503).json({ code: 'preview-unavailable' }); return; }
+      if (!image) { res.set('Retry-After', '1').status(503).json({ code: 'preview-unavailable' }); return; }
       res.set({
         'Cache-Control': 'private, no-store',
         'X-Pdfit-Preview-Revision': revision,
@@ -553,7 +553,10 @@ export function createFoldersRouter(
     } catch (error) {
       if (res.destroyed || res.headersSent) return;
       if (error instanceof PdfPageEditError) res.status(error.code === 'conflict' ? 409 : 404).json({ code: error.code });
-      else fail(res, error, 503);
+      else {
+        if (error instanceof LibraryOfflineError) res.set('Retry-After', String(LIBRARY_VOLUME_COOLDOWN_MS / 1000));
+        fail(res, error, 503);
+      }
     } finally {
       res.off('close', onClose);
       read?.close();

@@ -6,11 +6,27 @@ export interface OpeningPageImage {
   heightPoints: number;
 }
 
+type PreviewResponse = OpeningPageImage | { retryAfterMs: number } | undefined;
+
+function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || ms === 0) return Promise.resolve();
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
 export class ViewerOpeningModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private request?: AbortController;
   private nextPage = 1;
+  private companion?: number;
   private readonly images = new Map<number, OpeningPageImage>();
   private neighborsStarted = false;
   private onConflict?: () => void;
@@ -24,6 +40,7 @@ export class ViewerOpeningModel {
   get page() { return this.nextPage; }
   get locked() { return this.status !== 'ready'; }
   getImage(page: number) { return this.images.get(page); }
+  prioritizeCompanion(page?: number) { this.companion = page; }
   getSnapshot = () => this.version;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -51,6 +68,7 @@ export class ViewerOpeningModel {
     this.status = 'opening';
     this.shownPage = undefined;
     this.neighborsStarted = false;
+    this.companion = undefined;
     this.onConflict = onConflict;
     this.prefetchedPages.length = 0;
     this.nextPage = page;
@@ -64,7 +82,7 @@ export class ViewerOpeningModel {
 
   private async loadFirst(page: number, signal: AbortSignal) {
     const image = await this.fetchPage(page, signal);
-    if (!image) return;
+    if (!image || 'retryAfterMs' in image) return;
     if (signal.aborted || this.status !== 'opening') { URL.revokeObjectURL(image.imageUrl); return; }
     this.images.set(image.page, image);
     this.image = image;
@@ -73,7 +91,7 @@ export class ViewerOpeningModel {
     this.emit();
   }
 
-  private async fetchPage(page: number, signal: AbortSignal): Promise<OpeningPageImage | undefined> {
+  private async fetchPage(page: number, signal: AbortSignal): Promise<PreviewResponse> {
     let imageUrl: string | undefined;
     try {
       const response = await fetch(this.url.split('?')[0] + '/preview', {
@@ -86,6 +104,10 @@ export class ViewerOpeningModel {
         this.emit();
         this.onConflict?.();
         return;
+      }
+      const retryAfter = response.headers.get('Retry-After');
+      if (response.status === 503 && retryAfter && /^\d+$/.test(retryAfter)) {
+        return { retryAfterMs: Math.min(15, Number(retryAfter)) * 1000 };
       }
       if (!response.ok || response.headers.get('X-Pdfit-Preview-Revision') !== this.revision) return;
       const number = (key: string) => Number(response.headers.get('X-Pdfit-Preview-' + key));
@@ -124,11 +146,20 @@ export class ViewerOpeningModel {
   private async prefetch(anchor: number, pageCount: number, signal: AbortSignal) {
     const pages = [anchor + 1, anchor - 1, anchor + 2, anchor - 2]
       .filter(page => page >= 1 && page <= pageCount);
+    let retried = false;
     while (pages.length > 0 && !signal.aborted) {
       const target = pages.indexOf(this.nextPage);
-      const [page] = pages.splice(Math.max(target, 0), 1);
+      const companion = this.companion == null ? -1 : pages.indexOf(this.companion);
+      const [page] = pages.splice(target >= 0 ? target : Math.max(companion, 0), 1);
       const image = await this.fetchPage(page, signal);
       if (!image) continue;
+      if ('retryAfterMs' in image) {
+        if (retried) return;
+        retried = true;
+        pages.unshift(page);
+        await waitForRetry(image.retryAfterMs, signal);
+        continue;
+      }
       if (signal.aborted || image.page !== page || image.pageCount !== pageCount) {
         URL.revokeObjectURL(image.imageUrl);
         continue;

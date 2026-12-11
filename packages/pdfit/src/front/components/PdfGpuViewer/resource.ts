@@ -5,6 +5,7 @@ export const RSC = {
   startupPreviewError: 'viewer.startupPreview.unavailable.alert',
   startupPreviewLabel: 'viewer.startupPreview.page.label',
   startupPreviewPending: 'viewer.startupPreview.pending.status',
+  startupPreviewCompanion: 'viewer.startupPreview.companion.status',
   retry: 'retry',
   webgpuUnavailable: 'viewer.webgpu.unavailable.alert',
   webgpuInsecure: 'viewer.webgpu.insecure.alert',

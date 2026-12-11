@@ -250,6 +250,11 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   useLayoutEffect(() => { if (viewportRef.current) viewportRef.current.inert = openingLocked; }, [openingLocked]);
   const openingPage = opening?.page;
   const openingImage = openingLocked ? opening?.image : undefined;
+  const openingCompanion = openingImage && state.viewMode === 'spread'
+    ? spreadRowPages(openingImage.page, openingImage.pageCount, state.spreadPairing)
+      .find(page => !opening?.getImage(page))
+    : undefined;
+  useLayoutEffect(() => { opening?.prioritizeCompanion(openingCompanion); }, [opening, openingCompanion]);
   const pageCount = openingLocked ? openingImage?.pageCount ?? 0 : state.pageCount;
   const [previewZoom, setPreviewZoom] = useState<number | null>(null);
   const pendingDisplay = useRef<{ opening: ViewerOpeningModel; apply: (live: PdfGpuViewerController) => void }[]>([]);
@@ -713,6 +718,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
 
       <ViewerRenderStatus controller={controller} unavailable={gpuUnavailable} startup={openingLocked ? opening?.status : undefined}
         pendingPage={openingImage && openingPage !== openingImage.page ? openingPage : undefined}
+        companionPage={openingCompanion}
         retryPage={openingPage} />
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative', visibility: gpuUnavailable && !openingImage ? 'hidden' : 'visible' }}>
         {uiHidden && <HandGestureButton session={gestureSession} runCommand={runGestureCommand} floating />}
@@ -769,11 +775,12 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
 
 export default PdfGpuViewer;
 
-const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, unavailable, startup, pendingPage, retryPage }: {
+const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, unavailable, startup, pendingPage, companionPage, retryPage }: {
   controller: PdfGpuViewerController | null;
   unavailable: boolean;
   startup?: ViewerOpeningModel['status'];
   pendingPage?: number;
+  companionPage?: number;
   retryPage?: number;
 }) {
   const { t } = usePdfitI18n();
@@ -795,7 +802,8 @@ const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, unavai
           <Box role="status" sx={{ fontSize: '0.75rem' }}>
             {pendingPage != null ? <Box component="span" data-testid="pdf-startup-requested-page">
               {t(RSC.startupPreviewPending, { page: pendingPage })}
-            </Box> : startup ? t(RSC.startupPreviewLoading) : null}
+            </Box> : companionPage != null ? t(RSC.startupPreviewCompanion, { page: companionPage }) :
+              startup ? t(RSC.startupPreviewLoading) : null}
           </Box>
           <PdfLoadingProgress inline progress={startup ? Math.min(99, progress) : progress} determinate={state.loadProgressDeterminate} />
         </Box>}

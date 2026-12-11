@@ -82,3 +82,50 @@ test('handoff cancels an in-flight preview and schedules no remaining neighbors'
     delete globalThis.Image;
   }
 });
+
+test('a spread companion gets the next slot and a transient 503 gets one retry', async t => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { page } = JSON.parse(options.body);
+    requests.push(page);
+    if (page === 49 && requests.length === 2) return new Response(null, {
+      status: 503, headers: { 'Retry-After': '0' },
+    });
+    return preview(page);
+  });
+  globalThis.Image = class { async decode() {} };
+  const opening = new ViewerOpeningModel('/file', 'r1');
+  try {
+    await opening.start(50, () => assert.fail('unexpected revision conflict'));
+    opening.prioritizeCompanion(49);
+    opening.markImagePainted(50);
+    await waitFor(() => opening.prefetchedPages.length === 4);
+    assert.deepEqual(requests, [50, 49, 49, 51, 52, 48]);
+  } finally {
+    opening.cancel();
+    delete globalThis.Image;
+  }
+});
+
+test('the full viewer cancels a scheduled retry during a library cooldown', async t => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { page } = JSON.parse(options.body);
+    requests.push(page);
+    return page === 50 ? preview(page) : new Response(null, { status: 503, headers: { 'Retry-After': '15' } });
+  });
+  globalThis.Image = class { async decode() {} };
+  const opening = new ViewerOpeningModel('/file', 'r1');
+  try {
+    await opening.start(50, () => assert.fail('unexpected revision conflict'));
+    opening.markImagePainted(50);
+    await new Promise(setImmediate);
+    opening.complete();
+    await new Promise(setImmediate);
+    assert.deepEqual(requests, [50, 51]);
+    assert.equal(opening.locked, false);
+  } finally {
+    opening.cancel();
+    delete globalThis.Image;
+  }
+});

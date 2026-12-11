@@ -33,11 +33,12 @@ export interface LibraryVolumeGuard {
 }
 
 const OFFLINE_CODES = new Set(['EHOSTDOWN', 'EHOSTUNREACH', 'ETIMEDOUT', 'ENOTCONN', 'ESTALE', 'ENETDOWN', 'ENETUNREACH', 'ECONNREFUSED', 'ECONNRESET', 'EIO']);
+export const LIBRARY_VOLUME_COOLDOWN_MS = 15_000;
 
 export function createLibraryVolumeGuard(options: { timeoutMs?: number; maxInFlight?: number; cooldownMs?: number; now?: () => number } = {}): LibraryVolumeGuard {
   const timeoutMs = options.timeoutMs ?? 8_000;
   const maxInFlight = options.maxInFlight ?? 12;
-  const cooldownMs = options.cooldownMs ?? 15_000;
+  const cooldownMs = options.cooldownMs ?? LIBRARY_VOLUME_COOLDOWN_MS;
   const now = options.now ?? Date.now;
   let openUntil = 0;
   let inFlight = 0;
