@@ -9,6 +9,10 @@ operates the **Move canvas** toggle and its named action buttons. It compares
 page, text, and annotation positions with `viewer-canvas-frame` and samples
 rendered pixels at both edges.
 
+## Page scrollbar
+
+Use the [scrollbar scenario](../../../apps/pdfit/tests/plans/viewer-page-scrollbar-20261211.md). Locate the **Page scrollbar** by role `scrollbar` and read `aria-valuenow` for the current page. Use `data-page-scrollbar-track` for width and `data-scrollbar-lane` for page marks.
+
 ## Page text popup
 
 Run the [Free browser scenario](../../../apps/pdfit/tests/plans/page-ocr-popup-20261127.md)

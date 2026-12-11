@@ -180,6 +180,12 @@ returns to the original pair. The browser remembers the choice.
 저장된 두 페이지 보기를 태블릿에서 열 때는
 화면 가로·세로 크기에 맞게 시작 배율을 계산하고 PC의 저장 배율은 유지합니다.
 
+## Page scrollbar
+
+뷰어 오른쪽 스크롤바에 마우스를 올리거나 손가락을 대면 8px에서 24px로 넓어진다. 포인터가 벗어나거나 터치가 끝나면 원래 너비로 돌아간다. 막대를 누르거나 끌면 그 위치의 페이지가 열린다. 키보드로 초점을 옮긴 뒤 방향키, Page Up, Page Down, Home, End로도 이동한다.
+
+왼쪽부터 주황색은 클립, 청록색은 코멘트, 파란색은 주석이 있는 페이지다. 한 페이지에 여러 기록이 있으면 색이 나란히 표시된다. Free 로컬 서재에서는 맨 오른쪽 선에 **스캔 상태** 창과 같은 색으로 완료, 큐, 진행, 결과 없음, 미스캔을 표시한다. 막대 위에 마우스를 올리거나 끌면 페이지 번호와 표시된 항목이 뜬다. [PageScrollbar](../src/front/components/PdfGpuViewer/PageScrollbar.tsx#L61)
+
 ## Automatic PDF classification
 
 Choose **AI auto tagging** on a PDF row, in its cover info overlay, or in its **Manage tags** dialog where available. PDFit checks explicit document-format suffixes first. For example, `AI교육 제안서.pdf` receives `제안서`. Other controlled document tags include `보고서`, `기획서`, `논문`, `매뉴얼`, and `발표자료`. Ambiguous filenames continue through the book-category path. Re-running automatic classification on one file replaces its previous controlled category and preserves user-defined tags.

@@ -36,6 +36,7 @@ export interface BookCommentPage {
 
 export const BOOK_COMMENTS_PATH = '/api/book-comments';
 export const BOOK_COMMENT_COUNTS_PATH = '/counts';
+export const BOOK_COMMENT_PAGES_PATH = '/pages';
 export const BOOK_COMMENT_COUNTS_LIMIT = 200;
 export const BOOK_COMMENT_LIMIT = 10_000;
 export const BOOK_COMMENT_PAGE_SIZE = 5;
@@ -51,6 +52,7 @@ export interface WriteBookComment {
 export interface BookCommentStore {
   readBookComment?(book: CommentBook, id: string): Promise<BookComment | null>;
   listBookCommentCounts(books: readonly CommentBook[]): Promise<number[]>;
+  listBookCommentPages?(book: CommentBook): Promise<number[]>;
   listBookComments(book: CommentBook, page: number, referencePage?: number): Promise<BookCommentPage>;
   createBookComment(book: CommentBook, input: WriteBookComment): Promise<BookComment | null>;
   updateBookComment(book: CommentBook, input: WriteBookComment, expectedUpdatedAt?: string): Promise<BookComment | null>;
@@ -66,6 +68,10 @@ function bookQuery(book: CommentBook): URLSearchParams {
 
 export function bookCommentUrl(book: CommentBook): string {
   return `${BOOK_COMMENTS_PATH}?${bookQuery(book)}`;
+}
+
+export function bookCommentPagesUrl(book: CommentBook): string {
+  return `${BOOK_COMMENTS_PATH}${BOOK_COMMENT_PAGES_PATH}?${bookQuery(book)}`;
 }
 
 export function bookCommentImageUrl(book: CommentBook, id: string, imageId: string): string {

@@ -656,6 +656,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             onPageChange={onViewerPageChange}
             floatingPanel={floatingPanel}
             scanBook={scanBook}
+            commentBook={!sample && !pendingUpload ? commentsBook : undefined}
           />
         </ViewerIndexBookContext.Provider>
       ) : (

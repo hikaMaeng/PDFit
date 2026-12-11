@@ -70,6 +70,15 @@ export function createPostgresBookComments(db: Pool): BookCommentStore {
       `, [books.map((book) => book.folder), books.map((book) => book.filename)]);
       return rows.map((row) => row.total);
     },
+    async listBookCommentPages({ folder, filename }) {
+      const { rows } = await db.query<{ page: number }>(`
+        SELECT DISTINCT pages.page
+        FROM book_comments CROSS JOIN LATERAL unnest(reference_pages) AS pages(page)
+        WHERE (folder, filename) = ($1, $2) AND pages.page > 0
+        ORDER BY pages.page
+      `, [folder, filename]);
+      return rows.map(({ page }) => page);
+    },
     async listBookComments({ folder, filename }, page, referencePage) {
       const scope = '(folder, filename) = ($1, $2) AND ($5::int IS NULL OR reference_pages @> ARRAY[$5::int])';
       const result = await db.query<CommentRow & { total: number; page: number }>(`

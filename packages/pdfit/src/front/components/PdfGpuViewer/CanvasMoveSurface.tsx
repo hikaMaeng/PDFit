@@ -3,10 +3,10 @@ import { useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
 import type { CanvasMoveModel, CanvasPosition } from '../../model/canvasPosition.js';
 
 // See docs/internals.md#canvas-movement.
-export function PositionedCanvas({ position, children }: { position: CanvasPosition; children: ReactNode }) {
+export function PositionedCanvas({ position, rightInset, children }: { position: CanvasPosition; rightInset: number; children: ReactNode }) {
   useSyncExternalStore(position.subscribe, position.getVersion, position.getVersion);
   const { x, y } = position;
-  return <Box sx={{ position: 'absolute', inset: 0 }} style={{ transform: x || y ? `translate(${x}px, ${y}px)` : undefined }}>
+  return <Box sx={{ position: 'absolute', inset: 0, right: `${rightInset}px` }} style={{ transform: x || y ? `translate(${x}px, ${y}px)` : undefined }}>
     {children}
   </Box>;
 }

@@ -3,14 +3,31 @@ import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import sharp from 'sharp';
 import {
   BOOK_COMMENT_COUNTS_LIMIT, BOOK_COMMENT_COUNTS_PATH, BOOK_COMMENT_ID, BOOK_COMMENT_LIMIT,
-  BOOK_COMMENT_IMAGE_BYTES, BOOK_COMMENT_IMAGE_LIMIT, BOOK_COMMENT_IMAGE_PATH,
+  BOOK_COMMENT_IMAGE_BYTES, BOOK_COMMENT_IMAGE_LIMIT, BOOK_COMMENT_IMAGE_PATH, BOOK_COMMENT_PAGES_PATH,
+  bookCommentPageCount,
   isBookCommentImageType, isBookCommentReferencePage, parseBookCommentImage, parseBookCommentReferencePages, parseCommentBook,
-  type BookComment, type BookCommentPage, type WriteBookCommentImage,
+  type BookComment, type BookCommentPage, type BookCommentStore, type CommentBook, type WriteBookCommentImage,
 } from '../../common/protocol/book-comments/index.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
 
 const maxEncodedBytes = Math.ceil(BOOK_COMMENT_IMAGE_BYTES / 3) * 4;
 const maxInputPixels = 24_000_000;
+
+async function listReferencedPages(store: BookCommentStore, book: CommentBook): Promise<number[]> {
+  if (store.listBookCommentPages) return store.listBookCommentPages(book);
+
+  const pages = new Set<number>();
+  const first = await store.listBookComments(book, 1);
+  let result = first;
+  const last = bookCommentPageCount(first.total);
+  for (let page = 1; page <= last && result.page === page; page += 1) {
+    for (const comment of result.comments) {
+      for (const reference of comment.referencePages ?? []) pages.add(reference);
+    }
+    if (page < last) result = await store.listBookComments(book, page + 1);
+  }
+  return [...pages].sort((left, right) => left - right);
+}
 
 async function parseImages(value: unknown, creating: boolean): Promise<WriteBookCommentImage[] | null> {
   if (!Array.isArray(value) || value.length > BOOK_COMMENT_IMAGE_LIMIT) return null;
@@ -80,6 +97,21 @@ export function createBookCommentsRouter(resolver: MetadataStoreResolver): Route
         .type(image.mimeType).send(Buffer.from(image.data));
     } catch (error) {
       console.error('[book-comments/image]', error);
+      res.status(500).end();
+    }
+  });
+
+  router.get(BOOK_COMMENT_PAGES_PATH, async (req, res) => {
+    const { folder, filename, driveFileId } = req.query;
+    const book = parseCommentBook({ folder, filename, driveFileId });
+    if (!book) { res.status(400).end(); return; }
+    try {
+      const { bookComments: store } = await resolveMetadataStore(resolver, req);
+      if (!store) { res.status(501).end(); return; }
+      res.set('Cache-Control', 'private, no-store').json(await listReferencedPages(store, book));
+    } catch (error) {
+      if (sendPageRevisionError(res, error)) return;
+      console.error('[book-comments/pages]', error);
       res.status(500).end();
     }
   });

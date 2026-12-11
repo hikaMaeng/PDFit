@@ -1,0 +1,192 @@
+import { Box } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
+import { amber, blue, teal } from '@mui/material/colors';
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
+import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
+import { isOcrScanActive } from '../../../common/protocol/ocr/scan.js';
+import type { OcrScanBook } from '../../api/ocr.js';
+import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { BookCommentPages, emptyBookCommentPages } from '../../model/bookCommentPages.js';
+import { getOcrScanModel } from '../../model/ocrScanModel.js';
+import { pageStatusKeys, scanPageColor, scanPageStatuses } from '../ViewerToolbar/scanPageAppearance.js';
+import { RSC } from './resource.js';
+
+export const PAGE_SCROLLBAR_WIDTH = 8;
+// See docs/usage.md#page-scrollbar.
+const THUMB_HEIGHT = 12;
+const emptySubscribe = () => () => {};
+const zeroSnapshot = () => 0;
+
+type PageRecord = { pageIndex: number };
+type PageRun<T> = { value: T; start: number; end: number };
+
+function runs<T>(pageCount: number, valueAtPage: (page: number) => T | undefined) {
+  const result: PageRun<T>[] = [];
+  for (let page = 1; page <= pageCount; page += 1) {
+    const value = valueAtPage(page);
+    if (value === undefined) continue;
+    const previous = result.at(-1);
+    if (previous?.value === value && previous.end === page - 1) previous.end = page;
+    else result.push({ value, start: page, end: page });
+  }
+  return result;
+}
+
+function pageCenter(page: number, pageCount: number) {
+  return `${(page - 0.5) / pageCount * 100}%`;
+}
+
+function boundedCenter(page: number, pageCount: number, halfHeight: number) {
+  return `clamp(${halfHeight}px, ${pageCenter(page, pageCount)}, calc(100% - ${halfHeight}px))`;
+}
+
+function pageAtPointer({ clientY, currentTarget }: PointerEvent<HTMLDivElement>, pageCount: number) {
+  const { top, height } = currentTarget.getBoundingClientRect();
+  return Math.max(1, Math.min(pageCount, 1 + Math.floor((clientY - top) / height * pageCount)));
+}
+
+function PageLane<T extends string>({ name, segments, pageCount, color }: {
+  name: string;
+  segments: PageRun<T>[];
+  pageCount: number;
+  color: (value: T) => string;
+}) {
+  return <Box data-scrollbar-lane={name} sx={{ position: 'relative', minWidth: 0, height: '100%' }}>
+    {segments.map(({ start, end, value }) => <span key={start} data-status={value} data-first-page={start} data-last-page={end}
+      style={{ position: 'absolute', insetInline: 0, top: `${(start - 1) / pageCount * 100}%`,
+        height: `${(end - start + 1) / pageCount * 100}%`, minHeight: '1px', backgroundColor: color(value) }} />)}
+  </Box>;
+}
+
+export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPage, pageCount, pageStep, onPage,
+  bookmarks, annotations, commentBook, revision, scanBook }: {
+  viewportId: string;
+  currentPage: number;
+  pageCount: number;
+  pageStep: number;
+  onPage: (page: number) => void;
+  bookmarks: readonly PageRecord[];
+  annotations: readonly PageRecord[];
+  commentBook?: CommentBook;
+  revision?: string;
+  scanBook?: OcrScanBook;
+}) {
+  const { t, language } = usePdfitI18n();
+  const theme = useTheme();
+  const dark = theme.palette.mode === 'dark';
+  const number = useMemo(() => new Intl.NumberFormat(language, { useGrouping: false }), [language]);
+  const commentModel = useMemo(() => commentBook ? new BookCommentPages(commentBook) : emptyBookCommentPages,
+    [commentBook, revision]);
+  const commentPages = useSyncExternalStore(commentModel.subscribe, commentModel.getSnapshot, commentModel.getSnapshot);
+  const clipPages = useMemo(() => new Set(bookmarks.map(({ pageIndex }) => pageIndex + 1)), [bookmarks]);
+  const annotationPages = useMemo(() => new Set(annotations.map(({ pageIndex }) => pageIndex + 1)), [annotations]);
+
+  const scan = scanBook && getOcrScanModel(scanBook.folder, scanBook.filename, scanBook.revision);
+  useSyncExternalStore(scan?.subscribe ?? emptySubscribe, scan?.getVersion ?? zeroSnapshot, zeroSnapshot);
+  useEffect(() => scan?.watchPages(), [scan]);
+  const scanPages = scan && !scan.pagesFailed ? scan.pages : null;
+  const scanJob = scan && !scan.failed && scan.pending !== 'start' && isOcrScanActive(scan.job) ? scan.job : null;
+  const scanStatus = useMemo(() => scanPageStatuses(scanPages, scanJob), [scanPages, scanJob]);
+  const scanRuns = useMemo(() => runs(pageCount, scanStatus), [pageCount, scanStatus]);
+  const clipRuns = useMemo(() => runs(pageCount, (page) => clipPages.has(page) ? 'clip' : undefined), [pageCount, clipPages]);
+  const commentRuns = useMemo(() => runs(pageCount, (page) => commentPages.has(page) ? 'comment' : undefined), [pageCount, commentPages]);
+  const annotationRuns = useMemo(() => runs(pageCount, (page) => annotationPages.has(page) ? 'annotation' : undefined), [pageCount, annotationPages]);
+
+  const [hoverPage, setHoverPage] = useState<number | null>(null);
+  const [dragPage, setDragPage] = useState<number | null>(null);
+  const activePointer = useRef<number | null>(null);
+  const lastWanted = useRef<number | null>(null);
+  const disabled = pageCount < 2;
+  const previewPage = dragPage ?? hoverPage;
+
+  function describe(page: number) {
+    const status = scanStatus(page);
+    return [t(RSC.scrollbarPage, { page: number.format(page), total: number.format(pageCount) }),
+      clipPages.has(page) && t(RSC.clips), commentPages.has(page) && t(RSC.scrollbarComments),
+      annotationPages.has(page) && t(RSC.scrollbarAnnotations), status && t(pageStatusKeys[status])]
+      .filter(Boolean).join(' · ');
+  }
+
+  function dragTo(page: number) {
+    if (lastWanted.current === page) return;
+    lastWanted.current = page;
+    setDragPage(page);
+    if (!disabled) onPage(page);
+  }
+
+  function finish(event: PointerEvent<HTMLDivElement>) {
+    if (activePointer.current !== event.pointerId) return;
+    activePointer.current = null;
+    lastWanted.current = null;
+    setDragPage(null);
+  }
+
+  return <Box role="scrollbar" aria-label={t(RSC.scrollbar)} aria-controls={viewportId} aria-orientation="vertical"
+    aria-valuemin={1} aria-valuemax={pageCount} aria-valuenow={currentPage} aria-valuetext={describe(currentPage)}
+    aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : 0}
+    data-expanded={previewPage !== null || undefined} data-dragging={dragPage !== null || undefined}
+    onPointerEnter={(event) => { if (event.pointerType === 'mouse') setHoverPage(pageAtPointer(event, pageCount)); }}
+    onPointerLeave={() => setHoverPage(null)}
+    onPointerDown={(event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      if (event.pointerType === 'mouse' && !disabled) event.currentTarget.focus({ preventScroll: true });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      activePointer.current = event.pointerId;
+      dragTo(pageAtPointer(event, pageCount));
+    }}
+    onPointerMove={(event) => {
+      const page = pageAtPointer(event, pageCount);
+      if (event.pointerType === 'mouse') setHoverPage(page);
+      if (activePointer.current === event.pointerId) dragTo(page);
+    }}
+    onPointerUp={(event) => {
+      if (activePointer.current === event.pointerId) dragTo(pageAtPointer(event, pageCount));
+      finish(event);
+    }}
+    onPointerCancel={finish} onLostPointerCapture={finish}
+    onKeyDown={(event) => {
+      if (disabled || event.altKey || event.ctrlKey || event.metaKey) return;
+      let page: number;
+      switch (event.key) {
+        case 'ArrowDown': case 'PageDown': page = currentPage + pageStep; break;
+        case 'ArrowUp': case 'PageUp': page = currentPage - pageStep; break;
+        case 'Home': page = 1; break;
+        case 'End': page = pageCount; break;
+        default: return;
+      }
+      event.preventDefault();
+      onPage(Math.max(1, Math.min(pageCount, page)));
+    }}
+    sx={{
+      position: 'absolute', inset: '0 0 0 auto', zIndex: 6, width: `${PAGE_SCROLLBAR_WIDTH}px`, outline: 0,
+      touchAction: 'none', userSelect: 'none', cursor: disabled ? 'default' : 'pointer',
+      '@media (any-pointer: coarse)': { width: `${PAGE_SCROLLBAR_WIDTH * 3}px` },
+      '&[data-expanded], &:focus-visible': { width: `${PAGE_SCROLLBAR_WIDTH * 3}px` },
+      '&[data-dragging]': { cursor: 'grabbing' },
+      '&[data-expanded] [data-page-scrollbar-track], &:focus-visible [data-page-scrollbar-track]': { width: '100%' },
+      '&:focus-visible [data-page-scrollbar-track]': { boxShadow: `inset 0 0 0 1px ${theme.palette.primary.main}` },
+    }}>
+    <Box data-page-scrollbar-track="" aria-hidden="true" sx={{
+      position: 'absolute', top: 0, bottom: 0, right: 0, width: `${PAGE_SCROLLBAR_WIDTH}px`, pointerEvents: 'none',
+      bgcolor: alpha(theme.palette.background.paper, 0.94), overflow: 'hidden', direction: 'ltr',
+      display: 'grid', gridTemplateColumns: `repeat(3, 1fr) ${scanBook ? '2px' : '0px'}`,
+      transition: 'width 120ms ease-out', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+    }}>
+      <PageLane name="clip" segments={clipRuns} pageCount={pageCount} color={() => dark ? amber[400] : amber[800]} />
+      <PageLane name="comment" segments={commentRuns} pageCount={pageCount} color={() => dark ? teal[300] : teal[700]} />
+      <PageLane name="annotation" segments={annotationRuns} pageCount={pageCount} color={() => dark ? blue[300] : blue[700]} />
+      <PageLane name="scan" segments={scanRuns} pageCount={pageCount} color={(status) => scanPageColor(status, theme)} />
+      <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: scanBook ? '2px' : 0,
+        top: boundedCenter(currentPage, pageCount, THUMB_HEIGHT / 2), height: `${THUMB_HEIGHT}px`,
+        transform: 'translateY(-50%)', border: `1px solid ${alpha(theme.palette.text.primary, 0.82)}`,
+        borderRadius: 1, bgcolor: alpha(theme.palette.text.primary, 0.18) }} />
+    </Box>
+    {previewPage !== null && <Box aria-hidden="true" sx={{ position: 'absolute', right: 'calc(100% + 6px)',
+      top: boundedCenter(previewPage, pageCount, 24), transform: 'translateY(-50%)', maxWidth: 'min(260px, 60vw)',
+      width: 'max-content', pointerEvents: 'none', bgcolor: 'background.paper', color: 'text.primary',
+      border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 1, py: 0.5, typography: 'caption', boxShadow: 2 }}>
+      {describe(previewPage)}
+    </Box>}
+  </Box>;
+});

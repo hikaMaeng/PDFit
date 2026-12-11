@@ -62,6 +62,9 @@ export function pageRevisionMetadata(store: MetadataStore, edits: PageEditCoordi
   if (comments) overrides.bookComments = {
     ...comments,
     listBookComments: (book, page, referencePage) => read(book, () => comments.listBookComments(book, page, referencePage)),
+    ...(comments.listBookCommentPages && {
+      listBookCommentPages: (book) => read(book, () => comments.listBookCommentPages!(book)),
+    }),
     createBookComment: (book, input) => write(book, () => comments.createBookComment(book, input)),
     updateBookComment: (book, input) => write(book, () => comments.updateBookComment(book, input)),
   };

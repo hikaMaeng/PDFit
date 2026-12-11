@@ -164,6 +164,10 @@ pinned PDFGPU package, source commit, and artifact digest.
 * AI automatic tagging sends only the title derived from the filename, the fixed bookstore taxonomy, and existing tag names. Model output is untrusted and restricted to one to three shared taxonomy values. Titles, authors, proper nouns, and arbitrary title tokens must never become generated categories.
 * Folder-wide automatic tagging classifies up to three books concurrently by default. Free uses the default LLM concurrency. Successful classifications are persisted as each book finishes. It reports classifier failures without discarding successful results. Empty remote-AI configuration falls back to the deterministic shared title classifier; partially configured remote credentials fail at startup.
 
+## Page scrollbar
+
+[PageScrollbar](../src/front/components/PdfGpuViewer/PageScrollbar.tsx#L61) exposes the localized **Page scrollbar** role and points `aria-controls` to the PDF viewport. The track can grow inward while the reserved viewport space stays 8px, so a hover cannot trigger a fit recalculation. Use `data-page-scrollbar-track` and `data-scrollbar-lane` to inspect marks and geometry.
+
 ## Clip mutation IDs
 
 The viewer and clip library support LAN HTTP. Generate browser-side UUID v4 values

@@ -41,6 +41,8 @@ import { usePdfPan } from './usePdfPan.js';
 import { ViewerLayers } from './ViewerLayers.js';
 import { ReaderToolbar } from './ReaderToolbar.js';
 import { OpeningPageSurface } from './OpeningPageSurface.js';
+import { PageScrollbar, PAGE_SCROLLBAR_WIDTH } from './PageScrollbar.js';
+import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
 import { HandGestureButton } from '../../viewer/hand-gestures/HandGestureButton.js';
 import { HandGestureSession } from '../../viewer/hand-gestures/session.js';
 import type { GestureCommand } from '../../model/media-inputs/gestureBindings.js';
@@ -97,6 +99,7 @@ type Props = {
   pageOcrAction?: RenderViewerDocumentActions;
   floatingPanel?: (onPage: (page: number) => void, pageCount: number, currentPage: number) => ReactNode;
   scanBook?: import('../../api/ocr.js').OcrScanBook;
+  commentBook?: CommentBook;
   bookmarks?: BookmarkRecord[];
   onBookmarkCaptured?: (capture: PdfGpuCaptureResult) => Promise<BookmarkRecord | void>;
   onBookmarkUpdated?: (id: string, request: UpdateBookmarkRequest) => Promise<void>;
@@ -176,6 +179,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   floatingPanel,
   scanBook,
   bookmarks = NO_BOOKMARKS,
+  commentBook,
   onBookmarkCaptured,
   onBookmarkUpdated,
   onBookmarkDeleted,
@@ -186,6 +190,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
 }: Props) {
   const { t, ui } = usePdfitI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
+  const viewportId = useId();
   const [controller, setController] = useState<PdfGpuViewerController | null>(null);
   const canvasMove = useCanvasMove(documentId, controller, viewportRef, uiHidden);
   const annotation = usePdfAnnotations(documentId, url, !readOnly);
@@ -208,8 +213,15 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   // continuous scroll pans with the select tool. Non-passive so both can call preventDefault.
   const surfaceWheelRef = useNonPassiveWheel<HTMLDivElement>((event) => {
     if (openingLocked) return;
-    if (controller?.getState().scrollMode === 'page') forwardPageModeWheel(event, viewportRef.current, true);
-    else if (annotation.tool === 'select') pan.wheel(event);
+    const viewport = viewportRef.current;
+    if (controller?.getState().scrollMode === 'page') forwardPageModeWheel(event, viewport, true);
+    else if (viewport && event.target instanceof Element && event.target.closest('[role="scrollbar"]')) {
+      if (event.ctrlKey) { forwardPageModeWheel(event, viewport, true); return; }
+      if (event.shiftKey || !event.deltaY) return;
+      event.preventDefault();
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+      viewport.scrollTop += event.deltaY * scale;
+    } else if (annotation.tool === 'select') pan.wheel(event);
   });
   const canvasFrameRef = useCallback((element: HTMLDivElement | null) => {
     canvasMove.frameRef.current = element;
@@ -724,9 +736,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         {uiHidden && <HandGestureButton session={gestureSession} runCommand={runGestureCommand} floating />}
         <ViewerBackground>
           <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip' }}>
-            <PositionedCanvas position={canvasMove.model.position}>
+            <PositionedCanvas position={canvasMove.model.position} rightInset={PAGE_SCROLLBAR_WIDTH}>
               <Box data-testid="bookmark-capture-surface" sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0, position: 'relative', touchAction: clipArmed || (state.scrollMode === 'page' && (state.fitMode === 'page' || state.fitMode === 'height')) ? 'none' : 'auto', cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default' }} onTouchStart={pageSwipe.touchStart} onTouchEnd={pageSwipe.touchEnd} onTouchCancel={pageSwipe.touchCancel} onPointerDown={annotation.tool === 'bookmark' ? bookmark.pointerDown : annotation.tool === 'select' ? pan.pointerDown : undefined} onPointerMove={annotation.tool === 'bookmark' ? bookmark.pointerMove : annotation.tool === 'select' ? pan.pointerMove : undefined} onPointerUp={annotation.tool === 'bookmark' ? (event) => void bookmark.pointerUp(event) : annotation.tool === 'select' ? pan.pointerUp : undefined} onPointerCancel={annotation.tool === 'bookmark' ? bookmark.cancelCapture : annotation.tool === 'select' ? pan.pointerCancel : undefined} onClickCapture={bookmark.suppressCaptureClick}>
-                <Box ref={viewportRef} dir="ltr" role="region" aria-label="PDF viewer" data-testid="pdfgpu-scroll-area" sx={{ width: '100%', height: '100%', overflow: 'auto', scrollbarGutter: 'stable', position: 'relative', visibility: openingLocked ? 'hidden' : 'visible' }} />
+                <Box ref={viewportRef} id={viewportId} dir="ltr" role="region" aria-label="PDF viewer" data-testid="pdfgpu-scroll-area" sx={{ width: '100%', height: '100%', overflow: 'auto', scrollbarWidth: 'none', position: 'relative', visibility: openingLocked ? 'hidden' : 'visible' }} />
                 {!openingLocked && controller && viewportRef.current && <ViewerLayers controller={controller} viewport={viewportRef.current} pageText={pageText}
                   annotations={annotation.annotations} documentId={documentId} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId}
                   onSelect={annotation.setSelectedId} onCommit={annotation.commit} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onDelete={bookmark.deleteItem} />}
@@ -738,6 +750,10 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
                 colors={colorAdjustments} onZoom={setPreviewZoom} stepZoom={stepDisplayZoom} previous={previousPage} next={nextPage} />}
             </PositionedCanvas>
             {!uiHidden && canvasMove.enabled && <CanvasMoveSurface model={canvasMove.model} />}
+            {!openingLocked && controller && pageCount > 0 && <PageScrollbar viewportId={viewportId}
+              currentPage={currentPage} pageCount={pageCount} pageStep={state.scrollMode === 'page' && state.viewMode === 'spread' ? 2 : 1}
+              onPage={goToPage} bookmarks={bookmarks} annotations={annotation.annotations} commentBook={commentBook}
+              revision={pageRevisionFromUrl(url)} scanBook={scanBook} />}
           </Box>
         </ViewerBackground>
         {!uiHidden && !readOnly && <AnnotationControls tool={annotation.tool} clipPanelOpen={annotation.clipPanelOpen} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry}

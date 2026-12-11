@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
-import { purple } from '@mui/material/colors';
 import { alpha, type Theme } from '@mui/material/styles';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
 import { isOcrScanActive, type OcrScanJob } from '../../../common/protocol/ocr/scan.js';
@@ -12,6 +11,7 @@ import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButt
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { scanKeys, toolbarLabels } from './resource.js';
+import { pageStatusKeys, scanPageColor, scanPageStatuses, type ScanPageStatus } from './scanPageAppearance.js';
 
 function scanNotice(job: OcrScanJob | null, requestFailed: boolean, t: PdfitI18n['t']) {
   if (requestFailed) return t(scanKeys.requestFailed);
@@ -21,30 +21,13 @@ function scanNotice(job: OcrScanJob | null, requestFailed: boolean, t: PdfitI18n
   return null;
 }
 
-const pageStatusKeys = {
-  saved: scanKeys.saved,
-  blank: scanKeys.blank,
-  unsaved: scanKeys.unsaved,
-  queued: scanKeys.pageQueued,
-  inferring: scanKeys.pageInferring,
-} as const;
-
-const pageStatusColors = { saved: 'success', queued: 'warning', inferring: 'info' } as const;
-type PageStatus = keyof typeof pageStatusKeys;
-
-function statusStyle(status: PageStatus | undefined) {
-  const color = (theme: Theme) => {
-    if (status === 'blank') return theme.palette.mode === 'dark' ? purple[300] : purple[700];
-    if (status && status !== 'unsaved') return theme.palette[pageStatusColors[status]].main;
-    return null;
-  };
+function statusStyle(status: ScanPageStatus | undefined) {
   return {
     border: '1px solid', textAlign: 'center',
-    borderColor: (theme: Theme) => color(theme) ?? theme.palette.divider,
+    borderColor: (theme: Theme) => status ? scanPageColor(status, theme) : theme.palette.divider,
     bgcolor: (theme: Theme) => {
-      const tint = color(theme);
-      if (tint) return alpha(tint, 0.16);
-      return status === 'unsaved' ? theme.palette.action.hover : 'transparent';
+      if (!status) return 'transparent';
+      return status === 'unsaved' ? theme.palette.action.hover : alpha(scanPageColor(status, theme), 0.16);
     },
   } as const;
 }
@@ -62,20 +45,7 @@ const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, 
   onSelectPage: (page: number) => void;
 }) {
   const { t } = usePdfitI18n();
-  const queue = job?.status === 'running' ? job.scanQueue : undefined;
-  const nextPage = queue?.nextPage;
-  const queueEnd = job?.pageCount ?? 0;
-  const retries = new Set(queue?.retryPages);
-
-  function pageStatus(page: number): PageStatus | undefined {
-    const modelPhase = job?.modelPages?.[page];
-    if (modelPhase === 'running') return 'inferring';
-    const saved = pages?.get(page - 1);
-    if (saved) return saved;
-    if ((job?.status === 'running' && modelPhase === 'queued') || retries.has(page)
-      || (nextPage != null && page >= nextPage && page <= queueEnd)) return 'queued';
-    return pages ? 'unsaved' : undefined;
-  }
+  const pageStatus = scanPageStatuses(pages, job);
 
   return <Box component="ul" role="list" aria-labelledby={title} sx={{
     display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(30px, 1fr))', gap: '3px', listStyle: 'none', m: 0, p: 0,
