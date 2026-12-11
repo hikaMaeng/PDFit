@@ -293,7 +293,7 @@ export class BookBotSessionModel {
     this.setSession(result.session);
   }
 
-  async send(documentUrl: string, currentPage?: number, ideaRequest?: string) {
+  async send(documentUrl: string, currentPage: number | undefined, language: string, ideaRequest?: string) {
     const idea = ideaRequest !== undefined;
     if (idea ? (!currentPage || this.phase !== 'ready' || this.readingImages) : !this.canSend) return;
     const question = ideaRequest ?? this.draft.trim();
@@ -302,7 +302,7 @@ export class BookBotSessionModel {
       (!idea || (attempt.input.currentPage === currentPage && attempt.input.question === question));
     const input: BookBotQuestion = retry ? attempt.input : {
       question, sessionId: this.session?.id ?? null, turnId: createBrowserUuid(),
-      revision: this.session?.turns.length ?? 0, currentPage,
+      revision: this.session?.turns.length ?? 0, currentPage, language,
       ...(idea ? { idea: true } : {
         images: this.images.length ? [...this.images] : undefined,
         ...this.owner.snapshotViewer(),

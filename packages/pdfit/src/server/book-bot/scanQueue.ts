@@ -40,7 +40,8 @@ export function createBotScanQueue(options: BookBotOptions, busy: Set<string>, c
           const prompt = `${question} This is an automatic viewer notification. Report the scan result in the language of the originating reader request. Original request: ${job.question}`;
           const tools = createBookBotLibraryTools({ ...library, requestScan: undefined }, store, book, source.title, prompt, source.outline);
           const activity: BookBotToolActivity[] = [];
-          const result = await answerBookQuestion({ book, model, source, store, question: prompt, currentPage: job.page, libraryTools: tools,
+          const result = await answerBookQuestion({ book, model, source, store, question: prompt, language: job.language ?? undefined,
+            currentPage: job.page, libraryTools: tools,
             searchBook: options.searchBook, turns: session.turns.filter(t => t.id !== job.id), historySummary: session.historySummary,
             onToolActivity: event => { if (event.status !== 'running') activity.push(event); },
             request: options.request ?? fetch });
@@ -124,8 +125,8 @@ export function createBotScanQueue(options: BookBotOptions, busy: Set<string>, c
   });
   void restore();
   return {
-    async enqueue(session: string, turn: string, page: number, revision: string, question: string) {
-      const job = await jobs.enqueue(session, turn, page, revision, question);
+    async enqueue(session: string, turn: string, page: number, revision: string, question: string, language?: string) {
+      const job = await jobs.enqueue(session, turn, page, revision, question, language);
       accept(job);
       return job.id;
     },

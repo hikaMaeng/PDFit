@@ -114,6 +114,35 @@ test('ticks during an in-progress check only request one drain pass', async () =
   }
 });
 
+test('library OCR search returns live pages from several books and excludes indexed annotations', { skip: !database }, async () => {
+  await fixture(async (db, store) => {
+    const endpoint = { baseUrl: 'http://127.0.0.1/v1', headers: {}, model };
+    const client = new EmbeddingClient(async (_url, { body }) => Response.json({
+      data: JSON.parse(body).input.map((_, index) => ({ index, embedding: [1, 2, 3, 4] })),
+    }));
+    const scheduler = new TaskScheduler({ intervalMs: 60_000, concurrency: 1 });
+    const service = new EmbeddingService(store, async () => endpoint, client);
+    service.register(scheduler);
+    try {
+      await store.transaction(connection => store.activate(connection, choice, endpoint));
+      await db.query(`INSERT INTO books(folder,filename,size,modified_at) VALUES ('other','source.pdf',42,'2026-11-28T00:00:00Z')`);
+      await db.query(`INSERT INTO book_page_ocr_search(folder,filename,page_index,source_size,source_modified_at,body,embedding_body)
+        SELECT folder,filename,4,size,modified_at,'OCR in ' || folder,'OCR in ' || folder FROM books`);
+      await insertComment(db, 'Reader annotation');
+      service.wake();
+      await until(async () => (await db.query('SELECT 1 FROM embedding_work WHERE ready')).rowCount === 3, 'three indexed sources');
+      const { hits } = await service.searchLibraryOcr('a passage');
+      assert.deepEqual(hits.map(({ scope, folder, filename, page, snippet }) => ({ scope, folder, filename, page, snippet })),
+        ['fixture', 'other'].map(folder => ({ scope: 'page-ocr', folder, filename: 'source.pdf', page: 5, snippet: `OCR in ${folder}` })));
+      await db.query(`UPDATE book_page_ocr_search SET body='New text', embedding_body='New text' WHERE folder='fixture'`);
+      assert.deepEqual((await service.searchLibraryOcr('a passage')).hits.map(({ folder }) => folder), ['other']);
+    } finally {
+      await until(async () => !(await service.status()).working, 'embedding service idle');
+      await scheduler.stop();
+    }
+  });
+});
+
 test('a full queue refreshes existing slots and leaves new markers for an empty-queue period', { skip: !database }, async () => {
   await fixture(async (db, store) => {
     await store.transaction((client) => store.activate(client, choice, { baseUrl: 'http://127.0.0.1/v1', headers: {}, model }));

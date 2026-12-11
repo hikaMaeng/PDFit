@@ -22,6 +22,7 @@ export const bookBotSchema = `
     turn UUID NOT NULL, page INTEGER NOT NULL, revision TEXT NOT NULL, question TEXT NOT NULL, ok BOOLEAN,
     queued_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), UNIQUE(session, turn, page)
   );
+  ALTER TABLE book_bot_scan_jobs ADD COLUMN IF NOT EXISTS language TEXT;
   CREATE INDEX IF NOT EXISTS idx_book_bot_sessions_latest
     ON book_bot_sessions (folder, filename, created_at DESC, id DESC);
   CREATE TABLE IF NOT EXISTS book_bot_clip_descriptions (
@@ -55,11 +56,11 @@ const withinRanges = `EXISTS (
 export function createPostgresBookBot(db: Pool, metadata: MetadataStore): BookBotStore {
   return {
     scanJobs: {
-      async enqueue(session, turn, page, revision, question) {
+      async enqueue(session, turn, page, revision, question, language) {
         const { rows } = await db.query<BookBotScanJob>(`
-          WITH job AS (INSERT INTO book_bot_scan_jobs(session, turn, page, revision, question) VALUES($1,$2,$3,$4,$5)
+          WITH job AS (INSERT INTO book_bot_scan_jobs(session, turn, page, revision, question, language) VALUES($1,$2,$3,$4,$5,$6)
             ON CONFLICT(session, turn, page) DO UPDATE SET turn=EXCLUDED.turn RETURNING *)
-          SELECT job.*, s.folder, s.filename FROM job JOIN book_bot_sessions s ON s.id=job.session`, [session, turn, page, revision, question]);
+          SELECT job.*, s.folder, s.filename FROM job JOIN book_bot_sessions s ON s.id=job.session`, [session, turn, page, revision, question, language ?? null]);
         return rows[0];
       },
       async pending() {

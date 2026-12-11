@@ -546,6 +546,28 @@ test('Bot vector evidence uses the current book and skips legacy page loading', 
   assert.deepEqual(result.addedPages.map(({ page }) => page), [169]);
 });
 
+test('the Korean Bot language applies Qwen4 Han and Kana bias to each model round', async () => {
+  for (const [language, model, biased] of [['ko', 'qwen4-35b', true], ['en', 'qwen4-35b', false], ['ko', 'another-model', false]]) {
+    let calls = 0;
+    const result = await answerBookQuestion({
+      model: { baseUrl: 'http://bias.test/v1', model },
+      language, book: botBook, source: { title: 'Fixture', outline: botOutline }, question: 'Find a passage',
+      store: {}, turns: [], historySummary: null,
+      searchLibraryOcr: async () => ({ status: 'ready', hits: [] }),
+      request: async (_url, init) => {
+        const { logit_bias: bias } = readBotRequest(init);
+        if (biased) {
+          assert.equal(Object.keys(bias).length, 58_913);
+          assert.ok(Object.values(bias).every(value => value === -80));
+        } else assert.equal(bias, undefined);
+        return ++calls === 1 ? toolReply('search_library_ocr', { query: 'Find a passage' }) : streamReply('TITLE: Fixture\nDone.');
+      },
+    });
+    assert.equal(result.answer, 'Done.');
+    assert.equal(calls, 2);
+  }
+});
+
 test('an unavailable or empty vector index does not trigger an outline lookup', async () => {
   for (const status of ['unconfigured', 'indexing', 'unavailable', 'ready']) {
     let calls = 0;

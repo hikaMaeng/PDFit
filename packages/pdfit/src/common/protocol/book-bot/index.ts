@@ -77,6 +77,7 @@ export interface BookBotQuestion {
   turnId: string;
   revision: number;
   question: string;
+  language?: string;
   idea?: true;
   embeddedOutline?: BookOutlineEntry[];
   images?: BookBotImage[];
@@ -126,11 +127,12 @@ export function parseBookBotBook(value: unknown): BookBotBook | null {
 
 export function parseBookBotQuestion(value: unknown): BookBotQuestion | null {
   if (!value || typeof value !== 'object') return null;
-  const { sessionId, turnId, revision, question, idea, embeddedOutline, images, currentPage, viewer, selectedText } = value as Record<string, unknown>;
+  const { sessionId, turnId, revision, question, language, idea, embeddedOutline, images, currentPage, viewer, selectedText } = value as Record<string, unknown>;
   if (sessionId !== null && (typeof sessionId !== 'string' || !BOOK_BOT_ID.test(sessionId))) return null;
   if (typeof turnId !== 'string' || !BOOK_BOT_ID.test(turnId) || typeof revision !== 'number' ||
     !Number.isSafeInteger(revision) || revision < 0 || (sessionId === null && revision !== 0) ||
-    typeof question !== 'string' || question.length > BOOK_BOT_QUESTION_LIMIT || question.includes('\0')) return null;
+    typeof question !== 'string' || question.length > BOOK_BOT_QUESTION_LIMIT || question.includes('\0') ||
+    (language !== undefined && (typeof language !== 'string' || !/^[a-z]{2}$/.test(language)))) return null;
   const outline = embeddedOutline === undefined ? undefined : parseBookOutlineEntries(embeddedOutline);
   const attachments = images === undefined ? undefined : parseImages(images);
   const state = viewer === undefined ? undefined : parseViewer(viewer);
@@ -139,7 +141,8 @@ export function parseBookBotQuestion(value: unknown): BookBotQuestion | null {
     (selectedText !== undefined && (typeof selectedText !== 'string' || selectedText.length > 32_000 || selectedText.includes('\0'))) ||
     (currentPage !== undefined && (typeof currentPage !== 'number' || !Number.isSafeInteger(currentPage) || currentPage < 1 || currentPage > 2_147_483_647))) return null;
   return { sessionId: sessionId?.toLowerCase() ?? null, turnId: turnId.toLowerCase(), revision, question: question.trim(),
-    ...(idea === true && { idea }), embeddedOutline: outline, images: attachments, currentPage, viewer: state, selectedText };
+    ...(language !== undefined && { language }), ...(idea === true && { idea }),
+    embeddedOutline: outline, images: attachments, currentPage, viewer: state, selectedText };
 }
 
 function parseSummary(value: unknown): BookBotSessionSummary | null {

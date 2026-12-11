@@ -168,7 +168,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
     const book = parseBookBotBook(req.query);
     const input = parseBookBotQuestion(req.body);
     if (!book || book.driveFileId || !input) { res.status(400).end(); return; }
-    const { sessionId, turnId, revision, question, images, currentPage } = input;
+    const { sessionId, turnId, revision, question, language, images, currentPage } = input;
     const ideaPage = input.idea ? currentPage : undefined;
     const ocr = options.library?.ocr;
     if (ideaPage && !ocr) { res.status(422).end(); return; }
@@ -242,7 +242,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
           targetSession = session.id;
           changed(book, session.id);
         }
-        return scans.enqueue(targetSession, turnId, page, scanRevision, question);
+        return scans.enqueue(targetSession, turnId, page, scanRevision, question, language);
       } : undefined;
       const libraryTools = !input.idea && options.library ? createBookBotLibraryTools({ ...options.library, requestScan }, store, book, source.title, question,
         source.outline, pageEdits ? fileRevision : undefined, input.embeddedOutline,
@@ -252,7 +252,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       const tools: BookBotToolActivity[] = [];
       const result = await answerBookQuestion({
         model, book, source: { ...source, outline: source.outline ?? input.embeddedOutline ?? null },
-        store, question, currentPage, images: attachments, libraryTools, turns: existing?.turns ?? [], historySummary: existing?.historySummary ?? null, request,
+        store, question, language, currentPage, images: attachments, libraryTools, turns: existing?.turns ?? [], historySummary: existing?.historySummary ?? null, request,
         searchBook: options.searchBook,
         searchLibraryOcr: options.searchLibraryOcr,
         searchWeb: options.searchWeb,

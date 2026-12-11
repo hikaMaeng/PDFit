@@ -327,14 +327,20 @@ export class EmbeddingStore {
         JOIN embedding_work w ON w.profile = m.profile AND w.source = m.source AND w.revision = m.revision AND w.ready`;
       const run = (candidates: string, cap: number) => client.query<SemanticHit>(`
         WITH candidates AS MATERIALIZED (${candidates}), ranked AS (
-          SELECT s.refid AS id, s.scope, src.folder, src.filename, src.page, t.contents AS snippet,
+          SELECT source.refid AS id, source.scope, source.folder, source.filename, source.page, t.contents AS snippet,
             t.embedding <=> $3::vector AS distance,
-            row_number() OVER (PARTITION BY s.id ORDER BY t.embedding <=> $3::vector, t.id) AS occurrence
-          FROM candidates t JOIN embedding_chunks m ON m.profile = $4 AND m.id = t.id
-          JOIN embedding_sources s ON s.id = m.source AND s.revision = m.revision
-          JOIN embedding_work w ON w.profile = m.profile AND w.source = m.source AND w.revision = m.revision AND w.ready
-          JOIN LATERAL (${lookupSource}) src ON true
-          WHERE ($5::text IS NULL OR s.scope = $5) ${this.availableSource} AND EXISTS (SELECT 1 FROM embedding_control WHERE singleton AND generation = $6)
+            row_number() OVER (PARTITION BY source.id ORDER BY t.embedding <=> $3::vector, t.id) AS occurrence
+          FROM candidates t
+          JOIN LATERAL (
+            SELECT s.id, s.refid, s.scope, src.folder, src.filename, src.page
+            FROM embedding_chunks m JOIN embedding_sources s ON s.id = m.source AND s.revision = m.revision
+            JOIN embedding_work w ON w.profile = m.profile AND w.source = m.source AND w.revision = m.revision AND w.ready
+            JOIN LATERAL (${lookupSource}) src ON true
+            WHERE m.profile = $4 AND m.id = t.id AND ($5::text IS NULL OR s.scope = $5) ${this.availableSource}
+            -- Each chunk has at most one live source. Keep this lookup tied to its shortlisted ID.
+            LIMIT 1
+          ) source ON true
+          WHERE EXISTS (SELECT 1 FROM embedding_control WHERE singleton AND generation = $6)
         ) SELECT id, scope, folder, filename, page, snippet FROM ranked WHERE occurrence = 1 ORDER BY distance, scope, id LIMIT $7
       `, [JSON.stringify(query.slice(0, dimensions)), cap, JSON.stringify(query), active.profile, scope ?? null, active.generation, limit]);
       // Keep the scope and revision filter inside the ordered scan so pgvector can keep scanning past filtered rows.

@@ -75,6 +75,8 @@ test('Missing current text stops the turn before model generation', async () => 
 test('Ideas require a page and exclude ordinary input attachments and viewer commands', () => {
   const idea = { sessionId: null, turnId: '5f518248-dcb2-42c2-b863-c56088d299ee', revision: 0, question: 'Ideas', idea: true };
   assert.equal(parseBookBotQuestion({ ...idea, currentPage: 6 }).idea, true);
+  assert.equal(parseBookBotQuestion({ ...idea, currentPage: 6, language: 'ko' }).language, 'ko');
+  assert.equal(parseBookBotQuestion({ ...idea, currentPage: 6, language: ['ko'] }), null);
   assert.equal(parseBookBotQuestion(idea), null);
   assert.equal(parseBookBotQuestion({ ...idea, currentPage: 6, viewer: { page: 6 } }), null);
   assert.equal(parseBookBotQuestion({ ...idea, currentPage: 6, selectedText: 'draft selection' }), null);

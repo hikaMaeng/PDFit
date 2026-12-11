@@ -144,13 +144,13 @@ function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onP
   bookKey: string; model: BookBotSessionModel; documentUrl: string; currentPage: number;
 }) {
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { t } = usePdfitI18n();
+  const { t, language } = usePdfitI18n();
   const logRef = useRef<HTMLDivElement>(null);
   const followEnd = useRef(true);
   const turns = model.session?.turns ?? [];
   const busy = model.phase !== 'ready';
   const sending = model.phase === 'sending';
-  const send = () => void model.send(documentUrl, pageCount ? currentPage : undefined);
+  const send = () => void model.send(documentUrl, pageCount ? currentPage : undefined, language);
   const progress = model.progress;
   const progressText = progress
     ? t(progressLabels[progress.phase === 'thinking' && model.pendingParts.at(-1)?.kind === 'text' ? 'generating' : progress.phase],
@@ -199,7 +199,7 @@ function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onP
         <Tooltip title={t(BOT.IDEAS)}>
           <span><IconButton type="button" size="small" aria-label={t(BOT.IDEAS)}
             disabled={busy || model.readingImages || !pageCount || !currentPage}
-            onClick={() => void model.send(documentUrl, currentPage, t(BOT.IDEA_REQUEST, { page: currentPage }))}>
+            onClick={() => void model.send(documentUrl, currentPage, language, t(BOT.IDEA_REQUEST, { page: currentPage }))}>
             <LightbulbOutlinedIcon fontSize="small" />
           </IconButton></span>
         </Tooltip>

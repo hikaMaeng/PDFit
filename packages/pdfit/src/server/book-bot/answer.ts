@@ -8,6 +8,7 @@ import { lookupOutlineMaterial } from './outlineLookup.js';
 import { assertBookBotAnswerText, filterBookBotAnswerDeltas, hasBookBotControlText } from './answerText.js';
 import { BOOK_AGENT_RULE, bookBotSearchTools, runBookAgent, type BookBotToolFailureReporter } from './agent.js';
 import type { searchDuckDuckGo } from './webSearch.js';
+import { bookBotKoreanLogitBias } from './koreanLogitBias.js';
 import type { BookBotLibraryTools } from './libraryTools.js';
 import type { prepareBookBotImages } from './images.js';
 import type { BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
@@ -74,6 +75,7 @@ interface AnswerOptions {
   searchLibraryOcr?: BookBotLibraryOcrSearch;
   searchWeb?: typeof searchDuckDuckGo;
   question: string;
+  language?: string;
   currentPage?: number;
   images?: Awaited<ReturnType<typeof prepareBookBotImages>>;
   libraryTools?: BookBotLibraryTools;
@@ -97,7 +99,7 @@ function prompt(system: string, context: object): BotPromptMessage[] {
 
 // See docs/book-bot.md#answer-context.
 export async function answerBookQuestion({
-  model, book, source, store, searchBook, searchLibraryOcr, searchWeb, question, currentPage, images, libraryTools, turns, historySummary, idea, pageText, request, onAnswerDelta, onProgress, onToolActivity, onToolFailure, onPart,
+  model, book, source, store, searchBook, searchLibraryOcr, searchWeb, question, language, currentPage, images, libraryTools, turns, historySummary, idea, pageText, request, onAnswerDelta, onProgress, onToolActivity, onToolFailure, onPart,
 }: AnswerOptions) {
   const canEditOutline = libraryTools?.tools.some(({ function: fn }) => fn.name === 'edit_book_outline');
   // A standalone request with no field qualifier needs the reader's choice before any automatic edit.
@@ -182,6 +184,7 @@ export async function answerBookQuestion({
   }
 
   // All model rounds share the turn deadline. Queue wait and tool execution run outside it.
+  const logitBias = await bookBotKoreanLogitBias(model.model, language);
   let remainingMs = model.timeoutMs ?? AI_MODEL_REQUEST_TIMEOUT_MS;
   const runCompletion = async <T>(
     send: (endpoint: string, payload: object, options: Parameters<typeof streamAiCompletion>[2]) => Promise<T>,
@@ -191,7 +194,7 @@ export async function answerBookQuestion({
     let startedAt: number | undefined;
     try {
       return await send(chatCompletionsUrl(model.baseUrl), {
-        model: model.model, messages, temperature: 0.2, ...extra,
+        model: model.model, messages, temperature: 0.2, ...extra, ...(logitBias && { logit_bias: logitBias }),
       }, {
         headers: model.headers, request, ...callbacks,
         priority: AI_MODEL_PRIORITY.foreground, requestQueue: model.requestQueue, concurrency: model.ocrConcurrency,

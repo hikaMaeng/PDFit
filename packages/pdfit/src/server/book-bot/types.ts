@@ -29,7 +29,7 @@ export type BookBotStoredSession = Omit<BookBotSession, 'turns'> & {
 
 export interface BookBotStore {
   scanJobs?: {
-    enqueue(session: string, turn: string, page: number, revision: string, question: string): Promise<BookBotScanJob>;
+    enqueue(session: string, turn: string, page: number, revision: string, question: string, language?: string): Promise<BookBotScanJob>;
     pending(): Promise<BookBotScanJob[]>;
     completed(id: string, ok: boolean): Promise<void>;
     saveReply(session: string, id: string, reply: Partial<BookBotStoredTurn>): Promise<void>;
@@ -50,7 +50,7 @@ export interface BookBotStore {
   markEditApplied?(book: BookBotBook, sessionId: string, turnId: string): Promise<void>;
 }
 
-export type BookBotScanJob = BookBotBook & { id: string; session: string; page: number; revision: string; question: string; ok: boolean | null };
+export type BookBotScanJob = BookBotBook & { id: string; session: string; page: number; revision: string; question: string; language?: string | null; ok: boolean | null };
 
 export interface BookBotModelConfig {
   baseUrl: string;
