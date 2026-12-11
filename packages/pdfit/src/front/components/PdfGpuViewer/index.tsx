@@ -279,13 +279,19 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       for (const action of pendingDisplay.current.splice(0)) if (action.opening === opening) action.apply(controller);
     }
   }, [controller, opening]);
-  const setDisplayZoom = useCallback((zoom: number) => withDisplayController(live => live.setZoom(zoom)), [withDisplayController]);
-  const stepDisplayZoom = useCallback((direction: -1 | 1) => withDisplayController(live => {
+  const changeDisplayScale = useCallback((apply: (live: PdfGpuViewerController) => void) => withDisplayController(live => {
+    const { activePage, zoom } = live.getState();
+    apply(live);
+    // A scale change rebuilds page offsets; keep the selected page in view.
+    if (!opening?.locked && activePage !== undefined && live.getState().zoom !== zoom) live.scrollToPage(activePage - 1);
+  }), [opening, withDisplayController]);
+  const setDisplayZoom = useCallback((zoom: number) => changeDisplayScale(live => live.setZoom(zoom)), [changeDisplayScale]);
+  const stepDisplayZoom = useCallback((direction: -1 | 1) => changeDisplayScale(live => {
     if (opening?.locked && previewZoom != null && live.getState().fitMode !== 'none') live.setZoom(previewZoom * 1.1 ** direction);
     else if (direction === 1) live.zoomIn();
     else live.zoomOut();
-  }), [opening, previewZoom, withDisplayController]);
-  const fitDisplay = useCallback((mode: 'width' | 'height' | 'page') => withDisplayController(live => live.setFitMode(mode)), [withDisplayController]);
+  }), [changeDisplayScale, opening, previewZoom]);
+  const fitDisplay = useCallback((mode: 'width' | 'height' | 'page') => changeDisplayScale(live => live.setFitMode(mode)), [changeDisplayScale]);
   const latestOpeningInput = useRef({ initialPage, initialScrollTop, onPreviewConflict });
   latestOpeningInput.current = { initialPage, initialScrollTop, onPreviewConflict };
   const activePage = state.activePage;
