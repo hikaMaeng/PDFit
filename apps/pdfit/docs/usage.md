@@ -285,7 +285,7 @@ Choose **Bot** in the viewer toolbar to open a floating chat for the current boo
 
 Bot shows its current stage while it prepares context, reads sections, waits for the model, or saves the conversation. Answer text appears as it arrives. Select a page reference such as **p. 9** to jump to that PDF page while keeping the chat open. If a reply fails, send the question again using the draft left in the input.
 
-Choose **Ideas** to get a question about the page you are reading. Bot reads the linked contents section and the book's introduction when available. The question goes into the current chat and leaves your draft and attachments in the input.
+Select the **Ideas** lightbulb above **Attach images** beside the question field. Bot reads the linked contents section and the book's introduction when available, then adds a question about the current page to the chat. Your draft and attachments stay in the input.
 
 Bot opens the most recently started chat for this book. **Chat history** shows each saved title and start time. Choose an earlier row to continue that conversation or **New chat** to start another. The title comes from the first completed exchange.
 

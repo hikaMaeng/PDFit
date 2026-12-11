@@ -194,13 +194,17 @@ function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onP
       onSubmit={(event) => { event.preventDefault(); send(); }}
       sx={{ borderTop: 1, borderColor: 'divider', p: 1, pr: 3, bgcolor: 'background.paper' }}>
       {model.imageError && <Alert severity="error">{t(BOT.IMAGE_ERROR)}</Alert>}
-      <Button type="button" size="small" variant="outlined" startIcon={<LightbulbOutlinedIcon />}
-        sx={{ alignSelf: 'start' }} disabled={busy || model.readingImages || !pageCount || !currentPage}
-        onClick={() => void model.send(documentUrl, currentPage, t(BOT.IDEA_REQUEST, { page: currentPage }))}>
-        {t(BOT.IDEAS)}
-      </Button>
       <Stack direction="row" alignItems="end" gap={0.5}>
-      <BookBotAttachments model={model} disabled={busy} />
+      <Stack gap={0.25}>
+        <Tooltip title={t(BOT.IDEAS)}>
+          <span><IconButton type="button" size="small" aria-label={t(BOT.IDEAS)}
+            disabled={busy || model.readingImages || !pageCount || !currentPage}
+            onClick={() => void model.send(documentUrl, currentPage, t(BOT.IDEA_REQUEST, { page: currentPage }))}>
+            <LightbulbOutlinedIcon fontSize="small" />
+          </IconButton></span>
+        </Tooltip>
+        <BookBotAttachments model={model} disabled={busy} />
+      </Stack>
       <TextField size="small" multiline minRows={2} maxRows={4} fullWidth
         disabled={busy} label={t(BOT.QUESTION)} value={model.draft}
         inputProps={{ maxLength: BOOK_BOT_QUESTION_LIMIT, dir: 'auto' }}

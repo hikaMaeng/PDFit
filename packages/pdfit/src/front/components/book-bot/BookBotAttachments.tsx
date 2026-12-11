@@ -21,8 +21,8 @@ export function BookBotAttachments({ model, disabled }: { model: BookBotSessionM
   const close = () => setOpen(false);
   return <>
     <Tooltip title={t(BOT.IMAGES)}>
-      <span><IconButton type="button" aria-label={t(BOT.IMAGES)} aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}>
-        <Badge badgeContent={model.images.length} color="primary"><AddPhotoAlternateOutlinedIcon /></Badge>
+      <span><IconButton type="button" size="small" aria-label={t(BOT.IMAGES)} aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}>
+        <Badge badgeContent={model.images.length} color="primary"><AddPhotoAlternateOutlinedIcon fontSize="small" /></Badge>
       </IconButton></span>
     </Tooltip>
     <Dialog open={open} onClose={close} aria-labelledby={titleId} fullWidth maxWidth="xs"
