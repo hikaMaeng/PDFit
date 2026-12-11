@@ -10,9 +10,9 @@ Open the instance's loopback URL in Chrome with Browser Use. Register a separate
 
 ## Steps and expected results
 
-Run `npm run test:ocr` for the held-vision regression. Two vision calls overlap while the first DB save blocks the scan result listener. A failed save stops further dispatch for that document and releases the listener for the next admitted result.
+Run `npm run test:ocr` for the held-vision regression. Two vision calls overlap while the first DB save blocks the scan result listener. A failed save goes to the page retry queue and releases the listener for the next admitted result.
 
-In the same suite, admit 20 pages for one PDF behind a library volume guard with 12 slots. Verify that all 20 cached pages complete and share one dispatch source check. A busy volume must retain `LIBRARY_OFFLINE` in the scan log. A distinct file stamp must report `source-changed`.
+Scan 20 pages with 18 indexed pages and two new pages. Verify that indexed pages share a source check and that each new result checks the source before saving. A busy volume must log `LIBRARY_OFFLINE`, and a different file stamp must report `source-changed`.
 
 For scan diagnostics, inject upstream timeouts and check the logged queue and request phases. Capture `docker logs --timestamps <fixture-container>` during the browser scenario. Match each `[ocr] scan` record to its job ID. Verify that an HTTP 502 records `vision-response` and schedules a page retry while other pages continue. Verify that a document error still stops dispatch and drains admitted work. Check that cancellation drops queued retries.
 

@@ -35,11 +35,11 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     return next.finally(() => { if (tails.get(key) === next) tails.delete(key); });
   }
 
-  async function finish(entry: PageEditJournalEntry, current: PageEditSource) {
+  async function finish(entry: PageEditJournalEntry, current: PageEditSource, service: OcrService | undefined) {
     await invalidatePdf?.(file(entry.book));
-    await ocr()?.remapPageEdit(entry.book, entry.previous, current, entry.change);
+    await service?.remapPageEdit(entry.book, entry.previous, current, entry.change);
     await journal.complete(entry, current);
-    await ocr()?.publishPageEdit(entry.book, current).catch((error) => console.warn('[page-edit] Could not prune old OCR files:', error));
+    await service?.publishPageEdit(entry.book, current).catch((error) => console.warn('[page-edit] Could not prune old OCR files:', error));
     changed({ ...entry.book, previousRevision: entry.previous.revision, revision: current.revision, change: entry.change });
     try { await journal.cleanAssets(); }
     catch (error) { console.warn('[page-edit] Clip asset cleanup will be retried:', error); }
@@ -63,8 +63,12 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
       throw new PdfPageEditError('conflict');
     }
     const service = ocr();
-    if (service) await service.withPageEdit(() => finish(entry, current));
-    else await finish(entry, current);
+    if (service) {
+      await service.withPageEdit(async () => {
+        service.scan?.invalidate(book.folder, book.filename);
+        await finish(entry, current, service);
+      });
+    } else await finish(entry, current, undefined);
   }
 
   const describe = (book: PageEditBook) => serial(book, async () => {
@@ -106,14 +110,16 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
         await recover(book);
         await invalidatePdf?.(file(book));
         return replaceLocalPdf(volume, file(book), revision, bytes, async (original, staged, publish) => {
+          const service = ocr();
           const commit = async () => {
             const entry = { book, previous: sourceOf(original), change, staged, digest: digest(bytes), viewerHost };
             await journal.begin(entry);
+            // A rename can succeed before the follow-up stat fails. See docs/api.md#document-scan.
+            service?.scan?.invalidate(book.folder, book.filename);
             const current = sourceOf(await publish());
-            await finish(entry, current);
+            await finish(entry, current, service);
             return current.revision;
           };
-          const service = ocr();
           return service ? service.withPageEdit(commit) : commit();
         }, checkLocalPath);
       });

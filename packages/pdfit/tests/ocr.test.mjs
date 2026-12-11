@@ -465,13 +465,15 @@ test('indexed page OCR stays readable and editable after losing the file cache',
   }
 });
 
-test('twenty admitted scan pages share a fresh volume check and distinguish a busy volume from a changed PDF', async () => {
+test('indexed scan pages share a source check and new pages verify the source before saving', async () => {
   const { base } = await fixture();
   const sourcePath = path.join(base, 'scan.pdf');
   const pageCount = 20;
   await fs.writeFile(sourcePath, buildPdf({ labels: Array(pageCount).fill('Indexed page') }));
   const volume = createLibraryVolumeGuard({ maxInFlight: 12 });
   const events = [];
+  const indexed = new Set(Array.from({ length: pageCount - 2 }, (_, index) => index));
+  const saved = [];
   let checks = 0;
   let source = 'current';
   let service;
@@ -489,7 +491,16 @@ test('twenty admitted scan pages share a fresh volume check and distinguish a bu
     cacheRoot: path.join(base, 'ocr'),
     resolveVisionServer: async () => ({ ...visionServer, ocrConcurrency: pageCount }),
     log: (line) => { if (line.startsWith('scan ')) events.push(JSON.parse(line.slice(5))); },
-    pageSearchIndex: { listBooks: async () => [], listPages: async () => [0], save: async () => assert.fail('Page was already indexed') },
+    pageSearchIndex: {
+      listBooks: async () => [],
+      listPages: async (_folder, _filename, _stamp, pageIndex) => indexed.has(pageIndex) ? [pageIndex] : [],
+      async save(_folder, _filename, stamp, pageIndex) {
+        assert.equal(stamp, '1-1');
+        assert.ok(!indexed.has(pageIndex));
+        indexed.add(pageIndex);
+        saved.push(pageIndex);
+      },
+    },
   });
   const scan = service.scan;
   async function run() {
@@ -508,7 +519,9 @@ test('twenty admitted scan pages share a fresh volume check and distinguish a bu
     const success = await run();
     assert.equal(success.job.status, 'completed');
     assert.equal(success.job.processedPages, pageCount);
-    assert.equal(checks, 3);
+    assert.equal(checks, 5);
+    assert.deepEqual(saved.sort((left, right) => left - right), [18, 19]);
+    assert.deepEqual(events.filter(({ phase, event }) => phase === 'verify-source' && event === 'page.phase').map(({ page }) => page).sort(), [19, 20]);
 
     source = 'busy';
     const busy = await run();
@@ -516,8 +529,11 @@ test('twenty admitted scan pages share a fresh volume check and distinguish a bu
     assert.equal(busy.failure.errorCode, 'LIBRARY_OFFLINE');
 
     source = 'changed';
+    indexed.clear();
     const changed = await run();
     assert.equal(changed.job.failure, 'source-changed');
+    assert.equal(changed.failure.phase, 'verify-source');
+    assert.deepEqual(saved, [18, 19]);
   } finally {
     await fs.rm(base, { recursive: true, force: true });
   }

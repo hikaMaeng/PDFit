@@ -547,7 +547,6 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       }
     },
     async publishPageEdit(book, current) {
-      scan?.invalidate(book.folder, book.filename);
       await clearOldPageCaches({ ...book, sourcePath: '', cacheStamp: current.cacheStamp, stamp: '' });
     },
     definition,

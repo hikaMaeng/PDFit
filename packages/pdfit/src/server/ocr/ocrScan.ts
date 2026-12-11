@@ -181,7 +181,7 @@ export function createOcrScan(options: ScanOptions) {
   async function runPage(state: ScanState, document: OcrDocument, { page, attempt }: PageAttempt) {
     const { job } = state;
     const started = performance.now();
-    let phase = 'source-check';
+    let phase = 'index-lookup';
     let phaseStarted = started;
     let outcome = 'skipped-after-stop';
     const trace: OcrScanTrace = (next, details) => {
@@ -194,12 +194,16 @@ export function createOcrScan(options: ScanOptions) {
       phaseStarted = now;
     };
     try {
-      await checkSource(state, document);
-      if (job.status !== 'running') return;
-      trace('index-lookup');
       const indexed = await options.listIndexedPages(document, page - 1);
       if (job.status !== 'running') return;
-      if (!indexed.length) await options.recognizePage(document, page - 1, trace, state.pageWork.signal);
+      if (indexed.length) {
+        trace('source-check');
+        await checkSource(state, document);
+        if (job.status !== 'running') return;
+      } else {
+        // New OCR results check the source under the write queue. See docs/api.md#document-scan.
+        await options.recognizePage(document, page - 1, trace, state.pageWork.signal);
+      }
       job.processedPages += 1;
       outcome = indexed.length ? 'already-indexed' : 'processed';
     } catch (error) {
@@ -241,7 +245,7 @@ export function createOcrScan(options: ScanOptions) {
         scheduleNext(state);
         job.activePages.push(work.page);
         active += 1;
-        log('page.dispatched', state, { page: work.page, attempt: work.attempt, phase: 'source-check', active, concurrency });
+        log('page.dispatched', state, { page: work.page, attempt: work.attempt, phase: 'index-lookup', active, concurrency });
         void runPage(state, state.document!, work);
       }
     } finally {
