@@ -17,8 +17,8 @@ export type ComicAiJob = {
 
 const maxJson = 16 * 1024 * 1024;
 const maxPng = 8 * 1024 * 1024;
-// A 2× page can contain about 17 MiB of uncompressed RGBA pixels.
-const maxPagePng = 24 * 1024 * 1024;
+// A 1760×2480 page contains about 13 MiB of uncompressed RGB pixels.
+const maxPagePng = 16 * 1024 * 1024;
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 
 export class ComicAiHttpFailure extends ComicFailure {
