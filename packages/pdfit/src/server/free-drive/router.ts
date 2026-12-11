@@ -237,7 +237,7 @@ export async function createPdfitFreeDriveRouter(
     });
     const listing: DriveFolderPage | undefined = exists ? await store.folderPage(owner, mountId, folderId) : undefined;
     if (!listing) throw new DriveRouteError(404);
-    res.json(listing);
+    res.json({ ...listing, catalogChanged: true } satisfies DriveFolderPage);
   });
   router.get(freeDriveMountedFolders.path, mountedFolders);
   router.post(freeDriveMountedFolders.path, mountedFolders);

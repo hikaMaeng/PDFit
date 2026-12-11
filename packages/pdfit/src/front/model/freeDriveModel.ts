@@ -50,6 +50,11 @@ class DriveLibraryModel {
     return this.loading;
   }
 
+  async reload() {
+    await this.loading;
+    return this.load();
+  }
+
   initialize() {
     if (this.started) return;
     this.started = true;
@@ -96,7 +101,7 @@ class DriveLibraryModel {
     this.clearPairing();
     void this.action(async () => {
       if (id) await request('/pairings/' + id, { method: 'DELETE' });
-      await this.load();
+      await this.reload();
     });
   }
 
@@ -120,7 +125,7 @@ class DriveLibraryModel {
         return;
       }
       this.clearPairing();
-      await this.load();
+      await this.reload();
     } catch (error) {
       if (id !== this.pairingId) return;
       // A brief loss of connectivity must not discard an approved pairing.
@@ -138,7 +143,7 @@ class DriveLibraryModel {
       await request('/mounts', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountId, folder }),
       });
-      await this.load();
+      await this.reload();
       complete?.();
     });
   }
@@ -147,7 +152,7 @@ class DriveLibraryModel {
     return this.action(async () => {
       await request('/' + kind + '/' + id, { method: 'DELETE' });
       clearFolderModels(kind, id);
-      await this.load();
+      await this.reload();
     });
   }
 }
@@ -171,10 +176,13 @@ class DriveFolderModel {
       const page = parseDriveFolderPage(await (await request(url.pathname + url.search, { method })).json());
       if (append && this.page) page.entries.unshift(...this.page.entries);
       this.page = page;
-      if (method === freeDriveMountedFolders.syncMethod) void freeDriveLibrary.load();
+      if (page.catalogChanged) void freeDriveLibrary.reload();
     } catch (error) {
       this.error = typeof error === 'number' ? error : 503;
-      if (this.error === 404) this.page = null;
+      if (this.error === 404) {
+        this.page = null;
+        if (this.path.startsWith('/mounts/')) void freeDriveLibrary.reload();
+      }
     } finally {
       this.loading = false;
       this.events.changed();

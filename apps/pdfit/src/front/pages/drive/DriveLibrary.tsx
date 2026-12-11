@@ -1,12 +1,15 @@
 
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, List,
   ListItem, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AddToDriveIcon from '@mui/icons-material/AddToDrive';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloudOutlinedIcon from '@mui/icons-material/CloudOutlined';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
 import type { DriveAccount } from '@pdfit/pdfit/common/protocol/free-drive';
@@ -50,21 +53,67 @@ export function DriveSidebarAction({ onNavigate }: { onNavigate: () => void }) {
 
 export function DriveSidebarFolders({ onNavigate }: { onNavigate: () => void }) {
   const { state } = useLibrary();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   if (!state?.mounts.length) return null;
-  return <List dense disablePadding>
-    {state.mounts.map((mount) => (
-      <ListItem key={mount.id} disablePadding>
-        <ListItemButton component={Link} to={folderPath(mount.id)} onClick={onNavigate}
-          selected={pathname === folderPath(mount.id)} aria-current={pathname === folderPath(mount.id) ? 'page' : undefined}
-          sx={{ borderRadius: 1, mx: 1, py: 0.5 }}>
-          <ListItemIcon sx={{ minWidth: 24 }}><CloudOutlinedIcon sx={{ fontSize: 16 }} /></ListItemIcon>
-          <ListItemText primary={mount.name} secondary={state.accounts.find((account) => account.id === mount.accountId)?.email}
-            primaryTypographyProps={{ noWrap: true, variant: 'body2' }} secondaryTypographyProps={{ noWrap: true, variant: 'caption' }} />
-        </ListItemButton>
-      </ListItem>
-    ))}
+  const folderId = new URLSearchParams(search).get('folder');
+  return <List dense disablePadding data-testid="lnb-drive-folders" sx={{ mx: 1 }}>
+    {state.mounts.map((mount) => {
+      const href = folderPath(mount.id);
+      const activeRoute = pathname === href ? pathname + search : undefined;
+      const selected = activeRoute ? folderId : null;
+      return <DriveSidebarRow key={mount.id} name={mount.name} href={href}
+        account={state.accounts.find((account) => account.id === mount.accountId)?.email}
+        current={Boolean(activeRoute) && (!selected || selected === mount.rootFolderId)}
+        activeRoute={activeRoute} initiallyExpanded onNavigate={onNavigate}>
+        {mount.folders.length > 0 && mount.folders.map((folder) => (
+          <DriveSidebarRow key={folder.id} name={folder.name} href={folderPath(mount.id, folder.id)}
+            current={selected === folder.id}
+            activeRoute={selected && (selected === folder.id || folder.children.some((child) => child.id === selected)) ? activeRoute : undefined}
+            onNavigate={onNavigate}>
+            {folder.children.length > 0 && folder.children.map((child) => (
+              <DriveSidebarRow key={child.id} name={child.name} href={folderPath(mount.id, child.id)}
+                current={selected === child.id} onNavigate={onNavigate} />
+            ))}
+          </DriveSidebarRow>
+        ))}
+      </DriveSidebarRow>;
+    })}
   </List>;
+}
+
+// The sidebar stops at two subfolder levels. See apps/pdfit/docs/usage.md#google-drive-folders.
+function DriveSidebarRow({ name, href, account, current, activeRoute, initiallyExpanded = false, onNavigate, children }: {
+  name: string;
+  href: string;
+  account?: string;
+  current: boolean;
+  activeRoute?: string;
+  initiallyExpanded?: boolean;
+  onNavigate: () => void;
+  children?: ReactNode;
+}) {
+  const listId = useId();
+  const [expanded, setExpanded] = useState(initiallyExpanded || Boolean(activeRoute));
+  useEffect(() => { if (activeRoute) setExpanded(true); }, [activeRoute]);
+  return <ListItem disablePadding sx={{ display: 'block' }}>
+    <Box sx={{ display: 'flex', alignItems: 'center' }}>
+      {children ? <IconButton size="small" aria-label={name} aria-expanded={expanded} aria-controls={listId}
+        onClick={() => setExpanded((value) => !value)} sx={{ flexShrink: 0 }}>
+        {expanded ? <ExpandMoreIcon sx={{ fontSize: 16 }} /> : <ChevronRightIcon sx={(theme) => ({
+          fontSize: 16, transform: theme.direction === 'rtl' ? 'scaleX(-1)' : undefined,
+        })} />}
+      </IconButton> : <Box aria-hidden sx={{ width: 26, flexShrink: 0 }} />}
+      <ListItemButton component={Link} to={href} onClick={onNavigate} selected={current} aria-current={current ? 'page' : undefined}
+        sx={{ minWidth: 0, borderRadius: 1, py: 0.5, px: 1 }} title={name}>
+        <ListItemIcon sx={{ minWidth: 24 }}>
+          {initiallyExpanded ? <CloudOutlinedIcon sx={{ fontSize: 16 }} /> : <FolderOutlinedIcon sx={{ fontSize: 16 }} />}
+        </ListItemIcon>
+        <ListItemText primary={name} secondary={account}
+          primaryTypographyProps={{ noWrap: true, variant: 'body2' }} secondaryTypographyProps={{ noWrap: true, variant: 'caption' }} />
+      </ListItemButton>
+    </Box>
+    {children && <List id={listId} hidden={!expanded} dense disablePadding sx={{ paddingInlineStart: 2 }}>{children}</List>}
+  </ListItem>;
 }
 
 function DriveFolderPicker({ accountId }: { accountId: string }) {

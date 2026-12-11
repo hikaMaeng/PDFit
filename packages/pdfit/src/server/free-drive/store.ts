@@ -142,7 +142,23 @@ export function createFreeDriveStore(pool: Pool) {
     async state(owner: string) {
       const [accounts, mounts] = await Promise.all([
         pool.query<DriveAccount>('SELECT id,email FROM free_drive_accounts WHERE owner=$1 ORDER BY email,id', [owner]),
-        pool.query<DriveMount>('SELECT id,account_id AS "accountId",name FROM free_drive_mounts WHERE owner=$1 ORDER BY name,id', [owner]),
+        pool.query<DriveMount>(`
+          SELECT mount.id,mount.account_id AS "accountId",mount.name,mount.folder_id AS "rootFolderId",
+            COALESCE((
+              SELECT jsonb_agg(jsonb_build_object(
+                'id',child.id,'name',child.name,'children',COALESCE((
+                  SELECT jsonb_agg(jsonb_build_object('id',grandchild.id,'name',grandchild.name)
+                    ORDER BY normalize(grandchild.name) COLLATE "C",grandchild.id)
+                  FROM free_drive_entries grandchild
+                  WHERE grandchild.owner=child.owner AND grandchild.mount_id=child.mount_id
+                    AND grandchild.parent_id=child.id AND grandchild.kind='folder'
+                ),'[]'::jsonb)
+              ) ORDER BY normalize(child.name) COLLATE "C",child.id)
+              FROM free_drive_entries child
+              WHERE child.owner=mount.owner AND child.mount_id=mount.id
+                AND child.parent_id=mount.folder_id AND child.kind='folder'
+            ),'[]'::jsonb) AS folders
+          FROM free_drive_mounts mount WHERE mount.owner=$1 ORDER BY mount.name,mount.id`, [owner]),
       ]);
       return { accounts: accounts.rows, mounts: mounts.rows };
     },

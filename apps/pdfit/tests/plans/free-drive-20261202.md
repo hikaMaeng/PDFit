@@ -10,6 +10,8 @@ Created 2026-12-02.
 - Check that first registration and first open of an existing mount index all
   pages. Reopen indexed folders, including an empty folder, without Google or
   OAuth bridge calls.
+- Check that the sidebar lists folders up to two levels under each registered
+  folder, including empty folders, and opens the selected folder.
 - Add a PDF to the source, verify that normal browsing still shows the saved
   list, and refresh the selected folder. Verify the next read includes the
   added PDF. Check that an incomplete response preserves the saved entries and
@@ -34,6 +36,20 @@ synthetic browser session with a legacy mount. Open **Nested** and find
 **Cover view**. From `/test/source`, select **Add new PDF to fixture Drive** and
 confirm the list still shows one file. Select **Refresh**, then check for
 **Newly added.pdf** and a count of two.
+
+### Sidebar folder depth
+
+Scope the sidebar controls to `lnb-drive-folders`. In the legacy mount, confirm
+that **Empty** and **Nested** appear after indexing. Use the **Nested** button
+to reveal the **Level two** link. Open it and check that the link is marked
+current and **Level three** appears in the main folder list. Reload the page
+and check that the sidebar opens the parent branch and still marks **Level two**
+current. Use the **Nested** button to close and reopen that branch.
+
+Open `/test/source` and select **Add folder to fixture Drive**. Check that the
+sidebar still shows the saved folders. Use **Refresh** in **Nested**, then
+check that the **New nested folder** link appears in its sidebar branch. Capture
+the expanded sidebar and the main folder list in the Chrome evidence.
 
 Use the English **Add Drive** link, **Connect Google account** button, account
 regions named by email, and text fields labeled **Drive folder link or ID**.

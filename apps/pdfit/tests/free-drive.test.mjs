@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { startFreeDriveFixture } from './free-drive-fixture.mjs';
+import { parseDriveState } from '@pdfit/pdfit/common/protocol/free-drive';
 
 const database = process.env.FREE_DRIVE_TEST_DATABASE_URL;
 
@@ -36,7 +37,9 @@ test('Free mounts several folders and accounts with browser isolation and ranged
   assert.equal((await attach(first.id, 'one')).status, 204);
   const second = await connect(1);
   assert.equal((await attach(second.id, 'other')).status, 204);
-  const state = await (await call('')).json();
+  fixture.providerCalls.length = 0;
+  const state = parseDriveState(await (await call('')).json());
+  assert.deepEqual(fixture.providerCalls, [], 'sidebar reads only the saved catalog');
   assert.equal(state.accounts.length, 2);
   assert.equal(state.mounts.length, 3);
   assert.equal(state.mounts.filter((mount) => mount.name === 'Shared name').length, 2);
@@ -46,6 +49,12 @@ test('Free mounts several folders and accounts with browser isolation and ranged
 
   assert.equal((await connect(0)).id, first.id, 'reconnecting keeps mounts');
   const mount = state.mounts.find(({ accountId, name }) => accountId === first.id && name === 'Shared name');
+  assert.equal(mount.rootFolderId, 'one');
+  assert.deepEqual(mount.folders, [
+    { id: 'empty', name: 'Empty', children: [] },
+    { id: 'deep', name: 'Nested', children: [{ id: 'level2', name: 'Level two' }] },
+  ]);
+  assert.deepEqual(state.mounts.find(({ accountId }) => accountId === second.id).folders, []);
   const prefix = '/mounts/' + mount.id;
   assert.equal((await call(prefix + '/folders', {}, '')).status, 404);
   const nested = prefix + '/folders?folder=deep';
@@ -53,18 +62,24 @@ test('Free mounts several folders and accounts with browser isolation and ranged
   const names = async (path, options) => (await (await call(path, options)).json()).entries.map(({ name }) => name);
   fixture.providerCalls.length = 0;
   assert.deepEqual(await names(prefix + '/folders'), ['Empty', 'Nested']);
-  assert.deepEqual(await names(nested), ['Example.pdf']);
+  assert.deepEqual(await names(nested), ['Level two', 'Example.pdf']);
+  assert.deepEqual(await names(prefix + '/folders?folder=level2'), ['Level three']);
   fixture.addNestedPdf();
-  assert.deepEqual(await names(nested), ['Example.pdf']);
+  fixture.addNestedFolder();
+  assert.deepEqual(await names(nested), ['Level two', 'Example.pdf']);
   assert.deepEqual(fixture.providerCalls, [], 'indexed navigation does not use Google or the bridge');
 
   fixture.setIncompleteFolder('deep');
   assert.equal((await call(nested, { method: 'POST' })).status, 502);
-  assert.deepEqual(await names(nested), ['Example.pdf'], 'an incomplete sync preserves the previous snapshot');
+  assert.deepEqual(await names(nested), ['Level two', 'Example.pdf'], 'an incomplete sync preserves the previous snapshot');
   fixture.setIncompleteFolder(null);
   fixture.providerCalls.length = 0;
-  assert.deepEqual(await names(nested, { method: 'POST' }), ['Example.pdf', 'Newly added.pdf']);
-  assert.deepEqual(listings(), ['deep', 'deep'], 'manual sync paginates only the selected subtree');
+  const synced = await (await call(nested, { method: 'POST' })).json();
+  assert.equal(synced.catalogChanged, true);
+  assert.deepEqual(synced.entries.map(({ name }) => name), ['Level two', 'New nested folder', 'Example.pdf', 'Newly added.pdf']);
+  assert.deepEqual(listings(), ['deep', 'deep', 'level2', 'newNested', 'level3'], 'manual sync paginates only the selected subtree');
+  const { mounts: refreshed } = await (await call('')).json();
+  assert.deepEqual(refreshed.find(({ id }) => id === mount.id).folders[1].children.map(({ id }) => id), ['level2', 'newNested']);
 
   fixture.addFolder();
   fixture.providerCalls.length = 0;
@@ -89,12 +104,12 @@ test('Free mounts several folders and accounts with browser isolation and ranged
   fixture.movePdfOutside();
   fixture.providerCalls.length = 0;
   assert.equal((await call(prefix + '/pdf/pdfOne')).status, 404);
-  assert.deepEqual(await names(nested), ['Newly added.pdf']);
+  assert.deepEqual(await names(nested), ['Level two', 'New nested folder', 'Newly added.pdf']);
   assert.deepEqual(fixture.providerCalls, [['metadata', 'pdfOne'], ['metadata', 'two']]);
   fixture.removeOnDownload('added');
   fixture.providerCalls.length = 0;
   assert.equal((await call(prefix + '/pdf/added')).status, 404);
-  assert.deepEqual(await names(nested), []);
+  assert.deepEqual(await names(nested), ['Level two', 'New nested folder']);
   assert.deepEqual(listings(), [], 'an anomalous file response does not trigger a folder scan');
   assert.deepEqual(fixture.providerCalls.filter(([, target]) => target === 'added'),
     [['metadata', 'added'], ['media', 'added'], ['metadata', 'added']]);
@@ -103,10 +118,16 @@ test('Free mounts several folders and accounts with browser isolation and ranged
   const legacyMount = '/mounts/' + await fixture.seedLegacyMount(legacySecret) + '/folders';
   fixture.providerCalls.length = 0;
   const legacyCookie = 'pdfit_drive_browser=' + legacySecret;
+  assert.deepEqual((await (await call('', {}, legacyCookie)).json()).mounts[0].folders, []);
+  assert.deepEqual(fixture.providerCalls, [], 'a sidebar read does not start a legacy import');
   const firstLegacy = await Promise.all([call(legacyMount, {}, legacyCookie), call(legacyMount + '?folder=deep', {}, legacyCookie)]);
   assert.deepEqual(firstLegacy.map((response) => response.status), [200, 200]);
-  assert.deepEqual(listings(), ['one', 'one', 'deep', 'empty', 'newFolder'], 'concurrent first opens share one complete import');
+  assert.ok((await Promise.all(firstLegacy.map((response) => response.json()))).some((page) => page.catalogChanged));
+  assert.deepEqual(listings(), ['one', 'one', 'deep', 'deep', 'empty', 'newFolder', 'level2', 'newNested', 'level3'],
+    'concurrent first opens share one complete import');
   fixture.providerCalls.length = 0;
+  const { mounts: imported } = await (await call('', {}, legacyCookie)).json();
+  assert.deepEqual(imported[0].folders.map(({ id }) => id), ['empty', 'deep', 'newFolder']);
   assert.equal((await call(legacyMount + '?folder=deep', {}, legacyCookie)).status, 200);
   assert.deepEqual(fixture.providerCalls, []);
 

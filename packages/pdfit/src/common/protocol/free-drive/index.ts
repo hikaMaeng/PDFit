@@ -13,7 +13,15 @@ export interface DrivePairing { id: string; authorizationUrl: string }
 export interface DrivePairingClaim { id: string; subject: string; email: string }
 export interface DriveAccount { id: string; email: string }
 export interface DriveAccess { accessToken: string; expiresAt: number }
-export interface DriveMount { id: string; accountId: string; name: string }
+export interface DriveFolderLink { id: string; name: string }
+export interface DriveSidebarFolder extends DriveFolderLink { children: DriveFolderLink[] }
+export interface DriveMount {
+  id: string;
+  accountId: string;
+  name: string;
+  rootFolderId?: string;
+  folders: DriveSidebarFolder[];
+}
 export interface DriveLibraryState { accounts: DriveAccount[]; mounts: DriveMount[] }
 export interface DriveEntry {
   id: string;
@@ -29,6 +37,7 @@ export interface DriveFolderPage {
   parentName?: string;
   entries: DriveEntry[];
   nextPageToken: string | null;
+  catalogChanged?: boolean;
 }
 export interface DriveMountInput { accountId: string; folder: string }
 export const freeDriveMountedFolders = {
@@ -58,6 +67,11 @@ function account(value: unknown): DriveAccount {
   return { id: string(item.id, uuidPattern), email: string(item.email) };
 }
 
+function folderLink(value: unknown): DriveFolderLink {
+  const item = object(value);
+  return { id: string(item.id, driveIdPattern), name: string(item.name) };
+}
+
 export function parseDrivePairing(value: unknown): DrivePairing {
   const item = object(value);
   return { id: string(item.id, uuidPattern), authorizationUrl: string(item.authorizationUrl) };
@@ -85,7 +99,13 @@ export function parseDriveState(value: unknown): DriveLibraryState {
     accounts: array(item.accounts, account),
     mounts: array(item.mounts, (entry) => {
       const mount = object(entry);
-      return { id: string(mount.id, uuidPattern), accountId: string(mount.accountId, uuidPattern), name: string(mount.name) };
+      return {
+        id: string(mount.id, uuidPattern), accountId: string(mount.accountId, uuidPattern), name: string(mount.name),
+        rootFolderId: mount.rootFolderId === undefined ? undefined : string(mount.rootFolderId, driveIdPattern),
+        folders: mount.folders === undefined ? [] : array(mount.folders, (value) => ({
+          ...folderLink(value), children: array(object(value).children, folderLink),
+        })),
+      };
     }),
   };
 }
@@ -110,5 +130,6 @@ export function parseDriveFolderPage(value: unknown): DriveFolderPage {
       };
     }),
     nextPageToken: item.nextPageToken === null ? null : string(item.nextPageToken),
+    catalogChanged: item.catalogChanged === true,
   };
 }

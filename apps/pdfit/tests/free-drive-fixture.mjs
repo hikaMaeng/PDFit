@@ -25,6 +25,7 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   const accounts = [
     { subject: 'google-first', email: 'first@example.test', files: [folder('one', 'Shared name'), folder('two', 'Second folder'),
       folder('deep', 'Nested', 'one', 'team-drive'), folder('empty', 'Empty', 'one'),
+      folder('level2', 'Level two', 'deep'), folder('level3', 'Level three', 'level2'),
       pdf('pdfOne', 'Example.pdf', 'deep'), pdf('private', 'Outside.pdf', 'two')] },
     { subject: 'google-second', email: 'second@example.test', files: [folder('other', 'Shared name'), pdf('pdfOther', 'Different.pdf', 'other')] },
   ];
@@ -40,6 +41,9 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   }
   function addNestedPdf() {
     if (!accounts[0].files.some(({ id }) => id === 'added')) accounts[0].files.push(pdf('added', 'Newly added.pdf', 'deep'));
+  }
+  function addNestedFolder() {
+    if (!accounts[0].files.some(({ id }) => id === 'newNested')) accounts[0].files.push(folder('newNested', 'New nested folder', 'deep'));
   }
   function addFolder() {
     accounts[0].files.push(folder('newFolder', 'New folder', 'one'), pdf('newChild', 'New child.pdf', 'newFolder'));
@@ -123,20 +127,27 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   }
   const browserSecret = browser ? randomBytes(32).toString('base64url') : '';
   const browserMount = browser ? await seedLegacyMount(browserSecret) : '';
+  const browserAccount = browser ? { accountId: randomUUID(), email: 'library@example.test' } : null;
   const app = createPdfitServer({
     staticDir: fileURLToPath(new URL('../dist/', import.meta.url)),
     viewerBasePath: '/viewer', viewerIndexFile: 'viewer/index.html', commonRouters: [],
     extraRouters: [{ path: FREE_DRIVE_PATH, router }], logLabel: 'free-drive-fixture',
     configureApp(app) {
       if (browser) {
+        app.get('/api/auth/get-session', (_req, res) => res.json(browserAccount));
         app.get('/test/library', (_req, res) => {
           res.cookie('pdfit_drive_browser', browserSecret, { httpOnly: true, sameSite: 'strict', path: FREE_DRIVE_PATH });
           res.redirect('/drive/' + browserMount);
         });
         app.get('/test/source', (_req, res) => res.type('html').send(
-          '<title>Drive fixture source</title><form method="post"><button>Add new PDF to fixture Drive</button></form>'));
+          '<title>Drive fixture source</title><form method="post"><button>Add new PDF to fixture Drive</button>'
+          + '<button formaction="/test/folder">Add folder to fixture Drive</button></form>'));
         app.post('/test/source', (_req, res) => {
           addNestedPdf();
+          res.redirect(303, '/drive/' + browserMount + '?folder=deep');
+        });
+        app.post('/test/folder', (_req, res) => {
+          addNestedFolder();
           res.redirect(303, '/drive/' + browserMount + '?folder=deep');
         });
       }
@@ -149,7 +160,7 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { port: server.address().port, bytes, approve, addNestedPdf, addFolder, movePdfOutside, seedLegacyMount, providerCalls,
+  return { port: server.address().port, bytes, approve, addNestedPdf, addNestedFolder, addFolder, movePdfOutside, seedLegacyMount, providerCalls,
     setIncompleteFolder(folderId) { incompleteFolder = folderId; },
     removeOnDownload(fileId) { removedOnDownload = fileId; },
     close: async () => {
