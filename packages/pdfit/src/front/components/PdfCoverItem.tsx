@@ -110,10 +110,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
           >
             {pending ? <Typography role="status" variant="caption" sx={{ alignSelf: 'flex-start', px: .75, py: .25, border: '1px solid', borderColor: 'warning.main', borderRadius: 99, color: 'warning.light', fontWeight: 650 }}>{t('uploadPending')}</Typography> : null}
             <Box data-testid="pdf-cover-tags" sx={{ display: 'flex', flexWrap: 'wrap', gap: .5 }}>
-              {props.tags.map((tag) => <TagChip key={tag} tag={tag} color={props.tagColors[tag]} compact plain disabled={pending} onDelete={props.onTagDelete ? () => props.onTagDelete?.(props.folder, props.filename, tag) : undefined} onClick={() => {
-                if (readOnlySource?.onSelectTag) readOnlySource.onSelectTag(tag);
-                else navigate(`/tag/${encodeURIComponent(tag)}`);
-              }} />)}
+              {props.tags.map((tag) => <TagChip key={tag} tag={tag} color={props.tagColors[tag]} glyph={props.tagIcons[tag]} compact plain disabled={pending} onDelete={props.onTagDelete ? () => props.onTagDelete?.(props.folder, props.filename, tag) : undefined} onClick={() => navigate(`/tag/${encodeURIComponent(tag)}`)} />)}
               {props.onAutoTag && <BookAutoTagButton
                 onClick={() => props.onAutoTag?.(props.folder, props.filename)}
                 disabled={pending || Boolean(props.autoTagDisabled)} running={props.autoTagging} modelPhase={props.autoTagPhase} />}
@@ -153,7 +150,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
     {showComments && <Box data-testid="pdf-cover-actions" sx={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: '1fr', '& > span, & > [data-testid] > span': { display: 'flex' }, '& .MuiIconButton-root': { flex: 1, height: 36, p: 0, borderRadius: 0 } }}>
       <BookCommentButton book={book} disabled={pending} />
       <Box data-testid="pdf-cover-tag-actions" sx={{ display: 'contents' }}>
-        {canReplaceCover && <BookCoverReplaceButton folder={props.folder} filename={props.filename} />}
+        {readOnlySource?.coverButton ?? (canReplaceCover && <BookCoverReplaceButton folder={props.folder} filename={props.filename} />)}
         {props.onManageTags && <BookManageTagsButton disabled={pending} onClick={() => props.onManageTags?.(props.folder, props.filename)} />}
       </Box>
       {hasFileActions && <Box data-testid="pdf-cover-file-actions" sx={{ display: 'contents' }}>

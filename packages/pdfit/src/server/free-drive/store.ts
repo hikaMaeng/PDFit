@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { DriveAccount, DriveFolderPage, DriveMount, DrivePairingClaim } from '../../common/protocol/free-drive/index.js';
 import { DriveRouteError, type IndexedDriveEntry } from './drive.js';
-import { driveBookDetailsSchema } from './bookDetails.js';
+import { driveBookDetailsSchema, freeDriveTagNames } from './bookDetails.js';
 
 export interface Grant {
   grant_id: string;
@@ -250,7 +250,7 @@ export function createFreeDriveStore(pool: Pool) {
           COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
             'id',child.id,'name',child.name,'kind',child.kind,'size',child.size,'modifiedAt',child.modified_at,
             'details',CASE WHEN child.kind='pdf' THEN jsonb_build_object(
-              'favorite',COALESCE(details.favorite,false),'tags',COALESCE(details.tags,'{}'),
+              'favorite',COALESCE(details.favorite,false),'tags',${freeDriveTagNames('details.folder', 'details.filename')},
               'clipCount',(SELECT count(*) FROM free_drive_book_clips clip
                 WHERE clip.folder=mount.owner || ':' || mount.account_id AND clip.filename=child.id)
             ) END,

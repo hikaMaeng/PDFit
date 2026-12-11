@@ -9,6 +9,7 @@
  * covers in the library, and is replaced wholesale by `loadCoverOverrides`.
  */
 import type { BookCoverSource, LocalCoverSource } from '../../common/protocol/covers/index.js';
+import { FREE_DRIVE_COVER_OVERRIDE_SUFFIX, FREE_DRIVE_PATH, freeDriveBookPath, type FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
 
 export type { BookCoverSource };
 
@@ -25,6 +26,8 @@ interface CoverOverrideSummary { folder: string; filename: string; version: stri
 
 const key = (folder: string, filename: string) => `${folder}\u0000${filename}`;
 let versions = new Map<string, string>();
+const driveVersions = new Map<string, string>();
+export const driveCoverIdentity = ({ mountId, fileId }: FreeDriveBookReference) => ({ folder: 'drive:' + mountId, filename: fileId });
 /**
  * null until a load gives a definite answer; false only when the server has no cover
  * API (404 or a response that is not the cover list, as on the hosted runtime). A
@@ -52,7 +55,7 @@ export function coversAvailable(): boolean {
 }
 
 export function coverVersion(folder: string, filename: string): string | undefined {
-  return versions.get(key(folder, filename));
+  return versions.get(key(folder, filename)) ?? driveVersions.get(key(folder, filename));
 }
 
 /**
@@ -61,7 +64,7 @@ export function coverVersion(folder: string, filename: string): string | undefin
  * global revision re-rendered every card in the library (715 cards took seconds).
  */
 export function coverStateKey(folder: string, filename: string): string {
-  return `${available === true ? 1 : 0}|${versions.get(key(folder, filename)) ?? ''}`;
+  return `${available === true ? 1 : 0}|${coverVersion(folder, filename) ?? ''}`;
 }
 
 /** Adds the replaced-cover version to a local thumbnail URL, or returns it unchanged. */
@@ -127,39 +130,57 @@ export function coverPreviewUrl(imageUrl: string): string {
   return `/api/covers/preview?url=${encodeURIComponent(imageUrl)}`;
 }
 
-export async function applyCover(folder: string, filename: string, candidate: BookCoverCandidate): Promise<string> {
-  const response = await fetch('/api/covers', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ folder, filename, imageUrl: candidate.imageUrl, source: candidate.source, title: candidate.title, pageUrl: candidate.pageUrl }),
-  });
-  return rememberAppliedCover(folder, filename, response);
+const overridePath = (driveBook?: FreeDriveBookReference) => driveBook
+  ? FREE_DRIVE_PATH + freeDriveBookPath(driveBook.mountId, driveBook.fileId) + FREE_DRIVE_COVER_OVERRIDE_SUFFIX : '/api/covers';
+
+export async function loadDriveCover(book: FreeDriveBookReference) {
+  const target = driveCoverIdentity(book);
+  const identity = key(target.folder, target.filename);
+  const previous = driveVersions.get(identity);
+  const result = await fetch(overridePath(book), { cache: 'no-store' });
+  if (!result.ok) return;
+  const { version } = await result.json() as { version: string | null };
+  if (driveVersions.get(identity) !== previous) return;
+  if (typeof version === 'string') driveVersions.set(identity, version);
+  else driveVersions.delete(identity);
+  notify();
 }
 
-export async function applyLocalCover(folder: string, filename: string, file: File, source: LocalCoverSource, title: string): Promise<string> {
-  const params = new URLSearchParams({ folder, filename, source, title: title.slice(0, 300) });
-  const response = await fetch(`/api/covers/image?${params}`, {
+export async function applyCover(folder: string, filename: string, candidate: BookCoverCandidate, driveBook?: FreeDriveBookReference): Promise<string> {
+  const target = driveBook ? driveCoverIdentity(driveBook) : { folder, filename };
+  const response = await fetch(overridePath(driveBook), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...target, imageUrl: candidate.imageUrl, source: candidate.source, title: candidate.title, pageUrl: candidate.pageUrl }),
+  });
+  return rememberAppliedCover(target.folder, target.filename, response, Boolean(driveBook));
+}
+
+export async function applyLocalCover(folder: string, filename: string, file: File, source: LocalCoverSource, title: string, driveBook?: FreeDriveBookReference): Promise<string> {
+  const target = driveBook ? driveCoverIdentity(driveBook) : { folder, filename };
+  const params = new URLSearchParams({ ...target, source, title: title.slice(0, 300) });
+  const response = await fetch(`${overridePath(driveBook)}/image?${params}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: file,
   });
-  return rememberAppliedCover(folder, filename, response);
+  return rememberAppliedCover(target.folder, target.filename, response, Boolean(driveBook));
 }
 
-async function rememberAppliedCover(folder: string, filename: string, response: Response): Promise<string> {
+async function rememberAppliedCover(folder: string, filename: string, response: Response, drive: boolean): Promise<string> {
   if (!response.ok) throw new Error(await errorText(response));
   const record = await response.json() as CoverOverrideSummary;
-  versions = new Map(versions).set(key(folder, filename), record.version);
+  if (drive) driveVersions.set(key(folder, filename), record.version);
+  else versions.set(key(folder, filename), record.version);
   notify();
   return record.version;
 }
 
-export async function restoreCover(folder: string, filename: string): Promise<void> {
-  const response = await fetch(`/api/covers?folder=${encodeURIComponent(folder)}&filename=${encodeURIComponent(filename)}`, { method: 'DELETE' });
+export async function restoreCover(folder: string, filename: string, driveBook?: FreeDriveBookReference): Promise<void> {
+  const target = driveBook ? driveCoverIdentity(driveBook) : { folder, filename };
+  const response = await fetch(`${overridePath(driveBook)}?${new URLSearchParams(target)}`, { method: 'DELETE' });
   if (!response.ok) throw new Error(await errorText(response));
-  const next = new Map(versions);
-  next.delete(key(folder, filename));
-  versions = next;
+  (driveBook ? driveVersions : versions).delete(key(target.folder, target.filename));
   notify();
 }
 

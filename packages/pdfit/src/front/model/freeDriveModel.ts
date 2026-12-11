@@ -4,6 +4,7 @@ import {
   type DriveBookChange, type DriveEntry, type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
 import { accountScopedName } from './browserAccount.js';
+import { publishTagChange } from './tagDetailsEvents.js';
 
 const pendingKey = () => accountScopedName('pdfit.free-drive.pending');
 export const driveEntryKey = (entry: DriveEntry, mountId: string) => freeDriveBookPath(entry.mountId ?? mountId, entry.id);
@@ -23,6 +24,18 @@ async function request(path: string, init?: RequestInit) {
   const response = await fetch(FREE_DRIVE_PATH + path, { cache: 'no-store', ...init });
   if (!response.ok) throw response.status;
   return response;
+}
+
+export async function changeFreeDriveBook(mountId: string, fileId: string, change: DriveBookChange) {
+  const response = await request(freeDriveBookPath(mountId, fileId), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change),
+  });
+  const details = parseDriveBookDetails(await response.json());
+  if ('tag' in change) {
+    window.dispatchEvent(new Event('tags-changed'));
+    publishTagChange();
+  }
+  return details;
 }
 
 class DriveLibraryModel {
@@ -164,7 +177,6 @@ class DriveFolderModel {
   loading = false;
   error: number | null = null;
   readonly pendingBooks = new Set<string>();
-  bookChangeFailed = false;
 
   constructor(readonly path: string) {}
 
@@ -200,13 +212,9 @@ class DriveFolderModel {
     const path = freeDriveBookPath(mountId, fileId);
     if (this.loading || this.pendingBooks.has(path)) return false;
     this.pendingBooks.add(path);
-    this.bookChangeFailed = false;
     this.events.changed();
     try {
-      const response = await request(path, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change),
-      });
-      const details = parseDriveBookDetails(await response.json());
+      const details = await changeFreeDriveBook(mountId, fileId, change);
       if (this.page) {
         const entries = this.page.entries.map((entry) => driveEntryKey(entry, mountId) === path ? { ...entry, details } : entry);
         this.page = { ...this.page, entries: entries.filter((entry) => !(
@@ -217,7 +225,6 @@ class DriveFolderModel {
       }
       return true;
     } catch {
-      this.bookChangeFailed = true;
       return false;
     } finally {
       this.pendingBooks.delete(path);

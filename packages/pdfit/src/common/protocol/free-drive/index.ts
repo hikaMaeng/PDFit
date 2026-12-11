@@ -41,15 +41,30 @@ export function parseDriveBookCollection(value: unknown): DriveBookCollection | 
   return driveBookCollections.find((collection) => collection === value);
 }
 export interface DriveBookDetails { favorite: boolean; tags: string[]; clipCount: number }
+export interface FreeDriveBookReference {
+  mountId: string;
+  fileId: string;
+  folderId?: string;
+  favorite: boolean;
+  clipCount: number;
+}
+export const FREE_DRIVE_LIBRARY_TAGS_PATH = '/library-tags';
+export const freeDriveViewerHref = (book: FreeDriveBookReference, folder: string, filename: string, clips = false) => {
+  const query = new URLSearchParams({ name: filename, folderName: folder });
+  if (book.folderId) query.set('folder', book.folderId);
+  if (clips) query.set('clips', '1');
+  return '/viewer/drive/' + encodeURIComponent(book.mountId) + '/' + encodeURIComponent(book.fileId) + '?' + query;
+};
 export type DriveBookChange = { favorite: boolean } | { tag: string; assigned: boolean };
 export const freeDriveBookPath = (mountId: string, fileId: string) =>
   '/mounts/' + encodeURIComponent(mountId) + '/books/' + encodeURIComponent(fileId);
 export const FREE_DRIVE_BOOK_ROUTE = '/mounts/:id/books/:fileId';
+export const FREE_DRIVE_COVER_OVERRIDE_SUFFIX = '/cover-override';
 
 export function parseDriveBookChange(value: unknown): DriveBookChange {
   const item = object(value);
   if (typeof item.favorite === 'boolean') return { favorite: item.favorite };
-  const tag = typeof item.tag === 'string' ? item.tag.trim().normalize('NFC') : '';
+  const tag = typeof item.tag === 'string' ? item.tag.trim() : '';
   if (!tag || tag.length > 200 || tag.includes('\0') || typeof item.assigned !== 'boolean') throw new Error('Invalid Drive book change');
   return { tag, assigned: item.assigned };
 }

@@ -61,10 +61,16 @@ folders. Both actions leave the original Drive files intact.
 
 Drive folders share the library's list and cover layouts. PDFit renders the first
 page when its cover comes into view and stores the JPEG under the account's
-`drive-thumbnails` directory on the PDFit host. Use the star, **Manage tags**, or **Comments**
-on a card. Open the PDF and select **Clips** to save an area from a page. The
-Drive management page, under **Add Drive**, lists **Favorites**, **Tags**, and
-**My clips** across your connected folders.
+`drive-thumbnails` directory on the PDFit host. Use **Use a real book cover**
+to search for a cover, upload or paste an image, or restore the first page.
+The chosen cover is saved on the PDFit host.
+
+Use **Manage tags** on a Drive card to pick an existing library tag or create
+one. The sidebar and tag index show local and Drive books under the same
+tag. Rename, color, and icon changes apply to both. Use the star or **Comments**
+on a card, or select **Clips** in the viewer to capture part of a page.
+The Drive management page, under **Add Drive**, opens the tag index and
+lists **Favorites** and **My clips** across your connected Drive folders.
 
 PDFit saves favorites, tags, comments and clip images in PostgreSQL. The Google
 account and Drive file ID identify each book, so renaming a PDF in Drive keeps

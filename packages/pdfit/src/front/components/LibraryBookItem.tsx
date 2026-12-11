@@ -22,7 +22,8 @@ export type LibraryBookProps = BookThumbnailProps & Partial<BookClipCount> & {
     commentBook?: CommentBook;
     favorite?: { value: boolean; disabled: boolean; toggle: () => void };
     clipButton?: ReactNode;
-    onSelectTag?: (tag: string) => void;
+    coverButton?: ReactNode;
+    coverIdentity?: { folder: string; filename: string };
   };
   autoTagging?: boolean;
   autoTagPhase?: import('../../common/protocol/ai-model/index.js').AiModelProgress;
@@ -49,6 +50,7 @@ function LibraryBookSurface({ view, coverVersion, ...book }: Props) {
   }
   const Item = view === 'list' ? PdfListItem : PdfCoverItem;
   return <Item {...book} url={url} thumbnailUrl={thumbnailUrl}
+    coverIdentity={book.readOnlySource?.coverIdentity}
     serverCover={serverCover || Boolean(book.readOnlySource?.thumbnailUrl)}
     previewDisabled={Boolean(book.readOnlySource && !thumbnailUrl)} />;
 }

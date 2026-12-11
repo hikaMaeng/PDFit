@@ -25,6 +25,7 @@ import { favoritesApi } from '../api/favorites';
 import { favoritesModel } from '../model/favoritesModel';
 import { FAVORITE_COLOR } from '../components/FavoriteToggle';
 import LibraryBookItem from '../components/LibraryBookItem.js';
+import FreeDriveBookItem from '../components/FreeDriveBookItem.js';
 import LibraryBookCollection, { libraryRowKeys } from '../components/LibraryBookCollection.js';
 import PdfListHeader from '../components/PdfListHeader';
 import LibraryFixedControls from '../components/LibraryFixedControls';
@@ -39,7 +40,8 @@ import { useTagMutationLocks } from '../components/useTagMutationLocks';
 import { folderLibraryModel } from '../model/folderLibraryModel';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { publishTagSummaryOptimistic } from '../model/tagSummaryEvents';
-import { subscribeTagDetailsChanges, tagNameFromPath } from '../model/tagDetailsEvents.js';
+import { subscribeTagChanges, subscribeTagDetailsChanges, tagNameFromPath } from '../model/tagDetailsEvents.js';
+import { changeFreeDriveBook } from '../model/freeDriveModel.js';
 import TagNoticeSnackbar, { type TagNotice } from '../components/TagNoticeSnackbar';
 import BookMetadataDialog, { type BookMetadataTarget } from '../components/BookMetadataDialog';
 import { usePdfitFrontConfig } from '../context';
@@ -53,8 +55,8 @@ interface TagDialogState {
   currentTags: string[];
 }
 
-const bookIdentity = (book: Pick<BookRef, 'folder' | 'filename' | 'driveFileId'>) =>
-  book.driveFileId ?? `${book.folder}/${book.filename}`;
+const bookIdentity = (book: Pick<BookRef, 'folder' | 'filename' | 'driveFileId' | 'freeDrive'>) =>
+  book.freeDrive ? `drive:${book.freeDrive.mountId}/${book.freeDrive.fileId}` : book.driveFileId ?? `${book.folder}/${book.filename}`;
 
 /**
  * `untagged`이면 `/tag/:name` 대신 태그가 하나도 없는 문서를 보여 주는 "미분류" 보기이고,
@@ -168,6 +170,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
     void loadBooks();
     return () => { booksRequest.current += 1; };
   }, [loadBooks]);
+  useEffect(() => subscribeTagChanges(() => { if (tagName) void loadBooks(true); }), [loadBooks, tagName]);
 
   useEffect(() => {
     const reload = () => void loadBooks(true);
@@ -524,6 +527,15 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           <LibraryBookCollection view={libraryView} listTestId={recent ? 'recent-book-list' : undefined} resetKey={pathname} items={books}
             renderItem={(book, index) => {
               const identity = bookIdentity(book);
+              if (book.freeDrive) {
+                const drive = book.freeDrive;
+                return <FreeDriveBookItem key={keys[index]} view={libraryView} book={drive} folder={book.folder} filename={book.filename}
+                  size={book.size} modifiedAt={book.modified_at} tags={book.tags} tagColors={tagColors} tagIcons={tagIcons}
+                  change={async (value) => {
+                    await changeFreeDriveBook(drive.mountId, drive.fileId, value);
+                    await loadBooks(true);
+                  }} />;
+              }
               const autoTagging = locks.isAutoTagging(identity);
               return <LibraryBookItem key={keys[index]} view={libraryView}
                 folder={book.folder} filename={book.filename} driveFileId={book.driveFileId}

@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import type { BookmarkRecord, CreateBookmarkRequest, UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
 import { FREE_DRIVE_PATH, freeDriveBookPath, type DriveBookChange, type DriveBookCollection, type DriveBookDetails, type DriveEntry } from '../../common/protocol/free-drive/index.js';
 import { DriveRouteError } from './drive.js';
+import { distinctTagColor } from '../../shared/tagColor.js';
 
 export const driveBookDetailsSchema = `
   CREATE TABLE IF NOT EXISTS free_drive_book_details (
@@ -13,6 +14,23 @@ export const driveBookDetailsSchema = `
     PRIMARY KEY(folder,filename),
     FOREIGN KEY(owner,account_id) REFERENCES free_drive_accounts(owner,id) ON DELETE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS free_drive_book_tags (
+    folder text NOT NULL, filename text NOT NULL, tag_id bigint NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY(folder,filename,tag_id),
+    FOREIGN KEY(folder,filename) REFERENCES free_drive_book_details(folder,filename) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS free_drive_tags_by_tag ON free_drive_book_tags(tag_id,folder,filename);
+  DO $$
+  BEGIN
+    INSERT INTO schema_migrations(id) VALUES ('free-drive-shared-tags-v1') ON CONFLICT DO NOTHING;
+    IF FOUND THEN
+      INSERT INTO tags(name) SELECT DISTINCT unnest(tags) FROM free_drive_book_details ON CONFLICT(name) DO NOTHING;
+      INSERT INTO free_drive_book_tags(folder,filename,tag_id)
+        SELECT detail.folder,detail.filename,tag.id
+        FROM free_drive_book_details detail JOIN tags tag ON tag.name=ANY(detail.tags)
+        ON CONFLICT DO NOTHING;
+    END IF;
+  END $$;
   CREATE TABLE IF NOT EXISTS free_drive_book_comments (
     id uuid PRIMARY KEY, folder text NOT NULL, filename text NOT NULL,
     body text NOT NULL CHECK (length(body) <= 10000),
@@ -49,25 +67,44 @@ const record = (key: DriveBookKey, row: ClipRow): BookmarkRecord => ({
   imageUrl: FREE_DRIVE_PATH + freeDriveBookPath(key.mountId, key.filename) + '/clips/' + row.id + '/image',
 });
 
+export const freeDriveTagNames = (folder: string, filename: string) => `ARRAY(
+  SELECT tag.name FROM free_drive_book_tags assignment JOIN tags tag ON tag.id=assignment.tag_id
+  WHERE (assignment.folder,assignment.filename)=(${folder},${filename}) ORDER BY tag.name
+)`;
+
 export function createDriveBookDetails(pool: Pool) {
   return {
-    async collection(owner: string, collection: DriveBookCollection) {
+    async collection(owner: string, collection: DriveBookCollection, tag?: string) {
       const { rows } = await pool.query<DriveEntry>(`
         SELECT DISTINCT ON (detail.folder,detail.filename)
           entry.id,entry.name,entry.kind,entry.size::double precision,entry.modified_at AS "modifiedAt",
           entry.parent_id AS "parentId",COALESCE(parent.name,mount.name) AS "parentName",mount.id AS "mountId",
-          jsonb_build_object('favorite',detail.favorite,'tags',detail.tags,'clipCount',clips.total) AS details
+          jsonb_build_object('favorite',detail.favorite,'tags',assigned.names,'clipCount',clips.total) AS details
         FROM free_drive_book_details detail
         JOIN free_drive_mounts mount ON (mount.owner,mount.account_id)=(detail.owner,detail.account_id)
         JOIN free_drive_entries entry ON (entry.owner,entry.mount_id,entry.id)=(mount.owner,mount.id,detail.filename) AND entry.kind='pdf'
         LEFT JOIN free_drive_entries parent ON (parent.owner,parent.mount_id,parent.id)=(entry.owner,entry.mount_id,entry.parent_id)
         CROSS JOIN LATERAL (SELECT count(*)::int AS total FROM free_drive_book_clips clip
           WHERE (clip.folder,clip.filename)=(detail.folder,detail.filename)) clips
-        WHERE detail.owner=$1 AND CASE $2 WHEN 'favorites' THEN detail.favorite WHEN 'tags' THEN cardinality(detail.tags)>0 ELSE clips.total>0 END
-        ORDER BY detail.folder,detail.filename,mount.id`, [owner, collection]);
+        CROSS JOIN LATERAL (SELECT ${freeDriveTagNames('detail.folder', 'detail.filename')} AS names) assigned
+        WHERE detail.owner=$1
+          AND CASE $2 WHEN 'favorites' THEN detail.favorite WHEN 'tags' THEN cardinality(assigned.names)>0 ELSE clips.total>0 END
+          AND ($3::text IS NULL OR $3=ANY(assigned.names))
+        ORDER BY detail.folder,detail.filename,mount.id`, [owner, collection, tag ?? null]);
       return rows.map((row) => ({
         ...row, size: row.size ?? undefined, modifiedAt: row.modifiedAt ?? undefined, parentId: row.parentId ?? undefined,
       }));
+    },
+    async tagSummaries(owner: string) {
+      return (await pool.query<{ id: string; name: string; color: string; icon: string; bookCount: number }>(`
+        SELECT tag.id::text,tag.name,tag.color,tag.icon,count(*)::int AS "bookCount"
+        FROM free_drive_book_tags assignment JOIN tags tag ON tag.id=assignment.tag_id
+        JOIN free_drive_book_details detail USING(folder,filename)
+        WHERE detail.owner=$1 AND EXISTS(
+          SELECT 1 FROM free_drive_mounts mount JOIN free_drive_entries entry
+            ON (entry.owner,entry.mount_id)=(mount.owner,mount.id) AND entry.id=detail.filename AND entry.kind='pdf'
+          WHERE (mount.owner,mount.account_id)=(detail.owner,detail.account_id)
+        ) GROUP BY tag.id ORDER BY tag.name`, [owner])).rows;
     },
     async keys(owner: string, books: Array<{ mountId: string; fileId: string }>) {
       const { rows } = await pool.query<DriveBookKey | { folder: null }>(`
@@ -88,7 +125,7 @@ export function createDriveBookDetails(pool: Pool) {
     },
     async read(key: DriveBookKey): Promise<DriveBookDetails> {
       const { rows: [row] } = await pool.query<DriveBookDetails>(`
-        SELECT favorite,tags,(SELECT count(*)::int FROM free_drive_book_clips
+        SELECT favorite,${freeDriveTagNames('$1', '$2')} AS tags,(SELECT count(*)::int FROM free_drive_book_clips
           WHERE (folder,filename)=($1,$2)) AS "clipCount"
         FROM free_drive_book_details WHERE (folder,filename)=($1,$2)`, [key.folder, key.filename]);
       return row ?? { favorite: false, tags: [], clipCount: 0 };
@@ -97,11 +134,24 @@ export function createDriveBookDetails(pool: Pool) {
       const params = [key.folder, key.filename];
       if ('favorite' in change) {
         await pool.query('UPDATE free_drive_book_details SET favorite=$3 WHERE (folder,filename)=($1,$2)', [...params, change.favorite]);
+      } else if (change.assigned) {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const { rows } = await client.query<{ color: string }>('SELECT color FROM tags');
+          await client.query('INSERT INTO tags(name,color) VALUES($1,$2) ON CONFLICT(name) DO NOTHING',
+            [change.tag, distinctTagColor(change.tag, rows.map(({ color }) => color))]);
+          await client.query(`INSERT INTO free_drive_book_tags(folder,filename,tag_id)
+            SELECT detail.folder,detail.filename,tag.id FROM free_drive_book_details detail CROSS JOIN tags tag
+            WHERE (detail.folder,detail.filename)=($1,$2) AND tag.name=$3 ON CONFLICT DO NOTHING`, [...params, change.tag]);
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        } finally { client.release(); }
       } else {
-        await pool.query(`
-          UPDATE free_drive_book_details SET tags=CASE WHEN NOT $4 THEN array_remove(tags,$3)
-            WHEN NOT $3=ANY(tags) THEN array_append(tags,$3) ELSE tags END
-          WHERE (folder,filename)=($1,$2)`, [...params, change.tag, change.assigned]);
+        await pool.query(`DELETE FROM free_drive_book_tags assignment USING tags tag
+          WHERE assignment.tag_id=tag.id AND (assignment.folder,assignment.filename)=($1,$2) AND tag.name=$3`, [...params, change.tag]);
       }
     },
     async clips(key: DriveBookKey) {

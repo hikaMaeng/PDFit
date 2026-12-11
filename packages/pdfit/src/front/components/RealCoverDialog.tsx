@@ -1,7 +1,7 @@
 import { useRef, useState, useSyncExternalStore, type ClipboardEvent } from 'react';
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
 import { COVER_IMAGE_TYPES } from '../../common/protocol/covers/index.js';
-import { coverPreviewUrl, coverQueryFromFilename, coverVersion } from '../api/covers.js';
+import { coverPreviewUrl, coverQueryFromFilename, coverVersion, driveCoverIdentity, subscribeCovers } from '../api/covers.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import type { RealCoverDialogModel } from '../model/realCoverDialog.js';
 import { RSC } from './real-cover/resource.js';
@@ -17,7 +17,8 @@ export default function RealCoverDialog({ model, onClose }: Props) {
   const { filename, folder, searching, searched, applying, error, failedSources } = model;
   const [query, setQuery] = useState(() => coverQueryFromFilename(filename));
   const fileInput = useRef<HTMLInputElement>(null);
-  const replaced = Boolean(coverVersion(folder, filename));
+  const target = model.driveBook ? driveCoverIdentity(model.driveBook) : { folder, filename };
+  const replaced = useSyncExternalStore(subscribeCovers, () => Boolean(coverVersion(target.folder, target.filename)), () => false);
   const busy = searching || applying;
   const candidates = [...model.local, ...model.found];
 

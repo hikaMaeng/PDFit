@@ -19,6 +19,7 @@ export type BookThumbnailProps = {
   filename: string;
   url: string;
   thumbnailUrl?: string;
+  coverIdentity?: { folder: string; filename: string };
   serverCover?: boolean;
   driveFileId?: string;
   modifiedAt?: string;
@@ -33,7 +34,8 @@ export function hasLocalServerCover(book: BookThumbnailProps) {
 export default function BookThumbnail({ book, pending, compact = false }: { book: BookThumbnailProps; pending: boolean; compact?: boolean }) {
   const localServerCover = hasLocalServerCover(book);
   const { folder, filename, url, thumbnailUrl, driveFileId, modifiedAt, onCoverVisible } = book;
-  useSyncExternalStore(subscribeCovers, () => localServerCover ? coverStateKey(folder, filename) : '', () => '');
+  const coverIdentity = book.coverIdentity ?? (localServerCover ? { folder, filename } : undefined);
+  useSyncExternalStore(subscribeCovers, () => coverIdentity ? coverStateKey(coverIdentity.folder, coverIdentity.filename) : '', () => '');
   useEffect(() => { if (localServerCover) ensureCoverOverrides(); }, [localServerCover]);
   if (pending || book.previewDisabled) {
     return <Box data-testid={pending ? 'pending-cover-placeholder' : undefined} sx={compact ? COMPACT_THUMBNAIL_SX : THUMBNAIL_SX}>
@@ -41,7 +43,7 @@ export default function BookThumbnail({ book, pending, compact = false }: { book
     </Box>;
   }
   if (book.serverCover && thumbnailUrl) {
-    const source = localServerCover ? withCoverVersion(thumbnailUrl, folder, filename) : thumbnailUrl;
+    const source = coverIdentity ? withCoverVersion(thumbnailUrl, coverIdentity.folder, coverIdentity.filename) : thumbnailUrl;
     return <ServerCoverThumbnail thumbnailUrl={source} title={filename} compact={compact} />;
   }
   return <FirstPageThumbnail url={url} thumbnailUrl={thumbnailUrl} title={filename} modifiedAt={modifiedAt} driveFileId={driveFileId}

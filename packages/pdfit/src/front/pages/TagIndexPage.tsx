@@ -7,13 +7,15 @@ import ViewQuiltOutlinedIcon from '@mui/icons-material/ViewQuiltOutlined';
 import { tagsApi, type TagIndexEntry } from '../api/tags';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { openViewer, viewerUrl } from '../viewer/openViewer';
+import { freeDriveViewerHref, type FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
+import { accountScopedResourceUrl } from '../model/browserAccount.js';
 import { sameSnapshot } from '../model/sameSnapshot.js';
 
 /** 카드 안에서 보여 줄 책 제목은 파일명에서 `.pdf`를 뺀 값이다(검색 기능의 "제목"과 같은 규칙). */
 const bookTitle = (filename: string) => filename.replace(/\.pdf$/i, '');
 
 interface IndexCard extends Omit<TagIndexEntry, 'books'> {
-  books: Array<{ folder: string; filename: string; driveFileId?: string; title: string }>;
+  books: Array<{ folder: string; filename: string; driveFileId?: string; freeDrive?: FreeDriveBookReference; title: string }>;
 }
 
 /** 카드 사이 간격(px)과 한 단의 최소 너비(px). 단 수는 화면 너비로 정한다. */
@@ -275,15 +277,17 @@ const TagIndexCard = memo(function TagIndexCard({ card, columnWidth, left, top, 
     </Box>
     <Box component="ul" aria-label={card.name} sx={{ listStyle: 'none', m: 0, p: 0.5 }}>
       {card.books.map((book) => (
-        <Box component="li" key={book.driveFileId ?? `${book.folder}/${book.filename}`} sx={{ m: 0, p: 0 }}>
+        <Box component="li" key={book.freeDrive ? `${book.freeDrive.mountId}/${book.freeDrive.fileId}` : book.driveFileId ?? `${book.folder}/${book.filename}`} sx={{ m: 0, p: 0 }}>
           <Box
             component="a"
             data-testid="tag-index-book"
-            href={viewerUrl(book)}
+            href={book.freeDrive ? accountScopedResourceUrl(freeDriveViewerHref(book.freeDrive, book.folder, book.filename)) : viewerUrl(book)}
+            target={book.freeDrive ? '_blank' : undefined}
+            rel={book.freeDrive ? 'noopener' : undefined}
             title={`${book.folder} / ${book.filename}`}
             translate="no"
             onClick={(event: ReactMouseEvent<HTMLAnchorElement>) => {
-              if (event.button !== 0 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              if (book.freeDrive || event.button !== 0 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
               openViewer(book);
             }}

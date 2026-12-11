@@ -17,6 +17,7 @@ import type { BookSearchScope, ContentSearchResult, ContentSearchScope, SearchBo
 import type { EditTagFolderRequest, MoveTagFolderRequest, TagFolder } from '../common/protocol/tagFolders/index.js';
 import type { SavedTranslation, TranslationBook, TranslationLanguageChange, TranslationLanguages, TranslationPage, TranslationPageResponse } from '../common/protocol/page-translation/index.js';
 import type { BookstoreBook, BookstoreLinksResponse, BookstoreMatches } from '../common/protocol/bookstore-links/index.js';
+import type { FreeDriveBookReference } from '../common/protocol/free-drive/index.js';
 
 export type { BookmarkRecord, BookmarkRect, CreateBookmarkRequest, UpdateBookmarkRequest } from '../common/protocol/bookmarks/index.js';
 export type { Annotation, CreateAnnotationRequest, UpdateAnnotationRequest } from '../common/protocol/annotations/index.js';
@@ -39,6 +40,7 @@ export interface BookRecord extends Partial<import('../common/protocol/bookmarks
   filename: string;
   size: number;
   modified_at: string;
+  freeDrive?: FreeDriveBookReference;
 }
 
 /** 인덱스 페이지가 책을 식별하고 열기 위해 필요한 최소 정보. */
@@ -46,6 +48,7 @@ export interface TagIndexBook {
   folder: string;
   filename: string;
   driveFileId?: string;
+  freeDrive?: FreeDriveBookReference;
 }
 
 /** 태그 하나와 그 태그가 붙은 모든 책. 인덱스 페이지의 카드 한 장에 해당한다. */

@@ -84,10 +84,7 @@ export default function PdfListItem(props: LibraryBookProps) {
         sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: .5, minWidth: 0 }}>
         {tags.map((tag) => <TagChip key={tag} tag={tag} color={tagColors[tag]} glyph={tagIcons[tag] ?? DEFAULT_TAG_ICON} compact plain disabled={pending}
           onDelete={props.onTagDelete ? () => props.onTagDelete?.(folder, filename, tag) : undefined}
-          onClick={() => {
-            if (readOnlySource?.onSelectTag) readOnlySource.onSelectTag(tag);
-            else navigate(`/tag/${encodeURIComponent(tag)}`);
-          }} />)}
+          onClick={() => navigate(`/tag/${encodeURIComponent(tag)}`)} />)}
         {(props.onAutoTag || props.onManageTags) && <Box data-testid="pdf-tag-actions" sx={{ display: 'flex', alignItems: 'center', gap: .25 }}>
           {props.onAutoTag && <BookAutoTagButton disabled={pending || Boolean(props.autoTagDisabled)} running={props.autoTagging} modelPhase={props.autoTagPhase}
             onClick={() => props.onAutoTag?.(folder, filename)} />}
@@ -109,7 +106,7 @@ export default function PdfListItem(props: LibraryBookProps) {
     }}>
       {showComments && <BookCommentButton book={book} disabled={pending} />}
       {readOnlySource ? readOnlySource.clipButton : <BookClipButton book={props} disabled={pending} />}
-      {canReplaceCover && <BookCoverReplaceButton folder={folder} filename={filename} />}
+      {readOnlySource?.coverButton ?? (canReplaceCover && <BookCoverReplaceButton folder={folder} filename={filename} />)}
       {hasFileActions && <BookFileButtons book={book} disabled={pending} onMove={props.onMove} onDelete={props.onDelete} />}
     </Box>
   </Box>;

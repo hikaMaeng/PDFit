@@ -1,26 +1,22 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Alert, Box, Button, CircularProgress, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, TextField, ToggleButton, Tooltip, Typography } from '@mui/material';
-import AttachFileIcon from '@mui/icons-material/AttachFile';
+import { Box, Button, CircularProgress, MenuItem, TextField, ToggleButton, Typography } from '@mui/material';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
-import { FREE_DRIVE_PATH, freeDriveBookPath, freeDriveMountedFolders, type DriveBookCollection } from '../../common/protocol/free-drive/index.js';
+import { freeDriveMountedFolders, type DriveBookCollection } from '../../common/protocol/free-drive/index.js';
 import { compareUnicode } from '../../shared/unicodeOrder.js';
 import LibraryBookCollection from '../components/LibraryBookCollection.js';
-import LibraryBookItem from '../components/LibraryBookItem.js';
+import FreeDriveBookItem from '../components/FreeDriveBookItem.js';
 import LibraryFixedControls from '../components/LibraryFixedControls.js';
 import { LibraryFolderTitle, LibrarySubfolders, LibraryViewToggle, type LibraryView } from '../components/LibraryFolderControls.js';
 import PdfListHeader from '../components/PdfListHeader.js';
-import ManualTagInput from '../components/ManualTagInput.js';
-import TagChip from '../components/TagChip.js';
-import TagManagementDialog from '../components/TagManagementDialog.js';
+import { tagsApi, type TagSummary } from '../api/tags.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
-import { accountScopedResourceUrl } from '../model/browserAccount.js';
+import { subscribeTagChanges, subscribeTagDetailsChanges } from '../model/tagDetailsEvents.js';
 import { driveEntryKey, freeDriveFolderHref, freeDriveFolderModel } from '../model/freeDriveModel.js';
 
 const viewKey = 'pdfit.library.view';
 const noTags: string[] = [];
-const noTagDetails = {};
 
 export default function FreeDriveFolder({ mountId = '', folderId, collection, mountName, renderError }: {
   mountId?: string;
@@ -33,11 +29,16 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
     : freeDriveMountedFolders.forMount(mountId) + (folderId ? '?' + new URLSearchParams({ folder: folderId }) : '');
   const model = freeDriveFolderModel(path);
   useSyncExternalStore(model.events.subscribe, model.events.version);
+  const [tagSummary, setTagSummary] = useState<TagSummary[]>([]);
   useEffect(() => {
-    const refresh = () => { void model.load(); };
+    let active = true;
+    const readTags = () => { void tagsApi.listSummary().then((tags) => { if (active) setTagSummary(tags); }).catch(() => {}); };
+    const refresh = () => { void model.load(); readTags(); };
     refresh();
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    const stopTags = subscribeTagChanges(refresh);
+    const stopDetails = subscribeTagDetailsChanges(refresh);
+    return () => { active = false; window.removeEventListener('focus', refresh); stopTags(); stopDetails(); };
   }, [model]);
   const { page, error, loading } = model;
   const { t, ui } = usePdfitI18n();
@@ -45,8 +46,6 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
   const [search, setSearch] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [tag, setTag] = useState('');
-  const [editingFileId, setEditingFileId] = useState<string>();
-  const [tagInput, setTagInput] = useState('');
   const [view, setView] = useState<LibraryView>(() => localStorage.getItem(viewKey) === 'covers' ? 'covers' : 'list');
   const { files, subfolders } = useMemo(() => {
     const entries = [...(page?.entries ?? [])].sort((a, b) => compareUnicode(a.name, b.name));
@@ -62,11 +61,8 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
   const selectedTag = tags.includes(tag) ? tag : '';
   const visible = files.filter(({ name, details }) => terms.every((term) => name.normalize('NFC').toLocaleLowerCase().includes(term))
     && (!onlyFavorites || details?.favorite) && (!selectedTag || details?.tags.includes(selectedTag)));
-  const editingFile = files.find((file) => driveEntryKey(file, mountId) === editingFileId);
-  const editPending = loading || Boolean(editingFileId && model.pendingBooks.has(editingFileId));
-  const addTag = async (value: string) => {
-    if (editingFile && value.trim() && await model.changeBook(editingFile.mountId ?? mountId, editingFile.id, { tag: value, assigned: true })) setTagInput('');
-  };
+  const tagColors = useMemo(() => Object.fromEntries(tagSummary.map(({ name, color }) => [name, color])), [tagSummary]);
+  const tagIcons = useMemo(() => Object.fromEntries(tagSummary.map(({ name, icon }) => [name, icon])), [tagSummary]);
   const title = collection ? t(collection) : page?.name ?? mountName;
 
   return <Box aria-busy={loading} sx={{ minHeight: 'calc(100vh - 96px)' }}>
@@ -103,7 +99,6 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
       {visible.length > 0 && view === 'list' && <PdfListHeader />}
     </LibraryFixedControls>
     {error !== null && renderError(error)}
-    {model.bookChangeFailed && !editingFile && <Alert severity="error">{t('favoriteUpdateFailed', { message: '' })}</Alert>}
     {loading && !page && <Typography role="status" sx={{ p: 2 }}>{t('loading')}</Typography>}
     <LibrarySubfolders folders={subfolders} />
     {page && !visible.length && (files.length > 0 || !subfolders.length) && <Box sx={{ py: 6, textAlign: 'center' }}>
@@ -112,52 +107,11 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
     </Box>}
     <LibraryBookCollection view={view} resetKey={path} items={visible} renderItem={(file) => {
       const sourceMount = file.mountId ?? mountId;
-      const sourceFolder = file.parentId ?? folderId;
-      const sourceFolderName = file.parentName ?? title;
-      const key = driveEntryKey(file, mountId);
-      const resourcePath = encodeURIComponent(sourceMount) + '/' + encodeURIComponent(file.id);
-      const query = new URLSearchParams({ name: file.name, folderName: sourceFolderName });
-      if (sourceFolder) query.set('folder', sourceFolder);
-      const viewerHref = '/viewer/drive/' + resourcePath + '?' + query;
-      const details = file.details;
-      const thumbnailUrl = accountScopedResourceUrl(FREE_DRIVE_PATH + freeDriveBookPath(sourceMount, file.id) + '/cover?revision='
-        + encodeURIComponent(JSON.stringify([file.modifiedAt, file.size])));
-      const clipCount = details?.clipCount ?? 0;
-      return <LibraryBookItem key={key} view={view} folder={sourceFolderName} filename={file.name}
-        size={file.size} modifiedAt={file.modifiedAt} driveFileId={file.id}
-        tags={details?.tags ?? noTags} tagColors={noTagDetails} tagIcons={noTagDetails}
-        onManageTags={() => { setTagInput(''); setEditingFileId(key); }}
-        readOnlySource={{
-          url: FREE_DRIVE_PATH + '/mounts/' + encodeURIComponent(sourceMount) + '/pdf/' + encodeURIComponent(file.id),
-          viewerHref: accountScopedResourceUrl(viewerHref), thumbnailUrl,
-          commentBook: { folder: sourceMount, filename: file.name, driveFileId: file.id, freeDrive: true },
-          favorite: {
-            value: details?.favorite ?? false, disabled: loading || model.pendingBooks.has(key),
-            toggle: () => { void model.changeBook(sourceMount, file.id, { favorite: !details?.favorite }); },
-          },
-          clipButton: <Tooltip title={t('bookClipCount', { count: clipCount })}>
-            <IconButton href={accountScopedResourceUrl(viewerHref + '&clips=1')} target="_blank" rel="noopener" size="small"
-              aria-label={t('viewBookmarks')} sx={{ color: 'primary.main', pointerEvents: 'auto' }}>
-              <AttachFileIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>,
-          onSelectTag: setTag,
-        }} />;
+      return <FreeDriveBookItem key={driveEntryKey(file, mountId)} view={view} folder={file.parentName ?? title} filename={file.name}
+        size={file.size} modifiedAt={file.modifiedAt} tags={file.details?.tags ?? noTags} tagColors={tagColors} tagIcons={tagIcons}
+        book={{ mountId: sourceMount, fileId: file.id, folderId: file.parentId ?? folderId ?? undefined,
+          favorite: file.details?.favorite ?? false, clipCount: file.details?.clipCount ?? 0 }}
+        change={(input) => model.changeBook(sourceMount, file.id, input)} />;
     }} />
-    {editingFile && <TagManagementDialog open onClose={() => { if (!editPending) setEditingFileId(undefined); }}>
-      <DialogTitle>{t('manageTags')}</DialogTitle>
-      <DialogContent>
-        {model.bookChangeFailed && <Alert severity="error">{t('tag.editor.failed.alert')}</Alert>}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: .5, mb: 1 }}>
-          {editingFile.details?.tags.map((name) => <TagChip key={name} tag={name} disabled={editPending}
-            onDelete={() => void model.changeBook(editingFile.mountId ?? mountId, editingFile.id, { tag: name, assigned: false })} />)}
-        </Box>
-        <ManualTagInput tags={tags} assignedTags={editingFile.details?.tags} value={tagInput} disabled={editPending}
-          onInputChange={setTagInput} onAdd={(name) => void addTag(name)}>
-          <Button onClick={() => void addTag(tagInput)} disabled={editPending || !tagInput.trim()}>{t('addTag')}</Button>
-        </ManualTagInput>
-      </DialogContent>
-      <DialogActions><Button onClick={() => setEditingFileId(undefined)} disabled={editPending}>{t('close')}</Button></DialogActions>
-    </TagManagementDialog>}
   </Box>;
 }

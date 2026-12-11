@@ -1,11 +1,13 @@
 
 import { createHash, randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import {
-  FREE_DRIVE_BOOK_ROUTE, FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_PATH, driveIdPattern, freeDriveMountedFolders, parseDriveAccess, parseDriveBookChange, parseDriveBookCollection, parseDriveClaim, parseDriveMountInput,
+  FREE_DRIVE_BOOK_ROUTE, FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_COVER_OVERRIDE_SUFFIX, FREE_DRIVE_LIBRARY_TAGS_PATH, FREE_DRIVE_PATH, driveIdPattern, freeDriveMountedFolders, parseDriveAccess, parseDriveBookChange, parseDriveBookCollection, parseDriveClaim, parseDriveMountInput,
   parseDrivePairing, secretPattern, uuidPattern, type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
 import { parsePdfitByteRange } from '../routes/remoteFolders.js';
@@ -17,6 +19,9 @@ import { createPostgresBookComments } from '../postgres/bookComments.js';
 import { createBookCommentsRouter } from '../routes/bookComments.js';
 import { validBookmarkRequest, validBookmarkUpdate } from '../api/bookmarks/index.js';
 import { createDriveCovers, type FreeDriveCoverOptions } from './covers.js';
+import { createDriveTagLibrary, type LocalTagLibrary } from './tagLibrary.js';
+import { createCoversRouter } from '../routes/covers.js';
+import { createCoverOverrideStore } from '../covers/coverOverrideStore.js';
 
 const cookieName = 'pdfit_drive_browser';
 const ownerDigest = (cookie: string) => createHash('sha256').update(cookie).digest('base64url');
@@ -30,6 +35,7 @@ function sameEntry(previous: IndexedDriveEntry | undefined, entry: IndexedDriveE
 export async function createPdfitFreeDriveRouter(
   pool: Pool, origin: string, send = fetch, initializeSchema = true, memoryCache?: WorkspaceMemoryCache,
   coverOptions?: FreeDriveCoverOptions,
+  localTags?: LocalTagLibrary,
 ): Promise<ReturnType<typeof Router>> {
   const bridgeOrigin = new URL(origin);
   if (bridgeOrigin.protocol !== 'https:' || bridgeOrigin.origin !== origin) {
@@ -145,11 +151,16 @@ export async function createPdfitFreeDriveRouter(
     const { entry: file } = await drive.pdf(mount.folder_id, book.filename, keys);
     return { file, source: { kind: 'http', ...drive.thumbnailSource(file) } };
   });
+  const overrides = coverOptions && createCoverOverrideStore(path.join(coverOptions.root, 'overrides'));
 
   router.get('/', handler(async (_req, res, owner) => {
     const state = owner ? await store.state(owner) : { accounts: [], mounts: [] };
     if (owner) void drainRetired(owner).catch(() => undefined);
     res.json(state satisfies DriveLibraryState);
+  }));
+  if (localTags) router.use(FREE_DRIVE_LIBRARY_TAGS_PATH, createDriveTagLibrary(localTags, details, (req) => {
+    const secret = browserSecret(req);
+    return secret ? ownerDigest(secret) : null;
   }));
 
   async function bookKey(req: Request, owner: string) {
@@ -159,6 +170,25 @@ export async function createPdfitFreeDriveRouter(
     const [key] = await details.keys(owner, [{ mountId, fileId }]);
     if (!key) throw new DriveRouteError(404);
     return key;
+  }
+  if (overrides) {
+    router.get(FREE_DRIVE_BOOK_ROUTE + FREE_DRIVE_COVER_OVERRIDE_SUFFIX, handler(async (req, res, owner) => {
+      const book = await bookKey(req, owner);
+      res.json({ version: (await overrides.get(book.folder, book.filename))?.version ?? null });
+    }));
+    const coverRouter = createCoversRouter({
+      store: overrides, hasFile: async () => true,
+      async resolveTarget(req) {
+        const secret = browserSecret(req);
+        if (!secret) return null;
+        try { return await bookKey(req, ownerDigest(secret)); }
+        catch (error) { if (error instanceof DriveRouteError && error.status === 404) return null; throw error; }
+      },
+    });
+    router.use(FREE_DRIVE_BOOK_ROUTE + FREE_DRIVE_COVER_OVERRIDE_SUFFIX, (req, res, next) => {
+      if (req.method !== 'PUT' && req.method !== 'DELETE') { res.status(405).end(); return; }
+      coverRouter(req, res, next);
+    });
   }
 
   router.use('/book-comments', createBookCommentsRouter({ bookComments: createPostgresBookComments(pool, 'free-drive') },
@@ -188,6 +218,13 @@ export async function createPdfitFreeDriveRouter(
   }));
   router.get(FREE_DRIVE_BOOK_ROUTE + '/cover', handler(async (req, res, owner) => {
     const book = await bookKey(req, owner);
+    const override = await overrides?.get(book.folder, book.filename);
+    if (override) {
+      const bytes = await readFile(override.path).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      });
+      if (bytes) { res.type(override.type).set('X-Content-Type-Options', 'nosniff').send(bytes); return; }
+    }
     const file = (await store.entryPath(owner, book.mountId, book.filename)).find(({ id }) => id === book.filename);
     if (!cover || !file || file.kind !== 'pdf') throw new DriveRouteError(404);
     const result = await cover(book, file);

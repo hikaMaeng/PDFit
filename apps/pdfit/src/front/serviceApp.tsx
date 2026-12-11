@@ -1,4 +1,4 @@
-import { configurePdfitBrowserAccount, createPdfitServiceApp } from '@pdfit/pdfit/client/service';
+import { configurePdfitBrowserAccount, createPdfitServiceApp, enableFreeDriveTags } from '@pdfit/pdfit/client/service';
 import type { FreeSession } from './auth/api';
 import { settingsNavItem } from './nav/settingsNavItem';
 import { settingsRoute } from './routes/settingsRoute';
@@ -6,6 +6,7 @@ import { DriveBookCollection, DriveLibrary, DriveMountedFolder, DriveSidebarActi
 
 export function createAuthenticatedService(session: FreeSession) {
   configurePdfitBrowserAccount(session.accountId);
+  enableFreeDriveTags();
   return createPdfitServiceApp({
     appName: 'PDFit',
     appVersion: __APP_VERSION__,

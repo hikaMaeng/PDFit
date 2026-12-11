@@ -3,6 +3,7 @@ import { AI_MODEL_PROGRESS_MEDIA_TYPE, type AiModelProgress } from '../../common
 import { readAiProgressResponse } from './aiProgress.js';
 import type { TagIndexEntry, TagSummary } from '../../shared/index.js';
 import type { TagDetails, TagDetailsPatch } from '../../shared/tagDetails.js';
+import { FREE_DRIVE_LIBRARY_TAGS_PATH, FREE_DRIVE_PATH, type FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
 export type { TagIndexEntry, TagSummary } from '../../shared/index.js';
 export interface BookRef extends Partial<import('../../common/protocol/bookmarks/index.js').BookClipCount> {
   folder: string;
@@ -11,7 +12,11 @@ export interface BookRef extends Partial<import('../../common/protocol/bookmarks
   size: number;
   modified_at: string;
   tags: string[];
+  freeDrive?: FreeDriveBookReference;
 }
+
+let combinedTagPath: string | undefined;
+export function enableFreeDriveTags() { combinedTagPath = FREE_DRIVE_PATH.slice('/api'.length) + FREE_DRIVE_LIBRARY_TAGS_PATH; }
 
 export interface AutomaticTagResult {
   title: string;
@@ -38,10 +43,14 @@ async function mutate<T>(url: string, options: RequestInit, coalesceKey?: string
 
 export const tagsApi = {
   /** 전체 태그 목록 */
-  list: async () => (await listCachedTagSummaries())?.map((row) => row.name) ?? request<string[]>('/tags'),
+  list: async () => combinedTagPath
+    ? (await request<TagSummary[]>(combinedTagPath + '/summary')).map(({ name }) => name)
+    : (await listCachedTagSummaries())?.map((row) => row.name) ?? request<string[]>('/tags'),
 
   /** 태그별 소속 PDF 수 */
-  listSummary: async (): Promise<TagSummary[]> => (await listCachedTagSummaries()) ?? request<TagSummary[]>('/tags/summary'),
+  listSummary: async (): Promise<TagSummary[]> => combinedTagPath
+    ? request<TagSummary[]>(combinedTagPath + '/summary')
+    : (await listCachedTagSummaries()) ?? request<TagSummary[]>('/tags/summary'),
 
   /** 태그와 해당 태그가 붙은 모든 PDF의 연결을 삭제 */
   delete: async (tag: string) => {
@@ -80,11 +89,13 @@ export const tagsApi = {
 
   /** 특정 태그의 PDF 목록 */
   listBooks: async (tag: string) =>
-    (await listCachedBooksByTag(tag)) ?? request<BookRef[]>(`/tags/${encodeURIComponent(tag)}/books`),
+    combinedTagPath ? request<BookRef[]>(`${combinedTagPath}/${encodeURIComponent(tag)}/books`)
+      : (await listCachedBooksByTag(tag)) ?? request<BookRef[]>(`/tags/${encodeURIComponent(tag)}/books`),
 
   /** 모든 태그와 각 태그의 책을 한 번에("인덱스" 페이지). 서버는 `GET /api/tags/index`, 하이드레이트된 캐시가 있으면 로컬 투영. */
   listIndex: async () =>
-    (await listCachedTagIndex()) ?? request<TagIndexEntry[]>('/tags/index'),
+    combinedTagPath ? request<TagIndexEntry[]>(combinedTagPath + '/index')
+      : (await listCachedTagIndex()) ?? request<TagIndexEntry[]>('/tags/index'),
 
   /** 태그가 하나도 없는 PDF 목록("미분류") */
   listUntaggedBooks: async () =>

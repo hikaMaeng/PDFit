@@ -11,7 +11,7 @@ import { createCoverImageCache } from '../covers/coverImageCache.js';
 import { downloadCoverImage, findBookCoverCandidates, isAllowedCoverImageUrl } from '../covers/coverSources.js';
 
 export interface CoversRouterOptions {
-  filesystem: FilesystemService;
+  filesystem?: FilesystemService;
   store: CoverOverrideStore;
   fileOperations?: Pick<LibraryFileOperations, 'withPaths' | 'listCoverOverrides'>;
   /** `covers-changed` tells other clients to reload the cover version list; it is not a library change. */
@@ -26,6 +26,9 @@ export interface CoversRouterOptions {
   hasFile?: (folder: string, filename: string) => Promise<boolean>;
   /** Directory where previewed candidate images are staged; without it they are kept in memory. */
   stagingDir?: string;
+  /** Maps a document route to the storage identity after checking its library access. */
+  resolveTarget?: (req: Request, requested: { folder: string; filename: string }) =>
+    Promise<{ folder: string; filename: string } | null>;
 }
 
 const SOURCES = new Set<BookCoverSource>(['YES24', 'Open Library']);
@@ -51,7 +54,7 @@ function textParam(value: unknown, max = 500): string | null {
  *   DELETE /?folder=&filename=     restore the rendered first page
  */
 export function createCoversRouter(options: CoversRouterOptions): Router {
-  const router = Router();
+  const router = Router({ mergeParams: true });
   const { filesystem, store } = options;
   const fileOperations = options.fileOperations;
   const request = options.request ?? fetch;
@@ -62,6 +65,7 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     if (options.hasFile) {
       try { return await options.hasFile(folder, filename); } catch { return false; }
     }
+    if (!filesystem) return false;
     try {
       const filePath = path.resolve(filesystem.getFolderPath(folder), sanitizeName(filename));
       return (await filesystem.volume.run(async () => {
@@ -88,7 +92,8 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
       return store.set(folder, sanitizeName(filename), image, meta);
     });
     options.notifyChange?.('covers-changed');
-    res.json({ folder: record.folder, filename: record.filename, version: record.version, source: record.source, title: record.title });
+    res.json({ ...(options.resolveTarget ? {} : { folder: record.folder, filename: record.filename }),
+      version: record.version, source: record.source, title: record.title });
   };
 
   router.get('/', async (_req: Request, res: Response) => {
@@ -144,10 +149,11 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     const source = typeof body.source === 'string' && SOURCES.has(body.source as BookCoverSource) ? body.source as BookCoverSource : null;
     if (folder === null || !filename || !imageUrl || !source) { res.status(400).json({ error: 'folder, filename, imageUrl and source are required.' }); return; }
     if (!isAllowedCoverImageUrl(imageUrl)) { res.status(400).json({ error: 'imageUrl must be a cover image from an allowed host.' }); return; }
-    if (!(await fileExists(folder, filename))) { res.status(404).json({ error: 'File not found.' }); return; }
     try {
+      const target = options.resolveTarget ? await options.resolveTarget(req, { folder, filename }) : { folder, filename };
+      if (!target || !(await fileExists(target.folder, target.filename))) { res.status(404).json({ error: 'File not found.' }); return; }
       const image = await images.get(imageUrl);
-      await saveCover(res, folder, filename, image, { source, title, imageUrl, pageUrl });
+      await saveCover(res, target.folder, target.filename, image, { source, title, imageUrl, pageUrl });
     } catch (error) {
       fail(res, error, 502);
     }
@@ -164,7 +170,11 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     const bytes: unknown = req.body;
     const type = Buffer.isBuffer(bytes) ? sniffCoverImageType(bytes) : null;
     if (!Buffer.isBuffer(bytes) || !type) { res.status(400).json({ error: 'Choose a JPEG, PNG or WebP cover image.' }); return; }
-    if (!(await fileExists(folder, filename))) { res.status(404).json({ error: 'File not found.' }); return; }
+    let target: { folder: string; filename: string } | null;
+    try {
+      target = options.resolveTarget ? await options.resolveTarget(req, { folder, filename }) : { folder, filename };
+      if (!target || !(await fileExists(target.folder, target.filename))) { res.status(404).json({ error: 'File not found.' }); return; }
+    } catch (error) { fail(res, error); return; }
     try {
       await sharp(bytes, { limitInputPixels: MAX_LOCAL_COVER_PIXELS, failOn: 'warning' }).stats();
     } catch {
@@ -172,7 +182,7 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
       return;
     }
     try {
-      await saveCover(res, folder, filename, { bytes, type }, { source, title });
+      await saveCover(res, target.folder, target.filename, { bytes, type }, { source, title });
     } catch (error) {
       fail(res, error);
     }
@@ -183,8 +193,10 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
     const filename = textParam(req.query.filename);
     if (folder === null || !filename) { res.status(400).json({ error: 'folder and filename are required.' }); return; }
     try {
-      const safeName = sanitizeName(filename);
-      const removed = await withFile(folder, safeName, () => store.remove(folder, safeName));
+      const target = options.resolveTarget ? await options.resolveTarget(req, { folder, filename }) : { folder, filename };
+      if (!target) { res.status(404).json({ error: 'File not found.' }); return; }
+      const safeName = sanitizeName(target.filename);
+      const removed = await withFile(target.folder, safeName, () => store.remove(target.folder, safeName));
       if (removed) options.notifyChange?.('covers-changed');
       res.json({ removed });
     } catch (error) {

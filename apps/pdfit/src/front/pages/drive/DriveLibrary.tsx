@@ -189,7 +189,8 @@ export function DriveLibrary() {
   return <Stack spacing={2} sx={{ p: { xs: 1, sm: 2 }, maxWidth: 960 }}>
     <Typography variant="h5" component="h1">{label('add')}</Typography>
     {Boolean(state?.mounts.length) && <Stack direction="row" gap={1} flexWrap="wrap">
-      {driveBookCollections.map((collection) => <Button key={collection} component={Link} to={`${drivePath}/library?collection=${collection}`}>
+      {driveBookCollections.map((collection) => <Button key={collection} component={Link}
+        to={collection === 'tags' ? '/tag-index' : `${drivePath}/library?collection=${collection}`}>
         {t(collection)}
       </Button>)}
     </Stack>}

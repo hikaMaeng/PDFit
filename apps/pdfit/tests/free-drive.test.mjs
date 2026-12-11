@@ -204,6 +204,20 @@ test('Drive covers and PDFit metadata persist without writes to Google Drive', {
   assert.equal((await call(book + '/cover')).status, 200);
   assert.deepEqual(fixture.providerCalls, [], 'cover hit stays on local volume');
   assert.equal((await call(book + '/cover', 'GET', undefined, 'foreign')).status, 404);
+  const overridePath = book + '/cover-override';
+  const coverBytes = await sharp({ create: { width: 16, height: 24, channels: 3, background: '#e13726' } }).png().toBuffer();
+  const putCover = (browser = secret) => fetch(origin + overridePath + '/image?folder=client&filename=arbitrary&source=upload', {
+    method: 'PUT', headers: { Cookie: 'pdfit_drive_browser=' + browser, 'Content-Type': 'application/octet-stream' }, body: coverBytes,
+  });
+  assert.equal((await putCover()).status, 200);
+  const override = await json(overridePath);
+  assert.ok(override.version);
+  assert.equal((await call(overridePath, 'GET', undefined, 'foreign')).status, 404);
+  assert.equal((await putCover(randomBytes(32).toString('base64url'))).status, 404);
+  assert.deepEqual(Buffer.from(await (await call(book + '/cover')).arrayBuffer()), coverBytes);
+  assert.equal((await call(overridePath + '?folder=client&filename=arbitrary', 'DELETE')).status, 200);
+  assert.deepEqual(await json(overridePath), { version: null });
+  assert.equal((await call(book + '/cover')).headers.get('content-type'), 'image/jpeg');
 
   fixture.renamePdf('Renamed.pdf');
   const page = await json(mount + '/folders?folder=deep', 'POST');
@@ -218,4 +232,38 @@ test('Drive covers and PDFit metadata persist without writes to Google Drive', {
   assert.deepEqual((await json('/books?collection=tags')).entries[0].details.tags, ['Reference']);
   await json(book, 'PATCH', { favorite: false });
   assert.deepEqual((await json('/books?collection=favorites')).entries, []);
+});
+
+test('Drive tags share local tag identity, counts, rename, and deletion', { skip: !database }, async (t) => {
+  const fixture = await startFreeDriveFixture(database);
+  t.after(() => fixture.close());
+  const secret = randomBytes(32).toString('base64url');
+  const mountId = await fixture.seedLegacyMount(secret);
+  await fixture.simulateLegacyTags(mountId, ['Shared topic', 'Previously saved']);
+  const base = 'http://127.0.0.1:' + fixture.port + '/api/drive';
+  const get = async (path, cookie = secret) => {
+    const response = await fetch(base + path, { headers: { Cookie: 'pdfit_drive_browser=' + cookie } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  await get('/mounts/' + mountId + '/folders');
+  const summaries = await get('/library-tags/summary');
+  const topic = summaries.find(({ name }) => name === 'Shared topic');
+  assert.equal(topic.bookCount, 2);
+  assert.equal(summaries.find(({ name }) => name === 'Previously saved').bookCount, 1);
+  const books = await get('/library-tags/Shared%20topic/books');
+  assert.deepEqual(books.map(({ filename }) => filename), ['Local.pdf', 'Example.pdf']);
+  assert.equal(books[1].freeDrive.fileId, 'pdfOne');
+  assert.equal((await get('/library-tags/index')).find(({ name }) => name === 'Shared topic').books.length, 2);
+  assert.equal((await get('/library-tags/Shared%20topic/books', randomBytes(32).toString('base64url'))).length, 1);
+  assert.equal((await fixture.localStore.updateTagDetails(topic.id, {
+    previousName: topic.name, name: 'Renamed topic', color: '#123456',
+  })).status, 'updated');
+  assert.equal((await get('/library-tags/Renamed%20topic/books')).length, 2);
+  await fixture.localStore.purgeOrphanTags();
+  assert.equal((await get('/library-tags/Previously%20saved/books')).length, 1);
+  await fixture.localStore.deleteTag('Renamed topic');
+  assert.deepEqual(await get('/library-tags/Renamed%20topic/books'), []);
+  const folder = await get('/mounts/' + mountId + '/folders?folder=deep');
+  assert.deepEqual(folder.entries.find(({ id }) => id === 'pdfOne').details.tags, ['Previously saved']);
 });

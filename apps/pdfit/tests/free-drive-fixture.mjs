@@ -8,7 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { createPdfitFreeDriveRouter, createPdfitServer, createPdfitTaskScheduler } from '@pdfit/pdfit/server';
+import { createFreeDriveStore, createPdfitFreeDriveRouter, createPdfitServer, createPdfitTaskScheduler } from '@pdfit/pdfit/server';
+import { createPostgresMetadataStore } from '@pdfit/pdfit/server/postgres';
 import { FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 
 export const bridgeOrigin = 'https://pdfit-bridge.test';
@@ -25,6 +26,9 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   const coverRoot = await mkdtemp(path.join(tmpdir(), 'pdfit-drive-covers-'));
   const sample = path.join(coverRoot, 'sample.pdf');
   await writeFile(sample, bytes);
+  const localStore = await createPostgresMetadataStore(pool, path.join(coverRoot, 'local-bookmarks'));
+  await localStore.syncBooks([{ folder: 'Local books', filename: 'Local.pdf', size: bytes.length, modified_at: '' }]);
+  await localStore.addTag('Local books', 'Local.pdf', 'Shared topic');
   const scheduler = createPdfitTaskScheduler({ concurrency: 1, logLabel: 'free-drive-fixture' });
   const fixtureScheduler = {
     submit: scheduler.submit.bind(scheduler),
@@ -129,7 +133,7 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   }
 
   const router = await createPdfitFreeDriveRouter(pool, bridgeOrigin, provider, true, undefined,
-    { scheduler: fixtureScheduler, root: coverRoot });
+    { scheduler: fixtureScheduler, root: coverRoot }, localStore);
   async function seedLegacyMount(secret) {
     const owner = createHash('sha256').update(secret).digest('base64url');
     const accountId = randomUUID();
@@ -171,6 +175,7 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
         });
       }
       app.post('/test/authorize/:id', (req, res) => { approve(req.params.id); res.status(204).end(); });
+      app.get('/api/covers/candidates', (_req, res) => { res.json({ candidates: [], failedSources: [] }); });
       app.get('/api/folders', (_req, res) => { res.json([{ name: 'Local books', pdfCount: 0, isRoot: true }]); });
       app.get(['/api/favorites', '/api/bookmarks', '/api/tags/summary', '/api/tag-folders'], (_req, res) => { res.json([]); });
       app.get('/api/tags/untagged-count', (_req, res) => { res.json({ count: 0 }); });
@@ -179,7 +184,13 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { port: server.address().port, bytes, approve, addNestedPdf, addNestedFolder, addFolder, movePdfOutside, seedLegacyMount, providerCalls, coverRoot,
+  return { port: server.address().port, bytes, approve, addNestedPdf, addNestedFolder, addFolder, movePdfOutside, seedLegacyMount, providerCalls, coverRoot, localStore,
+    async simulateLegacyTags(mountId, names) {
+      await pool.query(`INSERT INTO free_drive_book_details(folder,filename,owner,account_id,tags)
+        SELECT owner || ':' || account_id,'pdfOne',owner,account_id,$2 FROM free_drive_mounts WHERE id=$1`, [mountId, names]);
+      await pool.query("DELETE FROM schema_migrations WHERE id='free-drive-shared-tags-v1'");
+      await createFreeDriveStore(pool).ensureSchema();
+    },
     renamePdf(name) { accounts[0].files.find(({ id }) => id === 'pdfOne').name = name; },
     setIncompleteFolder(folderId) { incompleteFolder = folderId; },
     removeOnDownload(fileId) { removedOnDownload = fileId; },

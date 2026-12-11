@@ -748,9 +748,11 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async purgeOrphanTags(): Promise<void> {
+    const { rows: [schema] } = await this.db.query<{ drive: string | null }>("SELECT to_regclass('free_drive_book_tags') AS drive");
     await this.db.query(`
       DELETE FROM tags t
       WHERE NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.tag_id = t.id)
+      ${schema.drive ? 'AND NOT EXISTS (SELECT 1 FROM free_drive_book_tags dt WHERE dt.tag_id = t.id)' : ''}
     `);
   }
 

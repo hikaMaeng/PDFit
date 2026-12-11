@@ -1,5 +1,6 @@
 import { MAX_COVER_IMAGE_BYTES, MAX_LOCAL_COVER_PIXELS, sniffCoverImageType, type LocalCoverSource } from '../../common/protocol/covers/index.js';
 import { applyCover, applyLocalCover, coverQueryFromFilename, findCoverCandidates, restoreCover, type BookCoverCandidate, type BookCoverSource } from '../api/covers.js';
+import type { FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
 
 export interface LocalCoverCandidate {
   source: LocalCoverSource;
@@ -27,7 +28,7 @@ export class RealCoverDialogModel {
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
-  constructor(readonly folder: string, readonly filename: string) {}
+  constructor(readonly folder: string, readonly filename: string, readonly driveBook?: FreeDriveBookReference) {}
 
   getVersion = () => this.version;
 
@@ -119,12 +120,12 @@ export class RealCoverDialogModel {
 
   choose(candidate: BookCoverCandidate | LocalCoverCandidate, title: string) {
     return this.apply(() => 'file' in candidate
-      ? applyLocalCover(this.folder, this.filename, candidate.file, candidate.source, title)
-      : applyCover(this.folder, this.filename, candidate));
+      ? applyLocalCover(this.folder, this.filename, candidate.file, candidate.source, title, this.driveBook)
+      : applyCover(this.folder, this.filename, candidate, this.driveBook));
   }
 
   restore() {
-    return this.apply(() => restoreCover(this.folder, this.filename));
+    return this.apply(() => restoreCover(this.folder, this.filename, this.driveBook));
   }
 
   private async apply(save: () => Promise<unknown>): Promise<boolean> {
@@ -160,9 +161,9 @@ export function getRealCoverDialog(id: string) {
   return sessions.get(id);
 }
 
-export function openRealCoverDialog(id: string, folder: string, filename: string) {
+export function openRealCoverDialog(id: string, folder: string, filename: string, driveBook?: FreeDriveBookReference) {
   closeRealCoverDialog(id);
-  const model = new RealCoverDialogModel(folder, filename);
+  const model = new RealCoverDialogModel(folder, filename, driveBook);
   sessions.set(id, model);
   void model.search(coverQueryFromFilename(filename));
 }
