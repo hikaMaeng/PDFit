@@ -256,21 +256,21 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       }
       const published = pages ? { ...story, assembledPages: pages, production: productionDetails(link, job) } : withLettering(story, job);
       const images = pages ? [] : await Promise.all(story.panels.map((_, index) => remote.png(link.id, index + 1)));
-      const assembledImages: Buffer[] | undefined = pages ? [] : undefined;
-      if (pages && assembledImages) {
+      const revision = await store.save(link, link.revision, link.source, story, { storyboard: published, images }, connection);
+      if (!revision) throw new ComicFailure('changed');
+      if (pages) {
         const parallelDownloads = 4;
         for (let offset = 0; offset < pages.length; offset += parallelDownloads) {
           const batch = pages.slice(offset, offset + parallelDownloads);
-          assembledImages.push(...await Promise.all(batch.map(async ({ page, width, height }) => {
+          const downloaded = await Promise.all(batch.map(async ({ page, width, height }) => {
             const png = await remote.page(link.id, page);
             const metadata = await sharp(png).metadata().catch(() => null);
             if (metadata?.width !== width || metadata.height !== height) throw new ComicFailure('image');
-            return png;
-          })));
+            return { page, png };
+          }));
+          for (const { page, png } of downloaded) await store.saveAssembledPage(link, page, png, connection);
         }
       }
-      const revision = await store.save(link, link.revision, link.source, story, { storyboard: published, images, assembledImages }, connection);
-      if (!revision) throw new ComicFailure('changed');
       await links.imported(link.id, connection, revision);
     });
   }

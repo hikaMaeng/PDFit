@@ -5,7 +5,7 @@ import { createComicAiLinks } from './comicAiLinks.js';
 import { createStudyComicJobs } from './jobs.js';
 
 type Stored = ComicRecord & { source: string; publishedSource: string | null };
-type Publication = { storyboard: ComicStoryboard; images: Buffer[]; assembledImages?: Buffer[] };
+type Publication = { storyboard: ComicStoryboard; images: Buffer[] };
 
 export function createStudyComicStore(db: Pool) {
   const key = (book: ComicBook) => [book.folder, book.filename, book.key] as const;
@@ -13,18 +13,26 @@ export function createStudyComicStore(db: Pool) {
     const revision = randomUUID();
     const values = [...key(book), revision, source, JSON.stringify(draft)];
     const result = previous
-        ? await connection.query(`UPDATE study_comics SET revision = $4, source = $5, draft = $6,
-            published = CASE WHEN $10 THEN $8::jsonb ELSE published END,
-            images = CASE WHEN $10 THEN $9::bytea[] ELSE images END,
-            assembled_images = CASE WHEN $10 THEN $11::bytea[] ELSE assembled_images END,
-            published_source = CASE WHEN NOT $10 THEN published_source WHEN $8::jsonb IS NOT NULL THEN $5 END,
-            published_revision = CASE WHEN NOT $10 THEN published_revision WHEN $8::jsonb IS NOT NULL THEN $4::uuid END
-            WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $7)`,
-          [...values, previous, publication && JSON.stringify(publication.storyboard), publication?.images, publication !== undefined, publication?.assembledImages])
-        : await connection.query(`INSERT INTO study_comics (folder, filename, section_key, revision, source, draft, published, images, published_source, published_revision, assembled_images)
+        ? await connection.query(`
+          WITH saved AS (
+            UPDATE study_comics SET revision = $4, source = $5, draft = $6,
+              published = CASE WHEN $10 THEN $8::jsonb ELSE published END,
+              images = CASE WHEN $10 THEN $9::bytea[] ELSE images END,
+              assembled_images = CASE WHEN $10 THEN NULL ELSE assembled_images END,
+              published_source = CASE WHEN NOT $10 THEN published_source WHEN $8::jsonb IS NOT NULL THEN $5 END,
+              published_revision = CASE WHEN NOT $10 THEN published_revision WHEN $8::jsonb IS NOT NULL THEN $4::uuid END
+              WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $7)
+              RETURNING folder, filename, section_key
+          ), cleared AS (
+            DELETE FROM study_comic_pages p USING saved s
+              WHERE $10 AND (p.folder, p.filename, p.section_key) = (s.folder, s.filename, s.section_key)
+          )
+          SELECT 1 FROM saved`,
+          [...values, previous, publication && JSON.stringify(publication.storyboard), publication?.images, publication !== undefined])
+        : await connection.query(`INSERT INTO study_comics (folder, filename, section_key, revision, source, draft, published, images, published_source, published_revision)
             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $5 END,
-              CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $4::uuid END, $9::bytea[]) ON CONFLICT DO NOTHING`,
-          [...values, publication && JSON.stringify(publication.storyboard), publication?.images, publication?.assembledImages]);
+              CASE WHEN $7::jsonb IS NULL THEN NULL ELSE $4::uuid END) ON CONFLICT DO NOTHING`,
+          [...values, publication && JSON.stringify(publication.storyboard), publication?.images]);
     return result.rowCount === 1 ? revision : null;
   }
   const jobs = createStudyComicJobs(db, save);
@@ -44,7 +52,14 @@ export function createStudyComicStore(db: Pool) {
         );
         ALTER TABLE study_comics ADD COLUMN IF NOT EXISTS published_revision UUID;
         ALTER TABLE study_comics ADD COLUMN IF NOT EXISTS assembled_images BYTEA[];
-        UPDATE study_comics SET published_revision=revision WHERE published IS NOT NULL AND published_revision IS NULL`);
+        UPDATE study_comics SET published_revision=revision WHERE published IS NOT NULL AND published_revision IS NULL;
+        CREATE TABLE IF NOT EXISTS study_comic_pages (
+          folder TEXT NOT NULL, filename TEXT NOT NULL, section_key TEXT NOT NULL,
+          page INTEGER NOT NULL CHECK (page > 0), png BYTEA NOT NULL,
+          PRIMARY KEY (folder, filename, section_key, page),
+          FOREIGN KEY (folder, filename, section_key)
+            REFERENCES study_comics (folder, filename, section_key) ON UPDATE CASCADE ON DELETE CASCADE
+        )`);
       await jobs.ensureSchema();
       await comicAiLinks.ensureSchema();
     },
@@ -79,10 +94,17 @@ export function createStudyComicStore(db: Pool) {
       return rows[0]?.image ?? null;
     },
     async assembledPage(book: ComicBook, revision: string, page: number): Promise<Buffer | null> {
-      if (page > 0x7fff_ffff) return null; // PostgreSQL array subscripts are int4.
-      const { rows } = await db.query<{ image: Buffer | null }>(`SELECT assembled_images[$5] AS image FROM study_comics
-        WHERE (folder, filename, section_key, published_revision) = ($1, $2, $3, $4)`, [...key(book), revision, page]);
+      if (page > 0x7fff_ffff) return null; // The page column and old array subscripts are int4.
+      const { rows } = await db.query<{ image: Buffer | null }>(`
+        SELECT COALESCE(p.png, c.assembled_images[$5]) AS image
+        FROM study_comics c
+        LEFT JOIN study_comic_pages p ON (p.folder, p.filename, p.section_key, p.page) = (c.folder, c.filename, c.section_key, $5)
+        WHERE (c.folder, c.filename, c.section_key, c.published_revision) = ($1, $2, $3, $4)`, [...key(book), revision, page]);
       return rows[0]?.image ?? null;
+    },
+    async saveAssembledPage(book: ComicBook, page: number, png: Buffer, connection: PoolClient) {
+      await connection.query(`INSERT INTO study_comic_pages(folder, filename, section_key, page, png)
+        VALUES($1, $2, $3, $4, $5)`, [...key(book), page, png]);
     },
     async remove(book: ComicBook, revision: string, connection: Pool | PoolClient = db) {
       const result = await connection.query(`DELETE FROM study_comics WHERE (folder, filename, section_key, revision) = ($1, $2, $3, $4)`,

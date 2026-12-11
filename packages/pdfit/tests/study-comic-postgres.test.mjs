@@ -378,6 +378,13 @@ it('imports legacy and multi-page comics and keeps the previous edition until ev
     assert.deepEqual(await outlineStatus(), { published: [book.key], existing: [book.key], comicAiConfigured: true, hasPreparedEpisodes: true });
     assert.deepEqual(completed.record.published.production, { setName: 'Test set', episodeTitle: episode.title });
     assert.deepEqual(completed.record.published.assembledPages, assembledPages);
+    // Simulate a page saved before assembled images moved out of the comic row.
+    await pool.query(`
+      WITH moved AS (
+        DELETE FROM study_comic_pages WHERE (folder, filename, section_key) = ($1, $2, $3) RETURNING page, png
+      )
+      UPDATE study_comics SET assembled_images = (SELECT array_agg(png ORDER BY page) FROM moved)
+      WHERE (folder, filename, section_key) = ($1, $2, $3)`, [book.folder, book.filename, book.key]);
     const readPage = async (revision, page = 1) => fetch(root + '/comic/page/' + page + '?' + query + '&revision=' + revision);
     const oldRevision = completed.record.imageRevision;
     const firstPage = await readPage(oldRevision);
@@ -412,9 +419,10 @@ it('imports legacy and multi-page comics and keeps the previous edition until ev
     assert.deepEqual(Buffer.from(await (await readPage(next.record.imageRevision)).arrayBuffer()), redrawn);
     assert.deepEqual(downloads, [second.id, retry.id]);
 
-    // Seven pages and fourteen cuts exercise both former hard limits.
-    const productionStory = { ...story, panels: Array.from({ length: 14 }, (_, i) => ({ ...panel, scene: 'Scene ' + (i + 1) })) };
-    const productionPages = Array.from({ length: 7 }, (_, i) => ({
+    const pageCount = 69;
+    const cutCount = 2 * pageCount;
+    const productionStory = { ...story, panels: Array.from({ length: cutCount }, (_, i) => ({ ...panel, scene: 'Scene ' + (i + 1) })) };
+    const productionPages = Array.from({ length: pageCount }, (_, i) => ({
       page: i + 1, layoutId: 'two-panel', width: 96, height: 128, displayWidth: 48, displayHeight: 64,
       panelNumbers: [2 * i + 1, 2 * i + 2],
     }));
@@ -432,35 +440,40 @@ it('imports legacy and multi-page comics and keeps the previous edition until ev
       art: { panels: productionStory.panels.map((_, i) => ({ panel: i + 1 })) },
     };
     jobs.set(multi.id, { id: multi.id, status: 'succeeded', stage: 'assemble', artifacts: finalArtifacts, error: null });
-    const pngs = productionPages.map((_, i) => i === 6 ? redrawn : original);
+    const pngs = productionPages.map(({ page }) => page === pageCount ? redrawn : original);
     const wrongSize = await sharp({ create: { width: 48, height: 64, channels: 3, background: '#112233' } }).png().toBuffer();
     renderedPages.set(multi.id, [...pngs.slice(0, -1), wrongSize]);
     const invalidImage = await (await fetch(root + '/comic/saved?' + query)).json();
     assert.equal(invalidImage.job.error, 'image');
     assert.equal(invalidImage.record.imageRevision, next.record.imageRevision);
     assert.deepEqual(Buffer.from(await (await readPage(next.record.imageRevision)).arrayBuffer()), redrawn);
+    assert.equal((await pool.query('SELECT count(*)::int AS count FROM study_comic_pages')).rows[0].count, 1);
     assert.equal((await store.comicAiLinks.byId(multi.id)).imported, false);
 
     renderedPages.set(multi.id, pngs);
     const lastPage = productionPages.at(-1);
     jobs.get(multi.id).artifacts = { ...finalArtifacts,
-      assemble: { pages: [...productionPages.slice(0, -1), { ...lastPage, panelNumbers: [14, 13] }] } };
+      assemble: { pages: [...productionPages.slice(0, -1), { ...lastPage, panelNumbers: [cutCount, cutCount - 1] }] } };
     const invalidOrder = await (await fetch(root + '/comic/saved?' + query)).json();
     assert.equal(invalidOrder.job.error, 'image');
     assert.equal(invalidOrder.record.imageRevision, next.record.imageRevision);
 
     jobs.get(multi.id).artifacts = finalArtifacts;
     const validPages = await (await fetch(root + '/comic/saved?' + query)).json();
-    assert.equal(validPages.job.total, 14);
-    assert.equal(validPages.job.done, 14);
-    assert.equal(validPages.record.published.panels.length, 14);
+    assert.equal(validPages.job.total, cutCount);
+    assert.equal(validPages.job.done, cutCount);
+    assert.equal(validPages.record.published.panels.length, cutCount);
     assert.deepEqual(validPages.record.published.assembledPages, productionPages);
-    assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, 7)).arrayBuffer()), redrawn);
-    assert.equal((await readPage(validPages.record.imageRevision, 8)).status, 404);
+    const savedPages = await pool.query('SELECT page FROM study_comic_pages ORDER BY page');
+    assert.deepEqual(savedPages.rows.map(({ page }) => page), productionPages.map(({ page }) => page));
+    assert.equal((await pool.query('SELECT assembled_images FROM study_comics')).rows[0].assembled_images, null);
+    assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, pageCount)).arrayBuffer()), redrawn);
+    assert.equal((await readPage(next.record.imageRevision)).status, 404);
+    assert.equal((await readPage(validPages.record.imageRevision, pageCount + 1)).status, 404);
     assert.equal((await readPage(validPages.record.imageRevision, 2147483648)).status, 404);
     const multiPipeline = await (await fetch(root + '/comic/pipeline?' + query)).json();
     assert.deepEqual(multiPipeline.tasks.filter(task => task.stage === 'image').map(task => task.page),
-      Array.from({ length: 14 }, (_, i) => i + 1));
+      Array.from({ length: cutCount }, (_, i) => i + 1));
     assert.deepEqual(Buffer.from(await (await fetch(root + '/comic/tasks/' + multi.id + ':image:12/art')).arrayBuffer()), original);
     const retryLater = await json('/comic/pipeline/rework?' + query, 'POST', {
       from: multi.id, stage: 'image', page: 12, revision: validPages.record.revision,
