@@ -11,7 +11,7 @@ import TagChip from './TagChip.js';
 import { formatDocumentOpenedDate, getDocumentOpenedAt, subscribeDocumentOpenHistory } from '../model/documentOpenHistory.js';
 import { bookMetadataApi } from '../api/bookMetadata.js';
 import { viewerStateApi } from '../api/viewerState.js';
-import FavoriteToggle from './FavoriteToggle.js';
+import FavoriteToggle, { FavoriteButton } from './FavoriteToggle.js';
 import BookClipButton from './clips/BookClipButton.js';
 import BookCommentButton from './book-comments/BookCommentButton.js';
 import BookFileActions from './book-file-actions/BookFileActions.js';
@@ -56,7 +56,8 @@ export default function PdfCoverItem(props: LibraryBookProps) {
   const canReplaceCover = hasLocalServerCover(props) && !pending && Boolean(props.onManageTags);
   const hasFileActions = !props.hideFileActions && Boolean(props.onMove || props.onDelete);
   const showComments = hasFileActions || Boolean(props.onManageTags);
-  const book = { folder: props.folder, filename: props.filename, driveFileId: props.driveFileId };
+  const book = readOnlySource?.commentBook ?? { folder: props.folder, filename: props.filename, driveFileId: props.driveFileId };
+  const favorite = readOnlySource?.favorite;
 
   // The last page is the page the viewer saved in its viewer state (the same value that reopening
   // the book restores). It is read only once the overlay is first shown, so a grid of cards does
@@ -109,7 +110,10 @@ export default function PdfCoverItem(props: LibraryBookProps) {
           >
             {pending ? <Typography role="status" variant="caption" sx={{ alignSelf: 'flex-start', px: .75, py: .25, border: '1px solid', borderColor: 'warning.main', borderRadius: 99, color: 'warning.light', fontWeight: 650 }}>{t('uploadPending')}</Typography> : null}
             <Box data-testid="pdf-cover-tags" sx={{ display: 'flex', flexWrap: 'wrap', gap: .5 }}>
-              {props.tags.map((tag) => <TagChip key={tag} tag={tag} color={props.tagColors[tag]} compact plain disabled={pending} onDelete={props.onTagDelete ? () => props.onTagDelete?.(props.folder, props.filename, tag) : undefined} onClick={() => navigate(`/tag/${encodeURIComponent(tag)}`)} />)}
+              {props.tags.map((tag) => <TagChip key={tag} tag={tag} color={props.tagColors[tag]} compact plain disabled={pending} onDelete={props.onTagDelete ? () => props.onTagDelete?.(props.folder, props.filename, tag) : undefined} onClick={() => {
+                if (readOnlySource?.onSelectTag) readOnlySource.onSelectTag(tag);
+                else navigate(`/tag/${encodeURIComponent(tag)}`);
+              }} />)}
               {props.onAutoTag && <BookAutoTagButton
                 onClick={() => props.onAutoTag?.(props.folder, props.filename)}
                 disabled={pending || Boolean(props.autoTagDisabled)} running={props.autoTagging} modelPhase={props.autoTagPhase} />}
@@ -125,10 +129,11 @@ export default function PdfCoverItem(props: LibraryBookProps) {
         </ThemeProvider>
         <Box data-testid="pdf-cover-title-row" sx={{ flexShrink: 0, minHeight: TITLE_BAND_MIN_HEIGHT, display: 'flex', alignItems: 'center', gap: .5, px: 1, py: '6px', fontSize: '.85rem', lineHeight: 1.35, bgcolor: 'rgba(0,0,0,.62)', color: '#fff', pointerEvents: 'none' }}>
           <Typography component="a" href={viewerHref} {...viewerTarget} draggable={false} onClick={followViewerLink} title={props.filename} translate="no" sx={{ minWidth: 0, flex: 1, color: '#fff', fontWeight: 700, fontSize: 'inherit', lineHeight: 'inherit', textDecoration: 'none', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere', pointerEvents: 'auto' }}>{props.filename}</Typography>
-          {!readOnlySource && <BookClipButton book={props} disabled={pending} />}
+          {readOnlySource ? readOnlySource.clipButton : <BookClipButton book={props} disabled={pending} />}
         </Box>
       </Box>
       {!readOnlySource && <FavoriteToggle folder={props.folder} filename={props.filename} variant="card" disabled={pending} />}
+      {favorite && <FavoriteButton variant="card" on={favorite.value} disabled={favorite.disabled} onToggle={favorite.toggle} />}
       {!pending && !readOnlySource && <LibraryDragHandle type={DRAG_TYPE} payload={dragPayload}
         label={t(RSC.LIBRARY_BOOK_DRAG_LABEL, { name: props.filename })} testId="pdf-cover-drag-handle"
         sx={{ position: 'absolute', top: 6, left: '50%', transform: 'translateX(-50%)', zIndex: 1,

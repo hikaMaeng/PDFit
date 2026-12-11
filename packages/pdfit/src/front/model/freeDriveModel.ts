@@ -1,11 +1,12 @@
 
 import {
-  FREE_DRIVE_PATH, freeDriveMountedFolders, parseDriveFolderPage, parseDrivePairing, parseDriveState, uuidPattern,
-  type DriveFolderPage, type DriveLibraryState,
+  FREE_DRIVE_PATH, freeDriveBookPath, freeDriveMountedFolders, parseDriveBookDetails, parseDriveFolderPage, parseDrivePairing, parseDriveState, uuidPattern,
+  type DriveBookChange, type DriveEntry, type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
 import { accountScopedName } from './browserAccount.js';
 
 const pendingKey = () => accountScopedName('pdfit.free-drive.pending');
+export const driveEntryKey = (entry: DriveEntry, mountId: string) => freeDriveBookPath(entry.mountId ?? mountId, entry.id);
 export const freeDriveFolderHref = (mountId: string, folderId?: string | null) => '/drive/' + encodeURIComponent(mountId)
   + (folderId ? '?' + new URLSearchParams({ folder: folderId }) : '');
 const listeners = () => {
@@ -162,11 +163,13 @@ class DriveFolderModel {
   page: DriveFolderPage | null = null;
   loading = false;
   error: number | null = null;
+  readonly pendingBooks = new Set<string>();
+  bookChangeFailed = false;
 
   constructor(readonly path: string) {}
 
   async load(append = false, method: string = freeDriveMountedFolders.method) {
-    if (this.loading || (append && !this.page?.nextPageToken)) return;
+    if (this.loading || this.pendingBooks.size || (append && !this.page?.nextPageToken)) return;
     this.loading = true;
     this.error = null;
     this.events.changed();
@@ -191,6 +194,35 @@ class DriveFolderModel {
 
   sync() {
     return this.load(false, freeDriveMountedFolders.syncMethod);
+  }
+
+  async changeBook(mountId: string, fileId: string, change: DriveBookChange) {
+    const path = freeDriveBookPath(mountId, fileId);
+    if (this.loading || this.pendingBooks.has(path)) return false;
+    this.pendingBooks.add(path);
+    this.bookChangeFailed = false;
+    this.events.changed();
+    try {
+      const response = await request(path, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change),
+      });
+      const details = parseDriveBookDetails(await response.json());
+      if (this.page) {
+        const entries = this.page.entries.map((entry) => driveEntryKey(entry, mountId) === path ? { ...entry, details } : entry);
+        this.page = { ...this.page, entries: entries.filter((entry) => !(
+          driveEntryKey(entry, mountId) === path &&
+          ((this.path === '/books?collection=favorites' && !details.favorite) ||
+            (this.path === '/books?collection=tags' && !details.tags.length))
+        )) };
+      }
+      return true;
+    } catch {
+      this.bookChangeFailed = true;
+      return false;
+    } finally {
+      this.pendingBooks.delete(path);
+      this.events.changed();
+    }
   }
 }
 

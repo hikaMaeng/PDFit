@@ -7,11 +7,14 @@ const kinds = ['outline', 'index', 'comments', 'page-ocr', 'bot-session', 'clip-
 export type BookContentChangeKind = typeof kinds[number];
 type Change = { scope: string; book: CommentBook; kind: BookContentChangeKind; origin?: string };
 
-function change({ folder, filename, driveFileId }: CommentBook, kind: BookContentChangeKind, origin?: string): Change {
-  return { scope: pdfitMetadataScope(), book: { folder, filename, driveFileId }, kind, origin };
+function change(book: CommentBook, kind: BookContentChangeKind, origin?: string): Change {
+  return { scope: pdfitMetadataScope(), book, kind, origin };
 }
 
 export function sameContentBook(book: CommentBook, target: CommentBook): boolean {
+  if (book.freeDrive || target.freeDrive) {
+    return book.freeDrive === true && target.freeDrive === true && book.folder === target.folder && book.driveFileId === target.driveFileId;
+  }
   return book.driveFileId || target.driveFileId
     ? Boolean(book.driveFileId) && book.driveFileId === target.driveFileId
     : book.folder === target.folder && book.filename === target.filename;

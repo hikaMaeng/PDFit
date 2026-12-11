@@ -2,10 +2,13 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { createPdfitFreeDriveRouter, createPdfitServer } from '@pdfit/pdfit/server';
+import { createPdfitFreeDriveRouter, createPdfitServer, createPdfitTaskScheduler } from '@pdfit/pdfit/server';
 import { FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 
 export const bridgeOrigin = 'https://pdfit-bridge.test';
@@ -19,6 +22,21 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   const doc = await PDFDocument.create();
   doc.addPage().drawText('PDFit Drive fixture', { font: await doc.embedFont(StandardFonts.Helvetica), x: 36, y: 500, size: 15 });
   const bytes = Buffer.from(await doc.save());
+  const coverRoot = await mkdtemp(path.join(tmpdir(), 'pdfit-drive-covers-'));
+  const sample = path.join(coverRoot, 'sample.pdf');
+  await writeFile(sample, bytes);
+  const scheduler = createPdfitTaskScheduler({ concurrency: 1, logLabel: 'free-drive-fixture' });
+  const fixtureScheduler = {
+    submit: scheduler.submit.bind(scheduler),
+    register(definition) {
+      scheduler.register({ ...definition, async prepare(task) {
+        const payload = await definition.prepare(task);
+        assert.equal(new URL(payload.source.url).origin, 'https://www.googleapis.com');
+        assert.match(payload.source.headers.Authorization, /^Bearer fixture-/);
+        return { ...payload, source: { kind: 'file', path: sample } };
+      } });
+    },
+  };
 
   const folder = (id, name, parent, driveId) => ({ id, name, mimeType: folderMime, parents: parent ? [parent] : [], driveId });
   const pdf = (id, name, parent) => ({ id, name, mimeType: 'application/pdf', size: String(bytes.length), parents: [parent] });
@@ -110,7 +128,8 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
     });
   }
 
-  const router = await createPdfitFreeDriveRouter(pool, bridgeOrigin, provider);
+  const router = await createPdfitFreeDriveRouter(pool, bridgeOrigin, provider, true, undefined,
+    { scheduler: fixtureScheduler, root: coverRoot });
   async function seedLegacyMount(secret) {
     const owner = createHash('sha256').update(secret).digest('base64url');
     const accountId = randomUUID();
@@ -160,12 +179,15 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { port: server.address().port, bytes, approve, addNestedPdf, addNestedFolder, addFolder, movePdfOutside, seedLegacyMount, providerCalls,
+  return { port: server.address().port, bytes, approve, addNestedPdf, addNestedFolder, addFolder, movePdfOutside, seedLegacyMount, providerCalls, coverRoot,
+    renamePdf(name) { accounts[0].files.find(({ id }) => id === 'pdfOne').name = name; },
     setIncompleteFolder(folderId) { incompleteFolder = folderId; },
     removeOnDownload(fileId) { removedOnDownload = fileId; },
     close: async () => {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
+      await scheduler.stop();
+      await rm(coverRoot, { recursive: true, force: true });
       await pool.end();
       await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
       await admin.end();

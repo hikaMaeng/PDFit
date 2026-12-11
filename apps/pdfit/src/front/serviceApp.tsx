@@ -2,14 +2,15 @@ import { configurePdfitBrowserAccount, createPdfitServiceApp } from '@pdfit/pdfi
 import type { FreeSession } from './auth/api';
 import { settingsNavItem } from './nav/settingsNavItem';
 import { settingsRoute } from './routes/settingsRoute';
-import { DriveLibrary, DriveMountedFolder, DriveSidebarAction, DriveSidebarFolders } from './pages/drive/DriveLibrary';
+import { DriveBookCollection, DriveLibrary, DriveMountedFolder, DriveSidebarAction, DriveSidebarFolders } from './pages/drive/DriveLibrary';
 
 export function createAuthenticatedService(session: FreeSession) {
   configurePdfitBrowserAccount(session.accountId);
   return createPdfitServiceApp({
     appName: 'PDFit',
     appVersion: __APP_VERSION__,
-    extraRoutes: [settingsRoute, { path: '/drive', element: <DriveLibrary /> }, { path: '/drive/:mountId', element: <DriveMountedFolder /> }],
+    extraRoutes: [settingsRoute, { path: '/drive', element: <DriveLibrary /> },
+      { path: '/drive/library', element: <DriveBookCollection /> }, { path: '/drive/:mountId', element: <DriveMountedFolder /> }],
     extraFolderAction: (onNavigate) => <DriveSidebarAction onNavigate={onNavigate} />,
     extraFolderRows: (onNavigate) => <DriveSidebarFolders onNavigate={onNavigate} />,
     extraSidebarItems: [settingsNavItem],

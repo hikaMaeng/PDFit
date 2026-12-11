@@ -57,11 +57,20 @@ incomplete list, PDFit keeps the saved list.
 The connection belongs to the browser and the PDFit address used during setup.
 Connect again from another browser or after clearing that site's cookies.
 **Remove from PDFit** detaches a folder. **Disconnect account** also detaches its
-folders. Both actions leave the original Drive files intact. Drive folders share
-the library's list and cover layouts. Drive cards use a PDF icon so opening a
-folder does not fetch PDF contents. The regular viewer opens Drive PDFs in
-read-only mode and offers **Download document**. Editing, clips, OCR, and
-library-wide content indexing use the local library.
+folders. Both actions leave the original Drive files intact.
+
+Drive folders share the library's list and cover layouts. PDFit renders the first
+page when its cover comes into view and stores the JPEG in the local
+`drive-thumbnails` assets directory. Use the star, **Manage tags**, or **Comments**
+on a card. Open the PDF and select **Clips** to save an area from a page. The
+Drive management page, under **Add Drive**, lists **Favorites**, **Tags**, and
+**My clips** across your connected folders.
+
+PDFit saves favorites, tags, comments and clip images in PostgreSQL. The Google
+account and Drive file ID identify each book, so renaming a PDF in Drive keeps
+its saved data. Disconnecting the Google account removes those records from
+PDFit. The viewer reads the Drive original and offers **Download document**.
+Page editing and library-wide content indexing use the local library.
 
 Free contacts the hosted OAuth bridge at `PDFIT_FREE_DRIVE_BRIDGE_ORIGIN`
 (`https://pdfitdrive.neurondev.net` by default). When you open or download a PDF,

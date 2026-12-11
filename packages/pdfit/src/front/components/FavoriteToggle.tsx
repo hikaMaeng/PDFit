@@ -14,17 +14,24 @@ export const FAVORITE_COLOR = '#fbbf24';
  * `card`는 표지 왼쪽 위(정보 버튼의 반대편), `row`는 목록 행의 파일명 앞에 놓는다.
  */
 export default function FavoriteToggle({ folder, filename, variant, disabled = false }: { folder: string; filename: string; variant: 'card' | 'row'; disabled?: boolean }) {
-  const { t, ui } = usePdfitI18n();
+  const { ui } = usePdfitI18n();
   const state = useSyncExternalStore(favoritesModel.subscribe, () => favoritesModel.stateOf(folder, filename), () => 'off' as FavoriteState);
   if (state === 'unavailable') return null;
-  const on = state === 'on';
+  return <FavoriteButton on={state === 'on'} variant={variant} disabled={disabled}
+    onToggle={() => void favoritesModel.toggle(folder, filename).catch((error: unknown) => {
+      console.warn(ui('즐겨찾기를 바꾸지 못했습니다.'), error);
+    })} />;
+}
+
+export function FavoriteButton({ on, variant, disabled, onToggle }: {
+  on: boolean; variant: 'card' | 'row'; disabled?: boolean; onToggle: () => void;
+}) {
+  const { t } = usePdfitI18n();
   const label = on ? t('removeFavorite') : t('addFavorite');
   const toggle = (event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    favoritesModel.toggle(folder, filename).catch((error: unknown) => {
-      console.warn(ui('즐겨찾기를 바꾸지 못했습니다.'), error);
-    });
+    onToggle();
   };
   const Icon = on ? StarIcon : StarBorderIcon;
   if (variant === 'card') {

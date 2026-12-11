@@ -1,7 +1,10 @@
 
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+import sharp from 'sharp';
 import { startFreeDriveFixture } from './free-drive-fixture.mjs';
 import { parseDriveState } from '@pdfit/pdfit/common/protocol/free-drive';
 
@@ -135,4 +138,84 @@ test('Free mounts several folders and accounts with browser isolation and ranged
   assert.equal((await call(prefix + '/folders')).status, 404);
   assert.equal((await call('/accounts/' + second.id, { method: 'DELETE' })).status, 204);
   assert.deepEqual((await (await call('')).json()).mounts.map(({ name }) => name), ['Second folder']);
+});
+
+test('Drive covers and PDFit metadata persist without writes to Google Drive', { skip: !database }, async (t) => {
+  const fixture = await startFreeDriveFixture(database);
+  t.after(() => fixture.close());
+  const origin = 'http://127.0.0.1:' + fixture.port + '/api/drive';
+  const secret = randomBytes(32).toString('base64url');
+  const mountId = await fixture.seedLegacyMount(secret);
+  const mount = '/mounts/' + mountId;
+  const book = mount + '/books/pdfOne';
+  const call = (path, method = 'GET', body, browser = secret) => fetch(origin + path, {
+    method, headers: { Cookie: 'pdfit_drive_browser=' + browser, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const json = async (...args) => {
+    const response = await call(...args);
+    assert.ok(response.ok, await response.clone().text());
+    return response.json();
+  };
+  assert.equal((await call(mount + '/folders')).status, 200);
+  fixture.providerCalls.length = 0;
+  assert.deepEqual(await json(book, 'PATCH', { favorite: true }), { favorite: true, tags: [], clipCount: 0 });
+  await Promise.all(['Reference', 'AI'].map((tag) => json(book, 'PATCH', { tag, assigned: true })));
+  const tags = (await json('/books?collection=tags'))?.entries[0].details.tags;
+  assert.deepEqual([...tags].sort(), ['AI', 'Reference']);
+  assert.equal((await call(book, 'PATCH', { favorite: true }, 'foreign')).status, 404);
+  assert.deepEqual((await json('/books?collection=favorites')).entries.map(({ id }) => id), ['pdfOne']);
+
+  const commentId = randomUUID();
+  const query = new URLSearchParams({ folder: mountId, filename: 'Example.pdf', driveFileId: 'pdfOne' });
+  const comments = '/book-comments?' + query;
+  assert.equal((await json(comments + '&id=' + commentId, 'POST', { body: 'Drive note', referencePages: [1] })).body, 'Drive note');
+  assert.equal((await json(comments)).total, 1);
+  assert.equal((await call(comments, 'GET', undefined, 'foreign')).status, 404);
+  assert.deepEqual(await json('/book-comments/counts', 'POST', { books: [Object.fromEntries(query)] }), [1]);
+
+  const clipId = randomUUID();
+  const clip = {
+    operationId: clipId, pageIndex: 0, rect: { x: 1, y: 2, width: 10, height: 20 }, borderColor: '#ffaabb',
+    imageMimeType: 'image/png',
+    imageBase64: (await sharp({ create: { width: 2, height: 2, channels: 3, background: 'white' } }).png().toBuffer()).toString('base64'),
+  };
+  assert.equal((await json(book + '/clips', 'POST', clip)).id, clipId);
+  assert.equal((await json(book + '/clips', 'POST', clip)).id, clipId, 'retry is idempotent');
+  assert.equal((await json(book + '/clips')).length, 1);
+  const imagePath = book + '/clips/' + clipId + '/image';
+  assert.equal((await call(imagePath)).headers.get('content-type'), 'image/jpeg');
+  assert.equal((await call(imagePath, 'GET', undefined, 'foreign')).status, 404);
+  assert.equal((await json(book + '/clips/' + clipId, 'PATCH', { comment: 'Clip memo' })).comment, 'Clip memo');
+  assert.equal((await json('/books?collection=myClips')).entries[0].details.clipCount, 1);
+  assert.deepEqual(fixture.providerCalls, [], 'metadata requests stay in PostgreSQL');
+
+  assert.equal((await call(book + '/cover')).status, 202);
+  let cover;
+  for (let attempt = 0; attempt < 75; attempt++) {
+    await delay(125);
+    cover = await call(book + '/cover');
+    if (cover.status !== 202) break;
+  }
+  assert.equal(cover.status, 200);
+  assert.equal((await sharp(Buffer.from(await cover.arrayBuffer())).metadata()).format, 'jpeg');
+  assert.ok((await readdir(fixture.coverRoot, { recursive: true })).some((name) => name.endsWith('.jpg')));
+  fixture.providerCalls.length = 0;
+  assert.equal((await call(book + '/cover')).status, 200);
+  assert.deepEqual(fixture.providerCalls, [], 'cover hit stays on local volume');
+  assert.equal((await call(book + '/cover', 'GET', undefined, 'foreign')).status, 404);
+
+  fixture.renamePdf('Renamed.pdf');
+  const page = await json(mount + '/folders?folder=deep', 'POST');
+  assert.equal(page.entries.find(({ id }) => id === 'pdfOne').name, 'Renamed.pdf');
+  assert.equal(page.entries.find(({ id }) => id === 'pdfOne').details.clipCount, 1);
+  assert.equal((await json('/books?collection=favorites')).entries[0].name, 'Renamed.pdf');
+  assert.equal((await json(comments)).total, 1, 'comments use file identity instead of name');
+  assert.equal((await call(book + '/clips/' + clipId, 'DELETE')).status, 204);
+  assert.deepEqual((await json('/books?collection=myClips')).entries, []);
+  assert.equal((await call(comments + '&id=' + commentId, 'DELETE')).status, 204);
+  await json(book, 'PATCH', { tag: 'AI', assigned: false });
+  assert.deepEqual((await json('/books?collection=tags')).entries[0].details.tags, ['Reference']);
+  await json(book, 'PATCH', { favorite: false });
+  assert.deepEqual((await json('/books?collection=favorites')).entries, []);
 });

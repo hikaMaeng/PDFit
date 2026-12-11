@@ -2,6 +2,7 @@ import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { Alert, Box } from '@mui/material';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 import {
   DEFAULT_COLOR_ADJUSTMENTS,
   createPdfDocumentEngine,
@@ -23,7 +24,7 @@ import {
 import { interpolatePdfGpuDisplayProgress } from './loadingProgress.js';
 import { PdfLoadingProgress } from '../PdfLoadingProgress.js';
 import { usePdfAnnotations } from './usePdfAnnotations.js';
-import { ViewerToolbarFrame, type RenderViewerDocumentActions } from '../ViewerToolbar/index.js';
+import { ToolbarButton, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../ViewerToolbar/index.js';
 import { viewerBackgroundPalette, viewerBackgroundPreference } from '../../model/viewerBackgroundPreference.js';
 import { RSC } from './resource.js';
 import PdfOutlineDialog from '../PdfViewer/PdfOutlineDialog.js';
@@ -101,6 +102,7 @@ type Props = {
   scanBook?: import('../../api/ocr.js').OcrScanBook;
   commentBook?: CommentBook;
   bookmarks?: BookmarkRecord[];
+  openClipsOnMount?: boolean;
   onBookmarkCaptured?: (capture: PdfGpuCaptureResult) => Promise<BookmarkRecord | void>;
   onBookmarkUpdated?: (id: string, request: UpdateBookmarkRequest) => Promise<void>;
   onBookmarkDeleted?: (id: string) => Promise<void>;
@@ -179,6 +181,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   floatingPanel,
   scanBook,
   bookmarks = NO_BOOKMARKS,
+  openClipsOnMount = false,
   commentBook,
   onBookmarkCaptured,
   onBookmarkUpdated,
@@ -205,6 +208,11 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const clipPanelId = useId();
   const clipArmed = annotation.tool === 'bookmark';
   const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, bookmarks, onCaptured: onBookmarkCaptured, onSelectionFinished: annotation.finishClipSelection, onUpdated: onBookmarkUpdated, onDeleted: onBookmarkDeleted });
+  useEffect(() => {
+    if (!openClipsOnMount || !onBookmarkCaptured) return;
+    annotation.selectTool('bookmark');
+    annotation.finishClipSelection();
+  }, [openClipsOnMount, annotation.selectTool, annotation.finishClipSelection, onBookmarkCaptured]);
   const pan = usePdfPan(viewportRef, annotation.tool === 'select', () => {
     annotation.setSelectedId(null);
     activePdfTextSelection()?.selection.removeAllRanges();
@@ -730,7 +738,12 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         zoom={openingImage && state.fitMode !== 'none' ? previewZoom ?? state.zoom : state.zoom}
         deskew={state.deskew === true} viewMode={state.viewMode} scrollMode={state.scrollMode} spreadPairing={state.spreadPairing}
         colorAdjustments={colorAdjustments} onColorAdjustmentsChange={onColorAdjustmentsChange} outlineOpen={outlineOpen} outlineId={outlineId}
-        onOpenOutline={openOutline} documentActions={documentActions} gestureControl={pageCount ? gestureControl : undefined} pageOcrAction={pageOcrAction} scanBook={scanBook}
+        onOpenOutline={openOutline} documentActions={readOnly && onBookmarkCaptured ? (page, count) => <>
+          {documentActions?.(page, count)}
+          <ToolbarButton icon={<AttachFileIcon />} caption={t(RSC.clips)} label={t(RSC.clips)}
+            aria-pressed={clipArmed} aria-controls={annotation.clipPanelOpen ? clipPanelId : undefined}
+            disabled={!pageCount || openingLocked} onClick={() => annotation.selectTool('bookmark')} />
+        </> : documentActions} gestureControl={pageCount ? gestureControl : undefined} pageOcrAction={pageOcrAction} scanBook={scanBook}
         goToPage={goToPage} setZoom={setDisplayZoom} stepZoom={stepDisplayZoom} fit={fitDisplay}
         changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll} botModel={botViewer?.model} />}
 

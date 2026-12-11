@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { DriveAccount, DriveFolderPage, DriveMount, DrivePairingClaim } from '../../common/protocol/free-drive/index.js';
 import { DriveRouteError, type IndexedDriveEntry } from './drive.js';
+import { driveBookDetailsSchema } from './bookDetails.js';
 
 export interface Grant {
   grant_id: string;
@@ -137,6 +138,7 @@ export function createFreeDriveStore(pool: Pool) {
           owner text NOT NULL,
           request_secret text NOT NULL
         );
+        ${driveBookDetailsSchema}
       `);
     },
     async state(owner: string) {
@@ -247,13 +249,21 @@ export function createFreeDriveStore(pool: Pool) {
         SELECT folder.name,folder.parent_id AS "parentId",parent.name AS "parentName",
           COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
             'id',child.id,'name',child.name,'kind',child.kind,'size',child.size,'modifiedAt',child.modified_at,
+            'details',CASE WHEN child.kind='pdf' THEN jsonb_build_object(
+              'favorite',COALESCE(details.favorite,false),'tags',COALESCE(details.tags,'{}'),
+              'clipCount',(SELECT count(*) FROM free_drive_book_clips clip
+                WHERE clip.folder=mount.owner || ':' || mount.account_id AND clip.filename=child.id)
+            ) END,
             'pdfCount',CASE WHEN child.kind='folder' AND child.loaded THEN (
               SELECT count(*) FROM free_drive_entries pdf
               WHERE pdf.owner=child.owner AND pdf.mount_id=child.mount_id AND pdf.parent_id=child.id AND pdf.kind='pdf'
             ) END
           )) ORDER BY child.kind,child.name,child.id) FILTER (WHERE child.id IS NOT NULL),'[]'::jsonb) AS entries
-        FROM free_drive_entries folder LEFT JOIN free_drive_entries child
+        FROM free_drive_entries folder JOIN free_drive_mounts mount ON (mount.owner,mount.id)=(folder.owner,folder.mount_id)
+        LEFT JOIN free_drive_entries child
           ON child.owner=folder.owner AND child.mount_id=folder.mount_id AND child.parent_id=folder.id
+        LEFT JOIN free_drive_book_details details
+          ON details.folder=mount.owner || ':' || mount.account_id AND details.filename=child.id
         LEFT JOIN free_drive_entries parent
           ON parent.owner=folder.owner AND parent.mount_id=folder.mount_id AND parent.id=folder.parent_id
         WHERE folder.owner=$1 AND folder.mount_id=$2 AND folder.id=$3 AND folder.kind='folder' AND folder.loaded

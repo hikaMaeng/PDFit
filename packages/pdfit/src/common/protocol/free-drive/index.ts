@@ -30,6 +30,36 @@ export interface DriveEntry {
   size?: number;
   modifiedAt?: string;
   pdfCount?: number;
+  details?: DriveBookDetails;
+  mountId?: string;
+  parentId?: string;
+  parentName?: string;
+}
+export const driveBookCollections = ['favorites', 'tags', 'myClips'] as const;
+export type DriveBookCollection = typeof driveBookCollections[number];
+export function parseDriveBookCollection(value: unknown): DriveBookCollection | undefined {
+  return driveBookCollections.find((collection) => collection === value);
+}
+export interface DriveBookDetails { favorite: boolean; tags: string[]; clipCount: number }
+export type DriveBookChange = { favorite: boolean } | { tag: string; assigned: boolean };
+export const freeDriveBookPath = (mountId: string, fileId: string) =>
+  '/mounts/' + encodeURIComponent(mountId) + '/books/' + encodeURIComponent(fileId);
+export const FREE_DRIVE_BOOK_ROUTE = '/mounts/:id/books/:fileId';
+
+export function parseDriveBookChange(value: unknown): DriveBookChange {
+  const item = object(value);
+  if (typeof item.favorite === 'boolean') return { favorite: item.favorite };
+  const tag = typeof item.tag === 'string' ? item.tag.trim().normalize('NFC') : '';
+  if (!tag || tag.length > 200 || tag.includes('\0') || typeof item.assigned !== 'boolean') throw new Error('Invalid Drive book change');
+  return { tag, assigned: item.assigned };
+}
+
+export function parseDriveBookDetails(value: unknown): DriveBookDetails {
+  const item = object(value);
+  if (typeof item.favorite !== 'boolean' || typeof item.clipCount !== 'number' || !Number.isSafeInteger(item.clipCount) || item.clipCount < 0) {
+    throw new Error('Invalid Drive book details');
+  }
+  return { favorite: item.favorite, tags: array(item.tags, (tag) => string(tag)), clipCount: item.clipCount };
 }
 export interface DriveFolderPage {
   name: string;
@@ -127,6 +157,10 @@ export function parseDriveFolderPage(value: unknown): DriveFolderPage {
       return {
         id: string(file.id, driveIdPattern), name: string(file.name), kind: file.kind,
         size: file.size, modifiedAt: file.modifiedAt === undefined ? undefined : string(file.modifiedAt), pdfCount: file.pdfCount,
+        details: file.details === undefined ? undefined : parseDriveBookDetails(file.details),
+        mountId: file.mountId === undefined ? undefined : string(file.mountId, uuidPattern),
+        parentId: file.parentId === undefined ? undefined : string(file.parentId, driveIdPattern),
+        parentName: file.parentName === undefined ? undefined : string(file.parentName),
       };
     }),
     nextPageToken: item.nextPageToken === null ? null : string(item.nextPageToken),

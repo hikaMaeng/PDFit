@@ -12,7 +12,7 @@ import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
-import type { DriveAccount } from '@pdfit/pdfit/common/protocol/free-drive';
+import { driveBookCollections, parseDriveBookCollection, type DriveAccount } from '@pdfit/pdfit/common/protocol/free-drive';
 import { freeDriveFolderHref as folderPath, freeDriveFolderModel, freeDriveLibrary } from '@pdfit/pdfit/front/model/freeDriveModel';
 import FreeDriveFolder from '@pdfit/pdfit/front/pages/FreeDriveFolder';
 import { driveText } from './resource';
@@ -188,6 +188,11 @@ export function DriveLibrary() {
 
   return <Stack spacing={2} sx={{ p: { xs: 1, sm: 2 }, maxWidth: 960 }}>
     <Typography variant="h5" component="h1">{label('add')}</Typography>
+    {Boolean(state?.mounts.length) && <Stack direction="row" gap={1} flexWrap="wrap">
+      {driveBookCollections.map((collection) => <Button key={collection} component={Link} to={`${drivePath}/library?collection=${collection}`}>
+        {t(collection)}
+      </Button>)}
+    </Stack>}
     <Stack direction="row" gap={1} flexWrap="wrap">
       <Button startIcon={<AddToDriveIcon />} variant="contained" onClick={connect} disabled={busy || waiting}>{label('connect')}</Button>
       {waiting && <Button disabled={busy} onClick={() => model.cancel()}>{t('cancel')}</Button>}
@@ -214,6 +219,12 @@ export function DriveLibrary() {
       </DialogActions>
     </Dialog>
   </Stack>;
+}
+
+export function DriveBookCollection() {
+  const [search] = useSearchParams();
+  const collection = parseDriveBookCollection(search.get('collection')) ?? 'favorites';
+  return <FreeDriveFolder key={collection} collection={collection} mountName="Google Drive" renderError={(status) => <DriveError status={status} />} />;
 }
 
 export function DriveMountedFolder() {

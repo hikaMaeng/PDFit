@@ -54,16 +54,18 @@ function fromRow(row?: CommentRow | null): BookComment | null {
     ...(row.reference_pages ? { referencePages: row.reference_pages } : {}) };
 }
 
-export function createPostgresBookComments(db: Pool): BookCommentStore {
+export function createPostgresBookComments(db: Pool, source: 'local' | 'free-drive' = 'local'): BookCommentStore {
+  const booksTable = source === 'local' ? 'books' : 'free_drive_book_details';
+  const commentsTable = source === 'local' ? 'book_comments' : 'free_drive_book_comments';
   return {
     async readBookComment({ folder, filename }, id) {
       const { rows: [row] } = await db.query<CommentRow>(`SELECT ${commentColumns}
-        FROM book_comments WHERE (folder, filename, id) = ($1, $2, $3)`, [folder, filename, id]);
+        FROM ${commentsTable} WHERE (folder, filename, id) = ($1, $2, $3)`, [folder, filename, id]);
       return fromRow(row);
     },
     async listBookCommentCounts(books) {
       const { rows } = await db.query<{ total: number }>(`
-        SELECT (SELECT COUNT(*)::int FROM book_comments c
+        SELECT (SELECT COUNT(*)::int FROM ${commentsTable} c
           WHERE (c.folder, c.filename) = (book.folder, book.filename)) AS total
         FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS book(folder, filename, position)
         ORDER BY book.position
@@ -73,7 +75,7 @@ export function createPostgresBookComments(db: Pool): BookCommentStore {
     async listBookCommentPages({ folder, filename }) {
       const { rows } = await db.query<{ page: number }>(`
         SELECT DISTINCT pages.page
-        FROM book_comments CROSS JOIN LATERAL unnest(reference_pages) AS pages(page)
+        FROM ${commentsTable} CROSS JOIN LATERAL unnest(reference_pages) AS pages(page)
         WHERE (folder, filename) = ($1, $2) AND pages.page > 0
         ORDER BY pages.page
       `, [folder, filename]);
@@ -83,13 +85,13 @@ export function createPostgresBookComments(db: Pool): BookCommentStore {
       const scope = '(folder, filename) = ($1, $2) AND ($5::int IS NULL OR reference_pages @> ARRAY[$5::int])';
       const result = await db.query<CommentRow & { total: number; page: number }>(`
         WITH tally AS (
-          SELECT COUNT(*)::int AS total FROM book_comments WHERE ${scope}
+          SELECT COUNT(*)::int AS total FROM ${commentsTable} WHERE ${scope}
         ), position AS (
           SELECT total, LEAST(GREATEST(1, (total - 1) / $4::int + 1), $3::bigint)::int AS page FROM tally
         )
         SELECT position.*, item.* FROM position
         LEFT JOIN LATERAL (
-          SELECT ${commentColumns} FROM book_comments WHERE ${scope}
+          SELECT ${commentColumns} FROM ${commentsTable} WHERE ${scope}
           ORDER BY created_at DESC, id DESC
           OFFSET ((position.page - 1)::bigint * $4::int) LIMIT $4::int
         ) item ON true
@@ -101,18 +103,18 @@ export function createPostgresBookComments(db: Pool): BookCommentStore {
     },
     async createBookComment({ folder, filename }, { id, body, images, referencePages }) {
       const result = await db.query<CommentRow>(`
-        INSERT INTO book_comments (id, folder, filename, body, images, reference_pages)
+        INSERT INTO ${commentsTable} AS current (id, folder, filename, body, images, reference_pages)
         SELECT $3, folder, filename, $4, COALESCE($5::jsonb, '[]'::jsonb), $6::int[]
-        FROM books WHERE (folder, filename) = ($1, $2)
-        ON CONFLICT (id) DO UPDATE SET body = book_comments.body
-          WHERE (book_comments.folder, book_comments.filename) = (EXCLUDED.folder, EXCLUDED.filename)
+        FROM ${booksTable} WHERE (folder, filename) = ($1, $2)
+        ON CONFLICT (id) DO UPDATE SET body = current.body
+          WHERE (current.folder, current.filename) = (EXCLUDED.folder, EXCLUDED.filename)
         RETURNING ${commentColumns}
       `, [folder, filename, id, body, serializeImages(images), referencePages ?? null]);
       return fromRow(result.rows[0]);
     },
     async updateBookComment({ folder, filename }, { id, body, images, referencePages }, expectedUpdatedAt) {
       const result = await db.query<CommentRow>(`
-        UPDATE book_comments SET body = $4, updated_at = NOW(),
+        UPDATE ${commentsTable} SET body = $4, updated_at = NOW(),
           reference_pages = COALESCE($6::int[], reference_pages),
           images = CASE WHEN $5::jsonb IS NULL THEN images ELSE COALESCE((
             SELECT jsonb_agg(COALESCE(stored.image, incoming.image) ORDER BY incoming.position)
@@ -134,14 +136,14 @@ export function createPostgresBookComments(db: Pool): BookCommentStore {
       return fromRow(result.rows[0]);
     },
     async deleteBookComment({ folder, filename }, id, expectedUpdatedAt) {
-      const result = await db.query(`DELETE FROM book_comments WHERE (folder, filename, id) = ($1, $2, $3)
+      const result = await db.query(`DELETE FROM ${commentsTable} WHERE (folder, filename, id) = ($1, $2, $3)
         AND ($4::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $4::timestamptz)`, [folder, filename, id, expectedUpdatedAt ?? null]);
       return result.rowCount === 1;
     },
     async readBookCommentImage({ folder, filename }, id, imageId) {
       const { rows: [image] } = await db.query<{ mimeType: BookCommentImageType; base64: string }>(`
         SELECT image->>'mimeType' AS "mimeType", image->>'base64' AS base64
-        FROM book_comments CROSS JOIN LATERAL jsonb_array_elements(images) AS attachment(image)
+        FROM ${commentsTable} CROSS JOIN LATERAL jsonb_array_elements(images) AS attachment(image)
         WHERE (folder, filename, id) = ($1, $2, $3) AND image->>'id' = $4
       `, [folder, filename, id, imageId]);
       return image ? { mimeType: image.mimeType, data: Buffer.from(image.base64, 'base64') } : null;

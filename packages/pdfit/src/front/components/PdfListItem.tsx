@@ -11,7 +11,7 @@ import BookClipButton from './clips/BookClipButton.js';
 import BookCoverReplaceButton from './BookCoverReplaceButton.js';
 import { BookAutoTagButton, BookManageTagsButton } from './BookTagButtons.js';
 import BookThumbnail, { hasLocalServerCover } from './BookThumbnail.js';
-import FavoriteToggle from './FavoriteToggle.js';
+import FavoriteToggle, { FavoriteButton } from './FavoriteToggle.js';
 import type { LibraryBookProps } from './LibraryBookItem.js';
 import { PDF_LIST_GRID_SX } from './PdfListHeader.js';
 import TagChip from './TagChip.js';
@@ -38,7 +38,8 @@ export default function PdfListItem(props: LibraryBookProps) {
   const theme = useTheme();
   const navigate = useNavigate();
   const { folder, filename, driveFileId, tags, tagColors, tagIcons, onOpenFolder, readOnlySource } = props;
-  const book = { folder, filename, driveFileId };
+  const book = readOnlySource?.commentBook ?? { folder, filename, driveFileId };
+  const favorite = readOnlySource?.favorite;
   const pending = isPendingUploadDriveFileId(driveFileId);
   const hasFileActions = !props.hideFileActions && Boolean(props.onMove || props.onDelete);
   const showComments = hasFileActions || Boolean(props.onManageTags);
@@ -56,6 +57,7 @@ export default function PdfListItem(props: LibraryBookProps) {
     <Box sx={{ gridArea: 'name', minWidth: 0 }}>
       <Box data-testid="pdf-filename-line" sx={{ display: 'flex', alignItems: 'center', gap: .5, minWidth: 0 }}>
         {!readOnlySource && <FavoriteToggle folder={folder} filename={filename} variant="row" disabled={pending} />}
+        {favorite && <FavoriteButton variant="row" on={favorite.value} disabled={favorite.disabled} onToggle={favorite.toggle} />}
         <Box component="a" href={readOnlySource?.viewerHref ?? viewerUrl(book)}
           target={readOnlySource ? '_blank' : undefined} rel={readOnlySource ? 'noopener' : undefined}
           title={pending ? t('pdfStillUploading') : filename} aria-disabled={pending || undefined} translate="no" draggable={!pending && !readOnlySource}
@@ -82,7 +84,10 @@ export default function PdfListItem(props: LibraryBookProps) {
         sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: .5, minWidth: 0 }}>
         {tags.map((tag) => <TagChip key={tag} tag={tag} color={tagColors[tag]} glyph={tagIcons[tag] ?? DEFAULT_TAG_ICON} compact plain disabled={pending}
           onDelete={props.onTagDelete ? () => props.onTagDelete?.(folder, filename, tag) : undefined}
-          onClick={() => navigate(`/tag/${encodeURIComponent(tag)}`)} />)}
+          onClick={() => {
+            if (readOnlySource?.onSelectTag) readOnlySource.onSelectTag(tag);
+            else navigate(`/tag/${encodeURIComponent(tag)}`);
+          }} />)}
         {(props.onAutoTag || props.onManageTags) && <Box data-testid="pdf-tag-actions" sx={{ display: 'flex', alignItems: 'center', gap: .25 }}>
           {props.onAutoTag && <BookAutoTagButton disabled={pending || Boolean(props.autoTagDisabled)} running={props.autoTagging} modelPhase={props.autoTagPhase}
             onClick={() => props.onAutoTag?.(folder, filename)} />}
@@ -103,7 +108,7 @@ export default function PdfListItem(props: LibraryBookProps) {
       '& .MuiIconButton-root': { width: 36, height: 36, p: 0 },
     }}>
       {showComments && <BookCommentButton book={book} disabled={pending} />}
-      {!readOnlySource && <BookClipButton book={props} disabled={pending} />}
+      {readOnlySource ? readOnlySource.clipButton : <BookClipButton book={props} disabled={pending} />}
       {canReplaceCover && <BookCoverReplaceButton folder={folder} filename={filename} />}
       {hasFileActions && <BookFileButtons book={book} disabled={pending} onMove={props.onMove} onDelete={props.onDelete} />}
     </Box>

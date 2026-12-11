@@ -1,4 +1,5 @@
-import { memo, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import type { CommentBook } from '../../common/protocol/book-comments/index.js';
 import type { BookClipCount } from '../../common/protocol/bookmarks/index.js';
 import type { TagIconName } from '../../shared/tagDetails.js';
 import { foldersApi } from '../api/folders.js';
@@ -14,7 +15,15 @@ export type LibraryBookProps = BookThumbnailProps & Partial<BookClipCount> & {
   tagColors: Record<string, string>;
   tagIcons: Record<string, TagIconName | undefined>;
   hideFileActions?: boolean;
-  readOnlySource?: { url: string; viewerHref: string };
+  readOnlySource?: {
+    url: string;
+    viewerHref: string;
+    thumbnailUrl?: string;
+    commentBook?: CommentBook;
+    favorite?: { value: boolean; disabled: boolean; toggle: () => void };
+    clipButton?: ReactNode;
+    onSelectTag?: (tag: string) => void;
+  };
   autoTagging?: boolean;
   autoTagPhase?: import('../../common/protocol/ai-model/index.js').AiModelProgress;
   autoTagDisabled?: boolean;
@@ -32,14 +41,16 @@ type Props = Omit<LibraryBookProps, 'url' | 'thumbnailUrl'> & { view: LibraryVie
 function LibraryBookSurface({ view, coverVersion, ...book }: Props) {
   const { folder, filename, driveFileId, serverCover, modifiedAt, size } = book;
   const url = book.readOnlySource?.url ?? foldersApi.fileUrl(folder, filename, driveFileId);
-  let thumbnailUrl = book.readOnlySource ? undefined : serverCover && !driveFileId
+  let thumbnailUrl = book.readOnlySource ? book.readOnlySource.thumbnailUrl : serverCover && !driveFileId
     ? foldersApi.localThumbnailUrl(folder, filename, modifiedAt, size)
     : foldersApi.thumbnailUrl(driveFileId, serverCover ? modifiedAt : undefined, serverCover ? size : undefined);
   if (thumbnailUrl && driveFileId && coverVersion) {
     thumbnailUrl += `${thumbnailUrl.includes('?') ? '&' : '?'}cover=${coverVersion}`;
   }
   const Item = view === 'list' ? PdfListItem : PdfCoverItem;
-  return <Item {...book} url={url} thumbnailUrl={thumbnailUrl} previewDisabled={Boolean(book.readOnlySource)} />;
+  return <Item {...book} url={url} thumbnailUrl={thumbnailUrl}
+    serverCover={serverCover || Boolean(book.readOnlySource?.thumbnailUrl)}
+    previewDisabled={Boolean(book.readOnlySource && !thumbnailUrl)} />;
 }
 
 const MemoizedLibraryBook = memo(LibraryBookSurface, (before, after) => {

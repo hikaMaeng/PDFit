@@ -13,7 +13,7 @@ export interface BookmarkOcrQueue {
 const BOOKMARK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function validColor(value: unknown): value is string { return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value); }
-function validRequest(value: unknown): value is CreateBookmarkRequest {
+export function validBookmarkRequest(value: unknown): value is CreateBookmarkRequest {
   if (!value || typeof value !== 'object') return false;
   const body = value as CreateBookmarkRequest;
   return Number.isInteger(body.pageIndex) && body.pageIndex >= 0 && body.rect != null &&
@@ -23,6 +23,14 @@ function validRequest(value: unknown): value is CreateBookmarkRequest {
     (body.fillOpacity == null || (body.fillOpacity >= 0 && body.fillOpacity <= 1)) &&
     (body.imageMimeType === 'image/png' || body.imageMimeType === 'image/webp') && typeof body.imageBase64 === 'string' && body.imageBase64.length > 0 &&
     (body.operationId == null || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.operationId));
+}
+export function validBookmarkUpdate(body: unknown): body is UpdateBookmarkRequest {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  const update = body as UpdateBookmarkRequest;
+  return (update.borderColor === undefined || validColor(update.borderColor))
+    && (update.fillColor == null || validColor(update.fillColor))
+    && (update.fillOpacity === undefined || (typeof update.fillOpacity === 'number' && update.fillOpacity >= 0 && update.fillOpacity <= 1))
+    && (update.comment == null || typeof update.comment === 'string');
 }
 
 function asyncRoute(handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler {
@@ -52,7 +60,7 @@ export function createBookmarksRouter(storeResolver: MetadataStoreResolver, ocr?
     return res.status(202).json({ status: 'pending' });
   })(req, res, next); });
   router.post('/:folder/:filename', asyncRoute(async (req, res) => {
-    if (!validRequest(req.body)) return res.status(400).json({ error: 'invalid bookmark' });
+    if (!validBookmarkRequest(req.body)) return res.status(400).json({ error: 'invalid bookmark' });
     const store = await resolveMetadataStore(storeResolver, req);
     const driveFileId = typeof req.query.driveFileId === 'string' ? req.query.driveFileId : undefined;
     const created = await store.createBookmark(req.params.folder, req.params.filename, req.body, driveFileId);

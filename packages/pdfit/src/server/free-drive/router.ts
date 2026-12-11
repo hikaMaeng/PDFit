@@ -5,13 +5,18 @@ import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import {
-  FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_PATH, driveIdPattern, freeDriveMountedFolders, parseDriveAccess, parseDriveClaim, parseDriveMountInput,
+  FREE_DRIVE_BOOK_ROUTE, FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_PATH, driveIdPattern, freeDriveMountedFolders, parseDriveAccess, parseDriveBookChange, parseDriveBookCollection, parseDriveClaim, parseDriveMountInput,
   parseDrivePairing, secretPattern, uuidPattern, type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
 import { parsePdfitByteRange } from '../routes/remoteFolders.js';
 import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import { createFreeDriveStore, type Grant, type MountedFolder } from './store.js';
 import { createFreeDriveClient, DriveRouteError, parseFolderReference, type IndexedDriveEntry } from './drive.js';
+import { createDriveBookDetails } from './bookDetails.js';
+import { createPostgresBookComments } from '../postgres/bookComments.js';
+import { createBookCommentsRouter } from '../routes/bookComments.js';
+import { validBookmarkRequest, validBookmarkUpdate } from '../api/bookmarks/index.js';
+import { createDriveCovers, type FreeDriveCoverOptions } from './covers.js';
 
 const cookieName = 'pdfit_drive_browser';
 const ownerDigest = (cookie: string) => createHash('sha256').update(cookie).digest('base64url');
@@ -24,12 +29,14 @@ function sameEntry(previous: IndexedDriveEntry | undefined, entry: IndexedDriveE
 
 export async function createPdfitFreeDriveRouter(
   pool: Pool, origin: string, send = fetch, initializeSchema = true, memoryCache?: WorkspaceMemoryCache,
+  coverOptions?: FreeDriveCoverOptions,
 ): Promise<ReturnType<typeof Router>> {
   const bridgeOrigin = new URL(origin);
   if (bridgeOrigin.protocol !== 'https:' || bridgeOrigin.origin !== origin) {
     throw new Error('The Free Drive OAuth bridge must be an HTTPS origin.');
   }
   const store = createFreeDriveStore(pool);
+  const details = createDriveBookDetails(pool);
   if (initializeSchema) await store.ensureSchema();
   const router = Router();
   type AccessToken = { accessToken: string; expiresAt: number };
@@ -127,10 +134,87 @@ export async function createPdfitFreeDriveRouter(
     return createFreeDriveClient(await access(mount), send, { id: mount.folder_id, resourceKey: mount.resource_key });
   }
 
+  const cover = coverOptions && createDriveCovers(coverOptions, async (book) => {
+    const [current] = await details.keys(book.owner, [{ mountId: book.mountId, fileId: book.filename }]);
+    if (!current || current.accountId !== book.accountId) throw new DriveRouteError(404);
+    const mount = await store.mount(book.owner, book.mountId);
+    if (!mount) throw new DriveRouteError(404);
+    const drive = await driveForMount(mount);
+    const keys = new Map((await store.entryPath(book.owner, book.mountId, book.filename))
+      .flatMap(({ id, resourceKey }) => resourceKey ? [[id, resourceKey]] : []));
+    const { entry: file } = await drive.pdf(mount.folder_id, book.filename, keys);
+    return { file, source: { kind: 'http', ...drive.thumbnailSource(file) } };
+  });
+
   router.get('/', handler(async (_req, res, owner) => {
     const state = owner ? await store.state(owner) : { accounts: [], mounts: [] };
     if (owner) void drainRetired(owner).catch(() => undefined);
     res.json(state satisfies DriveLibraryState);
+  }));
+
+  async function bookKey(req: Request, owner: string) {
+    const mountId = id(req.params.id);
+    const fileId = req.params.fileId;
+    if (!driveIdPattern.test(fileId)) throw new DriveRouteError(404);
+    const [key] = await details.keys(owner, [{ mountId, fileId }]);
+    if (!key) throw new DriveRouteError(404);
+    return key;
+  }
+
+  router.use('/book-comments', createBookCommentsRouter({ bookComments: createPostgresBookComments(pool, 'free-drive') },
+    async (req, books) => {
+      const secret = browserSecret(req);
+      if (!secret || books.some((book) => !uuidPattern.test(book.folder) || !driveIdPattern.test(book.driveFileId ?? ''))) {
+        return books.map(() => null);
+      }
+      const keys = await details.keys(ownerDigest(secret), books.map((book) => ({ mountId: book.folder, fileId: book.driveFileId! })));
+      if (req.method === 'POST' && req.path === '/' && keys[0]) await details.ensure(keys[0]);
+      return keys;
+    }));
+
+  router.patch(FREE_DRIVE_BOOK_ROUTE, handler(async (req, res, owner) => {
+    const key = await bookKey(req, owner);
+    let change;
+    try { change = parseDriveBookChange(req.body); } catch { throw new DriveRouteError(400); }
+    await details.ensure(key);
+    await details.change(key, change);
+    res.json(await details.read(key));
+  }));
+  router.get('/books', handler(async (req, res, owner) => {
+    const collection = parseDriveBookCollection(req.query.collection);
+    if (!collection) throw new DriveRouteError(400);
+    res.json({ name: 'Google Drive', entries: owner ? await details.collection(owner, collection) : [],
+      parentId: null, nextPageToken: null } satisfies DriveFolderPage);
+  }));
+  router.get(FREE_DRIVE_BOOK_ROUTE + '/cover', handler(async (req, res, owner) => {
+    const book = await bookKey(req, owner);
+    const file = (await store.entryPath(owner, book.mountId, book.filename)).find(({ id }) => id === book.filename);
+    if (!cover || !file || file.kind !== 'pdf') throw new DriveRouteError(404);
+    const result = await cover(book, file);
+    if (result.status !== 200) { res.status(result.status).end(); return; }
+    res.type('jpeg').set('X-Content-Type-Options', 'nosniff').send(result.jpeg);
+  }));
+
+  router.get(FREE_DRIVE_BOOK_ROUTE + '/clips', handler(async (req, res, owner) => {
+    res.json(await details.clips(await bookKey(req, owner)));
+  }));
+  router.post(FREE_DRIVE_BOOK_ROUTE + '/clips', handler(async (req, res, owner) => {
+    if (!validBookmarkRequest(req.body)) throw new DriveRouteError(400);
+    const key = await bookKey(req, owner);
+    await details.ensure(key);
+    res.status(201).json(await details.createClip(key, req.body));
+  }));
+  router.patch(FREE_DRIVE_BOOK_ROUTE + '/clips/:clipId', handler(async (req, res, owner) => {
+    if (!validBookmarkUpdate(req.body) || (typeof req.body.comment === 'string' &&
+        (req.body.comment.length > 10000 || req.body.comment.includes('\0')))) throw new DriveRouteError(400);
+    res.json(await details.updateClip(await bookKey(req, owner), id(req.params.clipId), req.body));
+  }));
+  router.delete(FREE_DRIVE_BOOK_ROUTE + '/clips/:clipId', handler(async (req, res, owner) => {
+    await details.deleteClip(await bookKey(req, owner), id(req.params.clipId));
+    res.status(204).end();
+  }));
+  router.get(FREE_DRIVE_BOOK_ROUTE + '/clips/:clipId/image', handler(async (req, res, owner) => {
+    res.type('jpeg').set('X-Content-Type-Options', 'nosniff').send(await details.clipImage(await bookKey(req, owner), id(req.params.clipId)));
   }));
 
   router.post('/pairings', handler(async (_req, res, owner) => {

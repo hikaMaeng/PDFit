@@ -22,7 +22,7 @@ interface GoogleFile {
   capabilities?: { canDownload?: boolean };
 }
 
-export interface IndexedDriveEntry extends DriveEntry {
+export interface IndexedDriveEntry extends Omit<DriveEntry, 'parentId'> {
   parentId: string | null;
   resourceKey: string | null;
   loaded?: boolean;
@@ -53,14 +53,18 @@ export function parseFolderReference(value: string) {
 
 export function createFreeDriveClient(token: string, send: typeof fetch, root?: { id: string; resourceKey: string | null }) {
   type Resource = { id: string; resourceKey: string | null };
-  async function request(path: string, params: Record<string, string>, resource?: Resource, headers?: Record<string, string>, signal?: AbortSignal) {
+  function source(path: string, params: Record<string, string>, resource?: Resource, headers?: Record<string, string>) {
     const url = new URL(googleApi + path);
     url.search = new URLSearchParams({ supportsAllDrives: 'true', ...params }).toString();
     const keys = [root, resource?.id === root?.id ? undefined : resource]
       .flatMap((item) => item?.resourceKey ? [item.id + '/' + item.resourceKey] : []);
     const credentials = keys.length ? { 'X-Goog-Drive-Resource-Keys': keys.join(',') } : undefined;
-    const result = await send(url, {
-      headers: { Authorization: 'Bearer ' + token, ...credentials, ...headers },
+    return { url: url.href, headers: { Authorization: 'Bearer ' + token, ...credentials, ...headers } };
+  }
+  async function request(path: string, params: Record<string, string>, resource?: Resource, headers?: Record<string, string>, signal?: AbortSignal) {
+    const input = source(path, params, resource, headers);
+    const result = await send(new URL(input.url), {
+      headers: input.headers,
       redirect: 'error',
       signal: signal ?? AbortSignal.timeout(15_000),
     });
@@ -162,5 +166,6 @@ export function createFreeDriveClient(token: string, send: typeof fetch, root?: 
     },
     download: (file: Resource, signal: AbortSignal, range?: string) =>
       request('/' + file.id, { alt: 'media' }, file, range ? { Range: range } : undefined, signal),
+    thumbnailSource: (file: Resource) => source('/' + file.id, { alt: 'media' }, file),
   };
 }

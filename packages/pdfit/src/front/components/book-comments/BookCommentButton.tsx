@@ -25,11 +25,11 @@ const emptySnapshot = () => undefined;
 const noopUnsubscribe = () => {};
 
 export default function BookCommentButton({ book, disabled }: { book: CommentBook; disabled: boolean }) {
-  const { folder, filename, driveFileId } = book;
+  const { folder, filename, driveFileId, freeDrive } = book;
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
   const subscribe = useCallback((listener: () => void) => disabled ? noopUnsubscribe :
-    bookCommentCountModel.subscribe({ folder, filename, driveFileId }, listener), [disabled, folder, filename, driveFileId]);
+    bookCommentCountModel.subscribe({ folder, filename, driveFileId, freeDrive }, listener), [disabled, folder, filename, driveFileId, freeDrive]);
   const count = useSyncExternalStore(subscribe, () => bookCommentCountModel.get(book), emptySnapshot);
   const label = t(COMMENT.BUTTON);
   const countLabel = count === undefined ? undefined : t(COMMENT.COUNT, { count });

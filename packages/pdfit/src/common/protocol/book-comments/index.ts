@@ -1,7 +1,10 @@
+import { FREE_DRIVE_PATH } from '../free-drive/index.js';
+
 export interface CommentBook {
   folder: string;
   filename: string;
   driveFileId?: string;
+  freeDrive?: boolean;
 }
 
 export interface BookComment {
@@ -35,6 +38,9 @@ export interface BookCommentPage {
 }
 
 export const BOOK_COMMENTS_PATH = '/api/book-comments';
+export function bookCommentsPath(freeDrive?: boolean): string {
+  return freeDrive ? FREE_DRIVE_PATH + '/book-comments' : BOOK_COMMENTS_PATH;
+}
 export const BOOK_COMMENT_COUNTS_PATH = '/counts';
 export const BOOK_COMMENT_PAGES_PATH = '/pages';
 export const BOOK_COMMENT_COUNTS_LIMIT = 200;
@@ -67,18 +73,18 @@ function bookQuery(book: CommentBook): URLSearchParams {
 }
 
 export function bookCommentUrl(book: CommentBook): string {
-  return `${BOOK_COMMENTS_PATH}?${bookQuery(book)}`;
+  return `${bookCommentsPath(book.freeDrive)}?${bookQuery(book)}`;
 }
 
 export function bookCommentPagesUrl(book: CommentBook): string {
-  return `${BOOK_COMMENTS_PATH}${BOOK_COMMENT_PAGES_PATH}?${bookQuery(book)}`;
+  return `${bookCommentsPath(book.freeDrive)}${BOOK_COMMENT_PAGES_PATH}?${bookQuery(book)}`;
 }
 
 export function bookCommentImageUrl(book: CommentBook, id: string, imageId: string): string {
   const query = bookQuery(book);
   query.set('id', id);
   query.set('imageId', imageId);
-  return `${BOOK_COMMENTS_PATH}${BOOK_COMMENT_IMAGE_PATH}?${query}`;
+  return `${bookCommentsPath(book.freeDrive)}${BOOK_COMMENT_IMAGE_PATH}?${query}`;
 }
 
 export function isBookCommentImageType(value: unknown): value is BookCommentImageType {
@@ -94,11 +100,11 @@ export function parseBookCommentImage(value: unknown): BookCommentImage | null {
 
 export function parseCommentBook(value: unknown): CommentBook | null {
   if (!value || typeof value !== 'object') return null;
-  const { folder, filename, driveFileId } = value as Partial<CommentBook>;
+  const { folder, filename, driveFileId, freeDrive } = value as Partial<CommentBook>;
   if (typeof folder !== 'string' || !folder || folder.includes('\0') ||
     typeof filename !== 'string' || !filename || filename.includes('\0') ||
     (driveFileId !== undefined && (typeof driveFileId !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(driveFileId)))) return null;
-  return { folder, filename, driveFileId };
+  return { folder, filename, driveFileId, ...(freeDrive === true ? { freeDrive } : {}) };
 }
 
 export function isBookCommentReferencePage(value: unknown): value is number {

@@ -1,0 +1,156 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
+import sharp from 'sharp';
+import type { BookmarkRecord, CreateBookmarkRequest, UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
+import { FREE_DRIVE_PATH, freeDriveBookPath, type DriveBookChange, type DriveBookCollection, type DriveBookDetails, type DriveEntry } from '../../common/protocol/free-drive/index.js';
+import { DriveRouteError } from './drive.js';
+
+export const driveBookDetailsSchema = `
+  CREATE TABLE IF NOT EXISTS free_drive_book_details (
+    folder text NOT NULL, filename text NOT NULL,
+    owner text NOT NULL, account_id uuid NOT NULL,
+    favorite boolean NOT NULL DEFAULT false, tags text[] NOT NULL DEFAULT '{}',
+    PRIMARY KEY(folder,filename),
+    FOREIGN KEY(owner,account_id) REFERENCES free_drive_accounts(owner,id) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS free_drive_book_comments (
+    id uuid PRIMARY KEY, folder text NOT NULL, filename text NOT NULL,
+    body text NOT NULL CHECK (length(body) <= 10000),
+    images jsonb NOT NULL DEFAULT '[]', reference_pages int[],
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY(folder,filename) REFERENCES free_drive_book_details(folder,filename) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS free_drive_comment_pages ON free_drive_book_comments(folder,filename,created_at DESC,id DESC);
+  CREATE TABLE IF NOT EXISTS free_drive_book_clips (
+    folder text NOT NULL, filename text NOT NULL, id uuid NOT NULL,
+    page_index int NOT NULL, rect jsonb NOT NULL,
+    border_color text NOT NULL, fill_color text, fill_opacity double precision NOT NULL, comment text,
+    image bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(folder,filename,id),
+    FOREIGN KEY(folder,filename) REFERENCES free_drive_book_details(folder,filename) ON DELETE CASCADE
+  );
+`;
+
+export interface DriveBookKey {
+  folder: string;
+  filename: string;
+  owner: string;
+  accountId: string;
+  mountId: string;
+  name: string;
+}
+type ClipRow = Pick<BookmarkRecord, 'id' | 'pageIndex' | 'rect' | 'borderColor' | 'fillColor' | 'fillOpacity' | 'comment'>
+  & { createdAt: Date; updatedAt: Date };
+const clipColumns = `id,page_index AS "pageIndex",rect,border_color AS "borderColor",fill_color AS "fillColor",
+  fill_opacity AS "fillOpacity",comment,created_at AS "createdAt",updated_at AS "updatedAt"`;
+const record = (key: DriveBookKey, row: ClipRow): BookmarkRecord => ({
+  ...row, folder: key.mountId, filename: key.name,
+  createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), imageMimeType: 'image/jpeg',
+  imageUrl: FREE_DRIVE_PATH + freeDriveBookPath(key.mountId, key.filename) + '/clips/' + row.id + '/image',
+});
+
+export function createDriveBookDetails(pool: Pool) {
+  return {
+    async collection(owner: string, collection: DriveBookCollection) {
+      const { rows } = await pool.query<DriveEntry>(`
+        SELECT DISTINCT ON (detail.folder,detail.filename)
+          entry.id,entry.name,entry.kind,entry.size::double precision,entry.modified_at AS "modifiedAt",
+          entry.parent_id AS "parentId",COALESCE(parent.name,mount.name) AS "parentName",mount.id AS "mountId",
+          jsonb_build_object('favorite',detail.favorite,'tags',detail.tags,'clipCount',clips.total) AS details
+        FROM free_drive_book_details detail
+        JOIN free_drive_mounts mount ON (mount.owner,mount.account_id)=(detail.owner,detail.account_id)
+        JOIN free_drive_entries entry ON (entry.owner,entry.mount_id,entry.id)=(mount.owner,mount.id,detail.filename) AND entry.kind='pdf'
+        LEFT JOIN free_drive_entries parent ON (parent.owner,parent.mount_id,parent.id)=(entry.owner,entry.mount_id,entry.parent_id)
+        CROSS JOIN LATERAL (SELECT count(*)::int AS total FROM free_drive_book_clips clip
+          WHERE (clip.folder,clip.filename)=(detail.folder,detail.filename)) clips
+        WHERE detail.owner=$1 AND CASE $2 WHEN 'favorites' THEN detail.favorite WHEN 'tags' THEN cardinality(detail.tags)>0 ELSE clips.total>0 END
+        ORDER BY detail.folder,detail.filename,mount.id`, [owner, collection]);
+      return rows.map((row) => ({
+        ...row, size: row.size ?? undefined, modifiedAt: row.modifiedAt ?? undefined, parentId: row.parentId ?? undefined,
+      }));
+    },
+    async keys(owner: string, books: Array<{ mountId: string; fileId: string }>) {
+      const { rows } = await pool.query<DriveBookKey | { folder: null }>(`
+        SELECT mount.owner || ':' || mount.account_id AS folder, entry.id AS filename,
+          mount.owner, mount.account_id AS "accountId", mount.id AS "mountId", entry.name
+        FROM unnest($2::uuid[],$3::text[]) WITH ORDINALITY AS input(mount_id,file_id,position)
+        LEFT JOIN free_drive_mounts mount ON mount.owner=$1 AND mount.id=input.mount_id
+        LEFT JOIN free_drive_entries entry ON entry.owner=mount.owner AND entry.mount_id=mount.id
+          AND entry.id=input.file_id AND entry.kind='pdf'
+        ORDER BY input.position`, [owner, books.map((book) => book.mountId), books.map((book) => book.fileId)]);
+      return rows.map((row) => row.folder && 'filename' in row && row.filename ? row : null);
+    },
+    async ensure(key: DriveBookKey) {
+      await pool.query(`
+        INSERT INTO free_drive_book_details(folder,filename,owner,account_id)
+        SELECT $1,$2,owner,id FROM free_drive_accounts WHERE (owner,id)=($3,$4)
+        ON CONFLICT(folder,filename) DO NOTHING`, [key.folder, key.filename, key.owner, key.accountId]);
+    },
+    async read(key: DriveBookKey): Promise<DriveBookDetails> {
+      const { rows: [row] } = await pool.query<DriveBookDetails>(`
+        SELECT favorite,tags,(SELECT count(*)::int FROM free_drive_book_clips
+          WHERE (folder,filename)=($1,$2)) AS "clipCount"
+        FROM free_drive_book_details WHERE (folder,filename)=($1,$2)`, [key.folder, key.filename]);
+      return row ?? { favorite: false, tags: [], clipCount: 0 };
+    },
+    async change(key: DriveBookKey, change: DriveBookChange) {
+      const params = [key.folder, key.filename];
+      if ('favorite' in change) {
+        await pool.query('UPDATE free_drive_book_details SET favorite=$3 WHERE (folder,filename)=($1,$2)', [...params, change.favorite]);
+      } else {
+        await pool.query(`
+          UPDATE free_drive_book_details SET tags=CASE WHEN NOT $4 THEN array_remove(tags,$3)
+            WHEN NOT $3=ANY(tags) THEN array_append(tags,$3) ELSE tags END
+          WHERE (folder,filename)=($1,$2)`, [...params, change.tag, change.assigned]);
+      }
+    },
+    async clips(key: DriveBookKey) {
+      const { rows } = await pool.query<ClipRow>(`SELECT ${clipColumns} FROM free_drive_book_clips
+        WHERE (folder,filename)=($1,$2) ORDER BY page_index,created_at,id`, [key.folder, key.filename]);
+      return rows.map((row) => record(key, row));
+    },
+    async createClip(key: DriveBookKey, input: CreateBookmarkRequest) {
+      const id = input.operationId?.toLowerCase() ?? randomUUID();
+      if (input.pageIndex > 2147483647 || input.imageBase64.length > 16 * 1024 * 1024 ||
+          (input.comment != null && (typeof input.comment !== 'string' || input.comment.length > 10000 || input.comment.includes('\0')))) {
+        throw new DriveRouteError(400);
+      }
+      let image: Buffer;
+      try {
+        image = await sharp(Buffer.from(input.imageBase64.replace(/^data:[^,]+,/, ''), 'base64'), {
+          limitInputPixels: 24_000_000,
+        }).jpeg({ quality: 90 }).toBuffer();
+      } catch { throw new DriveRouteError(400); }
+      const { rows: [row] } = await pool.query<ClipRow>(`
+        INSERT INTO free_drive_book_clips AS current(folder,filename,id,page_index,rect,border_color,fill_color,fill_opacity,comment,image)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+        ON CONFLICT(folder,filename,id) DO UPDATE SET id=current.id
+          WHERE (current.page_index,current.rect,current.border_color,current.fill_color,current.fill_opacity,current.comment,current.image)
+          IS NOT DISTINCT FROM (EXCLUDED.page_index,EXCLUDED.rect,EXCLUDED.border_color,EXCLUDED.fill_color,
+            EXCLUDED.fill_opacity,EXCLUDED.comment,EXCLUDED.image)
+        RETURNING ${clipColumns}`, [key.folder, key.filename, id, input.pageIndex, JSON.stringify(input.rect),
+        input.borderColor, input.fillColor ?? null, input.fillOpacity ?? 0.2, input.comment ?? null, image]);
+      if (!row) throw new DriveRouteError(409);
+      return record(key, row);
+    },
+    async updateClip(key: DriveBookKey, id: string, input: UpdateBookmarkRequest) {
+      const { rows: [row] } = await pool.query<ClipRow>(`UPDATE free_drive_book_clips
+        SET border_color=COALESCE($4,border_color),fill_color=CASE WHEN $5 THEN $6 ELSE fill_color END,
+          fill_opacity=COALESCE($7,fill_opacity),comment=CASE WHEN $8 THEN $9 ELSE comment END,updated_at=now()
+        WHERE (folder,filename,id)=($1,$2,$3) RETURNING ${clipColumns}`, [key.folder, key.filename, id,
+        input.borderColor ?? null, input.fillColor !== undefined, input.fillColor ?? null, input.fillOpacity ?? null,
+        input.comment !== undefined, input.comment ?? null]);
+      if (!row) throw new DriveRouteError(404);
+      return record(key, row);
+    },
+    async deleteClip(key: DriveBookKey, id: string) {
+      await pool.query('DELETE FROM free_drive_book_clips WHERE (folder,filename,id)=($1,$2,$3)', [key.folder, key.filename, id]);
+    },
+    async clipImage(key: DriveBookKey, id: string) {
+      const { rows: [row] } = await pool.query<{ image: Buffer }>(
+        'SELECT image FROM free_drive_book_clips WHERE (folder,filename,id)=($1,$2,$3)', [key.folder, key.filename, id]);
+      if (!row) throw new DriveRouteError(404);
+      return row.image;
+    },
+  };
+}

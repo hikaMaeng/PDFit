@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import sharp from 'sharp';
 import {
@@ -9,6 +9,7 @@ import {
   type BookComment, type BookCommentPage, type BookCommentStore, type CommentBook, type WriteBookCommentImage,
 } from '../../common/protocol/book-comments/index.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
+import type { MetadataStore } from '../../shared/index.js';
 
 const maxEncodedBytes = Math.ceil(BOOK_COMMENT_IMAGE_BYTES / 3) * 4;
 const maxInputPixels = 24_000_000;
@@ -62,16 +63,25 @@ async function parseImages(value: unknown, creating: boolean): Promise<WriteBook
   return images;
 }
 
-export function createBookCommentsRouter(resolver: MetadataStoreResolver): Router {
+export function createBookCommentsRouter(
+  resolver: MetadataStoreResolver<Pick<MetadataStore, 'bookComments'>>,
+  resolveBooks: (req: Request, books: CommentBook[]) => Array<CommentBook | null> | Promise<Array<CommentBook | null>> = (_req, books) => books,
+): Router {
   const router = Router();
+  async function resolveBook(req: Request) {
+    const book = parseCommentBook(req.query);
+    return book && (await resolveBooks(req, [book]))[0];
+  }
   router.post(BOOK_COMMENT_COUNTS_PATH, async (req, res) => {
     const input: unknown = req.body?.books;
     if (!Array.isArray(input) || input.length === 0 || input.length > BOOK_COMMENT_COUNTS_LIMIT) {
       res.status(400).end(); return;
     }
-    const books = input.map(parseCommentBook);
-    if (books.some((book) => book === null)) { res.status(400).end(); return; }
+    const parsed = input.map(parseCommentBook);
+    if (parsed.some((book) => book === null)) { res.status(400).end(); return; }
     try {
+      const books = await resolveBooks(req, parsed.filter((book) => book !== null));
+      if (books.some((book) => book === null)) { res.status(404).end(); return; }
       const { bookComments: store } = await resolveMetadataStore(resolver, req);
       if (!store) { res.status(501).end(); return; }
       res.set('Cache-Control', 'no-store').json(await store.listBookCommentCounts(books.filter((book) => book !== null)));
@@ -83,13 +93,14 @@ export function createBookCommentsRouter(resolver: MetadataStoreResolver): Route
   });
 
   router.get(BOOK_COMMENT_IMAGE_PATH, async (req, res) => {
-    const { folder, filename, driveFileId, id, imageId } = req.query;
-    const book = parseCommentBook({ folder, filename, driveFileId });
-    if (!book || typeof id !== 'string' || !BOOK_COMMENT_ID.test(id) ||
+    const { id, imageId } = req.query;
+    if (typeof id !== 'string' || !BOOK_COMMENT_ID.test(id) ||
       typeof imageId !== 'string' || !BOOK_COMMENT_ID.test(imageId)) {
       res.status(400).end(); return;
     }
     try {
+      const book = await resolveBook(req);
+      if (!book) { res.status(404).end(); return; }
       const { bookComments: store } = await resolveMetadataStore(resolver, req);
       const image = await store?.readBookCommentImage(book, id.toLowerCase(), imageId.toLowerCase());
       if (!image || !isBookCommentImageType(image.mimeType)) { res.status(404).end(); return; }
@@ -102,10 +113,9 @@ export function createBookCommentsRouter(resolver: MetadataStoreResolver): Route
   });
 
   router.get(BOOK_COMMENT_PAGES_PATH, async (req, res) => {
-    const { folder, filename, driveFileId } = req.query;
-    const book = parseCommentBook({ folder, filename, driveFileId });
-    if (!book) { res.status(400).end(); return; }
     try {
+      const book = await resolveBook(req);
+      if (!book) { res.status(parseCommentBook(req.query) ? 404 : 400).end(); return; }
       const { bookComments: store } = await resolveMetadataStore(resolver, req);
       if (!store) { res.status(501).end(); return; }
       res.set('Cache-Control', 'private, no-store').json(await listReferencedPages(store, book));
@@ -117,10 +127,10 @@ export function createBookCommentsRouter(resolver: MetadataStoreResolver): Route
   });
 
   router.all('/', async (req, res) => {
-    const { folder, filename, driveFileId, page = '1', referencePage, id } = req.query;
-    const book = parseCommentBook({ folder, filename, driveFileId });
-    if (!book) { res.status(400).end(); return; }
+    const { page = '1', referencePage, id } = req.query;
     try {
+      const book = await resolveBook(req);
+      if (!book) { res.status(parseCommentBook(req.query) ? 404 : 400).end(); return; }
       const { bookComments: store } = await resolveMetadataStore(resolver, req);
       if (!store) { res.status(501).end(); return; }
       res.set('Cache-Control', 'no-store');
