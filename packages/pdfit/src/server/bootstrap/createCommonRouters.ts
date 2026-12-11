@@ -47,6 +47,7 @@ import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import type { BookmarkOcrQueue } from '../api/bookmarks/index.js';
 import { BOOK_BOT_PATH } from '../../common/protocol/book-bot/index.js';
 import { createBookBotRouter, type BookBotOptions } from '../book-bot/router.js';
+import { searchDuckDuckGo } from '../book-bot/webSearch.js';
 import { SEMANTIC_SEARCH_PATH } from '../../common/protocol/embedding-search/index.js';
 import type { EmbeddingService } from '../embedding/service.js';
 import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
@@ -356,6 +357,7 @@ export function createPdfitCommonRouterAssembly(options: {
       ...(translation && translationStore && translationOptions && ocr ? [{ path: PAGE_TRANSLATION_PATH,
         router: createPageTranslationRouter(translationStore, ocr, translationOptions, pageEdits, translation) }] : []),
       ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({
+        searchWeb: searchDuckDuckGo,
         ...options.bookBot,
         onSessionChanged: (book) => watcher.bus.emit('bot-session.changed', book),
         pageEdits,

@@ -130,7 +130,8 @@ export async function createAccountWorkspace(
       hasDefaultImage: async () => Boolean(await settings.resolveMedia('image')),
     },
     bookBot: { store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest,
-      searchBook: (book, query, progress) => embedding.searchBook(book, query, progress) },
+      searchBook: (book, query, progress) => embedding.searchBook(book, query, progress),
+      searchLibraryOcr: (query, progress) => embedding.searchLibraryOcr(query, progress) },
   });
   const router = Router();
   for (const mount of assembly.routers) router.use(mount.path, mount.router);

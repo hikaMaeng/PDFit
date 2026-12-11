@@ -6,6 +6,8 @@ import type { PreparedBookBotEdit } from './edits.js';
 
 export type BookBotVectorSearch =
   (book: BookBotBook, query: string, onProgress?: (phase: AiModelProgress) => void) => Promise<SemanticSearchResult>;
+export type BookBotLibraryOcrSearch =
+  (query: string, onProgress?: (phase: AiModelProgress) => void) => Promise<SemanticSearchResult>;
 export type BookBotCatalogBook = Pick<BookBotBook, 'folder' | 'filename'> & { title: string };
 export type BookBotRelatedBook = BookBotCatalogBook & { sharedTags: string[] };
 export type BookBotPageRange = { first: number; last: number | null };

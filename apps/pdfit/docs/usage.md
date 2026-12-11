@@ -283,6 +283,8 @@ While a PDF stays open, reopening **Contents** returns to where you last scrolle
 
 Choose **Bot** in the viewer toolbar to open a floating chat for the current book. Ask a question or request a summary. The reply can cite the PDF page number and distinguish your comments from the book's text.
 
+Ask Bot to search your whole library when you do not know which book contains a passage. Bot searches indexed page OCR and can link each excerpt to its book and PDF page. Set an embedding model in **Settings → AI Servers** to use this search. For public sources, ask Bot to search the web with DuckDuckGo. DuckDuckGo receives the search query and returns links Bot can cite.
+
 Bot shows its current stage while it prepares context, reads sections, waits for the model, or saves the conversation. Answer text appears as it arrives. Select a page reference such as **p. 9** to jump to that PDF page while keeping the chat open. If a reply fails, send the question again using the draft left in the input.
 
 Select the **Ideas** lightbulb above **Attach images** beside the question field. Bot reads the linked contents section and the book's introduction when available, then adds a question about the current page to the chat. Your draft and attachments stay in the input.

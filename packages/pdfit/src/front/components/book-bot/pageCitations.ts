@@ -1,3 +1,6 @@
+import type { BookBotTranscriptPart } from '../../../common/protocol/book-bot/transcript.js';
+import { BOOK_BOT_WEB_SEARCH, parseBookBotWebUrl } from '../../../common/protocol/book-bot/webSearch.js';
+
 const PAGE_TARGET = '#pdfit-bot-page-';
 const PDF_CITATION = /\[\s*(?:PDF\s+)?p{1,2}\.\s*(\d+)(?:\s*[-–—]\s*\d+)?\s*\]|(?<![A-Za-z0-9_])(?:PDF\s+)?p{1,2}\.\s*(\d+)(?![A-Za-z0-9_]|\.\d)|\bPDF\s+(?:pages?\s*(\d+)|(\d+)\s*(?:페이지|쪽))/gi;
 
@@ -41,4 +44,19 @@ export function pdfPageFromCitation(href: string | undefined): number | null {
   const value = href.slice(PAGE_TARGET.length);
   const page = Number(value);
   return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(page) ? page : null;
+}
+export function bookBotWebCitationUrls(parts: BookBotTranscriptPart[]): ReadonlySet<string> | undefined {
+  const urls = new Set<string>();
+  for (const part of parts) {
+    if (part.kind !== 'tool' || part.name !== BOOK_BOT_WEB_SEARCH || !part.result) continue;
+    try {
+      const { matches } = JSON.parse(part.result) ?? {};
+      if (!Array.isArray(matches)) continue;
+      for (const match of matches) {
+        const url = parseBookBotWebUrl(match?.url);
+        if (url) urls.add(url.href);
+      }
+    } catch { /* A partial or older transcript can lack a valid result. */ }
+  }
+  return urls.size ? urls : undefined;
 }

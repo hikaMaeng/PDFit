@@ -190,8 +190,12 @@ export class EmbeddingService {
     return this.search(q, { book, limit: 12, onProgress });
   }
 
+  searchLibraryOcr(q: string, onProgress?: (phase: AiModelProgress) => void) {
+    return this.search(q, { scope: 'page-ocr', limit: 12, truncateQuery: true, onProgress });
+  }
+
   private async search(q: string, options: { limit: number; scope?: SemanticScope; book?: { folder: string; filename: string };
-    signal?: AbortSignal; onProgress?: (phase: AiModelProgress) => void }): Promise<SemanticSearchResult> {
+    truncateQuery?: boolean; signal?: AbortSignal; onProgress?: (phase: AiModelProgress) => void }): Promise<SemanticSearchResult> {
     const { book, limit, scope, signal, onProgress } = options;
     try {
       signal?.throwIfAborted();
@@ -204,7 +208,7 @@ export class EmbeddingService {
       let query = q.trim();
       const budget = maxInputTokens - Buffer.byteLength(queryPrefix) - 8;
       if (Buffer.byteLength(query) > budget) {
-        if (!book) throw new SearchInputTooLong();
+        if (!book && !options.truncateQuery) throw new SearchInputTooLong();
         let bytes = 0;
         let end = 0;
         for (const char of query) {

@@ -20,7 +20,7 @@ import { ToolbarButton } from '../ViewerToolbar/index.js';
 import type { getBookBotModel } from './model.js';
 import type { BookBotSessionModel } from './sessionModel.js';
 import { BOT } from './resource.js';
-import { pdfPageFromCitation, remarkPdfPageCitations } from './pageCitations.js';
+import { bookBotWebCitationUrls, pdfPageFromCitation, remarkPdfPageCitations } from './pageCitations.js';
 import { BookBotAttachments, imagesFromPaste } from './BookBotAttachments.js';
 import { BookBotEditCard } from './BookBotEditCard.js';
 import { BookBotThinking, BookBotToolActivity } from './BookBotToolActivity.js';
@@ -241,16 +241,18 @@ function BotTranscript({ parts, live = false, pageCount, onPage, pageMap }: Page
   parts: BookBotTranscriptPart[]; live?: boolean; pageMap?: BookIndexPageMap;
 }) {
   const { t } = usePdfitI18n();
+  const webCitationUrls = bookBotWebCitationUrls(parts);
   return <>{parts.map((part) => {
     if (part.kind === 'tool') return <BookBotToolActivity key={part.index} call={part} live={live} />;
     if (part.kind === 'thinking') return <BookBotThinking key={part.index} text={part.text} />;
     return part.text.trim() && <ChatMessage key={part.index} author={t(BOT.BUTTON)} text={part.text}
-      pageCount={pageCount} onPage={onPage} pageMap={pageMap} streaming={live} />;
+      pageCount={pageCount} onPage={onPage} pageMap={pageMap} streaming={live} webCitationUrls={webCitationUrls} />;
   })}</>;
 }
 
-const ChatMessage = memo(function ChatMessage({ author, text, imageNames, reader = false, streaming = false, pageCount = 0, onPage, pageMap }: {
+const ChatMessage = memo(function ChatMessage({ author, text, imageNames, reader = false, streaming = false, pageCount = 0, onPage, pageMap, webCitationUrls }: {
   author: string; text: string; imageNames?: string[]; reader?: boolean; streaming?: boolean; pageMap?: BookIndexPageMap;
+  webCitationUrls?: ReadonlySet<string>;
 } & Partial<PageNavigation>) {
   const { t } = usePdfitI18n();
   return <Box aria-live={streaming ? 'off' : undefined} sx={{ alignSelf: reader ? 'end' : 'start', maxWidth: '94%', px: 1.25, py: 0.85, borderRadius: 2,
@@ -263,7 +265,7 @@ const ChatMessage = memo(function ChatMessage({ author, text, imageNames, reader
           a: ({ href, children }) => {
             const original = pdfPageFromCitation(href);
             const page = original === null ? null : bookIndexDestination(original, 1, pageMap);
-            if (href && /^https:\/\/www\.yes24\.com\/product\/goods\/\d+$/.test(href)) {
+            if (href && (webCitationUrls?.has(href) || /^https:\/\/www\.yes24\.com\/product\/goods\/\d+$/.test(href))) {
               return <Link href={href} target="_blank" rel="noopener noreferrer">{children}</Link>;
             }
             if (href?.startsWith('/viewer/')) {

@@ -1,8 +1,10 @@
 import { isBookCommentReferencePage } from '../book-comments/index.js';
+import { BOOK_BOT_WEB_SEARCH } from './webSearch.js';
 
 export const BOOK_BOT_TOOL_NAMES = [
   'scan_page_ocr', 'read_pdf_page_image', 'import_book_index_from_ocr', 'set_book_index_first_page',
-  'search_current_book', 'list_related_books', 'search_library_book', 'get_page_ocr', 'list_book_clips', 'get_book_clip',
+  'search_current_book', 'list_related_books', 'search_library_book', 'search_library_ocr', BOOK_BOT_WEB_SEARCH,
+  'get_page_ocr', 'list_book_clips', 'get_book_clip',
   'get_pdf_info', 'lookup_yes24_book', 'get_book_index', 'add_page_comment', 'edit_book_outline', 'edit_book_index', 'edit_page_ocr', 'align_outline_pages_from_ocr',
   'number_outline_titles_from_ocr', 'regenerate_book_outline', 'build_book_outline_from_text', 'delete_book_outline',
   'pdf_page', 'book_clip', 'book_comment', 'page_translation',

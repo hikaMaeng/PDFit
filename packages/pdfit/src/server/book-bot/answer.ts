@@ -2,11 +2,12 @@ import { AI_MODEL_PRIORITY, AI_MODEL_REQUEST_TIMEOUT_MS, chatCompletionsUrl, str
 import { BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens, type BookBotBook, type BookBotContext, type BookBotProgress } from '../../common/protocol/book-bot/index.js';
 import { bookBotPromptTokenCounter, textOnlyPrompt, type BotPromptMessage } from './promptTokens.js';
 import { HISTORY_SUMMARY_RULE, PLAN_RULE, parseTurnPlan } from './turnPlan.js';
-import type { BookBotHistorySummary, BookBotModelConfig, BookBotStore, BookBotStoredTurn, BookBotVectorSearch } from './types.js';
+import type { BookBotHistorySummary, BookBotLibraryOcrSearch, BookBotModelConfig, BookBotStore, BookBotStoredTurn, BookBotVectorSearch } from './types.js';
 import { answerBookIdea } from './ideas.js';
 import { lookupOutlineMaterial } from './outlineLookup.js';
 import { assertBookBotAnswerText, filterBookBotAnswerDeltas, hasBookBotControlText } from './answerText.js';
-import { BOOK_AGENT_RULE, BOOK_TOOLS, runBookAgent, type BookBotToolFailureReporter } from './agent.js';
+import { BOOK_AGENT_RULE, bookBotSearchTools, runBookAgent, type BookBotToolFailureReporter } from './agent.js';
+import type { searchDuckDuckGo } from './webSearch.js';
 import type { BookBotLibraryTools } from './libraryTools.js';
 import type { prepareBookBotImages } from './images.js';
 import type { BookBotToolActivity } from '../../common/protocol/book-bot/toolActivity.js';
@@ -70,6 +71,8 @@ interface AnswerOptions {
   source: BookBotContext;
   store: BookBotStore;
   searchBook?: BookBotVectorSearch;
+  searchLibraryOcr?: BookBotLibraryOcrSearch;
+  searchWeb?: typeof searchDuckDuckGo;
   question: string;
   currentPage?: number;
   images?: Awaited<ReturnType<typeof prepareBookBotImages>>;
@@ -94,7 +97,7 @@ function prompt(system: string, context: object): BotPromptMessage[] {
 
 // See docs/book-bot.md#answer-context.
 export async function answerBookQuestion({
-  model, book, source, store, searchBook, question, currentPage, images, libraryTools, turns, historySummary, idea, pageText, request, onAnswerDelta, onProgress, onToolActivity, onToolFailure, onPart,
+  model, book, source, store, searchBook, searchLibraryOcr, searchWeb, question, currentPage, images, libraryTools, turns, historySummary, idea, pageText, request, onAnswerDelta, onProgress, onToolActivity, onToolFailure, onPart,
 }: AnswerOptions) {
   const canEditOutline = libraryTools?.tools.some(({ function: fn }) => fn.name === 'edit_book_outline');
   // A standalone request with no field qualifier needs the reader's choice before any automatic edit.
@@ -229,7 +232,7 @@ export async function answerBookQuestion({
     return { ...result, title: first ? question.slice(0, 80) : null, historySummary: null, parts: onPart ? [part] : undefined };
   }
   const bookContext = { title: source.title, outline: source.outline ?? [], currentPage };
-  const tools = [...(searchBook ? BOOK_TOOLS : []), ...(libraryTools?.tools ?? [])];
+  const tools = [...bookBotSearchTools({ searchBook, searchLibraryOcr, searchWeb }), ...(libraryTools?.tools ?? [])];
   const useAgent = tools.length > 0;
   const outlineRule = canEditOutline ? '\nFor an ambiguous table-of-contents number correction, ask whether the reader means chapter/section numbers in titles or the PDF pages the links open.' : '';
   const answerSystem = SYSTEM + (useAgent ? '\n\n' + BOOK_AGENT_RULE + outlineRule : '') + (first ? '\n\n' + TITLE_RULE : '');
@@ -382,7 +385,7 @@ export async function answerBookQuestion({
   };
   const material = useAgent
     ? await runBookAgent({
-      messages: answerPrompt(dialogue), book, store, searchBook, libraryTools, fits: fitsAnswer, countMaterial,
+      messages: answerPrompt(dialogue), book, store, searchBook, searchLibraryOcr, searchWeb, libraryTools, fits: fitsAnswer, countMaterial,
       onDelta: answerDeltas?.write, onProgress, onToolActivity, onToolFailure,
       onToolDetail: transcript?.tool,
       onFinalText: transcript && ((normalize) => { normalizeFinalPart = normalize; }),

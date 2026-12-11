@@ -10,7 +10,8 @@ import { createBotScanQueue, sessionKey } from './scanQueue.js';
 import { openEventStream } from '../services/eventStream.js';
 import { AiModelRequestError } from '../services/aiModelRequest.js';
 import { hasBookBotControlText } from './answerText.js';
-import type { BookBotModelConfig, BookBotStore, BookBotStoredSession, BookBotStoredTurn, BookBotVectorSearch } from './types.js';
+import type { BookBotLibraryOcrSearch, BookBotModelConfig, BookBotStore, BookBotStoredSession, BookBotStoredTurn, BookBotVectorSearch } from './types.js';
+import type { searchDuckDuckGo } from './webSearch.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
 import { MAX_SSE_FRAME_LENGTH } from '../../common/protocol/server-sent-data.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
@@ -30,6 +31,8 @@ export interface BookBotOptions {
   store: BookBotStore;
   resolveModel: () => Promise<BookBotModelConfig | null>;
   searchBook?: BookBotVectorSearch;
+  searchLibraryOcr?: BookBotLibraryOcrSearch;
+  searchWeb?: typeof searchDuckDuckGo;
   getCachedPageText?: (book: BookBotBook, page: number) => Promise<string | null>;
   request?: typeof fetch;
   pageEdits?: PageEditCoordinator;
@@ -251,6 +254,8 @@ export function createBookBotRouter(options: BookBotOptions): Router {
         model, book, source: { ...source, outline: source.outline ?? input.embeddedOutline ?? null },
         store, question, currentPage, images: attachments, libraryTools, turns: existing?.turns ?? [], historySummary: existing?.historySummary ?? null, request,
         searchBook: options.searchBook,
+        searchLibraryOcr: options.searchLibraryOcr,
+        searchWeb: options.searchWeb,
         idea: ideaPage && ocr ? {
           page: ideaPage,
           count: () => ocr.pdfPageCount(book.folder, book.filename),

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchesToolRule } from '../dist/common/protocol/book-bot/toolSchema.js';
 import { viewerOperations } from '../dist/common/protocol/book-bot/operation.js';
-import { BOOK_TOOLS } from '../dist/server/book-bot/agent.js';
+import { bookBotSearchTools, runBookAgent } from '../dist/server/book-bot/agent.js';
 import { createBookBotLibraryTools } from '../dist/server/book-bot/libraryTools.js';
+import { searchDuckDuckGo } from '../dist/server/book-bot/webSearch.js';
+import { bookBotWebCitationUrls } from '../dist/front/components/book-bot/pageCitations.js';
 
 const book = { folder: 'Fixture', filename: 'Manual.pdf' };
 const outline = [{ key: '1', title: 'Chapter', depth: 0, page: 2 }];
@@ -35,13 +37,19 @@ function setup(fileRevision = 'revision') {
     },
   }, { markEditApplied() {}, listClips() {} }, book, 'Manual', 'Apply the requested change', outline,
   fileRevision, null, { viewer: {} });
-  const catalogue = new Map(JSON.parse(JSON.stringify([...tools.tools, ...BOOK_TOOLS])).map(({ function: fn }) => [fn.name, fn]));
+  const searches = bookBotSearchTools({ searchBook() {}, searchLibraryOcr() {}, searchWeb: searchDuckDuckGo });
+  const catalogue = new Map(JSON.parse(JSON.stringify([...tools.tools, ...searches])).map(({ function: fn }) => [fn.name, fn]));
   return { tools, catalogue, dispatched };
 }
 
 test('the full Bot tool catalogue publishes every enabled action, including each operation description', async () => {
   const { catalogue, tools, dispatched } = setup();
-  assert.equal(catalogue.size, 19);
+  assert.equal(catalogue.size, 21);
+  assert.deepEqual(bookBotSearchTools({ searchWeb: searchDuckDuckGo }).map(({ function: fn }) => fn.name), ['search_web']);
+  for (const name of ['search_library_ocr', 'search_web']) {
+    assert.equal(matchesToolRule(catalogue.get(name).parameters, { query: 'a passage' }), true);
+    assert.equal(matchesToolRule(catalogue.get(name).parameters, { query: ' ' }), false);
+  }
   for (const [name, operations] of Object.entries(viewerOperations)) {
     const definition = catalogue.get(name);
     for (const [action, spec] of Object.entries(operations)) {
@@ -65,6 +73,60 @@ test('the full Bot tool catalogue publishes every enabled action, including each
   assert.deepEqual(readonly.get('book_index').parameters.properties.action.enum, ['read']);
   assert.doesNotMatch(readonly.get('book_index').description, /import_ocr|reset:/);
   assert.equal(readonly.has('edit_book_outline'), false);
+});
+
+test('library OCR tool returns the book and citation with each chunk and tracks pages of the open book only', async () => {
+  const hit = (folder, page, scope = 'page-ocr') => ({ folder, filename: book.filename, page, scope, snippet: `${folder} excerpt` });
+  const calls = [];
+  const { addedPages, answer } = await runBookAgent({
+    book, messages: [], store: {}, fits: () => true, countMaterial: () => 42,
+    searchLibraryOcr: async (query) => {
+      assert.equal(query, 'a passage');
+      return { status: 'indexing', hits: [hit(book.folder, 7), hit('Other & More', 8), hit('Other & More', 9, 'clip-ocr')] };
+    },
+    onToolActivity: (activity) => calls.push(activity),
+    complete: async (messages) => {
+      if (!messages.length) return { content: '', toolCalls: [{ id: 'call', type: 'function', function: {
+        name: 'search_library_ocr', arguments: '{"query":" a passage "}',
+      } }] };
+      const result = JSON.parse(messages.at(-1).content);
+      assert.equal(result.retrievalStatus, 'indexing');
+      assert.deepEqual(result.matches, [
+        { book: { ...book, title: 'Manual' }, scope: 'page-ocr', page: 7, text: 'Fixture excerpt',
+          viewerUrl: '/viewer/Fixture/Manual.pdf?page=7', citation: '[PDF p. 7]' },
+        { book: { folder: 'Other & More', filename: book.filename, title: 'Manual' }, scope: 'page-ocr', page: 8,
+          text: 'Other & More excerpt', viewerUrl: '/viewer/Other%20%26%20More/Manual.pdf?page=8',
+          citation: '[Manual p. 8](/viewer/Other%20%26%20More/Manual.pdf?page=8)' },
+      ]);
+      return { content: result.matches[1].viewerUrl, toolCalls: [] };
+    },
+  });
+  assert.deepEqual(addedPages, [{ page: 7, tokens: 42 }]);
+  assert.equal(answer, '[Manual p. 8](/viewer/Other%20%26%20More/Manual.pdf?page=8)');
+  assert.deepEqual(calls.at(-1), { step: 1, name: 'search_library_ocr', status: 'done', resultCount: 2 });
+});
+
+test('DuckDuckGo results become scoped citations and an upstream challenge stays distinct from no matches', async () => {
+  const target = 'https://example.org/article_(example)?first=1&second=2';
+  const html = `<a class="result__a" href="//duckduckgo.com/y.js?ad_domain=ad.example">Ad</a>
+    <a href="//duckduckgo.com/l/?uddg=${encodeURIComponent(target)}&amp;rut=test" class="result__a">A &amp; B</a>
+    <a class="result__snippet">An <b>example</b> snippet.</a>
+    <a class="result__a" href="${target.replace('&', '&amp;')}">Duplicate</a>
+    <a class="result__a" href="javascript:ignored">Invalid scheme</a>`;
+  const request = async (url, options) => {
+    assert.equal(url.origin, 'https://html.duckduckgo.com');
+    assert.equal(url.searchParams.get('q'), 'PDF & OCR');
+    assert.equal(options.redirect, 'error');
+    return new Response(html);
+  };
+  const matches = await searchDuckDuckGo('PDF & OCR', request);
+  assert.deepEqual(matches, [{ title: 'A & B', snippet: 'An example snippet.', url: target,
+    citation: `[A &#38; B](<${target}>)` }]);
+  const tool = { index: 1, kind: 'tool', result: JSON.stringify({ matches }) };
+  assert.deepEqual([...bookBotWebCitationUrls([{ ...tool, name: 'search_web' }])], [target]);
+  assert.equal(bookBotWebCitationUrls([{ ...tool, name: 'search_library_ocr' }]), undefined);
+  assert.equal(await searchDuckDuckGo('PDF', async () => new Response('<form id="challenge-form"></form>', { status: 202 })), null);
+  assert.deepEqual(await searchDuckDuckGo('PDF', async () => new Response('<div class="no-results"></div>')), []);
 });
 
 test('the model-facing schemas accept the same action variants the server dispatches', async () => {
