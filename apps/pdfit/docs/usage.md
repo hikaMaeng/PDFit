@@ -60,8 +60,8 @@ Connect again from another browser or after clearing that site's cookies.
 folders. Both actions leave the original Drive files intact.
 
 Drive folders share the library's list and cover layouts. PDFit renders the first
-page when its cover comes into view and stores the JPEG in the local
-`drive-thumbnails` assets directory. Use the star, **Manage tags**, or **Comments**
+page when its cover comes into view and stores the JPEG under the account's
+`drive-thumbnails` directory on the PDFit host. Use the star, **Manage tags**, or **Comments**
 on a card. Open the PDF and select **Clips** to save an area from a page. The
 Drive management page, under **Add Drive**, lists **Favorites**, **Tags**, and
 **My clips** across your connected folders.

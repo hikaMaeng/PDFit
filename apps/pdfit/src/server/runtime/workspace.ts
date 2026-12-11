@@ -142,7 +142,7 @@ export async function createAccountWorkspace(
   ));
   router.use(FREE_DRIVE_PATH, await createPdfitFreeDriveRouter(
     pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, fetch, false, memoryCache,
-    { scheduler, root: path.join(scope.assetsRoot, 'drive-thumbnails') },
+    { scheduler, root: path.join(scope.accountRoot, 'drive-thumbnails') },
   ));
   return { router, comicAiModelRouter: comicText.router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache };
 }
