@@ -668,7 +668,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const gpuUnavailable = initError || (controller !== null && state.backend !== 'webgpu');
   return (
     <Box sx={{ flex: 1, minHeight: 0, display: 'flex', position: 'relative' }}
-      data-pdf-preview-state={opening?.status} data-pdf-preview-revision={opening?.revision} data-pdf-preview-shown={opening?.shownPage}>
+      data-pdf-preview-state={opening?.status} data-pdf-preview-revision={opening?.revision} data-pdf-preview-shown={opening?.shownPage}
+      data-pdf-preview-prefetched={opening?.prefetchedPages.join(',')}>
     <Box ref={fullUiRef} sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
       {gpuUnavailable && !uiHidden && (documentActions || pageOcrAction) && <ViewerToolbarFrame>
         {documentActions?.()}{pageOcrAction?.()}
@@ -731,7 +732,20 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       zIndex: 2, display: 'flex', flexDirection: 'column', backgroundColor: 'background.default' }}>
       <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, py: 1, flexShrink: 0 }}>
         {opening.status === 'error' ? t(RSC.startupPreviewError) : t(RSC.startupPreviewLoading)}
-        {opening.image && <Box component="span">{opening.image.page} / {opening.image.pageCount}</Box>}
+        {opening.image && opening.status === 'preview' && <>
+          <Box component="button" type="button" aria-label={t(RSC.startupPreviousPage)}
+            disabled={opening.page <= 1} onClick={() => opening.navigate(opening.page - 1)}>‹</Box>
+          <Box component="input" type="number" min={1} max={opening.image.pageCount} step={1}
+            key={opening.page} defaultValue={opening.page} aria-label={t(RSC.startupPageNumber)}
+            onKeyDown={(event) => { if (event.key === 'Enter') opening.navigate(Number(event.currentTarget.value)); }}
+            sx={{ width: '5ch' }} />
+          <Box component="span">/ {opening.image.pageCount}</Box>
+          <Box component="button" type="button" aria-label={t(RSC.startupNextPage)}
+            disabled={opening.page >= opening.image.pageCount} onClick={() => opening.navigate(opening.page + 1)}>›</Box>
+          {opening.image.page !== opening.page && <Box component="span" data-testid="pdf-startup-requested-page">
+            {t(RSC.startupPreviewPending, { page: opening.page })}
+          </Box>}
+        </>}
         {opening.status === 'error' && <Box component="button" type="button" onClick={() => {
           const destination = new URL(window.location.href);
           destination.searchParams.set('page', String(opening.page));
@@ -740,9 +754,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       </Box>
       {opening.image && <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', justifyContent: 'center' }}>
         <Box component="img" aria-label={t(RSC.startupPreviewLabel)} data-page={opening.image.page}
-          onLoad={() => {
-            const displayed = opening.image?.page;
-            if (displayed !== undefined) requestAnimationFrame(() => opening.markImagePainted(displayed));
+          onLoad={(event) => {
+            const displayed = Number(event.currentTarget.dataset.page);
+            requestAnimationFrame(() => opening.markImagePainted(displayed));
           }}
           src={opening.image.imageUrl} alt="" sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
       </Box>}

@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ViewerOpeningModel } from '../dist/front/model/viewerOpening.js';
+
+function preview(page) {
+  return new Response(new Uint8Array([0xff, 0xd8]), { headers: {
+    'Content-Type': 'image/jpeg',
+    'X-Pdfit-Preview-Revision': 'r1',
+    'X-Pdfit-Preview-Page': String(page),
+    'X-Pdfit-Preview-Page-Count': '100',
+    'X-Pdfit-Preview-Width': '1000',
+    'X-Pdfit-Preview-Height': '1400',
+  } });
+}
+
+async function waitFor(check) {
+  for (let i = 0; i < 20; i++) {
+    if (check()) return;
+    await new Promise(setImmediate);
+  }
+  assert.fail('viewer opening model did not settle');
+}
+
+test('loads two neighbors per side only after the first image was presented', async t => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { page, revision } = JSON.parse(options.body);
+    assert.equal(revision, 'r1');
+    requests.push(page);
+    return preview(page);
+  });
+  globalThis.Image = class { async decode() {} };
+  const opening = new ViewerOpeningModel('/file?pageEditRevision=r1', 'r1');
+  try {
+    await opening.start(50, () => assert.fail('unexpected revision conflict'));
+    assert.deepEqual(requests, [50]);
+    opening.markImagePainted(50);
+    await waitFor(() => opening.prefetchedPages.length === 4);
+    assert.deepEqual(requests, [50, 51, 49, 52, 48]);
+    opening.navigate(52);
+    assert.equal(opening.image.page, 52);
+    opening.navigate(79);
+    assert.equal(opening.page, 79);
+    assert.equal(opening.image.page, 52);
+    opening.complete();
+    assert.equal(opening.image, undefined);
+    assert.equal(opening.locked, false);
+    assert.equal(opening.page, 79);
+  } finally {
+    opening.cancel();
+    delete globalThis.Image;
+  }
+});
+
+test('handoff cancels an in-flight preview and schedules no remaining neighbors', async t => {
+  const requests = [];
+  let pending;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { page } = JSON.parse(options.body);
+    requests.push(page);
+    if (page === 50) return preview(page);
+    return new Promise(resolve => { pending = { resolve, signal: options.signal }; });
+  });
+  globalThis.Image = class { async decode() {} };
+  const opening = new ViewerOpeningModel('/file', 'r1');
+  try {
+    await opening.start(50, () => assert.fail('unexpected revision conflict'));
+    opening.markImagePainted(50);
+    await waitFor(() => !!pending);
+    opening.complete();
+    assert.equal(pending.signal.aborted, true);
+    pending.resolve(preview(51));
+    await new Promise(setImmediate);
+    assert.deepEqual(requests, [50, 51]);
+    assert.equal(opening.image, undefined);
+  } finally {
+    opening.cancel();
+    delete globalThis.Image;
+  }
+});

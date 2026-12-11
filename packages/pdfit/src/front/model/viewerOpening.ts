@@ -11,6 +11,10 @@ export class ViewerOpeningModel {
   private version = 0;
   private request?: AbortController;
   private nextPage = 1;
+  private readonly images = new Map<number, OpeningPageImage>();
+  private neighborsStarted = false;
+  private onConflict?: () => void;
+  readonly prefetchedPages: number[] = [];
   image?: OpeningPageImage;
   shownPage?: number;
   status: 'opening' | 'preview' | 'ready' | 'error' = 'opening';
@@ -35,6 +39,7 @@ export class ViewerOpeningModel {
     const target = this.image ? Math.min(page, this.image.pageCount) : page;
     if (target === this.nextPage) return;
     this.nextPage = target;
+    this.image = this.images.get(target) ?? this.image;
     this.emit();
   }
 
@@ -44,23 +49,43 @@ export class ViewerOpeningModel {
     this.request = request;
     this.status = 'opening';
     this.shownPage = undefined;
+    this.neighborsStarted = false;
+    this.onConflict = onConflict;
+    this.prefetchedPages.length = 0;
     this.nextPage = page;
     this.emit();
-    const image = this.load(page, request.signal, onConflict);
+    const image = this.loadFirst(page, request.signal);
     return new Promise(resolve => {
       const timer = setTimeout(resolve, 350);
       void image.finally(() => { clearTimeout(timer); resolve(); });
     });
   }
 
-  private async load(page: number, signal: AbortSignal, onConflict: () => void) {
+  private async loadFirst(page: number, signal: AbortSignal) {
+    const image = await this.fetchPage(page, signal);
+    if (!image) return;
+    if (signal.aborted || this.status !== 'opening') { URL.revokeObjectURL(image.imageUrl); return; }
+    this.images.set(image.page, image);
+    this.image = image;
+    if (this.nextPage === page) this.nextPage = image.page;
+    this.status = 'preview';
+    this.emit();
+  }
+
+  private async fetchPage(page: number, signal: AbortSignal): Promise<OpeningPageImage | undefined> {
     let imageUrl: string | undefined;
     try {
       const response = await fetch(this.url.split('?')[0] + '/preview', {
         method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ page, revision: this.revision }),
       });
-      if (response.status === 409 && !signal.aborted) onConflict();
+      if (response.status === 409 && !signal.aborted) {
+        this.cancel();
+        this.status = 'opening';
+        this.emit();
+        this.onConflict?.();
+        return;
+      }
       if (!response.ok || response.headers.get('X-Pdfit-Preview-Revision') !== this.revision) return;
       const number = (key: string) => Number(response.headers.get('X-Pdfit-Preview-' + key));
       const shown = number('Page');
@@ -74,12 +99,10 @@ export class ViewerOpeningModel {
       const image = new Image();
       image.src = imageUrl;
       await image.decode();
-      if (signal.aborted || this.status !== 'opening') return;
-      this.image = { page: shown, pageCount, imageUrl, width, height };
+      if (signal.aborted) return;
+      const result = { page: shown, pageCount, imageUrl, width, height };
       imageUrl = undefined;
-      if (this.nextPage === page) this.nextPage = shown;
-      this.status = 'preview';
-      this.emit();
+      return result;
     } catch {
       // The full viewer continues when a preview is unavailable.
     } finally {
@@ -91,6 +114,28 @@ export class ViewerOpeningModel {
     if (this.image?.page !== page || this.shownPage === page) return;
     this.shownPage = page;
     this.emit();
+    if (this.neighborsStarted || this.status !== 'preview' || !this.request) return;
+    this.neighborsStarted = true;
+    void this.prefetch(page, this.image.pageCount, this.request.signal);
+  }
+
+  private async prefetch(anchor: number, pageCount: number, signal: AbortSignal) {
+    const pages = [anchor + 1, anchor - 1, anchor + 2, anchor - 2]
+      .filter(page => page >= 1 && page <= pageCount);
+    while (pages.length > 0 && !signal.aborted) {
+      const target = pages.indexOf(this.nextPage);
+      const [page] = pages.splice(Math.max(target, 0), 1);
+      const image = await this.fetchPage(page, signal);
+      if (!image) continue;
+      if (signal.aborted || image.page !== page || image.pageCount !== pageCount) {
+        URL.revokeObjectURL(image.imageUrl);
+        continue;
+      }
+      this.images.set(page, image);
+      this.prefetchedPages.push(page);
+      if (this.nextPage === page) this.image = image;
+      this.emit();
+    }
   }
 
   complete() {
@@ -108,7 +153,8 @@ export class ViewerOpeningModel {
   cancel() {
     this.request?.abort();
     this.request = undefined;
-    if (this.image) URL.revokeObjectURL(this.image.imageUrl);
+    for (const image of this.images.values()) URL.revokeObjectURL(image.imageUrl);
+    this.images.clear();
     this.image = undefined;
   }
 }
