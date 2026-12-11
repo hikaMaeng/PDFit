@@ -55,6 +55,7 @@ export type { ComicAiTextSelection } from '../../common/protocol/study-comic/edu
 export { defineTask, DEFAULT_TASK_PRIORITY, INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
 export type { TaskEnvelope, TaskFailure, TaskOutcome, TaskRunContext, TaskScript } from '../tasks/taskProtocol.js';
 export { TaskScheduler } from '../tasks/taskScheduler.js';
+export { createPdfPreviewRenderer } from '../pdf-preview/service.js';
 export { createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment } from '../tasks/backgroundTasks.js';
 export type { PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
 export { createTasksRouter } from '../routes/tasks.js';
