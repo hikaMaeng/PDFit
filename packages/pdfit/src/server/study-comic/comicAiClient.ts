@@ -17,6 +17,8 @@ export type ComicAiJob = {
 
 const maxJson = 16 * 1024 * 1024;
 const maxPng = 8 * 1024 * 1024;
+// A 2× page can contain about 17 MiB of uncompressed RGBA pixels.
+const maxPagePng = 24 * 1024 * 1024;
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 
 export class ComicAiHttpFailure extends ComicFailure {
@@ -93,9 +95,9 @@ export function comicAiClient(url: string, token: string | undefined, request: t
     return result as ComicAiJob;
   };
 
-  async function png(path: string): Promise<Buffer> {
+  async function png(path: string, limit = maxPng): Promise<Buffer> {
     try {
-      const image = await readBody(await send(path, undefined, 'image/png'), maxPng);
+      const image = await readBody(await send(path, undefined, 'image/png'), limit);
       if (!image.subarray(0, pngSignature.length).equals(pngSignature)) throw new ComicFailure('image');
       return image;
     } catch (error) {
@@ -110,7 +112,7 @@ export function comicAiClient(url: string, token: string | undefined, request: t
     cancel: (id: string) => readJob(id, '/cancel', {}),
     job: (id: string) => readJob(id),
     png: (id: string, panel: number, variant?: 'art') => png('jobs/' + id + '/images/' + panel + (variant === 'art' ? '?variant=art' : '')),
-    page: (id: string, page: number) => png('jobs/' + id + '/pages/' + page),
+    page: (id: string, page: number) => png('jobs/' + id + '/pages/' + page, maxPagePng),
     layout: (id: string) => png('layouts/' + id + '/preview'),
   };
 }

@@ -79,6 +79,7 @@ export function createStudyComicStore(db: Pool) {
       return rows[0]?.image ?? null;
     },
     async assembledPage(book: ComicBook, revision: string, page: number): Promise<Buffer | null> {
+      if (page > 0x7fff_ffff) return null; // PostgreSQL array subscripts are int4.
       const { rows } = await db.query<{ image: Buffer | null }>(`SELECT assembled_images[$5] AS image FROM study_comics
         WHERE (folder, filename, section_key, published_revision) = ($1, $2, $3, $4)`, [...key(book), revision, page]);
       return rows[0]?.image ?? null;

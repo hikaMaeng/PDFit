@@ -49,9 +49,10 @@ export function ProductionReader({ story, image, onPage }: {
   const { t } = usePdfitI18n();
   return <Stack spacing={1} sx={{ py: 1 }}>
     {story.production && <Box sx={{ mx: 1.5 }}><ProductionDetails details={story.production} /></Box>}
-    {story.assembledPages?.map(({ page, width, height }) => <Box component="img" key={page}
+    {story.assembledPages?.map(({ page, width, height, displayWidth }) => <Box component="img" key={page}
       src={image(page)} alt={t(k.assembledPage, { title: story.title, page })} width={width} height={height}
-      sx={{ display: 'block', mx: 'auto', maxWidth: '100%', width, height: 'auto' }} />)}
+      loading={page === 1 ? 'eager' : 'lazy'} decoding="async"
+      sx={{ display: 'block', mx: 'auto', maxWidth: '100%', width: displayWidth ?? width, height: 'auto' }} />)}
     <Box component="details" sx={{ mx: 1.5 }}>
       <Typography component="summary" variant="body2" sx={{ cursor: 'pointer' }}>{t(k.dialogue)}</Typography>
       {story.panels.map((panel, i) => <Box key={i} sx={{ mt: 1 }}>

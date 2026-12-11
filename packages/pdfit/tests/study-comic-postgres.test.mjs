@@ -103,7 +103,7 @@ it('preserves published images across draft edits, and stores ordered profiles w
   }
 });
 
-it('submits a production set, imports assembled pages, and redraws one panel without replacing the previous edition early', { skip: !database }, async () => {
+it('imports legacy and multi-page comics and keeps the previous edition until every page is valid', { skip: !database }, async () => {
   const schema = 'study_comic_' + randomUUID().replaceAll('-', '');
   const admin = new Pool({ connectionString: database });
   await admin.query('CREATE SCHEMA "' + schema + '"');
@@ -121,6 +121,7 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
   let selectedText = null;
   const resolveComicAiText = async () => selectedText;
   const downloads = [];
+  const renderedPages = new Map();
   const pages = [{ page: 1, text: 'The text of the section.' }];
   const context = { pages, outline: [], preface: [] };
   let calls = 0;
@@ -212,6 +213,16 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
         return Response.json({ id: newId, status: 'queued' }, { status: 202 });
       }
       if (id === legacyJob && operation === '/images/1') {
+        return new Response(original, { headers: { 'Content-Type': 'image/png' } });
+      }
+      const rendered = renderedPages.get(id);
+      const page = /^\/pages\/([0-9]+)$/.exec(operation);
+      if (rendered && page) {
+        const png = rendered[Number(page[1]) - 1];
+        return png ? new Response(png, { headers: { 'Content-Type': 'image/png' } }) : new Response(null, { status: 404 });
+      }
+      if (rendered && operation === '/images/12') {
+        assert.equal(target.searchParams.get('variant'), 'art');
         return new Response(original, { headers: { 'Content-Type': 'image/png' } });
       }
       if (operation === '/pages/1') {
@@ -400,6 +411,63 @@ it('submits a production set, imports assembled pages, and redraws one panel wit
     assert.notEqual(next.record.imageRevision, oldRevision);
     assert.deepEqual(Buffer.from(await (await readPage(next.record.imageRevision)).arrayBuffer()), redrawn);
     assert.deepEqual(downloads, [second.id, retry.id]);
+
+    // Seven pages and fourteen cuts exercise both former hard limits.
+    const productionStory = { ...story, panels: Array.from({ length: 14 }, (_, i) => ({ ...panel, scene: 'Scene ' + (i + 1) })) };
+    const productionPages = Array.from({ length: 7 }, (_, i) => ({
+      page: i + 1, layoutId: 'two-panel', width: 96, height: 128, displayWidth: 48, displayHeight: 64,
+      panelNumbers: [2 * i + 1, 2 * i + 2],
+    }));
+    const layout = { pages: productionPages.map(({ page, layoutId, panelNumbers }) => ({
+      page, panelNumbers, layout: { id: layoutId, label: 'Two panels' }, panels: panelNumbers.map(() => ({ direction: 'Wide shot' })),
+    })) };
+    selectedText = laterText;
+    const rewrite = await json('/comic?' + query, 'POST', {
+      mode: 'rewrite', language: 'ko', revision: next.record.revision, setId, bookSummary: readerSummary,
+    });
+    assert.equal(rewrite.status, 202);
+    const multi = await rewrite.json();
+    const finalArtifacts = {
+      storyboard: productionStory, layout, assemble: { pages: productionPages },
+      art: { panels: productionStory.panels.map((_, i) => ({ panel: i + 1 })) },
+    };
+    jobs.set(multi.id, { id: multi.id, status: 'succeeded', stage: 'assemble', artifacts: finalArtifacts, error: null });
+    const pngs = productionPages.map((_, i) => i === 6 ? redrawn : original);
+    const wrongSize = await sharp({ create: { width: 48, height: 64, channels: 3, background: '#112233' } }).png().toBuffer();
+    renderedPages.set(multi.id, [...pngs.slice(0, -1), wrongSize]);
+    const invalidImage = await (await fetch(root + '/comic/saved?' + query)).json();
+    assert.equal(invalidImage.job.error, 'image');
+    assert.equal(invalidImage.record.imageRevision, next.record.imageRevision);
+    assert.deepEqual(Buffer.from(await (await readPage(next.record.imageRevision)).arrayBuffer()), redrawn);
+    assert.equal((await store.comicAiLinks.byId(multi.id)).imported, false);
+
+    renderedPages.set(multi.id, pngs);
+    const lastPage = productionPages.at(-1);
+    jobs.get(multi.id).artifacts = { ...finalArtifacts,
+      assemble: { pages: [...productionPages.slice(0, -1), { ...lastPage, panelNumbers: [14, 13] }] } };
+    const invalidOrder = await (await fetch(root + '/comic/saved?' + query)).json();
+    assert.equal(invalidOrder.job.error, 'image');
+    assert.equal(invalidOrder.record.imageRevision, next.record.imageRevision);
+
+    jobs.get(multi.id).artifacts = finalArtifacts;
+    const validPages = await (await fetch(root + '/comic/saved?' + query)).json();
+    assert.equal(validPages.job.total, 14);
+    assert.equal(validPages.job.done, 14);
+    assert.equal(validPages.record.published.panels.length, 14);
+    assert.deepEqual(validPages.record.published.assembledPages, productionPages);
+    assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, 7)).arrayBuffer()), redrawn);
+    assert.equal((await readPage(validPages.record.imageRevision, 8)).status, 404);
+    assert.equal((await readPage(validPages.record.imageRevision, 2147483648)).status, 404);
+    const multiPipeline = await (await fetch(root + '/comic/pipeline?' + query)).json();
+    assert.deepEqual(multiPipeline.tasks.filter(task => task.stage === 'image').map(task => task.page),
+      Array.from({ length: 14 }, (_, i) => i + 1));
+    assert.deepEqual(Buffer.from(await (await fetch(root + '/comic/tasks/' + multi.id + ':image:12/art')).arrayBuffer()), original);
+    const retryLater = await json('/comic/pipeline/rework?' + query, 'POST', {
+      from: multi.id, stage: 'image', page: 12, revision: validPages.record.revision,
+    });
+    assert.equal(retryLater.status, 202);
+    assert.deepEqual(retries.at(-1), { id: multi.id, body: { from: 'art', panel: 12, pdfitText: laterText } });
+
     // A job created before production imports has no kind column in its INSERT.
     const legacyBook = { ...book, key: '2' };
     const legacySection = { ...section, key: legacyBook.key };

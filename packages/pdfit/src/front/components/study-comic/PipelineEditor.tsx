@@ -70,7 +70,7 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
   }
 
   if (editing && found && editing.stage !== 'lettering') {
-    const label = editing.stage === 'image' ? t(k.imagePage, { page: editing.page }) : t(comicStageKeys[editing.stage]);
+    const label = editing.stage === 'image' ? t(pipeline.kind === 'production' ? k.panelImage : k.imagePage, { page: editing.page }) : t(comicStageKeys[editing.stage]);
     return <Stack spacing={1.5} component="section" aria-label={t(k.editStage, { stage: label })} sx={{ p: 1.5 }}>
       <Typography component="h3" variant="subtitle2">{label}</Typography>
       {fields(editing.value, [], editing.stage === 'image' ? 'scene' : '')}
@@ -87,7 +87,7 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
   const tasks = [...pipeline.tasks].sort((a, b) => rank(a.stage) - rank(b.stage) || a.page - b.page);
   return <><Stack component="ul" aria-label={t(k.stages)} sx={{ p: 0, m: 0, listStyle: 'none' }}>
     {tasks.map((task) => {
-      const label = task.stage === 'image' ? t(k.imagePage, { page: task.page })
+      const label = task.stage === 'image' ? t(pipeline.kind === 'production' ? k.panelImage : k.imagePage, { page: task.page })
         : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage]);
       const editable = (pipeline.kind !== 'production' || task.stage === 'scenario' || task.stage === 'image') &&
         (task.stage === 'lettering' || (task.stage === 'image' ? Boolean(draft?.panels[task.page - 1]) : Boolean(pipeline.artifacts[task.stage])));

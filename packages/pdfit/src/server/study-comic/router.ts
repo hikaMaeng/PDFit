@@ -1,6 +1,6 @@
 import { Router, type RequestHandler } from 'express';
 import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
-import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, MAX_COMIC_PANELS, parseComicStoryboard, STUDY_ID, type ComicBook,
+import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, parseComicStoryboard, STUDY_ID, type ComicBook,
   type ComicPipeline, type ComicProgress, type ComicRecord, type ComicOutlineStatus, type ComicSaved,
   type ComicStatus, type ComicTaskStage } from '../../common/protocol/study-comic/index.js';
 import { localStudyRequest } from './educationRouter.js';
@@ -169,7 +169,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     if (typeof from !== 'string' || !STUDY_ID.test(from) ||
         (revision !== null && (typeof revision !== 'string' || !STUDY_ID.test(revision))) ||
         (!panelStage && ![...COMIC_LLM_STAGES, ...COMIC_PRODUCTION_STAGES].some(name => name === stage && name !== 'art')) ||
-        (panelStage && (!Number.isInteger(page) || page < 1 || page > MAX_COMIC_PANELS ||
+        (panelStage && (!Number.isSafeInteger(page) || page < 1 ||
           (value !== undefined && (stage === 'lettering' || typeof value !== 'string'))))) {
       res.sendStatus(400);
       return;
@@ -303,7 +303,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   router.get('/page/:page', handle(async (book, req, res) => {
     const { revision } = req.query;
     const page = Number(req.params.page);
-    if (typeof revision !== 'string' || !STUDY_ID.test(revision) || !Number.isInteger(page) || page < 1 || page > MAX_COMIC_PANELS) {
+    if (typeof revision !== 'string' || !STUDY_ID.test(revision) || !Number.isSafeInteger(page) || page < 1) {
       res.sendStatus(400); return;
     }
     const image = await store.assembledPage(book, revision, page);

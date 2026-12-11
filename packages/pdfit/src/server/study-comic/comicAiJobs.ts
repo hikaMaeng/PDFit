@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import {
-  COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, MAX_COMIC_PANELS, parseComicBalloonRects, parseComicStoryboard, STUDY_ID,
-  type ComicAssembledPage, type ComicSummaryOrigin,
+  COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, MAX_COMIC_PANELS, parseComicAssembledPages,
+  parseComicBalloonRects, parseComicLayoutPreview, parseComicStoryboard, STUDY_ID,
+  type ComicSummaryOrigin,
   type ComicBook, type ComicError, type ComicJob, type ComicLlmStage, type ComicPipeline,
   type ComicSection, type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings,
 } from '../../common/protocol/study-comic/index.js';
@@ -43,9 +44,10 @@ function productionReferences(set: EducationSet): SetReference[] {
   return selected;
 }
 
-function panelCount(job: ComicAiJob) {
+function panelCount(job: ComicAiJob, kind: ComicAiLink['kind']) {
   const panels = (job.artifacts.storyboard as { panels?: unknown[] } | undefined)?.panels;
-  return Array.isArray(panels) ? Math.min(panels.length, MAX_COMIC_PANELS) : 0;
+  if (!Array.isArray(panels)) return 0;
+  return kind === 'production' ? panels.length : Math.min(panels.length, MAX_COMIC_PANELS);
 }
 
 function errorCode(job: ComicAiJob): ComicError | null {
@@ -65,9 +67,10 @@ function productionDetails(link: ComicAiLink, job: ComicAiJob) {
 export function projectComicAiJob(link: ComicAiLink, job: ComicAiJob): ComicJob {
   const phase = job.status === 'succeeded' ? 'done' : job.status === 'failed' || job.status === 'cancelled' ? job.status
     : imageStages.has(job.stage ?? '') || job.artifacts.storyboard ? 'images' : 'script';
-  const total = panelCount(job);
-  const done = phase === 'done' ? total : Array.from({ length: total }, (_, i) => i + 1)
-    .filter(page => hasPanel(link.kind === 'production' ? job.artifacts.review : job.artifacts.lettering, page)).length;
+  const total = panelCount(job, link.kind);
+  const done = phase === 'done' ? total :
+    [...recordedPanels(link.kind === 'production' ? job.artifacts.review : job.artifacts.lettering)]
+      .filter(panel => Number.isSafeInteger(panel) && panel >= 1 && panel <= total).length;
   return {
     kind: link.kind,
     production: productionDetails(link, job),
@@ -80,25 +83,28 @@ export function projectComicAiJob(link: ComicAiLink, job: ComicAiJob): ComicJob 
 
 export function parseComicAiTask(id: string) {
   const [jobId, stage, number, extra] = id.split(':');
-  if (extra !== undefined || !STUDY_ID.test(jobId) || !/^[0-6]$/.test(number ?? '')) return null;
+  if (extra !== undefined || !STUDY_ID.test(jobId) || !/^(?:0|[1-9][0-9]*)$/.test(number ?? '')) return null;
   const page = Number(number);
+  if (!Number.isSafeInteger(page)) return null;
   if (page === 0 ? ![...COMIC_LLM_STAGES, ...COMIC_PRODUCTION_STAGES].some(name => name === stage && name !== 'art') : stage !== 'image' && stage !== 'lettering') return null;
   return { jobId, stage: stage as ComicTaskStage, page };
 }
 
-function hasPanel(artifact: unknown, page: number): boolean {
+function recordedPanels(artifact: unknown): Set<number> {
   const rows = (artifact as { panels?: Array<{ panel: number }> } | undefined)?.panels;
-  return Array.isArray(rows) && rows.some(row => row?.panel === page);
+  return new Set(Array.isArray(rows) ? rows.flatMap(row => typeof row?.panel === 'number' ? [row.panel] : []) : []);
 }
 
 export function projectComicAiTasks(link: ComicAiLink, job: ComicAiJob): ComicTask[] {
   const production = productionDetails(link, job);
   const stages: Array<{ stage: ComicTaskStage; page: number; complete: boolean }> = [];
   const sequence: readonly ComicAiStage[] = link.kind === 'production' ? COMIC_PRODUCTION_STAGES : [...COMIC_LLM_STAGES, 'art', 'lettering'];
+  const total = panelCount(job, link.kind);
   for (const stage of sequence) {
     if (stage === 'art' || stage === 'lettering') {
-      for (let page = 1; page <= panelCount(job); page++) {
-        stages.push({ stage: stage === 'art' ? 'image' : stage, page, complete: hasPanel(job.artifacts[stage], page) });
+      const complete = recordedPanels(job.artifacts[stage]);
+      for (let page = 1; page <= total; page++) {
+        stages.push({ stage: stage === 'art' ? 'image' : stage, page, complete: complete.has(page) });
       }
     } else stages.push({ stage, page: 0, complete: job.artifacts[stage] !== undefined });
   }
@@ -106,7 +112,7 @@ export function projectComicAiTasks(link: ComicAiLink, job: ComicAiJob): ComicTa
   const target = stages.findIndex(row => !row.complete && (activeStage ? row.stage === activeStage : !job.artifacts.storyboard || row.page > 0));
   return stages.map(({ stage, page, complete }, index) => ({
     stage, page, id: link.id + ':' + stage + ':' + page, jobId: link.id, bookTitle: link.filename, section: link.section,
-    production,
+    kind: link.kind, production,
     status: complete ? 'done' : index !== target || job.status === 'succeeded' ? 'pending' : job.status,
     error: index === target ? errorCode(job) : null,
     canRetry: index === target && (job.status === 'failed' || job.status === 'cancelled'),
@@ -122,20 +128,12 @@ function visibleArtifacts(job: ComicAiJob, link: ComicAiLink): ComicPipeline['ar
   };
 }
 
-function assembledPages(artifact: unknown): ComicAssembledPage[] {
-  const pages = (artifact as { pages?: ComicAssembledPage[] } | undefined)?.pages;
-  if (!Array.isArray(pages) || pages.length < 1 || pages.length > MAX_COMIC_PANELS ||
-    pages.some((row, index) => !row || row.page !== index + 1 || typeof row.layoutId !== 'string' || !row.layoutId.trim() ||
-      !Number.isSafeInteger(row.width) || row.width < 1 || !Number.isSafeInteger(row.height) || row.height < 1)) throw new ComicFailure('image');
-  return pages.map(({ page, layoutId, width, height }) => ({ page, layoutId, width, height }));
-}
-
 function storyboardResult(link: ComicAiLink, job: ComicAiJob): ComicStoryboard | null {
   const story = job.artifacts.storyboard as Partial<ComicStoryboard> | undefined;
   if (!Array.isArray(story?.characters) || !story.characters.every(character =>
     character && typeof character.id === 'string' && typeof character.name === 'string' &&
     typeof character.persona === 'string' && typeof character.appearance === 'string') || typeof story.background !== 'string') return null;
-  const parsed = parseComicStoryboard(story, link.section, story.characters, true);
+  const parsed = parseComicStoryboard(story, link.section, story.characters, link.kind === 'production' ? 'production' : true);
   return parsed?.panels.length ? { ...parsed, characters: story.characters, background: story.background } : null;
 }
 
@@ -245,10 +243,32 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       if (current?.id !== link.id || current.imported) return;
       if (((await store.get(link, connection))?.revision ?? null) !== link.revision) throw new ComicFailure('changed');
       const remote = client(link.url);
-      const pages = link.kind === 'production' ? assembledPages(job.artifacts.assemble) : undefined;
+      const production = link.kind === 'production';
+      const pages = production ? parseComicAssembledPages(job.artifacts.assemble, story.panels.length) : null;
+      if (production && !pages) throw new ComicFailure('image');
+      if (pages?.[0]?.panelNumbers) {
+        const layouts = parseComicLayoutPreview(job.artifacts.layout);
+        if (layouts?.length !== pages.length || pages.some((page, i) => {
+          const layout = layouts[i]!;
+          return page.layoutId !== layout.layout.id || page.panelNumbers?.length !== layout.panelNumbers.length ||
+            layout.panelNumbers.some((panel, j) => page.panelNumbers?.[j] !== panel);
+        })) throw new ComicFailure('image');
+      }
       const published = pages ? { ...story, assembledPages: pages, production: productionDetails(link, job) } : withLettering(story, job);
       const images = pages ? [] : await Promise.all(story.panels.map((_, index) => remote.png(link.id, index + 1)));
-      const assembledImages = pages && await Promise.all(pages.map(page => remote.page(link.id, page.page)));
+      const assembledImages: Buffer[] | undefined = pages ? [] : undefined;
+      if (pages && assembledImages) {
+        const parallelDownloads = 4;
+        for (let offset = 0; offset < pages.length; offset += parallelDownloads) {
+          const batch = pages.slice(offset, offset + parallelDownloads);
+          assembledImages.push(...await Promise.all(batch.map(async ({ page, width, height }) => {
+            const png = await remote.page(link.id, page);
+            const metadata = await sharp(png).metadata().catch(() => null);
+            if (metadata?.width !== width || metadata.height !== height) throw new ComicFailure('image');
+            return png;
+          })));
+        }
+      }
       const revision = await store.save(link, link.revision, link.source, story, { storyboard: published, images, assembledImages }, connection);
       if (!revision) throw new ComicFailure('changed');
       await links.imported(link.id, connection, revision);
@@ -263,6 +283,7 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       if (expected !== (current?.revision ?? null)) throw new ComicFailure('changed');
       const job = await show(link, url);
       if (job.status === 'queued' || job.status === 'running') throw new ComicFailure('busy');
+      if (retry.panel !== undefined && retry.panel > panelCount(job, link.kind)) throw new ComicFailure('script');
       if (!retry.from && (job.status !== 'failed' && job.status !== 'cancelled')) throw new ComicFailure('changed');
       const input = { ...retry, ...await imageRouting() };
       const payload = { ...input, ...(link.kind === 'production' ? { pdfitText: await textSelection() } : {}) };
@@ -336,7 +357,7 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const from = sequence[sequence.indexOf(stage) + 1] ?? 'art';
       if (stage === 'summary') value = { ...(job.artifacts.summary as object), value };
       if (stage === 'storyboard') {
-        const parsed = story && parseComicStoryboard(value, link.section, story.characters);
+        const parsed = story && parseComicStoryboard(value, link.section, story.characters, link.kind === 'production' ? 'production' : false);
         if (!parsed) throw new ComicFailure('script');
         value = { ...story, ...parsed };
       }

@@ -101,6 +101,7 @@ export const comicKeys = {
   editStage: 'viewer.studyComic.stages.edit.button',
   applyStage: 'viewer.studyComic.stages.apply.button',
   imagePage: 'viewer.studyComic.stages.image.label',
+  panelImage: 'viewer.studyComic.stages.cutImage.label',
   letteringPage: 'viewer.studyComic.stages.lettering.label',
   summary: 'viewer.studyComic.stages.summary.label',
   objectives: 'viewer.studyComic.stages.objectives.label',

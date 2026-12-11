@@ -150,6 +150,7 @@ export const studyMessages = {
   [comicKeys.reworkStage]: ["Redo {stage}","{stage} 다시 만들기","重做{stage}","Rehacer {stage}","{stage} फिर बनाएँ","إعادة {stage}","Refaire {stage}","Refazer {stage}"],
   [comicKeys.editStage]: ["Edit {stage}","{stage} 수정","编辑{stage}","Editar {stage}","{stage} संपादित करें","تحرير {stage}","Modifier {stage}","Editar {stage}"],
   [comicKeys.applyStage]: ["Save and run following stages","저장하고 후속 단계 실행","保存并运行后续阶段","Guardar y continuar","सहेजें और आगे बढ़ें","الحفظ وتنفيذ المراحل التالية","Enregistrer et continuer","Salvar e continuar"],
+  [comicKeys.panelImage]: ['Art for panel {page}','{page}컷 그림','第 {page} 格画面','Dibujo de la viñeta {page}','पैनल {page} का चित्र','رسم اللوحة {page}','Dessin de la case {page}','Arte do quadro {page}','Рисунок кадра {page}','Gambar panel {page}','প্যানেল {page}-এর ছবি','{page}コマ目の作画'],
   [comicKeys.imagePage]: ["Image page {page}","만화 {page}쪽 그림","漫画第 {page} 页","Imagen de página {page}","पृष्ठ {page} का चित्र","صورة الصفحة {page}","Image de la page {page}","Imagem da página {page}"],
   [comicKeys.letteringPage]: ["Page {page} balloon placement","만화 {page}쪽 말풍선 위치 설정","漫画第 {page} 页气泡定位","Posición de globos de página {page}","पृष्ठ {page} के गुब्बारों की जगह","مواضع فقاعات الصفحة {page}","Placement des bulles, page {page}","Posição dos balões da página {page}"],
   [comicKeys.manual]: ["Edit comic for {title}","{title} 만화 수동 편집","手动编辑《{title}》漫画","Editar el cómic de {title}","{title} की कॉमिक संपादित करें","حرّر قصة {title}","Modifier la BD pour {title}","Editar o quadrinho de {title}"],

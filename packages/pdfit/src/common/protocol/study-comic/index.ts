@@ -1,6 +1,8 @@
 import type { BookOutlineEntry } from '../outlines/index.js';
 import { parseComicPlot, type ComicPlot } from './plot.js';
+import type { ComicAssembledPage } from './production.js';
 export type { ComicAiSet } from './education.js';
+export { parseComicAssembledPages, parseComicLayoutPreview, type ComicAssembledPage } from './production.js';
 
 export const STUDY_COMIC_PATH = '/api/study-comics';
 export const STUDY_COMIC_OUTLINE_PATH = `${STUDY_COMIC_PATH}/published`;
@@ -64,7 +66,6 @@ export type ComicPanel = {
   balloons?: ComicBalloon[];
 };
 export type ComicScript = { title: string; panels: ComicPanel[] };
-export type ComicAssembledPage = { page: number; layoutId: string; width: number; height: number };
 export type ComicProductionDetails = { setName?: string; episodeTitle?: string };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string; assembledPages?: ComicAssembledPage[]; production?: ComicProductionDetails };
 export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'comicai' | 'comicaiConnection' | 'educationSet' | 'educationLlm' | 'educationImage' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
@@ -97,6 +98,7 @@ export type ComicProductionStage = typeof COMIC_PRODUCTION_STAGES[number];
 export type ComicTaskStage = ComicLlmStage | 'image' | 'lettering' | Exclude<ComicProductionStage, 'art'>;
 export type ComicTask = {
   id: string;
+  kind?: ComicJob['kind'];
   production?: ComicProductionDetails;
   jobId: string;
   bookTitle: string;
@@ -179,11 +181,14 @@ export function parseComicBalloonRects(value: unknown, expected: number): ComicB
 }
 
 export function parseComicStoryboard(value: unknown, section: ComicSection, characters: readonly ComicCharacter[],
-  manual = false): ComicScript | null {
+  mode: boolean | 'production' = false): ComicScript | null {
+  const manual = mode === true;
+  const production = mode === 'production';
   const validIds = new Set(characters.map(({ id }) => id));
   const raw = record(value);
   if (!raw || !word(raw.title, 200) || !Array.isArray(raw.panels) ||
-      (!manual && raw.panels.length < MIN_COMIC_PANELS) || raw.panels.length > MAX_COMIC_PANELS) return null;
+      (production ? raw.panels.length < 1 : raw.panels.length > MAX_COMIC_PANELS ||
+        (!manual && raw.panels.length < MIN_COMIC_PANELS))) return null;
   const panels: ComicPanel[] = [];
   for (const item of raw.panels) {
     const panel = record(item);

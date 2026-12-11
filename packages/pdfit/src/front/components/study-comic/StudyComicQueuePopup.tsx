@@ -14,7 +14,7 @@ type Selection = { task: ComicTask; stage: string };
 function QueueRow({ task, preview }: { task: ComicTask; preview: (selection: Selection) => void }) {
   const { t } = usePdfitI18n();
   const { title, first, last } = task.section;
-  const stage = task.stage === 'image' ? t(k.imagePage, { page: task.page })
+  const stage = task.stage === 'image' ? t(task.kind === 'production' ? k.panelImage : k.imagePage, { page: task.page })
     : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage]);
   const label = `${title} · ${stage}`;
   const error = queue.errors.get(task.id);
