@@ -52,6 +52,7 @@ import { SEMANTIC_SEARCH_PATH } from '../../common/protocol/embedding-search/ind
 import type { EmbeddingService } from '../embedding/service.js';
 import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { pageRevisionMetadata } from '../pdf-page-edit/metadata.js';
+import type { PdfPreviewRenderer } from '../pdf-preview/service.js';
 import { localPdfStat } from '../pdf-page-edit/localFile.js';
 import { createBookBotEdits } from '../book-bot/edits.js';
 import { createBookBotOperations } from '../book-bot/operations.js';
@@ -138,6 +139,7 @@ export function createPdfitCommonRouterAssembly(options: {
   watcherEnabled?: boolean;
   maxUploadBytes?: number;
   pdfCacheRoot?: string;
+  pagePreview?: PdfPreviewRenderer;
   memoryCache?: WorkspaceMemoryCache;
   onPhysicalSourceChange?: () => void;
   suggestBookTags?: BookTagSuggestionProvider;
@@ -339,6 +341,7 @@ export function createPdfitCommonRouterAssembly(options: {
         pageEdits,
         pdfCache,
         options.memoryCache,
+        options.pagePreview,
       ) },
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,

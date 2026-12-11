@@ -46,6 +46,7 @@ import type { GestureCommand } from '../../model/media-inputs/gestureBindings.js
 import { useViewerSnapshot } from './viewportUpdates.js';
 import { PageTextModel } from '../../viewer/text-selection/pageTextModel.js';
 import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
+import { ViewerOpeningModel } from '../../model/viewerOpening.js';
 import type { DocumentLoadSource } from '../../viewer/documentLoadSource.js';
 import { activePdfTextSelection, selectedPdfText, selectPdfPhrase } from '../../viewer/text-selection/selectionDom.js';
 import { forwardPageModeWheel } from '../viewerWheel.js';
@@ -74,6 +75,8 @@ type Props = {
   url: string;
   readOnly?: boolean;
   loadSource?: DocumentLoadSource;
+  previewRevision?: string;
+  onPreviewConflict?: () => void;
   documentId?: string;
   pageEdit?: { model: PageEditModel; onSaved: OnPageEditSaved };
   botViewer?: { model: BookBotModel; folder: string; filename: string;
@@ -136,6 +139,9 @@ const EMPTY_CONTROLS = selectControls(EMPTY_STATE);
 const selectStatus = ({ activePage, backend, error, loading, loadPhase, loadProgress, loadProgressDeterminate, pageCount, renderQuality }: PdfGpuViewerState) => ({
   activePage, backend, error, loading, loadPhase, loadProgress, loadProgressDeterminate, pageCount, renderQuality,
 });
+const emptySubscribe = () => () => undefined;
+const emptySnapshot = () => 0;
+
 const EMPTY_STATUS = selectStatus(EMPTY_STATE);
 const NO_BOOKMARKS: BookmarkRecord[] = [];
 
@@ -147,6 +153,8 @@ function toLegacyViewMode(state: PdfGpuViewerState): ViewerStatePayload['viewMod
 const PdfGpuViewer = memo(function PdfGpuViewer({
   url,
   loadSource,
+  previewRevision,
+  onPreviewConflict,
   documentId = url,
   pageEdit,
   botViewer,
@@ -233,15 +241,24 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   }, [controller, uiHidden]);
   const inverted = colorAdjustments.invert;
   useLayoutEffect(() => { controller?.setColorAdjustments(colorAdjustments); }, [controller, colorAdjustments]);
+  const opening = useMemo(() => previewRevision ? new ViewerOpeningModel(url, previewRevision) : undefined, [url, previewRevision]);
+  useSyncExternalStore(opening?.subscribe ?? emptySubscribe, opening?.getSnapshot ?? emptySnapshot);
+  const openingLocked = opening?.locked ?? false;
+  const fullUiRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (fullUiRef.current) fullUiRef.current.inert = openingLocked; }, [openingLocked]);
+  const openingPage = opening?.page;
+  const latestOpeningInput = useRef({ initialPage, initialScrollTop, onPreviewConflict });
+  latestOpeningInput.current = { initialPage, initialScrollTop, onPreviewConflict };
   const activePage = state.activePage;
   const currentPage = activePage ?? 1;
   const goToPage = useCallback((page: number) => {
+    if (opening?.locked) { opening.navigate(page); return; }
     if (!controller) return;
     const current = controller.getState();
     const mode = viewerModeFromParts(current.scrollMode, current.viewMode);
     const target = normalizeViewerPage(page, current.pageCount, mode, current.spreadPairing);
     controller.scrollToPage(target - 1);
-  }, [controller]);
+  }, [controller, opening]);
   const gestureSession = useMemo(() => new HandGestureSession(), [documentId, controller]);
   useEffect(() => () => gestureSession.stop(), [gestureSession]);
   const runGestureCommand = useCallback((command: Exclude<GestureCommand, 'none'>) => {
@@ -290,6 +307,11 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     let cancelled = false;
     let nextController: PdfGpuViewerController | null = null;
     let stopPageText: (() => void) | undefined;
+    let stopFrames: (() => void) | undefined;
+    let coverFrame = 0;
+    let frameDeadline: ReturnType<typeof setTimeout> | undefined;
+    const conflict = () => latestOpeningInput.current.onPreviewConflict?.();
+    const previewGate = opening?.start(latestOpeningInput.current.initialPage ?? 1, conflict);
     const previous = previousView.current;
     const restored = previous?.documentId === documentId && previous.url !== url ? previous.state : null;
 
@@ -298,6 +320,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       if (!viewport) return;
       if (!('gpu' in navigator) || !navigator.gpu) {
         setInitError(true);
+        opening?.fail();
         return;
       }
 
@@ -336,12 +359,53 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           nextController.dispose();
           nextController = null;
           setInitError(true);
+          opening?.fail();
           return;
         }
 
         setInitError(false);
         setController(nextController);
-        await nextController.load(url);
+        const live = nextController;
+        const connectText = () => {
+          const source = new PageTextSource(url, provider);
+          const disconnect = pageText.connect(source.read);
+          stopPageText = () => { disconnect(); source.dispose(); };
+        };
+        if (opening) {
+          stopFrames = live.subscribePresentedFrame(frame => {
+            if (!opening.locked || opening.status === 'error') return;
+            const view = live.getState();
+            const mode = viewerModeFromParts(view.scrollMode, view.viewMode);
+            const destination = Math.min(opening.page, view.pageCount);
+            const lead = normalizeViewerPage(destination, view.pageCount, mode, view.spreadPairing);
+            const mate = lead < view.pageCount &&
+              normalizeViewerPage(lead + 1, view.pageCount, mode, view.spreadPairing) === lead
+              ? lead + 1 : lead;
+            if (frame.activePage !== lead || !frame.paintedPageIndices.includes(lead - 1) ||
+                !frame.paintedPageIndices.includes(mate - 1)) return;
+            cancelAnimationFrame(coverFrame);
+            const requested = opening.page;
+            coverFrame = requestAnimationFrame(() => {
+              if (cancelled || !opening.locked || opening.status === 'error' || opening.page !== requested ||
+                  live.getState().activePage !== frame.activePage) return;
+              clearTimeout(frameDeadline);
+              const input = latestOpeningInput.current;
+              initialViewAppliedRef.current = { controller: live, page: input.initialPage, scrollTop: input.initialScrollTop };
+              connectText();
+              opening.complete();
+              stopFrames?.();
+            });
+          });
+          await previewGate;
+        }
+        if (cancelled) return;
+        await live.load(url, opening ? { initialPage: opening.page } : undefined);
+        if (opening && !cancelled && opening.locked) {
+          if (restored?.deskew) live.setDeskew(true);
+          live.scrollToPage(opening.page - 1);
+          frameDeadline = setTimeout(() => { if (opening.locked) opening.fail(); }, 10000);
+          return;
+        }
         if (cancelled) return;
         if (restored?.deskew) nextController.setDeskew(true);
         const textSource = new PageTextSource(url, provider);
@@ -353,6 +417,11 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       } catch (error) {
         if (cancelled) return;
         const message = error instanceof Error ? error.message : 'WebGPU PDF viewer initialization failed';
+        if ((error as { status?: number })?.status === 409) {
+          opening?.cancel();
+          conflict();
+        }
+        opening?.fail();
         console.error('[pdfit] PDFGPU viewer unavailable', { message, documentUrl: url });
         nextController?.dispose();
         nextController = null;
@@ -364,6 +433,10 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     void initialize();
     return () => {
       cancelled = true;
+      cancelAnimationFrame(coverFrame);
+      clearTimeout(frameDeadline);
+      stopFrames?.();
+      opening?.cancel();
       download.abort();
       stopPageText?.();
       const view = nextController?.getState();
@@ -371,15 +444,23 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       nextController?.dispose();
       setController(null);
     };
-  }, [documentId, initialFitMode, initialScale, initialViewMode, loadSource, pageText, url]);
+  }, [documentId, initialFitMode, initialScale, initialViewMode, loadSource, opening, pageText, url]);
+
+  useLayoutEffect(() => {
+    if (opening?.locked && initialPage != null) opening.navigate(initialPage);
+  }, [initialPage, opening]);
+
+  useLayoutEffect(() => {
+    if (openingLocked && controller && state.pageCount && openingPage != null) controller.scrollToPage(openingPage - 1);
+  }, [controller, openingLocked, openingPage, state.pageCount]);
 
   useEffect(() => {
-    if (activePage !== undefined) onPageChange?.(activePage);
-  }, [activePage, onPageChange]);
+    if (!openingLocked && activePage !== undefined) onPageChange?.(activePage);
+  }, [activePage, onPageChange, openingLocked]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
-    if (!controller || !viewport || !onStateChange) return;
+    if (openingLocked || !controller || !viewport || !onStateChange) return;
     let last: Omit<ViewerStatePayload, 'uiHidden'> | undefined;
     const report = () => {
       const snapshot = controller.getState();
@@ -402,14 +483,16 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     };
     const unsubscribeState = controller.subscribe(report);
     const unsubscribeViewport = controller.subscribeViewport(report);
+    report();
     return () => { unsubscribeState(); unsubscribeViewport(); };
-  }, [controller, inverted, onStateChange]);
+  }, [controller, inverted, onStateChange, openingLocked]);
 
   useEffect(() => {
     // @pdfgpu/core >= 0.1.10 binds the same paging keys on its focused viewport and calls
     // preventDefault when it navigates. This window listener covers focus outside the
     // viewport only; handling an already-consumed event would page twice.
     const handleKey = (event: KeyboardEvent) => {
+      if (openingLocked) return;
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       const target = event.target as HTMLElement | null;
       const editable = !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -430,12 +513,12 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [controller, currentPage, goToPage, state.pageCount, state.scrollMode, state.spreadPairing, state.viewMode]);
+  }, [controller, currentPage, goToPage, openingLocked, state.pageCount, state.scrollMode, state.spreadPairing, state.viewMode]);
 
   // PDFGPU has built the page layout when rendering starts. Restore the position
   // before that layout becomes interactive. See apps/pdfit/docs/internals.md#decisions.
   useLayoutEffect(() => {
-    if (!controller || (state.loadPhase !== 'rendering' && state.loadPhase !== 'ready')) return;
+    if (openingLocked || !controller || (state.loadPhase !== 'rendering' && state.loadPhase !== 'ready')) return;
     const applied = initialViewAppliedRef.current;
     if (applied?.controller === controller && applied.page === initialPage && applied.scrollTop === initialScrollTop) return;
     initialViewAppliedRef.current = { controller, page: initialPage, scrollTop: initialScrollTop };
@@ -443,7 +526,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     if (initialScrollTop && initialScrollTop > 0 && viewportRef.current) {
       viewportRef.current.scrollTop = initialScrollTop;
     }
-  }, [controller, goToPage, initialPage, initialScrollTop, state.loadPhase]);
+  }, [controller, goToPage, initialPage, initialScrollTop, openingLocked, state.loadPhase]);
 
   const changePageLayout = useCallback((next: 'single' | 'double') => {
     if (!controller) return;
@@ -485,7 +568,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   }), [botViewer?.folder, botViewer?.filename, annotation.refresh]);
 
   useLayoutEffect(() => {
-    if (!botViewer || !controller) return;
+    if (openingLocked || !botViewer || !controller) return;
     return botViewer.model.connectViewer({
       snapshot() {
         const current = controller.getState();
@@ -579,12 +662,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         return true;
       },
     });
-  }, [annotation, botViewer, canvasMove, changePageLayout, controller, documentId, goToPage, onColorAdjustmentsChange,
+  }, [annotation, botViewer, canvasMove, changePageLayout, controller, documentId, goToPage, onColorAdjustmentsChange, openingLocked,
     openOutline, pageEdit, selectSpreadCover, toggleContinuousScroll, url]);
 
   const gpuUnavailable = initError || (controller !== null && state.backend !== 'webgpu');
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', position: 'relative' }}
+      data-pdf-preview-state={opening?.status} data-pdf-preview-revision={opening?.revision} data-pdf-preview-shown={opening?.shownPage}>
+    <Box ref={fullUiRef} sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
       {gpuUnavailable && !uiHidden && (documentActions || pageOcrAction) && <ViewerToolbarFrame>
         {documentActions?.()}{pageOcrAction?.()}
       </ViewerToolbarFrame>}
@@ -603,10 +688,10 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
             <PositionedCanvas position={canvasMove.model.position}>
               <Box data-testid="bookmark-capture-surface" sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0, position: 'relative', touchAction: clipArmed || (state.scrollMode === 'page' && (state.fitMode === 'page' || state.fitMode === 'height')) ? 'none' : 'auto', cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default' }} onTouchStart={pageSwipe.touchStart} onTouchEnd={pageSwipe.touchEnd} onTouchCancel={pageSwipe.touchCancel} onPointerDown={annotation.tool === 'bookmark' ? bookmark.pointerDown : annotation.tool === 'select' ? pan.pointerDown : undefined} onPointerMove={annotation.tool === 'bookmark' ? bookmark.pointerMove : annotation.tool === 'select' ? pan.pointerMove : undefined} onPointerUp={annotation.tool === 'bookmark' ? (event) => void bookmark.pointerUp(event) : annotation.tool === 'select' ? pan.pointerUp : undefined} onPointerCancel={annotation.tool === 'bookmark' ? bookmark.cancelCapture : annotation.tool === 'select' ? pan.pointerCancel : undefined} onClickCapture={bookmark.suppressCaptureClick}>
                 <Box ref={viewportRef} dir="ltr" role="region" aria-label="PDF viewer" data-testid="pdfgpu-scroll-area" sx={{ width: '100%', height: '100%', overflow: 'auto', scrollbarGutter: 'stable', position: 'relative' }} />
-                {controller && viewportRef.current && <ViewerLayers controller={controller} viewport={viewportRef.current} pageText={pageText}
+                {!openingLocked && controller && viewportRef.current && <ViewerLayers controller={controller} viewport={viewportRef.current} pageText={pageText}
                   annotations={annotation.annotations} documentId={documentId} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId}
                   onSelect={annotation.setSelectedId} onCommit={annotation.commit} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onDelete={bookmark.deleteItem} />}
-                {!uiHidden && pageEdit && controller && viewportRef.current &&
+                {!openingLocked && !uiHidden && pageEdit && controller && viewportRef.current &&
                   <PageEditLayer controller={controller} viewport={viewportRef.current} {...pageEdit} />}
                 <BookmarkCapturePreview previewRef={bookmark.capturePreviewRef} />
               </Box>
@@ -634,13 +719,34 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
             onAlign: canvasMove.align,
           }} />}
         {!uiHidden && annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} armed={clipArmed} onClose={annotation.closeClipPanel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
-        {floatingPanel?.(goToPage, state.pageCount, currentPage)}
+        {!openingLocked && floatingPanel?.(goToPage, state.pageCount, currentPage)}
         <PdfOutlineDialog id={outlineId} bookKey={url} open={outlineOpen} readOutline={readOutline}
           storage={outlineStorage} comicBook={comicBook} pageCount={state.pageCount} currentPage={currentPage}
           onSelectPage={goToPage} onClose={closeOutline} />
       </Box>
       {(bookmark.captureBusy || bookmark.captureNotice) && <Box role={bookmark.captureNotice?.error ? 'alert' : 'status'} sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: 20, px: 1.5, py: 0.75, borderRadius: 1, bgcolor: bookmark.captureNotice?.error ? 'rgba(127,29,29,.95)' : bookmark.captureNotice ? 'rgba(20,83,45,.95)' : 'rgba(30,30,30,.9)', color: 'grey.100', fontSize: 12 }}>{bookmark.captureNotice?.message ?? ui("북마크를 저장하는 중입니다…")}</Box>}
       <BookmarkEditorDialog bookmark={bookmark.editing} draft={bookmark.draft} onDraftChange={bookmark.patchDraft} onClose={bookmark.closeEditor} onRefresh={onBookmarkRefresh} onSave={() => void bookmark.saveEditor()} />
+    </Box>
+    {openingLocked && opening && <Box data-testid="pdf-startup-preview" sx={{ position: 'absolute', inset: 0,
+      zIndex: 2, display: 'flex', flexDirection: 'column', backgroundColor: 'background.default' }}>
+      <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, py: 1, flexShrink: 0 }}>
+        {opening.status === 'error' ? t(RSC.startupPreviewError) : t(RSC.startupPreviewLoading)}
+        {opening.image && <Box component="span">{opening.image.page} / {opening.image.pageCount}</Box>}
+        {opening.status === 'error' && <Box component="button" type="button" onClick={() => {
+          const destination = new URL(window.location.href);
+          destination.searchParams.set('page', String(opening.page));
+          window.location.replace(destination);
+        }}>{t(RSC.retry)}</Box>}
+      </Box>
+      {opening.image && <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', justifyContent: 'center' }}>
+        <Box component="img" aria-label={t(RSC.startupPreviewLabel)} data-page={opening.image.page}
+          onLoad={() => {
+            const displayed = opening.image?.page;
+            if (displayed !== undefined) requestAnimationFrame(() => opening.markImagePainted(displayed));
+          }}
+          src={opening.image.imageUrl} alt="" sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
+      </Box>}
+    </Box>}
     </Box>
   );
 });

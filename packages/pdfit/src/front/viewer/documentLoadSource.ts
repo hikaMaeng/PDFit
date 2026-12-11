@@ -25,7 +25,7 @@ export class DocumentLoadSource {
       // Read the header from the body PDFium opens, including after an edit.
       // A browser-cached body could carry the header from a previous open.
       const response = await fetch(url, { cache: 'no-store', signal });
-      if (!response.ok) throw new Error(`failed to fetch document: ${response.status}`);
+      if (!response.ok) throw Object.assign(new Error(`failed to fetch document: ${response.status}`), { status: response.status });
       const tier = response.headers.get('X-Pdfit-Cache');
       const totalBytes = Number(response.headers.get('Content-Length'));
       let body = response;

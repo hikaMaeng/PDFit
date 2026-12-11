@@ -28,7 +28,10 @@ export class PageEditModel {
   };
 
   getVersion = () => this.version;
+  private sizeBytes?: number;
+
   getDocumentRevision = () => this.revision;
+  getDocumentSize = () => this.sizeBytes;
 
   accept(previous: string, revision: string, onChange?: () => void) {
     if (this.saving || this.revision === undefined) {
@@ -41,6 +44,7 @@ export class PageEditModel {
       return;
     }
     this.revision = revision;
+    this.sizeBytes = undefined;
     this.draft = null;
     onChange?.();
     this.emit();
@@ -51,12 +55,12 @@ export class PageEditModel {
     this.listeners.forEach((listener) => listener());
   }
 
-  private async readRevision(signal?: AbortSignal): Promise<string | undefined> {
+  private async readRevision(signal?: AbortSignal): Promise<PdfPageEditVersion | undefined> {
     try {
       const request = await fetch(this.endpoint, { signal, cache: 'no-store' });
       if (request.ok) {
         const result = await request.json() as PdfPageEditVersion;
-        if (typeof result.revision === 'string' && result.revision) return result.revision;
+        if (typeof result.revision === 'string' && result.revision) return result;
       }
     } catch {
       // Let the viewer try its original URL when the edit endpoint is unavailable.
@@ -66,7 +70,8 @@ export class PageEditModel {
   async load(signal: AbortSignal) {
     const revision = await this.readRevision(signal);
     if (signal.aborted) return;
-    this.revision = revision ?? null;
+    this.revision = revision?.revision ?? null;
+    this.sizeBytes = revision?.sizeBytes;
     this.emit();
     this.applyWaitingChanges();
   }
@@ -78,9 +83,10 @@ export class PageEditModel {
     }
     if (this.saving || this.revision === undefined) return;
     const previous = this.revision;
-    const read = this.readRevision(signal).then((revision) => {
-      if (signal?.aborted || this.saving || this.revision !== previous || !revision || revision === previous) return;
-      this.revision = revision;
+    const read = this.readRevision(signal).then((result) => {
+      if (signal?.aborted || this.saving || this.revision !== previous || !result || result.revision === previous) return;
+      this.revision = result.revision;
+      this.sizeBytes = result.sizeBytes;
       this.draft = null;
       this.emit();
     }).finally(() => {
@@ -176,6 +182,7 @@ export class PageEditModel {
       const { revision } = await response.json() as PdfPageEditVersion;
       if (typeof revision !== 'string' || !revision) throw new Error('The saved PDF revision is missing.');
       this.revision = revision;
+      this.sizeBytes = undefined;
       this.saved = true;
       this.draft = null;
       const count = pageCount + Number(isPdfPageInsertion(operation)) - Number(operation === 'delete');

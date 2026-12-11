@@ -35,4 +35,5 @@ export interface PdfPageEditEvent extends PdfPageEditVersion {
 
 export interface PdfPageEditVersion {
   revision: string;
+  sizeBytes?: number;
 }

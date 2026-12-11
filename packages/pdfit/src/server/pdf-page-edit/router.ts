@@ -1,6 +1,6 @@
 import multer from 'multer';
 import type { Request, Response, Router } from 'express';
-import { PDF_PAGE_IMAGE_MAX_BYTES, isPdfPageInsertion, type PdfPageEditErrorCode } from '../../common/protocol/pdf-page-edit/index.js';
+import { PDF_PAGE_IMAGE_MAX_BYTES, isPdfPageInsertion, type PdfPageEditErrorCode, type PdfPageEditVersion } from '../../common/protocol/pdf-page-edit/index.js';
 import { PdfPageEditError } from './editPdfPage.js';
 import type { PdfPageEditInput } from './editPdfPage.worker.js';
 
@@ -17,7 +17,7 @@ export function mountPdfPageEdit(
   router: Router,
   route: string,
   resolve: (req: Request) => {
-    version(): Promise<string>;
+    version(): Promise<PdfPageEditVersion>;
     save(revision: string, input: PdfPageEditInput): Promise<string>;
   },
   fail: (res: Response, error: unknown) => void,
@@ -28,7 +28,7 @@ export function mountPdfPageEdit(
   };
   router.get(route, async (req, res) => {
     try {
-      res.set('Cache-Control', 'no-store').json({ revision: await resolve(req).version() });
+      res.set('Cache-Control', 'no-store').json(await resolve(req).version());
     } catch (error) {
       report(res, error);
     }

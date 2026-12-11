@@ -5,7 +5,7 @@ import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
   createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
-  EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
+  createPdfPreviewRenderer, EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
 } from '@pdfit/pdfit/server';
 import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { createSettingsRouter } from '../routes/settings.js';
@@ -33,6 +33,8 @@ function allowedAiOrigins(): Set<string> {
   }
   return origins;
 }
+
+const pagePreview = createPdfPreviewRenderer();
 
 const routingHeader = /^(?:host|forwarded|x-forwarded-.*|x-original-url|x-rewrite-url|proxy-.*|connection|upgrade|transfer-encoding|content-length)$/i;
 
@@ -115,7 +117,7 @@ export async function createAccountWorkspace(
   const assembly = createPdfitCommonRouterAssembly({
     metadataStore, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
     bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
-    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache,
+    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache, pagePreview,
     autoTagConcurrency: () => settings.queues.llm.limit,
     backgroundTasks: {
       scheduler, autoStart: false, thumbnailRoot: path.join(scope.assetsRoot, 'thumbnails'),

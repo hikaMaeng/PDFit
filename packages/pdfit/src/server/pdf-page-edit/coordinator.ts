@@ -67,12 +67,16 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     else await finish(entry, current);
   }
 
+  const describe = (book: PageEditBook) => serial(book, async () => {
+    await recover(book);
+    const stat = await localPdfStat(volume, file(book), checkLocalPath);
+    return { revision: localPdfRevision(stat), sizeBytes: Number(stat.size) };
+  });
+
   return {
+    describe,
     async version(book: PageEditBook) {
-      return serial(book, async () => {
-        await recover(book);
-        return localPdfRevision(await localPdfStat(volume, file(book), checkLocalPath));
-      });
+      return (await describe(book)).revision;
     },
     async ready(book: PageEditBook) {
       await serial(book, () => recover(book));

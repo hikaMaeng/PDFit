@@ -184,6 +184,8 @@ Free queues newly indexed PDF titles as soon as registration commits. Opening th
 
 ## Viewer toolbar
 
+Free can show a read-only preview of the requested or saved page of a PDF of at least 32 MiB while preparing the full viewer. Editing, text selection, and capture become available once WebGPU draws the requested page from the same file revision. If preview preparation fails, the full viewer continues opening the PDF.
+
 The viewer uses PDFium and WebGPU. Open it over HTTPS or from `http://localhost` or `http://127.0.0.1` on the server PC. A plain HTTP LAN address can serve the library but cannot open the WebGPU viewer.
 
 Select **Enter fullscreen** at the upper right to hide the title bar, top toolbar, and left toolbar. **Exit fullscreen** stays in the same corner and brings the controls back at the current zoom.
