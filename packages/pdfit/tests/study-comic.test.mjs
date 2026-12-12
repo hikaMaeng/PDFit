@@ -8,6 +8,7 @@ import { StudyComicOutlineStatus } from '../dist/front/components/study-comic/ou
 import { StudyComicModel } from '../dist/front/components/study-comic/model.js';
 import { studyComicQueue } from '../dist/front/components/study-comic/queue.js';
 import { createComicSource } from '../dist/server/study-comic/source.js';
+import { sectionEvidence } from '../dist/server/study-comic/chapterEvidence.js';
 import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
 import { generateComicImage, generateComicStoryboard, requestComicJson } from '../dist/server/study-comic/generate.js';
 import { prepareComicLettering } from '../dist/server/study-comic/balloons.js';
@@ -33,6 +34,20 @@ describe('study comic', () => {
     assert.equal(comicSection([{ ...entries[1], page: 3 }, entries[2]], 0, 10).last, 3);
     assert.equal(comicSection([{ ...entries[1], page: 4 }, entries[2]], 0, 10), null);
     assert.equal(comicSection([entries[1], { ...entries[2], page: null }], 0, 10), null);
+  });
+
+  it('clips numbered headings even when the outline only has their titles', () => {
+    const source = [{ page: 78, text: [
+      '5.3.4 Previous section', 'Outside selected topic.',
+      '5.4', 'Example 2: binary classification', 'Learning text.',
+      '5.5 Example 3: multiclass classification', 'Outside selected topic.',
+    ].join('\n') }];
+    const selected = { key: '6.3', first: 78, last: 78, sharedEnd: true,
+      title: 'Example 2: binary classification', nextTitle: 'Example 3: multiclass classification' };
+    assert.equal(sectionEvidence(selected, source)[0].text,
+      '5.4\nExample 2: binary classification\nLearning text.');
+    assert.equal(sectionEvidence({ ...selected, title: '5.6 Example 2: binary classification' }, source)[0].text,
+      source[0].text.split('\n').slice(0, 5).join('\n'));
   });
 
   it('requires readable source and refuses to commit after cached OCR changes', async () => {

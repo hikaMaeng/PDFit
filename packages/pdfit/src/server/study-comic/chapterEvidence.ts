@@ -7,16 +7,23 @@ import { ComicFailure, type ComicSourcePage } from './source.js';
 const INPUT_CHARS = 18_000;
 const PASSAGE_CHARS = 700;
 
+function headingParts(value: string) {
+  const normalized = value.normalize('NFKC').trim().toLowerCase();
+  const prefix = normalized.match(/^(\d+(?:\.\d+)+)\.?(?:\s+|$)/u);
+  return { number: prefix?.[1], title: normalized.slice(prefix?.[0].length).replace(/\s+/gu, '') };
+}
+
 function headingBounds(lines: string[], title: string, from = 0) {
-  const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/gu, '').toLowerCase();
-  const target = normalize(title);
+  const target = headingParts(title);
   for (let start = from; start < lines.length; start++) {
     if (!lines[start]!.trim()) continue;
     let heading = '';
     for (let end = start; end < Math.min(start + 4, lines.length); end++) {
-      heading += normalize(lines[end]!);
-      if (heading === target) return { start, end: end + 1 };
-      if (!target.startsWith(heading)) break;
+      heading += ' ' + lines[end]!;
+      const candidate = headingParts(heading);
+      if (candidate.number && target.number && candidate.number !== target.number) break;
+      if (candidate.title === target.title && (!target.number || candidate.number === target.number)) return { start, end: end + 1 };
+      if (!target.title.startsWith(candidate.title)) break;
     }
   }
   return null;
