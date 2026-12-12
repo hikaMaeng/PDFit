@@ -39,6 +39,11 @@ confirm the list still shows one file. Select **Refresh**, then check for
 
 ### Sidebar folder depth
 
+Compare the names in the sidebar. A registered Drive folder starts at the same
+horizontal position as a top-level local folder. Its first subfolder starts at
+the same position as a local subfolder. The expand button sits at the end of
+the row, and folders with no children use the same inset as their siblings.
+
 Scope the sidebar controls to `lnb-drive-folders`. In the legacy mount, confirm
 that **Empty** and **Nested** appear after indexing. Use the **Nested** button
 to reveal the **Level two** link. Open it and check that the link is marked

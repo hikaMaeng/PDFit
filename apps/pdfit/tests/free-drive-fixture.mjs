@@ -176,7 +176,10 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
       }
       app.post('/test/authorize/:id', (req, res) => { approve(req.params.id); res.status(204).end(); });
       app.get('/api/covers/candidates', (_req, res) => { res.json({ candidates: [], failedSources: [] }); });
-      app.get('/api/folders', (_req, res) => { res.json([{ name: 'Local books', pdfCount: 0, isRoot: true }]); });
+      app.get('/api/folders', (_req, res) => { res.json([
+        { name: 'Local books', pdfCount: 0, isRoot: true },
+        { name: 'Local books/Local subfolder', pdfCount: 0, isRoot: false },
+      ]); });
       app.get(['/api/favorites', '/api/bookmarks', '/api/tags/summary', '/api/tag-folders'], (_req, res) => { res.json([]); });
       app.get('/api/tags/untagged-count', (_req, res) => { res.json({ count: 0 }); });
       app.get('/api/events', (_req, res) => { res.type('text/event-stream').flushHeaders(); });

@@ -44,9 +44,10 @@ Complete Google consent in the new tab and return to PDFit. Browse the account's
 folders or paste a Drive folder link. Repeat for more folders or Google accounts.
 PDFit records the folder tree and PDF details in PostgreSQL when you register a
 folder. Folders added before this feature are indexed the first time you open
-them. The sidebar shows each registered folder with its account and lists two
-levels of subfolders beneath it. Use the arrow beside a folder to expand or
-collapse the list. Select a folder name to open it. To go deeper, use the
+them. Registered Drive folders line up with local folders in the sidebar and
+show the connected account below the name. The sidebar lists two levels of
+subfolders. Use the arrow at the end of a row to expand or collapse its branch.
+Select a folder name to open it. To go deeper, use the
 subfolder list in the opened folder.
 
 Browsing uses the saved list. Select **Refresh** inside a folder to sync

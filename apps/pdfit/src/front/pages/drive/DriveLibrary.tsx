@@ -9,7 +9,6 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloudOutlinedIcon from '@mui/icons-material/CloudOutlined';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
-import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { driveBookCollections, parseDriveBookCollection, type DriveAccount } from '@pdfit/pdfit/common/protocol/free-drive';
@@ -56,7 +55,7 @@ export function DriveSidebarFolders({ onNavigate }: { onNavigate: () => void }) 
   const { pathname, search } = useLocation();
   if (!state?.mounts.length) return null;
   const folderId = new URLSearchParams(search).get('folder');
-  return <List dense disablePadding data-testid="lnb-drive-folders" sx={{ mx: 1 }}>
+  return <List dense disablePadding data-testid="lnb-drive-folders">
     {state.mounts.map((mount) => {
       const href = folderPath(mount.id);
       const activeRoute = pathname === href ? pathname + search : undefined;
@@ -66,12 +65,12 @@ export function DriveSidebarFolders({ onNavigate }: { onNavigate: () => void }) 
         current={Boolean(activeRoute) && (!selected || selected === mount.rootFolderId)}
         activeRoute={activeRoute} initiallyExpanded onNavigate={onNavigate}>
         {mount.folders.length > 0 && mount.folders.map((folder) => (
-          <DriveSidebarRow key={folder.id} name={folder.name} href={folderPath(mount.id, folder.id)}
+          <DriveSidebarRow key={folder.id} name={folder.name} href={folderPath(mount.id, folder.id)} nested
             current={selected === folder.id}
             activeRoute={selected && (selected === folder.id || folder.children.some((child) => child.id === selected)) ? activeRoute : undefined}
             onNavigate={onNavigate}>
             {folder.children.length > 0 && folder.children.map((child) => (
-              <DriveSidebarRow key={child.id} name={child.name} href={folderPath(mount.id, child.id)}
+              <DriveSidebarRow key={child.id} name={child.name} href={folderPath(mount.id, child.id)} nested
                 current={selected === child.id} onNavigate={onNavigate} />
             ))}
           </DriveSidebarRow>
@@ -82,13 +81,14 @@ export function DriveSidebarFolders({ onNavigate }: { onNavigate: () => void }) 
 }
 
 // The sidebar stops at two subfolder levels. See apps/pdfit/docs/usage.md#google-drive-folders.
-function DriveSidebarRow({ name, href, account, current, activeRoute, initiallyExpanded = false, onNavigate, children }: {
+function DriveSidebarRow({ name, href, account, current, activeRoute, initiallyExpanded = false, nested = false, onNavigate, children }: {
   name: string;
   href: string;
   account?: string;
   current: boolean;
   activeRoute?: string;
   initiallyExpanded?: boolean;
+  nested?: boolean;
   onNavigate: () => void;
   children?: ReactNode;
 }) {
@@ -97,20 +97,21 @@ function DriveSidebarRow({ name, href, account, current, activeRoute, initiallyE
   useEffect(() => { if (activeRoute) setExpanded(true); }, [activeRoute]);
   return <ListItem disablePadding sx={{ display: 'block' }}>
     <Box sx={{ display: 'flex', alignItems: 'center' }}>
-      {children ? <IconButton size="small" aria-label={name} aria-expanded={expanded} aria-controls={listId}
-        onClick={() => setExpanded((value) => !value)} sx={{ flexShrink: 0 }}>
+      <ListItemButton component={Link} to={href} onClick={onNavigate} selected={current} aria-current={current ? 'page' : undefined}
+        sx={{
+          minWidth: 0, borderRadius: 1, mx: 1, py: 0.5,
+          ...(nested && { borderInlineStart: '1px solid', borderInlineStartColor: 'divider' }),
+        }} title={name}>
+        <ListItemText primary={name} secondary={account}
+          primaryTypographyProps={{ noWrap: true, variant: 'body2', sx: { fontSize: '0.8rem' } }}
+          secondaryTypographyProps={{ noWrap: true, variant: 'caption' }} />
+      </ListItemButton>
+      {children && <IconButton size="small" aria-label={name} aria-expanded={expanded} aria-controls={listId}
+        onClick={() => setExpanded((value) => !value)} sx={{ flexShrink: 0, marginInlineEnd: 1 }}>
         {expanded ? <ExpandMoreIcon sx={{ fontSize: 16 }} /> : <ChevronRightIcon sx={(theme) => ({
           fontSize: 16, transform: theme.direction === 'rtl' ? 'scaleX(-1)' : undefined,
         })} />}
-      </IconButton> : <Box aria-hidden sx={{ width: 26, flexShrink: 0 }} />}
-      <ListItemButton component={Link} to={href} onClick={onNavigate} selected={current} aria-current={current ? 'page' : undefined}
-        sx={{ minWidth: 0, borderRadius: 1, py: 0.5, px: 1 }} title={name}>
-        <ListItemIcon sx={{ minWidth: 24 }}>
-          {initiallyExpanded ? <CloudOutlinedIcon sx={{ fontSize: 16 }} /> : <FolderOutlinedIcon sx={{ fontSize: 16 }} />}
-        </ListItemIcon>
-        <ListItemText primary={name} secondary={account}
-          primaryTypographyProps={{ noWrap: true, variant: 'body2' }} secondaryTypographyProps={{ noWrap: true, variant: 'caption' }} />
-      </ListItemButton>
+      </IconButton>}
     </Box>
     {children && <List id={listId} hidden={!expanded} dense disablePadding sx={{ paddingInlineStart: 2 }}>{children}</List>}
   </ListItem>;
