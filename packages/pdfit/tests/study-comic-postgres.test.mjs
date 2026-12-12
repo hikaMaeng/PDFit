@@ -506,8 +506,17 @@ it('imports legacy and multi-page comics and keeps the previous edition until ev
     const beforeTail = retries.length;
     assert.equal((await editTails({ ...tailEdit, lines: [{ line: 1, speaker: 'c2', side: 'right' }] })).ok, false);
     assert.equal(retries.length, beforeTail);
-    assert.equal((await editTails(tailEdit)).status, 202);
+    const tailResponse = await editTails(tailEdit);
+    assert.equal(tailResponse.status, 202);
     assert.deepEqual(retries.at(-1), { id: editedCut.id, body: { from: 'review', tailEdit, pdfitText: laterText } });
+    assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, pageCount)).arrayBuffer()), redrawn);
+
+    const unfinished = await tailResponse.json();
+    jobs.set(unfinished.id, { id: unfinished.id, status: 'failed', stage: 'art',
+      artifacts: { storyboard: productionStory, layout }, error: { code: 'image' } });
+    const resumedArt = await json(`/comic/tasks/${unfinished.id}:image:12/retry`, 'POST');
+    assert.equal(resumedArt.status, 202);
+    assert.deepEqual(retries.at(-1), { id: unfinished.id, body: { from: 'art', pdfitText: laterText } });
     assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, pageCount)).arrayBuffer()), redrawn);
 
     // A job created before production imports has no kind column in its INSERT.

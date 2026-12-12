@@ -285,7 +285,11 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       if (job.status === 'queued' || job.status === 'running') throw new ComicFailure('busy');
       if (retry.panel !== undefined && retry.panel > panelCount(job, link.kind)) throw new ComicFailure('script');
       if (!retry.from && (job.status !== 'failed' && job.status !== 'cancelled')) throw new ComicFailure('changed');
+      // ComicAI accepts a cut-specific redraw only after the Art stage has committed.
+      const incompleteArt = link.kind === 'production' && job.stage === 'art' && !job.artifacts.art
+        && !retry.panelEdit && !retry.previous && retry.from === 'art';
       const input = { ...retry, ...await imageRouting() };
+      if (incompleteArt) delete input.panel;
       const payload = { ...input, ...(link.kind === 'production' ? { pdfitText: await textSelection() } : {}) };
       const id = await client(url).retry(link.id, payload, idempotencyKey([link.id, input]));
       const next = await links.add({ ...link, id, setName: job.setName ?? link.setName, revision: current?.revision ?? null }, connection);
