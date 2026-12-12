@@ -9,7 +9,7 @@ import { MANUAL_COMIC_SOURCE } from './jobs.js';
 import { createManualComicRouter } from './manual.js';
 import { displayArtifacts } from './pipeline.js';
 import { plotEvidenceMatches } from '../../common/protocol/study-comic/plot.js';
-import { ComicFailure, comicErrorCode, comicJobActive, type createComicSource } from './source.js';
+import { ComicFailure, ComicSourceOcrFailure, comicErrorCode, comicJobActive, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
 import { createComicAiJobs, parseComicAiTask, projectComicAiJob, projectComicAiTasks } from './comicAiJobs.js';
 import { EDUCATION_LANGUAGES, type ResolveComicAiText } from '../../common/protocol/study-comic/education.js';
@@ -136,7 +136,9 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       }
       catch (error) {
         const code = comicErrorCode(error);
-        res.status(code === 'failed' ? 500 : code === 'comicaiConnection' ? 502 : ['comicai', 'educationLlm', 'educationImage'].includes(code) ? 503 : code === 'outline' ? 422 : 409).json({ code });
+        res.status(code === 'failed' ? 500 : code === 'comicaiConnection' ? 502 : ['comicai', 'educationLlm', 'educationImage'].includes(code) ? 503 : code === 'outline' ? 422 : 409).json({
+          code, ...(error instanceof ComicSourceOcrFailure && { missingPages: error.missingPages }),
+        });
       }
     };
 

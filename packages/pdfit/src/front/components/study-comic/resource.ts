@@ -47,6 +47,7 @@ export const comicKeys = {
   lesson: 'viewer.studyComic.lesson.label',
   source: 'viewer.studyComic.source.label',
   sourcePage: 'viewer.studyComic.source.open.button',
+  missingOcrPages: 'viewer.studyComic.ocr.missingPages',
   cast: 'viewer.studyComic.cast.label',
   speaker: 'viewer.studyComic.speaker.label',
   narrator: 'viewer.studyComic.narrator.text',

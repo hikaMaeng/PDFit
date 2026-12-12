@@ -11,6 +11,10 @@ export class ComicFailure extends Error {
   constructor(readonly code: ComicError, cause?: unknown) { super(code, { cause }); }
 }
 
+export class ComicSourceOcrFailure extends ComicFailure {
+  constructor(readonly missingPages: number[]) { super('ocr'); }
+}
+
 export function comicErrorCode(error: unknown): ComicError {
   if (error instanceof ComicFailure) return error.code;
   if (error instanceof PdfPageEditError) return 'changed';
@@ -38,14 +42,22 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
 
   async function readSource(book: ComicBook, section: ComicSection) {
     const pages: ComicSourcePage[] = [];
+    const missingPages: number[] = [];
     for (let page = section.first; page <= section.last; page += 1) {
       const cached = await ocr.getCachedPage(book.folder, book.filename, page - 1);
       const text = cached?.text.trim();
       if (cached?.source === 'blank') continue;
-      // A scan/import must already have saved readable OCR for each page in the section.
-      if (!cached || !text || (!cached.edited && cached.source === 'ocr-search-index' && isUntrustedTextLayer('hidden', text))) throw new ComicFailure('ocr');
-      pages.push({ page, text, revision: cached.revision });
+      if (cached && text && (cached.edited || cached.source !== 'ocr-search-index' || !isUntrustedTextLayer('hidden', text))) {
+        pages.push({ page, text, revision: cached.revision });
+        continue;
+      }
+      const pdf = await ocr.readPdfPageText(book.folder, book.filename, page - 1);
+      const extracted = pdf.text.trim();
+      if (pdf.emptyPage) continue;
+      if (pdf.textLayer !== 'none' && !pdf.untrusted && extracted) pages.push({ page, text: extracted });
+      else missingPages.push(page);
     }
+    if (missingPages.length) throw new ComicSourceOcrFailure(missingPages);
     if (!pages.length) throw new ComicFailure('ocr');
     const hash = createHash('sha256').update(JSON.stringify([section, pages])).digest('hex');
     return { pages, hash };

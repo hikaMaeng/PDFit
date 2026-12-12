@@ -35,12 +35,12 @@ describe('study comic', () => {
     assert.equal(comicSection([entries[1], { ...entries[2], page: null }], 0, 10), null);
   });
 
-  it('requires saved page OCR and refuses to commit after the source changes', async () => {
+  it('requires readable source and refuses to commit after cached OCR changes', async () => {
     let saved;
     const ocr = { pdfPageCount: async () => 10, getCachedPage: async (_folder, _filename, page) => {
       assert.equal(page, 1);
       return saved;
-    } };
+    }, readPdfPageText: async () => ({ text: '', textLayer: 'none' }) };
     const edits = { version: async () => 'rev1', write: async (_book, _version, callback) => callback() };
     const source = createComicSource(ocr, edits, async () => entries);
     await assert.rejects(() => source.snapshot(book), { code: 'ocr' });
@@ -49,6 +49,37 @@ describe('study comic', () => {
     assert.equal(snapshot.pages[0].page, 2);
     saved = { text: 'Changed source.', revision: 't2' };
     await assert.rejects(() => source.commit(book, snapshot, () => assert.fail('must not write')), { code: 'changed' });
+  });
+
+  it('uses reliable PDF text for unsaved pages and identifies the exact missing pages', async () => {
+    const outline = [
+      { ...entries[0], page: 2 },
+      { ...entries[2], page: 8 },
+    ];
+    const native = new Map([
+      [2, { text: 'Reliable embedded text', textLayer: 'visible' }],
+      [3, { text: 'Broken OCR layer', textLayer: 'hidden', untrusted: true }],
+      [4, { text: '', textLayer: 'none', emptyPage: true }],
+      [5, { text: '', textLayer: 'none' }],
+    ]);
+    const ocr = {
+      pdfPageCount: async () => 10,
+      getCachedPage: async (_folder, _filename, i) => i === 1 ? { text: 'Reader correction', edited: true, revision: 't1' }
+        : i === 6 ? { text: '', source: 'blank' } : null,
+      readPdfPageText: async (_folder, _filename, i) => native.get(i) ?? assert.fail('must use the saved page'),
+    };
+    const edits = { version: async () => 'rev', write: async (_book, _version, callback) => callback() };
+    const source = createComicSource(ocr, edits, async () => outline);
+    const chapter = { ...book, key: '0' };
+    await assert.rejects(() => source.snapshot(chapter), { code: 'ocr', missingPages: [4, 6] });
+    native.set(3, { text: 'Repaired text', textLayer: 'visible' });
+    native.set(5, { text: 'Additional text', textLayer: 'visible' });
+    const snapshot = await source.snapshot(chapter);
+    assert.deepEqual(snapshot.pages, [
+      { page: 2, text: 'Reader correction', revision: 't1' }, { page: 3, text: 'Reliable embedded text' },
+      { page: 4, text: 'Repaired text' }, { page: 6, text: 'Additional text' },
+    ]);
+    await source.commit(chapter, snapshot, pages => assert.deepEqual(pages, snapshot.pages));
   });
 
   it('validates page and speaker instead of trusting generated or edited JSON', () => {
@@ -485,7 +516,7 @@ describe('study comic', () => {
       if (url.includes('/freshness?')) return Response.json({ stale: false });
       if (url.endsWith('/library/sets')) return Response.json({ comicAiConfigured: true, sets: [{ id: 'lab', name: 'Lab', episodeCount: 1 }] });
       assert.equal(options.method, 'POST');
-      return Response.json({ code: 'ocr' }, { status: 409 });
+      return Response.json({ code: 'ocr', missingPages: [2, 3, '2', 2] }, { status: 409 });
     });
     const model = new StudyComicModel();
     const settle = () => new Promise(setImmediate);
@@ -502,6 +533,7 @@ describe('study comic', () => {
       await model.createProduction();
       assert.equal(model.open, true);
       assert.equal(model.error, 'ocr');
+      assert.deepEqual(model.missingSourcePages, [2]);
       assert.equal(model.picker.selected, 'lab');
     } finally { model.close(); }
   });

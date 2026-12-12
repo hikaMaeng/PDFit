@@ -60,7 +60,17 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
       {!model.picker && job?.production && (progress || model.stagesOpen || !published?.production) &&
         <Box sx={{ px: 2, py: 0.75 }}><ProductionDetails details={job.production} /></Box>}
       {(!progress && processing || editorLoading || editorSaving) && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{t(k.loading)}</Typography>}
-      {error && <Alert severity="error" sx={{ m: 1 }}>{t(studyComicErrorKeys[error])}</Alert>}
+      {error && <Alert severity="error" sx={{ m: 1 }}>
+        {t(studyComicErrorKeys[error])}
+        {error === 'ocr' && model.missingSourcePages.length > 0 && <Stack spacing={0.25} alignItems="flex-start">
+          <Typography variant="body2">{t(k.missingOcrPages, { pages: model.missingSourcePages.join(', ') })}</Typography>
+          <Button size="small" onClick={() => {
+            const first = model.missingSourcePages[0]!;
+            model.close();
+            onPage(first);
+          }}>{t(k.sourcePage, { page: model.missingSourcePages[0]! })}</Button>
+        </Stack>}
+      </Alert>}
       {status?.stale && <Alert severity="warning" sx={{ m: 1 }}>{t(k.changed)}</Alert>}
       {confirmDelete && <Alert severity="warning" sx={{ m: 1 }}>{t(k.confirmDelete)}</Alert>}
       {model.picker ? <EducationSetPicker picker={model.picker} disabled={busy} select={value => model.selectSet(value)} setSummary={model.setBookSummary} retry={model.chooseEducationSet}/>

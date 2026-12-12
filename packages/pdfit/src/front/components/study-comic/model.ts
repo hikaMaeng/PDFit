@@ -10,8 +10,12 @@ import { studyComicQueue } from './queue.js';
 const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'comicai', 'comicaiConnection', 'educationSet', 'educationLlm', 'educationImage', 'busy', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
-async function readError(response: Response): Promise<ComicError> {
+async function readError(response: Response, onMissingPages?: (pages: number[]) => void): Promise<ComicError> {
   const body = await response.json().catch(() => null);
+  if (body?.code === 'ocr' && Array.isArray(body.missingPages)) {
+    onMissingPages?.(body.missingPages.filter((page: unknown): page is number =>
+      typeof page === 'number' && Number.isSafeInteger(page) && page > 0));
+  }
   return knownErrors.has(body?.code) ? body.code : 'failed';
 }
 
@@ -75,6 +79,7 @@ export class StudyComicModel extends Emitter {
   section: ComicSection | null = null;
   status: ComicStatus | null = null;
   error: ComicError | null = null;
+  missingSourcePages: number[] = [];
   processing = false;
   sourceVerified = false;
   editor: ComicStoryboard | null = null;
@@ -136,6 +141,7 @@ export class StudyComicModel extends Emitter {
     this.section = null;
     this.status = null;
     this.error = null;
+    this.missingSourcePages = [];
     this.#resetEditor();
     this.editorLoading = false;
     this.editorSaving = false;
@@ -563,6 +569,7 @@ export class StudyComicModel extends Emitter {
     if (!this.#book || this.processing || this.status?.progress) return;
     const serial = this.#serial;
     this.error = null;
+    this.missingSourcePages = [];
     this.processing = true;
     this.emit();
     try {
@@ -579,7 +586,11 @@ export class StudyComicModel extends Emitter {
       }
       if (serial !== this.#serial) return;
       if (!response.ok) {
-        const error = await readError(response);
+        const error = await readError(response, pages => {
+          if (serial !== this.#serial || !this.section) return;
+          const { first, last } = this.section;
+          this.missingSourcePages = [...new Set(pages.filter(page => page >= first && page <= last))];
+        });
         if (serial !== this.#serial) return;
         if (error === 'busy') {
           this.picker = null;
