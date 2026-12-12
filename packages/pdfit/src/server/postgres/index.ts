@@ -351,7 +351,7 @@ export class PostgresMetadataStore implements MetadataStore {
       LEFT JOIN tags t ON t.id = bt.tag_id
       WHERE position(lower(normalize($1::text, NFC)) IN lower(normalize(regexp_replace(b.filename, '\\.pdf$', '', 'i'), NFC))) > 0
         OR position($3::text IN b.title_choseong) > 0
-      GROUP BY b.folder, b.filename, b.size, b.modified_at
+      GROUP BY b.folder, b.filename, b.size, b.modified_at, b.clip_count, b.clip_count_revision
       ORDER BY b.filename, b.folder
       LIMIT $2
     `, [needle, Math.max(1, Math.min(limit, 2000)), compactSearchText(needle)]);
