@@ -11,6 +11,7 @@ import { studyComicQueue } from '../dist/front/components/study-comic/queue.js';
 import { createComicSource } from '../dist/server/study-comic/source.js';
 import { PdfPageEditError } from '../dist/server/pdf-page-edit/editPdfPage.js';
 import { sectionEvidence } from '../dist/server/study-comic/chapterEvidence.js';
+import { productionSource } from '../dist/server/study-comic/productionSource.js';
 import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
 import { generateComicImage, generateComicStoryboard, requestComicJson } from '../dist/server/study-comic/generate.js';
 import { prepareComicLettering } from '../dist/server/study-comic/balloons.js';
@@ -50,6 +51,15 @@ describe('study comic', () => {
       '5.4\nExample 2: binary classification\nLearning text.');
     assert.equal(sectionEvidence({ ...selected, title: '5.6 Example 2: binary classification' }, source)[0].text,
       source[0].text.split('\n').slice(0, 5).join('\n'));
+  });
+
+  it('does not admit a selected section when OCR returned only its heading', () => {
+    const scanned = { key: '0.3', title: '누가 이 모든 일을 하는가?', first: 30, last: 30 };
+    const context = { pages: [{ page: 30, text: '누가 이 모든 일을 하는가' }], outline: [], preface: [] };
+    assert.throws(() => productionSource(scanned, context),
+      { code: 'ocr', missingPages: [30] });
+    const withBody = [{ page: 30, text: '누가 이 모든 일을 하는가?\n\n비즈니스 분석가는 직책이 아닌 역할을 의미한다.' }];
+    assert.deepEqual(productionSource(scanned, { ...context, pages: withBody }).pages, withBody);
   });
 
   it('requires readable source and refuses to commit after cached OCR changes', async () => {

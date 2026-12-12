@@ -1,7 +1,7 @@
 import type { ComicSection } from '../../common/protocol/study-comic/index.js';
 import type { BookBotModelConfig } from '../book-bot/types.js';
 import { requestComicJson } from './generate.js';
-import { ComicFailure, type ComicSourcePage } from './source.js';
+import { ComicFailure, ComicSourceOcrFailure, type ComicSourcePage } from './source.js';
 
 // This budget applies to model input. Every source passage is considered before reduction.
 const INPUT_CHARS = 18_000;
@@ -40,6 +40,11 @@ export function sectionEvidence(section: ComicSection, source: ComicSourcePage[]
     return text ? [{ ...page, text }] : [];
   });
   if (!pages.length) throw new ComicFailure('ocr');
+  const headingKey = (text: string) => headingParts(text).title.replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+  const title = headingKey(section.title);
+  if (title && pages.every(({ text }) => headingKey(text) === title)) {
+    throw new ComicSourceOcrFailure(pages.map(({ page }) => page));
+  }
   return pages;
 }
 
