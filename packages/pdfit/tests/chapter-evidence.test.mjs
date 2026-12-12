@@ -21,7 +21,7 @@ it('keeps the book overview outside the selected OCR evidence sent to ComicAI', 
   for (const term of ['Generative AI', 'Models → Flow', 'Diffusion', 'A guide to models.']) {
     assert.ok(source.overview.includes(term));
   }
-  assert.match(source.overview, /no saved book summary/);
+  assert.match(source.overview, /Book context from the table of contents and introductory OCR/);
   const withSummary = productionSource(chapter, { outline: [], preface: [], pages: source.pages },
     'Generative AI', 'The book compares several families of models.');
   assert.match(withSummary.overview, /Saved book summary: The book compares several families of models/);
@@ -58,7 +58,7 @@ it('reads all pages of a long chapter and accepts a positively identified blank 
   const { pages, section } = await source.snapshot({ folder: 'test', filename: 'test.pdf', key: '0' });
   assert.equal(section.last, 82);
   assert.equal(pages.length, 19);
-  assert.deepEqual(read, Array.from({ length: 20 }, (_, i) => i + 63));
+  assert.deepEqual(read, Array.from({ length: 21 }, (_, i) => i + 63));
 });
 
 it('considers the entire OCR before selecting original passages from long inputs', async () => {

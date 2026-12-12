@@ -1,33 +1,12 @@
 import type { ComicSection } from '../../common/protocol/study-comic/index.js';
 import type { BookBotModelConfig } from '../book-bot/types.js';
 import { requestComicJson } from './generate.js';
+import { headingBounds, headingParts } from './sectionHeadings.js';
 import { ComicFailure, ComicSourceOcrFailure, type ComicSourcePage } from './source.js';
 
 // This budget applies to model input. Every source passage is considered before reduction.
 const INPUT_CHARS = 18_000;
 const PASSAGE_CHARS = 700;
-
-function headingParts(value: string) {
-  const normalized = value.normalize('NFKC').trim().toLowerCase();
-  const prefix = normalized.match(/^(\d+(?:\.\d+)+)\.?(?:\s+|$)/u);
-  return { number: prefix?.[1], title: normalized.slice(prefix?.[0].length).replace(/\s+/gu, '') };
-}
-
-function headingBounds(lines: string[], title: string, from = 0) {
-  const target = headingParts(title);
-  for (let start = from; start < lines.length; start++) {
-    if (!lines[start]!.trim()) continue;
-    let heading = '';
-    for (let end = start; end < Math.min(start + 4, lines.length); end++) {
-      heading += ' ' + lines[end]!;
-      const candidate = headingParts(heading);
-      if (candidate.number && target.number && candidate.number !== target.number) break;
-      if (candidate.title === target.title && (!target.number || candidate.number === target.number)) return { start, end: end + 1 };
-      if (!target.title.startsWith(candidate.title)) break;
-    }
-  }
-  return null;
-}
 
 export function sectionEvidence(section: ComicSection, source: ComicSourcePage[]): ComicSourcePage[] {
   const pages = source.flatMap(page => {

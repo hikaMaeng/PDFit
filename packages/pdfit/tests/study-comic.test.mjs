@@ -65,8 +65,7 @@ describe('study comic', () => {
   it('requires readable source and refuses to commit after cached OCR changes', async () => {
     let saved;
     const ocr = { pdfPageCount: async () => 10, getCachedPage: async (_folder, _filename, page) => {
-      assert.equal(page, 1);
-      return saved;
+      return page === 1 ? saved : { text: 'Next chapter\nLater material.', revision: 'next' };
     }, readPdfPageText: async () => ({ text: '', textLayer: 'none' }) };
     const edits = { version: async () => 'rev1', write: async (_book, version, callback) => {
       if (version !== 'rev1') throw new PdfPageEditError('conflict');
@@ -92,6 +91,7 @@ describe('study comic', () => {
       [3, { text: 'Broken OCR layer', textLayer: 'hidden', untrusted: true }],
       [4, { text: '', textLayer: 'none', emptyPage: true }],
       [5, { text: '', textLayer: 'none' }],
+      [7, { text: 'Next chapter\nNew material.', textLayer: 'visible' }],
     ]);
     const ocr = {
       pdfPageCount: async () => 10,
@@ -111,6 +111,41 @@ describe('study comic', () => {
       { page: 4, text: 'Repaired text' }, { page: 6, text: 'Additional text' },
     ]);
     await source.commit(chapter, snapshot, pages => assert.deepEqual(pages, snapshot.pages));
+  });
+
+  it('includes a section continuation before the next heading on the following PDF page', async () => {
+    const outline = [
+      { key: '0', depth: 0, page: 39, title: '기억의 메커니즘' },
+      { key: '1', depth: 0, page: 40, title: '이징 모델에서 홉필드 네트워크로' },
+    ];
+    const selection = { ...book, key: '0' };
+    const first = '기억의 메커니즘\n컴퓨터는 대량의 데이터를 정확하게 기억하는 점에 있어서는 사람';
+    const tail = '보다 훨씬 우수하다고 할 수 있습니다.\n기억은 서로 연결되어 있습니다.';
+    const heading = '이징 모델에서\n홉필드 네트워크로';
+    let next;
+    const source = createComicSource({
+      pdfPageCount: async () => 42,
+      getCachedPage: async (_f, _n, i) => i === 38 ? { text: first, revision: 'first' } : next,
+      readPdfPageText: async () => ({ text: '', textLayer: 'none' }),
+    }, { version: async () => 'rev', write: async (_b, _v, callback) => callback() }, async () => outline);
+
+    await assert.rejects(source.snapshot(selection), { code: 'ocr', missingPages: [40] });
+    next = { text: [tail, heading, 'Next section only.'].join('\n'), revision: 'second' };
+    const snapshot = await source.snapshot(selection);
+    assert.equal(snapshot.section.last, 40);
+    assert.equal(snapshot.section.sharedEnd, true);
+    assert.deepEqual(await source.section(selection), snapshot.section);
+    const context = { pages: snapshot.pages, preface: [], outline };
+    assert.deepEqual(productionSource(snapshot.section, context).pages, [
+      { page: 39, text: first }, { page: 40, text: tail },
+    ]);
+
+    next = { text: [tail, heading, 'Edited next section only.'].join('\n'), revision: 'third' };
+    await source.commit(selection, snapshot, pages => assert.deepEqual(pages, snapshot.pages));
+    next = { text: [heading, 'Next section starts at the top.'].join('\n') };
+    assert.equal((await source.snapshot(selection)).section.last, 39);
+    next = { text: 'Readable material with no confirmed section boundary.' };
+    assert.equal((await source.snapshot(selection)).section.last, 39);
   });
 
   it('validates page and speaker instead of trusting generated or edited JSON', () => {

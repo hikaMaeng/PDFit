@@ -6,6 +6,7 @@ import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
+import { textBeforeHeading } from './sectionHeadings.js';
 
 export class ComicFailure extends Error {
   constructor(readonly code: ComicError, cause?: unknown) { super(code, { cause }); }
@@ -40,31 +41,56 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
     return section;
   }
 
-  async function readSource(book: ComicBook, section: ComicSection) {
+  async function readPage(book: ComicBook, page: number): Promise<ComicSourcePage | 'blank' | null> {
+    const cached = await ocr.getCachedPage(book.folder, book.filename, page - 1);
+    if (cached?.source === 'blank') return 'blank';
+    const text = cached?.text.trim();
+    if (cached && text && (cached.edited || cached.source !== 'ocr-search-index' || !isUntrustedTextLayer('hidden', text))) {
+      return { page, text, revision: cached.revision };
+    }
+    const pdf = await ocr.readPdfPageText(book.folder, book.filename, page - 1);
+    if (pdf.emptyPage) return 'blank';
+    const extracted = pdf.text.trim();
+    return pdf.textLayer !== 'none' && !pdf.untrusted && extracted ? { page, text: extracted } : null;
+  }
+
+  async function continuation(book: ComicBook, section: ComicSection) {
+    if (!section.nextTitle || section.sharedEnd) return {};
+    const page = section.last + 1;
+    const next = await readPage(book, page);
+    if (!next) return { missingPage: page };
+    const text = next === 'blank' ? '' : textBeforeHeading(next.text, section.nextTitle);
+    return text ? { tail: { page, text } } : {};
+  }
+
+  const includeTail = (section: ComicSection, tail?: ComicSourcePage): ComicSection =>
+    tail ? { ...section, last: tail.page, sharedEnd: true } : section;
+
+  async function readSource(book: ComicBook, outlineSection: ComicSection) {
     const pages: ComicSourcePage[] = [];
     const missingPages: number[] = [];
-    for (let page = section.first; page <= section.last; page += 1) {
-      const cached = await ocr.getCachedPage(book.folder, book.filename, page - 1);
-      const text = cached?.text.trim();
-      if (cached?.source === 'blank') continue;
-      if (cached && text && (cached.edited || cached.source !== 'ocr-search-index' || !isUntrustedTextLayer('hidden', text))) {
-        pages.push({ page, text, revision: cached.revision });
-        continue;
-      }
-      const pdf = await ocr.readPdfPageText(book.folder, book.filename, page - 1);
-      const extracted = pdf.text.trim();
-      if (pdf.emptyPage) continue;
-      if (pdf.textLayer !== 'none' && !pdf.untrusted && extracted) pages.push({ page, text: extracted });
+    for (let page = outlineSection.first; page <= outlineSection.last; page += 1) {
+      const result = await readPage(book, page);
+      if (result === 'blank') continue;
+      if (result) pages.push(result);
       else missingPages.push(page);
     }
+    const { tail, missingPage } = await continuation(book, outlineSection);
+    if (missingPage) missingPages.push(missingPage);
+    if (tail) pages.push(tail);
     if (missingPages.length) throw new ComicSourceOcrFailure(missingPages);
     if (!pages.length) throw new ComicFailure('ocr');
+    const section = includeTail(outlineSection, tail);
     const hash = createHash('sha256').update(JSON.stringify([section, pages])).digest('hex');
-    return { pages, hash };
+    return { pages, hash, section };
   }
 
   return {
-    async section(book: ComicBook) { return readSection(book); },
+    async section(book: ComicBook) {
+      const section = await readSection(book);
+      const { tail } = await continuation(book, section);
+      return includeTail(section, tail);
+    },
     async context(book: ComicBook, pages: ComicSourcePage[]): Promise<ComicSourceContext> {
       const entries = await readOutline(book.folder, book.filename);
       if (!entries) throw new ComicFailure('outline');
@@ -95,8 +121,7 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
     async snapshot(book: ComicBook, pdfRevision?: string) {
       const version = pdfRevision ?? await edits.version(book);
       return edits.write(book, version, async () => {
-        const section = await readSection(book);
-        const { pages, hash } = await readSource(book, section);
+        const { pages, hash, section } = await readSource(book, await readSection(book));
         return { pages, hash: `${version}:${hash}`, section, version };
       });
     },
