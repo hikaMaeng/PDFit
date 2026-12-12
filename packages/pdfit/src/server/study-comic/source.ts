@@ -92,8 +92,8 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
       }
       return { pages, outline, preface };
     },
-    async snapshot(book: ComicBook) {
-      const version = await edits.version(book);
+    async snapshot(book: ComicBook, pdfRevision?: string) {
+      const version = pdfRevision ?? await edits.version(book);
       return edits.write(book, version, async () => {
         const section = await readSection(book);
         const { pages, hash } = await readSource(book, section);

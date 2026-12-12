@@ -48,6 +48,7 @@ export const comicKeys = {
   source: 'viewer.studyComic.source.label',
   sourcePage: 'viewer.studyComic.source.open.button',
   missingOcrPages: 'viewer.studyComic.ocr.missingPages',
+  readingSourcePage: 'viewer.studyComic.ocr.readingPage',
   cast: 'viewer.studyComic.cast.label',
   speaker: 'viewer.studyComic.speaker.label',
   narrator: 'viewer.studyComic.narrator.text',

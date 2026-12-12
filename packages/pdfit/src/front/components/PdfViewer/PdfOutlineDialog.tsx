@@ -39,7 +39,7 @@ type Props = {
   open: boolean;
   readOutline: OutlineReader;
   storage?: PdfOutlineStorage | null;
-  comicBook?: { folder: string; filename: string; driveFileId?: string };
+  comicBook?: { folder: string; filename: string; driveFileId?: string; sourceRevision?: string };
   pageCount: number;
   /** 1-based page of the reader's current position, used to mark the current chapter. */
   currentPage: number;

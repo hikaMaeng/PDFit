@@ -59,7 +59,9 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
       {progress && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{progressLabel}</Typography>}
       {!model.picker && job?.production && (progress || model.stagesOpen || !published?.production) &&
         <Box sx={{ px: 2, py: 0.75 }}><ProductionDetails details={job.production} /></Box>}
-      {(!progress && processing || editorLoading || editorSaving) && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{t(k.loading)}</Typography>}
+      {(!progress && processing || editorLoading || editorSaving) && <Typography role="status" sx={{ px: 2, py: 1.25 }}>
+        {model.readingSourcePage === null ? t(k.loading) : t(k.readingSourcePage, { page: model.readingSourcePage })}
+      </Typography>}
       {error && <Alert severity="error" sx={{ m: 1 }}>
         {t(studyComicErrorKeys[error])}
         {error === 'ocr' && model.missingSourcePages.length > 0 && <Stack spacing={0.25} alignItems="flex-start">

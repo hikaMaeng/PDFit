@@ -4,6 +4,8 @@ import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMI
   type ComicTailEdit, type ComicTailSide, type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import type { BookMetadataRecord } from '../../api/bookMetadata.js';
+import { recognizePageText } from '../../api/ocr.js';
+import { pageRevisionHeaders } from '../../api/pageRevision.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
 import { studyComicQueue } from './queue.js';
 
@@ -73,6 +75,8 @@ export class StudyComicModel extends Emitter {
   #poll?: ReturnType<typeof setTimeout>;
   #book: ComicBook | null = null;
   #driveFileId?: string;
+  #sourceRevision?: string;
+  #sourceOcr?: AbortController;
   #language = 'ko';
   #manual = false;
   #editorRevision: string | null = null;
@@ -80,6 +84,7 @@ export class StudyComicModel extends Emitter {
   status: ComicStatus | null = null;
   error: ComicError | null = null;
   missingSourcePages: number[] = [];
+  readingSourcePage: number | null = null;
   processing = false;
   sourceVerified = false;
   editor: ComicStoryboard | null = null;
@@ -113,12 +118,13 @@ export class StudyComicModel extends Emitter {
   image = (index: number, revision: string) => this.#url(`/image/${index}`, revision);
   assembledPage = (page: number, revision: string) => this.#url(`/page/${page}`, revision);
 
-  show(book: Omit<ComicBook, 'key'> & { driveFileId?: string }, section: ComicSection, language: string, manual = false) {
+  show(book: Omit<ComicBook, 'key'> & { driveFileId?: string; sourceRevision?: string }, section: ComicSection, language: string, manual = false) {
     if (this.processing && this.#book?.folder === book.folder && this.#book.filename === book.filename &&
         this.#book.key === section.key && this.#driveFileId === book.driveFileId) return;
     this.close();
     this.#book = { folder: book.folder, filename: book.filename, key: section.key };
     this.#driveFileId = book.driveFileId;
+    this.#sourceRevision = book.sourceRevision;
     this.#language = language;
     this.#manual = manual;
     this.section = section;
@@ -135,13 +141,17 @@ export class StudyComicModel extends Emitter {
   close = () => {
     this.#serial += 1;
     clearTimeout(this.#poll);
+    this.#sourceOcr?.abort();
+    this.#sourceOcr = undefined;
     this.#book = null;
     this.#driveFileId = undefined;
+    this.#sourceRevision = undefined;
     this.#manual = false;
     this.section = null;
     this.status = null;
     this.error = null;
     this.missingSourcePages = [];
+    this.readingSourcePage = null;
     this.#resetEditor();
     this.editorLoading = false;
     this.editorSaving = false;
@@ -265,7 +275,7 @@ export class StudyComicModel extends Emitter {
     const bookSummary = readerSummary || picker.savedSummary;
     await this.#submit(this.#url(), { mode: this.status?.record ? 'rewrite' : 'initial', setId: picker.selected,
       ...(bookSummary && { bookSummary, summaryOrigin: readerSummary ? 'reader' : 'metadata' }),
-      language: this.#language, revision: this.status?.record?.revision ?? null });
+      language: this.#language, revision: this.status?.record?.revision ?? null }, !this.#driveFileId);
   };
   selectRedraw(index: number) {
     if (!(index >= 1 && index <= (this.status?.record?.published?.panels.length ?? 0) && Number.isInteger(index))) return;
@@ -565,15 +575,57 @@ export class StudyComicModel extends Emitter {
     studyComicQueue.review(job);
   }
 
-  async #submit(url: string, body?: object) {
+  async #readMissingSource(book: ComicBook, serial: number) {
+    const controller = new AbortController();
+    this.#sourceOcr = controller;
+    const revision = this.#sourceRevision;
+    try {
+      for (const page of this.missingSourcePages) {
+        this.readingSourcePage = page;
+        this.emit();
+        const result = await recognizePageText(book.folder, book.filename, page - 1,
+          controller.signal, undefined, revision, true);
+        if (serial !== this.#serial || result.pageIndex !== page - 1 ||
+            (result.source !== 'blank' && !result.text.trim())) return false;
+        this.missingSourcePages = this.missingSourcePages.filter(item => item !== page);
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (serial === this.#serial) {
+        this.#sourceOcr = undefined;
+        this.readingSourcePage = null;
+        this.emit();
+      }
+    }
+  }
+
+  async #submit(url: string, body?: object, recoverSource = false) {
     if (!this.#book || this.processing || this.status?.progress) return;
+    const book = this.#book;
     const serial = this.#serial;
     this.error = null;
     this.missingSourcePages = [];
     this.processing = true;
     this.emit();
+    const headers = recoverSource ? { ...jsonHeaders, ...pageRevisionHeaders(this.#sourceRevision) } : jsonHeaders;
+    const post = () => fetch(url, { method: 'POST', ...(body && { headers, body: JSON.stringify(body) }) });
+    const readFailure = (response: Response) => readError(response, pages => {
+      if (serial !== this.#serial || !this.section) return;
+      const { first, last } = this.section;
+      this.missingSourcePages = [...new Set(pages.filter(page => page >= first && page <= last))].sort((a, b) => a - b);
+    });
     try {
-      const response = await fetch(url, { method: 'POST', ...(body && { headers: jsonHeaders, body: JSON.stringify(body) }) });
+      let response = await post();
+      let error = response.ok ? null : await readFailure(response);
+      if (serial !== this.#serial) return;
+      if (recoverSource && error === 'ocr' && this.missingSourcePages.length &&
+          await this.#readMissingSource(book, serial)) {
+        if (serial !== this.#serial) return;
+        response = await post();
+        error = response.ok ? null : await readFailure(response);
+      }
       if (response.status === 202) {
         const job = await response.json() as ComicJob;
         if (job.kind === 'production') {
@@ -585,13 +637,7 @@ export class StudyComicModel extends Emitter {
         return;
       }
       if (serial !== this.#serial) return;
-      if (!response.ok) {
-        const error = await readError(response, pages => {
-          if (serial !== this.#serial || !this.section) return;
-          const { first, last } = this.section;
-          this.missingSourcePages = [...new Set(pages.filter(page => page >= first && page <= last))];
-        });
-        if (serial !== this.#serial) return;
+      if (error) {
         if (error === 'busy') {
           this.picker = null;
           await this.#load(serial);

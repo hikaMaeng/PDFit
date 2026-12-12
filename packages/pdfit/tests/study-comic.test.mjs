@@ -4,10 +4,12 @@ import { once } from 'node:events';
 import express from 'express';
 import sharp from 'sharp';
 import { comicFigureLabels, comicSection, parseComicPanelEdit, parseComicStoryboard, parseEducationCharacter } from '../dist/common/protocol/study-comic/index.js';
+import { PDF_PAGE_REVISION_HEADER } from '../dist/common/protocol/pdf-page-edit/index.js';
 import { StudyComicOutlineStatus } from '../dist/front/components/study-comic/outlineStatus.js';
 import { StudyComicModel } from '../dist/front/components/study-comic/model.js';
 import { studyComicQueue } from '../dist/front/components/study-comic/queue.js';
 import { createComicSource } from '../dist/server/study-comic/source.js';
+import { PdfPageEditError } from '../dist/server/pdf-page-edit/editPdfPage.js';
 import { sectionEvidence } from '../dist/server/study-comic/chapterEvidence.js';
 import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
 import { generateComicImage, generateComicStoryboard, requestComicJson } from '../dist/server/study-comic/generate.js';
@@ -56,10 +58,14 @@ describe('study comic', () => {
       assert.equal(page, 1);
       return saved;
     }, readPdfPageText: async () => ({ text: '', textLayer: 'none' }) };
-    const edits = { version: async () => 'rev1', write: async (_book, _version, callback) => callback() };
+    const edits = { version: async () => 'rev1', write: async (_book, version, callback) => {
+      if (version !== 'rev1') throw new PdfPageEditError('conflict');
+      return callback();
+    } };
     const source = createComicSource(ocr, edits, async () => entries);
     await assert.rejects(() => source.snapshot(book), { code: 'ocr' });
     saved = { text: 'Four tickets cost two dollars.', revision: 't1' };
+    await assert.rejects(() => source.snapshot(book, 'old-revision'), { code: 'conflict' });
     const snapshot = await source.snapshot(book);
     assert.equal(snapshot.pages[0].page, 2);
     saved = { text: 'Changed source.', revision: 't2' };
@@ -531,6 +537,7 @@ describe('study comic', () => {
       if (url.includes('/freshness?')) return Response.json({ stale: false });
       if (url.endsWith('/library/sets')) return Response.json({ comicAiConfigured: true, sets: [{ id: 'lab', name: 'Lab', episodeCount: 1 }] });
       assert.equal(options.method, 'POST');
+      if (url === '/api/ocr/page') return Response.json({ error: 'OCR unavailable' }, { status: 502 });
       return Response.json({ code: 'ocr', missingPages: [2, 3, '2', 2] }, { status: 409 });
     });
     const model = new StudyComicModel();
@@ -550,6 +557,65 @@ describe('study comic', () => {
       assert.equal(model.error, 'ocr');
       assert.deepEqual(model.missingSourcePages, [2]);
       assert.equal(model.picker.selected, 'lab');
+      assert.equal(request.mock.calls.filter(({ arguments: [url] }) => url === '/api/ocr/page').length, 1);
+    } finally { model.close(); }
+  });
+
+  it('reads only the missing pages and resubmits the selected production once', async (t) => {
+    const calls = [];
+    const production = { id: 'prepared-job', kind: 'production' };
+    const queued = t.mock.method(studyComicQueue, 'review', () => {});
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      if (url.includes('/saved?')) return Response.json({ record: null, progress: null, error: null });
+      if (url.endsWith('/library/sets')) return Response.json({ comicAiConfigured: true, sets: [{ id: 'lab', name: 'Lab', episodeCount: 1 }] });
+      const body = JSON.parse(options.body);
+      calls.push({ url, body });
+      assert.equal(new Headers(options.headers).get(PDF_PAGE_REVISION_HEADER), 'book-revision');
+      if (url === '/api/ocr/page') {
+        return Response.json({ text: 'Chosen chapter', source: 'vision', cached: false, pageIndex: body.pageIndex, pageCount: 6, durationMs: 4 });
+      }
+      return calls.length === 1
+        ? Response.json({ code: 'ocr', missingPages: [4, 2, 4, 5] }, { status: 409 })
+        : Response.json(production, { status: 202 });
+    });
+    const model = new StudyComicModel();
+    try {
+      model.show({ ...book, sourceRevision: 'book-revision' }, { ...section, last: 4 }, 'ko');
+      await new Promise(setImmediate);
+      model.setBookSummary('독자가 선택한 개요');
+      await model.createProduction();
+      assert.equal(calls.length, 4);
+      assert.deepEqual(calls.slice(1, 3).map(({ body }) => body.pageIndex), [1, 3]);
+      assert.deepEqual(calls[3], calls[0]);
+      assert.equal(calls[3].body.setId, 'lab');
+      assert.equal(calls[3].body.bookSummary, '독자가 선택한 개요');
+      assert.equal(queued.mock.callCount(), 1);
+      assert.equal(model.readingSourcePage, null);
+      assert.equal(model.open, false);
+    } finally { model.close(); }
+  });
+
+  it('stops preparing a previously selected section when its comic dialog closes', async (t) => {
+    let notifyReading;
+    const reading = new Promise(resolve => { notifyReading = resolve; });
+    const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+      if (url.includes('/saved?')) return Response.json({ record: null, progress: null, error: null });
+      if (url.endsWith('/library/sets')) return Response.json({ comicAiConfigured: true, sets: [{ id: 'lab', name: 'Lab', episodeCount: 1 }] });
+      if (url !== '/api/ocr/page') return Response.json({ code: 'ocr', missingPages: [2, 3] }, { status: 409 });
+      notifyReading();
+      return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+    });
+    const model = new StudyComicModel();
+    try {
+      model.show(book, { ...section, last: 3 }, 'ko');
+      await new Promise(setImmediate);
+      const creation = model.createProduction();
+      await reading;
+      assert.equal(model.readingSourcePage, 2);
+      model.close();
+      await creation;
+      assert.equal(fetch.mock.calls.filter(({ arguments: [, options] }) => options?.method === 'POST').length, 2);
+      assert.equal(model.error, null);
     } finally { model.close(); }
   });
 

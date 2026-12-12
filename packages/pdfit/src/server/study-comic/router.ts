@@ -1,5 +1,6 @@
 import { Router, type RequestHandler } from 'express';
 import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
+import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
 import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, parseComicStoryboard, STUDY_ID, type ComicBook,
   type ComicPipeline, type ComicProgress, type ComicRecord, type ComicOutlineStatus, type ComicSaved,
   type ComicStatus, type ComicTaskStage } from '../../common/protocol/study-comic/index.js';
@@ -248,7 +249,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       if (typeof setId !== 'string' || !STUDY_ID.test(setId)) { res.sendStatus(400); return; }
       const library = await education.library.snapshot(setId);
       if (!library?.episodes.length) throw new ComicFailure('educationSet');
-      const snapshot = await source.snapshot(book);
+      const snapshot = await source.snapshot(book, req.get(PDF_PAGE_REVISION_HEADER));
       const context = await source.context(book, snapshot.pages);
       res.status(202).json(await comicai.submitProduction(book, url, snapshot.section, language, revision, snapshot.hash, library, context, bookSummary, summaryOrigin));
       return;

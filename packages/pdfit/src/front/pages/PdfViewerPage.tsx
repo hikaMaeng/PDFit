@@ -649,7 +649,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             onBookmarkUpdated={handleBookmarkUpdated}
             onBookmarkDeleted={handleBookmarkDeleted}
             outlineStorage={outlineStorage}
-            comicBook={localOcr && studyComicEnabled ? { folder: folderName, filename: fileName } : undefined}
+            comicBook={localOcr && studyComicEnabled ? { folder: folderName, filename: fileName, sourceRevision: revision ?? undefined } : undefined}
             outlineLookup={sample ? undefined : outlineLookup}
             documentActions={documentActions}
             pageOcrAction={localOcr ? pageOcrAction : undefined}

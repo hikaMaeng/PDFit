@@ -109,7 +109,7 @@ type Props = {
   onBookmarkRefresh?: () => void | Promise<unknown>;
   /** Stored table of contents for this book. Without it the outline is read from the PDF each time and not stored. */
   outlineStorage?: PdfOutlineStorage | null;
-  comicBook?: { folder: string; filename: string; driveFileId?: string };
+  comicBook?: { folder: string; filename: string; driveFileId?: string; sourceRevision?: string };
   outlineLookup?: BookstoreOutlineLookup;
 };
 
