@@ -1,3 +1,5 @@
+import type { ComicPlot } from './plot.js';
+
 export type ComicAssembledPage = {
   page: number;
   layoutId: string;
@@ -14,6 +16,17 @@ export type ComicLayoutPreviewPage = {
   layout: { id: string; label: string };
   panels: { direction: string }[];
 };
+
+export function comicPagePlots(
+  page: ComicAssembledPage,
+  panels: readonly { page: number; plot?: ComicPlot }[],
+) {
+  const numbers = page.panelNumbers ?? panels.map((_, index) => index + 1);
+  return numbers.flatMap(number => {
+    const panel = panels[number - 1];
+    return panel?.plot ? [{ number, sourcePage: panel.page, plot: panel.plot }] : [];
+  });
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;

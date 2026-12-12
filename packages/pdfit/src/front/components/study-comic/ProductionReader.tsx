@@ -1,9 +1,12 @@
+import { Fragment } from 'react';
 import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { ComicProductionDetails, ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
+import { comicPagePlots } from '../../../common/protocol/study-comic/production.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { StudyComicModel } from './model.js';
 import { comicKeys as k, studyComicErrorKeys } from './resource.js';
 import { educationKeys as education } from '../study-education/resource.js';
+import { ComicPlotFigure } from './ComicPlotFigure.js';
 
 export function EducationSetPicker({ picker, disabled, select, setSummary, retry }: {
   picker: NonNullable<StudyComicModel['picker']>; disabled: boolean; select(id: string): void; setSummary(text: string): void; retry(): void;
@@ -49,12 +52,20 @@ export function ProductionReader({ story, image, onPage }: {
   const { t } = usePdfitI18n();
   return <Stack spacing={1} sx={{ py: 1 }}>
     {story.production && <Box sx={{ mx: 1.5 }}><ProductionDetails details={story.production} /></Box>}
-    {story.assembledPages?.map(({ page, width, height, displayWidth }) => <Box key={page}
-      sx={{ mx: 'auto', maxWidth: '100%', width: displayWidth ?? width, aspectRatio: `${width} / ${height}`, flexShrink: 0 }}>
-      <Box component="img" src={image(page)} alt={t(k.assembledPage, { title: story.title, page })} width={width} height={height}
-        loading={page === 1 ? 'eager' : 'lazy'} decoding="async"
-        sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
-    </Box>)}
+    {story.assembledPages?.map(assembled => {
+      const { page, width, height, displayWidth } = assembled;
+      return <Fragment key={page}>
+        <Box sx={{ mx: 'auto', maxWidth: '100%', width: displayWidth ?? width, aspectRatio: `${width} / ${height}`, flexShrink: 0 }}>
+          <Box component="img" src={image(page)} alt={t(k.assembledPage, { title: story.title, page })} width={width} height={height}
+            loading={page === 1 ? 'eager' : 'lazy'} decoding="async"
+            sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
+        </Box>
+        {comicPagePlots(assembled, story.panels).map(({ number, sourcePage, plot }) => <Box key={number}
+          sx={{ mx: 'auto', maxWidth: '100%', width: displayWidth ?? width }}>
+          <ComicPlotFigure value={plot} page={sourcePage} />
+        </Box>)}
+      </Fragment>;
+    })}
     <Box component="details" sx={{ mx: 1.5 }}>
       <Typography component="summary" variant="body2" sx={{ cursor: 'pointer' }}>{t(k.dialogue)}</Typography>
       {story.panels.map((panel, i) => <Box key={i} sx={{ mt: 1 }}>

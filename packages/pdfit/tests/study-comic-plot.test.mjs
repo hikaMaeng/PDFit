@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseComicStoryboard } from '../dist/common/protocol/study-comic/index.js';
 import { parseComicPlot, plotCoordinates, plotEvidenceMatches, plotsNeedEvidence } from '../dist/common/protocol/study-comic/plot.js';
+import { comicPagePlots, parseComicAssembledPages } from '../dist/common/protocol/study-comic/production.js';
 
 const quote = '같은 시각 앞뒤의 위치를 비교한다.';
 const plot = { basis: 'example', quote, title: '두 경로', caption: '두 번째 경로에 점프가 있다.',
@@ -45,4 +46,18 @@ test('requires the same page and distinguishes invented coordinates from source 
   assert.equal(plotEvidenceMatches([{ page: 64, plot: wrong }], [{ page: 64, text: wrong.quote }]), false);
   assert.deepEqual(plotsNeedEvidence([plotted], [plotted]), []);
   assert.equal(plotsNeedEvidence([{ ...plotted, page: 63 }], [plotted]).length, 1);
+});
+
+test('selects plots by published page while keeping their physical source page', () => {
+  const basePage = { layoutId: 'layout', width: 880, height: 1240 };
+  const panels = [panel, { ...panel, plot }, panel];
+  const pages = parseComicAssembledPages({ pages: [
+    { ...basePage, page: 1, panelNumbers: [1] },
+    { ...basePage, page: 2, panelNumbers: [2] },
+    { ...basePage, page: 3, panelNumbers: [3] },
+  ] }, panels.length);
+  const expected = [{ number: 2, sourcePage: 64, plot }];
+  assert.deepEqual(pages.map(page => comicPagePlots(page, panels)), [[], expected, []]);
+  const [legacy] = parseComicAssembledPages({ pages: [{ ...basePage, page: 1 }] }, panels.length);
+  assert.deepEqual(comicPagePlots(legacy, panels), expected);
 });
