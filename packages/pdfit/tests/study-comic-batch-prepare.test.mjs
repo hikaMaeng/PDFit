@@ -78,6 +78,99 @@ it('polls active progress without repeatedly listing text and blank results and 
   assert.equal(state.coverageReads, 2);
 });
 
+it('includes new OCR results immediately even when the saved pages are later in the book', async () => {
+  const { state, prepare, job } = fixture();
+  state.total = 264;
+  state.pages = Array.from({ length: 216 }, (_, index) => index + 48);
+  state.job = job('running', { scanQueue: { nextPage: 1, retryPages: [] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 216, total: 264 });
+  Object.assign(state.job, { processedPages: 4, activePages: [2, 5], scanQueue: { nextPage: 8, retryPages: [7] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 220, total: 264 });
+  // Page 7 exhausted its retries without advancing the processed count.
+  state.job.scanQueue.retryPages = [];
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 220, total: 264 });
+  Object.assign(state.job, { processedPages: 5, activePages: [2, 8], scanQueue: { nextPage: 10, retryPages: [5] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 220, total: 264 });
+  assert.equal(state.coverageReads, 1);
+  state.pages.push(0, 2);
+  state.job.status = 'completed';
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'failed', done: 218, total: 264, detail: 'ocr-missing-pages:page=2' });
+  state.job = job('running', { id: 'resumed', startPage: 2, scanQueue: { nextPage: 2, retryPages: [] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 218, total: 264 });
+  assert.equal(state.coverageReads, 3);
+});
+
+it('unions a late join and a partial scan with saved blank pages and pending retries', async () => {
+  const { state, prepare, job } = fixture();
+  state.total = 14;
+  state.pages = [12, 5, 0];
+  state.blankPages = [10, 8, 5];
+  state.job = job('running', { startPage: 5, endPage: 11, processedPages: 2, activePages: [7],
+    scanQueue: { nextPage: 9, retryPages: [8] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 6, total: 14 });
+  Object.assign(state.job, { processedPages: 4, activePages: [7], scanQueue: { nextPage: null, retryPages: [8, 11] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 7, total: 14 });
+  state.job.endPage = 12;
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 5, total: 14 });
+  state.job.endPage = 11;
+  assert.equal(state.coverageReads, 1);
+  state.job.status = 'completed';
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'failed', done: 5, total: 14, detail: 'ocr-missing-pages:page=5' });
+  assert.equal(state.coverageReads, 2);
+});
+
+it('takes a new base after interruption and counts concurrent retries only once per page', async () => {
+  const { state, prepare, job } = fixture();
+  state.total = 8;
+  state.pages = [0, 4];
+  state.job = job('running', { activePages: [2, 3], processedPages: 1, scanQueue: { nextPage: 4, retryPages: [] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 2, total: 8 });
+  state.job.status = 'cancelled';
+  state.pages.push(7);
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'failed', done: 3, total: 8, detail: 'ocr-cancelled:page=2' });
+  state.job = job('running', { id: 'resumed', startPage: 4, activePages: [5, 6], processedPages: 2,
+    scanQueue: { nextPage: null, retryPages: [6, 7, 7] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 4, total: 8 });
+  Object.assign(state.job, { activePages: [6, 7], processedPages: 3, scanQueue: { nextPage: null, retryPages: [] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 4, total: 8 });
+  Object.assign(state.job, { activePages: [7], processedPages: 4 });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 5, total: 8 });
+  assert.equal(state.coverageReads, 3);
+});
+
+it('falls back to conservative progress when a scan snapshot lacks a reliable set of completed pages', async () => {
+  const { state, prepare, job, ocr } = fixture();
+  state.pages = [0];
+  ocr.loadPageTextLayer = () => assert.fail('A malformed or idle snapshot cannot start a precheck');
+  state.job = job('running', { scanQueue: { nextPage: 1, retryPages: [] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 1, total: 5 });
+  for (const partial of [
+    { scanQueue: undefined },
+    { activePages: undefined, scanQueue: { nextPage: 4, retryPages: [] } },
+    { scanQueue: { nextPage: 4 } },
+    { scanQueue: { nextPage: 6, retryPages: [] } },
+    { scanQueue: { nextPage: 4, retryPages: [4] } },
+    // With three dispatched pages, the unseen third page could be the one that exhausted its retries.
+    { scanQueue: { nextPage: 4, retryPages: [] } },
+  ]) {
+    state.job = job('running', { processedPages: 2, ...partial });
+    assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 2, total: 5 });
+  }
+  state.job = job('running', { processedPages: NaN, scanQueue: { nextPage: null, retryPages: [] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: 1, total: 5 });
+  assert.equal(state.coverageReads, 1);
+});
+
+it('counts a large dispatched range using sparse saved pages and the active queue snapshot', async () => {
+  const { state, prepare, job } = fixture();
+  state.total = 10_000_000;
+  state.pages = [0, 3, state.total - 1];
+  state.job = job('running', { processedPages: state.total - 3, activePages: [1, 2],
+    scanQueue: { nextPage: null, retryPages: [3] } });
+  assert.deepEqual(await prepare(book, 'ocr'), { state: 'waiting', done: state.total - 2, total: state.total });
+  assert.equal(state.coverageReads, 1);
+});
+
 it('prechecks at most one nonqueued page ahead only during vision work and leaves OCR progress to the scanner', async t => {
   const { state, prepare, job, ocr } = fixture();
   const prechecks = [];

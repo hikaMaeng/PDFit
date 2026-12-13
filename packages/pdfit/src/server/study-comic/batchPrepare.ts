@@ -9,10 +9,66 @@ import { OcrScanError } from '../ocr/ocrScan.js';
 type Book = { folder: string; filename: string };
 type Preparation = { state: 'waiting' | 'done' | 'failed'; done?: number; total?: number; detail?: string };
 type ReadCachedPages = (pageIndices: number[]) => Promise<Array<PageOcrResult | null>>;
+type ScanProgress = { key: string; id: string; total: number; startPage: number; endPage: number;
+  processed: number; confirmedDone: number; earlierSavedInRange: number; covered: Set<number>; sortedCovered: number[] };
 
 const TEXT_LAYER_LOOKAHEAD = 7;
 const TEXT_LAYER_ATTEMPT_LIMIT = 32;
 const TEXT_LAYER_MISS_LIMIT = 3;
+
+function countPagesBefore(sorted: number[], index: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (sorted[mid] < index) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function trackedScanDone(job: OcrScanJob, progress: ScanProgress): number | undefined {
+  const { scanQueue, activePages, startPage, processedPages } = job;
+  const endPage = job.endPage ?? progress.total;
+  if (job.status !== 'running' || job.pageCount !== progress.total || !scanQueue ||
+      !Array.isArray(activePages) || !Array.isArray(scanQueue.retryPages) ||
+      !Number.isSafeInteger(startPage) || !Number.isSafeInteger(endPage) ||
+      startPage < 1 || endPage < startPage || endPage > progress.total ||
+      !Number.isSafeInteger(processedPages) || processedPages < 0) return;
+
+  const { nextPage, retryPages } = scanQueue;
+  if (nextPage !== null && (!Number.isSafeInteger(nextPage) || nextPage < startPage || nextPage > endPage)) return;
+  const dispatchedThrough = nextPage === null ? endPage : nextPage - 1;
+  const pending = new Set<number>();
+  let savedPending = 0;
+  for (const pages of [activePages, retryPages]) {
+    for (const page of pages) {
+      if (!Number.isSafeInteger(page) || page < startPage || page > dispatchedThrough) return;
+      if (pending.has(page)) continue;
+      pending.add(page);
+      if (progress.covered.has(page - 1)) savedPending++;
+    }
+  }
+
+  // Exhausted attempts can leave the queue without contributing to the processed count.
+  if (dispatchedThrough - startPage + 1 - pending.size !== processedPages) return;
+  const savedDispatched = countPagesBefore(progress.sortedCovered, dispatchedThrough) -
+    countPagesBefore(progress.sortedCovered, startPage - 1);
+  return progress.covered.size + (processedPages - savedDispatched + savedPending);
+}
+
+function scanDone(job: OcrScanJob, progress: ScanProgress): number {
+  if (job.startPage !== progress.startPage || (job.endPage ?? progress.total) !== progress.endPage) return progress.covered.size;
+  const done = trackedScanDone(job, progress);
+  if (done !== undefined) {
+    progress.confirmedDone = Math.max(progress.confirmedDone, done);
+    return progress.confirmedDone;
+  }
+  // Without an exact snapshot, subtract every previously saved page in the scan range.
+  const added = Number.isSafeInteger(job.processedPages) && Number.isSafeInteger(progress.processed)
+    ? Math.max(0, job.processedPages - progress.processed - progress.earlierSavedInRange) : 0;
+  return Math.min(progress.total, Math.max(progress.confirmedDone, progress.covered.size + added));
+}
 
 function validOutline(value: unknown, pageCount: number): BookOutlineEntry[] | null {
   const entries = parseBookOutlineEntries(value);
@@ -57,21 +113,25 @@ async function outlineFromOcr(ocr: OcrService, book: Book, total: number, readCa
 
 export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
   const reportedOcrFailures = new Map<string, string>();
-  let activeProgress: { key: string; id: string; done: number; total: number; processed: number;
-    earlierSavedInRange: number; covered: Set<number> } | null = null;
+  let activeProgress: ScanProgress | null = null;
   const lookahead = new Map<string, { attempted: Set<number>; misses: number }>();
   let lookaheadRunning = false;
 
   function trackScan(key: string, job: OcrScanJob, total: number, covered: Set<number>) {
-    const earlierSavedInRange = [...covered].filter(page => page + 1 >= job.startPage && page + 1 <= (job.endPage ?? total)).length;
-    activeProgress = { key, id: job.id, done: covered.size, total, processed: job.processedPages, earlierSavedInRange, covered };
+    const { startPage } = job;
+    const endPage = job.endPage ?? total;
+    const sortedCovered = [...covered].sort((a, b) => a - b);
+    const earlierSavedInRange = sortedCovered.filter(page => page + 1 >= startPage && page + 1 <= endPage).length;
+    return activeProgress = { key, id: job.id, total, startPage, endPage, processed: job.processedPages,
+      confirmedDone: covered.size, earlierSavedInRange, covered, sortedCovered };
   }
 
   function precheckTextLayer({ folder, filename }: Book, key: string, scanId: string, total: number, covered: Set<number>) {
     if (lookaheadRunning || !ocr.loadPageTextLayer) return;
     const job = ocr.scan?.get(folder, filename);
     const queue = job?.scanQueue;
-    if (job?.id !== scanId || job.status !== 'running' || queue?.nextPage == null) return;
+    if (job?.id !== scanId || job.status !== 'running' || queue?.nextPage == null ||
+        !Number.isSafeInteger(queue.nextPage) || !Array.isArray(job.activePages) || !Array.isArray(queue.retryPages)) return;
     const vision = job.activePages.filter(page => job.modelPages?.[page] === 'running').length;
     if (vision < 2 || vision * 2 < job.activePages.length) return;
 
@@ -117,9 +177,7 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
     if (active && activeProgress?.key === key && activeProgress.id === job.id &&
         (job.pageCount === null || activeProgress.total === job.pageCount)) {
       precheckTextLayer({ folder, filename }, key, job.id, activeProgress.total, activeProgress.covered);
-      // A scan also counts previously saved pages. Subtract those before estimating newly saved work.
-      const added = Math.max(0, job.processedPages - activeProgress.processed - activeProgress.earlierSavedInRange);
-      return { state: 'waiting', done: Math.min(activeProgress.total, activeProgress.done + added), total: activeProgress.total };
+      return { state: 'waiting', done: scanDone(job, activeProgress), total: activeProgress.total };
     }
     if (active && job.pageCount === null) return { state: 'waiting' };
 
@@ -129,9 +187,9 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
     const covered = new Set([...pages, ...blankPages].filter(page => Number.isSafeInteger(page) && page >= 0 && page < total));
     const progress = { done: covered.size, total };
     if (active) {
-      trackScan(key, job, total, covered);
+      const scanProgress = trackScan(key, job, total, covered);
       precheckTextLayer({ folder, filename }, key, job.id, total, covered);
-      return { state: 'waiting', ...progress };
+      return { state: 'waiting', done: scanDone(job, scanProgress), total };
     }
     if (activeProgress?.key === key) activeProgress = null;
     if (covered.size === total) {
