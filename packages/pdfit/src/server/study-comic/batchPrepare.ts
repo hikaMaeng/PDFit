@@ -5,6 +5,7 @@ import { buildOutlineFromSavedOcr } from '../book-bot/outlineOcr.js';
 import type { BookBotPage, BookBotStore } from '../book-bot/types.js';
 import type { OcrService, PageOcrResult } from '../ocr/ocrService.js';
 import { OcrScanError } from '../ocr/ocrScan.js';
+import { linkBatchOutline } from './outlineLinks.js';
 
 type Book = { folder: string; filename: string };
 type Preparation = { state: 'waiting' | 'done' | 'failed'; done?: number; total?: number; detail?: string };
@@ -76,7 +77,8 @@ function validOutline(value: unknown, pageCount: number): BookOutlineEntry[] | n
     title.trim() && !title.includes('\0') && (page === null || page <= pageCount)) ? entries : null;
 }
 
-async function outlineFromOcr(ocr: OcrService, book: Book, total: number, readCachedPages: ReadCachedPages): Promise<BookOutlineEntry[]> {
+async function outlineFromOcr(ocr: OcrService, book: Book, total: number, readCachedPages: ReadCachedPages,
+  base: BookOutlineEntry[] | null): Promise<BookOutlineEntry[]> {
   const { folder, filename } = book;
   const { pages } = await ocr.listScanPages(folder, filename);
   if (!pages.length) return [];
@@ -106,9 +108,14 @@ async function outlineFromOcr(ocr: OcrService, book: Book, total: number, readCa
       return results;
     },
   };
+  if (base) {
+    const linked = linkBatchOutline(base, await reader.pages(book, [{ first: 1, last: total }]), total);
+    if (validOutline(linked, total)) return linked;
+  }
   // The shared outline builder and its matcher only use the store's page reader.
   const { entries } = await buildOutlineFromSavedOcr(book, filename.replace(/\.pdf$/i, ''), total, reader as BookBotStore);
-  return entries;
+  return entries.some(entry => entry.page === null)
+    ? linkBatchOutline(entries, await reader.pages(book, [{ first: 1, last: total }]), total) : entries;
 }
 
 export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
@@ -237,14 +244,22 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
       if (error instanceof OcrScanError && error.reason === 'source-changed') throw error;
       return { status: 'failed', reason: 'error' } as const;
     });
-    const fromPdf = result?.status === 'ok' && !result.interrupted ? validOutline(result.entries, total) : null;
+    const pdfEntries = result?.status === 'ok' && !result.interrupted ? parseBookOutlineEntries(result.entries) : null;
+    const fromPdf = validOutline(pdfEntries, total);
     const readCachedPages: ReadCachedPages = async indices => {
       if (readMany) return (await readMany(indices, sourceRevision)).pages;
       const pages = [];
       for (const index of indices) pages.push(await ocr.getCachedPage(folder, filename, index));
       return pages;
     };
-    const candidate = fromPdf ?? validOutline(await outlineFromOcr(ocr, book, total, readCachedPages), total);
+    let candidate = fromPdf;
+    if (!fromPdf || fromPdf.some(entry => entry.page === null)) {
+      try {
+        candidate = validOutline(await outlineFromOcr(ocr, book, total, readCachedPages, pdfEntries), total) ?? fromPdf;
+      } catch (error) {
+        if (!fromPdf || (error instanceof OcrScanError && error.reason === 'source-changed')) throw error;
+      }
+    }
     if (!candidate) return { state: 'failed', detail: result?.status === 'failed' && result.reason === 'error'
       ? 'outline-read-failed' : result?.status === 'ok' && result.interrupted ? 'outline-interrupted' : 'outline-no-linked-entries' };
 

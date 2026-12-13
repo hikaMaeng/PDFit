@@ -4,6 +4,7 @@ import type { StudyBatch } from '../../common/protocol/study-comic/batch.js';
 import { parseBookOutlineEntries } from '../../common/protocol/outlines/index.js';
 import { buildOutlineFromSavedOcr } from '../book-bot/outlineOcr.js';
 import type { BookBotPage, BookBotStore } from '../book-bot/types.js';
+import { linkBatchOutline } from './outlineLinks.js';
 
 // Only the owner CLI can rebuild an automatic outline, and only before the first
 // production job. The preview hash covers both the saved and proposed outlines.
@@ -36,12 +37,17 @@ export async function rebuildBatchOutline(pool: Pool, id: string, position: numb
       FOR SHARE`, [...key, source.source_size, source.source_modified_at])).rows;
     const total = book.total;
     if (pages.length !== total || pages.some((p, i) => p.page !== i + 1)) throw new Error('Incomplete OCR index.');
+    const original = parseBookOutlineEntries(source.entries);
+    const repaired = original?.some(entry => entry.page === null) ? linkBatchOutline(original, pages, total) : null;
     const reader: Pick<BookBotStore, 'pages'> = {
       async pages(_book, ranges) {
         return ranges.flatMap(({ first, last }) => pages.slice(first - 1, last ?? total));
       },
     };
-    const result = await buildOutlineFromSavedOcr(book, book.filename.replace(/\.pdf$/i,''), total, reader as BookBotStore);
+    const result = repaired?.every((entry, index) =>
+      entry.page !== null && entry.page <= total && entry.page >= (repaired[index - 1]?.page ?? 0))
+      ? { entries: repaired, source: 'saved_ocr' }
+      : await buildOutlineFromSavedOcr(book, book.filename.replace(/\.pdf$/i,''), total, reader as BookBotStore);
     const entries = parseBookOutlineEntries(result.entries);
     if (!entries?.length || entries.some(e => !e.page || e.page > total)) throw new Error('Incomplete replacement.');
     const hash = createHash('sha256').update(JSON.stringify([id, position, key, source, entries])).digest('hex');
