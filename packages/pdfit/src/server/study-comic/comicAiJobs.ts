@@ -13,6 +13,8 @@ import type { StudyEducationStore } from './educationStore.js';
 import type { StudyComicStore } from './store.js';
 import type { ComicAiLink } from './comicAiLinks.js';
 import { comicAiClient, ComicAiHttpFailure, type ComicAiJob, type ComicAiStage, type ComicAiRetry } from './comicAiClient.js';
+import { followManualBatchRetry } from './batchState.js';
+import { updateStudyBatch, wakeStudyBatchAfterHandoff } from './batchStorage.js';
 import { productionSource } from './productionSource.js';
 import { COMICAI_REFERENCE_LIMIT, type EducationSet, type EducationSetSnapshot, type ResolveComicAiText, type SetReference } from '../../common/protocol/study-comic/education.js';
 
@@ -164,7 +166,8 @@ function withLettering(story: ComicStoryboard, job: ComicAiJob): ComicStoryboard
 }
 
 export function createComicAiJobs(store: StudyComicStore, education: StudyEducationStore,
-  token: string | undefined, request?: typeof fetch, resolveText?: ResolveComicAiText, hasDefaultImage?: () => Promise<boolean>) {
+  token: string | undefined, request?: typeof fetch, resolveText?: ResolveComicAiText, hasDefaultImage?: () => Promise<boolean>,
+  options?: { followManualBatchRetry: boolean }) {
   const links = store.comicAiLinks;
   const client = (url: string) => comicAiClient(url, token, request);
   async function textSelection() {
@@ -292,7 +295,8 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
   }
 
   async function restart(link: ComicAiLink, url: string, retry: ComicAiRetry) {
-    return store.jobs.guard(link, async connection => {
+    let handedOff = false;
+    const result = await store.jobs.guard(link, async connection => {
       if ((await links.latest(link, connection))?.id !== link.id) throw new ComicFailure('changed');
       const current = await store.get(link, connection);
       const expected = link.imported ? link.publishedRevision ?? current?.revision ?? null : link.revision;
@@ -309,8 +313,16 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const payload = { ...input, ...(link.kind === 'production' ? { pdfitText: await textSelection() } : {}) };
       const id = await client(url).retry(link.id, payload, idempotencyKey([link.id, input]));
       const next = await links.add({ ...link, id, setName: job.setName ?? link.setName, revision: current?.revision ?? null }, connection);
+      if (options?.followManualBatchRetry && job.status === 'failed' && link.kind === 'production') {
+        await updateStudyBatch(connection, batch => {
+          handedOff = followManualBatchRetry(batch, link, link.id, next.id);
+          return batch;
+        });
+      }
       return projectComicAiJob(next, { id, status: 'queued', stage: retry.from ?? null, artifacts: retry.previous ?? {}, error: null });
     });
+    if (handedOff) wakeStudyBatchAfterHandoff(store.batchPool);
+    return result;
   }
 
   function retry(link: ComicAiLink, url: string, stage?: ComicTaskStage, page?: number) {

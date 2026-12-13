@@ -41,10 +41,15 @@ function selectComic(batch: StudyBatch): Selection {
   const { id, books } = batch;
   const ready = books.flatMap((book, index) => book.stage === 'comic' && book.sections?.length
     ? [{ book: index, sections: book.sections }] : []);
+  let linked: { book: number; section: number; checkAfter: number } | undefined;
   for (const entry of ready) {
-    const section = entry.sections.findIndex(item => item.state === 'waiting' && item.jobId);
-    if (section >= 0) return { id, book: entry.book, section };
+    for (const [section, item] of entry.sections.entries()) {
+      if (item.state !== 'waiting' || !item.jobId) continue;
+      const checkAfter = item.checkAfter ?? 0;
+      if (!linked || checkAfter < linked.checkAfter) linked = { book: entry.book, section, checkAfter };
+    }
   }
+  if (linked) return { id, book: linked.book, section: linked.section };
   for (const entry of ready) {
     const section = entry.sections.findIndex(item => item.state === 'waiting');
     if (section >= 0) return { id, book: entry.book, section };

@@ -1,7 +1,18 @@
 export const MAX_SSE_FRAME_LENGTH = 2 * 1024 * 1024;
 
+function abortable<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return pending;
+  let onAbort: () => void;
+  return new Promise<T>((resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    void pending.then(resolve, reject);
+  }).finally(() => signal.removeEventListener('abort', onAbort));
+}
+
 /** Reads SSE data fields, including split UTF-8, CRLF and multi-line events. */
-export async function* readServerSentData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+export async function* readServerSentData(body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
@@ -10,7 +21,9 @@ export async function* readServerSentData(body: ReadableStream<Uint8Array>): Asy
   let ended = false;
   try {
     while (!ended) {
-      const chunk = await reader.read();
+      signal?.throwIfAborted();
+      const chunk = await abortable(reader.read(), signal);
+      signal?.throwIfAborted();
       ended = chunk.done;
       pending += decoder.decode(chunk.value, { stream: !ended });
       const breaks = /\r\n|\r|\n/g;
@@ -22,7 +35,10 @@ export async function* readServerSentData(body: ReadableStream<Uint8Array>): Asy
         start = breaks.lastIndex;
         if (line.length > MAX_SSE_FRAME_LENGTH) throw new Error('SSE line exceeds the size limit');
         if (!line) {
-          if (data.length) yield data.join('\n');
+          if (data.length) {
+            yield data.join('\n');
+            signal?.throwIfAborted();
+          }
           data = [];
           dataLength = 0;
         } else if (line === 'data' || line.startsWith('data:')) {
@@ -36,7 +52,13 @@ export async function* readServerSentData(body: ReadableStream<Uint8Array>): Asy
       if (pending.length > MAX_SSE_FRAME_LENGTH) throw new Error('SSE line exceeds the size limit');
     }
   } finally {
-    if (!ended) await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    try {
+      if (!ended) {
+        const cancellation = reader.cancel(signal?.reason).catch(() => undefined);
+        if (!signal?.aborted) await abortable(cancellation, signal);
+      }
+    } finally {
+      reader.releaseLock();
+    }
   }
 }

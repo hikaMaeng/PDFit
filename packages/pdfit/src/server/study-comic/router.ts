@@ -37,7 +37,8 @@ function parseBook(value: Record<string, unknown>): ComicBook | null {
 
 export function createStudyComicRouter(options: StudyComicOptions, source: ReturnType<typeof createComicSource>) {
   const { store, education } = options;
-  const comicai = createComicAiJobs(store, education, options.comicAiToken, options.request, options.resolveComicAiText, options.hasDefaultImage);
+  const comicai = createComicAiJobs(store, education, options.comicAiToken, options.request, options.resolveComicAiText,
+    options.hasDefaultImage, { followManualBatchRetry: true });
   const serialize = (stored: ComicRecord | null) => stored && {
     revision: stored.revision, imageRevision: stored.imageRevision, draft: stored.draft, published: stored.published,
   };

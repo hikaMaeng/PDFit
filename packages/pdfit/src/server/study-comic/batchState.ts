@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EDUCATION_LANGUAGES } from '../../common/protocol/study-comic/education.js';
 import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES,
-  type ComicAiSet, type StudyBatch, type StudyBatchBook, type StudyBatchSection } from '../../common/protocol/study-comic/index.js';
+  type ComicAiSet, type ComicBook, type StudyBatch, type StudyBatchBook, type StudyBatchSection } from '../../common/protocol/study-comic/index.js';
 import type { StudyBatchRetryStage } from '../../common/protocol/study-comic/batch.js';
 import type { MetadataStore } from '../../shared/index.js';
 import type { createBatchPrepare } from './batchPrepare.js';
@@ -83,6 +83,32 @@ function markRetry(section: StudyBatchSection, stage: StudyBatchRetryStage) {
   section.retry = true;
 }
 
+function restoreLegacyRetryStage(section: StudyBatchSection) {
+  if (!section.attempts || section.retryStages) return;
+  const stage = failureStage(section.detail);
+  if (!stage) return;
+  section.retryStages = [stage];
+  delete section.attempts;
+}
+
+export function followManualBatchRetry(batch: StudyBatch | null, book: ComicBook, parentId: string, childId: string) {
+  if (batch?.status !== 'running' || parentId === childId) return false;
+  const entry = batch.books.find(item => item.folder === book.folder && item.filename === book.filename);
+  if (!entry || (entry.stage !== 'comic' && (entry.stage !== 'failed' || entry.failedStage))) return false;
+  const section = entry.sections?.find(item => item.key === book.key);
+  if (section?.state !== 'failed' || section.jobId !== parentId) return false;
+  restoreLegacyRetryStage(section);
+  section.jobId = childId;
+  section.state = 'waiting';
+  delete section.retry;
+  delete section.detail;
+  delete section.connectionFailures;
+  delete section.checkAfter;
+  delete section.finishedAt;
+  entry.stage = 'comic';
+  return true;
+}
+
 export function retryBatchSection(batch: StudyBatch, input: Record<string, unknown>) {
   const { bookIndex, key, jobId, finishedAt } = input;
   if (batch.status !== 'running' || typeof bookIndex !== 'number' || !Number.isSafeInteger(bookIndex) || bookIndex < 0 ||
@@ -136,13 +162,7 @@ export async function advance(batch: StudyBatch, pick: Picked, deps: Dependencie
     delete item.checkAfter;
     // Old batches may still hold the failed stage while their retry is waiting to start.
     // Keep the old section-wide limit when that stage can no longer be recovered.
-    if (item.attempts && !item.retryStages) {
-      const stage = failureStage(item.detail);
-      if (stage) {
-        item.retryStages = [stage];
-        delete item.attempts;
-      }
-    }
+    restoreLegacyRetryStage(item);
     item.startedAt ??= Date.now();
     const result = await deps.comics.run({ folder, filename, key: item.key },
       { language: batch.language, setId: batch.setId, jobId: item.jobId, retry: item.retry });
@@ -156,7 +176,15 @@ export async function advance(batch: StudyBatch, pick: Picked, deps: Dependencie
           return 1200;
         }
         item.checkAfter = Date.now() + 60_000;
-      } else delete item.connectionFailures;
+      } else {
+        delete item.connectionFailures;
+        // A manual handoff can leave two linked jobs to observe. Rotate their
+        // checks without admitting more sections while a linked job is active.
+        if (item.jobId && batch.books.some(entry => entry.stage === 'comic' &&
+          entry.sections?.some(other => other !== item && other.state === 'waiting' && other.jobId))) {
+          item.checkAfter = Date.now() + 30_000;
+        }
+      }
       if (result.detail !== 'busy' && result.detail !== 'comicaiConnection') item.retry = false;
       item.state = 'waiting';
       return result.detail === 'comicaiConnection' ? 60_000 : 30_000;

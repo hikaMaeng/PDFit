@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TaskScheduler } from '../dist/server/tasks/taskScheduler.js';
 import { selectNext } from '../dist/server/study-comic/batch.worker.js';
-import { startBatch, controlBatch, retryBatchSection, settleBatch, advance } from '../dist/server/study-comic/batchState.js';
+import { mergeBatchResult } from '../dist/server/study-comic/batchRouter.js';
+import { startBatch, controlBatch, retryBatchSection, followManualBatchRetry, settleBatch, advance } from '../dist/server/study-comic/batchState.js';
 
 const books = ['가.pdf', '나.pdf'].map(filename => ({folder:'AI', filename}));
 const sets = [{id:'world', episodeCount:3}];
@@ -200,6 +201,38 @@ test('a scoped retry rejects protected and unclassified failures, and inactive b
   retryBatchSection(batch, input);
   assert.equal(section.state, 'pending');
   assert.deepEqual(section.retryStages, ['review']);
+});
+
+test('manual handoff survives an in-flight sibling merge and both linked jobs are checked before new work', async () => {
+  const batch = await start();
+  const failed = { key: '1', jobId: 'parent', state: 'failed', attempts: 1, detail: 'review:image:reviewRejected', finishedAt: 42 };
+  const current = { key: '2', jobId: 'active', state: 'waiting' };
+  const pending = { key: '3', title: 'Pending', state: 'pending' };
+  const book = batch.books[0];
+  Object.assign(book, { stage: 'comic', sections: [failed, current, pending] });
+  const pick = selectNext({ lane: 'comic', batch });
+  const before = JSON.stringify(book);
+  const workerBook = structuredClone(book);
+  workerBook.sections[1].detail = 'art';
+  assert.equal(followManualBatchRetry(batch, { ...book, key: '1' }, 'parent', 'child'), true);
+  assert.equal(followManualBatchRetry(batch, { ...book, key: '1' }, 'parent', 'another-child'), false);
+  mergeBatchResult(batch, pick, before, workerBook);
+  assert.deepEqual(book.sections[0], { key: '1', jobId: 'child', state: 'waiting', retryStages: ['review'] });
+  const observed = [];
+  const waiting = { ...deps, comics: { run: async (_book, input) => {
+    observed.push(input.jobId);
+    return { state: 'waiting', jobId: input.jobId, detail: 'review' };
+  } } };
+  await run(batch, 'comic', waiting);
+  await run(batch, 'comic', waiting);
+  assert.deepEqual(observed, ['child', 'active']);
+  assert.equal(pending.state, 'pending');
+  assert.equal(selectNext({ lane: 'comic', batch }).section, 0);
+  book.sections[0].checkAfter = 0;
+  await run(batch, 'comic', { ...deps, comics: { run: async () => ({ state: 'failed', jobId: 'child', detail: 'review:image:reviewRejected' }) } });
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.retry, false);
+  assert.equal(selectNext({ lane: 'comic', batch }).section, 1);
 });
 
 test('a fully scanned later book can start while only the first scanner runs, without overtaking an active comic', async()=>{

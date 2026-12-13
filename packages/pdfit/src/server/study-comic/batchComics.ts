@@ -23,6 +23,8 @@ const rejectedByComicAi = (error: unknown): error is ComicAiHttpFailure =>
 const waiting = (jobId?: string, detail?: string): Result => ({ state: 'waiting', ...(jobId && { jobId }), ...(detail && { detail }) });
 const done = (jobId?: string): Result => ({ state: 'done', ...(jobId && { jobId }) });
 const failed = (detail: string, jobId?: string): Result => ({ state: 'failed', ...(jobId && { jobId }), detail });
+const importedRevisionMatches = (link: ComicAiLink | null, imageRevision: string | null | undefined) =>
+  link?.imported === true && Boolean(link.publishedRevision) && link.publishedRevision === imageRevision;
 
 const stageDetail = (raw: ComicAiJob, job: ComicJob) => raw.stage && stages.has(raw.stage) ? raw.stage : job.phase;
 function failureDetail(raw: ComicAiJob, job: ComicJob) {
@@ -94,7 +96,11 @@ export function createBatchComics(options: StudyComicOptions, source: ReturnType
       if (job.phase === 'done') {
         // The normal importer owns page validation, cut ordering and the publication transaction.
         const imported = await comicai.latest(book);
-        if ((await store.get(book))?.published) return done(imported?.id ?? link.id);
+        const [latest, stored] = await Promise.all([store.comicAiLinks.latest(book), store.get(book)]);
+        if (latest && stored?.published && importedRevisionMatches(latest, stored.imageRevision) && imported?.id === latest.id) {
+          return done(latest.id);
+        }
+        if (latest?.id !== link.id) return waiting(link.id, 'busy');
         return imported?.error === 'comicaiConnection'
           ? waiting(link.id, 'comicaiConnection') : failed(imported?.error ?? 'publication', link.id);
       }
@@ -115,10 +121,12 @@ export function createBatchComics(options: StudyComicOptions, source: ReturnType
 
   async function runSection(book: ComicBook, input: Input): Promise<Result> {
     const stored = await store.get(book);
-    if (stored?.published) return done(input.jobId);
-
     const link = await store.comicAiLinks.latest(book);
-    if (link) return follow(book, link, input, stored !== null);
+    if (stored?.published) {
+      if (link && importedRevisionMatches(link, stored.imageRevision)) return done(link.id);
+      if (!input.jobId || input.jobId !== link?.id || link.imported) return done(input.jobId);
+    }
+    if (link) return follow(book, link, input, stored !== null && !stored.published);
     if (stored) return failed('manualDraft', input.jobId);
     const legacy = await store.jobs.latest(book);
     if (legacy) return comicJobActive(legacy) ? waiting(legacy.id, legacy.phase) : failed(legacy.error ?? 'changed', legacy.id);

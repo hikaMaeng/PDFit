@@ -163,7 +163,7 @@ async function readAiCompletion(endpoint: string, payload: object, {
     if (/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
       if (!response.body) throw new Error('AI model returned no stream');
       let done = false;
-      for await (const data of readServerSentData(response.body)) {
+      for await (const data of readServerSentData(response.body, signal)) {
         if (data.trim() === '[DONE]') { done = true; break; }
         if (!data.trim()) continue;
         const frame = JSON.parse(data) as Completion | null;

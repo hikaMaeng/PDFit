@@ -1,32 +1,64 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import pg from 'pg';
 import sharp from 'sharp';
 import { createBatchComics } from '../dist/server/study-comic/batchComics.js';
+import { createComicAiJobs } from '../dist/server/study-comic/comicAiJobs.js';
+import { onStudyBatchHandoff } from '../dist/server/study-comic/batchStorage.js';
 import { ComicSourceOcrFailure } from '../dist/server/study-comic/source.js';
+import { createStudyComicStore } from '../dist/server/study-comic/store.js';
 
 const book = { folder: 'books', filename: 'Example.pdf', key: '0' };
 const input = { setId: '10000000-0000-4000-8000-000000000001', language: 'ko' };
 const jobId = '20000000-0000-4000-8000-000000000001';
 const childId = '20000000-0000-4000-8000-000000000002';
 const revision = '30000000-0000-4000-8000-000000000001';
+const previousRevision = '30000000-0000-4000-8000-000000000002';
 const section = { key: '0', title: 'Cups', first: 1, last: 1 };
 const url = 'http://comicai.test';
+const storyboard = { title: 'Cups', characters: [], background: '', panels: [
+  { scene: 'A cup falls.', page: 1, lesson: 'Gravity.', cast: [], dialogue: [] },
+] };
 
 function fixture() {
   const entries = [{ key: '0', page: 1, depth: 0, title: 'Cups' }];
   const pages = [{ page: 1, text: 'An unsupported cup falls.' }];
-  const calls = { reads: 0, snapshots: 0, starts: [], retries: [], ocr: [], savedPages: [] };
-  const state = { entries, stored: null, link: null, remote: null, connect: true, submitStatus: null, missing: null, cached: null, page: null };
+  const calls = { reads: 0, snapshots: 0, starts: [], retries: [], ocr: [], savedPages: [], batchLocks: 0, wake: 0 };
+  const state = { entries, stored: null, link: null, remote: null, connect: true, submitStatus: null, missing: null, cached: null, page: null, batch: null };
+  let guardTail = Promise.resolve();
+  let guarded = false;
+  let queueLocked = false;
+  const connection = { query: async (sql, args) => {
+    assert.equal(guarded, true);
+    if (sql.startsWith('LOCK TABLE study_comic_batch')) { queueLocked = true; calls.batchLocks++; return; }
+    assert.equal(queueLocked, true);
+    if (sql.startsWith('SELECT body')) return { rows: state.batch ? [{ body: structuredClone(state.batch) }] : [] };
+    assert.match(sql, /^INSERT INTO study_comic_batch\(/);
+    assert.equal(state.link.id, childId);
+    state.batch = JSON.parse(args[0]);
+  } };
   const store = {
     get: async () => state.stored,
-    jobs: { guard: async (_book, work) => work({}), latest: async () => null },
+    batchPool: {},
+    jobs: { guard: (_book, work) => {
+      const run = guardTail.then(async () => {
+        guarded = true;
+        try { return await work(connection); }
+        finally { guarded = queueLocked = false; }
+      });
+      guardTail = run.catch(() => {});
+      return run;
+    }, latest: async () => null },
     comicAiLinks: {
       latest: async () => state.link,
       add: async link => (state.link = { ...link, imported: false }),
-      imported: async () => { state.link.imported = true; },
+      imported: async (_id, _connection, importedRevision) => {
+        state.link.imported = true;
+        state.link.publishedRevision = importedRevision;
+      },
     },
     save: async (_link, _revision, source, draft, publication) => {
-      state.stored = { revision, source, draft, published: publication.storyboard };
+      state.stored = { revision, imageRevision: revision, source, draft, published: publication.storyboard };
       return revision;
     },
     saveAssembledPage: async (_book, page) => { calls.savedPages.push(page); },
@@ -70,7 +102,27 @@ function fixture() {
     context: async () => ({ pages, preface: [], outline: state.entries }),
   };
   const newService = () => createBatchComics(options, source, ocr, { getBookOutline: async () => state.entries });
-  return { service: newService(), newService, calls, state };
+  const manual = createComicAiJobs(store, options.education, undefined, request, undefined, undefined, { followManualBatchRetry: true });
+  onStudyBatchHandoff(store.batchPool, () => { assert.equal(guarded, false); calls.wake++; });
+  return { service: newService(), newService, manual, calls, state };
+}
+
+function failedBatch() {
+  return { status: 'running', id: 'queue', books: [
+    { ...book, stage: 'failed', sections: [{ key: book.key, state: 'failed', jobId, finishedAt: 42,
+      retryStages: ['review'], retry: false, detail: 'review:image:reviewRejected', checkAfter: 80, connectionFailures: 2 }] },
+    { folder: 'books', filename: 'Other.pdf', stage: 'comic', sections: [{ key: '0', state: 'waiting', jobId: 'other' }] },
+  ] };
+}
+
+async function failedBatchFixture() {
+  const fixtureState = fixture();
+  const { service, state } = fixtureState;
+  await service.run(book, input);
+  Object.assign(state.remote, { stage: 'review', status: 'failed', error: { code: 'image', message: 'panel 1 did not pass review' },
+    artifacts: { storyboard } });
+  state.batch = failedBatch();
+  return fixtureState;
 }
 
 test('batch plan uses saved PDF destinations and excludes unavailable and duplicate keys', async () => {
@@ -186,9 +238,7 @@ test('batch retries an explicitly selected failed job and publishes only verifie
   assert.deepEqual(calls.retries.map(({ path, body }) => ({ path, body })), [{ path: `/v1/jobs/${jobId}/retry`, body: {} }]);
   state.remote.status = 'succeeded';
   state.remote.stage = 'assemble';
-  state.remote.artifacts.storyboard = { title: 'Cups', characters: [], background: '', panels: [
-    { scene: 'A cup falls.', page: 1, lesson: 'Gravity.', cast: [], dialogue: [] },
-  ] };
+  state.remote.artifacts.storyboard = storyboard;
   assert.deepEqual(await service.run(book, { ...input, jobId: childId }), { state: 'failed', jobId: childId, detail: 'image' });
   assert.equal(state.stored, null);
   state.remote.artifacts.assemble = { pages: [{ page: 1, layoutId: 'single', width: 8, height: 8 }] };
@@ -196,4 +246,149 @@ test('batch retries an explicitly selected failed job and publishes only verifie
   assert.deepEqual(await service.run(book, { ...input, jobId: childId }), { state: 'done', jobId: childId });
   assert.deepEqual(calls.savedPages, [1]);
   assert.equal(state.stored.published.title, 'Cups');
+});
+
+test('manual cut rework hands the same failed queue row to one child before waking the scheduler', async () => {
+  const { service, manual, calls, state } = await failedBatchFixture();
+  const otherBook = structuredClone(state.batch.books[1]);
+  const parent = state.link;
+  const two = await Promise.allSettled([
+    manual.rework(parent, url, 'image', 1, 'The cup falls between two hands.'),
+    manual.rework(parent, url, 'image', 1, 'The cup falls between two hands.'),
+  ]);
+  assert.equal(two[0].value.id, childId);
+  assert.equal(two[1].reason.code, 'changed');
+  assert.equal(calls.retries.length, 1);
+  assert.equal(calls.retries[0].body.panel, 1);
+  assert.equal(calls.batchLocks, 1);
+  assert.equal(calls.wake, 1);
+  assert.equal(state.batch.books[0].stage, 'comic');
+  assert.deepEqual(state.batch.books[0].sections[0], { key: book.key, state: 'waiting', jobId: childId, retryStages: ['review'] });
+  assert.deepEqual(state.batch.books[1], otherBook);
+  Object.assign(state.remote, { stage: 'review', status: 'failed', error: { code: 'image', message: 'panel 1 did not pass review' } });
+  assert.deepEqual(await service.run(book, { ...input, jobId: childId }), { state: 'failed', jobId: childId, detail: 'review:image:reviewRejected' });
+  assert.equal(calls.retries.length, 1);
+});
+
+test('PostgreSQL commits or rolls back the manual child link and queue handoff together',
+  { skip: !process.env.PDFIT_TEST_DATABASE_URL }, async () => {
+    const pool = new pg.Pool({ connectionString: process.env.PDFIT_TEST_DATABASE_URL, max: 1 });
+    try {
+      const store = createStudyComicStore(pool);
+      const initial = failedBatch();
+      const connection = await pool.connect();
+      let parent;
+      try {
+        await connection.query(`
+          CREATE TEMP TABLE study_comic_jobs(folder text, filename text, section_key text, phase text);
+          SET search_path TO pg_temp;
+          CREATE TEMP TABLE study_comics(folder text, filename text, section_key text, revision uuid,
+            source text, draft jsonb, published jsonb, published_source text, published_revision uuid);
+          CREATE TEMP TABLE study_comicai_jobs(id uuid PRIMARY KEY, folder text, filename text, section_key text,
+            section jsonb, url text, language text, revision uuid, source text, imported boolean DEFAULT false,
+            kind text, set_name text, published_revision uuid, job_order bigint GENERATED ALWAYS AS IDENTITY);
+          CREATE TEMP TABLE allowed_queue_state(state text PRIMARY KEY);
+          INSERT INTO allowed_queue_state VALUES ('failed');
+          CREATE TEMP TABLE study_comic_batch(singleton boolean PRIMARY KEY, body jsonb NOT NULL,
+            first_state text GENERATED ALWAYS AS (body #>> '{books,0,sections,0,state}') STORED,
+            CONSTRAINT handoff_commit_gate FOREIGN KEY(first_state) REFERENCES allowed_queue_state(state)
+              DEFERRABLE INITIALLY DEFERRED);
+        `);
+        parent = await store.comicAiLinks.add({ ...book, id: jobId, section, url, language: input.language,
+          revision: null, source: 'source-hash', kind: 'production' }, connection);
+        await connection.query('INSERT INTO study_comic_batch(singleton, body) VALUES (true,$1)', [initial]);
+      } finally {
+        connection.release();
+      }
+
+      const accepted = [];
+      const request = async (address, init) => {
+        assert.equal(new URL(address).origin, url);
+        if (init.method === 'GET') {
+          assert.equal(address, `${url}/v1/jobs/${jobId}`);
+          return Response.json({ id: jobId, status: 'failed', stage: 'review', artifacts: { storyboard }, error: { code: 'image' } });
+        }
+        assert.equal(init.method, 'POST');
+        assert.equal(address, `${url}/v1/jobs/${jobId}/retry`);
+        const body = JSON.parse(init.body);
+        assert.equal(body.from, 'art');
+        assert.equal(body.panel, 1);
+        accepted.push(init.headers['Idempotency-Key']);
+        return Response.json({ id: childId }, { status: 202 });
+      };
+      const manual = createComicAiJobs(store, { comicAiUrl: async () => url }, undefined, request, undefined, undefined,
+        { followManualBatchRetry: true });
+      const rework = () => manual.rework(parent, url, 'image', 1, 'The cup falls between two hands.');
+      const loadBatch = async () => (await pool.query('SELECT body FROM study_comic_batch WHERE singleton')).rows[0].body;
+      let wakes = 0;
+      onStudyBatchHandoff(pool, () => { wakes++; });
+
+      // The FK accepts both writes within the transaction and rejects the queue state at COMMIT.
+      await assert.rejects(rework, { code: '23503', constraint: 'handoff_commit_gate' });
+      assert.equal(accepted.length, 1);
+      assert.equal(wakes, 0);
+      assert.deepEqual(await store.comicAiLinks.latest(book), parent);
+      assert.equal(await store.comicAiLinks.byId(childId), null);
+      assert.deepEqual(await loadBatch(), initial);
+
+      await pool.query("INSERT INTO allowed_queue_state VALUES ('waiting')");
+      assert.equal((await rework()).id, childId);
+      assert.equal(accepted.length, 2);
+      assert.match(accepted[0], /^[a-f0-9]{64}$/);
+      assert.equal(accepted[1], accepted[0]);
+      assert.equal(wakes, 1);
+      assert.equal((await store.comicAiLinks.latest(book)).id, childId);
+      assert.deepEqual(await store.comicAiLinks.byId(jobId), parent);
+      const saved = await loadBatch();
+      assert.equal(saved.id, initial.id);
+      assert.equal(saved.status, 'running');
+      assert.equal(saved.books[0].stage, 'comic');
+      assert.deepEqual(saved.books[0].sections[0], { key: book.key, state: 'waiting', jobId: childId, retryStages: ['review'] });
+      assert.deepEqual(saved.books[1], initial.books[1]);
+    } finally {
+      await pool.end();
+    }
+  });
+
+test('paused batches, unrelated links, requeued rows and automatic retries keep the queue untouched', async () => {
+  for (const [change, automatic] of [
+    [batch => { batch.status = 'paused'; }],
+    [batch => { batch.books[0].sections[0].jobId = 'different-failure'; }],
+    [batch => { batch.books[0].sections[0].state = 'pending'; }],
+    [() => {}, true],
+  ]) {
+    const { service, manual, calls, state } = await failedBatchFixture();
+    change(state.batch);
+    const before = structuredClone(state.batch);
+    if (automatic) await service.run(book, { ...input, jobId, retry: true });
+    else await manual.retry(state.link, url);
+    assert.equal(calls.retries.length, 1);
+    assert.equal(calls.batchLocks, automatic ? 0 : 1);
+    assert.equal(calls.wake, 0);
+    assert.deepEqual(state.batch, before);
+  }
+});
+
+test('a tracked child does not complete against its older publication; a valid import updates the job identity', async () => {
+  const { service, manual, calls, state } = await failedBatchFixture();
+  const previousPublication = { title: 'Earlier edition' };
+  state.stored = { revision: previousRevision, imageRevision: previousRevision, published: previousPublication };
+  state.link.revision = previousRevision;
+  await manual.retry(state.link, url);
+  assert.deepEqual(await service.run(book, { ...input, jobId: childId }), { state: 'waiting', jobId: childId, detail: 'art' });
+  Object.assign(state.remote, { status: 'succeeded', stage: 'assemble', artifacts: { storyboard } });
+  assert.deepEqual(await service.run(book, { ...input, jobId: childId }), { state: 'failed', jobId: childId, detail: 'image' });
+  assert.deepEqual(state.stored.published, previousPublication);
+  assert.equal(calls.savedPages.length, 0);
+  state.remote.artifacts = { storyboard, assemble: { pages: [{ page: 1, layoutId: 'single', width: 8, height: 8 }] } };
+  state.page = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ffffff' } }).png().toBuffer();
+  assert.deepEqual(await service.run(book, { ...input, jobId: childId }), { state: 'done', jobId: childId });
+  for (const [imported, publishedRevision, expectedId] of [
+    [true, revision, childId], [false, revision, jobId], [true, previousRevision, jobId], [true, null, jobId],
+  ]) {
+    Object.assign(state.link, { imported, publishedRevision });
+    assert.deepEqual(await service.run(book, { ...input, jobId, retry: true }), { state: 'done', jobId: expectedId });
+  }
+  assert.equal(calls.retries.length, 1);
+  assert.deepEqual(calls.savedPages, [1]);
 });

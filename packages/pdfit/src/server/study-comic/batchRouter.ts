@@ -8,44 +8,10 @@ import { localStudyRequest } from './educationRouter.js';
 import { createBatchComics } from './batchComics.js';
 import { createBatchPrepare } from './batchPrepare.js';
 import { advance, BatchConflict, controlBatch, retryBatchSection, settleBatch, startBatch } from './batchState.js';
+import { batchStorage, onStudyBatchHandoff } from './batchStorage.js';
 import type { Input, Lane, Selection } from './batch.worker.js';
 import type { StudyComicOptions } from './router.js';
 import type { createComicSource } from './source.js';
-
-function batchStorage(db: Pool) {
-  const read = 'SELECT body FROM study_comic_batch WHERE singleton';
-  return {
-    async get(): Promise<StudyBatch | null> {
-      return (await db.query<{ body: StudyBatch }>(read)).rows[0]?.body ?? null;
-    },
-    // Lock only for merging one result. No network, OCR or worker calls inside the transaction.
-    async update(edit: (current: StudyBatch | null) => StudyBatch): Promise<StudyBatch> {
-      const client = await db.connect();
-      try {
-        await client.query('BEGIN');
-        await client.query('LOCK TABLE study_comic_batch IN SHARE ROW EXCLUSIVE MODE');
-        const current = (await client.query<{ body: StudyBatch }>(read)).rows[0]?.body ?? null;
-        const before = JSON.stringify(current);
-        const batch = edit(current);
-        if (current && current.id !== batch.id) {
-          await client.query('INSERT INTO study_comic_batch_history(id, body) VALUES ($1, $2::jsonb)', [current.id, before]);
-        }
-        if (before !== JSON.stringify(batch)) {
-          batch.updatedAt = Date.now();
-          await client.query(`INSERT INTO study_comic_batch(singleton, body) VALUES (true,$1::jsonb)
-            ON CONFLICT(singleton) DO UPDATE SET body = EXCLUDED.body`, [JSON.stringify(batch)]);
-        }
-        await client.query('COMMIT');
-        return batch;
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally {
-        client.release();
-      }
-    },
-  };
-}
 
 export async function submitStudyBatch(db: Pool, metadata: Pick<MetadataStore, 'listBooksByTag'>,
   available: Awaited<ReturnType<StudyComicOptions['education']['library']['list']>>, input: Record<string, unknown>) {
@@ -112,9 +78,12 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
   const lanes: Lane[] = ['prepare', 'comic'];
   const blocked = new Set<Lane>();
   function wake(lane: Lane) {
-    if (scheduler.submit(type(lane), task(lane)) === 'full') blocked.add(lane);
+    const outcome = scheduler.submit(type(lane), task(lane));
+    if (outcome === 'full') blocked.add(lane);
     else blocked.delete(lane);
+    return outcome;
   }
+  let handoffWhileRunning = false;
 
   for (const lane of lanes) {
     let delay = 0;
@@ -123,7 +92,13 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
       async plan() { const batch = await storage.get(); track(batch); return needs(batch, lane) ? [task(lane)] : []; },
       onCapacity() { if (blocked.has(lane)) wake(lane); },
       async prepare() { return { lane, batch: await storage.get() }; },
-      continuation: () => delay > 0 ? { task: task(lane), afterMs: delay } : undefined,
+      continuation() {
+        if (lane === 'comic' && handoffWhileRunning) {
+          handoffWhileRunning = false;
+          return { task: task(lane), afterMs: 100 };
+        }
+        return delay > 0 ? { task: task(lane), afterMs: delay } : undefined;
+      },
       async onSettled(_task, outcome) {
         delay = 60_000;
         if (!outcome.ok) return;
@@ -172,6 +147,9 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
       },
     });
   }
+  onStudyBatchHandoff(options.store.batchPool, () => {
+    if (wake('comic') === 'running') handoffWhileRunning = true;
+  });
   // Workspaces can be mounted after the scheduler's hourly plan has already run.
   void storage.get().then(batch => {
     track(batch);
