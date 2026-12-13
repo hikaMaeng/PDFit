@@ -41,7 +41,9 @@ function QueueRow({ task, preview }: { task: ComicTask; preview: (selection: Sel
     <Typography component="div" role="status" variant="caption" color="text.secondary">
       {stage} · {t(comicTaskStatusKeys[task.status])}
     </Typography>
-    {task.error && <Alert severity="error">{t(studyComicErrorKeys[task.error])}</Alert>}
+    {task.reviewPanel && task.artObservation ? <Alert severity="error" dir="auto">
+      {t(k.panel, { number: task.reviewPanel })} · {task.artObservation}
+    </Alert> : task.error && <Alert severity="error">{t(studyComicErrorKeys[task.error])}</Alert>}
     {error && <Alert severity="error">{t(error === 'cancel' ? k.queueCancelError : k.failed)}</Alert>}
   </Stack>;
 }

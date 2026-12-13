@@ -520,7 +520,25 @@ it('imports legacy and multi-page comics and keeps the previous edition until ev
     assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, pageCount)).arrayBuffer()), redrawn);
 
     const artRetry = await resumedArt.json();
-    jobs.set(artRetry.id, { id: artRetry.id, status: 'failed', stage: 'review', artifacts: finalArtifacts, error: { code: 'image' } });
+    const reviewJob = { id: artRetry.id, status: 'failed', stage: 'review', artifacts: finalArtifacts,
+      error: { code: 'image', message: 'image: panel 12 did not pass review with dialogue margins: The label covers the cup.' } };
+    jobs.set(artRetry.id, reviewJob);
+    const readReviewTask = async () => (await (await fetch(root + '/comic/pipeline?' + query)).json()).tasks
+      .find(task => task.stage === 'review');
+    const blockedReview = await readReviewTask();
+    assert.equal(blockedReview.status, 'failed');
+    assert.equal(blockedReview.reviewPanel, 12);
+    assert.equal(blockedReview.artObservation, 'The label covers the cup.');
+    for (const error of [
+      { code: 'image', message: 'image: panel 9999 did not pass review: Out of range.' },
+      { code: 'provider', message: 'provider: art review panel 12: request timed out' },
+    ]) {
+      jobs.set(artRetry.id, { ...reviewJob, error });
+      const projected = await readReviewTask();
+      assert.equal(projected.reviewPanel, undefined);
+      assert.equal(projected.artObservation, undefined);
+    }
+    jobs.set(artRetry.id, reviewJob);
     const moveToMargins = value => json('/comic/pipeline/rework?' + query, 'POST', {
       from: artRetry.id, stage: 'review', page: 0, revision: validPages.record.revision, value,
     });

@@ -11,7 +11,7 @@ export type ComicAiJob = {
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   stage: ComicAiStage | 'episode_ideas' | null;
   artifacts: Partial<Record<ComicAiStage | 'episode_ideas', unknown>>;
-  error: { code: string } | null;
+  error: { code: string; message?: unknown } | null;
   episodeProgress?: unknown;
 };
 

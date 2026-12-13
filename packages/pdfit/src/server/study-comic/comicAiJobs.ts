@@ -95,6 +95,16 @@ function recordedPanels(artifact: unknown): Set<number> {
   return new Set(Array.isArray(rows) ? rows.flatMap(row => typeof row?.panel === 'number' ? [row.panel] : []) : []);
 }
 
+function reviewIssue(job: ComicAiJob, total: number) {
+  if (job.status !== 'failed' || job.stage !== 'review' ||
+    job.error?.code !== 'image' || typeof job.error.message !== 'string') return undefined;
+  const match = /^image: panel ([1-9][0-9]*) did not pass review(?: with dialogue margins)?: ([\s\S]+)$/.exec(job.error.message);
+  const panel = Number(match?.[1]);
+  if (!Number.isSafeInteger(panel) || panel > total) return undefined;
+  const observation = match?.[2]?.trim().slice(0, 1200);
+  return observation ? { reviewPanel: panel, artObservation: observation } : undefined;
+}
+
 export function projectComicAiTasks(link: ComicAiLink, job: ComicAiJob): ComicTask[] {
   const production = productionDetails(link, job);
   const stages: Array<{ stage: ComicTaskStage; page: number; complete: boolean }> = [];
@@ -115,6 +125,7 @@ export function projectComicAiTasks(link: ComicAiLink, job: ComicAiJob): ComicTa
     kind: link.kind, production,
     status: complete ? 'done' : index !== target || job.status === 'succeeded' ? 'pending' : job.status,
     error: index === target ? errorCode(job) : null,
+    ...(index === target && link.kind === 'production' ? reviewIssue(job, total) : undefined),
     canRetry: index === target && (job.status === 'failed' || job.status === 'cancelled'),
   }));
 }

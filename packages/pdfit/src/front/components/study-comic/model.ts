@@ -439,7 +439,8 @@ export class StudyComicModel extends Emitter {
     const artifacts = this.pipeline?.artifacts;
     const story = artifacts?.storyboard as ComicStoryboard | undefined;
     if (stage === 'review' && this.pipeline?.kind === 'production' && story) {
-      this.stageEditor = { stage, page, value: productionTailDraft(story, 1) };
+      const issue = this.pipeline.tasks.find(task => task.stage === 'review' && task.page === page);
+      this.stageEditor = { stage, page, value: productionTailDraft(story, issue?.reviewPanel ?? 1) };
       this.emit();
       return;
     }

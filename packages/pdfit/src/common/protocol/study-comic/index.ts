@@ -123,6 +123,7 @@ export type ComicTask = {
   error: ComicError | null;
   canRetry: boolean;
   artObservation?: string | null;
+  reviewPanel?: number;
 };
 export type ComicPipeline = {
   kind?: 'episode' | 'production';
