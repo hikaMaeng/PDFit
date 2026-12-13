@@ -99,7 +99,7 @@ if (result.status !== 0) {
 
 const probe = spawnSync(
   'docker',
-  ['run', '--rm', '-e', `LIBRARY_PATH=/library/${subpath}`, '-v', `${volume}:/library:ro`, 'alpine', 'sh', '-lc', 'test -d "$LIBRARY_PATH" && find "$LIBRARY_PATH" -type f -iname "*.pdf" | wc -l'],
+  ['run', '--rm', '-e', `LIBRARY_PATH=/library/${subpath}`, '-v', `${volume}:/library:ro`, 'alpine', 'sh', '-lc', 'test -d "$LIBRARY_PATH" && ls -A "$LIBRARY_PATH" >/dev/null'],
   { encoding: 'utf8', windowsHide: true },
 );
 
@@ -108,4 +108,4 @@ if (probe.status !== 0) {
   process.exit(probe.status ?? 1);
 }
 
-console.log(`[pdfit] Docker library volume ready: ${volume} (${subpath}, ${probe.stdout.trim()} PDFs)`);
+console.log(`[pdfit] Docker library volume ready: ${volume} (${subpath})`);
