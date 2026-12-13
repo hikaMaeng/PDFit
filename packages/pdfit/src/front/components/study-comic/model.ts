@@ -539,16 +539,16 @@ export class StudyComicModel extends Emitter {
     }
   }
 
-  rework(task: ComicTask, edited = false) {
+  rework(task: ComicTask, edited = false, marginPanel?: number) {
     if (!this.pipeline) return;
-    if (!edited && task.canRetry) return this.#submit(`${STUDY_COMIC_PATH}/tasks/${task.id}/retry`);
-    let value = edited ? this.stageEditor?.value : undefined;
+    if (marginPanel === undefined && !edited && task.canRetry) return this.#submit(`${STUDY_COMIC_PATH}/tasks/${task.id}/retry`);
+    let value = marginPanel === undefined ? edited ? this.stageEditor?.value : undefined : { marginPanel };
     if (value && task.stage === 'image' && this.pipeline.kind === 'production') {
       const panel = (this.pipeline.artifacts.storyboard as ComicStoryboard | undefined)?.panels[task.page - 1];
       if (!panel) return;
       value = productionCutEdit(value as ProductionCutDraft, panel);
     }
-    if (value && task.stage === 'review' && this.pipeline.kind === 'production') {
+    if (value && marginPanel === undefined && task.stage === 'review' && this.pipeline.kind === 'production') {
       const tail = value as ProductionTailDraft;
       const panel = (this.pipeline.artifacts.storyboard as ComicStoryboard | undefined)?.panels[tail.panel - 1];
       if (!panel) return;

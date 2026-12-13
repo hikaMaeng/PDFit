@@ -519,6 +519,19 @@ it('imports legacy and multi-page comics and keeps the previous edition until ev
     assert.deepEqual(retries.at(-1), { id: unfinished.id, body: { from: 'art', pdfitText: laterText } });
     assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, pageCount)).arrayBuffer()), redrawn);
 
+    const artRetry = await resumedArt.json();
+    jobs.set(artRetry.id, { id: artRetry.id, status: 'failed', stage: 'review', artifacts: finalArtifacts, error: { code: 'image' } });
+    const moveToMargins = value => json('/comic/pipeline/rework?' + query, 'POST', {
+      from: artRetry.id, stage: 'review', page: 0, revision: validPages.record.revision, value,
+    });
+    const beforeMargins = retries.length;
+    assert.equal((await moveToMargins({ marginPanel: cutCount + 1 })).ok, false);
+    assert.equal((await moveToMargins({ marginPanel: 12, ...tailEdit })).ok, false);
+    assert.equal(retries.length, beforeMargins);
+    assert.equal((await moveToMargins({ marginPanel: 12 })).status, 202);
+    assert.deepEqual(retries.at(-1), { id: artRetry.id, body: { from: 'review', marginPanel: 12, pdfitText: laterText } });
+    assert.deepEqual(Buffer.from(await (await readPage(validPages.record.imageRevision, pageCount)).arrayBuffer()), redrawn);
+
     // A job created before production imports has no kind column in its INSERT.
     const legacyBook = { ...book, key: '2' };
     const legacySection = { ...section, key: legacyBook.key };

@@ -27,6 +27,9 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
   const cutFields = productionCut ? editing?.value as Record<string, unknown> : null;
   const tailFields = pipeline.kind === 'production' && editing?.stage === 'review' ? editing.value as ProductionTailDraft : null;
   const tailDialogue = tailFields && draft?.panels[tailFields.panel - 1]?.dialogue;
+  const plannedPages = (pipeline.artifacts.layout as { pages?: Array<{ panelNumbers?: number[]; layout?: { id?: string } }> } | undefined)?.pages;
+  const canMoveToMargins = tailFields && plannedPages?.some(page =>
+    page.layout?.id !== 'wide-dialogue-bands' && page.panelNumbers?.includes(tailFields.panel));
 
   function fields(value: unknown, path: Path, key: string): React.ReactNode {
     if (key === 'plot' && typeof path[1] === 'number' && draft?.panels[path[1]]) {
@@ -115,6 +118,9 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
       </> : fields(editing.value, [], editing.stage === 'image' ? 'scene' : '')}
       <Stack direction="row" gap={1} justifyContent="end">
         <Button onClick={model.closeStageEditor}>{t('cancel')}</Button>
+        {tailFields && canMoveToMargins && <Button disabled={disabled} onClick={() => void model.rework(found, false, tailFields.panel)}>
+          {t(k.moveToMargins)}
+        </Button>}
         <Button variant="contained" disabled={disabled || (tailFields !== null && !tailFields.sides.some(Boolean))}
           onClick={() => void model.rework(found, true)}>{t(k.applyStage)}</Button>
       </Stack>

@@ -126,6 +126,7 @@ export const comicKeys = {
   tailLeft: 'viewer.studyComic.fields.tailDirection.left',
   tailRight: 'viewer.studyComic.fields.tailDirection.right',
   tailKeep: 'viewer.studyComic.fields.tailDirection.keep',
+  moveToMargins: 'viewer.studyComic.review.moveToMargins.button',
   listEntry: 'viewer.studyComic.fields.listEntry.label',
   addEntry: 'viewer.studyComic.fields.addEntry.button',
   removeEntry: 'viewer.studyComic.fields.removeEntry.button',

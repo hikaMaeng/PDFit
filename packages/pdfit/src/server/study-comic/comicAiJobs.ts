@@ -348,7 +348,14 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const job = await show(link, url);
       const story = storyboardResult(link, job);
       if (stage === 'review' && link.kind === 'production') {
-        const tailEdit = story && page === 0 ? parseComicTailEdit(value, story) : null;
+        if (!story || page !== 0) throw new ComicFailure('script');
+        if (value && typeof value === 'object' && 'marginPanel' in value) {
+          const { marginPanel } = value;
+          if (Object.keys(value).length !== 1 || typeof marginPanel !== 'number' ||
+            !Number.isSafeInteger(marginPanel) || !story.panels[marginPanel - 1]) throw new ComicFailure('script');
+          return restart(link, url, { from: 'review', marginPanel });
+        }
+        const tailEdit = parseComicTailEdit(value, story);
         if (!tailEdit) throw new ComicFailure('script');
         return restart(link, url, { from: 'review', tailEdit });
       }

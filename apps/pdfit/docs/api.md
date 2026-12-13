@@ -96,6 +96,8 @@ ComicAI는 컷의 `seed`를 `0`~`4294967295` 정수로 보낼 수 있다. PDFit�
 
 작화 검수에서 여백형 단독 컷의 말풍선 꼬리를 고칠 때는 `stage: "review"`, `page: 0`으로 `value`에 `{ panel, lines: [{ line, speaker, side }] }`를 보낸다. `speaker`는 현재 대사의 화자 ID이며 `side`는 `left` 또는 `right`다. ComicAI는 이미 승인한 원화와 대사를 사용해 해당 쪽을 재검수한다.
 
+말풍선을 여백으로 옮길 때는 같은 `stage`와 `page`에 `value: { marginPanel }`을 보낸다. `marginPanel`은 전체 만화에서 1부터 세는 컷 번호다. ComicAI는 선택한 컷이 속한 쪽을 펼치고 저장한 그림과 대사로 새 합성을 검수한다. 변경한 판형이 검수를 통과하기 전에는 기존 발행본을 제공한다.
+
 ## Startup page preview
 
 `POST /api/folders/:name/files/:filename/preview` accepts the one-based `page` and the current `revision` from the page-edit metadata endpoint. The account-scoped response is a JPEG with the revision, page number, page count, and dimensions under the `X-Pdfit-Preview-*` headers. This endpoint serves one read-only image. The full PDF still opens with its revision-bound file URL. [Folder route](../../../packages/pdfit/src/server/routes/folders.ts)
