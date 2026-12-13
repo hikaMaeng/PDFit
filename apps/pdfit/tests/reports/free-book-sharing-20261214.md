@@ -19,3 +19,9 @@ Chrome 화면은 `test/20261214/free-book-sharing/received-books.jpg`와 `shared
 - `npm run build:pdfit`과 `npm run verify:pdfit` 통과.
 - `book-sharing.test.mjs`와 `isolation.test.mjs` 합계 3건 통과. PostgreSQL 17에서 동시 공유, 계정 간 접근 차단, 원본 교체 후 공유본 보존, 동일 파일 업로드의 읽기 위치 승계와 재업로드 생략을 확인했다.
 - `verify:import-boundaries`는 기존 `study-comic/batch.ts`의 `outlines/preface.js` 참조를 위반으로 보고했다.
+
+## 운영 배포
+
+`main`에 기능을 푸시한 뒤 `npm run deploy:standalone`으로 운영 이미지를 빌드했다. 기존 컨테이너의 CIFS 스레드가 커널에서 대기 중이었다. Docker가 강제 종료 후에도 종료 이벤트를 받지 못해 새 컨테이너는 `Created`에 머물렀다. 로컬 15203과 공개 HTTPS의 헬스 응답은 시간 초과였다. 다른 운영 서비스도 사용하는 Docker Desktop의 재시작은 승인 대기 상태다.
+
+운영 Chrome 재확인은 사용자가 브라우저 조작을 중단한 뒤 미실행으로 남겼다.
