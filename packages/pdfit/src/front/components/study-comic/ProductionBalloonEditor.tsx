@@ -1,14 +1,53 @@
 import { Alert, Box, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { COMIC_BALLOON_PURPOSES, canUseComicBalloonPurpose, comicBalloonShape, readComicBalloonPanel,
   type ComicBalloonEditLine, type ComicBalloonPanel } from '../../../common/protocol/study-comic/balloonEdit.js';
 import { STUDY_COMIC_PATH, type ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { StudyComicModel } from './model.js';
+import { fitPreviewBalloonText } from './previewBalloonTextFit.js';
 import { comicBalloonPurposeKeys, comicKeys as k } from './resource.js';
 
 const burst = 'polygon(0% 36%, 9% 29%, 6% 12%, 22% 16%, 29% 0%, 40% 11%, 50% 0%, 61% 10%, 72% 1%, 77% 16%, 94% 11%, 91% 29%, 100% 36%, 93% 51%, 100% 65%, 89% 72%, 94% 89%, 77% 85%, 72% 100%, 61% 89%, 50% 100%, 40% 89%, 29% 100%, 22% 85%, 6% 89%, 10% 72%, 0% 65%, 7% 51%)';
 const percentage = (coordinate: number) => `${coordinate / 10}%`;
+
+// A centered rectangular text area stays inside the curved or clipped balloon body.
+const textInsets = { caption: ['7%', '5%'], oval: ['16%', '16%'], cloud: ['20%', '18%'], burst: ['20%', '20%'] } as const;
+
+function BalloonPreviewText({ shape, text, preferredSize }: { shape: ReturnType<typeof comicBalloonShape>;
+  text: string; preferredSize: string }) {
+  const areaRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const area = areaRef.current;
+    const words = textRef.current;
+    if (!area || !words) return;
+    const fit = () => fitPreviewBalloonText(area, words);
+    const observer = new ResizeObserver(fit);
+    const fonts = area.ownerDocument.fonts;
+    let active = true;
+    observer.observe(area);
+    fonts?.addEventListener('loadingdone', fit);
+    fonts?.addEventListener('loadingerror', fit);
+    void fonts?.ready.then(() => { if (active) fit(); });
+    fit();
+    return () => {
+      active = false;
+      observer.disconnect();
+      fonts?.removeEventListener('loadingdone', fit);
+      fonts?.removeEventListener('loadingerror', fit);
+    };
+  }, [shape, text, preferredSize]);
+
+  const [vertical, horizontal] = textInsets[shape];
+  return <Box ref={areaRef} sx={{ position: 'absolute', inset: `${vertical} ${horizontal}` }}>
+    <Box ref={textRef} dir="auto" sx={{ position: 'absolute', top: '50%', left: 0, width: '100%',
+      transform: 'translateY(-50%) scale(var(--comic-preview-text-scale, 1))',
+      overflowWrap: 'anywhere', whiteSpace: 'pre-line', textAlign: 'center', lineHeight: 1.12, fontSize: preferredSize }}>
+      {text}
+    </Box>
+  </Box>;
+}
 
 function BalloonOverlay({ plan, lines, dialogue, src, panel }: { plan: ComicBalloonPanel; lines: ComicBalloonEditLine[];
   dialogue: ComicStoryboard['panels'][number]['dialogue']; src: string; panel: number }) {
@@ -39,10 +78,8 @@ function BalloonOverlay({ plan, lines, dialogue, src, panel }: { plan: ComicBall
             bgcolor: line ? '#fff' : 'rgba(0,0,0,0.25)', color: line ? '#171717' : '#fff',
             borderRadius: shape === 'cloud' ? '45% 55% 42% 58% / 56% 41% 59% 44%' : shape === 'oval' ? '50%' : 0,
             clipPath: shape === 'burst' ? burst : undefined, boxShadow: line ? undefined : '0 0 0 1px #303030' }}>
-            {line && <Box dir="auto" sx={{ width: shape === 'caption' ? '90%' : '68%', maxHeight: '74%', overflow: 'hidden',
-              overflowWrap: 'anywhere', textAlign: 'center', lineHeight: 1.12, fontSize: `${100 * (line.forceFit ? 14 : 20) / plan.width}cqw` }}>
-              {dialogue[line.line - 1]?.text}
-            </Box>}
+            {line && shape && <BalloonPreviewText shape={shape} text={dialogue[line.line - 1]?.text ?? ''}
+              preferredSize={`${100 * (line.forceFit ? 14 : 20) / plan.width}cqw`} />}
           </Box>
           <Box sx={{ position: 'absolute', left: percentage(x), top: percentage(y), borderRadius: 8, px: 0.5,
             color: '#fff', bgcolor: line?.forceFit ? '#9c4900' : '#282828', fontSize: 10, lineHeight: 1.35 }}>{slot}</Box>
