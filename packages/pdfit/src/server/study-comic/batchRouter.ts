@@ -126,6 +126,10 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
         const start = Date.now();
         const next = await advance(snapshot, pick, deps);
         const changed = before !== JSON.stringify(book);
+        if (!changed) {
+          delay = next;
+          return;
+        }
         const saved = await storage.update(current => {
           if (!current || current.id !== snapshot.id || JSON.stringify(current.books[pick.book]) !== before) throw new BatchConflict();
           current.books[pick.book] = book;
@@ -134,12 +138,11 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
         });
         delay = needs(saved, lane) ? next : 0;
         track(saved);
-        if (changed) {
-          const section = pick.section === undefined ? undefined : book.sections?.[pick.section];
-          console.info('[study-batch]', JSON.stringify({ id: saved.id, lane, book: pick.book + 1, stage: book.stage,
-            scanned: book.done, total: book.total, key: section?.key, job: section?.jobId, state: section?.state,
-            retry: section?.retry, checkMs: Date.now() - start, ageMs: Date.now() - (section?.startedAt ?? book.startedAt!) }));
-        }
+        const section = pick.section === undefined ? undefined : book.sections?.[pick.section];
+        console.info('[study-batch]', JSON.stringify({ id: saved.id, lane, book: pick.book + 1, stage: book.stage,
+          scanned: book.done, total: book.total, key: section?.key, job: section?.jobId, state: section?.state,
+          detail: section?.detail ?? book.detail, retry: section?.retry, checkMs: Date.now() - start,
+          ageMs: Date.now() - (section?.startedAt ?? book.startedAt ?? start) }));
         if (lane === 'prepare' && !hasComic && needs(saved, 'comic')) wake('comic');
       },
     });

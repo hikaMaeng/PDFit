@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { it } from 'node:test';
+import { OcrScanError } from '../dist/server/ocr/ocrScan.js';
+import { createOcrService, pageOcrCacheName } from '../dist/server/ocr/ocrService.js';
 import { createBatchPrepare } from '../dist/server/study-comic/batchPrepare.js';
 
 const book = { folder: 'Books', filename: 'Test.pdf' };
@@ -217,4 +222,92 @@ it('rechecks saved user changes before initialization and honors a deletion that
   during.metadata.initializeBookOutline = async () => { during.state.stored = []; return false; };
   assert.deepEqual(await during.prepare(book, 'outline'), { state: 'failed', detail: 'outline-deleted' });
   assert.deepEqual(during.state.stored, []);
+});
+
+it('uses 32-page chunks and checks the same PDF revision in the save lock', async () => {
+  const { state, prepare, saves, ocr, metadata } = fixture();
+  state.total = 70;
+  state.pages = Array.from({ length: 70 }, (_, i) => i);
+  state.outline = { status: 'failed', reason: 'empty' };
+  state.text.set(1, 'Chapter 1 First chapter');
+  state.text.set(62, 'Chapter 2 Second chapter');
+  let saveLocked = false;
+  const requests = [];
+  const revision = 'source-1';
+  const initialize = metadata.initializeBookOutline;
+  metadata.initializeBookOutline = async (...args) => {
+    assert.equal(saveLocked, true);
+    return initialize(...args);
+  };
+  ocr.withPageEdit = async fn => { saveLocked = true; try { return await fn(); } finally { saveLocked = false; } };
+  ocr.getCachedPage = () => assert.fail('The single-page reader should not be used');
+  ocr.getCachedPages = async (_folder, _filename, indices, expected) => {
+    assert.equal(expected, requests.length ? revision : undefined);
+    if (requests.length && !indices.length) assert.equal(saveLocked, true);
+    requests.push(indices);
+    return { sourceRevision: revision, pages: indices.map(page => ({ text: state.text.get(page) ?? '' })) };
+  };
+  assert.deepEqual(await prepare(book, 'outline'), { state: 'done', done: 2, total: 2 });
+  assert.deepEqual(requests.map(indices => indices.length), [0, 32, 32, 6, 0]);
+  assert.deepEqual(requests.flat(), state.pages);
+  assert.deepEqual(saves[0].map(({ page }) => page), [2, 63]);
+});
+
+it('does not initialize an outline if the PDF changes between chunks or before the final save', async () => {
+  for (const changedAt of ['chunk', 'save']) {
+    const { state, prepare, saves, ocr } = fixture();
+    state.total = 40;
+    state.pages = Array.from({ length: 40 }, (_, i) => i);
+    state.outline = { status: 'failed', reason: 'empty' };
+    ocr.getCachedPages = async (_folder, _filename, indices, expected) => {
+      if (expected && (changedAt === 'chunk' ? indices[0] === 32 : !indices.length)) throw new OcrScanError('source-changed', 'Changed PDF');
+      return { sourceRevision: 'initial', pages: indices.map(index => ({ text: index === 1 ? 'Chapter 1 First chapter' : '' })) };
+    };
+    assert.deepEqual(await prepare(book, 'outline'), { state: 'failed', detail: 'outline-source-changed' });
+    assert.deepEqual(saves, []);
+  }
+});
+
+it('reads cache and index results under one source check pair and rejects stale or changed chunks without writes', async () => {
+  const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfit-cached-pages-'));
+  const cache = path.join(cacheRoot, pageOcrCacheName(book.folder, book.filename, 'v2-1-10', 0));
+  try {
+    await fs.writeFile(cache, JSON.stringify({ text: 'Edited', source: 'vision', pageIndex: 0, pageCount: 4, edited: true, metadataStamp: '1-10' }));
+    let stamp = '1-10';
+    let resolutions = 0;
+    let checks = 0;
+    let replaceDuringRead = false;
+    const indexReads = [];
+    const service = createOcrService({ cacheRoot,
+      resolveSourcePath: async () => { resolutions++; return '/local/test.pdf'; },
+      sourceStamps: async () => { checks++; return { stamp, cacheStamp: stamp }; },
+      submit: () => assert.fail('Cached reads cannot start OCR'),
+      pageSearchIndex: {
+        listBooks: async () => [book],
+        save: () => assert.fail('Cached reads cannot write a page'),
+        readPage: async (_folder, _filename, source, index) => {
+          indexReads.push([source, index]);
+          if (replaceDuringRead) stamp = '2-10';
+          return [null, 'Indexed', '', null][index];
+        },
+      },
+    });
+    const { sourceRevision, pages } = await service.getCachedPages(book.folder, book.filename, [0, 1, 2, 3]);
+    assert.deepEqual([resolutions, checks], [1, 2]);
+    assert.deepEqual(indexReads, [['1-10', 1], ['1-10', 2], ['1-10', 3]]);
+    assert.deepEqual(pages.map(page => page && [page.text, page.source, page.edited, page.cached]),
+      [['Edited', 'vision', true, true], ['Indexed', 'ocr-search-index', undefined, true], ['', 'ocr-search-index', undefined, true], null]);
+    const oldSingle = await service.getCachedPage(book.folder, book.filename, 0);
+    assert.equal(oldSingle.revision, pages[0].revision);
+    await assert.rejects(service.getCachedPages(book.folder, book.filename, Array(33).fill(0)), RangeError);
+    replaceDuringRead = true;
+    await assert.rejects(service.getCachedPages(book.folder, book.filename, [1], sourceRevision), { reason: 'source-changed', status: 409 });
+    replaceDuringRead = false;
+    const atChange = indexReads.length;
+    await assert.rejects(service.getCachedPages(book.folder, book.filename, [1], sourceRevision), { reason: 'source-changed', status: 409 });
+    assert.equal(indexReads.length, atChange);
+  } finally {
+    await fs.unlink(cache).catch(() => undefined);
+    await fs.rmdir(cacheRoot);
+  }
 });

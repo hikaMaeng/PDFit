@@ -1,6 +1,7 @@
 import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
 import { comicSection, COMIC_PRODUCTION_STAGES, COMIC_LLM_STAGES, STUDY_ID,
   type ComicBook, type ComicJob } from '../../common/protocol/study-comic/index.js';
+import { isStudyBatchSupplement, type StudyBatchSectionPriority } from '../../common/protocol/study-comic/batch.js';
 import { EDUCATION_LANGUAGES } from '../../common/protocol/study-comic/education.js';
 import type { MetadataStore } from '../../shared/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
@@ -50,8 +51,21 @@ export function createBatchComics(options: StudyComicOptions, source: ReturnType
     if (!Number.isSafeInteger(count) || count < 1) throw new ComicFailure('outline');
     const frequencies = new Map<string, number>();
     for (const { key } of entries) frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
-    return entries.flatMap(({ key, title }, index) =>
-      validKey(key) && frequencies.get(key) === 1 && comicSection(entries, index, count) ? [{ key, title }] : []);
+    const eligible = entries.map(({ key }, index) =>
+      validKey(key) && frequencies.get(key) === 1 && comicSection(entries, index, count) !== null);
+    const supplemental = entries.map(({ title }) => isStudyBatchSupplement(title));
+    return entries.flatMap(({ key, title, depth }, index) => {
+      if (!eligible[index]) return [];
+      let priority: StudyBatchSectionPriority = 'body';
+      if (supplemental[index]) priority = 'supplement';
+      else for (let child = index + 1; child < entries.length && entries[child].depth > depth; child++) {
+        if (eligible[child] && !supplemental[child]) {
+          priority = 'overview';
+          break;
+        }
+      }
+      return [{ key, title, priority }];
+    });
   }
 
   async function recoverSource(book: ComicBook, error: ComicSourceOcrFailure) {

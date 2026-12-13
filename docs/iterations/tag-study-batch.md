@@ -6,7 +6,7 @@ PDFit Free 설치 소유자가 태그 화면에서 **만화 제작 대기열**�
 
 1. 스캔은 한 번에 한 권씩 진행한다. 원본과 일치하는 OCR과 빈 쪽을 세고 처음 빠진 쪽에서 시작한다. 비전 작업이 밀릴 때는 몇 쪽 앞의 PDF 본문도 한 쪽씩 확인한다.
 2. 전 쪽이 준비되면 기존 목차를 확인한다. 목차가 없으면 PDF의 쪽 연결을 먼저 확인하고 여의치 않으면 저장된 OCR에서 제목을 찾는다. 사용자가 삭제한 목차는 되살리지 않는다.
-3. 목차에서 쪽을 찾을 수 있는 항목을 순서대로 한 건씩 제작한다. 앞 책을 스캔하는 동안 이미 스캔을 마친 다른 책의 만화도 제작한다. 기존 발행본을 건너뛰고 작업이 남아 있으면 같은 작업을 조회한다. 최종 페이지를 PDFit에 저장한 뒤에만 그 항목을 완료로 표시한다.
+3. 만화는 한 번에 한 편씩 만든다. 이미 접수한 작업을 먼저 확인하고 준비된 책마다 본문 한 편을 우선 배정한다. 이후 책을 번갈아 가며 제작한다. 각 책에서는 하위 절을 상위 장보다 먼저 다루고 저자 소개와 색인은 뒤로 미룬다. 기존 발행본은 건너뛴다. 최종 페이지를 PDFit에 저장한 뒤에만 완료로 표시한다.
 
 대기열은 계정 DB에 저장한다. 서버가 다시 뜨면 소유자 대기열을 읽고 중단된 단계부터 확인한다. **일시정지**는 다음 접수를 멈추며 진행 중인 스캔과 만화는 계속된다. 계정 저장소의 여유 공간이 8GiB 미만이면 대기열을 일시정지한다. 별도 호스트의 ComicAI 디스크는 해당 호스트에서 확인한다.
 
@@ -22,6 +22,14 @@ node /app/dist/server/study-batch.js start TAG ko SET_ID EXPECTED_COUNT
 node /app/dist/server/study-batch.js pause BATCH_ID
 node /app/dist/server/study-batch.js resume BATCH_ID
 node /app/dist/server/study-batch.js retry BATCH_ID
+node /app/dist/server/study-batch.js rebuild-outline BATCH_ID BOOK_NUMBER
+node /app/dist/server/study-batch.js rebuild-outline BATCH_ID BOOK_NUMBER PREVIEW_HASH
 ```
+
+### 잘못 연결된 목차 고치기
+
+1. `rebuild-outline`에 대기열 ID와 책 순번을 넣는다. 첫 책은 1번이다. 생성기는 인쇄 목차를 본문 제목과 대조한다. 같은 쪽 차이가 여러 번 확인되면 가까운 쪽의 인쇄 번호도 근거로 쓴다.
+2. 출력한 제목과 쪽 번호를 확인하고 대기열을 일시정지한다. 이 대기열에서 새로 만든 자동 목차 중 모든 쪽의 OCR 검색 본문이 있고 만화 제작을 시작하지 않은 책만 고칠 수 있다.
+3. 미리보기의 `hash`를 마지막 인자로 넣어 다시 실행한다. 수동 편집이나 원본 변경으로 결과가 달라지면 저장하지 않는다. 저장 후 대기열을 재개하면 새 목차로 제작 순서를 다시 정한다.
 
 서버 로그의 `[study-batch]`에서 책 순번, 단계, 처리한 쪽 수, 작업 ID, 재시도 여부와 경과 시간을 확인한다. 접수 후 태그가 바뀌어도 작업 목록은 바뀌지 않는다.

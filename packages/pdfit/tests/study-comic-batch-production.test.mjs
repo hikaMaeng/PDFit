@@ -84,9 +84,28 @@ test('batch plan uses saved PDF destinations and excludes unavailable and duplic
     { key: '2', page: 6, depth: 0, title: 'Before an unresolved destination' },
     { key: '3', page: null, depth: 0, title: 'Unresolved destination' },
   ];
-  assert.deepEqual(await service.plan(book), [{ key: '0', title: 'Cups' }, { key: '0.1', title: 'Subsection' }]);
+  assert.deepEqual(await service.plan(book), [
+    { key: '0', title: 'Cups', priority: 'overview' },
+    { key: '0.1', title: 'Subsection', priority: 'body' },
+  ]);
   assert.deepEqual(await service.run({ ...book, key: '1' }, input), { state: 'failed', detail: 'outline' });
   await assert.rejects(() => service.plan({ ...book, filename: 'not-a-pdf.txt' }), { code: 'outline' });
+});
+
+test('batch plan keeps every eligible row and ranks exact supplements and actual outline parents', async () => {
+  const { service, state } = fixture();
+  const titles = [
+    { title: '지은이, 옮긴이 소개', depth: 0, page: 1, priority: 'supplement' },
+    { title: '감사의 글', depth: 0, page: 2, priority: 'supplement' },
+    { title: '트랜스포머 기초', depth: 0, page: 3, priority: 'overview' },
+    { title: '토크나이저', depth: 1, page: 4, priority: 'body' },
+    { title: 'Introduction to Transformers', depth: 1, page: 4, priority: 'body' },
+    { title: '이 책에 대하여', depth: 0, page: 6, priority: 'supplement' },
+    { title: 'Introduction', depth: 0, page: 7, priority: 'supplement' },
+    { title: '찾아보기', depth: 0, page: 8, priority: 'supplement' },
+  ];
+  state.entries = titles.map(({ title, depth, page }, index) => ({ key: String(index), title, depth, page }));
+  assert.deepEqual(await service.plan(book), titles.map(({ title, priority }, index) => ({ key: String(index), title, priority })));
 });
 
 test('batch uses formal source preparation and follows an existing job through temporary connection loss', async () => {

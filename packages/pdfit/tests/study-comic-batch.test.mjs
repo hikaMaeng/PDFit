@@ -107,6 +107,44 @@ test('a fully scanned later book can start while only the first scanner runs, wi
   assert.equal(selectNext({batch,lane:'comic'}).book,1);
 });
 
+test('saved batches rank the first useful chapter content per book without changing order or dropping supplements', async () => {
+  const batch = await start();
+  batch.books = Array.from({ length: 9 }, (_, index) => ({ folder: 'AI', filename: `${index + 1}.pdf`, stage: 'ocr' }));
+  const legacy = (key, title) => ({ key, title, state: 'pending' });
+  const transformers = [legacy('1', '지은이, 옮긴이 소개'), legacy('2', '옮긴이의 말'), legacy('3', '이 책에 대하여'),
+    legacy('4', '감사의 말'), legacy('5.1', '트랜스포머 기초'), legacy('5.1.1', '토크나이저'), legacy('5.1.2', '토큰 임베딩')];
+  const supervised = [legacy('0', '옮긴이 머리말'), legacy('1', '베타리더 후기'), legacy('2', '시작하며'), legacy('3', '감사의 글'),
+    legacy('4', 'CHAPTER 01 서론'), legacy('5', '1.1 지도 학습'), legacy('6', '1.2 Introduction to Transformers')];
+  Object.assign(batch.books[1], { stage: 'comic', sections: transformers });
+  Object.assign(batch.books[8], { stage: 'comic', sections: supervised });
+  const select = () => {
+    const pick = selectNext({ batch, lane: 'comic' });
+    return pick && [pick.book, pick.section];
+  };
+  Object.assign(transformers[0], { state: 'waiting', jobId: 'existing-introduction', checkAfter: Date.now() + 60000 });
+  const before = JSON.stringify(batch);
+  assert.deepEqual(select(), [1, 0]);
+  assert.equal(JSON.stringify(batch), before);
+  const complete = (book, index, finishedAt) => Object.assign(book[index], { state: 'done', finishedAt });
+  complete(transformers, 0, 1);
+  assert.deepEqual(select(), [1, 5]);
+  complete(transformers, 5, 2);
+  assert.deepEqual(select(), [8, 5]);
+  complete(supervised, 5, 3);
+  assert.deepEqual(select(), [1, 6]);
+  complete(transformers, 6, 4);
+  assert.deepEqual(select(), [8, 6]);
+  complete(supervised, 6, 5);
+  assert.deepEqual(select(), [1, 4]);
+  complete(transformers, 4, 6);
+  assert.deepEqual(select(), [8, 4]);
+  complete(supervised, 4, 7);
+  assert.deepEqual(select(), [8, 0]);
+  assert.equal(transformers.length + supervised.length, 14);
+  assert.equal(supervised[0].state, 'pending');
+  assert.equal(transformers[0].jobId, 'existing-introduction');
+});
+
 test('one scheduler clock rechecks pending jobs without running another hourly plan and releases the account',async()=>{
   const scheduler=new TaskScheduler({concurrency:1,initialDelayMs:3600000,intervalMs:3600000});
   const scoped=scheduler.forAccount('sample');

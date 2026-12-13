@@ -3,10 +3,12 @@ import { parseBookOutlineEntries, type BookOutlineEntry } from '../../common/pro
 import type { MetadataStore } from '../../shared/index.js';
 import { buildOutlineFromSavedOcr } from '../book-bot/outlineOcr.js';
 import type { BookBotPage, BookBotStore } from '../book-bot/types.js';
-import type { OcrService } from '../ocr/ocrService.js';
+import type { OcrService, PageOcrResult } from '../ocr/ocrService.js';
+import { OcrScanError } from '../ocr/ocrScan.js';
 
 type Book = { folder: string; filename: string };
 type Preparation = { state: 'waiting' | 'done' | 'failed'; done?: number; total?: number; detail?: string };
+type ReadCachedPages = (pageIndices: number[]) => Promise<Array<PageOcrResult | null>>;
 
 const TEXT_LAYER_LOOKAHEAD = 7;
 const TEXT_LAYER_ATTEMPT_LIMIT = 32;
@@ -18,7 +20,7 @@ function validOutline(value: unknown, pageCount: number): BookOutlineEntry[] | n
     title.trim() && !title.includes('\0') && (page === null || page <= pageCount)) ? entries : null;
 }
 
-async function outlineFromOcr(ocr: OcrService, book: Book, total: number): Promise<BookOutlineEntry[]> {
+async function outlineFromOcr(ocr: OcrService, book: Book, total: number, readCachedPages: ReadCachedPages): Promise<BookOutlineEntry[]> {
   const { folder, filename } = book;
   const { pages } = await ocr.listScanPages(folder, filename);
   if (!pages.length) return [];
@@ -28,13 +30,19 @@ async function outlineFromOcr(ocr: OcrService, book: Book, total: number): Promi
     async pages(_book, ranges) {
       const results: BookBotPage[] = [];
       for (const { first, last } of ranges) {
+        const pending: number[] = [];
         for (let page = first; page <= (last ?? total); page++) {
-          if (!saved.has(page - 1)) continue;
-          if (!cache.has(page)) {
-            const result = await ocr.getCachedPage(folder, filename, page - 1);
-            const text = result?.text.trim();
+          if (saved.has(page - 1) && !cache.has(page)) pending.push(page);
+        }
+        for (let offset = 0; offset < pending.length; offset += 32) {
+          const chunk = pending.slice(offset, offset + 32);
+          const savedPages = await readCachedPages(chunk.map(page => page - 1));
+          for (const [index, page] of chunk.entries()) {
+            const text = savedPages[index]?.text.trim();
             cache.set(page, text ? { page, text } : null);
           }
+        }
+        for (let page = first; page <= (last ?? total); page++) {
           const result = cache.get(page);
           if (result) results.push(result);
         }
@@ -155,6 +163,8 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
     if (!metadata.getBookOutline) return { state: 'failed', detail: 'outline-storage-unavailable' };
     const existing = await metadata.getBookOutline(folder, filename);
     if (existing?.length === 0) return { state: 'failed', detail: 'outline-deleted' };
+    const readMany = ocr.getCachedPages?.bind(ocr, folder, filename);
+    const sourceRevision = existing === null && readMany ? (await readMany([])).sourceRevision : undefined;
     const total = await ocr.pdfPageCount(folder, filename);
     if (!Number.isSafeInteger(total) || total < 1) return { state: 'failed', detail: 'outline-invalid-page-count' };
     const stored = (value: BookOutlineEntry[] | null): Preparation => {
@@ -165,22 +175,39 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
     if (existing !== null) return stored(existing);
     if (!metadata.initializeBookOutline) return { state: 'failed', detail: 'outline-initialization-unavailable' };
 
-    const result = await ocr.readPdfOutline?.(folder, filename).catch(() => ({ status: 'failed', reason: 'error' } as const));
+    const result = await ocr.readPdfOutline?.(folder, filename).catch((error: unknown) => {
+      if (error instanceof OcrScanError && error.reason === 'source-changed') throw error;
+      return { status: 'failed', reason: 'error' } as const;
+    });
     const fromPdf = result?.status === 'ok' && !result.interrupted ? validOutline(result.entries, total) : null;
-    const candidate = fromPdf ?? validOutline(await outlineFromOcr(ocr, book, total), total);
+    const readCachedPages: ReadCachedPages = async indices => {
+      if (readMany) return (await readMany(indices, sourceRevision)).pages;
+      const pages = [];
+      for (const index of indices) pages.push(await ocr.getCachedPage(folder, filename, index));
+      return pages;
+    };
+    const candidate = fromPdf ?? validOutline(await outlineFromOcr(ocr, book, total, readCachedPages), total);
     if (!candidate) return { state: 'failed', detail: result?.status === 'failed' && result.reason === 'error'
       ? 'outline-read-failed' : result?.status === 'ok' && result.interrupted ? 'outline-interrupted' : 'outline-no-linked-entries' };
 
-    const latest = await metadata.getBookOutline(folder, filename);
-    if (latest !== null) return stored(latest);
-    const initialized = await metadata.initializeBookOutline(folder, filename, candidate);
-    return stored(initialized ? candidate : await metadata.getBookOutline(folder, filename));
+    const save = async (): Promise<Preparation> => {
+      const latest = await metadata.getBookOutline!(folder, filename);
+      if (latest !== null) return stored(latest);
+      if (readMany) await readMany([], sourceRevision);
+      const initialized = await metadata.initializeBookOutline!(folder, filename, candidate);
+      return stored(initialized ? candidate : await metadata.getBookOutline!(folder, filename));
+    };
+    // Coordinate the final revision check and save with PDFit's page-edit commit.
+    return ocr.withPageEdit ? ocr.withPageEdit(save) : save();
   }
 
   return async (book: Book, stage: 'ocr' | 'outline'): Promise<Preparation> => {
     try {
       return await (stage === 'ocr' ? prepareOcr(book) : prepareOutline(book));
-    } catch {
+    } catch (error) {
+      if (stage === 'outline' && error instanceof OcrScanError && error.reason === 'source-changed') {
+        return { state: 'failed', detail: 'outline-source-changed' };
+      }
       return { state: 'failed', detail: `${stage}-source-unavailable` };
     }
   };

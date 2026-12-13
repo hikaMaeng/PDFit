@@ -1,35 +1,88 @@
-import type { StudyBatch } from '../../common/protocol/study-comic/batch.js';
+import { isStudyBatchSupplement, type StudyBatch, type StudyBatchSection } from '../../common/protocol/study-comic/batch.js';
 import { defineTask } from '../tasks/taskProtocol.js';
 
 export type Lane = 'prepare' | 'comic';
 export type Input = { lane: Lane; batch: StudyBatch | null };
 export type Selection = { id: string; book: number; section?: number; inspect?: boolean } | null;
 
-// Keep the next OCR independent of long scene checks. Inside each lane preserve the snapshot order.
+function headingNumber(title: string) {
+  const heading = title.normalize('NFKC').trim();
+  const chapter = /^(?:chapter\s+(\d+)|(?:제\s*)?(\d+)\s*장)(?=$|[\s.:：])/iu.exec(heading);
+  const number = chapter?.[1] ?? chapter?.[2] ?? /^(\d+(?:\.\d+)*)(?:[.)])?(?=$|\s)/u.exec(heading)?.[1];
+  return number?.split('.').map(part => part.replace(/^0+(?=\d)/, '')).join('.');
+}
+
+function sectionRanks(sections: StudyBatchSection[]) {
+  const supplemental = sections.map(item => item.priority === 'supplement' ||
+    (item.priority === undefined && isStudyBatchSupplement(item.title)));
+  // Existing batches did not store outline depth. Dotted keys and numbered headings
+  // supply parent relationships without moving or replacing any saved row.
+  const parents = new Set<string>();
+  const parentHeadings = new Set<string>();
+  const headings = sections.map(item => headingNumber(item.title));
+  const addAncestors = (value: string | undefined, target: Set<string>) => {
+    if (value === undefined) return;
+    for (let at = value.lastIndexOf('.'); at > 0; at = value.lastIndexOf('.', at - 1)) target.add(value.slice(0, at));
+  };
+  for (const [index, item] of sections.entries()) {
+    if (supplemental[index]) continue;
+    addAncestors(item.key, parents);
+    addAncestors(headings[index], parentHeadings);
+  }
+  return sections.map((item, index) => {
+    if (supplemental[index]) return 2;
+    if (item.priority === 'body') return 0;
+    const heading = headings[index];
+    return item.priority === 'overview' || parents.has(item.key) || (heading !== undefined && parentHeadings.has(heading)) ? 1 : 0;
+  });
+}
+
+function selectComic(batch: StudyBatch): Selection {
+  const { id, books } = batch;
+  const ready = books.flatMap((book, index) => book.stage === 'comic' && book.sections?.length
+    ? [{ book: index, sections: book.sections }] : []);
+  for (const entry of ready) {
+    const section = entry.sections.findIndex(item => item.state === 'waiting' && item.jobId);
+    if (section >= 0) return { id, book: entry.book, section };
+  }
+  for (const entry of ready) {
+    const section = entry.sections.findIndex(item => item.state === 'waiting');
+    if (section >= 0) return { id, book: entry.book, section };
+  }
+
+  const candidates = ready.flatMap(({ book, sections }) => {
+    const ranks = sectionRanks(sections);
+    let section = -1;
+    for (const [index, item] of sections.entries()) {
+      if (item.state === 'pending' && (section === -1 || ranks[index]! < ranks[section]!)) section = index;
+    }
+    if (section === -1) return [];
+    const rank = ranks[section]!;
+    const supplement = rank === 2;
+    const outcomes = sections.filter((item, index) => (ranks[index] === 2) === supplement &&
+      (item.state === 'done' || item.state === 'failed'));
+    return [{ book, section, rank, supplement, first: !outcomes.some(item => item.state === 'done'),
+      lastFinished: outcomes.reduce((latest, item) => Math.max(latest, item.finishedAt ?? 0), 0), outcomes: outcomes.length }];
+  });
+  candidates.sort((a, b) => Number(a.supplement) - Number(b.supplement) || Number(b.first) - Number(a.first) ||
+    a.lastFinished - b.lastFinished || a.outcomes - b.outcomes || a.rank - b.rank || a.book - b.book);
+  const next = candidates[0];
+  return next ? { id, book: next.book, section: next.section } : null;
+}
+
+// Keep preparation independent while the current comic is still being checked.
 export function selectNext({ lane, batch }: Input): Selection {
   if (!batch || batch.status !== 'running') return null;
-  // A previously incomplete earlier book can become ready while a later comic is running.
-  if (lane === 'comic') {
-    for (const [index, book] of batch.books.entries()) {
-      const at = book.sections?.findIndex(s => s.state === 'waiting') ?? -1;
-      if (book.stage === 'comic' && at >= 0) return { id: batch.id, book: index, section: at };
-    }
-  } else {
-    const ready = batch.books.findIndex(b => b.stage === 'outline');
-    if (ready >= 0) return { id: batch.id, book: ready };
-  }
+  if (lane === 'comic') return selectComic(batch);
+  const ready = batch.books.findIndex(b => b.stage === 'outline');
+  if (ready >= 0) return { id: batch.id, book: ready };
   for (const [index, book] of batch.books.entries()) {
-    if (lane === 'prepare') {
-      if (book.stage !== 'ocr') continue;
-      if ((book.checkAfter ?? 0) > Date.now()) {
-        const next = batch.books.findIndex(b => b.stage === 'ocr' && !b.checked && !b.startedAt);
-        if (next >= 0) return { id: batch.id, book: next, inspect: true };
-      }
-      return { id: batch.id, book: index };
-    } else if (book.stage === 'comic') {
-      const section = book.sections?.findIndex(s => s.state === 'pending' || s.state === 'waiting') ?? -1;
-      if (section !== -1) return { id: batch.id, book: index, section };
+    if (book.stage !== 'ocr') continue;
+    if ((book.checkAfter ?? 0) > Date.now()) {
+      const next = batch.books.findIndex(b => b.stage === 'ocr' && !b.checked && !b.startedAt);
+      if (next >= 0) return { id: batch.id, book: next, inspect: true };
     }
+    return { id: batch.id, book: index };
   }
   return null;
 }

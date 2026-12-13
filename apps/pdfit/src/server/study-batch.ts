@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { Pool } from 'pg';
-import { PostgresMetadataStore, createStudyEducationStore, submitStudyBatch } from '@pdfit/pdfit/server/postgres';
+import { PostgresMetadataStore, createStudyEducationStore, submitStudyBatch, rebuildBatchOutline } from '@pdfit/pdfit/server/postgres';
 import { createAccountScopeRegistry } from './accounts/index.js';
 import { ACCOUNT_DATABASE, AUTH_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './runtime/config.js';
 
@@ -8,7 +8,7 @@ import { ACCOUNT_DATABASE, AUTH_ROLE, accountRuntimeConfig, readRuntimeSecrets }
 async function main() {
   const [action, target, language, setId, count] = process.argv.slice(2);
   if (!target || (action === 'start' ? !language || !setId || !/^[1-9]\d*$/.test(count ?? '') :
-    !['plan', 'pause', 'resume', 'retry'].includes(action))) {
+    !['plan', 'pause', 'resume', 'retry', 'rebuild-outline'].includes(action))) {
     throw new Error('Usage: study-batch plan TAG | start TAG LANGUAGE SET_ID EXPECTED_COUNT | pause|resume|retry BATCH_ID');
   }
   const config = accountRuntimeConfig();
@@ -25,6 +25,11 @@ async function main() {
     );
     if (owner.rows.length !== 1) throw new Error('Owner unavailable');
     const scope = await registry.get(owner.rows[0].account_id);
+    if (action === 'rebuild-outline') {
+      const [, batchId, number, confirmation] = process.argv.slice(2);
+      console.log(JSON.stringify(await rebuildBatchOutline(scope.pool, batchId, Number(number), confirmation)));
+      return;
+    }
     const metadata = new PostgresMetadataStore(scope.pool, path.join(scope.assetsRoot, 'bookmarks'));
     const sets = await createStudyEducationStore(scope.pool).library.list();
     const books = action === 'start' || action === 'plan' ?

@@ -137,15 +137,29 @@ export async function advance(batch: StudyBatch, pick: Picked, deps: Dependencie
   }
   book.detail = result.detail;
   if (result.state === 'waiting') {
+    // After the one-time survey the shared scheduler owns this delay. Rewriting an unchanged
+    // batch every 20 seconds would also rewrite the outline and all recorded job IDs.
+    if (!batch.books.some(other => !other.checked && !other.startedAt)) return 20_000;
     book.checkAfter = Date.now() + 20_000;
-    return batch.books.some(other => !other.checked && !other.startedAt) ? 1000 : 20_000;
+    return 1000;
   }
   if (result.state === 'done') {
     if (stage === 'ocr') {
       book.stage = 'outline';
       book.scannedAt = Date.now();
     } else {
-      const entries = await deps.comics.plan({ folder, filename }).catch(() => []);
+      const entries = await deps.comics.plan({ folder, filename }).catch(() => null);
+      if (!entries) {
+        book.detail = 'outline-plan-unavailable';
+        if (!book.attempts) {
+          book.attempts = 1;
+          book.checkAfter = Date.now() + 60_000;
+          return 60_000;
+        }
+        book.stage = 'failed';
+        book.failedStage = stage;
+        return 1200;
+      }
       if (entries.length) {
         book.stage = 'comic';
         book.sections = entries.map(entry => ({ ...entry, state: 'pending' }));

@@ -1,6 +1,6 @@
 import { BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
-import { outlineTextEntries, parseOutlineText } from '../../common/outlines/bookstoreOutline.js';
+import { outlineTextEntries, parseOutlineText, type OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 import type { BookBotStore } from './types.js';
 
 const compact = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -8,14 +8,102 @@ const HEADING_NUMBER = /^(?:chapter\s+)?(\d{1,3}(?:\.\d{1,3})*)(?:[.:]\s*|\s+|$)
 const CONTENTS_TITLE = /^(?:목\s*차|차\s*례|(?:table of )?contents)$/i;
 const CONTENTS_LEADER = /[.·…]{2,}\s*\d{1,5}$/u;
 const CHAPTER_HEADING = /^(?:chapter\s+(\d{1,3})\b|제?\s*(\d{1,3})\s*장(?=\s|[.:]|$))\s*[.:]?\s*(.*)$/i;
-const SECTION_HEADING = /^(\d{1,3}(?:\.\d{1,3})+)\.?\s+(.+)$/;
+const SECTION_HEADING = /^([1-9]\d{0,2}(?:\.\d{1,3})+)(?:[.\s]*_\s*|\.?\s+)(.+)$/;
+const VERSION_ONLY = /^v?\d+(?:\.\d+){2,}(?:[-+][\w.-]+)?(?:\s*(?:\([^)]{1,30}\)|latest|stable|current|beta|alpha))?$/i;
+const PRINTED_SUFFIX = /\s+(?:\|\s*)?(\d{1,5})$/;
+
+function printedRows(lines: string[], title: string): OutlineTextRow[] {
+  const normalized: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    const next = lines[i + 1];
+    if (SECTION_HEADING.test(line) && !PRINTED_SUFFIX.test(line) && next &&
+        !SECTION_HEADING.test(next) && !CHAPTER_HEADING.test(next) && PRINTED_SUFFIX.test(next)) {
+      line += ` ${next}`;
+      i++;
+    }
+    if (!/\p{L}/u.test(line)) continue;
+    // Each numbered contents row is evidence even when decorations break the page-wide suffix heuristic.
+    if (!CONTENTS_LEADER.test(line) && (SECTION_HEADING.test(line) || /\|\s*\d{1,5}$/.test(line))) {
+      line = line.replace(PRINTED_SUFFIX, ' ... $1');
+    }
+    normalized.push(line);
+  }
+  return parseOutlineText(normalized.join('\n'), title).filter(row => row.printed !== null);
+}
+
+function sectionOverview(lines: string[]): boolean {
+  const sections = lines.flatMap(line => {
+    const match = SECTION_HEADING.exec(line);
+    return match && !VERSION_ONLY.test(line) && line.length <= 170 ? [match[1]] : [];
+  });
+  return sections.length >= 3 && sections.length * 2 >= lines.length &&
+    new Set(sections.map(number => number.slice(0, number.lastIndexOf('.')))).size === 1 &&
+    lines.every(line => line.length <= 170);
+}
+
+function printedFooter(lines: string[], bookTitle: string): number | null {
+  const last = lines.at(-1) ?? '';
+  const footer = /^(\d{1,5})$/.exec(last)?.[1]
+    ?? /^(?:part|chapter)\s*\d+.*\s(\d{1,5})$/i.exec(last)?.[1];
+  if (footer) return Number(footer);
+  const titled = /^(\d{1,5})\s*(?:\|\s*)?(.+)$/.exec(last);
+  const label = compact(titled?.[2] ?? '');
+  return titled && label.length >= 6 && bookTitle.startsWith(label) ? Number(titled[1]) : null;
+}
+
+function mapPrintedContents(rows: OutlineTextRow[], pages: Map<number, { lines: string[]; footer: number | null }>) {
+  const entries = outlineTextEntries(rows);
+  const titles = new Set(rows.map(row => compact(row.title)));
+  const headings = new Map<string, Set<number>>();
+  const offsets = new Map<number, number[]>();
+  for (const [page, { lines, footer }] of pages) {
+    if (footer && Math.abs(page - footer) <= 100) {
+      const offset = page - footer;
+      const anchors = offsets.get(offset) ?? [];
+      anchors.push(page);
+      offsets.set(offset, anchors);
+    }
+    for (let i = 0; i < lines.length; i++) {
+      const first = compact(lines[i]);
+      for (const key of [first, first + compact(lines[i + 1] ?? '')]) {
+        if (!titles.has(key)) continue;
+        const hits = headings.get(key) ?? new Set<number>();
+        hits.add(page);
+        headings.set(key, hits);
+      }
+    }
+  }
+  let previous = 0;
+  let matched = 0;
+  for (const [i, row] of rows.entries()) {
+    const printed = Number(row.printed);
+    const direct = [...(headings.get(compact(row.title)) ?? [])].filter(page => page >= previous);
+    const inferred = Number.isInteger(printed) && printed > 0 ? [...offsets].flatMap(([offset, anchors]) => {
+      const page = printed + offset;
+      const evidence = pages.get(page);
+      if (!evidence || page < previous || (evidence.footer !== null && evidence.footer !== printed) ||
+          anchors.length < 3 || !anchors.some(anchor => Math.abs(anchor - page) <= 8)) return [];
+      return [page];
+    }) : [];
+    const confirmed = inferred.filter(page => direct.includes(page));
+    const choices = confirmed.length ? confirmed : direct.length ? direct : inferred;
+    if (choices.length === 1) {
+      entries[i].page = previous = choices[0];
+      matched++;
+    }
+  }
+  return { entries, matched };
+}
 
 // See docs/book-bot.md#editing-from-chat.
 export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string, total: number, store: BookBotStore) {
   const body: BookOutlineEntry[] = [];
   const seen = new Set<string>();
   const frontMatterLimit = Math.min(32, Math.max(4, Math.ceil(total / 4)));
-  const contents: string[] = [];
+  const contents: OutlineTextRow[] = [];
+  const pagesByNumber = new Map<number, { lines: string[]; footer: number | null }>();
+  const titleKey = compact(title);
   let contentsPage = 0;
   let chapter: string | undefined;
   let scanned = 0;
@@ -26,24 +114,25 @@ export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string,
       const lines = text.normalize('NFKC').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
       const marker = page <= frontMatterLimit ? lines.slice(0, 5).findIndex(line => CONTENTS_TITLE.test(line)) : -1;
       const continuation = contentsPage === page - 1 && contentsPage > 0;
-      if (marker !== -1 || continuation || lines.filter(line => CONTENTS_LEADER.test(line)).length >= 3) {
-        const rows = lines.slice(marker + 1).filter(line => /\p{L}/u.test(line));
-        const parsed = parseOutlineText(rows.join('\n'), title);
-        const printed = parsed.filter(row => row.printed !== null);
-        if (marker !== -1 || (continuation && printed.length >= 2 && printed.length >= parsed.length / 2)) {
-          contents.push(...printed.map(row => `${row.title} ... ${row.printed}`));
+      const leaders = lines.filter(line => CONTENTS_LEADER.test(line)).length;
+      if (marker !== -1 || continuation || leaders >= 3) {
+        const printed = printedRows(lines.slice(marker + 1), title);
+        if (marker !== -1 || (continuation && printed.length >= 2 && printed.length * 2 >= lines.length)) {
+          contents.push(...printed);
           contentsPage = page;
           continue;
         }
-        if (lines.filter(line => CONTENTS_LEADER.test(line)).length >= 3) continue;
+        if (leaders >= 3) continue;
       }
+      if (sectionOverview(lines)) continue;
+      pagesByNumber.set(page, { lines, footer: printedFooter(lines, titleKey) });
       for (const [index, line] of lines.entries()) {
         const heading = CHAPTER_HEADING.exec(line);
         const section = SECTION_HEADING.exec(line);
-        if (!heading && !section || CONTENTS_LEADER.test(line)) continue;
+        if (!heading && !section || CONTENTS_LEADER.test(line) || VERSION_ONLY.test(line)) continue;
         const number = heading ? heading[1] ?? heading[2] : section![1];
         const headingTitle = heading ? heading[3] || lines[index + 1] : section![2];
-        if (!headingTitle || headingTitle.length > 170 || !/\p{L}/u.test(headingTitle) || /[.!?。！？]$/.test(headingTitle) ||
+        if (!headingTitle || headingTitle.length > 170 || !/\p{L}/u.test(headingTitle) || /[.。]$/.test(headingTitle) ||
           CHAPTER_HEADING.test(headingTitle) || SECTION_HEADING.test(headingTitle)) continue;
         const [root, ...levels] = number.split('.');
         if (!heading && chapter !== undefined && root !== chapter) continue;
@@ -58,9 +147,10 @@ export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string,
     }
   }
   if (contents.length >= 2) {
-    const rows = outlineTextEntries(parseOutlineText(contents.join('\n'), title));
-    const matched = await matchSavedOutline(book, rows, total, store);
-    if (matched.matched >= Math.max(2, body.length)) return { entries: matched.entries, scanned, source: 'printed_contents' as const };
+    const rows = parseOutlineText(contents.slice(0, BOOK_OUTLINE_MAX_ENTRIES)
+      .map(row => `${row.title} ... ${row.printed}`).join('\n'), title);
+    const matched = mapPrintedContents(rows, pagesByNumber);
+    if (matched.matched >= Math.max(2, rows.length / 2)) return { entries: matched.entries, scanned, source: 'printed_contents' as const };
   }
   return { entries: body, scanned, source: 'body_headings' as const };
 }

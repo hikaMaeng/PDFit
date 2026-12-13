@@ -69,6 +69,7 @@ import type { Annotation, CreateAnnotationRequest, UpdateAnnotationRequest } fro
 
 export { createStudyComicStore } from '../study-comic/store.js';
 export { submitStudyBatch } from '../study-comic/batchRouter.js';
+export { rebuildBatchOutline } from '../study-comic/batchOutline.js';
 export { createStudyEducationStore } from '../study-comic/educationStore.js';
 
 export class PostgresMetadataStore implements MetadataStore {

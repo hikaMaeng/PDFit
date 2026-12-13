@@ -110,6 +110,10 @@ export interface OcrService {
   enqueueBookmark(bookmark: BookmarkRecord): Promise<boolean>;
   /** Read an existing result for the current file stamp without starting OCR. */
   getCachedPage(folder: string, filename: string, pageIndex: number): Promise<PageOcrResult | null>;
+  /** Read up to 32 cached results in request order. An empty list checks only the source revision. */
+  getCachedPages?(folder: string, filename: string, pageIndices: readonly number[], expectedSourceRevision?: string): Promise<{
+    sourceRevision: string; pages: Array<PageOcrResult | null>;
+  }>;
   loadPageTextLayer(folder: string, filename: string, pageIndex: number,
     lockSource?: <T>(work: () => Promise<T>) => Promise<T>): Promise<PageOcrResult | null>;
   getPageSpeechScript(folder: string, filename: string, pageIndex: number, revision: string): Promise<StoredPageSpeechScript | null>;
@@ -343,13 +347,13 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     return pages;
   }
 
-  async function savedPage(document: OcrDocument, pageIndex: number): Promise<CachedPageOcrRecord | null> {
+  async function savedPage(document: OcrDocument, pageIndex: number, verifyIndexSource = true): Promise<CachedPageOcrRecord | null> {
     const cached = await cachedPage(document, pageIndex);
     if (cached) return cached;
     const { folder, filename, stamp } = document;
     const text = await pageSearchIndex?.readPage?.(folder, filename, stamp, pageIndex);
     if (text == null) return null;
-    await assertCurrent(document);
+    if (verifyIndexSource) await assertCurrent(document);
     return { text, source: 'ocr-search-index', pageIndex, pageCount: null };
   }
 
@@ -387,6 +391,8 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     return { folder, filename, sourcePath, ...await options.sourceStamps(sourcePath) };
   }
 
+  const changedSource = () => Object.assign(new OcrScanError('source-changed', 'The PDF changed during page OCR.'), { status: 409 });
+
   async function assertCurrent(document: OcrDocument): Promise<void> {
     const current = await options.sourceStamps(document.sourcePath).catch((error: unknown) => {
       const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -394,7 +400,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       throw error;
     });
     if (current?.stamp !== document.stamp || current.cacheStamp !== document.cacheStamp) {
-      throw Object.assign(new OcrScanError('source-changed', 'The PDF changed during page OCR.'), { status: 409 });
+      throw changedSource();
     }
   }
 
@@ -584,6 +590,23 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       const document = await resolveDocument(folder, filename);
       const cached = await savedPage(document, pageIndex);
       return cached && pageResult(cached, document.stamp, true, started);
+    },
+    async getCachedPages(folder, filename, pageIndices, expectedSourceRevision) {
+      if (pageIndices.length > 32 || pageIndices.some(index => !Number.isSafeInteger(index) || index < 0)) {
+        throw new RangeError('A cached OCR read accepts up to 32 zero-based page indices.');
+      }
+      const document = await resolveDocument(folder, filename);
+      const sourceRevision = createHash('sha256').update(JSON.stringify([document.sourcePath, document.stamp, document.cacheStamp])).digest('hex');
+      if (expectedSourceRevision !== undefined && sourceRevision !== expectedSourceRevision) throw changedSource();
+      const pages: Array<PageOcrResult | null> = [];
+      for (const pageIndex of pageIndices) {
+        const started = Date.now();
+        // Use the same cache and index fallback, then verify once after all reads.
+        const cached = await savedPage(document, pageIndex, false);
+        pages.push(cached && pageResult(cached, document.stamp, true, started));
+      }
+      await assertCurrent(document);
+      return { sourceRevision, pages };
     },
     async loadPageTextLayer(folder, filename, pageIndex, lockSource) {
       const started = Date.now();
