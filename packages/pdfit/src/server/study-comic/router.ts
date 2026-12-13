@@ -16,6 +16,9 @@ import { createComicAiJobs, parseComicAiTask, projectComicAiJob, projectComicAiT
 import { EDUCATION_LANGUAGES, type ResolveComicAiText } from '../../common/protocol/study-comic/education.js';
 
 export type StudyComicOptions = {
+  enableTagBatch?: boolean;
+  batchDiskReady?: () => Promise<boolean>;
+  onBatchActivity?: (active: boolean) => void;
   store: StudyComicStore;
   education: StudyEducationStore;
   comicAiToken?: string;

@@ -8,6 +8,7 @@ import { outlineMessages } from './outlineMessages.js';
 import { pageEditMessages } from './pageEditMessages.js';
 import { pageTranslationMessages } from './pageTranslationMessages.js';
 import { studyMessages } from './studyMessages.js';
+import { studyBatchMessages } from './studyBatchMessages.js';
 import { pageSpeechMessages } from './pageSpeechMessages.js';
 import { mediaInputMessages } from './mediaInputMessages.js';
 import { translateEnglishUi } from './uiText.js';
@@ -32,6 +33,7 @@ const rows = {
   ...pageTranslationMessages,
   ...pageSpeechMessages,
   ...studyMessages,
+  ...studyBatchMessages,
   ...mediaInputMessages,
   clipPageDeleted: ['Page deleted', '원본 페이지 삭제됨', '原页面已删除', 'Página eliminada', 'पृष्ठ हटा दिया गया', 'الصفحة محذوفة', 'Page supprimée', 'Página excluída'],
   [PopupRsc.VIEWER_POPUP_RESIZE_BUTTON]: ['Resize popup', '팝업 크기 조절', '调整弹窗大小', 'Cambiar tamaño de la ventana', 'पॉपअप का आकार बदलें', 'تغيير حجم النافذة المنبثقة', 'Redimensionner la fenêtre', 'Redimensionar janela', 'Изменить размер окна', 'Ubah saiz tetingkap', 'পপআপের আকার বদলান', 'ポップアップのサイズ変更'],

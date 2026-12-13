@@ -64,6 +64,7 @@ import { createBookstoreLinksService } from '../bookstore-links/service.js';
 
 import { STUDY_COMIC_PATH, STUDY_EDUCATION_PATH } from '../../common/protocol/study-comic/index.js';
 import { createStudyComicRouter, type StudyComicOptions } from '../study-comic/router.js';
+import { createStudyBatchRouter } from '../study-comic/batchRouter.js';
 import { createStudyEducationRouter } from '../study-comic/educationRouter.js';
 import { createComicSource } from '../study-comic/source.js';
 
@@ -353,6 +354,10 @@ export function createPdfitCommonRouterAssembly(options: {
       }) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
       ...(options.studyComic ? [{ path: STUDY_EDUCATION_PATH, router: createStudyEducationRouter(options.studyComic.education, options.studyComic.comicAiToken, options.studyComic.request, options.studyComic.resolveComicAiText) }] : []),
+      ...(tasks && ocr && pageEdits && options.studyComic?.enableTagBatch && options.metadataStore.getBookOutline
+        ? [{ path: STUDY_COMIC_PATH + '/batch', router: createStudyBatchRouter(options.studyComic,
+          createComicSource(ocr, pageEdits, options.metadataStore.getBookOutline.bind(options.metadataStore)),
+          ocr, options.metadataStore, tasks) }] : []),
       ...(ocr && pageEdits && options.studyComic && options.metadataStore.getBookOutline
         ? [{ path: STUDY_COMIC_PATH, router: createStudyComicRouter(options.studyComic,
           createComicSource(ocr, pageEdits, options.metadataStore.getBookOutline.bind(options.metadataStore))) }] : []),

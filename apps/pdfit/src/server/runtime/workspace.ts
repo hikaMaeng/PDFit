@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import path from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, statfs } from 'node:fs/promises';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
@@ -73,6 +73,7 @@ export async function createAccountWorkspace(
     return endpoint && permitted(endpoint.baseUrl) ? endpoint : null;
   }, installationOwner ? undefined : new EmbeddingClient(modelRequest));
   const studyComics = createStudyComicStore(pool);
+  let queuedWork = installationOwner;
   const studyEducation = createStudyEducationStore(pool);
   const token = installationOwner ? process.env.PDFIT_COMICAI_API_TOKEN : undefined;
   const comicText = createComicAiText(settings, modelRequest, settings.queues.llm);
@@ -126,6 +127,12 @@ export async function createAccountWorkspace(
     pageTranslation: { resolveModel: resolveChat, request: modelRequest },
     pageSpeech: { resolveModel: resolveChat, resolveSpeech, request: modelRequest },
     studyComic: {
+      enableTagBatch: installationOwner,
+      async batchDiskReady() {
+        const { bavail, bsize } = await statfs(scope.accountRoot);
+        return bavail * bsize >= 8 * 1024 ** 3;
+      },
+      onBatchActivity: active => { queuedWork = active; },
       store: studyComics, education: studyEducation, comicAiToken: token,
       request: installationOwner ? comicAiRequest(process.env.PDFIT_COMICAI_TOKEN_ORIGIN) : modelRequest,
       resolveComicAiText: comicText.resolve,
@@ -145,5 +152,7 @@ export async function createAccountWorkspace(
     { scheduler, root: path.join(scope.accountRoot, 'drive-thumbnails') },
     metadataStore,
   ));
-  return { router, comicAiModelRouter: comicText.router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache };
+  const hasActiveBatch = () => installationOwner && (queuedWork || scheduler.status().types.some(type =>
+    type.type.startsWith('study-batch-') && (type.running > 0 || type.pending > 0)));
+  return { router, comicAiModelRouter: comicText.router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache, hasActiveBatch };
 }

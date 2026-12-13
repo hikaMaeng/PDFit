@@ -68,6 +68,7 @@ function bookmarkOcrFromRow(row: Record<string, unknown>): BookmarkOcr | null {
 import type { Annotation, CreateAnnotationRequest, UpdateAnnotationRequest } from '../../common/protocol/annotations/index.js';
 
 export { createStudyComicStore } from '../study-comic/store.js';
+export { submitStudyBatch } from '../study-comic/batchRouter.js';
 export { createStudyEducationStore } from '../study-comic/educationStore.js';
 
 export class PostgresMetadataStore implements MetadataStore {

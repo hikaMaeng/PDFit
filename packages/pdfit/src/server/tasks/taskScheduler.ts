@@ -33,6 +33,8 @@ export interface PeriodicTaskDefinition<Payload = unknown, Result = unknown> {
   onSettled?(task: TaskEnvelope<Payload>, outcome: TaskOutcome<Result>): void | Promise<void>;
   /** Runs after a shared slot is released, including when another task type finishes. */
   onCapacity?(): void;
+  /** Follow-up check for an in-flight external job. Uses the shared planning clock. */
+  continuation?(): { task: PlannedTask<Payload>; afterMs: number } | undefined;
 }
 
 export interface TaskSchedulerOptions {
@@ -122,7 +124,7 @@ export class TaskScheduler {
   // Slots reserved by tasks whose prepare() is still running. Bound: runner size.
   private preparing = 0;
   private firstTimer: ReturnType<typeof setTimeout> | undefined;
-  private intervalTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly followUps = new Map<string, { at: number; task: PlannedTask }>();
   private started = false;
   private planning: Promise<void> | null = null;
   private planCount = 0;
@@ -152,16 +154,30 @@ export class TaskScheduler {
     this.started = true;
     const initialDelayMs = Math.max(0, this.options.initialDelayMs ?? 0);
     this.nextPlanAt = this.now() + initialDelayMs;
+    this.armClock();
+  }
+
+  private armClock(): void {
+    if (!this.started || this.nextPlanAt === null) return;
+    if (this.firstTimer) clearTimeout(this.firstTimer);
+    let due = this.nextPlanAt;
+    for (const pending of this.followUps.values()) due = Math.min(due, pending.at);
     this.firstTimer = setTimeout(() => {
       this.firstTimer = undefined;
-      this.nextPlanAt = this.now() + this.options.intervalMs;
-      void this.planNow();
-      this.intervalTimer = setInterval(() => {
-        this.nextPlanAt = this.now() + this.options.intervalMs;
+      const now = this.now();
+      if (this.nextPlanAt !== null && now >= this.nextPlanAt) {
+        this.nextPlanAt = now + this.options.intervalMs;
         void this.planNow();
-      }, this.options.intervalMs);
-      this.intervalTimer.unref?.();
-    }, initialDelayMs);
+      }
+      for (const [type, pending] of this.followUps) {
+        if (pending.at > now) continue;
+        this.followUps.delete(type);
+        if (this.submit(type, pending.task) === 'full') {
+          this.followUps.set(type, { ...pending, at: now + 5000 });
+        }
+      }
+      this.armClock();
+    }, Math.max(0, due - this.now()));
     this.firstTimer.unref?.();
   }
 
@@ -169,9 +185,8 @@ export class TaskScheduler {
   async stop(): Promise<void> {
     this.started = false;
     if (this.firstTimer) clearTimeout(this.firstTimer);
-    if (this.intervalTimer) clearInterval(this.intervalTimer);
+    this.followUps.clear();
     this.firstTimer = undefined;
-    this.intervalTimer = undefined;
     this.nextPlanAt = null;
     this.queue.clear();
     if (this.ownsRunner) await this.runner.close();
@@ -226,6 +241,7 @@ export class TaskScheduler {
         for (const type of this.types.keys()) {
           if (!type.startsWith(prefix)) continue;
           this.types.delete(type);
+          this.followUps.delete(type);
           this.queue.replaceType(type, []);
         }
         await this.planning;
@@ -365,6 +381,13 @@ export class TaskScheduler {
       }
     }
     this.running.delete(identity);
+    if (state && this.started && this.types.get(envelope.type) === state) {
+      const next = state.definition.continuation?.();
+      if (next && Number.isFinite(next.afterMs)) {
+        this.followUps.set(envelope.type, { task: next.task, at: this.now() + Math.max(100, next.afterMs) });
+        this.armClock();
+      }
+    }
     if (this.cooldownMs > 0 && this.queue.size > 0) {
       this.cooling += 1;
       const timer = setTimeout(() => { this.cooling -= 1; this.notifyCapacity(); }, this.cooldownMs);

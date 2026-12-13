@@ -101,7 +101,8 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
       return current;
     }
     if (workspaces.size >= 8) {
-      const idle = (await Promise.all([...workspaces.values()])).filter(({ readers }) => readers === 0);
+      const idle = (await Promise.all([...workspaces.values()])).filter(({ readers, workspace }) =>
+        readers === 0 && !workspace.hasActiveBatch());
       idle.sort((left, right) => left.used - right.used);
       if (!idle.length) throw Object.assign(new Error('All PDFit account workspaces are in use.'), { status: 503 });
       await removeWorkspace(idle[0].workspace.scope.accountId);
@@ -135,6 +136,37 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
 }
 
 scheduler.start();
+
+// The CLI can signal a recheck but cannot choose an account or pass work in the notification.
+async function restoreOwnerBatch(wake = false) {
+  const owner = await control.query<{ account_id: string }>(
+    "SELECT b.account_id FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state = 'ready'",
+  );
+  if (owner.rows.length === 1) {
+    const mounted = await workspaceFor(owner.rows[0].account_id);
+    try {
+      if (wake) {
+        for (const lane of ['prepare', 'comic']) {
+          mounted.workspace.scheduler.submit('study-batch-' + lane, { key: 'next', payload: { lane, batch: null }, priority: 1 });
+        }
+      }
+    } finally { mounted.readers--; }
+  }
+}
+void (async () => {
+  const listener = await control.connect();
+  listener.on('error', () => {
+    console.warn('[study-batch] Command notifications unavailable until restart.');
+    listener.release(true);
+  });
+  listener.on('notification', message => {
+    if (message.channel === 'pdfit_owner_batch') {
+      void restoreOwnerBatch(true).catch(() => console.warn('[study-batch] Command deferred to next plan.'));
+    }
+  });
+  await listener.query('LISTEN pdfit_owner_batch');
+})().catch(() => console.warn('[study-batch] Command notifications unavailable.'));
+void restoreOwnerBatch().catch(() => console.warn('[study-batch] Owner workspace will be restored on the next access.'));
 
 const browsers = new Map([config.baseURL, ...config.trustedOrigins].map((value) => {
   const url = new URL(value);

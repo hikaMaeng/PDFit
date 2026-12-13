@@ -41,8 +41,16 @@ export function createStudyComicStore(db: Pool) {
     save,
     jobs,
     comicAiLinks,
+    batchPool: db,
     async ensureSchema() {
       await db.query(`
+        CREATE TABLE IF NOT EXISTS study_comic_batch (
+          singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+          body JSONB NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS study_comic_batch_history (
+          id UUID PRIMARY KEY, finished_at TIMESTAMPTZ NOT NULL DEFAULT now(), body JSONB NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS study_comics (
           folder TEXT NOT NULL, filename TEXT NOT NULL, section_key TEXT NOT NULL,
           source TEXT NOT NULL, revision UUID NOT NULL, draft JSONB NOT NULL,

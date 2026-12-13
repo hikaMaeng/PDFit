@@ -3,6 +3,7 @@ import { parseComicPlot, type ComicPlot } from './plot.js';
 import type { ComicAssembledPage } from './production.js';
 import { isComicBalloonPurpose, type ComicBalloonPurpose } from './balloonEdit.js';
 export type { ComicAiSet } from './education.js';
+export type { StudyBatch, StudyBatchBook, StudyBatchSection, StudyBatchResponse } from './batch.js';
 export { parseComicAssembledPages, parseComicLayoutPreview, type ComicAssembledPage } from './production.js';
 
 export const STUDY_COMIC_PATH = '/api/study-comics';

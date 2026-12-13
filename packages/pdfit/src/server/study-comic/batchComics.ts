@@ -1,0 +1,154 @@
+import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
+import { comicSection, COMIC_PRODUCTION_STAGES, COMIC_LLM_STAGES, STUDY_ID,
+  type ComicBook, type ComicJob } from '../../common/protocol/study-comic/index.js';
+import { EDUCATION_LANGUAGES } from '../../common/protocol/study-comic/education.js';
+import type { MetadataStore } from '../../shared/index.js';
+import type { OcrService } from '../ocr/ocrService.js';
+import { comicAiClient, ComicAiHttpFailure, type ComicAiJob } from './comicAiClient.js';
+import { createComicAiJobs, projectComicAiJob } from './comicAiJobs.js';
+import type { ComicAiLink } from './comicAiLinks.js';
+import type { StudyComicOptions } from './router.js';
+import { ComicFailure, ComicSourceOcrFailure, comicErrorCode, comicJobActive, type createComicSource } from './source.js';
+
+type Book = Omit<ComicBook, 'key'>;
+type Input = { setId: string; language: string; jobId?: string; retry?: boolean };
+type Result = { state: 'waiting' | 'done' | 'failed'; jobId?: string; detail?: string };
+
+const languages = new Set<string>(EDUCATION_LANGUAGES);
+const stages = new Set<string>([...COMIC_LLM_STAGES, ...COMIC_PRODUCTION_STAGES, 'lettering']);
+const validKey = (key: string) => typeof key === 'string' && key.length <= 240 && /^\d+(?:\.\d+)*$/.test(key);
+const rejectedByComicAi = (error: unknown): error is ComicAiHttpFailure =>
+  error instanceof ComicAiHttpFailure && [400, 401, 403, 404, 405, 410, 413, 415, 422].includes(error.status);
+const waiting = (jobId?: string, detail?: string): Result => ({ state: 'waiting', ...(jobId && { jobId }), ...(detail && { detail }) });
+const done = (jobId?: string): Result => ({ state: 'done', ...(jobId && { jobId }) });
+const failed = (detail: string, jobId?: string): Result => ({ state: 'failed', ...(jobId && { jobId }), detail });
+
+const stageDetail = (raw: ComicAiJob, job: ComicJob) => raw.stage && stages.has(raw.stage) ? raw.stage : job.phase;
+function failureDetail(raw: ComicAiJob, job: ComicJob) {
+  const message = typeof raw.error?.message === 'string' ? raw.error.message : '';
+  // Remote errors can contain provider URLs and credentials. Expose known categories only.
+  const reason = /timed out|timeout/i.test(message) ? 'timeout'
+    : /model_loading|model is still loading/i.test(message) ? 'modelLoading'
+    : /connection or response read failed/i.test(message) ? 'transport'
+    : /did not pass review/i.test(message) ? 'reviewRejected' : null;
+  return [stageDetail(raw, job), job.error ?? 'failed', reason].filter(Boolean).join(':');
+}
+
+export function createBatchComics(options: StudyComicOptions, source: ReturnType<typeof createComicSource>,
+  ocr: OcrService, metadata: MetadataStore) {
+  const { store, education } = options;
+  const comicai = createComicAiJobs(store, education, options.comicAiToken, options.request,
+    options.resolveComicAiText, options.hasDefaultImage);
+  const checking = new Set<string>();
+
+  async function plan(book: Book) {
+    const parsed = parseTranslationBook(book);
+    if (!parsed) throw new ComicFailure('outline');
+    const entries = await metadata.getBookOutline?.(parsed.folder, parsed.filename);
+    if (!entries?.length) return [];
+    const count = await ocr.pdfPageCount(parsed.folder, parsed.filename);
+    if (!Number.isSafeInteger(count) || count < 1) throw new ComicFailure('outline');
+    const frequencies = new Map<string, number>();
+    for (const { key } of entries) frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
+    return entries.flatMap(({ key, title }, index) =>
+      validKey(key) && frequencies.get(key) === 1 && comicSection(entries, index, count) ? [{ key, title }] : []);
+  }
+
+  async function recoverSource(book: ComicBook, error: ComicSourceOcrFailure) {
+    const [page] = error.missingPages;
+    if (page === undefined || !Number.isSafeInteger(page) || page < 1) return failed('ocr');
+    const pageIndex = page - 1;
+    const saved = await ocr.getCachedPage(book.folder, book.filename, pageIndex);
+    // A nonempty OCR result that source validation rejected needs a person to check it.
+    if (saved && (saved.edited || saved.text.trim() || saved.source === 'blank')) return failed(`ocr:${page}`);
+    try {
+      const result = await ocr.recognizePage(book.folder, book.filename, pageIndex, undefined, undefined, 'empty');
+      return result.pageIndex === pageIndex && (result.source === 'blank' || result.text.trim())
+        ? waiting(undefined, `ocr:${page}`) : failed(`ocr:${page}`);
+    } catch (cause) {
+      return failed((cause as { status?: number } | null)?.status === 409 ? 'changed' : `ocr:${page}`);
+    }
+  }
+
+  async function follow(book: ComicBook, link: ComicAiLink, input: Input, hasDraft: boolean): Promise<Result> {
+    try {
+      const url = await comicai.requireUrl();
+      if (url !== link.url) return failed('changed', link.id);
+      const raw = await comicAiClient(url, options.comicAiToken, options.request).job(link.id);
+      const job = projectComicAiJob(link, raw);
+      if (comicJobActive(job)) return waiting(link.id, stageDetail(raw, job));
+      if (job.phase === 'done') {
+        // The normal importer owns page validation, cut ordering and the publication transaction.
+        const imported = await comicai.latest(book);
+        if ((await store.get(book))?.published) return done(imported?.id ?? link.id);
+        return imported?.error === 'comicaiConnection'
+          ? waiting(link.id, 'comicaiConnection') : failed(imported?.error ?? 'publication', link.id);
+      }
+      if (job.phase === 'cancelled') return failed('cancelled', link.id);
+      if (hasDraft) return failed('manualDraft', link.id);
+      if (input.jobId && link.id !== input.jobId) return failed('changed', link.id);
+      if (input.retry && job.resumable && link.kind === 'production') {
+        const resumed = await comicai.retry(link, url);
+        return waiting(resumed.id);
+      }
+      return failed(failureDetail(raw, job), link.id);
+    } catch (error) {
+      if (rejectedByComicAi(error)) return failed(`comicai:${error.status}`, link.id);
+      const code = comicErrorCode(error);
+      return code === 'busy' || code === 'comicaiConnection' ? waiting(link.id, code) : failed(code, link.id);
+    }
+  }
+
+  async function runSection(book: ComicBook, input: Input): Promise<Result> {
+    const stored = await store.get(book);
+    if (stored?.published) return done(input.jobId);
+
+    const link = await store.comicAiLinks.latest(book);
+    if (link) return follow(book, link, input, stored !== null);
+    if (stored) return failed('manualDraft', input.jobId);
+    const legacy = await store.jobs.latest(book);
+    if (legacy) return comicJobActive(legacy) ? waiting(legacy.id, legacy.phase) : failed(legacy.error ?? 'changed', legacy.id);
+    if (input.jobId) return failed('changed', input.jobId);
+
+    const entries = await metadata.getBookOutline?.(book.folder, book.filename);
+    if (entries?.filter(entry => entry.key === book.key).length !== 1) return failed('outline');
+    const url = await comicai.requireUrl();
+    const library = await education.library.snapshot(input.setId);
+    if (!library?.episodes.length) return failed('educationSet');
+    try {
+      const snapshot = await source.snapshot(book);
+      const context = await source.context(book, snapshot.pages);
+      const newlyLinked = await store.comicAiLinks.latest(book);
+      if (newlyLinked) return follow(book, newlyLinked, { ...input, retry: false }, false);
+      const admitted = await comicai.submitProduction(book, url, snapshot.section, input.language,
+        null, snapshot.hash, library, context);
+      return waiting(admitted.id, 'objectives');
+    } catch (error) {
+      if (error instanceof ComicSourceOcrFailure) return recoverSource(book, error);
+      throw error;
+    }
+  }
+
+  return {
+    plan,
+    async run(book: ComicBook, input: Input): Promise<Result> {
+      const parsed = parseTranslationBook(book);
+      if (!parsed || !validKey(book.key)) return failed('outline', input.jobId);
+      if (!STUDY_ID.test(input.setId)) return failed('educationSet', input.jobId);
+      if (!languages.has(input.language) || (input.jobId !== undefined && !STUDY_ID.test(input.jobId))) return failed('invalid', input.jobId);
+      const key = JSON.stringify([parsed.folder, parsed.filename, book.key]);
+      if (checking.has(key)) return waiting(input.jobId);
+      checking.add(key);
+      try {
+        return await runSection({ ...parsed, key: book.key }, input);
+      } catch (error) {
+        if (rejectedByComicAi(error)) return failed(`comicai:${error.status}`, input.jobId);
+        const code = comicErrorCode(error);
+        if (code === 'busy' || code === 'comicaiConnection') return waiting(input.jobId, code);
+        return failed(code, input.jobId);
+      } finally {
+        checking.delete(key);
+      }
+    },
+  };
+}
