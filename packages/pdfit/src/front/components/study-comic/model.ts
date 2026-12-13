@@ -2,6 +2,8 @@ import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMI
   type ComicBalloon, type ComicAiSet, type ComicEditorSnapshot, type ComicRejectedArt, type ComicLettering, type ComicAction, type ComicBook, type ComicError, type ComicJob,
   type ComicLineEdit, type ComicPanel, type ComicPanelEdit, type ComicPipeline, type ComicSaved, type ComicSection, type ComicStatus, type ComicStoryboard, type ComicTaskStage,
   type ComicTailEdit, type ComicTailSide, type ComicTask } from '../../../common/protocol/study-comic/index.js';
+import { isComicInternalBalloonPanel, parseComicBalloonEdit, readComicBalloonPanel,
+  type ComicBalloonEditLine } from '../../../common/protocol/study-comic/balloonEdit.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import type { BookMetadataRecord } from '../../api/bookMetadata.js';
 import { recognizePageText } from '../../api/ocr.js';
@@ -26,10 +28,14 @@ type EditorPage = { from: number | null; src: string | null; file?: File; balloo
 type Placement = { page: number; revision: string | null; src: string; panel: ComicPanel; line: number;
   balloons: Array<ComicBalloon | null>; clearInk: boolean };
 
-export type ProductionTailDraft = { panel: number; sides: Array<ComicTailSide | ''> };
+export type ProductionReviewDraft = { panel: number; sides: Array<ComicTailSide | ''> } | { panel: number; lines: ComicBalloonEditLine[] };
 
-function productionTailDraft(story: ComicStoryboard, panel: number): ProductionTailDraft {
-  return { panel, sides: story.panels[panel - 1]?.dialogue.map(() => '') ?? [] };
+function productionReviewDraft(story: ComicStoryboard, layout: unknown, panel: number): ProductionReviewDraft {
+  const dialogue = story.panels[panel - 1]?.dialogue ?? [];
+  if (isComicInternalBalloonPanel(layout, panel)) {
+    return { panel, lines: readComicBalloonPanel(layout, panel, dialogue)?.lines ?? [] };
+  }
+  return { panel, sides: dialogue.map(() => '') };
 }
 
 type ProductionCutDraft = {
@@ -440,7 +446,7 @@ export class StudyComicModel extends Emitter {
     const story = artifacts?.storyboard as ComicStoryboard | undefined;
     if (stage === 'review' && this.pipeline?.kind === 'production' && story) {
       const issue = this.pipeline.tasks.find(task => task.stage === 'review' && task.page === page);
-      this.stageEditor = { stage, page, value: productionTailDraft(story, issue?.reviewPanel ?? 1) };
+      this.stageEditor = { stage, page, value: productionReviewDraft(story, artifacts?.layout, issue?.reviewPanel ?? 1) };
       this.emit();
       return;
     }
@@ -455,11 +461,26 @@ export class StudyComicModel extends Emitter {
     this.emit();
   }
 
-  setTailPanel(panel: number) {
+  setReviewPanel(panel: number) {
     const story = this.pipeline?.artifacts.storyboard as ComicStoryboard | undefined;
     if (!story || this.stageEditor?.stage !== 'review') return;
-    this.stageEditor.value = productionTailDraft(story, panel);
+    this.stageEditor.value = productionReviewDraft(story, this.pipeline?.artifacts.layout, panel);
     this.emit();
+  }
+
+  balloonEdit(draft: Extract<ProductionReviewDraft, { lines: ComicBalloonEditLine[] }>) {
+    const story = this.pipeline?.artifacts.storyboard as ComicStoryboard | undefined;
+    const layout = this.pipeline?.artifacts.layout;
+    const dialogue = story?.panels[draft.panel - 1]?.dialogue;
+    if (!story || !dialogue || !this.pipeline?.tasks.some(task =>
+      task.stage === 'image' && task.page === draft.panel && task.status === 'done')) return null;
+    const original = readComicBalloonPanel(layout, draft.panel, dialogue);
+    if (!original) return null;
+    const lines = draft.lines.filter((line, index) => {
+      const previous = original.lines[index];
+      return line.slot !== previous?.slot || line.purpose !== previous.purpose || line.forceFit !== previous.forceFit;
+    });
+    return parseComicBalloonEdit({ panel: draft.panel, lines }, story, layout);
   }
 
   updateStageValue(path: Array<string | number>, value: unknown) {
@@ -550,15 +571,21 @@ export class StudyComicModel extends Emitter {
       value = productionCutEdit(value as ProductionCutDraft, panel);
     }
     if (value && marginPanel === undefined && task.stage === 'review' && this.pipeline.kind === 'production') {
-      const tail = value as ProductionTailDraft;
-      const panel = (this.pipeline.artifacts.storyboard as ComicStoryboard | undefined)?.panels[tail.panel - 1];
-      if (!panel) return;
-      const lines = panel.dialogue.flatMap(({ speaker }, index) => {
-        const side = tail.sides[index];
-        return side ? [{ line: index + 1, speaker, side }] : [];
-      });
-      if (!lines.length) return;
-      value = { panel: tail.panel, lines } satisfies ComicTailEdit;
+      const draft = value as ProductionReviewDraft;
+      if ('lines' in draft) {
+        const balloonEdit = this.balloonEdit(draft);
+        if (!balloonEdit) return;
+        value = { balloonEdit };
+      } else {
+        const panel = (this.pipeline.artifacts.storyboard as ComicStoryboard | undefined)?.panels[draft.panel - 1];
+        if (!panel) return;
+        const lines = panel.dialogue.flatMap(({ speaker }, index) => {
+          const side = draft.sides[index];
+          return side ? [{ line: index + 1, speaker, side }] : [];
+        });
+        if (!lines.length) return;
+        value = { panel: draft.panel, lines } satisfies ComicTailEdit;
+      }
     }
     const body = { from: this.pipeline.id, stage: task.stage, page: task.page,
       revision: this.status?.record?.revision ?? null, value };

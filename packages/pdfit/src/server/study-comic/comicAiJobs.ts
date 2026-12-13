@@ -7,6 +7,7 @@ import {
   type ComicBook, type ComicError, type ComicJob, type ComicLlmStage, type ComicPipeline,
   type ComicSection, type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings,
 } from '../../common/protocol/study-comic/index.js';
+import { isComicInternalBalloonPanel, parseComicBalloonEdit } from '../../common/protocol/study-comic/balloonEdit.js';
 import { ComicFailure, type ComicSourceContext } from './source.js';
 import type { StudyEducationStore } from './educationStore.js';
 import type { StudyComicStore } from './store.js';
@@ -360,14 +361,21 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const story = storyboardResult(link, job);
       if (stage === 'review' && link.kind === 'production') {
         if (!story || page !== 0) throw new ComicFailure('script');
+        const layout = job.artifacts.layout;
+        if (value && typeof value === 'object' && 'balloonEdit' in value) {
+          const balloonEdit = Object.keys(value).length === 1 && parseComicBalloonEdit(value.balloonEdit, story, layout);
+          if (!balloonEdit || !recordedPanels(job.artifacts.art).has(balloonEdit.panel)) throw new ComicFailure('script');
+          return restart(link, url, { from: 'review', balloonEdit });
+        }
         if (value && typeof value === 'object' && 'marginPanel' in value) {
           const { marginPanel } = value;
           if (Object.keys(value).length !== 1 || typeof marginPanel !== 'number' ||
-            !Number.isSafeInteger(marginPanel) || !story.panels[marginPanel - 1]) throw new ComicFailure('script');
+            !Number.isSafeInteger(marginPanel) || !story.panels[marginPanel - 1] ||
+            isComicInternalBalloonPanel(layout, marginPanel)) throw new ComicFailure('script');
           return restart(link, url, { from: 'review', marginPanel });
         }
         const tailEdit = parseComicTailEdit(value, story);
-        if (!tailEdit) throw new ComicFailure('script');
+        if (!tailEdit || isComicInternalBalloonPanel(layout, tailEdit.panel)) throw new ComicFailure('script');
         return restart(link, url, { from: 'review', tailEdit });
       }
       if (stage === 'image') {

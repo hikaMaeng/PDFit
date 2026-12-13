@@ -127,9 +127,26 @@ export const comicKeys = {
   tailRight: 'viewer.studyComic.fields.tailDirection.right',
   tailKeep: 'viewer.studyComic.fields.tailDirection.keep',
   moveToMargins: 'viewer.studyComic.review.moveToMargins.button',
+  balloonSlot: 'viewer.studyComic.review.balloon.slot.label',
+  balloonSlotOption: 'viewer.studyComic.review.balloon.slot.text',
+  balloonPurpose: 'viewer.studyComic.review.balloon.purpose.label',
+  balloonSpeech: 'viewer.studyComic.review.balloon.speech.text',
+  balloonThought: 'viewer.studyComic.review.balloon.thought.text',
+  balloonExclamation: 'viewer.studyComic.review.balloon.exclamation.text',
+  balloonNarration: 'viewer.studyComic.review.balloon.narration.text',
+  balloonSpace: 'viewer.studyComic.review.balloon.space.text',
+  balloonForceFit: 'viewer.studyComic.review.balloon.forceFit.label',
+  balloonForceFitWarning: 'viewer.studyComic.review.balloon.forceFit.alert',
+  balloonPreview: 'viewer.studyComic.review.balloon.preview.message',
+  balloonNoDialogue: 'viewer.studyComic.review.balloon.noDialogue.message',
   listEntry: 'viewer.studyComic.fields.listEntry.label',
   addEntry: 'viewer.studyComic.fields.addEntry.button',
   removeEntry: 'viewer.studyComic.fields.removeEntry.button',
+} as const;
+
+export const comicBalloonPurposeKeys = {
+  speech: comicKeys.balloonSpeech, thought: comicKeys.balloonThought,
+  exclamation: comicKeys.balloonExclamation, narration: comicKeys.balloonNarration,
 } as const;
 
 export const comicStageKeys = {

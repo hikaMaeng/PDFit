@@ -1,6 +1,7 @@
 import type { BookOutlineEntry } from '../outlines/index.js';
 import { parseComicPlot, type ComicPlot } from './plot.js';
 import type { ComicAssembledPage } from './production.js';
+import { isComicBalloonPurpose, type ComicBalloonPurpose } from './balloonEdit.js';
 export type { ComicAiSet } from './education.js';
 export { parseComicAssembledPages, parseComicLayoutPreview, type ComicAssembledPage } from './production.js';
 
@@ -61,7 +62,7 @@ export type ComicPanel = {
   lesson: string;
   page: number;
   cast: string[];
-  dialogue: Array<{ speaker: string; text: string }>;
+  dialogue: Array<{ speaker: string; text: string; purpose?: ComicBalloonPurpose }>;
   figureLabels?: string[];
   balloons?: ComicBalloon[];
 };
@@ -281,7 +282,8 @@ export function parseComicStoryboard(value: unknown, section: ComicSection, char
       const bubble = record(line);
       if (!bubble || !word(bubble.text, 300) ||
           (typeof bubble.speaker !== 'string' || (bubble.speaker !== 'narrator' && !panel.cast.includes(bubble.speaker)))) return null;
-      dialogue.push({ speaker: bubble.speaker, text: bubble.text.trim() });
+      dialogue.push({ speaker: bubble.speaker, text: bubble.text.trim(),
+        ...(isComicBalloonPurpose(bubble.purpose) ? { purpose: bubble.purpose } : {}) });
     }
     const plot = panel.plot === undefined ? undefined : parseComicPlot(panel.plot);
     if (plot === null) return null;

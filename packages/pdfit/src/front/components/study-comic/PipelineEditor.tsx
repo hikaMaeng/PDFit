@@ -1,17 +1,19 @@
 import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
 import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, type ComicStoryboard, type ComicTask } from '../../../common/protocol/study-comic/index.js';
+import { COMIC_BALLOON_PURPOSES } from '../../../common/protocol/study-comic/balloonEdit.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { ComicPlotFigure } from './ComicPlotFigure.js';
 import { ComicTaskPreview } from './ComicTaskPreview.js';
-import type { ProductionTailDraft, StudyComicModel } from './model.js';
-import { comicKeys as k, comicStageKeys, comicTaskStatusKeys, studyComicErrorKeys } from './resource.js';
+import { ProductionBalloonEditor } from './ProductionBalloonEditor.js';
+import type { ProductionReviewDraft, StudyComicModel } from './model.js';
+import { comicBalloonPurposeKeys, comicKeys as k, comicStageKeys, comicTaskStatusKeys, studyComicErrorKeys } from './resource.js';
 
 const fieldNames: Record<string, typeof k[keyof typeof k]> = {
   position: k.position, line: k.lineNumber, item: k.visualNumber, panel: k.cutNumber, dialogue: k.dialogue,
   text: k.dialogue, goal: k.goal, misconception: k.misconception, check: k.check,
   action: k.action, page: k.source, kind: k.kind, brief: k.brief, scene: k.scene, title: k.title,
-  cast: k.cast, lesson: k.lesson, speaker: k.speaker, figureLabels: k.figureLabels,
+  cast: k.cast, lesson: k.lesson, speaker: k.speaker, figureLabels: k.figureLabels, purpose: k.balloonPurpose,
 };
 type Path = Array<string | number>;
 
@@ -25,7 +27,9 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
   const draft = pipeline.artifacts.storyboard as ComicStoryboard | undefined;
   const productionCut = pipeline.kind === 'production' && editing?.stage === 'image';
   const cutFields = productionCut ? editing?.value as Record<string, unknown> : null;
-  const tailFields = pipeline.kind === 'production' && editing?.stage === 'review' ? editing.value as ProductionTailDraft : null;
+  const reviewFields = pipeline.kind === 'production' && editing?.stage === 'review' ? editing.value as ProductionReviewDraft : null;
+  const balloonFields = reviewFields && 'lines' in reviewFields ? reviewFields : null;
+  const tailFields = reviewFields && 'sides' in reviewFields ? reviewFields : null;
   const tailDialogue = tailFields && draft?.panels[tailFields.panel - 1]?.dialogue;
   const plannedPages = (pipeline.artifacts.layout as { pages?: Array<{ panelNumbers?: number[]; layout?: { id?: string } }> } | undefined)?.pages;
   const canMoveToMargins = tailFields && plannedPages?.some(page =>
@@ -66,6 +70,7 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
       key === 'text' && editing?.stage === 'summary' ? k.summary :
       key === 'text' && path[0] === 'directions' ? k.scene : (fieldNames[key] ?? k.scene));
     const choices = key === 'kind' ? [{ value: 'diagram', name: t(k.diagram) }, { value: 'reference', name: t(k.reference) }]
+      : key === 'purpose' && path.includes('dialogue') ? COMIC_BALLOON_PURPOSES.map(value => ({ value, name: t(comicBalloonPurposeKeys[value]) }))
       : key === 'speaker' && draft ? [{ value: 'narrator', name: t(k.narrator) },
         ...draft.characters.map(({ id, name }) => ({ value: id, name }))] : null;
     return <TextField key={path.join('.')} label={label} size="small" fullWidth disabled={disabled}
@@ -85,11 +90,13 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
     const label = editing.stage === 'image' ? t(pipeline.kind === 'production' ? k.panelImage : k.imagePage, { page: editing.page }) : t(comicStageKeys[editing.stage]);
     return <Stack spacing={1.5} component="section" aria-label={t(k.editStage, { stage: label })} sx={{ p: 1.5 }}>
       <Typography component="h3" variant="subtitle2">{label}</Typography>
-      {tailFields ? <>
-        <TextField label={t(k.cutNumber)} type="number" size="small" value={tailFields.panel || ''} disabled={disabled}
+      {reviewFields ? <>
+        <TextField label={t(k.cutNumber)} type="number" size="small" value={reviewFields.panel || ''} disabled={disabled}
           inputProps={{ min: 1, max: draft?.panels.length }}
-          onChange={event => model.setTailPanel(Number(event.target.value))}/>
-        {tailDialogue?.map(({ speaker, text }, index) => speaker === 'narrator' ? null :
+          onChange={event => model.setReviewPanel(Number(event.target.value))}/>
+        {balloonFields && draft && <ProductionBalloonEditor model={model} story={draft} panel={balloonFields.panel}
+          lines={balloonFields.lines} disabled={disabled} />}
+        {tailFields && tailDialogue?.map(({ speaker, text }, index) => speaker === 'narrator' ? null :
           <Stack key={index} spacing={0.75}>
             <Typography variant="body2">{draft?.characters.find(actor => actor.id === speaker)?.name ?? speaker} · {text}</Typography>
             <TextField select label={t(k.tailDirection, { number: index + 1 })} size="small" disabled={disabled}
@@ -121,7 +128,8 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
         {tailFields && canMoveToMargins && <Button disabled={disabled} onClick={() => void model.rework(found, false, tailFields.panel)}>
           {t(k.moveToMargins)}
         </Button>}
-        <Button variant="contained" disabled={disabled || (tailFields !== null && !tailFields.sides.some(Boolean))}
+        <Button variant="contained" disabled={disabled || (tailFields !== null && !tailFields.sides.some(Boolean)) ||
+          (balloonFields !== null && !model.balloonEdit(balloonFields))}
           onClick={() => void model.rework(found, true)}>{t(k.applyStage)}</Button>
       </Stack>
     </Stack>;
