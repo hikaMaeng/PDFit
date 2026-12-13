@@ -629,7 +629,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
           <PdfGpuViewer
             url={pdfUrl}
             loadSource={loadSource}
-            previewRevision={revision && !sample && !driveFileId && (pageEditor?.getDocumentSize() ?? 0) >= 32 * 1024 * 1024 ? revision : undefined}
+            previewRevision={revision && !sample && !driveFileId ? revision : undefined}
             onPreviewConflict={() => void pageEditor?.refresh()}
             documentId={documentUrl}
             pageEdit={pageEdit}

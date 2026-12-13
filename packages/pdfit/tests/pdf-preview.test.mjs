@@ -3,10 +3,10 @@ import { mkdtemp, open, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createPdfPreviewRenderer, PDF_PREVIEW_MIN_BYTES } from '../dist/server/pdf-preview/service.js';
+import { createPdfPreviewRenderer } from '../dist/server/pdf-preview/service.js';
 
-function pdf() {
-  const filler = Buffer.alloc(PDF_PREVIEW_MIN_BYTES, 0x20);
+function pdf(fillerBytes) {
+  const filler = Buffer.alloc(fillerBytes, 0x20);
   const parts = [Buffer.from('%PDF-1.4\n')];
   const offsets = [0];
   function object(...chunks) {
@@ -27,10 +27,18 @@ function pdf() {
   return Buffer.concat(parts);
 }
 
-test('renders requested page from a transferred PDF handle and rejects an overlapping request', async () => {
+test('renders requested pages below and above the former size cutoff', async t => {
+  for (const fillerBytes of [0, 32 * 1024 * 1024]) {
+    await t.test(`renders with ${fillerBytes} padding bytes and rejects an overlapping request`, async () => {
+      await checkTransferredPreview(fillerBytes);
+    });
+  }
+});
+
+async function checkTransferredPreview(fillerBytes) {
   const dir = await mkdtemp(join(tmpdir(), 'pdfit-preview-'));
   const path = join(dir, 'fixture.pdf');
-  const source = pdf();
+  const source = pdf(fillerBytes);
   try {
     await writeFile(path, source);
     const render = createPdfPreviewRenderer();
@@ -51,4 +59,4 @@ test('renders requested page from a transferred PDF handle and rejects an overla
     await unlink(path);
     await rmdir(dir);
   }
-});
+}

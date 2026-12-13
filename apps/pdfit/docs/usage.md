@@ -206,7 +206,7 @@ Free queues newly indexed PDF titles as soon as registration commits. Opening th
 
 ## Viewer toolbar
 
-Free can preview the requested or saved page of a PDF of at least 32 MiB while opening the full document. The progress bar sits below the toolbar. Use the regular page controls to read the preview and up to two pages on each side. A request outside those pages shows a waiting message and keeps the current image on screen until WebGPU is ready.
+Free tries to preview the requested or saved page of a local-library PDF while opening the full document. This also applies to small PDFs. The progress bar sits below the toolbar. Use the regular page controls to read the preview and up to two pages on each side. A request outside those pages shows a waiting message and keeps the current image on screen until WebGPU is ready.
 
 One-page and two-page views, continuous scrolling, fit controls, zoom, image adjustments, background colors, and canvas movement also work in the preview. A spread shows a loading message while its second image is pending. You can open the original download, comments, Bot, and saved clips while loading. Drawing, editing, text selection, clip capture, deskew, OCR, and translation require the full page. They become available when WebGPU draws the requested page from the same file revision. If preview preparation fails, the full viewer continues opening the PDF. [Preview acceptance test](../tests/plans/viewer-startup-preview-20261211.md)
 

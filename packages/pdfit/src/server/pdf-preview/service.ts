@@ -1,8 +1,6 @@
 import type { FileHandle } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 
-export const PDF_PREVIEW_MIN_BYTES = 32 * 1024 * 1024;
-
 export interface PreviewJob {
   handle: FileHandle;
   size: number;
@@ -41,7 +39,7 @@ export function createPdfPreviewRenderer() {
       const job = await open();
       if (!job) return null;
       handle = job.handle;
-      if (signal.aborted || job.size < PDF_PREVIEW_MIN_BYTES || job.size > 0xffffffff) return null;
+      if (signal.aborted || job.size <= 0 || job.size > 0xffffffff) return null;
 
       const active = getWorker();
       active.ref();

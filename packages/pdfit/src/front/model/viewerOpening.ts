@@ -81,7 +81,14 @@ export class ViewerOpeningModel {
   }
 
   private async loadFirst(page: number, signal: AbortSignal) {
-    const image = await this.fetchPage(page, signal);
+    let image = await this.fetchPage(page, signal);
+    if (image && 'retryAfterMs' in image) {
+      // The full viewer starts independently after the initial 350 ms head start.
+      await waitForRetry(image.retryAfterMs, signal);
+      if (signal.aborted) return;
+      page = this.nextPage;
+      image = await this.fetchPage(page, signal);
+    }
     if (!image || 'retryAfterMs' in image) return;
     if (signal.aborted || this.status !== 'opening') { URL.revokeObjectURL(image.imageUrl); return; }
     this.images.set(image.page, image);

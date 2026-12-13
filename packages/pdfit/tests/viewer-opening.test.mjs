@@ -21,6 +21,28 @@ async function waitFor(check) {
   assert.fail('viewer opening model did not settle');
 }
 
+test('retries the starting page once when the server asks to retry', async t => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { page } = JSON.parse(options.body);
+    requests.push(page);
+    if (requests.length === 1) return new Response(null, {
+      status: 503, headers: { 'Retry-After': '0' },
+    });
+    return preview(page);
+  });
+  globalThis.Image = class { async decode() {} };
+  const opening = new ViewerOpeningModel('/file', 'r1');
+  try {
+    await opening.start(50, () => assert.fail('unexpected revision conflict'));
+    assert.deepEqual(requests, [50, 50]);
+    assert.equal(opening.image?.page, 50);
+  } finally {
+    opening.cancel();
+    delete globalThis.Image;
+  }
+});
+
 test('loads two neighbors per side only after the first image was presented', async t => {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
