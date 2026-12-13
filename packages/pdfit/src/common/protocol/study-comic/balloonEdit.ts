@@ -56,9 +56,14 @@ function coordinates(value: unknown, length: number): number[] | null {
     typeof point === 'number' && Number.isSafeInteger(point) && point >= 0 && point <= 1000) ? value : null;
 }
 
-export function readComicBalloonPanel(artifact: unknown, panel: number, dialogue: ComicPanel['dialogue']): ComicBalloonPanel | null {
-  const { version, frame, direction } = panelLocation(artifact, panel);
-  if (version !== 3 || !positiveInteger(frame?.width) || !positiveInteger(frame?.height) ||
+export function readComicBalloonPanel(artifact: unknown, panel: number, dialogue: ComicPanel['dialogue'],
+  balloonDraft?: unknown): ComicBalloonPanel | null {
+  const saved = panelLocation(artifact, panel);
+  if (saved.version !== 3) return null;
+  const draft = panelLocation(balloonDraft, panel);
+  const fromDraft = draft.version === 3;
+  const { frame, direction } = fromDraft ? draft : saved;
+  if (!positiveInteger(frame?.width) || !positiveInteger(frame?.height) ||
       !Array.isArray(frame.balloonSlots) || !dialogue.length) return null;
   const slots: ComicBalloonSlot[] = [];
   for (const entry of frame.balloonSlots) {
@@ -82,18 +87,19 @@ export function readComicBalloonPanel(artifact: unknown, panel: number, dialogue
     if (!positiveInteger(slot) || !matches.includes(slot) || slot <= (lines.at(-1)?.slot ?? 0) ||
         (selected.forceFit !== undefined && typeof selected.forceFit !== 'boolean')) return null;
     const inferred = COMIC_BALLOON_PURPOSES.find(purpose => comicBalloonShape(purpose) === selected.shape);
-    lines.push({ line: index + 1, speaker, slot, purpose: isComicBalloonPurpose(purpose) ? purpose :
+    const savedPurpose = fromDraft && inferred ? inferred : purpose;
+    lines.push({ line: index + 1, speaker, slot, purpose: isComicBalloonPurpose(savedPurpose) ? savedPurpose :
       speaker === 'narrator' ? 'narration' : inferred ?? 'speech', forceFit: selected.forceFit === true });
   }
   return { width: frame.width, height: frame.height, slots, lines };
 }
 
-export function parseComicBalloonEdit(value: unknown, story: ComicStoryboard, artifact: unknown): ComicBalloonEdit | null {
+export function parseComicBalloonEdit(value: unknown, story: ComicStoryboard, artifact: unknown, balloonDraft?: unknown): ComicBalloonEdit | null {
   const raw = record(value);
   if (!raw || Object.keys(raw).some(key => key !== 'panel' && key !== 'lines') || !positiveInteger(raw.panel) ||
       !Array.isArray(raw.lines) || !raw.lines.length) return null;
   const dialogue = story.panels[raw.panel - 1]?.dialogue;
-  const original = dialogue && readComicBalloonPanel(artifact, raw.panel, dialogue);
+  const original = dialogue && readComicBalloonPanel(artifact, raw.panel, dialogue, balloonDraft);
   if (!original || raw.lines.length > original.lines.length) return null;
   const edits = new Map<number, ComicBalloonEditLine>();
   for (const entry of raw.lines) {

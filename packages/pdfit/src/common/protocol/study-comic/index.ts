@@ -131,6 +131,7 @@ export type ComicPipeline = {
   id: string;
   tasks: ComicTask[];
   artifacts: Partial<Record<ComicTaskStage, unknown>>;
+  balloonDraft?: unknown;
 };
 export type ComicStatus = {
   section: ComicSection;

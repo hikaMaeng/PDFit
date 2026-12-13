@@ -94,7 +94,7 @@ export function ProductionBalloonEditor({ model, story, panel, lines, disabled }
   story: ComicStoryboard; panel: number; lines: ComicBalloonEditLine[]; disabled: boolean }) {
   const { t } = usePdfitI18n();
   const dialogue = story.panels[panel - 1]?.dialogue;
-  const plan = dialogue && readComicBalloonPanel(model.pipeline?.artifacts.layout, panel, dialogue);
+  const plan = dialogue && readComicBalloonPanel(model.pipeline?.artifacts.layout, panel, dialogue, model.pipeline?.balloonDraft);
   const art = model.pipeline?.tasks.find(task => task.stage === 'image' && task.page === panel && task.status === 'done');
   if (!dialogue?.length) return <Typography variant="body2">{t(k.balloonNoDialogue)}</Typography>;
   if (!plan || !art) return <Alert severity="info">{t(k.resultUnavailable)}</Alert>;

@@ -140,6 +140,10 @@ function visibleArtifacts(job: ComicAiJob, link: ComicAiLink): ComicPipeline['ar
   };
 }
 
+function reviewBalloonDraft(job: ComicAiJob, link: ComicAiLink): unknown {
+  return link.kind === 'production' && (job.status === 'failed' || job.status === 'cancelled') ? job.balloonDraft : undefined;
+}
+
 function storyboardResult(link: ComicAiLink, job: ComicAiJob): ComicStoryboard | null {
   const story = job.artifacts.storyboard as Partial<ComicStoryboard> | undefined;
   if (!Array.isArray(story?.characters) || !story.characters.every(character =>
@@ -353,7 +357,8 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const [url, link] = await Promise.all([education.comicAiUrl(), links.latest(book)]);
       if (!url || link?.url !== url) return null;
       const job = await show(link, url);
-      return { id: link.id, kind: link.kind, tasks: projectComicAiTasks(link, job), artifacts: visibleArtifacts(job, link) };
+      return { id: link.id, kind: link.kind, tasks: projectComicAiTasks(link, job), artifacts: visibleArtifacts(job, link),
+        balloonDraft: reviewBalloonDraft(job, link) };
     },
     async rework(link: ComicAiLink, url: string, stage: ComicTaskStage, page: number, value: unknown) {
       if (value === undefined) return retry(link, url, stage, page);
@@ -363,7 +368,8 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
         if (!story || page !== 0) throw new ComicFailure('script');
         const layout = job.artifacts.layout;
         if (value && typeof value === 'object' && 'balloonEdit' in value) {
-          const balloonEdit = Object.keys(value).length === 1 && parseComicBalloonEdit(value.balloonEdit, story, layout);
+          const balloonEdit = Object.keys(value).length === 1 &&
+            parseComicBalloonEdit(value.balloonEdit, story, layout, reviewBalloonDraft(job, link));
           if (!balloonEdit || !recordedPanels(job.artifacts.art).has(balloonEdit.panel)) throw new ComicFailure('script');
           return restart(link, url, { from: 'review', balloonEdit });
         }

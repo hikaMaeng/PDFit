@@ -30,10 +30,11 @@ type Placement = { page: number; revision: string | null; src: string; panel: Co
 
 export type ProductionReviewDraft = { panel: number; sides: Array<ComicTailSide | ''> } | { panel: number; lines: ComicBalloonEditLine[] };
 
-function productionReviewDraft(story: ComicStoryboard, layout: unknown, panel: number): ProductionReviewDraft {
+function productionReviewDraft(story: ComicStoryboard, pipeline: ComicPipeline, panel: number): ProductionReviewDraft {
   const dialogue = story.panels[panel - 1]?.dialogue ?? [];
+  const layout = pipeline.artifacts.layout;
   if (isComicInternalBalloonPanel(layout, panel)) {
-    return { panel, lines: readComicBalloonPanel(layout, panel, dialogue)?.lines ?? [] };
+    return { panel, lines: readComicBalloonPanel(layout, panel, dialogue, pipeline.balloonDraft)?.lines ?? [] };
   }
   return { panel, sides: dialogue.map(() => '') };
 }
@@ -446,7 +447,7 @@ export class StudyComicModel extends Emitter {
     const story = artifacts?.storyboard as ComicStoryboard | undefined;
     if (stage === 'review' && this.pipeline?.kind === 'production' && story) {
       const issue = this.pipeline.tasks.find(task => task.stage === 'review' && task.page === page);
-      this.stageEditor = { stage, page, value: productionReviewDraft(story, artifacts?.layout, issue?.reviewPanel ?? 1) };
+      this.stageEditor = { stage, page, value: productionReviewDraft(story, this.pipeline, issue?.reviewPanel ?? 1) };
       this.emit();
       return;
     }
@@ -462,9 +463,10 @@ export class StudyComicModel extends Emitter {
   }
 
   setReviewPanel(panel: number) {
-    const story = this.pipeline?.artifacts.storyboard as ComicStoryboard | undefined;
-    if (!story || this.stageEditor?.stage !== 'review') return;
-    this.stageEditor.value = productionReviewDraft(story, this.pipeline?.artifacts.layout, panel);
+    const pipeline = this.pipeline;
+    const story = pipeline?.artifacts.storyboard as ComicStoryboard | undefined;
+    if (!pipeline || !story || this.stageEditor?.stage !== 'review') return;
+    this.stageEditor.value = productionReviewDraft(story, pipeline, panel);
     this.emit();
   }
 
@@ -474,13 +476,13 @@ export class StudyComicModel extends Emitter {
     const dialogue = story?.panels[draft.panel - 1]?.dialogue;
     if (!story || !dialogue || !this.pipeline?.tasks.some(task =>
       task.stage === 'image' && task.page === draft.panel && task.status === 'done')) return null;
-    const original = readComicBalloonPanel(layout, draft.panel, dialogue);
+    const original = readComicBalloonPanel(layout, draft.panel, dialogue, this.pipeline.balloonDraft);
     if (!original) return null;
     const lines = draft.lines.filter((line, index) => {
       const previous = original.lines[index];
       return line.slot !== previous?.slot || line.purpose !== previous.purpose || line.forceFit !== previous.forceFit;
     });
-    return parseComicBalloonEdit({ panel: draft.panel, lines }, story, layout);
+    return parseComicBalloonEdit({ panel: draft.panel, lines }, story, layout, this.pipeline.balloonDraft);
   }
 
   updateStageValue(path: Array<string | number>, value: unknown) {
