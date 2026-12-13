@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./common/protocol/book-sharing": {
+      "types": "./dist/common/protocol/book-sharing/index.d.ts",
+      "default": "./dist/common/protocol/book-sharing/index.js"
+    },
     "./common/protocol/free-drive": {
       "types": "./dist/common/protocol/free-drive/index.d.ts",
       "default": "./dist/common/protocol/free-drive/index.js"

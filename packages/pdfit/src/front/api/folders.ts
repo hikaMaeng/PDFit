@@ -358,9 +358,9 @@ async function uploadFilesOptimistically(folder: string, files: File[], onProgre
       const saved = result[0];
       timing.mark('server-response');
       await deleteCachedFile(operation.placeholder.driveFileId!);
-      await upsertCachedFile(folder, saved);
+      if (saved) await upsertCachedFile(folder, saved);
       publishLibraryFileMutation({ kind: 'remove', folder, filename: operation.file.name, driveFileId: operation.placeholder.driveFileId });
-      publishLibraryFileMutation({ kind: 'upsert', folder, file: saved });
+      if (saved) publishLibraryFileMutation({ kind: 'upsert', folder, file: saved });
       notifyFoldersChanged(); timing.mark('sync-complete'); backgroundSyncModel.complete(syncId);
     } catch (error) {
       await deleteCachedFile(operation.placeholder.driveFileId!).catch(() => undefined);

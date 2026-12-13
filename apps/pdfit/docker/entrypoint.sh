@@ -26,7 +26,7 @@ if [ -z "$(postgres_psql -At -d postgres -c "SELECT 1 FROM pg_database WHERE dat
 fi
 
 install -d -o postgres -g pdfit -m 2750 "$STORAGE" "$STORAGE/config"
-install -d -o postgres -g pdfit -m 2770 "$STORAGE/accounts" "$(dirname "$MAINTENANCE_SOCKET")"
+install -d -o postgres -g pdfit -m 2770 "$STORAGE/accounts" "$STORAGE/shared-pdfs" "$(dirname "$MAINTENANCE_SOCKET")"
 export PDFIT_MAINTENANCE_SOCKET="$MAINTENANCE_SOCKET"
 if [ -e "$MAINTENANCE_SOCKET" ] || [ -L "$MAINTENANCE_SOCKET" ]; then
   if [ -L "$MAINTENANCE_SOCKET" ] || [ ! -S "$MAINTENANCE_SOCKET" ]; then

@@ -3,6 +3,7 @@ import type { EventEmitter } from 'node:events';
 import type { MetadataStore } from '../../shared/index.js';
 import { createEventsRouter } from '../api/events/index.js';
 import { createFoldersRouter } from '../api/folders/index.js';
+import type { HandleLibraryUpload } from '../routes/folders.js';
 import { createProgressRouter } from '../api/progress/index.js';
 import { createTagsRouter } from '../api/tags/index.js';
 import { createSearchRouter } from '../api/search/index.js';
@@ -139,6 +140,7 @@ export function createPdfitCommonRouterAssembly(options: {
   booksRootName?: string;
   watcherEnabled?: boolean;
   maxUploadBytes?: number;
+  handleUpload?: (filesystem: ReturnType<typeof createFilesystemService>) => HandleLibraryUpload;
   pdfCacheRoot?: string;
   pagePreview?: PdfPreviewRenderer;
   memoryCache?: WorkspaceMemoryCache;
@@ -343,6 +345,7 @@ export function createPdfitCommonRouterAssembly(options: {
         pdfCache,
         options.memoryCache,
         options.pagePreview,
+        options.handleUpload?.(filesystem),
       ) },
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,

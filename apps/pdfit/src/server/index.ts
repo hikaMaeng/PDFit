@@ -10,6 +10,7 @@ import { accountMaintenance } from './runtime/maintenanceClient.js';
 import { createAccountWorkspace } from './runtime/workspace.js';
 import { createPrivateSourceSync } from './runtime/sourceSync.js';
 import { createComicAiRelayRouter } from './runtime/comicAiRelay.js';
+import { createBookShareStore } from './book-sharing/store.js';
 import { ACCOUNT_DATABASE, AUTH_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './runtime/config.js';
 
 const config = accountRuntimeConfig();
@@ -91,6 +92,7 @@ const options = {
     (await control.query("SELECT 1 FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state IN ('ready','deleting','deleted')")).rowCount === 1,
 };
 const auth = await createFreeAuth(options);
+const bookSharing = { store: createBookShareStore(control), root: path.join(config.state, 'shared-pdfs') };
 
 function workspaceFor(accountId: string): Promise<MountedWorkspace> {
   const operation = workspaceMutation.then(async () => {
@@ -113,7 +115,7 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
       try {
         const owner = await control.query('SELECT 1 FROM pdfit_auth_bootstrap WHERE account_id=$1', [accountId]);
         const workspace = await createAccountWorkspace(lease.scope, config.booksRootName,
-          config.maximumUpload, index, owner.rowCount === 1);
+          config.maximumUpload, index, owner.rowCount === 1, bookSharing);
         const refresh = createPrivateSourceSync(workspace);
         index.register({
           type: 'private-library-reconcile',

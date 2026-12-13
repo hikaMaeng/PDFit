@@ -79,6 +79,12 @@ export interface FolderThumbnailProvider {
 
 const THUMBNAIL_STAMP_PATTERN = /^\d{1,16}-\d{1,16}$/;
 
+export type HandleLibraryUpload = (
+  stage: string,
+  book: BookRecord,
+  persist: () => Promise<BookRecord>,
+) => Promise<BookRecord | null>;
+
 export function createFoldersRouter(
   filesystem: FilesystemService,
   refresh?: () => Promise<void>,
@@ -98,6 +104,7 @@ export function createFoldersRouter(
   pdfCache?: PdfFileCache,
   memoryCache?: WorkspaceMemoryCache,
   preview?: PdfPreviewRenderer,
+  handleUpload?: HandleLibraryUpload,
 ): Router {
   const router = Router();
   router.param('name', (_req, res, next, name: string) => {
@@ -407,14 +414,21 @@ export function createFoldersRouter(
           const destination = filesystem.getFilePath(folder, filename);
           const stat = await filesystem.volume.run(async () => {
             await filesystem.checkLocalPath?.(file.path);
-            await filesystem.checkLocalPath?.(destination, true);
-            const info = await fs.promises.stat(file.path);
-            await fs.promises.rename(file.path, destination);
-            return info;
+            return fs.promises.stat(file.path);
           });
-          await pdfCache?.invalidate(destination);
-          staged.delete(file.path);
-          books.set(filename, { folder, filename, size: stat.size, modified_at: stat.mtime.toISOString() });
+          const book = { folder, filename, size: stat.size, modified_at: stat.mtime.toISOString() };
+          const save = async () => {
+            await filesystem.volume.run(async () => {
+              await filesystem.checkLocalPath?.(file.path);
+              await filesystem.checkLocalPath?.(destination, true);
+              await fs.promises.rename(file.path, destination);
+            });
+            staged.delete(file.path);
+            await pdfCache?.invalidate(destination);
+            return book;
+          };
+          const uploaded = handleUpload ? await handleUpload(file.path, book, save) : await save();
+          if (uploaded) books.set(filename, uploaded);
         }
         return [...books.values()];
       };

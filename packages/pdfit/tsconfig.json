@@ -11,5 +11,5 @@
     "resolveJsonModule": true,
     "declaration": true
   },
-  "include": ["src/server/**/*.ts", "src/shared/**/*.ts"]
+  "include": ["src/server/**/*.ts", "src/shared/**/*.ts", "src/common/protocol/book-sharing/index.ts"]
 }

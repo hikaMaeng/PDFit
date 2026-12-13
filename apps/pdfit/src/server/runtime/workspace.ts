@@ -15,6 +15,10 @@ import { comicAiRequest } from '../services/comicAiRequest.js';
 import { createComicAiText } from '../services/comicAiText.js';
 import { createComicAiImageHandler } from '../services/comicAiImage.js';
 import type { AccountScope } from '../accounts/index.js';
+import { BOOK_SHARING_PATH } from '@pdfit/pdfit/common/protocol/book-sharing';
+import { createBookShareRouter } from '../book-sharing/router.js';
+import { createSharedBookUpload } from '../book-sharing/upload.js';
+import type { BookShareStore } from '../book-sharing/store.js';
 
 function parseAiUrl(value: string): URL | null {
   try {
@@ -44,6 +48,7 @@ export async function createAccountWorkspace(
   maximumUpload: number,
   scheduler: ReturnType<TaskScheduler['forAccount']>,
   installationOwner: boolean,
+  sharing?: { store: BookShareStore; root: string },
 ) {
   const booksRoot = scope.booksRoot;
   const memoryCache = new WorkspaceMemoryCache();
@@ -116,6 +121,7 @@ export async function createAccountWorkspace(
     },
   });
   const assembly = createPdfitCommonRouterAssembly({
+    handleUpload: sharing ? filesystem => createSharedBookUpload(scope, filesystem, metadataStore, sharing.store) : undefined,
     metadataStore, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
     bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
     pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache, pagePreview,
@@ -143,6 +149,7 @@ export async function createAccountWorkspace(
       searchLibraryOcr: (query, progress) => embedding.searchLibraryOcr(query, progress) },
   });
   const router = Router();
+  if (sharing) router.use(BOOK_SHARING_PATH, createBookShareRouter(scope, assembly.filesystem, sharing.store, sharing.root));
   for (const mount of assembly.routers) router.use(mount.path, mount.router);
   router.use('/api/settings', createSettingsRouter(
     settings, embedding, installationOwner ? undefined : { permits: permitted, request: modelRequest },

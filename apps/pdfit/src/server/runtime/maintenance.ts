@@ -14,6 +14,8 @@ import { initializeAccountSchema } from './accountSchema.js';
 import { ACCOUNT_DATABASE, AUTH_ROLE, JOURNAL_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './config.js';
 import { ensureBookRootLayout } from './bookRootLayout.js';
 import { copyVerifiedBookRootTree, migrateBookRootFiles } from './bookRootMigration.js';
+import { initializeBookSharingControl, sharingControlTables } from '../book-sharing/schema.js';
+import { cleanSharingStorage } from '../book-sharing/store.js';
 
 const exec = promisify(execFile);
 const postgresSocket = process.env.PDFIT_POSTGRES_SOCKET ?? '/var/run/postgresql';
@@ -88,6 +90,8 @@ export async function createMaintenance() {
   };
   await provisioner.initialize();
   await migrateFreeAuth(authOptions, control);
+  await initializeBookSharingControl(control);
+  await control.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ' + sharingControlTables.map(escapeIdentifier).join(', ') + ' TO ' + AUTH_ROLE);
   await createSharedFolderJournal(control).initialize();
   await control.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
   await control.query('GRANT USAGE ON SCHEMA public TO ' + JOURNAL_ROLE);
@@ -190,6 +194,7 @@ export async function createMaintenance() {
     (database) => socketPool(database, config.pgPort), safeStorage.prepareStorage);
 
   return { config, provisioner, upgradeExisting, bootstrapOwner, migrateLibrary, deleteAccount,
+    cleanBookSharingStorage: () => cleanSharingStorage(control, path.join(config.state, 'shared-pdfs')),
     close: async () => { await safeStorage.close(); await control.end(); } };
 }
 
@@ -197,6 +202,9 @@ export async function launchMaintenance() {
   const service = await createMaintenance();
   await service.migrateLibrary();
   await service.upgradeExisting();
+  await service.cleanBookSharingStorage().catch((error: unknown) => {
+    console.warn('[book sharing] Startup could not finish PDF cleanup.', error instanceof Error ? error.message : '');
+  });
   const app = express();
   app.use(express.json({ limit: '1kb' }));
   app.post('/:action', async (req, res) => {

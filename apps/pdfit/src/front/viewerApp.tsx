@@ -1,13 +1,16 @@
 import { lazy } from 'react';
 import { configurePdfitBrowserAccount, createPdfitViewerApp } from '@pdfit/pdfit/client/viewer';
 import type { FreeSession } from './auth/api';
+import { SHARED_BOOKS_PAGE } from '@pdfit/pdfit/common/protocol/book-sharing';
 
+const SharedReader = lazy(() => import('./pages/sharing/SharedReader'));
 const FreeDriveReader = lazy(() => import('@pdfit/pdfit/front/pages/FreeDriveReader'));
 
 export function createAuthenticatedViewer(session: FreeSession) {
   configurePdfitBrowserAccount(session.accountId);
   return createPdfitViewerApp({
-    extraRoutes: [{ path: '/drive/:mountId/:fileId', element: <FreeDriveReader /> }],
+    extraRoutes: [{ path: '/drive/:mountId/:fileId', element: <FreeDriveReader /> },
+      { path: SHARED_BOOKS_PAGE + '/:id', element: <SharedReader /> }],
     appName: 'PDFit Viewer',
     appVersion: __APP_VERSION__,
     bookBotEnabled: true,
