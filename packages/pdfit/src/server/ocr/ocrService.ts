@@ -110,6 +110,8 @@ export interface OcrService {
   enqueueBookmark(bookmark: BookmarkRecord): Promise<boolean>;
   /** Read an existing result for the current file stamp without starting OCR. */
   getCachedPage(folder: string, filename: string, pageIndex: number): Promise<PageOcrResult | null>;
+  loadPageTextLayer(folder: string, filename: string, pageIndex: number,
+    lockSource?: <T>(work: () => Promise<T>) => Promise<T>): Promise<PageOcrResult | null>;
   getPageSpeechScript(folder: string, filename: string, pageIndex: number, revision: string): Promise<StoredPageSpeechScript | null>;
   savePageSpeechScript(folder: string, filename: string, pageIndex: number, revision: string,
     expected: string | null, sentences: string[] | null, lines?: SpeechLineEdit[]): Promise<StoredPageSpeechScript | null>;
@@ -582,6 +584,31 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       const document = await resolveDocument(folder, filename);
       const cached = await savedPage(document, pageIndex);
       return cached && pageResult(cached, document.stamp, true, started);
+    },
+    async loadPageTextLayer(folder, filename, pageIndex, lockSource) {
+      const started = Date.now();
+      const resolve = () => resolveDocument(folder, filename);
+      const document = await (lockSource ? lockSource(resolve) : resolve());
+      const saved = await savedPage(document, pageIndex);
+      if (saved) return pageResult(saved, document.stamp, true, started);
+
+      const { sourcePath, cacheStamp, stamp } = document;
+      const key = JSON.stringify(['page-text-layer', folder, filename, cacheStamp, stamp, pageIndex]);
+      const extracted = await runPageText(key, { sourcePath, folder, filename, pageIndex }, INTERACTIVE_PRIORITY);
+      if (!('text' in extracted)) throw new Error('Missing PDF page text.');
+
+      return persistPage(async () => {
+        await assertCurrent(document);
+        const latest = await savedPage(document, pageIndex);
+        if (latest) return pageResult(latest, stamp, true, started);
+        if (extracted.untrusted || meaningfulLength(extracted.text) === 0) return null;
+
+        const result = pageResult({ text: extracted.text, source: 'text-layer', pageIndex, pageCount: extracted.pageCount }, stamp, false, started);
+        await cachePage(document, result, false);
+        await indexPage(folder, filename, stamp, result);
+        pageChanged(document, result);
+        return { ...result, durationMs: Date.now() - started };
+      });
     },
     async getPageSpeechScript(folder, filename, pageIndex, revision) {
       const document = await resolveDocument(folder, filename);

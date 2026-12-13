@@ -1,6 +1,7 @@
 import { isLibraryFolderPath } from '../library-folder/index.js';
 
 export const PAGE_OCR_PATH = '/page';
+export const PAGE_OCR_TEXT_LAYER_PATH = '/page/text-layer';
 export const PAGE_OCR_WRITE_ROUTE = { path: PAGE_OCR_PATH, method: 'put' } as const;
 
 const PAGE_OCR_SOURCES = ['text-layer', 'vision', 'ocr-search-index', 'blank', 'none'] as const;

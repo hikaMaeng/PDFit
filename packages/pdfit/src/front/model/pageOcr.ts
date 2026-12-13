@@ -1,4 +1,4 @@
-import { deletePageText, getCachedPageText, OcrSaveConflictError, recognizePageText, writePageOcr } from '../api/ocr.js';
+import { deletePageText, getCachedPageText, loadPageTextLayer, OcrSaveConflictError, recognizePageText, writePageOcr } from '../api/ocr.js';
 import { fetchPageSpeechScript } from '../api/pageSpeech.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import type { PageOcrResult } from '../../common/protocol/ocr/index.js';
@@ -308,7 +308,8 @@ class PageOcrModel {
     const changed = this.changedRevision;
     this.changedRevision = undefined;
     if (!background) this.publish({ status: 'checking' });
-    return getCachedPageText(folder, filename, page - 1, controller.signal, revision).then(
+    const readPage = background ? getCachedPageText : loadPageTextLayer;
+    return readPage(folder, filename, page - 1, controller.signal, revision).then(
       (result) => {
         if (controller.signal.aborted) return;
         this.lookup = undefined;

@@ -87,11 +87,14 @@ test('open page OCR follows scoped changes without overwriting a draft or a newe
   notify('unrelated-page', 1);
   notify('unrelated-book', 0, { ...book, folder: 'Other' });
   assert.equal(request.length, 1);
+  assert.equal(request[0].url, '/api/ocr/page/text-layer');
+  assert.equal(request[0].options.method, 'POST');
   assert.equal(request[0].options.headers[PDF_PAGE_REVISION_HEADER], 'pdf-revision');
   notify('scanned');
   request[0].reply(new Response(null, { status: 204 }));
   await settle();
   assert.equal(request.length, 2, 'a completion observed during lookup triggers a trailing lookup');
+  assert.match(request[1].url, /^\/api\/ocr\/page\?/);
   request[1].reply(result('New scan', 'scanned'));
   await settle();
   assert.equal(pageOcrModel.state.result.text, 'New scan');
@@ -117,7 +120,7 @@ test('open page OCR follows scoped changes without overwriting a draft or a newe
   pageOcrModel.open(book.folder, book.filename, 1, 3, 'pdf-revision');
   pageOcrModel.move(1);
   assert.equal(request[4].options.signal.aborted, true);
-  assert.match(request[5].url, /pageIndex=1$/);
+  assert.equal(JSON.parse(request[5].options.body).pageIndex, 1);
   request[5].reply(result('Page two', 'second-page', 1));
   request[4].reply(result('Old page one', 'late'));
   await settle();
@@ -317,7 +320,7 @@ test('the worker reads the text layer, inside a rectangle, and renders only an a
   }
 });
 
-test('page OCR uses the text layer, caches it, and asks the vision model only for a page without text', async () => {
+test('opening page OCR imports the text layer and leaves pages without text for manual scanning', async () => {
   const { base, textPdf, blankPdf } = await fixture();
   try {
     const files = { 'A\u0000text.pdf': textPdf, 'A\u0000blank.pdf': blankPdf };
@@ -344,15 +347,22 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
     assert.equal(scheduler.submitted.length, 0);
     assert.equal(network.calls.length, 0);
     assert.equal(indexed.length, 0);
-    const first = await service.recognizePage('A', 'text.pdf', 0);
+    const imported = await Promise.all([
+      service.loadPageTextLayer('A', 'text.pdf', 0),
+      service.loadPageTextLayer('A', 'text.pdf', 0),
+    ]);
+    const [first, concurrent] = imported.sort((a, b) => Number(a.cached) - Number(b.cached));
     assert.deepEqual({ text: first.text, source: first.source, cached: first.cached, pageCount: first.pageCount }, { text: 'PDFit OCR', source: 'text-layer', cached: false, pageCount: 1 });
+    assert.equal(concurrent.revision, first.revision);
+    assert.equal(concurrent.cached, true);
+    assert.equal(scheduler.submitted[0].payload.render, undefined);
     assert.equal(network.calls.length, 0, 'a page with text never reaches the vision model');
     const expectedCached = { text: 'PDFit OCR', source: 'text-layer', cached: true, pageCount: 1, pageIndex: 0 };
     const { durationMs, revision, ...cached } = await service.getCachedPage('A', 'text.pdf', 0);
     assert.deepEqual(cached, expectedCached);
     assert.match(revision, /^[a-f0-9]{64}$/);
     assert.equal(revision, first.revision);
-    assert.equal(indexed.length, 1, 'lookup does not write the search index');
+    assert.equal(indexed.length, 1, 'concurrent imports index the page once');
     assert.deepEqual(changes, [{ folder: 'A', filename: 'text.pdf', pageIndex: 0, revision, scan: false }]);
     sourceStamp = '2-1';
     assert.equal(await service.getCachedPage('A', 'text.pdf', 0), null, 'an older metadata stamp is a cache miss even with the same cache filename');
@@ -367,6 +377,7 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
     assert.equal(edited.edited, true);
     assert.notEqual(edited.revision, revision);
     assert.equal(changes.at(-1).revision, edited.revision);
+    assert.equal((await service.loadPageTextLayer('A', 'text.pdf', 0)).revision, edited.revision);
     assert.equal((await service.recognizePage('A', 'text.pdf', 0)).text, edited.text);
     assert.equal((await service.recognizePage('A', 'text.pdf', 0, undefined, undefined, 'empty')).text, edited.text);
     assert.deepEqual(indexed.at(-1), ['A', 'text.pdf', sourceStamp, 0, edited.text]);
@@ -380,6 +391,10 @@ test('page OCR uses the text layer, caches it, and asks the vision model only fo
     assert.equal(refreshed.text, first.text);
     assert.equal((await service.getCachedPage('A', 'text.pdf', 0)).text, first.text);
 
+    assert.equal(await service.loadPageTextLayer('A', 'blank.pdf', 0), null);
+    assert.equal(scheduler.submitted.at(-1).payload.render, undefined);
+    assert.equal(network.calls.length, 0);
+    assert.equal(await service.getCachedPage('A', 'blank.pdf', 0), null);
     const scanned = await service.recognizePage('A', 'blank.pdf', 0);
     assert.equal(scanned.source, 'vision');
     assert.equal(scanned.text, '스캔된 글자', 'a wrapping code fence is removed');
@@ -863,6 +878,7 @@ test('marking an OCR page blank persists a status, removes indexed text and is r
   assert.equal((await (await write({})).json()).revision, blank.revision, 'retry is idempotent');
   assert.ok(scheduler.submitted.every(({ payload }) => payload.pageIndex === null), 'only the page count was read');
   const saved = await fetch(url + '?folder=A&filename=text.pdf&pageIndex=0').then((r) => r.json());
+  assert.equal((await service.loadPageTextLayer('A', 'text.pdf', 0)).revision, blank.revision);
   assert.equal(saved.revision, blank.revision);
   const cachePath = path.join(cacheRoot, pageOcrCacheName('A', 'text.pdf', 'v2-1-1', 0));
   assert.equal(JSON.parse(await fs.readFile(cachePath, 'utf8')).text, '');
@@ -1151,6 +1167,7 @@ test('bookmark and OCR routes: create queues OCR, retry, page endpoint validatio
   const result = (pageIndex, cached) => ({ text: 'T', source: 'text-layer', cached, pageIndex, pageCount: 5, durationMs: 1 });
   const page = {
     getCachedPage: async (folder, filename, pageIndex) => pageIndex === 4 ? result(pageIndex, true) : null,
+    loadPageTextLayer: async (folder, filename, pageIndex, lock) => lock(async () => pageIndex === 4 ? result(pageIndex, false) : null),
     recognizePage: async (folder, filename, pageIndex) => {
       if (filename === 'missing.pdf') throw Object.assign(new Error('File not found.'), { status: 404 });
       scans += 1;
@@ -1170,7 +1187,9 @@ test('bookmark and OCR routes: create queues OCR, retry, page endpoint validatio
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const post = (url, body) => fetch(`${origin}${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const post = (url, body, revision) => fetch(`${origin}${url}`, { method: 'POST', headers: {
+    'Content-Type': 'application/json', ...(revision && { [PDF_PAGE_REVISION_HEADER]: revision }),
+  }, body: JSON.stringify(body) });
   try {
     const created = await post('/api/bookmarks/A/book.pdf', { pageIndex: 0, rect: { x: 1, y: 1, width: 5, height: 5 }, borderColor: '#ff0000', imageMimeType: 'image/png', imageBase64: 'iVBORw0KGgo=' });
     assert.equal(created.status, 201);
@@ -1192,6 +1211,13 @@ test('bookmark and OCR routes: create queues OCR, retry, page endpoint validatio
     assert.equal((await get('')).status, 400);
     assert.equal((await get('1.5')).status, 400);
     assert.equal(scans, 0, 'GET never starts recognition');
+    const importPage = (pageIndex, revision) => post('/api/ocr/page/text-layer', { folder: 'A', filename: 'book.pdf', pageIndex }, revision);
+    const original = await importPage(4, 'current');
+    assert.equal(original.status, 200);
+    assert.deepEqual(await original.json(), result(4, false));
+    assert.equal((await importPage(1)).status, 204);
+    assert.equal((await importPage(4, 'stale')).status, 409);
+    assert.equal(scans, 0, 'the text layer route never starts recognition');
     const ok = await post('/api/ocr/page', { folder: 'A', filename: 'book.pdf', pageIndex: 4 });
     assert.equal(ok.status, 200);
     assert.equal((await ok.json()).pageIndex, 4);
@@ -1286,6 +1312,7 @@ test('a garbled hidden OCR layer goes to the vision model on a fresh rendering; 
 
     vision = visionServer;
     network = visionFetch({ answer: 'printf canonical' });
+    assert.equal(await service.loadPageTextLayer('A', 'garbled.pdf', 0), null);
     const page = await service.recognizePage('A', 'garbled.pdf', 0);
     assert.deepEqual([page.source, page.text], ['vision', 'printf canonical']);
     await fs.stat(path.join(base, 'ocr', pageOcrCacheName('A', 'garbled.pdf', 'v2-1-1', 0)));

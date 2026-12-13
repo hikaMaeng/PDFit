@@ -2,7 +2,7 @@ import type { OcrScanJob, OcrScanPages } from '../../common/protocol/ocr/scan.js
 import { AI_MODEL_PROGRESS_MEDIA_TYPE, type AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { readAiProgressResponse } from './aiProgress.js';
 import { pageRevisionHeaders } from './pageRevision.js';
-import { PAGE_OCR_PATH, PAGE_OCR_WRITE_ROUTE, parsePageOcrResult, type PageOcrResult, type PageOcrWriteRequest } from '../../common/protocol/ocr/index.js';
+import { PAGE_OCR_PATH, PAGE_OCR_TEXT_LAYER_PATH, PAGE_OCR_WRITE_ROUTE, parsePageOcrResult, type PageOcrResult, type PageOcrWriteRequest } from '../../common/protocol/ocr/index.js';
 
 /** Page OCR (local runtime): the PDF text layer, else the Settings vision model. */
 const PAGE_OCR_URL = '/api/ocr' + PAGE_OCR_PATH;
@@ -66,6 +66,16 @@ async function readPageOcrResult(response: Response): Promise<PageOcrResult> {
 export async function getCachedPageText(folder: string, filename: string, pageIndex: number, signal: AbortSignal, fileRevision?: string | null): Promise<PageOcrResult | null> {
   const query = new URLSearchParams({ folder, filename, pageIndex: String(pageIndex) });
   const response = await requestPageOcr(`${PAGE_OCR_URL}?${query}`, { signal, headers: pageRevisionHeaders(fileRevision) });
+  return response.status === 204 ? null : readPageOcrResult(response);
+}
+
+export async function loadPageTextLayer(folder: string, filename: string, pageIndex: number, signal: AbortSignal, fileRevision?: string | null): Promise<PageOcrResult | null> {
+  const response = await requestPageOcr('/api/ocr' + PAGE_OCR_TEXT_LAYER_PATH, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(fileRevision) },
+    body: JSON.stringify({ folder, filename, pageIndex }),
+    signal,
+  });
   return response.status === 204 ? null : readPageOcrResult(response);
 }
 

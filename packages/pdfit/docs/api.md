@@ -344,6 +344,13 @@ It sends `Cache-Control: no-store` so a later lookup sees a completed scan.
 Lookups start no PDF or vision task and perform no writes.
 See [the OCR route](../src/server/routes/ocr.ts).
 
+`POST /api/ocr/page/text-layer` takes `{ folder, filename, pageIndex }`. The OCR
+dialog uses it when you open a page or refresh it manually. The endpoint returns
+a saved result when available. Otherwise, it reads the PDF text layer and saves
+usable text as `text-layer`, with a revision and search index entry. If the page
+has no usable text layer, it returns `204`. The worker extracts text without
+rendering the page or calling a vision model.
+
 `POST /api/ocr/page` `{ folder, filename, pageIndex }` (0-based) returns
 `{ text, source, cached, pageIndex, pageCount, durationMs }`. `source: 'blank'` records an empty page or a vision result with no readable page text. Its `text` field is empty. `source: 'none'` means vision was required and no model was configured. Errors: `400` invalid
 body or page out of range, `404` file not found, `502` task or model failure.

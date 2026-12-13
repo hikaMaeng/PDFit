@@ -6,7 +6,7 @@ import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
-import { PAGE_OCR_PATH, PAGE_OCR_WRITE_ROUTE, parsePageOcrWriteRequest } from '../../common/protocol/ocr/index.js';
+import { PAGE_OCR_PATH, PAGE_OCR_TEXT_LAYER_PATH, PAGE_OCR_WRITE_ROUTE, parsePageOcrWriteRequest } from '../../common/protocol/ocr/index.js';
 import { parsePageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 
 function scanBook(input: Record<string, unknown>) {
@@ -69,14 +69,15 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
     });
   }
   // see packages/pdfit/docs/api.md#ocr-local-runtime
-  const handlePage = (cacheOnly: boolean) => async (req: Request, res: Response) => {
+  const handlePage = (mode: 'cached' | 'text-layer' | 'scan') => async (req: Request, res: Response) => {
+    const cacheOnly = mode === 'cached';
     const input = (cacheOnly ? req.query : req.body ?? {}) as Record<string, unknown>;
     const folder = typeof input.folder === 'string' ? input.folder : null;
     const filename = typeof input.filename === 'string' && input.filename && input.filename.length <= 500 ? input.filename : null;
     const pageIndex = cacheOnly && typeof input.pageIndex === 'string' && /^\d+$/.test(input.pageIndex)
       ? Number(input.pageIndex)
       : input.pageIndex;
-    if (cacheOnly) res.set('Cache-Control', 'no-store');
+    if (mode !== 'scan') res.set('Cache-Control', 'no-store');
     if (folder === null || !filename || typeof pageIndex !== 'number' || !Number.isSafeInteger(pageIndex) || pageIndex < 0) {
       res.status(400).json({ error: 'folder, filename and a 0-based integer pageIndex are required.' });
       return;
@@ -92,6 +93,8 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
           await edits?.ready(book);
           result = await read();
         }
+      } else if (mode === 'text-layer') {
+        result = await ocr.loadPageTextLayer(folder, filename, pageIndex, (work) => write(req, book, work));
       } else {
         result = await ocr.recognizePage(folder, filename, pageIndex, progress.report,
           (work) => write(req, book, work), input.refreshEmpty === true ? 'empty' : false);
@@ -105,12 +108,13 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
         : status === 404 || (error instanceof PdfPageEditError && error.code === 'missing') ? 404 : /outside 1\.\./.test(message) ? 400 : 502;
       // Without this line a failed read leaves only `ERROR POST /page 502` in the log,
       // which does not say whether the runtime or a gateway in front of it answered.
-      if (code === 502) console.log(`[ocr] page ${pageIndex} of ${folder}/${filename} ${cacheOnly ? 'lookup' : 'scan'} failed: ${message}`);
+      if (code === 502) console.log(`[ocr] page ${pageIndex} of ${folder}/${filename} ${mode} failed: ${message}`);
       progress.send(code, { error: message });
     }
   };
-  router.get(PAGE_OCR_PATH, handlePage(true));
-  router.post(PAGE_OCR_PATH, handlePage(false));
+  router.get(PAGE_OCR_PATH, handlePage('cached'));
+  router.post(PAGE_OCR_TEXT_LAYER_PATH, handlePage('text-layer'));
+  router.post(PAGE_OCR_PATH, handlePage('scan'));
   router.delete(PAGE_OCR_PATH, async (req, res, next) => {
     const input = parsePageSpeechRequest(req.body);
     if (!input) { res.status(400).json({ error: 'A PDF, page index and current revision are required.' }); return; }
