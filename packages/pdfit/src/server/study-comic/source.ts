@@ -25,6 +25,15 @@ export function comicErrorCode(error: unknown): ComicError {
 
 export const comicJobActive = (job?: ComicJob | null) => job?.phase === 'script' || job?.phase === 'images';
 
+const COMIC_SOURCE_SNAPSHOT = /^[0-9a-f]{64}:([0-9a-f]{64})$/;
+
+export function sameComicSource(left: string, right: string): boolean {
+  if (left === right) return true;
+  // The file revision can change after a library remount. Compare the verified section and OCR digest.
+  const digest = COMIC_SOURCE_SNAPSHOT.exec(left)?.[1];
+  return digest !== undefined && digest === COMIC_SOURCE_SNAPSHOT.exec(right)?.[1];
+}
+
 export type ReadOutline = (folder: string, filename: string) => Promise<BookOutlineEntry[] | null>;
 export type ComicSourcePage = { page: number; text: string; revision?: string };
 export type ComicSourceContext = {

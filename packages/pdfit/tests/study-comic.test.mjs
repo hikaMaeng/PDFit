@@ -8,7 +8,7 @@ import { PDF_PAGE_REVISION_HEADER } from '../dist/common/protocol/pdf-page-edit/
 import { StudyComicOutlineStatus } from '../dist/front/components/study-comic/outlineStatus.js';
 import { StudyComicModel } from '../dist/front/components/study-comic/model.js';
 import { studyComicQueue } from '../dist/front/components/study-comic/queue.js';
-import { createComicSource } from '../dist/server/study-comic/source.js';
+import { createComicSource, sameComicSource } from '../dist/server/study-comic/source.js';
 import { PdfPageEditError } from '../dist/server/pdf-page-edit/editPdfPage.js';
 import { sectionEvidence } from '../dist/server/study-comic/chapterEvidence.js';
 import { productionSource } from '../dist/server/study-comic/productionSource.js';
@@ -79,6 +79,30 @@ describe('study comic', () => {
     assert.equal(snapshot.pages[0].page, 2);
     saved = { text: 'Changed source.', revision: 't2' };
     await assert.rejects(() => source.commit(book, snapshot, () => assert.fail('must not write')), { code: 'changed' });
+  });
+
+  it('keeps an unchanged comic current after the file revision changes', async () => {
+    let fileRevision = '1'.repeat(64);
+    let text = 'Budget\nFour tickets cost two dollars.';
+    const source = createComicSource({
+      pdfPageCount: async () => 10,
+      getCachedPage: async (_folder, _filename, page) => ({ text: page === 1 ? text : 'Next chapter\nLater material.' }),
+    }, {
+      version: async () => fileRevision,
+      write: async (_book, revision, work) => {
+        if (revision !== fileRevision) throw new PdfPageEditError('conflict');
+        return work();
+      },
+    }, async () => entries);
+    const published = await source.snapshot(book);
+    fileRevision = '2'.repeat(64);
+    const remounted = await source.snapshot(book);
+    assert.notEqual(remounted.hash, published.hash);
+    assert.equal(sameComicSource(remounted.hash, published.hash), true);
+    await assert.rejects(source.commit(book, published, () => assert.fail('must obtain a current write lock')), { code: 'conflict' });
+    text = 'Budget\nFour tickets cost three dollars.';
+    assert.equal(sameComicSource((await source.snapshot(book)).hash, published.hash), false);
+    assert.equal(sameComicSource('legacy:' + published.hash.slice(-64), published.hash), false);
   });
 
   it('uses reliable PDF text for unsaved pages and identifies the exact missing pages', async () => {

@@ -10,7 +10,7 @@ import { MANUAL_COMIC_SOURCE } from './jobs.js';
 import { createManualComicRouter } from './manual.js';
 import { displayArtifacts } from './pipeline.js';
 import { plotEvidenceMatches } from '../../common/protocol/study-comic/plot.js';
-import { ComicFailure, ComicSourceOcrFailure, comicErrorCode, comicJobActive, type createComicSource } from './source.js';
+import { ComicFailure, ComicSourceOcrFailure, comicErrorCode, comicJobActive, sameComicSource, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
 import { createComicAiJobs, parseComicAiTask, projectComicAiJob, projectComicAiTasks } from './comicAiJobs.js';
 import { EDUCATION_LANGUAGES, type ResolveComicAiText } from '../../common/protocol/study-comic/education.js';
@@ -201,8 +201,8 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   async function stale(book: ComicBook) {
     const stored = await store.get(book);
     const expected = stored?.publishedSource ?? stored?.source;
-    if (expected === MANUAL_COMIC_SOURCE) return false;
-    return Boolean(expected) && await source.snapshot(book).then((snapshot) => snapshot.hash !== expected, () => true);
+    if (!expected || expected === MANUAL_COMIC_SOURCE) return false;
+    return source.snapshot(book).then((snapshot) => !sameComicSource(snapshot.hash, expected), () => true);
   }
 
   router.get('/saved', handle(async (book, _req, res) => {
@@ -279,7 +279,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     const parsed = editing && stored ? parseComicStoryboard(storyboard ?? stored.draft, section, stored.draft.characters) : null;
     if (editing && (!stored || !parsed || !plotEvidenceMatches(parsed.panels, snapshot.pages))) throw new ComicFailure('script');
     const draft = parsed && stored ? { ...stored.draft, ...parsed } : undefined;
-    if (editing && stored?.source !== snapshot.hash) throw new ComicFailure('changed');
+    if (editing && stored && !sameComicSource(stored.source, snapshot.hash)) throw new ComicFailure('changed');
     if (mode === 'save' && draft) {
       const saved = await source.commit(book, snapshot, () => store.jobs.guard(book,
         (client) => store.save(book, revision, snapshot.hash, draft, undefined, client)));
