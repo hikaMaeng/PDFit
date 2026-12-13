@@ -1,7 +1,9 @@
 import type { ComicAiSet } from './education.js';
+import type { ComicLlmStage, ComicProductionStage } from './index.js';
 import { isBookPreface } from '../../outlines/preface.js';
 
 export type StudyBatchSectionPriority = 'body' | 'overview' | 'supplement';
+export type StudyBatchRetryStage = ComicLlmStage | ComicProductionStage | 'lettering' | 'unknown';
 
 const SUPPLEMENT_TITLE = /^(?:(?:(?:지은이|저자|글쓴이|옮긴이|역자|번역자)(?:\s*[,，·와과/&]\s*(?:지은이|저자|글쓴이|옮긴이|역자|번역자))*)(?:\s*소개|(?:의)?\s*(?:말|머리말|머릿말|서문))|(?:베타\s*리더|독자|추천인)(?:의)?\s*(?:후기|추천의\s*글)|감사(?:의)?\s*(?:말|글)|감사말|추천사|차례|목차|판권|표지|찾아\s*보기|색인|참고\s*문헌|참고\s*자료|부록|about\s+the\s+(?:authors?|translators?)|authors?|translators?|acknowledg(?:e)?ments?|table\s+of\s+contents|copyright|credits|index|references|bibliography|appendix)$/iu;
 
@@ -25,6 +27,7 @@ export interface StudyBatchSection {
   jobId?: string;
   detail?: string;
   attempts?: number;
+  retryStages?: StudyBatchRetryStage[];
   startedAt?: number;
   finishedAt?: number;
   retry?: boolean;

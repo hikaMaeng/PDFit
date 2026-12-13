@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TaskScheduler } from '../dist/server/tasks/taskScheduler.js';
 import { selectNext } from '../dist/server/study-comic/batch.worker.js';
-import { startBatch, controlBatch, settleBatch, advance } from '../dist/server/study-comic/batchState.js';
+import { startBatch, controlBatch, retryBatchSection, settleBatch, advance } from '../dist/server/study-comic/batchState.js';
 
 const books = ['가.pdf', '나.pdf'].map(filename => ({folder:'AI', filename}));
 const sets = [{id:'world', episodeCount:3}];
@@ -87,6 +87,119 @@ test('bounded retries preserve a successful section, no immediate retry for canc
     await run(batch,'comic',deps);
     assert.equal(batch.status,'done');
   }
+});
+
+test('a section has one automatic retry per failed stage across child jobs and saved state', async () => {
+  let batch = await start();
+  const section = { key: '1', title: 'Introduction', state: 'pending' };
+  Object.assign(batch.books[0], { stage: 'comic', sections: [section] });
+  const responses = [
+    ['scenario-parent', undefined, undefined, 'failed', 'scenario:script:transport'],
+    ['scenario-child', 'scenario-parent', true, 'waiting'],
+    ['scenario-child', 'scenario-child', false, 'failed', 'layout:script:timeout'],
+    ['layout-child', 'scenario-child', true, 'waiting', 'layout'],
+    ['layout-child', 'layout-child', false, 'failed', 'layout:script:transport'],
+  ];
+  const comics = { run: async (_, input) => {
+    const [jobId, previousId, retry, state, detail] = responses.shift();
+    assert.equal(input.jobId, previousId);
+    assert.equal(input.retry, retry);
+    return { jobId, state, detail };
+  } };
+  while (responses.length) {
+    await run(batch, 'comic', { ...deps, comics });
+    batch = JSON.parse(JSON.stringify(batch));
+    delete batch.books[0].sections[0].checkAfter;
+  }
+  const [saved] = batch.books[0].sections;
+  assert.deepEqual(saved.retryStages, ['scenario', 'layout']);
+  assert.equal(saved.state, 'failed');
+  assert.equal(saved.retry, false);
+  assert.equal(selectNext({ batch, lane: 'comic' }), null);
+});
+
+test('legacy automatic budgets are recovered only from a saved failure stage', async () => {
+  for (const [detail, failedAgain, stages] of [
+    ['scenario:script:transport', 'scenario:script:timeout', ['scenario']],
+    ['scenario:script:transport', 'layout:script:timeout', ['scenario', 'layout']],
+    [undefined, 'layout:script:timeout', undefined],
+  ]) {
+    const batch = await start();
+    const section = { key: '1', title: 'Introduction', state: 'waiting', jobId: 'existing', detail, attempts: 1 };
+    Object.assign(batch.books[0], { stage: 'comic', sections: [section] });
+    await run(batch, 'comic', { ...deps, comics: { run: async () => ({ state: 'failed', jobId: 'existing', detail: failedAgain }) } });
+    assert.deepEqual(section.retryStages, stages);
+    assert.equal(section.state, stages?.length === 2 ? 'waiting' : 'failed');
+  }
+});
+
+test('different unrecognized error categories share one automatic retry', async () => {
+  const batch = await start();
+  const section = { key: '1', title: 'Introduction', state: 'pending' };
+  Object.assign(batch.books[0], { stage: 'comic', sections: [section] });
+  for (const detail of [undefined, 'provider:transient']) {
+    await run(batch, 'comic', { ...deps, comics: { run: async () => ({ state: 'failed', detail }) } });
+    delete section.checkAfter;
+  }
+  assert.deepEqual(section.retryStages, ['unknown']);
+  assert.equal(section.state, 'failed');
+});
+
+test('a scoped retry reopens only the specified failed section after the current job', async () => {
+  const batch = await start();
+  const section = { key: '1', title: 'Introduction', state: 'failed', detail: 'layout:script:timeout',
+    jobId: 'failed-layout', finishedAt: 50, checkAfter: 80, connectionFailures: 2, retryStages: ['scenario'] };
+  const otherFailure = { key: '2', title: 'Other failure', state: 'failed', detail: 'art:image:timeout',
+    jobId: 'other-failed', finishedAt: 60 };
+  const published = { key: '3', title: 'Published', state: 'done', finishedAt: 70 };
+  const active = { key: '1', title: 'Active', state: 'waiting', jobId: 'active' };
+  Object.assign(batch.books[0], { stage: 'failed', sections: [section, otherFailure, published] });
+  Object.assign(batch.books[1], { stage: 'comic', sections: [active] });
+  const input = { bookIndex: 0, key: section.key, jobId: section.jobId, finishedAt: section.finishedAt };
+  const original = JSON.stringify(batch);
+  for (const change of [{ jobId: 'old-id' }, { finishedAt: 49 }, { bookIndex: 1 }, { key: '99' }]) {
+    assert.throws(() => retryBatchSection(batch, { ...input, ...change }));
+    assert.equal(JSON.stringify(batch), original);
+  }
+  const unchanged = JSON.stringify([otherFailure, published, active]);
+  retryBatchSection(batch, input);
+  assert.equal(batch.books[0].stage, 'comic');
+  assert.deepEqual(section, { key: '1', title: 'Introduction', state: 'pending', jobId: 'failed-layout',
+    retry: true, retryStages: ['scenario', 'layout'] });
+  assert.equal(JSON.stringify([otherFailure, published, active]), unchanged);
+  assert.throws(() => retryBatchSection(batch, input));
+  assert.equal(selectNext({ batch, lane: 'comic' }).book, 1);
+  await run(batch, 'comic', deps);
+  await run(batch, 'comic', { ...deps, comics: { run: async (_, request) => {
+    assert.equal(request.jobId, 'failed-layout');
+    assert.equal(request.retry, true);
+    return { state: 'waiting', jobId: 'new-layout' };
+  } } });
+  section.checkAfter = 0;
+  await run(batch, 'comic', { ...deps, comics: { run: async () =>
+    ({ state: 'failed', jobId: 'new-layout', detail: 'layout:script:transport' }) } });
+  assert.equal(section.state, 'failed');
+  assert.equal(section.retry, false);
+});
+
+test('a scoped retry rejects protected and unclassified failures, and inactive batches', async () => {
+  const batch = await start();
+  const section = { key: '1', title: 'Introduction', state: 'failed', jobId: 'failed-section', finishedAt: 50 };
+  Object.assign(batch.books[0], { stage: 'comic', sections: [section] });
+  const input = { bookIndex: 0, key: section.key, jobId: section.jobId, finishedAt: section.finishedAt };
+  for (const detail of ['cancelled:timeout', 'art:educationImage:transport', 'comicai:404', 'review:image:failed']) {
+    section.detail = detail;
+    const before = JSON.stringify(batch);
+    assert.throws(() => retryBatchSection(batch, input));
+    assert.equal(JSON.stringify(batch), before);
+  }
+  section.detail = 'review:image:reviewRejected';
+  batch.status = 'paused';
+  assert.throws(() => retryBatchSection(batch, input));
+  batch.status = 'running';
+  retryBatchSection(batch, input);
+  assert.equal(section.state, 'pending');
+  assert.deepEqual(section.retryStages, ['review']);
 });
 
 test('a fully scanned later book can start while only the first scanner runs, without overtaking an active comic', async()=>{

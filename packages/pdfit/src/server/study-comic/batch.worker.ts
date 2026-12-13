@@ -50,6 +50,11 @@ function selectComic(batch: StudyBatch): Selection {
     if (section >= 0) return { id, book: entry.book, section };
   }
 
+  // Explicit single-section recovery should not wait behind every unstarted book.
+  for (const entry of ready) {
+    const section = entry.sections.findIndex(item => item.state === 'pending' && item.retry && item.jobId && item.retryStages?.length);
+    if (section >= 0) return { id, book: entry.book, section };
+  }
   const candidates = ready.flatMap(({ book, sections }) => {
     const ranks = sectionRanks(sections);
     let section = -1;

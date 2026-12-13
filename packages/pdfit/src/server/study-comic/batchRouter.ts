@@ -7,7 +7,7 @@ import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import { localStudyRequest } from './educationRouter.js';
 import { createBatchComics } from './batchComics.js';
 import { createBatchPrepare } from './batchPrepare.js';
-import { advance, BatchConflict, controlBatch, settleBatch, startBatch } from './batchState.js';
+import { advance, BatchConflict, controlBatch, retryBatchSection, settleBatch, startBatch } from './batchState.js';
 import type { Input, Lane, Selection } from './batch.worker.js';
 import type { StudyComicOptions } from './router.js';
 import type { createComicSource } from './source.js';
@@ -56,9 +56,36 @@ export async function submitStudyBatch(db: Pool, metadata: Pick<MetadataStore, '
       return fresh;
     }
     if (!current || input.id !== current.id) throw new BatchConflict();
-    controlBatch(current, input.action);
+    if (input.action === 'retrySection') retryBatchSection(current, input);
+    else controlBatch(current, input.action);
     return current;
   });
+}
+
+// A reader can queue a different failed section while the worker awaits ComicAI.
+// Keep the newer queue and commit only the result the worker actually calculated.
+export function mergeBatchResult(current: StudyBatch, pick: NonNullable<Selection>,
+  before: string, result: StudyBatch['books'][number]) {
+  const latest = current.books[pick.book];
+  if (current.id !== pick.id || !latest) throw new BatchConflict();
+  if (JSON.stringify(latest) === before) {
+    current.books[pick.book] = result;
+  } else {
+    const previous: typeof latest = JSON.parse(before);
+    const index = pick.section;
+    const updated = index === undefined ? undefined : result.sections?.[index];
+    if (index === undefined || !updated || previous.stage !== 'comic' || latest.stage !== 'comic' ||
+      latest.folder !== previous.folder || latest.filename !== previous.filename ||
+      !latest.sections || !previous.sections || latest.sections.length !== previous.sections.length ||
+      updated.key !== latest.sections[index]?.key ||
+      JSON.stringify(previous.sections[index]) !== JSON.stringify(latest.sections[index])) throw new BatchConflict();
+    latest.sections[index] = updated;
+    if (latest.sections.every(item => item.state === 'done' || item.state === 'failed')) {
+      latest.stage = latest.sections.some(item => item.state === 'failed') ? 'failed' : 'done';
+    }
+  }
+  settleBatch(current);
+  return current;
 }
 
 export function createStudyBatchRouter(options: StudyComicOptions, source: ReturnType<typeof createComicSource>,
@@ -131,10 +158,8 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
           return;
         }
         const saved = await storage.update(current => {
-          if (!current || current.id !== snapshot.id || JSON.stringify(current.books[pick.book]) !== before) throw new BatchConflict();
-          current.books[pick.book] = book;
-          settleBatch(current);
-          return current;
+          if (!current) throw new BatchConflict();
+          return mergeBatchResult(current, pick, before, book);
         });
         delay = needs(saved, lane) ? next : 0;
         track(saved);

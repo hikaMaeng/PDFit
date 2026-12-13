@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { EDUCATION_LANGUAGES } from '../../common/protocol/study-comic/education.js';
-import type { ComicAiSet, StudyBatch, StudyBatchBook, StudyBatchSection } from '../../common/protocol/study-comic/index.js';
+import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES,
+  type ComicAiSet, type StudyBatch, type StudyBatchBook, type StudyBatchSection } from '../../common/protocol/study-comic/index.js';
+import type { StudyBatchRetryStage } from '../../common/protocol/study-comic/batch.js';
 import type { MetadataStore } from '../../shared/index.js';
 import type { createBatchPrepare } from './batchPrepare.js';
 import type { createBatchComics } from './batchComics.js';
@@ -42,6 +44,7 @@ export function controlBatch(batch: StudyBatch, action: unknown) {
         section.state = 'pending';
         section.retry = true;
         section.attempts = 0;
+        delete section.retryStages;
         delete section.connectionFailures;
         delete section.checkAfter;
         delete section.finishedAt;
@@ -66,6 +69,39 @@ type Dependencies = {
 };
 type Picked = NonNullable<Selection>;
 const protectedFailure = /cancel|manualDraft|changed|educationSet|educationImage|educationLlm|^config$|^invalid$|^outline$|^publication$|^comicai:4|^ocr:/i;
+const recoverableFailure = /:(?:timeout|transport|modelLoading|reviewRejected)$/;
+const retryStages = [...COMIC_LLM_STAGES, ...COMIC_PRODUCTION_STAGES, 'lettering'] as const;
+
+function failureStage(detail: string | undefined) {
+  const prefix = detail?.match(/^([^:]+):/)?.[1];
+  return retryStages.find(stage => stage === prefix);
+}
+
+function markRetry(section: StudyBatchSection, stage: StudyBatchRetryStage) {
+  section.retryStages = [...new Set([...(section.retryStages ?? []), stage])];
+  delete section.attempts;
+  section.retry = true;
+}
+
+export function retryBatchSection(batch: StudyBatch, input: Record<string, unknown>) {
+  const { bookIndex, key, jobId, finishedAt } = input;
+  if (batch.status !== 'running' || typeof bookIndex !== 'number' || !Number.isSafeInteger(bookIndex) || bookIndex < 0 ||
+    typeof key !== 'string' || typeof jobId !== 'string' || !jobId ||
+    typeof finishedAt !== 'number' || !Number.isSafeInteger(finishedAt)) throw new BatchConflict();
+  const book = batch.books[bookIndex];
+  if (!book || (book.stage !== 'comic' && (book.stage !== 'failed' || book.failedStage))) throw new BatchConflict();
+  const section = book.sections?.find(item => item.key === key);
+  if (!section || section.state !== 'failed' || section.jobId !== jobId || section.finishedAt !== finishedAt ||
+    !section.detail || protectedFailure.test(section.detail) || !recoverableFailure.test(section.detail)) throw new BatchConflict();
+  markRetry(section, failureStage(section.detail) ?? 'unknown');
+  section.state = 'pending';
+  delete section.detail;
+  delete section.connectionFailures;
+  delete section.checkAfter;
+  delete section.finishedAt;
+  book.stage = 'comic';
+  batch.updatedAt = Date.now();
+}
 
 function finishSection(book: StudyBatchBook, section: StudyBatchSection, failed: boolean) {
   section.state = failed ? 'failed' : 'done';
@@ -95,8 +131,18 @@ export async function advance(batch: StudyBatch, pick: Picked, deps: Dependencie
   book.startedAt ??= Date.now();
   if (pick.section !== undefined) {
     const item = book.sections![pick.section];
+    if (item.state === 'done' || item.state === 'failed') return 1200;
     if (item.checkAfter && item.checkAfter > Date.now()) return Math.max(100, item.checkAfter - Date.now());
     delete item.checkAfter;
+    // Old batches may still hold the failed stage while their retry is waiting to start.
+    // Keep the old section-wide limit when that stage can no longer be recovered.
+    if (item.attempts && !item.retryStages) {
+      const stage = failureStage(item.detail);
+      if (stage) {
+        item.retryStages = [stage];
+        delete item.attempts;
+      }
+    }
     item.startedAt ??= Date.now();
     const result = await deps.comics.run({ folder, filename, key: item.key },
       { language: batch.language, setId: batch.setId, jobId: item.jobId, retry: item.retry });
@@ -116,9 +162,9 @@ export async function advance(batch: StudyBatch, pick: Picked, deps: Dependencie
       return result.detail === 'comicaiConnection' ? 60_000 : 30_000;
     }
     item.retry = false;
-    if (result.state === 'failed' && !protectedFailure.test(result.detail ?? '') && !item.attempts) {
-      item.attempts = 1;
-      item.retry = true;
+    const stage = failureStage(result.detail) ?? 'unknown';
+    if (result.state === 'failed' && !protectedFailure.test(result.detail ?? '') && !item.attempts && !item.retryStages?.includes(stage)) {
+      markRetry(item, stage);
       item.state = 'waiting';
       item.checkAfter = Date.now() + 60_000;
       return 60_000;
