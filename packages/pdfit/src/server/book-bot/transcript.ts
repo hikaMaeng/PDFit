@@ -5,7 +5,7 @@ import { filterBookBotAnswerDeltas } from './answerText.js';
 export type BookBotToolDetail = Pick<Extract<BookBotTranscriptPart, { kind: 'tool' }>, 'status' | 'result' | 'page' | 'resultCount'>;
 
 // See docs/book-bot.md#tool-calls-in-the-viewer.
-export function createBookBotTranscript(emit: (part: BookBotTranscriptPart) => void, stripTitle: boolean) {
+export function createBookBotTranscript(emit: (part: BookBotTranscriptPart) => void, stripTitle: boolean, labels?: ReadonlyMap<string, string>) {
   const parts = new Map<number, BookBotTranscriptPart>();
   const positions = new WeakMap<AiChatToolCall, number>();
   let nextIndex = 0;
@@ -21,7 +21,7 @@ export function createBookBotTranscript(emit: (part: BookBotTranscriptPart) => v
   const tool = (call: AiChatToolCall, detail: BookBotToolDetail) => {
     const index = positions.get(call);
     if (index === undefined || !call.function.name.trim()) return;
-    const part = { kind: 'tool', index, name: call.function.name,
+    const part = { kind: 'tool', index, name: labels?.get(call.function.name) ?? call.function.name,
       arguments: detail.status === undefined ? undefined : call.function.arguments, ...detail } as const;
     parts.set(index, part);
     emit(part);

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Tab, Tabs, Typography } from '@mui/material';
+import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import VideocamOutlinedIcon from '@mui/icons-material/VideocamOutlined';
@@ -13,24 +14,27 @@ import { RSC } from './resource.js';
 interface PdfitSettingsPageProps {
   accountSettings?: { label: string; content: ReactNode };
   aiSettings?: ReactNode;
+  mcpSettings?: { label: string; content: ReactNode };
   educationSettings?: ReactNode;
 }
 
-export function PdfitSettingsPage({ accountSettings, aiSettings, educationSettings }: PdfitSettingsPageProps) {
+export function PdfitSettingsPage({ accountSettings, aiSettings, mcpSettings, educationSettings }: PdfitSettingsPageProps) {
   const { t } = usePdfitI18n();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
-  const tabs = ['media', ...(aiSettings ? ['ai'] : []), ...(educationSettings && (aiSettings || accountSettings) ? ['education'] : []),
+  const tabs = ['media', ...(aiSettings ? ['ai'] : []), ...(mcpSettings ? ['mcp'] : []), ...(educationSettings && (aiSettings || accountSettings) ? ['education'] : []),
     ...(accountSettings ? ['account'] : [])];
   const tab = requested && tabs.includes(requested) ? requested : accountSettings ? 'account' : aiSettings ? 'ai' : 'media';
   return <Box>
     <Typography variant="h5" fontWeight={700} gutterBottom>{t('settings')}</Typography>
     <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
-      <Tabs value={tab} onChange={(_event, value: string) => setParams({ tab: value }, { replace: true })} aria-label={t('settings')}>
+      <Tabs variant="scrollable" scrollButtons="auto" value={tab} onChange={(_event, value: string) => setParams({ tab: value }, { replace: true })} aria-label={t('settings')}>
         {accountSettings && <Tab value="account" id="settings-tab-account" aria-controls="settings-panel-account"
           icon={<PersonOutlineIcon fontSize="small" />} iconPosition="start" label={accountSettings.label} />}
         {aiSettings && <Tab value="ai" id="settings-tab-ai" aria-controls="settings-panel-ai"
           icon={<SmartToyIcon fontSize="small" />} iconPosition="start" label={t('aiServers')} />}
+        {mcpSettings && <Tab value="mcp" id="settings-tab-mcp" aria-controls="settings-panel-mcp"
+          icon={<ExtensionOutlinedIcon fontSize="small" />} iconPosition="start" label={mcpSettings.label} />}
         {educationSettings && <Tab value="education" id="settings-tab-education" aria-controls="settings-panel-education"
           icon={<SchoolOutlinedIcon fontSize="small" />} iconPosition="start" label={t(educationKeys.tab)} />}
         <Tab value="media" id="settings-tab-media" aria-controls="settings-panel-media"
@@ -42,6 +46,9 @@ export function PdfitSettingsPage({ accountSettings, aiSettings, educationSettin
     </Box>}
     {aiSettings && <Box role="tabpanel" hidden={tab !== 'ai'} id="settings-panel-ai" aria-labelledby="settings-tab-ai" sx={{ pt: 3 }}>
       {tab === 'ai' && aiSettings}
+    </Box>}
+    {mcpSettings && <Box role="tabpanel" hidden={tab !== 'mcp'} id="settings-panel-mcp" aria-labelledby="settings-tab-mcp" sx={{ pt: 3 }}>
+      {tab === 'mcp' && mcpSettings.content}
     </Box>}
     {educationSettings && <Box role="tabpanel" hidden={tab !== 'education'} id="settings-panel-education" aria-labelledby="settings-tab-education" sx={{ pt: 3 }}>
       {tab === 'education' && educationSettings}

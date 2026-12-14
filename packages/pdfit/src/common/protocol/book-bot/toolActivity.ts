@@ -11,13 +11,14 @@ export const BOOK_BOT_TOOL_NAMES = [
   'book_annotation', 'book_details', 'viewer', 'pdf_document', 'book_index',
 ] as const;
 export const BOOK_BOT_TOOL_LIMIT = 6;
-export type BookBotToolName = typeof BOOK_BOT_TOOL_NAMES[number] | 'unknown';
+export type BookBotToolName = typeof BOOK_BOT_TOOL_NAMES[number] | 'unknown' | `mcp_${string}`;
 export type BookBotToolOutcome = 'done' | 'empty' | 'prepared' | 'failed' | 'limited';
 export type BookBotToolActivity = { step: number; name: BookBotToolName; page?: number } & (
   { status: 'running' } | { status: BookBotToolOutcome; resultCount?: number }
 );
 
 export function bookBotToolName(name: string): BookBotToolName {
+  if (/^mcp_[\w-]{1,47}_[a-f0-9]{12}$/.test(name)) return name as `mcp_${string}`;
   return BOOK_BOT_TOOL_NAMES.find((known) => known === name) ?? 'unknown';
 }
 

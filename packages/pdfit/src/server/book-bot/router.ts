@@ -29,6 +29,7 @@ function isViewerCommand(turn: BookBotStoredTurn) {
 
 export interface BookBotOptions {
   store: BookBotStore;
+  resolveMcpTools?: () => Promise<import('./agent.js').BookBotMcpTools>;
   resolveModel: () => Promise<BookBotModelConfig | null>;
   searchBook?: BookBotVectorSearch;
   searchLibraryOcr?: BookBotLibraryOcrSearch;
@@ -253,6 +254,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       const result = await answerBookQuestion({
         model, book, source: { ...source, outline: source.outline ?? input.embeddedOutline ?? null },
         store, question, language, currentPage, images: attachments, libraryTools, turns: existing?.turns ?? [], historySummary: existing?.historySummary ?? null, request,
+        mcpTools: input.idea ? undefined : await options.resolveMcpTools?.().catch(() => undefined),
         searchBook: options.searchBook,
         searchLibraryOcr: options.searchLibraryOcr,
         searchWeb: options.searchWeb,
