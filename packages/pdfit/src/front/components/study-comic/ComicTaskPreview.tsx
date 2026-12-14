@@ -98,6 +98,7 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
   const titleId = useId();
   const [result, setResult] = useState<Result | null>(null);
   const [failed, setFailed] = useState(false);
+  const isImage = task.stage === 'image';
   const url = `${STUDY_COMIC_PATH}/tasks/${task.id}`;
   useEffect(() => {
     if (task.stage === 'image') return;
@@ -116,9 +117,17 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
     void load();
     return () => controller.abort();
   }, [url, task.stage]);
-  return <Dialog open onClose={onClose} aria-labelledby={titleId} maxWidth="xs" fullWidth
-    container={document.fullscreenElement ?? undefined} PaperProps={{ sx: { maxHeight: 'min(72dvh, 560px)', borderRadius: 2 } }}>
-    <DialogTitle sx={{ px: 2, py: 1 }}>
+  return <Dialog open onClose={onClose} aria-labelledby={titleId} maxWidth={isImage ? 'md' : 'xs'} fullWidth
+    container={document.fullscreenElement ?? undefined} PaperProps={{ sx: isImage ? (theme) => ({
+      m: { xs: 1, sm: 2 },
+      width: { xs: `calc(100% - ${theme.spacing(2)})`, sm: `calc(100% - ${theme.spacing(4)})` },
+      height: { xs: `calc(100dvh - ${theme.spacing(2)})`, sm: `calc(100dvh - ${theme.spacing(4)})` },
+      maxHeight: 'none',
+      borderRadius: 2,
+      display: 'grid',
+      gridTemplateRows: 'auto minmax(min(8rem, 50dvh), 1fr)',
+    }) : { maxHeight: 'min(72dvh, 560px)', borderRadius: 2 } }}>
+    <DialogTitle sx={{ px: 2, py: 1, ...(isImage && { overflowWrap: 'anywhere' }) }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
         <Box id={titleId} component="span" sx={{ typography: 'subtitle1', fontWeight: 700 }}>{stage}</Box>
         <ViewerPopupCloseButton onClose={onClose} />
@@ -128,8 +137,9 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
     </DialogTitle>
     <DialogContent dividers sx={{ px: 2, py: 1.5, overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}
       onErrorCapture={() => setFailed(true)}>
-      {failed ? <Alert severity="info">{t(k.resultUnavailable)}</Alert> : task.stage === 'image'
-        ? <Box component="img" src={`${url}/art`} alt={stage} sx={{ width: '100%', height: 'auto', display: 'block' }} />
+      {failed ? <Alert severity="info">{t(k.resultUnavailable)}</Alert> : isImage
+        ? <Box component="img" src={`${url}/art`} alt={stage}
+          sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
         : result ? <ResultBody result={result} art={`${url}/art`} />
         : <Typography role="status" variant="body2">{t(k.loading)}</Typography>}
     </DialogContent>

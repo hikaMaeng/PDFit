@@ -47,6 +47,8 @@ interface ScanState {
   preparing: boolean;
   nextPage: number;
   retries: PageRetry[];
+  activeRetries: number;
+  lastWasRetry: boolean;
   retryTimer?: ReturnType<typeof setTimeout>;
   startedAt: number;
   pageWork: AbortController;
@@ -130,11 +132,13 @@ export function createOcrScan(options: ScanOptions) {
 
   function scheduleNext(state: ScanState) {
     if (state.job.status !== 'running') return;
+    clearTimeout(state.retryTimer);
+    state.retryTimer = undefined;
     const retry = state.retries[0];
     const delay = retry && retry.readyAt - performance.now();
     if (state.nextPage <= (state.job.endPage ?? state.job.pageCount!) || (delay !== undefined && delay <= 0)) {
       ready.add(state);
-    } else if (delay !== undefined && !state.retryTimer) {
+    } else if (delay !== undefined) {
       state.retryTimer = setTimeout(() => {
         state.retryTimer = undefined;
         scheduleNext(state);
@@ -170,7 +174,10 @@ export function createOcrScan(options: ScanOptions) {
       if (!retryExhausted && diagnostics.failureKind !== 'request-invalid' && diagnostics.failureKind !== 'output-limit') {
         const backOff = diagnostics.failureKind === 'model-unavailable' || diagnostics.failureKind === 'transient-transport';
         retryDelayMs = backOff ? PAGE_RETRY_DELAY_MS * 2 ** (attempt - 1) : PAGE_RETRY_DELAY_MS;
-        state.retries.push({ page, attempt: attempt + 1, readyAt: performance.now() + retryDelayMs });
+        const retry = { page, attempt: attempt + 1, readyAt: performance.now() + retryDelayMs };
+        const later = state.retries.findIndex(other => other.readyAt > retry.readyAt);
+        if (later === -1) state.retries.push(retry);
+        else state.retries.splice(later, 0, retry);
       }
     }
     const retryScheduled = retryDelayMs !== undefined;
@@ -216,6 +223,7 @@ export function createOcrScan(options: ScanOptions) {
     } finally {
       delete job.modelPages[page];
       job.activePages.splice(job.activePages.indexOf(page), 1);
+      if (attempt > 1) state.activeRetries -= 1;
       active -= 1;
       log('page.finished', state, { page, attempt, outcome, phase, phaseMs: Math.round(performance.now() - phaseStarted), pageMs: Math.round(performance.now() - started), active });
       scheduleNext(state);
@@ -239,12 +247,22 @@ export function createOcrScan(options: ScanOptions) {
         if (!state) break;
         const { job } = state;
         ready.delete(state);
-        // First attempts precede all retries for this document. Retries take the
-        // same global slot as fresh pages when their delay has passed.
-        const work = state.nextPage <= (job.endPage ?? job.pageCount!) ? { page: state.nextPage++, attempt: 1 } : state.retries.shift()!;
-        scheduleNext(state);
+        const hasFresh = state.nextPage <= (job.endPage ?? job.pageCount!);
+        const retry = state.retries[0];
+        // Give fresh pages a turn between retries. Once all first attempts are
+        // dispatched, the remaining retries can use all available slots.
+        const useRetry = retry !== undefined && retry.readyAt <= performance.now() &&
+          (!hasFresh || (!state.lastWasRetry && state.activeRetries === 0));
+        if (!hasFresh && !useRetry) {
+          scheduleNext(state);
+          continue;
+        }
+        const work = useRetry ? state.retries.shift()! : { page: state.nextPage++, attempt: 1 };
+        state.lastWasRetry = useRetry;
+        if (useRetry) state.activeRetries += 1;
         job.activePages.push(work.page);
         active += 1;
+        scheduleNext(state);
         log('page.dispatched', state, { page: work.page, attempt: work.attempt, phase: 'index-lookup', active, concurrency });
         void runPage(state, state.document!, work);
       }
@@ -309,7 +327,8 @@ export function createOcrScan(options: ScanOptions) {
         id: id ?? randomUUID(), status: 'running', startPage, ...(endPage !== undefined && { endPage }),
         pageCount: null, activePages: [], modelPages: {}, processedPages: 0,
       };
-      const state: ScanState = { key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [], startedAt: performance.now(), pageWork: new AbortController() };
+      const state: ScanState = { key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [],
+        activeRetries: 0, lastWasRetry: false, startedAt: performance.now(), pageWork: new AbortController() };
       recent.delete(key);
       running.set(key, state);
       log('job.started', state, { folder, filename, startPage, phase: 'resolve-document' });

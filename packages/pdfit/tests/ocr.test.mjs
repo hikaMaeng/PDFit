@@ -649,7 +649,7 @@ test('document scan serializes index writes and retries a failed write from cach
   }
 });
 
-test('scan retries vision deadlines three times behind fresh pages and keeps exhausted pages out of the result', async () => {
+test('scan retries vision deadlines three times and keeps exhausted pages out of the result', async () => {
   const { base } = await fixture();
   const sourcePath = path.join(base, 'scan.pdf');
   await fs.writeFile(sourcePath, buildPdf({ labels: ['', '', 'Later page'] }));
@@ -739,6 +739,109 @@ test('scan retries vision deadlines three times behind fresh pages and keeps exh
     await waitFor(() => service.scan.get('A', 'scan.pdf')?.activePages.length === 0);
     await fs.rm(base, { recursive: true, force: true });
   }
+});
+
+function retryScanFixture(t, pageCount, concurrency, recognizePage) {
+  let now = 0;
+  const dispatches = [];
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const scan = createOcrScan({
+    resolveDocument: async (folder, filename) => ({ folder, filename, sourcePath: filename, stamp: '1-1', cacheStamp: '1-1' }),
+    assertCurrent: async () => {},
+    prepare: async () => pageCount,
+    listIndexedPages: async () => [],
+    recognizePage,
+    concurrency: async () => concurrency,
+    log(line) {
+      const { event, page, attempt, active } = JSON.parse(line.slice(5));
+      if (event !== 'page.dispatched') return;
+      assert.ok(active <= concurrency);
+      dispatches.push([page, attempt]);
+    },
+  });
+  return {
+    scan, dispatches,
+    async tick(ms) { now += ms; t.mock.timers.tick(ms); await settle(); },
+  };
+}
+
+test('a one-slot scan alternates ready retries with fresh pages', async t => {
+  const firstFresh = Promise.withResolvers();
+  const calls = new Map();
+  const { scan, dispatches, tick } = retryScanFixture(t, 6, 1, async (_document, index) => {
+    const attempt = (calls.get(index) ?? 0) + 1;
+    calls.set(index, attempt);
+    if (attempt === 1 && index < 2) throw new AiModelRequestError('transient-transport', 'Retryable');
+    if (index === 2) await firstFresh.promise;
+  });
+  scan.start('A', 'one-slot.pdf', 1);
+  await settle();
+  assert.deepEqual(dispatches, [[1, 1], [2, 1], [3, 1]]);
+  await tick(1_000);
+  firstFresh.resolve();
+  await settle();
+  assert.deepEqual(dispatches, [[1, 1], [2, 1], [3, 1], [1, 2], [4, 1], [2, 2], [5, 1], [6, 1]]);
+  assert.equal(scan.get('A', 'one-slot.pdf').processedPages, 6);
+});
+
+test('parallel scan limits early retries to one and fills available slots after the last fresh dispatch', async t => {
+  const held = new Map();
+  const failed = new Set();
+  const { scan, dispatches, tick } = retryScanFixture(t, 7, 3, async (_document, index) => {
+    const page = index + 1;
+    if (page <= 2 && !failed.has(page)) {
+      failed.add(page);
+      throw new AiModelRequestError('transient-transport', 'Retryable');
+    }
+    const pending = Promise.withResolvers();
+    held.set(page, pending);
+    await pending.promise;
+  });
+  scan.start('A', 'parallel.pdf', 1);
+  await settle();
+  assert.deepEqual(dispatches, [[1, 1], [2, 1], [3, 1], [4, 1], [5, 1]]);
+  await tick(1_000);
+  held.get(3).resolve();
+  await settle();
+  held.get(4).resolve();
+  await settle();
+  held.get(5).resolve();
+  await settle();
+  assert.deepEqual(dispatches.slice(5), [[1, 2], [6, 1], [7, 1]]);
+  assert.deepEqual(scan.get('A', 'parallel.pdf').activePages, [1, 6, 7]);
+  held.get(6).resolve();
+  await settle();
+  assert.deepEqual(dispatches.at(-1), [2, 2]);
+  assert.deepEqual(scan.get('A', 'parallel.pdf').activePages, [1, 7, 2]);
+  for (const pending of held.values()) pending.resolve();
+  await settle();
+  assert.equal(scan.get('A', 'parallel.pdf').processedPages, 7);
+});
+
+test('a retry with an earlier ready time reschedules the wake even when queued later', async t => {
+  const secondPage = Promise.withResolvers();
+  const attempts = new Map();
+  const { scan, dispatches, tick } = retryScanFixture(t, 2, 2, async (_document, index) => {
+    const attempt = (attempts.get(index) ?? 0) + 1;
+    attempts.set(index, attempt);
+    if (index === 1 && attempt === 1) await secondPage.promise;
+    if (attempt <= (index === 0 ? 2 : 1)) throw new AiModelRequestError('transient-transport', 'Retryable');
+  });
+  scan.start('A', 'ready-time.pdf', 1);
+  await settle();
+  await tick(1_000);
+  assert.deepEqual(dispatches, [[1, 1], [2, 1], [1, 2]]);
+  await tick(100);
+  secondPage.resolve();
+  await settle();
+  await tick(999);
+  assert.equal(dispatches.length, 3);
+  await tick(1);
+  assert.deepEqual(dispatches.at(-1), [2, 2]);
+  await tick(900);
+  assert.deepEqual(dispatches.at(-1), [1, 3]);
+  assert.equal(scan.get('A', 'ready-time.pdf').status, 'completed');
 });
 
 test('scan skips invalid model input and backs off unavailable or interrupted requests', { timeout: 12_000 }, async () => {
