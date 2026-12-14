@@ -10,8 +10,9 @@ Created 2026-12-02.
 - Check that first registration and first open of an existing mount index all
   pages. Reopen indexed folders, including an empty folder, without Google or
   OAuth bridge calls.
-- Check that the sidebar lists folders up to two levels under each registered
-  folder, including empty folders, and opens the selected folder.
+- Check that a registered folder's immediate subfolders appear as top-level
+  rows and their children appear one level deeper. Open an empty subfolder and
+  a registered folder with no subfolders.
 - Add a PDF to the source, verify that normal browsing still shows the saved
   list, and refresh the selected folder. Verify the next read includes the
   added PDF. Check that an incomplete response preserves the saved entries and
@@ -39,17 +40,16 @@ confirm the list still shows one file. Select **Refresh**, then check for
 
 ### Sidebar folder depth
 
-Compare the names in the sidebar. A registered Drive folder starts at the same
-horizontal position as a top-level local folder. Its first subfolder starts at
-the same position as a local subfolder. The expand button sits at the end of
-the row, and folders with no children use the same inset as their siblings.
-
-Scope the sidebar controls to `lnb-drive-folders`. In the legacy mount, confirm
-that **Empty** and **Nested** appear after indexing. Use the **Nested** button
-to reveal the **Level two** link. Open it and check that the link is marked
+Scope the sidebar to `lnb-drive-folders`. After indexing, **Empty** and
+**Nested** start at the same horizontal position as **Local books**. The
+**Shared name** heading and account email should be absent from the sidebar.
+The **Nested** button sits at the end of its row. Use it to reveal **Level two**,
+which lines up with **Local subfolder**. Open it and check that the link is marked
 current and **Level three** appears in the main folder list. Reload the page
 and check that the sidebar opens the parent branch and still marks **Level two**
-current. Use the **Nested** button to close and reopen that branch.
+current. Use the **Nested** button to close and reopen that branch. Open
+**Second folder** from the sidebar to find **Outside.pdf**. Under **Add Drive**,
+check that the **Shared name** link still opens the registered folder itself.
 
 Open `/test/source` and select **Add folder to fixture Drive**. Check that the
 sidebar still shows the saved folders. Use **Refresh** in **Nested**, then

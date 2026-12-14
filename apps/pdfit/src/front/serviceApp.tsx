@@ -16,7 +16,9 @@ export function createAuthenticatedService(session: FreeSession) {
     extraRoutes: [settingsRoute, { path: SHARED_BOOKS_PAGE, element: <SharingPage /> }, { path: '/drive', element: <DriveLibrary /> },
       { path: '/drive/library', element: <DriveBookCollection /> }, { path: '/drive/:mountId', element: <DriveMountedFolder /> }],
     extraFolderAction: (onNavigate) => <DriveSidebarAction onNavigate={onNavigate} />,
-    extraFolderRows: (onNavigate) => <DriveSidebarFolders onNavigate={onNavigate} />,
+    extraFolderRows: (onNavigate, folderSx, subfolderSx) => (
+      <DriveSidebarFolders onNavigate={onNavigate} folderSx={folderSx} subfolderSx={subfolderSx} />
+    ),
     extraSidebarItems: [settingsNavItem, {
       label: 'Book sharing', localizedLabels: { ko: '책 공유' }, icon: <ShareOutlinedIcon />, path: SHARED_BOOKS_PAGE, placement: 'primary',
     }],

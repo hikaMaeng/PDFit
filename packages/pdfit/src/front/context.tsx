@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
-import type { ThemeOptions } from '@mui/material/styles';
+import type { SxProps, Theme, ThemeOptions } from '@mui/material/styles';
 import type { PdfitLanguage, PdfitLanguagePreferenceModel } from './model/languagePreference.js';
 import type { PdfitMetadataCacheOptions } from './cache/metadataCache.js';
 
@@ -19,7 +19,7 @@ export interface PdfitFrontExtension {
   extraSidebarItems?: PdfitSidebarItem[];
   extraSidebarFooter?: ReactNode;
   extraFolderAction?: (closeSidebar: () => void) => ReactNode;
-  extraFolderRows?: (closeSidebar: () => void) => ReactNode;
+  extraFolderRows?: (closeSidebar: () => void, folderSx: SxProps<Theme>, subfolderSx: SxProps<Theme>) => ReactNode;
   navigationGuard?: (path: string) => string;
   /** Whether the current account owns the paid AI metadata feature. */
   aiAutoTagAccess?: () => boolean;
@@ -55,7 +55,7 @@ export interface PdfitFrontRuntimeConfig {
   extraSidebarItems: PdfitSidebarItem[];
   extraSidebarFooter?: ReactNode;
   extraFolderAction?: (closeSidebar: () => void) => ReactNode;
-  extraFolderRows?: (closeSidebar: () => void) => ReactNode;
+  extraFolderRows?: PdfitFrontExtension['extraFolderRows'];
   navigationGuard?: (path: string) => string;
   aiAutoTagAccess?: PdfitFrontExtension['aiAutoTagAccess'];
   onAiTagRemoved?: PdfitFrontExtension['onAiTagRemoved'];

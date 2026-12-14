@@ -241,6 +241,27 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const sidebarHover = colorMode === 'light' ? '#f7faff' : 'action.hover';
   const sidebarAccent = colorMode === 'light' ? '#626975' : theme.palette.primary.main;
   const selectedAccent = theme.palette.primary.main;
+  const folderRowSx = {
+    minWidth: 0,
+    borderRadius: 1,
+    mx: 1,
+    marginInlineStart: 1,
+    py: 0.5,
+    color: sidebarTextPrimary,
+    '&:hover': { backgroundColor: sidebarHover },
+    '&.Mui-selected': {
+      color: sidebarTextPrimary,
+      backgroundColor: selectedNavigationBackground,
+      boxShadow: `inset 3px 0 0 ${selectedAccent}`,
+      '&:hover': { backgroundColor: selectedNavigationBackground },
+    },
+  };
+  const subfolderRowSx = {
+    ...folderRowSx,
+    marginInlineStart: 3,
+    borderInlineStart: '1px solid',
+    borderInlineStartColor: 'divider',
+  };
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [dragDrawerOpen, setDragDrawerOpen] = useState(false);
   const folderHover = useRef<{ id: string; timer: number }>();
@@ -1427,22 +1448,10 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                           aria-current={selected ? 'page' : undefined}
                           onClick={() => { go(folderPath); onMobileClose(); }}
                           sx={{
-                            borderRadius: 1,
-                              mx: 1,
-                              marginInlineStart: parent ? 3 : 1,
-                              ...(parent && { borderInlineStart: '1px solid', borderInlineStartColor: 'divider' }),
-                            py: 0.5,
+                            ...(parent ? subfolderRowSx : folderRowSx),
                             outline: dragOver ? '2px solid' : 'none',
                             outlineColor: sidebarAccent,
                             backgroundColor: dragOver ? 'action.selected' : undefined,
-                            color: sidebarTextPrimary,
-                            '&:hover': { backgroundColor: sidebarHover },
-                            '&.Mui-selected': {
-                              color: sidebarTextPrimary,
-                              backgroundColor: selectedNavigationBackground,
-                              boxShadow: `inset 3px 0 0 ${selectedAccent}`,
-                              '&:hover': { backgroundColor: selectedNavigationBackground },
-                            },
                           }}
                         >
                           <ListItemText
@@ -1467,7 +1476,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                   })}
                 </List>
               )}
-              {extraFolderRows?.(onMobileClose)}
+              {extraFolderRows?.(onMobileClose, folderRowSx, subfolderRowSx)}
               </>} />
             </Collapse>
           </Box>

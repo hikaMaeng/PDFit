@@ -150,6 +150,10 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
   }
   const browserSecret = browser ? randomBytes(32).toString('base64url') : '';
   const browserMount = browser ? await seedLegacyMount(browserSecret) : '';
+  if (browser) {
+    await pool.query(`INSERT INTO free_drive_mounts (owner,id,account_id,folder_id,name)
+      SELECT owner,$1,account_id,'two','Second folder' FROM free_drive_mounts WHERE id=$2`, [randomUUID(), browserMount]);
+  }
   const browserAccount = browser ? { accountId: randomUUID(), email: 'library@example.test' } : null;
   const app = createPdfitServer({
     staticDir: fileURLToPath(new URL('../dist/', import.meta.url)),
