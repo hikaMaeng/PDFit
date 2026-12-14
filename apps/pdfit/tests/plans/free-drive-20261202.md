@@ -10,9 +10,9 @@ Created 2026-12-02.
 - Check that first registration and first open of an existing mount index all
   pages. Reopen indexed folders, including an empty folder, without Google or
   OAuth bridge calls.
-- Check that a registered folder's immediate subfolders appear as top-level
-  rows and their children appear one level deeper. Open an empty subfolder and
-  a registered folder with no subfolders.
+- Check that local folders and connected Drive accounts have independent
+  sections. Expand multiple registered folders under one account and open a
+  folder with the same name under the other account.
 - Add a PDF to the source, verify that normal browsing still shows the saved
   list, and refresh the selected folder. Verify the next read includes the
   added PDF. Check that an incomplete response preserves the saved entries and
@@ -40,16 +40,21 @@ confirm the list still shows one file. Select **Refresh**, then check for
 
 ### Sidebar folder depth
 
-Scope the sidebar to `lnb-drive-folders`. After indexing, **Empty** and
-**Nested** start at the same horizontal position as **Local books**. The
-**Shared name** heading and account email should be absent from the sidebar.
-The **Nested** button sits at the end of its row. Use it to reveal **Level two**,
-which lines up with **Local subfolder**. Open it and check that the link is marked
-current and **Level three** appears in the main folder list. Reload the page
-and check that the sidebar opens the parent branch and still marks **Level two**
-current. Use the **Nested** button to close and reopen that branch. Open
-**Second folder** from the sidebar to find **Outside.pdf**. Under **Add Drive**,
-check that the **Shared name** link still opens the registered folder itself.
+Open **Google Drive (first@example.test)** and **Google Drive
+(second@example.test)** in the sidebar. Collapse **Folders** and check that
+both Drive sections stay open. Collapse the first account and check that the
+second account's **Shared name** link stays visible. Reopen the first account.
+Its **Shared name** and **Second folder** rows line up with **Local books**.
+Under the first **Shared name**, **Empty** and **Nested** line up with **Local
+subfolder**. Use the **Nested** button to reveal and open **Level two**. Check
+that **Level two** is current and **Level three** appears in the main folder
+list. Reload and check that the account and selected branches open again.
+
+Open **Second folder** under the first account to find **Outside.pdf**.
+Open **Shared name** under the second account to find **Different.pdf**.
+Use **Add Drive folder** on the second account and check that its form has
+focus. Use **Manage Drive** on the first account and check that it appears
+first on the management page.
 
 Open `/test/source` and select **Add folder to fixture Drive**. Check that the
 sidebar still shows the saved folders. Use **Refresh** in **Nested**, then

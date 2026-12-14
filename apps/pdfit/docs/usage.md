@@ -39,17 +39,21 @@ PDFit indexes PDFs in the library root, in top-level folders, and one level belo
 
 ## Google Drive folders
 
-Choose **Add Drive** beside **Create folder**, then select **Connect Google account**.
+Choose **Add Drive** in the Google Drive section, then select **Connect Google account**.
 Complete Google consent in the new tab and return to PDFit. Browse the account's
 folders or paste a Drive folder link. Repeat for more folders or Google accounts.
 PDFit records the folder tree and PDF details in PostgreSQL when you register a
 folder. Folders added before this feature are indexed the first time you open
-them. In the sidebar, the immediate subfolders of a registered Drive folder
-line up with top-level local folders. Their children use the local subfolder
-indent. A registered folder with no subfolders appears as a single row. Open
-**Add Drive** to find registered folders by account and open PDFs stored at a
-registered folder's root. Use the arrow at the end of a row to expand or
-collapse it. For deeper folders, use the list in the opened folder.
+them. Each connected account appears below **Folders** as a separate section.
+Select the account row to expand or collapse its folders. **Add Drive folder**
+opens the registration form for that account, and **Manage Drive** opens its
+account settings, where you can also connect another account.
+
+If the account has a single registered folder with subfolders, the subfolders
+appear directly under the account. The open-folder button on the account row
+opens the registered folder itself. If the account has several registered
+folders, each has its own row. Use the arrow at the end of a folder row to see
+its children. For deeper folders, use the list in the opened folder.
 
 Browsing uses the saved list. Select **Refresh** inside a folder to sync
 that folder and its subfolders and update the sidebar. If Drive returns an

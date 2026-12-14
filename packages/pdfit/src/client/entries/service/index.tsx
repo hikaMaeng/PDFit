@@ -19,6 +19,7 @@ export { StudyEducationSettings } from '../../../front/components/study-educatio
 export { educationKeys } from '../../../front/components/study-education/resource.js';
 export { usePdfitI18n, useTranslatedDisplayText } from '../../../front/i18n/usePdfitI18n.js';
 export { PdfitSettingsPage } from '../../../front/components/media-inputs/PdfitSettingsPage.js';
+export { default as SidebarFolderSection } from '../../../front/layout/SidebarFolderSection.js';
 
 export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
   ensureCredentialFreeBase();
@@ -34,8 +35,7 @@ export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
     extraRoutes: extension.extraRoutes ?? [],
     extraSidebarItems: extension.extraSidebarItems ?? [],
     extraSidebarFooter: extension.extraSidebarFooter,
-    extraFolderAction: extension.extraFolderAction,
-    extraFolderRows: extension.extraFolderRows,
+    extraFolderSections: extension.extraFolderSections,
     navigationGuard: extension.navigationGuard,
     aiAutoTagAccess: extension.aiAutoTagAccess,
     onAiTagRemoved: extension.onAiTagRemoved,

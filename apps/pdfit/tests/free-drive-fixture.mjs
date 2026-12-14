@@ -134,23 +134,24 @@ export async function startFreeDriveFixture(connectionString, { browser = false 
 
   const router = await createPdfitFreeDriveRouter(pool, bridgeOrigin, provider, true, undefined,
     { scheduler: fixtureScheduler, root: coverRoot }, localStore);
-  async function seedLegacyMount(secret) {
+  async function seedLegacyMount(secret, accountIndex = 0) {
     const owner = createHash('sha256').update(secret).digest('base64url');
     const accountId = randomUUID();
     const grantId = randomUUID();
     const mountId = randomUUID();
     const authorization = 'Bearer ' + randomBytes(32).toString('base64url');
-    pairings.set(grantId, { authorization, account: 0 });
-    const { subject, email } = accounts[0];
+    pairings.set(grantId, { authorization, account: accountIndex });
+    const { subject, email, files: [root] } = accounts[accountIndex];
     await pool.query(`INSERT INTO free_drive_accounts (owner,id,subject,email,grant_id,request_secret)
       VALUES ($1,$2,$3,$4,$5,$6)`, [owner, accountId, subject, email, grantId, authorization.slice(7)]);
     await pool.query(`INSERT INTO free_drive_mounts (owner,id,account_id,folder_id,name)
-      VALUES ($1,$2,$3,'one','Shared name')`, [owner, mountId, accountId]);
+      VALUES ($1,$2,$3,$4,$5)`, [owner, mountId, accountId, root.id, root.name]);
     return mountId;
   }
   const browserSecret = browser ? randomBytes(32).toString('base64url') : '';
   const browserMount = browser ? await seedLegacyMount(browserSecret) : '';
   if (browser) {
+    await seedLegacyMount(browserSecret, 1);
     await pool.query(`INSERT INTO free_drive_mounts (owner,id,account_id,folder_id,name)
       SELECT owner,$1,account_id,'two','Second folder' FROM free_drive_mounts WHERE id=$2`, [randomUUID(), browserMount]);
   }

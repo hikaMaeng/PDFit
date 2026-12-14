@@ -76,6 +76,7 @@ import { subscribeTagDetailsChanges, tagNameFromPath, tagPath } from '../model/t
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { RSC } from './resource.js';
 import SidebarPreferencesDialog from './SidebarPreferencesDialog.js';
+import SidebarFolderSection from './SidebarFolderSection.js';
 import { pdfitAppearancePreferenceModel } from '../model/appearancePreference.js';
 import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
 import { backgroundSyncModel } from '../model/backgroundSyncModel.js';
@@ -216,7 +217,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const activeTag = tagNameFromPath(location.pathname);
-  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, extraFolderAction, extraFolderRows, navigationGuard, onAiTagRemoved, contentSearch, recentBooks, metadataCache } = usePdfitFrontConfig();
+  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, extraFolderSections, navigationGuard, onAiTagRemoved, contentSearch, recentBooks, metadataCache } = usePdfitFrontConfig();
   const go = (path: string) => navigate(navigationGuard?.(path) ?? path);
   const { languagePreference } = usePdfitFrontConfig();
   const sidebarLabel = (item: { path: string; label: string; localizedLabels?: Partial<Record<PdfitLanguage, string>> }) => item.path === '/settings'
@@ -1303,42 +1304,16 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               </>} />
             </Collapse>
           </Box>
-          <Box>
-            <Box
-              role="button"
-              tabIndex={0}
-              aria-label={t('folders')}
-              aria-expanded={foldersOpen}
-              data-testid="lnb-folders-section"
-              sx={{
-                px: 1.5,
-                py: 0.75,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                cursor: 'pointer',
-                color: sidebarTextSecondary,
-                '&:hover': { backgroundColor: sidebarHover },
-              }}
-              onClick={() => setFoldersOpen((value) => !value)}
-              onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setFoldersOpen((value) => !value); } }}
-            >
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                {foldersOpen ? (
-                  <ExpandMoreIcon sx={{ fontSize: 16, color: sidebarTextSecondary }} />
-                ) : (
-                  <ChevronRightIcon sx={{ fontSize: 16, color: sidebarTextSecondary }} />
-                )}
-                <Tooltip title={t('folders')} placement="right" arrow><FolderIcon sx={{ fontSize: 18, color: sidebarAccent }} /></Tooltip>
-              <Typography variant="caption" sx={{ ml: 0.75, fontWeight: 700 }}>{t('folders')}</Typography>
-              </Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+          <SidebarFolderSection label={t('folders')} testId="lnb-folders-section" open={foldersOpen}
+            onToggle={() => setFoldersOpen((value) => !value)} onEntered={revealCreatedFolder} unmountOnExit
+            icon={<FolderIcon sx={{ fontSize: 18, color: sidebarAccent }} />}
+            actions={<>
                 <Tooltip title={t('refreshFolders')} placement="right" arrow>
                   <span>
                     <IconButton
                       size="small"
                       aria-label={t('refreshFolders')}
-                      onClick={(event) => { event.stopPropagation(); void handleRefresh(); }}
+                      onClick={() => void handleRefresh()}
                       disabled={refreshing}
                       sx={{ p: 0.25, color: sidebarTextSecondary, '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}
                     >
@@ -1350,20 +1325,13 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                   <IconButton
                     size="small"
                     data-testid="create-folder-button"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setDialogOpen(true);
-                    }}
+                    onClick={() => setDialogOpen(true)}
                     sx={{ p: 0.25, color: sidebarTextSecondary, '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}
                   >
                     <CreateNewFolderIcon sx={{ fontSize: 16 }} />
                   </IconButton>
                 </Tooltip>
-                {extraFolderAction?.(onMobileClose)}
-              </Box>
-            </Box>
-
-            <Collapse in={foldersOpen} timeout="auto" unmountOnExit onEntered={revealCreatedFolder}>
+            </>}>
               <SidebarSectionContent render={() => <>
               {recentBooks && (
                 <List dense disablePadding>
@@ -1476,10 +1444,9 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                   })}
                 </List>
               )}
-              {extraFolderRows?.(onMobileClose, folderRowSx, subfolderRowSx)}
               </>} />
-            </Collapse>
-          </Box>
+          </SidebarFolderSection>
+          {extraFolderSections?.(onMobileClose, folderRowSx, subfolderRowSx)}
 
           <List dense disablePadding sx={{ py: 0.5 }}>
             <Tooltip title={t('bookmarks')} placement="right" arrow>

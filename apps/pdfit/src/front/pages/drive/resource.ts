@@ -1,9 +1,10 @@
 import type { PdfitLanguage } from '@pdfit/pdfit/client/service';
 
-export type DriveTextKey = 'add' | 'connect' | 'waiting' | 'signIn' | 'addFolder' | 'folderLink' | 'disconnect' | 'detach' | 'confirmDisconnect' | 'more' | 'browse' | 'empty' | 'failed' | 'unavailable' | 'expired' | 'reconnect';
+export type DriveTextKey = 'add' | 'manage' | 'connect' | 'waiting' | 'signIn' | 'addFolder' | 'folderLink' | 'disconnect' | 'detach' | 'confirmDisconnect' | 'more' | 'browse' | 'empty' | 'failed' | 'unavailable' | 'expired' | 'reconnect';
 
 const messages = {
   en: {
+    manage: "Manage Drive",
     add: "Add Drive",
     connect: "Connect Google account",
     waiting: "Waiting for Google sign-in",
@@ -22,6 +23,7 @@ const messages = {
     reconnect: "Connect this Google account again.",
   },
   ko: {
+    manage: "Drive 관리",
     add: "Drive 추가",
     connect: "Google 계정 연결",
     waiting: "Google 로그인 대기 중",
@@ -40,6 +42,7 @@ const messages = {
     reconnect: "이 Google 계정을 다시 연결해 주세요.",
   },
   zh: {
+    manage: "管理云端硬盘",
     add: "添加云端硬盘",
     connect: "连接 Google 账号",
     waiting: "正在等待 Google 登录",
@@ -58,6 +61,7 @@ const messages = {
     reconnect: "请重新连接此 Google 账号。",
   },
   es: {
+    manage: "Gestionar Drive",
     add: "Añadir Drive",
     connect: "Conectar cuenta de Google",
     waiting: "Esperando el inicio de sesión en Google",
@@ -76,6 +80,7 @@ const messages = {
     reconnect: "Vuelve a conectar esta cuenta de Google.",
   },
   hi: {
+    manage: "Drive प्रबंधित करें",
     add: "Drive जोड़ें",
     connect: "Google खाता जोड़ें",
     waiting: "Google साइन-इन की प्रतीक्षा",
@@ -94,6 +99,7 @@ const messages = {
     reconnect: "इस Google खाते को फिर से कनेक्ट करें।",
   },
   ar: {
+    manage: "إدارة Drive",
     add: "إضافة Drive",
     connect: "ربط حساب Google",
     waiting: "بانتظار تسجيل الدخول إلى Google",
@@ -112,6 +118,7 @@ const messages = {
     reconnect: "أعد ربط حساب Google هذا.",
   },
   fr: {
+    manage: "Gérer Drive",
     add: "Ajouter Drive",
     connect: "Connecter un compte Google",
     waiting: "En attente de la connexion Google",
@@ -130,6 +137,7 @@ const messages = {
     reconnect: "Reconnectez ce compte Google.",
   },
   pt: {
+    manage: "Gerenciar Drive",
     add: "Adicionar Drive",
     connect: "Conectar conta Google",
     waiting: "Aguardando login no Google",
@@ -148,6 +156,7 @@ const messages = {
     reconnect: "Reconecte esta conta Google.",
   },
   ru: {
+    manage: "Управление Диском",
     add: "Добавить Диск",
     connect: "Подключить аккаунт Google",
     waiting: "Ожидание входа в Google",
@@ -166,6 +175,7 @@ const messages = {
     reconnect: "Подключите этот аккаунт Google заново.",
   },
   ms: {
+    manage: "Urus Drive",
     add: "Tambah Drive",
     connect: "Sambungkan akaun Google",
     waiting: "Menunggu log masuk Google",
@@ -184,6 +194,7 @@ const messages = {
     reconnect: "Sambungkan semula akaun Google ini.",
   },
   bn: {
+    manage: "Drive পরিচালনা করুন",
     add: "Drive যোগ করুন",
     connect: "Google অ্যাকাউন্ট সংযুক্ত করুন",
     waiting: "Google সাইন-ইনের অপেক্ষায়",
@@ -202,6 +213,7 @@ const messages = {
     reconnect: "এই Google অ্যাকাউন্টটি আবার সংযুক্ত করুন।",
   },
   ja: {
+    manage: "Drive を管理",
     add: "Drive を追加",
     connect: "Google アカウントを接続",
     waiting: "Google ログインを待機中",

@@ -8,11 +8,13 @@ import type { SxProps, Theme } from '@mui/material/styles';
 import AddToDriveIcon from '@mui/icons-material/AddToDrive';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloudOutlinedIcon from '@mui/icons-material/CloudOutlined';
+import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
+import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { usePdfitI18n } from '@pdfit/pdfit/client/service';
-import { driveBookCollections, parseDriveBookCollection, type DriveAccount } from '@pdfit/pdfit/common/protocol/free-drive';
+import { SidebarFolderSection, usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { driveBookCollections, parseDriveBookCollection, type DriveAccount, type DriveMount } from '@pdfit/pdfit/common/protocol/free-drive';
 import { freeDriveFolderHref as folderPath, freeDriveFolderModel, freeDriveLibrary } from '@pdfit/pdfit/front/model/freeDriveModel';
 import FreeDriveFolder from '@pdfit/pdfit/front/pages/FreeDriveFolder';
 import { driveText } from './resource';
@@ -40,53 +42,96 @@ function DriveError({ status }: { status: number | null }) {
   return <Alert severity="error">{driveText(language, key)}</Alert>;
 }
 
-export function DriveSidebarAction({ onNavigate }: { onNavigate: () => void }) {
-  const { language } = usePdfitI18n();
-  const label = driveText(language, 'add');
+function DriveSectionAction({ label, to, onNavigate, children }: {
+  label: string; to: string; onNavigate: () => void; children: ReactNode;
+}) {
   return <Tooltip title={label} placement="right" arrow>
-    <IconButton component={Link} to={drivePath} size="small" aria-label={label}
-      onClick={(event) => { event.stopPropagation(); onNavigate(); }} sx={{ p: 0.25 }}>
-      <AddToDriveIcon sx={{ fontSize: 16 }} />
+    <IconButton component={Link} to={to} size="small" aria-label={label}
+      onClick={onNavigate} sx={{ p: 0.25, color: 'inherit', '& .MuiSvgIcon-root': { fontSize: 16 } }}>
+      {children}
     </IconButton>
   </Tooltip>;
 }
 
-export function DriveSidebarFolders({ onNavigate, folderSx, subfolderSx }: {
+interface DriveSidebarStyles {
   onNavigate: () => void;
   folderSx: SxProps<Theme>;
   subfolderSx: SxProps<Theme>;
-}) {
-  const { state } = useLibrary();
-  const { pathname, search } = useLocation();
-  if (!state?.mounts.length) return null;
-  const folderId = new URLSearchParams(search).get('folder');
-  return <List dense disablePadding data-testid="lnb-drive-folders">
-    {state.mounts.map((mount) => {
-      const href = folderPath(mount.id);
-      const activeRoute = pathname === href ? pathname + search : undefined;
-      const selected = activeRoute ? folderId : null;
-      if (!mount.folders.length) {
-        return <DriveSidebarRow key={mount.id} name={mount.name} href={href} sx={folderSx}
-          current={Boolean(activeRoute) && (!selected || selected === mount.rootFolderId)} onNavigate={onNavigate} />;
-      }
-      return <Fragment key={mount.id}>
-        {mount.folders.map((folder) => (
-          <DriveSidebarRow key={folder.id} name={folder.name} href={folderPath(mount.id, folder.id)} sx={folderSx}
-            current={selected === folder.id}
-            activeRoute={selected && (selected === folder.id || folder.children.some((child) => child.id === selected)) ? activeRoute : undefined}
-            onNavigate={onNavigate}>
-            {folder.children.length > 0 && folder.children.map((child) => (
-              <DriveSidebarRow key={child.id} name={child.name} href={folderPath(mount.id, child.id)} sx={subfolderSx}
-                current={selected === child.id} onNavigate={onNavigate} />
-            ))}
-          </DriveSidebarRow>
-        ))}
-      </Fragment>;
-    })}
-  </List>;
 }
 
-function DriveSidebarRow({ name, href, sx, current, activeRoute, onNavigate, children }: {
+export function DriveSidebarSections(styles: DriveSidebarStyles) {
+  const { state } = useLibrary();
+  const { language } = usePdfitI18n();
+  if (!state?.accounts.length) {
+    return <SidebarFolderSection label="Google Drive" icon={<AddToDriveIcon sx={{ fontSize: 18, color: 'primary.main' }} />}
+      actions={<DriveSectionAction to={drivePath} label={driveText(language, 'add')} onNavigate={styles.onNavigate}>
+        <AddToDriveIcon />
+      </DriveSectionAction>} />;
+  }
+  return state.accounts.map((account) => <DriveAccountSection key={account.id} account={account}
+    mounts={state.mounts.filter((mount) => mount.accountId === account.id)} {...styles} />);
+}
+
+function DriveAccountSection({ account, mounts, onNavigate, folderSx, subfolderSx }: DriveSidebarStyles & {
+  account: DriveAccount;
+  mounts: DriveMount[];
+}) {
+  const { language } = usePdfitI18n();
+  const { pathname, search } = useLocation();
+  const activeRoute = mounts.some((mount) => pathname === folderPath(mount.id)) ? pathname + search : undefined;
+  const [open, setOpen] = useState(true);
+  useEffect(() => { if (activeRoute) setOpen(true); }, [activeRoute]);
+  const folderId = new URLSearchParams(search).get('folder');
+  const singleRoot = mounts.length === 1 && mounts[0].folders.length > 0 ? mounts[0] : undefined;
+  const accountQuery = new URLSearchParams({ account: account.id });
+  const manageHref = `${drivePath}?${accountQuery}`;
+  const addFolderHref = `${manageHref}&add=folder`;
+  return <SidebarFolderSection label={account.email} ariaLabel={`Google Drive (${account.email})`} testId="lnb-drive-section" open={open}
+    onToggle={() => setOpen((value) => !value)}
+    icon={<AddToDriveIcon sx={{ fontSize: 18, color: 'primary.main' }} />}
+    actions={<>
+      {singleRoot && <DriveSectionAction label={singleRoot.name} to={folderPath(singleRoot.id)} onNavigate={onNavigate}>
+        <FolderOpenOutlinedIcon />
+      </DriveSectionAction>}
+      <DriveSectionAction label={driveText(language, 'addFolder')} to={addFolderHref} onNavigate={onNavigate}>
+        <CreateNewFolderOutlinedIcon />
+      </DriveSectionAction>
+      <DriveSectionAction label={driveText(language, 'manage')} to={manageHref} onNavigate={onNavigate}>
+        <SettingsOutlinedIcon />
+      </DriveSectionAction>
+    </>}>
+    {mounts.length === 0 && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 3, py: 0.5 }}>
+      {driveText(language, 'empty')}
+    </Typography>}
+    <List dense disablePadding data-testid="lnb-drive-folders">
+    {mounts.map((mount) => {
+      const href = folderPath(mount.id);
+      const mountRoute = pathname === href ? activeRoute : undefined;
+      const selected = mountRoute ? folderId : null;
+      const rows = mount.folders.map((folder) => (
+        <DriveSidebarRow key={folder.id} name={folder.name} href={folderPath(mount.id, folder.id)}
+          sx={singleRoot ? folderSx : subfolderSx} indentChildren={!singleRoot}
+          current={selected === folder.id}
+          activeRoute={selected && (selected === folder.id || folder.children.some((child) => child.id === selected)) ? mountRoute : undefined}
+          onNavigate={onNavigate}>
+          {folder.children.length > 0 && folder.children.map((child) => (
+            <DriveSidebarRow key={child.id} name={child.name} href={folderPath(mount.id, child.id)} sx={subfolderSx}
+              current={selected === child.id} onNavigate={onNavigate} />
+          ))}
+        </DriveSidebarRow>
+      ));
+      if (singleRoot) return <Fragment key={mount.id}>{rows}</Fragment>;
+      return <DriveSidebarRow key={mount.id} name={mount.name} href={href} sx={folderSx}
+        current={Boolean(mountRoute) && (!selected || selected === mount.rootFolderId)}
+        activeRoute={mountRoute} onNavigate={onNavigate}>
+        {rows.length > 0 && rows}
+      </DriveSidebarRow>;
+    })}
+    </List>
+  </SidebarFolderSection>;
+}
+
+function DriveSidebarRow({ name, href, sx, current, activeRoute, onNavigate, children, indentChildren = false }: {
   name: string;
   href: string;
   sx: SxProps<Theme>;
@@ -94,6 +139,7 @@ function DriveSidebarRow({ name, href, sx, current, activeRoute, onNavigate, chi
   activeRoute?: string;
   onNavigate: () => void;
   children?: ReactNode;
+  indentChildren?: boolean;
 }) {
   const listId = useId();
   const [expanded, setExpanded] = useState(Boolean(activeRoute));
@@ -111,7 +157,7 @@ function DriveSidebarRow({ name, href, sx, current, activeRoute, onNavigate, chi
         })} />}
       </IconButton>}
     </Box>
-    {children && <List id={listId} hidden={!expanded} dense disablePadding>{children}</List>}
+    {children && <List id={listId} hidden={!expanded} dense disablePadding sx={{ paddingInlineStart: indentChildren ? 2 : 0 }}>{children}</List>}
   </ListItem>;
 }
 
@@ -137,7 +183,9 @@ function DriveFolderPicker({ accountId }: { accountId: string }) {
   </Stack>;
 }
 
-function AccountFolders({ account, onDisconnect }: { account: DriveAccount; onDisconnect: () => void }) {
+function AccountFolders({ account, onDisconnect, focusFolderEntry }: {
+  account: DriveAccount; onDisconnect: () => void; focusFolderEntry: boolean;
+}) {
   const { language } = usePdfitI18n();
   const label = (key: Parameters<typeof driveText>[1]) => driveText(language, key);
   const { busy, state } = useLibrary();
@@ -155,7 +203,8 @@ function AccountFolders({ account, onDisconnect }: { account: DriveAccount; onDi
       <Button size="small" color="error" disabled={busy} onClick={onDisconnect}>{label('disconnect')}</Button>
     </Stack>
     <Stack component="form" onSubmit={submit} gap={1} direction={{ xs: 'column', sm: 'row' }} sx={{ mt: 1 }}>
-      <TextField id={'drive-reference-' + account.id} name="folder" label={label('folderLink')} required fullWidth size="small" />
+      <TextField key={String(focusFolderEntry)} autoFocus={focusFolderEntry} id={'drive-reference-' + account.id}
+        name="folder" label={label('folderLink')} required fullWidth size="small" />
       <Button type="submit" variant="outlined" disabled={busy} sx={{ flexShrink: 0 }}>{label('addFolder')}</Button>
     </Stack>
     <Button size="small" sx={{ mt: 1 }} aria-expanded={browsing} onClick={() => setBrowsing(!browsing)}>{label('browse')}</Button>
@@ -173,10 +222,14 @@ function AccountFolders({ account, onDisconnect }: { account: DriveAccount; onDi
 
 export function DriveLibrary() {
   const { language, t } = usePdfitI18n();
+  const [search] = useSearchParams();
   const label = (key: Parameters<typeof driveText>[1]) => driveText(language, key);
   const model = useLibrary();
   const { state, waiting, busy, authorizationUrl, error } = model;
   const [disconnect, setDisconnect] = useState<DriveAccount | null>(null);
+  const accounts = state?.accounts ?? [];
+  const requestedAccount = accounts.find((account) => account.id === search.get('account'));
+  const orderedAccounts = requestedAccount ? [requestedAccount, ...accounts.filter((account) => account !== requestedAccount)] : accounts;
 
   const connect = () => {
     const popup = window.open('about:blank', '_blank');
@@ -203,7 +256,8 @@ export function DriveLibrary() {
     </>}
     <DriveError status={error} />
     {state === null && error === null && <Typography role="status">{t('loading')}</Typography>}
-    {state?.accounts.map((account) => <AccountFolders key={account.id} account={account} onDisconnect={() => setDisconnect(account)} />)}
+    {orderedAccounts.map((account) => <AccountFolders key={account.id} account={account} onDisconnect={() => setDisconnect(account)}
+      focusFolderEntry={account === requestedAccount && search.get('add') === 'folder'} />)}
     <Dialog open={disconnect !== null} onClose={() => setDisconnect(null)} aria-labelledby="drive-disconnect-title">
       <DialogTitle id="drive-disconnect-title">{label('disconnect')}</DialogTitle>
       <DialogContent>

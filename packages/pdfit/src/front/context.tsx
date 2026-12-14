@@ -18,8 +18,7 @@ export interface PdfitFrontExtension {
   extraRoutes?: Array<{ path: string; element: ReactNode }>;
   extraSidebarItems?: PdfitSidebarItem[];
   extraSidebarFooter?: ReactNode;
-  extraFolderAction?: (closeSidebar: () => void) => ReactNode;
-  extraFolderRows?: (closeSidebar: () => void, folderSx: SxProps<Theme>, subfolderSx: SxProps<Theme>) => ReactNode;
+  extraFolderSections?: (closeSidebar: () => void, folderSx: SxProps<Theme>, subfolderSx: SxProps<Theme>) => ReactNode;
   navigationGuard?: (path: string) => string;
   /** Whether the current account owns the paid AI metadata feature. */
   aiAutoTagAccess?: () => boolean;
@@ -54,8 +53,7 @@ export interface PdfitFrontRuntimeConfig {
   extraRoutes: Array<{ path: string; element: ReactNode }>;
   extraSidebarItems: PdfitSidebarItem[];
   extraSidebarFooter?: ReactNode;
-  extraFolderAction?: (closeSidebar: () => void) => ReactNode;
-  extraFolderRows?: PdfitFrontExtension['extraFolderRows'];
+  extraFolderSections?: PdfitFrontExtension['extraFolderSections'];
   navigationGuard?: (path: string) => string;
   aiAutoTagAccess?: PdfitFrontExtension['aiAutoTagAccess'];
   onAiTagRemoved?: PdfitFrontExtension['onAiTagRemoved'];
