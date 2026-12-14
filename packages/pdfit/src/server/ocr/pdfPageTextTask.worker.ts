@@ -8,11 +8,13 @@
  * the area to a JPEG for the vision model. A visible (digital) text layer is always
  * trusted, so digital PDFs never pay for rendering.
  */
+import { open } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defineTask } from '../tasks/taskProtocol.js';
 import { garbleSignals, isUntrustedTextLayer, type GarbleSignals } from './textLayerQuality.js';
+import { withPdfFileRanges } from './pdfFileRanges.js';
 import { readPdfOutline, type PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
 import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 import { bookTitleFromFilename, createYes24PublicBookLookup } from '../services/tagSuggestion.js';
@@ -157,8 +159,7 @@ async function readOutline(document: Awaited<ReturnType<PdfJs['getDocument']>['p
 export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
   async run(payload) {
     const { api, assetUrl } = await loadPdfJs();
-    const loading = api.getDocument({
-      url: pathToFileURL(payload.sourcePath).href,
+    const options = {
       disableAutoFetch: true,
       disableStream: true,
       rangeChunkSize: 256 * 1024,
@@ -167,9 +168,8 @@ export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
       wasmUrl: assetUrl('wasm'),
       iccUrl: assetUrl('iccs'),
       verbosity: 0,
-    });
-    try {
-      const document = await loading.promise;
+    };
+    const readPage = async (document: Awaited<ReturnType<PdfJs['getDocument']>['promise']>): Promise<PageTextWorkerResult> => {
       if (payload.outline) return { pageCount: document.numPages, outline: await readOutline(document, payload.outline) };
       if (payload.inspectDocument) return await inspectDocument(document, api);
       if (payload.pageIndex === null) return { pageCount: document.numPages };
@@ -230,6 +230,15 @@ export default defineTask<PageTextTaskPayload, PageTextWorkerResult>({
         result.image = { jpegBase64: jpeg.toString('base64'), width, height };
       }
       return result;
+    };
+    if (payload.pageIndex !== null && !payload.outline && !payload.inspectDocument
+      && !payload.rect && !payload.normalizedRect && !payload.render?.fullPageImage) {
+      return withPdfFileRanges(api, await open(payload.sourcePath, 'r'), options, readPage);
+    }
+
+    const loading = api.getDocument({ ...options, url: pathToFileURL(payload.sourcePath).href });
+    try {
+      return await readPage(await loading.promise);
     } finally {
       await loading.destroy().catch(() => undefined);
     }
