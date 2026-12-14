@@ -41,7 +41,7 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
       const book = scanBook(req.query);
       if (!book) { res.status(400).json({ error: 'A PDF folder and filename are required.' }); return; }
       try {
-        const pages = await ocr.listScanPages(book.folder, book.filename);
+        const pages = await ocr.listScanPages(book.folder, book.filename, 'display');
         res.set('Cache-Control', 'no-store').json(pages);
       } catch (error) {
         const code = (error as { status?: number }).status === 404 ? 404 : 500;

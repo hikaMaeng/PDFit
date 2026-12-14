@@ -1,3 +1,4 @@
+import { LibraryOfflineError } from '../services/libraryVolume.js';
 import type { Router } from 'express';
 import type { EventEmitter } from 'node:events';
 import type { MetadataStore } from '../../shared/index.js';
@@ -219,7 +220,7 @@ export function createPdfitCommonRouterAssembly(options: {
       fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler,
         covers, pdfCache, options.onPhysicalSourceChange);
     }
-    const resolveSourcePath = async (folder: string, filename: string) => {
+    const resolveSourcePath = async (folder: string, filename: string, scanning = false) => {
       try {
         if (await journal?.pending({ folder, filename })) return null;
         const sourcePath = fileOperations
@@ -230,7 +231,8 @@ export function createPdfitCommonRouterAssembly(options: {
           return fs.promises.stat(sourcePath);
         });
         return stat.isFile() ? sourcePath : null;
-      } catch {
+      } catch (error) {
+        if (scanning && error instanceof LibraryOfflineError) throw error;
         return null;
       }
     };

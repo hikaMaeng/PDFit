@@ -19,7 +19,8 @@
  */
 export class LibraryOfflineError extends Error {
   readonly code = 'LIBRARY_OFFLINE';
-  constructor(message = 'The library volume is not reachable.') {
+  constructor(message = 'The library volume is not reachable.',
+    readonly volumeFailure: 'offline' | 'cooldown' | 'busy' | 'timeout' | 'io' = 'offline') {
     super(message);
     this.name = 'LibraryOfflineError';
   }
@@ -48,9 +49,9 @@ export function createLibraryVolumeGuard(options: { timeoutMs?: number; maxInFli
   return {
     isOffline: () => now() < openUntil,
     run<T>(operation: () => Promise<T>): Promise<T> {
-      if (now() < openUntil) return Promise.reject(new LibraryOfflineError());
+      if (now() < openUntil) return Promise.reject(new LibraryOfflineError(undefined, 'cooldown'));
       // Full means hung calls (or a burst): refuse this one, but let the timeout decide the cooldown.
-      if (inFlight >= maxInFlight) return Promise.reject(new LibraryOfflineError('The library volume is busy.'));
+      if (inFlight >= maxInFlight) return Promise.reject(new LibraryOfflineError('The library volume is busy.', 'busy'));
       inFlight += 1;
       let started: Promise<T>;
       try { started = operation(); } catch (error) { started = Promise.reject(error); }
@@ -58,13 +59,13 @@ export function createLibraryVolumeGuard(options: { timeoutMs?: number; maxInFli
       // The caller stops waiting at the timeout; the call keeps its slot until it settles.
       settled.catch(() => undefined);
       return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => { trip(); reject(new LibraryOfflineError('The library volume did not answer in time.')); }, timeoutMs);
+        const timer = setTimeout(() => { trip(); reject(new LibraryOfflineError('The library volume did not answer in time.', 'timeout')); }, timeoutMs);
         settled.then(
           (value) => { clearTimeout(timer); resolve(value); },
           (error: unknown) => {
             clearTimeout(timer);
             const code = (error as NodeJS.ErrnoException | undefined)?.code;
-            if (code && OFFLINE_CODES.has(code)) { trip(); reject(new LibraryOfflineError(`The library volume is not reachable (${code}).`)); return; }
+            if (code && OFFLINE_CODES.has(code)) { trip(); reject(new LibraryOfflineError(`The library volume is not reachable (${code}).`, 'io')); return; }
             reject(error);
           },
         );

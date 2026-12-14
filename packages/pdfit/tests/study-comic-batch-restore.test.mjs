@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import {mergeBatchResult, recoverPendingBatchPublications, submitStudyBatch} from '../dist/server/study-comic/batchRouter.js';
-import {BatchConflict} from '../dist/server/study-comic/batchState.js';
+import {createBatchPrepare} from '../dist/server/study-comic/batchPrepare.js';
+import {advance, BatchConflict, controlBatch, preparationSnapshot} from '../dist/server/study-comic/batchState.js';
 import {selectNext} from '../dist/server/study-comic/batch.worker.js';
 
 const initial = () => ({
@@ -37,8 +38,9 @@ const childId = '01899450-5d14-7372-85d0-345b30229b47';
 const oldPublicationId = '01899450-5d14-7372-85d0-345b30229b45';
 const manualRetry = {...action, jobId: originalId};
 
-function publicationFixture({imported = true, published = true, revision = 'current', originalKey = '1', kind = 'production'} = {}) {
+function publicationFixture({imported = true, published = true, revision = 'current', originalKey = '1', kind = 'production', books = []} = {}) {
   let stored = initial();
+  stored.books.push(...books);
   const location = {folder:'AI', filename:'book.pdf', key:'1', kind:'production'};
   stored.books[0].sections[0].jobId = originalId;
   const links = [
@@ -70,6 +72,104 @@ function publicationFixture({imported = true, published = true, revision = 'curr
   }})};
   return {pool, lookups, queries, read: () => structuredClone(stored)};
 }
+
+const failedScan = {folder:'AI', filename:'6.pdf', stage:'failed', failedStage:'ocr', startedAt:42, attempts:1,
+  done:70, total:92, detail:'ocr-error:page=71'};
+const retryPreparation = (batch, bookIndex) => {
+  const {failedStage, startedAt, detail} = batch.books[bookIndex];
+  return {action:'retryPreparation', id:batch.id, bookIndex, failedStage, startedAt, detail};
+};
+const preparePick = batch => selectNext({lane:'prepare', batch:preparationSnapshot(batch)});
+
+test('queued preparation retries survive an in-flight OCR merge and wait through its outline in book order', async () => {
+  const books = Array.from({length:11}, (_, i) => ({folder:'AI', filename:(i+2)+'.pdf', stage:'done'}));
+  books[4] = {...failedScan, checkAfter:123};
+  books[5] = {...failedScan, filename:'7.pdf', detail:'ocr-missing-pages:page=2'};
+  books[6] = {...failedScan, filename:'8.pdf', failedStage:'outline', detail:'outline-read-failed', scannedAt:84};
+  books[9] = {folder:'AI', filename:'11.pdf', stage:'ocr', startedAt:80, done:4, total:100};
+  books[10] = {folder:'AI', filename:'12.pdf', stage:'ocr'};
+  const {pool, read, lookups} = publicationFixture({books});
+  const snapshot = read();
+  const active = preparePick(snapshot);
+  assert.equal(active.book, 10);
+  const before = JSON.stringify(snapshot.books[10]);
+  await advance(snapshot, active, {prepare:async () => {
+    for (const index of [7, 6, 5]) await submitStudyBatch(pool, {}, [], retryPreparation(snapshot, index));
+    return {state:'waiting', done:5, total:100};
+  }});
+  const batch = mergeBatchResult(read(), active, before, snapshot.books[10]);
+  assert.equal(batch.books[10].done, 5);
+  assert.deepEqual(lookups, []);
+  assert.deepEqual(batch.books[5], {folder:'AI', filename:'6.pdf', stage:'ocr', done:70, total:92,
+    detail:'retry-preparation', startedAt:batch.books[5].startedAt});
+  assert.ok(batch.books[5].startedAt > 42);
+  assert.equal(batch.books[7].scannedAt, 84);
+  controlBatch(batch, 'pause');
+  assert.equal(preparePick(batch), null);
+  controlBatch(batch, 'resume');
+  const calls = [];
+  const deps = {prepare:async ({filename}, stage) => {
+    calls.push([filename, stage]);
+    return {state:'done'};
+  }, comics:{plan:async () => [{key:'1',title:'section'}]}};
+  assert.deepEqual(preparePick(batch), active);
+  batch.books[10].checkAfter = 0;
+  for (let i = 0; i < 7; i++) await advance(batch, preparePick(structuredClone(batch)), deps);
+  assert.deepEqual(calls, [['11.pdf','ocr'], ['11.pdf','outline'], ['6.pdf','ocr'], ['6.pdf','outline'],
+    ['7.pdf','ocr'], ['7.pdf','outline'], ['8.pdf','outline']]);
+  assert.equal(preparePick(batch).book, 11);
+  assert.equal(batch.books[5].detail, undefined);
+  assert.deepEqual(batch.books[0], snapshot.books[0]);
+  assert.deepEqual(selectNext({lane:'comic',batch}), pick);
+});
+
+test('a preparation retry resumes once at the first uncovered page, including after a worker restart', async () => {
+  const {pool, read} = publicationFixture({books:[failedScan]});
+  const batch = await submitStudyBatch(pool, {}, [], retryPreparation(read(), 1));
+  let job = {id:'last', status:'failed', startPage:1, failedPage:71, failure:'error'};
+  const starts = [];
+  const prepare = createBatchPrepare({
+    pdfPageCount:async () => 92,
+    listScanPages:async () => ({pages:Array.from({length:69}, (_, i) => i), blankPages:[69,72]}),
+    scan:{get:() => job, start:(_folder, _filename, first) => {
+      starts.push(first);
+      return job = {id:'new', status:'running', startPage:first, pageCount:92, processedPages:0};
+    }},
+  }, {});
+  // A restarted scanner may report the last failed job once before its ordinary retry.
+  for (let i = 0; i < 3; i++) {
+    batch.books[1].checkAfter = 0;
+    await advance(batch, preparePick(batch), {prepare});
+  }
+  assert.deepEqual(starts, [71]);
+  assert.equal(batch.books[1].done, 71);
+  assert.equal(batch.books[1].stage, 'ocr');
+  assert.equal(batch.books[1].detail, undefined);
+});
+
+test('preparation retry checks the locked failure and rotates the start token on identical failures', async () => {
+  const {pool, read} = publicationFixture({books:[{...failedScan, startedAt:Date.now()+10000}]});
+  const original = read();
+  const request = retryPreparation(original, 1);
+  for (const patch of [{id:'other'}, {bookIndex:0}, {bookIndex:2}, {bookIndex:-1}, {bookIndex:'1'},
+    {bookIndex:1.1}, {startedAt:42}, {failedStage:'outline'}, {detail:'ocr-error:page=72'}]) {
+    await assert.rejects(submitStudyBatch(pool, {}, [], {...request,...patch}), BatchConflict);
+  }
+  assert.deepEqual(read(), original);
+  const saved = await submitStudyBatch(pool, {}, [], request);
+  assert.ok(saved.books[1].startedAt > request.startedAt);
+  await assert.rejects(submitStudyBatch(pool, {}, [], request), BatchConflict);
+  const failedAgain = {...failedScan, startedAt:saved.books[1].startedAt};
+  const next = publicationFixture({books:[failedAgain]});
+  await assert.rejects(submitStudyBatch(next.pool, {}, [], request), BatchConflict);
+  for (const patch of [{stage:'ocr'}, {sections:[{state:'done'}]}, {startedAt:0}, {failedStage:'comic'},
+    {detail:' '}, {detail:'ocr-cancelled'}, {detail:'outline-deleted'}, {detail:'outline-source-changed'}]) {
+    const target = publicationFixture({books:[{...failedScan,...patch}]});
+    await assert.rejects(submitStudyBatch(target.pool, {}, [], retryPreparation(target.read(), 1)), BatchConflict);
+  }
+  await submitStudyBatch(next.pool, {}, [], {action:'pause',id:request.id});
+  await assert.rejects(submitStudyBatch(next.pool, {}, [], retryPreparation(next.read(), 1)), BatchConflict);
+});
 
 test('a manual retry acknowledges the matching latest publication even while a sibling is waiting', async () => {
   const {pool, queries, lookups, read} = publicationFixture();

@@ -7,7 +7,8 @@ import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import { localStudyRequest } from './educationRouter.js';
 import { createBatchComics } from './batchComics.js';
 import { createBatchPrepare } from './batchPrepare.js';
-import { advance, BatchConflict, controlBatch, finishPublishedBatchRetry, retryBatchSection, settleBatch, startBatch } from './batchState.js';
+import { advance, BatchConflict, controlBatch, finishPublishedBatchRetry, preparationSnapshot,
+  retryBatchPreparation, retryBatchSection, settleBatch, startBatch } from './batchState.js';
 import { batchStorage, onStudyBatchHandoff } from './batchStorage.js';
 import type { Input, Lane, Selection } from './batch.worker.js';
 import type { StudyComicOptions } from './router.js';
@@ -72,7 +73,8 @@ export async function submitStudyBatch(db: Pool, metadata: Pick<MetadataStore, '
     if (input.action === 'retrySection') {
       const position = retryBatchSection(current, input);
       await completePublishedRetries(current, connection, position);
-    } else controlBatch(current, input.action);
+    } else if (input.action === 'retryPreparation') retryBatchPreparation(current, input);
+    else controlBatch(current, input.action);
     return current;
   });
 }
@@ -132,7 +134,7 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
     else blocked.delete(lane);
     return outcome;
   }
-  let handoffWhileRunning = false;
+  const handoffWhileRunning = new Set<Lane>();
 
   for (const lane of lanes) {
     let delay = 0;
@@ -144,11 +146,10 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
         const snapshot = await storage.get();
         const batch = lane === 'comic' ? await recoverPendingBatchPublications(options.store.batchPool, snapshot) : snapshot;
         if (batch !== snapshot) track(batch);
-        return { lane, batch };
+        return { lane, batch: lane === 'prepare' ? preparationSnapshot(batch) : batch };
       },
       continuation() {
-        if (lane === 'comic' && handoffWhileRunning) {
-          handoffWhileRunning = false;
+        if (handoffWhileRunning.delete(lane) && (lane === 'comic' || !delay)) {
           return { task: task(lane), afterMs: 100 };
         }
         return delay > 0 ? { task: task(lane), afterMs: delay } : undefined;
@@ -202,7 +203,7 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
     });
   }
   onStudyBatchHandoff(options.store.batchPool, () => {
-    if (wake('comic') === 'running') handoffWhileRunning = true;
+    if (wake('comic') === 'running') handoffWhileRunning.add('comic');
   });
   // Workspaces can be mounted after the scheduler's hourly plan has already run.
   void storage.get().then(batch => {
@@ -221,7 +222,9 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
       const available = await sets();
       const batch = await submitStudyBatch(options.store.batchPool, metadata, available, input);
       track(batch);
-      for (const lane of lanes) if (needs(batch, lane)) wake(lane);
+      if (input.action === 'retryPreparation') {
+        if (wake('prepare') === 'running') handoffWhileRunning.add('prepare');
+      } else for (const lane of lanes) if (needs(batch, lane)) wake(lane);
       res.status(202).json({ sets: available, batch });
     } catch (error) {
       if (error instanceof BatchConflict) { res.sendStatus(409); return; }

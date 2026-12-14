@@ -4,22 +4,15 @@ import { alpha, type Theme } from '@mui/material/styles';
 import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutlined';
 import { isOcrScanActive, type OcrScanJob } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
-import { usePdfitI18n, type PdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { getOcrScanModel, type SavedScanPages } from '../../model/ocrScanModel.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { scanKeys, toolbarLabels } from './resource.js';
+import { scanFeedback } from './scanFeedback.js';
 import { pageStatusKeys, scanPageColor, scanPageStatuses, type ScanPageStatus } from './scanPageAppearance.js';
-
-function scanNotice(job: OcrScanJob | null, requestFailed: boolean, t: PdfitI18n['t']) {
-  if (requestFailed) return t(scanKeys.requestFailed);
-  if (job?.status === 'failed' || job?.status === 'stopping') return t(scanKeys.failed, { page: job.failedPage ?? job.startPage });
-  if (job?.status === 'completed') return t(scanKeys.completed);
-  if (job?.status === 'cancelled') return t(scanKeys.cancelled);
-  return null;
-}
 
 function statusStyle(status: ScanPageStatus | undefined) {
   return {
@@ -67,11 +60,13 @@ const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, 
   </Box>;
 });
 
-function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRefresh, onClose, onSelectPage }: {
+function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesNotice, notice, failure, onRefresh, onClose, onSelectPage }: {
   pageCount: number;
   pages: SavedScanPages | null;
   job: OcrScanJob | null;
-  failed: boolean;
+  jobFailed: boolean;
+  pagesFailed: boolean;
+  pagesNotice: string | null;
   notice: string | null;
   failure: OcrScanJob['failure'];
   onRefresh: () => Promise<unknown>;
@@ -83,14 +78,11 @@ function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRef
   const { paperRef, titleBarProps } = useViewerPopupOffset(true);
 
   const status = t(scanKeys.status);
-  const statusText = [...new Set([
-    failed ? t(scanKeys.requestFailed) : null,
+  const statusText = [
     notice,
     failure === 'unavailable' ? t(scanKeys.unavailable) : null,
     failure === 'source-changed' ? t(scanKeys.sourceChanged) : null,
-    !pages && !failed ? t(scanKeys.loading) : null,
-  ].filter(Boolean))].join(' ');
-  const knownPages = failed ? null : pages;
+  ].filter(Boolean).join(' ');
   return <Dialog open onClose={onClose} maxWidth={false} aria-labelledby={title} PaperProps={{
     ref: paperRef,
     sx: { m: { xs: 1, sm: 4 }, width: { xs: 'calc(100% - 16px)', sm: 'calc(100% - 64px)' }, maxWidth: 'sm' },
@@ -103,7 +95,7 @@ function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRef
       <Typography id={title} component="h2" variant="h6" noWrap title={status} dir="auto"
         sx={{ minWidth: 0, textAlign: 'left', fontSize: { xs: '0.8125rem', sm: '1.25rem' } }}>{status}</Typography>
       <Typography component="span" variant="caption" role="status" noWrap dir="auto" title={statusText || undefined}
-        color={failed ? 'error.main' : 'text.secondary'} sx={{
+        color={jobFailed ? 'error.main' : 'text.secondary'} sx={{
           flex: '1 1 0', minWidth: 0, textAlign: 'left', fontSize: { xs: '0.6875rem', sm: '0.75rem' },
         }}>
         {statusText}
@@ -116,7 +108,10 @@ function ScanPagesDialog({ pageCount, pages, job, failed, notice, failure, onRef
       <ViewerPopupCloseButton size="medium" onClose={onClose} />
     </Box>
     <DialogContent dividers sx={{ px: { xs: 1.5, sm: 2 }, py: 1, borderBottom: 0 }}>
-      <ScanPageGrid pageCount={pageCount} pages={knownPages} job={job} title={title} onSelectPage={onSelectPage} />
+      {pagesNotice && <Typography role="status" variant="body2" color={pagesFailed ? 'error.main' : 'text.secondary'} sx={{ mb: 1 }}>
+        {pagesNotice}
+      </Typography>}
+      <ScanPageGrid pageCount={pageCount} pages={pagesFailed ? null : pages} job={job} title={title} onSelectPage={onSelectPage} />
     </DialogContent>
   </Dialog>;
 }
@@ -178,16 +173,18 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
   useEffect(() => dialogOpen ? model.watchPages() : undefined, [dialogOpen, model]);
   const activeDialogId = useId();
   const [pageInput, setPageInput] = useState('1');
-  const { pending, failed } = model;
+  const { pending, failed, pages, pagesFailed } = model;
   const job = pending === 'start' ? null : model.job;
   const active = isOcrScanActive(job) || pending === 'start';
   const cancelling = job?.status === 'cancelling' || pending === 'cancel';
   const startPage = Number(pageInput);
   const validPage = Number.isSafeInteger(startPage) && startPage >= 1 && startPage <= pageCount;
   const error = failed || job?.status === 'failed' || job?.status === 'stopping';
-  const notice = scanNotice(job, failed, t);
-  const total = job?.pageCount;
-  const activePages = job?.activePages ?? [];
+  const { job: currentJob, notice, pagesNotice } = scanFeedback(job, {
+    requestFailed: failed, pagesFailed, hasPages: pages !== null,
+  }, t);
+  const total = currentJob?.pageCount;
+  const activePages = currentJob?.activePages ?? [];
   const formatNumber = new Intl.NumberFormat(language, { useGrouping: false });
   const activeCount = formatNumber.format(activePages.length);
   const countLabel = t(scanKeys.activeCount, { count: activeCount });
@@ -195,7 +192,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
   const waitingLabel = active ? t(total ? scanKeys.queued : scanKeys.preparing) : countLabel;
   const progressLabel = notice ?? (cancelling ? t(scanKeys.cancelling) : activePages.length
     ? t(scanKeys.progress, { count: activeCount }) : waitingLabel);
-  const scanProgress = job ? model.scanProgress : null;
+  const scanProgress = currentJob ? model.scanProgress : null;
   const percent = scanProgress?.percent ?? 0;
   const remainingSeconds = scanProgress?.remainingSeconds ?? 0;
   const percentText = new Intl.NumberFormat(language, { style: 'percent' }).format(percent / 100);
@@ -214,7 +211,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
         </Box>
       </IconButton>
     </Tooltip>
-    {(active || (job?.status === 'completed' && scanProgress)) && <Typography component="span" title={estimateLabel}
+    {!failed && (active || (job?.status === 'completed' && scanProgress)) && <Typography component="span" title={estimateLabel}
       color="text.secondary"
       sx={{ fontSize: '0.6875rem', fontVariantNumeric: 'tabular-nums', minWidth: '4ch', px: 0.25, textAlign: 'center', whiteSpace: 'nowrap' }}>
       {percentText}{' · '}<bdi dir="ltr">{timeText}</bdi>
@@ -236,7 +233,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
             </> : <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{progressLabel}</Box>}
           </ButtonBase>
         </Tooltip>
-        <LinearProgress variant="determinate" value={percent} aria-label={progressLabel} aria-valuetext={estimateLabel} />
+        {!failed && <LinearProgress variant="determinate" value={percent} aria-label={progressLabel} aria-valuetext={estimateLabel} />}
       </Box>
       <Button size="small" color="inherit" sx={{ minWidth: 0, px: 0.5, textTransform: 'none' }} disabled={job?.status !== 'running' || cancelling}
         onClick={() => { if (job) void model.change({ id: job.id }); }}>{t('cancel')}</Button>
@@ -248,11 +245,11 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
         sx={{ '& input': { MozAppearance: 'textfield', '&::-webkit-inner-spin-button, &::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 } } }} />
       <Button type="submit" size="small" color="inherit" sx={{ minWidth: 0, px: 0.5, textTransform: 'none' }} disabled={!validPage}>{t(scanKeys.start)}</Button>
     </Box>}
-    {dialogOpen && <ScanPagesDialog pageCount={pageCount} pages={model.pages} failed={model.pagesFailed} onRefresh={model.refreshStatus}
-      job={active && !failed ? job : null}
-      notice={notice ?? (active ? progressLabel : null)} failure={job?.failure} onClose={() => setDialogOpen(false)}
+    {dialogOpen && <ScanPagesDialog pageCount={pageCount} pages={pages} pagesFailed={pagesFailed} pagesNotice={pagesNotice}
+      onRefresh={model.refreshStatus} job={active ? currentJob : null} jobFailed={error}
+      notice={notice ?? (active ? progressLabel : null)} failure={currentJob?.failure} onClose={() => setDialogOpen(false)}
       onSelectPage={selectScanPage} />}
-    {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={job?.modelPages} onRefresh={model.refresh}
-      notice={notice ?? (cancelling || !activePages.length ? progressLabel : null)} onClose={() => setActiveDialogOpen(false)} />}
+    {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={currentJob?.modelPages}
+      onRefresh={model.refresh} notice={notice ?? (active ? progressLabel : null)} onClose={() => setActiveDialogOpen(false)} />}
   </Box>;
 });

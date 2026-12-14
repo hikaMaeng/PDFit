@@ -77,6 +77,7 @@ export const scanKeys = {
   failed: 'scanFailed',
   sourceChanged: 'scanSourceChanged',
   requestFailed: 'scanRequestFailed',
+  pagesFailed: 'scanPagesFailed',
   unavailable: 'ocrUnavailable',
   loading: 'loading',
   saved: 'scanSaved',

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { OcrScanJob } from '../../common/protocol/ocr/scan.js';
 import { AiModelRequestError, safeModelBackend } from '../services/aiModelFailure.js';
+import { LibraryOfflineError } from '../services/libraryVolume.js';
 import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 
 export interface OcrDocument {
@@ -19,9 +20,9 @@ export class OcrScanError extends Error {
 
 interface ScanOptions {
   memoryCache?: WorkspaceMemoryCache;
-  resolveDocument(folder: string, filename: string): Promise<OcrDocument>;
+  resolveDocument(folder: string, filename: string, scan?: { signal: AbortSignal; trace: OcrScanTrace }): Promise<OcrDocument>;
   assertCurrent(document: OcrDocument): Promise<void>;
-  prepare(document: OcrDocument): Promise<number>;
+  prepare(document: OcrDocument, signal: AbortSignal, trace: OcrScanTrace): Promise<number>;
   listIndexedPages(document: OcrDocument, pageIndex?: number): Promise<number[]>;
   recognizePage(document: OcrDocument, pageIndex: number, trace: OcrScanTrace, signal: AbortSignal): Promise<void>;
   concurrency(): Promise<number>;
@@ -78,6 +79,7 @@ function errorFields(error: unknown) {
   return {
     errorName: safeCode(error.name) ?? 'Error',
     errorCode: safeCode((error as NodeJS.ErrnoException).code),
+    volumeFailure: error instanceof LibraryOfflineError ? error.volumeFailure : undefined,
     causeCode: safeCode((error.cause as NodeJS.ErrnoException | undefined)?.code),
     failureKind: modelError?.failureKind,
     httpStatus: httpStatus !== undefined && Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? httpStatus : undefined,
@@ -276,12 +278,16 @@ export function createOcrScan(options: ScanOptions) {
     let phase = 'resolve-document';
     let phaseStarted = performance.now();
     try {
-      const document = await options.resolveDocument(state.folder, state.filename);
+      const document = await options.resolveDocument(state.folder, state.filename, {
+        signal: state.pageWork.signal,
+        trace: (step, details) => log('job.preparing', state, { phase, step, ...details }),
+      });
       if (job.status !== 'running') return;
       phase = 'prepare-document';
       phaseStarted = performance.now();
       log('job.preparing', state, { phase });
-      job.pageCount = await options.prepare(document);
+      job.pageCount = await options.prepare(document, state.pageWork.signal,
+        (step, details) => log('job.preparing', state, { phase, step, ...details }));
       if (job.status !== 'running') return;
       if (job.startPage > job.pageCount) throw new Error(`Start page is outside 1..${job.pageCount}.`);
       if (job.endPage !== undefined && (job.endPage < job.startPage || job.endPage > job.pageCount)) throw new Error('Invalid end page.');
@@ -289,6 +295,7 @@ export function createOcrScan(options: ScanOptions) {
       log('job.ready', state, { pageCount: job.pageCount });
       scheduleNext(state);
     } catch (error) {
+      if (state.pageWork.signal.aborted && error === state.pageWork.signal.reason) return;
       recordFailure(state, job.startPage, phase, Math.round(performance.now() - phaseStarted), error);
     } finally {
       state.preparing = false;

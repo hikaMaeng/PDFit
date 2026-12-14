@@ -24,7 +24,7 @@ import { pageSpeechModel } from '../dist/front/model/pageSpeech.js';
 import { getOcrScanModel } from '../dist/front/model/ocrScanModel.js';
 import { createBookmarksRouter } from '../dist/server/api/bookmarks/index.js';
 import { AiModelRequestError } from '../dist/server/services/aiModelRequest.js';
-import { createLibraryVolumeGuard, LibraryOfflineError } from '../dist/server/services/libraryVolume.js';
+import { createLibraryVolumeGuard, LibraryOfflineError, LIBRARY_VOLUME_COOLDOWN_MS } from '../dist/server/services/libraryVolume.js';
 
 const AI_URL = 'http://ai.test/v1/chat/completions';
 const visionServer = { baseUrl: 'http://ai.test/v1', model: 'vision-model', timeoutMs: 5_000 };
@@ -552,6 +552,197 @@ test('indexed scan pages share a source check and new pages verify the source be
   } finally {
     await fs.rm(base, { recursive: true, force: true });
   }
+});
+
+async function interruptedScan(t, { failAt = 3, afterWait, failIndex = false } = {}) {
+  const { base, blankPdf } = await fixture();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const saved = [];
+  let checks = 0;
+  const current = { stamp: '1-1', cacheStamp: '1-1' };
+  const network = visionFetch();
+  const { submit, submitted } = inlineScheduler(() => service);
+  const service = createOcrService({
+    resolveSourcePath: async () => blankPdf,
+    sourceStamps: async () => {
+      checks++;
+      // Initial resolution, post-count verification, then post-OCR verification.
+      if (checks === failAt) throw new LibraryOfflineError('private-source-path', 'busy');
+      if (checks > failAt && afterWait) return afterWait();
+      return current;
+    },
+    submit, cacheRoot: path.join(base, 'ocr'), resolveVisionServer: async () => visionServer,
+    request: network.request,
+    log(line) { if (line.startsWith('scan ')) events.push(JSON.parse(line.slice(5))); },
+    pageSearchIndex: {
+      listBooks: async () => [], listPages: async () => saved.length ? [0] : [],
+      async save(_folder, _filename, stamp, index, text) {
+        if (failIndex) throw new LibraryOfflineError('private-index-path', 'io');
+        saved.push({ stamp, index, text });
+      },
+    },
+  });
+  const scan = service.scan;
+  const { id } = scan.start('A', 'blank.pdf', 1);
+  const job = () => scan.get('A', 'blank.pdf');
+  const cancel = () => scan.cancel('A', 'blank.pdf', id);
+  const waits = () => events.filter(e => (e.step ?? e.phase) === 'verify-source-wait' &&
+    (e.event === 'job.preparing' || e.event === 'page.phase'));
+  async function until(condition) {
+    const deadline = Date.now() + 5000;
+    while (!condition()) {
+      assert.ok(Date.now() < deadline, 'Timed out waiting for scan progress');
+      await settle();
+    }
+  }
+  t.after(async () => {
+    cancel();
+    await until(() => ['failed', 'cancelled', 'completed'].includes(job().status));
+    await fs.rm(base, { recursive: true, force: true });
+  });
+  await until(() => waits().length === 1);
+  return { service, events, saved, submitted, calls: network.calls, job, cancel, waits, until, checks: () => checks,
+    tick: () => t.mock.timers.tick(LIBRARY_VOLUME_COOLDOWN_MS) };
+}
+
+test('scan rechecks the source outside the writer without repeating page count, rendering or OCR', async t => {
+  const s = await interruptedScan(t);
+  assert.equal(s.waits()[0].volumeFailure, 'busy');
+  assert.equal(s.waits()[0].retryDelayMs, LIBRARY_VOLUME_COOLDOWN_MS);
+  await s.service.withPageEdit(async () => assert.equal(s.saved.length, 0));
+  t.mock.timers.tick(LIBRARY_VOLUME_COOLDOWN_MS - 1);
+  await settle();
+  assert.equal(s.checks(), 3);
+  t.mock.timers.tick(1);
+  await s.until(() => s.job().status === 'completed');
+  assert.equal(s.checks(), 4);
+  assert.deepEqual(s.submitted.map(task => task.payload.pageIndex), [null, 0]);
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual(s.saved, [{ stamp: '1-1', index: 0, text: '스캔된 글자' }]);
+  assert.doesNotMatch(JSON.stringify(s.events), /private-source-path/);
+});
+
+test('a saved reader correction wins over OCR that was waiting for the source', async t => {
+  const s = await interruptedScan(t);
+  await s.service.markPageBlank('A', 'blank.pdf', 0, null);
+  s.tick();
+  await s.until(() => s.job().status === 'completed');
+  assert.deepEqual(s.saved, []);
+  const page = await s.service.getCachedPage('A', 'blank.pdf', 0);
+  assert.equal(page.source, 'blank');
+  assert.equal(page.edited, true);
+  assert.equal(s.calls.length, 1);
+});
+
+test('a changed source during cooldown discards OCR and stops before writing', async t => {
+  const s = await interruptedScan(t, { afterWait: () => ({ stamp: '1-1', cacheStamp: '2-1' }) });
+  s.tick();
+  await s.until(() => s.job().status === 'failed');
+  assert.equal(s.job().failure, 'source-changed');
+  assert.deepEqual(s.saved, []);
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.waits().length, 1);
+});
+
+test('persistent offline errors stop after two cooldowns without writing or repeating OCR', async t => {
+  const s = await interruptedScan(t, { afterWait() { throw new LibraryOfflineError('private-source-path', 'cooldown'); } });
+  s.tick();
+  await s.until(() => s.waits().length === 2);
+  s.tick();
+  await s.until(() => s.job().status === 'failed');
+  assert.equal(s.checks(), 5);
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.events.find(e => e.event === 'work.failed').volumeFailure, 'cooldown');
+  assert.doesNotMatch(JSON.stringify(s.events), /private-source-path/);
+  assert.deepEqual(s.saved, []);
+});
+
+test('reader polls share the account directory while editorial and batch reads remain fresh', async t => {
+  const { base, blankPdf } = await fixture();
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const cacheRoot = path.join(base, 'ocr');
+  await fs.mkdir(cacheRoot, { recursive: true });
+  const { submit } = inlineScheduler(() => service);
+  const service = createOcrService({
+    resolveSourcePath: async () => blankPdf,
+    sourceStamps: async () => ({ stamp: '1-1', cacheStamp: '1-1' }),
+    pageSearchIndex: { listPages: async () => [], save: async () => {} },
+    submit, cacheRoot,
+  });
+  const readdir = fs.readdir.bind(fs);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let scans = 0;
+  t.mock.method(fs, 'readdir', async (dir, ...args) => {
+    if (dir !== cacheRoot) return readdir(dir, ...args);
+    const count = ++scans;
+    if (count === 1) throw Object.assign(new Error('offline'), { code: 'EIO' });
+    const names = await readdir(dir, ...args);
+    if (count === 2) {
+      started.resolve();
+      await release.promise;
+    }
+    return names;
+  });
+  const display = (name = 'a.pdf') => service.listScanPages('A', name, 'display');
+  await assert.rejects(display(), /offline/);
+  const reading = Promise.all([display(), display('b.pdf'), display()]);
+  await started.promise;
+  const saved = await service.markPageBlank('A', 'a.pdf', 0, null);
+  release.resolve();
+  const results = await reading;
+  assert.deepEqual(results.map(x => x.blankPages), [[0], [], [0]]);
+  assert.deepEqual((await display()).blankPages, [0]);
+  assert.equal(scans, 2);
+  await service.deletePageText('A', 'a.pdf', 0, saved.revision);
+  assert.deepEqual((await display()).blankPages, []);
+  assert.equal(scans, 2);
+  await service.listScanPages('A', 'a.pdf');
+  assert.equal(scans, 3);
+});
+
+test('the post-count check resumes before dispatching the first page', async t => {
+  const s = await interruptedScan(t, { failAt: 2 });
+  assert.equal(s.calls.length, 0);
+  s.tick();
+  await s.until(() => s.job().status === 'completed');
+  assert.deepEqual(s.submitted.map(task => task.payload.pageIndex), [null, 0]);
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.saved.length, 1);
+});
+
+test('initial source lookup waits for the volume without starting a worker', async t => {
+  const s = await interruptedScan(t, { failAt: 1 });
+  assert.equal(s.submitted.length, 0);
+  s.tick();
+  await s.until(() => s.job().status === 'completed');
+  assert.deepEqual(s.submitted.map(task => task.payload.pageIndex), [null, 0]);
+  assert.equal(s.saved.length, 1);
+});
+
+for (const failAt of [1, 2, 3]) {
+  test(`cancelling a scan at source check ${failAt} interrupts the cooldown immediately`, async t => {
+    const s = await interruptedScan(t, { failAt });
+    s.cancel();
+    await s.until(() => s.job().status === 'cancelled');
+    s.tick();
+    await settle();
+    assert.equal(s.checks(), failAt);
+    assert.equal(s.events.some(e => e.event === 'work.failed'), false);
+    assert.deepEqual(s.saved, []);
+  });
+}
+
+test('an offline error in the index writer still follows normal page retry policy', async t => {
+  const s = await interruptedScan(t, { failIndex: true });
+  s.tick();
+  await s.until(() => s.events.some(e => e.event === 'work.failed'));
+  const failure = s.events.find(e => e.event === 'work.failed');
+  assert.equal(failure.phase, 'index-write');
+  assert.equal(failure.retryScheduled, true);
+  assert.equal(s.waits().length, 1);
+  assert.equal(s.calls.length, 1);
 });
 
 test('document scan serializes index writes and retries a failed write from cache', async () => {

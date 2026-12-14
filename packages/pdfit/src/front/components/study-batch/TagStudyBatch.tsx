@@ -13,12 +13,13 @@ import { usePdfitI18n, type PdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { viewerUrl } from '../../viewer/openViewer.js';
 import { comicKeys, comicStageKeys, studyComicErrorKeys } from '../study-comic/resource.js';
 import { RSC } from './resource.js';
+import { preparationRetryCommand, preparationRetryScheduled, type RetryPreparationCommand } from './preparationStatus.js';
 import { sectionRetryCommand, sectionStatusKey, type RetrySectionCommand } from './sectionStatus.js';
 
 type BookLocation = Pick<StudyBatchBook, 'folder' | 'filename'>;
 type BatchCommand = { action: 'start'; tag: string; books: BookLocation[]; language: string; setId: string }
   | { action: 'pause' | 'resume' | 'retry'; id: string }
-  | RetrySectionCommand;
+  | RetrySectionCommand | RetryPreparationCommand;
 
 const batchLabels: Record<StudyBatch['status'], RSC> = {
   running: RSC.LIBRARY_STUDY_BATCH_RUNNING_STATUS,
@@ -229,12 +230,15 @@ export default function TagStudyBatch({ tag, books, reloadBooks }: {
 
 function BatchBook({ book, bookIndex, batch, retryDisabled, onRetry }: {
   book: StudyBatchBook; bookIndex: number; batch: Pick<StudyBatch, 'id' | 'status'>;
-  retryDisabled: boolean; onRetry: (command: RetrySectionCommand) => Promise<void>;
+  retryDisabled: boolean; onRetry: (command: RetrySectionCommand | RetryPreparationCommand) => Promise<void>;
 }) {
   const { t } = usePdfitI18n();
   const [expanded, setExpanded] = useState(book.stage === 'failed');
+  const preparationHint = useId();
+  const retryPreparation = preparationRetryCommand(batch, bookIndex, book);
+  const preparationScheduled = preparationRetryScheduled(book);
   const failures = book.sections?.filter(section => section.state === 'failed') ?? [];
-  const detail = detailText(book.detail || failures[0]?.detail, false, t);
+  const detail = preparationScheduled ? undefined : detailText(book.detail || failures[0]?.detail, false, t);
   const showOcr = book.stage === 'ocr' || book.failedStage === 'ocr';
   const done = book.sections ? book.sections.filter(section => section.state === 'done').length : showOcr ? book.done : undefined;
   const total = book.sections?.length ?? (showOcr ? book.total : undefined);
@@ -245,6 +249,7 @@ function BatchBook({ book, bookIndex, batch, retryDisabled, onRetry }: {
         <Stack direction="row" spacing={1} useFlexGap alignItems="center" flexWrap="wrap">
           <Chip size="small" color={book.stage === 'failed' ? 'warning' : 'default'} label={t(bookLabels[book.stage])} />
           {book.failedStage && <Chip size="small" variant="outlined" label={t(bookLabels[book.failedStage])} />}
+          {preparationScheduled && <Chip size="small" variant="outlined" label={t(RSC.LIBRARY_STUDY_BATCH_RETRY_SCHEDULED_STATUS)} />}
           {done !== undefined && total !== undefined && <Typography color="text.secondary" variant="body2">
             {t(RSC.LIBRARY_STUDY_BATCH_PROGRESS_STATUS, { done, total })}
           </Typography>}
@@ -257,6 +262,15 @@ function BatchBook({ book, bookIndex, batch, retryDisabled, onRetry }: {
     </AccordionSummary>
     {expanded && <AccordionDetails>
       <Button size="small" href={viewerUrl(book)} target="_blank" rel="noopener">{t(RSC.LIBRARY_STUDY_BATCH_OPEN_BOOK_BUTTON)}</Button>
+      {retryPreparation && <>
+        <Button size="small" disabled={retryDisabled} aria-describedby={preparationHint}
+          onClick={() => void onRetry(retryPreparation)}>
+          {t(RSC.LIBRARY_STUDY_BATCH_RETRY_PREPARATION_BUTTON)}
+        </Button>
+        <Typography id={preparationHint} variant="body2" color="text.secondary">
+          {t(RSC.LIBRARY_STUDY_BATCH_RETRY_PREPARATION_MESSAGE)}
+        </Typography>
+      </>}
       {!!book.sections?.length && <Stack component="ul" spacing={1} sx={{ listStyle: 'none', p: 0, my: 1 }}>
         {book.sections.map(section => {
           const status = sectionStatusKey(batch.status, section);

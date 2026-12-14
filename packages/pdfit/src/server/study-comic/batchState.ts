@@ -34,6 +34,7 @@ export function controlBatch(batch: StudyBatch, action: unknown) {
   else if (action === 'retry' && batch.status === 'attention') {
     for (const book of batch.books) {
       if (book.stage !== 'failed') continue;
+      if (book.failedStage && book.startedAt) book.startedAt = Math.max(Date.now(), book.startedAt + 1);
       book.stage = book.failedStage ?? 'comic';
       delete book.failedStage;
       delete book.attempts;
@@ -107,6 +108,41 @@ export function followManualBatchRetry(batch: StudyBatch | null, book: ComicBook
   delete section.finishedAt;
   entry.stage = 'comic';
   return true;
+}
+
+const queuedPreparation = 'retry-preparation';
+
+export function retryBatchPreparation(batch: StudyBatch, input: Record<string, unknown>) {
+  const { bookIndex, failedStage, startedAt, detail } = input;
+  if (batch.status !== 'running' || typeof bookIndex !== 'number' || !Number.isSafeInteger(bookIndex) || bookIndex < 0 ||
+    (failedStage !== 'ocr' && failedStage !== 'outline') ||
+    typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt) || startedAt <= 0 || startedAt === Number.MAX_SAFE_INTEGER ||
+    typeof detail !== 'string' || !detail.trim() || /cancel|deleted|changed/i.test(detail)) throw new BatchConflict();
+  const book = batch.books[bookIndex];
+  if (book?.stage !== 'failed' || book.sections?.length || book.failedStage !== failedStage ||
+    book.startedAt !== startedAt || book.detail !== detail) throw new BatchConflict();
+  book.stage = failedStage;
+  delete book.failedStage;
+  delete book.attempts;
+  delete book.checkAfter;
+  book.detail = queuedPreparation;
+  // A second failure may have identical text, even in the same millisecond.
+  book.startedAt = Math.max(Date.now(), startedAt + 1);
+  batch.updatedAt = Date.now();
+}
+
+// Filter only the worker's view. Its indices still refer to the saved books.
+export function preparationSnapshot(batch: StudyBatch | null) {
+  if (batch?.status !== 'running') return batch;
+  const preparing = (book: StudyBatchBook) => book.stage === 'ocr' || book.stage === 'outline';
+  const first = batch.books.find(book => preparing(book) && book.detail === queuedPreparation);
+  if (!first) return batch;
+  const active = (book: StudyBatchBook) => preparing(book) && book.startedAt && book.detail !== queuedPreparation;
+  const busy = batch.books.some(active);
+  return { ...batch, books: batch.books.map(book => {
+    if (!preparing(book) || (busy ? active(book) : book === first)) return book;
+    return { ...book, stage: 'failed' as const };
+  }) };
 }
 
 export function retryBatchSection(batch: StudyBatch, input: Record<string, unknown>) {
