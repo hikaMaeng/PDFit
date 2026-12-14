@@ -226,6 +226,27 @@ test('batch treats permanent admission rejections as terminal and keeps temporar
   }
 });
 
+test('episode jobs do not advertise the production editor for overlapping stages', async () => {
+  const { service, state } = fixture();
+  await service.run(book, input);
+  state.link.kind = 'episode';
+  Object.assign(state.remote, { stage: 'scenario', status: 'running' });
+  assert.deepEqual(await service.run(book, { ...input, jobId }), { state: 'waiting', jobId, detail: 'script' });
+});
+
+test('batch reports a lesson rejection without exposing remote details or retrying', async () => {
+  const { service, calls, state } = fixture();
+  await service.run(book, input);
+  Object.assign(state.remote, { stage: 'scenario', status: 'failed',
+    error: { code: 'script', message: 'Script: Lesson review rejected: timeout https://internal.test/?token=secret' } });
+  assert.deepEqual(await service.run(book, { ...input, jobId }), {
+    state: 'failed', jobId, detail: 'scenario:script:lessonRejected',
+  });
+  assert.equal(calls.retries.length, 0);
+  assert.deepEqual(await service.run(book, { ...input, jobId, retry: true }), { state: 'waiting', jobId: childId });
+  assert.equal(calls.retries.length, 1);
+});
+
 test('batch retries an explicitly selected failed job and publishes only verified finished PNGs', async () => {
   const { service, calls, state } = fixture();
   await service.run(book, input);

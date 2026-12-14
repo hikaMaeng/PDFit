@@ -31,6 +31,9 @@ const stageDetail = (raw: ComicAiJob, job: ComicJob) => raw.stage && stages.has(
 function failureDetail(raw: ComicAiJob, job: ComicJob) {
   const message = typeof raw.error?.message === 'string' ? raw.error.message : '';
   // Remote errors can contain provider URLs and credentials. Expose known categories only.
+  if ((raw.error?.code === 'script' || job.error === 'script') && /lesson review rejected/i.test(message)) {
+    return [stageDetail(raw, job), 'script', 'lessonRejected'].join(':');
+  }
   const reason = /timed out|timeout/i.test(message) ? 'timeout'
     : /model_loading|model is still loading/i.test(message) ? 'modelLoading'
     : /connection or response read failed/i.test(message) ? 'transport'
@@ -102,7 +105,8 @@ export function createBatchComics(options: StudyComicOptions, source: ReturnType
       if (url !== link.url) return failed('changed', link.id);
       const raw = await comicAiClient(url, options.comicAiToken, options.request).job(link.id);
       const job = projectComicAiJob(link, raw);
-      if (comicJobActive(job)) return waiting(link.id, stageDetail(raw, job));
+      // Legacy episodes share several stage names but open a different manual editor.
+      if (comicJobActive(job)) return waiting(link.id, link.kind === 'production' ? stageDetail(raw, job) : job.phase);
       if (job.phase === 'done') {
         // The normal importer owns page validation, cut ordering and the publication transaction.
         const imported = await comicai.latest(book);

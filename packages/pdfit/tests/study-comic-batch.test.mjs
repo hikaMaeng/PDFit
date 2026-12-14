@@ -52,6 +52,32 @@ test('prepare in order, run only one comic at a time, pause and recover from the
   assert.equal(batch.status,'done');
 });
 
+test('a rejected lesson skips the automatic retry and waits for an explicit section retry', async () => {
+  const batch = await start();
+  await run(batch, 'prepare', deps);
+  await run(batch, 'prepare', deps);
+  const result = { state: 'failed', detail: 'scenario:script:lessonRejected', jobId: 'parent' };
+  await run(batch, 'comic', { ...deps, comics: { run: async () => result } });
+  const section = batch.books[0].sections[0];
+  assert.equal(section.state, 'failed');
+  assert.equal(section.retry, false);
+  assert.equal(section.checkAfter, undefined);
+  assert.equal(selectNext({ batch, lane: 'comic' }).section, 1);
+  const command = { bookIndex: 0, key: section.key, jobId: section.jobId, finishedAt: section.finishedAt };
+  assert.throws(() => retryBatchSection(batch, { ...command, refreshSource: true }));
+  retryBatchSection(batch, command);
+  assert.equal(section.state, 'pending');
+  assert.equal(section.retry, true);
+  assert.throws(() => retryBatchSection(batch, command));
+  await run(batch, 'comic', { ...deps, comics: { run: async (_, input) => {
+    assert.equal(input.retry, true);
+    assert.equal(input.jobId, 'parent');
+    return { ...result, jobId: 'child' };
+  } } });
+  assert.equal(section.state, 'failed');
+  assert.equal(section.jobId, 'child');
+});
+
 test('failed scan cannot reach production and a later book can still progress',async()=>{
   const batch=await start();
   const incomplete={...deps,prepare:async()=>({state:'failed',done:19,total:20,detail:'ocr-missing-pages:page=7'})};

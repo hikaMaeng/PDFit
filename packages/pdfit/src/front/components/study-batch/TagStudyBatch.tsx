@@ -14,7 +14,7 @@ import { viewerUrl } from '../../viewer/openViewer.js';
 import { comicKeys, comicStageKeys, studyComicErrorKeys } from '../study-comic/resource.js';
 import { RSC } from './resource.js';
 import { preparationRetryCommand, preparationRetryScheduled, type RetryPreparationCommand } from './preparationStatus.js';
-import { sectionRetryCommand, sectionStatusKey, type RetrySectionCommand } from './sectionStatus.js';
+import { hasProductionStage, pausedComicSections, sectionRetryCommand, sectionStatusKey, type RetrySectionCommand } from './sectionStatus.js';
 
 type BookLocation = Pick<StudyBatchBook, 'folder' | 'filename'>;
 type BatchCommand = { action: 'start'; tag: string; books: BookLocation[]; language: string; setId: string }
@@ -54,11 +54,36 @@ function detailText(detail: string | undefined, waiting: boolean, t: PdfitI18n['
   const issueKey = reason === 'timeout' ? RSC.LIBRARY_STUDY_BATCH_TIMEOUT_ALERT
     : reason === 'modelLoading' ? RSC.LIBRARY_STUDY_BATCH_MODEL_ALERT
     : reason === 'reviewRejected' ? RSC.LIBRARY_STUDY_BATCH_REVIEW_ALERT
+    : reason === 'lessonRejected' ? RSC.LIBRARY_STUDY_BATCH_LESSON_ALERT
     : reason === 'transport' ? comicKeys.comicaiConnection
     : Object.prototype.hasOwnProperty.call(studyComicErrorKeys, cause ?? detail) ? studyComicErrorKeys[(cause ?? detail) as keyof typeof studyComicErrorKeys]
     : undefined;
   if (stageKey && issueKey) return `${t(stageKey)} · ${t(issueKey)}`;
-  return stageKey ? t(stageKey) : issueKey ? t(issueKey) : detail;
+  return stageKey ? t(stageKey) : issueKey ? t(issueKey) : undefined;
+}
+
+function PausedComics({ batch }: { batch: StudyBatch }) {
+  const { t } = usePdfitI18n();
+  const linked = pausedComicSections(batch);
+  if (!linked.length) return null;
+  return <Alert severity="info" role="status" data-testid="study-batch-paused-jobs"
+    sx={{ mx: 2, mt: 1, maxHeight: '28vh', overflowY: 'auto', '& .MuiAlert-message': { minWidth: 0 } }}>
+    <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
+      {linked.map(({ book, section }) => <Box key={JSON.stringify([book.folder, book.filename, section.key])}>
+        <Typography variant="subtitle2" dir="auto" translate="no">{book.filename} · {section.title}</Typography>
+        <Typography variant="body2">{t(RSC.LIBRARY_STUDY_BATCH_LAST_CHECK_STATUS, {
+          status: detailText(section.detail, true, t) ?? t(RSC.LIBRARY_STUDY_BATCH_WAITING_STATUS),
+        })}</Typography>
+        {hasProductionStage(section) && <Typography variant="body2">{t(RSC.LIBRARY_STUDY_BATCH_CANCEL_PATH_MESSAGE, {
+          contents: t('tableOfContents'), edit: t(comicKeys.manual, { title: section.title }),
+          queue: t(comicKeys.queue), cancel: t('cancel'),
+        })}</Typography>}
+        <Button size="small" href={viewerUrl(book)} target="_blank" rel="noopener">
+          {t(RSC.LIBRARY_STUDY_BATCH_OPEN_BOOK_BUTTON)}
+        </Button>
+      </Box>)}
+    </Stack>
+  </Alert>;
 }
 
 const POLL_INTERVAL_MS = 15_000;
@@ -206,6 +231,7 @@ export default function TagStudyBatch({ tag, books, reloadBooks }: {
           </Stack>}
         </Stack>
       </DialogContent>
+      {batch?.status === 'paused' && <PausedComics batch={batch} />}
       <DialogActions>
         {busy && <CircularProgress size={18} aria-label={t('loading')} />}
         <Button onClick={() => setOpen(false)}>{t('close')}</Button>

@@ -71,6 +71,7 @@ type Dependencies = {
 type Picked = NonNullable<Selection>;
 const protectedFailure = /cancel|manualDraft|changed|educationSet|educationImage|educationLlm|^config$|^invalid$|^outline$|^publication$|^comicai:4|^ocr:/i;
 const recoverableFailure = /:(?:timeout|transport|modelLoading|reviewRejected)$/;
+const needsLessonReview = /:script:lessonRejected$/;
 const retryStages = [...COMIC_LLM_STAGES, ...COMIC_PRODUCTION_STAGES, 'lettering'] as const;
 
 function failureStage(detail: string | undefined) {
@@ -157,7 +158,8 @@ export function retryBatchSection(batch: StudyBatch, input: Record<string, unkno
   const refresh = input.refreshSource === true;
   if (!section || section.state !== 'failed' || section.jobId !== jobId || section.finishedAt !== finishedAt ||
     !section.detail || protectedFailure.test(section.detail) ||
-    (refresh ? section.detail !== 'scenario:script' : !recoverableFailure.test(section.detail))) throw new BatchConflict();
+    (refresh ? section.detail !== 'scenario:script' :
+      !recoverableFailure.test(section.detail) && !needsLessonReview.test(section.detail))) throw new BatchConflict();
   markRetry(section, failureStage(section.detail) ?? 'unknown');
   if (refresh) section.refreshSource = true;
   section.state = 'pending';
@@ -249,6 +251,7 @@ export async function advance(batch: StudyBatch, pick: Picked, deps: Dependencie
     item.retry = false;
     const stage = failureStage(result.detail) ?? 'unknown';
     if (result.state === 'failed' && !item.refreshSource && !protectedFailure.test(result.detail ?? '') &&
+      !needsLessonReview.test(result.detail ?? '') &&
       !item.attempts && !item.retryStages?.includes(stage)) {
       markRetry(item, stage);
       item.state = 'waiting';
