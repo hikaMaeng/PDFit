@@ -6,7 +6,7 @@ import express from 'express';
 import { AiModelQueue, STUDY_EDUCATION_MODEL_PATH } from '@pdfit/pdfit/server';
 import { createComicAiRelayRouter } from '../dist/server/runtime/comicAiRelay.js';
 import { comicAiRequest } from '../dist/server/services/comicAiRequest.js';
-import { createComicAiText } from '../dist/server/services/comicAiText.js';
+import { comicAiChatBody, createComicAiText } from '../dist/server/services/comicAiText.js';
 import { createComicAiImageHandler } from '../dist/server/services/comicAiImage.js';
 
 async function listenForRelay(t, handler, token = 'comicai-token') {
@@ -204,4 +204,50 @@ test('relay uses the saved choice and the LLM role timeout', async (t) => {
   assert.deepEqual(queueRun.mock.calls.map(({ arguments: [options] }) => options.timeoutMs), [540_000, 540_000]);
   assert.ok(sent.every(({ url, init }) => url === 'http://models.test/v1/chat/completions' &&
     init.headers.Authorization === 'Bearer upstream' && init.redirect === 'error'));
+});
+
+test('recovered Korean Qwen4 verification forwards only the fixed thinking flag', () => {
+  const chatTemplate = { enable_thinking: false };
+  const messageData = { assignment: 'verify_scene_leaf', verificationScope: 'facts', language: 'ko' };
+  const messages = (data = messageData) => [{ role: 'system', content: 'Instructions' },
+    { role: 'user', content: JSON.stringify(data), name: 'not-forwarded' }];
+  const input = {
+    model: 'ignored', messages: messages(), response_format: { type: 'json_schema', json_schema: { name: 'verify' } },
+    reasoning_effort: 'none', logit_bias: { '36298': -80 }, chat_template_kwargs: chatTemplate,
+  };
+  const facts = comicAiChatBody('qwen4-35b', input);
+  assert.deepEqual(facts, {
+    model: 'qwen4-35b', messages: [{ role: 'system', content: 'Instructions' },
+      { role: 'user', content: JSON.stringify(messageData) }], response_format: input.response_format,
+    reasoning_effort: 'none', logit_bias: input.logit_bias, chat_template_kwargs: chatTemplate,
+  });
+  assert.notEqual(facts.chat_template_kwargs, chatTemplate);
+  const continuity = comicAiChatBody('qwen4-35b-a3b', {
+    ...input, response_format: { type: 'json_object' }, messages: messages({ ...messageData, language: 'KO-KR', verificationScope: 'continuity' }),
+  });
+  assert.deepEqual(continuity.chat_template_kwargs, chatTemplate);
+
+  for (const options of [
+    { chat_template_kwargs: { enable_thinking: true } },
+    { chat_template_kwargs: { enable_thinking: 'false' } },
+    { chat_template_kwargs: { enable_thinking: false, arbitrary: true } },
+    { chat_template_kwargs: [{ enable_thinking: false }] }, { chat_template_kwargs: null }, { chat_template_kwargs: undefined },
+    { reasoning_effort: 'low' }, { response_format: undefined }, { response_format: { type: 'text' } },
+    { messages: messages({ ...messageData, assignment: 'revise_scene_leaf' }) },
+    { messages: messages({ ...messageData, verificationScope: undefined }) },
+    { messages: messages({ ...messageData, verificationScope: 'other' }) },
+    { messages: messages({ ...messageData, language: 'en' }) },
+    { messages: messages({ ...messageData, language: 'ko\n' }) },
+    { messages: [input.messages[0], { role: 'user', content: 'Supplied as plain text' }] },
+  ]) {
+    const request = { ...input, ...options };
+    const body = comicAiChatBody('qwen4-35b', request);
+    assert.equal(Object.hasOwn(body, 'chat_template_kwargs'), false);
+    assert.equal(body.reasoning_effort, request.reasoning_effort);
+    assert.equal(body.response_format, request.response_format);
+    assert.equal(body.logit_bias, input.logit_bias);
+  }
+  for (const model of ['qwen36-35b', 'qwen4-35b-shadow', 'qwen4-35b\n']) {
+    assert.equal(Object.hasOwn(comicAiChatBody(model, input), 'chat_template_kwargs'), false);
+  }
 });

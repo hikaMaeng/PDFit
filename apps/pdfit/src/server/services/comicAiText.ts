@@ -6,11 +6,43 @@ import { AI_MODEL_PRIORITY, AiModelQueue, chatCompletionsUrl, type ComicAiTextSe
 import type { PostgresSettingsStore } from './settingsStore.js';
 
 type Settings = Pick<PostgresSettingsStore, 'defaultModels' | 'listAiServers'>;
+type TextInput = {
+  messages: readonly { role: string; content: string }[];
+  response_format?: { type?: unknown };
+  reasoning_effort?: unknown;
+  logit_bias?: unknown;
+  chat_template_kwargs?: unknown;
+};
 
 function validLogitBias(value: unknown): boolean {
   return value === undefined || Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
     Object.entries(value).every(([id, bias]) => /^(0|[1-9][0-9]{0,9})$/.test(id) &&
       typeof bias === 'number' && Number.isFinite(bias) && bias >= -100 && bias <= 100));
+}
+
+function disablesRecoveredSceneThinking(model: string, input: TextInput): boolean {
+  const kwargs = input.chat_template_kwargs;
+  const format = input.response_format?.type;
+  if (!kwargs || typeof kwargs !== 'object' || Array.isArray(kwargs) || Object.keys(kwargs).length !== 1 ||
+      !Object.hasOwn(kwargs, 'enable_thinking') || (kwargs as { enable_thinking?: unknown }).enable_thinking !== false ||
+      !['qwen4-35b', 'qwen4-35b-a3b'].includes(model.toLowerCase()) || input.reasoning_effort !== 'none' ||
+      (format !== 'json_schema' && format !== 'json_object')) return false;
+
+  let context: unknown;
+  try { context = JSON.parse(input.messages[1].content); } catch { return false; }
+  if (!context || typeof context !== 'object' || Array.isArray(context)) return false;
+  const { assignment, verificationScope, language } = context as Record<string, unknown>;
+  const locale = typeof language === 'string' ? language.split('-', 1)[0] : '';
+  return assignment === 'verify_scene_leaf' && (verificationScope === 'facts' || verificationScope === 'continuity') &&
+    locale.length === 2 && /^[kK][oO]/.test(locale);
+}
+
+export function comicAiChatBody(model: string, input: TextInput) {
+  return {
+    model, messages: input.messages.map(({ role, content }) => ({ role, content })),
+    response_format: input.response_format, reasoning_effort: input.reasoning_effort, logit_bias: input.logit_bias,
+    ...(disablesRecoveredSceneThinking(model, input) && { chat_template_kwargs: { enable_thinking: false } }),
+  };
 }
 
 export function createComicAiText(settings: Settings, request: typeof fetch,
@@ -53,10 +85,7 @@ export function createComicAiText(settings: Settings, request: typeof fetch,
           method: 'POST',
           headers: { ...server.headers, 'Content-Type': 'application/json', Accept: 'application/json' },
           // ComicAI submits two text messages. Authentication and destination come from PDFit settings.
-          body: JSON.stringify({
-            model: model.name, messages: input.messages.map(({ role, content }: { role: string; content: string }) => ({ role, content })),
-            response_format: input.response_format, reasoning_effort: input.reasoning_effort, logit_bias: input.logit_bias,
-          }),
+          body: JSON.stringify(comicAiChatBody(model.name, input)),
           signal, redirect: 'error',
         });
         res.status(response.status).type('application/json');
