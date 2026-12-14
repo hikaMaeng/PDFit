@@ -8,6 +8,8 @@ import {
   createPdfPreviewRenderer, EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
 } from '@pdfit/pdfit/server';
 import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
+import { createMcpRouter } from '../routes/mcp.js';
+import { createMcpSettings } from '../services/mcpSettings.js';
 import { createSettingsRouter } from '../routes/settings.js';
 import { fetchAiModel } from '../services/aiModelFetch.js';
 import { PostgresSettingsStore } from '../services/settingsStore.js';
@@ -73,6 +75,7 @@ export async function createAccountWorkspace(
     for (const name of [...headers.keys()]) if (routingHeader.test(name)) headers.delete(name);
     return fetchAiModel(input, { ...init, headers, redirect: 'error' });
   };
+  const mcp = createMcpSettings(pool, permitted, modelRequest);
   const embedding = new EmbeddingService(embeddings, async (choice) => {
     const endpoint = await settings.embeddingEndpoint(choice);
     return endpoint && permitted(endpoint.baseUrl) ? endpoint : null;
@@ -144,13 +147,14 @@ export async function createAccountWorkspace(
       resolveComicAiText: comicText.resolve,
       hasDefaultImage: async () => Boolean(await settings.resolveMedia('image')),
     },
-    bookBot: { store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest,
+    bookBot: { resolveMcpTools: mcp.botTools, store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest,
       searchBook: (book, query, progress) => embedding.searchBook(book, query, progress),
       searchLibraryOcr: (query, progress) => embedding.searchLibraryOcr(query, progress) },
   });
   const router = Router();
   if (sharing) router.use(BOOK_SHARING_PATH, createBookShareRouter(scope, assembly.filesystem, sharing.store, sharing.root));
   for (const mount of assembly.routers) router.use(mount.path, mount.router);
+  router.use('/api/settings/mcp', createMcpRouter(mcp));
   router.use('/api/settings', createSettingsRouter(
     settings, embedding, installationOwner ? undefined : { permits: permitted, request: modelRequest },
   ));

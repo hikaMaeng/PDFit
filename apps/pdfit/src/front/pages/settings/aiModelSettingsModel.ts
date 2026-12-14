@@ -2,7 +2,7 @@ import { isEmbeddingModel, type DefaultAiModels, type DefaultAiModelUpdate, type
 import { isAiMediaModel, isAiModelConcurrency, isAiModelTimeoutMinutes, legacyMediaModels, type AiMediaModel, type AiMediaModelRole, type DefaultAiModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 import { readDefaultAiModels, updateDefaultAiModel, type AiServer } from '../../api/settings';
 
-class SettingsModel {
+export class SettingsModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };

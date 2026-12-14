@@ -31,6 +31,14 @@ search index. You can update the MRL checkbox without changing the dimensions.
 To edit settings that affect the active index, choose another default embedding
 model or clear the selection before saving.
 
+## MCP tools in the viewer
+
+Open **Settings → MCP** next to **AI Servers**. Add a Streamable HTTP
+endpoint and an optional Bearer token. Select the tools the bot may call
+automatically. Each call sends its arguments to that server. Turn off the
+server to pause all calls without losing your selections. See the
+[MCP setup guide](viewer-mcp.md) for access and refresh rules.
+
 ## Local library folders
 
 In the local, USB, or SMB library, use **Create folder** in the sidebar to add a top-level folder. Open that folder and use **Create folder** in its header to add a subfolder. The subfolder appears under its parent in the sidebar and in the parent's folder list. Open it from either place. Select the parent's name in the subfolder header to go back.
