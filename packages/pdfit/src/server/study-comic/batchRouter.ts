@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { StudyBatch } from '../../common/protocol/study-comic/index.js';
 import type { MetadataStore } from '../../shared/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
@@ -7,23 +7,72 @@ import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import { localStudyRequest } from './educationRouter.js';
 import { createBatchComics } from './batchComics.js';
 import { createBatchPrepare } from './batchPrepare.js';
-import { advance, BatchConflict, controlBatch, retryBatchSection, settleBatch, startBatch } from './batchState.js';
+import { advance, BatchConflict, controlBatch, finishPublishedBatchRetry, retryBatchSection, settleBatch, startBatch } from './batchState.js';
 import { batchStorage, onStudyBatchHandoff } from './batchStorage.js';
 import type { Input, Lane, Selection } from './batch.worker.js';
 import type { StudyComicOptions } from './router.js';
 import type { createComicSource } from './source.js';
 
+type RetryPosition = { bookIndex: number; key: string };
+const comicAiJobId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
+function pendingPublicationRetries(batch: StudyBatch, only?: RetryPosition) {
+  if (batch.status !== 'running') return [];
+  return batch.books.flatMap((book, bookIndex) => {
+    if (book.stage !== 'comic' || (only && only.bookIndex !== bookIndex)) return [];
+    return (book.sections ?? []).flatMap(section =>
+      section.state === 'pending' && section.retry && section.retryStages?.length && section.jobId &&
+      comicAiJobId.test(section.jobId) && (!only || only.key === section.key)
+        ? [{ book, bookIndex, section, originalId: section.jobId }] : []);
+  });
+}
+
+async function completePublishedRetries(batch: StudyBatch, connection: PoolClient, only?: RetryPosition) {
+  const retries = pendingPublicationRetries(batch, only);
+  if (!retries.length) return;
+  const lookup = retries.map(({ book, section, originalId }, position) =>
+    ({ position, folder: book.folder, filename: book.filename, key: section.key, originalId }));
+  // Read the latest link and its matching publication in a single database snapshot.
+  const { rows } = await connection.query<{ position: number; id: string }>(`
+    SELECT target.position, latest.id
+    FROM jsonb_to_recordset($1::jsonb) AS target(position int, folder text, filename text, key text, "originalId" uuid)
+    JOIN study_comicai_jobs original ON original.id = target."originalId" AND original.kind = 'production'
+      AND (original.folder, original.filename, original.section_key) = (target.folder, target.filename, target.key)
+    JOIN LATERAL (
+      SELECT id, kind, imported, published_revision FROM study_comicai_jobs
+      WHERE (folder, filename, section_key) = (target.folder, target.filename, target.key)
+      ORDER BY job_order DESC LIMIT 1
+    ) latest ON latest.kind = 'production' AND latest.imported
+    JOIN study_comics stored ON (stored.folder, stored.filename, stored.section_key) = (target.folder, target.filename, target.key)
+      AND stored.published IS NOT NULL AND latest.published_revision = stored.published_revision`, [JSON.stringify(lookup)]);
+  for (const { position, id } of rows) {
+    const { book, section } = retries[position];
+    finishPublishedBatchRetry(book, section, id);
+  }
+  if (rows.length) settleBatch(batch);
+}
+
+export async function recoverPendingBatchPublications(db: Pool, snapshot: StudyBatch | null) {
+  if (!snapshot || !pendingPublicationRetries(snapshot).length) return snapshot;
+  return batchStorage(db).update(async (current, connection) => {
+    if (current?.id === snapshot.id) await completePublishedRetries(current, connection);
+    return current;
+  });
+}
+
 export async function submitStudyBatch(db: Pool, metadata: Pick<MetadataStore, 'listBooksByTag'>,
   available: Awaited<ReturnType<StudyComicOptions['education']['library']['list']>>, input: Record<string, unknown>) {
   const fresh = input.action === 'start' ? await startBatch(input, available, metadata) : undefined;
-  return batchStorage(db).update(current => {
+  return batchStorage(db).update(async (current, connection) => {
     if (fresh) {
       if (current && current.status !== 'done' && current.status !== 'attention') throw new BatchConflict();
       return fresh;
     }
     if (!current || input.id !== current.id) throw new BatchConflict();
-    if (input.action === 'retrySection') retryBatchSection(current, input);
-    else controlBatch(current, input.action);
+    if (input.action === 'retrySection') {
+      const position = retryBatchSection(current, input);
+      await completePublishedRetries(current, connection, position);
+    } else controlBatch(current, input.action);
     return current;
   });
 }
@@ -91,7 +140,12 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
       type: type(lane), script: new URL('./batch.worker.js', import.meta.url), preservePending: true,
       async plan() { const batch = await storage.get(); track(batch); return needs(batch, lane) ? [task(lane)] : []; },
       onCapacity() { if (blocked.has(lane)) wake(lane); },
-      async prepare() { return { lane, batch: await storage.get() }; },
+      async prepare() {
+        const snapshot = await storage.get();
+        const batch = lane === 'comic' ? await recoverPendingBatchPublications(options.store.batchPool, snapshot) : snapshot;
+        if (batch !== snapshot) track(batch);
+        return { lane, batch };
+      },
       continuation() {
         if (lane === 'comic' && handoffWhileRunning) {
           handoffWhileRunning = false;

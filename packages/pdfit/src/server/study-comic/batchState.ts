@@ -127,6 +127,7 @@ export function retryBatchSection(batch: StudyBatch, input: Record<string, unkno
   delete section.finishedAt;
   book.stage = 'comic';
   batch.updatedAt = Date.now();
+  return { bookIndex, key };
 }
 
 function finishSection(book: StudyBatchBook, section: StudyBatchSection, failed: boolean) {
@@ -135,6 +136,15 @@ function finishSection(book: StudyBatchBook, section: StudyBatchSection, failed:
   if (book.sections!.every(item => item.state === 'done' || item.state === 'failed')) {
     book.stage = book.sections!.some(item => item.state === 'failed') ? 'failed' : 'done';
   }
+}
+
+export function finishPublishedBatchRetry(book: StudyBatchBook, section: StudyBatchSection, jobId: string) {
+  section.jobId = jobId;
+  section.retry = false;
+  delete section.detail;
+  delete section.checkAfter;
+  delete section.connectionFailures;
+  finishSection(book, section, false);
 }
 
 export async function advance(batch: StudyBatch, pick: Picked, deps: Dependencies) {

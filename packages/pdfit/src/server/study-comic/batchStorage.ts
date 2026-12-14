@@ -15,11 +15,11 @@ export function wakeStudyBatchAfterHandoff(db: Pool) {
 // Both standalone queue updates and job admission must acquire the same lock
 // before reading the batch. Job admission already holds the section lock.
 export async function updateStudyBatch<T extends StudyBatch | null>(connection: PoolClient,
-  edit: (current: StudyBatch | null) => T): Promise<T> {
+  edit: (current: StudyBatch | null, connection: PoolClient) => T | Promise<T>): Promise<T> {
   await connection.query('LOCK TABLE study_comic_batch IN SHARE ROW EXCLUSIVE MODE');
   const current = (await connection.query<{ body: StudyBatch }>(read)).rows[0]?.body ?? null;
   const before = JSON.stringify(current);
-  const batch = edit(current);
+  const batch = await edit(current, connection);
   if (batch && before !== JSON.stringify(batch)) {
     if (current && current.id !== batch.id) {
       await connection.query('INSERT INTO study_comic_batch_history(id, body) VALUES ($1, $2::jsonb)', [current.id, before]);
@@ -36,7 +36,7 @@ export function batchStorage(db: Pool) {
     async get(): Promise<StudyBatch | null> {
       return (await db.query<{ body: StudyBatch }>(read)).rows[0]?.body ?? null;
     },
-    async update(edit: (current: StudyBatch | null) => StudyBatch): Promise<StudyBatch> {
+    async update<T extends StudyBatch | null>(edit: (current: StudyBatch | null, connection: PoolClient) => T | Promise<T>): Promise<T> {
       const connection = await db.connect();
       try {
         await connection.query('BEGIN');
