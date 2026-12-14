@@ -23,3 +23,16 @@
 | 기존 버전의 공유 | 이름·크기 후보가 하나이고 바이트가 일치할 때만 실제 원본에 연결한다. | PostgreSQL |
 
 `npm run build:pdfit`, Free 프런트 타입 검사, `npm run verify:pdfit`을 통과했다. 계정·공유 PostgreSQL 통합 시험은 3건 통과했다. 가져오기 경계 검사는 기존 학습만화 프로토콜의 `outlines/preface.js` 참조를 위반으로 표시했다.
+
+## 운영 배포
+
+기능 리비전 `3e2f554e`를 `origin/main`에 푸시하고 `npm run deploy:standalone`으로 배포했다. 운영 이미지 ID는 `7ef03e1804a1`이다. Docker 상태는 `healthy`였고 공개 주소의 헬스 응답에 `ok: true`가 표시됐다. 운영 Chrome의 기존 세션에서도 별도 책 공유 메뉴가 사라지고 책의 **파일 작업**과 태그 행에 **공유**가 있는 것을 확인했다. 공유 권한을 바꾸는 시험에는 격리 계정을 사용했다.
+
+구조 검사에서 아래 기존 항목을 보고했다.
+
+~~~text
+check name=pair:pdfit status=violation detail=missing-packages/pdfit_domain
+check name=protocol-structure status=violation detail=protocol-folder-shape
+~~~
+
+시험 Free 컨테이너, PostgreSQL 시험 컨테이너 두 개, 격리 볼륨과 네트워크, 시험 이미지, 로컬 기능 브랜치를 정리했다. 원격 기능 브랜치는 0개였다. Git 작업 트리 등록은 해제됐다. Windows의 npm 연결점이 남아 Git이 디렉터리 삭제를 마치지 못했고, 남은 경로 삭제는 실행 정책에서 거절했다.
