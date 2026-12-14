@@ -47,8 +47,10 @@ second account's **Shared name** link stays visible. Reopen the first account.
 Its **Shared name** and **Second folder** rows line up with **Local books**.
 Under the first **Shared name**, **Empty** and **Nested** line up with **Local
 subfolder**. Use the **Nested** button to reveal and open **Level two**. Check
-that **Level two** is current and **Level three** appears in the main folder
-list. Reload and check that the account and selected branches open again.
+that the local subfolder, the Drive subfolders, and **Level two** use only
+indentation, with no line before the label. Check that **Level two** is current
+and **Level three** appears in the main folder list. Reload and check that the
+account and selected branches open again.
 
 Open **Second folder** under the first account to find **Outside.pdf**.
 Open **Shared name** under the second account to find **Different.pdf**.

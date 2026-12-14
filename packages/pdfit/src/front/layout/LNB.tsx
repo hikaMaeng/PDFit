@@ -260,8 +260,6 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const subfolderRowSx = {
     ...folderRowSx,
     marginInlineStart: 3,
-    borderInlineStart: '1px solid',
-    borderInlineStartColor: 'divider',
   };
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [dragDrawerOpen, setDragDrawerOpen] = useState(false);

@@ -53,7 +53,8 @@ If the account has a single registered folder with subfolders, the subfolders
 appear directly under the account. The open-folder button on the account row
 opens the registered folder itself. If the account has several registered
 folders, each has its own row. Use the arrow at the end of a folder row to see
-its children. For deeper folders, use the list in the opened folder.
+its children. The sidebar indents each subfolder one more step. For deeper
+folders, use the list in the opened folder.
 
 Browsing uses the saved list. Select **Refresh** inside a folder to sync
 that folder and its subfolders and update the sidebar. If Drive returns an
