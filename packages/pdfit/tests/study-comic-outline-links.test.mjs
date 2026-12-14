@@ -67,6 +67,50 @@ test('single body sheets, numerical tables, reversed rows and UNIT versions cann
   }
 });
 
+test('seven unlabelled contents sheets match dotted sections and appendix paths, never their own page numbers', () => {
+  const headings = ['LLM이란 무엇인가요?', 'LLM 애플리케이션', 'LLM의 구축 단계', '학습 자료 준비', '토큰 나누기', '기본 모형 평가'];
+  const titles = ['대규모 언어 모델 이해하기'];
+  const pages = [{ page:21, text:titles[0] }];
+  const expected = [21];
+  for (const [sheet, root] of ['1','2','3','4','5','6','A'].entries()) {
+    const lines = sheet ? [] : ['- 대규모 언어 모델 이해하기 023'];
+    for (const [i, heading] of headings.entries()) {
+      const path = root === 'A' && i === 1 ? 'A.1.2' : root + '.' + (i+1);
+      const title = path + ' ' + heading;
+      const printed = 25 + sheet * 50 + [0,2,3,6,8,11][i];
+      titles.push(title);
+      lines.push(title + ' ' + String(printed).padStart(3, '0'));
+      expected.push(printed - 2);
+      pages.push({ page:printed - 2, text:sheet === 0 && i < 2 ? title : '본문 설명' });
+    }
+    pages.push({ page:14 + sheet, text:lines.join('\n') });
+  }
+  pages.sort((a,b) => a.page - b.page);
+  const entries = titles.map((title, index) => ({ key:String(index), title, page:index === 1 || index === 3 ? 14 : null, depth:0 }));
+  const linked = linkBatchOutline(entries, pages, 420);
+  assert.deepEqual(linked.map(row => row.page), expected);
+  assert.deepEqual(metadataOnly(linked), metadataOnly(entries));
+  assert.equal(entries[1].page, 14);
+  const sparse = linkBatchOutline(entries, pages.filter(row => row.page !== 25), 420);
+  assert.equal(sparse[1].page, 23);
+  assert.equal(sparse[3].page, null);
+  assert.equal(sparse.at(-1).page, null);
+});
+
+test('consecutive version lists and repeated numerical table labels are not unlabelled contents', () => {
+  for (const label of [
+    i => '1.2.' + (i+1) + ' ' + ['stable','release','beta'][i%3],
+    i => '2.' + (i+1) + ' 모델 평가지표',
+  ]) {
+    const entries = Array.from({length:12}, (_, i) => ({key:String(i), title:label(i), depth:0, page:null}));
+    const lists = [0,6].map((start, sheet) => ({page:14 + sheet, text:entries.slice(start, start+6)
+      .map((row, i) => row.title + ' ' + (40 + start + i)).join('\n')}));
+    const body = entries.map((row,i) => ({page:38+i, text:i < 3 ? row.title : '본문 설명'}));
+    const linked = linkBatchOutline(entries, [...lists,...body], 420);
+    assert.ok(linked.slice(3).every(row => row.page === null));
+  }
+});
+
 const starts = [5, 12, 21, 48, 67, 93, 124, 146, 170, 205, 223, 242, 274, 313, 349, 377, 400];
 function flatParts() {
   const entries = [];

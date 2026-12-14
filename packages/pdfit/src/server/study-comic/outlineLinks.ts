@@ -115,6 +115,12 @@ function single(values: Set<number> | undefined): number | undefined {
 // numerals, or match a version suffix as an outline destination.
 function listTitle(text: string) {
   const line = normalize(text);
+  const section = /^((?:[1-9]\d{0,2}|[A-Z])(?:\.[1-9]\d{0,2}){1,4})\.?\s+(.+)$/iu.exec(line);
+  if (section) {
+    const name = compact(section[2]);
+    if ((name.match(/\p{L}/gu)?.length ?? 0) < 3 || /^(?:latest|stable|current|beta|alpha|release|version|build|rc)\d*$/i.test(name)) return;
+    return { name, prefix: section[1].toLowerCase() };
+  }
   if (/^(?:q?uni?t\s*)?\d+[.-]\d/iu.test(line)) return;
   const unit = /^q?uni?t\s*(\d{1,3})\s+/iu.exec(line);
   const number = unit ?? /^(\d{1,2})[.)]?\s+/.exec(line);
@@ -130,8 +136,12 @@ function unmarkedContents(entries: BookOutlineEntry[], pages: OutlinePage[], lim
   function matches(text: string) {
     const key = listTitle(text);
     if (!key) return [];
-    return [...(byName.get(key.name) ?? [])].filter(index =>
-      !key.prefix || !titles[index]!.prefix || key.prefix === titles[index]!.prefix);
+    return [...(byName.get(key.name) ?? [])].filter(index => {
+      const expected = titles[index]!.prefix;
+      // Section and appendix paths are part of the heading, unlike an optional list bullet.
+      if (expected.includes('.') || key.prefix.includes('.')) return key.prefix === expected;
+      return !key.prefix || !expected || key.prefix === expected;
+    });
   }
   const candidates = new Map<number, PrintedLink[]>();
   for (const { page, text } of pages) {
@@ -155,7 +165,8 @@ function unmarkedContents(entries: BookOutlineEntry[], pages: OutlinePage[], lim
       const indices = row.indices.filter(index => index > (last?.index ?? -1) && index < (next?.indices[0] ?? entries.length));
       if (indices.length === 1) links.push({ index: indices[0], printed: row.printed });
     }
-    if (links.length >= 6 && links.length * 3 >= lines.length && new Set(links.map(link => link.printed)).size >= 3) {
+    if (links.length >= 6 && links.length * 3 >= lines.length && new Set(links.map(link => link.printed)).size >= 3 &&
+        new Set(links.map(link => titles[link.index]!.name)).size >= 3) {
       candidates.set(page, links);
     }
   }
@@ -332,9 +343,11 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
     const number = single(printed.get(index));
     const inferred = offset !== undefined && number !== undefined ? number + offset : undefined;
     const printedPage = inferred !== undefined && sourcePages.has(inferred) && !excluded.has(inferred) ? inferred : undefined;
-    if (direct !== undefined && printedPage !== undefined && direct !== printedPage) return entry;
+    // Never retain a destination now proven to be the printed list itself.
+    const unresolved = entry.page !== null && unmarked.confirmed.has(entry.page) ? { ...entry, page: null } : entry;
+    if (direct !== undefined && printedPage !== undefined && direct !== printedPage) return unresolved;
     const candidate = direct ?? printedPage;
-    if (candidate === undefined || candidate < previous || candidate > upper[index]) return entry;
+    if (candidate === undefined || candidate < previous || candidate > upper[index]) return unresolved;
     previous = candidate;
     return { ...entry, page: candidate };
   });
