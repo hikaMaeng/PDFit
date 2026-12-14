@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { SEMANTIC_SCOPES, type ModelChoice, type SemanticHit, type SemanticScope } from '../../common/protocol/embedding-search/index.js';
+import { SEMANTIC_SCOPES, type EmbeddingTable, type ModelChoice, type SemanticHit, type SemanticScope } from '../../common/protocol/embedding-search/index.js';
 import type { EmbeddingEndpoint } from './client.js';
 import { CHUNK_VERSION, SOURCE_WINDOW, type Chunk } from './chunks.worker.js';
 import { embeddingSchema, lookupSource } from './schema.js';
@@ -65,6 +65,25 @@ export class EmbeddingStore {
     } finally {
       client.release();
     }
+  }
+
+  async listTables(): Promise<EmbeddingTable[]> {
+    // Inspect the physical columns and valid HNSW index, including previously used profiles.
+    const { rows } = await this.db.query<EmbeddingTable>(`
+      SELECT p.table_name AS "table", p.model_name AS model, (p.profile IS NOT DISTINCT FROM c.profile) AS active,
+        CASE WHEN d.atttypmod > 0 THEN d.atttypmod END AS dimensions,
+        CASE WHEN h.atttypmod > 0 AND EXISTS (
+          SELECT 1 FROM pg_index i JOIN pg_class idx ON idx.oid = i.indexrelid
+          JOIN pg_am am ON am.oid = idx.relam
+          WHERE i.indrelid = t.oid AND i.indisvalid AND am.amname = 'hnsw' AND i.indkey[0] = h.attnum
+        ) THEN h.atttypmod END AS "indexDimensions"
+      FROM embedding_profiles p JOIN pg_class t ON t.oid = to_regclass(p.table_name)
+      CROSS JOIN embedding_control c
+      LEFT JOIN pg_attribute d ON d.attrelid = t.oid AND d.attname = 'embedding' AND d.atttypid = 'vector'::regtype
+      LEFT JOIN pg_attribute h ON h.attrelid = t.oid AND h.attname = 'hnsw' AND h.atttypid = 'vector'::regtype
+      WHERE c.singleton ORDER BY active DESC, p.model_name, p.table_name
+    `);
+    return rows;
   }
 
   async active(db: Pool | PoolClient = this.db): Promise<ActiveIndex | null> {

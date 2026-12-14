@@ -60,4 +60,5 @@ export interface BookBotModelConfig {
   ocrConcurrency?: number;
   timeoutMs?: number;
   contextTokens?: number | null;
+  preferences?: import('../../common/protocol/ai-model/index.js').ChatSettings;
 }

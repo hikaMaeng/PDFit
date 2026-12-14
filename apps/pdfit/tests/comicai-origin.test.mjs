@@ -91,6 +91,7 @@ test('image generation and redraw resolve the selected model and share its reque
     { route: '/v1/images/generations', auth: 'Bearer model-1', model: 'first', references: 0 },
     { route: '/v1/images/edits', auth: 'Bearer model-2', model: 'second', references: 1 },
   ]);
+  selected.server.mediaCandidates = [{ role: 'imageEdit', name: 'dedicated-editor', useForEdits: true }];
   holdResponse = true;
   const generated = await call([]);
   const redraw = call(['cG5n']);
@@ -105,6 +106,8 @@ test('image generation and redraw resolve the selected model and share its reque
   await generated.text();
   assert.equal((await redraw).status, 200);
   assert.equal(forwarded.at(-1).route, '/v1/images/edits');
+  assert.equal(forwarded.at(-1).model, 'dedicated-editor');
+  assert.equal(forwarded.at(-2).model, 'second');
   assert.deepEqual(queueRun.mock.calls.map(({ arguments: [options] }) => options.timeoutMs), [60_000, 60_000, 60_000, 60_000]);
 });
 
@@ -131,6 +134,27 @@ test('a ComicAI model override on the selected provider uses its own text-only s
   assert.equal(forwarded[0].body.references, undefined);
   assert.equal(forwarded[0].body.response_format, 'b64_json');
   assert.equal(forwarded[0].body.negative_prompt, 'printed forms, inset portraits');
+});
+
+test('a selected editor handles reference images even with a text-only generation override', async t => {
+  const settings = { resolveMedia: async () => ({
+    server: { id: 1, url: 'http://images.test/v1',
+      mediaCandidates: [{ role: 'imageEdit', name: 'editor', quality: 'high', useForEdits: true }] },
+    model: { name: 'generator' }, requestQueue: new AiModelQueue(), timeoutMs: 60_000,
+  }) };
+  const handler = createComicAiImageHandler(settings, async (url, init) => {
+    assert.equal(url.pathname, '/v1/images/edits');
+    assert.equal(init.body.get('model'), 'editor');
+    assert.equal(init.body.get('quality'), 'high');
+    assert.equal(init.body.getAll('image[]').length, 1);
+    return Response.json({ data: [] });
+  }, { modelOverride: 'text-only', textOnlyModels: new Set(['text-only']) });
+  const base = await listenForRelay(t, handler);
+  const response = await fetch(base + STUDY_EDUCATION_MODEL_PATH + '/images', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer comicai-token' },
+    body: JSON.stringify({ prompt: 'Draw', size: '1024x1024', quality: 'auto', references: ['cG5n'] }),
+  });
+  assert.equal(response.status, 200);
 });
 
 test('the ComicAI image relay passes an optional unsigned seed to FLUX generations', async (t) => {

@@ -1,3 +1,4 @@
+import { chatPreferences } from '../../common/protocol/ai-model/index.js';
 import type { AiModelQueue } from './aiModelQueue.js';
 import { BOOKSTORE_TAG_TAXONOMY, DOCUMENT_TAG_TAXONOMY } from '../../shared/tagTaxonomy.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from './aiModelRequest.js';
@@ -31,6 +32,7 @@ export interface OpenAiCompatibleTagSuggestionConfig {
   requestQueue?: AiModelQueue;
   ocrConcurrency?: number;
   timeoutMs?: number;
+  preferences?: import('../../common/protocol/ai-model/index.js').ChatSettings;
   /**
    * Sent as `reasoning_effort` when set. A local reasoning model (LM Studio) given the
    * 4-6 tag prompt deliberated past 300 s without it and answered in 113 s with "low".
@@ -293,6 +295,7 @@ export function createOpenAiCompatibleTagSuggestionProvider(
       model: config.model,
       temperature: 0.1,
       ...(config.reasoningEffort ? { reasoning_effort: config.reasoningEffort } : {}),
+      ...chatPreferences(config.preferences),
       messages: [
         { role: 'system', content: AUTOMATIC_TAG_SYSTEM_PROMPT },
         { role: 'user', content: JSON.stringify({ title, bookstoreMetadata, bookstoreTaxonomy: BOOKSTORE_TAG_TAXONOMY, availableTags: availableTags.slice(0, 200), currentTags }) },

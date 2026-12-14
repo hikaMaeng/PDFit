@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import pg from 'pg';
-import { parseDefaultAiModelUpdate, parseDefaultAiModels } from '@pdfit/pdfit/common/protocol/embedding-search';
+import { chatPreferences, isAiMediaModel } from '@pdfit/pdfit/common/protocol/ai-model';
+import { isLanguageModel, parseDefaultAiModelUpdate, parseDefaultAiModels } from '@pdfit/pdfit/common/protocol/embedding-search';
 import { PostgresSettingsStore } from '../dist/server/services/settingsStore.js';
 
 const database = process.env.FREE_DRIVE_TEST_DATABASE_URL;
@@ -15,6 +16,23 @@ test('default model settings accept whole-minute limits alongside or independent
     assert.equal(parseDefaultAiModelUpdate({ role: 'ocr', concurrency: 4, timeoutMinutes }), null);
   }
   assert.equal(parseDefaultAiModelUpdate({ role: 'ocr', choice: null, timeoutMinutes: 4 }), null);
+});
+
+test('per-model preferences reject invalid settings and keep the reasoning reserve local', () => {
+  const model = { name: 'chat', temperature: 0, reasoning: true, reasoningReserve: 2048, contextTokens: 16384 };
+  assert.ok(isLanguageModel(model));
+  assert.ok(isLanguageModel({ name: 'legacy' }));
+  assert.deepEqual(chatPreferences(model), { temperature: 0, reasoning_effort: 'medium' });
+  assert.deepEqual(chatPreferences({ reasoning: false }), { reasoning_effort: 'none' });
+  assert.deepEqual(chatPreferences({}), {});
+  for (const change of [{ temperature: 2.1 }, { contextTokens: 15000 }, { reasoningReserve: 0 },
+    { reasoningReserve: 14000 }, { reasoning: false }, { reasoning: 'yes' }]) {
+    assert.equal(isLanguageModel({ ...model, ...change }), false);
+  }
+  assert.ok(isAiMediaModel({ name: 'art', role: 'imageEdit', quality: 'high', useForEdits: true }));
+  assert.equal(isAiMediaModel({ name: 'art', role: 'image', useForEdits: true }), false);
+  assert.equal(isAiMediaModel({ name: 'video', role: 'video', durationSeconds: -1 }), false);
+  assert.equal(isAiMediaModel({ name: 'ocr', role: 'ocr', temperature: 4 }), false);
 });
 
 test('media defaults survive upgrade, switch across servers, and prevent deleting active candidates', { skip: !database }, async (t) => {
@@ -74,6 +92,22 @@ test('media defaults survive upgrade, switch across servers, and prevent deletin
       { id: 'image', role: 'image', name: 'new-image' }],
   });
   const [registered] = await settings.listAiServers(undefined, next);
+  const first = await settings.updateAiServer(next, { expectedVersion: registered.connectionVersion,
+    botContextTokens: 212992, llmCandidates: [{ name: 'old' }, { name: 'new', contextTokens: 65536, temperature: 0.4,
+      reasoning: true, reasoningReserve: 4000 }] });
+  await assert.rejects(settings.updateAiServer(next, { expectedVersion: registered.connectionVersion, name: 'stale' }), /changed/);
+  const second = await settings.updateAiServer(next, { name: 'fresh', expectedVersion: first.connectionVersion });
+  assert.deepEqual(first.llmCandidates, second.llmCandidates);
+  const connection = await pool.connect();
+  try {
+    for (const [index, tokens] of [212992, 65536].entries()) {
+      await settings.selectLlm(connection, { serverId: next, modelId: second.llmCandidates[index].id });
+      const selected = await settings.resolveLlm();
+      assert.equal(selected.botContextTokens, tokens);
+      assert.deepEqual(selected.candidate, second.llmCandidates[index]);
+    }
+    await settings.selectLlm(connection, null);
+  } finally { connection.release(); }
   const embedding = await settings.embeddingEndpoint({ serverId: next, modelId: registered.embeddingCandidates[0].id });
   assert.equal(embedding.timeoutMs, 120_000);
   async function select(role, choice) {

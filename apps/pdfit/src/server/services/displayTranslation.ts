@@ -1,3 +1,4 @@
+import { chatPreferences } from '@pdfit/pdfit/common/protocol/ai-model';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion, type AiModelProgress } from '@pdfit/pdfit/server';
 import { fetchAiModel } from './aiModelFetch.js';
 import type { ResolvedLlm } from './settingsStore.js';
@@ -29,7 +30,7 @@ export async function translateDisplayTexts(
 
   const content = await streamAiCompletion(chatCompletionsUrl(server.url), {
     model,
-    temperature: 0,
+    temperature: 0, ...chatPreferences(server.candidate),
     messages: [
       {
         role: 'system',

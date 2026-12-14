@@ -310,3 +310,20 @@ test('a provider retry deadline survives a scheduler replacement and subsequent 
     }
   });
 });
+
+test('embedding tables show physical dimensions for current and previous profiles', { skip: !database }, async () => {
+  await fixture(async (db, store) => {
+    assert.deepEqual(await store.listTables(), []);
+    for (const config of [model, { ...model, name: 'second', dimensions: 6, indexDimensions: 3 }]) {
+      await store.transaction(client => store.activate(client, choice, { baseUrl: 'http://example.test', headers: {}, model: config }));
+    }
+    const rows = await store.listTables();
+    assert.deepEqual(rows.map(({ table, ...row }) => row), [
+      { model: 'second', dimensions: 6, indexDimensions: 3, active: true },
+      { model: model.name, dimensions: 4, indexDimensions: 2, active: false },
+    ]);
+    assert.match(rows[0].table, /^emb_second_[a-f0-9]{24}$/);
+    await db.query('DROP INDEX "' + rows[0].table + '_h"');
+    assert.equal((await store.listTables())[0].indexDimensions, null);
+  });
+});

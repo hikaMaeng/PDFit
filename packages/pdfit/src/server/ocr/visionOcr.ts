@@ -11,6 +11,7 @@ import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 export interface VisionOcrServer {
   baseUrl: string;
   model: string;
+  temperature?: number;
   headers?: Record<string, string>;
   /** Maximum simultaneous OCR requests to this endpoint. */
   requestQueue?: AiModelQueue;
@@ -119,7 +120,7 @@ export async function recognizeImageText(
   try {
     const content = await streamAiCompletion(endpoint, {
       model: server.model,
-      temperature: 0,
+      temperature: server.temperature ?? 0,
       reasoning_effort: 'low',
       messages: [{
         role: 'user',

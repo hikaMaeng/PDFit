@@ -1,3 +1,4 @@
+import { chatPreferences } from '../../common/protocol/ai-model/index.js';
 import { parsePageSpeechSentences, type PageSpeechError, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../services/aiModelRequest.js';
@@ -35,7 +36,7 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
           const model = await options.resolveModel();
           if (!model) throw new PageSpeechFailure(503, 'llm_missing');
           const answer = await streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
-            model: model.model, messages: pageSpeechMessages(candidates), temperature: 0, reasoning_effort: 'low',
+            model: model.model, messages: pageSpeechMessages(candidates), temperature: 0, reasoning_effort: 'low', ...chatPreferences(model.preferences),
           }, {
             signal: abort.signal, request: options.request, headers: model.headers, timeoutMs: model.timeoutMs,
             requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground,

@@ -13,9 +13,9 @@ const seededImageModel = 'unsloth-flux2-klein-9b';
 export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 'resolveMedia'>,
   request: typeof fetch, options: { modelOverride?: string; textOnlyModels?: ReadonlySet<string>; negativePrompt?: string } = {}): RequestHandler {
   return async (req, res, next) => {
-    const { prompt, size, quality, references, seed } = req.body ?? {};
+    const { prompt, size, quality: requestedQuality, references, seed } = req.body ?? {};
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 64_000 ||
-        !sizes.has(size) || !qualities.has(quality) || !Array.isArray(references) || references.length > 20 ||
+        !sizes.has(size) || !qualities.has(requestedQuality) || !Array.isArray(references) || references.length > 20 ||
         (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > 0xffff_ffff)) ||
         references.some((value) => typeof value !== 'string' || !value.length || value.length > maxReferenceLength)) {
       res.sendStatus(400);
@@ -31,7 +31,11 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
         return;
       }
       const { server, requestQueue, timeoutMs } = endpoint;
-      const model = options.modelOverride || endpoint.model.name;
+      const editor = references.length
+        ? server.mediaCandidates?.find(item => item.role === 'imageEdit' && item.useForEdits) : undefined;
+      const selected = editor ?? endpoint.model;
+      const model = editor?.name || options.modelOverride || selected.name;
+      const quality = selected.quality ?? requestedQuality;
       const url = new URL(server.url);
       const textOnly = options.textOnlyModels?.has(model) === true;
       const omitReferences = references.length > 0 && textOnly;

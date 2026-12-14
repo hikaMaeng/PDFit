@@ -13,7 +13,7 @@ import { streamPageSpeech, type SpeechEndpoint } from './synthesis.js';
 import { speechAudioProfile, type PageSpeechAudioCache } from './audioCache.js';
 
 export type PageSpeechOptions = {
-  resolveModel(): Promise<(Omit<SpeechEndpoint, 'voice'> & { ocrConcurrency?: number }) | null>;
+  resolveModel(): Promise<(Omit<SpeechEndpoint, 'voice'> & { ocrConcurrency?: number; preferences?: import('../../common/protocol/ai-model/index.js').ChatSettings }) | null>;
   resolveSpeech(): Promise<SpeechEndpoint | null>;
   request?: typeof fetch;
   audioCache?: PageSpeechAudioCache;

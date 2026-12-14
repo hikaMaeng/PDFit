@@ -74,6 +74,21 @@ The shared route factories are exported by `@pdfit/pdfit/server`; app-owned sett
 
 ## 기본 AI 모델
 
+### 서버와 모델 저장
+
+설정의 **AI 서버** 탭에서 역할별로 기본 모델을 고른다. 선택은 즉시 반영된다. 동시 요청 수나 타임아웃을 바꿨다면 그 줄 오른쪽의 **저장**을 누른다.
+
+서버를 추가할 때 이름, API 유형, URL을 입력한다. 헤더가 필요하면 **추가 헤더** 오른쪽의 +를 누른다. **공통 설정 저장**을 누르면 창이 열린 채로 모델 추가 버튼이 나타난다. 각 탭에서 모델을 추가하거나 연필 아이콘으로 편집한 뒤 해당 모델의 **저장**을 누른다. 탭을 옮겨도 작성 중인 내용은 남는다. 오른쪽 위 ×로 창을 닫으면 저장하지 않은 내용은 사라진다.
+
+- LLM의 컨텍스트 크기를 처음 편집할 때는 기존 서버의 Bot 설정을 표시한다. 값을 지우면 16,384토큰으로 계산한다. 템퍼처는 0~2 사이에서 정하고 빈칸이면 작업별 기본값을 쓴다. 리즈닝을 켜면 `reasoning_effort`는 `medium`, 끄면 `none`이다. Bot은 입력을 구성할 때 리즈닝 예산만큼 컨텍스트를 비운다. 모델 요청에 출력 상한은 보내지 않는다.
+- 임베딩 탭은 현재 서재에서 사용 중인 테이블과 이전에 만든 테이블을 함께 보여 준다. `GET /api/settings/ai-models/embedding-tables`는 테이블 이름, 생성 당시 모델명, 벡터 차원, 유효한 HNSW 인덱스의 차원, 사용 여부를 반환한다. 차원을 확인할 수 없는 칸에는 `—`가 표시된다.
+- OCR에는 템퍼처를, TTS에는 목소리 ID를 지정한다. 영상 길이는 초 단위로 저장한다. PDFit에는 아직 영상 생성 요청 기능이 없다.
+- 이미지 생성과 편집의 품질은 따로 지정한다. 기본 생성 서버에서 편집 모델을 선택하면 참조 이미지가 있는 요청에 그 모델을 쓴다. 나머지 요청에는 `PDFIT_COMICAI_IMAGE_MODEL`을 쓰고 이 값이 비어 있으면 기본 생성 모델을 쓴다. 텍스트 전용 모델은 참조 이미지를 보내지 않는다.
+
+서버를 수정할 때 `PATCH /api/settings/ai-servers/:id`에 최신 `connectionVersion`을 `expectedVersion`으로 보낸다. 다른 창에서 먼저 저장했다면 서버가 409를 반환한다. 설정 창을 닫았다가 열어 최신 값을 확인한다.
+
+### 기본값과 요청 대기열
+
 `/api/settings/ai-servers`의 `llmCandidates`, `embeddingCandidates`, `mediaCandidates`에 서버별 후보를 저장한다. `GET /api/settings/ai-models/defaults`는 역할별 모델 선택값, 동시 요청 수(`concurrency`), 타임아웃(`timeoutMinutes`)을 반환한다. 역할은 `llm`, `embedding`, `ocr`, `tts`, `image`다.
 
 같은 주소에 `PATCH`로 `{ role, choice }` 또는 `{ role, concurrency?, timeoutMinutes? }`를 보낸다. 제한을 바꿀 때는 두 필드 중 하나 이상을 보낸다. 모델을 고르려면 `{ serverId, modelId }`, 해제하려면 `null`을 `choice`에 넣는다. 기본값으로 선택된 후보와 서버를 삭제하려면 먼저 선택을 바꾼다. 임베딩을 고르면 배열 요청과 테이블 준비를 확인한 뒤 선택값을 저장한다. 활성 임베딩을 다른 배포로 바꾸려면 새 후보를 선택한다.

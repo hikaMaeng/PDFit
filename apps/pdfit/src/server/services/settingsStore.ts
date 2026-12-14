@@ -5,44 +5,15 @@ import { AiModelQueue, aiModelQueueKey, chatCompletionsUrl, type EmbeddingEndpoi
 import { aiModelTimeoutMs, AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_CONCURRENCY, DEFAULT_AI_MODEL_ROLES, DEFAULT_MEDIA_MODEL_ROLES, legacyMediaModelField, legacyMediaModels, MEDIA_MODEL_ROLES, type AiMediaModel, type AiServerModels, type DefaultAiModelRole, type DefaultMediaModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 
-export type AiServerType = 'lm-studio' | 'openai-compat';
-
-export interface AiServer {
-  id: number;
-  name: string;
-  type: AiServerType;
-  url: string;
-  headers: Record<string, string>;
-  models: AiServerModels;
-  requestTimeoutMinutes: number;
-  botContextTokens: number | null;
-  llmCandidates: LanguageModelCandidate[];
-  embeddingCandidates: EmbeddingModel[];
-  mediaCandidates: AiMediaModel[];
-  connectionVersion: string;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface AiServerInput {
-  name: string;
-  type: AiServerType;
-  url: string;
-  headers?: Record<string, string>;
-  models?: AiServerModels;
-  requestTimeoutMinutes?: number;
-  botContextTokens?: number | null;
-  llmCandidates?: LanguageModelCandidate[];
-  embeddingCandidates?: EmbeddingModel[];
-  mediaCandidates?: AiMediaModel[];
-}
+import type { AiServer, AiServerInput, AiServerPatch } from '@pdfit/pdfit/common/protocol/embedding-search';
+export type { AiServer, AiServerInput, AiServerType } from '@pdfit/pdfit/common/protocol/embedding-search';
 
 const concurrencyKey = (role: DefaultAiModelRole) => `default-${role}-concurrency-v1`;
 const timeoutKey = (role: DefaultAiModelRole) => `default-${role}-timeout-minutes-v1`;
 const concurrencyKeys = DEFAULT_AI_MODEL_ROLES.map(concurrencyKey);
 const timeoutKeys = DEFAULT_AI_MODEL_ROLES.map(timeoutKey);
 
-export type ResolvedLlm = AiServer & { requestQueue: AiModelQueue; timeoutMs: number };
+export type ResolvedLlm = AiServer & { candidate: LanguageModelCandidate; requestQueue: AiModelQueue; timeoutMs: number };
 
 export class ActiveModelConflict extends Error {
   constructor(message: string, readonly role?: DefaultAiModelRole) { super(message); }
@@ -63,8 +34,14 @@ function legacyMediaFields(candidates: AiMediaModel[]): AiServerModels {
 }
 
 function canonicalMediaModels(candidates: AiMediaModel[]): AiMediaModel[] {
-  return candidates.map(({ id = randomUUID(), role, name, voice }) =>
-    role === 'tts' ? { id, role, name: name.trim(), voice: voice?.trim() } : { id, role, name: name.trim() });
+  return candidates.map(({ id = randomUUID(), role, name, voice, temperature, quality, useForEdits, durationSeconds }) => ({
+    id, role, name: name.trim(),
+    ...(role === 'tts' && { voice: voice?.trim() }),
+    ...(role === 'ocr' && { temperature }),
+    ...(role === 'video' && { durationSeconds }),
+    ...((role === 'image' || role === 'imageEdit') && { quality }),
+    ...(role === 'imageEdit' && { useForEdits }),
+  }));
 }
 
 function readMediaModels(models: AiServerModels, stored: AiMediaModel[] | null): AiMediaModel[] {
@@ -314,7 +291,7 @@ export class PostgresSettingsStore {
     }
   }
 
-  async updateAiServer(id: number, input: Partial<AiServerInput>): Promise<boolean> {
+  async updateAiServer(id: number, input: AiServerPatch): Promise<AiServer | false> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -325,6 +302,9 @@ export class PostgresSettingsStore {
         return false;
       }
 
+      if (input.expectedVersion !== undefined && before.connectionVersion !== input.expectedVersion) {
+        throw new ActiveModelConflict('Server settings changed. Reopen the editor.');
+      }
       let models = input.models;
       let media = input.mediaCandidates && canonicalMediaModels(input.mediaCandidates);
       if (!media && models) {
@@ -429,7 +409,7 @@ export class PostgresSettingsStore {
         }
       }
       await client.query('COMMIT');
-      return true;
+      return after;
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -524,7 +504,9 @@ export class PostgresSettingsStore {
       : servers.find((candidate) => candidate.llmCandidates.length > 0);
     const model = settings.llmExplicit ? server?.llmCandidates.find((candidate) => candidate.id === settings.llm?.modelId)
       : server?.llmCandidates[0];
-    return server && model ? { ...server, requestQueue: this.queues.llm, timeoutMs: aiModelTimeoutMs(settings.timeoutMinutes.llm),
+    return server && model ? { ...server, candidate: model,
+      botContextTokens: model.contextTokens === undefined ? server.botContextTokens : model.contextTokens,
+      requestQueue: this.queues.llm, timeoutMs: aiModelTimeoutMs(settings.timeoutMinutes.llm),
       models: { ...server.models, llm: model.name } } : null;
   }
 }

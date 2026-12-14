@@ -5,7 +5,7 @@ import { createAiProgressResponse, type EmbeddingService } from '@pdfit/pdfit/se
 import { AI_MODEL_MAX_TIMEOUT_MINUTES, isAiMediaModel, isAiModelTimeoutMinutes, MEDIA_MODEL_LIMIT, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import { translateDisplayTexts, type DisplayTranslationLanguage } from '../services/displayTranslation.js';
 import { BOOK_BOT_MAX_CONTEXT_TOKENS, BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '@pdfit/pdfit/common/protocol/book-bot';
-import { DEFAULT_AI_MODELS_ROUTE, isEmbeddingModel, parseDefaultAiModelUpdate } from '@pdfit/pdfit/common/protocol/embedding-search';
+import { DEFAULT_AI_MODELS_ROUTE, EMBEDDING_TABLES_ROUTE, type AiServerSaved, isLanguageModel, isEmbeddingModel, parseDefaultAiModelUpdate } from '@pdfit/pdfit/common/protocol/embedding-search';
 
 const DISPLAY_TRANSLATION_LANGUAGES = new Set<DisplayTranslationLanguage>(['en', 'ko', 'zh', 'es', 'hi', 'ar', 'fr', 'pt', 'ru', 'ms', 'bn', 'ja']);
 
@@ -31,12 +31,11 @@ function validCandidates(input: Partial<AiServerInput>): boolean {
   return ([input.llmCandidates, input.embeddingCandidates] as const).every((list) => list === undefined || (
     Array.isArray(list) && list.length <= 64 && new Set(list.flatMap((model) => model?.id ? [model.id] : [])).size
       === list.filter((model) => model?.id).length
-  )) && (input.llmCandidates === undefined || input.llmCandidates.every((model) => model && typeof model.name === 'string'
-    && !!model.name.trim() && model.name.length <= 300 && !model.name.includes('\0')
-    && (model.id === undefined || (typeof model.id === 'string' && model.id.length <= 100))))
+  )) && (input.llmCandidates === undefined || input.llmCandidates.every(isLanguageModel))
     && (input.embeddingCandidates === undefined || input.embeddingCandidates.every(isEmbeddingModel))
     && (input.mediaCandidates === undefined || (Array.isArray(input.mediaCandidates)
       && input.mediaCandidates.length <= MEDIA_MODEL_LIMIT && input.mediaCandidates.every(isAiMediaModel)
+      && input.mediaCandidates.filter(model => model.useForEdits).length <= 1
       && new Set(input.mediaCandidates.flatMap((model) => model.id ? [model.id] : [])).size
         === input.mediaCandidates.filter((model) => model.id).length));
 }
@@ -104,6 +103,10 @@ export function createSettingsRouter(
     }
   });
 
+  router.get(EMBEDDING_TABLES_ROUTE, async (_req, res, next) => {
+    try { res.json(await embedding.store.listTables()); } catch (error) { next(error); }
+  });
+
   router.get('/ai-servers', async (_req: Request, res: Response) => {
     try {
       res.json(await store.listAiServers());
@@ -142,7 +145,8 @@ export function createSettingsRouter(
         embeddingCandidates: input.embeddingCandidates,
         mediaCandidates: input.mediaCandidates,
       });
-      res.status(201).json({ id });
+      const [server] = await store.listAiServers(undefined, id);
+      res.status(201).json({ id, server } satisfies AiServerSaved);
     } catch (error) {
       res.status(500).json({ error: String(error) });
     }
@@ -175,7 +179,7 @@ export function createSettingsRouter(
         res.status(404).json({ error: 'server not found' });
         return;
       }
-      res.json({ ok: true });
+      res.json({ ok: true, id, server: updated } satisfies AiServerSaved & { ok: true });
     } catch (error) {
       if (error instanceof ActiveModelConflict) {
         res.status(409).json({ error: error.message, role: error.role });

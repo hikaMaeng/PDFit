@@ -21,9 +21,21 @@ export type DefaultAiModelConcurrency = Record<DefaultAiModelRole, number>;
 export function isAiModelConcurrency(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_AI_MODEL_CONCURRENCY;
 }
-export type AiMediaModel = { id?: string } & (
-  | { role: Exclude<AiMediaModelRole, 'tts'>; name: string; voice?: never }
-  | { role: 'tts'; name: string; voice?: string });
+export const IMAGE_QUALITIES = ['auto', 'low', 'medium', 'high'] as const;
+export type AiMediaModel = {
+  id?: string;
+  name: string;
+  role: AiMediaModelRole;
+  voice?: string;
+  temperature?: number;
+  quality?: typeof IMAGE_QUALITIES[number];
+  useForEdits?: boolean;
+  durationSeconds?: number;
+};
+
+export function isTemperature(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && value <= 2;
+}
 
 export function isAiMediaModel(value: unknown): value is AiMediaModel {
   if (!value || typeof value !== 'object') return false;
@@ -32,7 +44,25 @@ export function isAiMediaModel(value: unknown): value is AiMediaModel {
     typeof text === 'string' && text.length <= MEDIA_MODEL_TEXT_LIMIT && !text.includes('\0');
   return MEDIA_MODEL_ROLES.some((role) => role === model.role) && isText(model.name) && !!model.name.trim()
     && (model.id === undefined || (isText(model.id) && !!model.id.trim() && model.id.length <= 100))
-    && (model.voice === undefined || (model.role === 'tts' && isText(model.voice)));
+    && (model.voice === undefined || (model.role === 'tts' && isText(model.voice)))
+    && (model.temperature === undefined || (model.role === 'ocr' && isTemperature(model.temperature)))
+    && (model.quality === undefined || ((model.role === 'image' || model.role === 'imageEdit') && IMAGE_QUALITIES.includes(model.quality)))
+    && (model.useForEdits === undefined || (model.role === 'imageEdit' && typeof model.useForEdits === 'boolean'))
+    && (model.durationSeconds === undefined || (model.role === 'video' && Number.isSafeInteger(model.durationSeconds) && model.durationSeconds > 0));
+}
+
+export interface ChatSettings {
+  temperature?: number;
+  reasoning?: boolean;
+  reasoningReserve?: number;
+}
+
+// Only sampling preferences go over the wire. Reserve tokens are local prompt accounting.
+export function chatPreferences(settings?: ChatSettings) {
+  return {
+    ...(settings?.temperature !== undefined && { temperature: settings.temperature }),
+    ...(settings?.reasoning !== undefined && { reasoning_effort: settings.reasoning ? 'medium' : 'none' }),
+  };
 }
 
 export function legacyMediaModels(models: AiServerModels): AiMediaModel[] {

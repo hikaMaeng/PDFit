@@ -1,3 +1,4 @@
+import { chatPreferences } from '../../common/protocol/ai-model/index.js';
 import { AI_MODEL_PRIORITY, AI_MODEL_REQUEST_TIMEOUT_MS, chatCompletionsUrl, streamAiChatCompletion, streamAiCompletion, type AiChatCompletion } from '../services/aiModelRequest.js';
 import { BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens, type BookBotBook, type BookBotContext, type BookBotProgress } from '../../common/protocol/book-bot/index.js';
 import { bookBotPromptTokenCounter, textOnlyPrompt, type BotPromptMessage } from './promptTokens.js';
@@ -194,7 +195,7 @@ export async function answerBookQuestion({
     let startedAt: number | undefined;
     try {
       return await send(chatCompletionsUrl(model.baseUrl), {
-        model: model.model, messages, temperature: 0.2, ...extra, ...(logitBias && { logit_bias: logitBias }),
+        model: model.model, messages, temperature: 0.2, ...extra, ...chatPreferences(model.preferences), ...(logitBias && { logit_bias: logitBias }),
       }, {
         headers: model.headers, request, ...callbacks,
         priority: AI_MODEL_PRIORITY.foreground, requestQueue: model.requestQueue, concurrency: model.ocrConcurrency,
@@ -218,7 +219,8 @@ export async function answerBookQuestion({
   const modelWindow = isBookBotContextTokens(model.contextTokens) ? model.contextTokens : BOOK_BOT_MIN_CONTEXT_TOKENS;
   const tokenizer = await bookBotPromptTokenCounter(model.model);
   const count = tokenizer ?? ((messages: BotPromptMessage[]) => Math.ceil(Buffer.byteLength(JSON.stringify(textOnlyPrompt(messages))) / 2));
-  const inputLimit = tokenizer ? modelWindow : Math.floor(modelWindow * 0.85);
+  const reserve = model.preferences?.reasoning ? model.preferences.reasoningReserve ?? 0 : 0;
+  const inputLimit = (tokenizer ? modelWindow : Math.floor(modelWindow * 0.85)) - reserve;
   const fits = (messages: BotPromptMessage[], outputTokens: number) =>
     count(messages) + outputTokens + CHAT_TEMPLATE_HEADROOM + (messages.some((message) => Array.isArray(message.content)) ? images?.tokens ?? 0 : 0) <= inputLimit;
   const contextOverflow = () => Object.assign(new Error('The Bot prompt exceeds the configured context limit.'), { code: 'context_limit' });

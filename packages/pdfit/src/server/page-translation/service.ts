@@ -1,3 +1,4 @@
+import { chatPreferences } from '../../common/protocol/ai-model/index.js';
 import { createHash } from 'node:crypto';
 import {
   isEditableTranslationMarkdown, TRANSLATION_TEXT_LIMIT, type SavedTranslation, type TranslationError,
@@ -55,7 +56,7 @@ export function createPageTranslationService(store: PageTranslationStore, ocr: O
       const model = await options.resolveModel();
       if (!model) throw new PageTranslationFailure('model_missing');
       const markdown = (await streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
-        model: model.model, messages: pageTranslationMessages(request.languages, text), temperature: 0.2,
+        model: model.model, messages: pageTranslationMessages(request.languages, text), temperature: 0.2, ...chatPreferences(model.preferences),
       }, {
         headers: model.headers, request: options.request, requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
         priority: AI_MODEL_PRIORITY.foreground, ...callbacks,

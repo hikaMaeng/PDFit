@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
-import { aiModelTimeoutMs } from '@pdfit/pdfit/common/protocol/ai-model';
+import { aiModelTimeoutMs, chatPreferences, type ChatSettings } from '@pdfit/pdfit/common/protocol/ai-model';
 import { AI_MODEL_PRIORITY, AiModelQueue, chatCompletionsUrl, type ComicAiTextSelection } from '@pdfit/pdfit/server';
 import type { PostgresSettingsStore } from './settingsStore.js';
 
@@ -37,11 +37,12 @@ function disablesRecoveredSceneThinking(model: string, input: TextInput): boolea
     locale.length === 2 && /^[kK][oO]/.test(locale);
 }
 
-export function comicAiChatBody(model: string, input: TextInput) {
+export function comicAiChatBody(model: string, input: TextInput, preferences?: ChatSettings) {
   return {
     model, messages: input.messages.map(({ role, content }) => ({ role, content })),
     response_format: input.response_format, reasoning_effort: input.reasoning_effort, logit_bias: input.logit_bias,
-    ...(disablesRecoveredSceneThinking(model, input) && { chat_template_kwargs: { enable_thinking: false } }),
+    ...chatPreferences(preferences),
+    ...(preferences?.reasoning !== true && disablesRecoveredSceneThinking(model, input) && { chat_template_kwargs: { enable_thinking: false } }),
   };
 }
 
@@ -85,7 +86,7 @@ export function createComicAiText(settings: Settings, request: typeof fetch,
           method: 'POST',
           headers: { ...server.headers, 'Content-Type': 'application/json', Accept: 'application/json' },
           // ComicAI submits two text messages. Authentication and destination come from PDFit settings.
-          body: JSON.stringify(comicAiChatBody(model.name, input)),
+          body: JSON.stringify(comicAiChatBody(model.name, input, model)),
           signal, redirect: 'error',
         });
         res.status(response.status).type('application/json');

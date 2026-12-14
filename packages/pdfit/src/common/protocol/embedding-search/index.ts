@@ -1,4 +1,5 @@
-import { DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, isAiModelTimeoutMinutes, type DefaultAiModelConcurrency, type DefaultAiModelRole, type DefaultMediaModelRole } from '../ai-model/index.js';
+import { BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '../book-bot/index.js';
+import { isTemperature, type ChatSettings, type AiMediaModel, type AiServerModels, DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, isAiModelTimeoutMinutes, type DefaultAiModelConcurrency, type DefaultAiModelRole, type DefaultMediaModelRole } from '../ai-model/index.js';
 
 export const SEMANTIC_SEARCH_PATH = '/api/search/semantic';
 export const SEMANTIC_BOOK_SEARCH_PATH = '/book';
@@ -18,7 +19,94 @@ export interface EmbeddingModel {
   queryPrefix: string;
 }
 
-export interface LanguageModelCandidate { id?: string; name: string }
+export interface LanguageModelCandidate extends ChatSettings {
+  id?: string;
+  name: string;
+  contextTokens?: number | null;
+}
+
+// Allow for Bot's fallback token estimate, 4096 answer tokens and at least 1024 prompt tokens.
+export function maxReasoningReserve(contextTokens?: number | null) {
+  return Math.floor((contextTokens ?? BOOK_BOT_MIN_CONTEXT_TOKENS) * 0.85) - 4096 - 1024;
+}
+
+export function isLanguageModel(value: unknown): value is LanguageModelCandidate {
+  if (!value || typeof value !== 'object') return false;
+  const { id, name, contextTokens, temperature, reasoning, reasoningReserve } = value as Partial<LanguageModelCandidate>;
+  return typeof name === 'string' && !!name.trim() && name.length <= 300 && !name.includes('\0')
+    && (id === undefined || (typeof id === 'string' && !!id.trim() && id.length <= 100 && !id.includes('\0')))
+    && (contextTokens == null || isBookBotContextTokens(contextTokens))
+    && (temperature === undefined || isTemperature(temperature))
+    && (reasoning === undefined || typeof reasoning === 'boolean')
+    && (reasoning === true
+      ? typeof reasoningReserve === 'number' && Number.isInteger(reasoningReserve) && reasoningReserve > 0
+        && reasoningReserve <= maxReasoningReserve(contextTokens)
+      : reasoningReserve === undefined);
+}
+
+export const EMBEDDING_TABLES_ROUTE = '/ai-models/embedding-tables';
+export interface EmbeddingTable {
+  table: string;
+  model: string;
+  dimensions: number | null;
+  indexDimensions: number | null;
+  active: boolean;
+}
+
+export function parseEmbeddingTables(value: unknown): EmbeddingTable[] {
+  const dimension = (n: unknown) => n === null || (Number.isInteger(n) && Number(n) > 0);
+  if (!Array.isArray(value) || !value.every(row => row && typeof row.table === 'string' && typeof row.model === 'string'
+    && dimension(row.dimensions) && dimension(row.indexDimensions) && typeof row.active === 'boolean')) {
+    throw new Error('Invalid embedding tables');
+  }
+  return value;
+}
+
+export type AiServerType = 'lm-studio' | 'openai-compat';
+
+export interface AiServer {
+  id: number;
+  name: string;
+  type: AiServerType;
+  url: string;
+  headers: Record<string, string>;
+  models: AiServerModels;
+  requestTimeoutMinutes: number;
+  botContextTokens: number | null;
+  llmCandidates: LanguageModelCandidate[];
+  embeddingCandidates: EmbeddingModel[];
+  mediaCandidates: AiMediaModel[];
+  connectionVersion: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AiServerInput {
+  name: string;
+  type: AiServerType;
+  url: string;
+  headers?: Record<string, string>;
+  models?: AiServerModels;
+  requestTimeoutMinutes?: number;
+  botContextTokens?: number | null;
+  llmCandidates?: LanguageModelCandidate[];
+  embeddingCandidates?: EmbeddingModel[];
+  mediaCandidates?: AiMediaModel[];
+}
+
+export type AiServerPatch = Partial<AiServerInput> & { expectedVersion?: string };
+export interface AiServerSaved { id: number; server: AiServer }
+
+export function parseAiServerSaved(value: unknown): AiServer {
+  const result = value as Partial<AiServerSaved> | null;
+  const server = result?.server;
+  if (!server || !Number.isSafeInteger(server.id) || server.id !== result?.id || typeof server.connectionVersion !== 'string'
+    || !Array.isArray(server.llmCandidates) || !Array.isArray(server.embeddingCandidates) || !Array.isArray(server.mediaCandidates)) {
+    throw new Error('Invalid saved AI server');
+  }
+  return server;
+}
+
 export interface ModelChoice { serverId: number; modelId: string }
 export interface DefaultAiModels extends Record<DefaultMediaModelRole, ModelChoice | null> {
   llm: ModelChoice | null;

@@ -1,7 +1,5 @@
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { BOOK_BOT_MAX_CONTEXT_TOKENS, BOOK_BOT_MIN_CONTEXT_TOKENS, isBookBotContextTokens } from '@pdfit/pdfit/common/protocol/book-bot';
+import { useEffect, useState } from 'react';
 import {
-  Alert,
   Box,
   Button,
   Chip,
@@ -9,11 +7,8 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
   IconButton,
-  MenuItem,
   Paper,
-  Select,
   Stack,
   Table,
   TableBody,
@@ -21,7 +16,6 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
@@ -29,231 +23,21 @@ import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
 import {
-  AiServerSaveError,
-  createAiServer,
   deleteAiServer,
   listAiServers,
   type AiServer,
-  type AiServerInput,
-  type AiServerType,
-  updateAiServer,
 } from '../../api/settings';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
-import { mediaModelLabels, settingsKeys } from './resource';
-import { DefaultModelSelects, MediaModelCandidatesEditor, ModelCandidatesEditor } from './AiModelSettings';
-import { CandidateDraft } from './aiModelSettingsModel';
-
-interface HeadersEditorProps {
-  value: Record<string, string>;
-  onChange: (value: Record<string, string>) => void;
-}
-
-function HeadersEditor({ value, onChange }: HeadersEditorProps) {
-  const { t } = usePdfitI18n();
-  const pairs = Object.entries(value);
-
-  function update(index: number, key: string, nextValue: string) {
-    const next = [...pairs];
-    next[index] = [key, nextValue];
-    onChange(Object.fromEntries(next));
-  }
-
-  function remove(index: number) {
-    onChange(Object.fromEntries(pairs.filter((_, currentIndex) => currentIndex !== index)));
-  }
-
-  function add() {
-    onChange({ ...value, '': '' });
-  }
-
-  return (
-    <Box>
-      <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block' }}>
-        {t('additionalHeaders')}
-      </Typography>
-      <Stack spacing={1}>
-        {pairs.map(([key, entryValue], index) => (
-          <Stack key={`${key}-${index}`} direction="row" spacing={1} alignItems="center">
-            <TextField
-              size="small"
-              placeholder={t('header')}
-              value={key}
-              onChange={(event) => update(index, event.target.value, entryValue)}
-              sx={{ flex: 1 }}
-            />
-            <TextField
-              size="small"
-              placeholder={t('value')}
-              value={entryValue}
-              onChange={(event) => update(index, key, event.target.value)}
-              sx={{ flex: 2 }}
-            />
-            <IconButton size="small" onClick={() => remove(index)}>
-              <DeleteIcon fontSize="small" />
-            </IconButton>
-          </Stack>
-        ))}
-        <Button size="small" startIcon={<AddIcon />} onClick={add} sx={{ alignSelf: 'flex-start' }}>
-          {t('addHeader')}
-        </Button>
-      </Stack>
-    </Box>
-  );
-}
-
-const EMPTY_INPUT: AiServerInput = {
-  name: '',
-  type: 'openai-compat',
-  url: '',
-  headers: {},
-};
-
-interface ServerDialogProps {
-  open: boolean;
-  initial?: AiServer | null;
-  onClose: () => void;
-  onSave: (input: AiServerInput, id?: number) => Promise<void>;
-}
-
-function ServerDialog({ open, initial, onClose, onSave }: ServerDialogProps) {
-  const { t } = usePdfitI18n();
-  const [form, setForm] = useState<AiServerInput>(EMPTY_INPUT);
-  const [botContext, setBotContext] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [candidates] = useState(() => new CandidateDraft());
-  const candidatesValid = useSyncExternalStore(candidates.subscribe, () => candidates.valid);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    setForm(
-      initial
-        ? {
-            name: initial.name,
-            type: initial.type,
-            url: initial.url,
-            headers: { ...initial.headers },
-          }
-        : {
-            ...EMPTY_INPUT,
-            headers: {},
-          },
-    );
-    setBotContext(initial?.botContextTokens == null ? '' : String(initial.botContextTokens));
-    candidates.reset(initial);
-    setError('');
-  }, [initial, open, candidates]);
-
-  function setField<K extends keyof AiServerInput>(key: K, value: AiServerInput[K]) {
-    setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  async function handleSave() {
-    if (!form.name.trim()) {
-      setError(t('serverNameRequired'));
-      return;
-    }
-    if (!form.url.trim()) {
-      setError(t('serverUrlRequired'));
-      return;
-    }
-
-    setSaving(true);
-    setError('');
-    try {
-      await onSave({
-        ...form, llmCandidates: candidates.llm, embeddingCandidates: candidates.embedding, mediaCandidates: candidates.media,
-        botContextTokens: contextTokens,
-      }, initial?.id);
-      onClose();
-    } catch (caught) {
-      const role = caught instanceof AiServerSaveError ? caught.activeRole : undefined;
-      setError(t(role === 'embedding' ? settingsKeys.activeEmbeddingConflict
-        : role === 'llm' ? settingsKeys.activeLlmConflict : role ? settingsKeys.activeMediaConflict : settingsKeys.serverSaveError));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const contextTokens = botContext.trim() ? Number(botContext) : null;
-  const validContext = contextTokens === null || isBookBotContextTokens(contextTokens);
-
-  return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>{initial ? t('editAiServer') : t('addAiServer')}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          <TextField
-            label={t('serverName')}
-            value={form.name}
-            onChange={(event) => setField('name', event.target.value)}
-            fullWidth
-            size="small"
-          />
-          <Select
-            value={form.type}
-            onChange={(event) => setField('type', event.target.value as AiServerType)}
-            size="small"
-            fullWidth
-          >
-            <MenuItem value="openai-compat">{t(settingsKeys.openaiCompatible)}</MenuItem>
-            <MenuItem value="lm-studio">{t(settingsKeys.lmStudio)}</MenuItem>
-          </Select>
-          <TextField
-            label={t('serverUrl')}
-            value={form.url}
-            onChange={(event) => setField('url', event.target.value)}
-            fullWidth
-            size="small"
-          />
-
-          <Divider />
-
-          <HeadersEditor value={form.headers ?? {}} onChange={(headers) => setField('headers', headers)} />
-
-          <Divider />
-
-          <TextField
-            label={t(settingsKeys.botContextTokens)}
-            type="number"
-            value={botContext}
-            onChange={(event) => setBotContext(event.target.value)}
-            inputProps={{ min: BOOK_BOT_MIN_CONTEXT_TOKENS, max: BOOK_BOT_MAX_CONTEXT_TOKENS, step: 1 }}
-            error={!validContext}
-            fullWidth
-            size="small"
-          />
-          <Divider />
-          <Typography variant="caption" color="text.secondary">
-            {t('modelMapping')}
-          </Typography>
-          <ModelCandidatesEditor draft={candidates} />
-          <Divider />
-          <MediaModelCandidatesEditor draft={candidates} />
-        </Stack>
-      </DialogContent>
-      {error && <Alert severity="error" sx={{ mx: 3 }}>{error}</Alert>}
-      <DialogActions>
-        <Button onClick={onClose} disabled={saving}>
-          {t('cancel')}
-        </Button>
-        <Button onClick={() => void handleSave()} variant="contained" disabled={saving || !validContext || !candidatesValid}>
-          {saving ? t('saving') : t('save')}
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
+import { roleLabels, settingsKeys } from './resource';
+import { DefaultModelSelects } from './AiModelSettings';
+import { ServerDialog } from './server/ServerDialog';
+import { ServerEditor, modelRoles } from './server/editor';
 
 export default function AIServersTab() {
   const { t } = usePdfitI18n();
   const [servers, setServers] = useState<AiServer[]>([]);
   const [loading, setLoading] = useState(true);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editing, setEditing] = useState<AiServer | null>(null);
+  const [editor, setEditor] = useState<ServerEditor | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [mutationError, setMutationError] = useState(false);
 
@@ -271,13 +55,12 @@ export default function AIServersTab() {
     void load();
   }, []);
 
-  async function handleSave(input: AiServerInput, id?: number) {
-    if (id !== undefined) {
-      await updateAiServer(id, input);
-    } else {
-      await createAiServer(input);
-    }
-    await load();
+  function openEditor(server?: AiServer) {
+    setEditor(new ServerEditor(server, saved => {
+      setServers(rows => rows.some(row => row.id === saved.id)
+        ? rows.map(row => row.id === saved.id ? saved : row) : [...rows, saved]);
+      setMutationError(false);
+    }));
   }
 
   async function handleDelete() {
@@ -304,8 +87,7 @@ export default function AIServersTab() {
           size="small"
           startIcon={<AddIcon />}
           onClick={() => {
-            setEditing(null);
-            setDialogOpen(true);
+            openEditor();
           }}
         >
           {t('addServer')}
@@ -347,20 +129,21 @@ export default function AIServersTab() {
                     </Typography>
                   </TableCell>
                   <TableCell>
-                    <Stack direction="row" spacing={0.5} flexWrap="wrap">
-                      {server.mediaCandidates.map((model, index) =>
-                        <Chip key={index} label={`${t(mediaModelLabels[model.role])} · ${model.name}`} size="small" variant="outlined" />)}
-                      {server.llmCandidates.map((model) => <Chip key={model.id} label={`${t('llmModel')} · ${model.name}`} size="small" variant="outlined" />)}
-                      {server.embeddingCandidates.map((model) => <Chip key={model.id} label={`${t('embeddingModel')} · ${model.name}`} size="small" variant="outlined" />)}
-                    </Stack>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: '4px', rowGap: '3px' }}>
+                      {modelRoles.flatMap(role => {
+                        const rows = role === 'llm' ? server.llmCandidates : role === 'embedding' ? server.embeddingCandidates
+                          : server.mediaCandidates.filter(row => row.role === role);
+                        return rows.map(row => <Chip key={role + row.id} label={t(roleLabels[role]) + ' ' + row.name}
+                          size="small" variant="outlined" />);
+                      })}
+                    </Box>
                   </TableCell>
                   <TableCell align="right">
                     <Tooltip title={t('edit')}>
                       <IconButton
                         size="small"
                         onClick={() => {
-                          setEditing(server);
-                          setDialogOpen(true);
+                          openEditor(server);
                         }}
                       >
                         <EditIcon fontSize="small" />
@@ -379,12 +162,7 @@ export default function AIServersTab() {
         </TableContainer>
       )}
 
-      <ServerDialog
-        open={dialogOpen}
-        initial={editing}
-        onClose={() => setDialogOpen(false)}
-        onSave={handleSave}
-      />
+      {editor && <ServerDialog editor={editor} onClose={() => { if (editor.error === settingsKeys.stale) void load(); setEditor(null); }} />}
       <Dialog open={deleteId !== null} onClose={() => setDeleteId(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('deleteAiServer')}</DialogTitle>
         <DialogContent>

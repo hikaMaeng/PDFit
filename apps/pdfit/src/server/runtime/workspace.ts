@@ -92,7 +92,7 @@ export async function createAccountWorkspace(
     const server = await settings.resolveLlm();
     return server?.models.llm && permitted(server.url) ? {
       baseUrl: server.url, model: server.models.llm, headers: server.headers,
-      requestQueue: server.requestQueue, contextTokens: server.botContextTokens,
+      requestQueue: server.requestQueue, contextTokens: server.botContextTokens, preferences: server.candidate,
       timeoutMs: server.timeoutMs,
     } : null;
   };
@@ -107,7 +107,7 @@ export async function createAccountWorkspace(
     const endpoint = await settings.resolveMedia('ocr');
     if (!endpoint || !permitted(endpoint.server.url)) return null;
     const { server, model, headers, requestQueue, timeoutMs } = endpoint;
-    return { baseUrl: server.url, model: model.name, headers, requestQueue, timeoutMs, firstTextTimeoutMs: null };
+    return { baseUrl: server.url, model: model.name, headers, requestQueue, timeoutMs, temperature: model.temperature, firstTextTimeoutMs: null };
   };
   const suggestBookTags = createTagSuggestionProviderFromEnvironment(installationOwner ? process.env : {}, fetch, {
     requestAi: modelRequest,

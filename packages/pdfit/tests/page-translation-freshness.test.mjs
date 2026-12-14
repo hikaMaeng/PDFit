@@ -71,7 +71,8 @@ test('page translation revalidates scoped changes and preserves drafts and strea
     if (endpoint.pathname === '/api/ocr/page' && method === 'GET') {
       const pageIndex = Number(endpoint.searchParams.get('pageIndex'));
       ocrReads.push(pageIndex);
-      return ocr.has(pageIndex) ? Response.json({ source: 'text-layer', text: 'Available text' }) : new Response(null, { status: 204 });
+      return ocr.has(pageIndex) ? Response.json({ source: 'text-layer', text: 'Available text',
+        cached: true, pageIndex, pageCount: 2, durationMs: 0 }) : new Response(null, { status: 204 });
     }
     if (endpoint.pathname === '/api/page-translation/languages') return lastLanguageWrite.promise;
     assert.equal(endpoint.pathname, '/api/page-translation');

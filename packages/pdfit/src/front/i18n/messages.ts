@@ -7,6 +7,7 @@ import { bookIndexMessages } from './bookIndexMessages.js';
 import { outlineMessages } from './outlineMessages.js';
 import { pageEditMessages } from './pageEditMessages.js';
 import { pageTranslationMessages } from './pageTranslationMessages.js';
+import { aiServerMessages } from './aiServerMessages.js';
 import { studyMessages } from './studyMessages.js';
 import { studyBatchMessages } from './studyBatchMessages.js';
 import { pageSpeechMessages } from './pageSpeechMessages.js';
@@ -33,6 +34,7 @@ const rows = {
   ...pageTranslationMessages,
   ...pageSpeechMessages,
   ...studyMessages,
+  ...aiServerMessages,
   ...studyBatchMessages,
   ...mediaInputMessages,
   clipPageDeleted: ['Page deleted', '원본 페이지 삭제됨', '原页面已删除', 'Página eliminada', 'पृष्ठ हटा दिया गया', 'الصفحة محذوفة', 'Page supprimée', 'Página excluída'],
