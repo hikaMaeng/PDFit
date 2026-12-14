@@ -2,11 +2,12 @@ import { Box, useTheme } from '@mui/material';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import { useNavigate } from 'react-router-dom';
 import { DEFAULT_TAG_ICON } from '../../shared/tagDetails.js';
+import { usePdfitFrontConfig } from '../context.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { DRAG_TYPE } from '../layout/LNB.js';
 import { isPendingUploadDriveFileId, openViewer, viewerUrl } from '../viewer/openViewer.js';
 import BookCommentButton from './book-comments/BookCommentButton.js';
-import { BookFileButtons, BookRenameButton } from './book-file-actions/BookFileActions.js';
+import BookFileActions, { BookFileButtons, BookRenameButton } from './book-file-actions/BookFileActions.js';
 import BookClipButton from './clips/BookClipButton.js';
 import BookCoverReplaceButton from './BookCoverReplaceButton.js';
 import { BookAutoTagButton, BookManageTagsButton } from './BookTagButtons.js';
@@ -41,6 +42,8 @@ export default function PdfListItem(props: LibraryBookProps) {
   const book = readOnlySource?.commentBook ?? { folder, filename, driveFileId };
   const favorite = readOnlySource?.favorite;
   const pending = isPendingUploadDriveFileId(driveFileId);
+  const { ShareDialog } = usePdfitFrontConfig();
+  const shareInMenu = Boolean(ShareDialog && !driveFileId && !readOnlySource);
   const hasFileActions = !props.hideFileActions && Boolean(props.onMove || props.onDelete);
   const showComments = hasFileActions || Boolean(props.onManageTags);
   const canReplaceCover = hasLocalServerCover(props) && !pending && Boolean(props.onManageTags);
@@ -78,7 +81,7 @@ export default function PdfListItem(props: LibraryBookProps) {
           }}>
           {filename}
         </Box>
-        {hasFileActions && <BookRenameButton book={book} disabled={pending} />}
+        {hasFileActions && !shareInMenu && <BookRenameButton book={book} disabled={pending} />}
       </Box>
       {(tags.length > 0 || props.onAutoTag || props.onManageTags) && <Box data-testid="pdf-tag-values"
         sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: .5, minWidth: 0 }}>
@@ -107,7 +110,9 @@ export default function PdfListItem(props: LibraryBookProps) {
       {showComments && <BookCommentButton book={book} disabled={pending} />}
       {readOnlySource ? readOnlySource.clipButton : <BookClipButton book={props} disabled={pending} />}
       {readOnlySource?.coverButton ?? (canReplaceCover && <BookCoverReplaceButton folder={folder} filename={filename} />)}
-      {hasFileActions && <BookFileButtons book={book} disabled={pending} onMove={props.onMove} onDelete={props.onDelete} />}
+      {hasFileActions && (shareInMenu
+        ? <BookFileActions book={book} disabled={pending} onMove={props.onMove} onDelete={props.onDelete} />
+        : <BookFileButtons book={book} disabled={pending} onMove={props.onMove} onDelete={props.onDelete} />)}
     </Box>
   </Box>;
 }

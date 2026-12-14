@@ -43,6 +43,8 @@ export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
     serverThumbnails: extension.serverThumbnails,
     contentSearch: extension.contentSearch,
     recentBooks: extension.recentBooks,
+    recentBooksExtra: extension.recentBooksExtra,
+    ShareDialog: extension.ShareDialog,
     bookResearchAccess: extension.bookResearchAccess,
     languagePreference: extension.languagePreference ?? defaultLanguagePreference,
     displayTranslation: extension.displayTranslation,

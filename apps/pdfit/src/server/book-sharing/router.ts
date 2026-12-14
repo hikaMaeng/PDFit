@@ -1,12 +1,13 @@
 import { Router, type Request, type Response, type RequestHandler } from 'express';
 import {
-  parseShareBooks, parseSharedBookProgress, sharingId, type ShareCatalog, type ShareFolderBooks,
+  parseShareBooks, parseSharedBookProgress, sharingId, SHARE_RECIPIENTS, type ReceivedBooks, type ShareRecipients,
   type ShareBooksResponse, type SharedBook, type SharedBookProgress,
 } from '@pdfit/pdfit/common/protocol/book-sharing';
 import type { createPdfitCommonRouterAssembly } from '@pdfit/pdfit/server';
 import type { AccountScope } from '../accounts/index.js';
 import { BookSharingError, fingerprintPdf, publishStagedPdf, removeStagedPdf, sharedPdfPath } from './files.js';
 import { readSharedProgress, saveSharedProgress, selectShareBooks, type BookShareStore, type ShareMaterial } from './store.js';
+import { registerShareSource } from './sources.js';
 
 type Filesystem = ReturnType<typeof createPdfitCommonRouterAssembly>['filesystem'];
 
@@ -27,23 +28,12 @@ export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store
   const { accountId, pool } = scope;
   let sending = false;
 
-  router.get('/', route(async (_req, res) => { res.json(await store.list(accountId, pool)); }));
-  router.get('/catalog', route(async (_req, res) => {
-    const [folders, tags] = await Promise.all([
-      pool.query<{ folder: string }>('SELECT DISTINCT folder FROM books ORDER BY folder'),
-      pool.query<{ name: string }>(`
-        SELECT DISTINCT t.name FROM tags t JOIN book_tags bt ON bt.tag_id = t.id
-        JOIN books b ON (b.folder, b.filename) = (bt.folder, bt.filename) ORDER BY t.name
-      `),
-    ]);
-    res.json({ folders: folders.rows.map(row => row.folder), tags: tags.rows.map(row => row.name) } satisfies ShareCatalog);
+  router.get('/', route(async (_req, res) => {
+    const { incoming } = await store.list(accountId, pool);
+    res.json({ incoming } satisfies ReceivedBooks);
   }));
-  router.get('/catalog/books', route(async (req, res) => {
-    if (typeof req.query.folder !== 'string') throw new BookSharingError(400, 'INVALID_SHARE');
-    const { rows } = await pool.query<{ filename: string }>(
-      'SELECT filename FROM books WHERE folder = $1 ORDER BY filename', [req.query.folder],
-    );
-    res.json({ books: rows.map(({ filename }) => filename) } satisfies ShareFolderBooks);
+  router.get(SHARE_RECIPIENTS, route(async (_req, res) => {
+    res.json({ accounts: await store.recipients(accountId) } satisfies ShareRecipients);
   }));
   router.post('/', route(async (req, res) => {
     const input = parseShareBooks(req.body);
@@ -62,11 +52,12 @@ export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store
       const seen = new Set<string>();
       for (const { folder, filename } of rows) {
         const snapshot = await fingerprintPdf(fs, fs.getFilePath(folder, filename), abort.signal, root);
-        const material = { ...snapshot, stage: snapshot.stage!, name: filename };
+        const material: ShareMaterial = { ...snapshot, stage: snapshot.stage!, name: filename };
         if (seen.has(material.digest)) await removeStagedPdf(material.stage);
         else {
           seen.add(material.digest);
           stages.push(material);
+          material.sourceId = await registerShareSource(pool, folder, filename);
         }
       }
       abort.signal.throwIfAborted();
@@ -89,28 +80,29 @@ export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store
     res.sendStatus(await store.revoke(accountId, req.params.id, root) ? 204 : 404);
   }));
 
-  async function authorized(bookId: string) {
+  async function authorized(bookId: string, version: unknown = undefined) {
     const book = await store.find(accountId, bookId);
     if (!book) throw new BookSharingError(404, 'BOOK_UNAVAILABLE');
+    if (version !== undefined && version !== book.versionId) throw new BookSharingError(409, 'SOURCE_CHANGED');
     return book;
   }
 
   router.get('/books/:id', route(async (req, res) => {
-    const { id, name, from } = await authorized(req.params.id);
-    res.json({ id, name, from } satisfies SharedBook);
+    const { id, name, from, versionId } = await authorized(req.params.id);
+    res.json({ id, name, from, versionId } satisfies SharedBook);
   }));
   router.get('/books/:id/progress', route(async (req, res) => {
-    const page = await readSharedProgress(pool, await authorized(req.params.id));
+    const page = await readSharedProgress(pool, await authorized(req.params.id, req.query.version));
     res.json({ page } satisfies SharedBookProgress);
   }));
   router.put('/books/:id/progress', route(async (req, res) => {
     const input = parseSharedBookProgress(req.body);
     if (!input || input.page === null) throw new BookSharingError(400, 'INVALID_PAGE');
-    await saveSharedProgress(pool, await authorized(req.params.id), input.page);
+    await saveSharedProgress(pool, await authorized(req.params.id, req.query.version), input.page);
     res.sendStatus(204);
   }));
   router.get('/books/:id/pdf', route(async (req, res) => {
-    const book = await authorized(req.params.id);
+    const book = await authorized(req.params.id, req.query.version);
     res.set('X-Content-Type-Options', 'nosniff').type('application/pdf');
     await new Promise<void>((resolve, reject) => {
       res.sendFile(sharedPdfPath(root, book.digest), { cacheControl: false, lastModified: false }, (error) => {

@@ -68,7 +68,7 @@ const emptyFavoritesSnapshot = () => 0;
 
 export default function TagPage({ untagged = false, favorites = false, recent = false }: { untagged?: boolean; favorites?: boolean; recent?: boolean } = {}) {
   const { t, ui } = usePdfitI18n();
-  const { bookMetadataEnabled, bookResearchAccess, aiAutoTagAccess, onAiTagRemoved, serverThumbnails } = usePdfitFrontConfig();
+  const { bookMetadataEnabled, bookResearchAccess, aiAutoTagAccess, onAiTagRemoved, serverThumbnails, recentBooksExtra } = usePdfitFrontConfig();
   const canUseAiAutoTag = aiAutoTagAccess?.() ?? true;
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -507,6 +507,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
         </Box>
       </Box>
 
+      {recent && recentBooksExtra}
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
 
       {/* PDF 목록 */}

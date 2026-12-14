@@ -1,5 +1,6 @@
 export const BOOK_SHARING_PATH = '/api/book-sharing';
-export const SHARED_BOOKS_PAGE = '/shared-books';
+export const SHARED_BOOK_VIEWER = '/shared-books';
+export const SHARE_RECIPIENTS = '/recipients';
 export const sharingId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export type ShareSource = { kind: 'book'; folder: string; filename: string } | { kind: 'tag'; tag: string };
@@ -7,10 +8,11 @@ export type ShareBooksRequest = ShareSource & { recipient: string };
 export type ShareBooksResponse = { count: number };
 export type SharedBookProgress = { page: number | null };
 export type SharedBookProgressUpdate = { page: number };
-export type SharedBook = { id: string; name: string; from: string };
+export type SharedBook = { id: string; name: string; from: string; versionId?: string };
 export type SentBookShare = { id: string; name: string; recipient: string };
-export type ShareCatalog = { folders: string[]; tags: string[] };
-export type ShareFolderBooks = { books: string[] };
+export type ShareRecipient = { id: string; email: string };
+export type ShareRecipients = { accounts: ShareRecipient[] };
+export type ReceivedBooks = { incoming: SharedBook[] };
 export type BookSharingState = { incoming: SharedBook[]; outgoing: SentBookShare[] };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -31,34 +33,28 @@ export function parseShareBooks(value: unknown): ShareBooksRequest | null {
 }
 
 const id = (value: unknown): value is string => typeof value === 'string' && sharingId.test(value);
-const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 
-export function parseBookSharingState(value: unknown): BookSharingState | null {
-  if (!record(value) || !Array.isArray(value.incoming) || !Array.isArray(value.outgoing)) return null;
-  const incoming: SharedBook[] = [];
-  const outgoing: SentBookShare[] = [];
-  for (const row of value.incoming) {
-    if (!record(row) || !id(row.id) || typeof row.name !== 'string' || typeof row.from !== 'string') return null;
-    incoming.push({ id: row.id, name: row.name, from: row.from });
-  }
-  for (const row of value.outgoing) {
-    if (!record(row) || !id(row.id) || typeof row.name !== 'string' || !id(row.recipient)) return null;
-    outgoing.push({ id: row.id, name: row.name, recipient: row.recipient });
-  }
-  return { incoming, outgoing };
-}
 
 export function parseSharedBook(value: unknown): SharedBook | null {
   if (!record(value) || !id(value.id) || typeof value.name !== 'string' || typeof value.from !== 'string') return null;
-  return { id: value.id, name: value.name, from: value.from };
+  if (value.versionId !== undefined && !id(value.versionId)) return null;
+  return { id: value.id, name: value.name, from: value.from, versionId: value.versionId };
 }
 
-export function parseShareCatalog(value: unknown): ShareCatalog | null {
-  return record(value) && strings(value.folders) && strings(value.tags) ? { folders: value.folders, tags: value.tags } : null;
+export function parseShareRecipients(value: unknown): ShareRecipients | null {
+  if (!record(value) || !Array.isArray(value.accounts)) return null;
+  const accounts: ShareRecipient[] = [];
+  for (const account of value.accounts) {
+    if (!record(account) || !id(account.id) || !text(account.email, 254)) return null;
+    accounts.push({ id: account.id, email: account.email });
+  }
+  return { accounts };
 }
 
-export function parseShareFolderBooks(value: unknown): ShareFolderBooks | null {
-  return record(value) && strings(value.books) ? { books: value.books } : null;
+export function parseReceivedBooks(value: unknown): ReceivedBooks | null {
+  if (!record(value) || !Array.isArray(value.incoming)) return null;
+  const books = value.incoming.map(parseSharedBook);
+  return books.every((book): book is SharedBook => book !== null) ? { incoming: books } : null;
 }
 
 export function parseShareBooksResponse(value: unknown): ShareBooksResponse | null {

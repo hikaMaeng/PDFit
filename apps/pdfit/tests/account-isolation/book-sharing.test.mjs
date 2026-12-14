@@ -8,6 +8,8 @@ import { createPostgresMetadataStore } from '@pdfit/pdfit/server/postgres';
 import { initializeBookSharingAccount, initializeBookSharingControl } from '../../dist/server/book-sharing/schema.js';
 import { adoptSharedBook, cleanSharingStorage, createBookShareStore, readSharedProgress, saveSharedProgress, selectShareBooks } from '../../dist/server/book-sharing/store.js';
 import { fingerprintPdf, publishStagedPdf, sharedPdfPath } from '../../dist/server/book-sharing/files.js';
+import { localPdfRevision, localPdfStat, createFilesystemService } from '@pdfit/pdfit/server';
+import { createShareSourceResolver, registerShareSource } from '../../dist/server/book-sharing/sources.js';
 import { createSharedBookUpload } from '../../dist/server/book-sharing/upload.js';
 import { startPostgresFixture } from './pg-fixture.mjs';
 
@@ -20,10 +22,11 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
   const tenantPools = [];
   try {
     await control.query(`
-      CREATE TABLE pdfit_auth_user (id uuid PRIMARY KEY);
+      CREATE TABLE pdfit_auth_user (id uuid PRIMARY KEY, email text NOT NULL);
       CREATE TABLE pdfit_account_databases (account_id text PRIMARY KEY, state text NOT NULL);
     `);
-    await control.query('INSERT INTO pdfit_auth_user SELECT * FROM unnest($1::uuid[])', [[sender, recipient, other]]);
+    await control.query('INSERT INTO pdfit_auth_user SELECT * FROM unnest($1::uuid[], $2::text[])',
+      [[sender, recipient, other], ['owner@example.test', 'recipient@example.test', 'third@example.test']]);
     await control.query("INSERT INTO pdfit_account_databases SELECT value, 'ready' FROM unnest($1::text[]) AS value",
       [[sender, recipient, other]]);
     await initializeBookSharingControl(control);
@@ -55,6 +58,16 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     const signal = new AbortController().signal;
     const capture = async () => ({ ...await fingerprintPdf(fs, path.join(books, 'original.pdf'), signal, shared), name: 'original.pdf' });
     const store = createBookShareStore(control);
+    assert.deepEqual(await store.recipients(sender), [
+      { id: recipient, email: 'recipient@example.test' }, { id: other, email: 'third@example.test' },
+    ]);
+    const liveStore = createBookShareStore(control, {
+      root: shared,
+      resolve: createShareSourceResolver(async accountId => {
+        assert.equal(accountId, sender);
+        return { scope: { pool: a, booksRoot: books }, release() {} };
+      }, 'Books', shared),
+    });
     const first = await capture();
     const second = await capture();
     const publish = file => publishStagedPdf(file.stage, shared, file.digest);
@@ -68,8 +81,10 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     assert.equal(await store.find(other, entry.id), undefined);
     assert.deepEqual((await store.list(other, c)).incoming, []);
     const book = await store.find(recipient, entry.id);
+    assert.equal((await liveStore.find(recipient, entry.id)).id, entry.id);
     await writeFile(path.join(books, 'original.pdf'), '%PDF-1.7\nreplacement\n%%EOF');
     assert.deepEqual(await readFile(sharedPdfPath(shared, first.digest)), input);
+    assert.equal(await liveStore.find(recipient, entry.id), undefined);
     await saveSharedProgress(b, book, 7);
     assert.equal(await readSharedProgress(b, book), 7);
     assert.equal(await readSharedProgress(c, book), null);
@@ -99,6 +114,53 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     await writeFile(abandoned, 'abandoned snapshot');
     await cleanSharingStorage(control, shared);
     assert.deepEqual(await readdir(shared), []);
+
+    const origin = path.join(books, 'original.pdf');
+    await writeFile(origin, input);
+    const sourceId = await registerShareSource(a, 'Books', 'original.pdf');
+    await liveStore.send(sender, other, [{ ...await capture(), sourceId }], publish);
+    const { incoming: [live] } = await liveStore.list(other, c);
+    assert.equal(live.name, 'original.pdf');
+
+    const nested = path.join(books, 'nested');
+    await mkdir(nested);
+    const moved = path.join(nested, 'renamed.pdf');
+    await rename(origin, moved);
+    const movedInfo = await stat(moved);
+    await senderStore.relocateBook('Books', 'original.pdf', 'nested', {
+      name: 'renamed.pdf', size: movedInfo.size, modifiedAt: movedInfo.mtime.toISOString(),
+    });
+    assert.equal((await liveStore.find(other, live.id)).name, 'renamed.pdf');
+
+    const edited = Buffer.from('%PDF-1.7\\nintentional PDFit page edit\\n%%EOF');
+    await writeFile(moved, edited);
+    const sourceFs = createFilesystemService(books, 'Books', undefined, true);
+    const revision = localPdfRevision(await localPdfStat(sourceFs.volume, moved, sourceFs.checkLocalPath));
+    await a.query('INSERT INTO pdf_page_edit_versions VALUES ($1,$2,$3)', ['nested', 'renamed.pdf', revision]);
+    const updated = await liveStore.find(other, live.id);
+    assert.notEqual(updated.versionId, live.versionId);
+    assert.deepEqual(await readFile(sharedPdfPath(shared, updated.digest)), edited);
+    assert.equal(await liveStore.match(other, updated.digest), updated.versionId);
+
+    await writeFile(moved, '%PDF-1.7\\nexternal replacement\\n%%EOF');
+    assert.equal(await liveStore.find(other, live.id), undefined);
+    await a.query("UPDATE books SET available = false WHERE (folder,filename) = ('nested','renamed.pdf')");
+    await writeFile(moved, input);
+    await a.query("UPDATE books SET available = true WHERE (folder,filename) = ('nested','renamed.pdf')");
+    assert.equal(await liveStore.find(other, live.id), undefined);
+    assert.deepEqual((await liveStore.list(other, c)).incoming, []);
+
+    const replacement = await fingerprintPdf(sourceFs, moved, signal, shared);
+    const replacementId = await registerShareSource(a, 'nested', 'renamed.pdf');
+    await liveStore.send(sender, other, [{ ...replacement, name: 'renamed.pdf', sourceId: replacementId }], publish);
+    const { incoming: [renamed] } = await liveStore.list(other, c);
+    await mkdir(path.join(books, 'moved-folder'));
+    await rename(moved, path.join(books, 'moved-folder', 'renamed.pdf'));
+    await senderStore.relocateFolder('nested', 'moved-folder');
+    assert.equal((await liveStore.find(other, renamed.id)).name, 'renamed.pdf');
+    await rm(path.join(books, 'moved-folder', 'renamed.pdf'));
+    await senderStore.purgeFile('moved-folder', 'renamed.pdf');
+    assert.equal(await liveStore.find(other, renamed.id), undefined);
   } finally {
     await Promise.allSettled(tenantPools.map(pool => pool.end()));
     await fixture.close();

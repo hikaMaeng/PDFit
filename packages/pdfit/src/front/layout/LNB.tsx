@@ -36,6 +36,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import FolderIcon from '@mui/icons-material/Folder';
 import ScheduleIcon from '@mui/icons-material/Schedule';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
 import FolderOffOutlinedIcon from '@mui/icons-material/FolderOffOutlined';
 import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
@@ -217,7 +218,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const activeTag = tagNameFromPath(location.pathname);
-  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, extraFolderSections, navigationGuard, onAiTagRemoved, contentSearch, recentBooks, metadataCache } = usePdfitFrontConfig();
+  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, extraFolderSections, navigationGuard, onAiTagRemoved, contentSearch, recentBooks, metadataCache, ShareDialog } = usePdfitFrontConfig();
   const go = (path: string) => navigate(navigationGuard?.(path) ?? path);
   const { languagePreference } = usePdfitFrontConfig();
   const sidebarLabel = (item: { path: string; label: string; localizedLabels?: Partial<Record<PdfitLanguage, string>> }) => item.path === '/settings'
@@ -285,6 +286,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const createdFolderRow = useRef<HTMLLIElement | null>(null);
   const [tags, setTags] = useState<TagSummary[]>([]);
   const tagsRequest = useRef(0);
+  const [shareTag, setShareTag] = useState<string | null>(null);
   const [editTag, setEditTag] = useState<(TagSummary & { id: string }) | null>(null);
   const [untaggedCount, setUntaggedCount] = useState(0);
   const [bookmarkCount, setBookmarkCount] = useState(0);
@@ -926,6 +928,15 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               </IconButton>
             </Tooltip>
           )}
+          {ShareDialog && tag.bookCount > 0 && (
+            <Tooltip title={language === 'ko' ? '공유' : 'Share'} placement="right" arrow>
+              <IconButton size="small" aria-label={language === 'ko' ? `${tag.name} 공유` : `Share ${tag.name}`}
+                aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); setShareTag(tag.name); }}
+                sx={{ ...folderButtonSx, opacity: activeTag === tag.name ? 0.8 : 0 }}>
+                <ShareOutlinedIcon sx={{ fontSize: 14 }} />
+              </IconButton>
+            </Tooltip>
+          )}
           {editId && (
             <Tooltip title={t(RSC.SIDEBAR_TAG_EDIT_BUTTON, { name: tag.name })} slotProps={{ tooltip: { translate: 'no' } }} placement="right" arrow>
               <IconButton size="small" aria-label={t(RSC.SIDEBAR_TAG_EDIT_BUTTON, { name: tag.name })}
@@ -1485,7 +1496,9 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
         )}
       </Drawer>
 
-      {editTag && <TagEditDialog tag={editTag} onClose={() => setEditTag(null)} />}
+      {editTag && <TagEditDialog tag={editTag} onClose={() => setEditTag(null)}
+        onShare={ShareDialog && editTag.bookCount > 0 ? () => { setShareTag(editTag.name); setEditTag(null); } : undefined} />}
+      {shareTag && ShareDialog && <ShareDialog source={{ kind: 'tag', tag: shareTag }} onClose={() => setShareTag(null)} />}
       {editTagFolder && <TagFolderEditDialog folder={editTagFolder} defaultColor={sidebarAccent} onClose={() => setEditTagFolder(null)} />}
 
       <Menu

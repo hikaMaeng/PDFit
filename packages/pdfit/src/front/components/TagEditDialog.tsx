@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, ToggleButton, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, TextField, ToggleButton, Tooltip, Typography } from '@mui/material';
+import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
 import { DEFAULT_TAG_ICON, isEditableTagName, TAG_ICON_GROUPS, type TagDetailsPatch, type TagIconGroup, type TagIconName } from '../../shared/tagDetails.js';
 import { tagsApi, type TagSummary } from '../api/tags.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -112,8 +113,8 @@ const groupLabels = {
   general: RSC.TAG_ICON_GROUP_GENERAL_LABEL,
 } satisfies Record<TagIconGroup, RSC>;
 
-export default function TagEditDialog({ tag, onClose }: { tag: TagSummary & { id: string }; onClose: () => void }) {
-  const { t } = usePdfitI18n();
+export default function TagEditDialog({ tag, onClose, onShare }: { tag: TagSummary & { id: string }; onClose: () => void; onShare?: () => void }) {
+  const { t, language } = usePdfitI18n();
   const titleId = useId();
   const formId = useId();
   const [name, setName] = useState(tag.name);
@@ -153,7 +154,13 @@ export default function TagEditDialog({ tag, onClose }: { tag: TagSummary & { id
 
   return (
     <Dialog open onClose={saving ? undefined : onClose} aria-labelledby={titleId} maxWidth="sm" fullWidth>
-      <DialogTitle id={titleId}>{t(RSC.TAG_EDITOR_TITLE_TEXT)}</DialogTitle>
+      <DialogTitle id={titleId} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        {t(RSC.TAG_EDITOR_TITLE_TEXT)}
+        {onShare && <Tooltip title={language === 'ko' ? '공유' : 'Share'}>
+          <IconButton size="small" aria-label={language === 'ko' ? '공유' : 'Share'}
+            aria-haspopup="dialog" disabled={saving} onClick={onShare}><ShareOutlinedIcon fontSize="small" /></IconButton>
+        </Tooltip>}
+      </DialogTitle>
       <DialogContent>
         <Box id={formId} component="form" onSubmit={save} aria-busy={saving} sx={{ display: 'grid', gap: 2, pt: 1 }}>
           <TextField autoFocus fullWidth size="small" label={t(RSC.TAG_EDITOR_NAME_LABEL)} value={name}

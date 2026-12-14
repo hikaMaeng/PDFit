@@ -17,9 +17,16 @@ export async function initializeBookSharingControl(pool: Pool) {
       recipient uuid NOT NULL REFERENCES ${USER_TABLE}(id) ON DELETE CASCADE,
       name text NOT NULL,
       created_at timestamptz NOT NULL DEFAULT now(),
-      CHECK (sender <> recipient),
-      UNIQUE (sender, recipient, book_id)
+      CHECK (sender <> recipient)
     );
+    ALTER TABLE pdfit_book_grants ADD COLUMN IF NOT EXISTS source_id uuid;
+    ALTER TABLE pdfit_book_grants ADD COLUMN IF NOT EXISTS source_stamp text;
+    ALTER TABLE pdfit_book_grants ADD COLUMN IF NOT EXISTS live_book_id uuid REFERENCES pdfit_shared_objects(id);
+    ALTER TABLE pdfit_book_grants DROP CONSTRAINT IF EXISTS pdfit_book_grants_sender_recipient_book_id_key;
+    CREATE UNIQUE INDEX IF NOT EXISTS pdfit_book_grants_legacy
+      ON pdfit_book_grants (sender, recipient, book_id) WHERE source_id IS NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS pdfit_book_grants_source
+      ON pdfit_book_grants (sender, recipient, source_id) WHERE source_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS pdfit_book_grants_recipient ON pdfit_book_grants (recipient, book_id);
     CREATE INDEX IF NOT EXISTS pdfit_book_grants_book ON pdfit_book_grants (book_id);
   `);
@@ -27,6 +34,24 @@ export async function initializeBookSharingControl(pool: Pool) {
 
 export async function initializeBookSharingAccount(pool: Pool) {
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS book_sharing_sources (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      folder text NOT NULL,
+      filename text NOT NULL,
+      UNIQUE (folder, filename),
+      FOREIGN KEY (folder, filename) REFERENCES books (folder, filename)
+        ON UPDATE CASCADE ON DELETE CASCADE
+    );
+    CREATE OR REPLACE FUNCTION forget_unavailable_book_sharing_source() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      DELETE FROM book_sharing_sources WHERE (folder, filename) = (NEW.folder, NEW.filename);
+      RETURN NEW;
+    END;
+    $$;
+    CREATE OR REPLACE TRIGGER forget_unavailable_book_sharing_source
+      AFTER UPDATE OF available ON books FOR EACH ROW
+      WHEN (OLD.available AND NOT NEW.available)
+      EXECUTE FUNCTION forget_unavailable_book_sharing_source();
     CREATE TABLE IF NOT EXISTS book_sharing_library (
       book_id uuid PRIMARY KEY,
       digest text UNIQUE NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),

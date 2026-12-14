@@ -4,6 +4,8 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
 import DriveFileRenameOutlineIcon from '@mui/icons-material/DriveFileRenameOutline';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
+import { usePdfitFrontConfig } from '../../context.js';
 import { isValidPdfFilename } from '../../../common/protocol/file-rename/index.js';
 import { FileRenameError, foldersApi } from '../../api/folders.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -97,7 +99,9 @@ export function BookFileButtons(props: BookFileActionsProps) {
 
 export default function BookFileActions(props: BookFileActionsProps) {
   const { book, disabled } = props;
-  const { t } = usePdfitI18n();
+  const { t, language } = usePdfitI18n();
+  const { ShareDialog } = usePdfitFrontConfig();
+  const [sharing, setSharing] = useState(false);
   const menuId = useId();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -114,6 +118,10 @@ export default function BookFileActions(props: BookFileActionsProps) {
         <ListItemIcon><DriveFileRenameOutlineIcon fontSize="small" /></ListItemIcon>
         <ListItemText>{t(FILE_ACTION.RENAME)}</ListItemText>
       </MenuItem>
+      {ShareDialog && !book.driveFileId && <MenuItem onClick={() => { setAnchor(null); setSharing(true); }}>
+        <ListItemIcon><ShareOutlinedIcon fontSize="small" /></ListItemIcon>
+        <ListItemText>{language === 'ko' ? '공유' : 'Share'}</ListItemText>
+      </MenuItem>}
       {operations.map(({ handler, label, Icon, color }) => {
         const action = props[handler];
         return action && <MenuItem key={handler} sx={{ color }} onClick={() => { setAnchor(null); action(book.folder, book.filename); }}>
@@ -122,6 +130,8 @@ export default function BookFileActions(props: BookFileActionsProps) {
         </MenuItem>;
       })}
     </Menu>
+    {sharing && ShareDialog && <ShareDialog source={{ kind: 'book', folder: book.folder, filename: book.filename }}
+      onClose={() => setSharing(false)} />}
     {renaming && <RenameDialog book={book} onClose={() => setRenaming(false)} />}
   </>;
 }

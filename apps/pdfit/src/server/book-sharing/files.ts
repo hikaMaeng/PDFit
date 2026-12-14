@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
+import { constants, type BigIntStats } from 'node:fs';
+import { open, realpath, rename, unlink, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
+import { localPdfRevision } from '@pdfit/pdfit/server';
 
 interface LibraryDisk {
   volume: { run<T>(operation: () => Promise<T>): Promise<T> };
@@ -14,9 +15,11 @@ export class BookSharingError extends Error {
 
 export const sharedPdfPath = (root: string, digest: string) => path.join(root, digest + '.pdf');
 
+export const pdfShareStamp = (stat: BigIntStats) => localPdfRevision(stat) + ':' + stat.ctimeNs;
+
 export async function fingerprintPdf(
   filesystem: LibraryDisk, source: string, signal: AbortSignal, root?: string,
-): Promise<{ digest: string; size: number; stage?: string }> {
+): Promise<{ digest: string; size: number; stamp: string; stage?: string }> {
   const stage = root ? path.join(root, randomUUID() + '.part') : undefined;
   let input: FileHandle | undefined;
   let output: FileHandle | undefined;
@@ -36,7 +39,12 @@ export async function fingerprintPdf(
       if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code ?? '')) throw new BookSharingError(404, 'BOOK_UNAVAILABLE');
       throw error;
     });
-    const before = await filesystem.volume.run(() => input!.stat({ bigint: true }));
+    const before = await filesystem.volume.run(async () => {
+      if (process.platform === 'linux' && filesystem.checkLocalPath) {
+        await filesystem.checkLocalPath(await realpath('/proc/self/fd/' + input!.fd));
+      }
+      return input!.stat({ bigint: true });
+    });
     if (!before.isFile() || before.size === 0n) throw new BookSharingError(422, 'INVALID_PDF');
     if (stage) output = await open(stage, 'wx', 0o640);
     const hash = createHash('sha256');
@@ -63,7 +71,7 @@ export async function fingerprintPdf(
     signal.throwIfAborted();
     await output?.sync();
     complete = true;
-    return { digest: hash.digest('hex'), size, stage };
+    return { digest: hash.digest('hex'), size, stamp: pdfShareStamp(after), stage };
   } finally {
     try {
       await output?.close();
