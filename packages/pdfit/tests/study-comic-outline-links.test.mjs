@@ -24,6 +24,49 @@ const pages = Array.from({ length: total }, (_, index) => ({ page: index + 1, te
 const expected = [4, 7, 10, 13, 14];
 const metadataOnly = entries => entries.map(({ page, ...entry }) => entry);
 
+const unitTitles = [
+  '첫째 마당 인공지능 개념 이해', 'UNIT 01 인공지능 개념 이해하기', '1 인공지능이란', '2 머신러닝이란',
+  '3 코랩 환경 설정하기', '4 생성형 인공지능', 'UNIT 02 머신러닝 학습 방법 살펴보기', '1 지도 학습',
+  'UNIT 03 배열 다루기', '1 배열 초기화', '2 배열의 차원', '3 코랩 환경 설정하기',
+  '4 배열의 모양', '5 데이터 정규화', '6 학습 결과 확인',
+];
+const unitEntries = unitTitles.map((title, i) => ({ key:String(i), title, page:i === 6 ? 22 : null, depth:0 }));
+const unitContents = [
+  { page:10, text:['첫째', '마당 인공지능 개념 이해', 'UNIT01 인공지능 개념 이해하기 016', '인공지능이란 016',
+    '② 머신러닝이란 017', '3 코랩 환경 설정하기 019', '4 생성형 인공지능 019',
+    'QUNT02 머신러닝 학습 방법 실퍼보기 022', '1 지도 학습 023'].join('\n') },
+  { page:11, text:['UNT03 배열 다루기 050', '1 배열 초기화 050', '2 배열의 차원 051',
+    '3 코랩 환경 설정하기 053', '4 배열의 모양 057', '5 데이터 정규화 060', '6 학습 결과 확인 061'].join('\n') },
+];
+const unitBody = [
+  { page:16, text:'UNIT 01 인공지능 개념 이해하기\n인공지능이란' },
+  { page:17, text:'② 머신러닝이란' }, { page:19, text:'3 코랩 환경 설정하기' },
+  { page:23, text:'1 지도 학습' }, { page:50, text:'UNIT03 배열 다루기' },
+  { page:51, text:'설명만 남은 본문' }, { page:53, text:'3 코랩 환경 설정하기' },
+  { page:57, text:'설명만 남은 본문' }, { page:61, text:'설명만 남은 본문' },
+];
+
+test('two ordered, dense unlabelled lists are excluded as destinations and use only confirmed body offsets', () => {
+  const before = structuredClone(unitEntries);
+  const linked = linkBatchOutline(unitEntries, [...unitContents, ...unitBody], 400);
+  assert.deepEqual(linked.map(row => row.page), [null,16,16,17,19,19,22,23,50,50,51,53,57,null,61]);
+  assert.deepEqual(metadataOnly(linked), metadataOnly(before));
+  assert.deepEqual(unitEntries, before);
+  const insufficient = linkBatchOutline(unitEntries, [...unitContents, ...unitBody.filter(row => row.page !== 23 && row.page !== 50)], 400);
+  assert.equal(insufficient[4].page, null);
+  assert.equal(insufficient[12].page, null);
+});
+
+test('single body sheets, numerical tables, reversed rows and UNIT versions cannot establish contents evidence', () => {
+  const table = Array.from({length:12}, (_, n) => '데이터 값 ' + n + ' ' + (50+n)).join('\n');
+  const versions = unitContents[1].text.split('\n').map((line, i) => 'UNIT ' + (i+1) + '.1 ' + line).join('\n');
+  for (const sample of [[], [unitContents[0]], [unitContents[0], {page:11, text:table}],
+    [unitContents[0], {page:11, text:versions}], [unitContents[0], {...unitContents[1], page:12}],
+    [unitContents[0], {page:11, text:unitContents[1].text.split('\n').reverse().join('\n')}]]) {
+    assert.deepEqual(linkBatchOutline(unitEntries, [...sample, ...unitBody], 400), unitEntries);
+  }
+});
+
 const starts = [5, 12, 21, 48, 67, 93, 124, 146, 170, 205, 223, 242, 274, 313, 349, 377, 400];
 function flatParts() {
   const entries = [];

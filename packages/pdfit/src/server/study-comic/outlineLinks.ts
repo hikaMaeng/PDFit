@@ -1,4 +1,5 @@
 import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
+import { decoratedContentsPages } from '../book-bot/outlineOcr.js';
 
 type OutlinePage = { page: number; text: string };
 type Heading = { kind: 'chapter' | 'section' | 'practice' | 'part' | 'other'; id: string; title: string };
@@ -110,6 +111,67 @@ function single(values: Set<number> | undefined): number | undefined {
   return values?.size === 1 ? values.values().next().value : undefined;
 }
 
+// A missing list numeral is common in OCR. Never equate two different explicit
+// numerals, or match a version suffix as an outline destination.
+function listTitle(text: string) {
+  const line = normalize(text);
+  if (/^(?:q?uni?t\s*)?\d+[.-]\d/iu.test(line)) return;
+  const unit = /^q?uni?t\s*(\d{1,3})\s+/iu.exec(line);
+  const number = unit ?? /^(\d{1,2})[.)]?\s+/.exec(line);
+  const name = compact(line.slice(number?.[0].length ?? 0));
+  if ((name.match(/\p{L}/gu)?.length ?? 0) < 3) return;
+  return { name, prefix: number ? (unit ? 'unit' : '') + Number(number[1]) : '' };
+}
+
+function unmarkedContents(entries: BookOutlineEntry[], pages: OutlinePage[], limit: number, total: number) {
+  const titles = entries.map(entry => listTitle(entry.title));
+  const byName = new Map<string, Set<number>>();
+  titles.forEach((title, index) => { if (title) record(byName, title.name, index); });
+  function matches(text: string) {
+    const key = listTitle(text);
+    if (!key) return [];
+    return [...(byName.get(key.name) ?? [])].filter(index =>
+      !key.prefix || !titles[index]!.prefix || key.prefix === titles[index]!.prefix);
+  }
+  const candidates = new Map<number, PrintedLink[]>();
+  for (const { page, text } of pages) {
+    if (page < 1 || page > limit) continue;
+    const lines = text.split(/\r?\n/).map(normalize).filter(Boolean);
+    if (lines.length < 6 || lines.slice(0, 5).some(line => contentsTitle.test(line))) continue;
+    const rows = lines.flatMap(line => {
+      const suffix = /(?:\s+|[.·…]{2,}|\|)\s*(\d{1,4})$/.exec(line);
+      if (!suffix || !Number(suffix[1]) || Number(suffix[1]) > total) return [];
+      return [{ indices: matches(line.slice(0, suffix.index)), printed: Number(suffix[1]) }];
+    });
+    if (rows.length * 2 < lines.length) continue;
+    const links: PrintedLink[] = [];
+    let nextUnique = 0;
+    for (const [i, row] of rows.entries()) {
+      const last = links.at(-1);
+      if (last && row.printed < last.printed) continue;
+      nextUnique = Math.max(i + 1, nextUnique);
+      while (nextUnique < rows.length && rows[nextUnique].indices.length !== 1) nextUnique++;
+      const next = rows[nextUnique];
+      const indices = row.indices.filter(index => index > (last?.index ?? -1) && index < (next?.indices[0] ?? entries.length));
+      if (indices.length === 1) links.push({ index: indices[0], printed: row.printed });
+    }
+    if (links.length >= 6 && links.length * 3 >= lines.length && new Set(links.map(link => link.printed)).size >= 3) {
+      candidates.set(page, links);
+    }
+  }
+  // Require independent, ordered evidence on two consecutive sheets.
+  const confirmed = new Map<number, PrintedLink[]>();
+  for (const [page, links] of candidates) {
+    const next = candidates.get(page + 1);
+    const last = links.at(-1)!;
+    if (next && last.index < next[0].index && last.printed <= next[0].printed) {
+      confirmed.set(page, links);
+      confirmed.set(page + 1, next);
+    }
+  }
+  return { confirmed, matches };
+}
+
 // Both numbering sequences must run continuously. A closing note after the
 // last Part is independent, even if it follows the last volume immediately.
 function partGroups(entries: BookOutlineEntry[], headings: Heading[]) {
@@ -187,13 +249,25 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
   const contents: string[][] = [];
   let volumeHeading = false;
   const frontMatterLimit = Math.min(32, Math.max(4, Math.ceil(total / 4)));
+  const decorated = decoratedContentsPages(pages, total);
+  const unmarked = unmarkedContents(entries, pages, frontMatterLimit, total);
   let contentsThrough = 0;
   for (const { page, text } of pages) {
     if (!Number.isSafeInteger(page) || page < 1 || page > total) continue;
+    const rows = unmarked.confirmed.get(page);
+    if (rows) {
+      for (const row of rows) record(printed, row.index, row.printed);
+      excluded.add(page);
+      continue;
+    }
+    if (decorated.get(page) === null) {
+      excluded.add(page);
+      continue;
+    }
     sourcePages.add(page);
     const lines = text.split(/\r?\n/).map(normalize).filter(Boolean);
-    const markerAt = page <= frontMatterLimit ? lines.slice(0, 5).findIndex(line => contentsTitle.test(line)) : -1;
-    const marker = markerAt !== -1;
+    const markerAt = decorated.get(page) ?? (page <= frontMatterLimit ? lines.slice(0, 5).findIndex(line => contentsTitle.test(line)) : -1);
+    const marker = decorated.has(page) || markerAt !== -1;
     if (marker) contents.push(lines.slice(markerAt + 1).filter(line => !/^\d+$/.test(line)));
     if (marker || (page > 1 && page === contentsThrough + 1 && page <= frontMatterLimit)) {
       const links = printedLinks(lines, targets);
@@ -218,6 +292,10 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
         const text = lines.slice(start, end).join(' ');
         if (text.length > 170) break;
         const found = heading(text);
+        if (unmarked.confirmed.size && found.kind === 'other') {
+          const exact = unmarked.matches(text);
+          if (exact.length === 1) record(body, exact[0], page);
+        }
         const matching = [...(targets.numbered.get(headingKey(found)) ?? [])]
           .map(index => ({ index, score: similarity(targets.headings[index].title, found.title) }))
           .sort((a, b) => b.score - a.score);

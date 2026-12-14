@@ -6,13 +6,14 @@ import type { BookBotStore } from './types.js';
 const compact = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const HEADING_NUMBER = /^(?:chapter\s+)?(\d{1,3}(?:\.\d{1,3})*)(?:[.:]\s*|\s+|$)(.*)$/i;
 const CONTENTS_TITLE = /^(?:목\s*차|차\s*례|(?:table of )?contents)$/i;
+const DECORATED_TITLE = /^[^\p{L}]{0,5}(?:목\s*차|차\s*례|(?:table of )?contents)[^\p{L}]{0,5}$/iu;
 const CONTENTS_LEADER = /[.·…]{2,}\s*\d{1,5}$/u;
 const CHAPTER_HEADING = /^(?:chapter\s+(\d{1,3})\b|제?\s*(\d{1,3})\s*장(?=\s|[.:]|$))\s*[.:]?\s*(.*)$/i;
 const SECTION_HEADING = /^([1-9]\d{0,2}(?:\.\d{1,3})+)(?:[.\s]*_\s*|\.?\s+)(.+)$/;
 const VERSION_ONLY = /^v?\d+(?:\.\d+){2,}(?:[-+][\w.-]+)?(?:\s*(?:\([^)]{1,30}\)|latest|stable|current|beta|alpha))?$/i;
 const PRINTED_SUFFIX = /\s+(?:\|\s*)?(\d{1,5})$/;
 
-function printedRows(lines: string[], title: string): OutlineTextRow[] {
+function printedRows(lines: string[], title: string, keepHeadings = false): OutlineTextRow[] {
   const normalized: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i];
@@ -29,7 +30,16 @@ function printedRows(lines: string[], title: string): OutlineTextRow[] {
     }
     normalized.push(line);
   }
-  return parseOutlineText(normalized.join('\n'), title).filter(row => row.printed !== null);
+  const rows = parseOutlineText(normalized.join('\n'), title);
+  if (!keepHeadings) return rows.filter(row => row.printed !== null);
+  // Preserve an unpaginated heading only next to printed sections of the same chapter.
+  const roots = new Set(rows.filter(row => row.printed && row.index).map(row => row.index.split('.')[0]));
+  return rows.filter(row => {
+    if (row.printed !== null) return true;
+    const chapter = CHAPTER_HEADING.exec(row.title);
+    if (chapter && chapter[3]) return roots.has(chapter[1] ?? chapter[2]);
+    return SECTION_HEADING.test(row.title) && roots.has(row.index.split('.')[0]) && !VERSION_ONLY.test(row.title);
+  });
 }
 
 function sectionOverview(lines: string[]): boolean {
@@ -40,6 +50,36 @@ function sectionOverview(lines: string[]): boolean {
   return sections.length >= 3 && sections.length * 2 >= lines.length &&
     new Set(sections.map(number => number.slice(0, number.lastIndexOf('.')))).size === 1 &&
     lines.every(line => line.length <= 170);
+}
+
+// The first 32-page read contains the entire marker search window. Both the
+// extractor and the destination matcher must exclude the same contents pages.
+export function decoratedContentsPages(pages: { page: number; text: string }[], total: number) {
+  const limit = Math.min(32, Math.max(4, Math.ceil(total / 4)));
+  const candidates = new Map<number, { marker: number; decorated: boolean; dense: boolean }>();
+  // An isolated decorated list is neither a confirmed contents sheet nor a body destination.
+  const markers = new Map<number, number | null>();
+  for (const { page, text } of pages) {
+    if (page < 1 || page > limit) continue;
+    const lines = text.normalize('NFKC').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const marker = lines.slice(0, 5).findIndex(line => DECORATED_TITLE.test(line));
+    const rows = lines.slice(marker + 1);
+    const printed = rows.filter(line => CONTENTS_LEADER.test(line) ||
+      (SECTION_HEADING.test(line) && PRINTED_SUFFIX.test(line)) || /\|\s*\d{1,5}$/.test(line));
+    const decorated = marker >= 0 && !CONTENTS_TITLE.test(lines[marker]);
+    if (decorated && printed.length >= 2) markers.set(page, null);
+    if (sectionOverview(rows)) continue;
+    const chapters = rows.filter(line => CHAPTER_HEADING.test(line)).length;
+    const dense = printed.length >= 2 && (printed.length + chapters) * 2 >= rows.length;
+    if (!dense && !(marker >= 0 && printed.length && chapters >= 2)) continue;
+    candidates.set(page, { marker, decorated, dense });
+  }
+  for (const [page, row] of candidates) {
+    if (!row.decorated || !(candidates.get(page + 1)?.dense || candidates.get(page - 1)?.dense)) continue;
+    markers.set(page, row.marker);
+    for (let n = page + 1; candidates.get(n)?.dense; n++) markers.set(n, candidates.get(n)!.marker);
+  }
+  return markers;
 }
 
 function printedFooter(lines: string[], bookTitle: string): number | null {
@@ -54,7 +94,13 @@ function printedFooter(lines: string[], bookTitle: string): number | null {
 
 function mapPrintedContents(rows: OutlineTextRow[], pages: Map<number, { lines: string[]; footer: number | null }>) {
   const entries = outlineTextEntries(rows);
-  const titles = new Set(rows.map(row => compact(row.title)));
+  const titles = new Set<string>();
+  const repeated = new Set<string>();
+  for (const row of rows) {
+    const key = compact(row.title);
+    if (titles.has(key)) repeated.add(key);
+    titles.add(key);
+  }
   const headings = new Map<string, Set<number>>();
   const offsets = new Map<number, number[]>();
   for (const [page, { lines, footer }] of pages) {
@@ -87,10 +133,11 @@ function mapPrintedContents(rows: OutlineTextRow[], pages: Map<number, { lines: 
       return [page];
     }) : [];
     const confirmed = inferred.filter(page => direct.includes(page));
-    const choices = confirmed.length ? confirmed : direct.length ? direct : inferred;
+    // A lone surviving "Summary" heading may belong to a later chapter.
+    const choices = confirmed.length ? confirmed : direct.length && !repeated.has(compact(row.title)) ? direct : inferred;
     if (choices.length === 1) {
       entries[i].page = previous = choices[0];
-      matched++;
+      if (row.printed !== null) matched++;
     }
   }
   return { entries, matched };
@@ -109,15 +156,17 @@ export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string,
   let scanned = 0;
   for (let first = 1; first <= total; first += 32) {
     const pages = await store.pages(book, [{ first, last: Math.min(total, first + 31) }]);
+    const decorated = decoratedContentsPages(pages, total);
     for (const { page, text } of pages) {
       scanned++;
+      if (decorated.get(page) === null) continue;
       const lines = text.normalize('NFKC').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-      const marker = page <= frontMatterLimit ? lines.slice(0, 5).findIndex(line => CONTENTS_TITLE.test(line)) : -1;
+      const marker = decorated.get(page) ?? (page <= frontMatterLimit ? lines.slice(0, 5).findIndex(line => CONTENTS_TITLE.test(line)) : -1);
       const continuation = contentsPage === page - 1 && contentsPage > 0;
       const leaders = lines.filter(line => CONTENTS_LEADER.test(line)).length;
-      if (marker !== -1 || continuation || leaders >= 3) {
-        const printed = printedRows(lines.slice(marker + 1), title);
-        if (marker !== -1 || (continuation && printed.length >= 2 && printed.length * 2 >= lines.length)) {
+      if (decorated.has(page) || marker !== -1 || continuation || leaders >= 3) {
+        const printed = printedRows(lines.slice(marker + 1), title, decorated.has(page));
+        if (decorated.has(page) || marker !== -1 || (continuation && printed.length >= 2 && printed.length * 2 >= lines.length)) {
           contents.push(...printed);
           contentsPage = page;
           continue;
@@ -148,9 +197,11 @@ export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string,
   }
   if (contents.length >= 2) {
     const rows = parseOutlineText(contents.slice(0, BOOK_OUTLINE_MAX_ENTRIES)
-      .map(row => `${row.title} ... ${row.printed}`).join('\n'), title);
+      .map(row => row.printed === null ? row.title : `${row.title} ... ${row.printed}`).join('\n'), title);
     const matched = mapPrintedContents(rows, pagesByNumber);
-    if (matched.matched >= Math.max(2, rows.length / 2)) return { entries: matched.entries, scanned, source: 'printed_contents' as const };
+    if (matched.matched >= Math.max(2, rows.filter(row => row.printed !== null).length / 2)) {
+      return { entries: matched.entries, scanned, source: 'printed_contents' as const };
+    }
   }
   return { entries: body, scanned, source: 'body_headings' as const };
 }
