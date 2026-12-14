@@ -17,7 +17,7 @@ function normalize(text: string) {
 }
 
 function heading(text: string, combined = false): Heading {
-  const line = normalize(text);
+  const line = normalize(text).replace(/^(\d{1,3}(?:\.\d{1,3})+)(?=\p{L})/u, '$1 ');
   const part = /^p\s*a\s*r\s*t\s*(\d{1,3})(?!\.\d)(?=[\s.:]|$)/i.exec(line);
   if (part) return { kind: 'part', id: String(Number(part[1])), title: compact(line.slice(part[0].length)) };
   const section = sectionNumber.exec(line);
@@ -91,6 +91,25 @@ function printedLinks(lines: string[], targets: Targets): PrintedLink[] {
     if (first && (!second || first[1] - second[1] >= 0.08)) links.push({ index: first[0], printed });
   }
   return links;
+}
+
+// Printed contents often include a level below the PDF bookmarks. Those rows
+// establish continuity only. They must never supply a page for their parent.
+function detailedContents(lines: string[], targets: Targets, total: number) {
+  let nested = 0;
+  const numbers: number[] = [];
+  for (const line of lines) {
+    const suffix = printedSuffix.exec(line);
+    if (!suffix || !Number(suffix[1]) || Number(suffix[1]) > total) continue;
+    const row = heading(line.slice(0, suffix.index));
+    if (row.kind !== 'section' || !/\p{L}/u.test(row.title)) continue;
+    const parent = row.id.slice(0, row.id.lastIndexOf('.'));
+    if (parent.includes('.') && targets.numbered.has('section:' + parent)) nested++;
+    else if (!targets.numbered.has(headingKey(row))) continue;
+    numbers.push(Number(suffix[1]));
+  }
+  return nested >= 2 && numbers.length >= 5 && numbers.length * 2 >= lines.length &&
+    new Set(numbers).size >= 3 && numbers.every((n, i) => !i || n >= numbers[i - 1]);
 }
 
 function chapterOverview(lines: string[], targets: Targets): string | undefined {
@@ -254,6 +273,10 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
   }
   const printed = new Map<number, Set<number>>();
   const body = new Map<number, Set<number>>();
+  const chapterTitles = new Map<string, Set<number>>();
+  for (const [i, target] of targets.headings.entries()) {
+    if (target.kind === 'chapter' && target.title.length >= 4) record(chapterTitles, target.title, i);
+  }
   const overviews = new Map<number, Set<number>>();
   const excluded = new Set<number>();
   const sourcePages = new Set<number>();
@@ -268,6 +291,7 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
     const rows = unmarked.confirmed.get(page);
     if (rows) {
       for (const row of rows) record(printed, row.index, row.printed);
+      if (contentsThrough && page === contentsThrough + 1) contentsThrough = page;
       excluded.add(page);
       continue;
     }
@@ -283,7 +307,7 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
     if (marker || (page > 1 && page === contentsThrough + 1 && page <= frontMatterLimit)) {
       const links = printedLinks(lines, targets);
       const count = new Set(links.map(link => link.index)).size;
-      if (marker || (count >= 3 && count * 2 >= lines.length)) {
+      if (marker || (count >= 3 && count * 2 >= lines.length) || detailedContents(lines, targets, total)) {
         for (const link of links) record(printed, link.index, link.printed);
         excluded.add(page);
         contentsThrough = page;
@@ -299,6 +323,14 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
     }
     for (let start = 0; start < Math.min(5, lines.length); start++) {
       if (volumeTitle.test(lines[start])) volumeHeading = true;
+      // A separate CHAPTER label can have a damaged numeral. Accept only the
+      // complete, unique title on the next line(s), never a guessed numeral.
+      if (/^chapter\s*[()\[\]OUil| ]{0,4}$/i.test(lines[start])) {
+        for (let length = 1; length <= 2; length++) {
+          const index = single(chapterTitles.get(compact(lines.slice(start + 1, start + 1 + length).join(''))));
+          if (index !== undefined) record(body, index, page);
+        }
+      }
       for (let end = start + 1; end <= Math.min(start + 3, lines.length); end++) {
         const text = lines.slice(start, end).join(' ');
         if (text.length > 170) break;
@@ -307,7 +339,9 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
           const exact = unmarked.matches(text);
           if (exact.length === 1) record(body, exact[0], page);
         }
+        const folio = start === 0 || end === lines.length ? printedSuffix.exec(lines[end - 1])?.[1] : undefined;
         const matching = [...(targets.numbered.get(headingKey(found)) ?? [])]
+          .filter(index => !folio || found.title !== targets.headings[index].title + folio)
           .map(index => ({ index, score: similarity(targets.headings[index].title, found.title) }))
           .sort((a, b) => b.score - a.score);
         const [first, second] = matching;
@@ -326,6 +360,38 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
 
   const fixed = entries.map((entry, index) => entry.page !== null &&
     (!excluded.has(entry.page) || overviews.get(index)?.has(entry.page)) ? entry.page : null);
+  // A reference list can repeat an exact chapter heading hundreds of pages
+  // later. Bound it independently of the saved links before walking in order.
+  const displaced = new Set<number>();
+  if (offset !== undefined) {
+    for (const [index, chapter] of targets.headings.entries()) {
+      if (chapter.kind !== 'chapter') continue;
+      let limit: number | undefined;
+      for (let i = index + 1; i < entries.length; i++) {
+        const child = targets.headings[i];
+        if (child.kind === 'chapter' || child.kind === 'part') break;
+        if (child.kind !== 'section' || !child.id.startsWith(chapter.id + '.')) continue;
+        const number = single(printed.get(i));
+        if (number === undefined) continue;
+        const page = number + offset;
+        if (!sourcePages.has(page) || excluded.has(page) || single(body.get(i)) !== page) continue;
+        // A conflicting saved section can belong to another edition or a
+        // repeated chapter. Do not move its parent on this evidence.
+        if (fixed[i] !== null && fixed[i] !== page) {
+          limit = undefined;
+          break;
+        }
+        limit = Math.min(limit ?? total, page);
+      }
+      if (limit === undefined) continue;
+      const hits = body.get(index);
+      if (hits) for (const page of hits) if (page > limit) hits.delete(page);
+      if ((fixed[index] ?? 0) > limit) {
+        fixed[index] = null;
+        displaced.add(index);
+      }
+    }
+  }
   let next = total;
   const upper = fixed.map(() => next);
   for (let i = fixed.length - 1; i >= 0; i--) {
@@ -343,8 +409,9 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
     const number = single(printed.get(index));
     const inferred = offset !== undefined && number !== undefined ? number + offset : undefined;
     const printedPage = inferred !== undefined && sourcePages.has(inferred) && !excluded.has(inferred) ? inferred : undefined;
-    // Never retain a destination now proven to be the printed list itself.
-    const unresolved = entry.page !== null && unmarked.confirmed.has(entry.page) ? { ...entry, page: null } : entry;
+    // Clear only proven false links when no replacement is safe.
+    const unresolved = entry.page !== null && (unmarked.confirmed.has(entry.page) || displaced.has(index))
+      ? { ...entry, page: null } : entry;
     if (direct !== undefined && printedPage !== undefined && direct !== printedPage) return unresolved;
     const candidate = direct ?? printedPage;
     if (candidate === undefined || candidate < previous || candidate > upper[index]) return unresolved;

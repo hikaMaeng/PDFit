@@ -12,6 +12,15 @@ const CHAPTER_HEADING = /^(?:chapter\s+(\d{1,3})\b|제?\s*(\d{1,3})\s*장(?=\s|[
 const SECTION_HEADING = /^([1-9]\d{0,2}(?:\.\d{1,3})+)(?:[.\s]*_\s*|\.?\s+)(.+)$/;
 const VERSION_ONLY = /^v?\d+(?:\.\d+){2,}(?:[-+][\w.-]+)?(?:\s*(?:\([^)]{1,30}\)|latest|stable|current|beta|alpha))?$/i;
 const PRINTED_SUFFIX = /\s+(?:\|\s*)?(\d{1,5})$/;
+const CHAPTER_INTRO = /^(?:이번 장에서 다루는 내용|이 장에서 다루는 내용|in this chapter|what this chapter covers)[:：]?$/i;
+const REFERENCE_HEADING = /^(?:\d{1,5}\s*)?(?:참고\s*문헌|references|bibliography|works cited)[:：]?$/i;
+const REFERENCE_ENTRY = /^\[\s*\d+\s*\]/u;
+const EPILOGUE_HEADING = /^(?:에필로그|epilogue)(?:\s|[:：]|$)/i;
+const APPENDIX_HEADING = /^(?:부록|appendix)(?:\s|[:：]|$)/i;
+
+type BodyPage = { page: number; lines: string[]; overview: boolean; opener?: string; resumedRoot?: number };
+type NumberedBodySection = { page: number; number: number[]; title: string };
+type BackMatterHeading = { page: number; title: string; kind: 'epilogue' | 'appendix' | 'references' };
 
 function printedRows(lines: string[], title: string, keepHeadings = false): OutlineTextRow[] {
   const normalized: string[] = [];
@@ -82,14 +91,17 @@ export function decoratedContentsPages(pages: { page: number; text: string }[], 
   return markers;
 }
 
+function printedTitleNumber(line: string, bookTitle: string): number | null {
+  const titled = /^(\d{1,5})\s*(?:\|\s*)?(.+)$/.exec(line);
+  const label = compact(titled?.[2] ?? '');
+  return titled && label.length >= 6 && bookTitle.startsWith(label) ? Number(titled[1]) : null;
+}
+
 function printedFooter(lines: string[], bookTitle: string): number | null {
   const last = lines.at(-1) ?? '';
   const footer = /^(\d{1,5})$/.exec(last)?.[1]
     ?? /^(?:part|chapter)\s*\d+.*\s(\d{1,5})$/i.exec(last)?.[1];
-  if (footer) return Number(footer);
-  const titled = /^(\d{1,5})\s*(?:\|\s*)?(.+)$/.exec(last);
-  const label = compact(titled?.[2] ?? '');
-  return titled && label.length >= 6 && bookTitle.startsWith(label) ? Number(titled[1]) : null;
+  return footer ? Number(footer) : printedTitleNumber(last, bookTitle);
 }
 
 function mapPrintedContents(rows: OutlineTextRow[], pages: Map<number, { lines: string[]; footer: number | null }>) {
@@ -143,16 +155,178 @@ function mapPrintedContents(rows: OutlineTextRow[], pages: Map<number, { lines: 
   return { entries, matched };
 }
 
-// See docs/book-bot.md#editing-from-chat.
-export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string, total: number, store: BookBotStore) {
+function bodyTitle(line: string | undefined): line is string {
+  return Boolean(line && line.length <= 170 && /\p{L}/u.test(line) && !/^\s*[•·]/u.test(line) &&
+    !/[.。]$/.test(line) && !CHAPTER_HEADING.test(line) && !SECTION_HEADING.test(line) &&
+    !REFERENCE_ENTRY.test(line) && !CONTENTS_TITLE.test(line) && !CHAPTER_INTRO.test(line));
+}
+
+function chapterOpener(lines: string[]): string | undefined {
+  const marker = lines.slice(0, 8).findIndex(line => CHAPTER_INTRO.test(line.replace(/\s+/g, ' ')));
+  if (marker < 1) return;
+  const heading = lines[marker - 1];
+  const title = CHAPTER_HEADING.exec(heading)?.[3] || heading;
+  if (bodyTitle(title)) return title;
+}
+
+function ordinaryChapter(lines: string[]) {
+  for (const [index, line] of lines.slice(0, 4).entries()) {
+    const heading = CHAPTER_HEADING.exec(line);
+    if (!heading) continue;
+    const root = Number(heading[1] ?? heading[2]);
+    const title = heading[3] || lines[index + 1];
+    if (root > 0 && bodyTitle(title) && !CONTENTS_LEADER.test(title)) {
+      return { root, title, after: index + (heading[3] ? 1 : 2) };
+    }
+  }
+}
+
+function bodySection(line: string) {
+  const section = SECTION_HEADING.exec(line);
+  if (section && bodyTitle(section[2]) && !CONTENTS_LEADER.test(line) && !VERSION_ONLY.test(line)) return section;
+}
+
+function backMatterHeading(page: number, lines: string[], hasCitations: boolean, referenceStart: boolean): BackMatterHeading | undefined {
+  for (const title of lines.slice(0, 5)) {
+    if (referenceStart && REFERENCE_HEADING.test(title) && !/^\d/.test(title)) return { page, title, kind: 'references' };
+    if (hasCitations || !bodyTitle(title)) continue;
+    if (EPILOGUE_HEADING.test(title)) return { page, title, kind: 'epilogue' };
+    if (APPENDIX_HEADING.test(title)) return { page, title, kind: 'appendix' };
+  }
+}
+
+function compareNumber(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+}
+
+// Keep the longest run in document order so one broken numeral cannot hide later headings.
+function orderedSections(candidates: NumberedBodySection[]): NumberedBodySection[] {
+  const ends: number[] = [];
+  const predecessors: number[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const { number } = candidates[i];
+    let first = 0;
+    let last = ends.length;
+    while (first < last) {
+      const middle = (first + last) >>> 1;
+      if (compareNumber(candidates[ends[middle]].number, number) < 0) first = middle + 1;
+      else last = middle;
+    }
+    if (first < ends.length && compareNumber(candidates[ends[first]].number, number) === 0) continue;
+    predecessors[i] = first > 0 ? ends[first - 1] : -1;
+    ends[first] = i;
+  }
+  const result: NumberedBodySection[] = [];
+  for (let i = ends.at(-1) ?? -1; i >= 0; i = predecessors[i]) result.push(candidates[i]);
+  return result.reverse();
+}
+
+function chapterOutline(pages: BodyPage[], backMatter: BackMatterHeading[]): BookOutlineEntry[] | null {
+  const starts = pages.flatMap((page, i) => page.opener ? [i] : []);
+  if (starts.filter(i => pages[i].resumedRoot === undefined).length < 2) return null;
+  const body: BookOutlineEntry[] = [];
+  let previousRoot = 0;
+  for (const [index, first] of starts.entries()) {
+    const start = pages[first];
+    const last = starts[index + 1] ?? pages.length;
+    const tailStart = index === starts.length - 1
+      ? backMatter.find(heading => heading.page > start.page && heading.kind !== 'references')?.page
+      : undefined;
+    const roots = new Map<number, NumberedBodySection[]>();
+    for (let i = first; i < last; i++) {
+      const { page, lines, overview, opener, resumedRoot } = pages[i];
+      if ((tailStart !== undefined && page >= tailStart) || lines.slice(0, 3).some(line => APPENDIX_HEADING.test(line))) break;
+      if (overview || (opener && resumedRoot === undefined)) continue;
+      for (const line of lines) {
+        const section = bodySection(line);
+        if (!section) continue;
+        const number = section[1].split('.').map(Number);
+        const headings = roots.get(number[0]) ?? [];
+        headings.push({ page, number, title: line });
+        roots.set(number[0], headings);
+      }
+    }
+    const corroborated = start.resumedRoot === undefined ? [...roots].flatMap(([root, headings]) => {
+      const sections = orderedSections(headings);
+      const firstSection = sections.find(({ number }) => number.length === 2 && number[1] === 1);
+      return firstSection && sections.some(({ number, page }) => number.length === 2 && number[1] > 1 && page > firstSection.page)
+        ? [{ root, sections }] : [];
+    }) : [{ root: start.resumedRoot, sections: orderedSections(roots.get(start.resumedRoot) ?? []) }];
+    if (corroborated.length !== 1 || corroborated[0].root <= previousRoot) return null;
+    const { root, sections } = corroborated[0];
+    previousRoot = root;
+    body.push({ key: String(body.length), title: `${root}장 ${start.opener}`, depth: 0, page: start.page });
+    for (const { page, number, title } of sections) {
+      if (body.length >= BOOK_OUTLINE_MAX_ENTRIES) return body;
+      const depth = Math.min(31, number.length - 1, body[body.length - 1].depth + 1);
+      body.push({ key: String(body.length), title, depth, page });
+    }
+    if (body.length >= BOOK_OUTLINE_MAX_ENTRIES) return body;
+  }
+  const after = body.at(-1)?.page ?? 0;
+  const added = new Set<BackMatterHeading['kind']>();
+  for (const { page, title, kind } of backMatter) {
+    if (page <= after || added.has(kind) || body.length >= BOOK_OUTLINE_MAX_ENTRIES) continue;
+    added.add(kind);
+    body.push({ key: String(body.length), title, depth: 0, page });
+  }
+  return body;
+}
+
+function legacyBodyOutline(pages: BodyPage[], title: string): BookOutlineEntry[] {
+  // Only strip a glued printed page prefix at the margin when the offset is known.
+  const offsets = new Map<number, number>();
+  for (const { page, lines } of pages) {
+    const numbers = new Set([printedTitleNumber(lines[0] ?? '', title), printedTitleNumber(lines.at(-1) ?? '', title)]);
+    for (const number of numbers) if (number !== null) {
+      const offset = number - page;
+      offsets.set(offset, (offsets.get(offset) ?? 0) + 1);
+    }
+  }
   const body: BookOutlineEntry[] = [];
   const seen = new Set<string>();
+  let chapter: string | undefined;
+  for (const { page, lines, overview } of pages) {
+    if (overview) continue;
+    for (const [index, line] of lines.entries()) {
+      const heading = CHAPTER_HEADING.exec(line);
+      const section = SECTION_HEADING.exec(line);
+      if (!heading && !section || CONTENTS_LEADER.test(line) || VERSION_ONLY.test(line)) continue;
+      const glued = /^([1-9]\d{2,})장/u.exec(line)?.[1];
+      if (glued && (index === 0 || index === lines.length - 1) && [1, 2].some(length =>
+        (offsets.get(Number(glued.slice(0, -length)) - page) ?? 0) >= 2)) continue;
+      const number = heading ? heading[1] ?? heading[2] : section![1];
+      const headingTitle = heading ? heading[3] || lines[index + 1] : section![2];
+      if (!bodyTitle(headingTitle)) continue;
+      const [root, ...levels] = number.split('.');
+      if (!heading && chapter !== undefined && root !== chapter) continue;
+      if (heading) chapter = root;
+      const display = heading && !heading[3] ? `${line} ${headingTitle}` : line;
+      const signature = `${number}:${compact(headingTitle)}`;
+      if (seen.has(signature)) continue;
+      seen.add(signature);
+      const depth = Math.min(31, Math.max(0, levels.length - (chapter === undefined ? 1 : 0)));
+      body.push({ key: String(body.length), title: display, depth: Math.min(depth, (body.at(-1)?.depth ?? -1) + 1), page });
+      if (body.length >= BOOK_OUTLINE_MAX_ENTRIES) return body;
+    }
+  }
+  return body;
+}
+
+// See docs/book-bot.md#editing-from-chat.
+export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string, total: number, store: BookBotStore) {
+  const bodyPages: BodyPage[] = [];
+  const backMatter: BackMatterHeading[] = [];
   const frontMatterLimit = Math.min(32, Math.max(4, Math.ceil(total / 4)));
   const contents: OutlineTextRow[] = [];
   const pagesByNumber = new Map<number, { lines: string[]; footer: number | null }>();
   const titleKey = compact(title);
   let contentsPage = 0;
-  let chapter: string | undefined;
+  let references = false;
+  let pendingChapter: { root: number; heading: BodyPage } | undefined;
   let scanned = 0;
   for (let first = 1; first <= total; first += 32) {
     const pages = await store.pages(book, [{ first, last: Math.min(total, first + 31) }]);
@@ -173,26 +347,41 @@ export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string,
         }
         if (leaders >= 3) continue;
       }
-      if (sectionOverview(lines)) continue;
-      pagesByNumber.set(page, { lines, footer: printedFooter(lines, titleKey) });
-      for (const [index, line] of lines.entries()) {
-        const heading = CHAPTER_HEADING.exec(line);
-        const section = SECTION_HEADING.exec(line);
-        if (!heading && !section || CONTENTS_LEADER.test(line) || VERSION_ONLY.test(line)) continue;
-        const number = heading ? heading[1] ?? heading[2] : section![1];
-        const headingTitle = heading ? heading[3] || lines[index + 1] : section![2];
-        if (!headingTitle || headingTitle.length > 170 || !/\p{L}/u.test(headingTitle) || /[.。]$/.test(headingTitle) ||
-          CHAPTER_HEADING.test(headingTitle) || SECTION_HEADING.test(headingTitle)) continue;
-        const [root, ...levels] = number.split('.');
-        if (!heading && chapter !== undefined && root !== chapter) continue;
-        if (heading) chapter = root;
-        const display = heading && !heading[3] ? `${line} ${headingTitle}` : line;
-        const signature = `${number}:${compact(headingTitle)}`;
-        if (seen.has(signature) || body.length >= BOOK_OUTLINE_MAX_ENTRIES) continue;
-        seen.add(signature);
-        const depth = Math.min(31, Math.max(0, levels.length - (chapter === undefined ? 1 : 0)));
-        body.push({ key: String(body.length), title: display, depth: Math.min(depth, (body.at(-1)?.depth ?? -1) + 1), page });
+      const overview = sectionOverview(lines);
+      if (!overview) pagesByNumber.set(page, { lines, footer: printedFooter(lines, titleKey) });
+      const opener = chapterOpener(lines);
+      const hasCitations = lines.some(line => REFERENCE_ENTRY.test(line) || REFERENCE_ENTRY.test(CHAPTER_HEADING.exec(line)?.[3] ?? ''));
+      const referenceStart = hasCitations && lines.slice(0, 5).some(line => REFERENCE_HEADING.test(line));
+      const boundary = backMatterHeading(page, lines, hasCitations, referenceStart);
+      if (boundary) backMatter.push(boundary);
+      const bodyPage: BodyPage = { page, lines, overview, opener };
+      if (referenceStart || (references && hasCitations)) {
+        references = true;
+        pendingChapter = undefined;
+      } else if (opener) {
+        references = false;
+        pendingChapter = undefined;
+      } else if (references) {
+        // Bibliographies repeat chapter numbers. Require a section with the same
+        // number or body prose on the opening page before resuming.
+        const chapter = !overview ? ordinaryChapter(lines) : undefined;
+        if (chapter && chapter.root !== pendingChapter?.root) {
+          bodyPage.opener = chapter.title;
+          bodyPage.resumedRoot = chapter.root;
+          pendingChapter = { root: chapter.root, heading: bodyPage };
+        }
+        const matchingSection = pendingChapter && !overview && lines.some(line =>
+          Number(bodySection(line)?.[1].split('.')[0]) === pendingChapter?.root);
+        const openingProse = chapter && chapter.root === pendingChapter?.root &&
+          lines.slice(chapter.after).filter(line => line.length >= 35 &&
+            /\p{L}/u.test(line) && /[.!?。]$/u.test(line) && !CHAPTER_HEADING.test(line) && !SECTION_HEADING.test(line)).length >= 2;
+        if (pendingChapter && (matchingSection || openingProse)) {
+          if (pendingChapter.heading !== bodyPage) bodyPages.push(pendingChapter.heading);
+          references = false;
+          pendingChapter = undefined;
+        }
       }
+      if (!references) bodyPages.push(bodyPage);
     }
   }
   if (contents.length >= 2) {
@@ -203,7 +392,7 @@ export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string,
       return { entries: matched.entries, scanned, source: 'printed_contents' as const };
     }
   }
-  return { entries: body, scanned, source: 'body_headings' as const };
+  return { entries: chapterOutline(bodyPages, backMatter) ?? legacyBodyOutline(bodyPages, titleKey), scanned, source: 'body_headings' as const };
 }
 
 export async function numberOutlineTitlesFromOcr(book: BookBotBook, outline: BookOutlineEntry[], total: number, store: BookBotStore,

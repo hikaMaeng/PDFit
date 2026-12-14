@@ -111,6 +111,56 @@ test('consecutive version lists and repeated numerical table labels are not unla
   }
 });
 
+const chapterTitles = [
+  'CHAPTER 0 모델이 만들어지기까지', '0.1 구성 요소', '0.2 LLM의 사전 학습', '0.3 LLM의 사후 학습',
+  'CHAPTER 1 토크나이저 (기본편)', '1.1 문자 토큰화', '1.2 바이트 토큰화',
+  '1.3 BPE 학습 알고리즘', '1.4 인코딩과 디코딩',
+];
+const chapters = chapterTitles.map((title, index) => ({ key:String(index), title,
+  depth:title.startsWith('CHAPTER') ? 0 : 1, page:index === 0 ? 389 : null }));
+const chapterPages = [
+  { page:15, text:['CONTENTS', 'CHAPTER O모델이 만들어지기까지', '0.1 구성요소… 27',
+    '0.2 LLM의사전학습 32', '0.3 LLM의 사후 학습 36', 'CHAPTER1 토크나이저(기본편)',
+    '1.1 문자 토큰화 49', '1.1.1 문자 처리 50', '1.2 바이트 토큰화 52'].join('\n') },
+  { page:16, text:['1.3 BPE 학습 알고리즘 55', '1.3.1 동작 메커니즘 55', '1.3.2 BPE 58',
+    '1.3.3 동작 확인 62', '1.4 인코딩과 디코딩 63'].join('\n') },
+  { page:28, text:'CHAPTER (U\n모델이만들어지기까지' },
+  { page:33, text:'0.2LLM의 사전 학습' }, { page:37, text:'0.3 LLM의 사후 학습' },
+  { page:38, text:'본문 설명\n0.3 LLM의 사후 학습 37' },
+  { page:50, text:'CHAPTER\n토크나이저 (기본편)' }, { page:53, text:'1.2 바이트 토큰화' },
+  { page:56, text:'본문 설명' }, { page:64, text:'본문 설명' },
+  { page:389, text:'0장 모델이 만들어지기까지\n[Example et al., 2024]' },
+];
+
+test('detailed contents and three distinct anchors reject a late bibliography heading, including a stored link', () => {
+  for (const first of [null,389]) {
+    const original = chapters.map((entry, i) => i ? entry : { ...entry, page:first });
+    const linked = linkBatchOutline(original, chapterPages, 402);
+    assert.deepEqual(linked.map(row => row.page), [28,28,33,37,50,50,53,56,64]);
+    assert.deepEqual(metadataOnly(linked), metadataOnly(original));
+    assert.equal(original[0].page, first);
+  }
+});
+
+test('chapter correction requires local evidence, preserves good links and never copies a child destination', () => {
+  const sparse = chapterPages.filter(row => row.page !== 53);
+  assert.equal(linkBatchOutline(chapters, sparse, 402)[0].page, 389);
+  const unrelated = chapterPages.map(row => row.page === 33 || row.page === 37 ? { ...row, text:'본문 설명' } :
+    row.page === 56 ? { ...row, text:'1.3 BPE 학습 알고리즘' } :
+    row.page === 64 ? { ...row, text:'1.4 인코딩과 디코딩' } : row);
+  assert.equal(linkBatchOutline(chapters, unrelated, 402)[0].page, 389);
+  const conflicting = chapters.map((entry, i) => i === 3 ? { ...entry, page:391 } : entry);
+  const protectedLinks = linkBatchOutline(conflicting, chapterPages, 402);
+  assert.equal(protectedLinks[0].page, 389);
+  assert.equal(protectedLinks[3].page, 391);
+  const damaged = chapterPages.map(row => row.page === 28 ? { ...row, text:'CHAPTER (U\n다른 제목' } : row);
+  const mixed = chapters.map((entry, i) => i === 4 ? { ...entry, page:49 } : entry);
+  const linked = linkBatchOutline(mixed, damaged, 402);
+  assert.equal(linked[0].page, null);
+  assert.equal(linked[1].page, 28);
+  assert.equal(linked[4].page, 49);
+});
+
 const starts = [5, 12, 21, 48, 67, 93, 124, 146, 170, 205, 223, 242, 274, 313, 349, 377, 400];
 function flatParts() {
   const entries = [];
