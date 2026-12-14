@@ -4,7 +4,7 @@ import {
 import { RSC } from './resource.js';
 
 export type RetrySectionCommand = {
-  action: 'retrySection'; id: string; bookIndex: number; key: string; jobId: string; finishedAt: number;
+  action: 'retrySection'; id: string; bookIndex: number; key: string; jobId: string; finishedAt: number; refreshSource?: true;
 };
 
 const activeStages = new Set<string>([...COMIC_LLM_STAGES, ...COMIC_PRODUCTION_STAGES, 'lettering', 'script', 'images']);
@@ -16,7 +16,7 @@ const sectionLabels: Record<StudyBatchSection['state'], RSC> = {
 };
 
 export function sectionStatusKey(status: StudyBatch['status'], section: StudyBatchSection): RSC {
-  if (section.retry && (section.state === 'pending' || section.state === 'waiting')) {
+  if ((section.retry || section.refreshSource) && (section.state === 'pending' || section.state === 'waiting')) {
     return RSC.LIBRARY_STUDY_BATCH_RETRY_SCHEDULED_STATUS;
   }
   if (status === 'running' && section.state === 'waiting' && section.jobId && activeStages.has(section.detail ?? '')) {
@@ -26,9 +26,13 @@ export function sectionStatusKey(status: StudyBatch['status'], section: StudyBat
 }
 
 export function sectionRetryCommand(batch: Pick<StudyBatch, 'id' | 'status'>, bookIndex: number,
-  section: StudyBatchSection): RetrySectionCommand | undefined {
+  section: StudyBatchSection, mode?: 'refreshSource'): RetrySectionCommand | undefined {
   const { key, jobId, finishedAt, detail, state } = section;
-  if (batch.status !== 'running' || state !== 'failed' || !jobId || !finishedAt ||
-    !detail?.match(/:(timeout|transport|modelLoading|reviewRejected)$/)) return undefined;
-  return { action: 'retrySection', id: batch.id, bookIndex, key, jobId, finishedAt };
+  if (batch.status !== 'running' || state !== 'failed' || !jobId || !finishedAt) return undefined;
+  const refreshSource = mode === 'refreshSource';
+  const eligible = refreshSource
+    ? detail === 'scenario:script' && Number.isSafeInteger(finishedAt) && finishedAt > 0
+    : detail?.match(/:(timeout|transport|modelLoading|reviewRejected)$/);
+  if (!eligible) return undefined;
+  return { action: 'retrySection', id: batch.id, bookIndex, key, jobId, finishedAt, ...(refreshSource && { refreshSource }) };
 }

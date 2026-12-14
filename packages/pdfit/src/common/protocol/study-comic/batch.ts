@@ -31,6 +31,7 @@ export interface StudyBatchSection {
   startedAt?: number;
   finishedAt?: number;
   retry?: boolean;
+  refreshSource?: boolean;
   checkAfter?: number;
   connectionFailures?: number;
 }

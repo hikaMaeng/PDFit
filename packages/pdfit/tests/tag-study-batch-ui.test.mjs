@@ -43,8 +43,39 @@ test('retry is unavailable outside a running queue or for an ineligible or incom
   }
 });
 
+test('a failed scenario can be requeued explicitly using corrected source text', () => {
+  const scenarioFailure = { ...failed, detail: 'scenario:script' };
+
+  assert.deepEqual(sectionRetryCommand(batch, 0, scenarioFailure, 'refreshSource'), {
+    action: 'retrySection', id: 'batch-1', bookIndex: 0, key: '7.3',
+    jobId: 'job-42', finishedAt: 100, refreshSource: true,
+  });
+  assert.equal(sectionRetryCommand(batch, 0, scenarioFailure), undefined);
+  assert.equal(sectionRetryCommand(batch, 0, failed, 'refreshSource'), undefined);
+  assert.equal(Object.hasOwn(sectionRetryCommand(batch, 0, failed), 'refreshSource'), false);
+});
+
+test('corrected-source reservations require the exact failure and a current runnable queue', () => {
+  const scenarioFailure = { ...failed, detail: 'scenario:script' };
+  for (const patch of [
+    { detail: 'scenario:script:timeout' }, { detail: 'storyboard:script' }, { detail: 'scenario:Script' },
+    { state: 'done' }, { state: 'pending' }, { state: 'waiting' }, { jobId: undefined },
+    { finishedAt: 0 }, { finishedAt: -10 }, { finishedAt: 1.2 }, { finishedAt: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    assert.equal(sectionRetryCommand(batch, 0, { ...scenarioFailure, ...patch }, 'refreshSource'), undefined);
+  }
+  for (const status of ['paused', 'attention', 'done']) {
+    assert.equal(sectionRetryCommand({ ...batch, status }, 0, scenarioFailure, 'refreshSource'), undefined);
+  }
+  for (const state of ['pending', 'waiting']) {
+    assert.equal(sectionStatusKey('running', { ...scenarioFailure, state, refreshSource: true }),
+      RSC.LIBRARY_STUDY_BATCH_RETRY_SCHEDULED_STATUS);
+  }
+});
+
 test('all twelve locales can show the new statuses, retry label and collapsed failure count', () => {
   for (const key of [RSC.LIBRARY_STUDY_BATCH_IN_PROGRESS_STATUS, RSC.LIBRARY_STUDY_BATCH_RETRY_SCHEDULED_STATUS,
+    RSC.LIBRARY_STUDY_BATCH_RETRY_CORRECTED_SOURCE_BUTTON, RSC.LIBRARY_STUDY_BATCH_RETRY_CORRECTED_SOURCE_MESSAGE,
     RSC.LIBRARY_STUDY_BATCH_RETRY_SECTION_BUTTON, RSC.LIBRARY_STUDY_BATCH_FAILED_SECTIONS_STATUS]) {
     const messages = studyBatchMessages[key];
     assert.equal(messages.length, 12);

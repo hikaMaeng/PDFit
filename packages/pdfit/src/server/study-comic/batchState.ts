@@ -153,9 +153,13 @@ export function retryBatchSection(batch: StudyBatch, input: Record<string, unkno
   const book = batch.books[bookIndex];
   if (!book || (book.stage !== 'comic' && (book.stage !== 'failed' || book.failedStage))) throw new BatchConflict();
   const section = book.sections?.find(item => item.key === key);
+  if (input.refreshSource !== undefined && input.refreshSource !== true) throw new BatchConflict();
+  const refresh = input.refreshSource === true;
   if (!section || section.state !== 'failed' || section.jobId !== jobId || section.finishedAt !== finishedAt ||
-    !section.detail || protectedFailure.test(section.detail) || !recoverableFailure.test(section.detail)) throw new BatchConflict();
+    !section.detail || protectedFailure.test(section.detail) ||
+    (refresh ? section.detail !== 'scenario:script' : !recoverableFailure.test(section.detail))) throw new BatchConflict();
   markRetry(section, failureStage(section.detail) ?? 'unknown');
+  if (refresh) section.refreshSource = true;
   section.state = 'pending';
   delete section.detail;
   delete section.connectionFailures;
@@ -167,6 +171,7 @@ export function retryBatchSection(batch: StudyBatch, input: Record<string, unkno
 }
 
 function finishSection(book: StudyBatchBook, section: StudyBatchSection, failed: boolean) {
+  delete section.refreshSource;
   section.state = failed ? 'failed' : 'done';
   section.finishedAt = Date.now();
   if (book.sections!.every(item => item.state === 'done' || item.state === 'failed')) {
@@ -211,7 +216,13 @@ export async function advance(batch: StudyBatch, pick: Picked, deps: Dependencie
     restoreLegacyRetryStage(item);
     item.startedAt ??= Date.now();
     const result = await deps.comics.run({ folder, filename, key: item.key },
-      { language: batch.language, setId: batch.setId, jobId: item.jobId, retry: item.retry });
+      { language: batch.language, setId: batch.setId, jobId: item.jobId, retry: item.retry,
+        ...(item.refreshSource && { refreshSource: true, title: item.title }) });
+    // Keep the request tied to its failed parent until the new source has its own job.
+    if (item.refreshSource && result.jobId && result.jobId !== item.jobId) {
+      delete item.refreshSource;
+      item.retry = false;
+    }
     item.jobId = result.jobId ?? item.jobId;
     item.detail = result.detail;
     if (result.state === 'waiting') {
@@ -231,13 +242,14 @@ export async function advance(batch: StudyBatch, pick: Picked, deps: Dependencie
           item.checkAfter = Date.now() + 30_000;
         }
       }
-      if (result.detail !== 'busy' && result.detail !== 'comicaiConnection') item.retry = false;
+      if (!item.refreshSource && result.detail !== 'busy' && result.detail !== 'comicaiConnection') item.retry = false;
       item.state = 'waiting';
       return result.detail === 'comicaiConnection' ? 60_000 : 30_000;
     }
     item.retry = false;
     const stage = failureStage(result.detail) ?? 'unknown';
-    if (result.state === 'failed' && !protectedFailure.test(result.detail ?? '') && !item.attempts && !item.retryStages?.includes(stage)) {
+    if (result.state === 'failed' && !item.refreshSource && !protectedFailure.test(result.detail ?? '') &&
+      !item.attempts && !item.retryStages?.includes(stage)) {
       markRetry(item, stage);
       item.state = 'waiting';
       item.checkAfter = Date.now() + 60_000;

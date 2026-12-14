@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import {
   COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, MAX_COMIC_PANELS, parseComicAssembledPages,
@@ -8,7 +9,7 @@ import {
   type ComicSection, type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings,
 } from '../../common/protocol/study-comic/index.js';
 import { isComicInternalBalloonPanel, parseComicBalloonEdit } from '../../common/protocol/study-comic/balloonEdit.js';
-import { ComicFailure, type ComicSourceContext } from './source.js';
+import { ComicFailure, correctedComicSource, type ComicSourceContext } from './source.js';
 import type { StudyEducationStore } from './educationStore.js';
 import type { StudyComicStore } from './store.js';
 import type { ComicAiLink } from './comicAiLinks.js';
@@ -24,6 +25,11 @@ type JobInput = {
   settings: EducationSettings;
   context?: ComicSourceContext;
   previous?: Partial<Record<ComicAiStage, unknown>>;
+};
+
+type SourceRefresh = {
+  parentId: string;
+  accepts: (raw: ComicAiJob, job: ComicJob) => boolean;
 };
 
 const idempotencyKey = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -215,20 +221,41 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
   }
 
   function submitProduction(book: ComicBook, url: string, section: ComicSection, language: string,
-    revision: string | null, sourceHash: string, library: EducationSetSnapshot, context: ComicSourceContext, bookSummary?: string, summaryOrigin?: ComicSummaryOrigin) {
+    revision: string | null, sourceHash: string, library: EducationSetSnapshot, context: ComicSourceContext, bookSummary?: string,
+    summaryOrigin?: ComicSummaryOrigin, refresh?: SourceRefresh) {
     const source = productionSource(section, context, book.filename, bookSummary, summaryOrigin);
     const set = { ...library.set, references: productionReferences(library.set) };
     return start(book, url, section, language, revision, sourceHash, 'production',
       { kind: 'production', input: { section, language, source }, library: { set, episodes: library.episodes }, through: 'assemble' },
-      'objectives', {}, set.name);
+      'objectives', {}, set.name, refresh);
   }
 
   function start(book: ComicBook, url: string, section: ComicSection, language: string, revision: string | null,
-    sourceHash: string, kind: ComicAiLink['kind'], body: object, stage: ComicAiStage, artifacts: ComicAiJob['artifacts'], setName?: string) {
+    sourceHash: string, kind: ComicAiLink['kind'], body: object, stage: ComicAiStage, artifacts: ComicAiJob['artifacts'], setName?: string,
+    refresh?: SourceRefresh) {
     return store.jobs.guard(book, async connection => {
       if (((await store.get(book, connection))?.revision ?? null) !== revision) throw new ComicFailure('changed');
       const prior = await links.latest(book, connection);
-      if (prior?.url === url && !prior.imported) {
+      if (refresh) {
+        const parent = prior?.id === refresh.parentId ? prior : await links.byId(refresh.parentId, connection);
+        const matches = (link: ComicAiLink | null): link is ComicAiLink => Boolean(link && link.kind === 'production' &&
+          link.folder === book.folder && link.filename === book.filename && link.key === book.key &&
+          link.url === url && link.language === language && link.setName === setName && !link.imported &&
+          link.revision === null && !link.publishedRevision && isDeepStrictEqual(link.section, section));
+        if (!matches(parent) || !matches(prior) || !correctedComicSource(parent.source, sourceHash) ||
+          (prior.id !== parent.id && prior.source !== sourceHash)) throw new ComicFailure('changed');
+        const verifiedJob = async (link: ComicAiLink) => {
+          const job = await show(link, url);
+          if ((job.kind !== undefined && job.kind !== link.kind) ||
+            (job.setName != null && job.setName !== link.setName)) throw new ComicFailure('changed');
+          return job;
+        };
+        const failed = await verifiedJob(parent);
+        if (failed.status !== 'failed' || failed.stage !== 'scenario' ||
+          !refresh.accepts(failed, projectComicAiJob(parent, failed))) throw new ComicFailure('changed');
+        // A committed submission can predate the worker's queue update. Observe it without another POST.
+        if (prior.id !== parent.id) return projectComicAiJob(prior, await verifiedJob(prior));
+      } else if (prior?.url === url && !prior.imported) {
         try {
           const status = await show(prior, url);
           if (status.status === 'queued' || status.status === 'running') throw new ComicFailure('busy');
@@ -242,6 +269,7 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const key = idempotencyKey([book.folder, book.filename, book.key, revision, sourceHash, prior?.id, input]);
       const payload = { ...input, ...(kind === 'production' ? { pdfitText: await textSelection() } : {}) };
       const id = await remote.start(payload, key);
+      if (id === refresh?.parentId) throw new ComicFailure('changed');
       const link = await links.add({ ...book, id, section, url, kind, language, revision, source: sourceHash, setName }, connection);
       return projectComicAiJob(link, { id, status: 'queued', stage, artifacts, error: null });
     });

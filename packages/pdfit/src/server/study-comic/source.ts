@@ -34,6 +34,12 @@ export function sameComicSource(left: string, right: string): boolean {
   return digest !== undefined && digest === COMIC_SOURCE_SNAPSHOT.exec(right)?.[1];
 }
 
+// A corrected OCR submission must still refer to the same PDF revision.
+export function correctedComicSource(previous: string, current: string): boolean {
+  return COMIC_SOURCE_SNAPSHOT.test(previous) && COMIC_SOURCE_SNAPSHOT.test(current) &&
+    previous.split(':')[0] === current.split(':')[0] && !sameComicSource(previous, current);
+}
+
 export type ReadOutline = (folder: string, filename: string) => Promise<BookOutlineEntry[] | null>;
 export type ComicSourcePage = { page: number; text: string; revision?: string };
 export type ComicSourceContext = {

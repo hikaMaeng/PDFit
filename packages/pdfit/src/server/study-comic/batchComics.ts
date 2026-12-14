@@ -13,7 +13,7 @@ import type { StudyComicOptions } from './router.js';
 import { ComicFailure, ComicSourceOcrFailure, comicErrorCode, comicJobActive, type createComicSource } from './source.js';
 
 type Book = Omit<ComicBook, 'key'>;
-type Input = { setId: string; language: string; jobId?: string; retry?: boolean };
+type Input = { setId: string; language: string; jobId?: string; retry?: boolean; refreshSource?: boolean; title?: string };
 type Result = { state: 'waiting' | 'done' | 'failed'; jobId?: string; detail?: string };
 
 const languages = new Set<string>(EDUCATION_LANGUAGES);
@@ -132,15 +132,19 @@ export function createBatchComics(options: StudyComicOptions, source: ReturnType
   async function runSection(book: ComicBook, input: Input): Promise<Result> {
     const stored = await store.get(book);
     const link = await store.comicAiLinks.latest(book);
-    if (stored?.published) {
-      if (link && importedRevisionMatches(link, stored.imageRevision)) return done(link.id);
-      if (!input.jobId || input.jobId !== link?.id || link.imported) return done(input.jobId);
+    if (input.refreshSource) {
+      if (!input.retry || !input.jobId || !input.title || !link || stored) return failed('changed', input.jobId);
+    } else {
+      if (stored?.published) {
+        if (link && importedRevisionMatches(link, stored.imageRevision)) return done(link.id);
+        if (!input.jobId || input.jobId !== link?.id || link.imported) return done(input.jobId);
+      }
+      if (link) return follow(book, link, input, stored !== null && !stored.published);
+      if (stored) return failed('manualDraft', input.jobId);
+      const legacy = await store.jobs.latest(book);
+      if (legacy) return comicJobActive(legacy) ? waiting(legacy.id, legacy.phase) : failed(legacy.error ?? 'changed', legacy.id);
+      if (input.jobId) return failed('changed', input.jobId);
     }
-    if (link) return follow(book, link, input, stored !== null && !stored.published);
-    if (stored) return failed('manualDraft', input.jobId);
-    const legacy = await store.jobs.latest(book);
-    if (legacy) return comicJobActive(legacy) ? waiting(legacy.id, legacy.phase) : failed(legacy.error ?? 'changed', legacy.id);
-    if (input.jobId) return failed('changed', input.jobId);
 
     const entries = await metadata.getBookOutline?.(book.folder, book.filename);
     if (entries?.filter(entry => entry.key === book.key).length !== 1) return failed('outline');
@@ -150,13 +154,22 @@ export function createBatchComics(options: StudyComicOptions, source: ReturnType
     try {
       const snapshot = await source.snapshot(book);
       const context = await source.context(book, snapshot.pages);
+      if (input.refreshSource && input.jobId) {
+        if (snapshot.section.title !== input.title) return failed('changed', input.jobId);
+        const parentId = input.jobId;
+        const admitted = await source.commit(book, snapshot, () => comicai.submitProduction(book, url, snapshot.section,
+          input.language, null, snapshot.hash, library, context, undefined, undefined, {
+            parentId, accepts: (raw, job) => failureDetail(raw, job) === 'scenario:script',
+          }));
+        return waiting(admitted.id, 'objectives');
+      }
       const newlyLinked = await store.comicAiLinks.latest(book);
       if (newlyLinked) return follow(book, newlyLinked, { ...input, retry: false }, false);
       const admitted = await comicai.submitProduction(book, url, snapshot.section, input.language,
         null, snapshot.hash, library, context);
       return waiting(admitted.id, 'objectives');
     } catch (error) {
-      if (error instanceof ComicSourceOcrFailure) return recoverSource(book, error);
+      if (error instanceof ComicSourceOcrFailure && !input.refreshSource) return recoverSource(book, error);
       throw error;
     }
   }
@@ -169,7 +182,7 @@ export function createBatchComics(options: StudyComicOptions, source: ReturnType
       if (!STUDY_ID.test(input.setId)) return failed('educationSet', input.jobId);
       if (!languages.has(input.language) || (input.jobId !== undefined && !STUDY_ID.test(input.jobId))) return failed('invalid', input.jobId);
       const key = JSON.stringify([parsed.folder, parsed.filename, book.key]);
-      if (checking.has(key)) return waiting(input.jobId);
+      if (checking.has(key)) return waiting(input.jobId, input.refreshSource ? 'busy' : undefined);
       checking.add(key);
       try {
         return await runSection({ ...parsed, key: book.key }, input);

@@ -146,6 +146,42 @@ test('different unrecognized error categories share one automatic retry', async 
   assert.equal(section.state, 'failed');
 });
 
+test('corrected OCR waits for the current section and never retries a stale source', async () => {
+  const batch = await start();
+  const failed = { key:'1', title:'교정할 절', jobId:'parent', state:'failed', detail:'scenario:script', finishedAt:15 };
+  const published = { key:'2', title:'완료', state:'done', jobId:'safe' };
+  const active = { key:'1', title:'현재', state:'waiting', jobId:'running' };
+  Object.assign(batch.books[0], { stage:'failed', sections:[failed, published] });
+  Object.assign(batch.books[1], { stage:'comic', sections:[active] });
+  const action = { bookIndex:0, key:'1', jobId:'parent', finishedAt:15, refreshSource:true };
+  for (const patch of [{refreshSource:undefined},{refreshSource:'true'},{jobId:'changed'},{finishedAt:1}]) {
+    assert.throws(() => retryBatchSection(batch, {...action,...patch}));
+  }
+  for (const detail of ['scenario:script:timeout','review:image:reviewRejected','changed','manualDraft']) {
+    failed.detail = detail;
+    assert.throws(() => retryBatchSection(batch, action));
+  }
+  failed.detail = 'scenario:script';
+  retryBatchSection(batch, action);
+  assert.throws(() => retryBatchSection(batch, action));
+  assert.equal(selectNext({batch,lane:'comic'}).book, 1);
+  await run(batch,'comic',deps);
+  for (const detail of ['busy','comicaiConnection','objectives']) {
+    failed.checkAfter = 0;
+    await run(batch,'comic',{...deps,comics:{run:async (_,input)=>{
+      assert.equal(input.jobId,'parent');
+      assert.equal(input.refreshSource,true);
+      assert.equal(input.title,failed.title);
+      assert.equal(input.retry,true);
+      return {state:'waiting',jobId:detail === 'objectives' ? 'child' : 'parent',detail};
+    }}});
+  }
+  assert.equal(failed.jobId,'child');
+  assert.equal(failed.retry,false);
+  assert.equal(failed.refreshSource,undefined);
+  assert.deepEqual(published, {key:'2',title:'완료',state:'done',jobId:'safe'});
+});
+
 test('a scoped retry reopens only the specified failed section after the current job', async () => {
   const batch = await start();
   const section = { key: '1', title: 'Introduction', state: 'failed', detail: 'layout:script:timeout',

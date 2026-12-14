@@ -1,15 +1,19 @@
 import path from 'node:path';
 import { Pool } from 'pg';
-import { PostgresMetadataStore, createStudyEducationStore, submitStudyBatch, rebuildBatchOutline } from '@pdfit/pdfit/server/postgres';
+import { PostgresMetadataStore, createStudyEducationStore, submitStudyBatch, rebuildBatchOutline, syncBatchOutline } from '@pdfit/pdfit/server/postgres';
 import { createAccountScopeRegistry } from './accounts/index.js';
 import { ACCOUNT_DATABASE, AUTH_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './runtime/config.js';
 
 // Container-local administration. The owner is resolved by the same registry as the HTTP server.
 async function main() {
-  const [action, target, language, setId, count] = process.argv.slice(2);
-  if (!target || (action === 'start' ? !language || !setId || !/^[1-9]\d*$/.test(count ?? '') :
-    !['plan', 'pause', 'resume', 'retry', 'rebuild-outline'].includes(action))) {
-    throw new Error('Usage: study-batch plan TAG | start TAG LANGUAGE SET_ID EXPECTED_COUNT | pause|resume|retry BATCH_ID');
+  const args = process.argv.slice(2);
+  const [action, target, language, setId, count] = args;
+  const syncOutline = action === 'sync-outline';
+  const invalidSync = syncOutline && (args.length > 4 || !/^[1-9]\d*$/.test(language ?? '') ||
+    !Number.isSafeInteger(Number(language)) || (setId !== undefined && !/^[0-9a-f]{64}$/.test(setId)));
+  if (!target || invalidSync || (action === 'start' ? !language || !setId || !/^[1-9]\d*$/.test(count ?? '') :
+    !['plan', 'pause', 'resume', 'retry', 'rebuild-outline', 'sync-outline'].includes(action))) {
+    throw new Error('Usage: study-batch plan TAG | start TAG LANGUAGE SET_ID EXPECTED_COUNT | pause|resume|retry BATCH_ID | rebuild-outline|sync-outline BATCH_ID BOOK_NUMBER [PREVIEW_HASH]');
   }
   const config = accountRuntimeConfig();
   const secrets = await readRuntimeSecrets(config.runtimeFile);
@@ -25,9 +29,9 @@ async function main() {
     );
     if (owner.rows.length !== 1) throw new Error('Owner unavailable');
     const scope = await registry.get(owner.rows[0].account_id);
-    if (action === 'rebuild-outline') {
-      const [, batchId, number, confirmation] = process.argv.slice(2);
-      console.log(JSON.stringify(await rebuildBatchOutline(scope.pool, batchId, Number(number), confirmation)));
+    if (action === 'rebuild-outline' || syncOutline) {
+      const editOutline = syncOutline ? syncBatchOutline : rebuildBatchOutline;
+      console.log(JSON.stringify(await editOutline(scope.pool, target, Number(language), setId)));
       return;
     }
     const metadata = new PostgresMetadataStore(scope.pool, path.join(scope.assetsRoot, 'bookmarks'));

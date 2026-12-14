@@ -7,6 +7,8 @@ export enum RSC {
   LIBRARY_STUDY_BATCH_RESUME_BUTTON = 'library.studyBatch.resume.button',
   LIBRARY_STUDY_BATCH_RETRY_BUTTON = 'library.studyBatch.retry.button',
   LIBRARY_STUDY_BATCH_RETRY_SECTION_BUTTON = 'library.studyBatch.retrySection.button',
+  LIBRARY_STUDY_BATCH_RETRY_CORRECTED_SOURCE_BUTTON = 'library.studyBatch.retryCorrectedSource.button',
+  LIBRARY_STUDY_BATCH_RETRY_CORRECTED_SOURCE_MESSAGE = 'library.studyBatch.retryCorrectedSource.message',
   LIBRARY_STUDY_BATCH_RETRY_PREPARATION_BUTTON = 'library.studyBatch.retryPreparation.button',
   LIBRARY_STUDY_BATCH_RETRY_PREPARATION_MESSAGE = 'library.studyBatch.retryPreparation.message',
   LIBRARY_STUDY_BATCH_RUNNING_STATUS = 'library.studyBatch.running.status',

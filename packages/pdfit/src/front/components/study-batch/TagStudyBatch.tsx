@@ -235,6 +235,7 @@ function BatchBook({ book, bookIndex, batch, retryDisabled, onRetry }: {
   const { t } = usePdfitI18n();
   const [expanded, setExpanded] = useState(book.stage === 'failed');
   const preparationHint = useId();
+  const sourceHint = useId();
   const retryPreparation = preparationRetryCommand(batch, bookIndex, book);
   const preparationScheduled = preparationRetryScheduled(book);
   const failures = book.sections?.filter(section => section.state === 'failed') ?? [];
@@ -272,9 +273,11 @@ function BatchBook({ book, bookIndex, batch, retryDisabled, onRetry }: {
         </Typography>
       </>}
       {!!book.sections?.length && <Stack component="ul" spacing={1} sx={{ listStyle: 'none', p: 0, my: 1 }}>
-        {book.sections.map(section => {
+        {book.sections.map((section, sectionIndex) => {
           const status = sectionStatusKey(batch.status, section);
           const retry = sectionRetryCommand(batch, bookIndex, section);
+          const retrySource = sectionRetryCommand(batch, bookIndex, section, 'refreshSource');
+          const sourceHintId = `${sourceHint}-${sectionIndex}`;
           return <Box component="li" key={section.key} sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 1 }}>
             <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
               <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{section.title}</Typography>
@@ -285,6 +288,14 @@ function BatchBook({ book, bookIndex, batch, retryDisabled, onRetry }: {
             {retry && <Button size="small" disabled={retryDisabled} onClick={() => void onRetry(retry)}>
               {t(RSC.LIBRARY_STUDY_BATCH_RETRY_SECTION_BUTTON)}
             </Button>}
+            {retrySource && <>
+              <Button size="small" disabled={retryDisabled} aria-describedby={sourceHintId} onClick={() => void onRetry(retrySource)}>
+                {t(RSC.LIBRARY_STUDY_BATCH_RETRY_CORRECTED_SOURCE_BUTTON)}
+              </Button>
+              <Typography id={sourceHintId} variant="body2" color="text.secondary">
+                {t(RSC.LIBRARY_STUDY_BATCH_RETRY_CORRECTED_SOURCE_MESSAGE)}
+              </Typography>
+            </>}
           </Box>;
         })}
       </Stack>}
