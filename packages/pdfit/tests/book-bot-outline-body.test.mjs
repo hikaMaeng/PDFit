@@ -118,3 +118,47 @@ test('a chapter introduction cannot supply a number from a single uncorroborated
   assert.equal(result.source, 'body_headings');
   assert.deepEqual(summaries(result.entries), [['1.1 인물 소개', 28, 0], ['2.1 다음 주제', 50, 0], ['2.2 평가', 53, 0]]);
 });
+
+test('unmarked printed contents and part lists cannot supply fallback headings', async () => {
+  const result = await outline([
+    page(16, '지은이 소개     4', '1장 데이터 탐색',
+      '1.1 표본의 의미                28', '1.2 표본 추출                31',
+      '1.3 결과 비교                36', '1.4 결과 평가                39', '16'),
+    page(17, '2장 모형 선택',
+      '2.1 후보 찾기                46', '2.2 모형 평가                47',
+      '2.3 결과 해석                50', '2.4 편향 확인                51', '17'),
+    page(26, '데이터와 모형', '1장 I', '2장 모형 선택', '3장 적합도'),
+    page(27, '데이터 탐색', '표본을 비교하는 방법을 알아본다.', '1장데이터탐색  27'),
+    page(28, '1.1 표본의 의미', '같은 관측을 묶는 방법을 살펴본다.'),
+    page(29, '1.2 표본 추출', '추출한 데이터를 확인한다.', '1장 데이터 탐색 29'),
+    page(31, '1.3 결과 비교', '두 값을 비교한다.', '1장 데이터 탐색 31'),
+    page(45, '2장 모형 선택', '3장 적합도', '4장 검증'),
+    page(46, '모영선댁', '모형의 성능을 검토한다.', '2장 모형 선택 46'),
+    page(47, '2.1 후보 찾기', '후보를 검색하는 방법을 설명한다.'),
+    page(48, '2.2 모형 평가', '같은 자료로 비교한다.', '2장 모형 선택 48'),
+    page(49, '이 절에서는 자료를 분류한다.', '1장 데이터 탐색에서 살펴보았듯이 자료의 영향을 확인할 수 있',
+      '다. 모형 선택에도 같은 기준을 적용한다.', '2장 모형 선택 49'),
+    page(50, '2.3 결과 해석', '평가 결과를 판독한다.', '2장 모형 선택 50'),
+  ]);
+
+  assert.equal(result.source, 'body_headings');
+  assert.deepEqual(summaries(result.entries), [
+    ['1장 데이터 탐색', 27, 0], ['1.1 표본의 의미', 28, 1], ['1.2 표본 추출', 29, 1], ['1.3 결과 비교', 31, 1],
+    ['2장 모형 선택', 46, 0], ['2.1 후보 찾기', 47, 1], ['2.2 모형 평가', 48, 1], ['2.3 결과 해석', 50, 1],
+  ]);
+});
+
+test('running chapter footers never create a chapter entry without body evidence', async () => {
+  const result = await outline([
+    page(70, '제1장 프로토콜 15', '1.1 첫 규칙', '1장 프로토콜 15  68'),
+    page(71, '1.2 둘째 규칙', '1장 프로토콜 15  69'),
+    page(72, '본문이 이어진다.', '1장 프로토콜 15  70', 'IS'),
+    page(73, '1.3 셋째 규칙', '1장 프로토콜 15  71', '6', '+'),
+    page(74, '본문이 이어진다.', '2장 전환  72'),
+    page(75, '본문이 이어진다.', '2장 전환  73'),
+  ]);
+
+  assert.deepEqual(summaries(result.entries), [
+    ['제1장 프로토콜 15', 70, 0], ['1.1 첫 규칙', 70, 1], ['1.2 둘째 규칙', 71, 1], ['1.3 셋째 규칙', 73, 1],
+  ]);
+});

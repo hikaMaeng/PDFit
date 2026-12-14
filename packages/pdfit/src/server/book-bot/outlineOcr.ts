@@ -12,13 +12,15 @@ const CHAPTER_HEADING = /^(?:chapter\s+(\d{1,3})\b|제?\s*(\d{1,3})\s*장(?=\s|[
 const SECTION_HEADING = /^([1-9]\d{0,2}(?:\.\d{1,3})+)(?:[.\s]*_\s*|\.?\s+)(.+)$/;
 const VERSION_ONLY = /^v?\d+(?:\.\d+){2,}(?:[-+][\w.-]+)?(?:\s*(?:\([^)]{1,30}\)|latest|stable|current|beta|alpha))?$/i;
 const PRINTED_SUFFIX = /\s+(?:\|\s*)?(\d{1,5})$/;
+const CONTENTS_COLUMN = /(?:\s{2,}|[.…·・|]\s*)(\d{1,5})$/u;
+const RUNNING_CHAPTER = /^(?:chapter\s+(\d{1,3})\b|제?\s*(\d{1,3})\s*장)\s*[.:]?\s*(.+)$/i;
 const CHAPTER_INTRO = /^(?:이번 장에서 다루는 내용|이 장에서 다루는 내용|in this chapter|what this chapter covers)[:：]?$/i;
 const REFERENCE_HEADING = /^(?:\d{1,5}\s*)?(?:참고\s*문헌|references|bibliography|works cited)[:：]?$/i;
 const REFERENCE_ENTRY = /^\[\s*\d+\s*\]/u;
 const EPILOGUE_HEADING = /^(?:에필로그|epilogue)(?:\s|[:：]|$)/i;
 const APPENDIX_HEADING = /^(?:부록|appendix)(?:\s|[:：]|$)/i;
 
-type BodyPage = { page: number; lines: string[]; overview: boolean; opener?: string; resumedRoot?: number };
+type BodyPage = { page: number; lines: string[]; overview: boolean; opener?: string; resumedRoot?: number; runningRoot?: string };
 type NumberedBodySection = { page: number; number: number[]; title: string };
 type BackMatterHeading = { page: number; title: string; kind: 'epilogue' | 'appendix' | 'references' };
 
@@ -49,6 +51,25 @@ function printedRows(lines: string[], title: string, keepHeadings = false): Outl
     if (chapter && chapter[3]) return roots.has(chapter[1] ?? chapter[2]);
     return SECTION_HEADING.test(row.title) && roots.has(row.index.split('.')[0]) && !VERSION_ONLY.test(row.title);
   });
+}
+
+function unmarkedContentsList(lines: string[]): boolean {
+  const destinations = lines.flatMap(line => {
+    const printed = CONTENTS_COLUMN.exec(line)?.[1];
+    return printed && SECTION_HEADING.test(line) ? [Number(printed)] : [];
+  });
+  if (destinations.length < 4 || destinations.length * 2 < lines.length ||
+      new Set(destinations).size < 3) return false;
+  return destinations.filter((destination, i) => i === 0 || destination >= destinations[i - 1]).length * 4 >= destinations.length * 3;
+}
+
+function chapterList(lines: string[]): string[] {
+  const chapters = lines.flatMap(line => {
+    const heading = CHAPTER_HEADING.exec(line);
+    return heading && bodyTitle(heading[3]) ? [heading[1] ?? heading[2]] : [];
+  });
+  return chapters.length >= 3 && chapters.length * 4 >= lines.length * 3 &&
+    chapters.every((chapter, i) => i === 0 || Number(chapter) === Number(chapters[i - 1]) + 1) ? chapters : [];
 }
 
 function sectionOverview(lines: string[]): boolean {
@@ -276,6 +297,59 @@ function chapterOutline(pages: BodyPage[], backMatter: BackMatterHeading[]): Boo
   return body;
 }
 
+function bodyWithoutRunningChapters(pages: BodyPage[], partStarts: Map<number, string>): BodyPage[] {
+  const groups = new Map<string, Set<number>>();
+  const margins = pages.map(({ page, lines }) => {
+    const last = lines.length - 1;
+    const edges = new Set([0, last]);
+    for (let index = last; index > 0 && last - index < 2 && [...lines[index]].length <= 2; index--) {
+      edges.add(index - 1);
+    }
+    return [...edges].flatMap(index => {
+      const line = lines[index] ?? '';
+      const printed = PRINTED_SUFFIX.exec(line);
+      if (!printed) return [];
+      const offset = Number(printed[1]) - page;
+      const heading = RUNNING_CHAPTER.exec(line.slice(0, printed.index));
+      if (!heading || !bodyTitle(heading[3]) || Math.abs(offset) > 100) return [];
+      const number = heading[1] ?? heading[2];
+      const title = heading[3];
+      const label = compact(title);
+      const group = number + ':' + label + ':' + offset;
+      const occurrences = groups.get(group) ?? new Set<number>();
+      occurrences.add(page);
+      groups.set(group, occurrences);
+      return [{ index, number, title, label, group }];
+    });
+  });
+  // The same label must recur in the margin while the printed page number advances.
+  return pages.map((bodyPage, i) => {
+    const { page, lines } = bodyPage;
+    const running = margins[i].filter(({ group }) => (groups.get(group)?.size ?? 0) >= 2);
+    if (!running.length) return bodyPage;
+    const bodyLines = lines.filter((_, index) => !running.some(heading => heading.index === index));
+    const opening = running.find(({ group }) => groups.get(group)?.values().next().value === page);
+    if (opening) {
+      const { number, title, label } = opening;
+      const top = bodyLines.slice(0, 3);
+      const explicit = top.some(line => {
+        const chapter = CHAPTER_HEADING.exec(line);
+        return chapter && (chapter[1] ?? chapter[2]) === number;
+      });
+      const titleLine = top.find(line => compact(line) === label);
+      const followingSection = partStarts.get(page) === number && pages.slice(i, i + 3)
+        .some(next => next.page <= page + 2 && next.lines.some(line => bodySection(line)?.[1] === number + '.1'));
+      if (!explicit && (titleLine || followingSection)) {
+        const labelText = titleLine && titleLine.length > title.length ? titleLine : title;
+        const prefix = /^chapter\s/i.test(lines[opening.index]) ? 'Chapter ' + number : number + '장';
+        bodyLines.unshift(prefix + ' ' + labelText);
+      }
+    }
+    const runningRoot = running.every(heading => heading.number === running[0].number) ? running[0].number : undefined;
+    return { ...bodyPage, lines: bodyLines, runningRoot };
+  });
+}
+
 function legacyBodyOutline(pages: BodyPage[], title: string): BookOutlineEntry[] {
   // Only strip a glued printed page prefix at the margin when the offset is known.
   const offsets = new Map<number, number>();
@@ -288,8 +362,9 @@ function legacyBodyOutline(pages: BodyPage[], title: string): BookOutlineEntry[]
   }
   const body: BookOutlineEntry[] = [];
   const seen = new Set<string>();
+  const chapterTitles = new Map<string, string>();
   let chapter: string | undefined;
-  for (const { page, lines, overview } of pages) {
+  for (const { page, lines, overview, runningRoot } of pages) {
     if (overview) continue;
     for (const [index, line] of lines.entries()) {
       const heading = CHAPTER_HEADING.exec(line);
@@ -303,9 +378,17 @@ function legacyBodyOutline(pages: BodyPage[], title: string): BookOutlineEntry[]
       if (!bodyTitle(headingTitle)) continue;
       const [root, ...levels] = number.split('.');
       if (!heading && chapter !== undefined && root !== chapter) continue;
-      if (heading) chapter = root;
+      const normalizedTitle = compact(headingTitle);
+      if (heading) {
+        const earlierTitle = chapterTitles.get(root);
+        // A sentence can start with another chapter's title and a grammatical particle.
+        if (chapter !== undefined && runningRoot === chapter && Number(root) < Number(chapter) && earlierTitle &&
+            normalizedTitle.startsWith(earlierTitle) && /^(?:에서|에게|을|를)/u.test(normalizedTitle.slice(earlierTitle.length))) continue;
+        chapter = root;
+        chapterTitles.set(root, normalizedTitle);
+      }
       const display = heading && !heading[3] ? `${line} ${headingTitle}` : line;
-      const signature = `${number}:${compact(headingTitle)}`;
+      const signature = `${number}:${normalizedTitle}`;
       if (seen.has(signature)) continue;
       seen.add(signature);
       const depth = Math.min(31, Math.max(0, levels.length - (chapter === undefined ? 1 : 0)));
@@ -320,6 +403,7 @@ function legacyBodyOutline(pages: BodyPage[], title: string): BookOutlineEntry[]
 export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string, total: number, store: BookBotStore) {
   const bodyPages: BodyPage[] = [];
   const backMatter: BackMatterHeading[] = [];
+  const partStarts = new Map<number, string>();
   const frontMatterLimit = Math.min(32, Math.max(4, Math.ceil(total / 4)));
   const contents: OutlineTextRow[] = [];
   const pagesByNumber = new Map<number, { lines: string[]; footer: number | null }>();
@@ -346,6 +430,12 @@ export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string,
           continue;
         }
         if (leaders >= 3) continue;
+      }
+      if (page <= frontMatterLimit && unmarkedContentsList(lines)) continue;
+      const chapterNumbers = chapterList(lines);
+      if (chapterNumbers.length) {
+        partStarts.set(page + 1, chapterNumbers[0]);
+        continue;
       }
       const overview = sectionOverview(lines);
       if (!overview) pagesByNumber.set(page, { lines, footer: printedFooter(lines, titleKey) });
@@ -392,7 +482,8 @@ export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string,
       return { entries: matched.entries, scanned, source: 'printed_contents' as const };
     }
   }
-  return { entries: chapterOutline(bodyPages, backMatter) ?? legacyBodyOutline(bodyPages, titleKey), scanned, source: 'body_headings' as const };
+  const body = bodyWithoutRunningChapters(bodyPages, partStarts);
+  return { entries: chapterOutline(body, backMatter) ?? legacyBodyOutline(body, titleKey), scanned, source: 'body_headings' as const };
 }
 
 export async function numberOutlineTitlesFromOcr(book: BookBotBook, outline: BookOutlineEntry[], total: number, store: BookBotStore,

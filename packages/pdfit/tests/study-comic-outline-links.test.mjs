@@ -111,6 +111,51 @@ test('consecutive version lists and repeated numerical table labels are not unla
   }
 });
 
+const nestedTitles = [
+  '1부 모형 설계와 평가', '1장 입력 준비', '1.1 데이터 모으기', '1.2 원본 확인', '1.3 내용 정리',
+  '2장 모형 설계', '2.1 모형 고르기', '2.2 비용 비교', '2.3 정확도 확인', '3장 모형 배포',
+];
+const nestedOutline = nestedTitles.map((title, i) => ({ key:String(i), title,
+  depth:title.includes('부 ') ? 0 : title.includes('장 ') ? 1 : 2, page:i === 1 ? 13 : null }));
+const paragraph = '본문 설명\n'.repeat(7);
+const nestedPages = [
+  { page:10, text:['1장 입력 준비', '1.1 데이터 모으기 14', '1.1.1 기본 형식 14', '1.1.2 변환 15',
+    '1.2 원본 확인 16', '1.2.1 누락 16', '1.2.2 중복 17', '1.3 내용 정리 18'].join('\n') },
+  { page:11, text:['2장 모형 설계', '2.1 모형 고르기 22', '2.1.1 목표 22', '2.1.2 결과 23',
+    '2.2 비용 비교 24', '2.2.1 시간 24', '2.2.2 인력 25', '2.3 정확도 확인 26'].join('\n') },
+  { page:12, text:'모형 설계와\n평가' }, { page:13, text:'1장 입력 준비\n2장 모형 설계\n3장 모형 배포' },
+  { page:14, text:'인력 준버\n' + paragraph + '1장 입력 준비 13' },
+  { page:15, text:paragraph + '1.1 데이터 모으기\n설명' },
+  { page:17, text:paragraph + '1.2 원본 확인\n1장 입력 준비 16' },
+  { page:19, text:paragraph + '1.3 내용 정리\n1장 입력 준비 18' },
+  { page:22, text:'모형설계\n' + paragraph + '2장 모형 설계 21' },
+  { page:23, text:paragraph + '2.1 모형 고르기' },
+  { page:25, text:paragraph + '2.2.1 시간\n2장 모형 설계 24' },
+  { page:27, text:paragraph + '2.3 정확도 확인\n2장 모형 설계 26' },
+  { page:30, text:paragraph + '3장 모형 배포 29' },
+];
+
+test('dense unlabelled subheadings distinguish volume lists, chapter starts and mid-page sections from running footers', () => {
+  const intro = { page:8, text:'책의 구성\n1부 모형 설계와 평가\n이 부에서는 입력을 준비합니다.' };
+  const linked = linkBatchOutline(nestedOutline, [intro, ...nestedPages], 200);
+  assert.deepEqual(linked.map(row => row.page), [12,14,15,17,19,22,23,25,27,null]);
+  assert.deepEqual(metadataOnly(linked), metadataOnly(nestedOutline));
+  assert.equal(nestedOutline[1].page, 13);
+  assert.deepEqual(linkBatchOutline(linked, nestedPages, 200), linked);
+});
+
+test('running footers cannot replace a missing chapter opener without the first section and matching folio', () => {
+  const noFirst = nestedPages.filter(row => row.page !== 15);
+  const wrongFolio = nestedPages.map(row => row.page === 14 ? { ...row, text:row.text.replace('준비 13', '준비 14') } : row);
+  for (const sample of [noFirst, wrongFolio]) {
+    const linked = linkBatchOutline(nestedOutline, sample, 200);
+    assert.equal(linked[1].page, null);
+    assert.equal(linked.at(-1).page, null);
+  }
+  const oneSheet = nestedPages.filter(row => row.page !== 11);
+  assert.equal(linkBatchOutline(nestedOutline, oneSheet, 200)[7].page, null);
+});
+
 const chapterTitles = [
   'CHAPTER 0 모델이 만들어지기까지', '0.1 구성 요소', '0.2 LLM의 사전 학습', '0.3 LLM의 사후 학습',
   'CHAPTER 1 토크나이저 (기본편)', '1.1 문자 토큰화', '1.2 바이트 토큰화',
