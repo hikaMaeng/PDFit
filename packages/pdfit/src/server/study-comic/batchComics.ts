@@ -8,6 +8,7 @@ import type { OcrService } from '../ocr/ocrService.js';
 import { comicAiClient, ComicAiHttpFailure, type ComicAiJob } from './comicAiClient.js';
 import { createComicAiJobs, projectComicAiJob } from './comicAiJobs.js';
 import type { ComicAiLink } from './comicAiLinks.js';
+import { sharedPartParents } from './outlineLinks.js';
 import type { StudyComicOptions } from './router.js';
 import { ComicFailure, ComicSourceOcrFailure, comicErrorCode, comicJobActive, type createComicSource } from './source.js';
 
@@ -55,6 +56,15 @@ export function createBatchComics(options: StudyComicOptions, source: ReturnType
     for (const { key } of entries) frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
     const eligible = entries.map(({ key }, index) =>
       validKey(key) && frequencies.get(key) === 1 && comicSection(entries, index, count) !== null);
+    // Group labels link to their first Part for navigation. Only an unchanged
+    // automatic outline can omit them from the production queue.
+    const parents = sharedPartParents(entries);
+    if (parents.length && eligible.every(Boolean) && (await store.batchPool.query(`
+      SELECT 1 FROM book_outlines WHERE folder=$1 AND filename=$2
+        AND is_manually_edited IS FALSE AND entries=$3::jsonb`,
+      [parsed.folder, parsed.filename, JSON.stringify(entries)])).rowCount === 1) {
+      for (const index of parents) eligible[index] = false;
+    }
     const supplemental = entries.map(({ title }) => isStudyBatchSupplement(title));
     return entries.flatMap(({ key, title, depth }, index) => {
       if (!eligible[index]) return [];

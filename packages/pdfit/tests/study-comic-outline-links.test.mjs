@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { comicSection } from '../dist/common/protocol/study-comic/index.js';
+import { createBatchComics } from '../dist/server/study-comic/batchComics.js';
 import { createBatchPrepare } from '../dist/server/study-comic/batchPrepare.js';
 import { rebuildBatchOutline } from '../dist/server/study-comic/batchOutline.js';
 import { linkBatchOutline } from '../dist/server/study-comic/outlineLinks.js';
@@ -21,6 +23,90 @@ const fragments = new Map([
 const pages = Array.from({ length: total }, (_, index) => ({ page: index + 1, text: fragments.get(index + 1) ?? '' }));
 const expected = [4, 7, 10, 13, 14];
 const metadataOnly = entries => entries.map(({ page, ...entry }) => entry);
+
+const starts = [5, 12, 21, 48, 67, 93, 124, 146, 170, 205, 223, 242, 274, 313, 349, 377, 400];
+function flatParts() {
+  const entries = [];
+  const text = new Map();
+  function add(title, page) {
+    entries.push({ key: String(entries.length), title, page, depth: 0 });
+  }
+  for (const [i, page] of starts.entries()) {
+    const part = i + 1;
+    const volume = [1, 3, 6, 12].indexOf(part) + 1;
+    if (volume) add(`${volume}부. AI 모형과 데이터 분석`, null);
+    const title = `Part ${part}. AI 모델 학습 절차`;
+    add(title, part === 3 || part === 8 ? null : page);
+    text.set(page, part === 3 ? title.replace('AI', 'Al') : title);
+  }
+  add('이 책을 마치며', 417);
+  text.set(417, '이 책을 마치며');
+  text.set(4, ['Contents', ...entries.map(({ title }) => title
+    .replace('부. AI', ' 부. Al').replace('Part 3.', 'P art 3.').replace('8. AI', '8. Al')), '4'].join('\n'));
+  const pages = Array.from({ length: 418 }, (_, i) => ({ page: i + 1, text: text.get(i + 1) ?? '' }));
+  return { entries, pages };
+}
+
+async function planned(entries, automatic) {
+  const batchPool = { async query(sql, args) {
+    assert.match(sql, /is_manually_edited IS FALSE/);
+    assert.deepEqual(args, [book.folder, book.filename, JSON.stringify(entries)]);
+    return { rowCount: automatic ? 1 : 0 };
+  } };
+  return createBatchComics({ store: { batchPool } }, {}, { pdfPageCount: async () => 418 },
+    { getBookOutline: async () => entries }).plan(book);
+}
+
+test('a corroborated mixed contents list restores 17 distinct Part ranges and an independent closing note', async () => {
+  const { entries, pages } = flatParts();
+  const original = structuredClone(entries);
+  assert.equal((await planned(entries, true)).length, 12);
+  const linked = linkBatchOutline(entries, pages, 418);
+  assert.deepEqual(entries, original);
+  assert.deepEqual(linked.map(({ key, title }) => [key, title]), entries.map(({ key, title }) => [key, title]));
+  assert.deepEqual(linked.filter(e => e.depth === 0).map(e => e.page), [5, 21, 93, 242, 417]);
+  assert.deepEqual(linked.filter(e => e.depth === 1).map(e => e.page), starts);
+  const jobs = await planned(linked, true);
+  assert.deepEqual(jobs.map(job => job.key), linked.filter(e => e.depth === 1 || e.page === 417).map(e => e.key));
+  const boundaries = [...starts, 417, 419];
+  assert.deepEqual(jobs.map(({ key }) => {
+    const { first, last } = comicSection(linked, Number(key), 418);
+    return [first, last];
+  }), boundaries.slice(0, -1).map((page, i) => [page, boundaries[i + 1] - 1]));
+  assert.equal((await planned(linked, false)).length, 22);
+});
+
+test('does not infer group starts from broken contents order, ambiguous headings, or a separate volume page', () => {
+  const { entries, pages } = flatParts();
+  for (const [page, text] of [
+    [4, ''], [4, pages[3].text.replace('P art 3.', 'Part 4.')],
+    [4, pages[3].text.replace('3 부.', '2 부.')], [20, entries[3].title],
+    [22, entries[4].title], [146, 'Part 8. 다른 주제입니다'], [93, ''],
+  ]) {
+    const linked = linkBatchOutline(entries, pages.map(p => p.page === page ? { page, text } : p), 418);
+    assert.ok(linked.every(e => e.depth === 0));
+    assert.ok(linked.filter(e => /^\d부/.test(e.title)).every(e => e.page === null));
+  }
+});
+
+test('Part 1.1 is not a destination for Part 1 even with the same title', () => {
+  const one = [{ key: '0', title: 'Part 1. 순차적으로 처리하는 방법', depth: 0, page: null }];
+  const decimal = { page: 5, text: 'Part 1.1 순차적으로 처리하는 방법' };
+  assert.deepEqual(linkBatchOutline(one, [decimal], 10), one);
+  assert.equal(linkBatchOutline(one, [decimal, { page: 6, text: one[0].title }], 10)[0].page, 6);
+});
+
+test('leaves complete flat lists, existing nested paths and independent volume pages in the queue', async () => {
+  const { entries, pages } = flatParts();
+  const linked = linkBatchOutline(entries, pages, 418);
+  const flat = linked.map(entry => ({ ...entry, depth: 0 }));
+  assert.deepEqual(linkBatchOutline(flat, pages, 418), flat);
+  assert.equal((await planned(flat, true)).length, 22);
+  const nested = linked.map(e => e.depth === 1 ? { ...e, key: '0.' + e.key } : e);
+  assert.equal((await planned(nested, true)).length, 22);
+  const withIntro = linked.map((e, i) => i === 0 ? { ...e, page: 4 } : e);
+  assert.equal((await planned(withIntro, true)).length, 22);
+});
 
 test('links a chapter overview and corroborated printed pages without adopting the printed contents or chapter summaries as section starts', () => {
   const result = linkBatchOutline(outline, pages, total);

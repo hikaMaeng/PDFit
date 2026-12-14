@@ -20,6 +20,16 @@ function validLogitBias(value: unknown): boolean {
       typeof bias === 'number' && Number.isFinite(bias) && bias >= -100 && bias <= 100));
 }
 
+function positiveSafeInteger(value: unknown): boolean {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function validRecoveryScene(scene: unknown): boolean {
+  if (!scene || typeof scene !== 'object' || Array.isArray(scene)) return false;
+  const { page, action, dialogue } = scene as Record<string, unknown>;
+  return positiveSafeInteger(page) && typeof action === 'string' && action.trim().length > 0 && Array.isArray(dialogue);
+}
+
 function disablesRecoveredSceneThinking(model: string, input: TextInput): boolean {
   const kwargs = input.chat_template_kwargs;
   const format = input.response_format?.type;
@@ -31,10 +41,16 @@ function disablesRecoveredSceneThinking(model: string, input: TextInput): boolea
   let context: unknown;
   try { context = JSON.parse(input.messages[1].content); } catch { return false; }
   if (!context || typeof context !== 'object' || Array.isArray(context)) return false;
-  const { assignment, verificationScope, language } = context as Record<string, unknown>;
+  const { assignment, verificationScope, language, recoveryScope, completeStory, firstScene, scenes } =
+    context as Record<string, unknown>;
   const locale = typeof language === 'string' ? language.split('-', 1)[0] : '';
-  return assignment === 'verify_scene_leaf' && (verificationScope === 'facts' || verificationScope === 'continuity') &&
-    locale.length === 2 && /^[kK][oO]/.test(locale);
+  if (locale.length !== 2 || !/^[kK][oO]/.test(locale)) return false;
+  if (assignment === 'verify_scene_leaf') {
+    return verificationScope === 'facts' || verificationScope === 'continuity';
+  }
+  return assignment === 'revise_scene_group' && recoveryScope === 'timed_out_revision' && completeStory === true &&
+    positiveSafeInteger(firstScene) && Array.isArray(scenes) && scenes.length >= 1 && scenes.length <= 2 &&
+    scenes.every(validRecoveryScene);
 }
 
 export function comicAiChatBody(model: string, input: TextInput, preferences?: ChatSettings) {

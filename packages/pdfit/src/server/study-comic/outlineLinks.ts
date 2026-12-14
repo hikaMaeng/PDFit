@@ -1,11 +1,12 @@
 import type { BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 
 type OutlinePage = { page: number; text: string };
-type Heading = { kind: 'chapter' | 'section' | 'practice' | 'other'; id: string; title: string };
+type Heading = { kind: 'chapter' | 'section' | 'practice' | 'part' | 'other'; id: string; title: string };
 type PrintedLink = { index: number; printed: number };
 type Targets = { headings: Heading[]; numbered: Map<string, Set<number>>; byTitlePart: Map<string, Set<number>> };
 
 const contentsTitle = /^(?:목\s*차|차\s*례|(?:table of )?contents)$/i;
+const volumeTitle = /^(?:제\s*)?(\d{1,3})\s*부(?=[\s.:])/;
 const printedSuffix = /(?:\s+|[.·…|]+)(\d{1,5})[.\s|]*$/;
 const sectionNumber = /(?:^|\s)(\d{1,3}(?:\s*[.-]\s*\d{1,3}(?:\s+\d(?=\s*(?:_|-(?!\s*\d))))?)+)(?=[\s_.:]|-(?!\s*\d)|$)/;
 const compact = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -16,6 +17,8 @@ function normalize(text: string) {
 
 function heading(text: string, combined = false): Heading {
   const line = normalize(text);
+  const part = /^p\s*a\s*r\s*t\s*(\d{1,3})(?!\.\d)(?=[\s.:]|$)/i.exec(line);
+  if (part) return { kind: 'part', id: String(Number(part[1])), title: compact(line.slice(part[0].length)) };
   const section = sectionNumber.exec(line);
   if (section && (section.index === 0 || combined)) {
     const id = section[1].split(/[.-]/).map(part => Number(part.replace(/\s/g, ''))).join('.');
@@ -107,6 +110,68 @@ function single(values: Set<number> | undefined): number | undefined {
   return values?.size === 1 ? values.values().next().value : undefined;
 }
 
+// Both numbering sequences must run continuously. A closing note after the
+// last Part is independent, even if it follows the last volume immediately.
+function partGroups(entries: BookOutlineEntry[], headings: Heading[]) {
+  const parents: number[] = [];
+  const parts: number[] = [];
+  for (const [index, entry] of entries.entries()) {
+    // A repaired flat list keeps its original positional keys. A PDF with
+    // its own nested paths already expresses the author's parent sections.
+    if (entry.key !== String(index)) return;
+    const volume = volumeTitle.exec(normalize(entry.title));
+    const h = headings[index];
+    if (volume) {
+      if (Number(volume[1]) !== parents.length + 1 || headings[index + 1]?.kind !== 'part') return;
+      parents.push(index);
+    } else if (h.kind === 'part') {
+      if (!parents.length || !h.title || Number(h.id) !== parts.length + 1) return;
+      parts.push(index);
+    } else if (index < entries.length - 1 || entry.depth !== 0 || /^part\d/.test(h.title)) return;
+  }
+  if (parents.length < 2) return;
+  let previous = 0;
+  for (const i of parts) {
+    const page = entries[i].page;
+    if (!page || page <= previous) return;
+    previous = page;
+  }
+  const closing = entries[parts.at(-1)! + 1];
+  if (closing && (!closing.page || closing.page <= previous)) return;
+  return { parents, parts };
+}
+
+function restorePartGroups(entries: BookOutlineEntry[], headings: Heading[], body: Map<number, Set<number>>,
+  contents: string[][]) {
+  if (entries.some(e => e.depth !== 0) || !entries.some(e => e.page === null)) return entries;
+  const groups = partGroups(entries, headings);
+  if (!groups || groups.parents.some(i => entries[i].page !== null)) return entries;
+  const { parents, parts } = groups;
+  // Require a matching printed list in its original order. OCR may split
+  // letters in "Part" or confuse a character, but not change an ordinal.
+  if (!contents.some(lines => lines.length === entries.length && entries.every(({ title }, i) => {
+    const line = lines[i];
+    if (!line) return false;
+    const volume = volumeTitle.exec(normalize(title));
+    if (volume && volumeTitle.exec(line)?.[1] !== volume[1]) return false;
+    if (headings[i].kind === 'part' && headingKey(heading(line)) !== headingKey(headings[i])) return false;
+    return similarity(compact(normalize(title)), compact(line)) >= 0.85;
+  }))) return entries;
+  if (parts.some(i => single(body.get(i)) !== entries[i].page)) return entries;
+  const linked = entries.slice();
+  for (const i of parts) linked[i] = { ...entries[i], depth: 1 };
+  for (const i of parents) linked[i] = { ...entries[i], page: entries[i + 1].page };
+  return linked;
+}
+
+export function sharedPartParents(entries: BookOutlineEntry[]) {
+  if (!entries.some(e => e.depth === 1)) return [];
+  const groups = partGroups(entries, entries.map(entry => heading(entry.title)));
+  if (!groups || groups.parts.some(i => entries[i].depth !== 1) ||
+      groups.parents.some(i => entries[i].depth !== 0 || entries[i].page !== entries[i + 1].page)) return [];
+  return groups.parents;
+}
+
 /** Links only pages supported by distinct body headings or corroborated printed contents. */
 export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage[], total: number) {
   const targets: Targets = { headings: entries.map(entry => heading(entry.title)), numbered: new Map(), byTitlePart: new Map() };
@@ -119,13 +184,17 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
   const overviews = new Map<number, Set<number>>();
   const excluded = new Set<number>();
   const sourcePages = new Set<number>();
+  const contents: string[][] = [];
+  let volumeHeading = false;
   const frontMatterLimit = Math.min(32, Math.max(4, Math.ceil(total / 4)));
   let contentsThrough = 0;
   for (const { page, text } of pages) {
     if (!Number.isSafeInteger(page) || page < 1 || page > total) continue;
     sourcePages.add(page);
     const lines = text.split(/\r?\n/).map(normalize).filter(Boolean);
-    const marker = page <= frontMatterLimit && lines.slice(0, 5).some(line => contentsTitle.test(line));
+    const markerAt = page <= frontMatterLimit ? lines.slice(0, 5).findIndex(line => contentsTitle.test(line)) : -1;
+    const marker = markerAt !== -1;
+    if (marker) contents.push(lines.slice(markerAt + 1).filter(line => !/^\d+$/.test(line)));
     if (marker || (page > 1 && page === contentsThrough + 1 && page <= frontMatterLimit)) {
       const links = printedLinks(lines, targets);
       const count = new Set(links.map(link => link.index)).size;
@@ -144,6 +213,7 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
       continue;
     }
     for (let start = 0; start < Math.min(5, lines.length); start++) {
+      if (volumeTitle.test(lines[start])) volumeHeading = true;
       for (let end = start + 1; end <= Math.min(start + 3, lines.length); end++) {
         const text = lines.slice(start, end).join(' ');
         if (text.length > 170) break;
@@ -174,7 +244,7 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
     if (fixed[i] !== null) next = fixed[i]!;
   }
   let previous = 1;
-  return entries.map((entry, index) => {
+  const linked = entries.map((entry, index) => {
     const current = fixed[index];
     if (current !== null) {
       previous = Math.max(previous, current);
@@ -190,4 +260,5 @@ export function linkBatchOutline(entries: BookOutlineEntry[], pages: OutlinePage
     previous = candidate;
     return { ...entry, page: candidate };
   });
+  return volumeHeading ? linked : restorePartGroups(linked, targets.headings, body, contents);
 }

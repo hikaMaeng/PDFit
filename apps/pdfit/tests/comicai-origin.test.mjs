@@ -275,3 +275,57 @@ test('recovered Korean Qwen4 verification forwards only the fixed thinking flag'
     assert.equal(Object.hasOwn(comicAiChatBody(model, input), 'chat_template_kwargs'), false);
   }
 });
+
+test('only a timed-out small Korean Qwen4 revision forwards the fixed thinking flag', () => {
+  const chatTemplate = { enable_thinking: false };
+  const first = { page: 7, action: '카드를 두 줄로 놓는다.', dialogue: [{ speaker: 'c1', text: '두 줄에 같은 수가 있어.' }] };
+  const second = { page: 8, action: '오른쪽 줄에서 카드 한 장을 옮긴다.', dialogue: [] };
+  const data = {
+    assignment: 'revise_scene_group', recoveryScope: 'timed_out_revision', completeStory: true,
+    language: 'ko', firstScene: 9, scenes: [first],
+  };
+  const messages = context => [{ role: 'system', content: 'Instructions' },
+    { role: 'user', content: JSON.stringify(context) }];
+  const request = {
+    messages: messages(data), response_format: { type: 'json_schema' }, reasoning_effort: 'none',
+    logit_bias: { '36298': -80 }, chat_template_kwargs: chatTemplate,
+  };
+
+  assert.deepEqual(comicAiChatBody('qwen4-35b', request), { model: 'qwen4-35b', ...request });
+  const twoScenes = { ...request, response_format: { type: 'json_object' },
+    messages: messages({ ...data, language: 'KO-KR', scenes: [first, second] }) };
+  assert.deepEqual(comicAiChatBody('qwen4-35b-a3b', twoScenes, { reasoning: false }).chat_template_kwargs, chatTemplate);
+
+  for (const patch of [
+    { assignment: 'revise_scene_leaf' }, { assignment: 'draft_scene_group' },
+    { recoveryScope: undefined }, { recoveryScope: 'first_revision' }, { verificationScope: 'facts', recoveryScope: undefined },
+    { completeStory: undefined }, { completeStory: false }, { completeStory: 'true' },
+    { firstScene: undefined }, { firstScene: 0 }, { firstScene: -1 }, { firstScene: 1.2 },
+    { firstScene: '9' }, { firstScene: Number.MAX_SAFE_INTEGER + 1 },
+    { scenes: undefined }, { scenes: {} }, { scenes: [] }, { scenes: [first, second, first] },
+    { scenes: [null] }, { scenes: ['scene'] }, { scenes: [[first]] }, { scenes: [first, {}] },
+    { scenes: [{ ...first, page: undefined }] }, { scenes: [{ ...first, page: 0 }] },
+    { scenes: [{ ...first, page: Number.MAX_SAFE_INTEGER + 1 }] },
+    { scenes: [{ ...first, action: '   ' }] }, { scenes: [{ ...first, action: false }] },
+    { scenes: [{ ...first, dialogue: undefined }] }, { scenes: [{ ...first, dialogue: {} }] },
+    { language: 'en' }, { language: 'ko\n' }, { language: 'korean' },
+  ]) {
+    const body = comicAiChatBody('qwen4-35b', { ...request, messages: messages({ ...data, ...patch }) });
+    assert.equal(Object.hasOwn(body, 'chat_template_kwargs'), false, JSON.stringify(patch));
+  }
+  for (const patch of [
+    { reasoning_effort: undefined }, { reasoning_effort: 'low' }, { response_format: { type: 'text' } },
+    { chat_template_kwargs: undefined }, { chat_template_kwargs: { enable_thinking: true } },
+    { chat_template_kwargs: { enable_thinking: false, other: true } },
+  ]) {
+    assert.equal(Object.hasOwn(comicAiChatBody('qwen4-35b', { ...request, ...patch }), 'chat_template_kwargs'), false);
+  }
+  for (const model of ['qwen36-35b', 'qwen4-35b-shadow', 'qwen4-35b\n']) {
+    assert.equal(Object.hasOwn(comicAiChatBody(model, request), 'chat_template_kwargs'), false);
+  }
+  const preferred = comicAiChatBody('qwen4-35b', request, { reasoning: true, temperature: 0.4 });
+  assert.equal(Object.hasOwn(preferred, 'chat_template_kwargs'), false);
+  assert.equal(preferred.reasoning_effort, 'medium');
+  assert.equal(preferred.temperature, 0.4);
+  assert.equal(preferred.logit_bias, request.logit_bias);
+});
