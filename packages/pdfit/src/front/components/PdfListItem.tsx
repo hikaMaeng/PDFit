@@ -62,7 +62,8 @@ export default function PdfListItem(props: LibraryBookProps) {
         {!readOnlySource && <FavoriteToggle folder={folder} filename={filename} variant="row" disabled={pending} />}
         {favorite && <FavoriteButton variant="row" on={favorite.value} disabled={favorite.disabled} onToggle={favorite.toggle} />}
         <Box component="a" href={readOnlySource?.viewerHref ?? viewerUrl(book)}
-          target={readOnlySource ? '_blank' : undefined} rel={readOnlySource ? 'noopener' : undefined}
+          target={readOnlySource && (readOnlySource.viewerTarget ?? '_blank')}
+          rel={readOnlySource && readOnlySource.viewerTarget !== '_self' ? 'noopener' : undefined}
           title={pending ? t('pdfStillUploading') : filename} aria-disabled={pending || undefined} translate="no" draggable={!pending && !readOnlySource}
           sx={{ minWidth: 0, color: 'inherit', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             fontFamily: theme.typography.fontFamily, fontWeight: theme.palette.mode === 'light' ? 550 : 400,

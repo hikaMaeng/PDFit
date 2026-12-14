@@ -46,11 +46,14 @@ export default function PdfCoverItem(props: LibraryBookProps) {
   const openedLabel = formatDocumentOpenedDate(openedAt, language);
   const open = () => {
     if (pending) return;
-    if (readOnlySource) window.open(readOnlySource.viewerHref, '_blank', 'noopener');
+    if (readOnlySource?.viewerTarget === '_self') window.location.assign(readOnlySource.viewerHref);
+    else if (readOnlySource) window.open(readOnlySource.viewerHref, '_blank', 'noopener');
     else openViewer({ folder: props.folder, filename: props.filename, driveFileId: props.driveFileId });
   };
   const viewerHref = readOnlySource?.viewerHref ?? viewerUrl({ folder: props.folder, filename: props.filename, driveFileId: props.driveFileId });
-  const viewerTarget = readOnlySource ? { target: '_blank', rel: 'noopener' } : {};
+  const viewerTarget = readOnlySource
+    ? { target: readOnlySource.viewerTarget ?? '_blank', rel: readOnlySource.viewerTarget === '_self' ? undefined : 'noopener' }
+    : {};
   const followViewerLink = readOnlySource ? undefined : (event: React.MouseEvent) => { event.preventDefault(); open(); };
   const infoId = useId();
   const canReplaceCover = hasLocalServerCover(props) && !pending && Boolean(props.onManageTags);

@@ -9,14 +9,15 @@ import type { ResolveShareSource, ShareSourceReference } from './sources.js';
 type Sql = Pick<Pool, 'query'> | PoolClient;
 export type SharedObject = SharedBook & { digest: string; versionId?: string };
 export type ShareMaterial = { name: string; digest: string; size: number; stage: string; stamp?: string; sourceId?: string };
-type ShareGrant = ShareSourceReference & { grantId: string; originalId: string; versionId: string };
+type ShareGrant = ShareSourceReference & { grantId: string; originalId: string; versionId: string; senderEmail: string };
 const grantFields = `g.id AS "grantId", g.book_id AS "originalId", o.id AS "versionId",
-  g.sender, g.name, o.digest, o.size::float8 AS size, g.source_id AS "sourceId", g.source_stamp AS stamp`;
+  g.sender, u.email AS "senderEmail", g.name, o.digest, o.size::float8 AS size, g.source_id AS "sourceId", g.source_stamp AS stamp`;
 
 const readyGrants = `
   FROM pdfit_book_grants g
   JOIN pdfit_shared_objects o ON o.id = COALESCE(g.live_book_id, g.book_id)
   JOIN pdfit_account_databases s ON s.account_id = g.sender::text AND s.state = 'ready'
+  JOIN ${USER_TABLE} u ON u.id = g.sender
 `;
 
 async function transaction<T>(pool: Pool, operation: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -64,7 +65,8 @@ export async function cleanSharingStorage(control: Pool, root: string) {
 
 export function createBookShareStore(control: Pool, live?: { resolve: ResolveShareSource; root: string }) {
   async function active(grant: ShareGrant): Promise<SharedObject | undefined> {
-    if (!live) return { id: grant.originalId, name: grant.name, from: grant.sender, digest: grant.digest };
+    const owner = { from: grant.sender, fromEmail: grant.senderEmail };
+    if (!live) return { ...owner, id: grant.originalId, name: grant.name, size: grant.size, digest: grant.digest };
     const source = await live.resolve(grant);
     if (!source) return undefined;
     const replacement = source.replacement;
@@ -98,14 +100,14 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
           if (!current.rowCount) return undefined;
         }
       }
-      return { id: grant.grantId, name: source.name, from: grant.sender,
+      return { ...owner, id: grant.grantId, name: source.name, size: replacement?.size ?? grant.size,
         digest: replacement?.digest ?? grant.digest, versionId };
     } finally {
       if (replacement) await removeStagedPdf(replacement.stage);
     }
   }
 
-  async function received(accountId: string): Promise<SharedObject[]> {
+  async function received(accountId: string, bySender = false): Promise<SharedObject[]> {
     const { rows } = await control.query<ShareGrant>(`
       SELECT ${grantFields} ${readyGrants}
       WHERE g.recipient = $1 ORDER BY g.created_at, g.id
@@ -116,7 +118,10 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
         if (error && typeof error === 'object' && 'code' in error && error.code === 'LIBRARY_OFFLINE') return undefined;
         throw error;
       });
-      if (book && !byVersion.has(book.digest)) byVersion.set(book.digest, book);
+      if (book) {
+        const key = bySender ? book.from + ':' + book.digest : book.digest;
+        if (!byVersion.has(key)) byVersion.set(key, book);
+      }
     }
     return [...byVersion.values()];
   }
@@ -181,17 +186,18 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
 
     async list(accountId: string, pool: Pool): Promise<BookSharingState> {
       const [books, sent] = await Promise.all([
-        received(accountId),
+        received(accountId, true),
         control.query<SentBookShare>(`
           SELECT g.id, g.name, g.recipient FROM pdfit_book_grants g
           JOIN pdfit_account_databases r ON r.account_id = g.recipient::text AND r.state = 'ready'
           WHERE g.sender = $1 ORDER BY g.created_at DESC, g.id
         `, [accountId]),
       ]);
+      const versions = new Map(books.map(book => [book.versionId ?? book.id, book.digest]));
       await pool.query(`
         INSERT INTO book_sharing_library (book_id, digest)
         SELECT * FROM unnest($1::uuid[], $2::text[]) ON CONFLICT DO NOTHING
-      `, [books.map(book => book.versionId ?? book.id), books.map(({ digest }) => digest)]);
+      `, [[...versions.keys()], [...versions.values()]]);
       const { rows: owned } = await pool.query<{ book_id: string }>(`
         SELECT l.book_id FROM book_sharing_library l JOIN books b
           ON (l.local_folder, l.local_filename, l.local_size, l.local_modified_at)
@@ -200,7 +206,7 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
       `, [books.map(book => book.versionId ?? book.id)]);
       const existing = new Set(owned.map(({ book_id }) => book_id));
       const incoming = books.filter(book => !existing.has(book.versionId ?? book.id))
-        .map(({ id, name, from, versionId }) => ({ id, name, from, ...(versionId && { versionId }) }))
+        .map(({ id, name, from, fromEmail, size, versionId }) => ({ id, name, from, fromEmail, size, ...(versionId && { versionId }) }))
         .sort((a, b) => a.name.localeCompare(b.name));
       return { incoming, outgoing: sent.rows };
     },

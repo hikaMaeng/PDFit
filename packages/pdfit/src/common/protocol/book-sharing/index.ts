@@ -1,5 +1,6 @@
 export const BOOK_SHARING_PATH = '/api/book-sharing';
-export const SHARED_BOOK_VIEWER = '/shared-books';
+export const SHARED_INBOX_PATH = '/shared-books';
+export const SHARED_BOOK_VIEWER = SHARED_INBOX_PATH;
 export const SHARE_RECIPIENTS = '/recipients';
 export const sharingId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -8,7 +9,7 @@ export type ShareBooksRequest = ShareSource & { recipient: string };
 export type ShareBooksResponse = { count: number };
 export type SharedBookProgress = { page: number | null };
 export type SharedBookProgressUpdate = { page: number };
-export type SharedBook = { id: string; name: string; from: string; versionId?: string };
+export type SharedBook = { id: string; name: string; from: string; fromEmail: string; size: number; versionId?: string };
 export type SentBookShare = { id: string; name: string; recipient: string };
 export type ShareRecipient = { id: string; email: string };
 export type ShareRecipients = { accounts: ShareRecipient[] };
@@ -36,9 +37,10 @@ const id = (value: unknown): value is string => typeof value === 'string' && sha
 
 
 export function parseSharedBook(value: unknown): SharedBook | null {
-  if (!record(value) || !id(value.id) || typeof value.name !== 'string' || typeof value.from !== 'string') return null;
+  if (!record(value) || !id(value.id) || !id(value.from) || !text(value.name, 255) || !text(value.fromEmail, 254)
+      || typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size <= 0) return null;
   if (value.versionId !== undefined && !id(value.versionId)) return null;
-  return { id: value.id, name: value.name, from: value.from, versionId: value.versionId };
+  return { id: value.id, name: value.name, from: value.from, fromEmail: value.fromEmail, size: value.size, versionId: value.versionId };
 }
 
 export function parseShareRecipients(value: unknown): ShareRecipients | null {

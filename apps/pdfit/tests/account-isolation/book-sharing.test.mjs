@@ -77,9 +77,18 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
 
     const { incoming: [entry] } = await store.list(recipient, b);
     assert.equal(entry.name, 'original.pdf');
+    assert.equal(entry.fromEmail, 'owner@example.test');
+    assert.equal(entry.size, input.length);
     assert.equal(Object.hasOwn(entry, 'digest'), false);
     assert.equal(await store.find(other, entry.id), undefined);
     assert.deepEqual((await store.list(other, c)).incoming, []);
+    await store.send(other, recipient, [await capture()], publish);
+    const { incoming: bothSenders } = await store.list(recipient, b);
+    assert.deepEqual(bothSenders.map(book => book.fromEmail).sort(), ['owner@example.test', 'third@example.test']);
+    const otherGrant = bothSenders.find(book => book.from === other);
+    assert.equal((await store.find(recipient, otherGrant.id)).name, entry.name);
+    const { outgoing: [sentByOther] } = await store.list(other, c);
+    assert.equal(await store.revoke(other, sentByOther.id, shared), true);
     const book = await store.find(recipient, entry.id);
     assert.equal((await liveStore.find(recipient, entry.id)).id, entry.id);
     await writeFile(path.join(books, 'original.pdf'), '%PDF-1.7\nreplacement\n%%EOF');

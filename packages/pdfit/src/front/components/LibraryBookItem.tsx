@@ -18,6 +18,8 @@ export type LibraryBookProps = BookThumbnailProps & Partial<BookClipCount> & {
   readOnlySource?: {
     url: string;
     viewerHref: string;
+    viewerTarget?: '_self' | '_blank';
+    preview?: boolean;
     thumbnailUrl?: string;
     commentBook?: CommentBook;
     favorite?: { value: boolean; disabled: boolean; toggle: () => void };
@@ -52,7 +54,7 @@ function LibraryBookSurface({ view, coverVersion, ...book }: Props) {
   return <Item {...book} url={url} thumbnailUrl={thumbnailUrl}
     coverIdentity={book.readOnlySource?.coverIdentity}
     serverCover={serverCover || Boolean(book.readOnlySource?.thumbnailUrl)}
-    previewDisabled={Boolean(book.readOnlySource && !thumbnailUrl)} />;
+    previewDisabled={Boolean(book.readOnlySource && !thumbnailUrl && !book.readOnlySource.preview)} />;
 }
 
 const MemoizedLibraryBook = memo(LibraryBookSurface, (before, after) => {

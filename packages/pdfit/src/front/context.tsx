@@ -33,7 +33,7 @@ export interface PdfitFrontExtension {
   contentSearch?: boolean;
   /** The library exposes a recent registrations collection. */
   recentBooks?: boolean;
-  recentBooksExtra?: ReactNode;
+  beforeFolders?: (closeSidebar: () => void, folderSx: SxProps<Theme>) => ReactNode;
   ShareDialog?: ComponentType<{ source: ShareSource; onClose: () => void }>;
   /** Whether the current account can use the server-managed AI book research feature. */
   bookResearchAccess?: () => boolean;
@@ -64,7 +64,7 @@ export interface PdfitFrontRuntimeConfig {
   serverThumbnails?: boolean;
   contentSearch?: PdfitFrontExtension['contentSearch'];
   recentBooks?: PdfitFrontExtension['recentBooks'];
-  recentBooksExtra?: PdfitFrontExtension['recentBooksExtra'];
+  beforeFolders?: PdfitFrontExtension['beforeFolders'];
   ShareDialog?: PdfitFrontExtension['ShareDialog'];
   bookBotEnabled?: boolean;
   pageTranslationEnabled?: boolean;

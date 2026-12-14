@@ -88,8 +88,8 @@ export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store
   }
 
   router.get('/books/:id', route(async (req, res) => {
-    const { id, name, from, versionId } = await authorized(req.params.id);
-    res.json({ id, name, from, versionId } satisfies SharedBook);
+    const { id, name, from, fromEmail, size, versionId } = await authorized(req.params.id);
+    res.json({ id, name, from, fromEmail, size, versionId } satisfies SharedBook);
   }));
   router.get('/books/:id/progress', route(async (req, res) => {
     const page = await readSharedProgress(pool, await authorized(req.params.id, req.query.version));

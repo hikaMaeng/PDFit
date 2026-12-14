@@ -1,5 +1,5 @@
 export const LIBRARY_ENTRY = '/recent-books';
-const APP_PATHS = /^\/(?:viewer|folder|bookmarks|tag|tag-index|untagged|favorites|recent-books|settings|search|drive)(?:\/|$)/;
+const APP_PATHS = /^\/(?:viewer|folder|bookmarks|tag|tag-index|untagged|favorites|recent-books|settings|search|drive|shared-books)(?:\/|$)/;
 
 export function safeReturnPath(value: string | null, accountId?: string): string {
   if (!value || value[0] !== '/' || value.startsWith('//') || /[\\\x00-\x20]/.test(value)) return LIBRARY_ENTRY;

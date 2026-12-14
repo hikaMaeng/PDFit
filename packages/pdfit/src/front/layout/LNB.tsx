@@ -218,7 +218,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const activeTag = tagNameFromPath(location.pathname);
-  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, extraFolderSections, navigationGuard, onAiTagRemoved, contentSearch, recentBooks, metadataCache, ShareDialog } = usePdfitFrontConfig();
+  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, beforeFolders, extraFolderSections, navigationGuard, onAiTagRemoved, contentSearch, recentBooks, metadataCache, ShareDialog } = usePdfitFrontConfig();
   const go = (path: string) => navigate(navigationGuard?.(path) ?? path);
   const { languagePreference } = usePdfitFrontConfig();
   const sidebarLabel = (item: { path: string; label: string; localizedLabels?: Partial<Record<PdfitLanguage, string>> }) => item.path === '/settings'
@@ -1313,6 +1313,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               </>} />
             </Collapse>
           </Box>
+          {beforeFolders?.(onMobileClose, folderRowSx)}
           <SidebarFolderSection label={t('folders')} testId="lnb-folders-section" open={foldersOpen}
             onToggle={() => setFoldersOpen((value) => !value)} onEntered={revealCreatedFolder} unmountOnExit
             icon={<FolderIcon sx={{ fontSize: 18, color: sidebarAccent }} />}

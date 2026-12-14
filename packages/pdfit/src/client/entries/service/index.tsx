@@ -20,6 +20,10 @@ export { educationKeys } from '../../../front/components/study-education/resourc
 export { usePdfitI18n, useTranslatedDisplayText } from '../../../front/i18n/usePdfitI18n.js';
 export { PdfitSettingsPage } from '../../../front/components/media-inputs/PdfitSettingsPage.js';
 export { default as SidebarFolderSection } from '../../../front/layout/SidebarFolderSection.js';
+export { default as LibraryBookCollection } from '../../../front/components/LibraryBookCollection.js';
+export { default as LibraryBookItem } from '../../../front/components/LibraryBookItem.js';
+export { default as PdfListHeader } from '../../../front/components/PdfListHeader.js';
+export { LibraryFolderTitle, LibraryViewToggle, type LibraryView } from '../../../front/components/LibraryFolderControls.js';
 
 export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
   ensureCredentialFreeBase();
@@ -43,7 +47,7 @@ export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
     serverThumbnails: extension.serverThumbnails,
     contentSearch: extension.contentSearch,
     recentBooks: extension.recentBooks,
-    recentBooksExtra: extension.recentBooksExtra,
+    beforeFolders: extension.beforeFolders,
     ShareDialog: extension.ShareDialog,
     bookResearchAccess: extension.bookResearchAccess,
     languagePreference: extension.languagePreference ?? defaultLanguagePreference,

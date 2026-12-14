@@ -3,7 +3,9 @@ import type { FreeSession } from './auth/api';
 import { settingsNavItem } from './nav/settingsNavItem';
 import { settingsRoute } from './routes/settingsRoute';
 import ShareRecipientDialog from './pages/sharing/ShareRecipientDialog';
-import ReceivedBooks from './pages/sharing/ReceivedBooks';
+import { SHARED_INBOX_PATH } from '@pdfit/pdfit/common/protocol/book-sharing';
+import SharedInboxPage from './pages/sharing/SharedInboxPage';
+import SharedInboxSidebar from './pages/sharing/SharedInboxSidebar';
 import { DriveBookCollection, DriveLibrary, DriveMountedFolder, DriveSidebarSections } from './pages/drive/DriveLibrary';
 
 export function createAuthenticatedService(session: FreeSession) {
@@ -12,14 +14,14 @@ export function createAuthenticatedService(session: FreeSession) {
   return createPdfitServiceApp({
     appName: 'PDFit',
     appVersion: __APP_VERSION__,
-    extraRoutes: [settingsRoute, { path: '/drive', element: <DriveLibrary /> },
+    extraRoutes: [settingsRoute, { path: SHARED_INBOX_PATH + '/:senderId?', element: <SharedInboxPage /> }, { path: '/drive', element: <DriveLibrary /> },
       { path: '/drive/library', element: <DriveBookCollection /> }, { path: '/drive/:mountId', element: <DriveMountedFolder /> }],
     extraFolderSections: (onNavigate, folderSx, subfolderSx) => (
       <DriveSidebarSections onNavigate={onNavigate} folderSx={folderSx} subfolderSx={subfolderSx} />
     ),
     extraSidebarItems: [settingsNavItem],
     ShareDialog: ShareRecipientDialog,
-    recentBooksExtra: <ReceivedBooks />,
+    beforeFolders: (onNavigate, rowSx) => <SharedInboxSidebar onNavigate={onNavigate} rowSx={rowSx} />,
     // Covers are rendered by the server's hourly thumbnail task, not in the browser.
     serverThumbnails: true,
     contentSearch: true,
