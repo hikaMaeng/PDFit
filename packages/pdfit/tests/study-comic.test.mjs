@@ -9,7 +9,9 @@ import { StudyComicOutlineStatus } from '../dist/front/components/study-comic/ou
 import { StudyComicModel } from '../dist/front/components/study-comic/model.js';
 import { studyComicQueue } from '../dist/front/components/study-comic/queue.js';
 import { createComicSource, sameComicSource } from '../dist/server/study-comic/source.js';
+import { OcrScanError } from '../dist/server/ocr/ocrScan.js';
 import { PdfPageEditError } from '../dist/server/pdf-page-edit/editPdfPage.js';
+import { LibraryOfflineError } from '../dist/server/services/libraryVolume.js';
 import { sectionEvidence } from '../dist/server/study-comic/chapterEvidence.js';
 import { productionSource } from '../dist/server/study-comic/productionSource.js';
 import { createStudyEducationRouter } from '../dist/server/study-comic/educationRouter.js';
@@ -170,6 +172,123 @@ describe('study comic', () => {
     assert.equal((await source.snapshot(selection)).section.last, 39);
     next = { text: 'Readable material with no confirmed section boundary.' };
     assert.equal((await source.snapshot(selection)).section.last, 39);
+  });
+
+  it('reads one OCR revision in 32-page batches with the same snapshot hash, fallback and boundary', async () => {
+    const outline = [
+      { key: '0', depth: 0, page: 3, title: 'Main section' },
+      { key: '1', depth: 0, page: 40, title: 'Next chapter' },
+    ];
+    const selected = { ...book, key: '0' };
+    const edits = { version: async () => 'file-revision', write: async (_book, _version, read) => read() };
+    const cached = index => {
+      if (index === 4) return { source: 'blank', text: 'Ignored old OCR' };
+      if (index === 32 || index === 33) return null;
+      if (index === 39) return { text: 'Continuation.\nNext chapter\nExcluded text.', revision: 'next' };
+      return { text: ` Page ${index + 1} `, revision: `ocr-${index}` };
+    };
+    const pdfReads = [];
+    const ocr = {
+      pdfPageCount: async () => 45,
+      getCachedPage: async (_folder, _file, index) => cached(index),
+      readPdfPageText: async (_folder, _file, index) => {
+        pdfReads.push(index);
+        if (index === 32) return { text: 'Native text', textLayer: 'visible' };
+        assert.equal(index, 33);
+        return { text: '', emptyPage: true };
+      },
+    };
+    const legacy = await createComicSource(ocr, edits, async () => outline).snapshot(selected);
+    pdfReads.length = 0;
+    const batches = [];
+    const batched = createComicSource({
+      ...ocr,
+      getCachedPage: async () => assert.fail('must use batch cache reads'),
+      getCachedPages: async (_f, _n, indices, expected) => {
+        batches.push({ indices, expected });
+        return { sourceRevision: 'ocr-source', pages: indices.map(cached) };
+      },
+    }, edits, async () => outline);
+    const snapshot = await batched.snapshot(selected);
+    assert.deepEqual(snapshot, legacy);
+    assert.deepEqual(snapshot.pages.at(-1), { page: 40, text: 'Continuation.' });
+    assert.deepEqual(pdfReads, [32, 33]);
+    assert.deepEqual(batches, [
+      { indices: [], expected: undefined },
+      { indices: Array.from({ length: 32 }, (_, i) => i + 2), expected: 'ocr-source' },
+      { indices: [34, 35, 36, 37, 38, 39], expected: 'ocr-source' },
+      { indices: [], expected: 'ocr-source' },
+    ]);
+  });
+
+  it('pins preface OCR to the snapshot and preserves excerpt deduplication and the text budget', async () => {
+    const outline = [
+      { key: '0', title: 'Preface', page: 1, depth: 0 },
+      { key: '1', title: 'Foreword', page: 1, depth: 0 },
+      { key: '2', title: 'Chapter 1', page: 3, depth: 0 },
+      { key: '3', title: 'Introduction', page: 4, depth: 0 },
+      { key: '4', title: 'Prologue', page: 5, depth: 0 },
+      { key: '5', title: 'Budget', page: 6, depth: 0 },
+    ];
+    const selected = { ...book, key: '5' };
+    let revision = 'ocr-source';
+    const batches = [];
+    const cached = index => index === 0 ? { text: 'a'.repeat(6500) } : index === 1 ? { source: 'blank', text: '' }
+      : index === 3 ? { text: 'b'.repeat(6000) } : index === 5 ? { text: 'Budget source' } : assert.fail('unneeded OCR');
+    const ocr = {
+      pdfPageCount: async () => 6,
+      getCachedPage: async () => assert.fail('must use batch cache reads'),
+      getCachedPages: async (_f, _n, indices, expected) => {
+        batches.push({ indices, expected });
+        if (expected !== undefined && expected !== revision) throw new OcrScanError('source-changed', 'PDF changed');
+        return { sourceRevision: revision, pages: indices.map(cached) };
+      },
+    };
+    const edits = { version: async () => 'file-revision', write: async (_book, _version, read) => read() };
+    const source = createComicSource(ocr, edits, async () => outline);
+    const snapshot = await source.snapshot(selected);
+    batches.length = 0;
+    const context = await source.context(selected, snapshot.pages);
+    assert.deepEqual(batches, [
+      { indices: [0, 1], expected: revision }, { indices: [1], expected: revision }, { indices: [3], expected: revision },
+    ]);
+    assert.deepEqual(context.preface, [
+      { title: 'Preface', pages: [{ page: 1, text: 'a'.repeat(6500) }] },
+      { title: 'Introduction', pages: [{ page: 4, text: 'b'.repeat(5500) }] },
+    ]);
+    assert.equal(context.pages, snapshot.pages);
+    revision = 'replaced';
+    await assert.rejects(source.context(selected, snapshot.pages), { code: 'changed' });
+  });
+
+  it('rejects a changed source after native fallback instead of committing mixed OCR', async () => {
+    let revision = 'original';
+    const ocr = {
+      pdfPageCount: async () => 10,
+      getCachedPages: async (_f, _n, indices, expected) => {
+        if (expected !== undefined && expected !== revision) throw new OcrScanError('source-changed', 'PDF changed');
+        return { sourceRevision: revision, pages: indices.map(index => index === 1 ? null : { text: 'Next chapter' }) };
+      },
+      readPdfPageText: async () => {
+        revision = 'replaced';
+        return { text: 'Native text', textLayer: 'visible' };
+      },
+    };
+    const edits = { version: async () => 'file-revision', write: async (_book, _version, read) => read() };
+    const source = createComicSource(ocr, edits, async () => entries);
+    await assert.rejects(source.snapshot(book), { code: 'changed' });
+  });
+
+  it('logs only the phase and volume failure when source preparation is offline', async t => {
+    const failure = new LibraryOfflineError('private path', 'busy');
+    const warn = t.mock.method(console, 'warn', () => {});
+    const source = createComicSource({
+      getCachedPages: async () => { throw failure; },
+    }, {}, async () => [{ key: '0', title: 'Preface', page: 1, depth: 0 }]);
+    await assert.rejects(source.context(book, []), error => error === failure);
+    assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+      ['[study-comic source]', { phase: 'context', volumeFailure: 'busy' }],
+    ]);
   });
 
   it('validates page and speaker instead of trusting generated or edited JSON', () => {

@@ -31,7 +31,7 @@ function validRecoveryScene(scene: unknown): boolean {
 }
 
 const causalAssignments = new Set([
-  'scenario_outline', 'draft_scene_group', 'critique', 'revise_scene_group', 'revise_scene_leaf', 'revision',
+  'objectives', 'episode_match', 'visuals', 'scenario_outline', 'draft_scene_group', 'critique', 'revise_scene_group', 'revise_scene_leaf', 'revision',
 ]);
 
 function allowsThinkingDisabled(model: string, input: TextInput): boolean {

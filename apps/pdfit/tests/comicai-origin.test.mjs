@@ -284,7 +284,7 @@ test('Korean Qwen4 allows fixed thinking off for causal writing and timed-out re
   });
   const causal = { lessonPlan: { causal: true } };
   const timeout = { timeoutRecovery: true };
-  const writing = ['scenario_outline', 'draft_scene_group', 'critique', 'revise_scene_group', 'revise_scene_leaf', 'revision'];
+  const writing = ['objectives', 'episode_match', 'visuals', 'scenario_outline', 'draft_scene_group', 'critique', 'revise_scene_group', 'revise_scene_leaf', 'revision'];
   const reviews = ['lesson_review', 'volume_review'];
   for (const assignment of [...writing, ...reviews]) {
     const data = { assignment, ...(writing.includes(assignment) ? causal : timeout) };
