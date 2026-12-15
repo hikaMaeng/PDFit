@@ -23,3 +23,11 @@ Google Chrome의 Browser Use로 `http://127.0.0.1:15297`에 접속했다. 시험
 - PostgreSQL 17 격리 시험 97건 통과. 동시 등록, 같은 페이지의 중복 시도 차단, 저장소 재생성과 이동 후 이어 읽기, 삭제를 확인했다.
 - Free 빌드, 모델 요청 정책 시험 7건, `npm run verify:pdfit` 통과.
 - `npm run verify:repo`는 `packages/pdfit/src/common/protocol/study-comic/batch.ts` 3행의 `../../outlines/preface.js` 참조에서 중단됐다. 변경 전 커밋 `64500322`에도 같은 참조가 있다.
+
+## Free 운영 배포
+
+기능 커밋 `0116ca20`을 `origin/main`에 푸시한 뒤 `npm run deploy:standalone`을 실행했다. 85.7초가 걸렸다. `pdfit-pdfit-1`은 `healthy`였고 호스트 포트는 `127.0.0.1:15203`이었다. 컨테이너에서 서재 경로를 읽을 수 있었고, 운영 이미지 `702fdc42d995`의 `ocr/registrationScans.js`와 로컬 빌드 파일의 SHA-256이 일치했다.
+
+Chrome에서 [공개 상태 페이지](https://pdfit.neurondev.net/health)의 `ok: true`와 **신규등록** 화면을 확인했다. 책 등록과 OCR 동작은 격리 서재에서만 시험했다.
+
+PostgreSQL 시험 도구가 임시 컨테이너 한 개를 정리했다. 격리 Free 컨테이너 한 개와 시험 이미지, 전용 네트워크 두 개, 빈 익명 볼륨, 임시 서재도 제거했다. 삭제한 작업 트리와 브랜치는 각각 0개다.
