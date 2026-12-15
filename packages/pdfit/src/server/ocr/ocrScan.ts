@@ -24,7 +24,7 @@ interface ScanOptions {
   assertCurrent(document: OcrDocument): Promise<void>;
   prepare(document: OcrDocument, signal: AbortSignal, trace: OcrScanTrace): Promise<number>;
   listIndexedPages(document: OcrDocument, pageIndex?: number): Promise<number[]>;
-  recognizePage(document: OcrDocument, pageIndex: number, trace: OcrScanTrace, signal: AbortSignal): Promise<void>;
+  recognizePage(document: OcrDocument, pageIndex: number, trace: OcrScanTrace, signal: AbortSignal, automatic: boolean): Promise<void>;
   concurrency(): Promise<number>;
   log(message: string): void;
 }
@@ -38,7 +38,15 @@ interface PageRetry extends PageAttempt {
   readyAt: number;
 }
 
+interface Registration {
+  stamp: string;
+  claim(page: number): Promise<boolean>;
+}
+
 interface ScanState {
+  registration?: Registration;
+  settled: Promise<void>;
+  resolve: () => void;
   key: string;
   folder: string;
   filename: string;
@@ -124,6 +132,7 @@ export function createOcrScan(options: ScanOptions) {
     job.status = job.status === 'stopping' ? 'failed' : job.status === 'cancelling' ? 'cancelled' : 'completed';
     log('job.finished', state, { pageCount: job.pageCount, processedPages: job.processedPages, failure: job.failure, failedPage: job.failedPage });
     if (running.get(state.key) === state) running.delete(state.key);
+    state.resolve();
     if (state.invalidated) return;
     recent.set(state.key, job);
     if (recent.size > RECENT_JOB_LIMIT) {
@@ -134,6 +143,9 @@ export function createOcrScan(options: ScanOptions) {
 
   function scheduleNext(state: ScanState) {
     if (state.job.status !== 'running') return;
+    // A single outstanding page keeps the durable cursor ordered and leaves
+    // capacity for interactive scans when the selected model supports it.
+    if (state.registration && state.job.activePages.length) return;
     clearTimeout(state.retryTimer);
     state.retryTimer = undefined;
     const retry = state.retries[0];
@@ -162,7 +174,7 @@ export function createOcrScan(options: ScanOptions) {
     const diagnostics = errorFields(error);
     const reason = error instanceof OcrScanError ? error.reason : 'error';
     const jobFatal = attempt === undefined || phase === 'source-check' || phase === 'verify-source'
-      || reason === 'source-changed' || reason === 'unavailable';
+      || phase === 'claim-page' || reason === 'source-changed' || (reason === 'unavailable' && !state.registration);
     const stopsDispatch = job.status === 'running' && jobFatal;
     let retryDelayMs: number | undefined;
     let retryExhausted = false;
@@ -172,7 +184,7 @@ export function createOcrScan(options: ScanOptions) {
       job.failedPage = page;
       stopDispatch(state);
     } else if (job.status === 'running' && !jobFatal && attempt !== undefined) {
-      retryExhausted = attempt >= PAGE_ATTEMPT_LIMIT;
+      retryExhausted = !!state.registration || attempt >= PAGE_ATTEMPT_LIMIT;
       if (!retryExhausted && diagnostics.failureKind !== 'request-invalid' && diagnostics.failureKind !== 'output-limit') {
         const backOff = diagnostics.failureKind === 'model-unavailable' || diagnostics.failureKind === 'transient-transport';
         retryDelayMs = backOff ? PAGE_RETRY_DELAY_MS * 2 ** (attempt - 1) : PAGE_RETRY_DELAY_MS;
@@ -203,6 +215,12 @@ export function createOcrScan(options: ScanOptions) {
       phaseStarted = now;
     };
     try {
+      if (state.registration) {
+        trace('claim-page');
+        if (!await state.registration.claim(page)) throw new OcrScanError('source-changed', 'Registration changed.');
+        if (job.status !== 'running') return;
+        trace('index-lookup');
+      }
       const indexed = await options.listIndexedPages(document, page - 1);
       if (job.status !== 'running') return;
       if (indexed.length) {
@@ -211,7 +229,7 @@ export function createOcrScan(options: ScanOptions) {
         if (job.status !== 'running') return;
       } else {
         // New OCR results check the source under the write queue. See docs/api.md#document-scan.
-        await options.recognizePage(document, page - 1, trace, state.pageWork.signal);
+        await options.recognizePage(document, page - 1, trace, state.pageWork.signal, !!state.registration);
       }
       job.processedPages += 1;
       outcome = indexed.length ? 'already-indexed' : 'processed';
@@ -283,12 +301,16 @@ export function createOcrScan(options: ScanOptions) {
         trace: (step, details) => log('job.preparing', state, { phase, step, ...details }),
       });
       if (job.status !== 'running') return;
+      if (state.registration && state.registration.stamp !== document.stamp) {
+        throw new OcrScanError('source-changed', 'The registered PDF changed.');
+      }
       phase = 'prepare-document';
       phaseStarted = performance.now();
       log('job.preparing', state, { phase });
       job.pageCount = await options.prepare(document, state.pageWork.signal,
         (step, details) => log('job.preparing', state, { phase, step, ...details }));
       if (job.status !== 'running') return;
+      if (state.registration && job.startPage > job.pageCount) return;
       if (job.startPage > job.pageCount) throw new Error(`Start page is outside 1..${job.pageCount}.`);
       if (job.endPage !== undefined && (job.endPage < job.startPage || job.endPage > job.pageCount)) throw new Error('Invalid end page.');
       state.document = document;
@@ -311,6 +333,27 @@ export function createOcrScan(options: ScanOptions) {
     return job ? snapshot(job, state) : null;
   }
 
+  function start(folder: string, filename: string, startPage: number, endPage?: number, id?: string, registration?: Registration): OcrScanJob {
+    const key = bookKey(folder, filename);
+    const existing = running.get(key);
+    if (existing) return snapshot(existing.job, existing);
+    const previous = recent.get(key);
+    if (id && previous?.id === id) return snapshot(previous);
+    const job: ScanState['job'] = {
+      id: id ?? randomUUID(), status: 'running', startPage, ...(endPage !== undefined && { endPage }),
+      pageCount: null, activePages: [], modelPages: {}, processedPages: 0,
+    };
+    let resolve!: () => void;
+    const settled = new Promise<void>(done => { resolve = done; });
+    const state: ScanState = { registration, settled, resolve, key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [],
+      activeRetries: 0, lastWasRetry: false, startedAt: performance.now(), pageWork: new AbortController() };
+    recent.delete(key);
+    running.set(key, state);
+    log('job.started', state, { folder, filename, startPage, automatic: !!registration, phase: 'resolve-document' });
+    void prepare(state);
+    return snapshot(job);
+  }
+
   return {
     get,
     invalidate(folder: string, filename: string) {
@@ -324,23 +367,14 @@ export function createOcrScan(options: ScanOptions) {
       stopDispatch(state);
       finishIfIdle(state);
     },
-    start(folder: string, filename: string, startPage: number, endPage?: number, id?: string): OcrScanJob {
+    start: (folder: string, filename: string, startPage: number, endPage?: number, id?: string) =>
+      start(folder, filename, startPage, endPage, id),
+    async runRegistration(folder: string, filename: string, startPage: number, registration: Registration) {
       const key = bookKey(folder, filename);
-      const existing = running.get(key);
-      if (existing) return snapshot(existing.job, existing);
-      const previous = recent.get(key);
-      if (id && previous?.id === id) return snapshot(previous);
-      const job: ScanState['job'] = {
-        id: id ?? randomUUID(), status: 'running', startPage, ...(endPage !== undefined && { endPage }),
-        pageCount: null, activePages: [], modelPages: {}, processedPages: 0,
-      };
-      const state: ScanState = { key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [],
-        activeRetries: 0, lastWasRetry: false, startedAt: performance.now(), pageWork: new AbortController() };
-      recent.delete(key);
-      running.set(key, state);
-      log('job.started', state, { folder, filename, startPage, phase: 'resolve-document' });
-      void prepare(state);
-      return snapshot(job);
+      // A manual range already in flight may cover only part of the book.
+      while (running.has(key)) await running.get(key)!.settled;
+      start(folder, filename, startPage, undefined, undefined, registration);
+      await running.get(key)?.settled;
     },
     cancel(folder: string, filename: string, id: string): OcrScanJob | null {
       const state = running.get(bookKey(folder, filename));

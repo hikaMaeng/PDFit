@@ -82,6 +82,7 @@ export interface PdfitCommonRouterAssembly {
   watcher: ReturnType<typeof createWatcher>;
   /** Present when `backgroundTasks` was configured. */
   tasks?: TaskSchedulerPort;
+  registrationScans?: OcrService['registrations'];
 }
 
 /**
@@ -247,6 +248,7 @@ export function createPdfitCommonRouterAssembly(options: {
         return { cacheStamp: thumbnailSourceStamp(stat.mtimeMs, stat.size), stamp: thumbnailSourceStamp(stat.mtime.getTime(), stat.size) };
       },
       submit: (task) => scheduler.submit(PAGE_TEXT_TASK_TYPE, task),
+      registrationScans: store.registrationScans,
       resolveVisionServer: background.resolveVisionServer,
       request: background.requestVision,
       onBookmarkModelProgress: () => watcher.bus.emit('change', 'bookmarks-changed'),
@@ -281,6 +283,11 @@ export function createPdfitCommonRouterAssembly(options: {
       log: (message) => console.log(`[ocr] ${message}`),
     });
     scheduler.register(ocr.definition);
+    const registrations = ocr.registrations;
+    if (registrations) {
+      watcher.bus.on('change', (change) => { if (change === 'folders-changed') registrations.wake(); });
+      if (background.autoStart ?? true) registrations.wake();
+    }
     background.embedding?.register(scheduler);
     if (background.autoStart ?? true) scheduler.start();
     tasks = scheduler;
@@ -321,6 +328,7 @@ export function createPdfitCommonRouterAssembly(options: {
     filesystem,
     watcher,
     tasks,
+    registrationScans: ocr?.registrations,
     closePdfCache: async () => { await pdfCache?.close(); },
     routers: [
       ...(bookstoreLinks ? [{ path: BOOKSTORE_LINKS_PATH, router: bookstoreLinks.router }] : []),
@@ -393,6 +401,7 @@ export function createPdfitCommonRouterAssembly(options: {
       }) }] : []),
       ...(tasks ? [{ path: '/api/tasks', router: createTasksRouter(tasks, async () => ({
         thumbnail: { lastPlan: thumbnailService?.lastPlan() ?? null },
+        ...(ocr?.registrations && { registrationScan: ocr.registrations.current() ?? null }),
         ...(options.backgroundTasks?.embedding && { embedding: await options.backgroundTasks.embedding.status() }),
         ...(fileOperations && { libraryFileOperations: await fileOperations.status() }),
       })) }] : []),

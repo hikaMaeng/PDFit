@@ -22,6 +22,7 @@ import { bookClipCountFromRow, bookClipCountsSchema } from './bookClipCounts.js'
 import { listFavoriteBooks, listFavoriteKeys, setFavorite } from './favorites.js';
 import { bookCommentsSchema, createPostgresBookComments } from './bookComments.js';
 import { bookstoreLinksSchema, createPostgresBookstoreLinks } from './bookstoreLinks.js';
+import { createRegistrationScanStore, registrationScanSchema } from './registrationScans.js';
 import { createPostgresPageTranslation, pageTranslationSchema } from './pageTranslation.js';
 import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
 import { bookBotSchema, createPostgresBookBot } from './bookBot.js';
@@ -73,6 +74,7 @@ export { rebuildBatchOutline, syncBatchOutline } from '../study-comic/batchOutli
 export { createStudyEducationStore } from '../study-comic/educationStore.js';
 
 export class PostgresMetadataStore implements MetadataStore {
+  readonly registrationScans: NonNullable<MetadataStore['registrationScans']>;
   readonly bookstoreLinks: NonNullable<MetadataStore['bookstoreLinks']>;
   readonly bookComments: NonNullable<MetadataStore['bookComments']>;
   readonly pageTranslation: NonNullable<MetadataStore['pageTranslation']>;
@@ -82,6 +84,7 @@ export class PostgresMetadataStore implements MetadataStore {
   readonly pageEditJournal: NonNullable<MetadataStore['pageEditJournal']>;
 
   constructor(private readonly db: Pool, private readonly bookmarkAssetRoot: string) {
+    this.registrationScans = createRegistrationScanStore(db);
     this.bookstoreLinks = createPostgresBookstoreLinks(db);
     this.bookComments = createPostgresBookComments(db);
     this.pageTranslation = createPostgresPageTranslation(db);
@@ -1094,6 +1097,7 @@ export class PostgresMetadataStore implements MetadataStore {
       ${contentSearchSchema}
       ${bookCommentsSchema}
       ${bookstoreLinksSchema}
+      ${registrationScanSchema}
       ${pageTranslationSchema}
       ${bookIndexSchema}
       ${bookBotSchema}

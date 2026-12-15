@@ -163,7 +163,11 @@ export async function createAccountWorkspace(
     { scheduler, root: path.join(scope.accountRoot, 'drive-thumbnails') },
     metadataStore,
   ));
-  const hasActiveBatch = () => installationOwner && (queuedWork || scheduler.status().types.some(type =>
-    type.type.startsWith('study-batch-') && (type.running > 0 || type.pending > 0)));
+  assembly.registrationScans?.wake();
+  const hasActiveBatch = () => {
+    if (assembly.registrationScans?.active()) return true;
+    return installationOwner && (queuedWork || scheduler.status().types.some(type =>
+      type.type.startsWith('study-batch-') && (type.running > 0 || type.pending > 0)));
+  };
   return { router, comicAiModelRouter: comicText.router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache, hasActiveBatch };
 }

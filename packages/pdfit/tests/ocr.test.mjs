@@ -68,6 +68,74 @@ async function fixture() {
 
 const testRevision = (label) => createHash('sha256').update(label).digest('hex');
 
+for (const model of ['missing', 'failed', 'ready']) {
+  test(`registration scan uses PDF text around an image, model ${model}`, { timeout: 15000 }, async (t) => {
+    const { base, textPdf } = await fixture();
+    t.after(() => fs.rm(base, { recursive: true, force: true }));
+    const pdf = await PDFDocument.create();
+    pdf.addPage().drawText('First layer');
+    pdf.addPage().drawRectangle({ x: 20, y: 20, width: 80, height: 80 });
+    pdf.addPage().drawText('Last layer');
+    pdf.addPage();
+    await fs.writeFile(textPdf, await pdf.save());
+    const mock = visionFetch({ status: model === 'failed' ? 503 : 200, answer: 'Image text' });
+    const indexed = new Map();
+    const claims = [];
+    const done = Promise.withResolvers();
+    const book = { id: '1', folder: 'A', filename: 'text.pdf', stamp: '1-1', nextPage: 1 };
+    let pending = true;
+    let service;
+    const scheduler = inlineScheduler(() => service);
+    service = createOcrService({
+      resolveSourcePath: async () => textPdf,
+      sourceStamps: async () => ({ cacheStamp: '1-1', stamp: '1-1' }),
+      submit: scheduler.submit, cacheRoot: path.join(base, 'ocr'),
+      resolveVisionServer: async () => model === 'missing' ? null : visionServer, request: mock.request,
+      registrationScans: {
+        next: async () => pending ? book : undefined,
+        claim: async (_, page) => { claims.push(page); return true; },
+        finish: async () => { pending = false; done.resolve(); },
+      },
+      pageSearchIndex: {
+        listBooks: async () => [],
+        save: async (_folder, _filename, _stamp, page, text) => indexed.set(page, text),
+        listPages: async (_folder, _filename, _stamp, page) => indexed.has(page) ? [page] : [],
+      },
+    });
+    service.registrations.wake();
+    service.registrations.wake();
+    await done.promise;
+    assert.deepEqual(claims, [1, 2, 3, 4]);
+    assert.deepEqual(scheduler.submitted.map(task => task.payload.pageIndex), [null, 0, 1, 2, 3]);
+    assert.equal(mock.calls.length, model === 'missing' ? 0 : 1);
+    assert.equal(indexed.get(0), 'First layer');
+    assert.equal(indexed.get(1), model === 'ready' ? 'Image text' : undefined);
+    assert.equal(indexed.get(2), 'Last layer');
+    assert.equal((await service.getCachedPage('A', 'text.pdf', 2)).source, 'text-layer');
+    assert.equal((await service.getCachedPage('A', 'text.pdf', 3)).source, 'blank');
+    assert.equal(service.scan.get('A', 'text.pdf').status, 'completed');
+  });
+}
+
+test('registration resumes at the next page, skips indexed pages and stops on source changes', async () => {
+  const calls = [];
+  const scan = createOcrScan({
+    resolveDocument: async () => ({ stamp: '1-1' }),
+    prepare: async () => 6, concurrency: async () => 4, log() {},
+    assertCurrent: async () => {},
+    listIndexedPages: async (_, index) => index === 2 ? [2] : [],
+    recognizePage: async (_, index) => { calls.push(index); if (index === 3) throw new Error('page failed'); },
+  });
+  const claims = [];
+  const claim = async page => { claims.push(page); return true; };
+  await scan.runRegistration('A', 'a.pdf', 3, { stamp: '1-1', claim });
+  assert.deepEqual(claims, [3, 4, 5, 6]);
+  assert.deepEqual(calls, [3, 4, 5]);
+  await scan.runRegistration('A', 'b.pdf', 1, { stamp: '2-2', claim });
+  assert.equal(scan.get('A', 'b.pdf').failure, 'source-changed');
+  assert.deepEqual(claims, [3, 4, 5, 6]);
+});
+
 test('open page OCR follows scoped changes without overwriting a draft or a newer page', async (t) => {
   const book = { folder: 'Popup', filename: 'book.pdf' };
   const request = [];

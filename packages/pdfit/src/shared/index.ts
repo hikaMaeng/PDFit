@@ -35,6 +35,20 @@ export interface TagSummary {
   icon?: TagIconName;
 }
 
+export interface RegistrationScan {
+  id: string;
+  folder: string;
+  filename: string;
+  stamp: string;
+  nextPage: number;
+}
+
+export interface RegistrationScanStore {
+  next(): Promise<RegistrationScan | undefined>;
+  claim(scan: RegistrationScan, page: number): Promise<boolean>;
+  finish(scan: RegistrationScan): Promise<void>;
+}
+
 export interface BookRecord extends Partial<import('../common/protocol/bookmarks/index.js').BookClipCount> {
   folder: string;
   filename: string;
@@ -140,6 +154,7 @@ export interface MetadataStore {
   listFolderColors(): Promise<Record<string, string>>;
   updateFolderColor(folder: string, color: string): Promise<void>;
   syncBooks(books: BookRecord[]): Promise<void>;
+  readonly registrationScans?: RegistrationScanStore;
   readonly libraryFileOperations?: import('./libraryFileOperations.js').LibraryFileOperationStore;
   listFolderTags(folder: string): Promise<Record<string, string[]>>;
   listBookTags(folder: string, filename: string, driveFileId?: string): Promise<string[]>;

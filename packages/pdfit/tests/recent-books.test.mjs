@@ -31,6 +31,7 @@ test('recent books preserve registration time and cap the collection across fold
       connect: async () => ({ query: (...args) => client.query(...args), release() {} }),
     }, '.');
     await store.ensureSchema();
+    assert.equal(await store.registrationScans.next(), undefined, 'no automatic backfill');
     const migrated = await store.listRecentBooks();
     assert.deepEqual(migrated.map(({ filename, registeredAt }) => [filename, registeredAt]), [
       ['existing.pdf', '2024-01-01T00:00:00.000Z'],
@@ -76,5 +77,45 @@ test('recent books preserve registration time and cap the collection across fold
   } finally {
     try { await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); }
     finally { await client.end(); }
+  }
+});
+
+test('registration scan cursor survives sync, restart and move without repeating attempts', {
+  skip: !databaseUrl && !storeModule,
+}, async () => {
+  const { PostgresMetadataStore } = await import(storeModule ?? '../dist/server/postgres/index.js');
+  const schema = 'registration_' + randomUUID().replaceAll('-', '');
+  const db = new pg.Pool({ connectionString: databaseUrl, options: '-c search_path=' + schema + ',public' });
+  try {
+    await db.query('CREATE SCHEMA ' + schema);
+    const store = new PostgresMetadataStore(db, '.');
+    await store.ensureSchema();
+    const queue = store.registrationScans;
+    const book = { folder: 'A', filename: 'text.pdf', size: 42, modified_at: '2026-01-01T00:00:00.000Z' };
+    await db.query("INSERT INTO books (folder, filename) VALUES ('A', 'placeholder.pdf')");
+    assert.equal(await queue.next(), undefined);
+    await Promise.all([store.syncBooks([book]), store.syncBooks([book])]);
+    const first = await queue.next();
+    assert.equal(first.nextPage, 1);
+    assert.equal(first.stamp, Date.parse(book.modified_at) + '-42');
+    const attempts = await Promise.all([queue.claim(first, 1), queue.claim(first, 1)]);
+    assert.equal(attempts.filter(Boolean).length, 1);
+    await store.syncBooks([book, { ...book, filename: 'placeholder.pdf' }]);
+    await store.ensureSchema();
+    const restored = new PostgresMetadataStore(db, '.').registrationScans;
+    assert.deepEqual(await restored.next(), { ...first, nextPage: 2 });
+    await store.relocateBook('A', book.filename, 'B', { name: 'moved.pdf', size: 42, modifiedAt: book.modified_at });
+    assert.equal(await queue.claim(first, 2), false);
+    await queue.finish(first);
+    const moved = await queue.next();
+    assert.deepEqual(moved, { ...first, folder: 'B', filename: 'moved.pdf', nextPage: 2 });
+    await queue.finish(moved);
+    assert.equal((await queue.next()).filename, 'placeholder.pdf');
+    await store.purgeFile('A', 'placeholder.pdf');
+    await store.syncBooks([{ ...book, folder: 'B', filename: 'moved.pdf', size: 45 }]);
+    assert.equal(await queue.next(), undefined);
+  } finally {
+    try { await db.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); }
+    finally { await db.end(); }
   }
 });

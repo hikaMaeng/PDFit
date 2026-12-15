@@ -19,6 +19,8 @@ import type { OcrScanPages } from '../../common/protocol/ocr/scan.js';
 import { thumbnailIdentityHash } from '../thumbnails/thumbnailStore.js';
 import { restorePageOcrSearchIndex, type PageOcrSearchIndex } from './pageOcrSearchIndex.js';
 import { createOcrScan, OcrScanError, type OcrDocument, type OcrScanService, type OcrScanTrace } from './ocrScan.js';
+import type { RegistrationScanStore } from '../../shared/index.js';
+import { createRegistrationScans } from './registrationScans.js';
 import { mapEditedPage, type PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
 import type { PageEditBook, PageEditSource } from '../pdf-page-edit/journal.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
@@ -78,6 +80,7 @@ export interface OcrServiceOptions {
   memoryCache?: WorkspaceMemoryCache;
   speechAudio?: PageSpeechAudioCache;
   pageSearchIndex?: PageOcrSearchIndex;
+  registrationScans?: RegistrationScanStore;
   bookmarks?: BookmarkOcrStore & {
     /** Absolute path of the saved clip image. */
     imagePath(bookmark: BookmarkRecord): string;
@@ -107,6 +110,7 @@ export interface OcrService {
   publishPageEdit(book: PageEditBook, current: PageEditSource): Promise<void>;
   definition: PeriodicTaskDefinition<PageTextOcrPayload, PageTextWorkerResult>;
   scan?: OcrScanService;
+  registrations?: ReturnType<typeof createRegistrationScans>;
   listScanPages(folder: string, filename: string, mode?: 'display'): Promise<OcrScanPages>;
   bookmarkModelPhase(id: string): AiModelProgress | undefined;
   /** Marks the bookmark pending and queues it. Returns false for a non-local file. */
@@ -286,13 +290,14 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     timeoutMs: 2 * 60 * 1000,
     async plan() {
       await options.recoverPageEdits?.().catch(() => log('Could not recover pending PDF page edits.'));
+      registrations?.wake();
       if (pageSearchIndex && !restoringPageIndex) {
         restoringPageIndex = restorePageOcrSearchIndex(options.cacheRoot, PAGE_CACHE_VERSION, pageSearchIndex, persistPage).catch(() => {
           log('Could not restore the page OCR search index. The next plan will retry.');
           restoringPageIndex = undefined;
         });
       }
-      const planned = [...waiting.values()].map((entry) => entry.task);
+      const planned: PlannedTask<PageTextOcrPayload>[] = [];
       // Bookmarks left pending by a restart. Failed and unavailable ones wait for a retry.
       const pending = options.bookmarks ? await options.bookmarks.listBookmarksWithOcrStatus('pending', PENDING_BOOKMARKS_PER_PLAN).catch(() => []) : [];
       for (const bookmark of pending) {
@@ -300,7 +305,8 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         const payload = await bookmarkPayload(bookmark);
         if (payload) planned.push({ key: `bookmark:${bookmark.id}`, payload });
       }
-      return planned;
+      // Registration may have submitted page work while we looked up bookmarks.
+      return [...waiting.values()].map((entry) => entry.task).concat(planned);
     },
     onSettled(task: TaskEnvelope<PageTextOcrPayload>, outcome) {
       const entry = waiting.get(task.key);
@@ -582,10 +588,11 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       return result.pageCount;
     },
     listIndexedPages: ({ folder, filename, stamp }, pageIndex) => queryIndexedPages(folder, filename, stamp, pageIndex),
-    async recognizePage(document, pageIndex, trace, signal) {
-      const result = await readPage(document, pageIndex, true, trace, signal);
+    async recognizePage(document, pageIndex, trace, signal, automatic) {
+      const result = await readPage(document, pageIndex, true, trace, signal, undefined, false, automatic);
       trace('persist-queued', { source: result.source, cached: result.cached });
       await persistScanResult(document, signal, trace, async () => {
+        trace('check-edits');
         const current = await preferEditedPage(document, result);
         if (current.source === 'none') throw new OcrScanError('unavailable', 'No vision model could read the page.');
         signal.throwIfAborted();
@@ -609,6 +616,9 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     concurrency: async () => visionOcrConcurrency(await resolveVision()),
     log,
   }) : undefined;
+
+  const registrations = scan && options.registrationScans
+    ? createRegistrationScans(options.registrationScans, scan, log) : undefined;
 
   async function readPageCount(document: OcrDocument): Promise<number> {
     const { folder, filename, cacheStamp, sourcePath } = document;
@@ -638,6 +648,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     },
     definition,
     scan,
+    registrations,
     async listScanPages(folder, filename, mode) {
       const document = await resolveDocument(folder, filename);
       const pages = await queryIndexedPages?.(folder, filename, document.stamp) ?? [];
