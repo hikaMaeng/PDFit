@@ -97,3 +97,51 @@ export function parseComicLayoutPreview(value: unknown): ComicLayoutPreviewPage[
   }
   return pages;
 }
+
+export type ComicVolumeReview = {
+  pages: number;
+  panels: number;
+  graphics: number;
+  redrawnPanels: number;
+  evidence: { page: number; panel: number; quote: string }[];
+};
+
+/** undefined means a legacy edition, null means reject the new publication. */
+export function publicationReview(
+  assembly: unknown, storyboard: unknown, pages: readonly ComicAssembledPage[],
+  panels: readonly { dialogue: readonly { text: string }[] }[],
+): ComicVolumeReview | null | undefined {
+  const value = record(assembly);
+  const raw = record(storyboard)?.panels;
+  const safe = Array.isArray(raw) && raw.some(panel => record(panel)?.safeComposition === true);
+  if (!safe && value?.qualityVersion === undefined && value?.volumeReview === undefined) return undefined;
+  const report = record(value?.volumeReview);
+  if (!report || value?.qualityVersion !== 6 || report.version !== 6 || report.status !== 'passed' ||
+      report.pages !== pages.length || report.panels !== panels.length ||
+      !Array.isArray(report.evidence) || !report.evidence.length || !Array.isArray(raw) ||
+      raw.length !== panels.length || raw.some(panel => record(panel)?.safeComposition !== true)) return null;
+  const { graphics, redrawnPanels } = report;
+  if (typeof graphics !== 'number' || !Number.isSafeInteger(graphics) ||
+      graphics !== raw.filter(panel => record(panel)?.lessonGraphic || record(panel)?.plot).length ||
+      typeof redrawnPanels !== 'number' || !Number.isSafeInteger(redrawnPanels) ||
+      redrawnPanels < 0 || redrawnPanels > panels.length) return null;
+  const pageOf = pages.flatMap(page => page.panelNumbers?.map(() => page.page) ?? []);
+  if (pageOf.length !== panels.length) return null;
+  const evidence: ComicVolumeReview['evidence'] = [];
+  let start = 0;
+  const speaks = (p: typeof panels[number]) => p.dialogue.length > 0;
+  const last = panels.reduce((last, p, i) => speaks(p) ? i : last, -1);
+  for (const item of report.evidence) {
+    let end = Math.min(start + 24, panels.length);
+    while (end < panels.length && (end > last || !panels.slice(start, end).some(speaks))) end++;
+    const proof = record(item);
+    const panel = proof?.panel;
+    const quote = typeof proof?.quote === 'string' ? proof.quote.trim() : '';
+    if (proof?.issue !== 'none' || typeof panel !== 'number' || !Number.isSafeInteger(panel) ||
+        panel <= start || panel > end || !quote || !panels[panel - 1]?.dialogue.some(line => line.text.includes(quote))) return null;
+    evidence.push({ page: pageOf[panel - 1]!, panel, quote });
+    start = end;
+  }
+  if (start !== panels.length) return null;
+  return { pages: pages.length, panels: panels.length, graphics, redrawnPanels, evidence };
+}

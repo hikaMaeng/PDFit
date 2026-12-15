@@ -66,6 +66,7 @@ export function ProductionReader({ story, image, onPage }: {
         </Box>)}
       </Fragment>;
     })}
+    {story.production?.volumeReview && <PublicationEvidence story={story} onPage={onPage} />}
     <Box component="details" sx={{ mx: 1.5 }}>
       <Typography component="summary" variant="body2" sx={{ cursor: 'pointer' }}>{t(k.dialogue)}</Typography>
       {story.panels.map((panel, i) => <Box key={i} sx={{ mt: 1 }}>
@@ -77,4 +78,24 @@ export function ProductionReader({ story, image, onPage }: {
       </Box>)}
     </Box>
   </Stack>;
+}
+
+function PublicationEvidence({ story, onPage }: { story: ComicStoryboard; onPage?: (page: number) => void }) {
+  const { t } = usePdfitI18n();
+  const report = story.production?.volumeReview;
+  if (!report) return null;
+  const { pages, panels, graphics } = report;
+  return <Box component="details" sx={{ mx: 1.5 }}>
+    <Typography component="summary" variant="body2" sx={{ cursor: 'pointer' }}>
+      {t(k.volumeReview, { pages, panels, graphics })}
+    </Typography>
+    {report.evidence.map(({ page, panel, quote }) => {
+      const source = story.panels[panel - 1]?.page;
+      return <Box key={panel} sx={{ my: 1 }}>
+        <Typography variant="caption">{t(k.reviewEvidence, { page, panel })}</Typography>
+        <Typography variant="body2" dir="auto">{quote}</Typography>
+        {onPage && source && <Button size="small" onClick={() => onPage(source)}>{t(k.sourcePage, { page: source })}</Button>}
+      </Box>;
+    })}
+  </Box>;
 }

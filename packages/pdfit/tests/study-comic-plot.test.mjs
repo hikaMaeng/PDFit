@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseComicStoryboard } from '../dist/common/protocol/study-comic/index.js';
 import { parseComicPlot, plotCoordinates, plotEvidenceMatches, plotsNeedEvidence } from '../dist/common/protocol/study-comic/plot.js';
-import { comicPagePlots, parseComicAssembledPages } from '../dist/common/protocol/study-comic/production.js';
+import { comicPagePlots, parseComicAssembledPages, publicationReview } from '../dist/common/protocol/study-comic/production.js';
 
 const quote = '같은 시각 앞뒤의 위치를 비교한다.';
 const plot = { basis: 'example', quote, title: '두 경로', caption: '두 번째 경로에 점프가 있다.',
@@ -60,4 +60,19 @@ test('selects plots by published page while keeping their physical source page',
   assert.deepEqual(pages.map(page => comicPagePlots(page, panels)), [[], expected, []]);
   const [legacy] = parseComicAssembledPages({ pages: [{ ...basePage, page: 1 }] }, panels.length);
   assert.deepEqual(comicPagePlots(legacy, panels), expected);
+});
+
+test('new editions need spoken proof from every review window and a matching diagram count', () => {
+  const panels = Array.from({ length: 25 }, (_, i) => ({ safeComposition: true, dialogue: [{ text: 'Line #' + (i + 1) + '.' }] }));
+  panels[4].lessonGraphic = { rows: [] };
+  const pages = panels.map((_, i) => ({ page: i + 1, panelNumbers: [i + 1] }));
+  const evidence = [5, 25].map(panel => ({ panel, quote: '#' + panel + '.', issue: 'none' }));
+  const report = { version: 6, status: 'passed', pages: 25, panels: 25, graphics: 1, redrawnPanels: 4, evidence };
+  const verify = changes => publicationReview({ qualityVersion: 6, volumeReview: { ...report, ...changes } }, { panels }, pages, panels);
+  assert.equal(publicationReview({}, {}, pages, panels), undefined);
+  assert.equal(publicationReview({}, { panels }, pages, panels), null);
+  assert.equal(verify({}).evidence[1].page, 25);
+  for (const changes of [{ status: 'failed' }, { evidence: evidence.slice(0, 1) }, { graphics: 0 }, { pages: 24 },
+    { redrawnPanels: 26 }, { evidence: [evidence[0], { ...evidence[1], quote: '#5.' }] },
+    { evidence: [evidence[0], { ...evidence[1], issue: 'missing_transfer' }] }]) assert.equal(verify(changes), null);
 });

@@ -8,6 +8,7 @@ import {
   type ComicBook, type ComicError, type ComicJob, type ComicLlmStage, type ComicPipeline,
   type ComicSection, type ComicStoryboard, type ComicTask, type ComicTaskStage, type EducationSettings,
 } from '../../common/protocol/study-comic/index.js';
+import { publicationReview } from '../../common/protocol/study-comic/production.js';
 import { isComicInternalBalloonPanel, parseComicBalloonEdit } from '../../common/protocol/study-comic/balloonEdit.js';
 import { ComicFailure, correctedComicSource, type ComicSourceContext } from './source.js';
 import type { StudyEducationStore } from './educationStore.js';
@@ -301,7 +302,11 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
             layout.panelNumbers.some((panel, j) => page.panelNumbers?.[j] !== panel);
         })) throw new ComicFailure('image');
       }
-      const published = pages ? { ...story, assembledPages: pages, production: productionDetails(link, job) } : withLettering(story, job);
+      const proof = pages ? publicationReview(job.artifacts.assemble, job.artifacts.storyboard, pages, story.panels) : undefined;
+      if (proof === null) throw new ComicFailure('image');
+      const details = productionDetails(link, job);
+      const published = pages ? { ...story, assembledPages: pages,
+        production: proof ? { ...details, volumeReview: proof } : details } : withLettering(story, job);
       const images = pages ? [] : await Promise.all(story.panels.map((_, index) => remote.png(link.id, index + 1)));
       const revision = await store.save(link, link.revision, link.source, story, { storyboard: published, images }, connection);
       if (!revision) throw new ComicFailure('changed');

@@ -11,6 +11,8 @@ export const comicKeys = {
   educationImage: 'viewer.studyComic.educationImage.alert',
   redrawPanel: 'viewer.studyComic.redrawPanel.button',
   redrawChoice: 'viewer.studyComic.redrawPanel.label',
+  volumeReview: 'viewer.studyComic.volumeReview.label',
+  reviewEvidence: 'viewer.studyComic.reviewEvidence.label',
   assembledPage: 'viewer.studyComic.assembledPage.label',
   episodeMatch: 'viewer.studyComic.episodeMatch.label',
   layout: 'viewer.studyComic.layout.label',

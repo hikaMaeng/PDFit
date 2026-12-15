@@ -1,6 +1,6 @@
 import type { BookOutlineEntry } from '../outlines/index.js';
 import { parseComicPlot, type ComicPlot } from './plot.js';
-import type { ComicAssembledPage } from './production.js';
+import type { ComicAssembledPage, ComicVolumeReview } from './production.js';
 import { isComicBalloonPurpose, type ComicBalloonPurpose } from './balloonEdit.js';
 export type { ComicAiSet } from './education.js';
 export type { StudyBatch, StudyBatchBook, StudyBatchSection, StudyBatchResponse } from './batch.js';
@@ -82,7 +82,7 @@ export type ComicPanelEdit = {
   directions?: Array<{ panel: number; text: string }>;
 };
 export type ComicScript = { title: string; panels: ComicPanel[] };
-export type ComicProductionDetails = { setName?: string; episodeTitle?: string };
+export type ComicProductionDetails = { setName?: string; episodeTitle?: string; volumeReview?: ComicVolumeReview };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string; assembledPages?: ComicAssembledPage[]; production?: ComicProductionDetails };
 export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'comicai' | 'comicaiConnection' | 'educationSet' | 'educationLlm' | 'educationImage' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
 export type ComicRecord = {
