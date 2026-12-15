@@ -1,6 +1,8 @@
 import { Router, type RequestHandler } from 'express';
 import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
+import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
+import { LIBRARY_VOLUME_COOLDOWN_MS, LibraryOfflineError } from '../services/libraryVolume.js';
 import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, parseComicStoryboard, STUDY_ID, type ComicBook,
   type ComicPipeline, type ComicProgress, type ComicRecord, type ComicOutlineStatus, type ComicSaved,
   type ComicStatus, type ComicTaskStage } from '../../common/protocol/study-comic/index.js';
@@ -206,7 +208,12 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     const stored = await store.get(book);
     const expected = stored?.publishedSource ?? stored?.source;
     if (!expected || expected === MANUAL_COMIC_SOURCE) return false;
-    return source.snapshot(book).then((snapshot) => !sameComicSource(snapshot.hash, expected), () => true);
+    try { return !sameComicSource((await source.snapshot(book)).hash, expected); }
+    catch (error) {
+      if ((error instanceof ComicFailure && error.code === 'changed') ||
+          (error instanceof PdfPageEditError && error.code === 'conflict')) return true;
+      return null;
+    }
   }
 
   router.get('/saved', handle(async (book, _req, res) => {
@@ -214,12 +221,14 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   }));
 
   router.get('/freshness', handle(async (book, _req, res) => {
-    res.json({ stale: await stale(book) });
+    const result = await stale(book);
+    // Older readers enable source links on any successful response with a falsy stale flag.
+    res.status(result === null ? 503 : 200).json({ stale: result });
   }));
 
   router.get('/', handle(async (book, _req, res) => {
     const [section, saved] = await Promise.all([source.section(book), readSaved(book)]);
-    res.json({ ...saved, section, stale: !saved.progress && await stale(book) } satisfies ComicStatus);
+    res.json({ ...saved, section, stale: !saved.progress && (await stale(book) ?? true) } satisfies ComicStatus);
   }));
 
   router.post('/', handle(async (book, req, res) => {
@@ -253,8 +262,17 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
       if (typeof setId !== 'string' || !STUDY_ID.test(setId)) { res.sendStatus(400); return; }
       const library = await education.library.snapshot(setId);
       if (!library?.episodes.length) throw new ComicFailure('educationSet');
-      const snapshot = await source.snapshot(book, req.get(PDF_PAGE_REVISION_HEADER));
-      const context = await source.context(book, snapshot.pages);
+      // Only these two reads are safe to repeat. Admission below may already have created a remote job.
+      let snapshot, context;
+      try {
+        snapshot = await source.snapshot(book, req.get(PDF_PAGE_REVISION_HEADER));
+        context = await source.context(book, snapshot.pages);
+      } catch (error) {
+        if (!(error instanceof LibraryOfflineError) || error.volumeFailure !== 'cooldown') throw error;
+        res.set('Retry-After', String(Math.ceil(LIBRARY_VOLUME_COOLDOWN_MS / 1000)))
+          .status(503).json({ code: 'sourceCooldown' });
+        return;
+      }
       res.status(202).json(await comicai.submitProduction(book, url, snapshot.section, language, revision, snapshot.hash, library, context, bookSummary, summaryOrigin));
       return;
     }

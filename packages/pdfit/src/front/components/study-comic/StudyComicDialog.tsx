@@ -60,7 +60,8 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
       {!model.picker && job?.production && (progress || model.stagesOpen || !published?.production) &&
         <Box sx={{ px: 2, py: 0.75 }}><ProductionDetails details={job.production} /></Box>}
       {(!progress && processing || editorLoading || editorSaving) && <Typography role="status" sx={{ px: 2, py: 1.25 }}>
-        {model.readingSourcePage === null ? t(k.loading) : t(k.readingSourcePage, { page: model.readingSourcePage })}
+        {model.waitingForSource ? t(k.waitingForSource) : model.readingSourcePage === null ? t(k.loading)
+          : t(k.readingSourcePage, { page: model.readingSourcePage })}
       </Typography>}
       {error && <Alert severity="error" sx={{ m: 1 }}>
         {t(studyComicErrorKeys[error])}
@@ -74,6 +75,7 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
         </Stack>}
       </Alert>}
       {status?.stale && <Alert severity="warning" sx={{ m: 1 }}>{t(k.changed)}</Alert>}
+      {!model.picker && status?.stale === null && <Alert severity="warning" sx={{ m: 1 }}>{t(k.sourceUnchecked)}</Alert>}
       {confirmDelete && <Alert severity="warning" sx={{ m: 1 }}>{t(k.confirmDelete)}</Alert>}
       {model.picker ? <EducationSetPicker picker={model.picker} disabled={busy} select={value => model.selectSet(value)} setSummary={model.setBookSummary} retry={model.chooseEducationSet}/>
       : placement ? <BalloonPlacementEditor model={model} /> : model.stagesOpen ? <PipelineEditor model={model} disabled={busy} />
@@ -107,7 +109,7 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, p: 1, paddingInlineEnd: 3, justifyContent: 'flex-end',
       borderTop: 1, borderColor: 'divider' }}>
       {model.picker ? <>
-        <Button onClick={model.closePicker} disabled={busy}>{t('cancel')}</Button>
+        <Button onClick={model.closePicker} disabled={busy && !model.waitingForSource}>{t('cancel')}</Button>
         <Button variant="contained" disabled={busy || !model.canCreateProduction} onClick={model.createProduction}>{t(k.create)}</Button>
       </> : confirmDelete ? <>
         <Button onClick={() => model.askDelete(false)} disabled={busy}>{t('cancel')}</Button>

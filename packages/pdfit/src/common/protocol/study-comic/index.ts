@@ -84,7 +84,7 @@ export type ComicPanelEdit = {
 export type ComicScript = { title: string; panels: ComicPanel[] };
 export type ComicProductionDetails = { setName?: string; episodeTitle?: string; volumeReview?: ComicVolumeReview };
 export type ComicStoryboard = ComicScript & { characters: ComicCharacter[]; background: string; assembledPages?: ComicAssembledPage[]; production?: ComicProductionDetails };
-export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'comicai' | 'comicaiConnection' | 'educationSet' | 'educationLlm' | 'educationImage' | 'busy' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
+export type ComicError = 'outline' | 'ocr' | 'length' | 'config' | 'comicai' | 'comicaiConnection' | 'educationSet' | 'educationLlm' | 'educationImage' | 'busy' | 'sourceCooldown' | 'changed' | 'script' | 'image' | 'balloons' | 'balloonVision' | 'upload' | 'failed';
 export type ComicRecord = {
   revision: string;
   imageRevision?: string | null;
@@ -139,7 +139,7 @@ export type ComicStatus = {
   record: ComicRecord | null;
   progress: ComicProgress | null;
   error: ComicError | null;
-  stale: boolean;
+  stale: boolean | null; // null when the saved copy could not be checked against the source
   job?: ComicJob;
 };
 export type ComicSaved = Pick<ComicStatus, 'record' | 'progress' | 'error' | 'job'>;

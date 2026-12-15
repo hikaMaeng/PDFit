@@ -40,6 +40,9 @@ export const comicKeys = {
   unpublishedSection: 'viewer.studyComic.section.unpublished.button',
   range: 'viewer.studyComic.range.text',
   loading: 'viewer.studyComic.loading.status',
+  waitingForSource: 'viewer.studyComic.source.retry.status',
+  sourceCooldown: 'viewer.studyComic.source.cooldown.alert',
+  sourceUnchecked: 'viewer.studyComic.source.unchecked.alert',
   writing: 'viewer.studyComic.writing.status',
   drawing: 'viewer.studyComic.drawing.status',
   storyboard: 'viewer.studyComic.storyboard.button',
@@ -166,6 +169,6 @@ export const studyComicErrorKeys = {
   outline: comicKeys.outline, ocr: comicKeys.ocr, length: comicKeys.length, config: comicKeys.config, comicai: comicKeys.comicai, comicaiConnection: comicKeys.comicaiConnection,
   educationSet: comicKeys.educationSetUnavailable, educationLlm: comicKeys.educationLlm,
   educationImage: comicKeys.educationImage,
-  busy: comicKeys.busy, changed: comicKeys.changed, script: comicKeys.script,
+  busy: comicKeys.busy, sourceCooldown: comicKeys.sourceCooldown, changed: comicKeys.changed, script: comicKeys.script,
   image: comicKeys.image, balloons: comicKeys.balloons, balloonVision: comicKeys.balloonVision, upload: comicKeys.uploadError, failed: comicKeys.failed,
 } as const;

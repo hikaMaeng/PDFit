@@ -11,7 +11,7 @@ import { pageRevisionHeaders } from '../../api/pageRevision.js';
 import { StudyComicOutlineStatus } from './outlineStatus.js';
 import { studyComicQueue } from './queue.js';
 
-const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'comicai', 'comicaiConnection', 'educationSet', 'educationLlm', 'educationImage', 'busy', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
+const knownErrors = new Set<ComicError>(['outline', 'ocr', 'length', 'config', 'comicai', 'comicaiConnection', 'educationSet', 'educationLlm', 'educationImage', 'busy', 'sourceCooldown', 'changed', 'script', 'image', 'balloons', 'balloonVision', 'upload', 'failed']);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
 async function readError(response: Response, onMissingPages?: (pages: number[]) => void): Promise<ComicError> {
@@ -84,6 +84,8 @@ export class StudyComicModel extends Emitter {
   #driveFileId?: string;
   #sourceRevision?: string;
   #sourceOcr?: AbortController;
+  #cancelSourceRetry?: () => void;
+  get waitingForSource() { return this.#cancelSourceRetry !== undefined; }
   #language = 'ko';
   #manual = false;
   #editorRevision: string | null = null;
@@ -148,6 +150,7 @@ export class StudyComicModel extends Emitter {
   close = () => {
     this.#serial += 1;
     clearTimeout(this.#poll);
+    this.#cancelSourceRetry?.();
     this.#sourceOcr?.abort();
     this.#sourceOcr = undefined;
     this.#book = null;
@@ -194,7 +197,7 @@ export class StudyComicModel extends Emitter {
       }
       const changed = saved.record?.revision !== this.status?.record?.revision;
       if (this.status?.job?.id !== saved.job?.id) this.pipeline = null;
-      this.status = { ...saved, section: this.section, stale: changed ? false : this.status?.stale ?? false };
+      this.status = { ...saved, section: this.section, stale: changed || !this.status ? false : this.status.stale };
       this.error = saved.error;
       if (changed) this.sourceVerified = false;
       if (saved.record && !saved.progress && !this.sourceVerified) {
@@ -271,6 +274,7 @@ export class StudyComicModel extends Emitter {
     this.emit();
   }
   closePicker = () => {
+    this.#cancelSourceRetry?.();
     this.picker = null;
     if (!this.open) this.close();
     else this.emit();
@@ -297,15 +301,18 @@ export class StudyComicModel extends Emitter {
   };
 
   async #checkSource(serial: number, revision: string) {
+    let stale: boolean | null = null;
     try {
       const response = await fetch(this.#url('/freshness'));
-      if (!response.ok) return;
-      const { stale } = await response.json() as { stale: boolean };
-      if (serial !== this.#serial || this.status?.record?.revision !== revision) return;
-      this.status.stale = stale;
-      this.sourceVerified = true;
-      this.emit();
+      if (response.ok) {
+        const data = await response.json();
+        if (typeof data?.stale === 'boolean') stale = data.stale;
+      }
     } catch { /* The saved copy stays readable if the source cannot be checked. */ }
+    if (serial !== this.#serial || this.status?.record?.revision !== revision) return;
+    this.status.stale = stale;
+    this.sourceVerified = stale !== null;
+    this.emit();
   }
 
   edit = async () => {
@@ -631,6 +638,21 @@ export class StudyComicModel extends Emitter {
     }
   }
 
+  #waitForSource(seconds: number) {
+    return new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => {
+        this.#cancelSourceRetry = undefined;
+        resolve(true);
+      }, seconds * 1000);
+      this.#cancelSourceRetry = () => {
+        clearTimeout(timer);
+        this.#cancelSourceRetry = undefined;
+        resolve(false);
+      };
+      this.emit();
+    });
+  }
+
   async #submit(url: string, body?: object, recoverSource = false) {
     if (!this.#book || this.processing || this.status?.progress) return;
     const book = this.#book;
@@ -640,21 +662,31 @@ export class StudyComicModel extends Emitter {
     this.processing = true;
     this.emit();
     const headers = recoverSource ? { ...jsonHeaders, ...pageRevisionHeaders(this.#sourceRevision) } : jsonHeaders;
-    const post = () => fetch(url, { method: 'POST', ...(body && { headers, body: JSON.stringify(body) }) });
     const readFailure = (response: Response) => readError(response, pages => {
       if (serial !== this.#serial || !this.section) return;
       const { first, last } = this.section;
       this.missingSourcePages = [...new Set(pages.filter(page => page >= first && page <= last))].sort((a, b) => a - b);
     });
     try {
-      let response = await post();
-      let error = response.ok ? null : await readFailure(response);
-      if (serial !== this.#serial) return;
-      if (recoverSource && error === 'ocr' && this.missingSourcePages.length &&
-          await this.#readMissingSource(book, serial)) {
-        if (serial !== this.#serial) return;
-        response = await post();
+      const request = { method: 'POST', ...(body && { headers, body: JSON.stringify(body) }) };
+      let retriedSource = false, recoveredOcr = false;
+      let response, error;
+      for (;;) {
+        response = await fetch(url, request);
         error = response.ok ? null : await readFailure(response);
+        if (serial !== this.#serial) return;
+        if (!recoverSource) break;
+        if (!retriedSource && response.status === 503 && error === 'sourceCooldown') {
+          const after = response.headers.get('Retry-After');
+          if (!after || !/^[1-9]\d?$/.test(after) || Number(after) > 60) break;
+          retriedSource = true;
+          if (!await this.#waitForSource(Number(after)) || serial !== this.#serial) return;
+          this.emit();
+        } else if (!recoveredOcr && error === 'ocr' && this.missingSourcePages.length) {
+          recoveredOcr = true;
+          if (!await this.#readMissingSource(book, serial)) break;
+        } else break;
+        if (serial !== this.#serial) return;
       }
       if (response.status === 202) {
         const job = await response.json() as ComicJob;
