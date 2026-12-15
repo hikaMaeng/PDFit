@@ -216,7 +216,9 @@ Free queues newly indexed PDF titles as soon as registration commits. Opening th
 
 [Queue and route](../../../packages/pdfit/src/server/bookstore-links/service.ts) · [Acceptance test](../tests/plans/bookstore-links-20261207.md)
 
-**Use a real book cover** replaces the rendered first page with the real book's cover. The dialog searches YES24 and Open Library for the filename without `.pdf`. The title can be edited and searched again. Candidates appear as sources respond and are ordered by title match. Select any displayed candidate to cancel the remaining searches and apply it immediately. If applying fails, the displayed candidates remain available for retry. **Restore first page** brings back the rendered page. PDFit keeps the chosen cover after a PDF edit, file rename, move, or folder rename. Deleting a file or folder in PDFit removes its chosen covers. Another open tab picks up a changed cover when it becomes visible again.
+In cover view, select **Use a real book cover** below the thumbnail. In list view, look for the same button next to **View bookmarks**. You can open the dialog even while PDFit loads saved covers or if that request times out.
+
+The dialog searches YES24 and Open Library for the filename without `.pdf`. The title can be edited and searched again. Candidates appear as sources respond and are ordered by title match. Select any displayed candidate to cancel the remaining searches and apply it immediately. If applying fails, the displayed candidates remain available for retry. **Restore first page** appears once PDFit confirms the book has a saved cover. PDFit keeps the chosen cover after a PDF edit, file rename, move, or folder rename. Deleting a file or folder in PDFit removes its chosen covers. Another open tab picks up a changed cover when it becomes visible again.
 
 ## Viewer toolbar
 

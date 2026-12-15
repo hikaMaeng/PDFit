@@ -22,6 +22,54 @@ import { createFilesystemService } from '../dist/server/services/filesystem.js';
 // A JPEG large enough to pass the placeholder check: SOI marker plus padding.
 const jpeg = (fill = 0x11, size = 4096) => { const bytes = Buffer.alloc(size, fill); bytes[0] = 0xff; bytes[1] = 0xd8; bytes[2] = 0xff; return bytes; };
 
+test('local cover controls survive slow lists, gateway timeouts and malformed responses', async (t) => {
+  const covers = await import('../dist/front/api/covers.js?availability');
+  const pending = Promise.withResolvers();
+  const request = t.mock.method(globalThis, 'fetch', () => pending.promise);
+  const first = covers.loadCoverOverrides();
+  assert.equal(covers.coversAvailable(), true);
+  pending.resolve(new Response(null, { status: 504 }));
+  await first;
+  assert.equal(covers.coversAvailable(), true);
+  request.mock.mockImplementation(async () => new Response('gateway error'));
+  await covers.loadCoverOverrides();
+  assert.equal(covers.coversAvailable(), true);
+  request.mock.mockImplementation(async () => new Response(null, { status: 404 }));
+  await covers.loadCoverOverrides();
+  assert.equal(covers.coversAvailable(), false);
+});
+
+test('a delayed list cannot undo a cover change or restore made after the request started', async (t) => {
+  const covers = await import('../dist/front/api/covers.js?edits');
+  const pending = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (options.method === 'PUT') return Response.json({ version: 'new' });
+    if (options.method === 'DELETE') return new Response(null, { status: 204 });
+    return pending.promise;
+  });
+  const list = covers.loadCoverOverrides();
+  await covers.applyLocalCover('A', 'one.pdf', new File([], 'one.png'), 'upload', 'One');
+  await covers.restoreCover('A', 'two.pdf');
+  pending.resolve(Response.json({ overrides: ['one.pdf', 'two.pdf', 'three.pdf'].map(filename =>
+    ({ folder: 'A', filename, version: 'old' })) }));
+  await list;
+  assert.equal(covers.coverVersion('A', 'one.pdf'), 'new');
+  assert.equal(covers.coverVersion('A', 'two.pdf'), undefined);
+  assert.equal(covers.coverVersion('A', 'three.pdf'), 'old');
+});
+
+test('cover listing reads multiple batches and skips invalid and unrelated files', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfit-cover-list-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = createCoverOverrideStore(dir);
+  const files = Array.from({ length: 19 }, (_, i) => i + '.pdf');
+  for (const name of files) {
+    await store.set('A', name, { bytes: jpeg(), type: 'image/jpeg' }, { source: 'upload', title: name });
+  }
+  await fs.writeFile(path.join(dir, '0'.repeat(40) + '.json'), '{');
+  assert.deepEqual((await store.list()).map(record => record.filename).sort(), files.sort());
+});
+
 function fakeFetch(routes) {
   const calls = [];
   const request = async (input, init = {}) => {

@@ -29,15 +29,16 @@ let versions = new Map<string, string>();
 const driveVersions = new Map<string, string>();
 export const driveCoverIdentity = ({ mountId, fileId }: FreeDriveBookReference) => ({ folder: 'drive:' + mountId, filename: fileId });
 /**
- * null until a load gives a definite answer; false only when the server has no cover
- * API (404 or a response that is not the cover list, as on the hosted runtime). A
- * network error or 5xx keeps it null, so the next card or tab return asks again.
+ * Local server thumbnails support cover editing unless the route is absent.
+ * Loading the version list can take longer than opening the editor on an SMB library.
  */
 let available: boolean | null = null;
 let lastFailureAt = 0;
 const RETRY_AFTER_FAILURE_MS = 5_000;
 let revision = 0;
 let loading: Promise<void> | null = null;
+// Edits made while the current list request is in flight take precedence over its snapshot.
+let pendingEdits: Map<string, string | null> | null = null;
 const listeners = new Set<() => void>();
 const notify = () => { revision += 1; for (const listener of listeners) listener(); };
 
@@ -51,7 +52,7 @@ export function getCoversRevision(): number {
 }
 
 export function coversAvailable(): boolean {
-  return available === true;
+  return available !== false;
 }
 
 export function coverVersion(folder: string, filename: string): string | undefined {
@@ -59,12 +60,12 @@ export function coverVersion(folder: string, filename: string): string | undefin
 }
 
 /**
- * What one card renders from: whether the cover API exists and this file's cover version.
+ * A thumbnail only depends on its own cover version.
  * A card subscribes with this string, so a replaced cover re-renders that card only; the
  * global revision re-rendered every card in the library (715 cards took seconds).
  */
 export function coverStateKey(folder: string, filename: string): string {
-  return `${available === true ? 1 : 0}|${coverVersion(folder, filename) ?? ''}`;
+  return coverVersion(folder, filename) ?? '';
 }
 
 /** Adds the replaced-cover version to a local thumbnail URL, or returns it unchanged. */
@@ -75,21 +76,30 @@ export function withCoverVersion(thumbnailUrl: string, folder: string, filename:
 
 export function loadCoverOverrides(): Promise<void> {
   loading ??= (async () => {
+    pendingEdits = new Map();
     try {
       const response = await fetch('/api/covers', { cache: 'no-store' });
-      if (response.status >= 500) { lastFailureAt = Date.now(); return; }
-      const payload = response.ok ? await response.json().catch(() => null) as { overrides?: CoverOverrideSummary[] } | null : null;
-      if (!payload || !Array.isArray(payload.overrides)) {
+      if (response.status === 404 || response.status === 405) {
         if (available === null) { available = false; notify(); }
         return;
       }
+      const payload = response.ok ? await response.json().catch(() => null) as { overrides?: CoverOverrideSummary[] } | null : null;
+      if (!payload || !Array.isArray(payload.overrides)) {
+        lastFailureAt = Date.now();
+        return;
+      }
       versions = new Map(payload.overrides.map((item) => [key(item.folder, item.filename), item.version]));
+      for (const [identity, version] of pendingEdits) {
+        if (version === null) versions.delete(identity);
+        else versions.set(identity, version);
+      }
       available = true;
       notify();
     } catch {
       // Offline, aborted, or refused by the browser: not an answer about the server.
       lastFailureAt = Date.now();
     } finally {
+      pendingEdits = null;
       loading = null;
     }
   })();
@@ -170,8 +180,9 @@ export async function applyLocalCover(folder: string, filename: string, file: Fi
 async function rememberAppliedCover(folder: string, filename: string, response: Response, drive: boolean): Promise<string> {
   if (!response.ok) throw new Error(await errorText(response));
   const record = await response.json() as CoverOverrideSummary;
-  if (drive) driveVersions.set(key(folder, filename), record.version);
-  else versions.set(key(folder, filename), record.version);
+  const identity = key(folder, filename);
+  (drive ? driveVersions : versions).set(identity, record.version);
+  if (!drive) pendingEdits?.set(identity, record.version);
   notify();
   return record.version;
 }
@@ -180,7 +191,9 @@ export async function restoreCover(folder: string, filename: string, driveBook?:
   const target = driveBook ? driveCoverIdentity(driveBook) : { folder, filename };
   const response = await fetch(`${overridePath(driveBook)}?${new URLSearchParams(target)}`, { method: 'DELETE' });
   if (!response.ok) throw new Error(await errorText(response));
-  (driveBook ? driveVersions : versions).delete(key(target.folder, target.filename));
+  const identity = key(target.folder, target.filename);
+  (driveBook ? driveVersions : versions).delete(identity);
+  if (!driveBook) pendingEdits?.set(identity, null);
   notify();
 }
 

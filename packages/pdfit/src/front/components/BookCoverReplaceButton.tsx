@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { IconButton, Tooltip } from '@mui/material';
 import ImageSearchIcon from '@mui/icons-material/ImageSearch';
-import { coversAvailable, loadDriveCover, subscribeCovers } from '../api/covers.js';
+import { coversAvailable, ensureCoverOverrides, loadDriveCover, subscribeCovers } from '../api/covers.js';
 import type { FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { closeRealCoverDialog, getRealCoverDialog, openRealCoverDialog } from '../model/realCoverDialog.js';
@@ -21,6 +21,7 @@ export default function BookCoverReplaceButton({ folder, filename, driveBook }: 
       <IconButton aria-label={label} aria-haspopup="dialog" data-testid="pdf-cover-real-cover" size="small"
         onClick={() => {
           if (driveBook) void loadDriveCover(driveBook).catch(() => {});
+          else ensureCoverOverrides();
           openRealCoverDialog(id, folder, filename, driveBook);
           setOpen(true);
         }} sx={{ color: 'primary.main' }}>

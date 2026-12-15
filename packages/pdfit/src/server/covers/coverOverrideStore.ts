@@ -43,6 +43,7 @@ export interface CoverOverrideStore {
 const EXTENSION: Record<CoverImageType, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const IMAGE_NAME = /^([0-9a-f]{40})\.([0-9a-z]{1,16})\.(jpg|png|webp)$/;
 const RECORD_NAME = /^([0-9a-f]{40})\.json$/;
+const COVER_LIST_BATCH_SIZE = 8;
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 function isRecord(value: unknown): value is CoverOverrideRecord {
@@ -108,11 +109,11 @@ export function createCoverOverrideStore(root: string): CoverOverrideStore {
       try { names = await fs.readdir(resolvedRoot); }
       catch (error) { if (isMissing(error)) return []; throw error; }
       const records: CoverOverrideRecord[] = [];
-      for (const name of names) {
-        const match = RECORD_NAME.exec(name);
-        if (!match) continue;
-        const record = await readRecord(match[1]);
-        if (record) records.push(record);
+      // Overlap SMB round trips without opening the entire library at once.
+      const hashes = names.flatMap((name) => RECORD_NAME.exec(name)?.[1] ?? []);
+      for (let offset = 0; offset < hashes.length; offset += COVER_LIST_BATCH_SIZE) {
+        const batch = await Promise.all(hashes.slice(offset, offset + COVER_LIST_BATCH_SIZE).map(readRecord));
+        for (const record of batch) if (record) records.push(record);
       }
       return records;
     },
