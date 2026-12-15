@@ -276,7 +276,54 @@ test('recovered Korean Qwen4 verification forwards only the fixed thinking flag'
   }
 });
 
-test('only a timed-out small Korean Qwen4 revision forwards the fixed thinking flag', () => {
+test('Korean Qwen4 allows fixed thinking off for causal writing and timed-out reader checks only', () => {
+  const chatTemplate = { enable_thinking: false };
+  const request = (data, type = 'json_schema') => ({
+    messages: [{ role: 'system', content: 'Instructions' }, { role: 'user', content: JSON.stringify({ language: 'ko-KR', ...data }) }],
+    response_format: { type }, reasoning_effort: 'none', logit_bias: { '36298': -80 }, chat_template_kwargs: chatTemplate,
+  });
+  const causal = { lessonPlan: { causal: true } };
+  const timeout = { timeoutRecovery: true };
+  const writing = ['scenario_outline', 'draft_scene_group', 'critique', 'revise_scene_group', 'revise_scene_leaf', 'revision'];
+  const reviews = ['lesson_review', 'volume_review'];
+  for (const assignment of [...writing, ...reviews]) {
+    const data = { assignment, ...(writing.includes(assignment) ? causal : timeout) };
+    for (const [model, type] of [['qwen4-35b', 'json_schema'], ['qwen4-35b-a3b', 'json_object']]) {
+      const input = request(data, type);
+      const body = comicAiChatBody(model, input);
+      assert.deepEqual(body, { model, ...input });
+      assert.notEqual(body.chat_template_kwargs, chatTemplate);
+      const preferred = comicAiChatBody(model, input, { reasoning: true });
+      assert.equal(Object.hasOwn(preferred, 'chat_template_kwargs'), false);
+      assert.equal(preferred.reasoning_effort, 'medium');
+    }
+    for (const patch of [
+      { language: 'en' }, { language: 'kor' }, { language: null },
+      { assignment: 'scenario_draft' }, { assignment: 'storyboard' }, { assignment: 'verify_scene_leaf' },
+      { assignment: 'volume_review_extra' }, { assignment: 'revision ' },
+      ...(writing.includes(assignment) ? [
+        { lessonPlan: undefined, ...timeout }, { lessonPlan: { causal: false } }, { lessonPlan: { causal: 'true' } },
+        { lessonPlan: [{ causal: true }] }, { lessonPlan: null },
+      ] : [
+        { timeoutRecovery: undefined, ...causal }, { timeoutRecovery: false }, { timeoutRecovery: 'true' }, { timeoutRecovery: 1 },
+      ]),
+    ]) {
+      const body = comicAiChatBody('qwen4-35b', request({ ...data, ...patch }));
+      assert.equal(Object.hasOwn(body, 'chat_template_kwargs'), false, JSON.stringify({ assignment, patch }));
+    }
+    for (const patch of [
+      { response_format: { type: 'text' } }, { reasoning_effort: 'low' }, { reasoning_effort: undefined },
+      { chat_template_kwargs: { enable_thinking: false, extra: 1 } }, { chat_template_kwargs: undefined },
+      { chat_template_kwargs: { enable_thinking: 'false' } },
+    ]) {
+      const body = comicAiChatBody('qwen4-35b', { ...request(data), ...patch });
+      assert.equal(Object.hasOwn(body, 'chat_template_kwargs'), false);
+    }
+    assert.equal(Object.hasOwn(comicAiChatBody('qwen4-35b-shadow', request(data)), 'chat_template_kwargs'), false);
+  }
+});
+
+test('a Korean Qwen4 revision without a causal plan requires a small timed-out group to disable thinking', () => {
   const chatTemplate = { enable_thinking: false };
   const first = { page: 7, action: '카드를 두 줄로 놓는다.', dialogue: [{ speaker: 'c1', text: '두 줄에 같은 수가 있어.' }] };
   const second = { page: 8, action: '오른쪽 줄에서 카드 한 장을 옮긴다.', dialogue: [] };

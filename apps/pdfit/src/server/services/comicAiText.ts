@@ -30,7 +30,11 @@ function validRecoveryScene(scene: unknown): boolean {
   return positiveSafeInteger(page) && typeof action === 'string' && action.trim().length > 0 && Array.isArray(dialogue);
 }
 
-function disablesRecoveredSceneThinking(model: string, input: TextInput): boolean {
+const causalAssignments = new Set([
+  'scenario_outline', 'draft_scene_group', 'critique', 'revise_scene_group', 'revise_scene_leaf', 'revision',
+]);
+
+function allowsThinkingDisabled(model: string, input: TextInput): boolean {
   const kwargs = input.chat_template_kwargs;
   const format = input.response_format?.type;
   if (!kwargs || typeof kwargs !== 'object' || Array.isArray(kwargs) || Object.keys(kwargs).length !== 1 ||
@@ -41,10 +45,14 @@ function disablesRecoveredSceneThinking(model: string, input: TextInput): boolea
   let context: unknown;
   try { context = JSON.parse(input.messages[1].content); } catch { return false; }
   if (!context || typeof context !== 'object' || Array.isArray(context)) return false;
-  const { assignment, verificationScope, language, recoveryScope, completeStory, firstScene, scenes } =
+  const { assignment, verificationScope, language, recoveryScope, completeStory, firstScene, scenes, lessonPlan, timeoutRecovery } =
     context as Record<string, unknown>;
   const locale = typeof language === 'string' ? language.split('-', 1)[0] : '';
   if (locale.length !== 2 || !/^[kK][oO]/.test(locale)) return false;
+  if (assignment === 'lesson_review' || assignment === 'volume_review') return timeoutRecovery === true;
+  if (typeof assignment === 'string' && causalAssignments.has(assignment) &&
+      lessonPlan && typeof lessonPlan === 'object' && !Array.isArray(lessonPlan) &&
+      'causal' in lessonPlan && lessonPlan.causal === true) return true;
   if (assignment === 'verify_scene_leaf') {
     return verificationScope === 'facts' || verificationScope === 'continuity';
   }
@@ -58,7 +66,7 @@ export function comicAiChatBody(model: string, input: TextInput, preferences?: C
     model, messages: input.messages.map(({ role, content }) => ({ role, content })),
     response_format: input.response_format, reasoning_effort: input.reasoning_effort, logit_bias: input.logit_bias,
     ...chatPreferences(preferences),
-    ...(preferences?.reasoning !== true && disablesRecoveredSceneThinking(model, input) && { chat_template_kwargs: { enable_thinking: false } }),
+    ...(preferences?.reasoning !== true && allowsThinkingDisabled(model, input) && { chat_template_kwargs: { enable_thinking: false } }),
   };
 }
 
