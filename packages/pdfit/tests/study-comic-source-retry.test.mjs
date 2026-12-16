@@ -7,6 +7,7 @@ import { comicKeys } from '../dist/front/components/study-comic/resource.js';
 import { studyMessages } from '../dist/front/i18n/studyMessages.js';
 import { PdfPageEditError } from '../dist/server/pdf-page-edit/editPdfPage.js';
 import { LibraryOfflineError, LIBRARY_VOLUME_COOLDOWN_MS } from '../dist/server/services/libraryVolume.js';
+import { createOcrService } from '../dist/server/ocr/ocrService.js';
 import { createStudyComicRouter } from '../dist/server/study-comic/router.js';
 
 const book = { folder: 'test', filename: 'chapter.pdf', key: '0.1' };
@@ -225,9 +226,30 @@ describe('study comic source recovery', () => {
     assert.equal(model.waitingForSource, false);
   });
 
-  it('keeps the retry signal out of save, render and non-cooldown read errors', async t => {
+  it('preserves a volume timeout through page count and batched OCR without starting a scan', async t => {
     t.mock.method(console, 'warn', () => {});
-    for (const [mode, reason] of [['save', 'cooldown'], ['render', 'cooldown'], ['initial', 'busy'], ['initial', 'timeout']]) {
+    const source = createOcrService({
+      resolveSourcePath: async (_folder, _name, reportFailure) => {
+        if (reportFailure) throw new LibraryOfflineError('private path', 'timeout');
+        return null;
+      },
+      submit: () => assert.fail('No OCR task expected'),
+    });
+    await assert.rejects(source.pdfPageCount(book.folder, book.filename), { status: 404 });
+    const { dispatch, calls } = server({
+      snapshot: () => source.pdfPageCount(book.folder, book.filename, true),
+    });
+    await assert.rejects(source.getCachedPages(book.folder, book.filename, [1]), { volumeFailure: 'timeout' });
+    const response = await dispatch('/', { method: 'POST', body: JSON.stringify({ mode: 'initial', setId, language: 'ko', revision: null }) });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), String(LIBRARY_VOLUME_COOLDOWN_MS / 1000));
+    assert.deepEqual(await response.json(), { code: 'sourceCooldown' });
+    assert.deepEqual(calls, { guard: 0, remote: 0 });
+  });
+
+  it('keeps the retry signal out of save, render and unrelated read errors', async t => {
+    t.mock.method(console, 'warn', () => {});
+    for (const [mode, reason] of [['save', 'cooldown'], ['render', 'cooldown'], ['initial', 'busy'], ['initial', 'io']]) {
       const { dispatch, calls } = server({
         async snapshot() { throw new LibraryOfflineError('private path', reason); },
       });

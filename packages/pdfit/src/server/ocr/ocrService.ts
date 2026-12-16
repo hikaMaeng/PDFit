@@ -70,7 +70,7 @@ export interface BookmarkOcrStore {
 
 export interface OcrServiceOptions {
   /** Absolute path of a local library file, or null when it does not exist. */
-  resolveSourcePath(folder: string, filename: string, scanning?: boolean): Promise<string | null>;
+  resolveSourcePath(folder: string, filename: string, reportVolumeFailure?: boolean): Promise<string | null>;
   /** File identity for the legacy cache name and for the library metadata row. */
   sourceStamps(sourcePath: string): Promise<{ cacheStamp: string; stamp: string }>;
   submit(task: PlannedTask<PageTextOcrPayload>): TaskSubmitOutcome;
@@ -131,7 +131,7 @@ export interface OcrService {
   renderPageImage(folder: string, filename: string, pageIndex: number, maxEdge?: number): Promise<{
     jpegBase64: string; width: number; height: number; pageWidth: number; pageHeight: number;
   }>;
-  pdfPageCount(folder: string, filename: string): Promise<number>;
+  pdfPageCount(folder: string, filename: string, reportVolumeFailure?: boolean): Promise<number>;
   readReferencePage(folder: string, filename: string, pageIndex: number): Promise<string | null>;
   readPdfPageText(folder: string, filename: string, pageIndex: number, region?: PageTextTaskPayload['rect']): Promise<PageTextTaskResult>;
   savePageText(folder: string, filename: string, pageIndex: number, revision: string, text: string): Promise<PageOcrResult>;
@@ -429,11 +429,11 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     });
   }
 
-  async function resolveDocument(folder: string, filename: string, scan?: { signal: AbortSignal; trace: OcrScanTrace }): Promise<OcrDocument> {
+  async function resolveDocument(folder: string, filename: string, scan?: { signal: AbortSignal; trace: OcrScanTrace }, reportVolumeFailure = false): Promise<OcrDocument> {
     for (let retry = 0; ; retry++) {
       scan?.signal.throwIfAborted();
       try {
-        const sourcePath = await options.resolveSourcePath(folder, filename, !!scan);
+        const sourcePath = await options.resolveSourcePath(folder, filename, !!scan || reportVolumeFailure);
         if (!sourcePath) throw Object.assign(new Error('File not found.'), { status: 404 });
         return { folder, filename, sourcePath, ...await options.sourceStamps(sourcePath) };
       } catch (error) {
@@ -685,7 +685,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (pageIndices.length > 32 || pageIndices.some(index => !Number.isSafeInteger(index) || index < 0)) {
         throw new RangeError('A cached OCR read accepts up to 32 zero-based page indices.');
       }
-      const document = await resolveDocument(folder, filename);
+      const document = await resolveDocument(folder, filename, undefined, true);
       const sourceRevision = createHash('sha256').update(JSON.stringify([document.sourcePath, document.stamp, document.cacheStamp])).digest('hex');
       if (expectedSourceRevision !== undefined && sourceRevision !== expectedSourceRevision) throw changedSource();
       const pages: Array<PageOcrResult | null> = [];
@@ -799,8 +799,8 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (!('text' in result)) throw new Error('Missing PDF page text');
       return result;
     },
-    async pdfPageCount(folder, filename) {
-      return readPageCount(await resolveDocument(folder, filename));
+    async pdfPageCount(folder, filename, reportVolumeFailure) {
+      return readPageCount(await resolveDocument(folder, filename, undefined, reportVolumeFailure));
     },
     async savePageText(folder, filename, pageIndex, revision, text) {
       const started = Date.now();

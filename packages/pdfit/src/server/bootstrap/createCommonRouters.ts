@@ -221,7 +221,7 @@ export function createPdfitCommonRouterAssembly(options: {
       fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler,
         covers, pdfCache, options.onPhysicalSourceChange);
     }
-    const resolveSourcePath = async (folder: string, filename: string, scanning = false) => {
+    const resolveSourcePath = async (folder: string, filename: string, reportVolumeFailure = false) => {
       try {
         if (await journal?.pending({ folder, filename })) return null;
         const sourcePath = fileOperations
@@ -233,7 +233,7 @@ export function createPdfitCommonRouterAssembly(options: {
         });
         return stat.isFile() ? sourcePath : null;
       } catch (error) {
-        if (scanning && error instanceof LibraryOfflineError) throw error;
+        if (reportVolumeFailure && error instanceof LibraryOfflineError) throw error;
         return null;
       }
     };

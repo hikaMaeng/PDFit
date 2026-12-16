@@ -268,7 +268,8 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
         snapshot = await source.snapshot(book, req.get(PDF_PAGE_REVISION_HEADER));
         context = await source.context(book, snapshot.pages);
       } catch (error) {
-        if (!(error instanceof LibraryOfflineError) || error.volumeFailure !== 'cooldown') throw error;
+        // A timed-out read opens the same cooldown as a refused read.
+        if (!(error instanceof LibraryOfflineError) || !['cooldown', 'timeout'].includes(error.volumeFailure)) throw error;
         res.set('Retry-After', String(Math.ceil(LIBRARY_VOLUME_COOLDOWN_MS / 1000)))
           .status(503).json({ code: 'sourceCooldown' });
         return;

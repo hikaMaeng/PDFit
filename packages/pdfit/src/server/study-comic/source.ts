@@ -56,6 +56,10 @@ async function sourcePhase<T>(phase: 'section' | 'snapshot' | 'context' | 'commi
   try { return await read(); }
   catch (error) {
     if (error instanceof LibraryOfflineError) console.warn('[study-comic source]', { phase, volumeFailure: error.volumeFailure });
+    else if (!(error instanceof ComicFailure) && !(error instanceof PdfPageEditError)) {
+      const status = (error as { status?: unknown } | null)?.status;
+      console.warn('[study-comic source]', { phase, status: typeof status === 'number' ? status : undefined });
+    }
     if (error instanceof OcrScanError && error.reason === 'source-changed') throw new ComicFailure('changed', error);
     throw error;
   }
@@ -91,7 +95,7 @@ export function createComicSource(ocr: OcrService, edits: PageEditCoordinator, r
   }
 
   async function readSection(book: ComicBook) {
-    const [entries, pageCount] = await Promise.all([readOutline(book.folder, book.filename), ocr.pdfPageCount(book.folder, book.filename)]);
+    const [entries, pageCount] = await Promise.all([readOutline(book.folder, book.filename), ocr.pdfPageCount(book.folder, book.filename, true)]);
     const section = entries && comicSection(entries, entries.findIndex((entry) => entry.key === book.key), pageCount);
     if (!section) throw new ComicFailure('outline');
     return section;
