@@ -7,6 +7,7 @@ export const RSC = {
   startupPreviewPending: 'viewer.startupPreview.pending.status',
   startupPreviewCompanion: 'viewer.startupPreview.companion.status',
   retry: 'retry',
+  documentUnavailable: 'viewer.pdf.openUnavailable.alert',
   webgpuUnavailable: 'viewer.webgpu.unavailable.alert',
   webgpuInsecure: 'viewer.webgpu.insecure.alert',
   tools: 'annotationTools',

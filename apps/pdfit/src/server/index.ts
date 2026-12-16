@@ -84,7 +84,10 @@ const options = {
     if (pendingOwner.rowCount) throw new Error('The installation owner data is still being prepared.');
     await accountMaintenance(config.socketPath, 'provision', id);
   },
-  beginAccountDeletion: (id: string) => accountMaintenance(config.socketPath, 'begin-deletion', id),
+  async beginAccountDeletion(id: string) {
+    await accountMaintenance(config.socketPath, 'begin-deletion', id);
+    bookSharing.store.invalidate();
+  },
   deleteAccount: async (id: string) => {
     await removeWorkspace(id);
     await accountMaintenance(config.socketPath, 'delete', id);
@@ -96,7 +99,7 @@ const options = {
 const auth = await createFreeAuth(options);
 const sharingRoot = path.join(config.state, 'shared-pdfs');
 const bookSharing = { root: sharingRoot, store: createBookShareStore(control, {
-  resolve: createShareSourceResolver(registry.acquire, config.booksRootName, sharingRoot), root: sharingRoot,
+  resolve: createShareSourceResolver(registry.acquire, config.booksRootName),
 }) };
 
 function workspaceFor(accountId: string): Promise<MountedWorkspace> {

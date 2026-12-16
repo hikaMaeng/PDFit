@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react';
-import { parseReceivedBooks, type SharedBook } from '@pdfit/pdfit/common/protocol/book-sharing';
+import { parseInbox, type InboxBook } from '@pdfit/pdfit/common/protocol/book-sharing';
 import { readShare } from './api';
 
-type SenderGroup = { id: string; email: string; books: SharedBook[] };
+type SenderGroup = { id: string; email: string; books: InboxBook[] };
 type InboxState = { loading: boolean; failed: boolean; senders: SenderGroup[] };
 
 let state: InboxState = { loading: true, failed: false, senders: [] };
@@ -17,7 +17,7 @@ function publish(next: InboxState) {
 export function refreshInbox() {
   if (request) return;
   const controller = request = new AbortController();
-  void readShare('', parseReceivedBooks, controller.signal).then(({ incoming }) => {
+  void readShare('/library', parseInbox, controller.signal).then(({ incoming }) => {
     if (controller.signal.aborted) return;
     const groups = new Map<string, SenderGroup>();
     for (const book of incoming) {

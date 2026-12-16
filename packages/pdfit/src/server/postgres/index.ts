@@ -434,14 +434,14 @@ export class PostgresMetadataStore implements MetadataStore {
     await this.db.query('INSERT INTO folders (name, color) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET color = EXCLUDED.color', [folder, color]);
   }
 
-  async syncBooks(books: BookRecord[]): Promise<void> {
+  async syncBooks(books: BookRecord[], client: Pick<Pool, 'query'> = this.db): Promise<void> {
     if (books.length === 0) return;
     // One server round-trip for the complete filesystem snapshot. The old
     // implementation issued one INSERT per PDF, which made startup/refresh
     // hold the event loop while a network-backed library was being indexed.
     // 폴더 새로고침·파일 추가·감시기 갱신은 모두 이 함수로 `books`를 쓴다. 초성 검색 필드(title_choseong)는
     // 여기서 항상 함께 만들어 넣고, 이미 있는 행도 갱신해 필드가 제목과 어긋나지 않게 한다.
-    await this.db.query(`
+    await client.query(`
       INSERT INTO books (folder, filename, size, modified_at, title_choseong, registered_at)
       SELECT folder, filename, size, modified_at, title_choseong, now()
       FROM jsonb_to_recordset($1::jsonb)

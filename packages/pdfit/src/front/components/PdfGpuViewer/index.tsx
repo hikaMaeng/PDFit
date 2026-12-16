@@ -240,7 +240,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     canvasMove.frameRef.current = element;
     surfaceWheelRef(element);
   }, [canvasMove.frameRef, surfaceWheelRef]);
-  const [initError, setInitError] = useState(false);
+  const [initError, setInitError] = useState<false | 'gpu' | 'document'>(false);
   const previousView = useRef<{ documentId: string; url: string; state: PdfGpuViewerState } | null>(null);
   const initialViewAppliedRef = useRef<{
     controller: PdfGpuViewerController;
@@ -384,7 +384,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       const viewport = viewportRef.current;
       if (!viewport) return;
       if (!('gpu' in navigator) || !navigator.gpu) {
-        setInitError(true);
+        setInitError('gpu');
         opening?.fail();
         return;
       }
@@ -423,7 +423,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         if (nextController.getState().backend !== 'webgpu') {
           nextController.dispose();
           nextController = null;
-          setInitError(true);
+          setInitError('gpu');
           opening?.fail();
           return;
         }
@@ -493,7 +493,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         nextController?.dispose();
         nextController = null;
         setController(null);
-        setInitError(true);
+        setInitError(typeof (error as { status?: number })?.status === 'number' ? 'document' : 'gpu');
       }
     };
 
@@ -747,7 +747,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     onReset: canvasMove.reset,
     onAlign: canvasMove.align,
   }), [canvasMove, canvasDisabled, annotation.selectTool]);
-  const gpuUnavailable = initError || (controller !== null && state.backend !== 'webgpu');
+  const gpuUnavailable = !!initError || (controller !== null && state.backend !== 'webgpu');
   return (
     <Box sx={{ flex: 1, minHeight: 0, display: 'flex', position: 'relative' }}
       data-pdf-preview-state={opening?.status} data-pdf-preview-revision={opening?.revision} data-pdf-preview-shown={opening?.shownPage}
@@ -756,7 +756,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       {gpuUnavailable && !uiHidden && (documentActions || pageOcrAction) && <ViewerToolbarFrame>
         {documentActions?.()}{pageOcrAction?.()}
       </ViewerToolbarFrame>}
-      {gpuUnavailable && <Alert severity="error">{t(isSecureContext ? RSC.webgpuUnavailable : RSC.webgpuInsecure)}</Alert>}
+      {gpuUnavailable && <Alert severity="error">{t(initError === 'document' ? RSC.documentUnavailable
+        : isSecureContext ? RSC.webgpuUnavailable : RSC.webgpuInsecure)}</Alert>}
       {!uiHidden && !gpuUnavailable && <ReaderToolbar controller={controller} startup={openingLocked} page={currentPage} pageCount={pageCount}
         zoom={openingImage && state.fitMode !== 'none' ? previewZoom ?? state.zoom : state.zoom}
         deskew={state.deskew === true} viewMode={state.viewMode} scrollMode={state.scrollMode} spreadPairing={state.spreadPairing}

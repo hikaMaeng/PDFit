@@ -10,6 +10,9 @@ export type ShareBooksResponse = { count: number };
 export type SharedBookProgress = { page: number | null };
 export type SharedBookProgressUpdate = { page: number };
 export type SharedBook = { id: string; name: string; from: string; fromEmail: string; size: number; versionId?: string };
+export type InboxBook = SharedBook & {
+  folder: string; modified_at: string; tags: string[]; clipCount: number; clipCountRevision: number;
+};
 export type SentBookShare = { id: string; name: string; recipient: string };
 export type ShareRecipient = { id: string; email: string };
 export type ShareRecipients = { accounts: ShareRecipient[] };
@@ -57,6 +60,20 @@ export function parseReceivedBooks(value: unknown): ReceivedBooks | null {
   if (!record(value) || !Array.isArray(value.incoming)) return null;
   const books = value.incoming.map(parseSharedBook);
   return books.every((book): book is SharedBook => book !== null) ? { incoming: books } : null;
+}
+
+export function parseInbox(value: unknown): { incoming: InboxBook[] } | null {
+  if (!record(value) || !Array.isArray(value.incoming)) return null;
+  const incoming: InboxBook[] = [];
+  for (const row of value.incoming) {
+    const book = parseSharedBook(row);
+    if (!book || !record(row) || !text(row.folder, 512) || !text(row.modified_at, 100)
+        || !Array.isArray(row.tags) || !row.tags.every(tag => typeof tag === 'string')
+        || typeof row.clipCount !== 'number' || typeof row.clipCountRevision !== 'number') return null;
+    incoming.push({ ...book, folder: row.folder, modified_at: row.modified_at, tags: row.tags,
+      clipCount: row.clipCount, clipCountRevision: row.clipCountRevision });
+  }
+  return { incoming };
 }
 
 export function parseShareBooksResponse(value: unknown): ShareBooksResponse | null {

@@ -81,6 +81,8 @@ export interface PdfitCommonRouterAssembly {
   filesystem: ReturnType<typeof createFilesystemService>;
   closePdfCache(): Promise<void>;
   watcher: ReturnType<typeof createWatcher>;
+  fileOperations?: LibraryFileOperations;
+  readyForFileChange?: (book: { folder: string; filename: string }) => Promise<void>;
   /** Present when `backgroundTasks` was configured. */
   tasks?: TaskSchedulerPort;
   registrationScans?: OcrService['registrations'];
@@ -371,6 +373,8 @@ export function createPdfitCommonRouterAssembly(options: {
   return {
     filesystem,
     watcher,
+    fileOperations,
+    readyForFileChange: pageEdits?.ready,
     tasks,
     registrationScans: ocr?.registrations,
     closePdfCache: async () => { await pdfCache?.close(); },

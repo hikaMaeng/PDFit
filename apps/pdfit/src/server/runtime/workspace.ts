@@ -20,6 +20,7 @@ import { createComicAiImageHandler } from '../services/comicAiImage.js';
 import type { AccountScope } from '../accounts/index.js';
 import { BOOK_SHARING_PATH } from '@pdfit/pdfit/common/protocol/book-sharing';
 import { createBookShareRouter } from '../book-sharing/router.js';
+import { createInboxCopies } from '../book-sharing/copies.js';
 import { createSharedBookUpload } from '../book-sharing/upload.js';
 import type { BookShareStore } from '../book-sharing/store.js';
 
@@ -152,7 +153,11 @@ export async function createAccountWorkspace(
       searchLibraryOcr: (query, progress) => embedding.searchLibraryOcr(query, progress) },
   });
   const router = Router();
-  if (sharing) router.use(BOOK_SHARING_PATH, createBookShareRouter(scope, assembly.filesystem, sharing.store, sharing.root));
+  if (sharing) {
+    const copies = createInboxCopies(scope, assembly, metadataStore, sharing.store, sharing.root);
+    router.use((_req, _res, next) => { void copies.check().then(() => next(), next); });
+    router.use(BOOK_SHARING_PATH, createBookShareRouter(scope, assembly.filesystem, sharing.store, sharing.root, copies));
+  }
   for (const mount of assembly.routers) router.use(mount.path, mount.router);
   router.use('/api/settings/mcp', createMcpRouter(mcp));
   router.use('/api/settings', createSettingsRouter(

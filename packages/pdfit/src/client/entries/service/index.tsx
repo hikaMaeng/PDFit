@@ -20,6 +20,7 @@ export { educationKeys } from '../../../front/components/study-education/resourc
 export { usePdfitI18n, useTranslatedDisplayText } from '../../../front/i18n/usePdfitI18n.js';
 export { PdfitSettingsPage } from '../../../front/components/media-inputs/PdfitSettingsPage.js';
 export { default as SidebarFolderSection } from '../../../front/layout/SidebarFolderSection.js';
+export const LibrarySelectionPage = React.lazy(() => import('../../../front/pages/TagPage.js'));
 export { default as LibraryBookCollection } from '../../../front/components/LibraryBookCollection.js';
 export { default as LibraryBookItem } from '../../../front/components/LibraryBookItem.js';
 export { default as PdfListHeader } from '../../../front/components/PdfListHeader.js';

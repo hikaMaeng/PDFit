@@ -10,6 +10,8 @@ import { adoptSharedBook, cleanSharingStorage, createBookShareStore, readSharedP
 import { fingerprintPdf, publishStagedPdf, sharedPdfPath } from '../../dist/server/book-sharing/files.js';
 import { localPdfRevision, localPdfStat, createFilesystemService } from '@pdfit/pdfit/server';
 import { createShareSourceResolver, registerShareSource } from '../../dist/server/book-sharing/sources.js';
+import { EventEmitter } from 'node:events';
+import { createInboxCopies } from '../../dist/server/book-sharing/copies.js';
 import { createSharedBookUpload } from '../../dist/server/book-sharing/upload.js';
 import { startPostgresFixture } from './pg-fixture.mjs';
 
@@ -35,7 +37,7 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
       tenantPools.push(connectAdmin(db));
     }
     const [a, b, c] = tenantPools;
-    const [senderStore, recipientStore] = await Promise.all(tenantPools.map(async (pool) => {
+    const [senderStore, recipientStore, thirdStore] = await Promise.all(tenantPools.map(async (pool) => {
       const metadata = await createPostgresMetadataStore(pool, temp);
       await initializeBookSharingAccount(pool);
       return metadata;
@@ -62,11 +64,10 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
       { id: recipient, email: 'recipient@example.test' }, { id: other, email: 'third@example.test' },
     ]);
     const liveStore = createBookShareStore(control, {
-      root: shared,
       resolve: createShareSourceResolver(async accountId => {
-        assert.equal(accountId, sender);
-        return { scope: { pool: a, booksRoot: books }, release() {} };
-      }, 'Books', shared),
+        assert.ok(accountId === sender || accountId === other);
+        return { scope: { pool: accountId === sender ? a : c, booksRoot: books }, release() {} };
+      }, 'Books'),
     });
     const first = await capture();
     const second = await capture();
@@ -133,6 +134,48 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     const { incoming: [live] } = await liveStore.list(other, c);
     assert.equal(live.name, 'original.pdf');
 
+    const inboxRoot = path.join(temp, 'recipient');
+    await mkdir(inboxRoot);
+    const disk = createFilesystemService(inboxRoot, 'Books', undefined, true);
+    const watcher = { bus: new EventEmitter(), mutateFiles: work => work() };
+    const fileOperations = {
+      withPaths: (refs, work) => work(),
+      async enqueue(ref, destination, ready) {
+        await ready(ref);
+        await thirdStore.libraryFileOperations.enqueue(ref, destination);
+      },
+    };
+    const copies = createInboxCopies({ accountId: other, pool: c },
+      { filesystem: disk, watcher, fileOperations }, thirdStore, liveStore, shared);
+    await saveSharedProgress(c, await liveStore.find(other, live.id), 3);
+    await disk.createFolder('공유함');
+    await writeFile(disk.getFilePath('공유함', live.name), 'private');
+    const [[copy], same] = await Promise.all([copies.list(), copies.list()]);
+    assert.deepEqual([copy], same);
+    assert.equal(copy.name, 'original (2).pdf');
+    assert.equal(await readFile(disk.getFilePath(copy.folder, live.name), 'utf8'), 'private');
+    const ref = { folder: copy.folder, filename: copy.name };
+    assert.deepEqual(await readFile(disk.getFilePath(copy.folder, copy.name)), input);
+    assert.equal(await thirdStore.getProgress(copy.folder, copy.name), 3);
+    assert.equal((await thirdStore.getViewerState(copy.folder, copy.name)).page, 3);
+    assert.deepEqual(copy.tags, []);
+    await thirdStore.addTag(copy.folder, copy.name, 'mine');
+    await thirdStore.setFavorite(copy.folder, copy.name, true);
+    await thirdStore.bookComments.createBookComment(ref, { id: randomUUID(), body: 'mine' });
+    assert.deepEqual((await copies.list())[0].tags, ['mine']);
+    assert.deepEqual(await thirdStore.bookComments.listBookCommentCounts([ref]), [1]);
+    assert.deepEqual(await senderStore.bookComments.listBookCommentCounts([{ folder: 'Books', filename: live.name }]), [0]);
+    assert.deepEqual(await senderStore.listBookTags('Books', live.name), ['course']);
+    await mkdir(path.join(inboxRoot, 'Local'));
+    await rename(disk.getFilePath(copy.folder, copy.name), disk.getFilePath('Local', 'mine.pdf'));
+    await thirdStore.relocateBook(copy.folder, copy.name, 'Local', {
+      name: 'mine.pdf', size: copy.size, modifiedAt: copy.modified_at,
+    });
+    const [localCopy] = await copies.list();
+    assert.equal(localCopy.name, 'mine.pdf');
+    assert.deepEqual(localCopy.tags, ['mine']);
+    assert.deepEqual(await thirdStore.bookComments.listBookCommentCounts([{folder:'Local',filename:'mine.pdf'}]), [1]);
+
     const nested = path.join(books, 'nested');
     await mkdir(nested);
     const moved = path.join(nested, 'renamed.pdf');
@@ -141,29 +184,36 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     await senderStore.relocateBook('Books', 'original.pdf', 'nested', {
       name: 'renamed.pdf', size: movedInfo.size, modifiedAt: movedInfo.mtime.toISOString(),
     });
-    assert.equal((await liveStore.find(other, live.id)).name, 'renamed.pdf');
+    assert.equal((await liveStore.find(other, live.id)).name, 'original.pdf');
 
     const edited = Buffer.from('%PDF-1.7\\nintentional PDFit page edit\\n%%EOF');
     await writeFile(moved, edited);
     const sourceFs = createFilesystemService(books, 'Books', undefined, true);
     const revision = localPdfRevision(await localPdfStat(sourceFs.volume, moved, sourceFs.checkLocalPath));
     await a.query('INSERT INTO pdf_page_edit_versions VALUES ($1,$2,$3)', ['nested', 'renamed.pdf', revision]);
-    assert.equal(await liveStore.find(other, live.id), undefined);
+    assert.equal((await liveStore.find(other, live.id)).versionId, live.versionId);
     await liveStore.refreshIncoming(other);
     const updated = await liveStore.find(other, live.id);
-    assert.notEqual(updated.versionId, live.versionId);
-    assert.deepEqual(await readFile(sharedPdfPath(shared, updated.digest)), edited);
+    assert.equal(updated.versionId, live.versionId);
+    assert.deepEqual(await readFile(sharedPdfPath(shared, updated.digest)), input);
     assert.equal(await liveStore.match(other, updated.digest), updated.versionId);
 
     await writeFile(moved, '%PDF-1.7\\nexternal replacement\\n%%EOF');
     // External changes cannot publish bytes or revoke an immutable grant.
     assert.equal((await liveStore.find(other, live.id)).digest, updated.digest);
-    assert.deepEqual(await readFile(sharedPdfPath(shared, updated.digest)), edited);
+    assert.deepEqual(await readFile(sharedPdfPath(shared, updated.digest)), input);
     await a.query("UPDATE books SET available = false WHERE (folder,filename) = ('nested','renamed.pdf')");
     await writeFile(moved, input);
     await a.query("UPDATE books SET available = true WHERE (folder,filename) = ('nested','renamed.pdf')");
     assert.equal(await liveStore.find(other, live.id), undefined);
     assert.deepEqual((await liveStore.list(other, c)).incoming, []);
+
+    watcher.bus.emit('change', 'folders-changed');
+    await copies.check();
+    assert.deepEqual(await thirdStore.listFavoriteBooks(), []);
+    assert.deepEqual(await thirdStore.listBooksByTag('mine'), []);
+    assert.deepEqual(await copies.list(), []);
+    assert.equal(await readFile(disk.getFilePath(copy.folder, live.name), 'utf8'), 'private');
 
     // A fresh PDFit upload at the old name starts with a new source identity.
     await senderStore.purgeFile('nested', 'renamed.pdf');
@@ -173,10 +223,47 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     const replacementId = await registerShareSource(a, 'nested', 'renamed.pdf');
     await liveStore.send(sender, other, [{ ...replacement, name: 'renamed.pdf', sourceId: replacementId }], publish);
     const { incoming: [renamed] } = await liveStore.list(other, c);
+    const [fresh] = await copies.list();
+    assert.equal(fresh.name, 'renamed.pdf');
+    const forwarded = await fingerprintPdf(disk, disk.getFilePath(fresh.folder, fresh.name), signal, shared);
+    const forwardedSource = await registerShareSource(c, fresh.folder, fresh.name);
+    await liveStore.send(other, recipient, [{ ...forwarded, name: fresh.name, sourceId: forwardedSource }], publish);
+    const forwardedId = (await liveStore.incoming(recipient))[0].id;
+    assert.ok(await liveStore.find(recipient, forwardedId));
     await mkdir(path.join(books, 'moved-folder'));
     await rename(moved, path.join(books, 'moved-folder', 'renamed.pdf'));
     await senderStore.relocateFolder('nested', 'moved-folder');
     assert.equal((await liveStore.find(other, renamed.id)).name, 'renamed.pdf');
+    assert.equal(await liveStore.revoke(sender, renamed.id, shared), true);
+    assert.equal(await liveStore.find(recipient, forwardedId), undefined);
+    await copies.check();
+    assert.deepEqual(await thirdStore.listBooksByFolder(fresh.folder), []);
+    assert.equal(await recipientStore.getProgress(local.folder, local.filename), 7);
+    const movedSource = path.join(books, 'moved-folder', 'renamed.pdf');
+    const shareAgain = async () => liveStore.send(sender, other, [{
+      ...await fingerprintPdf(sourceFs, movedSource, signal, shared), name: 'again.pdf', sourceId: replacementId,
+    }], publish);
+    await shareAgain();
+    const [dismissed] = await copies.list();
+    await thirdStore.purgeFile(dismissed.folder, dismissed.name);
+    assert.deepEqual(await copies.list(), []);
+    assert.ok(await liveStore.find(other, dismissed.id));
+    assert.ok(await liveStore.revoke(sender, dismissed.id, shared));
+    await shareAgain();
+    const [owned] = await copies.list();
+    await thirdStore.addTag(owned.folder, owned.name, 'retained');
+    const ownedRef = { folder: owned.folder, filename: owned.name };
+    await thirdStore.bookComments.createBookComment(ownedRef, { id: randomUUID(), body: 'retained' });
+    const stage = disk.getFilePath('Books', 'upload.part');
+    await writeFile(stage, input);
+    const promote = createSharedBookUpload({ accountId: other, pool: c }, disk, thirdStore, liveStore);
+    assert.equal(await promote(stage, { ...local, folder: 'Books' }, () => assert.fail('duplicate')), null);
+    assert.deepEqual(await copies.list(), []);
+    assert.ok(await liveStore.revoke(sender, owned.id, shared));
+    await copies.check();
+    assert.deepEqual(await thirdStore.listBookTags(owned.folder, owned.name), ['retained']);
+    assert.deepEqual(await thirdStore.bookComments.listBookCommentCounts([ownedRef]), [1]);
+    assert.deepEqual(await readFile(disk.getFilePath(owned.folder, owned.name)), input);
     await rm(path.join(books, 'moved-folder', 'renamed.pdf'));
     await senderStore.purgeFile('moved-folder', 'renamed.pdf');
     assert.equal(await liveStore.find(other, renamed.id), undefined);

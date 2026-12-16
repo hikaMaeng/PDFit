@@ -8,6 +8,7 @@ import type { AccountScope } from '../accounts/index.js';
 import { BookSharingError, fingerprintPdf, publishStagedPdf, removeStagedPdf, sharedPdfPath } from './files.js';
 import { readSharedProgress, saveSharedProgress, selectShareBooks, type BookShareStore, type ShareMaterial } from './store.js';
 import { registerShareSource } from './sources.js';
+import type { InboxCopies } from './copies.js';
 
 type Filesystem = ReturnType<typeof createPdfitCommonRouterAssembly>['filesystem'];
 
@@ -23,11 +24,14 @@ function route(work: (req: Request, res: Response) => Promise<void>): RequestHan
   };
 }
 
-export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store: BookShareStore, root: string) {
+export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store: BookShareStore, root: string, copies: InboxCopies) {
   const router = Router();
   const { accountId, pool } = scope;
   let sending = false;
 
+  router.get('/library', route(async (_req, res) => {
+    res.json({ incoming: await copies.list() });
+  }));
   router.get('/', route(async (_req, res) => {
     const { incoming } = await store.list(accountId, pool);
     res.json({ incoming } satisfies ReceivedBooks);

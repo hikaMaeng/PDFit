@@ -70,7 +70,17 @@ const bookIdentity = (book: Pick<BookRef, 'folder' | 'filename' | 'driveFileId' 
 const skipFavoritesSubscription = () => () => {};
 const emptyFavoritesSnapshot = () => 0;
 
-export default function TagPage({ untagged = false, favorites = false, recent = false }: { untagged?: boolean; favorites?: boolean; recent?: boolean } = {}) {
+interface LibrarySelection {
+  title: React.ReactNode;
+  load: () => Promise<BookRef[]>;
+  listTestId?: string;
+  empty: string;
+}
+
+export default function TagPage({ untagged = false, favorites = false, recent = false, selection }: {
+  untagged?: boolean; favorites?: boolean; recent?: boolean; selection?: LibrarySelection;
+} = {}) {
+  const loadSelection = selection?.load;
   const { t, ui } = usePdfitI18n();
   const { bookMetadataEnabled, bookResearchAccess, aiAutoTagAccess, onAiTagRemoved, serverThumbnails } = usePdfitFrontConfig();
   const canUseAiAutoTag = aiAutoTagAccess?.() ?? true;
@@ -132,12 +142,12 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
 
   // ─── 초기 로드 ────────────────────────────────────────────
   const loadBooks = useCallback(async (background = false) => {
-    if (!tagName && !untagged && !favorites && !recent) return;
+    if (!tagName && !untagged && !favorites && !recent && !loadSelection) return;
     const request = ++booksRequest.current;
     if (!background) setLoading(true);
     setError(null);
     try {
-      const loadTaggedBooks = recent ? foldersApi.listRecentBooks : favorites ? favoritesApi.listBooks : () => tagsApi.listBooks(tagName);
+      const loadTaggedBooks = loadSelection ?? (recent ? foldersApi.listRecentBooks : favorites ? favoritesApi.listBooks : () => tagsApi.listBooks(tagName));
       const [data, summaries] = untagged
         ? [await tagsApi.listUntaggedBooks(), []] as const
         : await Promise.all([loadTaggedBooks(), tagsApi.listSummary()]);
@@ -158,7 +168,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
     } finally {
       if (request === booksRequest.current) setLoading(false);
     }
-  }, [tagName, untagged, favorites, recent]);
+  }, [tagName, untagged, favorites, recent, loadSelection]);
 
   const refreshBooks = async () => {
     setRefreshing(true);
@@ -176,7 +186,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
     void loadBooks();
     return () => { booksRequest.current += 1; };
   }, [loadBooks]);
-  useEffect(() => subscribeTagChanges(() => { if (tagName) void loadBooks(true); }), [loadBooks, tagName]);
+  useEffect(() => subscribeTagChanges(() => { if (tagName || loadSelection) void loadBooks(true); }), [loadBooks, tagName, loadSelection]);
 
   useEffect(() => {
     const reload = () => void loadBooks(true);
@@ -216,15 +226,17 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   }, [favorites, loadBooks]);
 
   useEffect(() => {
-    if (!recent) return;
+    if (!recent && !loadSelection) return;
     const reload = () => void loadBooks(true);
+    if (loadSelection) window.addEventListener('focus', reload);
     window.addEventListener('folders-changed', reload);
     window.addEventListener(RECENT_BOOKS_CHANGED_EVENT, reload);
     return () => {
+      if (loadSelection) window.removeEventListener('focus', reload);
       window.removeEventListener('folders-changed', reload);
       window.removeEventListener(RECENT_BOOKS_CHANGED_EVENT, reload);
     };
-  }, [recent, loadBooks]);
+  }, [recent, loadBooks, loadSelection]);
 
   useEffect(() => {
     const reload = () => void loadBooks(true);
@@ -487,7 +499,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   const removeRowTag = useEventCallback(handleInlineRemoveTag);
   const reloadRows = useEventCallback(loadBooks);
   const collection = useMemo(() => (
-    <LibraryBookCollection view={libraryView} listTestId={recent ? 'recent-book-list' : undefined} resetKey={pathname} items={books}
+    <LibraryBookCollection view={libraryView} listTestId={recent ? 'recent-book-list' : selection?.listTestId} resetKey={pathname} items={books}
       renderItem={(book, index) => {
         const identity = bookIdentity(book);
         if (book.freeDrive) {
@@ -515,7 +527,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           onEditMetadata={bookMetadataEnabled ? () => void editRowMetadata(book) : undefined}
         />;
       }} />
-  ), [libraryView, recent, pathname, books, keys, tagColors, tagIcons, bookTags, serverThumbnails, canUseAiAutoTag,
+  ), [libraryView, recent, selection?.listTestId, pathname, books, keys, tagColors, tagIcons, bookTags, serverThumbnails, canUseAiAutoTag,
     bookMetadataEnabled, isAutoTagging, autoTagPhase, isBookBusy, autoTagSlotsFull, moveRow, manageRowTags,
     editRowMetadata, autoTagRow, removeRowTag, reloadRows]);
 
@@ -528,7 +540,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
       {/* 헤더 */}
       <Box sx={{ px: 1, py: 0, mb: 0.5 }}>
         <Box data-testid="tag-title-row" sx={{ display: 'flex', alignItems: 'center', gap: 1, '& > .MuiIconButton-root': { p: 0 } }}>
-          {recent
+          {selection ? selection.title : recent
             ? <ScheduleIcon aria-hidden sx={{ fontSize: 28, color: 'text.secondary' }} />
             : favorites
             ? <StarIcon aria-hidden data-testid="favorites-title-icon" sx={{ fontSize: 28, color: FAVORITE_COLOR }} />
@@ -539,7 +551,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
               : <Typography component="span" sx={{ fontSize: 28, fontWeight: 700, color: tagColor }}>#</Typography>}
               color={tagColor} size="medium" onChange={(color) => void tagsApi.updateColor(tagName, color).then(() => { setTagColor(color); window.dispatchEvent(new Event('tags-changed')); })} />}
           <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }}>
-            <Typography variant="h5" component={recent ? 'h1' : 'h5'} fontWeight={700} translate={favorites || untagged || recent ? undefined : 'no'} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} data-testid={favorites ? 'favorites-title' : untagged ? 'untagged-title' : undefined}>{recent ? t(RSC.LIBRARY_RECENT_TITLE_TEXT) : favorites ? t('favorites') : untagged ? t('untagged') : tagName}</Typography>
+            {!selection && <Typography variant="h5" component={recent ? 'h1' : 'h5'} fontWeight={700} translate={favorites || untagged || recent ? undefined : 'no'} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} data-testid={favorites ? 'favorites-title' : untagged ? 'untagged-title' : undefined}>{recent ? t(RSC.LIBRARY_RECENT_TITLE_TEXT) : favorites ? t('favorites') : untagged ? t('untagged') : tagName}</Typography>}
             <Chip data-testid="tag-document-count" label={t('pdfCount', { count: books.length })} size="small" color="primary" variant="outlined" sx={{ borderRadius: '4px', fontWeight: 600 }} />
           </Box>
           <Button data-testid="tag-refresh" size="small" variant="outlined" startIcon={<RefreshIcon />} disabled={refreshing} onClick={() => void refreshBooks()} sx={{ ml: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>{t('refresh')}</Button>
@@ -553,7 +565,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
         {books.length === 0 ? (
           <Box sx={{ py: 6, textAlign: 'center' }}>
             <PictureAsPdfIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />
-            <Typography color="text.secondary">{recent ? t(RSC.LIBRARY_RECENT_EMPTY_MESSAGE) : favorites ? t('noFavoritePdfs') : untagged ? t('noUntaggedPdfs') : t('noTaggedPdfs')}</Typography>
+            <Typography color="text.secondary">{selection ? selection.empty : recent ? t(RSC.LIBRARY_RECENT_EMPTY_MESSAGE) : favorites ? t('noFavoritePdfs') : untagged ? t('noUntaggedPdfs') : t('noTaggedPdfs')}</Typography>
           </Box>
         ) : (
           <>

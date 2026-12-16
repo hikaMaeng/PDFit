@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Pool, PoolClient } from 'pg';
 import type { BookSharingState, SentBookShare, SharedBook, ShareSource, ShareRecipient } from '@pdfit/pdfit/common/protocol/book-sharing';
 import { USER_TABLE } from '../auth/config.js';
-import { BookSharingError, publishStagedPdf, removeStagedPdf, sharedPdfPath } from './files.js';
+import { BookSharingError, removeStagedPdf, sharedPdfPath } from './files.js';
 import type { ResolveShareSource, ShareSourceReference } from './sources.js';
 
 type Sql = Pick<Pool, 'query'> | PoolClient;
@@ -20,7 +20,7 @@ const readyGrants = `
   JOIN ${USER_TABLE} u ON u.id = g.sender
 `;
 
-async function transaction<T>(pool: Pool, operation: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function transaction<T>(pool: Pool, operation: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -63,63 +63,46 @@ export async function cleanSharingStorage(control: Pool, root: string) {
   }
 }
 
-export function createBookShareStore(control: Pool, live?: { resolve: ResolveShareSource; root: string }) {
-  async function active(grant: ShareGrant, synchronize = false): Promise<SharedObject | undefined> {
+export function createBookShareStore(control: Pool, live?: { resolve: ResolveShareSource }) {
+  let generation = 0;
+  const invalidate = () => { generation++; };
+
+  async function active(grant: ShareGrant, synchronize = false, ancestors = new Set<string>()): Promise<SharedObject | undefined> {
     const owner = { from: grant.sender, fromEmail: grant.senderEmail };
     if (!live) return { ...owner, id: grant.originalId, name: grant.name, size: grant.size, digest: grant.digest };
     const source = await live.resolve(grant, synchronize);
     if (!source) return undefined;
-    const replacement = source.replacement;
-    try {
-      let versionId = grant.versionId;
-      if (source.stamp !== grant.stamp || source.name !== grant.name || source.sourceId !== grant.sourceId) {
-        const saved = await transaction(control, async client => {
-          if (replacement && replacement.digest !== grant.digest) {
-            const { rows: [object] } = await client.query<{ id: string }>(`
-              INSERT INTO pdfit_shared_objects (digest, size) VALUES ($1, $2)
-              ON CONFLICT (digest) DO UPDATE SET size = EXCLUDED.size RETURNING id
-            `, [replacement.digest, replacement.size]);
-            await publishStagedPdf(replacement.stage, live.root, replacement.digest);
-            versionId = object.id;
-          }
-          return client.query(`
-            UPDATE pdfit_book_grants SET name = $2, source_id = $3, source_stamp = $4, live_book_id = $5
-            WHERE id = $1 AND source_id IS NOT DISTINCT FROM $6::uuid
-              AND source_stamp IS NOT DISTINCT FROM $7::text
-              AND NOT EXISTS (
-                SELECT 1 FROM pdfit_book_grants linked WHERE linked.sender = pdfit_book_grants.sender
-                  AND linked.recipient = pdfit_book_grants.recipient AND linked.source_id = $3 AND linked.id <> $1
-              )
-          `, [grant.grantId, source.name, source.sourceId, source.stamp, versionId, grant.sourceId, grant.stamp]);
-        });
-        if (!saved.rowCount) {
-          const current = await control.query(`
-            SELECT 1 FROM pdfit_book_grants WHERE id = $1 AND source_id = $2 AND source_stamp = $3
-              AND COALESCE(live_book_id, book_id) = $4
-          `, [grant.grantId, source.sourceId, source.stamp, versionId]);
-          if (!current.rowCount) return undefined;
-        }
-      }
-      return { ...owner, id: grant.grantId, name: source.name, size: replacement?.size ?? grant.size,
-        digest: replacement?.digest ?? grant.digest, versionId };
-    } finally {
-      if (replacement) await removeStagedPdf(replacement.stage);
+    if (source.parentGrant) {
+      if (ancestors.has(grant.grantId)) return undefined;
+      ancestors.add(grant.grantId);
+      const { rows: [parent] } = await control.query<ShareGrant>(`
+        SELECT ${grantFields} ${readyGrants} WHERE g.recipient = $1 AND g.id = $2
+      `, [grant.sender, source.parentGrant]);
+      if (!parent || !await active(parent, false, ancestors)) return undefined;
     }
+    if (!grant.sourceId || !grant.stamp) {
+      const saved = await control.query(`
+        UPDATE pdfit_book_grants SET source_id = $2, source_stamp = $3
+        WHERE id = $1 AND (source_id IS NULL OR source_id = $2)
+          AND NOT EXISTS (SELECT 1 FROM pdfit_book_grants linked WHERE linked.sender = pdfit_book_grants.sender
+            AND linked.recipient = pdfit_book_grants.recipient AND linked.source_id = $2 AND linked.id <> $1)
+      `, [grant.grantId, source.sourceId, source.stamp]);
+      if (!saved.rowCount) return undefined;
+    }
+    return { ...owner, id: grant.grantId, name: grant.name, size: grant.size,
+      digest: grant.digest, versionId: grant.versionId };
   }
 
-  async function received(accountId: string, bySender = false): Promise<SharedObject[]> {
+  async function received(accountId: string, bySender = false, all = false): Promise<SharedObject[]> {
     const { rows } = await control.query<ShareGrant>(`
       SELECT ${grantFields} ${readyGrants}
       WHERE g.recipient = $1 ORDER BY g.created_at, g.id
     `, [accountId]);
     const byVersion = new Map<string, SharedObject>();
     for (const grant of rows) {
-      const book = await active(grant).catch((error: unknown) => {
-        if (error && typeof error === 'object' && 'code' in error && error.code === 'LIBRARY_OFFLINE') return undefined;
-        throw error;
-      });
+      const book = await active(grant);
       if (book) {
-        const key = bySender ? book.from + ':' + book.digest : book.digest;
+        const key = all ? book.id : bySender ? book.from + ':' + book.digest : book.digest;
         if (!byVersion.has(key)) byVersion.set(key, book);
       }
     }
@@ -135,7 +118,8 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
   }
 
   return {
-    recipientExists,
+    recipientExists, invalidate, generation: () => generation,
+    incoming: (accountId: string) => received(accountId, true, true),
     async recipients(sender: string): Promise<ShareRecipient[]> {
       const { rows } = await control.query<ShareRecipient>(`
         SELECT u.id, u.email FROM ${USER_TABLE} u
@@ -146,7 +130,7 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
     },
 
     async send(sender: string, recipient: string, materials: ShareMaterial[], publish: (file: ShareMaterial) => Promise<void>) {
-      return transaction(control, async client => {
+      const count = await transaction(control, async client => {
         if (!await recipientExists(recipient, client)) throw new BookSharingError(404, 'RECIPIENT_UNAVAILABLE');
         // A consistent digest order gives overlapping tag snapshots the same lock order.
         for (const book of materials.sort((a, b) => a.digest.localeCompare(b.digest))) {
@@ -159,16 +143,11 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
             INSERT INTO pdfit_book_grants (book_id, sender, recipient, name, source_id, source_stamp)
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
           `, [object.id, sender, recipient, book.name, book.sourceId ?? null, book.stamp ?? null]);
-          if (book.sourceId) await client.query(`
-            UPDATE pdfit_book_grants SET name = $4, source_id = $5, source_stamp = $6, live_book_id = $1
-            WHERE sender = $2 AND recipient = $3 AND (source_id = $5 OR (source_id IS NULL AND book_id = $1))
-              AND NOT EXISTS (SELECT 1 FROM pdfit_book_grants current
-                WHERE current.sender = $2 AND current.recipient = $3 AND current.source_id = $5
-                  AND pdfit_book_grants.source_id IS NULL)
-          `, [object.id, sender, recipient, book.name, book.sourceId, book.stamp]);
         }
         return materials.length;
       });
+      invalidate();
+      return count;
     },
 
     async refreshIncoming(accountId: string) {
@@ -177,6 +156,7 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
         SELECT ${grantFields} ${readyGrants} WHERE g.recipient = $1
       `, [accountId]);
       for (const grant of rows) await active(grant, true);
+      if (rows.length) invalidate();
     },
 
     async find(accountId: string, bookId: string): Promise<SharedObject | undefined> {
@@ -224,6 +204,7 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
         'DELETE FROM pdfit_book_grants WHERE sender = $1 AND id = $2 RETURNING COALESCE(live_book_id, book_id) AS book_id', [accountId, grantId],
       );
       if (!grant) return false;
+      invalidate();
       await transaction(control, async client => {
         const { rows: [book] } = await client.query<{ digest: string }>(
           'SELECT digest FROM pdfit_shared_objects WHERE id = $1 FOR UPDATE', [grant.book_id],
@@ -236,7 +217,7 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
 
     async couldMatch(accountId: string, size: number) {
       return (await control.query(`
-        SELECT 1 ${readyGrants} WHERE g.recipient = $1 AND (o.size = $2 OR g.source_id IS NOT NULL) LIMIT 1
+        SELECT 1 ${readyGrants} WHERE g.recipient = $1 AND o.size = $2 LIMIT 1
       `, [accountId, size])).rowCount === 1;
     },
 

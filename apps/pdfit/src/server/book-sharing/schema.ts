@@ -66,5 +66,15 @@ export async function initializeBookSharingAccount(pool: Pool) {
         ON UPDATE CASCADE ON DELETE SET NULL
     );
     CREATE INDEX IF NOT EXISTS book_sharing_library_local ON book_sharing_library (local_folder, local_filename);
+    CREATE TABLE IF NOT EXISTS book_sharing_copies (
+      grant_id uuid PRIMARY KEY,
+      book_id uuid NOT NULL,
+      folder text,
+      filename text,
+      UNIQUE (folder, filename),
+      CHECK ((folder IS NULL) = (filename IS NULL)),
+      FOREIGN KEY (folder, filename) REFERENCES books (folder, filename)
+        ON UPDATE CASCADE ON DELETE SET NULL
+    );
   `);
 }
