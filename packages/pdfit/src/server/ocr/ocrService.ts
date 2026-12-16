@@ -65,7 +65,7 @@ function pageResult(record: CachedPageOcrRecord, stamp: string, cached: boolean,
 export interface BookmarkOcrStore {
   listBookmarksWithOcrStatus(status: BookmarkOcr['status'], limit: number): Promise<BookmarkRecord[]>;
   getBookmark(id: string): Promise<BookmarkRecord | null>;
-  setBookmarkOcr(id: string, ocr: Omit<BookmarkOcr, 'updatedAt'>): Promise<boolean>;
+  setBookmarkOcr(id: string, ocr: Omit<BookmarkOcr, 'updatedAt'>, imageUrl?: string): Promise<boolean>;
 }
 
 export interface OcrServiceOptions {
@@ -104,6 +104,7 @@ export interface PageTextOcrPayload extends PageTextTaskPayload {
   filename: string;
   /** Set for a clip bookmark; the result is written to that bookmark. */
   bookmarkId?: string;
+  bookmarkImageUrl?: string;
   bookmarkSource?: { stamp: string; cacheStamp: string };
 }
 
@@ -163,8 +164,8 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     if (revision) options.onPageChanged?.({ folder, filename, pageIndex, revision, scan });
   }
 
-  async function saveBookmarkOcr(store: BookmarkOcrStore, { id, folder, filename }: BookmarkRecord, value: Omit<BookmarkOcr, 'updatedAt'>) {
-    if (await store.setBookmarkOcr(id, value)) options.onBookmarkChanged?.({ id, folder, filename });
+  async function saveBookmarkOcr(store: BookmarkOcrStore, { id, folder, filename, imageUrl }: BookmarkRecord, value: Omit<BookmarkOcr, 'updatedAt'>) {
+    if (await store.setBookmarkOcr(id, value, imageUrl)) options.onBookmarkChanged?.({ id, folder, filename });
   }
 
   async function readCachedPage(cachePath: string, stamp: string, pageIndex: number): Promise<CachedPageOcrRecord | null> {
@@ -243,7 +244,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     bookmarkModelPhases.set(id, null);
     const matchingBookmark = async () => {
       const bookmark = await store.getBookmark(id);
-      if (!bookmark || bookmark.pageDeleted || bookmark.pageIndex !== payload.pageIndex || !payload.bookmarkSource) return undefined;
+      if (!bookmark || bookmark.pageDeleted || bookmark.pageIndex !== payload.pageIndex || bookmark.imageUrl !== payload.bookmarkImageUrl || !payload.bookmarkSource) return undefined;
       const current = await options.sourceStamps(payload.sourcePath);
       if (current.stamp === payload.bookmarkSource.stamp && current.cacheStamp === payload.bookmarkSource.cacheStamp) return bookmark;
     };
@@ -287,6 +288,12 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       await save({ status: 'failed', text: null, source: null, error: message.slice(0, 500) }).catch(() => false);
     } finally {
       bookmarkModelPhases.delete(id);
+      // A recapture may have superseded a queued task or a running vision request.
+      const latest = await store.getBookmark(id).catch(() => null);
+      if (latest?.ocr?.status === 'pending' && latest.imageUrl !== payload.bookmarkImageUrl) {
+        const next = await bookmarkPayload(latest).catch(() => null);
+        if (next) options.submit({ key: `bookmark:${id}`, payload: next });
+      }
     }
   }
 
@@ -339,7 +346,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     const bookmarkSource = await options.sourceStamps(sourcePath).catch(() => null);
     if (!bookmarkSource) return null;
     const rect: PageTextRect = { ...bookmark.rect };
-    return { sourcePath, pageIndex: bookmark.pageIndex, rect, render: CLIP_RENDER, folder: bookmark.folder, filename: bookmark.filename, bookmarkId: bookmark.id, bookmarkSource };
+    return { sourcePath, pageIndex: bookmark.pageIndex, rect, render: CLIP_RENDER, folder: bookmark.folder, filename: bookmark.filename, bookmarkId: bookmark.id, bookmarkImageUrl: bookmark.imageUrl, bookmarkSource };
   }
 
   function cachedPagePath(document: OcrDocument, pageIndex: number) {
@@ -735,10 +742,10 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     bookmarkModelPhase: (id) => bookmarkModelPhases.get(id) ?? undefined,
     async enqueueBookmark(bookmark) {
       if (!options.bookmarks) return false;
-      if (bookmarkModelPhases.has(bookmark.id)) return true;
       const payload = await bookmarkPayload(bookmark);
       if (!payload) return false;
       await saveBookmarkOcr(options.bookmarks, bookmark, { status: 'pending', text: null, source: null, error: null });
+      if (bookmarkModelPhases.has(bookmark.id)) return true;
       const outcome = options.submit({ key: `bookmark:${bookmark.id}`, payload });
       // 'full' leaves it pending: the next periodic plan picks it up.
       return outcome !== 'unknown-type';

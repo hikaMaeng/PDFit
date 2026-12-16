@@ -30,7 +30,9 @@ export class BookmarkModel {
   upsert(bookmark: BookmarkRecord) {
     this.refreshChanges?.set(bookmark.id, bookmark);
     if (sameSnapshot(this.index.get(bookmark.id), bookmark)) return;
-    this.replace([...this.bookmarks.filter((item) => item.id !== bookmark.id), bookmark]);
+    this.replace(this.index.has(bookmark.id)
+      ? this.bookmarks.map((item) => item.id === bookmark.id ? bookmark : item)
+      : [...this.bookmarks, bookmark]);
   }
   remove(id: string) {
     this.refreshChanges?.set(id, null);

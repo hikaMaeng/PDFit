@@ -187,6 +187,13 @@ test('Drive covers and PDFit metadata persist without writes to Google Drive', {
   assert.equal((await call(imagePath)).headers.get('content-type'), 'image/jpeg');
   assert.equal((await call(imagePath, 'GET', undefined, 'foreign')).status, 404);
   assert.equal((await json(book + '/clips/' + clipId, 'PATCH', { comment: 'Clip memo' })).comment, 'Clip memo');
+  const capture = { previousRect: clip.rect, pageIndex: 0, rect: { ...clip.rect, width: 30 }, imageMimeType: 'image/png',
+    imageBase64: (await sharp({ create: { width: 6, height: 2, channels: 3, background: 'blue' } }).png().toBuffer()).toString('base64') };
+  const changed = await json(book + '/clips/' + clipId, 'PATCH', { capture });
+  assert.deepEqual(changed.rect, capture.rect);
+  assert.equal(changed.comment, 'Clip memo');
+  assert.equal((await sharp(Buffer.from(await (await call(imagePath)).arrayBuffer())).metadata()).width, 6);
+  assert.equal((await call(book + '/clips/' + clipId, 'PATCH', { capture })).status, 409);
   assert.equal((await json('/books?collection=myClips')).entries[0].details.clipCount, 1);
   assert.deepEqual(fixture.providerCalls, [], 'metadata requests stay in PostgreSQL');
 

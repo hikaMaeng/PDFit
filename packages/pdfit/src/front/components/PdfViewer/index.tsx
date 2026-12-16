@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useId, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { Box, Button, CircularProgress, Alert, Typography, IconButton } from '@mui/material';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import { Box, Button, CircularProgress, Alert } from '@mui/material';
 import PdfPage from './PdfPage';
 import PdfOutlineDialog from './PdfOutlineDialog.js';
 import { readPdfOutline } from '../../../common/outlines/pdfOutline.js';
@@ -28,9 +27,10 @@ import {
   type SpreadToggleMemory,
 } from '../../viewer/spreadPairing.js';
 import type { PdfGpuCaptureResult } from '@pdfgpu/core';
-import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
+import type { BookmarkRecord, UpdateBookmarkRequest } from '../../../common/protocol/bookmarks/index.js';
 import { AnnotationControls } from '../PdfGpuViewer/AnnotationControls.js';
-import { BookmarkPanel } from '../PdfGpuViewer/BookmarkPanel.js';
+import { BookmarkSidebar } from '../PdfGpuViewer/BookmarkSidebar.js';
+import { useBookmarkEditor } from '../PdfGpuViewer/BookmarkEditorDialog.js';
 import { usePdfAnnotations } from '../PdfGpuViewer/usePdfAnnotations.js';
 import { usePdfPan } from '../PdfGpuViewer/usePdfPan.js';
 import { PdfLoadingProgress } from '../PdfLoadingProgress.js';
@@ -131,6 +131,7 @@ interface Props {
   scanBook?: import('../../api/ocr.js').OcrScanBook;
   bookmarks?: BookmarkRecord[];
   onBookmarkCaptured?: (capture: PdfGpuCaptureResult) => Promise<BookmarkRecord | void>;
+  onBookmarkUpdated?: (id: string, update: UpdateBookmarkRequest) => Promise<void>;
   onBookmarkDeleted?: (id: string) => Promise<void>;
   onDocumentUnavailable?: () => void;
   /** Stored table of contents for this book. Without it the outline is read from the PDF each time and not stored. */
@@ -156,6 +157,7 @@ export default function PdfViewer({
   scanBook,
   bookmarks = [],
   onBookmarkCaptured,
+  onBookmarkUpdated,
   onBookmarkDeleted,
   onDocumentUnavailable,
   outlineStorage,
@@ -200,6 +202,7 @@ export default function PdfViewer({
   const initialPageAppliedRef = useRef(false);
   const initialPageRef = useRef(initialPage);
   const annotation = usePdfAnnotations(url);
+  const clips = useBookmarkEditor(bookmarks, onBookmarkUpdated, onBookmarkDeleted);
   const clipArmed = annotation.tool === 'bookmark';
   useEffect(() => {
     if (clipArmed) return;
@@ -936,19 +939,10 @@ export default function PdfViewer({
       {pageColors.definition}
       <Box sx={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
         {!uiHidden && <AnnotationControls tool={annotation.tool} clipPanelOpen={annotation.clipPanelOpen} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry} onToolChange={annotation.selectTool} onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} onRefresh={annotation.refresh} />}
-        {annotation.clipPanelOpen && (
-          <BookmarkPanel id={clipPanelId} bookKey={url} armed={clipArmed} count={bookmarks.length} onClose={annotation.closeClipPanel}>
-            {bookmarks.map((bookmark) => (
-              <Box data-testid="legacy-bookmark-card" component="article" key={bookmark.id} sx={{ mb: 1, border: `2px solid ${bookmark.borderColor}`, borderRadius: 1, overflow: 'hidden', bgcolor: (theme) => theme.palette.mode === 'light' ? '#fff' : '#303034' }}>
-                <Box sx={{ height: 92, position: 'relative', bgcolor: '#161618' }}>
-                  <Box component="img" src={bookmark.imageUrl} alt="" sx={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-                  {onBookmarkDeleted && <IconButton aria-label={ui("북마크 삭제")} size="small" color="error" onClick={() => void onBookmarkDeleted(bookmark.id)} sx={{ position: 'absolute', top: 2, right: 2, p: 0.25, bgcolor: 'rgba(10,10,12,.72)' }}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>}
-                </Box>
-                <Typography variant="caption" sx={{ display: 'block', px: 0.75, py: 0.5, color: (theme) => theme.palette.mode === 'light' ? theme.palette.text.primary : theme.palette.grey[200] }}>p. {bookmark.pageIndex + 1}</Typography>
-              </Box>
-            ))}
-          </BookmarkPanel>
-        )}
+        {annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} bookKey={url} armed={clipArmed}
+          onClose={annotation.closeClipPanel} bookmarks={bookmarks} tools={clips.tools}
+          onGoToPage={(page) => { annotation.finishClipSelection(); goToPage(page); }} />}
+        {clips.dialog}
       <Box
         ref={surfaceElementRef}
         data-testid="legacy-bookmark-capture-surface"
@@ -993,7 +987,7 @@ export default function PdfViewer({
                 {page ? (
                   <PdfPage
                     page={page} scale={scale} pageNumber={pn} inverted={inverted} eager={pn === currentPage} onRenderError={handlePageRenderError}
-                    bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === idx)} onBookmarkDeleted={onBookmarkDeleted}
+                    bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === idx)} clipTools={clips.tools} interactive={annotation.tool === 'select' || clipArmed}
                   />
                 ) : (
                   /* 아직 로드되지 않은 페이지 플레이스홀더 — 스크롤 위치 유지 */
@@ -1019,7 +1013,7 @@ export default function PdfViewer({
                 const page = pages[idx];
                 return <Box key={idx} ref={(element) => { pageRefs.current[idx] = element as HTMLDivElement | null; }} data-legacy-page-shell="true" data-page-index={idx}>
                   {page ? (
-                    <PdfPage page={page} scale={scale} pageNumber={idx + 1} inverted={inverted} eager={idx === currentPage - 1 || idx === currentPage} onRenderError={handlePageRenderError} bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === idx)} onBookmarkDeleted={onBookmarkDeleted} />
+                    <PdfPage page={page} scale={scale} pageNumber={idx + 1} inverted={inverted} eager={idx === currentPage - 1 || idx === currentPage} onRenderError={handlePageRenderError} bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === idx)} clipTools={clips.tools} interactive={annotation.tool === 'select' || clipArmed} />
                   ) : (
                     <Box sx={{ width: phW, height: phH, bgcolor: '#fff', boxShadow: (theme) => theme.palette.mode === 'light' ? '0 3px 16px rgba(32,78,121,.18)' : '0 4px 20px rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                       <CircularProgress size={20} sx={{ opacity: 0.4 }} />
@@ -1043,7 +1037,7 @@ export default function PdfViewer({
             <Box ref={(element) => { pageRefs.current[currentPage - 1] = element as HTMLDivElement | null; }} data-legacy-page-shell="true" data-page-index={currentPage - 1}>
               <PdfPage
                 page={pages[currentPage - 1]!} pageNumber={currentPage} {...basePageProps}
-                bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === currentPage - 1)} onBookmarkDeleted={onBookmarkDeleted}
+                bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === currentPage - 1)} clipTools={clips.tools} interactive={annotation.tool === 'select' || clipArmed}
               />
             </Box>
           ) : (
@@ -1063,7 +1057,7 @@ export default function PdfViewer({
               <Box ref={(element) => { pageRefs.current[currentPage] = element as HTMLDivElement | null; }} data-legacy-page-shell="true" data-page-index={currentPage}>
                 <PdfPage
                   page={pages[currentPage]!} pageNumber={currentPage + 1} {...basePageProps}
-                  bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === currentPage)} onBookmarkDeleted={onBookmarkDeleted}
+                  bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === currentPage)} clipTools={clips.tools} interactive={annotation.tool === 'select' || clipArmed}
                 />
               </Box>
             ) : (

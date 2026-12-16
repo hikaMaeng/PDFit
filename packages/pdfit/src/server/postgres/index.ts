@@ -798,7 +798,7 @@ export class PostgresMetadataStore implements MetadataStore {
         if (saved.folder !== folder || saved.filename !== filename || saved.pageDeleted || saved.pageIndex !== bookmark.pageIndex ||
           !sameRect || saved.borderColor !== bookmark.borderColor || saved.fillColor !== (bookmark.fillColor ?? null) ||
           saved.fillOpacity !== (bookmark.fillOpacity ?? 0.2) || saved.comment !== (bookmark.comment ?? null) ||
-          !(await fs.promises.readFile(output)).equals(image)) {
+          !(await fs.promises.readFile(path.join(this.bookmarkAssetRoot, existing.rows[0].image_path))).equals(image)) {
           throw Object.assign(new Error('Clip operation ID already used.'), { status: 409 });
         }
         return saved;
@@ -817,6 +817,30 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async updateBookmark(id: string, update: UpdateBookmarkRequest, expectedUpdatedAt?: string): Promise<BookmarkRecord | null> {
+    if (update.capture) {
+      const { rect, previousRect, pageIndex, imageBase64 } = update.capture;
+      if (!UUID_PATTERN.test(id)) return null;
+      const input = Buffer.from(imageBase64.replace(/^data:[^,]+,/, ''), 'base64');
+      const jpeg = await sharp(input, { limitInputPixels: 24_000_000 }).jpeg({ quality: 90 }).toBuffer();
+      const imagePath = `${id}/${randomUUID()}.jpg`;
+      return this.inTransaction(async (client) => {
+        const { rows: [old] } = await client.query(
+          `SELECT image_path FROM bookmarks WHERE id=$1 AND NOT page_deleted AND page_index=$2
+           AND (x,y,width,height)=($3,$4,$5,$6)
+           AND ($7::timestamptz IS NULL OR date_trunc('milliseconds', updated_at)=$7::timestamptz) FOR UPDATE`,
+          [id, pageIndex, previousRect.x, previousRect.y, previousRect.width, previousRect.height, expectedUpdatedAt ?? null]);
+        if (!old) return null;
+        // Publish a new URL only after the file exists. Retire the old asset at commit.
+        const { rows: [saved] } = await client.query(
+          `UPDATE bookmarks SET x=$2,y=$3,width=$4,height=$5,image_path=$6,image_mime_type='image/jpeg',
+           ocr_status=NULL,ocr_text=NULL,ocr_source=NULL,ocr_error=NULL,ocr_updated_at=NULL,updated_at=NOW()
+           WHERE id=$1 RETURNING *`, [id, rect.x, rect.y, rect.width, rect.height, imagePath]);
+        await client.query('INSERT INTO pdf_page_edit_clip_gc(image_path) VALUES ($1) ON CONFLICT DO NOTHING', [old.image_path]);
+        await fs.promises.mkdir(path.join(this.bookmarkAssetRoot, id), { recursive: true });
+        await fs.promises.writeFile(path.join(this.bookmarkAssetRoot, imagePath), jpeg, { flag: 'wx' });
+        return this.bookmarkFromRow(saved);
+      });
+    }
     const result = await this.db.query(`UPDATE bookmarks SET border_color = COALESCE($2, border_color),
       fill_color = CASE WHEN $3::boolean THEN $4 ELSE fill_color END, fill_opacity = COALESCE($5, fill_opacity),
       comment = CASE WHEN $6::boolean THEN $7 ELSE comment END, updated_at = NOW()
@@ -865,9 +889,9 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   /** Writes the OCR state only; it does not touch updated_at, which tracks user edits. */
-  async setBookmarkOcr(id: string, ocr: Omit<BookmarkOcr, 'updatedAt'>): Promise<boolean> {
+  async setBookmarkOcr(id: string, ocr: Omit<BookmarkOcr, 'updatedAt'>, imageUrl?: string): Promise<boolean> {
     if (!UUID_PATTERN.test(id) || !BOOKMARK_OCR_STATUSES.has(ocr.status)) return false;
-    const result = await this.db.query('UPDATE bookmarks SET ocr_status = $2, ocr_text = $3, ocr_source = $4, ocr_error = $5, ocr_updated_at = NOW() WHERE id = $1', [id, ocr.status, ocr.text, ocr.source, ocr.error]);
+    const result = await this.db.query('UPDATE bookmarks SET ocr_status = $2, ocr_text = $3, ocr_source = $4, ocr_error = $5, ocr_updated_at = NOW() WHERE id = $1 AND ($6::text IS NULL OR image_path = $6)', [id, ocr.status, ocr.text, ocr.source, ocr.error, imageUrl?.replace('/api/bookmark-assets/', '') ?? null]);
     return (result.rowCount ?? 0) > 0;
   }
 

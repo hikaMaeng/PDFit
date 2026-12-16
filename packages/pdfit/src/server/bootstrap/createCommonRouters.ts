@@ -311,8 +311,8 @@ export function createPdfitCommonRouterAssembly(options: {
       bookmarks: store.getBookmark && store.listBookmarksWithOcrStatus && store.setBookmarkOcr ? {
         getBookmark: (id) => store.getBookmark!(id),
         listBookmarksWithOcrStatus: (status, limit) => store.listBookmarksWithOcrStatus!(status, limit),
-        setBookmarkOcr: async (id, value) => {
-          const saved = await store.setBookmarkOcr!(id, value);
+        setBookmarkOcr: async (id, value, imageUrl) => {
+          const saved = await store.setBookmarkOcr!(id, value, imageUrl);
           if (saved && value.status !== 'pending') watcher.bus.emit('change', 'bookmarks-changed');
           return saved;
         },

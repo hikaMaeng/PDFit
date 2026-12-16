@@ -40,6 +40,12 @@ export function pageRevisionMetadata(store: MetadataStore, edits: PageEditCoordi
   };
   const overrides: Partial<MetadataStore> = {
     createBookmark: (folder, filename, bookmark, id) => write({ folder, filename }, () => store.createBookmark(folder, filename, bookmark, id)),
+    async updateBookmark(id, update, expectedUpdatedAt) {
+      const apply = () => store.updateBookmark(id, update, expectedUpdatedAt);
+      if (!update.capture) return apply();
+      const clip = await store.getBookmark?.(id);
+      return clip ? write({ folder: clip.folder, filename: clip.filename }, apply) : null;
+    },
     createAnnotation: (annotation) => write(bookFromDocumentId(annotation.documentId), () => store.createAnnotation(annotation)),
     listAnnotations: (documentId) => {
       const book = bookFromDocumentId(documentId);

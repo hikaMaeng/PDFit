@@ -13,20 +13,33 @@ export interface BookmarkOcrQueue {
 const BOOKMARK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function validColor(value: unknown): value is string { return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value); }
+function validRect(rect: CreateBookmarkRequest['rect']) {
+  return rect != null && rect.x >= 0 && rect.y >= 0 && rect.width > 0 && rect.height > 0 &&
+    Number.isFinite(rect.x + rect.width) && Number.isFinite(rect.y + rect.height);
+}
+
+function validCapture(body: Pick<CreateBookmarkRequest, 'pageIndex' | 'rect' | 'imageMimeType' | 'imageBase64'>) {
+  return Number.isInteger(body.pageIndex) && body.pageIndex >= 0 && validRect(body.rect) &&
+    (body.imageMimeType === 'image/png' || body.imageMimeType === 'image/webp') &&
+    typeof body.imageBase64 === 'string' && body.imageBase64.length > 0;
+}
+
 export function validBookmarkRequest(value: unknown): value is CreateBookmarkRequest {
   if (!value || typeof value !== 'object') return false;
   const body = value as CreateBookmarkRequest;
-  return Number.isInteger(body.pageIndex) && body.pageIndex >= 0 && body.rect != null &&
-    body.rect.x >= 0 && body.rect.y >= 0 && body.rect.width > 0 && body.rect.height > 0 &&
-    Number.isFinite(body.rect.x + body.rect.width) && Number.isFinite(body.rect.y + body.rect.height) &&
+  return validCapture(body) &&
     validColor(body.borderColor) && (body.fillColor == null || validColor(body.fillColor)) &&
     (body.fillOpacity == null || (body.fillOpacity >= 0 && body.fillOpacity <= 1)) &&
-    (body.imageMimeType === 'image/png' || body.imageMimeType === 'image/webp') && typeof body.imageBase64 === 'string' && body.imageBase64.length > 0 &&
     (body.operationId == null || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.operationId));
 }
 export function validBookmarkUpdate(body: unknown): body is UpdateBookmarkRequest {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
   const update = body as UpdateBookmarkRequest;
+  if (update.capture !== undefined) {
+    const capture = update.capture;
+    return Object.keys(update).length === 1 && !!capture && validCapture(capture) &&
+      validRect(capture.previousRect) && capture.imageBase64.length <= 16 * 1024 * 1024;
+  }
   return (update.borderColor === undefined || validColor(update.borderColor))
     && (update.fillColor == null || validColor(update.fillColor))
     && (update.fillOpacity === undefined || (typeof update.fillOpacity === 'number' && update.fillOpacity >= 0 && update.fillOpacity <= 1))
@@ -73,13 +86,14 @@ export function createBookmarksRouter(storeResolver: MetadataStoreResolver, ocr?
   }));
   router.patch('/:id', asyncRoute(async (req, res) => {
     const body = req.body as UpdateBookmarkRequest;
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return res.status(400).json({ error: 'invalid bookmark update' });
-    if (body.borderColor !== undefined && !validColor(body.borderColor)) return res.status(400).json({ error: 'invalid border color' });
-    if (body.fillColor !== undefined && body.fillColor !== null && !validColor(body.fillColor)) return res.status(400).json({ error: 'invalid fill color' });
-    if (body.fillOpacity !== undefined && (body.fillOpacity < 0 || body.fillOpacity > 1)) return res.status(400).json({ error: 'invalid opacity' });
-    if (body.comment != null && typeof body.comment !== 'string') return res.status(400).json({ error: 'invalid comment' });
+    if (!validBookmarkUpdate(body)) return res.status(400).json({ error: 'invalid bookmark update' });
     const store = await resolveMetadataStore(storeResolver, req);
     const result = await store.updateBookmark(req.params.id, body);
+    if (body.capture && !result) return res.status(409).json({ error: 'Clip changed or no longer available.' });
+    if (body.capture && result && ocr && store.setBookmarkOcr) {
+      const queued = await ocr.enqueueBookmark(result).catch(() => false);
+      if (queued) return res.json({ ...result, ocr: { status: 'pending', text: null, source: null, error: null, updatedAt: null } });
+    }
     return result ? res.json(result) : res.status(404).json({ error: 'bookmark not found' });
   }));
   router.delete('/:id', asyncRoute(async (req, res) => {

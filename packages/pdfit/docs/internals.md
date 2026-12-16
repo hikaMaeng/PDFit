@@ -152,13 +152,12 @@ The Clips control arms capture and opens the document list. The
 [tool model](../src/front/viewer/toolModel.ts#ViewerToolModel) returns to selection
 on a valid pointer release and leaves the list open. Pressing the active control
 again cancels capture and closes the list. The list header also closes it.
-A drag rectangle and edit draft are transient UI state. The UI and PDFGPU capture engine share an 8-pixel
-minimum drag threshold, and capture success or failure is always surfaced in the
-viewer. If a remote/Drive-backed page is still rendering its detail raster, the
-capture waits for detail readiness and retries once instead of dropping the
-gesture before the metadata request. The adapter passes PDF-point absolute rectangles to
-`PdfGpuViewerController.projectOverlays()`. PDFGPU normalizes them using each
-manifest page's point size and returns projections for visible pages only.
+Selecting the card opens its page. The card footer and page overlay share
+[clip actions](../src/front/components/PdfGpuViewer/BookmarkActions.tsx#BookmarkActions).
+The [region](../src/front/components/PdfGpuViewer/BookmarkRegion.tsx#BookmarkRegion)
+previews a move or corner drag in screen pixels. On release, PDFGPU recaptures
+the selection in PDF points. The overlay uses the page transform for zoom and
+scroll. Each card keeps its list position during edits.
 The React overlay is a sibling of the PDFGPU-owned viewport because the core
 controller owns and replaces the viewport's child DOM.
 

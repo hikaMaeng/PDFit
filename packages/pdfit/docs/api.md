@@ -202,6 +202,13 @@ card dialog use `GET /api/bookmarks/:folder/:filename`. Both return
 `BookmarkRecord[]`. The detail editor sends `PATCH /api/bookmarks/:id` with
 `comment` as a string or `null` to clear it. A memo update leaves the capture,
 creation time, and OCR fields intact.
+
+To move or resize a clip, send a separate PATCH with a single `capture`
+object containing `pageIndex`, `previousRect`, `rect`, `imageMimeType` and
+`imageBase64`. The viewer supplies the PDF revision when available. A stale
+rectangle or deleted source page returns 409 in the local library. A successful
+edit keeps the clip ID and comment, publishes a new image URL and clears the
+old OCR. The OCR worker checks the image URL before writing the new result.
 See [the bookmark routes](../src/server/api/bookmarks/index.ts#createBookmarksRouter).
 
 Free folder files, title search, tagged, untagged and favorite book records

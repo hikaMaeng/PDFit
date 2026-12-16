@@ -72,6 +72,14 @@ export const freeDriveTagNames = (folder: string, filename: string) => `ARRAY(
   WHERE (assignment.folder,assignment.filename)=(${folder},${filename}) ORDER BY tag.name
 )`;
 
+async function clipJpeg(data: string) {
+  try {
+    return await sharp(Buffer.from(data.replace(/^data:[^,]+,/, ''), 'base64'), {
+      limitInputPixels: 24_000_000,
+    }).jpeg({ quality: 90 }).toBuffer();
+  } catch { throw new DriveRouteError(400); }
+}
+
 export function createDriveBookDetails(pool: Pool) {
   return {
     async collection(owner: string, collection: DriveBookCollection, tag?: string) {
@@ -165,12 +173,7 @@ export function createDriveBookDetails(pool: Pool) {
           (input.comment != null && (typeof input.comment !== 'string' || input.comment.length > 10000 || input.comment.includes('\0')))) {
         throw new DriveRouteError(400);
       }
-      let image: Buffer;
-      try {
-        image = await sharp(Buffer.from(input.imageBase64.replace(/^data:[^,]+,/, ''), 'base64'), {
-          limitInputPixels: 24_000_000,
-        }).jpeg({ quality: 90 }).toBuffer();
-      } catch { throw new DriveRouteError(400); }
+      const image = await clipJpeg(input.imageBase64);
       const { rows: [row] } = await pool.query<ClipRow>(`
         INSERT INTO free_drive_book_clips AS current(folder,filename,id,page_index,rect,border_color,fill_color,fill_opacity,comment,image)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
@@ -184,6 +187,16 @@ export function createDriveBookDetails(pool: Pool) {
       return record(key, row);
     },
     async updateClip(key: DriveBookKey, id: string, input: UpdateBookmarkRequest) {
+      if (input.capture) {
+        const { pageIndex, previousRect, rect, imageBase64 } = input.capture;
+        const { rows: [saved] } = await pool.query<ClipRow>(`UPDATE free_drive_book_clips
+          SET rect=$6,image=$7,updated_at=now()
+          WHERE (folder,filename,id)=($1,$2,$3) AND page_index=$4 AND rect=$5::jsonb
+          RETURNING ${clipColumns}`, [key.folder, key.filename, id, pageIndex, JSON.stringify(previousRect),
+          JSON.stringify(rect), await clipJpeg(imageBase64)]);
+        if (!saved) throw new DriveRouteError(409);
+        return record(key, saved);
+      }
       const { rows: [row] } = await pool.query<ClipRow>(`UPDATE free_drive_book_clips
         SET border_color=COALESCE($4,border_color),fill_color=CASE WHEN $5 THEN $6 ELSE fill_color END,
           fill_opacity=COALESCE($7,fill_opacity),comment=CASE WHEN $8 THEN $9 ELSE comment END,updated_at=now()

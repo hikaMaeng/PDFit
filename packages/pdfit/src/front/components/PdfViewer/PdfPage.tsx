@@ -1,9 +1,8 @@
-import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import React, { useEffect, useRef, useState } from 'react';
 import type { PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { Box, CircularProgress } from '@mui/material';
-import IconButton from '@mui/material/IconButton';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import { BookmarkRegion } from '../PdfGpuViewer/BookmarkRegion.js';
+import type { ClipTools } from '../PdfGpuViewer/BookmarkActions.js';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
 import { toPdfJsViewportScale } from './pdfDisplayScale.js';
 
@@ -16,7 +15,8 @@ interface Props {
   noMargin?: boolean;
   inverted?: boolean;
   bookmarks?: BookmarkRecord[];
-  onBookmarkDeleted?: (id: string) => Promise<void>;
+  clipTools?: ClipTools;
+  interactive?: boolean;
   /** Called when rendering this page fails for a reason other than cancellation. */
   onRenderError?: (page: PDFPageProxy) => void;
 }
@@ -42,9 +42,8 @@ function rememberRenderedPage(page: PDFPageProxy, canvas: HTMLCanvasElement): vo
 export default function PdfPage({
   page, scale, pageNumber,
   eager = false, onVisible, noMargin = false, inverted = false,
-  bookmarks = [], onBookmarkDeleted, onRenderError,
+  bookmarks = [], clipTools, interactive = true, onRenderError,
 }: Props) {
-  const { ui } = usePdfitI18n();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [rendered, setRendered] = useState(eager);
@@ -161,17 +160,25 @@ export default function PdfPage({
           <CircularProgress size={24} />
         </Box>
       )}
-      {bookmarks.map((bookmark) => (
-        <Box
-          key={bookmark.id}
-          data-testid="legacy-bookmark-overlay"
-          sx={{ position: 'absolute', left: bookmark.rect.x * viewportScale, top: bookmark.rect.y * viewportScale, width: bookmark.rect.width * viewportScale, height: bookmark.rect.height * viewportScale, boxSizing: 'border-box', border: `2px solid ${bookmark.borderColor}`, bgcolor: bookmark.fillColor ?? 'transparent', opacity: bookmark.fillColor ? bookmark.fillOpacity : 1, pointerEvents: 'none' }}
-        >
-          {onBookmarkDeleted && (
-            <IconButton data-testid="legacy-bookmark-delete" aria-label={ui("북마크 삭제")} size="small" color="error" onClick={(event) => { event.stopPropagation(); void onBookmarkDeleted(bookmark.id); }} sx={{ position: 'absolute', top: 2, right: 2, p: 0.2, bgcolor: 'rgba(10,10,12,.65)', pointerEvents: 'auto', opacity: 0.75 }}>
-              <DeleteOutlineIcon sx={{ fontSize: 16 }} />
-            </IconButton>
-          )}
+      {clipTools && bookmarks.filter((item) => !item.pageDeleted).map((item) => (
+        <Box key={item.id} data-testid="legacy-bookmark-overlay" sx={{
+          position: 'absolute', left: item.rect.x * viewportScale, top: item.rect.y * viewportScale,
+          width: item.rect.width * viewportScale, height: item.rect.height * viewportScale, pointerEvents: 'none',
+        }}>
+          <BookmarkRegion item={item} tools={clipTools} interactive={interactive} pageElement={() => canvasRef.current}
+            capture={async (rect, bounds) => {
+              const source = canvasRef.current;
+              if (!source) throw new Error('Page no longer available');
+              const crop = document.createElement('canvas');
+              const sx = source.width / bounds.width;
+              const sy = source.height / bounds.height;
+              crop.width = Math.max(1, Math.round(rect.width * sx));
+              crop.height = Math.max(1, Math.round(rect.height * sy));
+              crop.getContext('2d')!.drawImage(source, rect.x * sx, rect.y * sy, rect.width * sx, rect.height * sy,
+                0, 0, crop.width, crop.height);
+              return { pageIndex: item.pageIndex, imageBase64: crop.toDataURL('image/png').split(',')[1], imageMimeType: 'image/png',
+                rect: { x: rect.x / viewportScale, y: rect.y / viewportScale, width: rect.width / viewportScale, height: rect.height / viewportScale } };
+            }} />
         </Box>
       ))}
     </Box>

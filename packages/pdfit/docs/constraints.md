@@ -70,6 +70,9 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
   belong to the same landmark. The clip list landmark contains **Move clip list**,
   **Close** and the **Resize popup** button in the lower right corner.
   Moving or resizing the list preserves the PDF viewport width and fit zoom.
+  The card navigates to its page. Keep the buttons for border color, fill,
+  comment and deletion separate from the navigation button. On the page, show
+  them at the lower right of the clip and raise their opacity on hover or focus.
 * Text boxes expose **Add text** as a pressed-state toggle in **PDF annotation
   tools**. A selected box exposes the **Text box formatting** group only while
   the text tool is active. [Text box browser locators](testing.md#text-boxes)

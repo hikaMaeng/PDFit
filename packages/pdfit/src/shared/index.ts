@@ -190,7 +190,7 @@ export interface MetadataStore {
   /** Clip OCR (local runtime). Optional: a store without them keeps clips without text. */
   getBookmark?(id: string): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord | null>;
   listBookmarksWithOcrStatus?(status: import('../common/protocol/bookmarks/index.js').BookmarkOcr['status'], limit: number): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord[]>;
-  setBookmarkOcr?(id: string, ocr: Omit<import('../common/protocol/bookmarks/index.js').BookmarkOcr, 'updatedAt'>): Promise<boolean>;
+  setBookmarkOcr?(id: string, ocr: Omit<import('../common/protocol/bookmarks/index.js').BookmarkOcr, 'updatedAt'>, imageUrl?: string): Promise<boolean>;
   listAnnotations(documentId: string): Promise<import('../common/protocol/annotations/index.js').Annotation[]>;
   annotationDocumentId?(id: string): Promise<string | null>;
   createAnnotation(annotation: import('../common/protocol/annotations/index.js').CreateAnnotationRequest): Promise<import('../common/protocol/annotations/index.js').Annotation>;

@@ -1,40 +1,101 @@
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Slider, Switch, TextField, Typography } from '@mui/material';
-import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
-import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Box, Button, IconButton, Popover, Slider, Snackbar, TextField, Typography } from '@mui/material';
+import CheckIcon from '@mui/icons-material/Check';
+import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import type { BookmarkRecord, UpdateBookmarkRequest } from '../../../common/protocol/bookmarks/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import type { ClipAction, ClipTools } from './BookmarkActions.js';
 
-const BOOKMARK_COLORS = ['#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e', '#14b8a6', '#06b6d4', '#3b82f6', '#a855f7'];
+const colors = ['#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e', '#14b8a6', '#06b6d4', '#3b82f6', '#a855f7'];
+type Editor = { id: string; action: ClipAction; anchor: HTMLElement };
 
-type Props = {
-  bookmark: BookmarkRecord | null;
-  draft: UpdateBookmarkRequest;
-  onDraftChange: (draft: UpdateBookmarkRequest) => void;
-  onClose: () => void;
-  onRefresh?: () => void | Promise<unknown>;
-  onSave: () => void;
-};
+export function useBookmarkEditor(bookmarks: BookmarkRecord[],
+  update?: (id: string, patch: UpdateBookmarkRequest) => Promise<void>,
+  remove?: (id: string) => Promise<void>, refresh?: () => void | Promise<unknown>) {
+  const { ui } = usePdfitI18n();
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const item = editor && bookmarks.find((clip) => clip.id === editor.id);
+  useEffect(() => { if (editor && !item) setEditor(null); }, [editor, item]);
+  const run = useCallback(async (save: () => Promise<void>) => {
+    setBusy(true);
+    try { await save(); setEditor(null); }
+    catch { setFailed(true); }
+    finally { setBusy(false); }
+  }, []);
+  const tools = useMemo<ClipTools>(() => ({
+    busy, canDelete: !!remove,
+    edit: (clip, action, anchor) => setEditor({ id: clip.id, action, anchor }),
+    recapture: update && ((clip, read) => run(async () => {
+      const result = await read();
+      if (result.pageIndex !== clip.pageIndex) throw new Error('Clip crossed a page boundary');
+      await update(clip.id, { capture: { ...result, previousRect: clip.rect } });
+    })),
+  }), [busy, remove, run, update]);
+  const dialog = <>
+    {editor && item && <BookmarkEditorDialog key={item.id + editor.action} editor={editor} item={item} busy={busy}
+      close={() => setEditor(null)} refresh={refresh}
+      save={(patch) => void run(async () => {
+        if (editor.action === 'delete') await remove?.(item.id);
+        else if (Object.keys(patch).length) await update?.(item.id, patch);
+      })} />}
+    <Snackbar open={failed} autoHideDuration={4500} onClose={() => setFailed(false)}>
+      <Alert severity="error" onClose={() => setFailed(false)}>{ui('북마크를 수정하지 못했습니다.')}</Alert>
+    </Snackbar>
+  </>;
+  return { tools, dialog };
+}
 
-/** Bookmark color, opacity, and comment editor. */
-export function BookmarkEditorDialog({ bookmark, draft, onDraftChange, onClose, onRefresh, onSave }: Props) {
-  const { t } = usePdfitI18n();
-  const { paperRef, titleBarProps } = useViewerPopupOffset(Boolean(bookmark));
-  return <Dialog data-testid="bookmark-editor" open={Boolean(bookmark)} onClose={onClose} fullWidth maxWidth="xs" PaperProps={{ ref: paperRef }}>
-    <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-      <span>{t('bookmarkEdit')}</span>
-      {onRefresh && <ViewerPopupRefreshButton onRefresh={onRefresh} />}
-    </DialogTitle>
-    <DialogContent sx={{ display: 'grid', gap: 2, pt: 2 }}>
-      <Box><Typography variant="body2" sx={{ mb: 1 }}>{t('borderColor')}</Typography><Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>{BOOKMARK_COLORS.map((color) => <Box data-testid={`bookmark-border-color-${color.slice(1)}`} component="button" type="button" key={color} onClick={() => onDraftChange({ borderColor: color })} sx={{ width: 26, height: 26, borderRadius: '50%', border: draft.borderColor === color ? '3px solid #111' : '1px solid #ddd', bgcolor: color, cursor: 'pointer' }} />)}</Box></Box>
-      <FormControlLabel control={<Switch checked={Boolean(draft.fillColor)} onChange={(_, checked) => onDraftChange({ fillColor: checked ? draft.fillColor ?? '#f59e0b' : null })} />} label={t('fillInside')} />
-      {draft.fillColor && <Box>
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1 }}>{BOOKMARK_COLORS.map((color) => <Box data-testid={`bookmark-fill-color-${color.slice(1)}`} component="button" type="button" key={color} onClick={() => onDraftChange({ fillColor: color })} sx={{ width: 26, height: 26, borderRadius: '50%', border: draft.fillColor === color ? '3px solid #111' : '1px solid #ddd', bgcolor: color, cursor: 'pointer' }} />)}</Box>
-        <Typography variant="body2">{t('fillOpacity')}</Typography>
-        <Slider value={draft.fillOpacity ?? 0.2} min={0} max={1} step={0.05} valueLabelDisplay="auto" onChange={(_, value) => onDraftChange({ fillOpacity: value as number })} />
-      </Box>}
-      <TextField label={t('comment')} value={draft.comment ?? ''} onChange={(event) => onDraftChange({ comment: event.target.value || null })} multiline minRows={3} />
-    </DialogContent>
-    <DialogActions><Button onClick={onClose}>{t('cancel')}</Button><Button variant="contained" onClick={onSave}>{t('save')}</Button></DialogActions>
-  </Dialog>;
+function BookmarkEditorDialog({ editor: { action, anchor }, item, busy, close, refresh, save }: {
+  editor: Editor; item: BookmarkRecord; busy: boolean; close: () => void;
+  refresh?: () => void | Promise<unknown>; save: (patch: UpdateBookmarkRequest) => void;
+}) {
+  const { t, ui } = usePdfitI18n();
+  const [patch, setPatch] = useState<UpdateBookmarkRequest>({});
+  const draft = { ...item, ...patch };
+  const fill = action === 'fillInside';
+  const deleting = action === 'delete';
+  const selected = fill ? draft.fillColor : draft.borderColor;
+  const label = deleting ? ui('북마크 삭제') : t(action);
+  return <Popover open anchorEl={anchor} onClose={busy ? undefined : close} disableScrollLock
+    anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+    PaperProps={{ role: 'dialog', 'aria-label': label, sx: { p: 1.5, width: action === 'comment' ? 320 : 236 } }}>
+    <Box data-testid="bookmark-editor" sx={{ display: 'grid', gap: 1.25 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Typography variant="subtitle2">{label}</Typography>
+        {refresh && !deleting && <ViewerPopupRefreshButton onRefresh={refresh} />}
+      </Box>
+      {deleting ? <Box component="img" src={item.imageUrl} alt="" sx={{ width: '100%', maxHeight: 88, objectFit: 'contain' }} />
+        : action === 'comment' ? <TextField autoFocus multiline minRows={3} maxRows={8} size="small"
+          inputProps={{ 'aria-label': label }} value={draft.comment ?? ''}
+          onChange={(event) => setPatch({ comment: event.target.value || null })} />
+        : <>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 0.75 }}>
+            {colors.map((color) => <IconButton key={color} aria-label={color} aria-pressed={selected === color}
+              data-testid={`bookmark-${fill ? 'fill' : 'border'}-color-${color.slice(1)}`}
+              onClick={() => setPatch(fill ? { ...patch, fillColor: color } : { borderColor: color })}
+              sx={{ width: 30, height: 30, bgcolor: color, border: '1px solid #ffffff66', color: 'white',
+                '&:hover, &:focus-visible': { bgcolor: color, outline: '2px solid', outlineColor: 'text.secondary' } }}>
+              {selected === color && <CheckIcon fontSize="small" />}
+            </IconButton>)}
+          </Box>
+          {fill && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, pr: 1 }}>
+            <IconButton size="small" aria-label={t('viewer.annotationText.transparent.button')} title={t('viewer.annotationText.transparent.button')} aria-pressed={!selected}
+              color={!selected ? 'primary' : 'default'} onClick={() => setPatch({ ...patch, fillColor: null })}>
+              <FormatColorResetIcon fontSize="small" />
+            </IconButton>
+            <Slider size="small" aria-label={t('fillOpacity')} disabled={!selected} value={draft.fillOpacity}
+              min={0} max={1} step={0.05} valueLabelDisplay="auto" valueLabelFormat={(n) => Math.round(n * 100) + '%'}
+              onChange={(_, value) => setPatch({ ...patch, fillOpacity: Number(value) })} />
+          </Box>}
+        </>}
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
+        <Button size="small" disabled={busy} onClick={close}>{t('cancel')}</Button>
+        <Button size="small" disabled={busy} variant="contained" color={deleting ? 'error' : 'primary'}
+          onClick={() => save(patch)}>{t(deleting ? 'delete' : 'save')}</Button>
+      </Box>
+    </Box>
+  </Popover>;
 }

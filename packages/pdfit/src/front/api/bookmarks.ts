@@ -37,11 +37,17 @@ export async function createBookmark(folder: string, filename: string, request: 
   return record;
 }
 
-export async function updateBookmark(id: string, request: UpdateBookmarkRequest): Promise<BookmarkRecord> {
-  const response = await requestWithMetadataOutbox({ coalesceKey: `bookmark:update:${id}`, url: `/api/bookmarks/${encodeURIComponent(id)}`, method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+export async function updateBookmark(id: string, request: UpdateBookmarkRequest, revision?: string | null): Promise<BookmarkRecord> {
+  const url = '/api/bookmarks/' + encodeURIComponent(id);
+  const headers = { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) };
+  const body = JSON.stringify(request);
+  // A recapture depends on the current PDF revision and cannot be replayed as a style edit.
+  const response = request.capture ? await fetch(url, { method: 'PATCH', headers, body })
+    : await requestWithMetadataOutbox({ coalesceKey: 'bookmark:update:' + id, url, method: 'PATCH', headers, body });
   if (!response.ok) throw new Error(uiText("북마크를 수정하지 못했습니다."));
   const record = await response.json() as BookmarkRecord;
   await cacheBookmarkRecord(record);
+  if (request.capture) publishBookContentChange(record, 'clip-ocr');
   if (request.comment !== undefined) publishBookContentChange(record, 'clip-memo');
   return record;
 }

@@ -32,7 +32,7 @@ import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import type { BookstoreOutlineLookup } from '../../../common/outlines/bookstoreOutline.js';
 import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
 import { BookmarkSidebar } from './BookmarkSidebar.js';
-import { BookmarkEditorDialog } from './BookmarkEditorDialog.js';
+import { useBookmarkEditor } from './BookmarkEditorDialog.js';
 import { BookmarkCapturePreview } from './BookmarkOverlayLayer.js';
 import { usePdfBookmarks } from './usePdfBookmarks.js';
 import { AnnotationControls } from './AnnotationControls.js';
@@ -209,7 +209,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   ), [url, outlineLookup, loadSource]);
   const clipPanelId = useId();
   const clipArmed = annotation.tool === 'bookmark';
-  const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, bookmarks, onCaptured: onBookmarkCaptured, onSelectionFinished: annotation.finishClipSelection, onUpdated: onBookmarkUpdated, onDeleted: onBookmarkDeleted });
+  const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, onCaptured: onBookmarkCaptured, onSelectionFinished: annotation.finishClipSelection });
+  const clips = useBookmarkEditor(bookmarks, onBookmarkUpdated, onBookmarkDeleted, onBookmarkRefresh);
   useEffect(() => {
     if (!openClipsOnMount || !onBookmarkCaptured) return;
     annotation.selectTool('bookmark');
@@ -762,7 +763,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
                 <Box ref={viewportRef} id={viewportId} dir="ltr" role="region" aria-label="PDF viewer" data-testid="pdfgpu-scroll-area" sx={{ width: '100%', height: '100%', overflow: 'auto', scrollbarWidth: 'none', position: 'relative', visibility: openingLocked ? 'hidden' : 'visible' }} />
                 {!openingLocked && controller && viewportRef.current && <ViewerLayers controller={controller} viewport={viewportRef.current} pageText={pageText}
                   annotations={annotation.annotations} documentId={documentId} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId}
-                  onSelect={annotation.setSelectedId} onCommit={annotation.commit} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onDelete={bookmark.deleteItem} />}
+                  onSelect={annotation.setSelectedId} onCommit={annotation.commit} bookmarks={bookmarks} recentId={bookmark.recentId} clipTools={clips.tools} />}
                 {!openingLocked && !uiHidden && pageEdit && controller && viewportRef.current &&
                   <PageEditLayer controller={controller} viewport={viewportRef.current} {...pageEdit} />}
                 <BookmarkCapturePreview previewRef={bookmark.capturePreviewRef} />
@@ -797,14 +798,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
             onReset: canvasMove.reset,
             onAlign: canvasMove.align,
           }} />}
-        {!uiHidden && annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} bookKey={documentId} armed={clipArmed && !openingLocked} onClose={annotation.closeClipPanel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
+        {!uiHidden && annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} bookKey={documentId} armed={clipArmed && !openingLocked} onClose={annotation.closeClipPanel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} tools={clips.tools} onGoToPage={(page) => { annotation.finishClipSelection(); goToPage(page); }} />}
         {floatingPanel?.(goToPage, pageCount, visiblePage ?? currentPage)}
         <PdfOutlineDialog id={outlineId} bookKey={url} open={outlineOpen} readOutline={readOutline}
           storage={outlineStorage} comicBook={comicBook} pageCount={pageCount} currentPage={currentPage}
           onSelectPage={goToPage} onClose={closeOutline} />
       </Box>
       {(bookmark.captureBusy || bookmark.captureNotice) && <Box role={bookmark.captureNotice?.error ? 'alert' : 'status'} sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: 20, px: 1.5, py: 0.75, borderRadius: 1, bgcolor: bookmark.captureNotice?.error ? 'rgba(127,29,29,.95)' : bookmark.captureNotice ? 'rgba(20,83,45,.95)' : 'rgba(30,30,30,.9)', color: 'grey.100', fontSize: 12 }}>{bookmark.captureNotice?.message ?? ui("북마크를 저장하는 중입니다…")}</Box>}
-      <BookmarkEditorDialog bookmark={bookmark.editing} draft={bookmark.draft} onDraftChange={bookmark.patchDraft} onClose={bookmark.closeEditor} onRefresh={onBookmarkRefresh} onSave={() => void bookmark.saveEditor()} />
+      {clips.dialog}
     </Box>
     </Box>
   );

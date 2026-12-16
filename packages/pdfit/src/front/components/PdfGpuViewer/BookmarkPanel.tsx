@@ -24,10 +24,10 @@ export function BookmarkPanel({ id, bookKey, armed, count, onClose, onRefresh, c
   const { t } = usePdfitI18n();
   const initialPosition = useMemo(() => savedPosition('pdfit.viewerClipList.position', { x: 80, y: 12 }), []);
   const showHint = armed || count === 0;
-  // Allow for the header and resize handle, then estimate the scrollable content.
-  const initialHeight = 66 + (showHint ? 30 : 0) + count * 144;
+  // A card can include a comment line. Leave room for a wrapped hint above it.
+  const initialHeight = count === 0 ? 96 : 66 + (armed ? 50 : 0) + count * 164;
   const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
-    kind: 'clips', bookKey, open: true, minWidth: 180, minHeight: 96,
+    kind: 'clips', bookKey, open: true, minWidth: 210, minHeight: 96,
     defaultRect: () => ({ ...initialPosition, width: 220, height: Math.min(480, initialHeight) }),
   });
   return (

@@ -4,6 +4,7 @@ import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js
 import { projectAnnotationPages, type AnnotationPageProjection } from '../../annotation/coordinates.js';
 import type { PageTextModel } from '../../viewer/text-selection/pageTextModel.js';
 import { AnnotationLayer } from './AnnotationLayer.js';
+import type { ClipTools } from './BookmarkActions.js';
 import { BookmarkOverlayLayer } from './BookmarkOverlayLayer.js';
 import { DocumentTextLayer } from './DocumentTextLayer.js';
 import { useViewerSnapshot, useViewportVersion } from './viewportUpdates.js';
@@ -15,20 +16,19 @@ type Props = AnnotationProps & {
   pageText: PageTextModel;
   bookmarks: readonly BookmarkRecord[];
   recentId: string | null;
-  deletingId: string | null;
-  onDelete: (id: string) => void;
+  clipTools: ClipTools;
 };
 
 const EMPTY_PAGES = { visiblePages: [] as readonly number[], activePageIndex: 0 };
 const EMPTY_PROJECTIONS = new Map<number, AnnotationPageProjection>();
 const selectPages = (state: PdfGpuViewerState) => ({ visiblePages: state.visiblePages, activePageIndex: (state.activePage ?? 1) - 1 });
 
-export const ViewerLayers = memo(function ViewerLayers({ controller, viewport, pageText, bookmarks, recentId, deletingId, onDelete, ...annotation }: Props) {
+export const ViewerLayers = memo(function ViewerLayers({ controller, viewport, pageText, bookmarks, recentId, clipTools, ...annotation }: Props) {
   const { visiblePages, activePageIndex } = useViewerSnapshot(controller, EMPTY_PAGES, selectPages);
   return <>
     <DocumentTextLayer controller={controller} model={pageText} enabled={annotation.tool === 'select'} visiblePages={visiblePages} activePageIndex={activePageIndex} />
     <ProjectedAnnotations {...annotation} controller={controller} viewport={viewport} visiblePages={visiblePages} />
-    <BookmarkOverlayLayer controller={controller} visiblePages={visiblePages} bookmarks={bookmarks} recentId={recentId} deletingId={deletingId} onDelete={onDelete} />
+    <BookmarkOverlayLayer controller={controller} visiblePages={visiblePages} bookmarks={bookmarks} recentId={recentId} tools={clipTools} viewport={viewport} interactive={annotation.tool === 'select' || annotation.tool === 'bookmark'} />
   </>;
 });
 

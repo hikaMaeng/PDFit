@@ -58,7 +58,12 @@ export interface CreateBookmarkRequest {
   imageBase64: string;
 }
 
+export type BookmarkCaptureUpdate = Pick<CreateBookmarkRequest, 'pageIndex' | 'rect' | 'imageMimeType' | 'imageBase64'> & {
+  previousRect: BookmarkRect;
+};
+
 export interface UpdateBookmarkRequest {
+  capture?: BookmarkCaptureUpdate;
   borderColor?: string;
   fillColor?: string | null;
   fillOpacity?: number;

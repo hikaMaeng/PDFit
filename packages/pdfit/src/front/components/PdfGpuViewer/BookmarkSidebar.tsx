@@ -1,10 +1,8 @@
-import { Box, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material';
+import { Box, Typography } from '@mui/material';
 import { memo } from 'react';
-import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-
+import { BookmarkActions, type ClipTools } from './BookmarkActions.js';
 import { BookmarkPanel } from './BookmarkPanel.js';
 
 type Props = {
@@ -14,33 +12,39 @@ type Props = {
   onClose: () => void;
   onRefresh?: () => void | Promise<unknown>;
   bookmarks: BookmarkRecord[];
-  recentId: string | null;
-  deletingId: string | null;
-  onEdit: (bookmark: BookmarkRecord) => void;
-  onDelete: (id: string) => void;
+  tools: ClipTools;
   onGoToPage: (page: number) => void;
 };
 
-/** PDFGPU clip cards shown in the floating clip list. */
-export const BookmarkSidebar = memo(function BookmarkSidebar({ id, bookKey, armed, onClose, onRefresh, bookmarks, recentId, deletingId, onEdit, onDelete, onGoToPage }: Props) {
+export const BookmarkSidebar = memo(function BookmarkSidebar({ id, bookKey, armed, onClose, onRefresh, bookmarks, tools, onGoToPage }: Props) {
   const { t, ui } = usePdfitI18n();
   return <BookmarkPanel id={id} bookKey={bookKey} armed={armed} count={bookmarks.length} onClose={onClose} onRefresh={onRefresh}>
-    {bookmarks.map((bookmark) => <Box data-testid="bookmark-card" component="article" role="button" tabIndex={0} key={bookmark.id} onClick={() => onEdit(bookmark)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onEdit(bookmark); } }} sx={{ display: 'block', width: '100%', mb: 1, p: 0, textAlign: 'left', cursor: 'pointer', border: `2px solid ${bookmark.borderColor}`, borderRadius: 1, overflow: 'hidden', contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 126px', bgcolor: (theme) => theme.palette.mode === 'light' ? '#fff' : '#303034' }}>
-      <Box sx={{ height: 92, bgcolor: bookmark.fillColor ?? '#161618', position: 'relative' }}>
-        <Box component="img" src={bookmark.imageUrl} alt="" loading="lazy" decoding="async" sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', bgcolor: '#161618' }} />
-        {bookmark.fillColor && <Box sx={{ position: 'absolute', inset: 0, bgcolor: bookmark.fillColor, opacity: bookmark.fillOpacity, pointerEvents: 'none' }} />}
-        <IconButton data-testid="viewer-bookmark-card-delete" aria-label={ui("북마크 삭제")} title={ui("북마크 삭제")} size="small" color="error" disabled={deletingId === bookmark.id} onClick={(event) => { event.stopPropagation(); onDelete(bookmark.id); }} sx={{ position: 'absolute', top: 2, right: 2, p: 0.25, opacity: recentId === bookmark.id ? 1 : 0.4, transform: recentId === bookmark.id ? 'scale(1.08)' : 'scale(1)', transition: recentId === bookmark.id ? 'none' : 'opacity 2.4s ease, transform 2.4s ease', bgcolor: 'rgba(10,10,12,.72)', '&:hover': { opacity: 0.9, bgcolor: 'rgba(10,10,12,.92)' } }}>
-          {deletingId === bookmark.id ? <CircularProgress size={16} /> : <DeleteOutlineIcon sx={{ fontSize: 18 }} />}
-        </IconButton>
-      </Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, px: 0.75, py: 0.5 }}>
-        {bookmark.fillColor && <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: bookmark.fillColor, flexShrink: 0 }} />}
-        <Typography variant="caption" noWrap sx={{ flex: 1, color: (theme) => theme.palette.mode === 'light' ? theme.palette.text.primary : theme.palette.grey[200] }}>
-          {bookmark.pageDeleted ? t('clipPageDeleted') : t('clipPage', { page: bookmark.pageIndex + 1 })}
-        </Typography>
-        {!bookmark.pageDeleted && <Tooltip title={ui("북마크 페이지로 이동")} arrow><IconButton data-testid="bookmark-card-go-to-page" aria-label={ui("북마크 페이지로 이동")} size="small" onClick={(event) => { event.stopPropagation(); onGoToPage(bookmark.pageIndex + 1); }} sx={{ p: 0.25, color: 'text.secondary', '&:hover': { color: 'primary.main', bgcolor: 'action.hover' } }}><ArrowForwardIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}
-      </Box>
-      {bookmark.comment && <Typography variant="caption" noWrap sx={{ display: 'block', px: 0.75, pb: 0.5, color: (theme) => theme.palette.mode === 'light' ? theme.palette.text.secondary : theme.palette.grey[400] }}>{bookmark.comment}</Typography>}
-    </Box>)}
+    {bookmarks.map((item) => {
+      const page = t('clipPage', { page: item.pageIndex + 1 }).toUpperCase();
+      return <Box component="article" key={item.id} sx={{
+        position: 'relative', mb: 1, border: `2px solid ${item.borderColor}`, borderRadius: 1, overflow: 'hidden',
+        contentVisibility: 'auto', containIntrinsicBlockSize: item.comment ? 'auto 152px' : 'auto 128px', bgcolor: 'background.paper',
+      }}>
+        <Box data-testid="bookmark-card" component="button" type="button" disabled={item.pageDeleted}
+          aria-label={item.pageDeleted ? t('clipPageDeleted') : `${ui('북마크 페이지로 이동')} · ${page}`}
+          onClick={() => onGoToPage(item.pageIndex + 1)}
+          sx={{ display: 'block', width: '100%', border: 0, p: 0, bgcolor: 'transparent', color: 'text.primary',
+            textAlign: 'left', cursor: item.pageDeleted ? 'default' : 'pointer',
+            '&:hover:not(:disabled)': { bgcolor: 'action.hover' },
+            '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } }}>
+          <Box component="span" sx={{ display: 'block', height: 92, bgcolor: '#161618', position: 'relative' }}>
+            <Box component="img" src={item.imageUrl} alt="" loading="lazy" decoding="async"
+              sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
+            {item.fillColor && <Box component="span" sx={{ position: 'absolute', inset: 0, bgcolor: item.fillColor, opacity: item.fillOpacity }} />}
+          </Box>
+          {item.comment && <Typography component="span" variant="caption" noWrap sx={{ display: 'block', px: 0.75, pt: 0.5 }}>{item.comment}</Typography>}
+          <Typography component="span" variant="caption" noWrap title={item.pageDeleted ? t('clipPageDeleted') : page}
+            sx={{ display: 'block', lineHeight: '32px', pl: 0.75, pr: '112px' }}>
+            {item.pageDeleted ? t('clipPageDeleted') : page}
+          </Typography>
+        </Box>
+        <Box sx={{ position: 'absolute', right: 2, bottom: 2 }}><BookmarkActions item={item} tools={tools} /></Box>
+      </Box>;
+    })}
   </BookmarkPanel>;
 });

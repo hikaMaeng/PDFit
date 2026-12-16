@@ -1,22 +1,23 @@
 import { memo, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
-import { Box, CircularProgress, IconButton, Tooltip } from '@mui/material';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import { Box } from '@mui/material';
 import type { PdfGpuViewerController } from '@pdfgpu/core';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
-import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { BookmarkRegion } from './BookmarkRegion.js';
+import type { ClipTools } from './BookmarkActions.js';
+import { waitForCaptureDetail } from './usePdfBookmarks.js';
 
 type Props = {
   controller: PdfGpuViewerController;
   visiblePages: readonly number[];
   bookmarks: readonly BookmarkRecord[];
   recentId: string | null;
-  deletingId: string | null;
-  onDelete: (id: string) => void;
+  tools: ClipTools;
+  viewport: HTMLDivElement;
+  interactive: boolean;
 };
 
 /** Scroll moves existing clip nodes. React reconciles when the visible clip records change. */
-export const BookmarkOverlayLayer = memo(function BookmarkOverlayLayer({ controller, visiblePages, bookmarks, recentId, deletingId, onDelete }: Props) {
-  const { ui } = usePdfitI18n();
+export const BookmarkOverlayLayer = memo(function BookmarkOverlayLayer({ controller, visiblePages, bookmarks, recentId, tools, viewport, interactive }: Props) {
   const elements = useRef(new Map<string, HTMLElement>());
   const pages = useMemo(() => {
     const index = new Map<number, BookmarkRecord[]>();
@@ -47,27 +48,43 @@ export const BookmarkOverlayLayer = memo(function BookmarkOverlayLayer({ control
         element.style.height = `${rect.height * Math.hypot(c, d)}px`;
         const x = e + a * rect.x + c * rect.y;
         const y = f + b * rect.x + d * rect.y;
+        const right = x + rect.width * Math.hypot(a, b);
+        const bottom = y + rect.height * Math.hypot(c, d);
+        element.style.setProperty('--clip-actions-right', Math.max(right - viewport.clientWidth + 3, Math.min(0, right - 118)) + 'px');
+        element.style.setProperty('--clip-actions-top', bottom + 42 > viewport.clientHeight ? 'calc(100% - 48px)' : '100%');
         element.style.transform = `translate(${x}px, ${y}px) rotate(${Math.atan2(b, a)}rad)`;
       }
     };
     project();
     return controller.subscribeViewport(project);
-  }, [clips, controller]);
+  }, [clips, controller, viewport]);
 
   if (!clips.length) return null;
-  const deleteLabel = ui('북마크 삭제');
   return <Box data-testid="bookmark-overlay-layer" sx={{ position: 'absolute', inset: 0, zIndex: 3, overflow: 'hidden', pointerEvents: 'none' }}>
-    {clips.map((bookmark) => <Tooltip key={bookmark.id} title={bookmark.comment ?? ''} disableHoverListener={!bookmark.comment}>
-      <Box ref={(element: HTMLElement | null) => {
-        if (element) elements.current.set(bookmark.id, element);
-        else elements.current.delete(bookmark.id);
-      }} data-testid="bookmark-page-overlay" sx={{ position: 'absolute', top: 0, left: 0, boxSizing: 'border-box', border: `2px solid ${bookmark.borderColor}`, transformOrigin: '0 0', pointerEvents: 'auto', zIndex: 2 }}>
-        {bookmark.fillColor && <Box sx={{ position: 'absolute', inset: 0, bgcolor: bookmark.fillColor, opacity: bookmark.fillOpacity ?? 0.2, pointerEvents: 'none' }} />}
-        <IconButton data-testid="bookmark-overlay-delete" aria-label={deleteLabel} title={deleteLabel} size="small" color="error" disabled={deletingId === bookmark.id} onClick={(event) => { event.stopPropagation(); onDelete(bookmark.id); }} sx={{ position: 'absolute', top: 2, right: 2, p: 0.2, opacity: recentId === bookmark.id ? 1 : 0.4, transform: recentId === bookmark.id ? 'scale(1.12)' : 'scale(1)', transformOrigin: 'top right', transition: recentId === bookmark.id ? 'none' : 'opacity 2.4s ease, transform 2.4s ease', bgcolor: 'rgba(10,10,12,.55)', zIndex: 3, '&:hover': { opacity: 0.9, bgcolor: 'rgba(10,10,12,.82)' } }}>
-          {deletingId === bookmark.id ? <CircularProgress size={16} /> : <DeleteOutlineIcon sx={{ fontSize: 18 }} />}
-        </IconButton>
-      </Box>
-    </Tooltip>)}
+    {clips.map((item) => {
+      const pageElement = () => viewport.querySelector(`[data-pdfgpu-page-shell][data-page-index="${item.pageIndex}"]`);
+      return <Box key={item.id} ref={(element: HTMLElement | null) => {
+        if (element) elements.current.set(item.id, element);
+        else elements.current.delete(item.id);
+      }} data-testid="bookmark-page-overlay" sx={{ position: 'absolute', top: 0, left: 0, transformOrigin: '0 0',
+        '&:hover, &:focus-within': { zIndex: 1 } }}>
+        <BookmarkRegion item={item} tools={tools} interactive={interactive} recent={recentId === item.id} pageElement={pageElement}
+          capture={async (rect, page) => {
+            const read = () => {
+              const current = pageElement()?.getBoundingClientRect();
+              if (!current || current.width !== page.width || current.height !== page.height) throw new Error('Page changed');
+              const origin = viewport.getBoundingClientRect();
+              const start = { x: current.left - origin.left + rect.x, y: current.top - origin.top + rect.y };
+              return controller.captureRegion(start, { x: start.x + rect.width, y: start.y + rect.height }, { minSize: 1 });
+            };
+            const result = await read().catch(async (error) => {
+              if (error?.code !== 'high-resolution-not-ready' || !await waitForCaptureDetail(controller)) throw error;
+              return read();
+            });
+            return { rect: result.rect, pageIndex: result.pageIndex, imageMimeType: result.mimeType, imageBase64: result.imageBase64 };
+          }} />
+      </Box>;
+    })}
   </Box>;
 });
 

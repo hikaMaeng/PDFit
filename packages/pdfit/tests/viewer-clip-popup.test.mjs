@@ -3,7 +3,7 @@ import test from 'node:test';
 import { adjustPopupRect, fitPopupRect, getPopupPreference } from '../dist/front/model/viewerPopupGeometry.js';
 
 const bounds = { width: 800, height: 640 };
-const minimum = { width: 180, height: 96 };
+const minimum = { width: 210, height: 96 };
 const empty = { x: 80, y: 12, width: 220, height: 96 };
 
 test('resizing the clip list keeps its title in place and the handle inside the viewer', () => {

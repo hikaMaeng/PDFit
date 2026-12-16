@@ -9,12 +9,12 @@ import { useViewerState } from '../hooks/useViewerState';
 import PdfGpuViewer from '../components/PdfGpuViewer';
 import type { ViewerStatePayload } from '../api/viewerState';
 import { ViewerSessionModel } from '../viewer/sessionModel';
-import { listBookmarks } from '../api/bookmarks';
+import { listBookmarks, updateBookmark } from '../api/bookmarks';
 import { BookmarkModel } from '../model/bookmarkModel';
 import { DEFAULT_COLOR_ADJUSTMENTS, type PdfGpuCaptureResult } from '@pdfgpu/core';
 import type { UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
 import { getViewerNavigationModel } from '../model/viewerNavigationModel.js';
-import { notifyBookmarkChange, subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
+import { notifyBookmarkChange, publishBookmarkChange, subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
 import { createBookmarkOptimistically, deleteBookmarkOptimistically, updateBookmarkOptimistically } from '../model/optimisticBookmarks.js';
 import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow, viewerDocumentKey } from '../viewer/openViewer.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
@@ -299,11 +299,18 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const handleBookmarkUpdated = useCallback(async (id: string, request: UpdateBookmarkRequest) => {
     const current = bookmarkModel.getAll().find((bookmark) => bookmark.id === id);
     if (!current) return;
-    updateBookmarkOptimistically(current, request, {
+    if (request.capture) {
+      const record = await updateBookmark(id, request, revision);
+      bookmarkModel.upsert(record);
+      publishBookmarkChange({ folder: record.folder, filename: record.filename, kind: 'updated', record });
+      return;
+    }
+    const saved = await updateBookmarkOptimistically(current, request, {
       upsert: (record) => bookmarkModel.upsert(record),
       remove: (bookmarkId) => bookmarkModel.remove(bookmarkId),
-    });
-  }, [bookmarkModel]);
+    }).completion;
+    if (!saved) throw new Error('Clip update failed');
+  }, [bookmarkModel, revision]);
   const handleBookmarkDeleted = useCallback(async (id: string) => {
     const current = bookmarkModel.getAll().find((bookmark) => bookmark.id === id);
     if (!current) return;

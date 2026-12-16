@@ -128,7 +128,7 @@ GPU viewer browser contract:
 * `data-testid="viewer-load-progress"` displays the interpolated loading gauge;
   the PDFGPU source 35% is the PDFit display 100% endpoint.
 * `data-testid="bookmark-capture-surface"`, `bookmark-drag-preview`,
-  `bookmark-page-overlay`, `bookmark-card`, `bookmark-card-go-to-page`, and `bookmark-editor`
+  `bookmark-page-overlay`, `bookmark-card`, `clip-resize-se`, and `bookmark-editor`
 * `viewer-index-open` opens the named **Index** dialog. Scope page buttons and search to that dialog. Use the **Index sections** navigation landmark to find the initial buttons. The [browser plan](../../../apps/pdfit/tests/plans/viewer-book-index-20261129.md) covers OCR review, section jumps in a long index, page mapping, and persistence.
 * `viewer-search-open` opens **Search this book**. Use the named dialog, **Search term** textbox, and named tabs. The [browser plan](../../../apps/pdfit/tests/plans/viewer-book-search-20261129.md) covers same-name books in separate folders, page jumps, record previews, and saved Bot conversations.
 
@@ -148,8 +148,12 @@ page bounds to verify that opening, moving, resizing, collapsing and closing
 panels preserve width fit. The PDF.js viewport uses `pdf-scroll-area`.
 Remote-backed viewer verification must cover capture while the page is still in
 preview quality and confirm that detail readiness resumes the pending capture.
-The F04/F05 acceptance cases explicitly select GPU and PDF.js. Verify the GPU
-card's page-jump icon navigates without opening the editor.
+Select the clip card to visit its page. Check that the editor stays closed.
+Test border color, fill and opacity, comment and deletion from both the card
+footer and the page toolbar. Each button should open just its own dialog and
+leave the page unchanged. Cancel deletion once before confirming it.
+Move the clip and resize it from each corner. Reload the book and check the
+rectangle, thumbnail and comment against the last saved selection.
 The bookmark-library new-window flow must first persist a different viewer page,
 then assert that `?page=` wins after the loading indicator disappears. This guards
 the shared `goToPage` path against saved-scroll restoration races.

@@ -15,7 +15,7 @@ export function freeDriveClips(mountId: string, fileId: string) {
   }
   function parse(record: BookmarkRecord): BookmarkRecord {
     if (!record?.id || !record.rect || !Number.isInteger(record.pageIndex)) throw new Error('Invalid Drive clip');
-    return { ...record, imageUrl: accountScopedResourceUrl(path + '/' + encodeURIComponent(record.id) + '/image') };
+    return { ...record, imageUrl: accountScopedResourceUrl(path + '/' + encodeURIComponent(record.id) + '/image?v=' + encodeURIComponent(record.updatedAt)) };
   }
   return {
     async list(signal?: AbortSignal) {
