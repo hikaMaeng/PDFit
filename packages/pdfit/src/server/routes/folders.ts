@@ -20,6 +20,7 @@ import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
 import type { PdfFileCache } from '../services/pdfFileCache.js';
 import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import type { ThumbnailValidators } from '../thumbnails/validators.js';
+import { catalogCover } from '../covers/coverOverrideStore.js';
 import { matchesReadTag, serveCachedPdf } from './cachedPdf.js';
 import type { PdfPreviewRenderer } from '../pdf-preview/service.js';
 import { parsePdfitByteRange } from './remoteFolders.js';
@@ -507,7 +508,7 @@ export function createFoldersRouter(
           if (verified === current && res.statusCode === 200 && typeof tag === 'string') current.remember(tag);
         });
       }
-      if (covers && (pending || !catalog || await catalog.hasCover(folder, filename))) {
+      if (covers) {
         const original = pending && await covers.get(pending.source.folder, pending.source.filename);
         if (original) {
           sendOverride(original, async () => {
@@ -517,7 +518,8 @@ export function createFoldersRouter(
           });
           return;
         }
-        const override = await covers.get(folder, filename);
+        const override = catalog && !pending ? catalogCover(covers.root, await catalog.cover(folder, filename))
+          : await covers.get(folder, filename);
         if (override) { sendOverride(override); return; }
       }
       // `v` is the source's modification time and size as the client knows them. A hit

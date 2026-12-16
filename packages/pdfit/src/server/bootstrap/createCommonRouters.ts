@@ -117,6 +117,7 @@ export function createPdfitMetadataRouterMounts(
   automaticTagUsage?: AutomaticTagUsage,
   bookmarkOcr?: BookmarkOcrQueue,
   autoTagConcurrency?: () => number,
+  catalog?: import('../postgres/readerCatalog.js').ReaderCatalog,
 ): PdfitServerRouterMount[] {
   return [
     { path: '/api/progress', router: createProgressRouter(metadataStore) },
@@ -126,7 +127,7 @@ export function createPdfitMetadataRouterMounts(
     { path: SEARCH_PATH, router: createSearchRouter(metadataStore) },
     { path: '/api/events', router: createEventsRouter(eventBus) },
     { path: '/api/viewer-state', router: createViewerStateRouter(metadataStore) },
-    { path: '/api/outlines', router: createOutlinesRouter(metadataStore) },
+    { path: '/api/outlines', router: createOutlinesRouter(metadataStore, undefined, catalog) },
     { path: BOOK_INDEX_PATH, router: createBookIndexRouter(metadataStore) },
     { path: '/api/bookmarks', router: createBookmarksRouter(metadataStore, bookmarkOcr) },
     { path: '/api/annotations', router: createAnnotationsRouter(metadataStore) },
@@ -231,7 +232,8 @@ export function createPdfitCommonRouterAssembly(options: {
           const record = await diskCovers.get(to.folder, to.filename);
           if (record) {
             const { path: _image, ...meta } = record;
-            await catalog.setCover(to, meta);
+            // Folder moves publish their metadata after moving the images.
+            await catalog.setCover(await catalog.book(to) ? to : from, meta);
           }
         }
         return moved;
@@ -436,6 +438,11 @@ export function createPdfitCommonRouterAssembly(options: {
           lookupYes24: createYes24PublicBookLookup(),
           getPdfFile: async ({ folder, filename }) => {
             const file = filesystem.getFilePath(folder, filename);
+            if (catalog) {
+              const book = await catalog.book({ folder, filename });
+              if (!book) throw Object.assign(new Error('File not found.'), { status: 404 });
+              return { path: file, sizeBytes: book.sizeBytes };
+            }
             const stat = await localPdfStat(filesystem.volume, file, filesystem.checkLocalPath);
             return { path: file, sizeBytes: Number(stat.size) };
           },
@@ -452,7 +459,7 @@ export function createPdfitCommonRouterAssembly(options: {
       ...(options.backgroundTasks?.embedding ? [{ path: SEMANTIC_SEARCH_PATH, router: options.backgroundTasks.embedding.router() }] : []),
       ...createPdfitMetadataRouterMounts(pageEdits
         ? (req) => pageRevisionMetadata(options.metadataStore, pageEdits, req)
-        : options.metadataStore, watcher.bus, options.suggestBookTags, undefined, ocr, options.autoTagConcurrency),
+        : options.metadataStore, watcher.bus, options.suggestBookTags, undefined, ocr, options.autoTagConcurrency, catalog),
       { path: '/api/bookmark-assets', router: options.legacyBookmarkAssets === false
         ? express.Router().use(express.static(bookmarkAssetRoot))
         : express.Router().use(express.static(bookmarkAssetRoot)).use(express.static(legacyBookmarkAssetRoot)) },

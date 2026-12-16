@@ -47,6 +47,10 @@ AI server records accept `botContextTokens` on create and update. An integer fro
 
 The [reader catalog](../../../packages/pdfit/src/server/postgres/readerCatalog.ts) stores page counts, OCR records, blank markers, speech scripts, audio availability and cover settings. OCR writes update the search index in the same transaction. The reader can use indexed text while the scheduler imports older OCR files. Rendering, recognition and the first request for an unknown page count can still read the PDF.
 
+For a selected cover, the server builds the image path from the catalog version and image type. Only a pending move can require a lookup at the previous path. The scheduler removes obsolete audio files after the database drops their references.
+
+Free caches the last YES24 table of contents lookup per book in PostgreSQL. A match lasts 24 hours and a missing result lasts one hour. A different ISBN, filename or PDF version causes another lookup. Temporary upstream errors are retried on the next request.
+
 ## Local PDF cache
 
 The Free container keeps two full PDFs in memory and twenty on disk, in order of last read. The byte limits are 256 MiB and 8 GiB. Active reads and temporary copies count toward the limits. The first request streams the requested bytes from the library while one background copy runs. Files above a tier's limit skip that tier. The response header `X-Pdfit-Cache` reports `miss`, `disk` or `memory` for a PDF body.

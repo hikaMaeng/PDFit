@@ -54,8 +54,13 @@ export function createPageSpeechAudioCache(root: string, catalog?: import('../po
         await fs.rm(temp, { force: true });
       }
     },
+    async clean() {
+      await catalog?.cleanAudio(async id => {
+        if (/^[\da-f-]{36}$/i.test(id)) await fs.rm(path.join(root, id), { recursive: true, force: true });
+      });
+    },
     async remove(ids: string[]) {
-      await catalog?.removeAudio(ids);
+      if (catalog) return catalog.removeAudio(ids);
       await Promise.all(ids.map((id) => fs.rm(path.join(root, id), { recursive: true, force: true })));
     },
   };

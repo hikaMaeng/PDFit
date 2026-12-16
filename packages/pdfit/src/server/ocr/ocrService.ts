@@ -296,6 +296,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     timeoutMs: 2 * 60 * 1000,
     async plan() {
       await options.recoverPageEdits?.().catch(() => log('Could not recover pending PDF page edits.'));
+      if (catalog) await options.speechAudio?.clean?.().catch(() => log('Speech audio cleanup will retry.'));
       registrations?.wake();
       if (pageSearchIndex && !restoringPageIndex) {
         const restore = catalog ? catalog.importOnce('ocr-v2', importLegacyPages)
@@ -362,12 +363,14 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   async function importLegacyPages() {
     if (!catalog) return;
     const books = new Map((await catalog.listBooks()).map(book => [thumbnailIdentityHash(book.folder, book.filename), book]));
+    const restored = await catalog.restoredPages();
     for (const name of await cacheNames()) {
       const match = /^([0-9a-f]{40})\.v2-(\d+)-(\d+)\.p(\d+)\.json$/.exec(name);
       if (!match) continue;
       const book = books.get(match[1]);
       const index = Number(match[4]);
       if (!book || index > 2147483647) continue;
+      if (restored.has(JSON.stringify([book.folder, book.filename, book.stamp, index]))) continue;
       const [mtime, size] = book.stamp.split('-');
       if (size !== match[3] || Math.abs(Number(mtime) - Number(match[2])) > 1) continue;
       const record = await readCachedPage(path.join(options.cacheRoot, name), book.stamp, index);

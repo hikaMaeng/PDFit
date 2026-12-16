@@ -18,7 +18,8 @@ function driveFileId(req: Request): string | undefined {
  * GET returns `{ entries }` or 404. PUT replaces the outline, or initializes it when
  * If-None-Match is `*`. DELETE stores an empty outline to suppress automatic initialization.
  */
-export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolver, request?: typeof fetch): Router {
+export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolver, request?: typeof fetch,
+  catalog?: import('../postgres/readerCatalog.js').ReaderCatalog): Router {
   const router = Router();
   const lookupBook = createYes24PublicBookLookup(request);
 
@@ -33,9 +34,20 @@ export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolve
       const filename = sanitizeName(req.params.filename);
       const title = bookTitleFromFilename(filename);
       if (!title || title.length > 250) { res.sendStatus(404); return; }
-      const book = await lookupBook(title, { isbn });
-      if (!book.tableOfContents) { res.sendStatus(404); return; }
-      res.json({ title: book.matchedTitle, contents: book.tableOfContents });
+      const lookup = async () => {
+        try {
+          const book = await lookupBook(title, { isbn });
+          return book.tableOfContents ? { title: book.matchedTitle, contents: book.tableOfContents } : null;
+        } catch (error) {
+          if ((error as { status?: number }).status === 404) return null;
+          throw error;
+        }
+      };
+      const result = catalog
+        ? await catalog.bookstoreContents({ folder: req.params.folder, filename }, isbn, lookup)
+        : await lookup();
+      if (!result) { res.sendStatus(404); return; }
+      res.json(result);
     } catch (error) {
       res.sendStatus((error as { status?: number }).status === 404 ? 404 : 502);
     }

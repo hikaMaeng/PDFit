@@ -22,6 +22,12 @@ export const readerSchema = `
     PRIMARY KEY(folder,filename,page_index),
     FOREIGN KEY(folder,filename) REFERENCES books(folder,filename) ON DELETE CASCADE ON UPDATE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS reader_bookstore_contents (
+    folder text NOT NULL, filename text NOT NULL, lookup_key text NOT NULL,
+    payload jsonb, checked_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(folder,filename),
+    FOREIGN KEY(folder,filename) REFERENCES books(folder,filename) ON DELETE CASCADE ON UPDATE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS reader_covers (
     folder text NOT NULL, filename text NOT NULL, payload jsonb,
     PRIMARY KEY(folder,filename),
@@ -30,6 +36,7 @@ export const readerSchema = `
   CREATE TABLE IF NOT EXISTS reader_audio (
     line_id text NOT NULL, profile text NOT NULL, PRIMARY KEY(line_id,profile)
   );
+  CREATE TABLE IF NOT EXISTS reader_audio_gc (line_id text PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS reader_imports (kind text PRIMARY KEY);
 `;
 
@@ -137,6 +144,12 @@ export class ReaderCatalog {
     } finally { client.release(); }
   }
 
+  async restoredPages() {
+    const { rows } = await this.pool.query<{folder: string; filename: string; stamp: string; page_index: number}>(
+      'SELECT folder,filename,stamp,page_index FROM reader_ocr_pages');
+    return new Set(rows.map(r => JSON.stringify([r.folder, r.filename, r.stamp, r.page_index])));
+  }
+
   async importOnce(kind: string, work: () => Promise<void>) {
     if ((await this.pool.query('SELECT 1 FROM reader_imports WHERE kind=$1', [kind])).rowCount) return;
     await work();
@@ -148,10 +161,28 @@ export class ReaderCatalog {
       ON CONFLICT(name) DO NOTHING`, [names]);
   }
 
-  async hasCover(folder: string, filename: string) {
-    const { rows: [row] } = await this.pool.query(`SELECT payload IS NOT NULL AS present FROM reader_covers
-      WHERE folder=$1 AND filename=$2`, [folder, filename]);
-    return row?.present === true;
+  async bookstoreContents(book: PageEditBook, isbn: string | undefined,
+    load: () => Promise<{ title: string; contents: string } | null>) {
+    const version = await this.book(book);
+    if (!version) return null;
+    const key = JSON.stringify([version.tag, book.filename, isbn]);
+    const args = [book.folder, book.filename, key];
+    const { rows: [row] } = await this.pool.query(`SELECT payload FROM reader_bookstore_contents
+      WHERE folder=$1 AND filename=$2 AND lookup_key=$3
+        AND checked_at > now() - CASE WHEN payload IS NULL THEN interval '1 hour' ELSE interval '1 day' END`, args);
+    if (row) return row.payload;
+    const result = await load();
+    await this.pool.query(`INSERT INTO reader_bookstore_contents(folder,filename,lookup_key,payload)
+      SELECT folder,filename,$3,$4 FROM books WHERE folder=$1 AND filename=$2 AND available
+      ON CONFLICT(folder,filename) DO UPDATE SET lookup_key=excluded.lookup_key,
+        payload=excluded.payload,checked_at=now()`, [...args, result]);
+    return result;
+  }
+
+  async cover(folder: string, filename: string): Promise<CoverOverrideRecord | null> {
+    const { rows: [row] } = await this.pool.query(`SELECT c.payload FROM reader_covers c
+      JOIN books b USING(folder,filename) WHERE c.folder=$1 AND c.filename=$2 AND b.available`, [folder, filename]);
+    return row?.payload ? { ...row.payload, folder, filename } : null;
   }
 
   async listCovers() {
@@ -179,6 +210,15 @@ export class ReaderCatalog {
   }
 
   async removeAudio(ids: string[]) {
-    await this.pool.query('DELETE FROM reader_audio WHERE line_id=ANY($1)', [ids]);
+    await this.pool.query(`WITH obsolete AS (DELETE FROM reader_audio WHERE line_id=ANY($1::text[]))
+      INSERT INTO reader_audio_gc(line_id) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`, [ids]);
+  }
+
+  async cleanAudio(remove: (id: string) => Promise<void>) {
+    const { rows } = await this.pool.query<{ line_id: string }>('SELECT line_id FROM reader_audio_gc LIMIT 100');
+    for (const { line_id } of rows) {
+      await remove(line_id);
+      await this.pool.query('DELETE FROM reader_audio_gc WHERE line_id=$1', [line_id]);
+    }
   }
 }

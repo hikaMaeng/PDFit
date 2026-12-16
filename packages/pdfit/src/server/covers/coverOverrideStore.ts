@@ -53,6 +53,14 @@ function isRecord(value: unknown): value is CoverOverrideRecord {
     && (record.type === 'image/jpeg' || record.type === 'image/png' || record.type === 'image/webp');
 }
 
+// The catalog holds the validated image version. sendFile checks the image
+// itself, so a reader need not read a sidecar or stat the same asset twice.
+export function catalogCover(root: string, record: CoverOverrideRecord | null): CoverOverride | null {
+  if (!isRecord(record)) return null;
+  const hash = thumbnailIdentityHash(record.folder, record.filename);
+  return { ...record, path: path.join(root, `${hash}.${record.version}.${EXTENSION[record.type]}`) };
+}
+
 export function createCoverOverrideStore(root: string): CoverOverrideStore {
   const resolvedRoot = path.resolve(root);
   const recordPath = (hash: string) => path.join(resolvedRoot, `${hash}.json`);
