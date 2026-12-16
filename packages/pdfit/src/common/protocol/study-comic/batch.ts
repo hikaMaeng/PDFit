@@ -1,6 +1,6 @@
 import type { ComicAiSet } from './education.js';
 import type { ComicLlmStage, ComicProductionStage } from './index.js';
-import { isBookPreface } from '../../outlines/preface.js';
+import { isBookPreface } from '../outlines/preface.js';
 
 export type StudyBatchSectionPriority = 'body' | 'overview' | 'supplement';
 export type StudyBatchRetryStage = ComicLlmStage | ComicProductionStage | 'lettering' | 'unknown';
