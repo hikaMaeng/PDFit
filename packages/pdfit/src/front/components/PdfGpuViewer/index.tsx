@@ -797,7 +797,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
             onReset: canvasMove.reset,
             onAlign: canvasMove.align,
           }} />}
-        {!uiHidden && annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} armed={clipArmed && !openingLocked} onClose={annotation.closeClipPanel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
+        {!uiHidden && annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} bookKey={documentId} armed={clipArmed && !openingLocked} onClose={annotation.closeClipPanel} onRefresh={onBookmarkRefresh} bookmarks={bookmarks} recentId={bookmark.recentId} deletingId={bookmark.deletingId} onEdit={bookmark.openEditor} onDelete={bookmark.deleteItem} onGoToPage={goToPage} />}
         {floatingPanel?.(goToPage, pageCount, visiblePage ?? currentPage)}
         <PdfOutlineDialog id={outlineId} bookKey={url} open={outlineOpen} readOutline={readOutline}
           storage={outlineStorage} comicBook={comicBook} pageCount={pageCount} currentPage={currentPage}

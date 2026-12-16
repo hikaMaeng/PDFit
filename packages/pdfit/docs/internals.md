@@ -142,9 +142,12 @@ API remains the shared source of truth.
 `front/model/bookmarkModel.ts` holds the persistent clip list. Both engines place the
 [collapsible palette](../src/front/components/PdfGpuViewer/AnnotationControls.tsx#AnnotationControls)
 and [clip list](../src/front/components/PdfGpuViewer/BookmarkPanel.tsx#BookmarkPanel)
-over the full-width viewer as siblings of its capture surface. The shared
+over the full-width viewer as siblings of its capture surface. The palette's
 [drag hook](../src/front/components/PdfGpuViewer/useDraggablePalette.ts#useDraggablePalette)
-keeps each panel in bounds and saves its position independently in browser storage.
+saves its position. The clip list uses the
+[popup geometry hook](../src/front/hooks/useViewerPopupGeometry.ts#useViewerPopupGeometry)
+to save its position and size per book. Until the first move or resize, it uses
+the previous clip list position and sizes the list to the number of clips.
 The Clips control arms capture and opens the document list. The
 [tool model](../src/front/viewer/toolModel.ts#ViewerToolModel) returns to selection
 on a valid pointer release and leaves the list open. Pressing the active control

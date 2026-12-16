@@ -6,7 +6,7 @@ type DragStart = PalettePosition & { clientX: number; clientY: number; pointerId
 const DEFAULT_POSITION: PalettePosition = { x: 12, y: 12 };
 const EDGE_GAP = 8;
 
-function savedPosition(storageKey: string, initialPosition: PalettePosition): PalettePosition {
+export function savedPosition(storageKey: string, initialPosition: PalettePosition): PalettePosition {
   if (typeof window === 'undefined') return initialPosition;
   try {
     const value = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null') as Partial<PalettePosition> | null;

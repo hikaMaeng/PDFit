@@ -141,9 +141,11 @@ The list header's **Close** dismisses it. Keep PDFGPU checks for PATCH persisten
 through the editor, comment tooltip, and overlay coordinates after zoom.
 In both engines, check **Collapse tool palette** and **Expand tool palette** in
 **PDF annotation tools**, then move each panel using **Move tool palette** and
-**Move clip list**. Use the PDF viewport and rendered page bounds to verify that
-opening, moving, collapsing, and closing panels preserve width fit. The PDF.js
-viewport uses `pdf-scroll-area`.
+**Move clip list**. Drag **Resize popup** in the clip list, then use the arrow
+keys on the handle. Check that reopening the book restores the list size and
+that the last card scrolls clear of the handle. Use the PDF viewport and rendered
+page bounds to verify that opening, moving, resizing, collapsing and closing
+panels preserve width fit. The PDF.js viewport uses `pdf-scroll-area`.
 Remote-backed viewer verification must cover capture while the page is still in
 preview quality and confirm that detail readiness resumes the pending capture.
 The F04/F05 acceptance cases explicitly select GPU and PDF.js. Verify the GPU

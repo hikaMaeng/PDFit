@@ -67,9 +67,9 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
   landmark. The control's `aria-pressed` reports capture mode and `aria-expanded`
   reports list visibility. The captured rectangle and thumbnail keep their existing format.
   **Collapse tool palette**, **Expand tool palette**, and **Move tool palette**
-  belong to the same landmark. **Move clip list** and **Close** belong to the
-  clip list landmark. Panel visibility and position leave the PDF viewport width
-  and fit zoom intact.
+  belong to the same landmark. The clip list landmark contains **Move clip list**,
+  **Close** and the **Resize popup** button in the lower right corner.
+  Moving or resizing the list preserves the PDF viewport width and fit zoom.
 * Text boxes expose **Add text** as a pressed-state toggle in **PDF annotation
   tools**. A selected box exposes the **Text box formatting** group only while
   the text tool is active. [Text box browser locators](testing.md#text-boxes)

@@ -937,7 +937,7 @@ export default function PdfViewer({
       <Box sx={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
         {!uiHidden && <AnnotationControls tool={annotation.tool} clipPanelOpen={annotation.clipPanelOpen} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry} onToolChange={annotation.selectTool} onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} onRefresh={annotation.refresh} />}
         {annotation.clipPanelOpen && (
-          <BookmarkPanel id={clipPanelId} armed={clipArmed} empty={bookmarks.length === 0} onClose={annotation.closeClipPanel}>
+          <BookmarkPanel id={clipPanelId} bookKey={url} armed={clipArmed} count={bookmarks.length} onClose={annotation.closeClipPanel}>
             {bookmarks.map((bookmark) => (
               <Box data-testid="legacy-bookmark-card" component="article" key={bookmark.id} sx={{ mb: 1, border: `2px solid ${bookmark.borderColor}`, borderRadius: 1, overflow: 'hidden', bgcolor: (theme) => theme.palette.mode === 'light' ? '#fff' : '#303034' }}>
                 <Box sx={{ height: 92, position: 'relative', bgcolor: '#161618' }}>
