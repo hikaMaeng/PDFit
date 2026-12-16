@@ -53,11 +53,12 @@ function server(source, saved = null) {
   return { calls, dispatch };
 }
 
-async function open(t, post, saved = null, freshness = () => Response.json({ stale: false })) {
+async function open(t, post, saved = null, freshness = () => Response.json({ stale: false }), admission) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const review = t.mock.method(studyComicQueue, 'review', () => {});
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.includes('/saved?') && requests.length && admission) return admission();
     if (url.includes('/saved?')) return Response.json({ record: saved, progress: null, error: null });
     if (url.includes('/freshness?')) return freshness();
     if (url.endsWith('/library/sets')) return Response.json({ comicAiConfigured: true, sets: [{ id: setId, episodeCount: 1 }] });
@@ -159,6 +160,61 @@ describe('study comic source recovery', () => {
       assert.equal(model.error, null);
     });
   }
+
+  for (const mode of ['gateway', 'disconnect']) {
+    it('finds a late production job after ' + mode + ' without submitting twice', async t => {
+      let reads = 0;
+      const job = { id: jobId, kind: 'production', section };
+      const { model, requests, review } = await open(t, () => {
+        if (mode === 'disconnect') throw new TypeError('connection lost');
+        return new Response('Gateway timeout', { status: 504 });
+      }, null, undefined, () => Response.json(++reads < 2 ? { progress: null } : { progress: { stage: 'script' }, job }));
+      const submit = model.createProduction();
+      await settle();
+      assert.equal(model.processing, true);
+      assert.equal(model.waitingForSource, false);
+      t.mock.timers.tick(5000);
+      await submit;
+      assert.equal(requests.length, 1);
+      assert.deepEqual(review.mock.calls[0].arguments, [job]);
+      assert.equal(model.error, null);
+    });
+  }
+
+  it('bounds recovery when a gateway remains unavailable', async t => {
+    let reads = 0;
+    const { model, requests, review } = await open(t, () => new Response('', { status: 524 }), null, undefined, () => {
+      reads++;
+      return new Response('', { status: 502 });
+    });
+    const submit = model.createProduction();
+    for (const delay of [5000, 10000, 15000, 20000, 25000]) {
+      await settle();
+      t.mock.timers.tick(delay);
+    }
+    await submit;
+    assert.equal(reads, 6);
+    assert.equal(requests.length, 1);
+    assert.equal(review.mock.callCount(), 0);
+    assert.equal(model.processing, false);
+    assert.equal(model.error, 'failed');
+  });
+
+  it('does not open another section or follow a late admission after closing', async t => {
+    let reads = 0;
+    const { model, requests, review } = await open(t, () => new Response('', { status: 502 }), null, undefined, () => {
+      reads++;
+      return Response.json({ progress: { stage: 'script' }, job: { id: jobId, kind: 'production', section: { ...section, key: 'different' } } });
+    });
+    const submit = model.createProduction();
+    await settle();
+    model.close();
+    await submit;
+    t.mock.timers.tick(60000);
+    assert.equal(reads, 1);
+    assert.equal(requests.length, 1);
+    assert.equal(review.mock.callCount(), 0);
+  });
 
   it('never retries other failures, invalid delays or a non-registration POST', async t => {
     const responses = [failure('educationImage'), failure('sourceCooldown', 500), failure('sourceCooldown', 503, 'Infinity'), failure()];

@@ -85,6 +85,7 @@ export class StudyComicModel extends Emitter {
   #sourceRevision?: string;
   #sourceOcr?: AbortController;
   #cancelSourceRetry?: () => void;
+  #admissionCheck?: AbortController;
   get waitingForSource() { return this.#cancelSourceRetry !== undefined; }
   #language = 'ko';
   #manual = false;
@@ -151,6 +152,7 @@ export class StudyComicModel extends Emitter {
     this.#serial += 1;
     clearTimeout(this.#poll);
     this.#cancelSourceRetry?.();
+    this.#admissionCheck?.abort();
     this.#sourceOcr?.abort();
     this.#sourceOcr = undefined;
     this.#book = null;
@@ -275,6 +277,7 @@ export class StudyComicModel extends Emitter {
   }
   closePicker = () => {
     this.#cancelSourceRetry?.();
+    this.#admissionCheck?.abort();
     this.picker = null;
     if (!this.open) this.close();
     else this.emit();
@@ -653,6 +656,46 @@ export class StudyComicModel extends Emitter {
     });
   }
 
+  // A gateway can lose the response while the server is still admitting a job.
+  // Only read this section again. Never repeat the POST on an ambiguous failure.
+  async #findAdmission(serial: number, previous?: string) {
+    if (serial !== this.#serial || !this.section) return false;
+    const controller = this.#admissionCheck = new AbortController();
+    const signal = controller.signal;
+    const url = this.#url('/saved');
+    const deadline = setTimeout(() => controller.abort(), 90000);
+    try {
+      for (const delay of [0, 5000, 10000, 15000, 20000, 25000]) {
+        if (delay) await new Promise<void>(resolve => {
+          const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, delay);
+          const cancel = () => { clearTimeout(timer); resolve(); };
+          signal.addEventListener('abort', cancel, { once: true });
+        });
+        if (signal.aborted || serial !== this.#serial) break;
+        try {
+          const response = await fetch(url, { cache: 'no-store', signal });
+          if ([502, 503, 504, 524].includes(response.status)) continue;
+          if (!response.ok) break;
+          const saved = await response.json() as ComicSaved;
+          if (signal.aborted || serial !== this.#serial) break;
+          const job = saved.job;
+          if (job && job.id !== previous && job.kind === 'production' && saved.progress &&
+              job.section.key === this.section.key && job.section.first === this.section.first &&
+              job.section.last === this.section.last) {
+            this.#monitorProduction(job);
+            return true;
+          }
+        } catch {
+          if (signal.aborted || serial !== this.#serial) break;
+        }
+      }
+    } finally {
+      clearTimeout(deadline);
+      if (this.#admissionCheck === controller) this.#admissionCheck = undefined;
+    }
+    return false;
+  }
+
   async #submit(url: string, body?: object, recoverSource = false) {
     if (!this.#book || this.processing || this.status?.progress) return;
     const book = this.#book;
@@ -661,6 +704,7 @@ export class StudyComicModel extends Emitter {
     this.missingSourcePages = [];
     this.processing = true;
     this.emit();
+    const previous = this.status?.job?.id;
     const headers = recoverSource ? { ...jsonHeaders, ...pageRevisionHeaders(this.#sourceRevision) } : jsonHeaders;
     const readFailure = (response: Response) => readError(response, pages => {
       if (serial !== this.#serial || !this.section) return;
@@ -700,6 +744,9 @@ export class StudyComicModel extends Emitter {
       }
       if (serial !== this.#serial) return;
       if (error) {
+        if (recoverSource && error === 'failed' && [502, 503, 504, 524].includes(response.status)) {
+          if (await this.#findAdmission(serial, previous) || serial !== this.#serial) return;
+        }
         if (error === 'busy') {
           this.picker = null;
           await this.#load(serial);
@@ -716,6 +763,7 @@ export class StudyComicModel extends Emitter {
       this.editor = null;
       await this.#load(serial);
     } catch {
+      if (recoverSource && await this.#findAdmission(serial, previous)) return;
       if (serial === this.#serial) this.error = 'failed';
     } finally {
       if (serial === this.#serial) {
