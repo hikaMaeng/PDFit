@@ -4,7 +4,7 @@ import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { BOOK_INDEX_MAX_ENTRIES, BOOK_INDEX_MAX_TERM_LENGTH } from '../../../common/protocol/book-index/index.js';
 import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { groupBookIndexEntries, indexJumpLabels } from '../../model/book-index/groups.js';
+import { groupBookIndexEntries, indexJumpLabels, prepareBookIndexEntries } from '../../model/book-index/groups.js';
 import type { BookIndexModel } from '../../model/book-index/model.js';
 import { INDEX_OCR_TEXT_LIMIT } from '../../model/book-index/parseOcrIndex.js';
 import { ViewerPopupCloseButton, VIEWER_POPUP_CLOSE_INSET } from '../viewer-popup/ViewerPopupCloseButton.js';
@@ -57,7 +57,8 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
   const available = !pending && error !== 'load' && error !== 'unsupported';
   const firstPdfPage = editing ? model.getDraftFirstPdfPage(pageCount) : savedIndex.firstPdfPage;
   const entries = editing ? model.draft : savedIndex.entries;
-  const grouped = useMemo(() => groupBookIndexEntries(entries, filter, language), [entries, filter, language]);
+  const prepared = useMemo(() => prepareBookIndexEntries(entries, language), [entries, language]);
+  const grouped = useMemo(() => groupBookIndexEntries(prepared, filter), [prepared, filter]);
   const showList = editing || (mode === 'view' && available);
 
   useEffect(() => {

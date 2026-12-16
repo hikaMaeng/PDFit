@@ -3,7 +3,7 @@ import { Alert, Box, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import { bookIndexDestination, type BookIndexEntry, type BookIndexPageMap } from '../../../common/protocol/book-index/index.js';
-import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
+import { type PdfitI18n, usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { groupBookIndexEntries } from '../../model/book-index/groups.js';
 import { RSC } from './resource.js';
 
@@ -66,23 +66,30 @@ export const BookIndexList = memo(function BookIndexList({ grouped, hasEntries, 
     {[...groups].map(([group, groupEntries]) => <Box component="section" id={`${sectionId}-${group}`} tabIndex={-1} aria-label={group} key={group}>
       <Typography component="h3" variant="subtitle2" sx={{ px: 1, py: 0.5, mt: 1, bgcolor: 'action.hover', borderRadius: 0.5 }}>{group}</Typography>
       <ul>
-        {groupEntries.map((entry) => <li key={entry.term}>
-          <span className="book-index-term" dir="auto">{entry.term}</span>
-          <div className="book-index-links">
-            {entry.pages.map((page) => {
-              const destination = toPdfPage(page);
-              const label = destination === null ? null : t(RSC.VIEWER_INDEX_TARGET_LABEL, { pdf: destination, book: page });
-              return <button className="book-index-page" key={page} type="button" disabled={disabled || destination === null || destination > pageCount}
-                title={label ?? undefined} aria-label={label ?? undefined} onClick={() => { if (destination !== null) onPage(destination); }}>
-                {destination ?? page}
-              </button>;
-            })}
-            {onEdit && <button className="book-index-edit" type="button" disabled={disabled} title={t('edit')} aria-label={t('edit')} onClick={() => onEdit(entry)}>
-              <EditOutlinedIcon fontSize="small" />
-            </button>}
-          </div>
-        </li>)}
+        {groupEntries.map((entry) => <BookIndexRow t={t} key={entry.term} entry={entry} firstPdfPage={firstPdfPage}
+          pageMap={pageMap} pageCount={pageCount} disabled={disabled} onEdit={onEdit} onPage={onPage} />)}
       </ul>
     </Box>)}
   </Box>;
+});
+
+type RowProps = Omit<Props, 'grouped' | 'hasEntries' | 'sectionId'> & { entry: BookIndexEntry; t: PdfitI18n['t'] };
+
+const BookIndexRow = memo(function BookIndexRow({ t, entry, firstPdfPage, pageMap, pageCount, disabled, onEdit, onPage }: RowProps) {
+  return <li>
+    <span className="book-index-term" dir="auto">{entry.term}</span>
+    <div className="book-index-links">
+      {entry.pages.map((page) => {
+        const destination = firstPdfPage === null ? null : bookIndexDestination(page, firstPdfPage, pageMap);
+        const label = destination === null ? null : t(RSC.VIEWER_INDEX_TARGET_LABEL, { pdf: destination, book: page });
+        return <button className="book-index-page" key={page} type="button" disabled={disabled || destination === null || destination > pageCount}
+          title={label ?? undefined} aria-label={label ?? undefined} onClick={() => { if (destination !== null) onPage(destination); }}>
+          {destination ?? page}
+        </button>;
+      })}
+      {onEdit && <button className="book-index-edit" type="button" disabled={disabled} title={t('edit')} aria-label={t('edit')} onClick={() => onEdit(entry)}>
+        <EditOutlinedIcon fontSize="small" />
+      </button>}
+    </div>
+  </li>;
 });

@@ -18,6 +18,9 @@ class PageSpeechScriptModel {
   private scope?: Scope;
   private request?: AbortController;
   private version = 0;
+  private panelVersion = 0;
+  private audioIds?: string[];
+  private readyIds = new Set<string>();
   private draftKey = 0;
   private readonly listeners = new Set<() => void>();
 
@@ -30,12 +33,19 @@ class PageSpeechScriptModel {
       id !== this.value?.lineIds?.[index] || text !== this.value?.sentences?.[index]);
   }
   getVersion = () => this.version;
+  getPanelVersion = () => this.panelVersion;
+  audioReady = (id?: string) => !!id && this.readyIds.has(id);
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
 
-  private emit() {
+  private emit(lineOnly = false) {
+    if (this.audioIds !== this.value?.audioReady) {
+      this.audioIds = this.value?.audioReady;
+      this.readyIds = new Set(this.audioIds);
+    }
+    if (!lineOnly) this.panelVersion++;
     this.version++;
     this.listeners.forEach((listener) => listener());
   }
@@ -73,7 +83,7 @@ class PageSpeechScriptModel {
     const value = this.value;
     if (value?.scriptRevision !== scriptRevision || value.audioReady?.includes(id)) return;
     value.audioReady = [...(value.audioReady ?? []), id];
-    this.emit();
+    this.emit(true);
   }
 
   beginEdit = () => {
@@ -85,9 +95,9 @@ class PageSpeechScriptModel {
 
   changeLine(index: number, text: string) {
     const line = this.draft?.[index];
-    if (this.pending || !line) return;
+    if (this.pending || !line || line.text === text) return;
     line.text = text;
-    this.emit();
+    this.emit(true);
   }
 
   insertLine(index: number) {

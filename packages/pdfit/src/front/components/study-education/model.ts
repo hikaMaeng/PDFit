@@ -299,21 +299,30 @@ export class StudyEducationModel extends Emitter {
     if (!generation || !isRunning(generation) || this.busy || this.#polling) return;
     const selected = this.selected;
     this.#polling = true;
+    let changed = false;
     try {
       const next = await read<EpisodeGeneration>(this.#setPath() + '/generation');
       if (this.generation !== generation || this.busy || this.selected !== selected) return;
       if (!isRunning(next)) await this.#refreshEpisodes();
       if (this.generation === generation) {
-        this.generation = next;
-        if (this.error === 'comicaiConnection' || this.error === 'comicai') this.error = null;
+        const recovered = this.error === 'comicaiConnection' || this.error === 'comicai';
+        changed = recovered || JSON.stringify(generation) !== JSON.stringify(next);
+        if (changed) this.generation = next;
+        if (recovered) this.error = null;
       }
     } catch (error) {
       if (this.selected !== selected || this.generation !== generation) return;
-      if (error instanceof Error && error.message === 'missing') this.generation = undefined;
-      else this.error = error instanceof Error && error.message === 'comicai' ? 'comicai' : 'comicaiConnection';
+      if (error instanceof Error && error.message === 'missing') {
+        this.generation = undefined;
+        changed = true;
+      } else {
+        const reason = error instanceof Error && error.message === 'comicai' ? 'comicai' : 'comicaiConnection';
+        changed = this.error !== reason;
+        this.error = reason;
+      }
     } finally {
       this.#polling = false;
-      this.emit();
+      if (changed) this.emit();
     }
   };
 }

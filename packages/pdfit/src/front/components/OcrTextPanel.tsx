@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, type ReactNode } from 'react';
+import React, { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, IconButton, Typography } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -41,7 +41,7 @@ export default function OcrTextPanel({ state, onRetry, retrying, testId, bookKey
   </OcrTextContent>;
 }
 
-export function OcrTextActions({ state, onRetry, retrying = false, testId, iconOnly }: ActionProps) {
+export const OcrTextActions = memo(function OcrTextActions({ state, onRetry, retrying = false, testId, iconOnly }: ActionProps) {
   const { t } = usePdfitI18n();
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -69,9 +69,9 @@ export function OcrTextActions({ state, onRetry, retrying = false, testId, iconO
       startIcon={retrying ? <CircularProgress size={14} /> : <RefreshIcon fontSize="small" />} disabled={retrying}
       onClick={onRetry} data-testid={`${testId}-retry`}><span className="ocr-action-label">{retryLabel}</span></Button> : null}
   </>;
-}
+});
 
-export function OcrTextContent({ state, testId, bookKey, maxHeight = 260, renderText, children, labelledBy }: Pick<Props, 'state' | 'testId' | 'bookKey' | 'maxHeight' | 'renderText'> & { children?: ReactNode; labelledBy?: string }) {
+export const OcrTextContent = memo(function OcrTextContent({ state, testId, bookKey, maxHeight = 260, renderText, children, labelledBy }: Pick<Props, 'state' | 'testId' | 'bookKey' | 'maxHeight' | 'renderText'> & { children?: ReactNode; labelledBy?: string }) {
   const { t } = usePdfitI18n();
   return <Box component="section" aria-labelledby={labelledBy} data-testid={testId} data-ocr-status={state.status}
     data-source={state.status === 'done' ? state.source : undefined} sx={{ display: 'grid', gap: 1 }}>
@@ -90,4 +90,4 @@ export function OcrTextContent({ state, testId, bookKey, maxHeight = 260, render
     {state.status === 'unavailable' ? <Alert severity="info" data-testid={`${testId}-unavailable`}>{t('ocrUnavailable')}</Alert> : null}
     {state.status === 'failed' ? <Alert severity="warning" data-testid={`${testId}-failed`}>{t('ocrFailed', { reason: state.error })}</Alert> : null}
   </Box>;
-}
+});

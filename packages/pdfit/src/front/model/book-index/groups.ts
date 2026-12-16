@@ -11,15 +11,20 @@ function indexSection(term: string, language: string) {
   return /^[a-z]$/i.test(initial) ? initial.toLowerCase() : initial.toLocaleUpperCase(language);
 }
 
-export function groupBookIndexEntries(entries: BookIndexEntry[], filter: string, language: string) {
+// A search changes membership only. Preserve the collator order and entry references.
+export function prepareBookIndexEntries(entries: BookIndexEntry[], language: string) {
   const collator = new Intl.Collator(language, { sensitivity: 'base', numeric: true });
-  const query = bookIndexTermKey(filter);
-  const results = entries.filter(({ term }) => bookIndexTermKey(term).includes(query))
-    .sort((a, b) => collator.compare(a.term, b.term));
+  return entries.map(entry => ({ entry, key: bookIndexTermKey(entry.term), label: indexSection(entry.term, language) }))
+    .sort((a, b) => collator.compare(a.entry.term, b.entry.term));
+}
 
+export function groupBookIndexEntries(prepared: ReturnType<typeof prepareBookIndexEntries>, filter: string) {
+  const query = bookIndexTermKey(filter);
+  const results: BookIndexEntry[] = [];
   const groups = new Map<string, BookIndexEntry[]>();
-  for (const entry of results) {
-    const label = indexSection(entry.term, language);
+  for (const { entry, key, label } of prepared) {
+    if (!key.includes(query)) continue;
+    results.push(entry);
     const group = groups.get(label);
     if (group) group.push(entry);
     else groups.set(label, [entry]);

@@ -1,5 +1,5 @@
 import type { PdfGpuViewerController } from '@pdfgpu/core';
-import { useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from 'react';
 import { CanvasMoveModel } from '../../model/canvasPosition.js';
 import { spreadRowPages } from '../../viewer/spreadPairing.js';
 
@@ -18,14 +18,14 @@ export function useCanvasMove(
     if (uiHidden) model.setEnabled(false);
   }, [model, uiHidden]);
 
-  const reset = () => {
+  const reset = useCallback(() => {
     const scroll = initialScroll.current;
     if (scroll?.viewport.isConnected) scroll.viewport.scrollLeft = scroll.left;
     initialScroll.current = null;
     model.position.moveTo(0, 0);
-  };
+  }, [model]);
 
-  const align = (side: 'left' | 'right') => {
+  const align = useCallback((side: 'left' | 'right') => {
     const frame = frameRef.current;
     const preview = frame?.querySelector<HTMLElement>('[data-testid="pdf-startup-preview"]');
     const viewport = preview ?? viewportRef.current;
@@ -50,7 +50,7 @@ export function useCanvasMove(
     }
     const frameEdge = side === 'left' ? 0 : frame.clientWidth;
     model.position.moveTo(frameEdge - edge + viewport.scrollLeft, model.position.y);
-  };
+  }, [controller, model, viewportRef]);
 
-  return { model, enabled, frameRef, reset, align };
+  return useMemo(() => ({ model, enabled, frameRef, reset, align }), [model, enabled, reset, align]);
 }

@@ -37,9 +37,11 @@ class PageOcrModel {
   private navigateSpeech: ((page: number) => void) | undefined;
   private readonly scans = new Map<number, Scan>();
   private version = 0;
+  private panelVersion = 0;
   private readonly listeners = new Set<() => void>();
 
   getVersion = () => this.version;
+  getPanelVersion = () => this.panelVersion;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -56,6 +58,11 @@ class PageOcrModel {
     pageSpeechScriptModel.show(target && revision ? {
       folder: target.folder, filename: target.filename, pageIndex: target.page - 1, revision,
     } : undefined, target?.revision);
+    this.panelVersion += 1;
+    this.notify();
+  }
+
+  private notify() {
     this.version += 1;
     this.listeners.forEach((listener) => listener());
   }
@@ -387,8 +394,9 @@ class PageOcrModel {
   };
 
   changeDraft = (draft: string) => {
-    if (this.state.status !== 'editing' || this.state.saving) return;
-    this.publish({ ...this.state, draft });
+    if (this.state.status !== 'editing' || this.state.saving || this.state.draft === draft) return;
+    this.state.draft = draft;
+    this.notify();
   };
 
   cancelEdit = () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Stack, Typography } from '@mui/material';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -10,6 +10,14 @@ import { refreshInbox, useSharedInbox } from './inbox';
 import { senderPath, sharedPdfUrl, sharedViewerHref } from './paths';
 
 const viewKey = 'pdfit.library.view';
+
+const SharedRow = memo(function SharedRow({ view, folder, filename, size, url, href }: {
+  view: LibraryView; folder: string; filename: string; size?: number; url: string; href: string;
+}) {
+  return <LibraryBookItem view={view} folder={folder} filename={filename}
+    size={size} tags={[]} tagColors={{}} tagIcons={{}} hideFileActions
+    readOnlySource={{ url, viewerHref: href, viewerTarget: '_self', preview: true }} />;
+});
 
 export default function SharedInboxPage() {
   const { senderId } = useParams<{ senderId?: string }>();
@@ -32,9 +40,8 @@ export default function SharedInboxPage() {
     {group ? <>
       {view === 'list' && <PdfListHeader />}
       <LibraryBookCollection view={view} items={group.books} resetKey={group.id} listTestId="incoming-book-list"
-        renderItem={book => <LibraryBookItem key={book.id} view={view} folder={group.id} filename={book.name}
-          size={book.size} tags={[]} tagColors={{}} tagIcons={{}} hideFileActions
-          readOnlySource={{ url: sharedPdfUrl(book), viewerHref: sharedViewerHref(book.id), viewerTarget: '_self', preview: true }} />} />
+        renderItem={book => <SharedRow key={book.id} view={view} folder={group.id} filename={book.name}
+          size={book.size} url={sharedPdfUrl(book)} href={sharedViewerHref(book.id)} />} />
     </> : !loading && !failed && (senders.length ? <Stack spacing={0.5} alignItems="flex-start">
       {senders.map(sender => <Button key={sender.id} component={Link} to={senderPath(sender.id)}>{sender.email}</Button>)}
     </Stack> : <Typography color="text.secondary">{korean ? '받은 책이 없습니다.' : 'No shared books.'}</Typography>)}

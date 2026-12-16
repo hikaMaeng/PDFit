@@ -5,7 +5,7 @@ import DocumentScannerOutlinedIcon from '@mui/icons-material/DocumentScannerOutl
 import { isOcrScanActive, type OcrScanJob } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { getOcrScanModel, type SavedScanPages } from '../../model/ocrScanModel.js';
+import { getOcrScanModel, type SavedScanPages, type ScanPageJob } from '../../model/ocrScanModel.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
@@ -30,14 +30,29 @@ const legendSx = {
   '& > span': { borderRadius: 0.5, px: { xs: '2px', sm: 0.5 }, py: '2px', fontSize: { xs: '10px', sm: '12px' }, lineHeight: 1.25 },
 } as const;
 
-const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, onSelectPage }: {
-  pageCount: number;
-  pages: SavedScanPages | null;
-  job: OcrScanJob | null;
-  title: string;
+const ScanPageCell = memo(function ScanPageCell({ page, status, onSelectPage }: {
+  page: number;
+  status?: ScanPageStatus;
   onSelectPage: (page: number) => void;
 }) {
   const { t } = usePdfitI18n();
+  const label = status ? t(scanKeys.pageStatus, { page, status: t(pageStatusKeys[status]) }) : t(scanKeys.goToPage, { page });
+  return <li>
+    <ButtonBase aria-label={label} title={label} onClick={() => onSelectPage(page)} sx={{
+      ...statusStyle(status), width: '100%', borderRadius: 0.5, py: '1px',
+      font: 'inherit', fontVariantNumeric: 'inherit',
+      '&:hover, &.Mui-focusVisible': { borderColor: 'primary.main' },
+    }}>{page}</ButtonBase>
+  </li>;
+});
+
+const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, onSelectPage }: {
+  pageCount: number;
+  pages: SavedScanPages | null;
+  job: ScanPageJob | null;
+  title: string;
+  onSelectPage: (page: number) => void;
+}) {
   const pageStatus = scanPageStatuses(pages, job);
 
   return <Box component="ul" role="list" aria-labelledby={title} sx={{
@@ -47,15 +62,7 @@ const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, 
   }}>
     {Array.from({ length: pageCount }, (_, index) => {
       const page = index + 1;
-      const status = pageStatus(page);
-      const label = status ? t(scanKeys.pageStatus, { page, status: t(pageStatusKeys[status]) }) : t(scanKeys.goToPage, { page });
-      return <li key={page}>
-        <ButtonBase aria-label={label} title={label} onClick={() => onSelectPage(page)} sx={{
-          ...statusStyle(status), width: '100%', borderRadius: 0.5, py: '1px',
-          font: 'inherit', fontVariantNumeric: 'inherit',
-          '&:hover, &.Mui-focusVisible': { borderColor: 'primary.main' },
-        }}>{page}</ButtonBase>
-      </li>;
+      return <ScanPageCell key={page} page={page} status={pageStatus(page)} onSelectPage={onSelectPage} />;
     })}
   </Box>;
 });
@@ -63,7 +70,7 @@ const ScanPageGrid = memo(function ScanPageGrid({ pageCount, pages, job, title, 
 function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesNotice, notice, failure, onRefresh, onClose, onSelectPage }: {
   pageCount: number;
   pages: SavedScanPages | null;
-  job: OcrScanJob | null;
+  job: ScanPageJob | null;
   jobFailed: boolean;
   pagesFailed: boolean;
   pagesNotice: string | null;
@@ -167,8 +174,9 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
 }) {
   const { t, language } = usePdfitI18n();
   const model = getOcrScanModel(folder, filename, revision);
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const snapshot = dialogOpen ? model.getVersion : model.getControlsVersion;
+  useSyncExternalStore(model.subscribe, snapshot, snapshot);
   const [activeDialogOpen, setActiveDialogOpen] = useState(false);
   useEffect(() => dialogOpen ? model.watchPages() : undefined, [dialogOpen, model]);
   const activeDialogId = useId();
@@ -246,7 +254,7 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
       <Button type="submit" size="small" color="inherit" sx={{ minWidth: 0, px: 0.5, textTransform: 'none' }} disabled={!validPage}>{t(scanKeys.start)}</Button>
     </Box>}
     {dialogOpen && <ScanPagesDialog pageCount={pageCount} pages={pages} pagesFailed={pagesFailed} pagesNotice={pagesNotice}
-      onRefresh={model.refreshStatus} job={active ? currentJob : null} jobFailed={error}
+      onRefresh={model.refreshStatus} job={model.getPageStatus().job} jobFailed={error}
       notice={notice ?? (active ? progressLabel : null)} failure={currentJob?.failure} onClose={() => setDialogOpen(false)}
       onSelectPage={selectScanPage} />}
     {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={currentJob?.modelPages}

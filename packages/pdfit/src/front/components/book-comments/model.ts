@@ -32,6 +32,7 @@ async function encodeImage({ id, name, file }: DraftImage) {
 class BookCommentsModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
+  private boardVersion = 0;
   private book: CommentBook | null = null;
   private changeOrigin: string | undefined;
   private unsubscribeChanges: (() => void) | undefined;
@@ -62,7 +63,10 @@ class BookCommentsModel {
   };
   getVersion = () => this.version;
 
-  private emit() {
+  getBoardVersion = () => this.boardVersion;
+
+  private emit(draftOnly = false) {
+    if (!draftOnly) this.boardVersion += 1;
     this.version += 1;
     this.listeners.forEach((listener) => listener());
   }
@@ -190,20 +194,20 @@ class BookCommentsModel {
       }
       this.draftImages.push({ id: createBrowserUuid(), name, file });
     }
-    this.emit();
+    this.emit(true);
   }
 
   removeImage(id: string) {
     if (this.saving) return;
     this.draftImages = this.draftImages.filter((image) => image.id !== id);
     this.imageError = false;
-    this.emit();
+    this.emit(true);
   }
 
   clearReferencePagesError = () => {
     if (!this.referencePagesError) return;
     this.referencePagesError = false;
-    this.emit();
+    this.emit(true);
   };
 
   async save(body?: string, pageInput = '') {
@@ -217,7 +221,7 @@ class BookCommentsModel {
     const referencePages = mode === 'delete' ? undefined : parseReferencePageInput(pageInput);
     this.referencePagesError = referencePages === null;
     if (this.referencePagesError) {
-      this.emit();
+      this.emit(true);
       return;
     }
     this.saving = true;

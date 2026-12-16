@@ -1,4 +1,7 @@
-import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { currentDraft, type NumberDraft } from './numberInput.js';
+import type { ViewerPanel } from '../../model/viewerPanel.js';
+import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
+import { memo, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Box, ButtonBase, IconButton, Popover, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, type IconButtonProps } from '@mui/material';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
@@ -63,7 +66,8 @@ type Props = {
   pageOcrAction?: ReactNode;
   scanBook?: OcrScanBook;
   botModel?: BookBotModel;
-  outlineOpen: boolean;
+  outlineOpen?: boolean;
+  outlinePanel?: ViewerPanel;
   outlineDisabled: boolean;
   outlineId: string;
   pageInput: string;
@@ -78,13 +82,13 @@ type Props = {
   onFitHeight: () => void;
   onZoomOut: () => void;
   onZoomIn: () => void;
-  onZoomInputChange: (value: string) => void;
-  onSubmitZoom: () => void;
+  onZoomInputChange?: (value: string) => void;
+  onSubmitZoom: (value: string) => void;
   onColorAdjustmentsChange: (adjustments: PdfGpuColorAdjustments) => void;
   onOpenOutline: () => void;
   onPrevious: () => void;
   onNext: () => void;
-  onPageInputChange: (value: string) => void;
+  onPageInputChange?: (value: string) => void;
   onSubmitPage: (value: string, explicit?: boolean) => void;
   onNavigateToPage: (page: number) => void;
 };
@@ -251,13 +255,55 @@ function BookSearchControl({ search, pageCount, navigate, openOutline, botModel 
   </>;
 }
 
-export function ViewerToolbar(props: Props) {
+// The older reader controls its input values. The GPU reader only provides
+// committed values, keeping keystrokes and unsubmitted edits local to each field.
+function useInputDraft(value: string, controlled?: (text: string) => void) {
+  const [draft, setDraft] = useState<NumberDraft | null>(null);
+  const active = currentDraft(value, draft);
+  if (active !== draft) setDraft(active);
+  return {
+    value: active?.text ?? value,
+    editing: !!controlled || active !== null,
+    change: controlled ?? ((text: string) => setDraft({ base: value, text })),
+    clear: () => setDraft(null),
+  };
+}
+
+function ZoomField({ zoomInput, onZoomInputChange, onSubmitZoom }: Pick<Props,
+  'zoomInput' | 'onZoomInputChange' | 'onSubmitZoom'>) {
   const { t } = usePdfitI18n();
-  const indexBook = useContext(ViewerIndexBookContext);
-  const search = useContext(ViewerBookSearchContext);
-  const indexKey = indexBook && JSON.stringify([indexBook.folder, indexBook.filename, indexBook.driveFileId, indexBook.pageRevision]);
-  const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
-  return <ViewerToolbarFrame>
+  const field = useInputDraft(zoomInput, onZoomInputChange);
+  return <TextField
+    size="small" value={field.value}
+    onChange={event => field.change(event.target.value.replace(/[^0-9.]/g, ''))}
+    onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.target.blur(); }}
+    onBlur={event => { if (field.editing) onSubmitZoom(event.target.value); field.clear(); }}
+    inputProps={{ inputMode: 'decimal', style: { textAlign: 'center', width: 34, padding: '2px', fontSize: '0.8rem' }, 'aria-label': t('zoomPercentage') }}
+  />;
+}
+
+function PageField({ pageInput, pageInputDisabled, onPageInputChange, onSubmitPage }: Pick<Props,
+  'pageInput' | 'pageInputDisabled' | 'onPageInputChange' | 'onSubmitPage'>) {
+  const { t } = usePdfitI18n();
+  const field = useInputDraft(pageInput, onPageInputChange);
+  return <TextField size="small" value={field.value} disabled={pageInputDisabled}
+    onChange={event => field.change(event.target.value)}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return;
+      onSubmitPage(event.target.value, true);
+      field.clear();
+    }}
+    onBlur={event => { if (field.editing) onSubmitPage(event.target.value); field.clear(); }}
+    inputProps={{ style: { textAlign: 'center', width: 40, padding: '2px 4px', fontSize: '0.8rem' }, 'aria-label': t('pageNumber') }}
+    sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1 } }}
+  />;
+}
+
+const LayoutControls = memo(function LayoutControls(props: Pick<Props,
+  'pageLayout' | 'onPageLayoutChange' | 'coverAloneSelected' | 'onToggleSpreadCover' | 'continuousScroll' |
+  'onToggleContinuousScroll' | 'onFitWidth' | 'onFitHeight'>) {
+  const { t } = usePdfitI18n();
+  return <>
     <Box sx={groupStyle}>
       <ToggleButtonGroup size="small" value={props.pageLayout} exclusive onChange={(_, next: PageLayout | null) => { if (next) props.onPageLayoutChange(next); }}>
         <Tooltip title={t('singlePage')} describeChild arrow>
@@ -278,28 +324,101 @@ export function ViewerToolbar(props: Props) {
       <ToolbarButton icon={<FitScreenIcon />} caption={labels.fitWidth} label={t('fitWidth')} onClick={props.onFitWidth} />
       <ToolbarButton icon={<HeightIcon />} caption={labels.fitHeight} label={t('fitHeight')} onClick={props.onFitHeight} />
     </Box>
+  </>;
+});
+
+const ZoomControls = memo(function ZoomControls(props: Pick<Props,
+  'onZoomOut' | 'zoomOutDisabled' | 'zoomInput' | 'onZoomInputChange' | 'onSubmitZoom' | 'onZoomIn' |
+  'zoomInDisabled'>) {
+  const { t } = usePdfitI18n();
+  return <>
     <Box sx={dividedGroupStyle}>
       <ToolbarButton icon={<ZoomOutIcon />} caption={labels.zoomOut} label={t('zoomOut')} onClick={props.onZoomOut} disabled={props.zoomOutDisabled} />
       <Box sx={groupStyle}>
-        <TextField
-          size="small"
-          value={props.zoomInput}
-          onChange={(event) => props.onZoomInputChange(event.target.value.replace(/[^0-9.]/g, ''))}
-          onKeyDown={(event) => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.target.blur(); }}
-          onBlur={props.onSubmitZoom}
-          inputProps={{ inputMode: 'decimal', style: { textAlign: 'center', width: 34, padding: '2px', fontSize: '0.8rem' }, 'aria-label': t('zoomPercentage') }}
-        />
+        <ZoomField zoomInput={props.zoomInput} onZoomInputChange={props.onZoomInputChange} onSubmitZoom={props.onSubmitZoom} />
         <Typography variant="caption" color="text.secondary">%</Typography>
       </Box>
       <ToolbarButton icon={<ZoomInIcon />} caption={labels.zoomIn} label={t('zoomIn')} onClick={props.onZoomIn} disabled={props.zoomInDisabled} />
     </Box>
+  </>;
+});
+
+const ImageControls = memo(function ImageControls(props: Pick<Props,
+  'colorAdjustments' | 'onColorAdjustmentsChange' | 'showBackgroundControl' | 'deskew' | 'pageCount'>) {
+  const { t } = usePdfitI18n();
+  return <>
+    <ImageAdjustmentControl colors={props.colorAdjustments} onChange={props.onColorAdjustmentsChange} />
+    {props.showBackgroundControl && <ViewerBackgroundControl />}
+    {props.deskew && <ToolbarButton icon={<StraightenIcon />} caption={labels.deskew} label={t(deskewKeys.toggle)}
+      aria-pressed={props.deskew.enabled} disabled={props.pageCount === 0 || props.deskew.disabled}
+      color={props.deskew.enabled ? 'primary' : 'default'} onClick={props.deskew.onToggle}
+      sx={{ ...buttonStyle, '&[aria-pressed="true"]': { bgcolor: 'action.selected' } }} />}
+  </>;
+});
+
+const BookControls = memo(function BookControls(props: Pick<Props,
+  'pageCount' | 'scanBook' | 'outlineId' | 'onOpenOutline' | 'outlineDisabled' | 'botModel' | 'onNavigateToPage' |
+  'outlinePanel' | 'outlineOpen' | 'onSubmitPage'>) {
+  const { t } = usePdfitI18n();
+  const indexBook = useContext(ViewerIndexBookContext);
+  const search = useContext(ViewerBookSearchContext);
+  const indexKey = indexBook && JSON.stringify([indexBook.folder, indexBook.filename, indexBook.driveFileId, indexBook.pageRevision]);
+  const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
+  const outlineButton = (open: boolean) => (
+      <ToolbarButton icon={<TocIcon />} caption={labels.contents} label={t('tableOfContents')}
+        id={`${props.outlineId}-trigger`} data-testid="viewer-outline-open" aria-haspopup="dialog"
+        aria-expanded={open} aria-controls={open ? props.outlineId : undefined}
+        onClick={props.onOpenOutline} disabled={props.outlineDisabled} color={open ? 'primary' : 'default'} />
+  );
+  return <>
+    {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount} botModel={props.botModel}
+      navigate={props.onNavigateToPage} openOutline={props.onOpenOutline} />}
+    {props.outlinePanel
+      ? <ViewerPanelSlot panel={props.outlinePanel}>{outlineButton}</ViewerPanelSlot>
+      : outlineButton(!!props.outlineOpen)}
+    {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)} botModel={props.botModel}
+      pageCount={props.pageCount} onSubmitPage={props.onSubmitPage} />}
+  </>;
+});
+
+const PageStepButton = memo(function PageStepButton({ direction, disabled, onClick }: {
+  direction: 'previous' | 'next'; disabled: boolean; onClick: () => void;
+}) {
+  const { t } = usePdfitI18n();
+  const back = direction === 'previous';
+  const label = back ? t('previousPage') : t('nextPage');
+  return <ToolbarButton icon={back ? <NavigateBeforeIcon /> : <NavigateNextIcon />}
+    caption={back ? labels.previous : labels.next} label={label} tooltip={label + (back ? ' (←/PageUp)' : ' (→/PageDown)')}
+    onClick={onClick} disabled={disabled} />;
+});
+
+const PageNavigation = memo(function PageNavigation(props: Pick<Props,
+  'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onPageInputChange' | 'onSubmitPage' |
+  'pageCount' | 'onNext' | 'nextDisabled'>) {
+  return <>
+    <PageStepButton direction="previous" onClick={props.onPrevious} disabled={props.previousDisabled} />
+    <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>
+      <PageField pageInput={props.pageInput} pageInputDisabled={props.pageInputDisabled}
+        onPageInputChange={props.onPageInputChange} onSubmitPage={props.onSubmitPage} />
+      <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>/ {props.pageCount}</Typography>
+    </Box>
+    <PageStepButton direction="next" onClick={props.onNext} disabled={props.nextDisabled} />
+  </>;
+});
+
+export function ViewerToolbar(props: Props) {
+  const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
+  return <ViewerToolbarFrame>
+    <LayoutControls pageLayout={props.pageLayout} onPageLayoutChange={props.onPageLayoutChange}
+      coverAloneSelected={props.coverAloneSelected} onToggleSpreadCover={props.onToggleSpreadCover}
+      continuousScroll={props.continuousScroll} onToggleContinuousScroll={props.onToggleContinuousScroll}
+      onFitWidth={props.onFitWidth} onFitHeight={props.onFitHeight} />
+    <ZoomControls onZoomOut={props.onZoomOut} zoomOutDisabled={props.zoomOutDisabled} zoomInput={props.zoomInput}
+      onZoomInputChange={props.onZoomInputChange} onSubmitZoom={props.onSubmitZoom} onZoomIn={props.onZoomIn}
+      zoomInDisabled={props.zoomInDisabled} />
     <Box sx={{ ...dividedGroupStyle, maxWidth: '100%', flexWrap: 'wrap' }}>
-      <ImageAdjustmentControl colors={props.colorAdjustments} onChange={props.onColorAdjustmentsChange} />
-      {props.showBackgroundControl && <ViewerBackgroundControl />}
-      {props.deskew && <ToolbarButton icon={<StraightenIcon />} caption={labels.deskew} label={t(deskewKeys.toggle)}
-        aria-pressed={props.deskew.enabled} disabled={props.pageCount === 0 || props.deskew.disabled}
-        color={props.deskew.enabled ? 'primary' : 'default'} onClick={props.deskew.onToggle}
-        sx={{ ...buttonStyle, '&[aria-pressed="true"]': { bgcolor: 'action.selected' } }} />}
+      <ImageControls colorAdjustments={props.colorAdjustments} onColorAdjustmentsChange={props.onColorAdjustmentsChange}
+        showBackgroundControl={props.showBackgroundControl} deskew={props.deskew} pageCount={props.pageCount} />
       {props.documentActions}
     </Box>
     {(props.pageOcrAction || scanBook) && <Box sx={{ ...dividedGroupStyle, borderColor: 'action.disabled' }}>
@@ -308,30 +427,15 @@ export function ViewerToolbar(props: Props) {
         {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} />}
     </Box>}
     <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
-      {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount} botModel={props.botModel}
-        navigate={props.onNavigateToPage} openOutline={props.onOpenOutline} />}
-      <ToolbarButton icon={<TocIcon />} caption={labels.contents} label={t('tableOfContents')}
-        id={`${props.outlineId}-trigger`} data-testid="viewer-outline-open" aria-haspopup="dialog"
-        aria-expanded={props.outlineOpen} aria-controls={props.outlineOpen ? props.outlineId : undefined}
-        onClick={props.onOpenOutline} disabled={props.outlineDisabled} color={props.outlineOpen ? 'primary' : 'default'} />
-      {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)} botModel={props.botModel}
-        pageCount={props.pageCount} onSubmitPage={props.onSubmitPage} />}
+      <BookControls pageCount={props.pageCount} scanBook={props.scanBook} outlineId={props.outlineId}
+        onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} botModel={props.botModel}
+        onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen}
+        onSubmitPage={props.onSubmitPage} />
       {props.gestureControl}
-      <ToolbarButton icon={<NavigateBeforeIcon />} caption={labels.previous} label={t('previousPage')} tooltip={`${t('previousPage')} (←/PageUp)`} onClick={props.onPrevious} disabled={props.previousDisabled} />
-      <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>
-        <TextField
-          size="small"
-          value={props.pageInput}
-          disabled={props.pageInputDisabled}
-          onChange={(event) => props.onPageInputChange(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) props.onSubmitPage(event.target.value, true); }}
-          onBlur={(event) => props.onSubmitPage(event.target.value)}
-          inputProps={{ style: { textAlign: 'center', width: 40, padding: '2px 4px', fontSize: '0.8rem' }, 'aria-label': t('pageNumber') }}
-          sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1 } }}
-        />
-        <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>/ {props.pageCount}</Typography>
-      </Box>
-      <ToolbarButton icon={<NavigateNextIcon />} caption={labels.next} label={t('nextPage')} tooltip={`${t('nextPage')} (→/PageDown)`} onClick={props.onNext} disabled={props.nextDisabled} />
+      <PageNavigation onPrevious={props.onPrevious} previousDisabled={props.previousDisabled} pageInput={props.pageInput}
+        pageInputDisabled={props.pageInputDisabled} onPageInputChange={props.onPageInputChange}
+        onSubmitPage={props.onSubmitPage} pageCount={props.pageCount} onNext={props.onNext}
+        nextDisabled={props.nextDisabled} />
     </Box>
   </ViewerToolbarFrame>;
 }

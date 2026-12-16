@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, MenuItem, Stack, TextField } from '@mui/material';
 import { usePdfitI18n } from '@pdfit/pdfit/client/service';
-import { AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, isAiModelTimeoutMinutes, MAX_AI_MODEL_CONCURRENCY } from '@pdfit/pdfit/common/protocol/ai-model';
+import { type DefaultAiModelRole, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, isAiModelTimeoutMinutes, MAX_AI_MODEL_CONCURRENCY } from '@pdfit/pdfit/common/protocol/ai-model';
 import { type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 import type { AiServer } from '../../api/settings';
 import { DefaultModelsModel } from './aiModelSettingsModel';
@@ -9,10 +9,34 @@ import { defaultModelLabels, settingsKeys as keys } from './resource';
 
 const choiceValue = (choice: ModelChoice | null) => choice ? `${choice.serverId}:${choice.modelId}` : '';
 
+function RoleLimits({ model, role, disabled }: { model: DefaultModelsModel; role: DefaultAiModelRole; disabled: boolean }) {
+  const { t } = usePdfitI18n();
+  const label = t(defaultModelLabels[role]);
+  const settings = model.defaults;
+  const concurrency = useSyncExternalStore(model.subscribe, () => model.limitValue(role, 'concurrency'));
+  const timeout = useSyncExternalStore(model.subscribe, () => model.limitValue(role, 'timeoutMinutes'));
+  const validConcurrency = isAiModelConcurrency(Number(concurrency));
+  const validTimeout = isAiModelTimeoutMinutes(Number(timeout));
+  const changed = Number(concurrency) !== settings?.concurrency[role] || Number(timeout) !== settings?.timeoutMinutes[role];
+  return <>
+    <TextField fullWidth size="small" type="number" label={t(keys.modelConcurrency)} value={concurrency}
+      inputProps={{ min: 1, max: MAX_AI_MODEL_CONCURRENCY, step: 1, 'aria-label': `${label} · ${t(keys.modelConcurrency)}` }}
+      disabled={disabled} error={Boolean(settings && !validConcurrency)} onChange={(event) => model.editLimit(role, 'concurrency', event.target.value)} />
+    <TextField fullWidth size="small" type="number" label={t(keys.requestTimeoutMinutes)} value={timeout}
+      inputProps={{ min: 1, max: AI_MODEL_MAX_TIMEOUT_MINUTES, step: 1, 'aria-label': `${label} · ${t(keys.requestTimeoutMinutes)}` }}
+      disabled={disabled} error={Boolean(settings && !validTimeout)} onChange={(event) => model.editLimit(role, 'timeoutMinutes', event.target.value)} />
+    <Button type="submit" disabled={disabled || !validConcurrency || !validTimeout || !changed}>
+      {t(keys.save)}
+    </Button>
+  </>;
+}
+
 export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
   const { t } = usePdfitI18n();
   const [model] = useState(() => new DefaultModelsModel());
-  useSyncExternalStore(model.subscribe, model.getVersion);
+  const settings = useSyncExternalStore(model.subscribe, () => model.defaults);
+  const pending = useSyncExternalStore(model.subscribe, () => model.pending);
+  const error = useSyncExternalStore(model.subscribe, () => model.error);
   useEffect(() => { void model.load(); }, [model]);
   return <Stack spacing={1.5} sx={{ mb: 2 }}>
     <Box sx={{ overflowX: 'auto', pt: 1, pb: 0.5 }}>
@@ -27,17 +51,11 @@ export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
               return [{ name: `${server.name} · ${candidate.name}${voice}`, serverId: server.id, modelId: candidate.id }];
             });
           });
-          const settings = model.defaults;
           const selected = choiceValue(settings?.[role] ?? null);
           const legacy = role === 'llm' && settings && !settings.llmExplicit;
           const value = legacy ? 'legacy' : options.some((option) => choiceValue(option) === selected) ? selected : '';
           const label = t(defaultModelLabels[role]);
-          const concurrency = model.limitValue(role, 'concurrency');
-          const timeout = model.limitValue(role, 'timeoutMinutes');
-          const validConcurrency = isAiModelConcurrency(Number(concurrency));
-          const validTimeout = isAiModelTimeoutMinutes(Number(timeout));
-          const changed = Number(concurrency) !== settings?.concurrency[role] || Number(timeout) !== settings?.timeoutMinutes[role];
-          const disabled = model.pending || !settings;
+          const disabled = pending || !settings;
           return <Box key={role} component="form" sx={{ display: 'grid', gridTemplateColumns: 'minmax(185px, 1fr) minmax(125px, 18%) minmax(125px, 18%) auto', gap: 1.5 }} onSubmit={(event) => {
               event.preventDefault();
               void model.saveLimits(role);
@@ -51,19 +69,11 @@ export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
               <MenuItem value="">{t(keys.noDefaultModel)}</MenuItem>
                 {options.map((option) => <MenuItem key={choiceValue(option)} value={choiceValue(option)}>{option.name}</MenuItem>)}
               </TextField>
-              <TextField fullWidth size="small" type="number" label={t(keys.modelConcurrency)} value={concurrency}
-                inputProps={{ min: 1, max: MAX_AI_MODEL_CONCURRENCY, step: 1, 'aria-label': `${label} · ${t(keys.modelConcurrency)}` }}
-                disabled={disabled} error={Boolean(settings && !validConcurrency)} onChange={(event) => model.editLimit(role, 'concurrency', event.target.value)} />
-              <TextField fullWidth size="small" type="number" label={t(keys.requestTimeoutMinutes)} value={timeout}
-                inputProps={{ min: 1, max: AI_MODEL_MAX_TIMEOUT_MINUTES, step: 1, 'aria-label': `${label} · ${t(keys.requestTimeoutMinutes)}` }}
-                disabled={disabled} error={Boolean(settings && !validTimeout)} onChange={(event) => model.editLimit(role, 'timeoutMinutes', event.target.value)} />
-              <Button type="submit" disabled={disabled || !validConcurrency || !validTimeout || !changed}>
-                {t(keys.save)}
-              </Button>
+              <RoleLimits model={model} role={role} disabled={disabled} />
           </Box>;
         })}
       </Stack>
     </Box>
-    {model.error && <Alert severity="error">{t(keys.modelError)}</Alert>}
+    {error && <Alert severity="error">{t(keys.modelError)}</Alert>}
   </Stack>;
 }

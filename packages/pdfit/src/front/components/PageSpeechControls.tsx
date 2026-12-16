@@ -1,4 +1,4 @@
-import React, { useSyncExternalStore } from 'react';
+import React, { memo, useSyncExternalStore } from 'react';
 import { Alert, IconButton, Typography } from '@mui/material';
 import VolumeUpOutlinedIcon from '@mui/icons-material/VolumeUpOutlined';
 import PauseOutlinedIcon from '@mui/icons-material/PauseOutlined';
@@ -22,7 +22,7 @@ export const pageSpeechErrors = {
   speech_failed: RSC.VIEWER_OCR_SPEECH_FAILED_ALERT,
 } satisfies Record<PageSpeechError, RSC>;
 
-export function PageSpeechButton({ following = false, onPage }: { following?: boolean; onPage: (page: number) => void }) {
+export const PageSpeechButton = memo(function PageSpeechButton({ following = false, onPage }: { following?: boolean; onPage: (page: number) => void }) {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
   const locked = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getLocked, pageSpeechScriptModel.getLocked);
@@ -44,14 +44,15 @@ export function PageSpeechButton({ following = false, onPage }: { following?: bo
     onClick={status === 'preparing' ? pageOcrModel.stopSpeech : status === 'playing' ? pageSpeechModel.pause : () => pageOcrModel.readAloud(onPage)}>
     {icon}
   </IconButton>;
-}
+});
 
-export function PageSpeechFeedback() {
+export const PageSpeechFeedback = memo(function PageSpeechFeedback() {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
-  useSyncExternalStore(pageSpeechModel.subscribeLines, pageSpeechModel.getLineVersion, pageSpeechModel.getLineVersion);
+  const readProgress = () => pageSpeechModel.state.status === 'preparing' ? pageSpeechModel.getLineVersion() : 0;
+  useSyncExternalStore(pageSpeechModel.subscribeLines, readProgress, readProgress);
   const state = pageSpeechModel.state;
-  const progress = pageSpeechModel.audioProgress;
+  const progress = state.status === 'preparing' ? pageSpeechModel.audioProgress : undefined;
   return <>
     {state.status === 'preparing' ? <Typography variant="caption" color="text.secondary" role="status" sx={{ px: 2, py: .5 }}>
       {t(RSC.VIEWER_OCR_SPEECH_PREPARING_STATUS)}
@@ -61,4 +62,4 @@ export function PageSpeechFeedback() {
       {t(pageSpeechErrors[state.error])}
     </Alert> : null}
   </>;
-}
+});

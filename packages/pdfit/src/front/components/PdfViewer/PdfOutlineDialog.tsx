@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactElement, memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Alert, AlertTitle, Box, Button, IconButton, LinearProgress,
   List, ListItem, ListItemButton, ListItemText, Paper, TextField, Tooltip, Typography,
@@ -48,6 +48,44 @@ type Props = {
   onClose: () => void;
 };
 
+// Preserve the mounted list and scroll position without rebuilding hidden rows.
+// Always use the latest page, callbacks and outline when the dialog reopens.
+const OutlineRows = memo(function OutlineRows({ open, children }: { open: boolean; children: () => ReactElement }) {
+  return open ? children() : null;
+}, (_, next) => !next.open);
+
+const OutlineComicButton = memo(function OutlineComicButton({ comic, book, comicQuery, section, disabled }: {
+  comic: ReturnType<typeof getStudyComicModel>;
+  book: Props['comicBook'];
+  comicQuery: string;
+  section: ComicSection;
+  disabled: boolean;
+}) {
+  const { t, language } = usePdfitI18n();
+  const snapshot = () => [comic.outline.state(comicQuery, section.key),
+    ...comic.outline.creationBlockers(comicQuery, section.key)].join('|');
+  useSyncExternalStore(comic.outline.subscribe, snapshot, snapshot);
+  const state = comic.outline.state(comicQuery, section.key);
+  const labelKey = state === 'published' ? comicKeys.publishedSection
+    : state === 'unpublished' ? comicKeys.unpublishedSection : comicKeys.openSection;
+  const label = t(labelKey, { title: section.title });
+  const blockers = comic.outline.creationBlockers(comicQuery, section.key);
+  if (blockers.length) return <Tooltip describeChild title={<Box sx={{ display: 'grid', gap: 0.5 }}>
+    {blockers.map(reason => <span key={reason}>{t(comicKeys[reason])}</span>)}
+  </Box>}>
+    <IconButton type="button" size="small" aria-label={label} aria-disabled
+      data-comic-status={state} disableRipple sx={{ color: 'text.disabled', cursor: 'not-allowed' }}>
+      <BlockOutlinedIcon sx={{ fontSize: 18 }} />
+    </IconButton>
+  </Tooltip>;
+  const Icon = state === 'published' ? AutoStoriesIcon : AutoStoriesOutlinedIcon;
+  return <IconButton type="button" size="small" aria-label={label} title={label}
+    color={state === 'published' ? 'success' : 'default'} disabled={disabled}
+    data-comic-status={state} onClick={() => { if (book) comic.show(book, section, language); }}>
+    <Icon sx={{ fontSize: 18 }} />
+  </IconButton>;
+});
+
 const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, readOutline, storage, comicBook, pageCount, currentPage, onSelectPage, onClose }: Props) {
   const { t, language } = usePdfitI18n();
   const editorId = useId();
@@ -64,7 +102,6 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { visibleOutline: result, canSave, draft, error, mode, pending, retained, stages } = model;
   const comic = getStudyComicModel(model);
-  useSyncExternalStore(comic.outline.subscribe, comic.outline.getVersion, comic.outline.getVersion);
   const comicSections = useMemo(() => {
     const sections = new Map<string, ComicSection>();
     if (!comicBook || (mode !== 'view' && mode !== 'edit') || result?.status !== 'ok' || !(result.source === 'stored' || result.saved)) return sections;
@@ -82,7 +119,6 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     if (!open || !hasComicSections || comicFolder === undefined || comicFilename === undefined) return;
     return comic.outline.watch({ folder: comicFolder, filename: comicFilename });
   }, [open, hasComicSections, comic, comicFolder, comicFilename]);
-  const showComic = (section: ComicSection) => { if (comicBook) comic.show(comicBook, section, language); };
   const chapterStarts = useMemo(() => {
     if (!open || result?.status !== 'ok' || (mode !== 'view' && mode !== 'review')) return [];
     return result.entries.filter((entry): entry is BookOutlineEntry & { page: number } => entry.page !== null)
@@ -120,7 +156,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
 
   const close = () => {
     if (changing) return;
-    model.cancel();
+    if (mode !== 'view' || error) model.cancel();
     if (document.activeElement === document.body || popupRef.current?.contains(document.activeElement)) {
       document.getElementById(`${id}-trigger`)?.focus({ preventScroll: true });
     }
@@ -141,27 +177,8 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const currentKey = chapterStarts[firstAfterPage - 1]?.key ?? null;
   const currentSection = currentKey ? comicSections.get(currentKey) : undefined;
   const comicLabel = t(comicKeys.open);
-  const comicButton = (section: ComicSection, disabled: boolean) => {
-    const state = comic.outline.state(comicQuery, section.key);
-    const labelKey = state === 'published' ? comicKeys.publishedSection
-      : state === 'unpublished' ? comicKeys.unpublishedSection : comicKeys.openSection;
-    const label = t(labelKey, { title: section.title });
-    const blockers = comic.outline.creationBlockers(comicQuery, section.key);
-    if (blockers.length) return <Tooltip describeChild title={<Box sx={{ display: 'grid', gap: 0.5 }}>
-      {blockers.map(reason => <span key={reason}>{t(comicKeys[reason])}</span>)}
-    </Box>}>
-      <IconButton type="button" size="small" aria-label={label} aria-disabled
-        data-comic-status={state} disableRipple sx={{ color: 'text.disabled', cursor: 'not-allowed' }}>
-        <BlockOutlinedIcon sx={{ fontSize: 18 }} />
-      </IconButton>
-    </Tooltip>;
-    const Icon = state === 'published' ? AutoStoriesIcon : AutoStoriesOutlinedIcon;
-    return <IconButton type="button" size="small" aria-label={label} title={label}
-      color={state === 'published' ? 'success' : 'default'} disabled={disabled}
-      data-comic-status={state} onClick={() => showComic(section)}>
-      <Icon sx={{ fontSize: 18 }} />
-    </IconButton>;
-  };
+  const comicButton = (section: ComicSection, disabled: boolean) =>
+    <OutlineComicButton comic={comic} book={comicBook} comicQuery={comicQuery} section={section} disabled={disabled} />;
   const manualComicButton = (section: ComicSection, disabled: boolean) => {
     const label = t(comicKeys.manual, { title: section.title });
     return <IconButton type="button" size="small" aria-label={label} title={label} disabled={disabled}
@@ -286,7 +303,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
             </Box>
           </Box>
         )}
-        <List dense aria-label={t('tableOfContents')} data-testid="pdf-outline-list" data-source={result.source ?? ''} sx={{ py: 0.5 }}>
+        <OutlineRows open={open}>{() => <List dense aria-label={t('tableOfContents')} data-testid="pdf-outline-list" data-source={result.source ?? ''} sx={{ py: 0.5 }}>
           {result.entries.map((entry) => {
             const current = entry.key === currentKey;
             const { page } = entry;
@@ -325,7 +342,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
               {section && <>{manualComicButton(section, busy)}{comicButton(section, busy)}</>}
             </ListItem>;
           })}
-        </List></>
+        </List>}</OutlineRows></>
       )}
       </Box>
       {logVisible && <PdfOutlineProgress id={logId} stages={stages.values()} linked={chapterStarts.length}

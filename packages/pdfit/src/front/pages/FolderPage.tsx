@@ -4,7 +4,8 @@ import { libraryFolderLabel, normalizeNewFolderName } from '../../common/protoco
 import FolderDestinationPicker from '../components/FolderDestinationPicker';
 import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Box, Typography, IconButton, Button, CircularProgress, Alert, LinearProgress, Dialog, DialogTitle, DialogContent, DialogActions, TextField, useTheme, InputAdornment } from '@mui/material';
+import { Box, Typography, IconButton, Button, CircularProgress, Alert, Dialog, DialogTitle, DialogContent, DialogActions, useTheme } from '@mui/material';
+import { useEventCallback } from '@mui/material/utils';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
@@ -14,15 +15,12 @@ import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutl
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
-import ClearIcon from '@mui/icons-material/Clear';
-import SearchIcon from '@mui/icons-material/Search';
-import FindInPageOutlinedIcon from '@mui/icons-material/FindInPageOutlined';
+import { FolderRows, FolderListHeader, FolderSearch, FolderUploadProgress } from '../components/FolderControls.js';
+import { folderResults, LibraryControl, UploadProgress } from '../model/libraryControls.js';
 import { foldersApi, FolderInfo, type PdfInfo } from '../api/folders';
 import { prepareDroppedPdfFile } from '../upload/resumableUpload';
 import { tagsApi } from '../api/tags';
 import LibraryBookItem from '../components/LibraryBookItem.js';
-import LibraryBookCollection, { libraryRowKeys } from '../components/LibraryBookCollection.js';
-import PdfListHeader from '../components/PdfListHeader';
 import LibraryFixedControls from '../components/LibraryFixedControls';
 import { LibraryFolderTitle, LibrarySubfolders, LibraryViewToggle } from '../components/LibraryFolderControls.js';
 import BookMetadataDialog, { type BookMetadataTarget } from '../components/BookMetadataDialog';
@@ -36,15 +34,10 @@ import { isPendingUploadDriveFileId } from '../viewer/openViewer';
 import { usePdfitFrontConfig } from '../context';
 import { publishTagSummaryOptimistic } from '../model/tagSummaryEvents';
 import TagNoticeSnackbar, { type TagNotice } from '../components/TagNoticeSnackbar';
-import ManualTagInput from '../components/ManualTagInput.js';
-import TagColorPicker, { lastTagInputColor, rememberTagInputColor } from '../components/TagColorPicker';
-import TagManagementDialog from '../components/TagManagementDialog.js';
-import TagChip from '../components/TagChip';
-import HashTagIcon from '../components/HashTagIcon';
+import BookTagDialog from '../components/BookTagDialog.js';
 import { useTagMutationLocks } from '../components/useTagMutationLocks';
 import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
 const folderBookIdentity = (file: PdfInfo) => fileIdentity(file.name, file.driveFileId);
-function normalizePdfSearch(value: string): string { return value.normalize('NFC').toLocaleLowerCase().replace(/\s+/g, ' ').trim(); }
 interface TagDialogState {
     file: string;
     driveFileId?: string;
@@ -77,8 +70,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     const { files, fileTags, isRootFolder, loading, error: loadError } = useFolderLibrary(folderName);
     // 업로드
     const [uploading, setUploading] = useState(false);
-    const [uploadProgress, setUploadProgress] = useState(0);
-    const [uploadPhase, setUploadPhase] = useState<'uploading' | 'indexing' | 'refreshing'>('uploading');
+    const progress = useMemo(() => new UploadProgress(), []);
     const [dragActive, setDragActive] = useState(false); // 이동 다이얼로그
     const [moveDialog, setMoveDialog] = useState<{
         file: string;
@@ -89,9 +81,8 @@ function FolderPage({ folderName: requestedFolderName }: {
     const [moving, setMoving] = useState(false); // 태그 다이얼로그
     const [tagDialog, setTagDialog] = useState<TagDialogState | null>(null);
     const [allTags, setAllTags] = useState<string[]>([]);
-    const [tagInput, setTagInput] = useState('');
-    const [tagInputColor, setTagInputColor] = useState(lastTagInputColor);
     const [tagLoading, setTagLoading] = useState(false);
+    const tagRequest = useRef(0);
     // 폴더 전체 태그를 비우는 동안 문서별 태그 편집을 잠근다.
     const [folderMutation, setFolderMutation] = useState<string | null>(null);
     // 책 하나에 대한 작업은 그 책만 잠근다.
@@ -114,24 +105,13 @@ function FolderPage({ folderName: requestedFolderName }: {
         kind: 'folder';
         name: string;
     } | null>(null);
-    const [pdfSearch, setPdfSearch] = useState('');
-    const [searchOpen, setSearchOpen] = useState(false);
+    const search = useMemo(() => new LibraryControl(''), [folderName]);
     const [libraryView, setLibraryView] = useState<'list' | 'covers'>(() => window.localStorage.getItem('pdfit.library.view') === 'covers' ? 'covers' : 'list');
     const [metadataTarget, setMetadataTarget] = useState<BookMetadataTarget | null>(null);
     const [coverVersions, setCoverVersions] = useState<Record<string, number>>({});
-    const normalizedPdfSearch = normalizePdfSearch(pdfSearch);
     const sortedFiles = useMemo(() => [...files].sort((left, right) => compareUnicode(left.name, right.name)), [files]);
-    const visibleFiles = useMemo(() => {
-        if (!normalizedPdfSearch) return sortedFiles;
-        const terms = normalizedPdfSearch.split(' ');
-        return sortedFiles.filter((file) => {
-            const tags = fileTags[folderBookIdentity(file)] ?? fileTags[file.name] ?? [];
-            const searchable = normalizePdfSearch(`${file.name} ${tags.join(' ')}`);
-            return terms.every((term) => searchable.includes(term));
-        });
-    }, [fileTags, normalizedPdfSearch, sortedFiles]);
-    const keys = useMemo(() => libraryRowKeys(visibleFiles, folderBookIdentity), [visibleFiles]);
-    useEffect(() => { setPdfSearch(''); setSearchOpen(false); setCreatingSubfolder(false); }, [folderName]);
+    const results = useMemo(() => folderResults(search, sortedFiles, fileTags), [search, sortedFiles, fileTags]);
+    useEffect(() => { setCreatingSubfolder(false); }, [folderName]);
     useEffect(() => {
         let active = true;
         let request = 0;
@@ -183,20 +163,20 @@ function FolderPage({ folderName: requestedFolderName }: {
             return;
         setError(null);
         setUploading(true);
-        setUploadProgress(0);
-        setUploadPhase('uploading');
+        progress.percent.set(0);
+        progress.phase.set('uploading');
         try {
-            await foldersApi.upload(folderName, selected, setUploadProgress, setUploadPhase);
-            setUploadProgress(100);
+            await foldersApi.upload(folderName, selected, progress.percent.set, progress.phase.set);
+            progress.percent.set(100);
         }
         catch (e) {
             setError(e instanceof Error ? e.message : ui("업로드 실패"));
         }
         finally {
             setUploading(false);
-            setUploadProgress(0);
+            progress.percent.set(0);
         }
-    }, [folderModel, folderName, uploading]);
+    }, [progress, folderName, uploading, ui]);
     const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => { const selected = Array.from(e.target.files ?? []); e.target.value = ''; await uploadFiles(selected); };
     const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
         if (!e.dataTransfer.types.includes('Files') || uploading)
@@ -309,27 +289,27 @@ function FolderPage({ folderName: requestedFolderName }: {
             return;
         }
         setTagDialog({ file: filename, driveFileId, currentTags: fileTags[fileIdentity(filename, driveFileId)] ?? fileTags[filename] ?? [] });
+        const request = ++tagRequest.current;
         setTagLoading(true);
-        setTagInput('');
         try {
             const [currentTags, globalTags] = await Promise.all([tagsApi.listForBook(folderName, filename, driveFileId), tagsApi.list(),]);
+            if (request !== tagRequest.current) return;
             setTagDialog({ file: filename, driveFileId, currentTags });
             setAllTags(globalTags);
         }
         catch {
-            setError(ui("태그 로드 실패"));
+            if (request === tagRequest.current) setError(ui("태그 로드 실패"));
         }
         finally {
-            setTagLoading(false);
+            if (request === tagRequest.current) setTagLoading(false);
         }
     }, [fileTags, folderName, t]);
-    const handleAddTag = async (tag: string) => {
+    const handleAddTag = async (tag: string, tagInputColor: string) => {
         if (!tagDialog || !tag.trim() || folderMutation)
             return false;
         const trimmed = tag.trim();
         const isNewTag = !allTags.includes(trimmed);
         if (tagDialog.currentTags.includes(trimmed)) {
-            setTagInput('');
             setTagNotice({ message: ui("\"{p0}\"은(는) 이미 추가된 태그입니다.", { p0: trimmed }), severity: 'info' });
             return true;
         }
@@ -352,11 +332,11 @@ function FolderPage({ folderName: requestedFolderName }: {
                     return true;
                 }
             }
-            setTagDialog((prev) => prev ? { ...prev, currentTags: [...prev.currentTags, trimmed] } : prev);
+            setTagDialog((prev) => prev && prev.file === tagDialog.file && prev.driveFileId === tagDialog.driveFileId
+                ? { ...prev, currentTags: [...prev.currentTags, trimmed] } : prev);
             folderModel.addTag(filename, trimmed, driveFileId);
             publishTagSummaryOptimistic(trimmed, 1);
             setAllTags((prev) => prev.includes(trimmed) ? prev : [...prev, trimmed].sort());
-            setTagInput('');
             window.dispatchEvent(new Event('tags-changed'));
             setTagNotice({ message: ui("\"{p0}\" 태그가 추가되었습니다.", { p0: trimmed }), severity: 'success' });
             return true;
@@ -364,7 +344,8 @@ function FolderPage({ folderName: requestedFolderName }: {
         catch (e) {
             await tagsApi.restoreCachedRelation(folderName, filename, trimmed, false, driveFileId);
             setAllTags(await tagsApi.list());
-            setTagDialog((prev) => prev ? { ...prev, currentTags: prev.currentTags.filter((item) => item !== trimmed) } : prev);
+            setTagDialog((prev) => prev && prev.file === tagDialog.file && prev.driveFileId === tagDialog.driveFileId
+                ? { ...prev, currentTags: prev.currentTags.filter((item) => item !== trimmed) } : prev);
             folderModel.removeTag(filename, trimmed, driveFileId);
             const message = e instanceof Error ? e.message : ui("태그 추가 실패");
             setTagNotice({ message: ui("태그를 추가하지 못했습니다. {p0}", { p0: message }), severity: 'error' });
@@ -373,15 +354,6 @@ function FolderPage({ folderName: requestedFolderName }: {
         finally {
             locks.end('tag', bookKey);
         }
-    };
-    const handleCloseTagDialog = async () => {
-        if (dialogBusy)
-            return;
-        if (tagInput.trim() && !tagDialog?.currentTags.includes(tagInput.trim())) {
-            void handleAddTag(tagInput);
-        }
-        setTagDialog(null);
-        setTagInput('');
     };
     const handleRemoveTag = async (tag: string) => {
         if (!tagDialog || folderMutation)
@@ -507,6 +479,31 @@ function FolderPage({ folderName: requestedFolderName }: {
             locks.end('tag', bookKey);
         }
     }, [folderModel, folderName, folderMutation, locks]);
+    const { isAutoTagging, isBookBusy, autoTagPhase, autoTagSlotsFull } = locks;
+    const autoTagRow = useEventCallback(handleAutoTag);
+    const removeRowTag = useEventCallback(handleInlineRemoveTag);
+    const renderFile = useCallback((file: PdfInfo, key: string) => {
+        const actionKey = file.driveFileId ?? file.name;
+        const autoTagging = isAutoTagging(actionKey);
+        return <LibraryBookItem key={key} view={libraryView}
+            folder={folderName} filename={file.name} driveFileId={file.driveFileId}
+            size={file.size} modifiedAt={file.modifiedAt} clipCount={file.clipCount} clipCountRevision={file.clipCountRevision}
+            serverCover={serverThumbnails} coverVersion={file.driveFileId ? coverVersions[file.driveFileId] : undefined}
+            tags={fileTags[fileIdentity(file.name, file.driveFileId)] ?? fileTags[file.name] ?? []} tagColors={tagColors} tagIcons={tagIcons}
+            onTagDelete={(folder, filename, tag) => removeRowTag(folder, filename, tag, file.driveFileId)}
+            onManageTags={(folder, filename) => openTagDialog(folder, filename, file.driveFileId)}
+            onAutoTag={canUseAiAutoTag ? (_folder, filename) => void autoTagRow(filename, file.driveFileId) : undefined}
+            autoTagging={autoTagging}
+            autoTagPhase={autoTagPhase(actionKey)}
+            autoTagDisabled={!canUseAiAutoTag || folderMutation !== null || isBookBusy(actionKey) || (autoTagSlotsFull && !autoTagging)}
+            onEditMetadata={bookMetadataEnabled && !isPendingUploadDriveFileId(file.driveFileId) ? () => void openDocumentMetadata(file) : undefined}
+            onCoverVisible={bookMetadataEnabled ? (driveFileId) => queueAutomaticCoverLookup(driveFileId, () => setCoverVersions((current) => ({ ...current, [driveFileId]: Date.now() }))) : undefined}
+            onMove={(folder, filename) => void openMoveDialog(folder, filename, file.driveFileId)}
+            onDelete={(folder, filename) => handleDelete(folder, filename, file.driveFileId)}
+        />;
+    }, [folderName, libraryView, fileTags, tagColors, tagIcons, coverVersions, serverThumbnails, bookMetadataEnabled,
+        canUseAiAutoTag, folderMutation, isAutoTagging, isBookBusy, autoTagPhase, autoTagSlotsFull,
+        autoTagRow, removeRowTag, openMoveDialog, openDocumentMetadata, openTagDialog, handleDelete]);
     if (loading) {
         return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 8 }}><CircularProgress /></Box>;
     }
@@ -521,18 +518,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
     <LibraryFolderTitle name={parent ? libraryFolderLabel(folderName) : folderName}
       parent={parent ? { name: parent, href: `/folder/${encodeURIComponent(parent)}` } : undefined} />
-        {searchOpen ? <TextField autoFocus onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                    setPdfSearch('');
-                    setSearchOpen(false);
-                }
-            }} value={pdfSearch} onChange={(event) => setPdfSearch(event.target.value)} placeholder={t('searchPdfs')} size="small" inputProps={{ 'aria-label': t('searchPdfs'), 'data-testid': 'pdf-search-input' }} InputProps={{ startAdornment: (<InputAdornment position="start">
-            <SearchIcon sx={{ fontSize: 19, color: 'text.secondary' }}/>
-            </InputAdornment>), endAdornment: (<InputAdornment position="end" sx={{ gap: 0.25 }}>
-            <IconButton aria-label={t('closeSearch')} size="small" onClick={() => { setPdfSearch(''); setSearchOpen(false); }} edge="end">
-            <ClearIcon sx={{ fontSize: 17 }}/>
-            </IconButton>
-            </InputAdornment>), }} sx={{ flex: '1 1 240px', width: { xs: '100%', sm: 'auto' }, minWidth: { sm: 210 }, maxWidth: { xs: 'none', sm: 360 }, '& .MuiOutlinedInput-root': { height: 32, bgcolor: 'background.paper' }, }}/> : <Button data-testid="pdf-search-button" size="small" startIcon={<SearchIcon />} onClick={() => setSearchOpen(true)} sx={{ flexShrink: 0 }}>{t('searchPdfs')}</Button>}
+    <FolderSearch key={folderName} query={search} />
     <Box data-testid="folder-header-actions" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1.5, ml: 'auto' }}>
     {folderEntry?.canCreateSubfolder && <Button size="small" variant="outlined" startIcon={<CreateNewFolderOutlinedIcon />} onClick={() => setCreatingSubfolder(true)}>{t('createFolder')}</Button>}
     <Button data-testid="upload-pdf" variant="outlined" size="small" startIcon={<UploadFileIcon />} onClick={() => fileInputRef.current?.click()} disabled={uploading} sx={{ transition: 'background-color 160ms ease', '&:hover': { bgcolor: theme.palette.mode === 'light' ? '#edf4ff' : 'rgba(59,130,246,.18)', borderColor: 'primary.main' } }}>
@@ -555,13 +541,8 @@ function FolderPage({ folderName: requestedFolderName }: {
                 window.localStorage.setItem('pdfit.library.view', value);
             }} />
         </Box>)}
-    {uploading && (<Box sx={{ mt: 2 }}>
-    <LinearProgress variant="determinate" value={uploadProgress}/>
-    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
-    {uploadPhase === 'uploading' ? t('transferringFiles') : uploadPhase === 'indexing' ? t('indexingMetadata') : t('refreshingList')}
-    {uploadProgress}%            </Typography>
-    </Box>)}
-    {files.length > 0 && visibleFiles.length > 0 && libraryView === 'list' && <PdfListHeader />}
+    {uploading && <FolderUploadProgress progress={progress} />}
+    {libraryView === 'list' && <FolderListHeader results={results} />}
     </LibraryFixedControls>
     {(loadError ?? error) && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{loadError ?? error}</Alert>}
     <LibrarySubfolders folders={subfolders.map((folder) => ({
@@ -578,35 +559,7 @@ function FolderPage({ folderName: requestedFolderName }: {
         <Button startIcon={<UploadFileIcon />} onClick={() => fileInputRef.current?.click()} sx={{ mt: 2 }}>
         {t('upload')}
         </Button>
-        </Box>) : visibleFiles.length === 0 ? (<Box data-testid="pdf-search-empty" sx={{ py: 8, textAlign: 'center' }}>
-        <FindInPageOutlinedIcon sx={{ fontSize: 44, color: 'text.disabled', mb: 1 }}/>
-        <Typography color="text.secondary">{t('noPdfSearchResults')}</Typography>
-        <Button startIcon={<ClearIcon />} onClick={() => setPdfSearch('')} sx={{ mt: 1.5 }}>
-        {t('clearPdfSearch')}
-        </Button>
-        </Box>) : (<>
-        <LibraryBookCollection view={libraryView} resetKey={folderName} items={visibleFiles}
-            renderItem={(file, index) => {
-                const actionKey = file.driveFileId ?? file.name;
-                const autoTagging = locks.isAutoTagging(actionKey);
-                return <LibraryBookItem key={keys[index]} view={libraryView}
-                    folder={folderName} filename={file.name} driveFileId={file.driveFileId}
-                    size={file.size} modifiedAt={file.modifiedAt} clipCount={file.clipCount} clipCountRevision={file.clipCountRevision}
-                    serverCover={serverThumbnails} coverVersion={file.driveFileId ? coverVersions[file.driveFileId] : undefined}
-                    tags={fileTags[fileIdentity(file.name, file.driveFileId)] ?? fileTags[file.name] ?? []} tagColors={tagColors} tagIcons={tagIcons}
-                    onTagDelete={(folder, filename, tag) => handleInlineRemoveTag(folder, filename, tag, file.driveFileId)}
-                    onManageTags={(folder, filename) => openTagDialog(folder, filename, file.driveFileId)}
-                    onAutoTag={canUseAiAutoTag ? (_folder, filename) => void handleAutoTag(filename, file.driveFileId) : undefined}
-                    autoTagging={autoTagging}
-                    autoTagPhase={locks.autoTagPhase(actionKey)}
-                    autoTagDisabled={!canUseAiAutoTag || folderMutation !== null || locks.isBookBusy(actionKey) || (locks.autoTagSlotsFull && !autoTagging)}
-                    onEditMetadata={bookMetadataEnabled && !isPendingUploadDriveFileId(file.driveFileId) ? () => void openDocumentMetadata(file) : undefined}
-                    onCoverVisible={bookMetadataEnabled ? (driveFileId) => queueAutomaticCoverLookup(driveFileId, () => setCoverVersions((current) => ({ ...current, [driveFileId]: Date.now() }))) : undefined}
-                    onMove={(folder, filename) => void openMoveDialog(folder, filename, file.driveFileId)}
-                    onDelete={(folder, filename) => handleDelete(folder, filename, file.driveFileId)}
-                />;
-            }} />
-        </>)}
+        </Box>) : <FolderRows view={libraryView} folderName={folderName} results={results} renderItem={renderFile} />}
     </Box>
     <BookMetadataDialog target={metadataTarget} onClose={() => setMetadataTarget(null)} onCoverChanged={(driveFileId) => setCoverVersions((current) => ({ ...current, [driveFileId]: Date.now() }))} canUseAiResearch={bookResearchAccess?.() ?? false} onUpgrade={() => { setMetadataTarget(null); navigate('/pricing'); }}/>
     {/* 숨겨진 파일 input */}
@@ -663,47 +616,14 @@ function FolderPage({ folderName: requestedFolderName }: {
     </DialogActions>
     </Dialog>
     {/* 태그 관리 다이얼로그 */}
-    <TagManagementDialog open={!!tagDialog} onClose={() => void handleCloseTagDialog()}>
-    <DialogTitle sx={{ pb: 1 }}>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-    <HashTagIcon color="primary" fontSize="small"/>
-    {t('manageTags')}
-    </Box>
-    </DialogTitle>
-    <DialogContent>
-        {tagLoading ? (<Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}>
-        <CircularProgress size={24}/>
-        </Box>) : (<>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-        {ui("파일명 :")}{' '}<Box component="span" translate="no">{tagDialog?.file}</Box>
-        </Typography>
-        {/* 현재 태그 목록 */}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 2, minHeight: 32 }}>
-        {tagDialog?.currentTags.length === 0 ? (<Typography variant="caption" color="text.disabled">{t('noTags')}</Typography>) : (tagDialog?.currentTags.map((tag) => (<TagChip hashLabel key={tag} tag={tag} color={tagColors[tag]} disabled={dialogBusy} onDelete={() => void handleRemoveTag(tag)}/>)))}
-        </Box>
-        {/* 태그 추가 (자동완성 + 자유입력) */}
-        <ManualTagInput tags={allTags} assignedTags={tagDialog?.currentTags} value={tagInput}
-          disabled={dialogBusy} onInputChange={setTagInput} onAdd={(tag) => void handleAddTag(tag)}>
-        <TagColorPicker color={tagInputColor} onChange={(color) => { setTagInputColor(color); rememberTagInputColor(color); }} label={ui("새 태그 색상")} variant="swatch"/>
-        <Button data-testid="add-tag-button" variant="contained" size="small" disabled={dialogBusy} onClick={(event) => {
-                if (tagInput.trim())
-                    void handleAddTag(tagInput);
-                else
-                    event.currentTarget.parentElement?.querySelector('input')?.focus();
-            }} sx={{ flexShrink: 0, bgcolor: '#3b82f6', color: '#ffffff', '&:hover': { bgcolor: '#2563eb' } }}>{ui("추가")}</Button>
-        </ManualTagInput>
-        {!canUseAiAutoTag && <Typography data-testid="pdf-auto-classify-access-guide" variant="body2" color="text.secondary" sx={{ mt: 2, fontSize: 14, lineHeight: 1.6 }}>{ui('유료 이용권 결제 시 AI 자동태그를 사용할 수 있습니다.')}</Typography>}
-        </>)}
-    </DialogContent>
-    <DialogActions sx={{ justifyContent: canUseAiAutoTag ? 'space-between' : 'flex-end' }}>
-    {canUseAiAutoTag && <Box sx={{ minWidth: 0 }}>
+    {tagDialog && <BookTagDialog key={dialogBookKey} file={tagDialog.file} currentTags={tagDialog.currentTags}
+      tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy} canUseAi={canUseAiAutoTag}
+      onAdd={handleAddTag} onRemove={handleRemoveTag} onClose={() => { ++tagRequest.current; setTagDialog(null); }}
+      actions={canUseAiAutoTag && <Box sx={{ minWidth: 0 }}>
     <Button startIcon={dialogAutoTagging ? <CircularProgress size={16}/> : <AutoAwesomeIcon />} disabled={!canUseAiAutoTag || tagLoading || dialogBusy || folderMutation !== null} title={!canUseAiAutoTag ? t('aiAutoTagPaidOnly') : t('aiAutoTag')} onClick={() => void handleAutoTag()} sx={{ color: aiAccentColor, '&:hover': { bgcolor: `${aiAccentColor}1f` } }}>
     {dialogAutoTagPhase ? t(dialogAutoTagPhase === 'queued' ? 'aiModelQueued' : 'aiModelRunning') : t(dialogAutoTagging ? 'aiTagging' : 'aiAutoTag')}
     </Button>
-    </Box>}
-    <Button disabled={dialogBusy} onClick={() => void handleCloseTagDialog()}>{t('close')}</Button>
-    </DialogActions>
-    </TagManagementDialog>
+    </Box>} />}
     <TagNoticeSnackbar notice={tagNotice} onClose={() => setTagNotice(null)}/>
     </Box>);
 }

@@ -3,24 +3,24 @@ import { alpha, useTheme } from '@mui/material/styles';
 import { amber, blue, teal } from '@mui/material/colors';
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
 import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
-import { isOcrScanActive } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { BookCommentPages, emptyBookCommentPages } from '../../model/bookCommentPages.js';
 import { getOcrScanModel } from '../../model/ocrScanModel.js';
-import { pageStatusKeys, scanPageColor, scanPageStatuses } from '../ViewerToolbar/scanPageAppearance.js';
+import { pageStatusKeys, scanPageColor, scanPageStatuses, type ScanPageStatus } from '../ViewerToolbar/scanPageAppearance.js';
 import { RSC } from './resource.js';
 
 export const PAGE_SCROLLBAR_WIDTH = 8;
 // See docs/usage.md#page-scrollbar.
 const THUMB_HEIGHT = 12;
 const emptySubscribe = () => () => {};
-const zeroSnapshot = () => 0;
+const emptyStatus = () => null;
 
 type PageRecord = { pageIndex: number };
+type LaneValue = 'clip' | 'comment' | 'annotation' | ScanPageStatus;
 type PageRun<T> = { value: T; start: number; end: number };
 
-function runs<T>(pageCount: number, valueAtPage: (page: number) => T | undefined) {
+function runs<T extends LaneValue>(pageCount: number, valueAtPage: (page: number) => T | undefined) {
   const result: PageRun<T>[] = [];
   for (let page = 1; page <= pageCount; page += 1) {
     const value = valueAtPage(page);
@@ -45,18 +45,25 @@ function pageAtPointer({ clientY, currentTarget }: PointerEvent<HTMLDivElement>,
   return Math.max(1, Math.min(pageCount, 1 + Math.floor((clientY - top) / height * pageCount)));
 }
 
-function PageLane<T extends string>({ name, segments, pageCount, color }: {
-  name: string;
-  segments: PageRun<T>[];
+const PageLane = memo(function PageLane({ name, segments, pageCount }: {
+  name: 'clip' | 'comment' | 'annotation' | 'scan';
+  segments: readonly PageRun<LaneValue>[];
   pageCount: number;
-  color: (value: T) => string;
 }) {
+  const theme = useTheme();
+  const dark = theme.palette.mode === 'dark';
+  const color = (value: LaneValue) => {
+    if (value === 'clip') return dark ? amber[400] : amber[800];
+    if (value === 'comment') return dark ? teal[300] : teal[700];
+    if (value === 'annotation') return dark ? blue[300] : blue[700];
+    return scanPageColor(value, theme);
+  };
   return <Box data-scrollbar-lane={name} sx={{ position: 'relative', minWidth: 0, height: '100%' }}>
     {segments.map(({ start, end, value }) => <span key={start} data-status={value} data-first-page={start} data-last-page={end}
       style={{ position: 'absolute', insetInline: 0, top: `${(start - 1) / pageCount * 100}%`,
         height: `${(end - start + 1) / pageCount * 100}%`, minHeight: '1px', backgroundColor: color(value) }} />)}
   </Box>;
-}
+});
 
 export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPage, pageCount, pageStep, onPage,
   bookmarks, annotations, commentBook, revision, scanBook }: {
@@ -73,7 +80,6 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
 }) {
   const { t, language } = usePdfitI18n();
   const theme = useTheme();
-  const dark = theme.palette.mode === 'dark';
   const number = useMemo(() => new Intl.NumberFormat(language, { useGrouping: false }), [language]);
   const commentModel = useMemo(() => commentBook ? new BookCommentPages(commentBook) : emptyBookCommentPages,
     [commentBook, revision]);
@@ -82,11 +88,9 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
   const annotationPages = useMemo(() => new Set(annotations.map(({ pageIndex }) => pageIndex + 1)), [annotations]);
 
   const scan = scanBook && getOcrScanModel(scanBook.folder, scanBook.filename, scanBook.revision);
-  useSyncExternalStore(scan?.subscribe ?? emptySubscribe, scan?.getVersion ?? zeroSnapshot, zeroSnapshot);
+  const markers = useSyncExternalStore(scan?.subscribe ?? emptySubscribe, scan?.getPageStatus ?? emptyStatus, emptyStatus);
   useEffect(() => scan?.watchPages(), [scan]);
-  const scanPages = scan && !scan.pagesFailed ? scan.pages : null;
-  const scanJob = scan && !scan.failed && scan.pending !== 'start' && isOcrScanActive(scan.job) ? scan.job : null;
-  const scanStatus = useMemo(() => scanPageStatuses(scanPages, scanJob), [scanPages, scanJob]);
+  const scanStatus = useMemo(() => scanPageStatuses(markers?.pages ?? null, markers?.job ?? null), [markers]);
   const scanRuns = useMemo(() => runs(pageCount, scanStatus), [pageCount, scanStatus]);
   const clipRuns = useMemo(() => runs(pageCount, (page) => clipPages.has(page) ? 'clip' : undefined), [pageCount, clipPages]);
   const commentRuns = useMemo(() => runs(pageCount, (page) => commentPages.has(page) ? 'comment' : undefined), [pageCount, commentPages]);
@@ -173,10 +177,10 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
       display: 'grid', gridTemplateColumns: `repeat(3, 1fr) ${scanBook ? '2px' : '0px'}`,
       transition: 'width 120ms ease-out', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
     }}>
-      <PageLane name="clip" segments={clipRuns} pageCount={pageCount} color={() => dark ? amber[400] : amber[800]} />
-      <PageLane name="comment" segments={commentRuns} pageCount={pageCount} color={() => dark ? teal[300] : teal[700]} />
-      <PageLane name="annotation" segments={annotationRuns} pageCount={pageCount} color={() => dark ? blue[300] : blue[700]} />
-      <PageLane name="scan" segments={scanRuns} pageCount={pageCount} color={(status) => scanPageColor(status, theme)} />
+      <PageLane name="clip" segments={clipRuns} pageCount={pageCount} />
+      <PageLane name="comment" segments={commentRuns} pageCount={pageCount} />
+      <PageLane name="annotation" segments={annotationRuns} pageCount={pageCount} />
+      <PageLane name="scan" segments={scanRuns} pageCount={pageCount} />
       <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: scanBook ? '2px' : 0,
         top: boundedCenter(currentPage, pageCount, THUMB_HEIGHT / 2), height: `${THUMB_HEIGHT}px`,
         transform: 'translateY(-50%)', border: `1px solid ${alpha(theme.palette.text.primary, 0.82)}`,

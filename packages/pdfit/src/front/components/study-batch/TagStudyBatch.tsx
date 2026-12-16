@@ -132,7 +132,8 @@ export default function TagStudyBatch({ tag, books, reloadBooks }: {
         scheduleNext = next !== null;
         batchAvailable = scheduleNext;
         setAvailable(scheduleNext);
-        if (open) setData(next ?? undefined);
+        if (open) setData(previous => previous && next && JSON.stringify(previous) === JSON.stringify(next)
+          ? previous : next ?? undefined);
         setReadError(false);
       } catch {
         if (controller.signal.aborted || current !== revision.current) return;

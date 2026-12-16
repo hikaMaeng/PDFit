@@ -2,6 +2,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import GridViewIcon from '@mui/icons-material/GridView';
 import FolderDestinationPicker from '../components/FolderDestinationPicker';
+import { useEventCallback } from '@mui/material/utils';
 import React, { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { UNTAGGED_CHANGED_EVENT } from '../model/untagged.js';
 import { RECENT_BOOKS_CHANGED_EVENT } from '../model/recentBooks.js';
@@ -30,13 +31,10 @@ import LibraryBookCollection, { libraryRowKeys } from '../components/LibraryBook
 import PdfListHeader from '../components/PdfListHeader';
 import LibraryFixedControls from '../components/LibraryFixedControls';
 import TagStudyBatch from '../components/study-batch/TagStudyBatch.js';
-import ManualTagInput from '../components/ManualTagInput.js';
-import TagColorPicker, { lastTagInputColor, rememberTagInputColor } from '../components/TagColorPicker';
-import TagManagementDialog from '../components/TagManagementDialog.js';
-import TagChip from '../components/TagChip';
+import TagColorPicker from '../components/TagColorPicker';
+import BookTagDialog from '../components/BookTagDialog.js';
 import TagGlyph from '../components/TagGlyph.js';
 import { DEFAULT_TAG_ICON, type TagIconName } from '../../shared/tagDetails.js';
-import HashTagIcon from '../components/HashTagIcon';
 import { useTagMutationLocks } from '../components/useTagMutationLocks';
 import { folderLibraryModel } from '../model/folderLibraryModel';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
@@ -54,6 +52,12 @@ interface TagDialogState {
   file: string;
   driveFileId?: string;
   currentTags: string[];
+}
+
+function preserveEntries<T>(current: Record<string, T>, next: Record<string, T>) {
+  const names = Object.keys(next);
+  return names.length === Object.keys(current).length && names.every(name =>
+    Object.prototype.hasOwnProperty.call(current, name) && current[name] === next[name]) ? current : next;
 }
 
 const bookIdentity = (book: Pick<BookRef, 'folder' | 'filename' | 'driveFileId' | 'freeDrive'>) =>
@@ -100,9 +104,8 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   // ─── 태그 다이얼로그 ──────────────────────────────────────
   const [tagDialog, setTagDialog] = useState<TagDialogState | null>(null);
   const [allTags, setAllTags] = useState<string[]>([]);
-  const [tagInput, setTagInput] = useState('');
-  const [tagInputColor, setTagInputColor] = useState(lastTagInputColor);
   const [tagLoading, setTagLoading] = useState(false);
+  const tagRequest = useRef(0);
   const locks = useTagMutationLocks();
   /** 태그 다이얼로그가 연 책. 다이얼로그 안의 잠금은 그 책 하나만 따른다. */
   const dialogBookKey = tagDialog ? (tagDialog.driveFileId ?? `${tagDialog.folder}/${tagDialog.file}`) : null;
@@ -317,32 +320,36 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   const openTagDialog = useCallback(async (folder: string, filename: string, driveFileId?: string) => {
     const key = driveFileId ?? `${folder}/${filename}`;
     setTagDialog({ folder, file: filename, driveFileId, currentTags: bookTags[key] ?? [] });
+    const request = ++tagRequest.current;
     setTagLoading(true);
-    setTagInput('');
     try {
       const [currentTags, globalTags, summaries] = await Promise.all([
         tagsApi.listForBook(folder, filename, driveFileId),
         tagsApi.list(),
         tagsApi.listSummary(),
       ]);
+      if (request !== tagRequest.current) return;
       setTagDialog({ folder, file: filename, driveFileId, currentTags });
       setAllTags(globalTags);
-      setTagColors(Object.fromEntries(summaries.map((item) => [item.name, item.color])));
-      setTagIcons(Object.fromEntries(summaries.map((item) => [item.name, item.icon])));
-      setBookTags((prev) => ({ ...prev, [key]: currentTags }));
+      setTagColors(prev => preserveEntries(prev, Object.fromEntries(summaries.map(item => [item.name, item.color]))));
+      setTagIcons(prev => preserveEntries(prev, Object.fromEntries(summaries.map(item => [item.name, item.icon]))));
+      setBookTags(prev => {
+        const old = prev[key] ?? [];
+        return old.length === currentTags.length && old.every((tag, i) => tag === currentTags[i])
+          ? prev : { ...prev, [key]: currentTags };
+      });
     } catch {
-      setError(ui("태그 로드 실패"));
+      if (request === tagRequest.current) setError(ui("태그 로드 실패"));
     } finally {
-      setTagLoading(false);
+      if (request === tagRequest.current) setTagLoading(false);
     }
   }, [bookTags]);
 
-  const handleAddTag = async (tag: string) => {
+  const handleAddTag = async (tag: string, tagInputColor: string) => {
     if (!tagDialog || !tag.trim()) return false;
     const trimmed = tag.trim();
     const isNewTag = !allTags.includes(trimmed);
     if (tagDialog.currentTags.includes(trimmed)) {
-      setTagInput('');
       setTagNotice({ message: ui("\"{p0}\"은(는) 이미 추가된 태그입니다.", { p0: trimmed }), severity: 'info' });
       return true;
     }
@@ -362,20 +369,21 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           return true;
         }
       }
-    setTagDialog((prev) => prev ? { ...prev, currentTags: [...prev.currentTags, trimmed] } : prev);
-    setBookTags((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), trimmed] }));
-    setAllTags((prev) => prev.includes(trimmed) ? prev : [...prev, trimmed].sort());
-    publishTagSummaryOptimistic(trimmed, 1);
-    setTagInput('');
-    folderLibraryModel.get(folder).addTag(file, trimmed, driveFileId);
-    // 미분류 목록에서는 태그가 붙은 순간 더 이상 미분류가 아니므로 목록에서 뺀다.
-    if (untagged) setBooks((prev) => prev.filter((book) => bookIdentity(book) !== key));
-        window.dispatchEvent(new Event('tags-changed'));
+      setTagDialog((prev) => prev && prev.file === tagDialog.file && prev.driveFileId === tagDialog.driveFileId && prev.folder === tagDialog.folder
+        ? { ...prev, currentTags: [...prev.currentTags, trimmed] } : prev);
+      setBookTags((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), trimmed] }));
+      setAllTags((prev) => prev.includes(trimmed) ? prev : [...prev, trimmed].sort());
+      publishTagSummaryOptimistic(trimmed, 1);
+      folderLibraryModel.get(folder).addTag(file, trimmed, driveFileId);
+      // 미분류 목록에서는 태그가 붙은 순간 더 이상 미분류가 아니므로 목록에서 뺀다.
+      if (untagged) setBooks((prev) => prev.filter((book) => bookIdentity(book) !== key));
+      window.dispatchEvent(new Event('tags-changed'));
       setTagNotice({ message: ui("\"{p0}\" 태그가 추가되었습니다.", { p0: trimmed }), severity: 'success' });
       return true;
     } catch (e) {
       await tagsApi.restoreCachedRelation(folder, file, trimmed, false, driveFileId);
-      setTagDialog((prev) => prev ? { ...prev, currentTags: prev.currentTags.filter((item) => item !== trimmed) } : prev);
+      setTagDialog((prev) => prev && prev.file === tagDialog.file && prev.driveFileId === tagDialog.driveFileId && prev.folder === tagDialog.folder
+        ? { ...prev, currentTags: prev.currentTags.filter((item) => item !== trimmed) } : prev);
       setBookTags((prev) => ({ ...prev, [key]: (prev[key] ?? []).filter((item) => item !== trimmed) }));
       folderLibraryModel.get(folder).removeTag(file, trimmed, driveFileId);
       const message = e instanceof Error ? e.message : ui("태그 추가 실패");
@@ -384,15 +392,6 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
     } finally {
       locks.end('tag', key);
     }
-  };
-
-  const handleCloseTagDialog = async () => {
-    if (dialogBusy) return;
-    if (tagInput.trim() && !tagDialog?.currentTags.includes(tagInput.trim())) {
-      void handleAddTag(tagInput);
-    }
-    setTagDialog(null);
-    setTagInput('');
   };
 
   const handleRemoveTag = async (tag: string) => {
@@ -480,6 +479,46 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
     navigate(`/folder/${encodeURIComponent(folder)}`);
   }, [navigate]);
 
+  const { isAutoTagging, isBookBusy, autoTagPhase, autoTagSlotsFull } = locks;
+  const moveRow = useEventCallback(openMoveDialog);
+  const manageRowTags = useEventCallback(openTagDialog);
+  const editRowMetadata = useEventCallback(openDocumentMetadata);
+  const autoTagRow = useEventCallback(handleBookAutoTag);
+  const removeRowTag = useEventCallback(handleInlineRemoveTag);
+  const reloadRows = useEventCallback(loadBooks);
+  const collection = useMemo(() => (
+    <LibraryBookCollection view={libraryView} listTestId={recent ? 'recent-book-list' : undefined} resetKey={pathname} items={books}
+      renderItem={(book, index) => {
+        const identity = bookIdentity(book);
+        if (book.freeDrive) {
+          const drive = book.freeDrive;
+          return <FreeDriveBookItem key={keys[index]} view={libraryView} book={drive} folder={book.folder} filename={book.filename}
+            size={book.size} modifiedAt={book.modified_at} tags={book.tags} tagColors={tagColors} tagIcons={tagIcons}
+            change={async (value) => {
+              await changeFreeDriveBook(drive.mountId, drive.fileId, value);
+              await reloadRows(true);
+            }} />;
+        }
+        const autoTagging = isAutoTagging(identity);
+        return <LibraryBookItem key={keys[index]} view={libraryView}
+          folder={book.folder} filename={book.filename} driveFileId={book.driveFileId}
+          size={book.size} modifiedAt={book.modified_at} clipCount={book.clipCount} clipCountRevision={book.clipCountRevision}
+          serverCover={serverThumbnails} tags={bookTags[identity] ?? []} tagColors={tagColors} tagIcons={tagIcons}
+          onMove={(folder, filename) => void moveRow(folder, filename, book.driveFileId)}
+          onDelete={(folder, filename) => setConfirmDelete({ folder, filename, driveFileId: book.driveFileId })}
+          onAutoTag={canUseAiAutoTag ? () => void autoTagRow(book) : undefined}
+          autoTagging={autoTagging}
+          autoTagPhase={autoTagPhase(identity)}
+          autoTagDisabled={isBookBusy(identity) || (autoTagSlotsFull && !autoTagging)}
+          onTagDelete={(folder, filename, tag) => removeRowTag(folder, filename, tag, book.driveFileId)}
+          onManageTags={(folder, filename) => manageRowTags(folder, filename, book.driveFileId)}
+          onEditMetadata={bookMetadataEnabled ? () => void editRowMetadata(book) : undefined}
+        />;
+      }} />
+  ), [libraryView, recent, pathname, books, keys, tagColors, tagIcons, bookTags, serverThumbnails, canUseAiAutoTag,
+    bookMetadataEnabled, isAutoTagging, autoTagPhase, isBookBusy, autoTagSlotsFull, moveRow, manageRowTags,
+    editRowMetadata, autoTagRow, removeRowTag, reloadRows]);
+
   if (loading) {
     return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 8 }}><CircularProgress /></Box>;
   }
@@ -529,34 +568,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           </Box>
           {libraryView === 'list' && <PdfListHeader />}
           </LibraryFixedControls>
-          <LibraryBookCollection view={libraryView} listTestId={recent ? 'recent-book-list' : undefined} resetKey={pathname} items={books}
-            renderItem={(book, index) => {
-              const identity = bookIdentity(book);
-              if (book.freeDrive) {
-                const drive = book.freeDrive;
-                return <FreeDriveBookItem key={keys[index]} view={libraryView} book={drive} folder={book.folder} filename={book.filename}
-                  size={book.size} modifiedAt={book.modified_at} tags={book.tags} tagColors={tagColors} tagIcons={tagIcons}
-                  change={async (value) => {
-                    await changeFreeDriveBook(drive.mountId, drive.fileId, value);
-                    await loadBooks(true);
-                  }} />;
-              }
-              const autoTagging = locks.isAutoTagging(identity);
-              return <LibraryBookItem key={keys[index]} view={libraryView}
-                folder={book.folder} filename={book.filename} driveFileId={book.driveFileId}
-                size={book.size} modifiedAt={book.modified_at} clipCount={book.clipCount} clipCountRevision={book.clipCountRevision}
-                serverCover={serverThumbnails} tags={bookTags[identity] ?? []} tagColors={tagColors} tagIcons={tagIcons}
-                onMove={(folder, filename) => void openMoveDialog(folder, filename, book.driveFileId)}
-                onDelete={(folder, filename) => setConfirmDelete({ folder, filename, driveFileId: book.driveFileId })}
-                onAutoTag={canUseAiAutoTag ? () => void handleBookAutoTag(book) : undefined}
-                autoTagging={autoTagging}
-                autoTagPhase={locks.autoTagPhase(identity)}
-                autoTagDisabled={locks.isBookBusy(identity) || (locks.autoTagSlotsFull && !autoTagging)}
-                onTagDelete={(folder, filename, tag) => handleInlineRemoveTag(folder, filename, tag, book.driveFileId)}
-                onManageTags={(folder, filename) => openTagDialog(folder, filename, book.driveFileId)}
-                onEditMetadata={bookMetadataEnabled ? () => void openDocumentMetadata(book) : undefined}
-              />;
-            }} />
+          {collection}
           </>
         )}
       </Box>
@@ -597,45 +609,9 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
       </Dialog>
 
       {/* 태그 관리 다이얼로그 */}
-      <TagManagementDialog open={!!tagDialog} onClose={() => void handleCloseTagDialog()}>
-        <DialogTitle sx={{ pb: 1 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <HashTagIcon color="primary" fontSize="small" />
-            {t('manageTags')}
-          </Box>
-        </DialogTitle>
-        <DialogContent>
-          {tagLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}>
-              <CircularProgress size={24} />
-            </Box>
-          ) : (
-            <>
-              <Typography variant="caption" color="text.secondary" translate="no" sx={{ display: 'block', mb: 1 }}>
-                {ui("파일명 :")}{' '}{tagDialog?.file}
-              </Typography>
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 2, minHeight: 32 }}>
-                {tagDialog?.currentTags.length === 0 ? (
-                  <Typography variant="caption" color="text.disabled">{t('noTags')}</Typography>
-                ) : (
-                  tagDialog?.currentTags.map((tag) => (
-                    <TagChip hashLabel key={tag} tag={tag} color={tagColors[tag]} disabled={dialogBusy} onDelete={() => void handleRemoveTag(tag)} />
-                  ))
-                )}
-              </Box>
-              <ManualTagInput tags={allTags} assignedTags={tagDialog?.currentTags} value={tagInput}
-                disabled={dialogBusy} onInputChange={setTagInput} onAdd={(tag) => void handleAddTag(tag)}>
-                <TagColorPicker color={tagInputColor} onChange={(color) => { setTagInputColor(color); rememberTagInputColor(color); }} label={ui("새 태그 색상")} variant="swatch" />
-                <Button data-testid="add-tag-button" variant="contained" size="small" disabled={dialogBusy} onClick={(event) => { if (tagInput.trim()) void handleAddTag(tagInput); else event.currentTarget.parentElement?.querySelector('input')?.focus(); }} sx={{ flexShrink: 0, bgcolor: '#3b82f6', color: '#ffffff', '&:hover': { bgcolor: '#2563eb' } }}>{ui("추가")}</Button>
-              </ManualTagInput>
-              {!canUseAiAutoTag && <Typography data-testid="pdf-auto-classify-access-guide" variant="body2" color="text.secondary" sx={{ mt: 2, fontSize: 14, lineHeight: 1.6 }}>{ui('유료 이용권 결제 시 AI 자동태그를 사용할 수 있습니다.')}</Typography>}
-            </>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button disabled={dialogBusy} onClick={() => void handleCloseTagDialog()}>{t('close')}</Button>
-        </DialogActions>
-      </TagManagementDialog>
+      {tagDialog && <BookTagDialog key={dialogBookKey} file={tagDialog.file} currentTags={tagDialog.currentTags}
+        tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy} canUseAi={canUseAiAutoTag}
+        onAdd={handleAddTag} onRemove={handleRemoveTag} onClose={() => { ++tagRequest.current; setTagDialog(null); }} />}
       <TagNoticeSnackbar notice={tagNotice} onClose={() => setTagNotice(null)} />
     </Box>
   );

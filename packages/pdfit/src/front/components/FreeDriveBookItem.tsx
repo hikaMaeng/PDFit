@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Alert, Box, Button, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { FREE_DRIVE_PATH, freeDriveBookPath, freeDriveViewerHref, type DriveBookChange, type FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
@@ -36,7 +36,7 @@ export default function FreeDriveBookItem({ book, folder, filename, tags, tagCol
   const bookPath = FREE_DRIVE_PATH + freeDriveBookPath(mountId, fileId);
   const thumbnailUrl = accountScopedResourceUrl(bookPath + '/cover?revision=' + encodeURIComponent(JSON.stringify([modifiedAt, size])));
 
-  const save = async (value: DriveBookChange) => {
+  const save = useCallback(async (value: DriveBookChange) => {
     setBusy(true);
     setError(null);
     try {
@@ -47,7 +47,22 @@ export default function FreeDriveBookItem({ book, folder, filename, tags, tagCol
       }
     } catch { setError('tag' in value ? 'tag' : 'favorite'); }
     finally { setBusy(false); }
-  };
+  }, [change]);
+
+  const source = useMemo(() => ({
+    url: FREE_DRIVE_PATH + '/mounts/' + encodeURIComponent(mountId) + '/pdf/' + encodeURIComponent(fileId),
+    viewerHref, thumbnailUrl,
+    commentBook: { folder: mountId, filename, driveFileId: fileId, freeDrive: true as const },
+    favorite: { value: favorite, disabled: busy, toggle: () => void save({ favorite: !favorite }) },
+    clipButton: <Tooltip title={t('bookClipCount', { count: clipCount })}>
+      <IconButton href={accountScopedResourceUrl(freeDriveViewerHref(book, folder, filename, true))} target="_blank" rel="noopener"
+        size="small" aria-label={t('viewBookmarks')} sx={{ color: 'primary.main', pointerEvents: 'auto' }}>
+        <AttachFileIcon fontSize="small" />
+      </IconButton>
+    </Tooltip>,
+    coverButton: <BookCoverReplaceButton folder={folder} filename={filename} driveBook={book} />,
+    coverIdentity: driveCoverIdentity(book),
+  }), [book, busy, clipCount, favorite, fileId, filename, folder, mountId, save, t, thumbnailUrl, viewerHref]);
 
   return <>
     <LibraryBookItem view={view} folder={folder} filename={filename} size={size} modifiedAt={modifiedAt}
@@ -58,20 +73,7 @@ export default function FreeDriveBookItem({ book, folder, filename, tags, tagCol
         setOpen(true);
         void tagsApi.list().then(setOptions).catch(() => setOptions(tags));
       }}
-      readOnlySource={{
-        url: FREE_DRIVE_PATH + '/mounts/' + encodeURIComponent(mountId) + '/pdf/' + encodeURIComponent(fileId),
-        viewerHref, thumbnailUrl,
-        commentBook: { folder: mountId, filename, driveFileId: fileId, freeDrive: true },
-        favorite: { value: favorite, disabled: busy, toggle: () => void save({ favorite: !favorite }) },
-        clipButton: <Tooltip title={t('bookClipCount', { count: clipCount })}>
-          <IconButton href={accountScopedResourceUrl(freeDriveViewerHref(book, folder, filename, true))} target="_blank" rel="noopener"
-            size="small" aria-label={t('viewBookmarks')} sx={{ color: 'primary.main', pointerEvents: 'auto' }}>
-            <AttachFileIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>,
-        coverButton: <BookCoverReplaceButton folder={folder} filename={filename} driveBook={book} />,
-        coverIdentity: driveCoverIdentity(book),
-      }} />
+      readOnlySource={source} />
     {!open && error === 'favorite' && <Alert severity="error">{t('favoriteUpdateFailed', { message: '' })}</Alert>}
     {open && <TagManagementDialog open onClose={() => { if (!busy) setOpen(false); }}>
       <DialogTitle>{t('manageTags')}</DialogTitle>

@@ -47,6 +47,7 @@ export class TranslationPageModel extends Emitter {
   private ocrRequest?: AbortController;
   private ocrVersion = 0;
   private ocrQueued = false;
+  private bodyVersion = 0;
   private modeEdited = false;
   private draftEdited = false;
 
@@ -54,6 +55,16 @@ export class TranslationPageModel extends Emitter {
     private readonly origin: string, private readonly signal: AbortSignal,
     private readonly readLanguages: () => (languages: TranslationLanguages) => void) {
     super();
+  }
+
+  getBodyVersion = () => this.bodyVersion;
+  getDraft = () => this.draft;
+  getResultMarkdown = () => this.resultEdit?.markdown;
+  getRefreshing = () => this.loading || this.ocr === 'checking';
+
+  protected override emit() {
+    this.bodyVersion += 1;
+    super.emit();
   }
 
   invalidate(visible: boolean, resultChanged = true) {
@@ -157,7 +168,8 @@ export class TranslationPageModel extends Emitter {
     this.draft = draft;
     const saved = this.output.saved?.input;
     this.draftEdited = draft !== (saved?.mode === 'manual' ? saved.text : '');
-    this.emit();
+    // Only the editor and the submit button depend on the draft.
+    super.emit();
   }
 
   get canTranslate() {
@@ -183,7 +195,7 @@ export class TranslationPageModel extends Emitter {
   setResultMarkdown(markdown: string) {
     if (!this.resultEdit || this.resultSaving || this.resultEdit.markdown === markdown) return;
     this.resultEdit.markdown = markdown;
-    this.emit();
+    super.emit();
   }
 
   cancelResultEdit = () => {

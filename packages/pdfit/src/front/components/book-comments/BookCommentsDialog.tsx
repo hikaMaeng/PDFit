@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Stack, TextField, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
@@ -34,6 +34,78 @@ function BookCommentContent({ book, comment }: { book: CommentBook; comment: Boo
   </>;
 }
 
+type CommentListProps = {
+  book: CommentBook;
+  model: typeof bookCommentsModel;
+  dateFormat: Intl.DateTimeFormat;
+  disabled: boolean;
+};
+
+const CommentList = memo(function CommentList({ comments, ...props }: CommentListProps & { comments: BookComment[] }) {
+  return <ViewerPopupText kind="comments" bookKey={viewerPopupBookKey(props.book)}>
+    {comments.map((entry) => <CommentRow key={entry.id} {...props} entry={entry} />)}
+  </ViewerPopupText>;
+});
+
+const CommentRow = memo(function CommentRow({ book, model, entry, disabled, dateFormat }: CommentListProps & { entry: BookComment }) {
+  const { t } = usePdfitI18n();
+  return <Box component="article" sx={{
+    py: 1.5,
+    '&:first-of-type': { pt: 0 },
+    '&:not(:last-of-type)': { borderBottom: '1px solid', borderColor: 'divider' },
+  }}>
+    <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={.5}>
+      <Typography component="time" variant="caption" color="text.secondary" dateTime={entry.updatedAt}>{dateFormat.format(new Date(entry.updatedAt))}</Typography>
+      <Stack direction="row" spacing={.5}>
+        <Button size="small" disabled={disabled} onClick={() => model.setMode('edit', entry.id)}>{t('edit')}</Button>
+        <Button size="small" color="error" disabled={disabled} onClick={() => model.setMode('delete', entry.id)}>{t('delete')}</Button>
+      </Stack>
+    </Stack>
+    <BookCommentContent book={book} comment={entry} />
+  </Box>;
+});
+
+const CommentEditor = memo(function CommentEditor({ model, formId, comment }: {
+  model: typeof bookCommentsModel; formId: string; comment?: BookComment;
+}) {
+  const { t } = usePdfitI18n();
+  const imageInput = useRef<HTMLInputElement>(null);
+  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  const { mode, saving, draftImages, draftReferencePages, imageError, referencePagesError } = model;
+  return <Box component="form" id={formId} onSubmit={(event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const body = form.get('body');
+    const pages = form.get('referencePages');
+    if (typeof body === 'string' && typeof pages === 'string') void model.save(body, pages);
+  }}>
+    <TextField autoFocus fullWidth multiline required={!draftImages.length} minRows={5} maxRows={12} name="body"
+      label={t(COMMENT.BODY)} defaultValue={mode === 'edit' ? comment?.body : ''}
+      inputProps={{ maxLength: BOOK_COMMENT_LIMIT, readOnly: saving }} />
+    <TextField fullWidth name="referencePages" label={t(COMMENT.REFERENCE_PAGES)}
+      defaultValue={draftReferencePages} error={referencePagesError} onChange={model.clearReferencePagesError}
+      helperText={t(referencePagesError ? COMMENT.REFERENCE_PAGES_ERROR : COMMENT.REFERENCE_PAGES_HINT)}
+      inputProps={{ readOnly: saving, dir: 'ltr' }} sx={{ mt: 2 }} />
+    <Button startIcon={<AttachFileIcon />} disabled={saving || draftImages.length >= BOOK_COMMENT_IMAGE_LIMIT}
+      onClick={() => imageInput.current?.click()} sx={{ mt: 1 }}>{t(COMMENT.ATTACH_IMAGES)}</Button>
+    <input ref={imageInput} type="file" hidden multiple aria-label={t(COMMENT.ATTACH_IMAGES)}
+      accept={BOOK_COMMENT_IMAGE_TYPES.join(',')} onChange={(event) => {
+        model.addImages(Array.from(event.currentTarget.files ?? []));
+        event.currentTarget.value = '';
+      }} />
+    {imageError && <Alert severity="warning">{t(COMMENT.IMAGE_LIMIT, {
+      count: BOOK_COMMENT_IMAGE_LIMIT, size: BOOK_COMMENT_IMAGE_BYTES / 1024 / 1024,
+    })}</Alert>}
+    {draftImages.length > 0 && <Stack component="ul" spacing={.5} sx={{ px: 0, my: 1, listStyle: 'none' }}>
+      {draftImages.map(({ id, name }) => <Stack component="li" key={id} direction="row" alignItems="center" spacing={1}>
+        <Typography variant="body2" noWrap sx={{ flex: 1 }} title={name}>{name}</Typography>
+        <IconButton size="small" disabled={saving} aria-label={t(COMMENT.REMOVE_IMAGE, { name })}
+          onClick={() => model.removeImage(id)}><CloseIcon fontSize="small" /></IconButton>
+      </Stack>)}
+    </Stack>}
+  </Box>;
+});
+
 function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardProps & {
   titleId: string;
   model: typeof bookCommentsModel;
@@ -42,15 +114,16 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
   const { language, t } = usePdfitI18n();
   const formId = useId();
   const content = useRef<HTMLDivElement>(null);
-  const imageInput = useRef<HTMLInputElement>(null);
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { loading, saving, error, mode, page, selectedId, draftImages, draftReferencePages, imageError, referencePagesError, filter } = model;
+  useSyncExternalStore(model.subscribe, model.getBoardVersion, model.getBoardVersion);
+  const { loading, saving, error, mode, page, selectedId, filter } = model;
   const comment = page?.comments.find((entry) => entry.id === selectedId);
   const visiblePage = loading || error === 'load' ? null : page;
   const pageCount = bookCommentPageCount(visiblePage?.total ?? 0);
   const composing = mode === 'create' || mode === 'edit';
   const reading = mode === 'read';
-  const dateFormat = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' });
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }), [language]);
+  const { folder, filename, freeDrive, driveFileId } = book;
+  const listBook = useMemo(() => ({ folder, filename, freeDrive, driveFileId }), [folder, filename, freeDrive, driveFileId]);
 
   useLayoutEffect(() => { if (content.current) content.current.scrollTop = 0; }, [mode, visiblePage]);
 
@@ -78,54 +151,11 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
       {error === 'load' && <Alert severity="error" action={<Button color="inherit" onClick={model.retry}>{t('retry')}</Button>}>{t(COMMENT.LOAD_ERROR)}</Alert>}
       {error === 'save' && <Alert severity="error" sx={{ mb: 2 }}>{t(COMMENT.SAVE_ERROR)}</Alert>}
       {loading && <Box role="status" aria-label={t('loading')} sx={{ display: 'grid', placeItems: 'center', py: 4 }}><CircularProgress size={24} /></Box>}
-      {composing && <Box component="form" id={formId} onSubmit={(event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        const body = form.get('body');
-        const pages = form.get('referencePages');
-        if (typeof body === 'string' && typeof pages === 'string') void model.save(body, pages);
-      }}>
-        <TextField autoFocus fullWidth multiline required={!draftImages.length} minRows={5} maxRows={12} name="body"
-          label={t(COMMENT.BODY)} defaultValue={mode === 'edit' ? comment?.body : ''}
-          inputProps={{ maxLength: BOOK_COMMENT_LIMIT, readOnly: saving }} />
-        <TextField fullWidth name="referencePages" label={t(COMMENT.REFERENCE_PAGES)}
-          defaultValue={draftReferencePages} error={referencePagesError} onChange={model.clearReferencePagesError}
-          helperText={t(referencePagesError ? COMMENT.REFERENCE_PAGES_ERROR : COMMENT.REFERENCE_PAGES_HINT)}
-          inputProps={{ readOnly: saving, dir: 'ltr' }} sx={{ mt: 2 }} />
-        <Button startIcon={<AttachFileIcon />} disabled={saving || draftImages.length >= BOOK_COMMENT_IMAGE_LIMIT}
-          onClick={() => imageInput.current?.click()} sx={{ mt: 1 }}>{t(COMMENT.ATTACH_IMAGES)}</Button>
-        <input ref={imageInput} type="file" hidden multiple aria-label={t(COMMENT.ATTACH_IMAGES)}
-          accept={BOOK_COMMENT_IMAGE_TYPES.join(',')} onChange={(event) => {
-            model.addImages(Array.from(event.currentTarget.files ?? []));
-            event.currentTarget.value = '';
-          }} />
-        {imageError && <Alert severity="warning">{t(COMMENT.IMAGE_LIMIT, {
-          count: BOOK_COMMENT_IMAGE_LIMIT, size: BOOK_COMMENT_IMAGE_BYTES / 1024 / 1024,
-        })}</Alert>}
-        {draftImages.length > 0 && <Stack component="ul" spacing={.5} sx={{ px: 0, my: 1, listStyle: 'none' }}>
-          {draftImages.map(({ id, name }) => <Stack component="li" key={id} direction="row" alignItems="center" spacing={1}>
-            <Typography variant="body2" noWrap sx={{ flex: 1 }} title={name}>{name}</Typography>
-            <IconButton size="small" disabled={saving} aria-label={t(COMMENT.REMOVE_IMAGE, { name })}
-              onClick={() => model.removeImage(id)}><CloseIcon fontSize="small" /></IconButton>
-          </Stack>)}
-        </Stack>}
-      </Box>}
+      {composing && <CommentEditor model={model} formId={formId} comment={comment} />}
       {!error && visiblePage?.total === 0 && reading &&
         <Typography color="text.secondary">{t(filter === 'current' ? COMMENT.CURRENT_PAGE_EMPTY : COMMENT.EMPTY)}</Typography>}
-      {reading && Boolean(visiblePage?.total) && <ViewerPopupText kind="comments" bookKey={viewerPopupBookKey(book)}>{visiblePage?.comments.map((entry) => <Box component="article" key={entry.id} sx={{
-        py: 1.5,
-        '&:first-of-type': { pt: 0 },
-        '&:not(:last-of-type)': { borderBottom: '1px solid', borderColor: 'divider' },
-      }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={.5}>
-          <Typography component="time" variant="caption" color="text.secondary" dateTime={entry.updatedAt}>{dateFormat.format(new Date(entry.updatedAt))}</Typography>
-          <Stack direction="row" spacing={.5}>
-            <Button size="small" disabled={Boolean(error)} onClick={() => model.setMode('edit', entry.id)}>{t('edit')}</Button>
-            <Button size="small" color="error" disabled={Boolean(error)} onClick={() => model.setMode('delete', entry.id)}>{t('delete')}</Button>
-          </Stack>
-        </Stack>
-        <BookCommentContent book={book} comment={entry} />
-      </Box>)}</ViewerPopupText>}
+      {reading && visiblePage && visiblePage.total > 0 &&
+        <CommentList book={listBook} comments={visiblePage.comments} model={model} disabled={Boolean(error)} dateFormat={dateFormat} />}
       {mode === 'delete' && comment && <ViewerPopupText kind="comments" bookKey={viewerPopupBookKey(book)} sx={{ mb: 2 }}>
         <Box component="article">
           <Typography component="time" variant="caption" color="text.secondary" dateTime={comment.updatedAt}>{dateFormat.format(new Date(comment.updatedAt))}</Typography>

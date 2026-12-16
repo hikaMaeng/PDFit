@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Link, Paper, Stack, Typography } from '@mui/material';
 import type { BookBotTurn } from '../../../common/protocol/book-bot/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -15,6 +16,7 @@ export function BookBotEditCard({ turn, model, onPage }: {
   onPage: (page: number) => void;
 }) {
   const { t } = usePdfitI18n();
+  useSyncExternalStore(model.subscribe, model.getControlsVersion, model.getControlsVersion);
   if (!turn.edit) return null;
   const { change, applied } = turn.edit;
   const viewerCommand = !!turn.edit.viewerRevision;

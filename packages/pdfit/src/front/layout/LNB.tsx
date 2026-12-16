@@ -1,3 +1,4 @@
+import { LibraryControl } from '../model/libraryControls.js';
 import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Box,
@@ -213,6 +214,27 @@ interface LNBProps {
   onMobileClose: () => void;
 }
 
+function SidebarDisclosure({ control, children }: {
+  control: LibraryControl<boolean>;
+  children: (open: boolean, toggle: () => void) => React.ReactNode;
+}) {
+  const open = useSyncExternalStore(control.subscribe, control.read, control.read);
+  return <>{children(open, () => control.set(!control.read()))}</>;
+}
+
+function TagFolderDisclosure({ control, folder, children }: {
+  control: LibraryControl<CollapsedTagFolders>;
+  folder: TagFolder;
+  children: (open: boolean) => React.ReactNode;
+}) {
+  const isOpen = () => {
+    const collapsed = control.read();
+    return !collapsed.ids.has(folder.id) && !collapsed.legacyNames?.has(folder.name);
+  };
+  const open = useSyncExternalStore(control.subscribe, isOpen, isOpen);
+  return <>{children(open)}</>;
+}
+
 const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const { language, t, ui } = usePdfitI18n();
   const navigate = useNavigate();
@@ -310,15 +332,15 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const tagFolders = tagFoldersModel.list();
   const tagFoldersAvailable = tagFoldersModel.isAvailable();
   const tagDrag = useLibraryPointerDrag();
-  const [collapsedTagFolders, setCollapsedTagFolders] = useState(readCollapsedTagFolders);
+  const collapsedTagFolders = useMemo(() => new LibraryControl(readCollapsedTagFolders()), []);
   const [dragOverTagFolder, setDragOverTagFolder] = useState<string | null>(null);
   const tagFolderMenuId = useId();
   const [tagFolderMenu, setTagFolderMenu] = useState<{ anchor: HTMLElement; tag: string } | null>(null);
   const [sidebarError, setSidebarError] = useState<string | null>(null);
   const [tagFolderDialogOpen, setTagFolderDialogOpen] = useState(false);
   const [editTagFolder, setEditTagFolder] = useState<TagFolder | null>(null);
-  const [foldersOpen, setFoldersOpen] = useState(true);
-  const [tagsOpen, setTagsOpen] = useState(true);
+  const foldersSection = useMemo(() => new LibraryControl(true), []);
+  const tagsSection = useMemo(() => new LibraryControl(true), []);
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
   const [dragOverTag, setDragOverTag] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -335,7 +357,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   useEffect(() => {
     revealCreatedFolder();
-  }, [folders, foldersOpen, revealCreatedFolder]);
+  }, [folders, revealCreatedFolder]);
 
   // 태그는 이름의 유니코드(UTF-16 코드 유닛) 순으로 정렬한다. 로케일 비교나 분류 그룹 순서는 쓰지 않는다.
   const orderedTags = useMemo(
@@ -569,13 +591,13 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   // Resolve old name-based preferences and remove records of deleted folders.
   useEffect(() => {
     if (!tagFoldersModel.isLoaded()) return;
-    setCollapsedTagFolders((current) => {
+    collapsedTagFolders.update((current) => {
       const ids = new Set(tagFolders.filter(({ id, name }) => current.ids.has(id) || current.legacyNames?.has(name)).map(({ id }) => id));
       if (!current.legacyNames && ids.size === current.ids.size) return current;
       writeCollapsedTagFolders(ids);
       return { ids };
     });
-  }, [tagFolders]);
+  }, [collapsedTagFolders, tagFolders]);
 
   const isActive = (path: string) => location.pathname === path;
 
@@ -589,7 +611,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     const created = await foldersApi.create(name);
     folderToReveal.current = created.name;
     libraryFoldersModel.add(created);
-    setFoldersOpen(true);
+    foldersSection.set(true);
     void loadFolders();
     go(`/folder/${encodeURIComponent(created.name)}`);
     onMobileClose();
@@ -745,7 +767,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       const types = event.dataTransfer?.types;
       if (types?.includes(DRAG_TYPE)) {
         setDragDrawerOpen(true);
-        setTagsOpen(true);
+        tagsSection.set(true);
       }
     };
     const finish = () => {
@@ -771,7 +793,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     cancelFolderHover();
     folderHover.current = { id, timer: window.setTimeout(() => {
       folderHover.current = undefined;
-      setCollapsedTagFolders((current) => {
+      collapsedTagFolders.update((current) => {
         if (!current.ids.has(id)) return current;
         const next = { ...current, ids: new Set(current.ids) };
         next.ids.delete(id);
@@ -782,7 +804,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   };
 
   const toggleTagFolder = (id: string) => {
-    setCollapsedTagFolders((current) => {
+    collapsedTagFolders.update((current) => {
       const ids = new Set(current.ids);
       if (ids.has(id)) ids.delete(id); else ids.add(id);
       writeCollapsedTagFolders(ids);
@@ -969,13 +991,12 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       '&[aria-disabled="true"]': { opacity: 0.3, cursor: 'default' },
       '@media (hover: none)': { width: 30, height: 32 },
     } as const;
-    const open = !collapsedTagFolders.ids.has(folder.id) && !collapsedTagFolders.legacyNames?.has(folder.name);
     const dragOver = dragOverTagFolder === folder.name;
     const members = tagFolderMembers.get(folder.id) ?? [];
     return (
+      <TagFolderDisclosure key={folder.id} control={collapsedTagFolders} folder={folder}>{open => (
       <Box
         component="li"
-        key={folder.id}
         data-testid="lnb-tag-folder"
         onDragOver={(event) => {
           if (!open && members.length > 0 && isBookDrag(event)) expandTagFolderOnHover(folder.id);
@@ -1080,6 +1101,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           </List>
         )}
       </Box>
+      )}</TagFolderDisclosure>
     );
   };
 
@@ -1188,6 +1210,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           <SidebarFavorites active={isActive(FAVORITES_PATH)} onSelect={() => { go(FAVORITES_PATH); onMobileClose(); }}
             sidebarTextPrimary={sidebarTextPrimary} sidebarTextDisabled={sidebarTextDisabled} sidebarHover={sidebarHover}
             selectedNavigationBackground={selectedNavigationBackground} selectedAccent={selectedAccent} />
+          <SidebarDisclosure control={tagsSection}>{(tagsOpen, toggleTags) => (
           <Box>
             <Box
               role="button"
@@ -1204,8 +1227,8 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                 color: sidebarTextSecondary,
                 '&:hover': { backgroundColor: sidebarHover },
               }}
-              onClick={() => setTagsOpen((value) => !value)}
-              onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setTagsOpen((value) => !value); } }}
+              onClick={toggleTags}
+              onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); toggleTags(); } }}
             >
               {tagsOpen ? (
                 <ExpandMoreIcon sx={{ fontSize: 16, color: sidebarTextSecondary, mr: 0.5 }} />
@@ -1313,9 +1336,11 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               </>} />
             </Collapse>
           </Box>
+          )}</SidebarDisclosure>
           {beforeFolders?.(onMobileClose, folderRowSx)}
+          <SidebarDisclosure control={foldersSection}>{(foldersOpen, toggleFolders) => (
           <SidebarFolderSection label={t('folders')} testId="lnb-folders-section" open={foldersOpen}
-            onToggle={() => setFoldersOpen((value) => !value)} onEntered={revealCreatedFolder} unmountOnExit
+            onToggle={toggleFolders} onEntered={revealCreatedFolder} unmountOnExit
             icon={<FolderIcon sx={{ fontSize: 18, color: sidebarAccent }} />}
             actions={<>
                 <Tooltip title={t('refreshFolders')} placement="right" arrow>
@@ -1456,6 +1481,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               )}
               </>} />
           </SidebarFolderSection>
+          )}</SidebarDisclosure>
           {extraFolderSections?.(onMobileClose, folderRowSx, subfolderRowSx)}
 
           <List dense disablePadding sx={{ py: 0.5 }}>

@@ -29,7 +29,7 @@ type AnnotationSync = {
 export function usePdfAnnotations(documentId: string, revision = documentId, enabled = true) {
   const history = useAnnotationHistory();
   const toolModel = useMemo(() => new ViewerToolModel(), [documentId]);
-  useSyncExternalStore(toolModel.subscribe, toolModel.getVersion, toolModel.getVersion);
+  const tool = useSyncExternalStore(toolModel.subscribe, toolModel.getTool, toolModel.getTool);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [style, setStyle] = useState<AnnotationStyle>(DEFAULT_ANNOTATION_STYLE);
   const [saveState, setSaveState] = useState<AnnotationSaveState>('loading');
@@ -111,7 +111,9 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
     if (toolModel.getTool() === 'highlight') setStyle({ color: '#facc15', opacity: 0.35, strokeWidth: 1, fillColor: null });
   }, [toolModel]);
 
-  const selected = history.annotations.find((annotation) => annotation.id === selectedId) ?? null;
+  const selected = useMemo(() => selectedId === null ? null :
+    history.annotations.find((annotation) => annotation.id === selectedId) ?? null, [history.annotations, selectedId]);
+  const refresh = useCallback(() => sync.invalidate?.(), [sync]);
   const displayedStyle = selected?.style ?? style;
   const updateStyle = useCallback((patch: Partial<AnnotationStyle>) => {
     const nextStyle = { ...displayedStyle, ...patch };
@@ -192,11 +194,10 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
     commit,
     undo,
     redo,
-    tool: toolModel.getTool(),
+    tool,
     selectTool,
-    clipPanelOpen: toolModel.isClipPanelOpen(),
+    toolModel,
     finishClipSelection: toolModel.finishClipSelection,
-    closeClipPanel: toolModel.closeClipPanel,
     selectedId,
     setSelectedId,
     style,
@@ -204,7 +205,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
     updateStyle,
     saveState,
     canRetry: saveState === 'error' && retryRef.current !== null,
-    refresh: () => sync.invalidate?.(),
+    refresh,
     retry,
   };
 }

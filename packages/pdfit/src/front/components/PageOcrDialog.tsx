@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, Divider, IconButton, Paper, Portal, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
@@ -22,16 +22,17 @@ import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
 import { ViewerPopupResizeHandle } from './viewer-popup/ViewerPopupResizeHandle.js';
 
 // See docs/usage.md#page-text-popup.
-export default function PageOcrDialog({ folder, filename, viewerPage, onPage }: {
+const PageOcrDialog = memo(function PageOcrDialog({ folder, filename, viewerPage, onPage }: {
   folder: string; filename: string; viewerPage: number; onPage: (page: number) => void;
 }) {
-  useSyncExternalStore(pageOcrModel.subscribe, pageOcrModel.getVersion, pageOcrModel.getVersion);
+  useSyncExternalStore(pageOcrModel.subscribe, pageOcrModel.getPanelVersion, pageOcrModel.getPanelVersion);
   const { target } = pageOcrModel;
   if (!target || target.folder !== folder || target.filename !== filename) return null;
   const bookKey = viewerPopupBookKey({ folder, filename });
   return <PageOcrPopup key={bookKey} bookKey={bookKey} page={target.page} pageCount={target.pageCount}
     viewerPage={viewerPage} onPage={onPage} />;
-}
+});
+export default PageOcrDialog;
 
 const defaultRect = () => ({ x: 24, y: 84, width: 680, height: 550 });
 const minWidth = 340;
@@ -76,14 +77,15 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   const reason = state.status === 'failed'
     ? state.error instanceof OcrUnreachableError ? t('ocrUnreachable') : String(state.error instanceof Error ? state.error.message : state.error)
     : '';
-  let panel: OcrPanelState | undefined;
-  if (state.status === 'pending') panel = state;
-  if (state.status === 'failed' && state.during === 'scan') panel = { status: 'failed', error: reason };
-  if (state.status === 'ready') {
-    const { source, text } = state.result;
-    if (source === 'none') panel = { status: 'unavailable' };
-    else if (source !== 'blank') panel = { status: 'done', text, source };
-  }
+  const panel = useMemo<OcrPanelState | undefined>(() => {
+    if (state.status === 'pending') return state;
+    if (state.status === 'failed' && state.during === 'scan') return { status: 'failed', error: reason };
+    if (state.status === 'ready') {
+      const { source, text } = state.result;
+      if (source === 'none') return { status: 'unavailable' };
+      if (source !== 'blank') return { status: 'done', text, source };
+    }
+  }, [state, reason]);
   const showSpeech = continuingSpeech || (state.status === 'ready' && panel?.status === 'done'
     && state.result.revision && panel.text.trim());
 
@@ -176,24 +178,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
       {panel ? <OcrTextContent testId="page-ocr" bookKey={bookKey} state={panel} maxHeight="none" renderText={renderMarkdown} labelledBy="page-ocr-dialog-title" /> : null}
       {canMarkBlank ? <Button size="small" sx={{ alignSelf: 'flex-start', mt: 1 }} disabled={blocked}
         onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
-      {editor ? <>
-        {editor.saveError && <Alert severity="error" sx={{ mb: 1 }}>{t(editor.saveError === 'conflict' ? RSC.VIEWER_OCR_CONFLICT_ALERT : RSC.VIEWER_OCR_SAVE_ALERT)}</Alert>}
-        <Box component="textarea" autoFocus aria-label={t(RSC.VIEWER_OCR_EDITOR_LABEL)} dir="auto" spellCheck={false}
-          value={editor.draft} readOnly={editor.saving} onChange={(event) => pageOcrModel.changeDraft(event.target.value)}
-          sx={{
-            boxSizing: 'border-box', flex: 1, width: '100%', minHeight: 72, p: 1.25, resize: 'none',
-            font: 'inherit', fontSize: '.875rem', lineHeight: 1.6, color: 'text.primary', bgcolor: 'background.paper',
-            border: 1, borderColor: 'divider', borderRadius: 1,
-          }} />
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: .5, mt: 1 }}>
-          {editor.result.source !== 'blank' ? <Button size="small" sx={{ mr: 'auto' }}
-            disabled={editor.saving || editor.saveError === 'conflict'}
-            onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
-          <Button size="small" disabled={editor.saving} onClick={pageOcrModel.cancelEdit}>{t('cancel')}</Button>
-          <Button size="small" variant="contained" disabled={editor.saving || editor.saveError === 'conflict' || editor.draft === editor.result.text}
-            onClick={() => void pageOcrModel.save()}>{t(editor.saving ? 'saving' : 'save')}</Button>
-        </Box>
-      </> : null}
+      {editing && <OcrEditor />}
       {state.status === 'ready' && showSpeech && !confirming ? <PageSpeechScriptPanel /> : null}
       <PageSpeechFeedback />
     </Box>
@@ -204,3 +189,28 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper></Portal>;
 }
+
+const OcrEditor = memo(function OcrEditor() {
+  const { t } = usePdfitI18n();
+  useSyncExternalStore(pageOcrModel.subscribe, pageOcrModel.getVersion, pageOcrModel.getVersion);
+  const editor = pageOcrModel.state;
+  if (editor.status !== 'editing') return null;
+  return <>
+    {editor.saveError && <Alert severity="error" sx={{ mb: 1 }}>{t(editor.saveError === 'conflict' ? RSC.VIEWER_OCR_CONFLICT_ALERT : RSC.VIEWER_OCR_SAVE_ALERT)}</Alert>}
+    <Box component="textarea" autoFocus aria-label={t(RSC.VIEWER_OCR_EDITOR_LABEL)} dir="auto" spellCheck={false}
+      value={editor.draft} readOnly={editor.saving} onChange={(event) => pageOcrModel.changeDraft(event.target.value)}
+      sx={{
+        boxSizing: 'border-box', flex: 1, width: '100%', minHeight: 72, p: 1.25, resize: 'none',
+        font: 'inherit', fontSize: '.875rem', lineHeight: 1.6, color: 'text.primary', bgcolor: 'background.paper',
+        border: 1, borderColor: 'divider', borderRadius: 1,
+      }} />
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: .5, mt: 1 }}>
+      {editor.result.source !== 'blank' ? <Button size="small" sx={{ mr: 'auto' }}
+        disabled={editor.saving || editor.saveError === 'conflict'}
+        onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
+      <Button size="small" disabled={editor.saving} onClick={pageOcrModel.cancelEdit}>{t('cancel')}</Button>
+      <Button size="small" variant="contained" disabled={editor.saving || editor.saveError === 'conflict' || editor.draft === editor.result.text}
+        onClick={() => void pageOcrModel.save()}>{t(editor.saving ? 'saving' : 'save')}</Button>
+    </Box>
+  </>;
+});

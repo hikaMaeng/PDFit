@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import React, { memo, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, TextField, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -17,28 +17,14 @@ const statusStyle = {
   received: { label: RSC.VIEWER_OCR_SPEECH_LINE_RECEIVED_STATUS, box: 'success.main', text: 'success.main' },
 } as const;
 
-export function PageSpeechScriptPanel() {
+export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(script.subscribe, script.getVersion, script.getVersion);
-  useSyncExternalStore(pageSpeechModel.subscribeLines, pageSpeechModel.getLineVersion, pageSpeechModel.getLineVersion);
+  useSyncExternalStore(script.subscribe, script.getPanelVersion, script.getPanelVersion);
   const { value, pending, confirming, draft, error } = script;
-  const activeRow = useRef<HTMLLIElement>(null);
   const revision = value?.scriptRevision;
-  const ready = new Set(value?.audioReady);
-  const lines = value?.sentences?.map((sentence, index) => {
-    const id = value.lineIds?.[index];
-    const { synthesis, playback } = pageSpeechModel.getLine(revision, index);
-    const cached = !!id && ready.has(id);
-    const status: keyof typeof statusStyle = cached ? 'received' : synthesis === 'requested' ? 'requested' : 'pending';
-    return { sentence, id, cached, status, playback };
-  });
-  const active = lines?.findIndex(({ playback }) => playback === 'playing' || playback === 'paused') ?? -1;
-  useLayoutEffect(() => {
-    activeRow.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [active, revision]);
+  const lines = value?.sentences;
   const editLabel = t(RSC.VIEWER_OCR_SPEECH_SCRIPT_EDIT_BUTTON);
   const deleteLabel = t(RSC.VIEWER_OCR_SPEECH_SCRIPT_DELETE_BUTTON);
-  const clearLabel = t(RSC.VIEWER_OCR_SPEECH_CACHE_DELETE_BUTTON);
   const locked = !!pending || !!draft || confirming;
   return <Box component="section" aria-labelledby="page-speech-script-title" data-testid="page-speech-script"
     data-source={lines ? script.cached ? 'cache' : 'prepared' : undefined}
@@ -49,12 +35,8 @@ export function PageSpeechScriptPanel() {
       </Typography>
       <Box aria-hidden="true" sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0,
         columnGap: lines?.length ? `min(2px, calc(20% / ${lines.length}))` : 0 }}>
-        {lines?.map(({ id, status, playback }, index) => (
-          <Box key={id ?? index} data-testid="page-speech-progress-box" data-tts-state={status} data-playback-state={playback}
-            title={t(statusStyle[status].label)}
-            sx={{ flex: '1 1 9px', minWidth: 0, maxWidth: 9, height: 8, borderRadius: .25, bgcolor: statusStyle[status].box,
-              outline: playback === 'playing' ? '1px solid #fff' : undefined, outlineOffset: '-1px' }} />
-        ))}
+        {lines?.map((_, index) => <SpeechProgress key={value?.lineIds?.[index] ?? index}
+          id={value?.lineIds?.[index]} revision={revision} index={index} />)}
       </Box>
       <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!lines || locked} onClick={() => {
         pageOcrModel.resetSpeechForScriptEdit();
@@ -78,59 +60,105 @@ export function PageSpeechScriptPanel() {
         <Button size="small" color="error" disabled={!!pending} onClick={() => void script.remove()}>{t('delete')}</Button>
       </Box>}
       {lines?.length ? <Box component="ol" sx={{ mt: 0, mb: 0, paddingInlineStart: 3 }}>
-        {lines.map(({ id, sentence, status, cached, playback }, index) => (
-          <Box component="li" key={id ?? index} ref={index === active ? activeRow : undefined}
-            data-testid="page-speech-line" data-index={index} data-tts-state={status} data-playback-state={playback}
-            aria-current={index === active ? 'true' : undefined}
-            sx={{ borderRadius: .5, mb: .25, px: .5, bgcolor: index === active ? 'action.selected' : undefined,
-              color: (theme) => status === 'requested' && theme.palette.mode === 'dark' ? theme.palette.warning.light : statusStyle[status].text,
-              '&::marker': { fontVariantNumeric: 'tabular-nums' } }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-              <Box component="span" dir="auto" title={t(statusStyle[status].label)}
-                sx={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{sentence}</Box>
-              <IconButton size="small" aria-label={clearLabel} title={clearLabel} disabled={!cached || locked} onClick={() => {
-                if (!id) return;
-                pageOcrModel.resetSpeechForScriptEdit();
-                void script.clearAudio(id);
-              }}><DeleteOutlineIcon fontSize="inherit" /></IconButton>
-            </Box>
-          </Box>
-        ))}
+        {lines.map((sentence, index) => <SpeechLine key={value?.lineIds?.[index] ?? index}
+          id={value?.lineIds?.[index]} revision={revision} index={index} sentence={sentence} locked={locked} />)}
       </Box> : lines ? <Typography variant="body2">{t(RSC.VIEWER_OCR_SPEECH_EMPTY_MESSAGE)}</Typography>
         : !pending && <Button size="small" onClick={() => void script.generate()}>{t(RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATE_BUTTON)}</Button>}
     </>}
   </Box>;
+});
+
+type LineProps = { id?: string; revision?: string | null; index: number };
+
+// Select primitive snapshots so moving playback updates only the affected rows.
+function useSpeechLine({ id, revision, index }: LineProps) {
+  const readCache = () => script.audioReady(id);
+  const cached = useSyncExternalStore(script.subscribe, readCache, readCache);
+  const readRequested = () => !cached && pageSpeechModel.getLine(revision, index).synthesis === 'requested';
+  const readPlayback = () => pageSpeechModel.getLine(revision, index).playback;
+  const requested = useSyncExternalStore(pageSpeechModel.subscribeLines, readRequested, readRequested);
+  const playback = useSyncExternalStore(pageSpeechModel.subscribeLines, readPlayback, readPlayback);
+  const status: keyof typeof statusStyle = cached ? 'received' : requested ? 'requested' : 'pending';
+  return { status, playback, cached };
 }
+
+const SpeechProgress = memo(function SpeechProgress(props: LineProps) {
+  const { t } = usePdfitI18n();
+  const { status, playback } = useSpeechLine(props);
+  return <Box data-testid="page-speech-progress-box" data-tts-state={status} data-playback-state={playback}
+    title={t(statusStyle[status].label)}
+    sx={{ flex: '1 1 9px', minWidth: 0, maxWidth: 9, height: 8, borderRadius: .25, bgcolor: statusStyle[status].box,
+      outline: playback === 'playing' ? '1px solid #fff' : undefined, outlineOffset: '-1px' }} />;
+});
+
+const SpeechLine = memo(function SpeechLine(props: LineProps & { sentence: string; locked: boolean }) {
+  const { t } = usePdfitI18n();
+  const { id, index, sentence, locked, revision } = props;
+  const { status, playback, cached } = useSpeechLine(props);
+  const clearLabel = t(RSC.VIEWER_OCR_SPEECH_CACHE_DELETE_BUTTON);
+  const activeRow = useRef<HTMLLIElement>(null);
+  const active = playback === 'playing' || playback === 'paused';
+  useLayoutEffect(() => {
+    if (active) activeRow.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [active, revision]);
+  return <Box component="li" ref={active ? activeRow : undefined}
+    data-testid="page-speech-line" data-index={index} data-tts-state={status} data-playback-state={playback}
+    aria-current={active ? 'true' : undefined}
+    sx={{ borderRadius: .5, mb: .25, px: .5, bgcolor: active ? 'action.selected' : undefined,
+      color: (theme) => status === 'requested' && theme.palette.mode === 'dark' ? theme.palette.warning.light : statusStyle[status].text,
+      '&::marker': { fontVariantNumeric: 'tabular-nums' } }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+      <Box component="span" dir="auto" title={t(statusStyle[status].label)}
+        sx={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{sentence}</Box>
+      <IconButton size="small" aria-label={clearLabel} title={clearLabel} disabled={!cached || locked} onClick={() => {
+        if (!id) return;
+        pageOcrModel.resetSpeechForScriptEdit();
+        void script.clearAudio(id);
+      }}><DeleteOutlineIcon fontSize="inherit" /></IconButton>
+    </Box>
+  </Box>;
+});
 
 function SpeechScriptEditor() {
   const { t } = usePdfitI18n();
   const { draft = [], pending } = script;
-  const insert = t(RSC.VIEWER_OCR_SPEECH_LINE_INSERT_BUTTON);
-  const remove = t(RSC.VIEWER_OCR_SPEECH_LINE_DELETE_BUTTON);
   const add = t(RSC.VIEWER_OCR_SPEECH_LINE_ADD_BUTTON);
   return <>
     <Box component="ol" sx={{ display: 'grid', gap: .5, mt: .5, mb: .5, paddingInlineStart: 3 }}>
-      {draft.map(({ key, text }, index) => (
-        <Box component="li" key={key}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: .5 }}>
-            <TextField fullWidth size="small" value={text} autoFocus={index === 0 || text === ''}
-              disabled={!!pending} inputProps={{ 'aria-label': t(RSC.VIEWER_OCR_SPEECH_LINE_EDIT_LABEL, { line: index + 1 }), dir: 'auto' }}
-              onChange={(event) => script.changeLine(index, event.target.value)} />
-            <IconButton size="small" aria-label={insert} title={insert} disabled={!!pending}
-              onClick={() => script.insertLine(index)}><PlaylistAddIcon fontSize="small" /></IconButton>
-            <IconButton size="small" aria-label={remove} title={remove} disabled={!!pending}
-              onClick={() => script.removeLine(index)}><DeleteOutlineIcon fontSize="small" /></IconButton>
-          </Box>
-        </Box>
-      ))}
+      {draft.map(({ key }, index) => <SpeechDraftLine key={key} index={index} disabled={!!pending} />)}
     </Box>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: .5 }}>
       <IconButton size="small" aria-label={add} title={add} disabled={!!pending}
         onClick={() => script.insertLine(draft.length)}><AddIcon fontSize="small" /></IconButton>
       <Box sx={{ flex: 1 }} />
       <Button size="small" disabled={!!pending} onClick={script.cancel}>{t('cancel')}</Button>
-      <Button size="small" disabled={!!pending || !script.canSave}
-        onClick={() => void script.save()}>{t(pending === 'saving' ? 'saving' : 'save')}</Button>
+      <SaveScript />
     </Box>
   </>;
 }
+
+function SaveScript() {
+  const { t } = usePdfitI18n();
+  useSyncExternalStore(script.subscribe, script.getVersion, script.getVersion);
+  return <Button size="small" disabled={!!script.pending || !script.canSave}
+    onClick={() => void script.save()}>{t(script.pending === 'saving' ? 'saving' : 'save')}</Button>;
+}
+
+const SpeechDraftLine = memo(function SpeechDraftLine({ index, disabled }: { index: number; disabled: boolean }) {
+  const { t } = usePdfitI18n();
+  const readText = () => script.draft?.[index]?.text ?? '';
+  const text = useSyncExternalStore(script.subscribe, readText, readText);
+  const insert = t(RSC.VIEWER_OCR_SPEECH_LINE_INSERT_BUTTON);
+  const remove = t(RSC.VIEWER_OCR_SPEECH_LINE_DELETE_BUTTON);
+  return <Box component="li">
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: .5 }}>
+      <TextField fullWidth size="small" value={text} autoFocus={index === 0 || text === ''}
+        disabled={disabled} inputProps={{ 'aria-label': t(RSC.VIEWER_OCR_SPEECH_LINE_EDIT_LABEL, { line: index + 1 }), dir: 'auto' }}
+        onChange={(event) => script.changeLine(index, event.target.value)} />
+      <IconButton size="small" aria-label={insert} title={insert} disabled={disabled}
+        onClick={() => script.insertLine(index)}><PlaylistAddIcon fontSize="small" /></IconButton>
+      <IconButton size="small" aria-label={remove} title={remove} disabled={disabled}
+        onClick={() => script.removeLine(index)}><DeleteOutlineIcon fontSize="small" /></IconButton>
+    </Box>
+  </Box>;
+});

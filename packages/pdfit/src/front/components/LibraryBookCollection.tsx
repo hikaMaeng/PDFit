@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Box, List, useTheme } from '@mui/material';
 
 const LIST_CHUNK_SIZE = 16;
@@ -25,6 +25,8 @@ function BookChunk({ index, view, virtual, pinned, estimatedHeight, gap, watch, 
   const [visible, setVisible] = useState(index === 0);
   const measuredHeight = useRef(0);
   const show = !virtual || visible || pinned;
+  // Focus and drag can change pinning without changing the visible books.
+  const rows = useMemo(() => show ? children() : null, [show, children]);
 
   useLayoutEffect(() => {
     const node = element.current;
@@ -42,12 +44,12 @@ function BookChunk({ index, view, virtual, pinned, estimatedHeight, gap, watch, 
   }, [show]);
 
   return <div ref={element} role="presentation" data-library-chunk={index}
-    onFocusCapture={onFocus} onBlurCapture={(event) => {
+    onFocusCapture={virtual ? onFocus : undefined} onBlurCapture={!virtual ? undefined : (event) => {
       if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) onBlur();
     }}>
     {show ? view === 'list'
-      ? <List ref={content as React.Ref<HTMLUListElement>} role="presentation" disablePadding>{children()}</List>
-      : <Box ref={content} role="presentation" sx={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${COVER_MIN_WIDTH}px), 1fr))`, gap: `${gap}px` }}>{children()}</Box>
+      ? <List ref={content as React.Ref<HTMLUListElement>} role="presentation" disablePadding>{rows}</List>
+      : <Box ref={content} role="presentation" sx={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${COVER_MIN_WIDTH}px), 1fr))`, gap: `${gap}px` }}>{rows}</Box>
       : <div aria-hidden style={{ height: measuredHeight.current || estimatedHeight }} />}
   </div>;
 }
@@ -136,9 +138,14 @@ export default function LibraryBookCollection<T>({ view, listTestId, resetKey, i
   const coverHeight = (Math.max(0, innerWidth + gap) / columns - gap) * 4 / 3 + 36;
   const singleHeight = view === 'list' ? 82 : Math.max(COVER_MIN_WIDTH, coverHeight);
   const count = virtual && view === 'covers' && width === 0 ? 0 : Math.ceil(items.length / chunkSize);
+  const chunks = useMemo(() => Array.from({ length: count }, (_, index) => {
+    const start = index * chunkSize;
+    return () => items.slice(start, start + chunkSize).map((item, offset) => renderItem(item, start + offset));
+  }), [count, items, chunkSize, renderItem]);
+
   return <Box ref={root} role="list" data-library-total={items.length} data-testid={view === 'list' ? listTestId : 'pdf-cover-grid'}
     sx={view === 'covers' ? { px: 1, py: 1.5, display: 'grid', gap: `${gap}px` } : undefined}>
-    {Array.from({ length: count }, (_, index) => {
+    {chunks.map((renderRows, index) => {
       const start = index * chunkSize;
       const end = Math.min(items.length, start + chunkSize);
       const rows = Math.ceil((end - start) / columns);
@@ -146,7 +153,7 @@ export default function LibraryBookCollection<T>({ view, listTestId, resetKey, i
         pinned={dragChunks?.has(index) === true || (focusedChunk !== null && Math.abs(focusedChunk - index) <= 1)}
         gap={gap} estimatedHeight={rows * singleHeight + (view === 'covers' ? (rows - 1) * gap : 0)}
         watch={watch} onFocus={() => setFocusedChunk(index)} onBlur={() => setFocusedChunk((current) => current === index ? null : current)}>
-        {() => items.slice(start, end).map((item, offset) => renderItem(item, start + offset))}
+        {renderRows}
       </BookChunk>;
     })}
   </Box>;

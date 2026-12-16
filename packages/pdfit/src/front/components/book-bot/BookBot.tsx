@@ -40,11 +40,11 @@ export function BookBotButton({ model, buttonId, panelId, documentUrl }: ToolPro
     color={model.open ? 'primary' : 'default'} onClick={() => model.toggle(documentUrl)} />;
 }
 
-export function BookBotPanel(props: PanelProps) {
+export const BookBotPanel = memo(function BookBotPanel(props: PanelProps) {
   const { model } = props;
   useSyncExternalStore(model.subscribe, () => model.open, () => model.open);
   return model.open ? <FloatingChat {...props} /> : null;
-}
+});
 
 const errorKeys = { send: BOT.SEND_ERROR, settings: BOT.SETTINGS_ERROR, conflict: BOT.CONFLICT, image: BOT.IMAGE_ERROR, ideaSource: BOT.IDEA_SOURCE_ERROR };
 
@@ -140,17 +140,28 @@ const progressLabels = {
 } as const;
 const citationPlugins = [remarkPdfPageCitations];
 
-function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onPage }: PageNavigation & {
+type ConversationProps = PageNavigation & {
   bookKey: string; model: BookBotSessionModel; documentUrl: string; currentPage: number;
-}) {
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { t, language } = usePdfitI18n();
+};
+
+const Conversation = memo(function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onPage }: ConversationProps) {
+  const { t } = usePdfitI18n();
+  const error = useSyncExternalStore(model.subscribe, () => model.error, () => model.error);
+  return <>
+    {error && <Alert severity="error" sx={{ mx: 1, mt: 1 }}>{t(errorKeys[error])}</Alert>}
+    <ConversationLog bookKey={bookKey} model={model} pageCount={pageCount} onPage={onPage} />
+    <QuestionForm model={model} documentUrl={documentUrl} pageCount={pageCount} currentPage={currentPage} />
+  </>;
+});
+
+const ConversationLog = memo(function ConversationLog({ bookKey, model, pageCount, onPage }:
+  Pick<ConversationProps, 'bookKey' | 'model' | 'pageCount' | 'onPage'>) {
+  useSyncExternalStore(model.subscribe, model.getLogVersion, model.getLogVersion);
+  const { t } = usePdfitI18n();
   const logRef = useRef<HTMLDivElement>(null);
   const followEnd = useRef(true);
-  const turns = model.session?.turns ?? [];
-  const busy = model.phase !== 'ready';
+  const turns = model.session?.turns;
   const sending = model.phase === 'sending';
-  const send = () => void model.send(documentUrl, pageCount ? currentPage : undefined, language);
   const progress = model.progress;
   const progressText = progress
     ? t(progressLabels[progress.phase === 'thinking' && model.pendingParts.at(-1)?.kind === 'text' ? 'generating' : progress.phase],
@@ -162,39 +173,60 @@ function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onP
   useEffect(() => {
     if (followEnd.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [model.pending, model.partVersion, model.session, progress]);
-  return <>
-    {model.error && <Alert severity="error" sx={{ mx: 1, mt: 1 }}>{t(errorKeys[model.error])}</Alert>}
-    <ViewerPopupText kind="bot" bookKey={bookKey} sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, px: 1.5, pt: .5 }}>
-      <Stack ref={logRef} role="log" aria-label={t(BOT.CHAT)} gap={1.5}
-        onScroll={(event) => {
-          const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
-          followEnd.current = scrollHeight - scrollTop - clientHeight < 48;
-        }}
-        sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', pb: 1.5 }}>
-        {turns.length === 0 && model.phase === 'ready' &&
-          <Typography color="text.secondary" sx={{ px: 0.5 }}>{t(BOT.EMPTY)}</Typography>}
-        {[...turns.map((turn) => <Stack key={turn.id} gap={1.25}>
-          {turn.scanNotice ? <Typography variant="body2" role="status">
-            {t(turn.scanNotice.ok ? BOT.SCAN_COMPLETED : BOT.SCAN_FAILED, { page: turn.scanNotice.page })}
-          </Typography> : <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />}
-          <BotTranscript parts={savedParts(turn)} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
-          {!turn.answer && !turn.scanNotice && <Alert severity="error">{t(turn.edit?.savePending ? BOT.EDIT_FAILED : BOT.SEND_ERROR)}</Alert>}
-          {turn.edit && <BookBotEditCard turn={turn} model={model} onPage={onPage} />}
-        </Stack>), model.pendingTurnId && (sending || model.pendingParts.length > 0) && <Stack key={model.pendingTurnId} gap={1.25}>
-          <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.pendingImageNames} reader />
-          <BotTranscript parts={model.pendingParts} pageCount={pageCount} onPage={onPage} live={sending} />
-          {sending && <Stack role="status" direction="row" alignItems="center" gap={1} sx={{ color: 'text.secondary' }}>
-            <CircularProgress size={14} aria-hidden="true" />
-            <Typography variant="body2">{progressText}</Typography>
-          </Stack>}
-        </Stack>]}
-      </Stack>
-    </ViewerPopupText>
-    <Stack component="form" gap={0.75}
-      onSubmit={(event) => { event.preventDefault(); send(); }}
-      sx={{ borderTop: 1, borderColor: 'divider', p: 1, pr: 3, bgcolor: 'background.paper' }}>
-      {model.imageError && <Alert severity="error">{t(BOT.IMAGE_ERROR)}</Alert>}
-      <Stack direction="row" alignItems="end" gap={0.5}>
+  return <ViewerPopupText kind="bot" bookKey={bookKey} sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, px: 1.5, pt: .5 }}>
+    <Stack ref={logRef} role="log" aria-label={t(BOT.CHAT)} gap={1.5}
+      onScroll={(event) => {
+        const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
+        followEnd.current = scrollHeight - scrollTop - clientHeight < 48;
+      }}
+      sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', pb: 1.5 }}>
+      {!turns?.length && model.phase === 'ready' &&
+        <Typography color="text.secondary" sx={{ px: 0.5 }}>{t(BOT.EMPTY)}</Typography>}
+      {turns && <SavedTurns turns={turns} model={model} pageCount={pageCount} onPage={onPage} />}
+      {model.pendingTurnId && (sending || model.pendingParts.length > 0) && <Stack key={model.pendingTurnId} gap={1.25}>
+        <ChatMessage author={t(BOT.YOU)} text={model.pending} imageNames={model.pendingImageNames} reader />
+        <BotTranscript parts={model.pendingParts} pageCount={pageCount} onPage={onPage} live={sending} />
+        {sending && <Stack role="status" direction="row" alignItems="center" gap={1} sx={{ color: 'text.secondary' }}>
+          <CircularProgress size={14} aria-hidden="true" />
+          <Typography variant="body2">{progressText}</Typography>
+        </Stack>}
+      </Stack>}
+    </Stack>
+  </ViewerPopupText>;
+});
+
+const SavedTurns = memo(function SavedTurns({ turns, model, pageCount, onPage }: PageNavigation & {
+  turns: readonly BookBotTurn[]; model: BookBotSessionModel;
+}) {
+  return <>{turns.map(turn => <SavedTurn key={turn.id} turn={turn} model={model} pageCount={pageCount} onPage={onPage} />)}</>;
+});
+
+const SavedTurn = memo(function SavedTurn({ turn, model, pageCount, onPage }: PageNavigation & {
+  turn: BookBotTurn; model: BookBotSessionModel;
+}) {
+  const { t } = usePdfitI18n();
+  return <Stack gap={1.25}>
+    {turn.scanNotice ? <Typography variant="body2" role="status">
+      {t(turn.scanNotice.ok ? BOT.SCAN_COMPLETED : BOT.SCAN_FAILED, { page: turn.scanNotice.page })}
+    </Typography> : <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />}
+    <BotTranscript parts={savedParts(turn)} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
+    {!turn.answer && !turn.scanNotice && <Alert severity="error">{t(turn.edit?.savePending ? BOT.EDIT_FAILED : BOT.SEND_ERROR)}</Alert>}
+    {turn.edit && <BookBotEditCard turn={turn} model={model} onPage={onPage} />}
+  </Stack>;
+});
+
+const QuestionForm = memo(function QuestionForm({ model, documentUrl, currentPage, pageCount }:
+  Pick<ConversationProps, 'model' | 'documentUrl' | 'currentPage' | 'pageCount'>) {
+  useSyncExternalStore(model.subscribe, model.getControlsVersion, model.getControlsVersion);
+  const draft = useSyncExternalStore(model.subscribe, model.getDraft, model.getDraft);
+  const { t, language } = usePdfitI18n();
+  const busy = model.phase !== 'ready';
+  const send = () => void model.send(documentUrl, pageCount ? currentPage : undefined, language);
+  return <Stack component="form" gap={0.75}
+    onSubmit={(event) => { event.preventDefault(); send(); }}
+    sx={{ borderTop: 1, borderColor: 'divider', p: 1, pr: 3, bgcolor: 'background.paper' }}>
+    {model.imageError && <Alert severity="error">{t(BOT.IMAGE_ERROR)}</Alert>}
+    <Stack direction="row" alignItems="end" gap={0.5}>
       <Stack gap={0.25}>
         <Tooltip title={t(BOT.IDEAS)}>
           <span><IconButton type="button" size="small" aria-label={t(BOT.IDEAS)}
@@ -206,7 +238,7 @@ function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onP
         <BookBotAttachments model={model} disabled={busy} />
       </Stack>
       <TextField size="small" multiline minRows={2} maxRows={4} fullWidth
-        disabled={busy} label={t(BOT.QUESTION)} value={model.draft}
+        disabled={busy} label={t(BOT.QUESTION)} value={draft}
         inputProps={{ maxLength: BOOK_BOT_QUESTION_LIMIT, dir: 'auto' }}
         onChange={(event) => model.edit(event.target.value)}
         onPaste={(event) => {
@@ -225,10 +257,9 @@ function Conversation({ bookKey, model, documentUrl, pageCount, currentPage, onP
         <span><IconButton type="submit" color="primary" aria-label={t(BOT.SEND)}
           disabled={!model.canSend}><SendOutlinedIcon /></IconButton></span>
       </Tooltip>
-      </Stack>
     </Stack>
-  </>;
-}
+  </Stack>;
+});
 
 function savedParts(turn: BookBotTurn): BookBotTranscriptPart[] {
   if (turn.parts?.length) return turn.parts;

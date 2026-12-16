@@ -21,7 +21,35 @@ type Drag = {
   clientX: number;
   clientY: number;
   rect: PopupRect;
+  preview: (next: PopupRect) => void;
+  reset: () => void;
 };
+
+// Only the popup's box changes during a gesture. The committed position still
+// comes from PopupPreference. Never queue a frame past cancellation or unmount.
+export function popupPreview(style: CSSStyleDeclaration) {
+  const { left, top, width, height } = style;
+  let frame: number | undefined;
+  let latest: PopupRect;
+  return {
+    preview(next: PopupRect) {
+      latest = next;
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        style.left = latest.x + 'px';
+        style.top = latest.y + 'px';
+        style.width = latest.width + 'px';
+        style.height = latest.height + 'px';
+      });
+    },
+    reset() {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      Object.assign(style, { left, top, width, height });
+    },
+  };
+}
 
 const arrowOffsets: Partial<Record<string, { x: number; y: number }>> = {
   ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
@@ -37,14 +65,12 @@ function viewportBounds(): PopupBounds {
 export function useViewerPopupGeometry({ kind, bookKey, defaultRect, minWidth, minHeight, open, boundsElement }: Options) {
   const popupRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<Drag | null>(null);
-  const [preview, setPreview] = useState<{ drag: Drag; rect: PopupRect } | null>(null);
   const [bounds, setBounds] = useState(viewportBounds);
   const preference = getPopupPreference(kind, bookKey);
   const saved = useSyncExternalStore(preference.subscribe, preference.getSnapshot, () => null);
   const preferred = saved ?? defaultRect(bounds);
   const minimum = { width: minWidth, height: minHeight };
-  const activePreview = open && preview?.drag === dragRef.current && preview.drag.preference === preference;
-  const rect = fitPopupRect(activePreview ? preview.rect : preferred, bounds, minimum);
+  const rect = fitPopupRect(preferred, bounds, minimum);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -60,6 +86,7 @@ export function useViewerPopupGeometry({ kind, bookKey, defaultRect, minWidth, m
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', measure);
+      dragRef.current?.reset();
       dragRef.current = null;
     };
   }, [open, boundsElement, preference]);
@@ -83,25 +110,27 @@ export function useViewerPopupGeometry({ kind, bookKey, defaultRect, minWidth, m
     const nextRect = (drag: Drag, event: PointerEvent<HTMLElement>) => adjustPopupRect(drag.rect, gesture,
       event.clientX - drag.clientX, event.clientY - drag.clientY, bounds, minimum);
     const cancel = (event: PointerEvent<HTMLElement>) => {
-      if (!currentDrag(event)) return;
+      const drag = currentDrag(event);
+      if (!drag) return;
+      drag.reset();
       dragRef.current = null;
-      setPreview(null);
     };
     return {
       onPointerDown(event: PointerEvent<HTMLElement>) {
-        if (!event.isPrimary || event.button !== 0 || dragRef.current) return;
+        if (!event.isPrimary || event.button !== 0 || dragRef.current || !popupRef.current) return;
         event.stopPropagation();
         if (event.pointerType !== 'touch') {
           event.preventDefault();
           event.currentTarget.focus({ preventScroll: true });
         }
         event.currentTarget.setPointerCapture(event.pointerId);
-        dragRef.current = { preference, gesture, pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, rect };
+        dragRef.current = { preference, gesture, pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY,
+          rect, ...popupPreview(popupRef.current.style) };
       },
       onPointerMove(event: PointerEvent<HTMLElement>) {
         const drag = currentDrag(event);
         if (!drag) return;
-        setPreview({ drag, rect: nextRect(drag, event) });
+        drag.preview(nextRect(drag, event));
       },
       onPointerUp(event: PointerEvent<HTMLElement>) {
         const drag = currentDrag(event);

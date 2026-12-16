@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { memo, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { parseComicBalloonRects, parseComicStoryboard, type ComicPanel } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -25,16 +25,16 @@ function pairedBeats(panels: ComicPanel[]) {
 
 export function StudyComicEntryNotice({ model }: { model: StudyComicModel }) {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const notice = model.entryNotice;
+  const notice = useSyncExternalStore(model.subscribe, () => model.entryNotice, () => model.entryNotice);
   return notice && <Alert severity={notice === 'busy' ? 'info' : 'error'} sx={{ mx: 1, mb: 0.75 }}>
     {t(studyComicErrorKeys[notice])}
   </Alert>;
 }
 
-export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComicModel; bookKey: string; onPage: (page: number) => void }) {
+export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComicModel; bookKey: string; onPage: (page: number) => void }) {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  const snapshot = () => model.open ? model.getVersion() : null;
+  useSyncExternalStore(model.subscribe, snapshot, snapshot);
   if (!model.open || !model.section) return null;
   const { section, status, error, processing, editor, confirmDelete, placement, editorLoading, editorSaving } = model;
   const record = status?.record;
@@ -148,4 +148,4 @@ export function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComic
       </>}
     </Stack>
   </StudyComicPopup>;
-}
+});

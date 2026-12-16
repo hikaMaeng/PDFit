@@ -38,7 +38,7 @@ export function PageTranslationButton({ onOpen, disabled }: { onOpen: () => void
 }
 
 // See apps/pdfit/docs/usage.md#page-translation.
-export function PageTranslationDialog({ folder, filename, pageCount, revision, onPage }: {
+export const PageTranslationDialog = memo(function PageTranslationDialog({ folder, filename, pageCount, revision, onPage }: {
   folder: string; filename: string; pageCount: number; revision?: string | null; onPage: (page: number) => void;
 }) {
   useSyncExternalStore(pageTranslationModel.subscribe, pageTranslationModel.getVersion, pageTranslationModel.getVersion);
@@ -49,7 +49,7 @@ export function PageTranslationDialog({ folder, filename, pageCount, revision, o
   if (!target || target.session.book.folder !== folder || target.session.book.filename !== filename) return null;
   const bookKey = viewerPopupBookKey({ folder, filename });
   return <TranslationPopup key={bookKey} bookKey={bookKey} target={target} onPage={onPage} />;
-}
+});
 
 function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target: Target; onPage: (page: number) => void }) {
   const { t, language } = usePdfitI18n();
@@ -129,8 +129,8 @@ function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target
 }
 
 function TranslationRefresh({ page }: { page: TranslationPageModel }) {
-  useSyncExternalStore(page.subscribe, page.getVersion, page.getVersion);
-  return <ViewerPopupRefreshButton busy={page.loading || page.ocr === 'checking'}
+  const refreshing = useSyncExternalStore(page.subscribe, page.getRefreshing, page.getRefreshing);
+  return <ViewerPopupRefreshButton busy={refreshing}
     onRefresh={() => pageTranslationModel.refresh(page.target, page.target.page)} />;
 }
 
@@ -172,10 +172,14 @@ const resultEditErrors = {
   page_changed: R.VIEWER_TRANSLATION_CHANGED_ALERT, failed: R.VIEWER_TRANSLATION_SAVE_ALERT,
 } satisfies Record<NonNullable<TranslationPageModel['resultError']>, R>;
 
-function TranslationBody({ bookKey, page, preferences }: { bookKey: string; page: TranslationPageModel; preferences: BookLanguages }) {
+const TranslationBody = memo(function TranslationBody({ bookKey, page, preferences }: { bookKey: string; page: TranslationPageModel; preferences: BookLanguages }) {
   const { t, language } = usePdfitI18n();
   const radioName = useId();
-  useSyncExternalStore(page.subscribe, page.getVersion, page.getVersion);
+  useSyncExternalStore(page.subscribe, page.getBodyVersion, page.getBodyVersion);
+  const readCanTranslate = () => page.canTranslate;
+  const readCanSave = () => page.canSaveResult;
+  const canTranslate = useSyncExternalStore(page.subscribe, readCanTranslate, readCanTranslate);
+  const canSaveResult = useSyncExternalStore(page.subscribe, readCanSave, readCanSave);
   useSyncExternalStore(preferences.subscribe, preferences.getVersion, preferences.getVersion);
   const ocrReady = page.ocr === 'ready';
   const scanBusy = page.ocr === 'checking' || page.ocr === 'scanning';
@@ -192,21 +196,19 @@ function TranslationBody({ bookKey, page, preferences }: { bookKey: string; page
         </Box>
         {!ocrReady && <Button size="small" disabled={scanBusy || !page.loaded}
           onClick={page.scanOcr}>{t(R.VIEWER_TRANSLATION_SCAN_BUTTON)}</Button>}
-        <Button size="small" variant="contained" disabled={!page.canTranslate || !preferences.ready}
+        <Button size="small" variant="contained" disabled={!canTranslate || !preferences.ready}
           onClick={() => void page.translate(preferences.value)}>{t(R.VIEWER_TRANSLATION_SUBMIT_BUTTON)}</Button>
       </Box>
       <Box sx={{ display: 'flex', gap: .5, flexShrink: 0, marginInlineStart: 'auto' }}>
         {page.resultEdit ? <>
-          <Button size="small" variant="contained" disabled={!page.canSaveResult} aria-busy={page.resultSaving}
+          <Button size="small" variant="contained" disabled={!canSaveResult} aria-busy={page.resultSaving}
             onClick={() => void page.saveResultEdit()}>{t(R.VIEWER_TRANSLATION_DONE_BUTTON)}</Button>
           <Button size="small" disabled={page.resultSaving} onClick={page.cancelResultEdit}>{t('cancel')}</Button>
         </> : <Button size="small" startIcon={<EditOutlinedIcon />} disabled={!page.canEditResult}
           onClick={page.beginResultEdit}>{t(R.VIEWER_TRANSLATION_EDIT_BUTTON)}</Button>}
       </Box>
     </Box>
-    {page.mode === 'manual' && <Box component="textarea" aria-label={t(R.VIEWER_TRANSLATION_ORIGINAL_LABEL)} dir="auto"
-      value={page.draft} maxLength={TRANSLATION_TEXT_LIMIT} readOnly={!page.loaded} onChange={(event) => page.setDraft(event.target.value)}
-      sx={{ ...textareaSx, mt: 1.25, minHeight: 90 }} />}
+    {page.mode === 'manual' && <OriginalEditor page={page} readOnly={!page.loaded} />}
     {(page.loading || page.ocr === 'scanning' || page.phase) && <Box role="status" sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
       <CircularProgress size={14} />
       <Typography variant="body2">{t(page.phase === 'queued' ? R.VIEWER_TRANSLATION_QUEUED_STATUS : page.phase ? R.VIEWER_TRANSLATION_RUNNING_STATUS
@@ -221,12 +223,26 @@ function TranslationBody({ bookKey, page, preferences }: { bookKey: string; page
     </Alert>}
     {page.resultEdit ? <Box sx={{ mt: 1.5, pt: 1.25, borderTop: 1, borderColor: 'divider' }}>
       {page.resultError && <Alert severity="warning" sx={{ mb: 1 }}>{t(resultEditErrors[page.resultError])}</Alert>}
-      <Box component="textarea" aria-label={t(R.VIEWER_TRANSLATION_RESULT_LABEL)} dir="auto" autoFocus
-        value={page.resultEdit.markdown} maxLength={TRANSLATION_RESULT_LIMIT} readOnly={page.resultSaving}
-        onChange={(event) => page.setResultMarkdown(event.target.value)} sx={{ ...textareaSx, minHeight: 200 }} />
+      <ResultEditor page={page} readOnly={page.resultSaving} />
     </Box> : <TranslationResult bookKey={bookKey} output={page.output} />}
   </Box>;
-}
+});
+
+const OriginalEditor = memo(function OriginalEditor({ page, readOnly }: { page: TranslationPageModel; readOnly: boolean }) {
+  const { t } = usePdfitI18n();
+  const draft = useSyncExternalStore(page.subscribe, page.getDraft, page.getDraft);
+  return <Box component="textarea" aria-label={t(R.VIEWER_TRANSLATION_ORIGINAL_LABEL)} dir="auto"
+    value={draft} maxLength={TRANSLATION_TEXT_LIMIT} readOnly={readOnly} onChange={(event) => page.setDraft(event.target.value)}
+    sx={{ ...textareaSx, mt: 1.25, minHeight: 90 }} />;
+});
+
+const ResultEditor = memo(function ResultEditor({ page, readOnly }: { page: TranslationPageModel; readOnly: boolean }) {
+  const { t } = usePdfitI18n();
+  const markdown = useSyncExternalStore(page.subscribe, page.getResultMarkdown, page.getResultMarkdown);
+  return <Box component="textarea" aria-label={t(R.VIEWER_TRANSLATION_RESULT_LABEL)} dir="auto" autoFocus
+    value={markdown ?? ''} maxLength={TRANSLATION_RESULT_LIMIT} readOnly={readOnly}
+    onChange={(event) => page.setResultMarkdown(event.target.value)} sx={{ ...textareaSx, minHeight: 200 }} />;
+});
 
 const TranslationResult = memo(function TranslationResult({ bookKey, output }: { bookKey: string; output: TranslationPageModel['output'] }) {
   useSyncExternalStore(output.subscribe, output.getVersion, output.getVersion);

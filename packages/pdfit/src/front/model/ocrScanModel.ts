@@ -13,6 +13,9 @@ function savedPageStatuses({ pages, blankPages }: OcrScanPages): SavedScanPages 
   return statuses;
 }
 
+export type ScanPageJob = Pick<OcrScanJob, 'status' | 'endPage' | 'pageCount' | 'scanQueue' | 'modelPages'>;
+interface PageStatusSnapshot { pages: SavedScanPages | null; job: ScanPageJob | null }
+
 interface ScanWorkload {
   jobId: string;
   startedAt: number;
@@ -23,6 +26,9 @@ interface ScanWorkload {
 
 class OcrScanModel {
   private version = 0;
+  private controlsVersion = 0;
+  private pageStatus: PageStatusSnapshot = { pages: null, job: null };
+  private pageJobKey = 'null';
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pagesTimer: ReturnType<typeof setTimeout> | undefined;
@@ -48,6 +54,8 @@ class OcrScanModel {
   get pages() { return this.savedPages; }
   get pagesFailed() { return this.pagesRequestFailed; }
   getVersion = () => this.version;
+  getControlsVersion = () => this.controlsVersion;
+  getPageStatus = () => this.pageStatus;
 
   get scanProgress() {
     const workload = this.workload;
@@ -84,8 +92,19 @@ class OcrScanModel {
     };
   };
 
-  private emit() {
+  private emit(pagesOnly = false) {
     this.version += 1;
+    if (!pagesOnly || this.workload) this.controlsVersion += 1;
+    // Ignore job activity that cannot change a page marker, e.g. the progress counter.
+    const pages = this.pagesFailed ? null : this.pages;
+    const active = !this.failed && this.pending !== 'start' && isOcrScanActive(this.job) ? this.job : null;
+    const job = active && { status: active.status, endPage: active.endPage, pageCount: active.pageCount,
+      scanQueue: active.scanQueue, modelPages: active.modelPages };
+    const key = JSON.stringify(job);
+    if (pages !== this.pageStatus.pages || key !== this.pageJobKey) {
+      this.pageStatus = { pages, job };
+      this.pageJobKey = key;
+    }
     this.listeners.forEach((listener) => listener());
   }
 
@@ -191,11 +210,11 @@ class OcrScanModel {
       }
       this.savedPages = saved;
       this.pagesRequestFailed = false;
-      this.emit();
+      this.emit(true);
     } catch {
       if (this.pagesFailed) return;
       this.pagesRequestFailed = true;
-      this.emit();
+      this.emit(true);
     } finally {
       this.pagesPending = false;
       if (this.pagesChanged) {

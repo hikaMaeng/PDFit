@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type MouseEvent } from 'react';
+import type { ViewerToolModel } from '../../viewer/toolModel.js';
+import { memo, useSyncExternalStore, useId, useRef, useState, type MouseEvent } from 'react';
 import {
   Box,
   Button,
@@ -55,7 +56,7 @@ const TOOLS: ReadonlyArray<{ value: AnnotationTool; label: PdfitMessageKey; capt
 
 type Props = {
   tool: AnnotationTool;
-  clipPanelOpen: boolean;
+  toolModel: ViewerToolModel;
   clipPanelId: string;
   style: AnnotationStyle;
   saveState: AnnotationSaveState;
@@ -122,9 +123,11 @@ function RailCaption({ children }: { children: string }) {
 }
 
 /** Floating PDF annotation palette. See docs/internals.md#bookmark-overlays. */
-export function AnnotationControls(props: Props) {
+export const AnnotationControls = memo(function AnnotationControls(props: Props) {
   const { t, ui } = usePdfitI18n();
-  const { tool, clipPanelOpen, clipPanelId, style, saveState, canUndo, canRedo, canRetry, onToolChange, onStyleChange, onUndo, onRedo, onRetry, canvasMove } = props;
+  const { toolModel } = props;
+  const clipPanelOpen = useSyncExternalStore(toolModel.subscribe, toolModel.isClipPanelOpen, toolModel.isClipPanelOpen);
+  const { tool, clipPanelId, style, saveState, canUndo, canRedo, canRetry, onToolChange, onStyleChange, onUndo, onRedo, onRetry, canvasMove } = props;
   const [styleAnchor, setStyleAnchor] = useState<HTMLElement | null>(null);
   const stylePopup = useViewerPopupOffset(Boolean(styleAnchor));
   const [collapsed, setCollapsed] = useState(false);
@@ -280,4 +283,4 @@ export function AnnotationControls(props: Props) {
       </Popover>
     </Box>
   );
-}
+});

@@ -938,10 +938,10 @@ export default function PdfViewer({
 
       {pageColors.definition}
       <Box sx={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-        {!uiHidden && <AnnotationControls tool={annotation.tool} clipPanelOpen={annotation.clipPanelOpen} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry} onToolChange={annotation.selectTool} onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} onRefresh={annotation.refresh} />}
-        {annotation.clipPanelOpen && <BookmarkSidebar id={clipPanelId} bookKey={url} armed={clipArmed}
-          onClose={annotation.closeClipPanel} bookmarks={bookmarks} tools={clips.tools}
-          onGoToPage={(page) => { annotation.finishClipSelection(); goToPage(page); }} />}
+        {!uiHidden && <AnnotationControls tool={annotation.tool} toolModel={annotation.toolModel} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry} onToolChange={annotation.selectTool} onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} onRefresh={annotation.refresh} />}
+        <BookmarkSidebar id={clipPanelId} bookKey={url} armed={clipArmed}
+          toolModel={annotation.toolModel} bookmarks={bookmarks} tools={clips.tools}
+          onGoToPage={goToPage} />
         {clips.dialog}
       <Box
         ref={surfaceElementRef}

@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Dialog, DialogContent, DialogTitle, Divider, IconButton, MenuItem, Stack,
   Tab, Tabs, TextField, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
@@ -10,14 +10,15 @@ import { MEDIA_MODEL_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import type { AiServer, EmbeddingTable } from '@pdfit/pdfit/common/protocol/embedding-search';
 import { listEmbeddingTables } from '../../../api/settings';
 import { addMediaModelLabels, roleLabels, settingsKeys as keys } from '../resource';
-import { modelRoles, type ModelDraft, type ModelRole, type ServerEditor } from './editor';
+import { modelRoles, type CommonDraft, type ModelDraft, type ModelRole, type ServerEditor } from './editor';
 import { ModelForm } from './ModelForm';
 
 function CommonFields({ editor }: { editor: ServerEditor }) {
   const { t } = usePdfitI18n();
   const form = editor.common;
-  useSyncExternalStore(form.subscribe, form.getVersion);
-  const invalid = !form.name.trim() || !form.url.trim() || !form.validHeaders;
+  useSyncExternalStore(form.subscribe, () => form.name);
+  useSyncExternalStore(form.subscribe, () => form.url);
+  useSyncExternalStore(form.subscribe, () => form.type);
   return <Stack spacing={1.75}>
     <TextField label={t('serverName')} size="small" value={form.name} disabled={editor.pending}
       onChange={event => { form.name = event.target.value; form.change(); }} />
@@ -30,24 +31,49 @@ function CommonFields({ editor }: { editor: ServerEditor }) {
       <TextField label={t('serverUrl')} size="small" value={form.url} disabled={editor.pending}
         onChange={event => { form.url = event.target.value; form.change(); }} />
     </Box>
-    <Box>
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Typography variant="body2" color="text.secondary">{t('additionalHeaders')}</Typography>
-        <IconButton size="small" color="primary" aria-label={t('addHeader')} title={t('addHeader')} disabled={editor.pending}
-          onClick={() => { form.headers.push(['', '']); form.change(); }}><Add /></IconButton>
-      </Stack>
-      {form.headers.map((pair, index) => <Stack key={index} direction="row" spacing={1} alignItems="center" mt={1}>
-        {(['header', 'value'] as const).map((label, field) => <TextField key={label} label={t(label)} size="small"
-          sx={{ flex: field + 1 }} value={pair[field]} disabled={editor.pending}
-          onChange={event => { pair[field] = event.target.value; form.change(); }} />)}
-        <IconButton aria-label={t('delete')} size="small" disabled={editor.pending}
-          onClick={() => { form.headers.splice(index, 1); form.change(); }}><DeleteOutline fontSize="small" /></IconButton>
-      </Stack>)}
-      {!form.validHeaders && <Typography variant="caption" color="error">{t(keys.headerError)}</Typography>}
-    </Box>
-    <Button size="small" variant="contained" disabled={invalid || editor.pending || !form.dirty}
-      sx={{ alignSelf: 'flex-end' }} onClick={() => void editor.save()}>{t(keys.saveCommon)}</Button>
+    <HeaderFields form={form} pending={editor.pending} />
+    <SaveCommon editor={editor} />
   </Stack>;
+}
+
+const HeaderRow = memo(function HeaderRow({ form, index, pending }: {
+  form: CommonDraft; index: number; pending: boolean;
+}) {
+  const { t } = usePdfitI18n();
+  const name = useSyncExternalStore(form.subscribe, () => form.headers[index]?.[0]);
+  const value = useSyncExternalStore(form.subscribe, () => form.headers[index]?.[1]);
+  if (name === undefined || value === undefined) return null;
+  return <Stack direction="row" spacing={1} alignItems="center" mt={1}>
+    {(['header', 'value'] as const).map((label, field) => <TextField key={label} label={t(label)} size="small"
+      sx={{ flex: field + 1 }} value={field === 0 ? name : value} disabled={pending}
+      onChange={event => { form.headers[index][field] = event.target.value; form.change(); }} />)}
+    <IconButton aria-label={t('delete')} size="small" disabled={pending}
+      onClick={() => { form.headers.splice(index, 1); form.change(); }}><DeleteOutline fontSize="small" /></IconButton>
+  </Stack>;
+});
+
+const HeaderFields = memo(function HeaderFields({ form, pending }: { form: CommonDraft; pending: boolean }) {
+  const { t } = usePdfitI18n();
+  const count = useSyncExternalStore(form.subscribe, () => form.headers.length);
+  const valid = useSyncExternalStore(form.subscribe, () => form.validHeaders);
+  return <Box>
+    <Stack direction="row" alignItems="center" justifyContent="space-between">
+      <Typography variant="body2" color="text.secondary">{t('additionalHeaders')}</Typography>
+      <IconButton size="small" color="primary" aria-label={t('addHeader')} title={t('addHeader')} disabled={pending}
+        onClick={() => { form.headers.push(['', '']); form.change(); }}><Add /></IconButton>
+    </Stack>
+    {Array.from({ length: count }, (_, index) => <HeaderRow key={index} form={form} index={index} pending={pending} />)}
+    {!valid && <Typography variant="caption" color="error">{t(keys.headerError)}</Typography>}
+  </Box>;
+});
+
+function SaveCommon({ editor }: { editor: ServerEditor }) {
+  const { t } = usePdfitI18n();
+  const form = editor.common;
+  const canSave = useSyncExternalStore(form.subscribe,
+    () => form.dirty && !!form.name.trim() && !!form.url.trim() && form.validHeaders);
+  return <Button size="small" variant="contained" disabled={!canSave || editor.pending}
+    sx={{ alignSelf: 'flex-end' }} onClick={() => void editor.save()}>{t(keys.saveCommon)}</Button>;
 }
 
 function EmbeddingTables() {

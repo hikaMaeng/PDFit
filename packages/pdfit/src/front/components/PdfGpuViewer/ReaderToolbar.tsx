@@ -1,4 +1,6 @@
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { submittedPage, submittedZoom } from '../ViewerToolbar/numberInput.js';
+import type { ViewerPanel } from '../../model/viewerPanel.js';
 import type { PdfGpuColorAdjustments, PdfGpuColorAdjustmentState, PdfGpuViewerController, PdfGpuViewerState } from '@pdfgpu/core';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { lastSpreadLead, type SpreadCover } from '../../viewer/spreadPairing.js';
@@ -17,7 +19,7 @@ type Props = {
   spreadPairing: SpreadCover;
   colorAdjustments: PdfGpuColorAdjustmentState;
   onColorAdjustmentsChange: (adjustments: PdfGpuColorAdjustments) => void;
-  outlineOpen: boolean;
+  outlinePanel: ViewerPanel;
   outlineId: string;
   onOpenOutline: () => void;
   documentActions?: RenderViewerDocumentActions;
@@ -35,62 +37,67 @@ type Props = {
 };
 
 export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
-  onColorAdjustmentsChange, outlineOpen, outlineId, onOpenOutline, documentActions, gestureControl, pageOcrAction, scanBook, goToPage, setZoom, stepZoom, fit,
+  onColorAdjustmentsChange, outlinePanel, outlineId, onOpenOutline, documentActions, gestureControl, pageOcrAction, scanBook, goToPage, setZoom, stepZoom, fit,
   changePageLayout, selectSpreadCover, toggleContinuousScroll, botModel }: Props) {
   const zoomValue = String(Math.round(zoom * 100));
-  const [zoomInput, setZoomInput] = useState(zoomValue);
-  const [pageInput, setPageInput] = useState(String(page));
-  useEffect(() => setZoomInput(zoomValue), [zoomValue]);
-  useEffect(() => setPageInput(String(page)), [page]);
-
   const isSpread = viewMode === 'spread';
   const pageStep = isSpread ? 2 : 1;
   const lastPage = isSpread ? lastSpreadLead(pageCount, spreadPairing) : pageCount;
-  const submitZoom = () => {
-    const percentage = Number.parseFloat(zoomInput);
-    if (Number.isFinite(percentage) && zoomInput !== zoomValue) setZoom(percentage / 100);
-    else setZoomInput(zoomValue);
-  };
-  const submitPage = (value: string, explicit = false) => {
-    const requestedPage = Number.parseInt(value, 10);
-    if (Number.isFinite(requestedPage) && (!startup || explicit || requestedPage !== page)) goToPage(requestedPage);
-    if (startup || !Number.isFinite(requestedPage)) setPageInput(String(page));
-  };
+  const deskewControl = useMemo(() => ({
+    enabled: deskew, disabled: startup, onToggle: () => controller?.setDeskew(!deskew),
+  }), [controller, deskew, startup]);
+  const submitZoom = useCallback((value: string) => {
+    const nextZoom = submittedZoom(value, zoomValue);
+    if (nextZoom !== null) setZoom(nextZoom);
+  }, [setZoom, zoomValue]);
+  const startupPage = startup ? page : undefined;
+  const submitPage = useCallback((value: string, explicit = false) => {
+    const requestedPage = submittedPage(value, explicit, startupPage);
+    if (requestedPage !== null) goToPage(requestedPage);
+  }, [goToPage, startupPage]);
+  const toggleSpreadCover = useCallback(() => selectSpreadCover(spreadPairing === 'alone' ? 'paired' : 'alone'),
+    [selectSpreadCover, spreadPairing]);
+  const fitWidth = useCallback(() => fit('width'), [fit]);
+  const fitHeight = useCallback(() => fit(isSpread ? 'page' : 'height'), [fit, isSpread]);
+  const zoomOut = useCallback(() => stepZoom(-1), [stepZoom]);
+  const zoomIn = useCallback(() => stepZoom(1), [stepZoom]);
+  const currentPage = useRef(page);
+  useLayoutEffect(() => { currentPage.current = page; }, [page]);
+  const previous = useCallback(() => goToPage(currentPage.current - pageStep), [goToPage, pageStep]);
+  const next = useCallback(() => goToPage(currentPage.current + pageStep), [goToPage, pageStep]);
   return <ViewerToolbar
     showBackgroundControl
     botModel={botModel}
-    deskew={{ enabled: deskew, disabled: startup, onToggle: () => controller?.setDeskew(!deskew) }}
+    deskew={deskewControl}
     pageLayout={isSpread ? 'double' : 'single'}
     coverAloneSelected={isSpread ? spreadPairing === 'alone' : undefined}
     continuousScroll={scrollMode === 'continuous'}
-    zoomInput={zoomInput}
+    zoomInput={zoomValue}
     colorAdjustments={colorAdjustments}
     documentActions={documentActions?.(page, pageCount)}
     gestureControl={gestureControl}
     pageOcrAction={pageOcrAction?.(page, startup ? 0 : pageCount)}
     scanBook={scanBook}
-    outlineOpen={outlineOpen}
+    outlinePanel={outlinePanel}
     outlineDisabled={!pageCount}
     outlineId={outlineId}
-    pageInput={pageInput}
+    pageInput={String(page)}
     pageInputDisabled={startup && !pageCount}
     pageCount={pageCount}
     previousDisabled={page <= 1}
     nextDisabled={!pageCount || page >= lastPage}
     onPageLayoutChange={changePageLayout}
-    onToggleSpreadCover={() => selectSpreadCover(spreadPairing === 'alone' ? 'paired' : 'alone')}
+    onToggleSpreadCover={toggleSpreadCover}
     onToggleContinuousScroll={toggleContinuousScroll}
-    onFitWidth={() => fit('width')}
-    onFitHeight={() => fit(isSpread ? 'page' : 'height')}
-    onZoomOut={() => stepZoom(-1)}
-    onZoomIn={() => stepZoom(1)}
-    onZoomInputChange={setZoomInput}
+    onFitWidth={fitWidth}
+    onFitHeight={fitHeight}
+    onZoomOut={zoomOut}
+    onZoomIn={zoomIn}
     onSubmitZoom={submitZoom}
     onColorAdjustmentsChange={onColorAdjustmentsChange}
     onOpenOutline={onOpenOutline}
-    onPrevious={() => goToPage(page - pageStep)}
-    onNext={() => goToPage(page + pageStep)}
-    onPageInputChange={setPageInput}
+    onPrevious={previous}
+    onNext={next}
     onSubmitPage={submitPage}
     onNavigateToPage={goToPage}
   />;

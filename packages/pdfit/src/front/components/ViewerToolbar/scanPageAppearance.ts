@@ -1,7 +1,6 @@
 import { purple } from '@mui/material/colors';
 import type { Theme } from '@mui/material/styles';
-import type { OcrScanJob } from '../../../common/protocol/ocr/scan.js';
-import type { SavedScanPages } from '../../model/ocrScanModel.js';
+import type { SavedScanPages, ScanPageJob } from '../../model/ocrScanModel.js';
 import { scanKeys } from './resource.js';
 
 export const pageStatusKeys = {
@@ -21,7 +20,7 @@ export function scanPageColor(status: ScanPageStatus, theme: Theme): string {
   return theme.palette[pageStatusColors[status]].main;
 }
 
-export function scanPageStatuses(pages: SavedScanPages | null, job: OcrScanJob | null) {
+export function scanPageStatuses(pages: SavedScanPages | null, job: ScanPageJob | null) {
   const queue = job?.status === 'running' ? job.scanQueue : undefined;
   const nextPage = queue?.nextPage;
   const queueEnd = job?.endPage ?? job?.pageCount ?? 0;

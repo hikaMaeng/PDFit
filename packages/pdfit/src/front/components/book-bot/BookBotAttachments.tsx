@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { memo, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Badge, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import AddPhotoAlternateOutlinedIcon from '@mui/icons-material/AddPhotoAlternateOutlined';
 import CloseIcon from '@mui/icons-material/Close';
@@ -13,7 +13,8 @@ export function imagesFromPaste(data: DataTransfer) {
   return items.length ? items : Array.from(data.files).filter((file) => file.type.startsWith('image/'));
 }
 
-export function BookBotAttachments({ model, disabled }: { model: BookBotSessionModel; disabled: boolean }) {
+export const BookBotAttachments = memo(function BookBotAttachments({ model, disabled }: { model: BookBotSessionModel; disabled: boolean }) {
+  useSyncExternalStore(model.subscribe, model.getControlsVersion, model.getControlsVersion);
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -55,4 +56,4 @@ export function BookBotAttachments({ model, disabled }: { model: BookBotSessionM
       <DialogActions><Button type="button" onClick={close}>{t(BOT.DONE)}</Button></DialogActions>
     </Dialog>
   </>;
-}
+});

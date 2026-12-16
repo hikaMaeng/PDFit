@@ -57,11 +57,18 @@ export class StudyComicQueue extends Emitter {
         }
         const rows = (await Promise.all(chunks)).flat();
         if (controller.signal.aborted || version !== this.#version) return;
-        this.tasks.clear();
+        // A poll may include the same task in multiple job chunks. Preserve
+        // references for unchanged rows and respect changes in display order.
+        const next = new Map<string, ComicTask>();
         for (const task of rows) {
           this.#jobs.add(task.jobId);
-          this.tasks.set(task.id, task);
+          const previous = this.tasks.get(task.id);
+          next.set(task.id, previous && JSON.stringify(previous) === JSON.stringify(task) ? previous : task);
         }
+        const before = this.tasks.values();
+        if (next.size === this.tasks.size && [...next.values()].every(task => before.next().value === task)) return;
+        this.tasks.clear();
+        for (const [id, task] of next) this.tasks.set(id, task);
         this.emit();
       } catch { /* Keep the previous queue visible while disconnected. */ }
       finally {

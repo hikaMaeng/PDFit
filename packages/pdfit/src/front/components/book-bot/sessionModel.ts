@@ -41,6 +41,8 @@ async function readTurnStream(response: Response, events: {
 export class BookBotSessionModel {
   private readonly listeners = new Set<() => void>();
   private version = 0;
+  private logVersion = 0;
+  private controlsVersion = 0;
   private operation = 0;
   private refreshing = false;
   private needsRefresh = false;
@@ -133,7 +135,14 @@ export class BookBotSessionModel {
   };
   getVersion = () => this.version;
 
-  private emit() {
+  // Draft keystrokes and streamed deltas affect disjoint parts of the chat.
+  getLogVersion = () => this.logVersion;
+  getControlsVersion = () => this.controlsVersion;
+  getDraft = () => this.draft;
+
+  private emit(change?: 'draft' | 'stream') {
+    if (change !== 'draft') this.logVersion += 1;
+    if (!change) this.controlsVersion += 1;
     this.version += 1;
     this.listeners.forEach((listener) => listener());
   }
@@ -170,10 +179,12 @@ export class BookBotSessionModel {
   }
 
   edit(text: string) {
-    if (this.phase !== 'ready') return;
+    if (this.phase !== 'ready' || this.draft === text) return;
     this.draft = text;
-    if (text.trim() !== this.attempted?.input.question) this.attempted = null;
-    this.emit();
+    const previous = this.attempted;
+    if (text.trim() !== previous?.input.question) this.attempted = null;
+    // Editing a failed retry can also clear its pending image labels.
+    this.emit(previous && !this.attempted && this.pendingTurnId ? undefined : 'draft');
   }
 
   async addImages(files: File[]) {
@@ -275,7 +286,7 @@ export class BookBotSessionModel {
       else this.pendingParts[index] = part;
     }
     this.partVersion += 1;
-    this.emit();
+    this.emit('stream');
   }
 
   private async handleConflict(input: BookBotQuestion) {
@@ -335,7 +346,7 @@ export class BookBotSessionModel {
         const event = await readTurnStream(response, {
           delta: (text) => this.updatePart({ kind: 'text', index: BOOK_BOT_TOOL_LIMIT, text }),
           part: (part) => this.updatePart(part),
-          progress: (progress) => { this.progress = progress; this.emit(); },
+          progress: (progress) => { this.progress = progress; this.emit('stream'); },
           tool: (activity) => this.updatePart({ ...activity, kind: 'tool', index: activity.step - 1 }),
         });
         if (event.type === 'error') {
