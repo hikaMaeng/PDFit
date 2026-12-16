@@ -92,6 +92,8 @@ test('an offline library supports metadata, OCR edits, remapping and deletion', 
   await assert.rejects(catalog.write(book, stamp, 41, blank), { status: 409 });
   assert.deepEqual(await ocr.listScanPages(folder, filename), { pages: [41], blankPages: [40] });
   assert.equal((await ocr.getCachedPage(folder, filename, 41)).text, 'keep');
+  const { rows: [moved] } = await pool.query('SELECT body, embedding_body, body_is_full FROM book_page_ocr_search WHERE page_index=41');
+  assert.deepEqual(moved, { body: 'keep', embedding_body: null, body_is_full: true });
   assert.equal(await ocr.pdfPageCount(folder, filename), 323);
   await catalog.setCover(book, { ...book, version: '1', type: 'image/jpeg' });
   assert.match(catalogCover(root, await catalog.cover(folder, filename)).path, /[a-f0-9]{40}\.1\.jpg$/);

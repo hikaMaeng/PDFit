@@ -12,6 +12,7 @@ const REF_TABLES = { 'page-ocr': 'book_page_ocr_search', 'clip-ocr': 'bookmarks'
 export interface ActiveIndex {
   profile: string;
   table: string;
+  singleVector: boolean;
   generation: string;
   choice: ModelChoice;
   blocked: string | null;
@@ -72,11 +73,11 @@ export class EmbeddingStore {
     const { rows } = await this.db.query<EmbeddingTable>(`
       SELECT p.table_name AS "table", p.model_name AS model, (p.profile IS NOT DISTINCT FROM c.profile) AS active,
         CASE WHEN d.atttypmod > 0 THEN d.atttypmod END AS dimensions,
-        CASE WHEN h.atttypmod > 0 AND EXISTS (
+        CASE WHEN coalesce(h.atttypmod, d.atttypmod) > 0 AND EXISTS (
           SELECT 1 FROM pg_index i JOIN pg_class idx ON idx.oid = i.indexrelid
           JOIN pg_am am ON am.oid = idx.relam
-          WHERE i.indrelid = t.oid AND i.indisvalid AND am.amname = 'hnsw' AND i.indkey[0] = h.attnum
-        ) THEN h.atttypmod END AS "indexDimensions"
+          WHERE i.indrelid = t.oid AND i.indisvalid AND am.amname = 'hnsw' AND i.indkey[0] = coalesce(h.attnum, d.attnum)
+        ) THEN coalesce(h.atttypmod, d.atttypmod) END AS "indexDimensions"
       FROM embedding_profiles p JOIN pg_class t ON t.oid = to_regclass(p.table_name)
       CROSS JOIN embedding_control c
       LEFT JOIN pg_attribute d ON d.attrelid = t.oid AND d.attname = 'embedding' AND d.atttypid = 'vector'::regtype
@@ -89,7 +90,9 @@ export class EmbeddingStore {
   async active(db: Pool | PoolClient = this.db): Promise<ActiveIndex | null> {
     const { rows: [row] } = await db.query<ActiveIndex>(`
       SELECT c.profile, p.table_name AS "table", c.generation, c.model_choice AS choice, c.blocked_error AS blocked,
-        c.retry_not_before AS "retryAt"
+        c.retry_not_before AS "retryAt",
+        NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(p.table_name)
+          AND attname = 'hnsw' AND NOT attisdropped) AS "singleVector"
       FROM embedding_control c JOIN embedding_profiles p ON p.profile = c.profile WHERE c.singleton
     `);
     return row ?? null;
@@ -108,18 +111,20 @@ export class EmbeddingStore {
     await client.query('INSERT INTO embedding_profiles VALUES ($1,$2,$3) ON CONFLICT (profile) DO NOTHING', [profile, table, name]);
     const { rows: [relation] } = await client.query<{ existing: string | null }>('SELECT to_regclass($1)::text AS existing', [table]);
     if (!relation.existing) {
+      const single = dimensions === indexDimensions;
       await client.query(`CREATE TABLE ${identifier} (
         id UUID PRIMARY KEY, contents TEXT NOT NULL, ref TEXT NOT NULL, refid TEXT NOT NULL,
-        embedding vector(${dimensions}) NOT NULL, hnsw vector(${indexDimensions}) NOT NULL
-      ); CREATE INDEX "${table}_h" ON ${identifier} USING hnsw (hnsw vector_cosine_ops)`);
+        embedding vector(${dimensions}) NOT NULL${single ? '' : `, hnsw vector(${indexDimensions}) NOT NULL`}
+      ); CREATE INDEX "${table}_h" ON ${identifier} USING hnsw (${single ? 'embedding' : 'hnsw'} vector_cosine_ops)`);
     }
     const { rowCount } = await client.query(`
       SELECT 1 FROM pg_index i JOIN pg_class idx ON idx.oid = i.indexrelid JOIN pg_am am ON am.oid = idx.relam
       JOIN pg_opclass op ON op.oid = i.indclass[0]
       JOIN pg_attribute d ON d.attrelid = i.indrelid AND d.attname = 'embedding'
-      JOIN pg_attribute h ON h.attrelid = i.indrelid AND h.attname = 'hnsw'
+      LEFT JOIN pg_attribute h ON h.attrelid = i.indrelid AND h.attname = 'hnsw'
       WHERE i.indrelid = to_regclass($1) AND i.indisvalid AND am.amname = 'hnsw' AND op.opcname = 'vector_cosine_ops'
-      AND i.indkey[0] = h.attnum AND format_type(d.atttypid,d.atttypmod) = $2 AND format_type(h.atttypid,h.atttypmod) = $3
+      AND i.indkey[0] = coalesce(h.attnum, d.attnum) AND format_type(d.atttypid,d.atttypmod) = $2
+      AND format_type(coalesce(h.atttypid,d.atttypid),coalesce(h.atttypmod,d.atttypmod)) = $3
     `, [table, `vector(${dimensions})`, `vector(${indexDimensions})`]);
     if (!rowCount) throw new Error('Embedding table needs index repair');
     if (current?.profile === profile && current.choice.modelId === choice.modelId && !current.blocked) return;
@@ -189,10 +194,10 @@ export class EmbeddingStore {
       const refreshed = await client.query(`
         WITH stale AS MATERIALIZED (
           SELECT s.id, s.revision FROM embedding_work w JOIN embedding_sources s ON s.id = w.source
-          WHERE w.profile = $1 AND NOT w.ready AND NOT w.failed AND w.revision <> s.revision
+          WHERE w.profile = $1 AND w.needs_refresh AND NOT w.ready AND NOT w.failed AND w.revision <> s.revision
           ORDER BY w.due, w.source LIMIT ${PAGE} FOR UPDATE OF s
         ), replaced AS (
-          UPDATE embedding_work w SET revision = stale.revision, position = 0, partial = false,
+          UPDATE embedding_work w SET revision = stale.revision, needs_refresh = false, position = 0, partial = false,
             attempts = 0, due = now(), lease = NULL, expires = NULL, error = NULL
           FROM stale WHERE w.profile = $1 AND w.source = stale.id RETURNING w.source, w.revision
         ) UPDATE embedding_sources s SET dirty = false FROM replaced r WHERE s.id = r.source AND s.revision = r.revision`,
@@ -210,7 +215,7 @@ export class EmbeddingStore {
       if (next.length) await client.query(`
         INSERT INTO embedding_work(profile, source, revision)
         SELECT $1, id, revision FROM unnest($2::bigint[], $3::uuid[]) AS jobs(id, revision)
-        ON CONFLICT (profile, source) DO UPDATE SET revision = excluded.revision, position = 0, ready = false, partial = false,
+        ON CONFLICT (profile, source) DO UPDATE SET revision = excluded.revision, needs_refresh = false, position = 0, ready = false, partial = false,
           failed = false, attempts = 0, due = now(), lease = NULL, expires = NULL, error = NULL
         WHERE embedding_work.revision <> excluded.revision OR embedding_work.failed`, [active.profile, next.map((row) => row.id), next.map((row) => row.revision)]);
       if (dirty.length) await client.query(`UPDATE embedding_sources s SET dirty = false
@@ -262,8 +267,12 @@ export class EmbeddingStore {
           const { rowCount, rows: [row] } = await client.query<{ id: string }>(`INSERT INTO embedding_chunks
             VALUES ($1,$2,$3,gen_random_uuid(),$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
             [active.profile, job.source, job.revision, chunk.start, chunk.end]);
-          if (rowCount) await client.query(`INSERT INTO ${table} VALUES ($1,$2,$3,$4,$5::vector,$6::vector)`,
-            [row.id, chunk.contents, REF_TABLES[job.scope], job.refid, JSON.stringify(vector), JSON.stringify(vector.slice(0, indexDimensions))]);
+          if (rowCount) {
+            const values = [row.id, chunk.contents, REF_TABLES[job.scope], job.refid, JSON.stringify(vector)];
+            if (!active.singleVector) values.push(JSON.stringify(vector.slice(0, indexDimensions)));
+            await client.query(`INSERT INTO ${table} (id, contents, ref, refid, embedding${active.singleVector ? '' : ', hnsw'})
+              VALUES ($1,$2,$3,$4,$5::vector${active.singleVector ? '' : ',$6::vector'})`, values);
+          }
         }
         const last = chunks.at(-1)?.chunk;
         await client.query(`UPDATE embedding_work SET lease = NULL, expires = NULL, position = $3, ready = $4, partial = $5,
@@ -365,7 +374,7 @@ export class EmbeddingStore {
       // Keep the scope and revision filter inside the ordered scan so pgvector can keep scanning past filtered rows.
       const approximate = await run(`SELECT hit.id, hit.contents, hit.embedding FROM ${table} hit
         WHERE (SELECT true ${current} WHERE m.profile = $4 AND m.id = hit.id AND ($5::text IS NULL OR s.scope = $5) LIMIT 1)
-        ORDER BY hit.hnsw <=> $1::vector LIMIT $2`, Math.min(1000, limit * 12));
+        ORDER BY hit.${active.singleVector ? 'embedding' : 'hnsw'} <=> $1::vector LIMIT $2`, Math.min(1000, limit * 12));
       if (approximate.rows.length >= limit || !scope) return approximate.rows;
       const exact = await run(`WITH small_scope AS MATERIALIZED (
           SELECT m.id ${current} WHERE m.profile = $4 AND s.scope = $5 AND $1::vector IS NOT NULL LIMIT $2 + 1

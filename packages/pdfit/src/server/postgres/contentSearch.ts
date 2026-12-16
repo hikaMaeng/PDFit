@@ -74,6 +74,20 @@ export const contentSearchSchema = `
   END $$;
   CREATE INDEX IF NOT EXISTS idx_page_ocr_search_terms ON book_page_ocr_search USING GIN (terms);
   ALTER TABLE book_page_ocr_search ADD COLUMN IF NOT EXISTS embedding_body TEXT;
+  -- Old NULL embedding bodies mean the original text is unknown. New rows can
+  -- point at body when the two strings are exactly equal, including whitespace.
+  ALTER TABLE book_page_ocr_search ADD COLUMN IF NOT EXISTS body_is_full BOOLEAN NOT NULL DEFAULT FALSE;
+  CREATE INDEX IF NOT EXISTS ocr_page_cover ON book_page_ocr_search(folder, filename, page_index)
+    INCLUDE (source_size, source_modified_at);
+  CREATE STATISTICS IF NOT EXISTS ocr_page_source_stats (dependencies)
+    ON folder, filename, source_size, source_modified_at FROM book_page_ocr_search;
+  DO $$
+  BEGIN
+    INSERT INTO schema_migrations (id) VALUES ('ocr-page-source-stats-v1') ON CONFLICT DO NOTHING;
+    IF FOUND THEN
+      ANALYZE book_page_ocr_search (folder, filename, source_size, source_modified_at);
+    END IF;
+  END $$;
   CREATE OR REPLACE FUNCTION clear_stale_page_ocr_search() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
     DELETE FROM book_page_ocr_search WHERE (folder, filename) = (NEW.folder, NEW.filename)
@@ -131,14 +145,22 @@ export function searchBookContent(db: Pool, book: SearchBook, scope: BookSearchS
 
 async function searchText(db: Pool, scope: keyof typeof sources, query: string, limit = 100, book?: SearchBook): Promise<ContentSearchResult> {
   const { id, page, body, terms, from, predicate } = sources[scope];
+  // Global OCR searches can match thousands of pages from the same book.
+  // Check pending edits once per book before joining with the GIN candidates.
+  const globalOcr = !book && scope === 'page-ocr';
+  const visible = `NOT EXISTS (SELECT 1 FROM pdf_page_edit_pending e WHERE (e.folder, e.filename) = (b.folder, b.filename))`;
+  const eligible = globalOcr ? `eligible AS MATERIALIZED (
+    SELECT folder, filename, size, modified_at FROM books b WHERE b.available AND ${visible}
+  ),` : '';
+  const candidates = globalOcr ? 'book_page_ocr_search s JOIN eligible b USING (folder, filename)' : from;
+  const editFilter = globalOcr ? '' : `AND ${visible}`;
   const bookFilter = book ? 'AND (b.folder, b.filename) = ($3, $4)' : '';
   const result = await db.query(`
-    WITH matches AS MATERIALIZED (
+    WITH ${eligible} matches AS MATERIALIZED (
       SELECT ${id} AS id, b.folder, b.filename, ${page} AS page, ${body} AS body, q,
         ts_rank(${terms}, q, 32) AS rank
-      FROM ${from} CROSS JOIN ${searchQuery} AS q
-      WHERE ${predicate} AND ${terms} @@ q ${bookFilter}
-        AND NOT EXISTS (SELECT 1 FROM pdf_page_edit_pending e WHERE (e.folder, e.filename) = (b.folder, b.filename))
+      FROM ${candidates} CROSS JOIN ${searchQuery} AS q
+      WHERE ${predicate} AND ${terms} @@ q ${bookFilter} ${editFilter}
       ORDER BY rank DESC, b.folder, b.filename, page NULLS LAST, id
       LIMIT $2
     )
@@ -228,17 +250,19 @@ export async function savePageOcrSearchText(
   db: Pool | PoolClient, folder: string, filename: string, stamp: string, pageIndex: number, text: string,
 ): Promise<void> {
   const source = parsePageSourceStamp(stamp);
+  const full = text.replaceAll('\u0000', '\uFFFD');
   const body = text.trim().slice(0, 64_000).replaceAll('\u0000', '');
   if (!source) return;
   await db.query(`
-    INSERT INTO book_page_ocr_search AS ocr (folder, filename, page_index, source_size, source_modified_at, body, embedding_body)
-    SELECT b.folder, b.filename, $5, b.size, b.modified_at, $6, $7 FROM books b
+    INSERT INTO book_page_ocr_search AS ocr (folder, filename, page_index, source_size, source_modified_at, body, embedding_body, body_is_full)
+    SELECT b.folder, b.filename, $5, b.size, b.modified_at, $6, $7, $8 FROM books b
     WHERE b.folder = $1 AND b.filename = $2 AND b.size = $3 AND b.modified_at = $4
       AND NOT EXISTS (SELECT 1 FROM pdf_page_edit_pending e WHERE (e.folder, e.filename) = (b.folder, b.filename))
     FOR SHARE OF b
     ON CONFLICT (folder, filename, page_index) DO UPDATE SET body = EXCLUDED.body,
-      source_size = EXCLUDED.source_size, source_modified_at = EXCLUDED.source_modified_at, embedding_body = EXCLUDED.embedding_body
-    WHERE (ocr.body, ocr.source_size, ocr.source_modified_at, ocr.embedding_body)
-      IS DISTINCT FROM (EXCLUDED.body, EXCLUDED.source_size, EXCLUDED.source_modified_at, EXCLUDED.embedding_body)
-  `, [folder, filename, source.size, source.modifiedAt, pageIndex, body, text.replaceAll('\u0000', '\uFFFD')]);
+      source_size = EXCLUDED.source_size, source_modified_at = EXCLUDED.source_modified_at, embedding_body = EXCLUDED.embedding_body,
+      body_is_full = EXCLUDED.body_is_full
+    WHERE (ocr.body, ocr.source_size, ocr.source_modified_at, ocr.embedding_body, ocr.body_is_full)
+      IS DISTINCT FROM (EXCLUDED.body, EXCLUDED.source_size, EXCLUDED.source_modified_at, EXCLUDED.embedding_body, EXCLUDED.body_is_full)
+  `, [folder, filename, source.size, source.modifiedAt, pageIndex, body, full === body ? null : full, full === body]);
 }

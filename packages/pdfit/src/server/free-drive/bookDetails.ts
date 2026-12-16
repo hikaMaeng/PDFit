@@ -14,6 +14,7 @@ export const driveBookDetailsSchema = `
     PRIMARY KEY(folder,filename),
     FOREIGN KEY(owner,account_id) REFERENCES free_drive_accounts(owner,id) ON DELETE CASCADE
   );
+  CREATE INDEX IF NOT EXISTS free_drive_book_details_account ON free_drive_book_details(owner,account_id);
   CREATE TABLE IF NOT EXISTS free_drive_book_tags (
     folder text NOT NULL, filename text NOT NULL, tag_id bigint NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
     PRIMARY KEY(folder,filename,tag_id),

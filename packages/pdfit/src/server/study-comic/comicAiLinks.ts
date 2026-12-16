@@ -50,12 +50,16 @@ export function createComicAiLinks(db: Pool) {
       return rows[0] ?? null;
     },
     async list(url: string, ids: string[], includeLatest: boolean) {
-      const { rows } = await db.query<ComicAiLink>(
-        'SELECT ' + columns + ' FROM study_comicai_jobs j WHERE url=$1 AND (id=ANY($2::uuid[]) OR ' +
-        '($3 AND NOT imported AND NOT EXISTS (SELECT 1 FROM study_comicai_jobs next WHERE ' +
-        '(next.folder, next.filename, next.section_key)=(j.folder,j.filename,j.section_key) AND next.job_order>j.job_order))) ' +
-        'ORDER BY job_order DESC LIMIT 100', [url, ids, includeLatest],
-      );
+      if (!includeLatest && !ids.length) return [];
+      // Newer jobs on any endpoint, including imported jobs, supersede older ones.
+      // Compare against the maximum so all jobs tied for latest remain eligible.
+      const query = includeLatest
+        ? `SELECT ${columns} FROM (
+             SELECT *, max(job_order) OVER (PARTITION BY folder, filename, section_key) AS latest
+             FROM study_comicai_jobs
+           ) j WHERE url=$1 AND (id=ANY($2::uuid[]) OR (NOT imported AND job_order=latest))`
+        : `SELECT ${columns} FROM study_comicai_jobs WHERE url=$1 AND id=ANY($2::uuid[])`;
+      const { rows } = await db.query<ComicAiLink>(`${query} ORDER BY job_order DESC LIMIT 100`, [url, ids]);
       return rows;
     },
     async byId(id: string, connection: PoolClient | Pool = db) {

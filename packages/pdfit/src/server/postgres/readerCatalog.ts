@@ -22,6 +22,8 @@ export const readerSchema = `
     PRIMARY KEY(folder,filename,page_index),
     FOREIGN KEY(folder,filename) REFERENCES books(folder,filename) ON DELETE CASCADE ON UPDATE CASCADE
   );
+  CREATE INDEX IF NOT EXISTS reader_blank_pages ON reader_ocr_pages(folder, filename, stamp, page_index)
+    WHERE payload->>'source' = 'blank';
   CREATE TABLE IF NOT EXISTS reader_bookstore_contents (
     folder text NOT NULL, filename text NOT NULL, lookup_key text NOT NULL,
     payload jsonb, checked_at timestamptz NOT NULL DEFAULT now(),

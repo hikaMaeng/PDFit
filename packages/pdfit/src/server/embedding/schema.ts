@@ -50,9 +50,32 @@ export const embeddingSchema = `
     due TIMESTAMPTZ NOT NULL DEFAULT now(), lease UUID, expires TIMESTAMPTZ, error TEXT,
     PRIMARY KEY (profile, source)
   );
+  CREATE INDEX IF NOT EXISTS embedding_work_source ON embedding_work(source);
   CREATE INDEX IF NOT EXISTS embedding_work_due ON embedding_work(profile, due, source) WHERE NOT ready AND NOT failed;
   CREATE INDEX IF NOT EXISTS embedding_work_failed ON embedding_work(profile, source) WHERE failed;
   CREATE INDEX IF NOT EXISTS embedding_work_partial ON embedding_work(profile, source) WHERE partial AND ready;
+  -- Dirty sources are shared across profiles and may already have been acknowledged by
+  -- a different profile. Track invalidated pending slots independently, including leases.
+  ALTER TABLE embedding_work ADD COLUMN IF NOT EXISTS needs_refresh BOOLEAN NOT NULL DEFAULT false;
+  CREATE INDEX IF NOT EXISTS embedding_work_refresh ON embedding_work(profile, due, source)
+    WHERE needs_refresh AND NOT ready AND NOT failed;
+  CREATE OR REPLACE FUNCTION pdfit_embedding_invalidate_pending() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    UPDATE embedding_work SET needs_refresh = true
+    WHERE source = NEW.id AND NOT ready AND NOT failed AND NOT needs_refresh AND revision <> NEW.revision;
+    RETURN NULL;
+  END $$;
+  DO $$
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'embedding_sources'::regclass
+        AND tgname = 'pdfit_embedding_invalidate_pending') THEN
+      CREATE TRIGGER pdfit_embedding_invalidate_pending AFTER UPDATE OF revision ON embedding_sources
+        FOR EACH ROW WHEN (OLD.revision IS DISTINCT FROM NEW.revision) EXECUTE FUNCTION pdfit_embedding_invalidate_pending();
+      -- Seed only once on upgrade. Subsequent source changes are covered by the trigger.
+      UPDATE embedding_work w SET needs_refresh = true FROM embedding_sources s
+      WHERE NOT w.ready AND NOT w.failed AND NOT w.needs_refresh AND w.source = s.id AND w.revision <> s.revision;
+    END IF;
+  END $$;
   CREATE TABLE IF NOT EXISTS embedding_chunks (
     profile TEXT NOT NULL, source BIGINT NOT NULL, revision UUID NOT NULL,
     id UUID NOT NULL, start_pos INTEGER NOT NULL, end_pos INTEGER NOT NULL,
@@ -73,7 +96,8 @@ export const embeddingSchema = `
     IF old_key IS DISTINCT FROM new_key THEN
       IF old_key IS NOT NULL THEN PERFORM pdfit_embedding_mark('page-ocr', old_key); END IF;
       IF new_key IS NOT NULL THEN PERFORM pdfit_embedding_mark('page-ocr', new_key); END IF;
-    ELSIF (OLD.body, OLD.embedding_body) IS DISTINCT FROM (NEW.body, NEW.embedding_body) THEN
+    ELSIF (OLD.body, COALESCE(OLD.embedding_body, OLD.body), OLD.embedding_body IS NULL AND NOT OLD.body_is_full)
+       IS DISTINCT FROM (NEW.body, COALESCE(NEW.embedding_body, NEW.body), NEW.embedding_body IS NULL AND NOT NEW.body_is_full) THEN
       PERFORM pdfit_embedding_mark('page-ocr', new_key);
     END IF;
     RETURN NULL;
@@ -117,7 +141,7 @@ export const embeddingSchema = `
 // Parameters only come from a stored source key. Each branch uses the source's native primary key.
 export const lookupSource = `
   SELECT p.folder, p.filename, p.page_index + 1 AS page, COALESCE(p.embedding_body, p.body) AS body,
-    p.embedding_body IS NULL AS partial
+    p.embedding_body IS NULL AND NOT p.body_is_full AS partial
   FROM book_page_ocr_search p JOIN books b USING (folder, filename)
   WHERE s.scope = 'page-ocr' AND (p.folder, p.filename, p.page_index) =
     ((CASE WHEN s.scope = 'page-ocr' THEN s.refid END)::jsonb->>0,

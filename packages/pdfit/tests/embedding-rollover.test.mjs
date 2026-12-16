@@ -114,6 +114,26 @@ test('ticks during an in-progress check only request one drain pass', async () =
   }
 });
 
+test('OCR representation changes keep revisions stable but a missing original stays partial', { skip: !database }, async () => {
+  await fixture(async (db, store) => {
+    await store.transaction(client => store.activate(client, choice, { baseUrl: 'http://fixture.test', headers: {}, model }));
+    const active = await store.active();
+    await db.query(`INSERT INTO book_page_ocr_search(folder,filename,page_index,source_size,source_modified_at,body,embedding_body)
+      SELECT folder,filename,i,size,modified_at,'keyword',CASE WHEN i=0 THEN 'keyword' END FROM books CROSS JOIN generate_series(0,1) i`);
+    const revisions = async () => (await db.query('SELECT revision FROM embedding_sources ORDER BY refid')).rows.map(r => r.revision);
+    const before = await revisions();
+    await db.query(`UPDATE book_page_ocr_search SET embedding_body=NULL,body_is_full=true WHERE page_index=0`);
+    assert.deepEqual(await revisions(), before);
+    await store.refill(active);
+    const batch = await store.reserve(active, 2);
+    assert.deepEqual(batch.jobs.map(job => [JSON.parse(job.refid)[2],job.text,job.partial]).sort(),
+      [[0,'keyword',false],[1,'keyword',true]]);
+    await store.release(active, batch);
+    await db.query(`UPDATE book_page_ocr_search SET body_is_full=true WHERE page_index=1`);
+    assert.notEqual((await revisions())[1], before[1]);
+  });
+});
+
 test('library OCR search returns live pages from several books and excludes indexed annotations', { skip: !database }, async () => {
   await fixture(async (db, store) => {
     const endpoint = { baseUrl: 'http://127.0.0.1/v1', headers: {}, model };
@@ -140,6 +160,77 @@ test('library OCR search returns live pages from several books and excludes inde
       await until(async () => !(await service.status()).working, 'embedding service idle');
       await scheduler.stop();
     }
+  });
+});
+
+test('HNSW uses a single full vector for new equal dimensions, retaining older and truncated layouts', { skip: !database }, async () => {
+  await fixture(async (db, store) => {
+    const activate = (config) => store.transaction(client => store.activate(client, choice,
+      { baseUrl: 'http://fixture.test', headers: {}, model: config }));
+    const full = { ...model, name: 'full', indexDimensions: 4 };
+    const legacy = { ...full, name: 'legacy' };
+    await activate(legacy);
+    // Recreate the shape of a profile restored from a pre-upgrade backup in this empty fixture.
+    const old = (await store.active()).table;
+    await db.query(`DROP INDEX "${old}_h"; ALTER TABLE "${old}" ADD COLUMN hnsw vector(4) NOT NULL;
+      CREATE INDEX "${old}_h" ON "${old}" USING hnsw (hnsw vector_cosine_ops)`);
+    const id = await insertComment(db, 'Searchable text');
+    const vector = [1, 2, 3, 4];
+    for (const config of [full, model, legacy]) {
+      await activate(config);
+      const active = await store.active();
+      assert.equal(active.singleVector, config === full);
+      assert.equal((await store.listTables())[0].indexDimensions, config.indexDimensions);
+      await store.refill(active);
+      const work = await store.reserve(active, 1);
+      const [job] = work.jobs;
+      assert.equal(job.refid, id);
+      const chunk = { contents: job.text, start: 0, end: job.text.length, next: job.text.length, finished: true };
+      await store.publish(active, work, [{ job, chunk, vector }], config.indexDimensions);
+      const { rows: [row] } = await db.query(`SELECT * FROM "${active.table}"`);
+      assert.equal(row.embedding, JSON.stringify(vector));
+      assert.equal(row.hnsw, config === full ? undefined : JSON.stringify(vector.slice(0, config.indexDimensions)));
+      assert.equal((await store.search(active, vector, config.indexDimensions, 1))[0].id, id);
+    }
+    await store.ensureSchema();
+    await activate(full);
+    const restored = await new EmbeddingStore(db).active();
+    assert.equal(restored.singleVector, true);
+    assert.equal((await store.searchBook(restored, vector, 1, { folder: 'fixture', filename: 'source.pdf' }))[0].id, id);
+    await db.query(`DROP INDEX "${restored.table}_h"`);
+    assert.equal((await store.listTables())[0].indexDimensions, null);
+    await assert.rejects(activate(full), /index repair/);
+    await db.query(`CREATE INDEX "${restored.table}_h" ON "${restored.table}" USING hnsw (embedding vector_cosine_ops)`);
+    await activate(full);
+    assert.equal((await store.search(await store.active(), vector, 4, 1))[0].id, id);
+  });
+});
+
+test('pending revision markers survive other profiles clearing dirty and upgrade existing stale jobs', { skip: !database }, async () => {
+  await fixture(async (db, store) => {
+    const activate = (name) => store.transaction(client => store.activate(client, choice,
+      { baseUrl: 'http://fixture.test', headers: {}, model: { ...model, name } }));
+    await activate('first');
+    await insertComment(db, 'initial');
+    await store.refill(await store.active());
+    await activate('second');
+    await store.refill(await store.active());
+    await db.query("UPDATE book_comments SET body = 'updated'");
+    assert.equal((await db.query('SELECT 1 FROM embedding_work WHERE needs_refresh')).rowCount, 2);
+    await store.refill(await store.active(), false);
+    assert.equal((await db.query('SELECT 1 FROM embedding_sources WHERE dirty')).rowCount, 0);
+    await activate('first');
+    const first = await store.active();
+    assert.equal(await store.refill(first, false), true);
+    assert.equal(await store.refill(first, false), false);
+    const work = await store.reserve(first, 1);
+    assert.equal(work.jobs[0].text, 'updated');
+    await db.query(`DROP TRIGGER pdfit_embedding_invalidate_pending ON embedding_sources;
+      UPDATE book_comments SET body = 'before upgrade'`);
+    await store.ensureSchema();
+    assert.equal(await store.refill(first, false), true);
+    assert.equal((await store.reserve(first, 1)).jobs[0].text, 'before upgrade');
+    assert.equal((await db.query("SELECT to_regclass('embedding_work_source') IS NOT NULL AS indexed")).rows[0].indexed, true);
   });
 });
 

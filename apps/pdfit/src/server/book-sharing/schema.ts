@@ -29,6 +29,8 @@ export async function initializeBookSharingControl(pool: Pool) {
       ON pdfit_book_grants (sender, recipient, source_id) WHERE source_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS pdfit_book_grants_recipient ON pdfit_book_grants (recipient, book_id);
     CREATE INDEX IF NOT EXISTS pdfit_book_grants_book ON pdfit_book_grants (book_id);
+    CREATE INDEX IF NOT EXISTS pdfit_book_grants_live_book ON pdfit_book_grants (live_book_id);
+    CREATE INDEX IF NOT EXISTS pdfit_book_grants_sender ON pdfit_book_grants (sender, created_at DESC, id);
   `);
 }
 

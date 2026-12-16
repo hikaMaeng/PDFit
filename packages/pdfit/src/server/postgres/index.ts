@@ -457,6 +457,9 @@ export class PostgresMetadataStore implements MetadataStore {
       ON CONFLICT (folder, filename)
       DO UPDATE SET available = TRUE, size = EXCLUDED.size, modified_at = EXCLUDED.modified_at, title_choseong = EXCLUDED.title_choseong,
         registered_at = COALESCE(books.registered_at, EXCLUDED.registered_at)
+      WHERE (books.available, books.size, books.modified_at, books.title_choseong, books.registered_at)
+        IS DISTINCT FROM (TRUE, EXCLUDED.size, EXCLUDED.modified_at, EXCLUDED.title_choseong,
+                          COALESCE(books.registered_at, EXCLUDED.registered_at))
     `, [JSON.stringify(books.map((book) => ({ ...book, title_choseong: titleChoseong(book.filename) })))]);
   }
 

@@ -155,17 +155,17 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
     // Vacate the old keys before assigning new ones. Adjacent OCR rows can exchange keys.
     await client.query(`
       CREATE TEMP TABLE pdf_page_edit_ocr ON COMMIT DROP AS
-      SELECT folder, filename, page_index, body, embedding_body FROM book_page_ocr_search WITH NO DATA
+      SELECT folder, filename, page_index, body, embedding_body, body_is_full FROM book_page_ocr_search WITH NO DATA
     `);
     await client.query(`
       WITH moved AS (
         DELETE FROM book_page_ocr_search WHERE (folder, filename) = ($1, $2) AND page_index >= $3
-        RETURNING folder, filename, page_index, body, embedding_body
+        RETURNING folder, filename, page_index, body, embedding_body, body_is_full
       ) INSERT INTO pdf_page_edit_ocr SELECT * FROM moved
     `, [...key, firstShifted - 1]);
     await client.query(`
-      INSERT INTO book_page_ocr_search(folder, filename, page_index, source_size, source_modified_at, body, embedding_body)
-      SELECT folder, filename, page_index + $1::int, $2, $3, body, embedding_body FROM pdf_page_edit_ocr
+      INSERT INTO book_page_ocr_search(folder, filename, page_index, source_size, source_modified_at, body, embedding_body, body_is_full)
+      SELECT folder, filename, page_index + $1::int, $2, $3, body, embedding_body, body_is_full FROM pdf_page_edit_ocr
     `, [shift, size, modified_at]);
   }
   await client.query(`

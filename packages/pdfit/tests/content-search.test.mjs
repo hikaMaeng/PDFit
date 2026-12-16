@@ -68,6 +68,54 @@ test('OCR cache import accepts matching text results and skips malformed and old
   }
 });
 
+test('OCR upgrades preserve old originals and restrict global search to current, readable pages', {
+  skip: !process.env.PDFIT_TEST_DATABASE_URL,
+}, async () => {
+  const schema = `ocr_upgrade_${process.pid}`;
+  const pool = new pg.Pool({ connectionString: process.env.PDFIT_TEST_DATABASE_URL, options: `-c search_path=${schema}` });
+  try {
+    await pool.query(`CREATE SCHEMA ${schema}`);
+    const store = new PostgresMetadataStore(pool, '.');
+    await store.ensureSchema();
+    const modified_at = new Date(1000).toISOString();
+    const books = ['active', 'offline', 'editing', 'obsolete'].map(filename => ({ folder: 'A', filename, size: 42, modified_at }));
+    await store.syncBooks(books);
+    await pool.query(`
+      ALTER TABLE book_page_ocr_search DROP COLUMN body_is_full;
+      DROP INDEX reader_blank_pages, ocr_page_cover;
+      DROP STATISTICS ocr_page_source_stats;
+      DELETE FROM schema_migrations WHERE id='ocr-page-source-stats-v1';
+      INSERT INTO book_page_ocr_search(folder,filename,page_index,source_size,source_modified_at,body,embedding_body)
+        SELECT folder,filename,0,CASE WHEN filename='obsolete' THEN 0 ELSE size END,modified_at,'keyword',NULL FROM books;
+      UPDATE books SET available=false WHERE filename='offline';
+      INSERT INTO pdf_page_edit_pending(folder,filename,entry) VALUES ('A','editing','{}');
+    `);
+    await store.ensureSchema();
+    await store.ensureSchema();
+    const { rows: [indexes] } = await pool.query(`SELECT to_regclass('reader_blank_pages') IS NOT NULL AS blank,
+      to_regclass('ocr_page_cover') IS NOT NULL AS cover,
+      EXISTS (SELECT 1 FROM pg_statistic_ext WHERE stxrelid='book_page_ocr_search'::regclass
+        AND stxname='ocr_page_source_stats') AS stats`);
+    assert.deepEqual(indexes, { blank: true, cover: true, stats: true });
+    const search = () => store.searchContent('page-ocr', 'keyword');
+    assert.deepEqual((await search()).hits.map(hit => hit.filename), ['active']);
+    const key = ['A', 'active', '1000-42', 0];
+    const read = () => store.readPageOcrText(...key);
+    const state = async () => (await pool.query(`SELECT body_is_full,embedding_body FROM book_page_ocr_search WHERE filename='active'`)).rows[0];
+    assert.deepEqual(await state(), { body_is_full: false, embedding_body: null });
+    assert.equal(await read(), 'keyword');
+    for (const text of ['keyword', ' keyword ', 'word '.repeat(14000), 'keyword']) {
+      await store.savePageOcrText(...key, text);
+      assert.equal(await read(), text);
+      assert.deepEqual(await state(), { body_is_full: text === 'keyword', embedding_body: text === 'keyword' ? null : text });
+    }
+    await pool.query(`DELETE FROM pdf_page_edit_pending; UPDATE books SET available=true WHERE filename='offline'`);
+    assert.deepEqual((await search()).hits.map(hit => hit.filename), ['active', 'editing', 'offline']);
+  } finally {
+    try { await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); } finally { await pool.end(); }
+  }
+});
+
 test('PostgreSQL indexes existing and changed text independently and filters stale sources', { skip: !process.env.PDFIT_TEST_DATABASE_URL }, async () => {
   const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
   const schema = `content_search_${process.pid}`;
