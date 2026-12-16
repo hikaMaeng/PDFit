@@ -9,6 +9,7 @@ import { createFreeAuth } from './auth/index.js';
 import { createAccountScopeRegistry } from './accounts/index.js';
 import { accountMaintenance } from './runtime/maintenanceClient.js';
 import { createAccountWorkspace } from './runtime/workspace.js';
+import { readerMark, traceReader } from './runtime/readerTiming.js';
 import { createPrivateSourceSync } from './runtime/sourceSync.js';
 import { createComicAiRelayRouter } from './runtime/comicAiRelay.js';
 import { createBookShareStore } from './book-sharing/store.js';
@@ -200,6 +201,7 @@ const app = createPdfitServer({
       if (!req.headers.host || !browsers.has(req.headers.host)) { res.status(421).end(); return; }
       next();
     });
+    server.use(traceReader);
     auth.mount(server);
     server.use(STUDY_EDUCATION_MODEL_PATH, createComicAiRelayRouter(process.env.PDFIT_COMICAI_API_TOKEN, (req, res, next) => {
       void (async () => {
@@ -223,6 +225,7 @@ const app = createPdfitServer({
       void (async () => {
         protectAccountCache(req, res);
         const session = await auth.readSession(req, res);
+        readerMark('session');
         const api = isApi(req.path);
         if (!session) {
           if (api || !safeMethod(req.method)) res.status(401).json({ error: 'AUTH_REQUIRED' });
@@ -242,6 +245,7 @@ const app = createPdfitServer({
           res.status(403).end(); return;
         }
         const mounted = await workspaceFor(session.accountId);
+        readerMark('workspace');
         if (!trackWorkspaceRequest(session.accountId, mounted, res, session.sessionId)) return;
         if (!res.destroyed) mounted.workspace.router(req, res, next);
       })().catch((error: unknown) => {

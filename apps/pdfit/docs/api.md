@@ -41,6 +41,14 @@
 
 AI server records accept `botContextTokens` on create and update. An integer from 16,384 to 2,097,152 sets the Bot window for that record. `null` returns to automatic chunking. See [Bot context preparation](../../../packages/pdfit/docs/book-bot.md#answer-context).
 
+## Reader timing
+
+Append `pdfitTiming=1` to the query string of a Free viewer URL in the active Chrome tab. Open the OCR or index panel from the toolbar. The small `PDFitTiming` line reports the latest result. Reload without the flag to stop. Diagnostics contain no file names, SQL or page content.
+
+`click` is the event timestamp in Unix milliseconds. The following fields are elapsed milliseconds from that click. `dispatch` records the capture listener, `fetch` records the start of the account fetch wrapper, and Chrome supplies `request`, `first` and `end` from Resource Timing. `headers` records the fetch promise resolution and `json` records JSON decoding. `dom` is the first observed result text. `paint` comes from Chrome Element Timing when available. `frame` records the second animation frame and is only a fallback estimate. Discard hidden-tab observations.
+
+The diagnostic GET sends `X-Pdfit-Measure: 1`. The server sends durations on successful responses only. `app` includes `auth`, `scope` and `route`. `pg` is the sum of the individual metadata pool calls `q1`, `q2` and so on, including pool waits. These calls take place inside the route. Avoid counting them twice. Authentication uses its own database connection.
+
 ## Reader metadata
 
 `GET /api/folders` and `POST /api/folders/refresh` return the PostgreSQL catalog, including empty folders. Refresh also resubmits pending file operations. The account scheduler imports legacy folder names once. Changes made outside PDFit do not trigger catalog updates.

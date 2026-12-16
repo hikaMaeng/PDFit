@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import path from 'node:path';
+import { readerPool } from './readerTiming.js';
 import { statfs } from 'node:fs/promises';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
@@ -56,7 +57,7 @@ export async function createAccountWorkspace(
   const memoryCache = new WorkspaceMemoryCache();
   const bookmarkRoot = path.join(scope.assetsRoot, 'bookmarks');
   const pool = scope.pool;
-  const metadataStore = new PostgresMetadataStore(pool, bookmarkRoot);
+  const metadataStore = new PostgresMetadataStore(readerPool(pool), bookmarkRoot);
   const settings = new PostgresSettingsStore(pool);
   await settings.loadConcurrency();
   const embeddings = new EmbeddingStore(pool, { hideUnavailableBooks: true });

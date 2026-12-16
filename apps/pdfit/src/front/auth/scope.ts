@@ -1,4 +1,5 @@
 import { getSession, type FreeSession } from './api';
+import { readerTiming } from './readerTiming';
 import { startReadCache } from './cache';
 import { loginPath } from './path';
 
@@ -42,6 +43,7 @@ export function startAccountScope(session: FreeSession, root: HTMLElement): void
   currentSession = session;
   const abort = new AbortController();
   const cache = startReadCache(session.accountId);
+  const measure = new URLSearchParams(window.location.search).get('pdfitTiming') === '1' ? readerTiming() : undefined;
   const send = window.fetch.bind(window);
   const NativeEventSource = window.EventSource;
   const xhrOpen = XMLHttpRequest.prototype.open;
@@ -94,8 +96,10 @@ export function startAccountScope(session: FreeSession, root: HTMLElement): void
     const request = new Request(input, init);
     const headers = new Headers(request.headers);
     headers.set(ACCOUNT_HEADER, session.accountId);
+    const received = measure?.begin(request, headers);
     const remember = await cache?.hint(request, headers).catch(() => undefined);
     const response = await send(request, { headers, signal: AbortSignal.any([abort.signal, request.signal]) });
+    received?.(response);
     remember?.(response);
     if (await scopeWasRejected(response)) leaveAccount();
     else if (response.status === 401) verify();
@@ -147,6 +151,7 @@ export function startAccountScope(session: FreeSession, root: HTMLElement): void
   stopRequests = () => {
     root.hidden = true;
     abort.abort();
+    measure?.stop();
     cache?.close();
     for (const read of reads) read.abort();
     for (const event of events) event.close();
