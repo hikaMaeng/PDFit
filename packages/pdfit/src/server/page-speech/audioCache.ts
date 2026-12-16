@@ -19,7 +19,7 @@ export function speechAudioProfile({ baseUrl, model, voice, headers, cacheKey }:
   return createHash('sha256').update(JSON.stringify(profile)).digest('hex');
 }
 
-export function createPageSpeechAudioCache(root: string) {
+export function createPageSpeechAudioCache(root: string, catalog?: import('../postgres/readerCatalog.js').ReaderCatalog) {
   function file(id: string, profile: string) {
     return path.join(root, id, `${profile}.mp3`);
   }
@@ -29,6 +29,7 @@ export function createPageSpeechAudioCache(root: string) {
   }
   return {
     async ready(ids: string[], profile: string) {
+      if (catalog) return catalog.ready(ids, profile);
       const cached = await Promise.all(ids.map(async (id) => {
         const stat = await fs.stat(file(id, profile)).catch(missing);
         return stat?.isFile() && stat.size > 0 && stat.size <= PAGE_SPEECH_MAX_AUDIO_BYTES;
@@ -37,7 +38,9 @@ export function createPageSpeechAudioCache(root: string) {
     },
     async read(id: string, profile: string) {
       const data = await fs.readFile(file(id, profile)).catch(missing);
-      return data?.length && data.length <= PAGE_SPEECH_MAX_AUDIO_BYTES ? data : null;
+      const valid = !!data?.length && data.length <= PAGE_SPEECH_MAX_AUDIO_BYTES;
+      if (catalog) await catalog.audio(id, profile, valid);
+      return valid ? data : null;
     },
     async write(id: string, profile: string, data: Buffer) {
       const target = file(id, profile);
@@ -46,11 +49,13 @@ export function createPageSpeechAudioCache(root: string) {
       try {
         await fs.writeFile(temp, data);
         await fs.rename(temp, target);
+        await catalog?.audio(id, profile, true);
       } finally {
         await fs.rm(temp, { force: true });
       }
     },
     async remove(ids: string[]) {
+      await catalog?.removeAudio(ids);
       await Promise.all(ids.map((id) => fs.rm(path.join(root, id), { recursive: true, force: true })));
     },
   };

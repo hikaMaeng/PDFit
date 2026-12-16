@@ -76,6 +76,8 @@ function isPlainName(name: string): boolean {
  */
 export function createThumbnailService(options: {
   booksRoot: string;
+  catalog?: import('../postgres/readerCatalog.js').ReaderCatalog;
+  importCovers?: () => Promise<void>;
   /** Guard for every read of the library volume; a private one is made when omitted. */
   volume?: LibraryVolumeGuard;
   checkLocalPath?: LibraryPathCheck;
@@ -120,6 +122,15 @@ export function createThumbnailService(options: {
 
   /** Lists every PDF with its current stamp. Throws when the library root itself is unreadable. */
   async function listLibrary(): Promise<{ sources: LibrarySource[]; complete: boolean }> {
+    if (options.catalog) {
+      const sources = (await options.catalog.listBooks()).flatMap(book => {
+        const parent = folderPath(book.folder);
+        return parent && isPdfName(book.filename) && path.basename(book.filename) === book.filename
+          ? [{ ...book, sourcePath: path.join(parent, book.filename) }] : [];
+      });
+      // A catalog snapshot may omit in-flight moves. Do not sweep their images.
+      return { sources, complete: false };
+    }
     let complete = true;
     const candidates: Array<{ folder: string; filename: string; sourcePath: string }> = [];
     async function collect(directory: string, folder?: string): Promise<void> {
@@ -165,6 +176,7 @@ export function createThumbnailService(options: {
     timeoutMs: 120_000,
 
     async plan() {
+      await options.importCovers?.();
       await store.ensureRoot();
       const { sources, complete } = await listLibrary();
       const existing = await store.list();
@@ -203,8 +215,11 @@ export function createThumbnailService(options: {
     },
 
     async onSettled(task: TaskEnvelope<ThumbnailPlanPayload>, outcome: TaskOutcome<ThumbnailTaskResult>) {
-      if (outcome.ok) return;
       const { folder, filename, stamp } = task.payload;
+      if (outcome.ok) {
+        await options.catalog?.saveCount({ folder, filename }, stamp, outcome.result.pages);
+        return;
+      }
       log(`thumbnail failed for ${folder}/${filename}: ${outcome.error.code} ${outcome.error.message}`);
       await store.writeFailure(folder, filename, stamp, { code: outcome.error.code, message: outcome.error.message });
     },
@@ -225,9 +240,15 @@ export function createThumbnailService(options: {
       const sourcePath = path.join(directory, filename);
       let stamp: string;
       try {
-        const stat = await sourceStat(sourcePath);
-        if (!stat.isFile()) return { state: 'missing' };
-        stamp = thumbnailSourceStamp(stat.mtime.getTime(), stat.size);
+        if (options.catalog) {
+          const current = await options.catalog.book({ folder, filename });
+          if (!current) return { state: 'missing' };
+          stamp = current.stamp;
+        } else {
+          const stat = await sourceStat(sourcePath);
+          if (!stat.isFile()) return { state: 'missing' };
+          stamp = thumbnailSourceStamp(stat.mtime.getTime(), stat.size);
+        }
       } catch {
         return { state: 'missing' };
       }

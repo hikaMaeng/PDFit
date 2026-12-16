@@ -28,6 +28,7 @@ export function createWatcher(options: {
   resolveFolderPath: (folder: string) => string;
   metadataStore: MetadataStore;
   watchDirectories?: boolean;
+  catalogOnly?: boolean;
   /** Every disk access goes through it so a dead mount cannot hang the server. */
   volume?: LibraryVolumeGuard;
   pdfCache?: PdfFileCache;
@@ -89,7 +90,7 @@ export function createWatcher(options: {
       return books;
     } finally {
       // A scan can also recover already-persisted files after an indexing error.
-      if (!refreshing) scheduleRefresh();
+      if (!options.catalogOnly && !refreshing) scheduleRefresh();
     }
   }
 

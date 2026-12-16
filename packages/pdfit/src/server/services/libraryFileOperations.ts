@@ -66,6 +66,7 @@ export function createLibraryFileOperations(
   covers?: CoverOverrideStore,
   cache?: PdfFileCache,
   onPhysicalSourceChange?: () => void,
+  deferPathChecks = false,
 ) {
   const cacheKey = ({ folder, filename }: LibraryFileRef) => filesystem.getFilePath(folder, filename);
   const checkLocalPath = filesystem.checkLocalPath;
@@ -131,7 +132,7 @@ export function createLibraryFileOperations(
         await recover?.(source);
         if (destination && (source.folder !== destination.folder || source.filename !== destination.filename)) await recover?.(destination);
         try {
-          await checkPaths(destination ? [cacheKey(source), cacheKey(destination)] : [cacheKey(source)]);
+          if (!deferPathChecks) await checkPaths(destination ? [cacheKey(source), cacheKey(destination)] : [cacheKey(source)]);
         } catch (error) {
           if (!isMissingLibraryPath(error)) throw error;
           throw new LibraryFileOperationError(404, 'File path is unavailable.');

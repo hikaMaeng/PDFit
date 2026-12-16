@@ -107,6 +107,7 @@ export function createFoldersRouter(
   preview?: PdfPreviewRenderer,
   handleUpload?: HandleLibraryUpload,
   validators?: ThumbnailValidators,
+  catalog?: import('../postgres/readerCatalog.js').ReaderCatalog,
 ): Router {
   const router = Router();
   router.param('name', (_req, res, next, name: string) => {
@@ -211,8 +212,9 @@ export function createFoldersRouter(
 
   router.post('/refresh', async (_req: Request, res: Response) => {
     try {
-      await refresh?.();
       await fileOperations?.retry();
+      if (catalog) return sendFolders(res);
+      await refresh?.();
       const folders = await filesystem.listFolders();
       const onDisk = new Set(folders.filter((folder) => !folder.isRoot).map((folder) => folder.name));
       for (const name of diskSnapshot().names) if (!onDisk.has(name)) setDiskFolder(name, false);
@@ -232,25 +234,23 @@ export function createFoldersRouter(
     }
   });
 
-  router.get('/', async (_req: Request, res: Response) => {
+  router.get('/', (_req: Request, res: Response) => sendFolders(res));
+
+  async function sendFolders(res: Response) {
     try {
       if (!listFolderBookCounts) {
         res.json(await filesystem.listFolders());
         return;
       }
 
-      // The folder list is answered from the database alone, so it renders the
-      // same whether or not the library volume (NAS) is reachable. A synchronous
-      // directory read on a dead SMB mount blocks the whole server for 30s+.
-      // Folders that exist on disk but hold no indexed PDF yet come from a cache
-      // that is refreshed off the request path (see refreshDiskFolders).
+      // Empty folders have rows of their own in catalog mode.
       const [counts, colors] = await Promise.all([listFolderBookCounts(), listFolderColors?.() ?? Promise.resolve({} as Record<string, string>)]);
-      refreshDiskFolders();
+      if (!catalog) refreshDiskFolders();
       const folders: FolderInfo[] = [
         { name: filesystem.rootFolderName, pdfCount: counts[filesystem.rootFolderName] ?? 0, createdAt: '', isRoot: true, color: '#3b82f6' },
       ];
       const known = new Set<string>(folders.map((folder) => folder.name));
-      for (const name of new Set([...Object.keys(counts), ...diskSnapshot().names])) {
+      for (const name of new Set([...Object.keys(counts), ...(catalog ? Object.keys(colors) : diskSnapshot().names)])) {
         if (!isLibraryFolderPath(name)) continue;
         const parent = parentLibraryFolder(name);
         if (parent && !known.has(parent)) {
@@ -271,7 +271,7 @@ export function createFoldersRouter(
     } catch (error) {
       res.status(500).json({ error: String(error) });
     }
-  });
+  }
 
   router.patch('/:name/color', async (req: Request, res: Response) => {
     const { color } = req.body as { color?: string };
@@ -291,6 +291,7 @@ export function createFoldersRouter(
 
     try {
       await filesystem.createFolder(name);
+      await catalog?.rememberFolders([name]);
       setDiskFolder(name, true);
       notifyChange?.('folders-changed');
       res.json({ name, pdfCount: 0, createdAt: new Date().toISOString(), isRoot: false, color: '#3b82f6',
@@ -506,7 +507,7 @@ export function createFoldersRouter(
           if (verified === current && res.statusCode === 200 && typeof tag === 'string') current.remember(tag);
         });
       }
-      if (covers) {
+      if (covers && (pending || !catalog || await catalog.hasCover(folder, filename))) {
         const original = pending && await covers.get(pending.source.folder, pending.source.filename);
         if (original) {
           sendOverride(original, async () => {
@@ -587,6 +588,11 @@ export function createFoldersRouter(
       if (abort.signal.aborted) return;
       if (read && !read.isCurrent()) { res.status(409).json({ code: 'conflict' }); return; }
       if (!image) { res.set('Retry-After', '1').status(503).json({ code: 'preview-unavailable' }); return; }
+      if (catalog) {
+        const current = await catalog.book({ folder, filename });
+        if (current?.revision !== revision) { res.status(409).json({ code: 'conflict' }); return; }
+        await catalog.saveCount({ folder, filename }, current.stamp, image.pageCount);
+      }
       res.set({
         'Cache-Control': 'private, no-store',
         'X-Pdfit-Preview-Revision': revision,
@@ -623,6 +629,18 @@ export function createFoldersRouter(
       const key = filesystem.getFilePath(folder, filename);
       const revision = typeof req.query.pageEditRevision === 'string' ? req.query.pageEditRevision : undefined;
       try {
+        const current = await catalog?.book({ folder, filename });
+        if (catalog && !current) throw new PdfPageEditError('missing');
+        if (current && revision !== undefined && current.revision !== revision) throw new PdfPageEditError('conflict');
+        const tag = current ? 'W/"' + createHash('sha256').update(current.tag).digest('base64url') + '"' : undefined;
+        if (tag && current && !req.get('If-Match') && !req.get('If-Unmodified-Since')) {
+          res.set({ ETag: tag, 'Cache-Control': 'private, no-cache', 'Accept-Ranges': 'bytes' });
+          if (matchesReadTag(req, tag)) { res.status(304).end(); return; }
+          if (req.method === 'HEAD' && !req.get('Range') && req.query.download !== '1') {
+            res.type('application/pdf').set('Content-Length', String(current.sizeBytes)).end();
+            return;
+          }
+        }
         for (let attempt = 0; attempt < 3; attempt++) {
           const read = pdfCache.trackRead(key);
           try {
@@ -630,7 +648,7 @@ export function createFoldersRouter(
             let opened: Awaited<ReturnType<typeof openLocalPdfVersion>>;
             try {
               source = await fileOperations?.readablePath({ folder, filename }) ?? requestedPath;
-              opened = await openLocalPdfVersion(filesystem.volume, source, revision, filesystem.checkLocalPath);
+              opened = await openLocalPdfVersion(filesystem.volume, source, current?.revision ?? revision, filesystem.checkLocalPath);
             } catch (error) {
               if (error instanceof PdfPageEditError && error.code === 'missing' && attempt === 0 && fileOperations) continue;
               if (!read.isCurrent()) continue;
@@ -638,7 +656,7 @@ export function createFoldersRouter(
               throw error;
             }
             try {
-              if (await serveCachedPdf(req, res, pdfCache, key, source, opened.handle, opened.stat, read.isCurrent, filename)) return;
+              if (await serveCachedPdf(req, res, pdfCache, key, source, opened.handle, opened.stat, read.isCurrent, filename, tag)) return;
             } finally { await opened.handle.close(); }
           } finally { read.close(); }
         }

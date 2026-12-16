@@ -131,6 +131,21 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
     `, [...key, reset]);
   }
 
+  // Delete and reinsert in a single transaction to avoid collisions on shifts.
+  const stamp = (ms: string, bytes: number) => Date.parse(ms) + '-' + bytes;
+  await client.query(`
+    WITH moved AS (
+      DELETE FROM reader_ocr_pages WHERE (folder,filename)=($1,$2) RETURNING *
+    ), mapped AS (
+      SELECT folder,filename,payload,
+        CASE WHEN page_index >= $3 THEN page_index + $4::int ELSE page_index END AS target
+      FROM moved WHERE stamp=$5 AND page_index IS DISTINCT FROM $6::int
+    )
+    INSERT INTO reader_ocr_pages(folder,filename,page_index,stamp,payload)
+    SELECT folder,filename,target,$7,payload || jsonb_build_object('pageIndex',target,'pageCount',$8::int)
+    FROM mapped WHERE target>=0 AND target<$8
+  `, [...key, firstShifted - 1, shift, stamp(previous.modifiedAt, previous.size), reset, stamp(modified_at, size), pageCount]);
+
   const ocrParams = [...key, previous.size, previous.modifiedAt, reset];
   await client.query(`
     DELETE FROM book_page_ocr_search WHERE (folder, filename) = ($1, $2)
@@ -190,4 +205,7 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
     VALUES ($1, $2, $3, $4, $5, now())
     ON CONFLICT (folder, filename) DO UPDATE SET size = EXCLUDED.size, modified_at = EXCLUDED.modified_at
   `, [...key, size, modified_at, titleChoseong(filename)]);
+  await client.query(`INSERT INTO reader_page_counts(folder,filename,stamp,pages) VALUES($1,$2,$3,$4)
+    ON CONFLICT(folder,filename) DO UPDATE SET stamp=excluded.stamp,pages=excluded.pages`,
+    [...key, stamp(modified_at, size), pageCount]);
 }

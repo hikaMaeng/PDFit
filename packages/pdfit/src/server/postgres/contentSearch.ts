@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { BookSearchScope, ContentSearchResult, ContentSearchScope, SearchBook } from '../../common/protocol/search/index.js';
 import { CONTROL_MARKERS } from '../book-bot/answerText.js';
 
@@ -215,7 +215,7 @@ export async function readPageOcrSearchText(
   return rows[0]?.text ?? null;
 }
 
-export async function removePageOcrSearchText(db: Pool, folder: string, filename: string, stamp: string, pageIndex: number) {
+export async function removePageOcrSearchText(db: Pool | PoolClient, folder: string, filename: string, stamp: string, pageIndex: number) {
   const source = parsePageSourceStamp(stamp);
   if (!source || pageIndex > 2_147_483_647) return;
   await db.query(`
@@ -225,7 +225,7 @@ export async function removePageOcrSearchText(db: Pool, folder: string, filename
 }
 
 export async function savePageOcrSearchText(
-  db: Pool, folder: string, filename: string, stamp: string, pageIndex: number, text: string,
+  db: Pool | PoolClient, folder: string, filename: string, stamp: string, pageIndex: number, text: string,
 ): Promise<void> {
   const source = parsePageSourceStamp(stamp);
   const body = text.trim().slice(0, 64_000).replaceAll('\u0000', '');

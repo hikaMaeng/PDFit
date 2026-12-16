@@ -90,10 +90,12 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     const { outgoing: [sentByOther] } = await store.list(other, c);
     assert.equal(await store.revoke(other, sentByOther.id, shared), true);
     const book = await store.find(recipient, entry.id);
+    assert.equal(await liveStore.find(recipient, entry.id), undefined);
+    await liveStore.refreshIncoming(recipient);
     assert.equal((await liveStore.find(recipient, entry.id)).id, entry.id);
     await writeFile(path.join(books, 'original.pdf'), '%PDF-1.7\nreplacement\n%%EOF');
     assert.deepEqual(await readFile(sharedPdfPath(shared, first.digest)), input);
-    assert.equal(await liveStore.find(recipient, entry.id), undefined);
+    assert.equal((await liveStore.find(recipient, entry.id)).digest, first.digest);
     await saveSharedProgress(b, book, 7);
     assert.equal(await readSharedProgress(b, book), 7);
     assert.equal(await readSharedProgress(c, book), null);
@@ -146,19 +148,27 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     const sourceFs = createFilesystemService(books, 'Books', undefined, true);
     const revision = localPdfRevision(await localPdfStat(sourceFs.volume, moved, sourceFs.checkLocalPath));
     await a.query('INSERT INTO pdf_page_edit_versions VALUES ($1,$2,$3)', ['nested', 'renamed.pdf', revision]);
+    assert.equal(await liveStore.find(other, live.id), undefined);
+    await liveStore.refreshIncoming(other);
     const updated = await liveStore.find(other, live.id);
     assert.notEqual(updated.versionId, live.versionId);
     assert.deepEqual(await readFile(sharedPdfPath(shared, updated.digest)), edited);
     assert.equal(await liveStore.match(other, updated.digest), updated.versionId);
 
     await writeFile(moved, '%PDF-1.7\\nexternal replacement\\n%%EOF');
-    assert.equal(await liveStore.find(other, live.id), undefined);
+    // External changes cannot publish bytes or revoke an immutable grant.
+    assert.equal((await liveStore.find(other, live.id)).digest, updated.digest);
+    assert.deepEqual(await readFile(sharedPdfPath(shared, updated.digest)), edited);
     await a.query("UPDATE books SET available = false WHERE (folder,filename) = ('nested','renamed.pdf')");
     await writeFile(moved, input);
     await a.query("UPDATE books SET available = true WHERE (folder,filename) = ('nested','renamed.pdf')");
     assert.equal(await liveStore.find(other, live.id), undefined);
     assert.deepEqual((await liveStore.list(other, c)).incoming, []);
 
+    // A fresh PDFit upload at the old name starts with a new source identity.
+    await senderStore.purgeFile('nested', 'renamed.pdf');
+    await senderStore.syncBooks([{ folder: 'nested', filename: 'renamed.pdf', size: input.length,
+      modified_at: (await stat(moved)).mtime.toISOString() }]);
     const replacement = await fingerprintPdf(sourceFs, moved, signal, shared);
     const replacementId = await registerShareSource(a, 'nested', 'renamed.pdf');
     await liveStore.send(sender, other, [{ ...replacement, name: 'renamed.pdf', sourceId: replacementId }], publish);

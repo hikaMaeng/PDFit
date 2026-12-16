@@ -1,0 +1,184 @@
+import type { Pool } from 'pg';
+import type { PageEditBook } from '../pdf-page-edit/journal.js';
+import { catalogRevision } from '../pdf-page-edit/localFile.js';
+import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
+import type { CachedPageOcrRecord } from '../ocr/ocrService.js';
+import type { OcrDocument } from '../ocr/ocrScan.js';
+import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
+import { removePageOcrSearchText, savePageOcrSearchText } from './contentSearch.js';
+import type { CoverOverrideRecord } from '../covers/coverOverrideStore.js';
+
+// One database per account. Null payloads fence deleted data against a late
+// importer. Book moves and deletes cascade with the metadata transaction.
+export const readerSchema = `
+  CREATE TABLE IF NOT EXISTS reader_page_counts (
+    folder text NOT NULL, filename text NOT NULL, stamp text NOT NULL, pages integer NOT NULL,
+    PRIMARY KEY(folder,filename),
+    FOREIGN KEY(folder,filename) REFERENCES books(folder,filename) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS reader_ocr_pages (
+    folder text NOT NULL, filename text NOT NULL, page_index integer NOT NULL,
+    stamp text NOT NULL, payload jsonb,
+    PRIMARY KEY(folder,filename,page_index),
+    FOREIGN KEY(folder,filename) REFERENCES books(folder,filename) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS reader_covers (
+    folder text NOT NULL, filename text NOT NULL, payload jsonb,
+    PRIMARY KEY(folder,filename),
+    FOREIGN KEY(folder,filename) REFERENCES books(folder,filename) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS reader_audio (
+    line_id text NOT NULL, profile text NOT NULL, PRIMARY KEY(line_id,profile)
+  );
+  CREATE TABLE IF NOT EXISTS reader_imports (kind text PRIMARY KEY);
+`;
+
+const conflict = () => Object.assign(new Error('The document changed.'), { status: 409 });
+
+export class ReaderCatalog {
+  constructor(private readonly pool: Pool) {}
+
+  async book({ folder, filename }: PageEditBook) {
+    const { rows: [row] } = await this.pool.query(`
+      SELECT b.size, b.modified_at, b.registered_at, e.revision, p.folder IS NOT NULL AS pending
+      FROM books b LEFT JOIN pdf_page_edit_versions e USING(folder,filename)
+      LEFT JOIN pdf_page_edit_pending p USING(folder,filename)
+      WHERE b.folder=$1 AND b.filename=$2 AND b.available AND b.modified_at IS NOT NULL AND b.size>0
+    `, [folder, filename]);
+    if (row?.pending) throw new PdfPageEditError('conflict');
+    if (!row) return null;
+    const size = Number(row.size);
+    const modified = Date.parse(row.modified_at);
+    const stamp = thumbnailSourceStamp(modified, size);
+    const revision = String(row.revision ?? catalogRevision(size, modified));
+    const tag = catalogRevision(size, modified) + '-' + (row.registered_at ? Date.parse(row.registered_at) : 0) + '-' + revision;
+    return { sizeBytes: size, revision, stamp, tag };
+  }
+
+  async listBooks() {
+    const { rows } = await this.pool.query<{ folder: string; filename: string; size: string; modified_at: string }>(
+      'SELECT folder, filename, size, modified_at FROM books WHERE available AND size>0 AND modified_at IS NOT NULL');
+    return rows.map(row => ({ folder: row.folder, filename: row.filename,
+      stamp: thumbnailSourceStamp(Date.parse(row.modified_at), Number(row.size)) }));
+  }
+
+  async read(document: OcrDocument, index: number): Promise<CachedPageOcrRecord | null> {
+    if (index > 2147483647) return null;
+    const { rows: [row] } = await this.pool.query(`
+      SELECT payload FROM reader_ocr_pages WHERE folder=$1 AND filename=$2 AND stamp=$3 AND page_index=$4
+    `, [document.folder, document.filename, document.stamp, index]);
+    return row?.payload ?? null;
+  }
+
+  async pageCount({ folder, filename, stamp }: Pick<OcrDocument, 'folder' | 'filename' | 'stamp'>) {
+    const { rows } = await this.pool.query<{ pages: number }>(`
+      SELECT pages FROM reader_page_counts WHERE folder=$1 AND filename=$2 AND stamp=$3
+    `, [folder, filename, stamp]);
+    return rows[0]?.pages;
+  }
+
+  async saveCount({ folder, filename }: PageEditBook, stamp: string, count: number, client: Pick<Pool, 'query'> = this.pool) {
+    if (!Number.isSafeInteger(count) || count <= 0) return;
+    const [time, size] = stamp.split('-');
+    await client.query(`INSERT INTO reader_page_counts AS c(folder,filename,stamp,pages)
+      SELECT folder,filename,$3,$4 FROM books WHERE folder=$1 AND filename=$2 AND size=$5 AND modified_at=$6
+      ON CONFLICT(folder,filename) DO UPDATE SET stamp=excluded.stamp,pages=excluded.pages
+      WHERE (c.stamp,c.pages) IS DISTINCT FROM (excluded.stamp,excluded.pages)`,
+      [folder, filename, stamp, count, size, new Date(Number(time)).toISOString()]);
+  }
+
+  async blankPages(document: OcrDocument) {
+    const { rows } = await this.pool.query<{ page_index: number }>(`
+      SELECT page_index FROM reader_ocr_pages WHERE folder=$1 AND filename=$2 AND stamp=$3
+        AND payload->>'source'='blank' ORDER BY page_index
+    `, [document.folder, document.filename, document.stamp]);
+    return rows.map(row => row.page_index);
+  }
+
+  async write(book: PageEditBook, stamp: string, index: number, record: CachedPageOcrRecord | null, importing = false) {
+    const { folder, filename } = book;
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows: [current] } = await client.query(`
+        SELECT size,modified_at FROM books b WHERE folder=$1 AND filename=$2 AND available
+          AND NOT EXISTS(SELECT 1 FROM pdf_page_edit_pending p WHERE (p.folder,p.filename)=(b.folder,b.filename))
+        FOR SHARE
+      `, [folder, filename]);
+      if (!current || thumbnailSourceStamp(Date.parse(current.modified_at), Number(current.size)) !== stamp) {
+        if (!importing) throw conflict();
+        await client.query('ROLLBACK');
+        return;
+      }
+      if (record?.pageCount) await this.saveCount(book, stamp, record.pageCount, client);
+      if (record) record = { ...record, text: record.text.replaceAll('\u0000', '') };
+      if (importing && record && !record.edited) {
+        const { rows: [indexed] } = await client.query(`SELECT COALESCE(embedding_body,body) AS text
+          FROM book_page_ocr_search WHERE folder=$1 AND filename=$2 AND page_index=$3
+            AND source_size=$4 AND source_modified_at=$5`, [folder, filename, index, current.size, current.modified_at]);
+        if (indexed && indexed.text !== record.text) {
+          await client.query('COMMIT');
+          return;
+        }
+      }
+      const saved = await client.query(`
+        INSERT INTO reader_ocr_pages(folder,filename,page_index,stamp,payload) VALUES ($1,$2,$3,$4,$5)
+        ON CONFLICT(folder,filename,page_index) DO UPDATE SET stamp=excluded.stamp, payload=excluded.payload
+        WHERE NOT $6 OR reader_ocr_pages.stamp<>excluded.stamp
+      `, [folder, filename, index, stamp, record, importing]);
+      if (saved.rowCount) {
+        if (!record || record.source === 'blank') await removePageOcrSearchText(client, folder, filename, stamp, index);
+        else await savePageOcrSearchText(client, folder, filename, stamp, index, record.text);
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async importOnce(kind: string, work: () => Promise<void>) {
+    if ((await this.pool.query('SELECT 1 FROM reader_imports WHERE kind=$1', [kind])).rowCount) return;
+    await work();
+    await this.pool.query('INSERT INTO reader_imports VALUES ($1) ON CONFLICT DO NOTHING', [kind]);
+  }
+
+  async rememberFolders(names: string[]) {
+    await this.pool.query(`INSERT INTO folders(name,color) SELECT unnest($1::text[]),'#3b82f6'
+      ON CONFLICT(name) DO NOTHING`, [names]);
+  }
+
+  async hasCover(folder: string, filename: string) {
+    const { rows: [row] } = await this.pool.query(`SELECT payload IS NOT NULL AS present FROM reader_covers
+      WHERE folder=$1 AND filename=$2`, [folder, filename]);
+    return row?.present === true;
+  }
+
+  async listCovers() {
+    const { rows } = await this.pool.query(`SELECT c.folder,c.filename,c.payload FROM reader_covers c
+      JOIN books b USING(folder,filename) WHERE b.available AND c.payload IS NOT NULL`);
+    return rows.map(({ folder, filename, payload }) => ({ ...payload, folder, filename } as CoverOverrideRecord));
+  }
+
+  async setCover(book: PageEditBook, payload: CoverOverrideRecord | null, importing = false) {
+    await this.pool.query(`INSERT INTO reader_covers(folder,filename,payload)
+      SELECT folder,filename,$3 FROM books WHERE folder=$1 AND filename=$2 AND available
+      ON CONFLICT(folder,filename) DO UPDATE SET payload=excluded.payload WHERE NOT $4`,
+      [book.folder, book.filename, payload, importing]);
+  }
+
+  async ready(ids: string[], profile: string) {
+    const { rows } = await this.pool.query('SELECT line_id FROM reader_audio WHERE profile=$1 AND line_id=ANY($2)', [profile, ids]);
+    const set = new Set(rows.map(row => row.line_id));
+    return ids.filter(id => set.has(id));
+  }
+
+  async audio(id: string, profile: string, present: boolean) {
+    await this.pool.query(present ? 'INSERT INTO reader_audio VALUES ($1,$2) ON CONFLICT DO NOTHING'
+      : 'DELETE FROM reader_audio WHERE line_id=$1 AND profile=$2', [id, profile]);
+  }
+
+  async removeAudio(ids: string[]) {
+    await this.pool.query('DELETE FROM reader_audio WHERE line_id=ANY($1)', [ids]);
+  }
+}

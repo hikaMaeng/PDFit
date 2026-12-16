@@ -28,6 +28,7 @@ import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
 import { bookBotSchema, createPostgresBookBot } from './bookBot.js';
 import type { BookBotStore } from '../book-bot/types.js';
 import { createPostgresLibraryFileOperations, libraryFileOperationsSchema } from './libraryFileOperations.js';
+import { ReaderCatalog, readerSchema } from './readerCatalog.js';
 import { createPdfPageEditJournal, pdfPageEditSchema } from './pdfPageEditJournal.js';
 import type { LibraryFileOperationStore } from '../../shared/libraryFileOperations.js';
 import type { RenamedPdf } from '../../common/protocol/file-rename/index.js';
@@ -81,9 +82,11 @@ export class PostgresMetadataStore implements MetadataStore {
   readonly bookIndex: NonNullable<MetadataStore['bookIndex']>;
   readonly bookBot: BookBotStore;
   readonly libraryFileOperations: LibraryFileOperationStore;
+  readonly readerCatalog: ReaderCatalog;
   readonly pageEditJournal: NonNullable<MetadataStore['pageEditJournal']>;
 
   constructor(private readonly db: Pool, private readonly bookmarkAssetRoot: string) {
+    this.readerCatalog = new ReaderCatalog(db);
     this.registrationScans = createRegistrationScanStore(db);
     this.bookstoreLinks = createPostgresBookstoreLinks(db);
     this.bookComments = createPostgresBookComments(db);
@@ -452,7 +455,7 @@ export class PostgresMetadataStore implements MetadataStore {
         SELECT FROM pdf_page_edit_pending pending WHERE (pending.folder, pending.filename) = (snapshot.folder, snapshot.filename)
       )
       ON CONFLICT (folder, filename)
-      DO UPDATE SET size = EXCLUDED.size, modified_at = EXCLUDED.modified_at, title_choseong = EXCLUDED.title_choseong,
+      DO UPDATE SET available = TRUE, size = EXCLUDED.size, modified_at = EXCLUDED.modified_at, title_choseong = EXCLUDED.title_choseong,
         registered_at = COALESCE(books.registered_at, EXCLUDED.registered_at)
     `, [JSON.stringify(books.map((book) => ({ ...book, title_choseong: titleChoseong(book.filename) })))]);
   }
@@ -830,20 +833,13 @@ export class PostgresMetadataStore implements MetadataStore {
         `DELETE FROM bookmarks WHERE id = $1 AND ($2::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $2::timestamptz)
           RETURNING image_path, folder, filename`, [id, expectedUpdatedAt ?? null]);
       if (deleted.rowCount) await client.query('INSERT INTO deleted_bookmark_operations (id) VALUES ($1) ON CONFLICT DO NOTHING', [id]);
+      if (deleted.rows[0]) await client.query(
+        'INSERT INTO pdf_page_edit_clip_gc(image_path) VALUES ($1) ON CONFLICT DO NOTHING', [deleted.rows[0].image_path]);
       return deleted;
     });
     const deleted = result.rows[0];
     if (!deleted) return;
 
-    const assetRoot = path.resolve(this.bookmarkAssetRoot);
-    const assetPath = path.resolve(assetRoot, deleted.image_path);
-    if (assetPath !== assetRoot && !assetPath.startsWith(`${assetRoot}${path.sep}`)) return;
-    try {
-      await fs.promises.unlink(assetPath);
-      await fs.promises.rm(path.dirname(assetPath), { recursive: true, force: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
     return this.readBookClipCount(deleted.folder, deleted.filename);
   }
 
@@ -1109,6 +1105,7 @@ export class PostgresMetadataStore implements MetadataStore {
       ${bookBotSchema}
       ${libraryFileOperationsSchema}
       ${pdfPageEditSchema}
+      ${readerSchema}
     `);
     // title_choseong 컬럼이 새로 생겼거나 book_tags에서 보충된 행에 초성 필드를 채운다.
     await this.backfillTitleChoseong();

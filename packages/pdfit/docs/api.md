@@ -337,15 +337,14 @@ Mounted with the thumbnail routes (`backgroundTasks`). Text is read in two steps
    and the OCR role’s request queue from AI settings.
 
 `GET /api/ocr/page?folder=…&filename=…&pageIndex=…` reads the saved result for
-the current file stamp from the local OCR cache or the PostgreSQL row used by scan status.
+the current file stamp. Free reads the account catalog and falls back to its PostgreSQL search index. The OCR dialog uses this endpoint when it opens or follows a page change.
 An index result returns `source: 'ocr-search-index'` and `pageCount: null`. The index does not store the recognition method or page count.
 Saved results return `cached: true`. If both stores have no result, the endpoint returns `204`.
 It sends `Cache-Control: no-store` so a later lookup sees a completed scan.
 Lookups start no PDF or vision task and perform no writes.
 See [the OCR route](../src/server/routes/ocr.ts).
 
-`POST /api/ocr/page/text-layer` takes `{ folder, filename, pageIndex }`. The OCR
-dialog uses it when you open a page or refresh it manually. The endpoint returns
+`POST /api/ocr/page/text-layer` takes `{ folder, filename, pageIndex }`. The endpoint returns
 a saved result when available. Otherwise, it reads the PDF text layer and saves
 usable text as `text-layer`, with a revision and search index entry. If the page
 has no usable text layer, it returns `204`. The worker extracts text without
@@ -356,7 +355,7 @@ rendering the page or calling a vision model.
 body or page out of range, `404` file not found, `502` task or model failure.
 With `refreshEmpty: true`, **Run OCR** in the translation popup reuses nonblank
 saved text and confirmed blank pages. It reruns recognition for other empty results.
-Results are cached in `<ocrCacheRoot>/<sha1(folder NUL filename)>.v2-<mtimeMs-size>.p<index>.json`
+Free stores page metadata in PostgreSQL. File-backed adapters cache results in `<ocrCacheRoot>/<sha1(folder NUL filename)>.v2-<mtimeMs-size>.p<index>.json`
 
 Saved text results also include a `revision` token. Send it with
 `PUT /api/ocr/page` `{ folder, filename, pageIndex, revision, text }` to edit

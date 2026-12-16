@@ -155,8 +155,8 @@ test('open page OCR follows scoped changes without overwriting a draft or a newe
   notify('unrelated-page', 1);
   notify('unrelated-book', 0, { ...book, folder: 'Other' });
   assert.equal(request.length, 1);
-  assert.equal(request[0].url, '/api/ocr/page/text-layer');
-  assert.equal(request[0].options.method, 'POST');
+  assert.equal(request[0].url, '/api/ocr/page?folder=Popup&filename=book.pdf&pageIndex=0');
+  assert.equal(request[0].options.method ?? 'GET', 'GET');
   assert.equal(request[0].options.headers[PDF_PAGE_REVISION_HEADER], 'pdf-revision');
   notify('scanned');
   request[0].reply(new Response(null, { status: 204 }));
@@ -188,7 +188,7 @@ test('open page OCR follows scoped changes without overwriting a draft or a newe
   pageOcrModel.open(book.folder, book.filename, 1, 3, 'pdf-revision');
   pageOcrModel.move(1);
   assert.equal(request[4].options.signal.aborted, true);
-  assert.equal(JSON.parse(request[5].options.body).pageIndex, 1);
+  assert.equal(new URL(request[5].url, 'http://localhost').searchParams.get('pageIndex'), '1');
   request[5].reply(result('Page two', 'second-page', 1));
   request[4].reply(result('Old page one', 'late'));
   await settle();

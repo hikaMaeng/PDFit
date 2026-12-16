@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import path from 'node:path';
-import { mkdir, statfs } from 'node:fs/promises';
+import { statfs } from 'node:fs/promises';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
@@ -55,7 +55,6 @@ export async function createAccountWorkspace(
   const booksRoot = scope.booksRoot;
   const memoryCache = new WorkspaceMemoryCache();
   const bookmarkRoot = path.join(scope.assetsRoot, 'bookmarks');
-  await mkdir(bookmarkRoot, { recursive: true });
   const pool = scope.pool;
   const metadataStore = new PostgresMetadataStore(pool, bookmarkRoot);
   const settings = new PostgresSettingsStore(pool);
@@ -125,7 +124,7 @@ export async function createAccountWorkspace(
   });
   const assembly = createPdfitCommonRouterAssembly({
     handleUpload: sharing ? filesystem => createSharedBookUpload(scope, filesystem, metadataStore, sharing.store) : undefined,
-    metadataStore, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
+    metadataStore, readerCatalog: metadataStore.readerCatalog, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
     bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
     pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache, pagePreview,
     autoTagConcurrency: () => settings.queues.llm.limit,

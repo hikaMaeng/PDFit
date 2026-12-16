@@ -29,7 +29,6 @@ const scheduler = createPdfitTaskScheduler(schedulerOptions);
 type Workspace = Awaited<ReturnType<typeof createAccountWorkspace>>;
 interface MountedWorkspace {
   workspace: Workspace;
-  refresh: () => Promise<void>;
   release: () => void;
   readers: number;
   used: number;
@@ -123,11 +122,14 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
           config.maximumUpload, index, owner.rowCount === 1, bookSharing);
         const refresh = createPrivateSourceSync(workspace);
         index.register({
-          type: 'private-library-reconcile',
+          type: 'private-metadata-sync',
           script: new URL('./shared-folders/refresh.worker.js', import.meta.url), timeoutMs: 5000,
-          async plan() { await refresh(); return []; },
+          async plan() {
+            await Promise.all([refresh(), bookSharing.store.refreshIncoming(accountId)]);
+            return [];
+          },
         });
-        return { workspace, refresh, release: lease.release, readers: 1, used: Date.now() };
+        return { workspace, release: lease.release, readers: 1, used: Date.now() };
       } catch (error) {
         workspaces.delete(accountId);
         await index.stop();
@@ -241,7 +243,6 @@ const app = createPdfitServer({
         }
         const mounted = await workspaceFor(session.accountId);
         if (!trackWorkspaceRequest(session.accountId, mounted, res, session.sessionId)) return;
-        if (req.method === 'POST' && /^\/api\/folders\/refresh\/?$/i.test(req.path)) await mounted.refresh();
         if (!res.destroyed) mounted.workspace.router(req, res, next);
       })().catch((error: unknown) => {
         console.error('[pdfit account]', error instanceof Error ? error.message : 'operation failed');

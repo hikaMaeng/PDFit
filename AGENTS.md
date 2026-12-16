@@ -12,7 +12,9 @@ LLM 관련 기능을 구현하거나 수정할 때 PDFit의 모델 요청에 출
 
 ## 실증 테스트
 
-Free와 Pro의 실행 화면, 통합 동작, 인수 및 회귀 검증은 실제 Google Chrome 탭을 Browser Use로 조작해서만 수행한다. Playwright, Puppeteer, Selenium, 브라우저 직접 제어 스크립트, 헤드리스 브라우저와 직접 API 호출을 실증 검증의 대체 수단으로 사용하지 않는다.
+Free와 Pro의 실행 화면, 성능 실측, 통합 동작, 인수 및 회귀 검증은 Chrome용 Browser Use로 실제 Google Chrome 탭에서만 수행한다. Chrome 확장에 연결된 브라우저 도구에서 대상이 `chrome`인지 먼저 확인한다. Codex 내장 브라우저(`iab`)는 사용하지 않는다. 내장 브라우저 전용 스킬만 보이더라도 Chrome 연결을 별도로 확인한다.
+
+Playwright, Puppeteer, Selenium, 브라우저 직접 제어 스크립트, 헤드리스 브라우저와 직접 API 호출을 실증 검증의 대체 수단으로 사용하지 않는다.
 
 Chrome 또는 Browser Use에 연결할 수 없으면 실증 테스트를 미실행으로 기록한다. 빌드, 정적 검사, 격리 단위 테스트 결과는 따로 기록한다. [검증 절차](docs/08-verification-and-evidence.md#chrome-실증-테스트)
 

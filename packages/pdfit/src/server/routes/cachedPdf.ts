@@ -18,13 +18,13 @@ export function matchesReadTag(req: Request, tag: string): boolean {
 }
 
 export async function serveCachedPdf(req: Request, res: Response, cache: PdfFileCache,
-  key: string, source: string, handle: FileHandle, stat: BigIntStats, isCurrent: () => boolean, filename: string): Promise<boolean> {
+  key: string, source: string, handle: FileHandle, stat: BigIntStats, isCurrent: () => boolean, filename: string, catalogTag?: string): Promise<boolean> {
   const revisioned = typeof req.query.pageEditRevision === 'string';
   const download = !revisioned && req.query.download === '1';
   const size = Number(stat.size);
   const rangeHeader = req.get('Range');
   const identity = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
-  const tag = 'W/"' + createHash('sha256').update(identity).digest('base64url') + '"';
+  const tag = catalogTag ?? 'W/"' + createHash('sha256').update(identity).digest('base64url') + '"';
   const modified = new Date(Number(stat.mtimeNs / 1_000_000n)).toUTCString();
   const ifRange = req.get('If-Range');
 

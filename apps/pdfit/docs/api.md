@@ -41,11 +41,17 @@
 
 AI server records accept `botContextTokens` on create and update. An integer from 16,384 to 2,097,152 sets the Bot window for that record. `null` returns to automatic chunking. See [Bot context preparation](../../../packages/pdfit/docs/book-bot.md#answer-context).
 
+## Reader metadata
+
+`GET /api/folders` and `POST /api/folders/refresh` return the PostgreSQL catalog, including empty folders. Refresh also resubmits pending file operations. The account scheduler imports legacy folder names once. Changes made outside PDFit do not trigger catalog updates.
+
+The [reader catalog](../../../packages/pdfit/src/server/postgres/readerCatalog.ts) stores page counts, OCR records, blank markers, speech scripts, audio availability and cover settings. OCR writes update the search index in the same transaction. The reader can use indexed text while the scheduler imports older OCR files. Rendering, recognition and the first request for an unknown page count can still read the PDF.
+
 ## Local PDF cache
 
 The Free container keeps two full PDFs in memory and twenty on disk, in order of last read. The byte limits are 256 MiB and 8 GiB. Active reads and temporary copies count toward the limits. The first request streams the requested bytes from the library while one background copy runs. Files above a tier's limit skip that tier. The response header `X-Pdfit-Cache` reports `miss`, `disk` or `memory` for a PDF body.
 
-Free stores disk copies under `.pdfit-data/<account>/cache/pdf-files` on the configured book volume. A cache hit still checks the original file's identity and timestamps on SMB. Range responses, downloads and the page-edit revision check use the original's metadata.
+Free stores disk copies under `.pdfit-data/<account>/cache/pdf-files` on the configured book volume. When a request needs PDF bytes, the server checks the physical file. A matching conditional GET or a simple HEAD can use the catalog alone.
 
 The Free viewer keeps the open PDF as a Blob. PDF.js reads slices of that Blob for text selection and the table of contents, including after PDFGPU transfers its input buffer to a worker. The viewer releases the snapshot when it closes the book.
 
@@ -60,11 +66,11 @@ The Free viewer keeps the open PDF as a Blob. PDF.js reads slices of that Blob f
 
 The [worker](../public/pdfit-cache.js) checks the account and full request URL. It skips byte ranges, downloads, writes and explicit reloads. A missing body after a 304 triggers another fetch. Network failure or a rejected grant never authorizes a cached response. Signing out clears the account's hints and requests deletion of its Cache Storage entries. Session and settings responses stay outside this cache.
 
-Local PDFs use weak ETags derived from the open file's identity, size and timestamps. Metadata changes can trigger a new download. Shared PDFs use the published digest after checking the grant and version. Drive PDFs use the provider's SHA-256 checksum when available. A previously served thumbnail can return 304 after the server checks its library row. Folder and cover changes clear the remembered tags. JSON lists still run their database queries before Express compares ETags.
+Local PDFs use weak ETags derived from the catalog registration, source stamp and committed revision. Shared PDFs use the published digest after checking the grant and version. Drive PDFs use the provider's SHA-256 checksum when available. A previously served thumbnail can return 304 after the server checks its library row. Folder and cover changes clear the remembered tags. JSON lists still run their database queries before Express compares ETags.
 
-App renames move the cache entry to the new path. If SMB reports a different file identity after a move, the cache verifies the contents once. Accepted deletes evict both copies and return `404` while the file worker finishes. Uploads and page edits evict the previous bytes. A successful library scan evicts changed or missing originals and can reuse a renamed entry when the scan identifies the same file. Changes made directly on SMB take effect when the server detects them.
+App renames move the cache entry to the new path. If SMB reports a different file identity after a move, the cache verifies the contents once. Accepted deletes evict both copies and return `404` while the file worker finishes. Uploads and page edits evict the previous bytes. Only changes made through PDFit update the catalog.
 
-[Cache service](../../../packages/pdfit/src/server/services/pdfFileCache.ts#createPdfFileCache) · [PDF response](../../../packages/pdfit/src/server/routes/cachedPdf.ts#serveCachedPdf) · [Library sync](../../../packages/pdfit/src/server/services/watcher.ts#refreshIndex)
+[Cache service](../../../packages/pdfit/src/server/services/pdfFileCache.ts#createPdfFileCache) · [PDF response](../../../packages/pdfit/src/server/routes/cachedPdf.ts#serveCachedPdf) · [File operation queue](../../../packages/pdfit/src/server/services/libraryFileOperations.ts)
 
 ## Page edit behavior
 
@@ -79,7 +85,7 @@ Insertion and deletion adjust reading position, the table of contents, printed i
 
 `/api/events` emits a `page-edited` event with the previous revision, new revision, and operation. Page-dependent writes from the viewer carry `X-Pdfit-Page-Revision`. Once a PDF has been edited, an omitted or stale revision returns `409` on these writes.
 
-Before replacing the PDF, the server commits a pending edit record with the expected file hash. If the metadata transaction fails after replacing the file, the edit returns an error. PDF reads retry the pending transaction before serving the file and return `503` if recovery still fails. The normal background task also retries pending edits and clip asset cleanup.
+Before replacing the PDF, the server commits a pending edit record with the expected file hash. If the metadata transaction fails after replacing the file, the edit returns an error. Readers reject a pending revision. The scheduler retries pending edits and cleans up deleted clip images.
 
 AI server records retain the legacy `requestTimeoutMinutes` field for compatibility. The model role settings control inference timeouts after migration. [Settings routes](../src/server/routes/settings.ts#createSettingsRouter)
 

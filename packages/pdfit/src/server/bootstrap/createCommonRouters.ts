@@ -136,6 +136,7 @@ export function createPdfitMetadataRouterMounts(
 
 export function createPdfitCommonRouterAssembly(options: {
   metadataStore: MetadataStore;
+  readerCatalog?: import('../postgres/readerCatalog.js').ReaderCatalog;
   booksRoot: string;
   bookmarkAssetRoot?: string;
   legacyBookmarkAssets?: boolean;
@@ -156,8 +157,9 @@ export function createPdfitCommonRouterAssembly(options: {
   pageSpeech?: PageSpeechOptions;
   studyComic?: StudyComicOptions;
 }): PdfitCommonRouterAssembly {
+  const catalog = options.readerCatalog;
   const filesystem = createFilesystemService(options.booksRoot, options.booksRootName, undefined, options.strictLocalPaths);
-  filesystem.ensureBooksRoot();
+  if (!catalog) filesystem.ensureBooksRoot();
   const bookmarkAssetRoot = path.resolve(options.bookmarkAssetRoot ?? path.resolve(options.booksRoot, '..', 'bookmarks'));
   const legacyBookmarkAssetRoot = path.resolve(options.booksRoot, '..', '..', 'bookmarks');
 
@@ -171,6 +173,7 @@ export function createPdfitCommonRouterAssembly(options: {
     resolveFolderPath: filesystem.getFolderPath,
     metadataStore: options.metadataStore,
     watchDirectories: options.watcherEnabled,
+    catalogOnly: !!catalog,
     volume: filesystem.volume,
     pdfCache,
   });
@@ -188,7 +191,7 @@ export function createPdfitCommonRouterAssembly(options: {
   let covers: CoverOverrideStore | undefined;
   let ocr: OcrService | undefined;
   const speechAudio = options.backgroundTasks && options.pageSpeech
-    ? options.pageSpeech.audioCache ?? createPageSpeechAudioCache(path.join(path.dirname(options.backgroundTasks.thumbnailRoot), 'speech-audio'))
+    ? options.pageSpeech.audioCache ?? createPageSpeechAudioCache(path.join(path.dirname(options.backgroundTasks.thumbnailRoot), 'speech-audio'), catalog)
     : undefined;
   let fileOperations: LibraryFileOperations | undefined;
   const journal = options.metadataStore.pageEditJournal;
@@ -196,7 +199,7 @@ export function createPdfitCommonRouterAssembly(options: {
     watcher.bus.emit('page-edited', event);
     watcher.bus.emit('change', 'folders-changed');
     watcher.bus.emit('change', 'bookmarks-changed');
-  }, pdfCache?.invalidate);
+  }, pdfCache?.invalidate, catalog);
   if (options.backgroundTasks) {
     const background = options.backgroundTasks;
     const scheduler = background.scheduler ?? createPdfitTaskScheduler(background);
@@ -206,7 +209,40 @@ export function createPdfitCommonRouterAssembly(options: {
       watcher.bus.on('change', (change) => { if (change === 'folders-changed') links.wake(); });
       if (background.autoStart ?? true) links.wake();
     }
+    const diskCovers = createCoverOverrideStore(path.join(background.thumbnailRoot, 'covers'));
+    covers = catalog ? {
+      ...diskCovers,
+      list: () => catalog.listCovers(),
+      async set(...args) {
+        const record = await diskCovers.set(...args);
+        await catalog.setCover(record, record);
+        return record;
+      },
+      async remove(folder, filename) {
+        const removed = await diskCovers.remove(folder, filename);
+        await catalog.setCover({ folder, filename }, null);
+        return removed;
+      },
+      // The database has already renamed the book when the worker moves bytes.
+      // Bind get/set/remove to the physical store for the old path.
+      async move(from, to) {
+        const moved = await diskCovers.move(from, to);
+        if (moved) {
+          const record = await diskCovers.get(to.folder, to.filename);
+          if (record) {
+            const { path: _image, ...meta } = record;
+            await catalog.setCover(to, meta);
+          }
+        }
+        return moved;
+      },
+    } : diskCovers;
     thumbnails = createThumbnailService({
+      catalog,
+      importCovers: catalog && (() => catalog.importOnce('covers', async () => {
+        for (const record of await diskCovers.list()) await catalog.setCover(record, record, true);
+        watcher.bus.emit('change', 'covers-changed');
+      })),
       booksRoot: options.booksRoot,
       rootFolderName: filesystem.rootFolderName,
       volume: filesystem.volume,
@@ -216,11 +252,10 @@ export function createPdfitCommonRouterAssembly(options: {
       log: (message) => console.log(`[tasks] ${message}`),
     });
     scheduler.register(thumbnails.definition);
-    covers = createCoverOverrideStore(path.join(background.thumbnailRoot, 'covers'));
     const store = options.metadataStore;
     if (store.libraryFileOperations) {
       fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler,
-        covers, pdfCache, options.onPhysicalSourceChange);
+        covers, pdfCache, options.onPhysicalSourceChange, !!catalog);
     }
     const sourceStamps = async (sourcePath: string) => {
       const stat = await filesystem.volume.run(async () => {
@@ -244,6 +279,8 @@ export function createPdfitCommonRouterAssembly(options: {
       }
     };
     ocr = createOcrService({
+      catalog,
+      catalogPath: (folder, filename) => filesystem.getFilePath(folder, filename),
       resolveSourcePath: async (...args) => (await resolveStampedSource(...args))?.sourcePath ?? null,
       resolveStampedSource,
       sourceStamps,
@@ -362,6 +399,7 @@ export function createPdfitCommonRouterAssembly(options: {
         options.pagePreview,
         options.handleUpload?.(filesystem),
         validators,
+        catalog,
       ) },
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,

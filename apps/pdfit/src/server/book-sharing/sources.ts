@@ -36,11 +36,10 @@ export function createShareSourceResolver(
   const volume = createLibraryVolumeGuard();
   type Source = { id: string | null; folder: string; filename: string; revision: string | null };
 
-  return async (grant: ShareSourceReference): Promise<ShareSourceState | null> => {
+  return async (grant: ShareSourceReference, synchronize = false): Promise<ShareSourceState | null> => {
     const lease = await acquire(grant.sender);
     try {
       const { pool, booksRoot } = lease.scope;
-      const disk = createFilesystemService(booksRoot, rootName, volume, true);
       const { rows } = await pool.query<Source>(`
         SELECT s.id, b.folder, b.filename, edit.revision
         FROM books b
@@ -57,6 +56,13 @@ export function createShareSourceResolver(
       // An old share can be linked only when its original source can be identified unambiguously.
       if (rows.length !== 1) return null;
       const source = rows[0];
+      // The authorized snapshot stays immutable. Only the scheduler may link
+      // a legacy grant or publish a changed PDFit page-edit revision.
+      if (grant.sourceId && grant.stamp && (!source.revision || source.revision === grant.stamp.split(':', 1)[0])) {
+        return { sourceId: grant.sourceId, name: source.filename, stamp: grant.stamp };
+      }
+      if (!synchronize) return null;
+      const disk = createFilesystemService(booksRoot, rootName, volume, true);
       const file = disk.getFilePath(source.folder, source.filename);
       try {
         const stat = await localPdfStat(volume, file, disk.checkLocalPath);

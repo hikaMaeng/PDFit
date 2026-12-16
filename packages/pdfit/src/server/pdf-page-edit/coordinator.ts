@@ -21,7 +21,8 @@ function sourceOf(stat: BigIntStats): PageEditSource {
 
 export function createPageEditCoordinator(filesystem: FilesystemService, journal: PageEditJournal,
   ocr: () => OcrService | undefined, changed: (event: PdfPageEditEvent) => void,
-  invalidatePdf?: (path: string) => Promise<void>) {
+  invalidatePdf?: (path: string) => Promise<void>,
+  catalog?: import('../postgres/readerCatalog.js').ReaderCatalog) {
   const tails = new Map<string, Promise<unknown>>();
   const { volume, checkLocalPath } = filesystem;
   const file = ({ folder, filename }: PageEditBook) => filesystem.getFilePath(folder, filename);
@@ -71,7 +72,19 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     } else await finish(entry, current, undefined);
   }
 
+  async function metadataReady(book: PageEditBook) {
+    if (!catalog) return recover(book);
+    // Crash recovery touches files and belongs to sweep(). Never serve a
+    // partially committed remap or make a metadata read run recovery.
+    if (await journal.pending(book)) throw new PdfPageEditError('conflict');
+  }
+
   const describe = (book: PageEditBook) => serial(book, async () => {
+    if (catalog) {
+      const row = await catalog.book(book);
+      if (!row) throw new PdfPageEditError('missing');
+      return { revision: row.revision, sizeBytes: row.sizeBytes };
+    }
     await recover(book);
     const stat = await localPdfStat(volume, file(book), checkLocalPath);
     return { revision: localPdfRevision(stat), sizeBytes: Number(stat.size) };
@@ -83,11 +96,11 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
       return (await describe(book)).revision;
     },
     async ready(book: PageEditBook) {
-      await serial(book, () => recover(book));
+      await serial(book, () => metadataReady(book));
     },
     async readyFolder(folder: string) {
       for (const { book } of await journal.list()) {
-        if (isFolderOrChild(book.folder, folder)) await serial(book, () => recover(book));
+        if (isFolderOrChild(book.folder, folder)) await serial(book, () => metadataReady(book));
       }
     },
     async sweep() {
@@ -99,8 +112,10 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     },
     async write<T>(book: PageEditBook, revision: string | undefined, work: () => Promise<T>): Promise<T> {
       return serial(book, async () => {
-        await recover(book);
-        if ((revision && localPdfRevision(await localPdfStat(volume, file(book), checkLocalPath)) !== revision) ||
+        await metadataReady(book);
+        const current = revision && (catalog ? (await catalog.book(book))?.revision
+          : localPdfRevision(await localPdfStat(volume, file(book), checkLocalPath)));
+        if ((revision && current !== revision) ||
           (!revision && await journal.requiresRevision(book))) throw new PdfPageEditError('conflict');
         return work();
       });

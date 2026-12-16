@@ -12,6 +12,17 @@ export function localPdfRevision(stat: BigIntStats): string {
   return createHash('sha256').update(`${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`).digest('hex');
 }
 
+// Unedited books use the catalog stamp. PDFit page edits keep their published
+// physical revision. Only a reader of actual bytes needs to check file identity.
+export function catalogRevision(size: number, modified: number): string {
+  return createHash('sha256').update(`book:${size}:${modified}`).digest('hex');
+}
+
+function matchesRevision(stat: BigIntStats, expected: string) {
+  return localPdfRevision(stat) === expected ||
+    catalogRevision(Number(stat.size), new Date(Math.round(Number(stat.mtimeNs) / 1e6)).getTime()) === expected;
+}
+
 function requireFile(stat: BigIntStats): void {
   if (!stat.isFile()) throw new PdfPageEditError('missing');
 }
@@ -58,7 +69,7 @@ export async function openLocalPdfVersion(volume: LibraryVolumeGuard, source: st
   let opening: ReturnType<typeof openRegularPdf> | undefined;
   try {
     const opened = await volume.run(() => opening = openRegularPdf(source, check));
-    if (expected !== undefined && localPdfRevision(opened.stat) !== expected) throw new PdfPageEditError('conflict');
+    if (expected !== undefined && !matchesRevision(opened.stat, expected)) throw new PdfPageEditError('conflict');
     return opened;
   } catch (error) {
     void opening?.then(({ handle }) => handle.close()).catch(() => undefined);
@@ -86,7 +97,7 @@ export async function readLocalPdf(volume: LibraryVolumeGuard, source: string, e
 export async function replaceLocalPdf<T>(volume: LibraryVolumeGuard, source: string, expected: string, bytes: Uint8Array,
   persist: (original: BigIntStats, staged: string, publish: () => Promise<BigIntStats>) => Promise<T>, check?: LibraryPathCheck): Promise<T> {
   const original = await localPdfStat(volume, source, check);
-  if (localPdfRevision(original) !== expected) throw new PdfPageEditError('conflict');
+  if (!matchesRevision(original, expected)) throw new PdfPageEditError('conflict');
   const staged = path.join(path.dirname(source), `${UPLOAD_STAGING_PREFIX}${randomUUID()}.part`);
   let writing: Promise<BigIntStats> | undefined;
   let publishing: Promise<void> | undefined;
@@ -113,7 +124,7 @@ export async function replaceLocalPdf<T>(volume: LibraryVolumeGuard, source: str
       return recorded;
     })());
     return await persist(original, path.basename(staged), async () => {
-      if (localPdfRevision(await localPdfStat(volume, source, check)) !== expected) throw new PdfPageEditError('conflict');
+      if (localPdfRevision(await localPdfStat(volume, source, check)) !== localPdfRevision(original)) throw new PdfPageEditError('conflict');
       try {
         await volume.run(async () => {
           await check?.(staged);

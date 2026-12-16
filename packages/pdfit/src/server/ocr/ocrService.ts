@@ -49,7 +49,7 @@ const PENDING_BOOKMARKS_PER_PLAN = 200;
 
 export type { OcrSource, PageOcrResult } from '../../common/protocol/ocr/index.js';
 
-type CachedPageOcrRecord = Omit<PageOcrResult, 'cached' | 'durationMs' | 'revision'> & { speech?: StoredPageSpeechScript };
+export type CachedPageOcrRecord = Omit<PageOcrResult, 'cached' | 'durationMs' | 'revision'> & { speech?: StoredPageSpeechScript };
 
 function pageRevision(record: CachedPageOcrRecord, stamp: string) {
   return record.source === 'none' ? undefined : createHash('sha256')
@@ -69,6 +69,8 @@ export interface BookmarkOcrStore {
 }
 
 export interface OcrServiceOptions {
+  catalog?: import('../postgres/readerCatalog.js').ReaderCatalog;
+  catalogPath?(folder: string, filename: string): string;
   /** Absolute path of a local library file, or null when it does not exist. */
   resolveSourcePath(folder: string, filename: string, reportVolumeFailure?: boolean): Promise<string | null>;
   /** Reuse the stat that already checked whether the resolved file exists. */
@@ -154,6 +156,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   const log = options.log ?? (() => undefined);
   const request = options.request ?? fetch;
   const pageSearchIndex = options.pageSearchIndex;
+  const catalog = options.catalog;
   let restoringPageIndex: Promise<void> | undefined;
 
   function pageChanged({ folder, filename }: OcrDocument, { pageIndex, revision }: PageOcrResult, scan = false) {
@@ -189,7 +192,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }
 
   async function indexPage(folder: string, filename: string, stamp: string, result: PageOcrResult) {
-    if (pageSearchIndex && result.source !== 'none' && result.source !== 'blank' && (result.edited || result.text.trim())) {
+    if (!catalog && pageSearchIndex && result.source !== 'none' && result.source !== 'blank' && (result.edited || result.text.trim())) {
       await pageSearchIndex.save(folder, filename, stamp, result.pageIndex, result.text)
         .catch(() => { restoringPageIndex = undefined; log('Could not index page OCR text.'); });
     }
@@ -295,7 +298,9 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       await options.recoverPageEdits?.().catch(() => log('Could not recover pending PDF page edits.'));
       registrations?.wake();
       if (pageSearchIndex && !restoringPageIndex) {
-        restoringPageIndex = restorePageOcrSearchIndex(options.cacheRoot, PAGE_CACHE_VERSION, pageSearchIndex, persistPage).catch(() => {
+        const restore = catalog ? catalog.importOnce('ocr-v2', importLegacyPages)
+          : restorePageOcrSearchIndex(options.cacheRoot, PAGE_CACHE_VERSION, pageSearchIndex, persistPage);
+        restoringPageIndex = restore.catch(() => {
           log('Could not restore the page OCR search index. The next plan will retry.');
           restoringPageIndex = undefined;
         });
@@ -341,6 +346,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }
 
   function cachedPage(document: OcrDocument, pageIndex: number) {
+    if (catalog) return catalog.read(document, pageIndex);
     return readCachedPage(cachedPagePath(document, pageIndex), document.stamp, pageIndex);
   }
 
@@ -349,6 +355,24 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (error.code === 'ENOENT') return [];
       throw error;
     });
+  }
+
+  // One scheduler pass imports old edits, blank markers and speech scripts.
+  // Never enumerate this directory on a catalog-backed user request.
+  async function importLegacyPages() {
+    if (!catalog) return;
+    const books = new Map((await catalog.listBooks()).map(book => [thumbnailIdentityHash(book.folder, book.filename), book]));
+    for (const name of await cacheNames()) {
+      const match = /^([0-9a-f]{40})\.v2-(\d+)-(\d+)\.p(\d+)\.json$/.exec(name);
+      if (!match) continue;
+      const book = books.get(match[1]);
+      const index = Number(match[4]);
+      if (!book || index > 2147483647) continue;
+      const [mtime, size] = book.stamp.split('-');
+      if (size !== match[3] || Math.abs(Number(mtime) - Number(match[2])) > 1) continue;
+      const record = await readCachedPage(path.join(options.cacheRoot, name), book.stamp, index);
+      if (record) await catalog.write(book, book.stamp, index, record, true);
+    }
   }
 
   // The scrollbar in every reader polls this directory. Share only the names
@@ -400,11 +424,21 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     const { folder, filename, stamp } = document;
     const text = await pageSearchIndex?.readPage?.(folder, filename, stamp, pageIndex);
     if (text == null) return null;
-    if (verifyIndexSource) await assertCurrent(document);
+    if (!catalog && verifyIndexSource) await assertCurrent(document);
     return { text, source: 'ocr-search-index', pageIndex, pageCount: null };
   }
 
-  function runPageText(key: string, payload: PageTextOcrPayload, priority: number): Promise<PageTextWorkerResult> {
+  async function runPageText(key: string, payload: PageTextOcrPayload, priority: number): Promise<PageTextWorkerResult> {
+    // Only a new extraction/render needs the PDF. Keep the path and symlink
+    // checks at that boundary, including pending file moves.
+    if (catalog) {
+      if (payload.folder === undefined || !payload.filename || !options.resolveStampedSource) throw changedSource();
+      const source = await options.resolveStampedSource(payload.folder, payload.filename, true);
+      if (!source) throw Object.assign(new Error('File not found.'), { status: 404 });
+      const book = await catalog.book({ folder: payload.folder, filename: payload.filename });
+      if (!book || book.stamp !== source.stamp) throw changedSource();
+      payload = { ...payload, sourcePath: source.sourcePath };
+    }
     return new Promise((resolve, reject) => {
       const existing = waiting.get(key);
       if (existing) {
@@ -433,6 +467,12 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }
 
   async function resolveDocument(folder: string, filename: string, scan?: { signal: AbortSignal; trace: OcrScanTrace }, reportVolumeFailure = false): Promise<OcrDocument> {
+    if (catalog && options.catalogPath) {
+      scan?.signal.throwIfAborted();
+      const book = await catalog.book({ folder, filename });
+      if (!book) throw Object.assign(new Error('File not found.'), { status: 404 });
+      return { folder, filename, sourcePath: options.catalogPath(folder, filename), stamp: book.stamp, cacheStamp: book.stamp };
+    }
     for (let retry = 0; ; retry++) {
       scan?.signal.throwIfAborted();
       try {
@@ -454,6 +494,10 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   const changedSource = () => Object.assign(new OcrScanError('source-changed', 'The PDF changed during page OCR.'), { status: 409 });
 
   async function assertCurrent(document: OcrDocument): Promise<void> {
+    if (catalog) {
+      if ((await catalog.book(document))?.stamp !== document.stamp) throw changedSource();
+      return;
+    }
     const current = await options.sourceStamps(document.sourcePath).catch((error: unknown) => {
       const code = (error as NodeJS.ErrnoException | undefined)?.code;
       if (code === 'ENOENT' || code === 'ENOTDIR') return null;
@@ -465,6 +509,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }
 
   async function clearOldPageCaches(document: OcrDocument) {
+    if (catalog) return;
     const prefix = `${thumbnailIdentityHash(document.folder, document.filename)}.`;
     const stamp = `${prefix}${PAGE_CACHE_VERSION}-${document.cacheStamp}.`;
     for (const name of await fs.readdir(options.cacheRoot).catch(() => [] as string[])) {
@@ -480,7 +525,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     const { folder, filename, sourcePath, stamp, cacheStamp } = document;
     const cacheName = pageOcrCacheName(folder, filename, `${PAGE_CACHE_VERSION}-${cacheStamp}`, pageIndex);
     trace?.('page-cache-read');
-    const cached = !rescan && await cachedPage(document, pageIndex).catch(() => null);
+    const cached = !rescan && (catalog ? await savedPage(document, pageIndex) : await cachedPage(document, pageIndex).catch(() => null));
     signal?.throwIfAborted();
     if (cached) return pageResult(cached, stamp, true, started);
 
@@ -506,6 +551,10 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
 
   async function writeCachedPage(document: OcrDocument, record: CachedPageOcrRecord, cleanup: boolean) {
     const { text, source, pageIndex, pageCount, edited, speech } = record;
+    if (catalog) {
+      await catalog.write(document, document.stamp, pageIndex, { text, source, pageIndex, pageCount, edited, speech });
+      return;
+    }
     const cachePath = cachedPagePath(document, pageIndex);
     await fs.mkdir(options.cacheRoot, { recursive: true });
     if (cleanup) await clearOldPageCaches(document);
@@ -579,7 +628,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }
 
   async function preferEditedPage(document: OcrDocument, result: PageOcrResult) {
-    const latest = await cachedPage(document, result.pageIndex);
+    const latest = catalog ? await savedPage(document, result.pageIndex) : await cachedPage(document, result.pageIndex);
     if (!latest && result.cached) throw Object.assign(new Error('The saved page text has changed.'), { status: 409 });
     return latest && (latest.edited || result.cached)
       ? { ...pageResult(latest, document.stamp, true, Date.now()), durationMs: result.durationMs } : result;
@@ -590,9 +639,12 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     assertCurrent,
     async prepare(document, signal, trace) {
       const { folder, filename, sourcePath, cacheStamp } = document;
+      const count = await catalog?.pageCount(document);
+      if (count) return count;
       const key = `count:${thumbnailIdentityHash(folder, filename)}:${cacheStamp}`;
       const result = await runPageText(key, { sourcePath, pageIndex: null, folder, filename }, DEFAULT_TASK_PRIORITY);
       await persistScanResult(document, signal, trace, () => clearOldPageCaches(document));
+      await catalog?.saveCount(document, document.stamp, result.pageCount);
       return result.pageCount;
     },
     listIndexedPages: ({ folder, filename, stamp }, pageIndex) => queryIndexedPages(folder, filename, stamp, pageIndex),
@@ -611,7 +663,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
           if (current.source === 'blank' || (!current.edited && !current.text.trim())) return;
           const { folder, filename, stamp } = document;
           trace('index-write');
-          await pageSearchIndex.save(folder, filename, stamp, pageIndex, current.text);
+          if (!catalog) await pageSearchIndex.save(folder, filename, stamp, pageIndex, current.text);
           trace('index-confirm');
           indexed = (await queryIndexedPages(folder, filename, stamp, pageIndex)).length > 0;
           if (!indexed) throw new Error('Page OCR text was not saved.');
@@ -629,17 +681,21 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     ? createRegistrationScans(options.registrationScans, scan, log) : undefined;
 
   async function readPageCount(document: OcrDocument): Promise<number> {
+    const count = await catalog?.pageCount(document);
+    if (count) return count;
     const { folder, filename, cacheStamp, sourcePath } = document;
     const result = await runPageText(JSON.stringify(['pdf-count', folder, filename, cacheStamp]), {
       sourcePath, folder, filename, pageIndex: null,
     }, INTERACTIVE_PRIORITY);
     await assertCurrent(document);
+    await catalog?.saveCount(document, document.stamp, result.pageCount);
     return result.pageCount;
   }
 
   return {
     withPageEdit: persistPage,
     async remapPageEdit(book, previous, current, change) {
+      if (catalog) return; // The edit transaction remaps the records alongside the search index.
       const from = { ...book, sourcePath: '', cacheStamp: previous.cacheStamp, stamp: thumbnailSourceStamp(Date.parse(previous.modifiedAt), previous.size) };
       const to = { ...book, sourcePath: '', cacheStamp: current.cacheStamp, stamp: thumbnailSourceStamp(Date.parse(current.modifiedAt), current.size) };
       if (from.cacheStamp === to.cacheStamp) throw new Error('Could not distinguish OCR cache generations.');
@@ -660,6 +716,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     async listScanPages(folder, filename, mode) {
       const document = await resolveDocument(folder, filename);
       const pages = await queryIndexedPages?.(folder, filename, document.stamp) ?? [];
+      if (catalog) return { pages, blankPages: await catalog.blankPages(document) };
       const indexed = new Set(pages);
       const candidates = (await listCachedPageIndices(document, mode)).filter((page) => !indexed.has(page));
       const blankPages: number[] = [];
@@ -823,7 +880,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         await assertCurrent(document);
         await cachePage(document, result, false);
         try {
-          await pageSearchIndex?.save(folder, filename, document.stamp, pageIndex, text);
+          if (!catalog) await pageSearchIndex?.save(folder, filename, document.stamp, pageIndex, text);
         } catch (error) {
           restoringPageIndex = undefined;
           throw error;
@@ -851,7 +908,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         await assertCurrent(document);
         await cachePage(document, result, false);
         try {
-          await pageSearchIndex?.removePage?.(folder, filename, document.stamp, pageIndex);
+          if (!catalog) await pageSearchIndex?.removePage?.(folder, filename, document.stamp, pageIndex);
         } catch (error) {
           restoringPageIndex = undefined;
           throw error;
@@ -870,10 +927,13 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
           throw Object.assign(new Error('The saved page text has changed.'), { status: 409 });
         }
         await assertCurrent(document);
-        await pageSearchIndex?.removePage?.(folder, filename, document.stamp, pageIndex);
-        const cachedFile = cachedPagePath(document, pageIndex);
-        await fs.rm(cachedFile, { force: true });
-        recordCacheName(path.basename(cachedFile), false);
+        if (catalog) await catalog.write(document, document.stamp, pageIndex, null);
+        else {
+          await pageSearchIndex?.removePage?.(folder, filename, document.stamp, pageIndex);
+          const cachedFile = cachedPagePath(document, pageIndex);
+          await fs.rm(cachedFile, { force: true });
+          recordCacheName(path.basename(cachedFile), false);
+        }
         await removeSpeechAudio(speechLineIds(cached.speech));
         options.onPageChanged?.({ folder, filename, pageIndex, revision: null, scan: false });
       });
@@ -900,9 +960,9 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         const current = reread ? result : await preferEditedPage(document, result);
         await cachePage(document, current, true);
         try {
-          if (reread && current.source === 'blank') {
+          if (!catalog && reread && current.source === 'blank') {
             await pageSearchIndex?.removePage?.(folder, filename, document.stamp, pageIndex);
-          } else if (reread && pageSearchIndex && current.source !== 'none') {
+          } else if (!catalog && reread && pageSearchIndex && current.source !== 'none') {
             await pageSearchIndex.save(folder, filename, document.stamp, pageIndex, current.text);
           } else await indexPage(folder, filename, document.stamp, current);
         } finally {

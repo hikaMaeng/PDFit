@@ -64,10 +64,10 @@ export async function cleanSharingStorage(control: Pool, root: string) {
 }
 
 export function createBookShareStore(control: Pool, live?: { resolve: ResolveShareSource; root: string }) {
-  async function active(grant: ShareGrant): Promise<SharedObject | undefined> {
+  async function active(grant: ShareGrant, synchronize = false): Promise<SharedObject | undefined> {
     const owner = { from: grant.sender, fromEmail: grant.senderEmail };
     if (!live) return { ...owner, id: grant.originalId, name: grant.name, size: grant.size, digest: grant.digest };
-    const source = await live.resolve(grant);
+    const source = await live.resolve(grant, synchronize);
     if (!source) return undefined;
     const replacement = source.replacement;
     try {
@@ -169,6 +169,14 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
         }
         return materials.length;
       });
+    },
+
+    async refreshIncoming(accountId: string) {
+      if (!live) return;
+      const { rows } = await control.query<ShareGrant>(`
+        SELECT ${grantFields} ${readyGrants} WHERE g.recipient = $1
+      `, [accountId]);
+      for (const grant of rows) await active(grant, true);
     },
 
     async find(accountId: string, bookId: string): Promise<SharedObject | undefined> {
