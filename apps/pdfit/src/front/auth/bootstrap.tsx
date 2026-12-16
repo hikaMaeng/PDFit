@@ -4,6 +4,7 @@ import { pdfitLanguagePreferenceModel } from '@pdfit/pdfit/front/model/languageP
 import { getSession, type FreeSession } from './api';
 import { accountText, RSC } from './resource';
 import { LIBRARY_ENTRY, loginPath, safeReturnPath } from './path';
+import { clearOtherReadCaches } from './cache';
 import { startAccountScope } from './scope';
 
 export async function bootFreeApp(variant: 'service' | 'viewer', load: (session: FreeSession) => Promise<ComponentType>): Promise<void> {
@@ -17,6 +18,7 @@ export async function bootFreeApp(variant: 'service' | 'viewer', load: (session:
   try {
     const session = await getSession();
     if (!session) {
+      clearOtherReadCaches();
       if (variant === 'viewer') window.location.replace(loginPath());
       else {
         const { default: EntrySurface } = await import('./EntrySurface');

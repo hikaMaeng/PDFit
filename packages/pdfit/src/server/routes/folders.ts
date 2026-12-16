@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import multer from 'multer';
 import { Router, type Request, type Response } from 'express';
@@ -19,7 +19,8 @@ import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
 import type { PdfFileCache } from '../services/pdfFileCache.js';
 import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
-import { serveCachedPdf } from './cachedPdf.js';
+import type { ThumbnailValidators } from '../thumbnails/validators.js';
+import { matchesReadTag, serveCachedPdf } from './cachedPdf.js';
 import type { PdfPreviewRenderer } from '../pdf-preview/service.js';
 import { parsePdfitByteRange } from './remoteFolders.js';
 
@@ -105,6 +106,7 @@ export function createFoldersRouter(
   memoryCache?: WorkspaceMemoryCache,
   preview?: PdfPreviewRenderer,
   handleUpload?: HandleLibraryUpload,
+  validators?: ThumbnailValidators,
 ): Router {
   const router = Router();
   router.param('name', (_req, res, next, name: string) => {
@@ -158,7 +160,11 @@ export function createFoldersRouter(
 
   /** A volume that is down is 503 (retry later); everything else keeps its own status. */
   const fail = (res: Response, error: unknown, status = 400) => {
-    if (error instanceof LibraryOfflineError) { res.status(503).json({ error: String(error), code: error.code }); return; }
+    if (error instanceof LibraryOfflineError) {
+      res.set('Retry-After', error.volumeFailure === 'busy' ? '1' : String(LIBRARY_VOLUME_COOLDOWN_MS / 1000));
+      res.status(503).json({ error: String(error), code: error.code });
+      return;
+    }
     if (error instanceof LibraryFileOperationError) { res.status(error.status).json({ error: error.message }); return; }
     res.status(status).json({ error: String(error) });
   };
@@ -461,10 +467,18 @@ export function createFoldersRouter(
     if (!thumbnails) { res.status(404).json({ error: 'Thumbnails are not enabled.' }); return; }
     const folder = decodeRouteParam(req.params.name);
     const filename = decodeRouteParam(req.params.filename);
+    let verified: Awaited<ReturnType<ThumbnailValidators['check']>> = null;
+    const validate = (version: string) => {
+      const tag = 'W/"' + createHash('sha256').update(JSON.stringify([folder, filename, version])).digest('base64url') + '"';
+      res.set('ETag', tag);
+      if (matchesReadTag(req, tag)) { res.status(304).end(); return true; }
+      return false;
+    };
     const sendOverride = (override: CoverOverride, retry?: () => Promise<void>) => {
       res.setHeader('Cache-Control', req.query.c === override.version ? 'public, max-age=31536000, immutable' : 'no-cache');
+      if (validate('cover:' + override.version)) return;
       res.type(override.type);
-      res.sendFile(override.path, (error) => {
+      res.sendFile(override.path, { lastModified: false }, (error) => {
         if (!error || res.headersSent || res.destroyed) return;
         if (retry) void retry().catch(() => res.status(404).json({ state: 'missing' }));
         else res.status(404).json({ state: 'missing' });
@@ -474,12 +488,24 @@ export function createFoldersRouter(
     const send = (filePath: string, cacheControl: string) => {
       res.setHeader('Cache-Control', cacheControl);
       res.type('image/jpeg');
-      res.sendFile(filePath, (error) => {
+      res.sendFile(filePath, { lastModified: false }, (error) => {
         if (error && !res.headersSent) res.status(404).json({ state: 'missing' });
       });
     };
     try {
       const pending = await fileOperations?.findDestination({ folder, filename });
+      if (!pending && validators && stamp) {
+        verified = await validators.check(folder, filename, stamp);
+        if (verified?.tag && matchesReadTag(req, verified.tag)) {
+          res.status(304).set('ETag', verified.tag).end();
+          return;
+        }
+        const current = verified;
+        if (current) res.once('finish', () => {
+          const tag = res.getHeader('ETag');
+          if (verified === current && res.statusCode === 200 && typeof tag === 'string') current.remember(tag);
+        });
+      }
       if (covers) {
         const original = pending && await covers.get(pending.source.folder, pending.source.filename);
         if (original) {
@@ -495,15 +521,22 @@ export function createFoldersRouter(
       }
       // `v` is the source's modification time and size as the client knows them. A hit
       // needs no access to the library volume and can be cached for good under that URL.
-      const known = stamp ? await thumbnails.find(folder, filename, stamp) : null;
-      if (known) { send(known, 'public, max-age=31536000, immutable'); return; }
+      const known = stamp && (!validators || verified || pending) ? await thumbnails.find(folder, filename, stamp) : null;
+      if (known) {
+        if (!validate('thumbnail:' + path.basename(known))) send(known, 'public, max-age=31536000, immutable');
+        return;
+      }
       if (pending) {
         res.setHeader('Cache-Control', 'no-store');
         res.status(202).json({ state: 'queued' });
         return;
       }
+      verified = null;
       const current = await thumbnails.resolve(folder, filename);
-      if (current.state === 'ready') { send(current.path, 'no-cache'); return; }
+      if (current.state === 'ready') {
+        if (!validate('thumbnail:' + path.basename(current.path))) send(current.path, 'no-cache');
+        return;
+      }
       res.setHeader('Cache-Control', 'no-store');
       res.status(current.state === 'queued' ? 202 : 404).json({ state: current.state });
     } catch (error) {
@@ -568,7 +601,6 @@ export function createFoldersRouter(
       if (res.destroyed || res.headersSent) return;
       if (error instanceof PdfPageEditError) res.status(error.code === 'conflict' ? 409 : 404).json({ code: error.code });
       else {
-        if (error instanceof LibraryOfflineError) res.set('Retry-After', String(LIBRARY_VOLUME_COOLDOWN_MS / 1000));
         fail(res, error, 503);
       }
     } finally {

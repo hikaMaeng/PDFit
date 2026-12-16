@@ -393,6 +393,12 @@ export class PostgresMetadataStore implements MetadataStore {
     return listPageOcrSearchIndexes(this.db, folder, filename, stamp, pageIndex);
   }
 
+  async thumbnailSource(folder: string, filename: string) {
+    const { rows: [book] } = await this.db.query(
+      'SELECT modified_at, size FROM books WHERE (folder, filename) = ($1, $2) AND available', [folder, filename]);
+    return book ? { modified_at: String(book.modified_at), size: Number(book.size) } : null;
+  }
+
   async listBooksByFolder(folder: string): Promise<BookRecord[]> {
     const result = await this.db.query(`
       SELECT folder, filename, size, modified_at, clip_count, clip_count_revision

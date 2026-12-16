@@ -18,6 +18,7 @@ interface GoogleFile {
   resourceKey?: string;
   size?: string;
   modifiedTime?: string;
+  sha256Checksum?: string;
   trashed?: boolean;
   capabilities?: { canDownload?: boolean };
 }
@@ -78,7 +79,7 @@ export function createFreeDriveClient(token: string, send: typeof fetch, root?: 
   async function metadata(id: string, resourceKey: string | null = null): Promise<GoogleFile> {
     if (!driveIdPattern.test(id)) throw new DriveRouteError(404);
     const result = await request('/' + id, {
-      fields: 'id,name,mimeType,parents,driveId,resourceKey,size,modifiedTime,trashed,capabilities(canDownload)',
+      fields: 'id,name,mimeType,parents,driveId,resourceKey,size,modifiedTime,sha256Checksum,trashed,capabilities(canDownload)',
     }, { id, resourceKey });
     const item = await result.json() as GoogleFile;
     if (item.trashed || item.id !== id || !item.name) throw new DriveRouteError(404);
@@ -162,7 +163,7 @@ export function createFreeDriveClient(token: string, send: typeof fetch, root?: 
       if (entry.kind !== 'pdf' || file.mimeType !== mimePdf || file.capabilities?.canDownload === false || entry.size === undefined) {
         throw new DriveRouteError(404);
       }
-      return { entry, path };
+      return { entry, path, checksum: file.sha256Checksum };
     },
     download: (file: Resource, signal: AbortSignal, range?: string) =>
       request('/' + file.id, { alt: 'media' }, file, range ? { Range: range } : undefined, signal),

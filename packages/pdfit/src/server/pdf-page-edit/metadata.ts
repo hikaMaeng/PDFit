@@ -6,8 +6,14 @@ import { PdfPageEditError } from './editPdfPage.js';
 import type { PageEditBook } from './journal.js';
 import { sanitizeName } from '../services/filesystem.js';
 import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
+import { LIBRARY_VOLUME_COOLDOWN_MS, LibraryOfflineError } from '../services/libraryVolume.js';
 
 export function sendPageRevisionError(res: Response, error: unknown): boolean {
+  if (error instanceof LibraryOfflineError) {
+    res.set('Retry-After', error.volumeFailure === 'busy' ? '1' : String(LIBRARY_VOLUME_COOLDOWN_MS / 1000));
+    res.status(503).json({ code: error.code, error: error.message });
+    return true;
+  }
   if (!(error instanceof PdfPageEditError)) return false;
   res.status(error.code === 'conflict' ? 409 : error.code === 'missing' ? 404 : 503).json({ code: error.code });
   return true;

@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { LIBRARY_VOLUME_COOLDOWN_MS, LibraryOfflineError } from '../services/libraryVolume.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import { createAiProgressResponse } from '../services/aiProgressResponse.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
@@ -104,6 +105,12 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
     } catch (error) {
       const status = (error as { status?: number }).status;
       const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof LibraryOfflineError) {
+        if (!res.headersSent) res.set('Retry-After', error.volumeFailure === 'busy' ? '1' : String(LIBRARY_VOLUME_COOLDOWN_MS / 1000));
+        console.warn(`[ocr] page ${pageIndex + 1} ${mode} storage unavailable (${error.volumeFailure})`);
+        progress.send(503, { code: error.code, error: message });
+        return;
+      }
       const code = status === 409 || (error instanceof PdfPageEditError && error.code === 'conflict') ? 409
         : status === 404 || (error instanceof PdfPageEditError && error.code === 'missing') ? 404 : /outside 1\.\./.test(message) ? 400 : 502;
       // Without this line a failed read leaves only `ERROR POST /page 502` in the log,

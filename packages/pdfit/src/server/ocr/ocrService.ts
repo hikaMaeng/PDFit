@@ -71,6 +71,9 @@ export interface BookmarkOcrStore {
 export interface OcrServiceOptions {
   /** Absolute path of a local library file, or null when it does not exist. */
   resolveSourcePath(folder: string, filename: string, reportVolumeFailure?: boolean): Promise<string | null>;
+  /** Reuse the stat that already checked whether the resolved file exists. */
+  resolveStampedSource?(folder: string, filename: string, reportVolumeFailure: boolean):
+    Promise<Pick<OcrDocument, 'sourcePath' | 'cacheStamp' | 'stamp'> | null>;
   /** File identity for the legacy cache name and for the library metadata row. */
   sourceStamps(sourcePath: string): Promise<{ cacheStamp: string; stamp: string }>;
   submit(task: PlannedTask<PageTextOcrPayload>): TaskSubmitOutcome;
@@ -433,6 +436,11 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     for (let retry = 0; ; retry++) {
       scan?.signal.throwIfAborted();
       try {
+        if (options.resolveStampedSource) {
+          const source = await options.resolveStampedSource(folder, filename, !!scan || reportVolumeFailure);
+          if (!source) throw Object.assign(new Error('File not found.'), { status: 404 });
+          return { folder, filename, ...source };
+        }
         const sourcePath = await options.resolveSourcePath(folder, filename, !!scan || reportVolumeFailure);
         if (!sourcePath) throw Object.assign(new Error('File not found.'), { status: 404 });
         return { folder, filename, sourcePath, ...await options.sourceStamps(sourcePath) };
@@ -677,7 +685,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     },
     async getCachedPage(folder, filename, pageIndex) {
       const started = Date.now();
-      const document = await resolveDocument(folder, filename);
+      const document = await resolveDocument(folder, filename, undefined, true);
       const cached = await savedPage(document, pageIndex);
       return cached && pageResult(cached, document.stamp, true, started);
     },
@@ -700,7 +708,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     },
     async loadPageTextLayer(folder, filename, pageIndex, lockSource) {
       const started = Date.now();
-      const resolve = () => resolveDocument(folder, filename);
+      const resolve = () => resolveDocument(folder, filename, undefined, true);
       const document = await (lockSource ? lockSource(resolve) : resolve());
       const saved = await savedPage(document, pageIndex);
       if (saved) return pageResult(saved, document.stamp, true, started);
@@ -872,7 +880,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     },
     async recognizePage(folder, filename, pageIndex, onProgress, lockSource, rescan = false) {
       const started = Date.now();
-      const resolve = () => resolveDocument(folder, filename);
+      const resolve = () => resolveDocument(folder, filename, undefined, true);
       const document = await (lockSource ? lockSource(resolve) : resolve());
       const before = rescan ? await cachedPage(document, pageIndex) : null;
       if (rescan === 'empty') {

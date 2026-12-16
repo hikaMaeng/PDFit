@@ -78,7 +78,7 @@ export function loadCoverOverrides(): Promise<void> {
   loading ??= (async () => {
     pendingEdits = new Map();
     try {
-      const response = await fetch('/api/covers', { cache: 'no-store' });
+      const response = await fetch('/api/covers', { cache: 'no-cache' });
       if (response.status === 404 || response.status === 405) {
         if (available === null) { available = false; notify(); }
         return;

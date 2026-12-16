@@ -150,6 +150,7 @@ export interface MetadataStore {
   /** 태그를 폴더에서 뺀다. 태그 자체는 지우지 않는다. */
   removeTagFromTagFolder?(folderName: string, tag: string): Promise<boolean>;
   listBooksByFolder(folder: string): Promise<BookRecord[]>;
+  thumbnailSource?(folder: string, filename: string): Promise<Pick<BookRecord, 'modified_at' | 'size'> | null>;
   listFolderBookCounts(): Promise<Record<string, number>>;
   listFolderColors(): Promise<Record<string, string>>;
   updateFolderColor(folder: string, color: string): Promise<void>;

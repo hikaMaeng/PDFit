@@ -34,6 +34,7 @@ import type { AutomaticTagUsage } from '../routes/tags.js';
 import { createTasksRouter } from '../api/tasks/index.js';
 import { createPdfitTaskScheduler, type PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
 import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
+import { ThumbnailValidators } from '../thumbnails/validators.js';
 import { createThumbnailStore } from '../thumbnails/thumbnailStore.js';
 import { createThumbnailService, THUMBNAIL_TASK_TYPE } from '../thumbnails/thumbnailTask.js';
 import { createCoverOverrideStore, type CoverOverrideStore } from '../covers/coverOverrideStore.js';
@@ -221,32 +222,31 @@ export function createPdfitCommonRouterAssembly(options: {
       fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler,
         covers, pdfCache, options.onPhysicalSourceChange);
     }
-    const resolveSourcePath = async (folder: string, filename: string, reportVolumeFailure = false) => {
+    const sourceStamps = async (sourcePath: string) => {
+      const stat = await filesystem.volume.run(async () => {
+        await filesystem.checkLocalPath?.(sourcePath);
+        return fs.promises.stat(sourcePath);
+      });
+      if (!stat.isFile()) throw Object.assign(new Error('File not found.'), { code: 'ENOENT' });
+      // Keep legacy cache names and match the Date used by the library index.
+      return { cacheStamp: thumbnailSourceStamp(stat.mtimeMs, stat.size), stamp: thumbnailSourceStamp(stat.mtime.getTime(), stat.size) };
+    };
+    const resolveStampedSource = async (folder: string, filename: string, reportVolumeFailure = false) => {
       try {
         if (await journal?.pending({ folder, filename })) return null;
         const sourcePath = fileOperations
           ? await fileOperations.readablePath({ folder, filename: path.basename(filename) })
           : path.resolve(filesystem.getFolderPath(folder), path.basename(filename));
-        const stat = await filesystem.volume.run(async () => {
-          await filesystem.checkLocalPath?.(sourcePath);
-          return fs.promises.stat(sourcePath);
-        });
-        return stat.isFile() ? sourcePath : null;
+        return { sourcePath, ...await sourceStamps(sourcePath) };
       } catch (error) {
         if (reportVolumeFailure && error instanceof LibraryOfflineError) throw error;
         return null;
       }
     };
     ocr = createOcrService({
-      resolveSourcePath,
-      sourceStamps: async (sourcePath) => {
-        const stat = await filesystem.volume.run(async () => {
-          await filesystem.checkLocalPath?.(sourcePath);
-          return fs.promises.stat(sourcePath);
-        });
-        // Keep existing OCR cache names and match the Date used by the library index.
-        return { cacheStamp: thumbnailSourceStamp(stat.mtimeMs, stat.size), stamp: thumbnailSourceStamp(stat.mtime.getTime(), stat.size) };
-      },
+      resolveSourcePath: async (...args) => (await resolveStampedSource(...args))?.sourcePath ?? null,
+      resolveStampedSource,
+      sourceStamps,
       submit: (task) => scheduler.submit(PAGE_TEXT_TASK_TYPE, task),
       registrationScans: store.registrationScans,
       resolveVisionServer: background.resolveVisionServer,
@@ -293,6 +293,11 @@ export function createPdfitCommonRouterAssembly(options: {
     tasks = scheduler;
   }
   const thumbnailService = thumbnails;
+  const validators = thumbnailService && options.metadataStore.thumbnailSource
+    ? new ThumbnailValidators(options.metadataStore.thumbnailSource.bind(options.metadataStore)) : undefined;
+  if (validators) watcher.bus.on('change', (event) => {
+    if (event === 'folders-changed' || event === 'covers-changed') validators.invalidate();
+  });
   const translationStore = options.metadataStore.pageTranslation;
   const translationOptions = options.pageTranslation && {
     ...options.pageTranslation,
@@ -356,6 +361,7 @@ export function createPdfitCommonRouterAssembly(options: {
         options.memoryCache,
         options.pagePreview,
         options.handleUpload?.(filesystem),
+        validators,
       ) },
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,

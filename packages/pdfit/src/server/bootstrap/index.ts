@@ -59,6 +59,7 @@ export { createPdfPreviewRenderer } from '../pdf-preview/service.js';
 export { createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment } from '../tasks/backgroundTasks.js';
 export type { PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
 export { createTasksRouter } from '../routes/tasks.js';
+export { matchesReadTag } from '../routes/cachedPdf.js';
 export { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 export { EmbeddingStore } from '../embedding/store.js';
 export { EmbeddingService } from '../embedding/service.js';

@@ -182,6 +182,45 @@ test('override store keeps one image per file and supports restore and move', as
   }
 });
 
+test('a warm thumbnail skips the cover store until a cover change', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfit-validators-'));
+  const app = express();
+  const thumb = path.join(root, 'demo.v1.jpg');
+  await fs.writeFile(thumb, 'image');
+  let hits = 0;
+  let override;
+  const { ThumbnailValidators } = await import('../dist/server/thumbnails/validators.js');
+  const validators = new ThumbnailValidators(async () => ({ modified_at: new Date(123).toISOString(), size: 45 }));
+  const router = createFoldersRouter(createFilesystemService(root, 'Library'),
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    { find: async () => thumb, resolve: async () => ({ state: 'queued' }) },
+    { get: async () => { hits++; return override; } },
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, validators);
+  app.use('/api/folders', router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const get = (url, tag) => fetch('http://127.0.0.1:' + server.address().port + url,
+    { headers: tag ? { 'If-None-Match': tag } : {} });
+  const url = '/api/folders/Library/files/book.pdf/thumbnail?v=123-45';
+  const first = await get(url);
+  assert.equal(await first.text(), 'image');
+  const tag = first.headers.get('ETag');
+  const hit = await get(url, tag);
+  assert.equal(hit.status, 304);
+  assert.equal(hit.headers.get('ETag'), tag);
+  assert.equal(hits, 1);
+  assert.equal((await get(url + '1', tag)).status, 202);
+  override = { version: 'edited', path: thumb, type: 'image/jpeg' };
+  validators.invalidate();
+  const edited = await get(url, tag);
+  assert.equal(edited.status, 200);
+  assert.notEqual(edited.headers.get('ETag'), tag);
+});
+
 test('API applies a cover, serves it as the thumbnail with the c version, and restores', async () => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfit-covers-api-'));
   const booksRoot = path.join(base, 'books');

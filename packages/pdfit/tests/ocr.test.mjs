@@ -1682,3 +1682,18 @@ test('a garbled hidden OCR layer goes to the vision model on a fresh rendering; 
     await fs.rm(base, { recursive: true, force: true });
   }
 });
+
+test('text-layer response distinguishes a volume cooldown from a missing book', async t => {
+  const service = { async loadPageTextLayer() { throw new LibraryOfflineError(undefined, 'cooldown'); } };
+  const app = express().use(express.json()).use('/api/ocr', createOcrRouter(service));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/ocr/page/text-layer', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder: 'A', filename: 'book.pdf', pageIndex: 17 }),
+  });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Retry-After'), String(LIBRARY_VOLUME_COOLDOWN_MS / 1000));
+  assert.equal((await response.json()).code, 'LIBRARY_OFFLINE');
+});

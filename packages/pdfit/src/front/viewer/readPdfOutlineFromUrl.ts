@@ -1,3 +1,4 @@
+import { openPdfReader } from './openPdfReader.js';
 import { loadPdfJs } from '../pdfjs.js';
 import { readPdfOutline, type PdfOutlineResult, type PdfOutlineSource } from '../../common/outlines/pdfOutline.js';
 import type { BookstoreOutlineLookup, OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
@@ -10,7 +11,7 @@ const OUTLINE_RANGE_CHUNK_SIZE = 256 * 1024;
  * does not hold a PDF.js document (PDFGPU). Page text is fetched only when aligning a YES24 outline.
  * The temporary document is destroyed before returning.
  */
-export async function readPdfOutlineFromUrl(url: string, lookup?: BookstoreOutlineLookup, signal?: AbortSignal,
+export async function readPdfOutlineFromUrl(url: string | Blob, lookup?: BookstoreOutlineLookup, signal?: AbortSignal,
   observer?: OutlineReadObserver, imported?: OutlineTextRow[]): Promise<PdfOutlineResult> {
   let task: { promise: Promise<unknown>; destroy(): Promise<void> } | null = null;
   let destroyed: Promise<void> | undefined;
@@ -19,7 +20,7 @@ export async function readPdfOutlineFromUrl(url: string, lookup?: BookstoreOutli
     observer?.stage({ stage: 'openPdf', status: 'running' });
     const pdfjsLib = await loadPdfJs();
     signal?.throwIfAborted();
-    task = pdfjsLib.getDocument({ url, rangeChunkSize: OUTLINE_RANGE_CHUNK_SIZE, disableAutoFetch: true, disableStream: true });
+    task = openPdfReader(pdfjsLib, url, OUTLINE_RANGE_CHUNK_SIZE);
     signal?.addEventListener('abort', destroyTask, { once: true });
     const doc = await task.promise as PdfOutlineSource;
     signal?.throwIfAborted();

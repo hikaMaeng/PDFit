@@ -10,6 +10,7 @@ import {
   FREE_DRIVE_BOOK_ROUTE, FREE_DRIVE_BRIDGE_PATH, FREE_DRIVE_COVER_OVERRIDE_SUFFIX, FREE_DRIVE_LIBRARY_TAGS_PATH, FREE_DRIVE_PATH, driveIdPattern, freeDriveMountedFolders, parseDriveAccess, parseDriveBookChange, parseDriveBookCollection, parseDriveClaim, parseDriveMountInput,
   parseDrivePairing, secretPattern, uuidPattern, type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
+import { matchesReadTag } from '../routes/cachedPdf.js';
 import { parsePdfitByteRange } from '../routes/remoteFolders.js';
 import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import { createFreeDriveStore, type Grant, type MountedFolder } from './store.js';
@@ -390,17 +391,21 @@ export async function createPdfitFreeDriveRouter(
           if (cachedFile ? sameEntry(current, cachedFile) : !current) await index.save(checked.path);
         });
       }
-      return checked.entry;
+      return checked;
     }
-    const file = await checkFile();
+    const { entry: file, checksum } = await checkFile();
     const size = file.size!;
-    const header = req.get('range');
+    const tag = checksum && /^[a-f0-9]{64}$/i.test(checksum) ? '"' + checksum + '"' : undefined;
+    if (tag && matchesReadTag(req, tag)) { res.status(304).set('ETag', tag).end(); return; }
+    const ifRange = req.get('If-Range');
+    const header = !ifRange || ifRange === tag ? req.get('range') : undefined;
     const range = header ? parsePdfitByteRange(header, size) : null;
     res.setHeader('Accept-Ranges', 'bytes');
     if (header && !range) { res.status(416).setHeader('Content-Range', 'bytes */' + size).end(); return; }
     const expectedRange = range ? `bytes ${range.start}-${range.end}/${size}` : null;
     const expectedLength = range ? range.end - range.start + 1 : size;
     const sendPdfHeaders = () => {
+      if (tag) res.set('ETag', tag);
       if (req.query.download === '1') res.attachment(file.name);
       res.type('application/pdf').status(range ? 206 : 200).setHeader('Content-Length', expectedLength);
       if (expectedRange) res.setHeader('Content-Range', expectedRange);

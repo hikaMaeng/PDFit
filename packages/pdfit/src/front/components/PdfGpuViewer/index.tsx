@@ -51,7 +51,7 @@ import { useViewerSnapshot } from './viewportUpdates.js';
 import { PageTextModel } from '../../viewer/text-selection/pageTextModel.js';
 import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
 import { ViewerOpeningModel } from '../../model/viewerOpening.js';
-import type { DocumentLoadSource } from '../../viewer/documentLoadSource.js';
+import { DocumentLoadSource } from '../../viewer/documentLoadSource.js';
 import { activePdfTextSelection, selectedPdfText, selectPdfPhrase } from '../../viewer/text-selection/selectionDom.js';
 import { forwardPageModeWheel } from '../viewerWheel.js';
 import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
@@ -159,7 +159,7 @@ function toLegacyViewMode(state: PdfGpuViewerState): ViewerStatePayload['viewMod
 
 const PdfGpuViewer = memo(function PdfGpuViewer({
   url,
-  loadSource,
+  loadSource: suppliedSource,
   previewRevision,
   onPreviewConflict,
   documentId = url,
@@ -192,6 +192,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   outlineLookup,
 }: Props) {
   const { t, ui } = usePdfitI18n();
+  const loadSource = useMemo(() => suppliedSource ?? (/^\/api\/(?:book-sharing|drive\/mounts)\//.test(url)
+    ? new DocumentLoadSource() : undefined), [suppliedSource, url]);
   const viewportRef = useRef<HTMLDivElement>(null);
   const viewportId = useId();
   const [controller, setController] = useState<PdfGpuViewerController | null>(null);
@@ -203,8 +205,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const closeOutline = useCallback(() => setOutlineOpen(false), []);
   const outlineId = useId();
   const readOutline = useCallback<OutlineReader>((signal, observer, imported) => (
-    readPdfOutlineFromUrl(url, outlineLookup, signal, observer, imported)
-  ), [url, outlineLookup]);
+    readPdfOutlineFromUrl(loadSource?.pdfSource(url) ?? url, outlineLookup, signal, observer, imported)
+  ), [url, outlineLookup, loadSource]);
   const clipPanelId = useId();
   const clipArmed = annotation.tool === 'bookmark';
   const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, bookmarks, onCaptured: onBookmarkCaptured, onSelectionFinished: annotation.finishClipSelection, onUpdated: onBookmarkUpdated, onDeleted: onBookmarkDeleted });
@@ -427,7 +429,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         setController(nextController);
         const live = nextController;
         const connectText = () => {
-          const source = new PageTextSource(url, provider);
+          const source = new PageTextSource(loadSource?.pdfSource(url) ?? url, provider);
           const disconnect = pageText.connect(source.read);
           stopPageText = () => { disconnect(); source.dispose(); };
         };
@@ -470,7 +472,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         }
         if (cancelled) return;
         if (restored?.deskew) nextController.setDeskew(true);
-        const textSource = new PageTextSource(url, provider);
+        const textSource = new PageTextSource(loadSource?.pdfSource(url) ?? url, provider);
         const disconnectText = pageText.connect(textSource.read);
         stopPageText = () => {
           disconnectText();

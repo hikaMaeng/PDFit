@@ -1,4 +1,5 @@
 import { getSession, type FreeSession } from './api';
+import { startReadCache } from './cache';
 import { loginPath } from './path';
 
 const SESSION_CHANGED_KEY = 'pdfit.free.session.changed';
@@ -40,6 +41,7 @@ async function scopeWasRejected(response: Response): Promise<boolean> {
 export function startAccountScope(session: FreeSession, root: HTMLElement): void {
   currentSession = session;
   const abort = new AbortController();
+  const cache = startReadCache(session.accountId);
   const send = window.fetch.bind(window);
   const NativeEventSource = window.EventSource;
   const xhrOpen = XMLHttpRequest.prototype.open;
@@ -92,7 +94,9 @@ export function startAccountScope(session: FreeSession, root: HTMLElement): void
     const request = new Request(input, init);
     const headers = new Headers(request.headers);
     headers.set(ACCOUNT_HEADER, session.accountId);
+    const remember = await cache?.hint(request, headers).catch(() => undefined);
     const response = await send(request, { headers, signal: AbortSignal.any([abort.signal, request.signal]) });
+    remember?.(response);
     if (await scopeWasRejected(response)) leaveAccount();
     else if (response.status === 401) verify();
     return response;
@@ -143,6 +147,7 @@ export function startAccountScope(session: FreeSession, root: HTMLElement): void
   stopRequests = () => {
     root.hidden = true;
     abort.abort();
+    cache?.close();
     for (const read of reads) read.abort();
     for (const event of events) event.close();
     window.clearInterval(interval);

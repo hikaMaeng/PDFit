@@ -40,7 +40,7 @@ export const outlinesApi = {
   /** An empty array is a deleted outline. Null means no stored copy, undefined means unsupported. */
   async getStored(folder: string, filename: string, driveFileId?: string | null): Promise<BookOutlineEntry[] | null | undefined> {
     const response = await fetch(outlineUrl(folder, filename, driveFileId), {
-      cache: 'no-store', signal: AbortSignal.timeout(OUTLINE_STORAGE_TIMEOUT_MS),
+      cache: 'no-cache', signal: AbortSignal.timeout(OUTLINE_STORAGE_TIMEOUT_MS),
     });
     if (response.status === 404) return null;
     if (response.status === 501) return undefined;

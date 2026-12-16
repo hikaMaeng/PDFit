@@ -104,6 +104,17 @@ test('PDF HTTP responses and file versions agree across cache tiers', async (t) 
   const revisioned = await f.request(`book.pdf?pageEditRevision=${localPdfRevision(current.stat)}`,
     { headers: { Range: 'bytes=-4' } });
   assert.equal(revisioned.response.status, 206);
+  const changedTag = changed.response.headers.get('etag');
+  assert.notEqual(changedTag, etag);
+  assert.equal(revisioned.response.headers.get('etag'), changedTag);
+  const conditions = { 'If-None-Match': '"other", ' + changedTag, 'Cache-Control': 'no-cache' };
+  for (const method of ['GET', 'HEAD']) {
+    const hit = await f.request('book.pdf?pageEditRevision=' + localPdfRevision(current.stat), { method, headers: conditions });
+    assert.equal(hit.response.status, 304);
+    assert.equal(hit.response.headers.get('etag'), changedTag);
+    assert.equal(hit.body.length, 0);
+  }
+  assert.equal((await f.request('book.pdf?pageEditRevision=obsolete', { headers: conditions })).response.status, 409);
   assert.equal(revisioned.response.headers.get('X-Pdfit-Cache'), 'memory');
   assert.deepEqual(revisioned.body, replacement.subarray(-4));
   assert.equal((await f.request('book.pdf?pageEditRevision=obsolete')).response.status, 409);

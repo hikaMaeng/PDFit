@@ -1,6 +1,7 @@
 import type { PdfRasterProvider } from '@pdfgpu/core';
 import type { PDFDocumentLoadingTask, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { isUntrustedTextLayer } from '../../../common/ocr/textLayerQuality.js';
+import { openPdfReader } from '../openPdfReader.js';
 import { loadPdfJs, type PdfJsModule } from '../../pdfjs.js';
 import type { PageTextRun, SelectablePageText } from './pageTextModel.js';
 import type { SelectionOcr } from './ocr.js';
@@ -61,7 +62,7 @@ export class PageTextSource {
   private ocr?: SelectionOcr;
   private disposed = false;
 
-  constructor(private readonly url: string, private readonly provider: PdfRasterProvider) {}
+  constructor(private readonly url: string | Blob, private readonly provider: PdfRasterProvider) {}
 
   read = async (pageIndex: number, signal: AbortSignal): Promise<SelectablePageText> => {
     let native: Awaited<ReturnType<typeof readPdfText>> | undefined;
@@ -69,7 +70,7 @@ export class PageTextSource {
       const pdfjs = await loadPdfJs();
       signal.throwIfAborted();
       if (this.disposed) throw new DOMException('Document closed', 'AbortError');
-      const task = this.document ??= pdfjs.getDocument({ url: this.url, disableStream: true, disableAutoFetch: true });
+      const task = this.document ??= openPdfReader(pdfjs, this.url);
       const page = await (await task.promise).getPage(pageIndex + 1);
       native = await readPdfText(pdfjs, page, signal);
       if (!native.untrusted) return native;

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { protectAccountCache } from './runtime/browserCache.js';
 import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -211,18 +212,14 @@ const app = createPdfitServer({
     }));
     server.use(express.json({ limit: '20mb' }));
     server.use((req, res, next) => {
-      if (safeMethod(req.method) && (req.path === '/' || req.path === '/login' || req.path === '/index.html' ||
+      if (safeMethod(req.method) && (req.path === '/' || req.path === '/login' || req.path === '/pdfit-cache.js' || req.path === '/index.html' ||
           (req.path === '/favicon.ico' || req.path === '/brand/pdfit-favicon.png') || publicAssets.test(req.path))) {
         if (!publicAssets.test(req.path)) res.set('Cache-Control', 'no-store');
         next();
         return;
       }
       void (async () => {
-        res.set('Cache-Control', 'private, no-store');
-        // Shared routers can use public thumbnail caching. Account responses always require a fresh authorization check.
-        const setHeader = res.setHeader.bind(res);
-        res.setHeader = (name, value) => setHeader(name,
-          name.toLowerCase() === 'cache-control' ? 'private, no-store' : value);
+        protectAccountCache(req, res);
         const session = await auth.readSession(req, res);
         const api = isApi(req.path);
         if (!session) {
