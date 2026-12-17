@@ -5,7 +5,7 @@ import Add from '@mui/icons-material/Add';
 import Close from '@mui/icons-material/Close';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import EditOutlined from '@mui/icons-material/EditOutlined';
-import { usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { MEDIA_MODEL_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import type { AiServer, EmbeddingTable } from '@pdfit/pdfit/common/protocol/embedding-search';
 import { listEmbeddingTables } from '../../../api/settings';
@@ -63,7 +63,7 @@ const HeaderFields = memo(function HeaderFields({ form, pending }: { form: Commo
         onClick={() => { form.headers.push(['', '']); form.change(); }}><Add /></IconButton>
     </Stack>
     {Array.from({ length: count }, (_, index) => <HeaderRow key={index} form={form} index={index} pending={pending} />)}
-    {!valid && <Typography variant="caption" color="error">{t(keys.headerError)}</Typography>}
+    {!valid && <DismissibleAlert severity="error">{t(keys.headerError)}</DismissibleAlert>}
   </Box>;
 });
 
@@ -86,8 +86,9 @@ function EmbeddingTables() {
   }, []);
   return <Box>
     <Typography variant="subtitle2" mb={0.75}>{t(keys.tables)}</Typography>
-    {!tables?.length ? <Typography variant="body2" color={tables === null ? 'error' : 'text.secondary'}>
-      {t(tables === null ? keys.modelError : tables ? keys.noTables : 'loading')}
+    {tables === null ? <DismissibleAlert severity="error">{t(keys.modelError)}</DismissibleAlert>
+      : !tables?.length ? <Typography variant="body2" color="text.secondary">
+      {t(tables ? keys.noTables : 'loading')}
     </Typography> : <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', typography: 'body2',
       '& th, & td': { textAlign: 'end', px: 1, py: 0.75, borderBottom: 1, borderColor: 'divider' },
       '& th:first-of-type, & td:first-of-type': { textAlign: 'start', width: '55%', overflowWrap: 'anywhere' } }}>
@@ -167,6 +168,6 @@ export function ServerDialog({ editor, onClose }: { editor: ServerEditor; onClos
       {editor.server ? <ModelList key={role} editor={editor} server={editor.server} role={role} />
         : <Typography variant="body2" color="text.secondary">{t(keys.saveFirst)}</Typography>}
     </DialogContent>
-    {editor.error && <Alert severity="error" sx={{ mx: 3, mb: 2 }}>{t(editor.error)}</Alert>}
+    {editor.error && <DismissibleAlert severity="error" sx={{ mx: 3, mb: 2 }}>{t(editor.error)}</DismissibleAlert>}
   </Dialog>;
 }

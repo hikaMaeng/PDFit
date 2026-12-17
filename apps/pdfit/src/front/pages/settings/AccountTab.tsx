@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore, type FormEvent } from 'react';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, Stack, TextField, Typography,
 } from '@mui/material';
-import { usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { AuthRequestError, changePassword, deleteAccount, signOut } from '../../auth/api';
 import { accountAction } from '../../auth/model';
 import { accountErrorKey, accountText, RSC } from '../../auth/resource';
@@ -73,7 +73,7 @@ export default function AccountTab() {
       <Button type="submit" variant="contained" disabled={pending} sx={{ alignSelf: 'flex-start' }}>{t(RSC.ACCOUNT_SETTINGS_CHANGE_PASSWORD)}</Button>
     </Stack>
     {changed && <Alert severity="success" role="status">{t(RSC.ACCOUNT_SETTINGS_UPDATED)}</Alert>}
-    {!deleteOpen && error && <Alert severity="error">{t(accountErrorKey(error))}</Alert>}
+    {!deleteOpen && error && <DismissibleAlert severity="error">{t(accountErrorKey(error))}</DismissibleAlert>}
     <Divider />
     <Stack direction="row" flexWrap="wrap" spacing={1}>
       <Button variant="outlined" disabled={pending} onClick={onSignOut}>{t(RSC.ACCOUNT_SETTINGS_SIGN_OUT)}</Button>
@@ -90,7 +90,7 @@ export default function AccountTab() {
             <DialogContentText id="delete-account-notice">{t(RSC.ACCOUNT_SETTINGS_DELETE_NOTICE)}</DialogContentText>
             <TextField autoFocus name="password" label={t(RSC.ACCOUNT_ENTRY_CURRENT_PASSWORD)} type="password"
               autoComplete="current-password" required disabled={pending} />
-            {error && <Alert severity="error">{t(accountErrorKey(error))}</Alert>}
+            {error && <DismissibleAlert severity="error">{t(accountErrorKey(error))}</DismissibleAlert>}
           </Stack>
         </DialogContent>
         <DialogActions>

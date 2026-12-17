@@ -1,11 +1,11 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
+  Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
   FormControlLabel, LinearProgress, Paper, Stack, Switch, TextField, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { mcp, type McpService } from './model';
 import { RSC, mcpText } from './resource';
 
@@ -77,7 +77,7 @@ function ServiceDialog() {
             {service?.hasToken && <FormControlLabel control={<Checkbox name="clear" />}
               label={mcpText(language, RSC.SETTINGS_MCP_CLEAR_LABEL)} />}
           </Stack>}
-        {mcp.error && <Alert sx={{ mt: 2 }} severity="error">{mcpText(language, mcp.error)}</Alert>}
+        {mcp.error && <DismissibleAlert sx={{ mt: 2 }} severity="error">{mcpText(language, mcp.error)}</DismissibleAlert>}
       </DialogContent>
       {mcp.busy && <LinearProgress />}
       <DialogActions>
@@ -102,8 +102,8 @@ export default function McpTab() {
     </Stack>
     <Typography variant="body2" color="text.secondary">{mcpText(language, RSC.SETTINGS_MCP_GUIDE_MESSAGE)}</Typography>
     {mcp.busy && !mcp.dialog && <LinearProgress />}
-    {mcp.error && !mcp.dialog && <Alert severity="error"
-      action={<Button onClick={() => void mcp.load()}>{t('retry')}</Button>}>{mcpText(language, mcp.error)}</Alert>}
+    {mcp.error && !mcp.dialog && <DismissibleAlert severity="error"
+      action={<Button onClick={() => void mcp.load()}>{t('retry')}</Button>}>{mcpText(language, mcp.error)}</DismissibleAlert>}
     {mcp.services?.length === 0 && <Typography color="text.secondary">{mcpText(language, RSC.SETTINGS_MCP_EMPTY_MESSAGE)}</Typography>}
     {mcp.services?.map(service => <ServicePanel key={service.id} service={service} />)}
     <ServiceDialog />

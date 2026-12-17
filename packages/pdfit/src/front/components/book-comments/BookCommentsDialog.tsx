@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Stack, TextField, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -84,7 +85,9 @@ const CommentEditor = memo(function CommentEditor({ model, formId, comment }: {
       inputProps={{ maxLength: BOOK_COMMENT_LIMIT, readOnly: saving }} />
     <TextField fullWidth name="referencePages" label={t(COMMENT.REFERENCE_PAGES)}
       defaultValue={draftReferencePages} error={referencePagesError} onChange={model.clearReferencePagesError}
-      helperText={t(referencePagesError ? COMMENT.REFERENCE_PAGES_ERROR : COMMENT.REFERENCE_PAGES_HINT)}
+      helperText={referencePagesError ? <DismissibleAlert compact onDismiss={model.clearReferencePagesError}>
+        {t(COMMENT.REFERENCE_PAGES_ERROR)}
+      </DismissibleAlert> : t(COMMENT.REFERENCE_PAGES_HINT)}
       inputProps={{ readOnly: saving, dir: 'ltr' }} sx={{ mt: 2 }} />
     <Button startIcon={<AttachFileIcon />} disabled={saving || draftImages.length >= BOOK_COMMENT_IMAGE_LIMIT}
       onClick={() => imageInput.current?.click()} sx={{ mt: 1 }}>{t(COMMENT.ATTACH_IMAGES)}</Button>
@@ -93,9 +96,9 @@ const CommentEditor = memo(function CommentEditor({ model, formId, comment }: {
         model.addImages(Array.from(event.currentTarget.files ?? []));
         event.currentTarget.value = '';
       }} />
-    {imageError && <Alert severity="warning">{t(COMMENT.IMAGE_LIMIT, {
+    {imageError && <DismissibleAlert severity="warning" onDismiss={model.dismissImageError}>{t(COMMENT.IMAGE_LIMIT, {
       count: BOOK_COMMENT_IMAGE_LIMIT, size: BOOK_COMMENT_IMAGE_BYTES / 1024 / 1024,
-    })}</Alert>}
+    })}</DismissibleAlert>}
     {draftImages.length > 0 && <Stack component="ul" spacing={.5} sx={{ px: 0, my: 1, listStyle: 'none' }}>
       {draftImages.map(({ id, name }) => <Stack component="li" key={id} direction="row" alignItems="center" spacing={1}>
         <Typography variant="body2" noWrap sx={{ flex: 1 }} title={name}>{name}</Typography>
@@ -148,8 +151,8 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
     </DialogTitle>
     <DialogContent ref={content} dividers tabIndex={0} data-testid="book-comments-content" aria-busy={loading || saving}
       sx={{ minHeight: 0, overflowY: 'auto', overscrollBehaviorY: 'contain', px: { xs: 2, sm: 3 } }}>
-      {error === 'load' && <Alert severity="error" action={<Button color="inherit" onClick={model.retry}>{t('retry')}</Button>}>{t(COMMENT.LOAD_ERROR)}</Alert>}
-      {error === 'save' && <Alert severity="error" sx={{ mb: 2 }}>{t(COMMENT.SAVE_ERROR)}</Alert>}
+      {error === 'load' && <DismissibleAlert severity="error" action={<Button color="inherit" onClick={model.retry}>{t('retry')}</Button>}>{t(COMMENT.LOAD_ERROR)}</DismissibleAlert>}
+      {error === 'save' && <DismissibleAlert severity="error" sx={{ mb: 2 }}>{t(COMMENT.SAVE_ERROR)}</DismissibleAlert>}
       {loading && <Box role="status" aria-label={t('loading')} sx={{ display: 'grid', placeItems: 'center', py: 4 }}><CircularProgress size={24} /></Box>}
       {composing && <CommentEditor model={model} formId={formId} comment={comment} />}
       {!error && visiblePage?.total === 0 && reading &&

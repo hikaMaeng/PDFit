@@ -1,5 +1,6 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import { useId, useState, type FormEvent } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, TextField, ToggleButton, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, TextField, ToggleButton, Tooltip, Typography } from '@mui/material';
 import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
 import { DEFAULT_TAG_ICON, isEditableTagName, TAG_ICON_GROUPS, type TagDetailsPatch, type TagIconGroup, type TagIconName } from '../../shared/tagDetails.js';
 import { tagsApi, type TagSummary } from '../api/tags.js';
@@ -165,7 +166,7 @@ export default function TagEditDialog({ tag, onClose, onShare }: { tag: TagSumma
         <Box id={formId} component="form" onSubmit={save} aria-busy={saving} sx={{ display: 'grid', gap: 2, pt: 1 }}>
           <TextField autoFocus fullWidth size="small" label={t(RSC.TAG_EDITOR_NAME_LABEL)} value={name}
             error={nameInvalid || error === RSC.TAG_EDITOR_DUPLICATE_ALERT}
-            helperText={nameInvalid ? t(RSC.TAG_EDITOR_INVALID_ALERT) : undefined}
+            helperText={nameInvalid ? <DismissibleAlert compact>{t(RSC.TAG_EDITOR_INVALID_ALERT)}</DismissibleAlert> : undefined}
             disabled={saving} onChange={(event) => { setName(event.target.value); setError(null); }} />
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <Typography variant="body2">{t(RSC.TAG_EDITOR_COLOR_LABEL)}</Typography>
@@ -194,7 +195,7 @@ export default function TagEditDialog({ tag, onClose, onShare }: { tag: TagSumma
               ))}
             </Box>
           </Box>
-          {error && <Alert severity="error">{t(error)}</Alert>}
+          {error && <DismissibleAlert severity="error">{t(error)}</DismissibleAlert>}
         </Box>
       </DialogContent>
       <DialogActions>

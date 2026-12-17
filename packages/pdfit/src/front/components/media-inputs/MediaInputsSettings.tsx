@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { GestureBindingsSettings } from './GestureBindingsSettings.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { mediaIssue } from '../../model/media-inputs/devices.js';
@@ -32,7 +33,7 @@ function InputRow({ model, labelKey }: { model: MediaInputSettings; labelKey: RS
     </Stack>
     {status === 'checking' && <Typography role="status" variant="body2">{t(RSC.SETTINGS_MEDIA_CHECKING_STATUS)}</Typography>}
     {status === 'ready' && <Typography role="status" variant="body2">{t(RSC.SETTINGS_MEDIA_READY_STATUS)}</Typography>}
-    {status && status !== 'ready' && status !== 'checking' && <Alert severity="warning">{t(mediaIssueKey[status])}</Alert>}
+    {status && status !== 'ready' && status !== 'checking' && <DismissibleAlert severity="warning">{t(mediaIssueKey[status])}</DismissibleAlert>}
   </Stack>;
 }
 
@@ -41,7 +42,7 @@ export function MediaInputsSettings() {
   const issue = mediaIssue();
   return <Box sx={{ maxWidth: 850 }}>
     <Stack spacing={2}>
-      {issue ? <Alert severity="info">{t(mediaIssueKey[issue])}</Alert> : <Stack spacing={2} sx={{ maxWidth: 600 }}>
+      {issue ? <DismissibleAlert severity="info">{t(mediaIssueKey[issue])}</DismissibleAlert> : <Stack spacing={2} sx={{ maxWidth: 600 }}>
         <InputRow model={mediaInputSettings.camera} labelKey={RSC.SETTINGS_MEDIA_CAMERA_LABEL} />
         <InputRow model={mediaInputSettings.microphone} labelKey={RSC.SETTINGS_MEDIA_MICROPHONE_LABEL} />
         <Typography variant="body2" color="text.secondary">{t(RSC.SETTINGS_MEDIA_MICROPHONE_MESSAGE)}</Typography>

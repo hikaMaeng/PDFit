@@ -1,6 +1,7 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useSyncExternalStore } from 'react';
 import {
-  Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
+  Box, Button, Card, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
   LinearProgress, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -34,7 +35,7 @@ export function StudyEducationSettings() {
   return <Stack spacing={2} data-testid="study-education-settings" sx={{ maxWidth: 1100 }}>
     {busy && <LinearProgress aria-label={t(k.loading)} />}
     {error && !setNameForm && removing !== 'set' &&
-      <Alert severity="error" action={<Button disabled={busy} onClick={model.load}>{t(k.retry)}</Button>}>{t(errors[error])}</Alert>}
+      <DismissibleAlert severity="error" action={<Button disabled={busy} onClick={model.load}>{t(k.retry)}</Button>}>{t(errors[error])}</DismissibleAlert>}
     {loaded && <>
       <Stack component="form" spacing={0.5} onSubmit={event => { event.preventDefault(); void model.saveComicAiUrl(); }}>
         <Stack direction="row" alignItems="center" gap={1}>
@@ -49,9 +50,9 @@ export function StudyEducationSettings() {
             disabled={busy || !model.comicAiUrlChanged || !model.comicAiUrlValid}
             sx={{ flexShrink: 0 }}>{t('save')}</Button>
         </Stack>
-        {!model.comicAiUrlValid && <Typography id={id + '-url-error'} role="alert" color="error" variant="caption">
+        {!model.comicAiUrlValid && <DismissibleAlert id={id + '-url-error'} severity="error">
           {t(k.comicAiInvalid)}
-        </Typography>}
+        </DismissibleAlert>}
       </Stack>
       <Card variant="outlined">
         <Stack direction="row" alignItems="center" gap={1} sx={{ px: 1, borderBottom: 1, borderColor: 'divider' }}>
@@ -99,7 +100,7 @@ export function StudyEducationSettings() {
       <DialogTitle id={id + '-delete-title'}>{t(k.deleteSet)}</DialogTitle>
       <DialogContent>
         <DialogContentText id={id + '-delete-description'}>{t(k.confirmSetDelete)}</DialogContentText>
-        {error && <Alert severity="error">{t(errors[error])}</Alert>}
+        {error && <DismissibleAlert severity="error">{t(errors[error])}</DismissibleAlert>}
       </DialogContent>
       <DialogActions>
         <Button autoFocus disabled={busy} onClick={() => model.confirmRemoval(null)}>{t('cancel')}</Button>
@@ -118,7 +119,7 @@ function SetNameDialog() {
     <Box component="form" onSubmit={event => { event.preventDefault(); void model.saveSetName(); }}>
       <DialogTitle id={id}>{t(setNameForm.mode === 'add' ? k.newSet : k.renameSet)}</DialogTitle>
       <DialogContent>
-        {error && <Alert severity="error" sx={{ mb: 1 }}>{t(errors[error])}</Alert>}
+        {error && <DismissibleAlert severity="error" sx={{ mb: 1 }}>{t(errors[error])}</DismissibleAlert>}
         <TextField autoFocus required fullWidth size="small" margin="dense" label={t(k.setName)}
           value={setNameForm.name} disabled={busy} inputProps={{ maxLength: EDUCATION_SET_NAME_LIMIT }}
           onChange={event => model.changeSetName(event.target.value)} />

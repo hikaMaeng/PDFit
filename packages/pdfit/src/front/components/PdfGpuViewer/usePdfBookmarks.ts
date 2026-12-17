@@ -144,5 +144,5 @@ export function usePdfBookmarks({ enabled, controller, onCaptured }: Options) {
     event.stopPropagation();
   }, []);
 
-  return { capturePreviewRef, captureBusy, captureNotice, recentId, pointerDown, pointerMove, pointerUp, cancelCapture, suppressCaptureClick };
+  return { capturePreviewRef, captureBusy, captureNotice, dismissCaptureNotice: () => setCaptureNotice(null), recentId, pointerDown, pointerMove, pointerUp, cancelCapture, suppressCaptureClick };
 }

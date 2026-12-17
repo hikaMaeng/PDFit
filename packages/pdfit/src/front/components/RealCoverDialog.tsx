@@ -1,5 +1,6 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import { useRef, useState, useSyncExternalStore, type ClipboardEvent } from 'react';
-import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
 import { COVER_IMAGE_TYPES } from '../../common/protocol/covers/index.js';
 import { coverPreviewUrl, coverQueryFromFilename, coverVersion, driveCoverIdentity, subscribeCovers } from '../api/covers.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -49,9 +50,9 @@ export default function RealCoverDialog({ model, onClose }: Props) {
       </Box>
       {searching ? <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 2 }}><CircularProgress size={20} /><Typography variant="body2">{t('realCoverSearching')}</Typography></Box> : null}
       {applying ? <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 2 }}><CircularProgress size={20} /><Typography variant="body2">{t('realCoverApplying')}</Typography></Box> : null}
-      {error !== null ? <Alert severity="error" sx={{ mb: 2 }}>{t('realCoverError', { reason: error })}</Alert> : null}
-      {model.invalidImage ? <Alert severity="warning" sx={{ mb: 2 }}>{t(RSC.REAL_COVER_IMAGE_INVALID_ALERT)}</Alert> : null}
-      {failedSources.size > 0 && searched && !applying ? <Alert severity="warning" sx={{ mb: 2 }}>{t('realCoverFailedSources', { sources: [...failedSources].join(', ') })}</Alert> : null}
+      {error !== null ? <DismissibleAlert severity="error" sx={{ mb: 2 }}>{t('realCoverError', { reason: error })}</DismissibleAlert> : null}
+      {model.invalidImage ? <DismissibleAlert severity="warning" sx={{ mb: 2 }}>{t(RSC.REAL_COVER_IMAGE_INVALID_ALERT)}</DismissibleAlert> : null}
+      {failedSources.size > 0 && searched && !applying ? <DismissibleAlert severity="warning" sx={{ mb: 2 }}>{t('realCoverFailedSources', { sources: [...failedSources].join(', ') })}</DismissibleAlert> : null}
       {searched && !applying && !error && candidates.length === 0 ? <Typography role="status" variant="body2" color="text.secondary" sx={{ py: 2 }}>{t('realCoverEmpty')}</Typography> : null}
       {candidates.length > 0 ? <Box component="ul" aria-label={t('realCover')} data-testid="real-cover-candidates" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))', gap: 1.5 }}>
         {candidates.map((candidate) => {

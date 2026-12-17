@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, List, ListItem, ListItemButton, Typography } from '@mui/material';
 import type { BookSearchScope, ContentSearchHit, SearchBook } from '../../../common/protocol/search/index.js';
@@ -76,11 +77,11 @@ export function BookSearchResults({ book, query, tab, pageCount, select, refresh
   if (request === 'loading') return <Box sx={{ display: 'grid', justifyContent: 'center', py: 3 }}>
     <CircularProgress size={24} aria-label={t('loading')} />
   </Box>;
-  if (request === 'error' || request.status === 'unavailable') return <Alert severity="error"
+  if (request === 'error' || request.status === 'unavailable') return <DismissibleAlert severity="error"
     action={<Button color="inherit" onClick={() => { setRequest('loading'); setAttempt(attempt + 1); }}>{t('retry')}</Button>}>
     {t('searchContentFailed')}
-  </Alert>;
-  if (request.status === 'unconfigured') return <Alert severity="info">{t('semanticNoModel')}</Alert>;
+  </DismissibleAlert>;
+  if (request.status === 'unconfigured') return <DismissibleAlert severity="info">{t('semanticNoModel')}</DismissibleAlert>;
   return <>
     {request.status === 'indexing' && <Alert severity="info">{t('semanticIndexing')}</Alert>}
     {request.hits.length === 0 && request.status !== 'indexing' &&

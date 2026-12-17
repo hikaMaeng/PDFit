@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
 import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, type ComicStoryboard, type ComicTask } from '../../../common/protocol/study-comic/index.js';
@@ -155,7 +156,7 @@ export function PipelineEditor({ model, disabled }: { model: StudyComicModel; di
           {task.artObservation && <Typography variant="body2" dir="auto">
             {task.reviewPanel ? t(k.panel, { number: task.reviewPanel }) + ' · ' : ''}{task.artObservation}
           </Typography>}
-          {task.error && !task.reviewPanel && <Typography variant="body2" color="error">{t(studyComicErrorKeys[task.error])}</Typography>}
+          {task.error && !task.reviewPanel && <DismissibleAlert severity="error">{t(studyComicErrorKeys[task.error])}</DismissibleAlert>}
         </Box>
         {pipeline.kind === 'production' && task.status === 'done' &&
           <Button size="small" onClick={() => selectPreview({ task, stage: label })}>{t(k.previewTask, { stage: label })}</Button>}

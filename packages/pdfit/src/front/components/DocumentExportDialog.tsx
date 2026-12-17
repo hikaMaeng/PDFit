@@ -1,3 +1,4 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -70,7 +71,7 @@ export default function DocumentExportDialog(props: DocumentExportDialogProps) {
         <Typography variant="body2" fontWeight={700} noWrap translate="no">{props.filename}</Typography>
       </Paper>
       {showMobileSaveHint && <Alert severity="info" sx={{ mt: 2 }}>{t('exportMobileSaveHint')}</Alert>}
-      {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
+      {error && <DismissibleAlert severity="error" sx={{ mt: 2 }}>{error}</DismissibleAlert>}
       {busy && <LinearProgress aria-label={t('exporting')} sx={{ mt: 2 }} />}
     </DialogContent>
     <DialogActions sx={{ px: 3, pb: 2.5 }}>

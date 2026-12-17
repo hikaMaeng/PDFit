@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { Alert, Box, Dialog, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
+import { Box, Dialog, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import { STUDY_COMIC_PATH, STUDY_EDUCATION_LAYOUTS_PATH, parseComicLayoutPreview, type ComicAssembledPage, type ComicPanel, type ComicStoryboard, type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { EPISODE_TEXT_FIELDS, type PreparedEpisode } from '../../../common/protocol/study-comic/education.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -51,7 +52,7 @@ function ResultBody({ result, art }: { result: Result; art: string }) {
     </Stack>;
     case 'layout': {
       const pages = parseComicLayoutPreview(result.value);
-      if (!pages) return <Alert severity="info">{t(k.resultUnavailable)}</Alert>;
+      if (!pages) return <DismissibleAlert severity="info">{t(k.resultUnavailable)}</DismissibleAlert>;
       return <Stack spacing={2}>{pages.map(({ page, layout, panels, panelNumbers }) => <Box key={page}>
         <Typography variant="subtitle1">
           {pages.length === 1 ? layout.label : t(k.assembledPage, { title: layout.label, page })}
@@ -137,7 +138,7 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
     </DialogTitle>
     <DialogContent dividers sx={{ px: 2, py: 1.5, overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}
       onErrorCapture={() => setFailed(true)}>
-      {failed ? <Alert severity="info">{t(k.resultUnavailable)}</Alert> : isImage
+      {failed ? <DismissibleAlert severity="info">{t(k.resultUnavailable)}</DismissibleAlert> : isImage
         ? <Box component="img" src={`${url}/art`} alt={stage}
           sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
         : result ? <ResultBody result={result} art={`${url}/art`} />

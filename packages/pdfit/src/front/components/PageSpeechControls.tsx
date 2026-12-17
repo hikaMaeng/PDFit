@@ -1,5 +1,6 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useSyncExternalStore } from 'react';
-import { Alert, IconButton, Typography } from '@mui/material';
+import { IconButton, Typography } from '@mui/material';
 import VolumeUpOutlinedIcon from '@mui/icons-material/VolumeUpOutlined';
 import PauseOutlinedIcon from '@mui/icons-material/PauseOutlined';
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
@@ -58,8 +59,8 @@ export const PageSpeechFeedback = memo(function PageSpeechFeedback() {
       {t(RSC.VIEWER_OCR_SPEECH_PREPARING_STATUS)}
       {progress ? ` ${progress.received}/${progress.total}` : null}
     </Typography> : null}
-    {state.status === 'failed' ? <Alert severity={state.error === 'no_text' ? 'info' : 'warning'} sx={{ mx: 1, my: .5 }}>
+    {state.status === 'failed' ? <DismissibleAlert severity={state.error === 'no_text' ? 'info' : 'warning'} sx={{ mx: 1, my: .5 }}>
       {t(pageSpeechErrors[state.error])}
-    </Alert> : null}
+    </DismissibleAlert> : null}
   </>;
 });

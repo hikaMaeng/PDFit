@@ -1,4 +1,5 @@
-import { Alert, Box, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { DismissibleAlert } from '../DismissibleAlert.js';
+import { Box, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { COMIC_BALLOON_PURPOSES, canUseComicBalloonPurpose, comicBalloonShape, readComicBalloonPanel,
   type ComicBalloonEditLine, type ComicBalloonPanel } from '../../../common/protocol/study-comic/balloonEdit.js';
@@ -53,7 +54,7 @@ function BalloonOverlay({ plan, lines, dialogue, src, panel }: { plan: ComicBall
   dialogue: ComicStoryboard['panels'][number]['dialogue']; src: string; panel: number }) {
   const { t } = usePdfitI18n();
   const [failed, setFailed] = useState(false);
-  if (failed) return <Alert severity="warning">{t(k.resultUnavailable)}</Alert>;
+  if (failed) return <DismissibleAlert severity="warning">{t(k.resultUnavailable)}</DismissibleAlert>;
   return <Box component="figure" sx={{ m: 0 }}>
     <Box sx={{ position: 'relative', isolation: 'isolate', overflow: 'hidden', width: '100%',
       maxWidth: 520, mx: 'auto', containerType: 'inline-size', aspectRatio: `${plan.width} / ${plan.height}` }}>
@@ -97,7 +98,7 @@ export function ProductionBalloonEditor({ model, story, panel, lines, disabled }
   const plan = dialogue && readComicBalloonPanel(model.pipeline?.artifacts.layout, panel, dialogue, model.pipeline?.balloonDraft);
   const art = model.pipeline?.tasks.find(task => task.stage === 'image' && task.page === panel && task.status === 'done');
   if (!dialogue?.length) return <Typography variant="body2">{t(k.balloonNoDialogue)}</Typography>;
-  if (!plan || !art) return <Alert severity="info">{t(k.resultUnavailable)}</Alert>;
+  if (!plan || !art) return <DismissibleAlert severity="info">{t(k.resultUnavailable)}</DismissibleAlert>;
   const src = `${STUDY_COMIC_PATH}/tasks/${art.id}/art`;
   return <Stack spacing={1.5}>
     <BalloonOverlay key={src} plan={plan} lines={lines} dialogue={dialogue} src={src} panel={panel} />
@@ -130,7 +131,7 @@ export function ProductionBalloonEditor({ model, story, panel, lines, disabled }
           })}</Typography>
           <FormControlLabel label={t(k.balloonForceFit)} control={<Checkbox checked={forceFit} size="small" disabled={disabled}
             onChange={event => model.updateStageValue(['lines', i, 'forceFit'], event.target.checked)} />} />
-          {forceFit && <Alert severity="warning" sx={{ py: 0 }}>{t(k.balloonForceFitWarning)}</Alert>}
+          {forceFit && <DismissibleAlert severity="warning" sx={{ py: 0 }}>{t(k.balloonForceFitWarning)}</DismissibleAlert>}
         </Stack>
       </Box>;
     })}

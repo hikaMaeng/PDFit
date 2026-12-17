@@ -4,6 +4,12 @@ The [capability audit](book-bot-capabilities.md) maps viewer actions to model in
 
 Free enables Bot from [the viewer entry](../../../apps/pdfit/src/front/viewer-main.tsx) and mounts its router with the [Settings model resolver](../../../apps/pdfit/src/server/index.ts#resolveChatModel). [The floating view](../src/front/components/book-bot/BookBot.tsx#BookBotPanel) and [book-scoped model](../src/front/components/book-bot/model.ts#getBookBotModel) can be composed into another reading surface. The current PostgreSQL adapter uses the local library's book identity.
 
+## Dismissing errors
+
+Select × at the right edge of a message to dismiss it. The Bot panel stays open and keeps your draft and attachments. If the conversation failed to load, **Retry** stays available.
+
+When a refresh brings in a new answer, Bot clears the previous send or configuration error. If the reply matches the pending turn, Bot removes its duplicate draft. A reply to a different question leaves your draft intact. Returning to the tab without a new reply keeps the error visible.
+
 ## Concurrent chats
 
 Open **Chat history** or **New chat** while Bot is answering. The original reply continues in the background. It appears in its own chat, with any partial reply visible when you return before it finishes. Drafts and attachments stay with their chats while the viewer is open. Closing and reopening the Bot panel restores the selected chat. Reloading the viewer opens the latest saved chat.

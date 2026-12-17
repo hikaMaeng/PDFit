@@ -1,8 +1,8 @@
-import { Alert, Box, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { maxReasoningReserve } from '@pdfit/pdfit/common/protocol/embedding-search';
 import { IMAGE_QUALITIES, MEDIA_MODEL_TEXT_LIMIT } from '@pdfit/pdfit/common/protocol/ai-model';
 import { BOOK_BOT_MIN_CONTEXT_TOKENS, BOOK_BOT_MAX_CONTEXT_TOKENS } from '@pdfit/pdfit/common/protocol/book-bot';
-import { usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { mediaModelLabels, settingsKeys as keys } from '../resource';
 import { validDraft, type ModelDraft, type ServerEditor } from './editor';
 
@@ -73,7 +73,7 @@ export function ModelForm({ editor, row }: { editor: ServerEditor; row: ModelDra
           onChange={e => change({ voice: e.target.value })} />}
       </Stack>
     </Box>
-    {!valid && row.name.trim() && <Alert severity="error">{t(row.role === 'embedding' ? keys.invalidEmbedding : keys.invalidModel)}</Alert>}
+    {!valid && row.name.trim() && <DismissibleAlert severity="error">{t(row.role === 'embedding' ? keys.invalidEmbedding : keys.invalidModel)}</DismissibleAlert>}
     <Stack direction="row" spacing={1} justifyContent="flex-end">
       <Button size="small" disabled={editor.pending} onClick={() => editor.drafts.cancel(row.role)}>{t('cancel')}</Button>
       <Button size="small" variant="contained" type="submit" disabled={editor.pending || !valid}>{t(keys.save)}</Button>

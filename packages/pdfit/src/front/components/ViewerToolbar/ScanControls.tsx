@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, TextField, Tooltip, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
@@ -101,11 +102,11 @@ function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesN
     }}>
       <Typography id={title} component="h2" variant="h6" noWrap title={status} dir="auto"
         sx={{ minWidth: 0, textAlign: 'left', fontSize: { xs: '0.8125rem', sm: '1.25rem' } }}>{status}</Typography>
-      <Typography component="span" variant="caption" role="status" noWrap dir="auto" title={statusText || undefined}
-        color={jobFailed ? 'error.main' : 'text.secondary'} sx={{
+      <Typography component="span" variant="caption" role="status" noWrap dir="auto" title={jobFailed ? undefined : statusText || undefined}
+        color="text.secondary" sx={{
           flex: '1 1 0', minWidth: 0, textAlign: 'left', fontSize: { xs: '0.6875rem', sm: '0.75rem' },
         }}>
-        {statusText}
+        {!jobFailed && statusText}
       </Typography>
       <Box sx={legendSx}>
         {scanKeys.legend.map(([state, label]) => <Typography key={state} variant="caption" dir="auto"
@@ -115,7 +116,9 @@ function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesN
       <ViewerPopupCloseButton size="medium" onClose={onClose} />
     </Box>
     <DialogContent dividers sx={{ px: { xs: 1.5, sm: 2 }, py: 1, borderBottom: 0 }}>
-      {pagesNotice && <Typography role="status" variant="body2" color={pagesFailed ? 'error.main' : 'text.secondary'} sx={{ mb: 1 }}>
+      {jobFailed && statusText && <DismissibleAlert severity="error" sx={{ mb: 1 }}>{statusText}</DismissibleAlert>}
+      {pagesFailed && pagesNotice ? <DismissibleAlert severity="error" sx={{ mb: 1 }}>{pagesNotice}</DismissibleAlert>
+        : pagesNotice && <Typography role="status" variant="body2" color="text.secondary" sx={{ mb: 1 }}>
         {pagesNotice}
       </Typography>}
       <ScanPageGrid pageCount={pageCount} pages={pagesFailed ? null : pages} job={job} title={title} onSelectPage={onSelectPage} />
@@ -123,11 +126,12 @@ function ScanPagesDialog({ pageCount, pages, job, jobFailed, pagesFailed, pagesN
   </Dialog>;
 }
 
-function ActiveScanPagesDialog({ id, pages, modelPages, notice, onRefresh, onClose }: {
+function ActiveScanPagesDialog({ id, pages, modelPages, notice, failed, onRefresh, onClose }: {
   id: string;
   pages: readonly number[];
   modelPages: OcrScanJob['modelPages'];
   notice: string | null;
+  failed: boolean;
   onRefresh: () => Promise<unknown>;
   onClose: () => void;
 }) {
@@ -144,7 +148,8 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, onRefresh, onClo
       <ViewerPopupRefreshButton onRefresh={onRefresh} />
     </DialogTitle>
     <DialogContent dividers sx={{ p: 2 }}>
-      {notice && <Typography role="status" variant="body2" sx={{ mb: pages.length ? 1 : 0 }}>{notice}</Typography>}
+      {failed && notice ? <DismissibleAlert severity="error">{notice}</DismissibleAlert>
+        : notice && <Typography role="status" variant="body2" sx={{ mb: pages.length ? 1 : 0 }}>{notice}</Typography>}
       {modelPages && Object.keys(modelPages).length > 0 && <Box role="status" sx={{ mb: 1 }}>
         {(['queued', 'running'] as const).map((phase) => {
           const matching = pages.filter((page) => modelPages[page] === phase);
@@ -258,6 +263,6 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
       notice={notice ?? (active ? progressLabel : null)} failure={currentJob?.failure} onClose={() => setDialogOpen(false)}
       onSelectPage={selectScanPage} />}
     {activeDialogOpen && <ActiveScanPagesDialog id={activeDialogId} pages={activePages} modelPages={currentJob?.modelPages}
-      onRefresh={model.refresh} notice={notice ?? (active ? progressLabel : null)} onClose={() => setActiveDialogOpen(false)} />}
+      onRefresh={model.refresh} failed={error} notice={notice ?? (active ? progressLabel : null)} onClose={() => setActiveDialogOpen(false)} />}
   </Box>;
 });

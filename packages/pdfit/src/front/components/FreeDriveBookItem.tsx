@@ -1,5 +1,6 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Box, Button, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip } from '@mui/material';
+import { Box, Button, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { FREE_DRIVE_PATH, freeDriveBookPath, freeDriveViewerHref, type DriveBookChange, type FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
 import type { TagIconName } from '../../shared/tagDetails.js';
@@ -74,11 +75,11 @@ export default function FreeDriveBookItem({ book, folder, filename, tags, tagCol
         void tagsApi.list().then(setOptions).catch(() => setOptions(tags));
       }}
       readOnlySource={source} />
-    {!open && error === 'favorite' && <Alert severity="error">{t('favoriteUpdateFailed', { message: '' })}</Alert>}
+    {!open && error === 'favorite' && <DismissibleAlert severity="error">{t('favoriteUpdateFailed', { message: '' })}</DismissibleAlert>}
     {open && <TagManagementDialog open onClose={() => { if (!busy) setOpen(false); }}>
       <DialogTitle>{t('manageTags')}</DialogTitle>
       <DialogContent>
-        {error === 'tag' && <Alert severity="error">{t('tag.editor.failed.alert')}</Alert>}
+        {error === 'tag' && <DismissibleAlert severity="error">{t('tag.editor.failed.alert')}</DismissibleAlert>}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: .5, mb: 1 }}>
           {tags.map((tag) => <TagChip key={tag} tag={tag} color={tagColors[tag]} glyph={tagIcons[tag]} disabled={busy}
             onDelete={() => void save({ tag, assigned: false })} />)}

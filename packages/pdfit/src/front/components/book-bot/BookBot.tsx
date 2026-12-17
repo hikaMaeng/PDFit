@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useEffect, useId, useRef, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, CircularProgress, IconButton, Link, List, ListItem, ListItemButton, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, IconButton, Link, List, ListItem, ListItemButton, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import HistoryIcon from '@mui/icons-material/History';
 import AddCommentOutlinedIcon from '@mui/icons-material/AddCommentOutlined';
@@ -101,8 +102,8 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
       <ViewerPopupCloseButton onClose={close} />
     </Stack>
     {model.loading && <Typography role="status" color="text.secondary" sx={{ px: 2, py: 1 }}>{t(BOT.LOADING)}</Typography>}
-    {model.loadError && <Alert severity="error" sx={{ mx: 1, mt: 1 }}
-      action={<Button size="small" onClick={() => model.retry()}>{t('retry')}</Button>}>{t(BOT.LOAD_ERROR)}</Alert>}
+    {model.loadError && <DismissibleAlert severity="error" sx={{ mx: 1, mt: 1 }}
+      action={<Button size="small" onClick={() => model.retry()}>{t('retry')}</Button>}>{t(BOT.LOAD_ERROR)}</DismissibleAlert>}
     {model.history ? <SessionList model={model} /> :
       active && <Conversation key={active.key} bookKey={model.popupBookKey} model={active} documentUrl={documentUrl} pageCount={pageCount}
         currentPage={currentPage} onPage={onPage} />}
@@ -148,7 +149,7 @@ const Conversation = memo(function Conversation({ bookKey, model, documentUrl, p
   const { t } = usePdfitI18n();
   const error = useSyncExternalStore(model.subscribe, () => model.error, () => model.error);
   return <>
-    {error && <Alert severity="error" sx={{ mx: 1, mt: 1 }}>{t(errorKeys[error])}</Alert>}
+    {error && <DismissibleAlert onDismiss={model.dismissError} severity="error" sx={{ mx: 1, mt: 1 }}>{t(errorKeys[error])}</DismissibleAlert>}
     <ConversationLog bookKey={bookKey} model={model} pageCount={pageCount} onPage={onPage} />
     <QuestionForm model={model} documentUrl={documentUrl} pageCount={pageCount} currentPage={currentPage} />
   </>;
@@ -210,7 +211,7 @@ const SavedTurn = memo(function SavedTurn({ turn, model, pageCount, onPage }: Pa
       {t(turn.scanNotice.ok ? BOT.SCAN_COMPLETED : BOT.SCAN_FAILED, { page: turn.scanNotice.page })}
     </Typography> : <ChatMessage author={t(BOT.YOU)} text={turn.question} imageNames={turn.imageNames} reader />}
     <BotTranscript parts={savedParts(turn)} pageCount={pageCount} onPage={onPage} pageMap={turn.pageMap} />
-    {!turn.answer && !turn.scanNotice && <Alert severity="error">{t(turn.edit?.savePending ? BOT.EDIT_FAILED : BOT.SEND_ERROR)}</Alert>}
+    {!turn.answer && !turn.scanNotice && <DismissibleAlert severity="error">{t(turn.edit?.savePending ? BOT.EDIT_FAILED : BOT.SEND_ERROR)}</DismissibleAlert>}
     {turn.edit && <BookBotEditCard turn={turn} model={model} onPage={onPage} />}
   </Stack>;
 });
@@ -225,7 +226,7 @@ const QuestionForm = memo(function QuestionForm({ model, documentUrl, currentPag
   return <Stack component="form" gap={0.75}
     onSubmit={(event) => { event.preventDefault(); send(); }}
     sx={{ borderTop: 1, borderColor: 'divider', p: 1, pr: 3, bgcolor: 'background.paper' }}>
-    {model.imageError && <Alert severity="error">{t(BOT.IMAGE_ERROR)}</Alert>}
+    {model.imageError && <DismissibleAlert onDismiss={model.dismissImageError} severity="error">{t(BOT.IMAGE_ERROR)}</DismissibleAlert>}
     <Stack direction="row" alignItems="end" gap={0.5}>
       <Stack gap={0.25}>
         <Tooltip title={t(BOT.IDEAS)}>

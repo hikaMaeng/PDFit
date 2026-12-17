@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useRef, useSyncExternalStore, type ChangeEvent } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
 import { isPdfPageInsertion, PDF_PAGE_IMAGE_TYPES } from '../../../common/protocol/pdf-page-edit/index.js';
@@ -81,7 +82,7 @@ export function PageEditDialog({ model, onSaved }: { model: PageEditModel; onSav
               </>}
             </>}
             <Typography variant="body2" color="text.secondary">{t(RSC.VIEWER_PAGE_EDIT_OVERWRITE_MESSAGE)}</Typography>
-            {message && <Alert severity="error">{message}</Alert>}
+            {message && <DismissibleAlert severity="error">{message}</DismissibleAlert>}
           </Stack>
         </DialogContent>
         <DialogActions>

@@ -1,3 +1,4 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import { useId, useRef, useState } from 'react';
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField } from '@mui/material';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -47,7 +48,7 @@ export default function NameDialog({ title, label, submitLabel, pendingLabel, fa
       <TextField autoFocus fullWidth data-testid={inputTestId} label={label} value={value} disabled={pending}
         onChange={(event) => { setValue(event.target.value); setError(null); }}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void submit(); }}
-        error={Boolean(error)} helperText={error ?? ''} inputProps={{ maxLength, translate: 'no' }} sx={{ mt: 1 }} />
+        error={Boolean(error)} helperText={error && <DismissibleAlert compact onDismiss={() => setError(null)}>{error}</DismissibleAlert>} inputProps={{ maxLength, translate: 'no' }} sx={{ mt: 1 }} />
     </DialogContent>
     <DialogActions>
       <Button onClick={onClose} disabled={pending}>{t('cancel')}</Button>

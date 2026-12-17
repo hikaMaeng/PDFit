@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useCallback, useId, useMemo, useState } from 'react';
-import { Alert, Box, CircularProgress, Tab, Tabs, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Box, CircularProgress, Tab, Tabs, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -90,8 +91,8 @@ export function ClipCollectionView({ book, initialClipId, collection }: {
         <Tab value="books" label={t('byBook')} />
       </Tabs>
     </>}
-    {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-    {deleteError && <Alert severity="error" sx={{ mb: 2 }}>{deleteError}</Alert>}
+    {error && <DismissibleAlert severity="error" sx={{ mb: 2 }}>{error}</DismissibleAlert>}
+    {deleteError && <DismissibleAlert severity="error" sx={{ mb: 2 }}>{deleteError}</DismissibleAlert>}
     {loading && bookmarks.length === 0 ? <Box sx={{ display: 'grid', justifyContent: 'center', py: 5 }}><CircularProgress /></Box> : null}
     {!loading && !error && bookmarks.length === 0 ? <Box sx={{ py: book ? 4 : 8, textAlign: 'center' }}>
       <AttachFileIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />

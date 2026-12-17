@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, MenuItem, Stack, TextField } from '@mui/material';
-import { usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { Box, Button, MenuItem, Stack, TextField } from '@mui/material';
+import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { type DefaultAiModelRole, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, isAiModelTimeoutMinutes, MAX_AI_MODEL_CONCURRENCY } from '@pdfit/pdfit/common/protocol/ai-model';
 import { type ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 import type { AiServer } from '../../api/settings';
@@ -74,6 +74,6 @@ export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
         })}
       </Stack>
     </Box>
-    {error && <Alert severity="error">{t(keys.modelError)}</Alert>}
+    {error && <DismissibleAlert severity="error">{t(keys.modelError)}</DismissibleAlert>}
   </Stack>;
 }

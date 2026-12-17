@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useId, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import NotesIcon from '@mui/icons-material/Notes';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
@@ -49,7 +50,7 @@ export default function ClipOcrDialog({ record, bookKey, onClose, refresh }: { r
       <IconButton aria-label={t('ocrHideText')} title={t('ocrHideText')} data-testid="clip-text-pane-close" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
     </DialogTitle>
     <DialogContent>
-      {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
+      {error && <DismissibleAlert severity="error" sx={{ mb: 1.5 }}>{error}</DismissibleAlert>}
       {state ? <OcrTextPanel testId="clip-ocr" bookKey={bookKey} state={state} retrying={retrying} onRetry={() => void retry()} maxHeight="52vh" />
         : <Box data-testid="clip-ocr" data-ocr-status="none" sx={{ display: 'grid', gap: 1, justifyItems: 'start' }}>
           <Typography variant="body2" color="text.secondary">{t('ocrNotRead')}</Typography>

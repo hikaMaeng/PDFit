@@ -1,5 +1,6 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, CircularProgress, IconButton, TextField, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, IconButton, TextField, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -47,8 +48,8 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
         script.confirmDelete();
       }}><DeleteOutlineIcon fontSize="small" /></IconButton>
     </Box>
-    {error && <Alert severity="warning" sx={{ my: .5 }}>{t(error === 'speech_failed' || error === 'invalid'
-      ? RSC.VIEWER_OCR_SPEECH_SCRIPT_FAILED_ALERT : pageSpeechErrors[error])}</Alert>}
+    {error && <DismissibleAlert severity="warning" sx={{ my: .5 }}>{t(error === 'speech_failed' || error === 'invalid'
+      ? RSC.VIEWER_OCR_SPEECH_SCRIPT_FAILED_ALERT : pageSpeechErrors[error])}</DismissibleAlert>}
     {(pending === 'loading' || pending === 'generating') && <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
       <CircularProgress size={14} aria-hidden="true" />
       {t(RSC.VIEWER_OCR_SPEECH_SCRIPT_LOADING_STATUS)}

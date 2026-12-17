@@ -1,5 +1,6 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, IconButton, Typography } from '@mui/material';
+import { Box, Button, Chip, CircularProgress, IconButton, Typography } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -87,7 +88,7 @@ export const OcrTextContent = memo(function OcrTextContent({ state, testId, book
           font: 'inherit', fontSize: popupTextFontSize, lineHeight: 1.6, userSelect: 'text' }}>{renderText ? renderText(state.text) : state.text}</Box>
       </ViewerPopupText>
       : <Typography role="status" variant="body2" color="text.secondary" data-testid={`${testId}-empty`}>{t('ocrEmpty')}</Typography>) : null}
-    {state.status === 'unavailable' ? <Alert severity="info" data-testid={`${testId}-unavailable`}>{t('ocrUnavailable')}</Alert> : null}
-    {state.status === 'failed' ? <Alert severity="warning" data-testid={`${testId}-failed`}>{t('ocrFailed', { reason: state.error })}</Alert> : null}
+    {state.status === 'unavailable' ? <DismissibleAlert severity="info" data-testid={`${testId}-unavailable`}>{t('ocrUnavailable')}</DismissibleAlert> : null}
+    {state.status === 'failed' ? <DismissibleAlert severity="warning" data-testid={`${testId}-failed`}>{t('ocrFailed', { reason: state.error })}</DismissibleAlert> : null}
   </Box>;
 });

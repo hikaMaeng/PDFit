@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
@@ -197,13 +198,13 @@ export default function TagStudyBatch({ tag, books, reloadBooks }: {
       <DialogContent dividers data-testid="tag-study-batch-panel">
         <Stack spacing={2}>
           {!data && !readError && <CircularProgress size={22} aria-label={t('loading')} />}
-          {readError && <Alert severity="warning" action={<Button onClick={() => setRefresh(value => value + 1)}>{t('retry')}</Button>}>
+          {readError && <DismissibleAlert key={refresh} severity="warning" action={<Button onClick={() => setRefresh(value => value + 1)}>{t('retry')}</Button>}>
             {t(RSC.LIBRARY_STUDY_BATCH_READ_ALERT)}
-          </Alert>}
-          {actionError && <Alert severity="warning" action={actionError === RSC.LIBRARY_STUDY_BATCH_CONFLICT_ALERT ?
+          </DismissibleAlert>}
+          {actionError && <DismissibleAlert key={actionError} severity="warning" action={actionError === RSC.LIBRARY_STUDY_BATCH_CONFLICT_ALERT ?
             <Button onClick={() => { void reloadBooks(); setRefresh(value => value + 1); }}>{t('refresh')}</Button> : undefined}>
             {t(actionError)}
-          </Alert>}
+          </DismissibleAlert>}
           {other && <Alert severity="info" action={<Button component={Link} to={`/tag/${encodeURIComponent(other.tag)}`}>
             {t(RSC.LIBRARY_STUDY_BATCH_OPEN_TAG_BUTTON)}
           </Button>}>{t(RSC.LIBRARY_STUDY_BATCH_OTHER_TAG_MESSAGE, { tag: other.tag })}</Alert>}
@@ -214,7 +215,7 @@ export default function TagStudyBatch({ tag, books, reloadBooks }: {
                 done: batch.books.filter(book => book.stage === 'done').length, total: batch.books.length,
               })}</Typography>
             </Stack>
-            {batch.pauseReason === 'storage' && <Alert severity="warning">{t(RSC.LIBRARY_STUDY_BATCH_DISK_ALERT)}</Alert>}
+            {batch.pauseReason === 'storage' && <DismissibleAlert severity="warning">{t(RSC.LIBRARY_STUDY_BATCH_DISK_ALERT)}</DismissibleAlert>}
             {batch.status === 'paused' && <Typography variant="body2" color="text.secondary">
               {t(RSC.LIBRARY_STUDY_BATCH_PAUSE_MESSAGE)}
             </Typography>}
@@ -284,10 +285,11 @@ function BatchBook({ book, bookIndex, batch, retryDisabled, onRetry }: {
           {failures.length > 0 && <Chip size="small" color="warning" variant="outlined"
             label={t(RSC.LIBRARY_STUDY_BATCH_FAILED_SECTIONS_STATUS, { count: failures.length })} />}
         </Stack>
-        {detail && <Typography color={book.stage === 'failed' ? 'error' : 'text.secondary'} variant="body2" dir="auto"
+        {detail && book.stage !== 'failed' && <Typography color="text.secondary" variant="body2" dir="auto"
           sx={{ overflowWrap: 'anywhere' }}>{detail}</Typography>}
       </Stack>
     </AccordionSummary>
+    {detail && book.stage === 'failed' && <DismissibleAlert severity="error">{detail}</DismissibleAlert>}
     {expanded && <AccordionDetails>
       <Button size="small" href={viewerUrl(book)} target="_blank" rel="noopener">{t(RSC.LIBRARY_STUDY_BATCH_OPEN_BOOK_BUTTON)}</Button>
       {retryPreparation && <>
@@ -310,7 +312,9 @@ function BatchBook({ book, bookIndex, batch, retryDisabled, onRetry }: {
               <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{section.title}</Typography>
               <Chip size="small" variant="outlined" label={t(status)} color={section.state === 'failed' ? 'warning' : 'default'} />
             </Stack>
-            {section.detail && <Typography variant="body2" color={section.state === 'failed' ? 'error' : 'text.secondary'} dir="auto"
+            {section.detail && section.state === 'failed' ? <DismissibleAlert severity="error">
+              {detailText(section.detail, false, t)}
+            </DismissibleAlert> : section.detail && <Typography variant="body2" color="text.secondary" dir="auto"
               sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{detailText(section.detail, section.state === 'waiting', t)}</Typography>}
             {retry && <Button size="small" disabled={retryDisabled} onClick={() => void onRetry(retry)}>
               {t(RSC.LIBRARY_STUDY_BATCH_RETRY_SECTION_BUTTON)}

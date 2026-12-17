@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useSyncExternalStore } from 'react';
 import {
   Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
@@ -55,7 +56,7 @@ function EpisodeEditor() {
     <DialogTitle id="study-episode-heading">{t(episode.id ? k.editEpisode : k.addEpisode)}</DialogTitle>
     <DialogContent dividers>
       <Stack spacing={2}>
-        {model.error && <Alert severity="error">{t(model.error === 'invalid' ? k.invalid : k.error)}</Alert>}
+        {model.error && <DismissibleAlert severity="error">{t(model.error === 'invalid' ? k.invalid : k.error)}</DismissibleAlert>}
         <TextField required size="small" label={t(k.episodeTitle)} value={episode.draft.title} disabled={busy}
           inputProps={{ maxLength: 120 }} onChange={event => model.editEpisode('title', event.target.value)} />
         {outline ? <Box component="details" sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5 }}>

@@ -1,3 +1,4 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import { useState, useSyncExternalStore } from 'react';
 import { Box, Button, CircularProgress, Paper, Typography } from '@mui/material';
 import { backgroundSyncModel } from '../model/backgroundSyncModel.js';
@@ -30,7 +31,7 @@ export default function BackgroundSyncIndicator() {
             <Box key={entry.id} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.5 }}>
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography variant="caption" display="block" noWrap>{entry.label}</Typography>
-                <Typography variant="caption" color="error" display="block" noWrap>{entry.error}</Typography>
+                <Typography component="div" variant="caption" color="error"><DismissibleAlert compact>{entry.error}</DismissibleAlert></Typography>
               </Box>
               {entry.retry && <Button size="small" onClick={() => backgroundSyncModel.retry(entry.id)}>{t('retry')}</Button>}
             </Box>

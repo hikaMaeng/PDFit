@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useId, useState, type FormEvent } from 'react';
-import { Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from '@mui/material';
+import { Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from '@mui/material';
 import { BOOKSTORES, normalizeBookstoreProductUrl, type Bookstore, type BookstoreMatches } from '../../../common/protocol/bookstore-links/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { bookstoreLinksModel } from './model.js';
@@ -52,12 +53,12 @@ export function EditBookstoreLinksDialog({ url, matches, onClose }: {
       <DialogContent>
         <DialogContentText id={helpId}>{t(BOOKSTORE_LINK.EDIT_HELP)}</DialogContentText>
         {initial === undefined && <CircularProgress size={24} aria-label={t('loading')} />}
-        {initial === null && <Alert severity="error">{t(BOOKSTORE_LINK.LOAD_FAILED)}</Alert>}
+        {initial === null && <DismissibleAlert severity="error">{t(BOOKSTORE_LINK.LOAD_FAILED)}</DismissibleAlert>}
         {initial && BOOKSTORES.map((store, index) => <TextField key={store} name={store} label={t(BOOKSTORE_NAME[store])}
           defaultValue={initial[store] ?? ''} autoFocus={index === 0} fullWidth margin="dense" disabled={saving}
-          error={invalid.includes(store)} helperText={invalid.includes(store) ? t(BOOKSTORE_LINK.INVALID) : undefined}
+          error={invalid.includes(store)} helperText={invalid.includes(store) ? <DismissibleAlert compact>{t(BOOKSTORE_LINK.INVALID)}</DismissibleAlert> : undefined}
           inputProps={{ inputMode: 'url', maxLength: 2048 }} />)}
-        {failed && <Alert severity="error">{t(BOOKSTORE_LINK.SAVE_FAILED)}</Alert>}
+        {failed && <DismissibleAlert severity="error">{t(BOOKSTORE_LINK.SAVE_FAILED)}</DismissibleAlert>}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={saving}>{t('cancel')}</Button>

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Alert, CircularProgress, Dialog, DialogContent, DialogTitle, List, ListItem, ListItemButton, ListItemText, Typography } from '@mui/material';
-import { usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { CircularProgress, Dialog, DialogContent, DialogTitle, List, ListItem, ListItemButton, ListItemText, Typography } from '@mui/material';
+import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import {
   parseShareBooksResponse, parseShareRecipients, SHARE_RECIPIENTS, type ShareRecipient, type ShareSource,
 } from '@pdfit/pdfit/common/protocol/book-sharing';
@@ -42,7 +42,7 @@ export default function ShareRecipientDialog({ source, onClose }: { source: Shar
   return <Dialog open fullWidth maxWidth="xs" aria-labelledby={title} onClose={sending ? undefined : onClose}>
     <DialogTitle id={title}>{korean ? '공유할 계정 선택' : 'Choose an account'}</DialogTitle>
     <DialogContent dividers aria-busy={sending || (!accounts && !failed)}>
-      {failed && <Alert severity="error">{korean ? '공유하지 못했습니다.' : 'Could not share.'}</Alert>}
+      {failed && <DismissibleAlert severity="error">{korean ? '공유하지 못했습니다.' : 'Could not share.'}</DismissibleAlert>}
       {!accounts && !failed && <CircularProgress size={24} />}
       {accounts?.length === 0 && <Typography color="text.secondary">
         {korean ? '공유할 다른 계정이 없습니다.' : 'There are no other accounts.'}

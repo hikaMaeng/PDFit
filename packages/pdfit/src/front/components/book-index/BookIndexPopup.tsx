@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, CircularProgress, LinearProgress, Paper, Portal, Stack, TextField, Typography } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
@@ -127,10 +128,10 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
       </Box>}
       {pending === 'save' && <LinearProgress aria-label={t('save')} />}
       <Box ref={body} aria-busy={pending !== null} sx={{ p: 1.5, flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain' }}>
-        {error && error !== 'offset' && <Alert severity="error" sx={{ mb: 1 }}
+        {error && error !== 'offset' && <DismissibleAlert severity="error" sx={{ mb: 1 }}
           action={error === 'load' ? <Button color="inherit" onClick={() => void model.load()}>{t('retry')}</Button> : undefined}>
           {t(resetting && error === 'save' ? RSC.VIEWER_INDEX_RESET_ALERT : messages[error], { count: BOOK_INDEX_MAX_ENTRIES })}
-        </Alert>}
+        </DismissibleAlert>}
         {pending === 'load' && <Box role="status" aria-label={t('loading')} sx={{ display: 'grid', placeItems: 'center', py: 4 }}><CircularProgress size={24} /></Box>}
         {resetting && <Alert severity="warning">{t(RSC.VIEWER_INDEX_RESET_MESSAGE)}</Alert>}
         {importing && <TextField fullWidth multiline autoFocus minRows={6} maxRows={15} value={rawText}
@@ -138,7 +139,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
           inputProps={{ maxLength: INDEX_OCR_TEXT_LIMIT, dir: 'auto' }} />}
         {editing && <TextField size="small" fullWidth value={model.firstPdfPage} label={t(RSC.VIEWER_INDEX_OFFSET_LABEL)}
           error={firstPdfPage === null} disabled={pending === 'save'} onChange={(event) => model.setFirstPdfPage(event.target.value)}
-          helperText={firstPdfPage === null ? t(RSC.VIEWER_INDEX_OFFSET_ALERT, { total: pageCount }) : t(RSC.VIEWER_INDEX_OFFSET_MESSAGE)}
+          helperText={firstPdfPage === null ? <DismissibleAlert compact>{t(RSC.VIEWER_INDEX_OFFSET_ALERT, { total: pageCount })}</DismissibleAlert> : t(RSC.VIEWER_INDEX_OFFSET_MESSAGE)}
           inputProps={{ inputMode: 'numeric', maxLength: 6, dir: 'ltr' }} sx={{ mb: 1.5 }} />}
         {review.length > 0 && (editing || importing) && <Box component="details" sx={{ mb: 1.5, color: 'warning.main' }}>
           <Typography component="summary" variant="body2" sx={{ cursor: 'pointer' }}>{t(RSC.VIEWER_INDEX_REVIEW_MESSAGE, { count: review.length })}</Typography>

@@ -23,6 +23,7 @@ export class BookBotModel {
   private historyRequest: Promise<void> | null = null;
   private historyDirty = false;
   private refreshAfterLoad = false;
+  private loadingHistory = false;
   private retryLoad: (() => Promise<void>) | null = null;
   private outline: Promise<BookOutlineEntry[] | undefined> | null = null;
   private storedOutline: ReturnType<typeof outlinesApi.getStored> | null = null;
@@ -145,6 +146,7 @@ export class BookBotModel {
 
   loadHistory = () => this.load(async () => {
     this.history = true;
+    this.loadingHistory = true;
     await this.refreshHistory();
   });
 
@@ -161,6 +163,10 @@ export class BookBotModel {
       if (!result) throw new Error('Failed to load Bot sessions');
       if (!this.historyDirty) {
         this.sessions = result.sessions;
+        if (this.loadingHistory && this.loadError) {
+          this.loadError = false;
+          this.retryLoad = null;
+        }
         this.emit();
       }
     }
@@ -170,7 +176,7 @@ export class BookBotModel {
     if (!this.open) return;
     if (this.loading) { this.refreshAfterLoad = true; return; }
     if (this.history) void this.refreshHistory().catch(() => {});
-    else if (!id || this.active?.session?.id === id) this.active?.refresh();
+    else if (!id || this.active?.summary?.id === id) this.active?.refresh();
   }
 
   watchUpdates(documentUrl: string) {
@@ -247,6 +253,7 @@ export class BookBotModel {
   private async load(action: () => Promise<void>) {
     if (this.loading) return;
     this.loading = true;
+    this.loadingHistory = false;
     this.loadError = false;
     this.retryLoad = () => this.load(action);
     try {

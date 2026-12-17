@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useSyncExternalStore } from 'react';
 import { Box, Button, LinearProgress, Paper, Stack, Typography } from '@mui/material';
 import type {
@@ -72,10 +73,10 @@ export function EpisodeGenerationStatus() {
             px: 1, py: 0.25, border: 1, borderColor: 'divider', borderRadius: 1,
           }}>{t(k.generationEpisode, { index, phase: t(phases[draftStatus]) })}</Typography>)}
       </Box>}
-      {issue && <Typography variant="body2" color={stopped ? 'error.main' : 'text.secondary'}>
+      {issue && <DismissibleAlert severity={stopped ? 'error' : 'info'}>
         {issue.index === undefined ? t(issues[issue.code]) :
           t(k.generationEpisode, { index: issue.index, phase: t(issues[issue.code]) })}
-      </Typography>}
+      </DismissibleAlert>}
     </Stack>
   </Paper>;
 }

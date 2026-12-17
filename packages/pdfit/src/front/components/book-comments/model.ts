@@ -204,6 +204,11 @@ class BookCommentsModel {
     this.emit(true);
   }
 
+  dismissImageError = () => {
+    this.imageError = false;
+    this.emit(true);
+  };
+
   clearReferencePagesError = () => {
     if (!this.referencePagesError) return;
     this.referencePagesError = false;

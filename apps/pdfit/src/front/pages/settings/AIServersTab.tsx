@@ -27,7 +27,7 @@ import {
   listAiServers,
   type AiServer,
 } from '../../api/settings';
-import { usePdfitI18n } from '@pdfit/pdfit/client/service';
+import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { roleLabels, settingsKeys } from './resource';
 import { DefaultModelSelects } from './AiModelSettings';
 import { ServerDialog } from './server/ServerDialog';
@@ -94,7 +94,7 @@ export default function AIServersTab() {
         </Button>
       </Stack>
       <DefaultModelSelects servers={servers} />
-      {mutationError && <Typography color="error" role="alert" sx={{ mb: 1 }}>{t(settingsKeys.modelError)}</Typography>}
+      {mutationError && <DismissibleAlert severity="error" sx={{ mb: 1 }}>{t(settingsKeys.modelError)}</DismissibleAlert>}
 
       {loading ? (
         <Typography color="text.secondary" variant="body2">

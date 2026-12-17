@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { Fragment } from 'react';
 import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { ComicProductionDetails, ComicStoryboard } from '../../../common/protocol/study-comic/index.js';
@@ -15,7 +16,7 @@ export function EducationSetPicker({ picker, disabled, select, setSummary, retry
   const ready = picker.sets.some(set => set.episodeCount > 0);
   return <Stack spacing={1.5} sx={{ p: 2 }}>
     {picker.loading ? <Typography role="status">{t(k.loading)}</Typography>
-      : picker.error ? <Alert severity="error">{t(studyComicErrorKeys[picker.error])}</Alert>
+      : picker.error ? <DismissibleAlert severity="error">{t(studyComicErrorKeys[picker.error])}</DismissibleAlert>
       : !picker.sets.length ? <Typography role="status">{t(k.noSets)}</Typography>
       : <TextField select fullWidth size="small" label={t(k.set)} value={picker.selected}
           disabled={disabled} onChange={e => select(e.target.value)}>

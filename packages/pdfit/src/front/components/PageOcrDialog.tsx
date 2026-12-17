@@ -1,5 +1,6 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, CircularProgress, Divider, IconButton, Paper, Portal, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, Divider, IconButton, Paper, Portal, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -150,7 +151,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
         </Box>
       ) : null}
       {markingBlank ? <Typography role="status" variant="body2">{t('saving')}</Typography> : null}
-      {markError ? <Alert severity="warning">{t(RSC.VIEWER_OCR_MARK_NO_RESULT_ALERT)}</Alert> : null}
+      {markError ? <DismissibleAlert severity="warning">{t(RSC.VIEWER_OCR_MARK_NO_RESULT_ALERT)}</DismissibleAlert> : null}
       {isBlank ? <Typography role="status" variant="body2" color="text.secondary" data-testid="page-ocr-empty">
         {t(RSC.VIEWER_OCR_NO_RESULT_STATUS)}
       </Typography> : null}
@@ -165,11 +166,11 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
         </Box>
       ) : null}
       {state.status === 'failed' && state.during === 'lookup' ? (
-        <Alert severity="warning">{t('ocrFailed', { reason })}</Alert>
+        <DismissibleAlert severity="warning">{t('ocrFailed', { reason })}</DismissibleAlert>
       ) : null}
       {state.status === 'failed' && state.during === 'scan' ? <Button size="small" sx={{ alignSelf: 'flex-start' }}
         data-testid="page-ocr-retry" onClick={pageOcrModel.scanPage}>{t('ocrRetry')}</Button> : null}
-      {state.status === 'ready' && state.deleteError ? <Alert severity="warning" sx={{ mb: 1 }}>{t(RSC.VIEWER_OCR_DELETE_ALERT)}</Alert> : null}
+      {state.status === 'ready' && state.deleteError ? <DismissibleAlert severity="warning" sx={{ mb: 1 }}>{t(RSC.VIEWER_OCR_DELETE_ALERT)}</DismissibleAlert> : null}
       {confirming ? <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: .5, mb: 1 }}>
         <Typography variant="body2" sx={{ flex: 1 }}>{t(RSC.VIEWER_OCR_DELETE_MESSAGE)}</Typography>
         <Button size="small" disabled={deleting} onClick={pageOcrModel.cancelDelete}>{t('cancel')}</Button>
@@ -196,7 +197,7 @@ const OcrEditor = memo(function OcrEditor() {
   const editor = pageOcrModel.state;
   if (editor.status !== 'editing') return null;
   return <>
-    {editor.saveError && <Alert severity="error" sx={{ mb: 1 }}>{t(editor.saveError === 'conflict' ? RSC.VIEWER_OCR_CONFLICT_ALERT : RSC.VIEWER_OCR_SAVE_ALERT)}</Alert>}
+    {editor.saveError && <DismissibleAlert severity="error" sx={{ mb: 1 }}>{t(editor.saveError === 'conflict' ? RSC.VIEWER_OCR_CONFLICT_ALERT : RSC.VIEWER_OCR_SAVE_ALERT)}</DismissibleAlert>}
     <Box component="textarea" autoFocus aria-label={t(RSC.VIEWER_OCR_EDITOR_LABEL)} dir="auto" spellCheck={false}
       value={editor.draft} readOnly={editor.saving} onChange={(event) => pageOcrModel.changeDraft(event.target.value)}
       sx={{

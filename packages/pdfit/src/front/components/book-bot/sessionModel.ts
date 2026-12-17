@@ -117,8 +117,35 @@ export class BookBotSessionModel {
     return { id: this.attempted?.input.turnId ?? this.key, title, createdAt: this.draftCreatedAt };
   }
 
+  dismissError = () => {
+    this.error = null;
+    this.emit();
+  };
+
+  dismissImageError = () => {
+    this.imageError = false;
+    this.emit();
+  };
+
   private setSession(session: BookBotSession) {
     const previous = this.session;
+    // Focus and SSE can replay the same history. Only a new answer proves recovery.
+    if (this.phase === 'ready' && (this.attempted || this.error)) {
+      const answered = new Set(previous?.turns.filter(turn => turn.answer).map(turn => turn.id));
+      const replies = session.turns.filter(turn => turn.answer && !turn.scanNotice && !answered.has(turn.id));
+      if (replies.length) {
+        const input = this.attempted?.input;
+        if (input && replies.some(turn => turn.id === input.turnId)) {
+          if (input.idea) this.clearPending();
+          else this.clearDraft();
+        } else {
+          // Another tab advanced the revision. Keep unsent text and attachments.
+          this.clearPending();
+        }
+        this.attempted = null;
+        if (this.error === 'send' || this.error === 'settings') this.error = null;
+      }
+    }
     this.session = session;
     if (this.editErrors.size) {
       for (const turn of session.turns) {
@@ -159,14 +186,15 @@ export class BookBotSessionModel {
       while (this.needsRefresh && this.phase === 'ready') {
         this.needsRefresh = false;
         const previous = this.session;
-        if (!previous) return;
+        const sessionId = previous?.id ?? this.attempted?.input.turnId;
+        if (!sessionId) return;
         const operation = this.operation;
         try {
-          const response = await fetch(this.owner.url(BOOK_BOT_SESSIONS, previous.id), { signal: AbortSignal.timeout(15_000) });
+          const response = await fetch(this.owner.url(BOOK_BOT_SESSIONS, sessionId), { signal: AbortSignal.timeout(15_000) });
           const result = response.ok ? parseBookBotSession(await response.json()) : null;
           if (this.operation !== operation) this.needsRefresh = true;
-          if (this.needsRefresh || result?.session?.id !== previous.id) continue;
-          const applied = new Set(previous.turns.filter(turn => turn.edit?.applied).map(turn => turn.id));
+          if (this.needsRefresh || result?.session?.id !== sessionId) continue;
+          const applied = new Set(previous?.turns.filter(turn => turn.edit?.applied).map(turn => turn.id));
           this.setSession(result.session);
           for (const turn of result.session.turns) {
             if (turn.edit?.applied && !applied.has(turn.id)) this.owner.refreshEdit(turn.edit, true);

@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useId, useState, type FormEvent } from 'react';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, TextField, Tooltip } from '@mui/material';
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, TextField, Tooltip } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
 import DriveFileRenameOutlineIcon from '@mui/icons-material/DriveFileRenameOutline';
@@ -42,10 +43,10 @@ function RenameDialog({ book, onClose }: { book: Book; onClose: () => void }) {
   return <Dialog open fullWidth maxWidth="xs" aria-labelledby={titleId} onClose={saving ? undefined : onClose}>
     <DialogTitle id={titleId}>{t(FILE_ACTION.RENAME)}</DialogTitle>
     <DialogContent>
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{t(error === 'conflict' ? FILE_ACTION.CONFLICT : FILE_ACTION.ERROR)}</Alert>}
+      {error && <DismissibleAlert severity="error" sx={{ mb: 2 }}>{t(error === 'conflict' ? FILE_ACTION.CONFLICT : FILE_ACTION.ERROR)}</DismissibleAlert>}
       <form id={formId} onSubmit={(event) => void submit(event)}>
         <TextField autoFocus fullWidth value={name} label={t(FILE_ACTION.NAME)} margin="dense" disabled={saving}
-          error={Boolean(trimmedName) && !valid} helperText={trimmedName && !valid ? t(FILE_ACTION.INVALID) : undefined}
+          error={Boolean(trimmedName) && !valid} helperText={trimmedName && !valid ? <DismissibleAlert compact>{t(FILE_ACTION.INVALID)}</DismissibleAlert> : undefined}
           onFocus={(event) => event.target.setSelectionRange(0, Math.max(0, event.target.value.length - 4))}
           onChange={(event) => { setName(event.target.value); setError(null); }} />
       </form>

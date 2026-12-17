@@ -1,5 +1,6 @@
+import { DismissibleAlert } from './DismissibleAlert.js';
 import { useId, useState, type FormEvent } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import { normalizeTagFolderName, TAG_FOLDER_NAME_MAX, type EditTagFolderRequest, type TagFolder } from '../../common/protocol/tagFolders/index.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -47,7 +48,7 @@ export default function TagFolderEditDialog({ folder, defaultColor, onClose }: {
         <Box component="form" id={formId} onSubmit={save} aria-busy={saving} sx={{ display: 'grid', gap: 2, pt: 1 }}>
           <TextField autoFocus fullWidth size="small" label={t('tagFolderName')} value={name} disabled={saving}
             error={nextName === null || error === 'tagFolderDuplicate'}
-            helperText={nextName === null ? t(RSC.TAGFOLDER_EDITOR_INVALID_ALERT) : undefined}
+            helperText={nextName === null ? <DismissibleAlert compact>{t(RSC.TAGFOLDER_EDITOR_INVALID_ALERT)}</DismissibleAlert> : undefined}
             inputProps={{ maxLength: TAG_FOLDER_NAME_MAX }}
             onChange={(event) => { setName(event.target.value); setError(null); }} />
           <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
@@ -58,7 +59,7 @@ export default function TagFolderEditDialog({ folder, defaultColor, onClose }: {
               {t(RSC.TAGFOLDER_EDITOR_DEFAULT_BUTTON)}
             </Button>
           </Box>
-          {error && <Alert severity="error">{t(error)}</Alert>}
+          {error && <DismissibleAlert severity="error">{t(error)}</DismissibleAlert>}
         </Box>
       </DialogContent>
       <DialogActions>

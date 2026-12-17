@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { parseComicBalloonRects, parseComicStoryboard, type ComicPanel } from '../../../common/protocol/study-comic/index.js';
@@ -26,9 +27,9 @@ function pairedBeats(panels: ComicPanel[]) {
 export function StudyComicEntryNotice({ model }: { model: StudyComicModel }) {
   const { t } = usePdfitI18n();
   const notice = useSyncExternalStore(model.subscribe, () => model.entryNotice, () => model.entryNotice);
-  return notice && <Alert severity={notice === 'busy' ? 'info' : 'error'} sx={{ mx: 1, mb: 0.75 }}>
+  return notice && <DismissibleAlert severity={notice === 'busy' ? 'info' : 'error'} sx={{ mx: 1, mb: 0.75 }}>
     {t(studyComicErrorKeys[notice])}
-  </Alert>;
+  </DismissibleAlert>;
 }
 
 export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey, onPage }: { model: StudyComicModel; bookKey: string; onPage: (page: number) => void }) {
@@ -63,7 +64,7 @@ export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey,
         {model.waitingForSource ? t(k.waitingForSource) : model.readingSourcePage === null ? t(k.loading)
           : t(k.readingSourcePage, { page: model.readingSourcePage })}
       </Typography>}
-      {error && <Alert severity="error" sx={{ m: 1 }}>
+      {error && <DismissibleAlert key={error} severity="error" sx={{ m: 1 }}>
         {t(studyComicErrorKeys[error])}
         {error === 'ocr' && model.missingSourcePages.length > 0 && <Stack spacing={0.25} alignItems="flex-start">
           <Typography variant="body2">{t(k.missingOcrPages, { pages: model.missingSourcePages.join(', ') })}</Typography>
@@ -73,9 +74,9 @@ export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey,
             onPage(first);
           }}>{t(k.sourcePage, { page: model.missingSourcePages[0]! })}</Button>
         </Stack>}
-      </Alert>}
-      {status?.stale && <Alert severity="warning" sx={{ m: 1 }}>{t(k.changed)}</Alert>}
-      {!model.picker && status?.stale === null && <Alert severity="warning" sx={{ m: 1 }}>{t(k.sourceUnchecked)}</Alert>}
+      </DismissibleAlert>}
+      {status?.stale && <DismissibleAlert severity="warning" sx={{ m: 1 }}>{t(k.changed)}</DismissibleAlert>}
+      {!model.picker && status?.stale === null && <DismissibleAlert severity="warning" sx={{ m: 1 }}>{t(k.sourceUnchecked)}</DismissibleAlert>}
       {confirmDelete && <Alert severity="warning" sx={{ m: 1 }}>{t(k.confirmDelete)}</Alert>}
       {model.picker ? <EducationSetPicker picker={model.picker} disabled={busy} select={value => model.selectSet(value)} setSummary={model.setBookSummary} retry={model.chooseEducationSet}/>
       : placement ? <BalloonPlacementEditor model={model} /> : model.stagesOpen ? <PipelineEditor model={model} disabled={busy} />

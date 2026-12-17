@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useState } from 'react';
-import { Alert, Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, TextField, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, TextField, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import NotesIcon from '@mui/icons-material/Notes';
@@ -81,7 +82,7 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
             fullWidth multiline minRows={3} maxRows={8} value={memo}
             onChange={(event) => setDraft(event.target.value)} />}
         </ViewerPopupText>
-        {error && <Alert severity="error">{error}</Alert>}
+        {error && <DismissibleAlert severity="error">{error}</DismissibleAlert>}
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
           <Button disabled={!dirty || saving} onClick={() => { setDraft(null); setError(null); }}>{t('clipMemoReset')}</Button>
           <Button variant="contained" disabled={!dirty || pending || saving} startIcon={saving ? <CircularProgress size={14} /> : undefined} onClick={() => void save()}>{t('save')}</Button>

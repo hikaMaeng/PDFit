@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, CircularProgress, FormControlLabel, IconButton, Paper, Portal, Radio, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, FormControlLabel, IconButton, Paper, Portal, Radio, Typography } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
@@ -214,15 +215,15 @@ const TranslationBody = memo(function TranslationBody({ bookKey, page, preferenc
       <Typography variant="body2">{t(page.phase === 'queued' ? R.VIEWER_TRANSLATION_QUEUED_STATUS : page.phase ? R.VIEWER_TRANSLATION_RUNNING_STATUS
         : page.ocr === 'scanning' ? R.VIEWER_TRANSLATION_SCANNING_STATUS : 'loading')}</Typography>
     </Box>}
-    {!page.loading && page.loadFailed && <Alert severity="warning" sx={{ mt: 1 }} action={<Button color="inherit" onClick={() => void page.load()}>{t('retry')}</Button>}>
+    {!page.loading && page.loadFailed && <DismissibleAlert severity="warning" sx={{ mt: 1 }} action={<Button color="inherit" onClick={() => void page.load()}>{t('retry')}</Button>}>
       {t(R.VIEWER_TRANSLATION_LOAD_ALERT)}
-    </Alert>}
-    {preferences.failed && <Alert severity="warning" sx={{ mt: 1 }}>{t(R.VIEWER_TRANSLATION_PREFERENCES_ALERT)}</Alert>}
-    {(error || page.ocr === 'failed' && page.mode === 'ocr') && <Alert severity="warning" sx={{ mt: 1 }}>
+    </DismissibleAlert>}
+    {preferences.failed && <DismissibleAlert severity="warning" sx={{ mt: 1 }}>{t(R.VIEWER_TRANSLATION_PREFERENCES_ALERT)}</DismissibleAlert>}
+    {(error || page.ocr === 'failed' && page.mode === 'ocr') && <DismissibleAlert severity="warning" sx={{ mt: 1 }}>
       {t(error ? errorMessages[error] : R.VIEWER_TRANSLATION_OCR_ALERT)}
-    </Alert>}
+    </DismissibleAlert>}
     {page.resultEdit ? <Box sx={{ mt: 1.5, pt: 1.25, borderTop: 1, borderColor: 'divider' }}>
-      {page.resultError && <Alert severity="warning" sx={{ mb: 1 }}>{t(resultEditErrors[page.resultError])}</Alert>}
+      {page.resultError && <DismissibleAlert severity="warning" sx={{ mb: 1 }}>{t(resultEditErrors[page.resultError])}</DismissibleAlert>}
       <ResultEditor page={page} readOnly={page.resultSaving} />
     </Box> : <TranslationResult bookKey={bookKey} output={page.output} />}
   </Box>;

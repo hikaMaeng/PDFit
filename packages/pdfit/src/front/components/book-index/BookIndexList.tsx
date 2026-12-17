@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo } from 'react';
-import { Alert, Box, Typography } from '@mui/material';
+import { Box, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import { bookIndexDestination, type BookIndexEntry, type BookIndexPageMap } from '../../../common/protocol/book-index/index.js';
@@ -62,7 +63,7 @@ export const BookIndexList = memo(function BookIndexList({ grouped, hasEntries, 
 
   return <Box sx={indexRowsSx}>
     {results.some(({ pages }) => (toPdfPage(pages.at(-1)!) ?? 0) > pageCount) &&
-      <Alert severity="warning" sx={{ mb: 1 }}>{t(RSC.VIEWER_INDEX_RANGE_ALERT)}</Alert>}
+      <DismissibleAlert severity="warning" sx={{ mb: 1 }}>{t(RSC.VIEWER_INDEX_RANGE_ALERT)}</DismissibleAlert>}
     {[...groups].map(([group, groupEntries]) => <Box component="section" id={`${sectionId}-${group}`} tabIndex={-1} aria-label={group} key={group}>
       <Typography component="h3" variant="subtitle2" sx={{ px: 1, py: 0.5, mt: 1, bgcolor: 'action.hover', borderRadius: 0.5 }}>{group}</Typography>
       <ul>

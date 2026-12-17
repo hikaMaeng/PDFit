@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useSyncExternalStore } from 'react';
-import { Alert, Box, Button, Link, Paper, Stack, Typography } from '@mui/material';
+import { Box, Button, Link, Paper, Stack, Typography } from '@mui/material';
 import type { BookBotTurn } from '../../../common/protocol/book-bot/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { RSC as INDEX } from '../book-index/resource.js';
@@ -53,7 +54,7 @@ export function BookBotEditCard({ turn, model, onPage }: {
           {change.text || t(BOT.EMPTY_OCR)}
         </>}
       </Box>
-      {error && <Alert severity="error">{t(error === 'conflict' ? BOT.EDIT_CONFLICT : BOT.EDIT_FAILED)}</Alert>}
+      {error && <DismissibleAlert severity="error">{t(error === 'conflict' ? BOT.EDIT_CONFLICT : BOT.EDIT_FAILED)}</DismissibleAlert>}
       {applied || (viewerCommand && model.viewerApplied(turn.id)) ? <Typography role="status" variant="body2" color="success.main">{t(BOT.APPLIED)}</Typography> :
         viewerCommand ? <Button size="small" disabled={model.phase !== 'ready' || model.applyingTurnId !== null}
           onClick={() => void model.executeViewerTurn(turn)}>{t(error ? 'retry' : BOT.APPLY)}</Button> : !turn.edit.savePending ?

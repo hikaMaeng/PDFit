@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
 import type { ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { studyComicQueue as queue } from './queue.js';
@@ -45,10 +46,10 @@ const QueueRow = memo(function QueueRow({ task, preview, error, pending }: {
     <Typography component="div" role="status" variant="caption" color="text.secondary">
       {stage} · {t(comicTaskStatusKeys[task.status])}
     </Typography>
-    {task.reviewPanel && task.artObservation ? <Alert severity="error" dir="auto">
+    {task.reviewPanel && task.artObservation ? <DismissibleAlert key={task.artObservation} severity="error" dir="auto">
       {t(k.panel, { number: task.reviewPanel })} · {task.artObservation}
-    </Alert> : task.error && <Alert severity="error">{t(studyComicErrorKeys[task.error])}</Alert>}
-    {error && <Alert severity="error">{t(error === 'cancel' ? k.queueCancelError : k.failed)}</Alert>}
+    </DismissibleAlert> : task.error && <DismissibleAlert severity="error">{t(studyComicErrorKeys[task.error])}</DismissibleAlert>}
+    {error && <DismissibleAlert severity="error">{t(error === 'cancel' ? k.queueCancelError : k.failed)}</DismissibleAlert>}
   </Stack>;
 });
 

@@ -1,5 +1,6 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, Checkbox, Chip, Divider, FormControlLabel, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Checkbox, Chip, Divider, FormControlLabel, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import type { PdfitMessageKey } from '../../i18n/messages.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { DEFAULT_GESTURE_INTERVAL_MS, gestureBindings, positiveInterval, VIEWER_GESTURE_COMMANDS, type GestureCommand,
@@ -144,7 +145,7 @@ function TestResults({ testing }: { testing: GestureTestSession }) {
   return <Paper variant="outlined" sx={{ p: 1.5, position: 'sticky', bottom: 8, zIndex: 1 }}>
     <Stack gap={0.75}>
       <Typography variant="subtitle2" component="h3">{t(RSC.GESTURES_TEST_HEADING)}</Typography>
-      {error ? <Alert severity="warning">{t(error)}</Alert> : <Box role="status" aria-live="polite">
+      {error ? <DismissibleAlert severity="warning">{t(error)}</DismissibleAlert> : <Box role="status" aria-live="polite">
         {status === 'starting' ? t(ViewerRsc.VIEWER_GESTURE_STARTING_STATUS)
           : testing.recognized.length === 0 ? t(RSC.GESTURES_TEST_WAITING)
           : <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.75}>
@@ -187,6 +188,6 @@ export function GestureBindingsSettings() {
       <Button variant="outlined" sx={{ alignSelf: 'start' }} onClick={() => gestureBindings.add()}>{t(RSC.GESTURES_BUILDER_ADD)}</Button>
       <TestResults testing={testing} />
     </Stack>
-    {gestureBindings.saveFailed && <Alert severity="warning" sx={{ mt: 2 }}>{t(RSC.SETTINGS_GESTURES_SAVE_ALERT)}</Alert>}
+    {gestureBindings.saveFailed && <DismissibleAlert severity="warning" sx={{ mt: 2 }}>{t(RSC.SETTINGS_GESTURES_SAVE_ALERT)}</DismissibleAlert>}
   </Box>;
 }

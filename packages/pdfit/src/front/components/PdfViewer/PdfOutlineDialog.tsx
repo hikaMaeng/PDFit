@@ -1,3 +1,4 @@
+import { DismissibleAlert } from '../DismissibleAlert.js';
 import { type ReactElement, memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Alert, AlertTitle, Box, Button, IconButton, LinearProgress,
@@ -218,7 +219,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       <ViewerPopupCloseButton onClose={close} disabled={changing} />
     </Box>
     {changing && <LinearProgress aria-label={t('tableOfContents')} />}
-    {error && <Alert severity="error" sx={{ m: 2 }}>{t(messages[error])}</Alert>}
+    {error && <DismissibleAlert severity="error" sx={{ m: 2 }}>{t(messages[error])}</DismissibleAlert>}
     <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
       <Box sx={{ height: '100%', overflow: 'auto' }}>
       {mode === 'import' ? (
@@ -235,7 +236,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
           {t('tocLoading')}
         </Typography>
       ) : mode === 'delete' ? (
-        <Alert severity="warning" sx={{ m: 2 }}>{t(RSC.VIEWER_OUTLINE_DELETE_MESSAGE)}</Alert>
+        <DismissibleAlert severity="warning" sx={{ m: 2 }}>{t(RSC.VIEWER_OUTLINE_DELETE_MESSAGE)}</DismissibleAlert>
       ) : mode === 'edit' ? (
         <Box component="form" id={editorId} sx={{ p: 2 }} onSubmit={(event) => {
           event.preventDefault();
@@ -273,16 +274,16 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
         <Alert severity="info" role="status" data-testid="pdf-outline-deleted" sx={{ m: 2 }}>{t(RSC.VIEWER_OUTLINE_DELETED_MESSAGE)}</Alert>
       ) : result.status === 'failed' ? (
         <Box sx={{ p: 2 }}>
-          <Alert
+          <DismissibleAlert
             severity="error"
             role="alert"
-            data-testid="pdf-outline-failed"
+            key={result.reason} data-testid="pdf-outline-failed"
             data-reason={result.reason}
             action={result.reason === 'error' ? <Button color="inherit" size="small" disabled={changing} onClick={model.load}>{t('tocRetry')}</Button> : undefined}
           >
             <AlertTitle>{t('tocLoadFailed')}</AlertTitle>
             {t(result.reason === 'empty' ? 'tocFailedEmpty' : 'tocFailedError')}
-          </Alert>
+          </DismissibleAlert>
         </Box>
       ) : (
         <>
