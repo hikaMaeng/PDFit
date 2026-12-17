@@ -6,6 +6,7 @@ import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButt
 import type { BookmarkRecord, UpdateBookmarkRequest } from '../../../common/protocol/bookmarks/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { ClipAction, ClipTools } from './BookmarkActions.js';
+import { RSC } from './resource.js';
 
 const colors = ['#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e', '#14b8a6', '#06b6d4', '#3b82f6', '#a855f7'];
 type Editor = { id: string; action: ClipAction; anchor: HTMLElement };
@@ -81,15 +82,19 @@ function BookmarkEditorDialog({ editor: { action, anchor }, item, busy, close, r
               {selected === color && <CheckIcon fontSize="small" />}
             </IconButton>)}
           </Box>
-          {fill && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, pr: 1 }}>
-            <IconButton size="small" aria-label={t('viewer.annotationText.transparent.button')} title={t('viewer.annotationText.transparent.button')} aria-pressed={!selected}
-              color={!selected ? 'primary' : 'default'} onClick={() => setPatch({ ...patch, fillColor: null })}>
-              <FormatColorResetIcon fontSize="small" />
-            </IconButton>
+          {fill && <>
+            <Button size="small" fullWidth variant="outlined" data-testid="bookmark-fill-none"
+              aria-pressed={!selected} color={selected ? 'inherit' : 'primary'}
+              startIcon={<FormatColorResetIcon />} endIcon={!selected && <CheckIcon />}
+              onClick={() => setPatch({ fillColor: null })}
+              sx={{ textTransform: 'none', bgcolor: selected ? 'transparent' : 'action.selected' }}>
+              {t(RSC.clipNoFill)}
+            </Button>
             <Slider size="small" aria-label={t('fillOpacity')} disabled={!selected} value={draft.fillOpacity}
+              sx={{ mx: 1, width: 'calc(100% - 16px)' }}
               min={0} max={1} step={0.05} valueLabelDisplay="auto" valueLabelFormat={(n) => Math.round(n * 100) + '%'}
               onChange={(_, value) => setPatch({ ...patch, fillOpacity: Number(value) })} />
-          </Box>}
+          </>}
         </>}
       <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
         <Button size="small" disabled={busy} onClick={close}>{t('cancel')}</Button>

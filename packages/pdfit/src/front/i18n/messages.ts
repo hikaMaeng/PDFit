@@ -403,6 +403,7 @@ const rows = {
   dragToCapture: ['Drag on a page to capture.', '페이지에서 드래그하여 캡처하세요.', '在页面上拖动以截图。', 'Arrastra sobre una página para capturar.', 'कैप्चर करने के लिए पेज पर खींचें।', 'اسحب على الصفحة لالتقاطها.', 'Faites glisser sur une page pour capturer.', 'Arraste sobre uma página para capturar.'],
   bookmarkEdit: ['Edit bookmark', '보관한 항목 수정', '编辑书签', 'Editar marcador', 'बुकमार्क संपादित करें', 'تعديل الإشارة', 'Modifier le signet', 'Editar marcador'],
   borderColor: ['Border color', '외곽선 색상', '边框颜色', 'Color del borde', 'बॉर्डर रंग', 'لون الحدود', 'Couleur de bordure', 'Cor da borda'],
+  'viewer.clip.noFill.button': ['No fill', '채우기 없음', '无填充', 'Sin relleno', 'बिना भरण', 'بلا تعبئة', 'Sans remplissage', 'Sem preenchimento', 'Без заливки', 'Tiada isian', 'কোনো ভরাট নয়', '塗りつぶしなし'],
   fillInside: ['Fill inside', '내부 채우기', '内部填充', 'Rellenar interior', 'अंदर भरें', 'تعبئة الداخل', 'Remplir l’intérieur', 'Preencher interior'],
   fillOpacity: ['Fill opacity', '채움 투명도', '填充透明度', 'Opacidad de relleno', 'भरण अपारदर्शिता', 'شفافية التعبئة', 'Opacité du remplissage', 'Opacidade do preenchimento'],
   comment: ['Comment', '코멘트', '评论', 'Comentario', 'टिप्पणी', 'تعليق', 'Commentaire', 'Comentário'],

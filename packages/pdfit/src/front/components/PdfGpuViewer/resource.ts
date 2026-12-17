@@ -25,6 +25,7 @@ export const RSC = {
   scrollbarComments: 'bookComments',
   scrollbarAnnotations: 'viewer.scrollbar.annotations.label',
   clipPanel: 'bookBookmarks',
+  clipNoFill: 'viewer.clip.noFill.button',
   moveClipPanel: 'moveViewerClipList',
   dragToCapture: 'dragToCapture',
   clipsEmpty: 'clipBookEmpty',

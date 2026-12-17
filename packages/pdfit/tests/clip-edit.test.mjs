@@ -93,6 +93,16 @@ test('recapture replaces pixels under the same ID and rejects stale edits and OC
     assert.equal(await store.setBookmarkOcr(saved.id, { ...ocr, text: 'after' }, saved.imageUrl), true);
     assert.equal(await store.updateBookmark(saved.id, { capture }), null);
     assert.equal((await store.getBookmark(saved.id)).ocr.text, 'after');
+    await store.updateBookmark(saved.id, { fillColor: null });
+    const unfilled = await store.getBookmark(saved.id);
+    assert.equal(unfilled.fillColor, null);
+    for (const key of ['borderColor', 'comment', 'rect', 'imageUrl', 'fillOpacity']) {
+      assert.deepEqual(unfilled[key], saved[key]);
+    }
+    assert.equal(unfilled.ocr.text, 'after');
+    const refilled = await store.updateBookmark(saved.id, { fillColor: '#22c55e' });
+    assert.equal(refilled.fillColor, '#22c55e');
+    assert.equal(refilled.fillOpacity, 0.35);
     assert.equal((await store.listBookmarks('Test', 'fixture.pdf')).length, 1);
     assert.deepEqual((await pool.query('SELECT image_path FROM pdf_page_edit_clip_gc')).rows,
       [{ image_path: original.id + '/capture.jpg' }]);

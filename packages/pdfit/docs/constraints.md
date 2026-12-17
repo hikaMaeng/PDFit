@@ -73,6 +73,9 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
   The card navigates to its page. Keep the buttons for border color, fill,
   comment and deletion separate from the navigation button. On the page, show
   them at the lower right of the clip and raise their opacity on hover or focus.
+  In **Fill inside**, choose **No fill** and save to clear the background.
+  The border, comment and capture stay in place. Choosing another color
+  restores the last saved opacity.
 * Text boxes expose **Add text** as a pressed-state toggle in **PDF annotation
   tools**. A selected box exposes the **Text box formatting** group only while
   the text tool is active. [Text box browser locators](testing.md#text-boxes)
