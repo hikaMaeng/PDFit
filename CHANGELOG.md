@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.6.0] - 2026-12-17
+
+### Library and sharing
+
+- Share a book or a tag's books with another Free account by email. The inbox groups books by sender. Recipients keep their own reading data and lose access when the sender revokes the grant.
+- Try OCR once per page when a new book enters the library. Retry failed pages from the queue.
+- Keep the cover replacement button available while cover search is slow.
+
+### Reading and editing
+
+- Open saved OCR, contents and index data from PostgreSQL. Revalidate cached PDFs with ETags and reuse an open PDF for text extraction. Original PDFs and cover images stay on file storage.
+- Limit viewer and library updates to the affected controls. Reuse cover paths and skip unchanged catalog and embedding work.
+- Edit clips on the page and jump back from a clip card. Select **No fill** for a transparent background. The active editing tool controls which handles and gestures are available.
+- Match printed contents to chapter and section headings while filtering repeated headers and references.
+
+### Bot and study comics
+
+- Choose MCP servers and tools per account. Search a book's OCR from the viewer Bot.
+- Queue study comics by tag, review panels and speech balloons, and retry a failed section without replacing the published edition.
+
+### Changes since the previous GitHub tag
+
+The [changes since v0.4.8](https://github.com/hikaMaeng/PDFit/compare/v0.4.8...v0.6.0) also include account isolation, saved reading positions, PDF page edits, book indexes and startup previews. Earlier entries below cover the intermediate versions.
+
+[Commit 2b044786](https://github.com/hikaMaeng/PDFit/commit/2b0447864ad752c6b5fb9f8fbcbb15dd48f88ea1) removed the browser scripts behind [#15](https://github.com/hikaMaeng/PDFit/issues/15) and [#16](https://github.com/hikaMaeng/PDFit/issues/16). Runtime checks now use Chrome Browser Use.
+
+Open follow-ups cover the exported reading page [#13](https://github.com/hikaMaeng/PDFit/issues/13), narrow list rows [#14](https://github.com/hikaMaeng/PDFit/issues/14), tag reset [#17](https://github.com/hikaMaeng/PDFit/issues/17), unit test coverage [#18](https://github.com/hikaMaeng/PDFit/issues/18) and first-run installation [#19](https://github.com/hikaMaeng/PDFit/issues/19).
+
+## [0.5.2] - 2026-12-11
+
+- Show a preview of the opening page while the reader loads the PDF.
+
 ## [0.5.1] - 2026-12-10
 
 - Store each account's PDF files under the book root configured for the installation. Move existing books and generated files there while keeping catalog and reading metadata in their account databases.
