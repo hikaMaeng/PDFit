@@ -28,7 +28,7 @@ export const ViewerLayers = memo(function ViewerLayers({ controller, viewport, p
   return <>
     <DocumentTextLayer controller={controller} model={pageText} enabled={annotation.tool === 'select'} visiblePages={visiblePages} activePageIndex={activePageIndex} />
     <ProjectedAnnotations {...annotation} controller={controller} viewport={viewport} visiblePages={visiblePages} />
-    <BookmarkOverlayLayer controller={controller} visiblePages={visiblePages} bookmarks={bookmarks} recentId={recentId} tools={clipTools} viewport={viewport} interactive={annotation.tool === 'select' || annotation.tool === 'bookmark'} />
+    <BookmarkOverlayLayer controller={controller} visiblePages={visiblePages} bookmarks={bookmarks} recentId={recentId} tools={clipTools} viewport={viewport} interactive={annotation.tool === 'bookmark'} />
   </>;
 });
 

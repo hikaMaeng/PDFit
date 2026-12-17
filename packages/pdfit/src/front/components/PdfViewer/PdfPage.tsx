@@ -42,7 +42,7 @@ function rememberRenderedPage(page: PDFPageProxy, canvas: HTMLCanvasElement): vo
 export default function PdfPage({
   page, scale, pageNumber,
   eager = false, onVisible, noMargin = false, inverted = false,
-  bookmarks = [], clipTools, interactive = true, onRenderError,
+  bookmarks = [], clipTools, interactive = false, onRenderError,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);

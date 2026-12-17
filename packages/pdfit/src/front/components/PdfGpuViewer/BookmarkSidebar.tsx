@@ -1,5 +1,5 @@
 import { Box, Typography } from '@mui/material';
-import { memo, useCallback, useSyncExternalStore } from 'react';
+import { memo, useSyncExternalStore } from 'react';
 import type { ViewerToolModel } from '../../viewer/toolModel.js';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -19,13 +19,9 @@ type Props = {
 
 export const BookmarkSidebar = memo(function BookmarkSidebar({ id, bookKey, armed, toolModel, onRefresh, bookmarks, tools, onGoToPage }: Props) {
   const open = useSyncExternalStore(toolModel.subscribe, toolModel.isClipPanelOpen, toolModel.isClipPanelOpen);
-  const navigate = useCallback((page: number) => {
-    toolModel.finishClipSelection();
-    onGoToPage(page);
-  }, [toolModel, onGoToPage]);
   if (!open) return null;
   return <BookmarkPanel id={id} bookKey={bookKey} armed={armed} count={bookmarks.length} onClose={toolModel.closeClipPanel} onRefresh={onRefresh}>
-    {bookmarks.map(item => <BookmarkCard key={item.id} item={item} tools={tools} onGoToPage={navigate} />)}
+    {bookmarks.map(item => <BookmarkCard key={item.id} item={item} tools={tools} onGoToPage={onGoToPage} />)}
   </BookmarkPanel>;
 });
 

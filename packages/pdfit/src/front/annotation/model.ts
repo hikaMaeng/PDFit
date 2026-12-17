@@ -79,7 +79,11 @@ export function translateAnnotation(annotation: Annotation, delta: AnnotationPoi
 }
 
 /** Resizes an annotation from one corner while preserving its type-specific geometry. */
-export function resizeAnnotation(annotation: Annotation, handle: 'nw' | 'ne' | 'sw' | 'se', point: AnnotationPoint, timestamp = new Date().toISOString()): Annotation {
+export function resizeAnnotation(annotation: Annotation, handle: 'nw' | 'ne' | 'sw' | 'se' | 'start' | 'end', point: AnnotationPoint, timestamp = new Date().toISOString()): Annotation {
+  if (handle === 'start' || handle === 'end') {
+    if (annotation.type !== 'line' && annotation.type !== 'arrow') return annotation;
+    return { ...annotation, geometry: { ...annotation.geometry, [handle]: point }, updatedAt: timestamp };
+  }
   const old = annotationBounds(annotation);
   const opposite = { x: handle.includes('w') ? old.x + old.width : old.x, y: handle.includes('n') ? old.y + old.height : old.y };
   const next = rectFromPoints(opposite, point);

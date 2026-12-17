@@ -1,13 +1,23 @@
 import type { Annotation } from '../../../common/protocol/annotations/index.js';
 import type { AnnotationPageProjection } from '../../annotation/coordinates.js';
-import { pageRectToLayerRect } from '../../annotation/coordinates.js';
+import { pagePointToLayerPoint, pageRectToLayerRect } from '../../annotation/coordinates.js';
 import { annotationBounds } from '../../annotation/model.js';
 
 type Props = { annotation: Annotation; projection: AnnotationPageProjection };
 
-/** Renders the selection bounds and four resize handles. */
+/** Lines use their actual endpoints, even when the line is horizontal or vertical. */
 export function AnnotationSelection({ annotation, projection }: Props) {
   const rect = pageRectToLayerRect(projection, annotationBounds(annotation));
+  if (annotation.type === 'line' || annotation.type === 'arrow') {
+    return <g data-testid="annotation-selection">
+      {(['start', 'end'] as const).map((key) => {
+        const point = pagePointToLayerPoint(projection, annotation.geometry[key]);
+        return <circle key={key} data-testid={`annotation-resize-${key}`} data-annotation-id={annotation.id}
+          data-resize-handle={key} cx={point.x} cy={point.y} r={6} fill="#fff" stroke="#2563eb"
+          style={{ pointerEvents: 'all', cursor: 'crosshair' }} />;
+      })}
+    </g>;
+  }
   const handles = [
     { key: 'nw', x: rect.x, y: rect.y },
     { key: 'ne', x: rect.x + rect.width, y: rect.y },

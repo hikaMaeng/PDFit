@@ -34,6 +34,7 @@ import PdfOutlineDialog from '../PdfViewer/PdfOutlineDialog.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import type { BookstoreOutlineLookup } from '../../../common/outlines/bookstoreOutline.js';
 import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
+import { ClipCommentLayer } from './ClipCommentLayer.js';
 import { BookmarkSidebar } from './BookmarkSidebar.js';
 import { useBookmarkEditor } from './BookmarkEditorDialog.js';
 import { BookmarkCapturePreview } from './BookmarkOverlayLayer.js';
@@ -198,6 +199,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const loadSource = useMemo(() => suppliedSource ?? (/^\/api\/(?:book-sharing|drive\/mounts)\//.test(url)
     ? new DocumentLoadSource() : undefined), [suppliedSource, url]);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const viewportId = useId();
   const [controller, setController] = useState<PdfGpuViewerController | null>(null);
   const canvasMove = useCanvasMove(documentId, controller, viewportRef, uiHidden);
@@ -211,13 +213,15 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   ), [url, outlineLookup, loadSource]);
   const clipPanelId = useId();
   const clipArmed = annotation.tool === 'bookmark';
-  const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, onCaptured: onBookmarkCaptured, onSelectionFinished: annotation.finishClipSelection });
-  const clips = useBookmarkEditor(bookmarks, onBookmarkUpdated, onBookmarkDeleted, onBookmarkRefresh);
+  useEffect(() => {
+    if (uiHidden) annotation.selectTool('select');
+  }, [uiHidden, annotation.selectTool]);
+  const bookmark = usePdfBookmarks({ enabled: clipArmed, controller, onCaptured: onBookmarkCaptured });
+  const clips = useBookmarkEditor(clipArmed, bookmarks, onBookmarkUpdated, onBookmarkDeleted, onBookmarkRefresh);
   useEffect(() => {
     if (!openClipsOnMount || !onBookmarkCaptured) return;
-    annotation.selectTool('bookmark');
-    annotation.finishClipSelection();
-  }, [openClipsOnMount, annotation.selectTool, annotation.finishClipSelection, onBookmarkCaptured]);
+    annotation.toolModel.activate('bookmark');
+  }, [openClipsOnMount, annotation.toolModel, onBookmarkCaptured]);
   const pan = usePdfPan(viewportRef, annotation.tool === 'select', () => {
     annotation.setSelectedId(null);
     activePdfTextSelection()?.selection.removeAllRanges();
@@ -681,6 +685,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           const panel = args.panel as string;
           if (panel === 'outline') { openOutline(); return true; }
           if (panel === 'clips') {
+            canvasMove.model.setEnabled(false);
             if (!annotation.toolModel.isClipPanelOpen()) annotation.selectTool('bookmark');
             return true;
           }
@@ -779,13 +784,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         <ViewerBackground>
           <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip' }}>
             <PositionedCanvas position={canvasMove.model.position} rightInset={PAGE_SCROLLBAR_WIDTH}>
-              <Box data-testid="bookmark-capture-surface" sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0, position: 'relative', touchAction: clipArmed || (state.scrollMode === 'page' && (state.fitMode === 'page' || state.fitMode === 'height')) ? 'none' : 'auto', cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default' }} onTouchStart={pageSwipe.touchStart} onTouchEnd={pageSwipe.touchEnd} onTouchCancel={pageSwipe.touchCancel} onPointerDown={annotation.tool === 'bookmark' ? bookmark.pointerDown : annotation.tool === 'select' ? pan.pointerDown : undefined} onPointerMove={annotation.tool === 'bookmark' ? bookmark.pointerMove : annotation.tool === 'select' ? pan.pointerMove : undefined} onPointerUp={annotation.tool === 'bookmark' ? (event) => void bookmark.pointerUp(event) : annotation.tool === 'select' ? pan.pointerUp : undefined} onPointerCancel={annotation.tool === 'bookmark' ? bookmark.cancelCapture : annotation.tool === 'select' ? pan.pointerCancel : undefined} onClickCapture={bookmark.suppressCaptureClick}>
+              <Box ref={surfaceRef} data-testid="bookmark-capture-surface" sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0, position: 'relative', touchAction: clipArmed || (state.scrollMode === 'page' && (state.fitMode === 'page' || state.fitMode === 'height')) ? 'none' : 'auto', cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default' }} onTouchStart={pageSwipe.touchStart} onTouchEnd={pageSwipe.touchEnd} onTouchCancel={pageSwipe.touchCancel} onPointerDown={annotation.tool === 'bookmark' ? bookmark.pointerDown : annotation.tool === 'select' ? pan.pointerDown : undefined} onPointerMove={annotation.tool === 'bookmark' ? bookmark.pointerMove : annotation.tool === 'select' ? pan.pointerMove : undefined} onPointerUp={annotation.tool === 'bookmark' ? (event) => void bookmark.pointerUp(event) : annotation.tool === 'select' ? pan.pointerUp : undefined} onPointerCancel={annotation.tool === 'bookmark' ? bookmark.cancelCapture : annotation.tool === 'select' ? pan.pointerCancel : undefined} onClickCapture={bookmark.suppressCaptureClick}>
                 <Box ref={viewportRef} id={viewportId} dir="ltr" role="region" aria-label="PDF viewer" data-testid="pdfgpu-scroll-area" sx={{ width: '100%', height: '100%', overflow: 'auto', scrollbarWidth: 'none', position: 'relative', visibility: openingLocked ? 'hidden' : 'visible' }} />
                 {!openingLocked && controller && viewportRef.current && <ViewerLayers controller={controller} viewport={viewportRef.current} pageText={pageText}
                   annotations={annotation.annotations} documentId={documentId} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId}
                   onSelect={annotation.setSelectedId} onCommit={annotation.commit} bookmarks={bookmarks} recentId={bookmark.recentId} clipTools={clips.tools} />}
                 {!openingLocked && !uiHidden && pageEdit && controller && viewportRef.current &&
                   <PageEditLayer controller={controller} viewport={viewportRef.current} {...pageEdit} />}
+                {annotation.tool === 'select' && !canvasMove.enabled && bookmarks.some(item => item.comment) && <ClipCommentLayer surface={surfaceRef} />}
                 <BookmarkCapturePreview previewRef={bookmark.capturePreviewRef} />
               </Box>
               {opening && openingImage && <OpeningPageSurface opening={opening} image={openingImage} display={state}

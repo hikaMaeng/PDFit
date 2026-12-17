@@ -29,6 +29,7 @@ import {
 import type { PdfGpuCaptureResult } from '@pdfgpu/core';
 import type { BookmarkRecord, UpdateBookmarkRequest } from '../../../common/protocol/bookmarks/index.js';
 import { AnnotationControls } from '../PdfGpuViewer/AnnotationControls.js';
+import { ClipCommentLayer } from '../PdfGpuViewer/ClipCommentLayer.js';
 import { BookmarkSidebar } from '../PdfGpuViewer/BookmarkSidebar.js';
 import { useBookmarkEditor } from '../PdfGpuViewer/BookmarkEditorDialog.js';
 import { usePdfAnnotations } from '../PdfGpuViewer/usePdfAnnotations.js';
@@ -202,8 +203,11 @@ export default function PdfViewer({
   const initialPageAppliedRef = useRef(false);
   const initialPageRef = useRef(initialPage);
   const annotation = usePdfAnnotations(url);
-  const clips = useBookmarkEditor(bookmarks, onBookmarkUpdated, onBookmarkDeleted);
   const clipArmed = annotation.tool === 'bookmark';
+  useEffect(() => {
+    if (uiHidden) annotation.selectTool('select');
+  }, [uiHidden, annotation.selectTool]);
+  const clips = useBookmarkEditor(clipArmed, bookmarks, onBookmarkUpdated, onBookmarkDeleted);
   useEffect(() => {
     if (clipArmed) return;
     captureStartRef.current = null;
@@ -783,7 +787,6 @@ export default function PdfViewer({
     if (!end || end.canvas !== start.canvas || end.pageIndex !== start.pageIndex || Math.abs(end.x - start.x) < 8 || Math.abs(end.y - start.y) < 8) return;
     const page = pages[start.pageIndex];
     if (!page) return;
-    annotation.finishClipSelection();
     const canvasRect = start.canvas.getBoundingClientRect();
     const sourceScaleX = start.canvas.width / Math.max(1, canvasRect.width);
     const sourceScaleY = start.canvas.height / Math.max(1, canvasRect.height);
@@ -807,7 +810,7 @@ export default function PdfViewer({
       setCaptureBusy(false);
       window.setTimeout(() => setCaptureNotice(null), 3000);
     }
-  }, [annotation.finishClipSelection, capturePoint, onBookmarkCaptured, pages]);
+  }, [capturePoint, onBookmarkCaptured, pages]);
 
   // ── 키보드 (화살표, PageUp/Down) ─────────────────────────────
   useEffect(() => {
@@ -939,9 +942,9 @@ export default function PdfViewer({
       {pageColors.definition}
       <Box sx={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
         {!uiHidden && <AnnotationControls tool={annotation.tool} toolModel={annotation.toolModel} clipPanelId={clipPanelId} style={annotation.displayedStyle} saveState={annotation.saveState} canUndo={annotation.canUndo} canRedo={annotation.canRedo} canRetry={annotation.canRetry} onToolChange={annotation.selectTool} onStyleChange={annotation.updateStyle} onUndo={annotation.undo} onRedo={annotation.redo} onRetry={annotation.retry} onRefresh={annotation.refresh} />}
-        <BookmarkSidebar id={clipPanelId} bookKey={url} armed={clipArmed}
+        {!uiHidden && <BookmarkSidebar id={clipPanelId} bookKey={url} armed={clipArmed}
           toolModel={annotation.toolModel} bookmarks={bookmarks} tools={clips.tools}
-          onGoToPage={goToPage} />
+          onGoToPage={goToPage} />}
         {clips.dialog}
       <Box
         ref={surfaceElementRef}
@@ -964,6 +967,7 @@ export default function PdfViewer({
         }}
         sx={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', touchAction: clipArmed || (viewMode !== 'scroll' && fitMode === 'height') ? 'none' : 'auto', cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default', '& [data-pdf-page] > canvas': { filter: pageColors.filter } }}
       >
+      {annotation.tool === 'select' && bookmarks.some(item => item.comment) && <ClipCommentLayer surface={surfaceRef} />}
       <LegacyAnnotationLayer surfaceRef={surfaceRef} viewportRef={containerRef} pages={pages} visiblePages={annotationPageIndices} annotations={annotation.annotations} documentId={url} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId} onSelect={annotation.setSelectedId} onCommit={annotation.commit} />
 
       {captureDrag && <Box data-testid="legacy-bookmark-drag-preview" sx={{ position: 'fixed', zIndex: 15, pointerEvents: 'none', left: Math.min(captureDrag.startX, captureDrag.endX), top: Math.min(captureDrag.startY, captureDrag.endY), width: Math.abs(captureDrag.endX - captureDrag.startX), height: Math.abs(captureDrag.endY - captureDrag.startY), border: '2px dashed #f59e0b', bgcolor: 'rgba(245,158,11,.18)' }} />}
@@ -987,7 +991,7 @@ export default function PdfViewer({
                 {page ? (
                   <PdfPage
                     page={page} scale={scale} pageNumber={pn} inverted={inverted} eager={pn === currentPage} onRenderError={handlePageRenderError}
-                    bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === idx)} clipTools={clips.tools} interactive={annotation.tool === 'select' || clipArmed}
+                    bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === idx)} clipTools={clips.tools} interactive={clipArmed}
                   />
                 ) : (
                   /* 아직 로드되지 않은 페이지 플레이스홀더 — 스크롤 위치 유지 */
@@ -1013,7 +1017,7 @@ export default function PdfViewer({
                 const page = pages[idx];
                 return <Box key={idx} ref={(element) => { pageRefs.current[idx] = element as HTMLDivElement | null; }} data-legacy-page-shell="true" data-page-index={idx}>
                   {page ? (
-                    <PdfPage page={page} scale={scale} pageNumber={idx + 1} inverted={inverted} eager={idx === currentPage - 1 || idx === currentPage} onRenderError={handlePageRenderError} bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === idx)} clipTools={clips.tools} interactive={annotation.tool === 'select' || clipArmed} />
+                    <PdfPage page={page} scale={scale} pageNumber={idx + 1} inverted={inverted} eager={idx === currentPage - 1 || idx === currentPage} onRenderError={handlePageRenderError} bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === idx)} clipTools={clips.tools} interactive={clipArmed} />
                   ) : (
                     <Box sx={{ width: phW, height: phH, bgcolor: '#fff', boxShadow: (theme) => theme.palette.mode === 'light' ? '0 3px 16px rgba(32,78,121,.18)' : '0 4px 20px rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                       <CircularProgress size={20} sx={{ opacity: 0.4 }} />
@@ -1037,7 +1041,7 @@ export default function PdfViewer({
             <Box ref={(element) => { pageRefs.current[currentPage - 1] = element as HTMLDivElement | null; }} data-legacy-page-shell="true" data-page-index={currentPage - 1}>
               <PdfPage
                 page={pages[currentPage - 1]!} pageNumber={currentPage} {...basePageProps}
-                bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === currentPage - 1)} clipTools={clips.tools} interactive={annotation.tool === 'select' || clipArmed}
+                bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === currentPage - 1)} clipTools={clips.tools} interactive={clipArmed}
               />
             </Box>
           ) : (
@@ -1057,7 +1061,7 @@ export default function PdfViewer({
               <Box ref={(element) => { pageRefs.current[currentPage] = element as HTMLDivElement | null; }} data-legacy-page-shell="true" data-page-index={currentPage}>
                 <PdfPage
                   page={pages[currentPage]!} pageNumber={currentPage + 1} {...basePageProps}
-                  bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === currentPage)} clipTools={clips.tools} interactive={annotation.tool === 'select' || clipArmed}
+                  bookmarks={bookmarks.filter((bookmark) => bookmark.pageIndex === currentPage)} clipTools={clips.tools} interactive={clipArmed}
                 />
               </Box>
             ) : (

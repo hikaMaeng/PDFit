@@ -71,8 +71,10 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
   **Close** and the **Resize popup** button in the lower right corner.
   Moving or resizing the list preserves the PDF viewport width and fit zoom.
   The card navigates to its page. Keep the buttons for border color, fill,
-  comment and deletion separate from the navigation button. On the page, show
-  them at the lower right of the clip and raise their opacity on hover or focus.
+  comment and deletion separate from the navigation button. Only clip mode
+  shows the list, resize handles and lower-right clip controls. The buttons
+  brighten on hover or focus. In reading mode, hover or click to read a
+  comment. Leave the underlying page available for selection and panning.
   In **Fill inside**, choose **No fill** and save to clear the background.
   The border, comment and capture stay in place. Choosing another color
   restores the last saved opacity.

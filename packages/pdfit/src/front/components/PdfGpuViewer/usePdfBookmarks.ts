@@ -8,7 +8,6 @@ type Options = {
   enabled: boolean;
   controller: PdfGpuViewerController | null;
   onCaptured?: (capture: PdfGpuCaptureResult) => Promise<BookmarkRecord | void>;
-  onSelectionFinished: () => void;
 };
 
 export async function waitForCaptureDetail(controller: PdfGpuViewerController, timeoutMs = 12000): Promise<boolean> {
@@ -29,7 +28,7 @@ export async function waitForCaptureDetail(controller: PdfGpuViewerController, t
 }
 
 /** Owns bookmark capture gestures, and notices. */
-export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFinished }: Options) {
+export function usePdfBookmarks({ enabled, controller, onCaptured }: Options) {
   const captureStartRef = useRef<{ start: Point; origin: Point; pointerId: number } | null>(null);
   const capturePreviewRef = useRef<HTMLDivElement>(null);
   const suppressClickRef = useRef(false);
@@ -49,7 +48,10 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
   }, []);
 
   useEffect(() => {
-    if (!enabled) cancelCapture();
+    if (!enabled) {
+      cancelCapture();
+      suppressClickRef.current = false;
+    }
   }, [cancelCapture, enabled]);
 
   const updateCapturePreview = useCallback((start: Point, end: Point) => {
@@ -107,7 +109,6 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
     }
     suppressClickRef.current = true;
     setCaptureBusy(true);
-    onSelectionFinished();
     try {
       let capture: PdfGpuCaptureResult;
       try {
@@ -134,7 +135,7 @@ export function usePdfBookmarks({ enabled, controller, onCaptured, onSelectionFi
     } finally {
       setCaptureBusy(false);
     }
-  }, [cancelCapture, controller, enabled, onCaptured, onSelectionFinished, showNotice]);
+  }, [cancelCapture, controller, enabled, onCaptured, showNotice]);
 
   const suppressCaptureClick = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (!suppressClickRef.current) return;

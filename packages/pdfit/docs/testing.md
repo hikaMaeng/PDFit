@@ -136,9 +136,18 @@ Scope **Clips** to the **PDF annotation tools** complementary landmark. Initiall
 capture is off and the list is closed. Clicking **Clips** sets `aria-pressed` and
 `aria-expanded` and opens the list. Clicking the active button again cancels it.
 Verify a visible drag preview, one successful POST, a card and overlay without
-reloading, and an inactive button with the list still open after pointer release.
-The list header's **Close** dismisses it. Keep PDFGPU checks for PATCH persistence
-through the editor, comment tooltip, and overlay coordinates after zoom.
+reloading. Check that capture stays active after release and after navigating
+from a card. Close the list or switch tools and check that clip controls
+disappear. In reading mode, hover or click to read the comment. Drag over the
+same area to select PDF text. Reopen **Clips** and check that its handles and
+actions return without a comment tooltip. Verify saved edits after zoom.
+
+Draw a highlight over a clip and place a rectangle over both. Select each
+with its own tool. Check that switching tools clears the selection, action
+buttons and handles. Test both endpoints of a horizontal arrow and the
+corner handles of a pen stroke. In reading mode, pressing Delete must leave
+the marks intact. See [tool mode tests](../tests/viewer-tool-modes.test.mjs).
+
 In both engines, check **Collapse tool palette** and **Expand tool palette** in
 **PDF annotation tools**, then move each panel using **Move tool palette** and
 **Move clip list**. Drag **Resize popup** in the clip list, then use the arrow

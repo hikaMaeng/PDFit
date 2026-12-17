@@ -1,13 +1,16 @@
-import type { AnnotationTool } from '../../common/protocol/annotations/index.js';
+import type { AnnotationTool, AnnotationType } from '../../common/protocol/annotations/index.js';
+
+export function canEditAnnotation(tool: AnnotationTool, type: AnnotationType) {
+  return tool === (type === 'ink' ? 'pen' : type);
+}
 
 export class ViewerToolModel {
   private tool: AnnotationTool = 'select';
-  private clipPanelOpen = false;
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
   getTool = () => this.tool;
-  isClipPanelOpen = () => this.clipPanelOpen;
+  isClipPanelOpen = () => this.tool === 'bookmark';
   getVersion = () => this.version;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -15,25 +18,16 @@ export class ViewerToolModel {
   };
 
   toggleTool(next: AnnotationTool) {
-    if (next === this.tool) {
-      this.update('select', next === 'bookmark' ? false : this.clipPanelOpen);
-      return;
-    }
-    this.update(next, next === 'bookmark' || this.clipPanelOpen);
+    this.activate(next === this.tool ? 'select' : next);
   }
 
-  finishClipSelection = () => {
-    if (this.tool === 'bookmark') this.update('select', true);
-  };
-
   closeClipPanel = () => {
-    this.update(this.tool === 'bookmark' ? 'select' : this.tool, false);
+    if (this.isClipPanelOpen()) this.activate('select');
   };
 
-  private update(tool: AnnotationTool, clipPanelOpen: boolean) {
-    if (tool === this.tool && clipPanelOpen === this.clipPanelOpen) return;
+  activate(tool: AnnotationTool) {
+    if (tool === this.tool) return;
     this.tool = tool;
-    this.clipPanelOpen = clipPanelOpen;
     this.version += 1;
     this.listeners.forEach((listener) => listener());
   }

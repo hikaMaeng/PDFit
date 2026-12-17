@@ -53,6 +53,10 @@ export const RSC = {
   redo: 'redo',
   redoCaption: 'paletteRedoCaption',
   style: 'annotationStyle',
+  strokeWidth: 'strokeWidth',
+  strokeColor: 'strokeColor',
+  fillColor: 'fillColor',
+  delete: 'delete',
   styleCaption: 'paletteStyleCaption',
   saveCaptions: {
     loading: 'paletteLoadingCaption',

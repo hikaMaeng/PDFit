@@ -148,12 +148,16 @@ saves its position. The clip list uses the
 [popup geometry hook](../src/front/hooks/useViewerPopupGeometry.ts#useViewerPopupGeometry)
 to save its position and size per book. Until the first move or resize, it uses
 the previous clip list position and sizes the list to the number of clips.
-The Clips control arms capture and opens the document list. The
-[tool model](../src/front/viewer/toolModel.ts#ViewerToolModel) returns to selection
-on a valid pointer release and leaves the list open. Pressing the active control
-again cancels capture and closes the list. The list header also closes it.
-Selecting the card opens its page. The card footer and page overlay share
+The [tool model](../src/front/viewer/toolModel.ts#ViewerToolModel) uses the
+active tool to determine whether to show the clip list. **Clips** opens the
+list and enables capture and editing. Capturing a region and navigating from
+a card keep the tool active. Press **Clips** again, close the list or choose
+another tool to stop editing. The card footer and page overlay share
 [clip actions](../src/front/components/PdfGpuViewer/BookmarkActions.tsx#BookmarkActions).
+Outside clip mode the rectangles ignore pointer events. The
+[comment layer](../src/front/components/PdfGpuViewer/ClipCommentLayer.tsx#ClipCommentLayer)
+observes hover and click in reading mode so readers can still select
+text and drag the page.
 The [region](../src/front/components/PdfGpuViewer/BookmarkRegion.tsx#BookmarkRegion)
 previews a move or corner drag in screen pixels. On release, PDFGPU recaptures
 the selection in PDF points. The overlay uses the page transform for zoom and

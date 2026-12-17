@@ -11,14 +11,14 @@ import { RSC } from './resource.js';
 const colors = ['#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e', '#14b8a6', '#06b6d4', '#3b82f6', '#a855f7'];
 type Editor = { id: string; action: ClipAction; anchor: HTMLElement };
 
-export function useBookmarkEditor(bookmarks: BookmarkRecord[],
+export function useBookmarkEditor(active: boolean, bookmarks: BookmarkRecord[],
   update?: (id: string, patch: UpdateBookmarkRequest) => Promise<void>,
   remove?: (id: string) => Promise<void>, refresh?: () => void | Promise<unknown>) {
   const { ui } = usePdfitI18n();
   const [editor, setEditor] = useState<Editor | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const item = editor && bookmarks.find((clip) => clip.id === editor.id);
+  const item = active && editor && bookmarks.find((clip) => clip.id === editor.id);
   useEffect(() => { if (editor && !item) setEditor(null); }, [editor, item]);
   const run = useCallback(async (save: () => Promise<void>) => {
     setBusy(true);

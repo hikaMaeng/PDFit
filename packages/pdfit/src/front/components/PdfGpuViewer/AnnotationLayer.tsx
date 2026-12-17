@@ -1,11 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { PdfGpuViewerController } from '@pdfgpu/core';
-import type { Annotation, AnnotationPoint, AnnotationStyle, AnnotationTool, TextAnnotation } from '../../../common/protocol/annotations/index.js';
+import type { Annotation, AnnotationPoint, AnnotationStyle, AnnotationTool } from '../../../common/protocol/annotations/index.js';
 import { annotationFromGesture, createTextAnnotation, DEFAULT_TEXT_SIZE, resizeAnnotation, translateAnnotation } from '../../annotation/model.js';
 import { annotationPageTransform, layerPointToPagePoint, projectAnnotationPages, type AnnotationPageProjection } from '../../annotation/coordinates.js';
+import { canEditAnnotation } from '../../viewer/toolModel.js';
 import { AnnotationShape } from './AnnotationShape.js';
 import { AnnotationSelection } from './AnnotationSelection.js';
-import { AnnotationTextToolbar } from './AnnotationTextToolbar.js';
+import { AnnotationToolbar } from './AnnotationToolbar.js';
 import { AnnotationTextEditor, type AnnotationTextDraft } from './AnnotationTextEditor.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 
@@ -28,7 +29,7 @@ type Gesture = {
   hit: Hit;
   pointerId: number;
   points: AnnotationPoint[];
-  mode: { type: 'draw' } | { type: 'edit'; annotation: Annotation; handle: 'move' | 'nw' | 'ne' | 'sw' | 'se' };
+  mode: { type: 'draw' } | { type: 'edit'; annotation: Annotation; handle: 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'start' | 'end' };
 };
 const NO_ANNOTATIONS: readonly Annotation[] = [];
 const TOOL_HINTS: Partial<Record<AnnotationTool, string>> = {
@@ -96,7 +97,7 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
   }, [stopPreviewFrame]);
 
   useEffect(() => stopPreviewFrame, [stopPreviewFrame]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     cancelGesture();
     setTextDraft(null);
   }, [cancelGesture, documentId, tool]);
@@ -130,20 +131,18 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (!event.isPrimary || event.button !== 0 || gesture.current) return;
     const target = event.target as Element;
-    if (tool === 'bookmark' || target.closest('textarea')) return;
+    if (tool === 'bookmark' || tool === 'select' || target.closest('textarea')) return;
     const hit = eventPoint(event);
-    if (tool === 'select' || tool === 'text') {
-      const handle = target.closest<SVGElement>('[data-annotation-id]');
-      const annotation = byPage.ids.get(handle?.dataset.annotationId ?? '');
-      if (tool === 'text') svgRef.current?.querySelector('textarea')?.blur();
-      if (annotation && (annotation.type === 'text') === (tool === 'text') && hit?.pageIndex === annotation.pageIndex) {
-        onSelect(annotation.id);
-        startGesture(event, hit, { type: 'edit', annotation, handle: (handle?.dataset.resizeHandle as 'nw' | 'ne' | 'sw' | 'se') ?? 'move' });
-        return;
-      }
-      onSelect(null);
+    const handle = target.closest<SVGElement>('[data-annotation-id]');
+    const annotation = byPage.ids.get(handle?.dataset.annotationId ?? '');
+    if (tool === 'text') svgRef.current?.querySelector('textarea')?.blur();
+    if (annotation && canEditAnnotation(tool, annotation.type) && hit?.pageIndex === annotation.pageIndex) {
+      onSelect(annotation.id);
+      startGesture(event, hit, { type: 'edit', annotation, handle: (handle?.dataset.resizeHandle as 'nw' | 'ne' | 'sw' | 'se' | 'start' | 'end') ?? 'move' });
+      return;
     }
-    if (!hit || tool === 'select') return;
+    onSelect(null);
+    if (!hit) return;
     if (tool === 'text') {
       event.preventDefault();
       event.stopPropagation();
@@ -217,32 +216,37 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
       const completed = annotationFromGesture({
         id: crypto.randomUUID(), documentId, pageIndex: hit.pageIndex, tool, start: current.hit.point, end: hit.point, points: current.points, style,
       });
-      if (completed) onCommit([...annotations, completed]);
+      if (completed) {
+        onCommit([...annotations, completed]);
+        if (completed.type !== 'ink') onSelect(completed.id);
+      }
     }
     cancelGesture();
   };
 
   const deleteSelected = useCallback(() => {
     const selected = selectedId && byPage.ids.get(selectedId);
-    if (!selected || (selected.type === 'text' && tool !== 'text')) return;
+    if (!selected || !canEditAnnotation(tool, selected.type)) return;
     cancelGesture();
     onCommit(annotations.filter((annotation) => annotation.id !== selectedId));
     onSelect(null);
   }, [annotations, byPage.ids, cancelGesture, onCommit, onSelect, selectedId, tool]);
 
   useEffect(() => {
+    const current = selectedId ? byPage.ids.get(selectedId) : null;
+    if (tool === 'select' || tool === 'bookmark') return;
     const handleKey = (event: KeyboardEvent) => {
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (event.key === 'Escape') { cancelGesture(); onSelect(null); }
-      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedId) {
+      if ((event.key === 'Delete' || event.key === 'Backspace') && current && canEditAnnotation(tool, current.type)) {
         event.preventDefault();
         deleteSelected();
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [cancelGesture, deleteSelected, onSelect, selectedId]);
+  }, [byPage.ids, cancelGesture, deleteSelected, onSelect, selectedId, tool]);
 
   const editText = (target: Element | null) => {
     if (tool !== 'text' || target?.closest('[data-resize-handle]')) return;
@@ -253,11 +257,13 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     setTextDraft({ id: item.id, pageIndex: item.pageIndex, point: { x: geometry.x, y: geometry.y }, width: geometry.width, height: geometry.height, fontSize: geometry.fontSize, text: geometry.text });
   };
 
-  const updateTextFormat = (item: TextAnnotation, fontSize: number, patch: Partial<AnnotationStyle>) => {
-    const nextStyle = { ...item.style, ...patch };
-    if (fontSize === item.geometry.fontSize && nextStyle.color === item.style.color && nextStyle.opacity === item.style.opacity
-      && nextStyle.fillColor === item.style.fillColor && nextStyle.fillOpacity === item.style.fillOpacity) return;
-    const next = { ...item, geometry: { ...item.geometry, fontSize }, style: nextStyle, updatedAt: new Date().toISOString() };
+  const updateFormat = (item: Annotation, patch: Partial<AnnotationStyle>, fontSize?: number) => {
+    if (!canEditAnnotation(tool, item.type)) return;
+    const sizeChanged = item.type === 'text' && fontSize !== undefined && fontSize !== item.geometry.fontSize;
+    if (!sizeChanged && (Object.keys(patch) as (keyof AnnotationStyle)[]).every(key => item.style[key] === patch[key])) return;
+    const formatted = item.type === 'text' && fontSize !== undefined
+      ? { ...item, geometry: { ...item.geometry, fontSize } } : item;
+    const next = { ...formatted, style: { ...item.style, ...patch }, updatedAt: new Date().toISOString() };
     onCommit(annotations.map((entry) => entry.id === item.id ? next : entry));
   };
   const commitTextDraft = () => {
@@ -277,7 +283,7 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
   };
 
   const candidate = selectedId ? (editingId === selectedId ? preview : byPage.ids.get(selectedId)) : null;
-  const selected = candidate && (candidate.type === 'text' ? tool === 'text' && !textDraft : tool === 'select') ? candidate : null;
+  const selected = candidate && canEditAnnotation(tool, candidate.type) && !textDraft ? candidate : null;
   const selectedProjection = selected && projections.get(selected.pageIndex);
   const previewProjection = preview && projections.get(preview.pageIndex);
   const inkProjection = inkPage !== null ? projections.get(inkPage) : null;
@@ -315,9 +321,9 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
         <AnnotationTextEditor draft={textDraft} projection={localProjection(textProjection)} style={textDraft.id ? byPage.ids.get(textDraft.id)?.style : undefined} onChange={setTextDraft} onCommit={commitTextDraft} onCancel={() => setTextDraft(null)} />
       </g>}
     </svg>
-    {selected?.type === 'text' && selectedProjection && <AnnotationTextToolbar key={selected.id}
+    {selected && selectedProjection && !editingId && <AnnotationToolbar key={selected.id}
       annotation={selected} projection={selectedProjection} viewportHeight={svgRef.current?.clientHeight ?? 0}
-      onFormat={(fontSize, patch) => updateTextFormat(selected, fontSize, patch)} onDelete={deleteSelected} />}
+      onFormat={(patch, fontSize) => updateFormat(selected, patch, fontSize)} onDelete={deleteSelected} />}
     {toolHint ? <div data-testid="annotation-tool-hint" role="status" style={{ position: 'absolute', top: 12, right: 12, zIndex: 5, pointerEvents: 'none', padding: '7px 10px', borderRadius: 6, color: '#fff', background: 'rgba(24, 24, 24, 0.9)', boxShadow: '0 2px 8px rgba(0, 0, 0, 0.28)', fontSize: 12, fontWeight: 600 }}>{toolHint}</div> : null}
   </>;
 }

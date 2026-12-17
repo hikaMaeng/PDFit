@@ -1,5 +1,5 @@
 import type { ViewerToolModel } from '../../viewer/toolModel.js';
-import { memo, useSyncExternalStore, useId, useRef, useState, type MouseEvent } from 'react';
+import { memo, useEffect, useSyncExternalStore, useId, useRef, useState, type MouseEvent } from 'react';
 import {
   Box,
   Button,
@@ -129,6 +129,9 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
   const clipPanelOpen = useSyncExternalStore(toolModel.subscribe, toolModel.isClipPanelOpen, toolModel.isClipPanelOpen);
   const { tool, clipPanelId, style, saveState, canUndo, canRedo, canRetry, onToolChange, onStyleChange, onUndo, onRedo, onRetry, canvasMove } = props;
   const [styleAnchor, setStyleAnchor] = useState<HTMLElement | null>(null);
+  const showStyle = tool !== 'select' && tool !== 'bookmark' && tool !== 'text';
+  const canFill = tool === 'rectangle' || tool === 'circle';
+  useEffect(() => setStyleAnchor(null), [tool]);
   const stylePopup = useViewerPopupOffset(Boolean(styleAnchor));
   const [collapsed, setCollapsed] = useState(false);
   const toolsId = useId();
@@ -176,6 +179,7 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
           onClick={() => {
             setCollapsed(!collapsed);
             setStyleAnchor(null);
+            if (!collapsed && tool !== 'select') onToolChange('select');
             if (canvasMove?.enabled) canvasMove.onToggle();
           }}
           sx={{ px: 0.25, minHeight: 28 }}
@@ -232,13 +236,16 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
           <RedoIcon />
           <RailCaption>{t(RSC.redoCaption)}</RailCaption>
         </IconButton>
-        <IconButton size="small" aria-label={t(RSC.style)} onClick={openStyle} sx={railButtonSx}>
+        {showStyle && <IconButton size="small" aria-label={t(RSC.style)} onClick={openStyle} sx={railButtonSx}>
           <Box sx={{ position: 'relative', display: 'flex' }}>
             <TuneIcon />
             <Box sx={{ position: 'absolute', right: -2, bottom: -1, width: 7, height: 7, borderRadius: '50%', bgcolor: style.color, border: '1px solid', borderColor: 'background.paper' }} />
           </Box>
           <RailCaption>{t(RSC.styleCaption)}</RailCaption>
-        </IconButton>
+        </IconButton>}
+        {!showStyle && canRetry && <IconButton size="small" aria-label={ui("저장 다시 시도")} onClick={onRetry} sx={railButtonSx}>
+          <RestartAltIcon color="error" />
+        </IconButton>}
         <Box role="status" aria-label={saveLabel} sx={{ ...iconCaptionSx, width: '100%', flexShrink: 0, py: 0.25, color: saveState === 'error' ? 'error.main' : saveState === 'saved' ? 'success.main' : 'text.disabled' }}>
           <SaveIcon sx={{ animation: saveState === 'loading' || saveState === 'saving' ? 'pdfit-spin 1.1s linear infinite' : undefined }} />
           <RailCaption>{t(RSC.saveCaptions[saveState])}</RailCaption>
@@ -247,7 +254,7 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
       </Box>
 
       <Popover
-        open={Boolean(styleAnchor)}
+        open={showStyle && Boolean(styleAnchor)}
         anchorEl={styleAnchor}
         onClose={() => setStyleAnchor(null)}
         anchorOrigin={{ vertical: 'center', horizontal: 'right' }}
@@ -270,8 +277,8 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
           <Typography variant="caption">{ui("투명도")}</Typography>
           <Slider aria-label={t('opacity')} min={0.1} max={1} step={0.1} value={style.opacity} valueLabelDisplay="auto" onChange={(_, value) => onStyleChange({ opacity: value as number })} />
         </Box>
-        <FormControlLabel control={<Switch size="small" checked={style.fillColor !== null} onChange={(_, checked) => onStyleChange({ fillColor: checked ? style.color : null })} />} label={ui("도형 채우기")} sx={{ mt: 1, ml: 0 }} />
-        {style.fillColor !== null ? (
+        {canFill && <FormControlLabel control={<Switch size="small" checked={style.fillColor !== null} onChange={(_, checked) => onStyleChange({ fillColor: checked ? style.color : null })} />} label={ui("도형 채우기")} sx={{ mt: 1, ml: 0 }} />}
+        {canFill && style.fillColor !== null ? (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mt: 0.5 }}>
             <Typography variant="caption">{ui("채움 색상")}</Typography>
             <Box component="label" aria-label={t('fillColor')} title={ui("채움 색상")} sx={{ display: 'inline-flex' }}>

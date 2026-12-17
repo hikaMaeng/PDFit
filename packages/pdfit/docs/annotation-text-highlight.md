@@ -28,6 +28,18 @@ Highlights saved by the palette use the dragged area's existing vector
 geometry. A future text-based highlight would need to convert the selection
 ranges to PDF rectangles and store the multiple rectangles as one annotation.
 
+## Editing marks
+
+Choose the matching tool in the left toolbar to select a mark. For example,
+**Highlighter** selects highlights even where they overlap a rectangle.
+Drag the mark to move it. Drag a corner to resize a box, circle or pen stroke.
+Lines and arrows have handles at their two endpoints. Select a pen stroke
+after drawing to show its controls.
+
+The toolbar below the selection offers color, opacity and deletion. Shapes
+and strokes have a width setting. Rectangles and circles also have a fill
+palette. Press the active tool again to read and select the PDF text.
+
 ## Text boxes
 
 Turn on **Text** in the left toolbar, then click the page to add a box. Click
@@ -44,7 +56,7 @@ restore it. [Text box gestures][text-tool] and the [formatting toolbar][text-too
 share the [annotation save flow](annotation-persistence.md#save-flow).
 
 [text-tool]: ../src/front/components/PdfGpuViewer/AnnotationLayer.tsx#L130
-[text-toolbar]: ../src/front/components/PdfGpuViewer/AnnotationTextToolbar.tsx#L29
+[text-toolbar]: ../src/front/components/PdfGpuViewer/AnnotationToolbar.tsx#AnnotationToolbar
 [layer]: ../src/front/components/PdfGpuViewer/DocumentTextLayer.tsx
 [source]: ../src/front/viewer/text-selection/pageTextSource.ts
 [model]: ../src/front/viewer/text-selection/pageTextModel.ts

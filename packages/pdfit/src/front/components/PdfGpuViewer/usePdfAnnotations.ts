@@ -3,7 +3,7 @@ import type { Annotation, AnnotationStyle, AnnotationTool } from '../../../commo
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from '../../api/annotations.js';
 import { useAnnotationHistory } from '../../annotation/history.js';
 import { DEFAULT_ANNOTATION_STYLE } from '../../annotation/model.js';
-import { ViewerToolModel } from '../../viewer/toolModel.js';
+import { canEditAnnotation, ViewerToolModel } from '../../viewer/toolModel.js';
 import { pageRevisionFromUrl } from '../../api/pageRevision.js';
 import { createBrowserUuid } from '../../browserUuid.js';
 import { pdfitMetadataScope } from '../../cache/metadataCache.js';
@@ -12,6 +12,7 @@ import { sameSnapshot } from '../../model/sameSnapshot.js';
 
 export type AnnotationSaveState = 'loading' | 'saving' | 'saved' | 'error';
 
+const HIGHLIGHT_STYLE: AnnotationStyle = { color: '#facc15', opacity: 0.35, strokeWidth: 1, fillColor: null };
 const ANNOTATIONS_CHANGED = 'document-annotations.changed';
 type AnnotationChange = { documentId: string; origin: string; scope: string };
 type AnnotationWrite = { before?: Annotation; after?: Annotation };
@@ -31,7 +32,8 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
   const toolModel = useMemo(() => new ViewerToolModel(), [documentId]);
   const tool = useSyncExternalStore(toolModel.subscribe, toolModel.getTool, toolModel.getTool);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [style, setStyle] = useState<AnnotationStyle>(DEFAULT_ANNOTATION_STYLE);
+  const [styles, setStyles] = useState<Partial<Record<AnnotationTool, AnnotationStyle>>>({});
+  const style = styles[tool] ?? (tool === 'highlight' ? HIGHLIGHT_STYLE : DEFAULT_ANNOTATION_STYLE);
   const [saveState, setSaveState] = useState<AnnotationSaveState>('loading');
   const retryRef = useRef<{ previous: Annotation[]; next: Annotation[] } | null>(null);
   const sync = useMemo<AnnotationSync>(() => ({ origin: createBrowserUuid(), queue: Promise.resolve(),
@@ -108,18 +110,17 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
   const selectTool = useCallback((nextTool: AnnotationTool) => {
     toolModel.toggleTool(nextTool);
     setSelectedId(null);
-    if (toolModel.getTool() === 'highlight') setStyle({ color: '#facc15', opacity: 0.35, strokeWidth: 1, fillColor: null });
   }, [toolModel]);
 
   const selected = useMemo(() => selectedId === null ? null :
-    history.annotations.find((annotation) => annotation.id === selectedId) ?? null, [history.annotations, selectedId]);
+    history.annotations.find((annotation) => annotation.id === selectedId && canEditAnnotation(tool, annotation.type)) ?? null, [history.annotations, selectedId, tool]);
   const refresh = useCallback(() => sync.invalidate?.(), [sync]);
   const displayedStyle = selected?.style ?? style;
   const updateStyle = useCallback((patch: Partial<AnnotationStyle>) => {
     const nextStyle = { ...displayedStyle, ...patch };
-    setStyle(nextStyle);
+    setStyles((current) => ({ ...current, [tool]: nextStyle }));
     if (selected) commit(history.annotations.map((annotation) => annotation.id === selected.id ? { ...annotation, style: nextStyle, updatedAt: new Date().toISOString() } : annotation));
-  }, [commit, displayedStyle, history.annotations, selected]);
+  }, [commit, displayedStyle, history.annotations, selected, tool]);
 
   const retry = useCallback(() => {
     const pending = retryRef.current;
@@ -197,7 +198,6 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
     tool,
     selectTool,
     toolModel,
-    finishClipSelection: toolModel.finishClipSelection,
     selectedId,
     setSelectedId,
     style,
