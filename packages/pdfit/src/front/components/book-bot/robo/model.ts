@@ -10,6 +10,7 @@ const RETRY = 300_000;
 
 export class RoboModel extends Emitter {
   private messages: RoboMessage[] = [];
+  private selected?: number;
   private cursor = -1;
   private shown = -1;
   private more = false;
@@ -27,6 +28,21 @@ export class RoboModel extends Emitter {
   constructor(private url: string, private request = fetch) { super(); }
 
   get current() { return this.messages[this.cursor]; }
+  get selection() { return this.selected; }
+
+  answer(index: number) {
+    const quiz = this.current?.quiz;
+    if (!quiz || this.selected !== undefined || !Number.isInteger(index) || !quiz.choices[index]) return;
+    this.selected = index;
+    this.restartDisplay();
+  }
+
+  tryAgain() {
+    if (this.selected === undefined) return;
+    this.selected = undefined;
+    this.restartDisplay();
+  }
+
   get previous() { return this.cursor > 0 || (this.more && !this.loadingOlder); }
   get next() { return this.cursor < this.shown; }
 
@@ -63,6 +79,11 @@ export class RoboModel extends Emitter {
   private show(index: number) {
     this.cursor = index;
     this.shown = Math.max(this.shown, index);
+    this.selected = undefined;
+    this.restartDisplay();
+  }
+
+  private restartDisplay() {
     this.remaining = DISPLAY;
     this.since = performance.now();
     this.schedule();

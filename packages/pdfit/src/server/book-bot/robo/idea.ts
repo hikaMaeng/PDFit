@@ -3,7 +3,13 @@ import type { BookBotBook } from '../../../common/protocol/book-bot/index.js';
 import type { RoboInput } from '../../../common/protocol/book-bot/robo.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../../services/aiModelRequest.js';
 import { rankIdeas, companionPrompt, REVIEW, reviewResult, readingFocus } from './voice.js';
+import { nextTurn, quizDraft, quizPrompt, QUIZ_REVIEW, solvedQuiz } from './quiz.js';
 import type { BookBotOptions } from '../router.js';
+
+export function sparsePage(text: string) {
+  return text.trim().length < 140 || /^(?:목차|차례|색인|찾아보기|참고\s*문헌|참고\s*자료|(?:table of )?contents|index|references|bibliography|目录|目次|参考文献)(?:\s|$)/imu.test(text.trim())
+    || (text.match(/(?:\.{3,}|…+)\s*\d+/g)?.length ?? 0) >= 3;
+}
 
 export async function generateRoboIdea(options: BookBotOptions, book: BookBotBook, { page, language }: RoboInput) {
   const { store, request } = options;
@@ -19,20 +25,20 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   const seed = Number(BigInt(recent[0]?.id ?? '0') % 1000003n);
   const anchor = 1 + Math.floor(((0.37 + seed * 0.618034) % 1) * count);
   const read = (n: number) => ocr.readReferencePage(book.folder, book.filename, n - 1).catch(() => null);
-  const [current, excerpts, clips, comments] = await Promise.all([
+  const [current, samples, clips, comments] = await Promise.all([
     read(page), robo.excerpts(book, page, anchor), store.clips(book, []), store.comments(book),
   ]);
   const outline = (source.outline ?? []).filter(row => row.title.trim());
   const section = outline.filter(row => row.page && row.page <= page).at(-1);
   const text = current?.trim() ?? '';
-  const sparse = text.length < 140 || /^(?:목차|차례|색인|찾아보기|(?:table of )?contents|index|目录|目次)(?:\s|$)/imu.test(text)
-    || (text.match(/(?:\.{3,}|…+)\s*\d+/g)?.length ?? 0) >= 3;
+  const sparse = sparsePage(text);
+  const excerpts = sparse ? samples.filter(row => !sparsePage(row.text)) : samples;
   if (sparse && !excerpts.length) {
     // A newly opened book may have no searchable OCR yet. Avoid scanning a whole chapter.
     for (const n of new Set([page + 1, anchor, page - 1])) {
       if (n < 1 || n > count || n === page) continue;
       const passage = await read(n);
-      if (passage && passage.trim().length >= 100) {
+      if (passage && !sparsePage(passage)) {
         excerpts.push({ page: n, text: passage.slice(0, 700) });
         break;
       }
@@ -40,7 +46,8 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   }
   const samePage = recent.filter(row => row.page === page);
   const previous = [...new Set([...recent.slice(0, 6), ...samePage, ...recent].map(row => row.text))].slice(0, 14);
-  const passage = sparse ? { current: text.slice(0, 2600) } : readingFocus(text, language, previous, samePage.length);
+  const mode = nextTurn(recent, !sparse || excerpts.length > 0);
+  const passage = sparse ? { current: excerpts.length ? '' : text.slice(0, 2600) } : readingFocus(text, language, previous, samePage.length);
   const evidence = {
     book: source.title, page, sparse, ...passage, section: section?.title.slice(0, 100),
     chapters: outline.filter((_, i) => i % Math.ceil(outline.length / 12) === 0).map(row => row.title.slice(0, 60)),
@@ -53,7 +60,7 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   };
   const complete = (system: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
     model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? temperature,
-    // As in the comic JSON pipeline, keep these two short classification and writing turns responsive.
+    // Keep the draft and review responsive on the local reader model.
     ...(/^(?:qwen\/)?qwen(?:4|36)-35b(?:-a3b)?$/i.test(model.model) ? { reasoning_effort: 'none' } : {}),
     messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }],
   }, {
@@ -61,19 +68,35 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
     concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
   });
   let rejected: string[] = [];
-  let prompt = companionPrompt(language, evidence.previous);
+  let turn: typeof mode = mode;
+  let prompt = turn === 'quiz' ? quizPrompt(language) : companionPrompt(language, previous, turn === 'question');
   for (let attempt = 0; ; attempt++) {
     // Only editorial rejections get a second draft. Transport errors go straight to the five-minute backoff.
     const answer = await complete(prompt, { ...evidence, rejected }, .8);
+    if (turn === 'quiz') {
+      let draft;
+      try { draft = quizDraft(answer, language, evidence, seed); } catch { draft = null; }
+      if (draft) {
+        const { text, quiz } = draft;
+        const verdict = await complete(QUIZ_REVIEW, {
+          ...evidence, question: text, choices: quiz.choices, explanation: quiz.explanation,
+        }, .1);
+        if (solvedQuiz(verdict, quiz.correct)) return robo.save(book, page, text, quiz);
+      }
+      // Don't block a reader on a quiz with no unique answer.
+      turn = 'idea';
+      prompt = companionPrompt(language, previous);
+      continue;
+    }
     let candidates: string[];
     try {
-      candidates = rankIdeas(answer, language, evidence, seed);
+      candidates = rankIdeas(answer, language, evidence, seed, turn);
     } catch {
       if (attempt) return null;
       prompt += '\nDraft again as valid JSON. Use exact clues and fresh details absent from previous bubbles.';
       continue;
     }
-    const verdict = await complete(REVIEW, { ...evidence, candidates }, .1);
+    const verdict = await complete(REVIEW, { ...evidence, turn, candidates }, .1);
     const { line, retry } = reviewResult(verdict, candidates);
     if (line) return robo.save(book, page, line);
     if (attempt) return null;

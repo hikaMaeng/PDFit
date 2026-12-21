@@ -5,7 +5,20 @@ export function isRoboRedraft(data: unknown): data is typeof ROBO_REDRAFT {
 }
 export const ROBO_BATCH = 64;
 export type RoboInput = { page: number; language: string };
-export type RoboMessage = { id: string; page: number; text: string };
+export type RoboQuiz = { choices: string[]; correct: number; explanation: string };
+export type RoboMessage = { id: string; page: number; text: string; quiz?: RoboQuiz };
+
+export function parseRoboQuiz(value: unknown): RoboQuiz | null {
+  if (!value || typeof value !== 'object') return null;
+  const { choices, correct, explanation } = value as Record<string, unknown>;
+  if (!Array.isArray(choices) || choices.length !== 3 ||
+      choices.some(s => typeof s !== 'string' || !s.trim() || s.length > 90) ||
+      typeof correct !== 'number' || !Number.isInteger(correct) || correct < 0 || correct >= choices.length ||
+      typeof explanation !== 'string' || !explanation.trim() || explanation.length > 200) return null;
+  const labels = choices.map(s => s.trim());
+  const keys = labels.map(s => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ''));
+  return new Set(keys).size === 3 ? { choices: labels, correct, explanation: explanation.trim() } : null;
+}
 export type RoboHistory = { messages: RoboMessage[]; more: boolean };
 
 export function isRoboId(value: unknown): value is string {
@@ -25,7 +38,8 @@ export function parseRoboMessage(value: unknown): RoboMessage | null {
   const { id, page, text } = value as Record<string, unknown>;
   if (!isRoboId(id) || typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 ||
       typeof text !== 'string' || !text.trim()) return null;
-  return { id, page, text };
+  const quiz = 'quiz' in value ? parseRoboQuiz(value.quiz) : null;
+  return quiz ? { id, page, text, quiz } : { id, page, text };
 }
 
 export function parseRoboHistory(value: unknown): RoboHistory | null {

@@ -1,4 +1,4 @@
-import { Box, IconButton } from '@mui/material';
+import { Box, Button, IconButton } from '@mui/material';
 import ChevronLeft from '@mui/icons-material/ChevronLeft';
 import ChevronRight from '@mui/icons-material/ChevronRight';
 import Remove from '@mui/icons-material/Remove';
@@ -20,6 +20,8 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
   const model = getRobo(bot);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const message = model.current;
+  const quiz = message?.quiz;
+  const selected = model.selection;
   const [small, minimize] = useState(false);
   const [trick, play] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -51,6 +53,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
     const center = x + width / 2;
     const left = clamp(center - card.offsetWidth / 2, w - card.offsetWidth);
     card.style.left = left - x + 'px';
+    card.style.setProperty('--room', Math.max(55, (above ? y : h - y - height) - 82) + 'px');
     card.style.bottom = above ? 'calc(100% + 13px)' : 'auto';
     card.style.top = above ? 'auto' : 'calc(100% + 13px)';
     card.style.setProperty('--tip', (center - left - 6) + 'px');
@@ -105,7 +108,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
         position.current = { x: rect.x + delta[e.key][0], y: rect.y + delta[e.key][1] };
         place(position.current);
       }}>
-      <Neuron speaking={message?.id} trick={trick} />
+      <Neuron speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
     </Box>
     <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => { play(0); minimize(true); }}
       sx={{ ...tool, position: 'absolute', top: 0, right: -hideOffset, bgcolor: 'background.paper', color: 'text.secondary',
@@ -113,7 +116,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
       <Remove sx={{ fontSize: 16 }}/>
     </IconButton>
     {message && <Box ref={bubble} data-testid="robo-bubble" sx={theme => ({
-      position: 'absolute', width: 'min(264px, calc(100vw - 16px))', boxSizing: 'border-box',
+      position: 'absolute', width: quiz ? 'min(308px, calc(100vw - 16px))' : 'min(264px, calc(100vw - 16px))', boxSizing: 'border-box',
       borderRadius: '18px', bgcolor: 'background.paper', color: 'text.primary', px: '15px', pt: '12px', pb: '6px',
       filter: 'drop-shadow(0 4px 14px #061d3933)', border: '1px solid', borderColor: 'divider',
       '&:after': { content: '""', position: 'absolute', left: 'var(--tip)', width: 12, height: 12,
@@ -122,11 +125,35 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
       '&[data-side=below]:after': { top: -7, borderLeft: 'inherit', borderTop: 'inherit' },
     })}>
       <Box key={message.id} dir="auto" aria-live="polite" sx={{ fontSize: '14px', lineHeight: 1.55, fontWeight: 500,
-        overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text', maxHeight: 'max(24px, min(200px, 50dvh - 145px))', overflowY: 'auto' }}>
+        overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text', maxHeight: quiz ? 'min(440px, var(--room, 50dvh))' : 'max(24px, min(200px, 50dvh - 145px))', overflowY: 'auto' }}>
+        {quiz && <Box sx={{ fontSize: 12, color: 'primary.main', fontWeight: 700, mb: .5 }}>{t(ROBO.quiz)}</Box>}
         {message.text}
+        {quiz && <Box sx={{ display: 'grid', gap: .5, mt: 1 }}>
+          {quiz.choices.map((label, i) => {
+            const right = selected !== undefined && i === quiz.correct;
+            const wrong = selected === i && !right;
+            return <Button key={i} variant="outlined" onClick={() => model.answer(i)}
+              disabled={selected !== undefined} aria-pressed={selected === i}
+              sx={{ justifyContent: 'flex-start', textAlign: 'start', lineHeight: 1.35, textTransform: 'none',
+                fontSize: 13, fontWeight: 500, gap: 1, minHeight: 34, px: 1, borderRadius: '10px', color: 'text.primary',
+                borderColor: 'divider', '&.Mui-disabled': {
+                  color: right ? 'success.main' : wrong ? 'error.main' : 'text.secondary',
+                  borderColor: right || wrong ? 'currentColor' : 'divider',
+                } }}>
+              <Box component="span" aria-hidden sx={{ fontWeight: 700 }}>{right ? '✓' : wrong ? '×' : i + 1}</Box>
+              {label}
+            </Button>;
+          })}
+          {selected !== undefined && <Box role="status" sx={{ mt: .5, fontSize: 13 }}>
+            <Box sx={{ fontWeight: 700 }}>{t(selected === quiz.correct ? ROBO.correct : ROBO.wrong)}</Box>
+            {quiz.explanation}
+          </Box>}
+        </Box>}
       </Box>
       <Box dir="ltr" sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary', mt: .5, mr: '-5px', gap: .25 }}>
         <Box component="span" sx={{ fontSize: 11, flex: 1 }}>{t(ROBO.page, { page: message.page })}</Box>
+        {quiz && selected !== undefined && <Button size="small" onClick={() => model.tryAgain()}
+          sx={{ fontSize: 12, py: .25, textTransform: 'none' }}>{t(ROBO.retry)}</Button>}
         <IconButton sx={tool} aria-label={t(ROBO.previous)} disabled={!model.previous} onClick={() => void model.move(-1)}>
           <ChevronLeft fontSize="small"/>
         </IconButton>

@@ -16,6 +16,14 @@ Each bubble shows the PDF page where the request began. Automatic changes follow
 
 The [companion route](../src/server/book-bot/robo/router.ts) shares Bot's workspace and model queue at background priority. Its history lives in `book_robo_messages`, separate from chats. The [reader model](../src/front/components/book-bot/robo/model.ts) owns the display queue for the open book.
 
+### Questions and quizzes
+
+Robo mixes observations with open questions and short multiple-choice quizzes. It leaves at least one ordinary message between questions. A quiz offers three choices. Click one to see the correct answer and a brief explanation. Click **Try again** to solve it again. Choosing an answer or restarting gives you another minute.
+
+The database keeps the question, options, answer key and explanation together. Your choice stays in the open viewer. Leaving the message and coming back starts a fresh attempt. Existing messages keep their original text.
+
+A separate model request checks each quiz against the passage without seeing the answer index. If the reviewer rejects the options or picks a different answer, Robo tries an observation instead. On a contents or references page, it looks for prose elsewhere in the book.
+
 ### How Robo chooses a line
 
 Robo looks for a passage that recent bubbles have covered least. It compares groups of three consecutive characters in the text and the message history. On a long page it can move the text window to include that passage. It uses up to 14 distinct messages from the last 32, keeping the latest six first and giving priority to earlier messages about the same page. On a divider or contents page it can use excerpts from the book.

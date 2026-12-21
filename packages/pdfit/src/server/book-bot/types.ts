@@ -31,7 +31,7 @@ export type BookBotStoredSession = Omit<BookBotSession, 'turns'> & {
 export interface BookBotStore {
   robo?: {
     latest(book: BookBotBook, limit: number, before?: string): Promise<RoboMessage[]>;
-    save(book: BookBotBook, page: number, text: string): Promise<RoboMessage>;
+    save(book: BookBotBook, page: number, text: string, quiz?: RoboMessage['quiz']): Promise<RoboMessage>;
     excerpts(book: BookBotBook, page: number, anchor: number): Promise<BookBotPage[]>;
   };
   scanJobs?: {

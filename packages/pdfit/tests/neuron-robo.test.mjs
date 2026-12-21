@@ -4,7 +4,8 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { RoboModel } from '../dist/front/components/book-bot/robo/model.js';
 import { pose, tricks } from '../dist/front/components/book-bot/robo/pose.js';
 import { Antennae } from '../dist/front/components/book-bot/robo/antennae.js';
-import { generateRoboIdea } from '../dist/server/book-bot/robo/idea.js';
+import { nextTurn } from '../dist/server/book-bot/robo/quiz.js';
+import { generateRoboIdea, sparsePage } from '../dist/server/book-bot/robo/idea.js';
 import { rankIdeas, companionPrompt, oneIdea, readingFocus, reviewResult } from '../dist/server/book-bot/robo/voice.js';
 import { parseRoboHistory, parseRoboInput } from '../dist/common/protocol/book-bot/robo.js';
 
@@ -155,7 +156,7 @@ test('sparse page uses another passage, history and notes, then saves one senten
         return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ pick: 1, gain: 'reread' }) } }] });
       }
       evidence = data;
-      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ notice: { clue: '본문', line: '잎이 없다면 어떨까요? 다음 문장.' } }) } }] });
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ notice: { clue: '본문', line: '잎이 없다면 나뭇가지가 더 잘 보이겠네. 다음 문장.' } }) } }] });
     },
   }, book, { page: 2, language: 'ko' });
   assert.equal(evidence.sparse, true);
@@ -164,8 +165,8 @@ test('sparse page uses another passage, history and notes, then saves one senten
   assert.equal(evidence.comments[0], 'question');
   assert.equal(evidence.previous[0], 'Idea 1');
   assert.equal(saved, book);
-  assert.deepEqual(reviewed, ['잎이 없다면 어떨까요?']);
-  assert.deepEqual(result, { id: '2', text: '잎이 없다면 어떨까요?', page: 2 });
+  assert.deepEqual(reviewed, ['잎이 없다면 나뭇가지가 더 잘 보이겠네.']);
+  assert.deepEqual(result, { id: '2', text: '잎이 없다면 나뭇가지가 더 잘 보이겠네.', page: 2 });
 });
 
 test('contracts reject malformed items and tool text, preserving decimal points and CJK punctuation', () => {
@@ -212,7 +213,7 @@ test('a clue must come from the current passage and Korean lines cannot add freq
   const evidence = { book: '업무', current: '회의 녹음 전에 동의를 확인한다. PDF 파일과 Teams 설정', sparse: false,
     excerpts: [{ text: '첨부 파일 관리' }], chapters: [], previous: [] };
   const rank = (line, clue = '회의 녹음') => rankIdeas(JSON.stringify({ notice: { line, clue } }), 'ko', evidence, 0);
-  for (const line of ['직원 계정에서 새는 걸 발견하면 bans만 세우게 돼.', '지운 파일이 우표Stamped인 줄 아는 거지.', '동의가 뒤늦게 따라오는 건 꽤 흔한 일이야.']) {
+  for (const line of ['빈 칸이 드러나不漏을 찾을 수 있잖아.', '직원 계정에서 새는 걸 발견하면 bans만 세우게 돼.', '지운 파일이 우표Stamped인 줄 아는 거지.', '동의가 뒤늦게 따라오는 건 꽤 흔한 일이야.']) {
     assert.throws(() => rank(line));
   }
   assert.throws(() => rank('파일을 붙여 보면 차이를 알 수 있어.', '첨부 파일'));
@@ -254,7 +255,7 @@ test('editorial rejection schedules another draft without counting it as a trans
 
 test('Qwen can redraft once after rejection but a lost connection never starts a second request', async () => {
   const draft = line => JSON.stringify({ notice: { clue: '겨울눈', line } });
-  const replies = [draft('나무는 봄을 어떻게 준비할까?'), '{"pick":0,"reason":"repeat"}',
+  const replies = [draft('나무는 가지에서 봄을 준비해.'), '{"pick":0,"reason":"repeat"}',
     draft('겨울눈 속에 다음 계절이 이미 들어 있네.'), '{"pick":1,"gain":"connection"}'];
   const saved = [];
   let calls = 0;
@@ -269,7 +270,7 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
       const payload = JSON.parse(init.body);
       if (calls === 2) {
         assert.match(payload.messages[0].content, /different implication/);
-        assert.deepEqual(JSON.parse(payload.messages[1].content).rejected, ['나무는 봄을 어떻게 준비할까?']);
+        assert.deepEqual(JSON.parse(payload.messages[1].content).rejected, ['나무는 가지에서 봄을 준비해.']);
       }
       assert.equal(payload.reasoning_effort, 'none');
       calls++;
@@ -283,6 +284,103 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
   assert.equal(calls, 4);
   await assert.rejects(run);
   assert.equal(calls, 5);
+});
+
+
+const sampleQuiz = { choices: ['다음 달', '같은 달', '작년 전체'], correct: 1, explanation: '행사가 같은 달이어야 행사 효과를 구별할 수 있어.' };
+test('quiz choices reset on replay, repeated attempts and reopening, while answers extend reading time', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  t.mock.method(performance, 'now', () => Date.now());
+  const history = [message(1), { ...message(2), quiz: sampleQuiz }];
+  const make = async () => {
+    let calls = 0;
+    const model = new RoboModel('/robo?folder=test', async (_url, init) => {
+      if (!init.body) return Response.json({ messages: history, more: false });
+      return ++calls === 1 ? Response.json(message(3)) : new Promise(() => {});
+    });
+    model.follow(2, 'ko');
+    model.setVisible(true);
+    await flush();
+    return model;
+  };
+  const model = await make();
+  assert.deepEqual(model.current.quiz, sampleQuiz);
+  model.answer(9);
+  assert.equal(model.selection, undefined);
+  model.answer(0);
+  model.answer(1);
+  assert.equal(model.selection, 0);
+  model.tryAgain();
+  model.answer(1);
+  assert.equal(model.selection, model.current.quiz.correct);
+  await model.move(-1);
+  await model.move(1);
+  assert.equal(model.selection, undefined);
+  t.mock.timers.tick(59_000);
+  model.answer(0);
+  t.mock.timers.tick(59_999);
+  assert.equal(model.current.id, '2');
+  t.mock.timers.tick(1);
+  assert.equal(model.current.id, '3');
+  await model.move(-1);
+  assert.equal(model.selection, undefined);
+  model.answer(2);
+  model.setVisible(false);
+  const reopened = await make();
+  assert.equal(reopened.selection, undefined);
+  assert.deepEqual(reopened.current.quiz, sampleQuiz);
+  reopened.setVisible(false);
+});
+
+test('corrupt options cannot replace a plain message or crash older history', () => {
+  for (const quiz of [null, { ...sampleQuiz, correct: -1 }, { ...sampleQuiz, correct: 3 },
+    { ...sampleQuiz, choices: ['A','a ', 'b'] }, { ...sampleQuiz, choices: ['A','B'] }]) {
+    assert.deepEqual(parseRoboHistory({ messages: [{ ...message(1), quiz }], more: false }).messages, [message(1)]);
+  }
+});
+
+test('quiz generation checks a blinded answer and stores only an agreed three-choice question', async () => {
+  const prompt = { question: '행사 효과를 보려면 작년의 어느 기간과 매출을 비교할까?', clue: '같은 달',
+    answer: sampleQuiz.choices[1], traps: [sampleQuiz.choices[0], sampleQuiz.choices[2]], explanation: sampleQuiz.explanation };
+  const source = '행사는 매년 같은 달에 열린다. 같은 달의 매출을 비교하면 계절의 영향을 줄일 수 있다. '.repeat(4);
+  const saved = [];
+  let pick = 2;
+  const run = () => generateRoboIdea({
+    resolveModel: async () => ({ model: 'qwen4-35b', baseUrl: 'http://example.test/v1' }),
+    library: { ocr: { pdfPageCount: async () => 1, readReferencePage: async () => source } },
+    store: {
+      source: async () => ({ title: '매출' }), clips: async () => [], comments: async () => [],
+      robo: { latest: async () => [message(1)], excerpts: async () => [], save: async (_, page, text, quiz) => saved.push({ page, text, quiz }) },
+    },
+    request: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      const data = JSON.parse(payload.messages[1].content);
+      if (data.choices) {
+        assert.deepEqual(data.choices, sampleQuiz.choices);
+        assert.ok(!('correct' in data) && !('answer' in data));
+      }
+      const out = data.choices ? { pick } : prompt;
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(out) } }] });
+    },
+  }, { folder: 'a', filename: 'sales.pdf' }, { page: 1, language: 'ko' });
+  await run();
+  assert.deepEqual(saved, [{ page: 1, text: prompt.question, quiz: sampleQuiz }]);
+  pick = 1;
+  assert.equal(await run(), null);
+  assert.equal(saved.length, 1);
+});
+
+test('questions, quizzes and observations alternate without a run of interrogations', () => {
+  const turns = [];
+  const history = [];
+  for (let i = 1; i <= 11; i++) {
+    const turn = nextTurn(history, true);
+    turns.push(turn);
+    history.unshift({ ...message(i), text: turn === 'idea' ? '이런 뜻이네.' : '어떻게 볼까?', quiz: turn === 'quiz' ? sampleQuiz : undefined });
+  }
+  assert.deepEqual(turns, ['idea','quiz','idea','question','idea','idea','quiz','idea','question','idea','idea']);
+  assert.equal(nextTurn([message(1)], false), 'question');
+  assert.ok(sparsePage('참고문헌\n' + 'Title, Press, 2023\n'.repeat(13)));
 });
 
 test('a long generation can send keepalives before the saved bubble arrives', async () => {
