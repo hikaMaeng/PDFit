@@ -2,7 +2,7 @@ import { chatPreferences } from '../../../common/protocol/ai-model/index.js';
 import type { BookBotBook } from '../../../common/protocol/book-bot/index.js';
 import type { RoboInput } from '../../../common/protocol/book-bot/robo.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../../services/aiModelRequest.js';
-import { chooseIdea, companionPrompt } from './voice.js';
+import { rankIdeas, companionPrompt, REVIEW, reviewedIdea } from './voice.js';
 import type { BookBotOptions } from '../router.js';
 
 export async function generateRoboIdea(options: BookBotOptions, book: BookBotBook, { page, language }: RoboInput) {
@@ -48,13 +48,16 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
     comments: comments.slice(-4).map(c => c.body.slice(0, 200)),
     previous: recent.map(m => m.text),
   };
-  const answer = await streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
-    model: model.model, temperature: 0.8, ...chatPreferences(model.preferences),
-    messages: [{ role: 'system', content: companionPrompt(language, evidence.previous) }, { role: 'user', content: JSON.stringify(evidence) }],
+  const complete = (system: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
+    model: model.model, temperature, ...chatPreferences(model.preferences),
+    messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }],
   }, {
     headers: model.headers, request, priority: AI_MODEL_PRIORITY.background, requestQueue: model.requestQueue,
     concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
   });
-  const sentence = chooseIdea(answer, language, evidence, seed);
+  const answer = await complete(companionPrompt(language, evidence.previous), evidence, .8);
+  const candidates = rankIdeas(answer, language, evidence, seed);
+  const verdict = await complete(REVIEW, { ...evidence, candidates }, .1);
+  const sentence = reviewedIdea(verdict, candidates);
   return robo.save(book, page, sentence);
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { RoboModel } from '../dist/front/components/book-bot/robo/model.js';
 import { generateRoboIdea } from '../dist/server/book-bot/robo/idea.js';
-import { chooseIdea, companionPrompt, oneIdea } from '../dist/server/book-bot/robo/voice.js';
+import { rankIdeas, companionPrompt, oneIdea, reviewedIdea } from '../dist/server/book-bot/robo/voice.js';
 import { parseRoboHistory, parseRoboInput } from '../dist/common/protocol/book-bot/robo.js';
 
 const message = (n) => ({ id: String(n), text: 'Idea ' + n, page: n });
@@ -99,7 +99,7 @@ test('offline replay, paginated history and successive quiet five-minute retries
 
 test('sparse page uses another passage, history and notes, then saves one sentence with the original page', async () => {
   const book = { folder: 'a', filename: 'test.pdf' };
-  let saved, evidence;
+  let saved, evidence, reviewed;
   const result = await generateRoboIdea({
     resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
     library: { ocr: { pdfPageCount: async () => 10, readReferencePage: async (_f,_n,i) => i === 1 ? '목차\n' + 'Chapter '.repeat(30) : '본문'.repeat(90) } },
@@ -112,7 +112,12 @@ test('sparse page uses another passage, history and notes, then saves one senten
     request: async (_endpoint, options) => {
       const payload = JSON.parse(options.body);
       assert.equal(payload.stream, true);
-      evidence = JSON.parse(payload.messages[1].content);
+      const data = JSON.parse(payload.messages[1].content);
+      if (data.candidates) {
+        reviewed = data.candidates;
+        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '1' } }] });
+      }
+      evidence = data;
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '잎이 없다면 어떨까요? 다음 문장.' } }] });
     },
   }, book, { page: 2, language: 'ko' });
@@ -122,6 +127,7 @@ test('sparse page uses another passage, history and notes, then saves one senten
   assert.equal(evidence.comments[0], 'question');
   assert.equal(evidence.previous[0], 'Idea 1');
   assert.equal(saved, book);
+  assert.deepEqual(reviewed, ['잎이 없다면 어떨까요?']);
   assert.deepEqual(result, { id: '2', text: '잎이 없다면 어떨까요?', page: 2 });
 });
 
@@ -140,10 +146,16 @@ test('a grounded fresh observation wins over a missing clue, a near-repeat or an
   const play = { clue: '잎을', line: '잎이 떨어진 뒤엔 어떤 모습일까, 궁금하지?' };
   const attempt = { clue: '다람쥐', line: '다람쥐도 여기서 잠을 자겠네.' };
   assert.match(companionPrompt('ko', evidence.previous), /No questions/);
-  assert.equal(chooseIdea(JSON.stringify({ notice, play, try: attempt }), 'ko', evidence, 1), notice.line);
-  assert.throws(() => chooseIdea(JSON.stringify({ play, try: attempt }), 'ko', evidence, 2));
+  assert.deepEqual(rankIdeas(JSON.stringify({ notice, play, try: attempt }), 'ko', evidence, 1), [notice.line]);
+  assert.throws(() => rankIdeas(JSON.stringify({ play, try: attempt }), 'ko', evidence, 2));
   const quiz = { clue: '겨울', line: '겨울에 나뭇가지가 어떤 색일까?' };
-  assert.equal(chooseIdea(JSON.stringify({ notice, try: quiz }), 'ko', evidence, 2), notice.line);
+  assert.equal(rankIdeas(JSON.stringify({ notice, try: quiz }), 'ko', evidence, 2)[0], notice.line);
+});
+
+test('the reviewer can veto the top line and cannot inject a new answer', () => {
+  const lines = ['서명자가 확인 주체가 돼.', '캡처만 보면 어느 계정 화면인지 헷갈리겠네.'];
+  assert.equal(reviewedIdea(' 2\n', lines), lines[1]);
+  for (const value of ['0', '3', '1. 새 답변', '', '12']) assert.throws(() => reviewedIdea(value, lines));
 });
 
 test('a long generation can send keepalives before the saved bubble arrives', async () => {
