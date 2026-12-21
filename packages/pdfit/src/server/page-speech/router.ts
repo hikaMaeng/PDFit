@@ -6,6 +6,7 @@ import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/in
 import type { OcrService } from '../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
+import { AiModelRequestError } from '../services/aiModelRequest.js';
 import { openEventStream } from '../services/eventStream.js';
 import { createPageSpeechPlanner, PageSpeechFailure } from './script.js';
 import { splitPageSpeechText } from './prompt.js';
@@ -139,7 +140,17 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
         fail(409, 'changed');
         return;
       }
-      console.warn('[page-speech]', failure, error instanceof Error ? error.name : 'Error');
+      if (error instanceof AiModelRequestError && failure === 'extraction_failed') {
+        const { httpStatus, failureKind, code } = error;
+        console.warn('[page-speech] LLM request failed', { httpStatus, failureKind, code });
+        if (httpStatus === 401 || httpStatus === 403) { fail(502, 'llm_access_denied'); return; }
+        if (failureKind === 'transient-transport' || failureKind === 'model-unavailable') {
+          fail(503, 'llm_unavailable');
+          return;
+        }
+      } else {
+        console.warn('[page-speech]', failure, error instanceof Error ? error.name : 'Error');
+      }
       fail(502, failure);
     } finally {
       stream?.close();

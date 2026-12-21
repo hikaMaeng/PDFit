@@ -53,6 +53,8 @@ export enum RSC {
   VIEWER_OCR_SPEECH_LENGTH_ALERT = 'viewer.ocr.speech.length.alert',
   VIEWER_OCR_SPEECH_LLM_ALERT = 'viewer.ocr.speech.llm.alert',
   VIEWER_OCR_SPEECH_TTS_ALERT = 'viewer.ocr.speech.tts.alert',
+  VIEWER_OCR_SPEECH_LLM_ACCESS_ALERT = 'viewer.ocr.speech.llmAccess.alert',
+  VIEWER_OCR_SPEECH_LLM_UNAVAILABLE_ALERT = 'viewer.ocr.speech.llmUnavailable.alert',
   VIEWER_OCR_SPEECH_EXTRACT_ALERT = 'viewer.ocr.speech.extract.alert',
   VIEWER_OCR_SPEECH_FAILED_ALERT = 'viewer.ocr.speech.failed.alert',
   TAG_MANAGE_RECENT_LABEL = 'tag.manage.recent.label',

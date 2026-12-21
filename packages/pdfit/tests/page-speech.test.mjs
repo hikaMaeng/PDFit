@@ -63,6 +63,7 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   let page = { revision, text: original, source: 'vision' };
   let answer = '{"sentences":[2,3]}';
   let modelAvailable = true;
+  let modelStatus = 200;
   const app = express();
   app.use(express.json());
   app.use('/speech', createPageSpeechRouter({
@@ -83,6 +84,7 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
       calls.push({ url, body });
       if (url.endsWith('/chat/completions')) {
         assert.deepEqual(JSON.parse(body.messages[1].content), candidates.map((candidate, index) => [index + 1, candidate]));
+        if (modelStatus !== 200) return new Response('upstream details', { status: modelStatus });
         return Response.json({ choices: [{ message: { content: answer } }] });
       }
       return new Response(new Uint8Array([32, 56]), { headers: { 'content-type': 'audio/mpeg' } });
@@ -137,6 +139,20 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   assert.deepEqual(await (await post('/script', { ...input, revision: changed })).json(), { code: 'extraction_failed' });
   assert.equal(cache.has(changed), false);
   assert.equal(calls.length, 6);
+  for (const [status, code] of [[401, 'llm_access_denied'], [403, 'llm_access_denied'], [503, 'llm_unavailable']]) {
+    modelStatus = status;
+    const body = { ...input, revision: changed };
+    const denied = await post('/script', body);
+    assert.equal(denied.status, status === 503 ? 503 : 502);
+    assert.deepEqual(await denied.json(), { code });
+    const events = [];
+    for await (const data of readServerSentData((await post('', body)).body)) events.push(JSON.parse(data));
+    assert.deepEqual(events, [{ type: 'error', code }]);
+    assert.equal(cache.has(changed), false);
+  }
+  modelStatus = 200;
+  answer = '{"sentences":[2,3]}';
+  assert.deepEqual((await (await post('/script', { ...input, revision: changed })).json()).sentences, sentences);
 });
 
 test('line audio survives restart and insertion; editing, clearing and OCR deletion invalidate only the intended files', async (t) => {

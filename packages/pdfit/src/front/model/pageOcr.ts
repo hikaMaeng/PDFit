@@ -202,11 +202,17 @@ class PageOcrModel {
     if (!this.lookup && this.state.status !== 'pending' && this.state.status !== 'marking-blank') return this.loadPage(false);
   };
 
+  generateSpeechScript = () => {
+    if (pageSpeechModel.state.status === 'failed') this.resetSpeechForScriptEdit();
+    return pageSpeechScriptModel.generate();
+  };
+
   readAloud = (navigate?: (page: number) => void) => {
     const { target, state } = this;
     if (!target || this.changedRevision !== undefined || pageSpeechScriptModel.locked || state.status !== 'ready' || state.deletePrompt || state.deleting ||
       !state.result.revision || !state.result.text.trim()) return;
     const { folder, filename, page, revision } = target;
+    pageSpeechScriptModel.clearError();
     this.navigateSpeech = navigate ?? this.navigateSpeech;
     const run = this.speechRun ?? { target, page, received: false };
     this.speechRun = run;

@@ -63,6 +63,12 @@ class PageSpeechScriptModel {
     if (this.scope) void this.load();
   }
 
+  clearError() {
+    if (!this.error) return;
+    this.error = undefined;
+    this.emit();
+  }
+
   load = () => {
     if (this.value) return;
     return this.run('loading', ({ input, fileRevision }, signal) =>

@@ -64,7 +64,7 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
         {lines.map((sentence, index) => <SpeechLine key={value?.lineIds?.[index] ?? index}
           id={value?.lineIds?.[index]} revision={revision} index={index} sentence={sentence} locked={locked} />)}
       </Box> : lines ? <Typography variant="body2">{t(RSC.VIEWER_OCR_SPEECH_EMPTY_MESSAGE)}</Typography>
-        : !pending && <Button size="small" onClick={() => void script.generate()}>{t(RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATE_BUTTON)}</Button>}
+        : !pending && <Button size="small" onClick={pageOcrModel.generateSpeechScript}>{t(RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATE_BUTTON)}</Button>}
     </>}
   </Box>;
 });

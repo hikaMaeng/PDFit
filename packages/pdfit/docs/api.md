@@ -419,6 +419,10 @@ line keeps its ID and audio when it moves. A new or edited line gets a new ID.
 It clears the script and its cached audio and returns the new revision with `sentences: null`.
 These operations leave OCR text intact and reject stale page or script revisions.
 
+If the LLM returns 401 or 403, the viewer receives `llm_access_denied`. A temporary connection
+failure or unavailable model yields `llm_unavailable`. Both the script request and the audio
+stream use these codes. Failed attempts leave the saved OCR and script unchanged.
+
 The [audio cache](../src/server/page-speech/audioCache.ts#createPageSpeechAudioCache)
 stores complete MP3s by line ID, endpoint, model and voice in `/app/data/speech-audio`
 on Free. The app data mount persists across container recreation. On a cache hit, the
