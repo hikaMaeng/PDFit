@@ -281,8 +281,13 @@ test('line audio survives restart and insertion; editing, clearing and OCR delet
   const play = () => request('/speech', { details: true, progress: true });
   const status = async () => (await request('/speech/script/status')).json();
   const edit = async (script, extra) => (await request('/speech/script', { scriptRevision: script.scriptRevision, ...extra }, 'PUT')).json();
-  assert.match(await (await play()).text(), /"type":"done"/);
-  assert.deepEqual(calls, ['Same.', 'Same.', 'Keep.']);
+  // Parallel cache lookups can reorder synthesis requests. Playback must still follow the script.
+  const firstPlay = [];
+  for await (const data of readServerSentData((await play()).body)) firstPlay.push(JSON.parse(data));
+  assert.equal(firstPlay.at(-1).type, 'done');
+  assert.deepEqual([...calls].sort(), ['Keep.', 'Same.', 'Same.']);
+  const played = firstPlay.filter(event => event.type === 'audio').map(event => Buffer.from(event.data, 'base64'));
+  assert.deepEqual(played, await Promise.all(initial.lineIds.map(id => audio.read(id, profile))));
   const [remove, change, keep] = initial.lineIds;
   assert.notDeepEqual(await audio.read(remove, profile), await audio.read(change, profile));
   restart();
