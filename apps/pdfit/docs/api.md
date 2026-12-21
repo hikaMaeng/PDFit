@@ -11,6 +11,8 @@
 ## Server routes
 
 * `/health` — runtime health
+* `GET /api/book-sharing/outgoing?folder=…&filename=…` lists the signed-in sender’s grants for one book. Each entry in `grants` has a recipient `id`, `email` and `grantId`. The lookup follows the source when the sender moves or renames the book.
+* `DELETE /api/book-sharing/grants/:id` lets the sender revoke one grant. The recipient can end the same grant with `DELETE /api/book-sharing/incoming/:id`. Both use the grant ID and return 204 on success or 404 if the account has no matching grant. Other direct recipients keep access.
 * `/api/folders`, `/api/tags`, `/api/progress`, `/api/viewer-state`, `/api/events` — shared library APIs
 * `POST /api/folders` takes `{ name, parent? }` and returns the new folder with its saved name and zero PDFs. Supply the name of an existing top-level folder as `parent` to create a subfolder. The server trims `name` and substitutes underscores for `? % * : | " < >`. It returns `400` for empty names, dot segments, path separators in `name`, control characters, or a parent below the top level. Once the directory exists, `GET /api/folders` includes it and `/api/events` emits `folders-changed`.
 * A local subfolder's `name` is its relative `Parent/Child` path. URL-encode it as one parameter (`Parent%2FChild`) in folder and book routes. `GET /api/folders` sets `canCreateSubfolder` on eligible top-level folders and counts only PDFs stored directly in each folder. `PATCH /api/folders/:name` takes a leaf `newName` and keeps the folder in place under its parent. [Folder router](../../../packages/pdfit/src/server/routes/folders.ts#createFoldersRouter) · [Index depth](../../../packages/pdfit/src/server/services/watcher.ts#createWatcher)

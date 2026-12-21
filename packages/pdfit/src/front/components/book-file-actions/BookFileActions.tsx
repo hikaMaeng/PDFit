@@ -1,5 +1,6 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
-import { useId, useState, type FormEvent } from 'react';
+import type { BookGrant } from '../../../common/protocol/book-sharing/index.js';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, TextField, Tooltip } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
@@ -100,17 +101,31 @@ export function BookFileButtons(props: BookFileActionsProps) {
 
 export default function BookFileActions(props: BookFileActionsProps) {
   const { book, disabled } = props;
-  const { t, language } = usePdfitI18n();
-  const { ShareDialog } = usePdfitFrontConfig();
-  const [sharing, setSharing] = useState(false);
+  const { t } = usePdfitI18n();
+  const { ShareDialog, loadBookGrants } = usePdfitFrontConfig();
+  const [sharing, setSharing] = useState<BookGrant[] | null>(null);
+  const [grants, setGrants] = useState<BookGrant[] | 'failed' | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const menuId = useId();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const canShare = Boolean(ShareDialog && !book.driveFileId);
+
+  useEffect(() => {
+    if (!anchor || !canShare) return;
+    if (!loadBookGrants) { setGrants([]); return; }
+    const abort = new AbortController();
+    setGrants(null);
+    void loadBookGrants(book.folder, book.filename, abort.signal)
+      .then(rows => { if (!abort.signal.aborted) setGrants(rows); })
+      .catch(() => { if (!abort.signal.aborted) setGrants('failed'); });
+    return () => abort.abort();
+  }, [anchor, canShare, book.folder, book.filename, loadBookGrants, attempt]);
   const [renaming, setRenaming] = useState(false);
 
   return <>
     <Tooltip title={t(FILE_ACTION.MENU)}>
       <span><IconButton aria-label={t(FILE_ACTION.MENU)} aria-haspopup="menu" aria-controls={anchor ? menuId : undefined}
-        aria-expanded={Boolean(anchor)} disabled={disabled} onClick={(event) => setAnchor(event.currentTarget)}>
+        aria-expanded={Boolean(anchor)} disabled={disabled} onClick={(event) => { setGrants(null); setAnchor(event.currentTarget); }}>
         <MoreVertIcon fontSize="small" />
       </IconButton></span>
     </Tooltip>
@@ -119,9 +134,13 @@ export default function BookFileActions(props: BookFileActionsProps) {
         <ListItemIcon><DriveFileRenameOutlineIcon fontSize="small" /></ListItemIcon>
         <ListItemText>{t(FILE_ACTION.RENAME)}</ListItemText>
       </MenuItem>
-      {ShareDialog && !book.driveFileId && <MenuItem onClick={() => { setAnchor(null); setSharing(true); }}>
+      {canShare && <MenuItem disabled={!grants} onClick={() => {
+        if (grants === 'failed') setAttempt(value => value + 1);
+        else if (grants) { setAnchor(null); setSharing(grants); }
+      }}>
         <ListItemIcon><ShareOutlinedIcon fontSize="small" /></ListItemIcon>
-        <ListItemText>{language === 'ko' ? '공유' : 'Share'}</ListItemText>
+        <ListItemText>{!grants ? t('loading') : grants === 'failed' ? t('retry')
+          : t(grants.length ? FILE_ACTION.REVOKE : FILE_ACTION.SHARE)}</ListItemText>
       </MenuItem>}
       {operations.map(({ handler, label, Icon, color }) => {
         const action = props[handler];
@@ -132,7 +151,7 @@ export default function BookFileActions(props: BookFileActionsProps) {
       })}
     </Menu>
     {sharing && ShareDialog && <ShareDialog source={{ kind: 'book', folder: book.folder, filename: book.filename }}
-      onClose={() => setSharing(false)} />}
+      grants={sharing} onClose={() => setSharing(null)} />}
     {renaming && <RenameDialog book={book} onClose={() => setRenaming(false)} />}
   </>;
 }

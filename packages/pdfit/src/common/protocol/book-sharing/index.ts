@@ -1,6 +1,7 @@
 export const BOOK_SHARING_PATH = '/api/book-sharing';
 export const SHARED_INBOX_PATH = '/shared-books';
 export const SHARED_BOOK_VIEWER = SHARED_INBOX_PATH;
+export const SHARE_OUTGOING = '/outgoing';
 export const SHARE_RECIPIENTS = '/recipients';
 export const sharingId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -15,6 +16,7 @@ export type InboxBook = SharedBook & {
 };
 export type SentBookShare = { id: string; name: string; recipient: string };
 export type ShareRecipient = { id: string; email: string };
+export type BookGrant = ShareRecipient & { grantId: string };
 export type ShareRecipients = { accounts: ShareRecipient[] };
 export type ReceivedBooks = { incoming: SharedBook[] };
 export type BookSharingState = { incoming: SharedBook[]; outgoing: SentBookShare[] };
@@ -54,6 +56,16 @@ export function parseShareRecipients(value: unknown): ShareRecipients | null {
     accounts.push({ id: account.id, email: account.email });
   }
   return { accounts };
+}
+
+export function parseBookGrants(value: unknown): BookGrant[] | null {
+  if (!record(value) || !Array.isArray(value.grants)) return null;
+  const grants: BookGrant[] = [];
+  for (const grant of value.grants) {
+    if (!record(grant) || !id(grant.id) || !id(grant.grantId) || !text(grant.email, 254)) return null;
+    grants.push({ id: grant.id, email: grant.email, grantId: grant.grantId });
+  }
+  return grants;
 }
 
 export function parseReceivedBooks(value: unknown): ReceivedBooks | null {

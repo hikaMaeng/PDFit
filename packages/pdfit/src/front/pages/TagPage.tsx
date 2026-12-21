@@ -71,9 +71,11 @@ const bookIdentity = (book: Pick<BookRef, 'folder' | 'filename' | 'driveFileId' 
 const skipFavoritesSubscription = () => () => {};
 const emptyFavoritesSnapshot = () => 0;
 
+type SelectionBook = BookRef & { removeFromSelection?: () => Promise<void> };
+
 interface LibrarySelection {
   title: React.ReactNode;
-  load: () => Promise<BookRef[]>;
+  load: () => Promise<SelectionBook[]>;
   listTestId?: string;
   empty: string;
 }
@@ -93,7 +95,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   useSyncExternalStore(libraryViewPreference.subscribe, libraryViewPreference.getVersion);
   const libraryView = libraryViewPreference.view;
   const [refreshing, setRefreshing] = useState(false);
-  const [books, setBooks] = useState<BookRef[]>([]);
+  const [books, setBooks] = useState<SelectionBook[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tagColor, setTagColor] = useState('#22c55e');
@@ -111,7 +113,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   const [allFolders, setAllFolders] = useState<FolderInfo[]>([]);
   const [moveTarget, setMoveTarget] = useState('');
   const [moving, setMoving] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState<{ folder: string; filename: string; driveFileId?: string } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<SelectionBook | null>(null);
 
   // ─── 태그 다이얼로그 ──────────────────────────────────────
   const [tagDialog, setTagDialog] = useState<TagDialogState | null>(null);
@@ -275,15 +277,16 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   }, [tagName, untagged]);
 
   // ─── 삭제 ─────────────────────────────────────────────────
-  const handleDelete = useCallback((folder: string, filename: string, driveFileId?: string) => {
-    setConfirmDelete({ folder, filename, driveFileId });
-  }, []);
-
   const confirmDeleteBook = async () => {
     if (!confirmDelete) return;
     const target = confirmDelete;
     setConfirmDelete(null);
     try {
+      if (target.removeFromSelection) {
+        await target.removeFromSelection();
+        window.dispatchEvent(new Event('folders-changed'));
+        return;
+      }
       await foldersApi.deleteFile(target.folder, target.filename, target.driveFileId);
       const targetIdentity = bookIdentity(target);
       setBooks((previous) => previous.filter((book) => bookIdentity(book) !== targetIdentity));
@@ -519,7 +522,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           size={book.size} modifiedAt={book.modified_at} clipCount={book.clipCount} clipCountRevision={book.clipCountRevision}
           serverCover={serverThumbnails} tags={bookTags[identity] ?? []} tagColors={tagColors} tagIcons={tagIcons}
           onMove={(folder, filename) => void moveRow(folder, filename, book.driveFileId)}
-          onDelete={(folder, filename) => setConfirmDelete({ folder, filename, driveFileId: book.driveFileId })}
+          onDelete={() => setConfirmDelete(book)}
           onAutoTag={canUseAiAutoTag ? () => void autoTagRow(book) : undefined}
           autoTagging={autoTagging}
           autoTagPhase={autoTagPhase(identity)}
@@ -615,7 +618,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
 
       <Dialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('deleteConfirmation')}</DialogTitle>
-        <DialogContent><Typography translate="no">{t('deletePdfQuestion', { name: confirmDelete?.filename ?? '' })}</Typography></DialogContent>
+        <DialogContent><Typography translate="no">{t(confirmDelete?.removeFromSelection ? RSC.REMOVE_INCOMING : 'deletePdfQuestion', { name: confirmDelete?.filename ?? '' })}</Typography></DialogContent>
         <DialogActions>
           <Button color="error" onClick={() => setConfirmDelete(null)}>{t('cancel')}</Button>
           <Button color="error" variant="contained" sx={{ bgcolor: "error.dark", "&:hover": { bgcolor: "error.main" } }} onClick={() => void confirmDeleteBook()}>{t('delete')}</Button>

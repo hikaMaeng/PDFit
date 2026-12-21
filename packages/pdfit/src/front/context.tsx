@@ -3,7 +3,7 @@ import type { ComponentType, ReactNode } from 'react';
 import type { SxProps, Theme, ThemeOptions } from '@mui/material/styles';
 import type { PdfitLanguage, PdfitLanguagePreferenceModel } from './model/languagePreference.js';
 import type { PdfitMetadataCacheOptions } from './cache/metadataCache.js';
-import type { ShareSource } from '../common/protocol/book-sharing/index.js';
+import type { BookGrant, ShareSource } from '../common/protocol/book-sharing/index.js';
 
 export interface PdfitSidebarItem {
   label: string;
@@ -34,7 +34,8 @@ export interface PdfitFrontExtension {
   /** The library exposes a recent registrations collection. */
   recentBooks?: boolean;
   beforeFolders?: (closeSidebar: () => void, folderSx: SxProps<Theme>) => ReactNode;
-  ShareDialog?: ComponentType<{ source: ShareSource; onClose: () => void }>;
+  loadBookGrants?: (folder: string, filename: string, signal: AbortSignal) => Promise<BookGrant[]>;
+  ShareDialog?: ComponentType<{ source: ShareSource; grants?: BookGrant[]; onClose: () => void }>;
   /** Whether the current account can use the server-managed AI book research feature. */
   bookResearchAccess?: () => boolean;
   themeOptions?: ThemeOptions;
@@ -65,6 +66,7 @@ export interface PdfitFrontRuntimeConfig {
   contentSearch?: PdfitFrontExtension['contentSearch'];
   recentBooks?: PdfitFrontExtension['recentBooks'];
   beforeFolders?: PdfitFrontExtension['beforeFolders'];
+  loadBookGrants?: PdfitFrontExtension['loadBookGrants'];
   ShareDialog?: PdfitFrontExtension['ShareDialog'];
   bookBotEnabled?: boolean;
   pageTranslationEnabled?: boolean;

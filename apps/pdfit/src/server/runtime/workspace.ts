@@ -184,6 +184,12 @@ export async function createAccountWorkspace(
     const copies = createInboxCopies(scope, assembly, metadataStore, sharing.store, sharing.root);
     router.use((_req, _res, next) => { void copies.check().then(() => next(), next); });
     const file = '/api/folders/:folder/files/:filename';
+    router.delete(file, (req, res, next) => {
+      void copies.dismissFile(req.params.folder, req.params.filename).then(handled => {
+        if (handled) res.json({ ok: true });
+        else next();
+      }, next);
+    });
     router.get([file, file + '/page-edit'], (req, _res, next) => {
       // Resolve old copy timestamps before the viewer obtains its revision. The normal
       // reader still enforces that revision and handles missing or offline files.

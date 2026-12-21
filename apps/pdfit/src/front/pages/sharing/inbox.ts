@@ -14,6 +14,12 @@ function publish(next: InboxState) {
   for (const subscriber of subscribers) subscriber();
 }
 
+export function invalidateInbox() {
+  request?.abort();
+  request = undefined;
+  refreshInbox();
+}
+
 export function refreshInbox() {
   if (request) return;
   const controller = request = new AbortController();

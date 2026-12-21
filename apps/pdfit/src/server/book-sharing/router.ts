@@ -1,6 +1,6 @@
 import { Router, type Request, type Response, type RequestHandler } from 'express';
 import {
-  parseShareBooks, parseSharedBookProgress, sharingId, SHARE_RECIPIENTS, type ReceivedBooks, type ShareRecipients,
+  parseShareBooks, parseSharedBookProgress, sharingId, SHARE_OUTGOING, SHARE_RECIPIENTS, type ReceivedBooks, type ShareRecipients,
   type ShareBooksResponse, type SharedBook, type SharedBookProgress,
 } from '@pdfit/pdfit/common/protocol/book-sharing';
 import { matchesReadTag, type createPdfitCommonRouterAssembly } from '@pdfit/pdfit/server';
@@ -35,6 +35,12 @@ export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store
   router.get('/', route(async (_req, res) => {
     const { incoming } = await store.list(accountId, pool);
     res.json({ incoming } satisfies ReceivedBooks);
+  }));
+  router.get(SHARE_OUTGOING, route(async (req, res) => {
+    const { folder, filename } = req.query;
+    if (typeof folder !== 'string' || !folder || folder.length > 512 || typeof filename !== 'string'
+        || filename.length > 255 || !/\.pdf$/i.test(filename)) throw new BookSharingError(400, 'INVALID_SHARE');
+    res.set('Cache-Control', 'no-store').json({ grants: await store.outgoing(accountId, pool, folder, filename) });
   }));
   router.get(SHARE_RECIPIENTS, route(async (_req, res) => {
     res.json({ accounts: await store.recipients(accountId) } satisfies ShareRecipients);
@@ -82,6 +88,11 @@ export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store
   router.param('id', (_req, res, next, value: string) => { sharingId.test(value) ? next() : res.sendStatus(404); });
   router.delete('/grants/:id', route(async (req, res) => {
     res.sendStatus(await store.revoke(accountId, req.params.id, root) ? 204 : 404);
+  }));
+
+  router.delete('/incoming/:id', route(async (req, res) => {
+    // The grant survives moves. Never remove a file by a stale path from the browser.
+    res.sendStatus(await copies.dismiss(req.params.id) ? 204 : 404);
   }));
 
   async function authorized(bookId: string, version: unknown = undefined) {

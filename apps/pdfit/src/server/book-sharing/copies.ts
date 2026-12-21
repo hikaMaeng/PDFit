@@ -238,7 +238,23 @@ export function createInboxCopies(
     return rows;
   }
 
-  return { check, list, prepareRead };
+  async function dismiss(grantId: string) {
+    const removed = await store.revoke(accountId, grantId, root, 'recipient');
+    await check();
+    return removed;
+  }
+
+  // The same received copy can also be deleted from a folder, tag or search result.
+  async function dismissFile(folder: string, filename: string) {
+    const { rows: [copy] } = await pool.query<{ grant_id: string }>(
+      'SELECT grant_id FROM book_sharing_copies WHERE (folder, filename) = ($1, $2)', [folder, filename],
+    );
+    if (!copy) return false;
+    await dismiss(copy.grant_id);
+    return true;
+  }
+
+  return { check, list, prepareRead, dismiss, dismissFile };
 }
 
 export type InboxCopies = ReturnType<typeof createInboxCopies>;

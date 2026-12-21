@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Pool, PoolClient } from 'pg';
-import type { BookSharingState, SentBookShare, SharedBook, ShareSource, ShareRecipient } from '@pdfit/pdfit/common/protocol/book-sharing';
+import type { BookGrant, BookSharingState, SentBookShare, SharedBook, ShareSource, ShareRecipient } from '@pdfit/pdfit/common/protocol/book-sharing';
 import { USER_TABLE } from '../auth/config.js';
 import { BookSharingError, removeStagedPdf, sharedPdfPath } from './files.js';
 import type { ResolveShareSource, ShareSourceReference } from './sources.js';
@@ -129,6 +129,19 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
       return rows;
     },
 
+    async outgoing(sender: string, pool: Pool, folder: string, filename: string): Promise<BookGrant[]> {
+      const { rows: [source] } = await pool.query<{ id: string }>(`
+        SELECT id FROM book_sharing_sources WHERE (folder, filename) = ($1, $2)
+      `, [folder, filename]);
+      if (!source) return [];
+      const { rows } = await control.query<BookGrant>(`
+        SELECT g.id AS "grantId", g.recipient AS id, u.email
+        FROM pdfit_book_grants g JOIN ${USER_TABLE} u ON u.id = g.recipient
+        WHERE g.sender = $1 AND g.source_id = $2 ORDER BY lower(u.email), g.id
+      `, [sender, source.id]);
+      return rows;
+    },
+
     async send(sender: string, recipient: string, materials: ShareMaterial[], publish: (file: ShareMaterial) => Promise<void>) {
       const count = await transaction(control, async client => {
         if (!await recipientExists(recipient, client)) throw new BookSharingError(404, 'RECIPIENT_UNAVAILABLE');
@@ -199,9 +212,11 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
       return { incoming, outgoing: sent.rows };
     },
 
-    async revoke(accountId: string, grantId: string, root: string) {
+    async revoke(accountId: string, grantId: string, root: string, role: 'sender' | 'recipient' = 'sender') {
       const { rows: [grant] } = await control.query<{ book_id: string }>(
-        'DELETE FROM pdfit_book_grants WHERE sender = $1 AND id = $2 RETURNING COALESCE(live_book_id, book_id) AS book_id', [accountId, grantId],
+        `DELETE FROM pdfit_book_grants
+         WHERE id = $2 AND CASE WHEN $3 = 'recipient' THEN recipient = $1 ELSE sender = $1 END
+         RETURNING COALESCE(live_book_id, book_id) AS book_id`, [accountId, grantId, role],
       );
       if (!grant) return false;
       invalidate();

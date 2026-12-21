@@ -3,7 +3,8 @@ import type { FreeSession } from './auth/api';
 import { settingsNavItem } from './nav/settingsNavItem';
 import { settingsRoute } from './routes/settingsRoute';
 import ShareRecipientDialog from './pages/sharing/ShareRecipientDialog';
-import { SHARED_INBOX_PATH } from '@pdfit/pdfit/common/protocol/book-sharing';
+import { readShare } from './pages/sharing/api';
+import { SHARED_INBOX_PATH, SHARE_OUTGOING, parseBookGrants } from '@pdfit/pdfit/common/protocol/book-sharing';
 import SharedInboxPage from './pages/sharing/SharedInboxPage';
 import SharedInboxSidebar from './pages/sharing/SharedInboxSidebar';
 import { DriveBookCollection, DriveLibrary, DriveMountedFolder, DriveSidebarSections } from './pages/drive/DriveLibrary';
@@ -21,6 +22,8 @@ export function createAuthenticatedService(session: FreeSession) {
       <DriveSidebarSections onNavigate={onNavigate} folderSx={folderSx} subfolderSx={subfolderSx} />
     ),
     extraSidebarItems: [settingsNavItem],
+    loadBookGrants: (folder, filename, signal) =>
+      readShare(SHARE_OUTGOING + '?' + new URLSearchParams({ folder, filename }), parseBookGrants, signal),
     ShareDialog: ShareRecipientDialog,
     beforeFolders: (onNavigate, rowSx) => <SharedInboxSidebar onNavigate={onNavigate} rowSx={rowSx} />,
     // Covers are rendered by the server's hourly thumbnail task, not in the browser.

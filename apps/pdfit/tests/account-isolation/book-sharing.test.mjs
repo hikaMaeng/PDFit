@@ -292,11 +292,38 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
       ...await fingerprintPdf(sourceFs, movedSource, signal, shared), name: 'again.pdf', sourceId: replacementId,
     }], publish);
     await shareAgain();
-    const [dismissed] = await copies.list();
-    await thirdStore.purgeFile(dismissed.folder, dismissed.name);
+    const [receivedCopy] = await copies.list();
+    const outgoing = () => liveStore.outgoing(sender, a, 'moved-folder', 'renamed.pdf');
+    assert.deepEqual(await outgoing(), [{ id: other, email: 'third@example.test', grantId: receivedCopy.id }]);
+    assert.deepEqual(await liveStore.outgoing(sender, a, 'nested', 'renamed.pdf'), []);
+    await liveStore.send(sender, recipient, [{
+      ...await fingerprintPdf(sourceFs, movedSource, signal, shared), name: 'again.pdf', sourceId: replacementId,
+    }], publish);
+    const remaining = (await outgoing()).find(row => row.id === recipient);
+    assert.ok(remaining);
+    assert.equal((await outgoing()).length, 2);
+    assert.equal(await liveStore.revoke(recipient, receivedCopy.id, shared, 'recipient'), false);
+    assert.equal(await liveStore.revoke(sender, receivedCopy.id, shared, 'recipient'), false);
+    assert.equal(await liveStore.revoke(other, receivedCopy.id, shared), false);
+    assert.equal(await copies.dismissFile('공유함', 'original.pdf'), false);
+    assert.ok(await copies.dismiss(receivedCopy.id));
     assert.deepEqual(await copies.list(), []);
+    assert.equal(await liveStore.find(other, receivedCopy.id), undefined);
+    assert.deepEqual(await outgoing(), [remaining]);
+    assert.ok(await liveStore.find(recipient, remaining.grantId));
+    assert.deepEqual(await readFile(movedSource), input);
+    assert.deepEqual(await readFile(sharedPdfPath(shared, first.digest)), input);
+    assert.ok(await liveStore.revoke(sender, remaining.grantId, shared));
+    assert.deepEqual(await outgoing(), []);
+    await shareAgain();
+    const [dismissed] = await copies.list();
+    assert.notEqual(dismissed.id, receivedCopy.id);
+    assert.equal(await liveStore.revoke(other, receivedCopy.id, shared, 'recipient'), false);
     assert.ok(await liveStore.find(other, dismissed.id));
-    assert.ok(await liveStore.revoke(sender, dismissed.id, shared));
+    assert.equal(await copies.dismissFile(dismissed.folder, dismissed.name), true);
+    assert.deepEqual(await copies.list(), []);
+    assert.equal(await liveStore.find(other, dismissed.id), undefined);
+    assert.deepEqual(await outgoing(), []);
     await shareAgain();
     const [owned] = await copies.list();
     await thirdStore.addTag(owned.folder, owned.name, 'retained');
@@ -307,6 +334,7 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     const promote = createSharedBookUpload({ accountId: other, pool: c }, disk, thirdStore, liveStore);
     assert.equal(await promote(stage, { ...local, folder: 'Books' }, () => assert.fail('duplicate')), null);
     assert.deepEqual(await copies.list(), []);
+    assert.equal(await copies.dismissFile(owned.folder, owned.name), false);
     assert.ok(await liveStore.revoke(sender, owned.id, shared));
     await copies.check();
     assert.deepEqual(await thirdStore.listBookTags(owned.folder, owned.name), ['retained']);

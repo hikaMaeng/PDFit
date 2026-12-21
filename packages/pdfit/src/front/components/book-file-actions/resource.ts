@@ -1,4 +1,6 @@
 export const FILE_ACTION = {
+  SHARE: 'book.share.send.button',
+  REVOKE: 'book.share.revoke.button',
   MENU: 'bookFileActions',
   RENAME: 'bookFileRename',
   NAME: 'bookFileName',

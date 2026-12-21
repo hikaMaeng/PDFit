@@ -3,13 +3,14 @@ import { Alert, Button, CircularProgress, Stack, Typography } from '@mui/materia
 import { Link, useParams } from 'react-router-dom';
 import { LibrarySelectionPage, LibraryFolderTitle, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { SHARED_INBOX_PATH, parseInbox } from '@pdfit/pdfit/common/protocol/book-sharing';
-import { refreshInbox, useSharedInbox } from './inbox';
-import { readShare } from './api';
+import { invalidateInbox, refreshInbox, useSharedInbox } from './inbox';
+import { changeShare, readShare } from './api';
+import { SHARING } from './resource';
 import { senderPath } from './paths';
 
 export default function SharedInboxPage() {
   const { senderId } = useParams<{ senderId?: string }>();
-  const { language } = usePdfitI18n();
+  const { language, t } = usePdfitI18n();
   const { senders, loading, failed } = useSharedInbox();
   const korean = language === 'ko';
   const label = korean ? '공유함' : 'Shared inbox';
@@ -17,8 +18,15 @@ export default function SharedInboxPage() {
   const group = senders.find(({ id }) => id === senderId);
   const load = useCallback(async () => {
     const { incoming } = await readShare('/library', parseInbox);
-    return incoming.filter(book => book.from === senderId).map(book => ({ ...book, filename: book.name }));
-  }, [senderId]);
+    return incoming.filter(book => book.from === senderId).map(book => ({
+      ...book, filename: book.name,
+      removeFromSelection: async () => {
+        try { await changeShare('/incoming/' + book.id, 'DELETE'); }
+        catch { throw new Error(t(SHARING.FAILED)); }
+        finally { invalidateInbox(); }
+      },
+    }));
+  }, [senderId, t]);
 
   if (group) return <LibrarySelectionPage key={group.id} selection={{
     title: <LibraryFolderTitle name={group.email} parent={{ name: label, href: SHARED_INBOX_PATH }} />,
