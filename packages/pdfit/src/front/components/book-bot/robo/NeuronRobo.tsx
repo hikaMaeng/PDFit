@@ -1,0 +1,130 @@
+import { Box, IconButton } from '@mui/material';
+import ChevronLeft from '@mui/icons-material/ChevronLeft';
+import ChevronRight from '@mui/icons-material/ChevronRight';
+import Remove from '@mui/icons-material/Remove';
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { usePdfitI18n } from '../../../i18n/usePdfitI18n.js';
+import type { BookBotModel } from '../model.js';
+import { getRobo } from './model.js';
+import { Neuron } from './Neuron.js';
+import { ROBO } from './resource.js';
+
+type Point = { x: number; y: number };
+const clamp = (value: number, max: number) => Math.max(8, Math.min(value, max - 8));
+const tool = { p: 0, width: 26, height: 26, color: 'inherit', '&:hover': { bgcolor: '#67baff33' },
+  '&:disabled': { color: 'inherit', opacity: .27 }, '&:focus-visible': { outline: '2px solid #3698fc' } };
+
+export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBotModel; page: number }) {
+  const { t, language } = usePdfitI18n();
+  const model = getRobo(bot);
+  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  const message = model.current;
+  const [small, minimize] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const bubble = useRef<HTMLDivElement>(null);
+  const position = useRef<Point>();
+  const grip = useRef<Point>();
+  useLayoutEffect(() => { model.follow(page, language); }, [model, page, language]);
+  useEffect(() => {
+    const sync = () => model.setVisible(!small && !document.hidden);
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => { document.removeEventListener('visibilitychange', sync); model.setVisible(false); };
+  }, [model, small]);
+
+  function place(at?: Point) {
+    const el = root.current;
+    if (!el) return;
+    const { innerWidth: w, innerHeight: h } = window;
+    const { offsetWidth: width, offsetHeight: height } = el;
+    const x = clamp(at?.x ?? w - width - 32, w - width);
+    const y = clamp(at?.y ?? h - height - 19, h - height);
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    const card = bubble.current;
+    if (!card) return;
+    const above = y >= h - y - height;
+    const center = x + width / 2;
+    const left = clamp(center - card.offsetWidth / 2, w - card.offsetWidth);
+    card.style.left = left - x + 'px';
+    card.style.bottom = above ? 'calc(100% + 13px)' : 'auto';
+    card.style.top = above ? 'auto' : 'calc(100% + 13px)';
+    card.style.setProperty('--tip', (center - left - 6) + 'px');
+    card.dataset.side = above ? 'above' : 'below';
+  }
+  useLayoutEffect(() => {
+    if (small || !root.current) return;
+    const layout = () => place(position.current);
+    layout();
+    const observer = new ResizeObserver(layout);
+    observer.observe(root.current);
+    if (bubble.current) observer.observe(bubble.current);
+    window.addEventListener('resize', layout);
+    return () => { observer.disconnect(); window.removeEventListener('resize', layout); };
+  }, [small, message]);
+
+  if (small) return <IconButton aria-label={t(ROBO.restore)} title={t(ROBO.restore)} onClick={() => minimize(false)}
+    sx={{ position: 'fixed', zIndex: 20, right: 26, bottom: 12, width: 34, height: 34, p: '2px',
+      filter: 'drop-shadow(0 2px 3px #0c233d55)', '&:hover': { transform: 'scale(1.12)' } }}>
+    <Neuron small />
+  </IconButton>;
+
+  return <Box ref={root} data-testid="neuron-robo" sx={{ position: 'fixed', zIndex: 20,
+    width: 'clamp(72px, 11vmin, 108px)', aspectRatio: '13 / 16', userSelect: 'none' }}>
+    <Box component="button" type="button" aria-label={t(ROBO.move)} title={t(ROBO.move)}
+      sx={{ display: 'block', width: '100%', height: '100%', border: 0, p: 0, background: 'none',
+        cursor: 'grab', '&:active': { cursor: 'grabbing' }, touchAction: 'none', filter: 'drop-shadow(0 3px 3px #061b3329)' }}
+      onPointerDown={e => {
+        if (e.button !== 0 || !e.isPrimary) return;
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        grip.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={e => {
+        if (!grip.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        position.current = { x: e.clientX - grip.current.x, y: e.clientY - grip.current.y };
+        place(position.current);
+      }}
+      onLostPointerCapture={() => { grip.current = undefined; }}
+      onKeyDown={e => {
+        const delta: Record<string, number[]> = { ArrowRight: [16,0], ArrowLeft: [-16,0], ArrowDown: [0,16], ArrowUp: [0,-16] };
+        if (!delta[e.key]) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        position.current = { x: rect.x + delta[e.key][0], y: rect.y + delta[e.key][1] };
+        place(position.current);
+      }}>
+      <Neuron speaking={message?.id} />
+    </Box>
+    <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => minimize(true)}
+      sx={{ ...tool, position: 'absolute', top: 0, right: -4, bgcolor: 'background.paper', color: 'text.secondary',
+        boxShadow: '0 1px 5px #08295240', '&:hover': { bgcolor: 'background.default' }, width: 22, height: 22 }}>
+      <Remove sx={{ fontSize: 16 }}/>
+    </IconButton>
+    {message && <Box ref={bubble} data-testid="robo-bubble" sx={theme => ({
+      position: 'absolute', width: 'min(264px, calc(100vw - 16px))', boxSizing: 'border-box',
+      borderRadius: '18px', bgcolor: 'background.paper', color: 'text.primary', px: '15px', pt: '12px', pb: '6px',
+      filter: 'drop-shadow(0 4px 14px #061d3933)', border: '1px solid', borderColor: 'divider',
+      '&:after': { content: '""', position: 'absolute', left: 'var(--tip)', width: 12, height: 12,
+        background: theme.palette.background.paper, transform: 'rotate(45deg)', borderColor: 'inherit' },
+      '&[data-side=above]:after': { bottom: -7, borderRight: 'inherit', borderBottom: 'inherit' },
+      '&[data-side=below]:after': { top: -7, borderLeft: 'inherit', borderTop: 'inherit' },
+    })}>
+      <Box key={message.id} dir="auto" aria-live="polite" sx={{ fontSize: '14px', lineHeight: 1.55, fontWeight: 500,
+        overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text', maxHeight: 'max(24px, min(200px, 50dvh - 145px))', overflowY: 'auto' }}>
+        {message.text}
+      </Box>
+      <Box dir="ltr" sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary', mt: .5, mr: '-5px', gap: .25 }}>
+        <Box component="span" sx={{ fontSize: 11, flex: 1 }}>{t(ROBO.page, { page: message.page })}</Box>
+        <IconButton sx={tool} aria-label={t(ROBO.previous)} disabled={!model.previous} onClick={() => void model.move(-1)}>
+          <ChevronLeft fontSize="small"/>
+        </IconButton>
+        <IconButton sx={tool} aria-label={t(ROBO.next)} disabled={!model.next} onClick={() => void model.move(1)}>
+          <ChevronRight fontSize="small"/>
+        </IconButton>
+      </Box>
+    </Box>}
+  </Box>;
+});

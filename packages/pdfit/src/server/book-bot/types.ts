@@ -1,4 +1,5 @@
 import type { AiModelQueue } from '../services/aiModelQueue.js';
+import type { RoboMessage } from '../../common/protocol/book-bot/robo.js';
 import type { BookBotBook, BookBotContext, BookBotSession, BookBotSessionSummary, BookBotTurn } from '../../common/protocol/book-bot/index.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import type { SemanticSearchResult } from '../../common/protocol/embedding-search/index.js';
@@ -28,6 +29,11 @@ export type BookBotStoredSession = Omit<BookBotSession, 'turns'> & {
 };
 
 export interface BookBotStore {
+  robo?: {
+    latest(book: BookBotBook, limit: number, before?: string): Promise<RoboMessage[]>;
+    save(book: BookBotBook, page: number, text: string): Promise<RoboMessage>;
+    excerpts(book: BookBotBook, page: number, anchor: number): Promise<BookBotPage[]>;
+  };
   scanJobs?: {
     enqueue(session: string, turn: string, page: number, revision: string, question: string, language?: string): Promise<BookBotScanJob>;
     pending(): Promise<BookBotScanJob[]>;

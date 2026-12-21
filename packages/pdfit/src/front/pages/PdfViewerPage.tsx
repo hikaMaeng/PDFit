@@ -44,6 +44,7 @@ import { FloatingBookComments } from '../components/book-comments/BookCommentsDi
 import { viewerBookCommentsModel } from '../components/book-comments/model.js';
 import { bookCommentCountModel } from '../components/book-comments/countModel.js';
 import { BookBotButton, BookBotPanel } from '../components/book-bot/BookBot.js';
+import { NeuronRobo } from '../components/book-bot/robo/NeuronRobo.js';
 import { notifyBookContentChange, subscribeBookContentChanges } from '../model/bookContentEvents.js';
 import { parseCommentBook } from '../../common/protocol/book-comments/index.js';
 import { getBookBotModel } from '../components/book-bot/model.js';
@@ -547,6 +548,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     : undefined, [fileName, folderName, localOcr, revision, studyComicEnabled]);
   const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number, currentPage: number) => <>
     {commentsLayer}
+    {bot && pageCount > 0 && currentPage > 0 && <NeuronRobo bot={bot.model} page={currentPage} />}
     {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} currentPage={currentPage} onPage={onPage} />}
     {localOcr && <PageOcrDialog folder={folderName} filename={fileName} viewerPage={currentPage} onPage={onPage} />}
     {localOcr && pageTranslationEnabled && <PageTranslationDialog folder={folderName} filename={fileName} pageCount={pageCount} revision={revision} onPage={onPage} />}

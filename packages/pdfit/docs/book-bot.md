@@ -4,6 +4,16 @@ The [capability audit](book-bot-capabilities.md) maps viewer actions to model in
 
 Free enables Bot from [the viewer entry](../../../apps/pdfit/src/front/viewer-main.tsx) and mounts its router with the [Settings model resolver](../../../apps/pdfit/src/server/index.ts#resolveChatModel). [The floating view](../src/front/components/book-bot/BookBot.tsx#BookBotPanel) and [book-scoped model](../src/front/components/book-bot/model.ts#getBookBotModel) can be composed into another reading surface. The current PostgreSQL adapter uses the local library's book identity.
 
+## Neuron Robo
+
+In a Free library PDF, drag the blue robot by its body or focus it and press the arrow keys. The minus button folds it into a small face in the lower right. Click the face to return to the previous position. The eyes follow the pointer. The robot talks when a message appears and cycles through ten gestures between messages. Reduced motion keeps only the gaze.
+
+While the robot and tab are visible, each completed request starts another for the page then on screen. Turning a page leaves the pending request alone. Hiding the robot or tab pauses new requests and the display clock. In-flight work can still finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
+
+Each bubble shows the PDF page where the request began. Automatic changes follow generation order and wait for 60 seconds of visible time. The arrows revisit messages already shown. Only a successful move restarts the minute. Reopening the book starts at the latest saved idea. The viewer fetches older entries in batches of 64. On failure the last bubble stays visible and the viewer retries after five minutes.
+
+The [companion route](../src/server/book-bot/robo/router.ts) shares Bot's workspace and model queue at background priority. Its history lives in `book_robo_messages`, separate from chats. The [reader model](../src/front/components/book-bot/robo/model.ts) owns the display queue for the open book.
+
 ## Dismissing errors
 
 Select × at the right edge of a message to dismiss it. The Bot panel stays open and keeps your draft and attachments. If the conversation failed to load, **Retry** stays available.

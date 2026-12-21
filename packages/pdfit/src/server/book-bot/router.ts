@@ -5,6 +5,7 @@ import {
   type BookBotBook, type BookBotProgress, type BookBotSession, type BookBotStreamEvent, type BookBotTurn, type BookBotSessionPayload, type BookBotSessionsPayload,
 } from '../../common/protocol/book-bot/index.js';
 import { IdeaSourceError } from './ideas.js';
+import { registerRobo } from './robo/router.js';
 import { answerBookQuestion, initialBookBotUsage } from './answer.js';
 import { createBotScanQueue, sessionKey } from './scanQueue.js';
 import { openEventStream } from '../services/eventStream.js';
@@ -86,6 +87,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
     }
     next();
   });
+  registerRobo(router, options);
   router.get('/updates', async (req, res, next) => {
     const book = parseBookBotBook(req.query);
     const id = req.query.id;

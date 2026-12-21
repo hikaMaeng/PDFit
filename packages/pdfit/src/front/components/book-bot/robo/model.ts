@@ -1,0 +1,141 @@
+import { Emitter } from '../../../model/page-translation/Emitter.js';
+import {
+  ROBO_MESSAGES, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
+} from '../../../../common/protocol/book-bot/robo.js';
+import type { BookBotModel } from '../model.js';
+
+const DISPLAY = 60_000;
+const RETRY = 300_000;
+
+export class RoboModel extends Emitter {
+  private messages: RoboMessage[] = [];
+  private cursor = -1;
+  private shown = -1;
+  private more = false;
+  private loadingOlder = false;
+  private loaded = false;
+  private busy = false;
+  private visible = false;
+  private input?: RoboInput;
+  private retryAt = 0;
+  private remaining = DISPLAY;
+  private since = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private retry?: ReturnType<typeof setTimeout>;
+
+  constructor(private url: string, private request = fetch) { super(); }
+
+  get current() { return this.messages[this.cursor]; }
+  get previous() { return this.cursor > 0 || (this.more && !this.loadingOlder); }
+  get next() { return this.cursor < this.shown; }
+
+  follow(page: number, language: string) {
+    this.input = { page, language };
+    void this.generate();
+  }
+
+  setVisible(visible: boolean) {
+    if (visible === this.visible) return;
+    this.visible = visible;
+    if (!visible) {
+      clearTimeout(this.timer);
+      clearTimeout(this.retry);
+      if (this.current) this.remaining = Math.max(0, this.remaining - (performance.now() - this.since));
+      return;
+    }
+    this.since = performance.now();
+    this.schedule();
+    void this.generate();
+  }
+
+  private schedule() {
+    clearTimeout(this.timer);
+    if (!this.visible || this.cursor + 1 >= this.messages.length) return;
+    const wait = this.remaining - (performance.now() - this.since);
+    this.timer = setTimeout(() => {
+      if (!this.visible) return;
+      if (performance.now() - this.since < this.remaining) { this.schedule(); return; }
+      this.show(this.cursor + 1);
+    }, Math.max(0, wait));
+  }
+
+  private show(index: number) {
+    this.cursor = index;
+    this.shown = Math.max(this.shown, index);
+    this.remaining = DISPLAY;
+    this.since = performance.now();
+    this.schedule();
+    this.emit();
+  }
+
+  async move(direction: -1 | 1) {
+    if (direction === 1 ? !this.next : !this.previous) return;
+    if (direction === -1 && this.cursor === 0) {
+      this.loadingOlder = true;
+      this.emit();
+      const start = this.current;
+      try {
+        const history = await this.history(start.id);
+        this.more = history.more;
+        this.messages.unshift(...history.messages);
+        this.shown += history.messages.length;
+        this.cursor += history.messages.length;
+        if (this.current !== start || !history.messages.length) return;
+      } catch { return; }
+      finally { this.loadingOlder = false; this.emit(); }
+    }
+    this.show(this.cursor + direction);
+  }
+
+  private async history(before?: string) {
+    const response = await this.request(this.url + (before ? '&before=' + before : ''), { signal: AbortSignal.timeout(15_000) });
+    const data = response.ok && parseRoboHistory(await response.json());
+    if (!data) throw new Error('Missing reading history');
+    return data;
+  }
+
+  private async generate() {
+    if (this.busy || !this.visible || !this.input) return;
+    clearTimeout(this.retry);
+    const wait = this.retryAt - performance.now();
+    if (wait > 0) {
+      this.retry = setTimeout(() => void this.generate(), wait);
+      return;
+    }
+    this.busy = true;
+    try {
+      if (!this.loaded) {
+        const history = await this.history();
+        this.loaded = true;
+        this.messages = history.messages;
+        this.more = history.more;
+        if (this.messages.length) this.show(this.messages.length - 1);
+        if (!this.visible) return;
+      }
+      // Snapshot only at dispatch. Turning a page never cancels an in-flight request.
+      const response = await this.request(this.url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.input),
+      });
+      const message = response.ok && parseRoboMessage(await response.json());
+      if (!message) throw new Error('No idea available');
+      this.messages.push(message);
+      if (!this.current) this.show(0);
+      else if (this.cursor === this.messages.length - 2) this.schedule();
+    } catch {
+      this.retryAt = performance.now() + RETRY;
+    } finally {
+      this.busy = false;
+      void this.generate();
+    }
+  }
+}
+
+const companions = new WeakMap<BookBotModel, RoboModel>();
+export function getRobo(bot: BookBotModel) {
+  let model = companions.get(bot);
+  if (!model) {
+    model = new RoboModel(bot.url(ROBO_MESSAGES));
+    companions.set(bot, model);
+  }
+  return model;
+}
