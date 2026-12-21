@@ -3,7 +3,7 @@ import type { BookBotBook } from '../../../common/protocol/book-bot/index.js';
 import type { RoboInput } from '../../../common/protocol/book-bot/robo.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../../services/aiModelRequest.js';
 import { rankIdeas, companionPrompt, REVIEW, reviewResult, readingFocus } from './voice.js';
-import { nextTurn, quizDraft, quizPrompt, QUIZ_REVIEW, solvedQuiz } from './quiz.js';
+import { nextTurn, quizDraft, quizPrompt, QUIZ_REVIEW, reviewedQuiz } from './quiz.js';
 import type { BookBotOptions } from '../router.js';
 
 export function sparsePage(text: string) {
@@ -79,9 +79,10 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
       if (draft) {
         const { text, quiz } = draft;
         const verdict = await complete(QUIZ_REVIEW, {
-          ...evidence, question: text, choices: quiz.choices, explanation: quiz.explanation,
+          ...evidence, language, question: text, choices: quiz.choices,
         }, .1);
-        if (solvedQuiz(verdict, quiz.correct)) return robo.save(book, page, text, quiz);
+        const verified = reviewedQuiz(verdict, quiz, language, evidence);
+        if (verified) return robo.save(book, page, text, verified);
       }
       // Don't block a reader on a quiz with no unique answer.
       turn = 'idea';

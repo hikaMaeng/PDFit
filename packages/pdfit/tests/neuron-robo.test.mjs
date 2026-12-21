@@ -213,12 +213,21 @@ test('a clue must come from the current passage and Korean lines cannot add freq
   const evidence = { book: '업무', current: '회의 녹음 전에 동의를 확인한다. PDF 파일과 Teams 설정', sparse: false,
     excerpts: [{ text: '첨부 파일 관리' }], chapters: [], previous: [] };
   const rank = (line, clue = '회의 녹음') => rankIdeas(JSON.stringify({ notice: { line, clue } }), 'ko', evidence, 0);
-  for (const line of ['빈 칸이 드러나不漏을 찾을 수 있잖아.', '직원 계정에서 새는 걸 발견하면 bans만 세우게 돼.', '지운 파일이 우표Stamped인 줄 아는 거지.', '동의가 뒤늦게 따라오는 건 꽤 흔한 일이야.']) {
+  for (const line of ['22쪽의 그 대목을 다시 읽어봐.', '이건 참고 메모가 아니다.', '빈 칸이 드러나不漏을 찾을 수 있잖아.', '직원 계정에서 새는 걸 발견하면 bans만 세우게 돼.', '지운 파일이 우표Stamped인 줄 아는 거지.', '동의가 뒤늦게 따라오는 건 꽤 흔한 일이야.']) {
     assert.throws(() => rank(line));
   }
   assert.throws(() => rank('파일을 붙여 보면 차이를 알 수 있어.', '첨부 파일'));
   assert.throws(() => rankIdeas('근거가 없어도 한마디 할게.', 'ko', evidence, 0));
   assert.equal(rank('Teams에서 녹음을 켜기 전에 동의 문구부터 띄워 볼래.').length, 1);
+});
+
+test('an open question leaves room for the reader to decide', () => {
+  const evidence = { book: '앨범', current: '사진의 날짜와 보관 기준', sparse: false,
+    excerpts: [], chapters: [], previous: [] };
+  const ask = line => rankIdeas(JSON.stringify({ notice: { clue: '사진', line } }), 'ko', evidence, 1, 'question');
+  assert.throws(() => ask('날짜가 있으면 구분이 되잖아?'));
+  assert.throws(() => ask('날짜를 같이 적어 두면 찾기 쉽겠네.'));
+  assert.equal(ask('필름을 산 날과 사진을 찍은 날 중 앨범에는 뭘 적어 둘까?').length, 1);
 });
 
 test('Robo revisits neglected details and can focus beyond the first OCR window', () => {
@@ -345,6 +354,7 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
   const source = '행사는 매년 같은 달에 열린다. 같은 달의 매출을 비교하면 계절의 영향을 줄일 수 있다. '.repeat(4);
   const saved = [];
   let pick = 2;
+  const feedback = ['다음 달에는 계절이 바뀔 수 있어.', sampleQuiz.explanation, '연간 매출에는 행사가 없던 달도 섞여.'];
   const run = () => generateRoboIdea({
     resolveModel: async () => ({ model: 'qwen4-35b', baseUrl: 'http://example.test/v1' }),
     library: { ocr: { pdfPageCount: async () => 1, readReferencePage: async () => source } },
@@ -357,14 +367,16 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
       const data = JSON.parse(payload.messages[1].content);
       if (data.choices) {
         assert.deepEqual(data.choices, sampleQuiz.choices);
-        assert.ok(!('correct' in data) && !('answer' in data));
+        assert.ok(!('correct' in data) && !('answer' in data) && !('explanation' in data));
       }
-      const out = data.choices ? { pick } : prompt;
+      const out = data.choices ? { pick, feedback } : prompt;
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(out) } }] });
     },
   }, { folder: 'a', filename: 'sales.pdf' }, { page: 1, language: 'ko' });
   await run();
-  assert.deepEqual(saved, [{ page: 1, text: prompt.question, quiz: sampleQuiz }]);
+  assert.deepEqual(saved, [{ page: 1, text: prompt.question, quiz: { ...sampleQuiz, feedback } }]);
+  const history = parseRoboHistory({ messages: [{ id: '9', ...saved[0] }], more: false });
+  assert.deepEqual(history.messages[0].quiz.feedback, feedback);
   pick = 1;
   assert.equal(await run(), null);
   assert.equal(saved.length, 1);

@@ -134,6 +134,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
             const wrong = selected === i && !right;
             return <Button key={i} variant="outlined" onClick={() => model.answer(i)}
               disabled={selected !== undefined} aria-pressed={selected === i}
+              aria-label={right ? label + ' · ' + t(ROBO.correct) : label}
               sx={{ justifyContent: 'flex-start', textAlign: 'start', lineHeight: 1.35, textTransform: 'none',
                 fontSize: 13, fontWeight: 500, gap: 1, minHeight: 34, px: 1, borderRadius: '10px', color: 'text.primary',
                 borderColor: 'divider', '&.Mui-disabled': {
@@ -146,7 +147,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
           })}
           {selected !== undefined && <Box role="status" sx={{ mt: .5, fontSize: 13 }}>
             <Box sx={{ fontWeight: 700 }}>{t(selected === quiz.correct ? ROBO.correct : ROBO.wrong)}</Box>
-            {quiz.explanation}
+            {quiz.feedback?.[selected] ?? quiz.explanation}
           </Box>}
         </Box>}
       </Box>

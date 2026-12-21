@@ -5,19 +5,25 @@ export function isRoboRedraft(data: unknown): data is typeof ROBO_REDRAFT {
 }
 export const ROBO_BATCH = 64;
 export type RoboInput = { page: number; language: string };
-export type RoboQuiz = { choices: string[]; correct: number; explanation: string };
+export type RoboQuiz = { choices: string[]; correct: number; explanation: string; feedback?: string[] };
 export type RoboMessage = { id: string; page: number; text: string; quiz?: RoboQuiz };
 
 export function parseRoboQuiz(value: unknown): RoboQuiz | null {
   if (!value || typeof value !== 'object') return null;
-  const { choices, correct, explanation } = value as Record<string, unknown>;
+  const { choices, correct, explanation, feedback } = value as Record<string, unknown>;
   if (!Array.isArray(choices) || choices.length !== 3 ||
       choices.some(s => typeof s !== 'string' || !s.trim() || s.length > 90) ||
       typeof correct !== 'number' || !Number.isInteger(correct) || correct < 0 || correct >= choices.length ||
       typeof explanation !== 'string' || !explanation.trim() || explanation.length > 200) return null;
   const labels = choices.map(s => s.trim());
   const keys = labels.map(s => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ''));
-  return new Set(keys).size === 3 ? { choices: labels, correct, explanation: explanation.trim() } : null;
+  if (new Set(keys).size !== 3) return null;
+  const quiz: RoboQuiz = { choices: labels, correct, explanation: explanation.trim() };
+  if (Array.isArray(feedback) && feedback.length === 3 &&
+      feedback.every(s => typeof s === 'string' && s.trim() && s.length <= 200)) {
+    quiz.feedback = feedback.map(s => s.trim());
+  }
+  return quiz;
 }
 export type RoboHistory = { messages: RoboMessage[]; more: boolean };
 

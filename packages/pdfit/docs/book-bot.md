@@ -18,11 +18,11 @@ The [companion route](../src/server/book-bot/robo/router.ts) shares Bot's worksp
 
 ### Questions and quizzes
 
-Robo mixes observations with open questions and short multiple-choice quizzes. It leaves at least one ordinary message between questions. A quiz offers three choices. Click one to see the correct answer and a brief explanation. Click **Try again** to solve it again. Choosing an answer or restarting gives you another minute.
+Robo mixes observations with open questions and short multiple-choice quizzes. It leaves at least one ordinary message between questions. A quiz offers three choices. Click one to see the correct answer and a brief explanation of your choice. Earlier quizzes use one shared explanation. Click **Try again** to solve it again. Choosing an answer or restarting gives you another minute.
 
 The database keeps the question, options, answer key and explanation together. Your choice stays in the open viewer. Leaving the message and coming back starts a fresh attempt. Existing messages keep their original text.
 
-A separate model request checks each quiz against the passage without seeing the answer index. If the reviewer rejects the options or picks a different answer, Robo tries an observation instead. On a contents or references page, it looks for prose elsewhere in the book.
+A separate model request checks each quiz against the passage without seeing the answer index or draft explanation. The reviewer explains each option in the order displayed. If the reviewer rejects the options or picks a different answer, Robo tries an observation instead. On a contents or references page, it looks for prose elsewhere in the book.
 
 ### How Robo chooses a line
 
