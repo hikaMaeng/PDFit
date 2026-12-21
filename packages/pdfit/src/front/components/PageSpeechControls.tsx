@@ -1,13 +1,15 @@
 import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useSyncExternalStore } from 'react';
-import { IconButton, Typography } from '@mui/material';
+import { Box, IconButton, Slider, Typography } from '@mui/material';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import VolumeUpOutlinedIcon from '@mui/icons-material/VolumeUpOutlined';
 import PauseOutlinedIcon from '@mui/icons-material/PauseOutlined';
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
 import StopOutlinedIcon from '@mui/icons-material/StopOutlined';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { pageOcrModel } from '../model/pageOcr.js';
-import { pageSpeechModel } from '../model/pageSpeech.js';
+import { MAX_SPEECH_RATE, MIN_SPEECH_RATE, pageSpeechModel } from '../model/pageSpeech.js';
 import { pageSpeechScriptModel } from '../model/pageSpeechScript.js';
 import type { PageSpeechError } from '../../common/protocol/ocr/speech.js';
 import { RSC } from './resource.js';
@@ -48,6 +50,30 @@ export const PageSpeechButton = memo(function PageSpeechButton({ following = fal
     onClick={status === 'preparing' ? pageOcrModel.stopSpeech : status === 'playing' ? pageSpeechModel.pause : () => pageOcrModel.readAloud(onPage)}>
     {icon}
   </IconButton>;
+});
+
+export const PageSpeechSettings = memo(function PageSpeechSettings() {
+  const { t } = usePdfitI18n();
+  const { subscribeSettings, getRate, getVolume } = pageSpeechModel;
+  const volume = useSyncExternalStore(subscribeSettings, getVolume, getVolume);
+  const rate = useSyncExternalStore(subscribeSettings, getRate, getRate);
+  const slower = t(RSC.VIEWER_OCR_SPEECH_SLOWER_BUTTON);
+  const faster = t(RSC.VIEWER_OCR_SPEECH_FASTER_BUTTON);
+  return <Box sx={{ display: 'flex', alignItems: 'center', ml: 'auto', pl: 1.5, flexShrink: 0 }}>
+    <Slider size="small" aria-label={t(RSC.VIEWER_OCR_SPEECH_VOLUME_LABEL)} value={volume}
+      onChange={(_, value) => { if (typeof value === 'number') pageSpeechModel.setVolume(value); }}
+      sx={{ width: 72, mr: 1.5, py: 1.5 }} />
+    <IconButton size="small" aria-label={slower} title={slower} disabled={rate <= MIN_SPEECH_RATE}
+      onClick={() => pageSpeechModel.changeRate(-1)} sx={{ p: .25 }}>
+      <ChevronLeftIcon fontSize="small" />
+    </IconButton>
+    <Typography component="span" variant="body2" aria-live="polite"
+      sx={{ minWidth: '3ch', textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{rate.toFixed(1)}</Typography>
+    <IconButton size="small" aria-label={faster} title={faster} disabled={rate >= MAX_SPEECH_RATE}
+      onClick={() => pageSpeechModel.changeRate(1)} sx={{ p: .25 }}>
+      <ChevronRightIcon fontSize="small" />
+    </IconButton>
+  </Box>;
 });
 
 export const PageSpeechProgress = memo(function PageSpeechProgress() {

@@ -2,6 +2,9 @@ import { fetchPageSpeech } from '../api/pageSpeech.js';
 import { PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_OPENING_SENTENCES, type PageSpeechError, type PageSpeechProgress, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { createMp3MediaSource } from './mp3MediaSource.js';
 
+export const MIN_SPEECH_RATE = 0.5;
+export const MAX_SPEECH_RATE = 2;
+
 type Playback =
   | { status: 'idle' | 'preparing' | 'playing' | 'paused' | 'ready' }
   | { status: 'failed'; error: PageSpeechError };
@@ -57,6 +60,43 @@ class PageSpeechModel {
   private lineVersion = 0;
   private readonly listeners = new Set<() => void>();
   private readonly lineListeners = new Set<() => void>();
+  private readonly settingsListeners = new Set<() => void>();
+  private volume = 100;
+  private rate = 1;
+
+  getVolume = () => this.volume;
+  getRate = () => this.rate;
+  subscribeSettings = (listener: () => void) => {
+    this.settingsListeners.add(listener);
+    return () => this.settingsListeners.delete(listener);
+  };
+
+  setVolume(value: number) {
+    if (!Number.isFinite(value)) return;
+    const volume = Math.max(0, Math.min(100, Math.round(value)));
+    if (volume === this.volume) return;
+    this.volume = volume;
+    this.updateAudioSettings();
+  }
+
+  changeRate(step: -1 | 1) {
+    const rate = Math.max(MIN_SPEECH_RATE, Math.min(MAX_SPEECH_RATE, (Math.round(this.rate * 10) + step) / 10));
+    if (rate === this.rate) return;
+    this.rate = rate;
+    this.updateAudioSettings();
+  }
+
+  private applyAudioSettings(audio: HTMLAudioElement) {
+    if (audio.volume !== this.volume / 100) audio.volume = this.volume / 100;
+    if (audio.defaultPlaybackRate !== this.rate) audio.defaultPlaybackRate = this.rate;
+    if (audio.playbackRate !== this.rate) audio.playbackRate = this.rate;
+  }
+
+  private updateAudioSettings() {
+    if (this.current?.audio) this.applyAudioSettings(this.current.audio);
+    if (this.next?.audio) this.applyAudioSettings(this.next.audio);
+    this.settingsListeners.forEach((listener) => listener());
+  }
 
   get script() { return this.current?.script; }
   getAwaitingScript = () => this.state.status === 'preparing' && !this.current?.script;
@@ -194,6 +234,7 @@ class PageSpeechModel {
   private attachAudio(page: AudioPage, url: string) {
     page.url = url;
     const audio = new Audio(url);
+    this.applyAudioSettings(audio);
     page.audio = audio;
     audio.ontimeupdate = () => this.updateCursor(page);
     audio.onerror = () => this.fail(page, 'speech_failed');

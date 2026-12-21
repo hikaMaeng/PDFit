@@ -648,6 +648,65 @@ test('the browser model starts after buffering the opening three sentences', { t
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, undefined);
 });
 
+test('volume and rate apply live and survive pauses, cached jumps and prefetch without restarting playback', async t => {
+  const model = new pageSpeechModel.constructor();
+  const mock = mockPlayback(t);
+  t.after(() => model.reset());
+  const id = randomUUID();
+  const script = { sentences: ['A'], scriptRevision: randomUUID(), lineIds: [id], audioReady: [id], cached: true };
+  const complete = () => {
+    mock.send({ type: 'script', script });
+    mock.send({ type: 'audio', data: 'QUJD' });
+    mock.send({ type: 'chunk' });
+    mock.send({ type: 'done' });
+    mock.body.close();
+  };
+  const settings = audio => [audio.volume, audio.playbackRate, audio.defaultPlaybackRate];
+  assert.deepEqual([model.getVolume(), model.getRate()], [100, 1]);
+  model.setVolume(36);
+  model.changeRate(-1);
+  const first = model.start(input);
+  complete();
+  await first;
+  const current = mock.audio;
+  assert.deepEqual(settings(current), [0.36, 0.9, 0.9]);
+  current.currentTime = 0.2;
+  const version = model.getVersion();
+  const lines = model.getLineVersion();
+  model.setVolume(0);
+  model.changeRate(1);
+  assert.deepEqual(settings(current), [0, 1, 1]);
+  assert.equal(current.currentTime, 0.2);
+  assert.equal(current.paused, false);
+  assert.equal(mock.signal.aborted, false);
+  assert.equal(model.getVersion(), version);
+  assert.equal(model.getLineVersion(), lines);
+  const next = { ...input, pageIndex: 1 };
+  model.prefetch(next);
+  complete();
+  await new Promise(setImmediate);
+  const prepared = mock.audio;
+  assert.notEqual(prepared, current);
+  model.pause();
+  model.setVolume(55);
+  model.changeRate(1);
+  assert.equal(current.paused, true);
+  assert.deepEqual(settings(current), [0.55, 1.1, 1.1]);
+  assert.deepEqual(settings(prepared), settings(current));
+  await model.start(next);
+  assert.equal(prepared.paused, false);
+  const jump = model.start({ ...next, fromLine: { id, scriptRevision: script.scriptRevision } });
+  complete();
+  await jump;
+  assert.deepEqual(settings(mock.audio), [0.55, 1.1, 1.1]);
+  for (let i = 0; i < 20; i++) model.changeRate(1);
+  model.setVolume(101);
+  assert.deepEqual(settings(mock.audio), [1, 2, 2]);
+  for (let i = 0; i < 20; i++) model.changeRate(-1);
+  model.setVolume(-1);
+  assert.deepEqual(settings(mock.audio), [0, 0.5, 0.5]);
+});
+
 test('green line clicks rebuild the queue, start with one line and keep absolute playback positions', async t => {
   const mock = mockPlayback(t);
   const turn = () => new Promise(setImmediate);

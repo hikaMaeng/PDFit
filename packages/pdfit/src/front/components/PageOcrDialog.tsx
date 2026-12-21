@@ -17,7 +17,7 @@ import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from './viewer-popup
 import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButton.js';
 import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
-import { PageSpeechAlert, PageSpeechButton, PageSpeechProgress } from './PageSpeechControls.js';
+import { PageSpeechAlert, PageSpeechButton, PageSpeechProgress, PageSpeechSettings } from './PageSpeechControls.js';
 import { PageSpeechProgressBoxes, PageSpeechScriptPanel } from './PageSpeechScriptPanel.js';
 import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
 import { ViewerPopupResizeHandle } from './viewer-popup/ViewerPopupResizeHandle.js';
@@ -184,12 +184,17 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
       <PageSpeechAlert />
     </Box>
     <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', minHeight: 36,
-      pl: 1, pr: 3, py: .25, gap: .5, borderTop: 1, borderColor: 'divider' }}>
+      pl: 1, pr: 3, py: .25, columnGap: .5, borderTop: 1, borderColor: 'divider',
+      '@container page-ocr (max-width: 460px)': { flexWrap: 'wrap' } }}>
       {showSpeech && !confirming ? <>
-        <PageSpeechButton following={continuingSpeech} onPage={onPage} />
-        {state.status === 'ready' && <PageSpeechProgressBoxes onPage={onPage} />}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: .5, minWidth: 0, flex: 1,
+          '@container page-ocr (max-width: 460px)': { flexBasis: '100%' } }}>
+          <PageSpeechButton following={continuingSpeech} onPage={onPage} />
+          {state.status === 'ready' && <PageSpeechProgressBoxes onPage={onPage} />}
+          <PageSpeechProgress />
+        </Box>
+        <PageSpeechSettings />
       </> : null}
-      <PageSpeechProgress />
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper></Portal>;
