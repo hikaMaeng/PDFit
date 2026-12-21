@@ -21,6 +21,7 @@ export const pageSpeechErrors = {
   tts_missing: RSC.VIEWER_OCR_SPEECH_TTS_ALERT,
   llm_access_denied: RSC.VIEWER_OCR_SPEECH_LLM_ACCESS_ALERT,
   llm_unavailable: RSC.VIEWER_OCR_SPEECH_LLM_UNAVAILABLE_ALERT,
+  script_unavailable: RSC.VIEWER_OCR_SPEECH_SCRIPT_UNAVAILABLE_ALERT,
   extraction_failed: RSC.VIEWER_OCR_SPEECH_EXTRACT_ALERT,
   speech_failed: RSC.VIEWER_OCR_SPEECH_FAILED_ALERT,
 } satisfies Record<PageSpeechError, RSC>;

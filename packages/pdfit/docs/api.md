@@ -408,6 +408,11 @@ returns an ordered ID array. PDFit validates those IDs and stores the exact
 selected sentences beside the OCR for that revision. An OCR edit or deletion
 discards the old script. `POST /api/ocr/page/speech/script` accepts the same page
 request and returns `{ sentences, scriptRevision, cached, lineIds, audioReady }`, preparing the script without synthesis.
+The viewer sends `Accept: text/event-stream` to receive keep-alive comments every
+15 seconds while it waits. The server sends a `script` event followed by `done`,
+or an `error` event. Other clients still receive JSON. The viewer accepts a script
+from a stream only after `done`. It reports `script_unavailable` for incomplete
+streams or unrecognized gateway responses and preserves explicit server error codes.
 `POST /api/ocr/page/speech/script/status` reads the same fields except `cached`
 without preparing a script. `sentences` and `scriptRevision` are nullable when no script exists.
 `lineIds` aligns with `sentences`. `audioReady` lists the line IDs cached for the configured voice.

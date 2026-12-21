@@ -104,10 +104,17 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       const speech = scriptOnly ? null : await options.resolveSpeech();
       if (!scriptOnly && !speech) { fail(503, 'tts_missing'); return; }
       client.signal.throwIfAborted();
-      if (!scriptOnly) stream = openEventStream<PageSpeechEvent>(res, AI_MODEL_EVENT_STREAM);
+      if (!scriptOnly || req.get('Accept') === AI_MODEL_EVENT_STREAM) {
+        stream = openEventStream<PageSpeechEvent>(res, AI_MODEL_EVENT_STREAM);
+      }
       const script = await withAudioStatus(await plan(input, page.text, client.signal), scriptOnly ? undefined : speech);
       if ((await read())?.revision !== revision) { fail(409, 'changed'); return; }
-      if (!stream || !speech) { res.json(script); return; }
+      if (!stream) { res.json(script); return; }
+      if (!speech) {
+        stream.write({ type: 'script', script });
+        stream.write({ type: 'done' });
+        return;
+      }
       if (input.details) stream.write({ type: 'script', script });
       if (!script.sentences.length) { fail(422, 'no_text'); return; }
 
@@ -138,6 +145,11 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       if (error instanceof PageSpeechFailure) { fail(error.status, error.code); return; }
       if (error instanceof PdfPageEditError || [404, 409].includes((error as { status?: number }).status ?? 0)) {
         fail(409, 'changed');
+        return;
+      }
+      if (failure === 'extraction_failed' && error instanceof Error && error.name === 'TimeoutError') {
+        console.warn('[page-speech] script preparation timed out');
+        fail(503, 'llm_unavailable');
         return;
       }
       if (error instanceof AiModelRequestError && failure === 'extraction_failed') {

@@ -20,16 +20,32 @@ export async function managePageSpeechScript(
 }
 
 export async function fetchPageSpeechScript(input: PageSpeechRequest, fileRevision: string | null | undefined, signal: AbortSignal) {
-  const response = await fetch(PAGE_SPEECH_SCRIPT_PATH, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(fileRevision) },
-    body: JSON.stringify(input), signal,
-  });
-  const body: unknown = await response.json().catch(() => null);
-  if (response.ok) {
-    const script = parsePageSpeechScript(body);
+  const disconnected = { error: 'script_unavailable' } as const;
+  try {
+    const response = await fetch(PAGE_SPEECH_SCRIPT_PATH, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_EVENT_STREAM, ...pageRevisionHeaders(fileRevision) },
+      body: JSON.stringify(input), signal,
+    });
+    if (response.ok && response.body && response.headers.get('content-type')?.startsWith(AI_MODEL_EVENT_STREAM)) {
+      let script: PageSpeechScript | undefined;
+      for await (const data of readServerSentData(response.body, signal)) {
+        const event = parsePageSpeechEvent(JSON.parse(data));
+        if (event?.type === 'error') return { error: event.code } as const;
+        if (event?.type === 'done' && script) return { script } as const;
+        if (event?.type !== 'script' || script) break;
+        script = event.script;
+      }
+      return disconnected;
+    }
+    // Older servers and errors raised before opening the stream use JSON.
+    const body: unknown = await response.json();
+    const script = response.ok && parsePageSpeechScript(body);
     if (script) return { script } as const;
+    return { error: parsePageSpeechError(body) ?? 'script_unavailable' } as const;
+  } catch {
+    signal.throwIfAborted();
+    return disconnected;
   }
-  return { error: parsePageSpeechError(body) ?? 'extraction_failed' } as const;
 }
 
 export async function fetchPageSpeech(

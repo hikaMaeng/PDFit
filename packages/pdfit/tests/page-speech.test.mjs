@@ -15,6 +15,7 @@ import { createPageSpeechAudioCache, speechAudioProfile } from '../dist/server/p
 import { createOcrService } from '../dist/server/ocr/ocrService.js';
 import { createOcrRouter } from '../dist/server/routes/ocr.js';
 import { readServerSentData } from '../dist/common/protocol/server-sent-data.js';
+import { fetchPageSpeechScript } from '../dist/front/api/pageSpeech.js';
 import { pageSpeechModel } from '../dist/front/model/pageSpeech.js';
 
 const revision = 'a'.repeat(64);
@@ -153,6 +154,73 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   modelStatus = 200;
   answer = '{"sentences":[2,3]}';
   assert.deepEqual((await (await post('/script', { ...input, revision: changed })).json()).sentences, sentences);
+});
+
+test('script preparation streams headers before the LLM answers and never synthesizes audio', { timeout: 5000 }, async (t) => {
+  let finish;
+  const waiting = new Promise(resolve => { finish = resolve; });
+  t.after(() => finish());
+  let requests = 0;
+  const app = express();
+  app.use(express.json());
+  app.use('/speech', createPageSpeechRouter({
+    getCachedPage: async () => ({ revision, text: original, source: 'vision' }),
+    getPageSpeechScript: async () => ({ sentences: null, scriptRevision: null }),
+    savePageSpeechScript: async (_f, _n, _i, _r, _s, sentences) => ({ sentences, scriptRevision: randomUUID() }),
+  }, {
+    resolveModel: async () => ({ baseUrl: 'http://fixture/v1', model: 'selector' }),
+    resolveSpeech: async () => null,
+    request: async url => {
+      assert.match(url, /chat\/completions$/);
+      requests++;
+      await waiting;
+      if (requests > 1) throw new DOMException('Deadline', 'TimeoutError');
+      return Response.json({ choices: [{ message: { content: '{"sentences":[2,3]}' } }] });
+    },
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}/speech/script`;
+  const http = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (_, init) => http(url, init));
+  const signal = new AbortController().signal;
+  const response = await http(url, {
+    method: 'POST', body: JSON.stringify(input), headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+  });
+  assert.equal(response.headers.get('x-accel-buffering'), 'no');
+  finish();
+  const events = [];
+  for await (const data of readServerSentData(response.body)) events.push(JSON.parse(data));
+  assert.deepEqual(events.map(event => event.type), ['script', 'done']);
+  assert.deepEqual(events[0].script.sentences, sentences);
+  assert.deepEqual(await fetchPageSpeechScript(input, null, signal), { error: 'llm_unavailable' });
+  assert.equal(requests, 2);
+});
+
+test('the script client distinguishes a broken gateway from selection errors and supports JSON servers', async t => {
+  const script = { sentences, scriptRevision: randomUUID(), cached: false };
+  const frame = event => 'data: ' + JSON.stringify(event) + '\n\n';
+  const data = frame({ type: 'script', script });
+  const stream = body => new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+  const replies = [
+    stream(': keep-alive\n\n' + data + frame({ type: 'done' })),
+    Response.json(script),
+    Response.json({ code: 'extraction_failed' }, { status: 502 }),
+    new Response('<html>Gateway Timeout</html>', { status: 504 }),
+    stream(data),
+    stream('data: bad\n\n'),
+  ];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.equal(options.headers.Accept, 'text/event-stream');
+    return replies.shift();
+  });
+  const prepare = () => fetchPageSpeechScript(input, null, new AbortController().signal);
+  assert.deepEqual(await prepare(), { script });
+  assert.deepEqual(await prepare(), { script });
+  assert.deepEqual(await prepare(), { error: 'extraction_failed' });
+  for (let i = 0; i < 3; i++) assert.deepEqual(await prepare(), { error: 'script_unavailable' });
+  assert.equal(replies.length, 0);
 });
 
 test('line audio survives restart and insertion; editing, clearing and OCR deletion invalidate only the intended files', async (t) => {

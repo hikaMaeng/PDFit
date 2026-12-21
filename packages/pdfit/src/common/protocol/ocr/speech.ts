@@ -78,7 +78,7 @@ export function parseEditPageSpeechScriptRequest(value: unknown, editing: boolea
   return { ...input, lines: lines.map(({ id, text }) => ({ id, text })) };
 }
 
-export const PAGE_SPEECH_ERRORS = ['invalid', 'changed', 'no_text', 'too_long', 'llm_missing', 'tts_missing', 'llm_access_denied', 'llm_unavailable', 'extraction_failed', 'speech_failed'] as const;
+export const PAGE_SPEECH_ERRORS = ['invalid', 'changed', 'no_text', 'too_long', 'llm_missing', 'tts_missing', 'llm_access_denied', 'llm_unavailable', 'script_unavailable', 'extraction_failed', 'speech_failed'] as const;
 export type PageSpeechError = typeof PAGE_SPEECH_ERRORS[number];
 export type PageSpeechProgress = { type: 'progress'; index: number; state: 'requested' | 'received' | 'failed' };
 export type PageSpeechEvent =
