@@ -175,7 +175,7 @@ pinned PDFGPU package, source commit, and artifact digest.
 
 ## Page scrollbar
 
-[PageScrollbar](../src/front/components/PdfGpuViewer/PageScrollbar.tsx#L77) exposes the localized **Page scrollbar** role and points `aria-controls` to the PDF viewport. The viewport reserves 10px for local books with scan and speech lanes and 8px elsewhere. The track expands inward on hover without changing the fit. Use `data-page-scrollbar-track` and `data-scrollbar-lane` to inspect marks and geometry.
+[PageScrollbar](../src/front/components/PdfGpuViewer/PageScrollbar.tsx#L72) exposes the localized **Page scrollbar** role and points `aria-controls` to the PDF viewport. The viewport reserves 8px. The track expands inward on hover without changing the fit. For local books, the 2px scan lane shows the latest stage for each page, from OCR through script preparation to audio generation. Use `data-page-scrollbar-track` and `data-scrollbar-lane` to inspect marks and geometry.
 
 ## Clip mutation IDs
 

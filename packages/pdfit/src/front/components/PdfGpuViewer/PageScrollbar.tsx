@@ -3,28 +3,23 @@ import { alpha, useTheme } from '@mui/material/styles';
 import { amber, blue, cyan, deepOrange, pink, teal } from '@mui/material/colors';
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
 import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
-import type { SpeechPageProgress } from '../../../common/protocol/ocr/scan.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { BookCommentPages, emptyBookCommentPages } from '../../model/bookCommentPages.js';
 import { getOcrScanModel } from '../../model/ocrScanModel.js';
-import { pageStatusKeys, scanPageColor, scanPageStatuses, type ScanPageStatus } from '../ViewerToolbar/scanPageAppearance.js';
+import { pageStatusKeys, scanPageColor, scanPageStatuses } from '../ViewerToolbar/scanPageAppearance.js';
+import { pageScrollbarStatus } from './pageScrollbarStatus.js';
 import { RSC } from './resource.js';
 
-export const pageScrollbarWidth = (book?: OcrScanBook) => book ? 10 : 8;
+export const PAGE_SCROLLBAR_WIDTH = 8;
 // See docs/usage.md#page-scrollbar.
 const THUMB_HEIGHT = 12;
 const emptySubscribe = () => () => {};
 const emptyStatus = () => null;
 
 type PageRecord = { pageIndex: number };
-type LaneValue = 'clip' | 'comment' | 'annotation' | ScanPageStatus | 'script' | 'partial' | 'audio';
+type LaneValue = 'clip' | 'comment' | 'annotation' | NonNullable<ReturnType<typeof pageScrollbarStatus>>;
 type PageRun<T> = { value: T; start: number; end: number };
-
-function speechStatus(progress?: SpeechPageProgress) {
-  if (!progress?.total) return undefined;
-  return progress.ready === 0 ? 'script' : progress.ready === progress.total ? 'audio' : 'partial';
-}
 
 function runs<T extends LaneValue>(pageCount: number, valueAtPage: (page: number) => T | undefined) {
   const result: PageRun<T>[] = [];
@@ -52,7 +47,7 @@ function pageAtPointer({ clientY, currentTarget }: PointerEvent<HTMLDivElement>,
 }
 
 const PageLane = memo(function PageLane({ name, segments, pageCount }: {
-  name: 'clip' | 'comment' | 'annotation' | 'scan' | 'speech';
+  name: 'clip' | 'comment' | 'annotation' | 'scan';
   segments: readonly PageRun<LaneValue>[];
   pageCount: number;
 }) {
@@ -97,13 +92,13 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
   const annotationPages = useMemo(() => new Set(annotations.map(({ pageIndex }) => pageIndex + 1)), [annotations]);
 
   const scan = scanBook && getOcrScanModel(scanBook.folder, scanBook.filename, scanBook.revision);
-  const width = pageScrollbarWidth(scanBook);
   const markers = useSyncExternalStore(scan?.subscribe ?? emptySubscribe, scan?.getPageStatus ?? emptyStatus, emptyStatus);
   useEffect(() => scan?.watchPages(), [scan]);
-  const scanStatus = useMemo(() => scanPageStatuses(markers?.pages ?? null, markers?.job ?? null), [markers?.pages, markers?.job]);
-  const speech = markers?.speech;
-  const speechRuns = useMemo(() => speech?.size ? runs(pageCount, page => speechStatus(speech.get(page - 1))) : [], [pageCount, speech]);
-  const scanRuns = useMemo(() => runs(pageCount, scanStatus), [pageCount, scanStatus]);
+  const statusAt = useMemo(() => {
+    const scanStatus = scanPageStatuses(markers?.pages ?? null, markers?.job ?? null);
+    return (page: number) => pageScrollbarStatus(scanStatus(page), markers?.speech?.get(page - 1));
+  }, [markers]);
+  const scanRuns = useMemo(() => runs(pageCount, statusAt), [pageCount, statusAt]);
   const clipRuns = useMemo(() => runs(pageCount, (page) => clipPages.has(page) ? 'clip' : undefined), [pageCount, clipPages]);
   const commentRuns = useMemo(() => runs(pageCount, (page) => commentPages.has(page) ? 'comment' : undefined), [pageCount, commentPages]);
   const annotationRuns = useMemo(() => runs(pageCount, (page) => annotationPages.has(page) ? 'annotation' : undefined), [pageCount, annotationPages]);
@@ -115,15 +110,20 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
   const disabled = pageCount < 2;
   const previewPage = dragPage ?? hoverPage;
 
+  function describeStatus(page: number) {
+    const status = statusAt(page);
+    if (status !== 'script' && status !== 'partial' && status !== 'audio') return status && t(pageStatusKeys[status]);
+    const progress = markers?.speech?.get(page - 1);
+    if (!progress) return;
+    const count = t(status === 'audio' ? RSC.scrollbarAudioReady : RSC.scrollbarAudio,
+      { ready: number.format(progress.ready), total: number.format(progress.total) });
+    return status === 'script' ? [t(RSC.scrollbarScript), count].join(' · ') : count;
+  }
+
   function describe(page: number) {
-    const status = scanStatus(page);
-    const progress = speech?.get(page - 1);
     return [t(RSC.scrollbarPage, { page: number.format(page), total: number.format(pageCount) }),
       clipPages.has(page) && t(RSC.clips), commentPages.has(page) && t(RSC.scrollbarComments),
-      annotationPages.has(page) && t(RSC.scrollbarAnnotations), status && t(pageStatusKeys[status]),
-      progress && progress.ready < progress.total && t(RSC.scrollbarScript),
-      progress && t(progress.ready === progress.total ? RSC.scrollbarAudioReady : RSC.scrollbarAudio,
-        { ready: number.format(progress.ready), total: number.format(progress.total) })]
+      annotationPages.has(page) && t(RSC.scrollbarAnnotations), describeStatus(page)]
       .filter(Boolean).join(' · ');
   }
 
@@ -179,7 +179,7 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
       onPage(Math.max(1, Math.min(pageCount, page)));
     }}
     sx={{
-      position: 'absolute', inset: '0 0 0 auto', zIndex: 6, width, outline: 0,
+      position: 'absolute', inset: '0 0 0 auto', zIndex: 6, width: PAGE_SCROLLBAR_WIDTH, outline: 0,
       touchAction: 'none', userSelect: 'none', cursor: disabled ? 'default' : 'pointer',
       '@media (any-pointer: coarse)': { width: 24 },
       '&[data-expanded], &:focus-visible': { width: 24 },
@@ -188,17 +188,16 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
       '&:focus-visible [data-page-scrollbar-track]': { boxShadow: `inset 0 0 0 1px ${theme.palette.primary.main}` },
     }}>
     <Box data-page-scrollbar-track="" aria-hidden="true" sx={{
-      position: 'absolute', top: 0, bottom: 0, right: 0, width, pointerEvents: 'none',
+      position: 'absolute', top: 0, bottom: 0, right: 0, width: PAGE_SCROLLBAR_WIDTH, pointerEvents: 'none',
       bgcolor: alpha(theme.palette.background.paper, 0.94), overflow: 'hidden', direction: 'ltr',
-      display: 'grid', gridTemplateColumns: scanBook ? 'repeat(3, 1fr) 2px 2px' : 'repeat(3, 1fr)',
+      display: 'grid', gridTemplateColumns: scanBook ? 'repeat(3, 1fr) 2px' : 'repeat(3, 1fr)',
       transition: 'width 120ms ease-out', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
     }}>
       <PageLane name="clip" segments={clipRuns} pageCount={pageCount} />
       <PageLane name="comment" segments={commentRuns} pageCount={pageCount} />
       <PageLane name="annotation" segments={annotationRuns} pageCount={pageCount} />
       {scanBook && <PageLane name="scan" segments={scanRuns} pageCount={pageCount} />}
-      {scanBook && <PageLane name="speech" segments={speechRuns} pageCount={pageCount} />}
-      <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: scanBook ? '4px' : 0,
+      <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: scanBook ? '2px' : 0,
         top: boundedCenter(currentPage, pageCount, THUMB_HEIGHT / 2), height: `${THUMB_HEIGHT}px`,
         transform: 'translateY(-50%)', border: `1px solid ${alpha(theme.palette.text.primary, 0.82)}`,
         borderRadius: 1, bgcolor: alpha(theme.palette.text.primary, 0.18) }} />

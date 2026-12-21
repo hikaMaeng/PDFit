@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { popupPreview } from '../dist/front/hooks/useViewerPopupGeometry.js';
 import { getOcrScanModel } from '../dist/front/model/ocrScanModel.js';
+import { pageScrollbarStatus } from '../dist/front/components/PdfGpuViewer/pageScrollbarStatus.js';
 import { StudyComicQueue } from '../dist/front/components/study-comic/queue.js';
 
 test('drag previews share a frame, restore inline styles and cancel pending work', t => {
@@ -59,25 +60,39 @@ test('scan pages ignore progress ticks while controls ignore idle page refreshes
   assert.equal(model.getPageStatus().pages.get(1), 'blank');
 });
 
-test('scrollbar follows speech changes even when OCR and scan controls stay unchanged', async t => {
+test('the scrollbar preserves OCR states until a page has saved text and a nonempty script', () => {
+  const speech = { pageIndex: 0, total: 2, ready: 2 };
+  for (const scan of [undefined, 'unsaved', 'blank', 'queued', 'inferring']) {
+    assert.equal(pageScrollbarStatus(scan, speech), scan);
+  }
+  assert.equal(pageScrollbarStatus('saved'), 'saved');
+  assert.equal(pageScrollbarStatus('saved', { pageIndex: 0, total: 0, ready: 0 }), 'saved');
+});
+
+test('one scrollbar lane follows speech generation and deletion without changing OCR controls', async t => {
   const saved = { pages: [0, 1], blankPages: [] };
   t.mock.method(globalThis, 'fetch', async () => Response.json(saved));
   const model = getOcrScanModel('render', 'speech.pdf', '1');
   await model.refreshPages();
   const pages = model.getPageStatus().pages;
-  for (const ready of [0, 1, 2, 1]) {
+  const stage = (markers, index) => pageScrollbarStatus(markers.pages.get(index), markers.speech.get(index));
+  assert.equal(stage(model.getPageStatus(), 1), 'saved');
+  for (const [ready, expected] of [[0, 'script'], [1, 'partial'], [2, 'audio'], [1, 'partial'], [0, 'script']]) {
     saved.speechPages = [{ pageIndex: 1, ready, total: 2 }];
     await model.refreshPages();
     const markers = model.getPageStatus();
     assert.equal(markers.pages, pages);
     assert.equal(markers.speech.get(1).ready, ready);
     assert.equal(markers.speech.has(0), false);
+    assert.equal(stage(markers, 0), 'saved');
+    assert.equal(stage(markers, 1), expected);
     await model.refreshPages();
     assert.equal(model.getPageStatus(), markers);
   }
   delete saved.speechPages;
   await model.refreshPages();
   assert.equal(model.getPageStatus().speech.size, 0);
+  assert.equal(stage(model.getPageStatus(), 1), 'saved');
   assert.equal(model.getControlsVersion(), 0);
 });
 

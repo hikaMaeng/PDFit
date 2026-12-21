@@ -182,11 +182,11 @@ returns to the original pair. The browser remembers the choice.
 
 ## Page scrollbar
 
-뷰어 오른쪽 스크롤바는 Free 로컬 서재에서 10px, 그 밖에는 8px이다. 마우스를 올리거나 손가락을 대면 24px로 넓어진다. 막대를 누르거나 끌면 그 위치의 페이지가 열린다. 키보드로 초점을 옮긴 뒤 방향키, Page Up, Page Down, Home, End로도 이동한다.
+뷰어 오른쪽 스크롤바에 마우스를 올리거나 손가락을 대면 폭이 8px에서 24px로 늘어난다. 막대를 누르거나 끌면 그 위치의 페이지가 열린다. 키보드로 초점을 옮긴 뒤 방향키, Page Up, Page Down, Home, End로도 이동한다.
 
-왼쪽부터 주황색은 클립, 청록색은 코멘트, 파란색은 주석이 있는 페이지다. Free 로컬 서재에서는 그 옆에 **스캔 상태** 창과 같은 색으로 스캔 결과와 진행 상황을 표시한다.
+왼쪽부터 주황색은 클립, 청록색은 코멘트, 파란색은 주석이 있는 페이지다. Free 로컬 서재에서는 맨 오른쪽 선 하나에 각 쪽의 OCR부터 음성 생성까지 진행 상황을 표시한다.
 
-맨 오른쪽은 낭독 상태다. 대본만 있으면 분홍색, 일부 문장에 음성이 있으면 주황색, 모든 문장의 음성이 준비되면 하늘색이다. 읽을 문장이 없는 쪽은 비워 둔다. 마우스를 올리거나 막대를 끌면 현재 음성 설정으로 준비된 문장 수와 전체 문장 수가 함께 뜬다. [PageScrollbar](../src/front/components/PdfGpuViewer/PageScrollbar.tsx#L77)
+대본이 없으면 **스캔 상태** 창과 같은 색이 보인다. OCR 본문을 저장한 쪽은 녹색이고, 낭독 대본을 만들면 분홍색으로 바뀐다. 현재 음성 설정으로 일부 문장의 음성이 준비되면 주황색, 전부 준비되면 하늘색이다. 마우스를 올리거나 막대를 끌면 음성이 있는 문장 수와 전체 문장 수가 함께 뜬다. [PageScrollbar](../src/front/components/PdfGpuViewer/PageScrollbar.tsx#L72)
 
 ## Automatic PDF classification
 
