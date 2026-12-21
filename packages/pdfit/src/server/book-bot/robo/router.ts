@@ -36,7 +36,8 @@ export function registerRobo(router: Router, options: BookBotOptions) {
       const message = await pending ?? ROBO_REDRAFT;
       if (stream) stream.write(message);
       else if (!res.destroyed) res.json(message);
-    } catch {
+    } catch (error) {
+      console.warn('[book-bot] Robo generation unavailable:', error instanceof Error ? error.name : 'unknown');
       if (!stream && !res.destroyed) res.status(503).end();
     } finally { stream?.close(); }
   });

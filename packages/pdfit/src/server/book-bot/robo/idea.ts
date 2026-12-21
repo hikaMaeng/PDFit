@@ -23,7 +23,8 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   ]);
   if (!source || page > count) throw new Error('Missing page');
   const seed = Number(BigInt(recent[0]?.id ?? '0') % 1000003n);
-  const anchor = 1 + Math.floor(((0.37 + seed * 0.618034) % 1) * count);
+  // On a rejected set the latest stored id stays the same. Resample independently.
+  const anchor = 1 + Math.floor(Math.random() * count);
   const read = (n: number) => ocr.readReferencePage(book.folder, book.filename, n - 1).catch(() => null);
   const [current, samples, clips, comments] = await Promise.all([
     read(page), robo.excerpts(book, page, anchor), store.clips(book, []), store.comments(book),
@@ -47,13 +48,12 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   const samePage = recent.filter(row => row.page === page);
   const previous = [...new Set([...recent.slice(0, 6), ...samePage, ...recent].map(row => row.text))].slice(0, 14);
   // The writer sees one passage on navigation pages, not a collage of unrelated chapters.
-  const selected = sparse && excerpts.length ? [excerpts[seed % excerpts.length]] : excerpts;
+  if (sparse) excerpts.sort((a, b) => Math.abs(a.page - anchor) - Math.abs(b.page - anchor));
   const mode = nextTurn(recent, !sparse || excerpts.length > 0);
   const passage = sparse ? { current: excerpts.length ? '' : text.slice(0, 2600) } : readingFocus(text, language, previous, samePage.length);
-  const evidence = {
+  const context = {
     book: source.title, page, sparse, ...passage, section: section?.title.slice(0, 100),
     chapters: outline.filter((_, i) => i % Math.ceil(outline.length / 12) === 0).map(row => row.title.slice(0, 60)),
-    excerpts: selected,
     clips: clips.sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))
       .map(c => ({ page: c.page, text: [c.comment, c.ocr, c.imageDescription].filter(Boolean).join(' ').slice(0, 240) }))
       .filter(c => c.text).slice(0, 4),
@@ -73,6 +73,8 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   let turn: typeof mode = mode;
   let prompt = turn === 'quiz' ? quizPrompt(language) : companionPrompt(language, previous, turn === 'question');
   for (let attempt = 0; ; attempt++) {
+    const selected = sparse && excerpts.length ? [excerpts[attempt % excerpts.length]] : excerpts;
+    const evidence = { ...context, excerpts: selected };
     // Only editorial rejections get a second draft. Transport errors go straight to the five-minute backoff.
     // Keep old wording out of the writer's examples. The reviewer checks full messages.
     const writing = language === 'ko' ? {
@@ -102,14 +104,20 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
     try {
       candidates = rankIdeas(answer, language, evidence, seed, turn);
     } catch {
-      if (attempt) return null;
+      if (attempt) {
+        console.info('[book-bot] Robo redraft: no usable candidate');
+        return null;
+      }
       prompt += '\nDraft again as valid JSON. Use exact clues and fresh details absent from previous bubbles.';
       continue;
     }
     const verdict = await complete(REVIEW, { ...evidence, turn, candidates }, .1);
     const { line, retry } = reviewResult(verdict, candidates);
     if (line) return robo.save(book, page, line);
-    if (attempt) return null;
+    if (attempt) {
+      console.info('[book-bot] Robo redraft: no selection');
+      return null;
+    }
     rejected = candidates;
     prompt += '\nTry a different approach. Do not reuse rejected lines. ' + retry;
   }

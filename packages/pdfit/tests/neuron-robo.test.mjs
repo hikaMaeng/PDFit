@@ -398,6 +398,28 @@ test('questions, quizzes and observations alternate without a run of interrogati
   assert.ok(sparsePage('참고문헌\n' + 'Title, Press, 2023\n'.repeat(13)));
 });
 
+test('a rejected reference-page draft switches excerpts and a new request samples a new anchor', async t => {
+  const random = t.mock.method(Math, 'random', () => .1);
+  const samples = [2, 7].map(page => ({ page, text: 'A complete passage. '.repeat(12) }));
+  const seen = [];
+  const run = () => generateRoboIdea({
+    resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
+    library: { ocr: { pdfPageCount: async () => 10, readReferencePage: async () => 'References' } },
+    store: {
+      source: async () => ({ title: 'book' }), clips: async () => [], comments: async () => [],
+      robo: { latest: async () => [], excerpts: async () => samples, save: async () => assert.fail('unreviewed') },
+    },
+    request: async (_url, init) => {
+      seen.push(JSON.parse(JSON.parse(init.body).messages[1].content).excerpts.map(row => row.page));
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }] });
+    },
+  }, { folder: 'a', filename: 'x.pdf' }, { page: 10, language: 'en' });
+  assert.equal(await run(), null);
+  random.mock.mockImplementation(() => .6);
+  assert.equal(await run(), null);
+  assert.deepEqual(seen, [[2],[7],[7],[2]]);
+});
+
 test('a long generation can send keepalives before the saved bubble arrives', async () => {
   let calls = 0;
   const model = new RoboModel('/robo?folder=test', async (_url, init) => {
