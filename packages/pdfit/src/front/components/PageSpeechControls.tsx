@@ -31,7 +31,7 @@ export const pageSpeechErrors = {
 export const PageSpeechButton = memo(function PageSpeechButton({ following = false, onPage }: { following?: boolean; onPage: (page: number) => void }) {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
-  const locked = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getReadLocked, pageSpeechScriptModel.getReadLocked);
+  const locked = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getLocked, pageSpeechScriptModel.getLocked);
   const status = following ? 'preparing' : pageSpeechModel.state.status;
   const playback = {
     idle: RSC.VIEWER_OCR_SPEECH_READ_BUTTON,

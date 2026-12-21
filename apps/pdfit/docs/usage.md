@@ -385,11 +385,11 @@ An explicit scan keeps running when you browse another page or close the dialog.
 
 Open **OCR** on a scanned page and choose **Read aloud**. If the page has no saved script, PDFit shows **Generating read-aloud script…** and disables **Prepare script**. The script appears below the OCR text. **Generating audio** shows how many sentences have audio, starting at zero. Playback starts automatically.
 
-Choose **Prepare script** to review the sentences before playback. PDFit keeps passages in their original order and skips figure captions, labels, tables and parenthetical references. **Read aloud** becomes available again when the request finishes.
+Before the script appears, **Prepare script** sits beside **Read aloud**. It creates only the script. PDFit keeps passages in their original order and skips figure captions, labels, tables and parenthetical references. If you choose **Read aloud** while PDFit prepares the script, playback waits for that same script and then starts automatically once the audio is ready. Choose **Stop** while waiting to finish the script without starting playback.
 
 The boxes next to **Read aloud** stay visible at the bottom of the OCR window as the script scrolls. Each box matches one line in reading order. Both the box and the text show the line's audio status. Gray means pending, yellow means loading, and green means ready. A white outline marks the box for the sentence playing now.
 
-Select a green box to start at that sentence, even while PDFit is reading or paused. Each click stops the previous playback and starts a new queue. PDFit reuses saved audio and plays the selected sentence as soon as it loads. It fills gaps after that sentence first, then saves any missing audio for earlier lines without reading them aloud. If playback catches up with synthesis, it waits and resumes automatically. Reading continues on the next page as usual.
+Select any box to start at that sentence, even while PDFit is preparing audio, reading or paused. Each click stops the previous playback and starts a new queue. PDFit reuses saved audio or generates the selected sentence first. Playback starts as soon as that sentence is ready. PDFit fills gaps after that sentence first, then saves any missing audio for earlier lines without reading them aloud. If playback catches up with synthesis, it waits and resumes automatically. Reading continues on the next page as usual.
 
 Drag the slider at the bottom right to change the reading volume. The arrows beside it adjust speed in steps of 0.1 from 0.5 to 2.0. Normal speed is 1.0. Both settings take effect immediately and stay in the viewer tab when you jump to a sentence or turn the page. Reloading the tab restores full volume and normal speed.
 

@@ -128,13 +128,9 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
         })),
       } : undefined;
       const startIndex = input.fromLine ? ids?.indexOf(input.fromLine.id) ?? -1 : 0;
-      const opening = input.fromLine && startIndex >= 0 ? await cache?.read(startIndex) : undefined;
-      if (input.fromLine && !opening) {
-        // A voice change or cache eviction can invalidate a green button between display and click.
-        output.write({ type: 'script', script: await withAudioStatus(script, speech) });
-        fail(409, 'changed');
-        return;
-      }
+      if (startIndex < 0) { fail(409, 'changed'); return; }
+      const opening = input.fromLine ? await cache?.read(startIndex) : undefined;
+      if (input.fromLine && !opening && ids) script.audioReady = script.audioReady?.filter(id => id !== ids[startIndex]);
       if (input.details) output.write({ type: 'script', script });
       if (!script.sentences.length) { fail(422, 'no_text'); return; }
       const ready = new Set(script.audioReady);
@@ -147,7 +143,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
         }
       }, input.details ? () => { output.write({ type: 'chunk' }); } : undefined,
       input.progress ? (event) => { output.write(event); } : undefined, cache,
-      opening && ids ? { index: startIndex, audio: opening, cached: (index) => ready.has(ids[index]) } : undefined);
+      input.fromLine && ids ? { index: startIndex, audio: opening ?? null, cached: (index) => ready.has(ids[index]) } : undefined);
       output.write({ type: 'done' });
     } catch (error) {
       if (client.signal.aborted) return;

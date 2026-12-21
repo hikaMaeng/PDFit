@@ -449,9 +449,14 @@ or `failed`. The server marks a line as received after finding a cache hit or
 writing complete audio to disk, so these events can arrive out of script order. The ordered
 `chunk` markers delimit audio in the viewer's MediaSource buffer.
 
-With `details: true`, send `fromLine: { id, scriptRevision }` to start at a cached line.
-The server checks the saved script and the current voice's audio file. A stale
-selection returns `changed`. The script and progress indices still cover the whole
+If the reader starts playback during manual script preparation, the viewer waits
+for that request and sends its `expectedScriptRevision` with `details: true`.
+The server returns `changed` if the saved script has changed or disappeared.
+It never generates a replacement for this request.
+
+With `details: true`, send `fromLine: { id, scriptRevision }` to start at any saved line.
+The server reuses the current voice's audio or synthesizes the selected line first.
+A stale selection returns `changed`. The script and progress indices still cover the whole
 page. The first audio belongs to the selected line. Only that line and the lines
 after it produce audio and chunk markers. Earlier gaps receive cache updates at
 background priority after the remaining lines finish. Each new selection cancels

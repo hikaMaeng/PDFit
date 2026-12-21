@@ -27,7 +27,8 @@ class PageSpeechScriptModel {
 
   get locked() { return this.draft !== undefined || this.confirming || this.pending === 'saving' || this.pending === 'deleting' || this.pending === 'clearingAudio'; }
   getLocked = () => this.locked;
-  getReadLocked = () => this.locked || this.pending === 'generating';
+  private generation?: Promise<string | undefined>;
+  get generating() { return this.pending === 'generating' ? this.generation : undefined; }
   getHasScript = () => !!this.value?.sentences;
   get canSave() {
     const draft = this.draft;
@@ -139,7 +140,11 @@ class PageSpeechScriptModel {
     this.emit();
   };
 
-  generate = () => this.run('generating', ({ input, fileRevision }, signal) => fetchPageSpeechScript(input, fileRevision, signal));
+  generate = () => {
+    if (this.pending || this.getHasScript()) return this.generating;
+    this.generation = this.run('generating', ({ input, fileRevision }, signal) => fetchPageSpeechScript(input, fileRevision, signal));
+    return this.generation;
+  };
 
   save = () => {
     const scriptRevision = this.value?.scriptRevision;
@@ -184,6 +189,7 @@ class PageSpeechScriptModel {
       this.confirming = false;
     }
     this.emit();
+    return result.error ? undefined : result.script.scriptRevision ?? undefined;
   }
 }
 

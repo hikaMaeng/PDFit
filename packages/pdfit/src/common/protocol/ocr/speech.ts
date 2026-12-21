@@ -16,6 +16,7 @@ export type PageSpeechRequest = {
   revision: string;
   details?: true;
   progress?: true;
+  expectedScriptRevision?: string;
   fromLine?: { id: string; scriptRevision: string };
 };
 
@@ -98,6 +99,10 @@ export function parsePageSpeechRequest(value: unknown): PageSpeechRequest | null
     !Number.isSafeInteger(pageIndex) || pageIndex < 0 || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) ||
     (details !== undefined && details !== true) || (progress !== undefined && (progress !== true || details !== true))) return null;
   const page: PageSpeechRequest = { folder, filename, pageIndex, revision, ...(details === true && { details }), ...(progress === true && { progress }) };
+  if ('expectedScriptRevision' in value) {
+    if (!details || fromLine !== undefined || !isLineId(value.expectedScriptRevision)) return null;
+    page.expectedScriptRevision = value.expectedScriptRevision;
+  }
   if (fromLine !== undefined) {
     if (!details || !fromLine || typeof fromLine !== 'object' || !('id' in fromLine) || !isLineId(fromLine.id) ||
       !('scriptRevision' in fromLine) || !isLineId(fromLine.scriptRevision)) return null;

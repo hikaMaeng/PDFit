@@ -21,10 +21,10 @@ const statusStyle = {
 export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
   const { t } = usePdfitI18n();
   useSyncExternalStore(script.subscribe, script.getPanelVersion, script.getPanelVersion);
-  const awaitingScript = useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getAwaitingScript, pageSpeechModel.getAwaitingScript);
   const { value, pending, confirming, draft, error } = script;
   const revision = value?.scriptRevision;
   const lines = value?.sentences;
+  if (!lines && !error) return null;
   const editLabel = t(RSC.VIEWER_OCR_SPEECH_SCRIPT_EDIT_BUTTON);
   const deleteLabel = t(RSC.VIEWER_OCR_SPEECH_SCRIPT_DELETE_BUTTON);
   const locked = !!pending || !!draft || confirming;
@@ -46,10 +46,6 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
     </Box>
     {error && <DismissibleAlert severity="warning" sx={{ my: .5 }}>{t(error === 'speech_failed' || error === 'invalid'
       ? RSC.VIEWER_OCR_SPEECH_SCRIPT_FAILED_ALERT : pageSpeechErrors[error])}</DismissibleAlert>}
-    {!awaitingScript && (pending === 'loading' || pending === 'generating') && <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
-      <CircularProgress size={14} aria-hidden="true" />
-      {t(pending === 'generating' ? RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATING_STATUS : RSC.VIEWER_OCR_SPEECH_SCRIPT_LOADING_STATUS)}
-    </Box>}
     {draft ? <SpeechScriptEditor /> : <>
       {confirming && <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: .5 }}>
         <Typography variant="body2" sx={{ flex: 1 }}>{t(RSC.VIEWER_OCR_SPEECH_SCRIPT_DELETE_MESSAGE)}</Typography>
@@ -59,10 +55,7 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
       {lines?.length ? <Box component="ol" sx={{ mt: 0, mb: 0, paddingInlineStart: 3 }}>
         {lines.map((sentence, index) => <SpeechLine key={value?.lineIds?.[index] ?? index}
           id={value?.lineIds?.[index]} revision={revision} index={index} sentence={sentence} locked={locked} />)}
-      </Box> : lines ? <Typography variant="body2">{t(RSC.VIEWER_OCR_SPEECH_EMPTY_MESSAGE)}</Typography>
-        : <Button size="small" disabled={awaitingScript || !!pending} onClick={pageOcrModel.generateSpeechScript}>
-          {t(RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATE_BUTTON)}
-        </Button>}
+      </Box> : lines ? <Typography variant="body2">{t(RSC.VIEWER_OCR_SPEECH_EMPTY_MESSAGE)}</Typography> : null}
     </>}
   </Box>;
 });
@@ -83,23 +76,40 @@ function useSpeechLine({ id, revision, index }: LineProps) {
 
 type Navigation = { onPage: (page: number) => void };
 
+function PrepareScriptButton() {
+  const { t } = usePdfitI18n();
+  const awaitingScript = useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getAwaitingScript, pageSpeechModel.getAwaitingScript);
+  const pending = useSyncExternalStore(script.subscribe, () => script.pending, () => script.pending);
+  const label = t(RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATE_BUTTON);
+  const busy = !awaitingScript && (pending === 'loading' || pending === 'generating');
+  return <Button size="small" aria-label={label} disabled={awaitingScript || !!pending}
+    onClick={pageOcrModel.generateSpeechScript} sx={{ textTransform: 'none', overflowWrap: 'anywhere' }}>
+    {busy ? <Box component="span" role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <CircularProgress size={14} aria-hidden="true" />
+      {t(pending === 'generating' ? RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATING_STATUS : RSC.VIEWER_OCR_SPEECH_SCRIPT_LOADING_STATUS)}
+    </Box> : label}
+  </Button>;
+}
+
 export const PageSpeechProgressBoxes = memo(function PageSpeechProgressBoxes({ onPage }: Navigation) {
   useSyncExternalStore(script.subscribe, script.getPanelVersion, script.getPanelVersion);
   const { sentences, lineIds, scriptRevision } = script.value ?? {};
-  if (!sentences?.length) return null;
+  if (!sentences) return <PrepareScriptButton />;
+  if (!sentences.length) return null;
   return <Box sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0,
     columnGap: `min(2px, calc(20% / ${sentences.length}))` }}>
     {sentences.map((_, index) => <SpeechProgress key={lineIds?.[index] ?? index}
-      id={lineIds?.[index]} revision={scriptRevision} index={index} onPage={onPage} locked={script.getReadLocked()} />)}
+      id={lineIds?.[index]} revision={scriptRevision} index={index} onPage={onPage} locked={script.locked} />)}
   </Box>;
 });
 
 const SpeechProgress = memo(function SpeechProgress(props: LineProps & Navigation & { locked: boolean }) {
   const { t } = usePdfitI18n();
-  const { status, playback, cached } = useSpeechLine(props);
+  const { status, playback } = useSpeechLine(props);
   const { id, index, onPage, locked } = props;
-  const label = cached ? t(RSC.VIEWER_OCR_SPEECH_LINE_PLAY_BUTTON, { line: index + 1 }) : t(statusStyle[status].label);
-  return <Box component="button" type="button" disabled={!cached || locked} aria-label={label} title={label}
+  const label = t(RSC.VIEWER_OCR_SPEECH_LINE_PLAY_BUTTON, { line: index + 1 });
+  return <Box component="button" type="button" disabled={!id || locked} aria-label={label}
+    title={`${label} · ${t(statusStyle[status].label)}`}
     onClick={() => pageOcrModel.readAloud(onPage, id)}
     data-testid="page-speech-progress-box" data-tts-state={status} data-playback-state={playback}
     sx={{ flex: '1 1 9px', minWidth: 0, maxWidth: 9, height: 28, p: 0, border: 0, bgcolor: 'transparent',

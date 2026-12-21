@@ -25,7 +25,7 @@ export async function streamPageSpeech(
   finishChunk?: (signal: AbortSignal) => void | Promise<void>,
   progress?: (event: PageSpeechProgress) => void,
   cache?: { read(index: number): Promise<Buffer | null>; write(index: number, data: Buffer): Promise<void> },
-  opening?: { index: number; audio: Buffer; cached(index: number): boolean },
+  opening?: { index: number; audio: Buffer | null; cached(index: number): boolean },
 ) {
   const url = new URL(speech.baseUrl);
   url.pathname = `${url.pathname.replace(/\/$/, '')}/audio/speech`;
@@ -44,7 +44,7 @@ export async function streamPageSpeech(
     audio: index >= start ? new Readable({ read() {} }) : undefined,
   }));
   let size = 0;
-  const firstMissing = opening ? sentences.findIndex((_, index) => index > start && !opening.cached(index)) : 0;
+  const firstMissing = opening?.audio ? sentences.findIndex((_, index) => index > start && !opening.cached(index)) : start;
 
   function enqueue(segment: typeof segments[number], chunk: Buffer) {
     size += chunk.length;
@@ -132,7 +132,7 @@ export async function streamPageSpeech(
     }
     await Promise.all([first.then(fill), ...Array.from({ length: limit - 1 }, fill)]);
     // Earlier lines only populate the cache. Never append them to the playback stream.
-    for (let index = 0; index < start && !signal.aborted; index++) {
+    for (let index = 0; cache && index < start && !signal.aborted; index++) {
       if (!opening?.cached(index)) await run(segments[index]);
     }
   })().catch((error: unknown) => { siblings.abort(error); });

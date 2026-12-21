@@ -210,11 +210,11 @@ class PageOcrModel {
 
   readAloud = (navigate?: (page: number) => void, lineId?: string) => {
     const { target, state } = this;
-    if (!target || this.changedRevision !== undefined || pageSpeechScriptModel.getReadLocked() || state.status !== 'ready' || state.deletePrompt || state.deleting ||
+    if (!target || this.changedRevision !== undefined || pageSpeechScriptModel.locked || state.status !== 'ready' || state.deletePrompt || state.deleting ||
       !state.result.revision || !state.result.text.trim()) return;
     const { folder, filename, page, revision } = target;
     const scriptRevision = pageSpeechScriptModel.value?.scriptRevision;
-    if (lineId && (!scriptRevision || !pageSpeechScriptModel.audioReady(lineId))) return;
+    if (lineId && (!scriptRevision || !pageSpeechScriptModel.value?.lineIds?.includes(lineId))) return;
     const fromLine = lineId && scriptRevision ? { id: lineId, scriptRevision } : undefined;
     if (fromLine) this.cancelSpeechLookahead();
     pageSpeechScriptModel.clearError();
@@ -241,7 +241,7 @@ class PageOcrModel {
         void this.advanceSpeech(run);
         return true;
       },
-    });
+    }, pageSpeechScriptModel.generating);
   };
 
   private prepareNextSpeech(run: SpeechRun) {

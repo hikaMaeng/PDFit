@@ -105,7 +105,8 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   assert.deepEqual(fresh, { sentences, scriptRevision: cache.get(revision).scriptRevision, cached: false });
   modelAvailable = false;
   assert.deepEqual(await (await post('/script')).json(), { ...fresh, cached: true });
-  const response = await post('', { ...input, details: true });
+  const handoff = { ...input, details: true, expectedScriptRevision: fresh.scriptRevision };
+  const response = await post('', handoff);
   assert.equal(response.headers.get('x-accel-buffering'), 'no');
   const events = [];
   for await (const data of readServerSentData(response.body)) events.push(JSON.parse(data));
@@ -132,6 +133,7 @@ test('the script endpoint caches only the selected sentences and TTS receives ex
   const deleted = await (await post('/script', { ...input, scriptRevision: edited.scriptRevision }, 'DELETE')).json();
   assert.equal(deleted.sentences, null);
   assert.deepEqual(await (await post('/script/status')).json(), deleted);
+  assert.match(await (await post('', handoff)).text(), /"code":"changed"/);
   assert.equal((await post('/script')).status, 503);
   assert.equal(calls.length, 5);
 
@@ -326,9 +328,16 @@ test('line audio survives restart and insertion; editing, clearing and OCR delet
   const jump = (id, scriptRevision = cleared.scriptRevision) =>
     request('/speech', { details: true, progress: true, fromLine: { id, scriptRevision } });
   assert.equal((await jump('bad')).status, 400);
-  assert.match(await (await jump(keep)).text(), /"code":"changed"/, 'uncached line');
+  assert.match(await (await jump(keep)).text(), /"code":"changed"/, 'removed line id');
   assert.match(await (await jump(cleared.lineIds[0], randomUUID())).text(), /"code":"changed"/);
   assert.equal(calls.length, 5);
+  const uncached = [];
+  for await (const data of readServerSentData((await jump(cleared.lineIds[1])).body)) uncached.push(JSON.parse(data));
+  assert.deepEqual(uncached.filter(e => e.state === 'requested').map(e => e.index), [1]);
+  assert.deepEqual(uncached.filter(e => e.type === 'audio').map(e => Buffer.from(e.data, 'base64')),
+    [await audio.read(cleared.lineIds[1], profile)]);
+  assert.equal(uncached.at(-1).type, 'done');
+  assert.deepEqual(calls.slice(5), ['Keep.']);
   const [selected] = cleared.lineIds;
   const reordered = await edit(cleared, { lines: [
     { text: 'Earlier.' }, { id: selected, text: 'Changed.' }, { text: 'Next.' }, { text: 'Last.' },
@@ -336,7 +345,7 @@ test('line audio survives restart and insertion; editing, clearing and OCR delet
   const jumped = [];
   for await (const data of readServerSentData((await jump(selected, reordered.scriptRevision)).body)) jumped.push(JSON.parse(data));
   assert.deepEqual(jumped[0].script.sentences, reordered.sentences);
-  assert.deepEqual(calls.slice(5), ['Next.', 'Last.', 'Earlier.']);
+  assert.deepEqual(calls.slice(6), ['Next.', 'Last.', 'Earlier.']);
   assert.deepEqual(jumped.filter(e => e.state === 'requested').map(e => e.index), [2, 3, 0]);
   assert.deepEqual(jumped.filter(e => e.type === 'audio').map(e => Buffer.from(e.data, 'base64')),
     await Promise.all(reordered.lineIds.slice(1).map(id => audio.read(id, profile))));
@@ -347,6 +356,24 @@ test('line audio survives restart and insertion; editing, clearing and OCR delet
   assert.equal((await request('/ocr/page', undefined, 'DELETE')).status, 204);
   assert.equal(await ocr.getCachedPage(input.folder, input.filename, 0), null);
   assert.equal(await audio.read(during.lineIds[0], profile), null);
+});
+
+test('an uncached selection gets first audio before later gaps and earlier cache fills', async () => {
+  const requests = [];
+  const output = [];
+  const endpoint = { baseUrl: 'http://fixture/v1', model: 'qwen3-tts-1.7b-base', voice: 'sample' };
+  const cache = {
+    read: async index => index === 2 ? Buffer.from('Ready') : null,
+    write: async () => {},
+  };
+  await streamPageSpeech(['Earlier', 'Selected', 'Ready', 'Later'], endpoint, async (_, init) => {
+    const { input, priority } = JSON.parse(init.body);
+    requests.push([input, priority]);
+    return new Response(input, { headers: { 'content-type': 'audio/mpeg' } });
+  }, new AbortController().signal, chunk => output.push(chunk.toString()), undefined, undefined, cache,
+  { index: 1, audio: null, cached: index => index === 2 });
+  assert.deepEqual(requests, [['Selected', 'first_audio'], ['Later', undefined], ['Earlier', undefined]]);
+  assert.deepEqual(output, ['Selected', 'Ready', 'Later']);
 });
 
 test('the three opening sentences finish before follow-up synthesis and failures cancel siblings', { timeout: 6000 }, async () => {
@@ -490,22 +517,60 @@ test('a replacement stream drops both queued and active synthesis without resett
   await busy;
 });
 
-test('automatic and manual script preparation exclude each other and unlock after stop or failure', async t => {
+async function setupPreparation(t) {
   const calls = [];
   t.after(pageOcrModel.close);
-  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+  t.mock.method(globalThis, 'fetch', async (url, { signal, body }) => {
     if (url.endsWith('/script/status')) return Response.json({ sentences: null, scriptRevision: null });
     if (!url.includes('/speech')) return Response.json({
       text: 'Read this.', revision, pageIndex: 0, source: 'text-layer', cached: true, durationMs: 1, pageCount: 1,
     });
     const reply = Promise.withResolvers();
-    calls.push({ url, signal, reply });
+    calls.push({ url, signal, reply, input: JSON.parse(body) });
     signal.addEventListener('abort', () => reply.reject(signal.reason), { once: true });
     return reply.promise;
   });
   pageOcrModel.open(input.folder, input.filename, 1, 1);
   await new Promise(setImmediate);
   assert.equal(pageSpeechScriptModel.getHasScript(), false);
+  return calls;
+}
+
+test('read aloud joins manual generation once and uses its saved revision', async t => {
+  const calls = await setupPreparation(t);
+  const manual = pageOcrModel.generateSpeechScript();
+  pageOcrModel.readAloud();
+  pageOcrModel.readAloud();
+  pageOcrModel.generateSpeechScript();
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /\/speech\/script$/);
+  assert.equal(calls[0].signal.aborted, false);
+  assert.equal(pageSpeechModel.getAwaitingScript(), true);
+  const scriptRevision = randomUUID();
+  calls[0].reply.resolve(Response.json({ sentences, scriptRevision, cached: false }));
+  await manual;
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /\/speech$/);
+  assert.equal(calls[1].input.expectedScriptRevision, scriptRevision);
+  assert.equal(calls[1].input.fromLine, undefined);
+});
+
+test('stopping while waiting keeps the manual script without starting audio', async t => {
+  const calls = await setupPreparation(t);
+  const manual = pageOcrModel.generateSpeechScript();
+  pageOcrModel.readAloud();
+  pageOcrModel.stopSpeech();
+  assert.equal(calls[0].signal.aborted, false);
+  calls[0].reply.resolve(Response.json({ sentences, scriptRevision: randomUUID(), cached: false }));
+  await manual;
+  assert.equal(pageSpeechScriptModel.getHasScript(), true);
+  assert.equal(pageSpeechModel.state.status, 'idle');
+  assert.equal(calls.length, 1);
+});
+
+test('automatic preparation blocks duplicates and a failed manual script never triggers a retry', async t => {
+  const calls = await setupPreparation(t);
   pageOcrModel.readAloud();
   pageOcrModel.generateSpeechScript();
   assert.equal(calls.length, 1);
@@ -517,23 +582,33 @@ test('automatic and manual script preparation exclude each other and unlock afte
   assert.equal(pageSpeechModel.getAwaitingScript(), false);
 
   const manual = pageOcrModel.generateSpeechScript();
-  assert.equal(pageSpeechScriptModel.getReadLocked(), true);
+  assert.equal(pageSpeechScriptModel.locked, false);
   pageOcrModel.readAloud();
   assert.equal(calls.length, 2);
   assert.match(calls[1].url, /\/speech\/script$/);
   calls[1].reply.resolve(Response.json({ code: 'llm_unavailable' }, { status: 503 }));
   await manual;
-  assert.equal(pageSpeechScriptModel.getReadLocked(), false);
+  assert.equal(calls.length, 2);
+  assert.equal(pageSpeechScriptModel.error, 'llm_unavailable');
+  assert.equal(pageSpeechModel.state.status, 'idle');
   pageOcrModel.readAloud();
   calls[2].reply.resolve(Response.json({ code: 'llm_unavailable' }, { status: 503 }));
   await new Promise(setImmediate);
   assert.equal(pageSpeechModel.getAwaitingScript(), false);
   assert.equal(pageSpeechModel.state.error, 'llm_unavailable');
   const retry = pageOcrModel.generateSpeechScript();
-  calls[3].reply.resolve(Response.json({ sentences, scriptRevision: randomUUID(), cached: false }));
+  const lineIds = sentences.map(() => randomUUID());
+  const scriptRevision = randomUUID();
+  calls[3].reply.resolve(Response.json({ sentences, lineIds, audioReady: [], scriptRevision, cached: false }));
   await retry;
   assert.equal(pageSpeechScriptModel.getHasScript(), true);
   assert.equal(pageSpeechModel.state.status, 'idle');
+  assert.equal(calls.length, 4);
+  pageOcrModel.readAloud(undefined, lineIds[1]);
+  assert.deepEqual(calls[4].input.fromLine, { id: lineIds[1], scriptRevision });
+  pageOcrModel.readAloud(undefined, lineIds[0]);
+  assert.equal(calls[4].signal.aborted, true);
+  assert.deepEqual(calls[5].input.fromLine, { id: lineIds[0], scriptRevision });
 });
 
 function mockPlayback(t) {
@@ -583,6 +658,31 @@ function mockPlayback(t) {
   const send = (event) => body.enqueue(encode.encode(`data: ${JSON.stringify(event)}\n\n`));
   return { appends, send, get audio() { return audio; }, get body() { return body; }, get signal() { return signal; } };
 }
+
+test('selecting a pending or requested line replaces the queue and waits for one complete sentence', async t => {
+  const mock = mockPlayback(t);
+  const lineIds = Array.from({ length: 5 }, () => randomUUID());
+  const scriptRevision = randomUUID();
+  const script = { scriptRevision, lineIds, sentences: ['A', 'B', 'C', 'D', 'E'], cached: true, audioReady: [] };
+  const jump = index => pageSpeechModel.start({ ...input, fromLine: { id: lineIds[index], scriptRevision } });
+  const pending = jump(1);
+  const old = mock.signal;
+  mock.send({ type: 'script', script });
+  mock.send({ type: 'progress', index: 2, state: 'requested' });
+  await new Promise(setImmediate);
+  assert.equal(pageSpeechModel.getLine(scriptRevision, 2).synthesis, 'requested');
+  const requested = jump(2);
+  assert.equal(old.aborted, true);
+  mock.send({ type: 'script', script });
+  mock.send({ type: 'audio', data: 'QUJD' });
+  await new Promise(setImmediate);
+  assert.equal(pageSpeechModel.state.status, 'preparing');
+  mock.send({ type: 'chunk' });
+  await new Promise(setImmediate);
+  assert.equal(pageSpeechModel.getLine(scriptRevision, 2).playback, 'playing');
+  pageSpeechModel.reset();
+  await Promise.all([pending, requested]);
+});
 
 test('the browser model starts after buffering the opening three sentences', { timeout: 5000 }, async (t) => {
   const mock = mockPlayback(t);

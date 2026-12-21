@@ -355,7 +355,7 @@ class PageSpeechModel {
     page.loading = this.load(page, input, fileRevision);
   }
 
-  async start(input: PageSpeechRequest, fileRevision?: string | null, hooks?: PlaybackHooks) {
+  async start(input: PageSpeechRequest, fileRevision?: string | null, hooks?: PlaybackHooks, generating?: Promise<string | undefined>) {
     // A line click always starts a fresh queue, even on the same page or the same line.
     if (input.fromLine) this.reset();
     const key = pageKey(input, fileRevision);
@@ -376,6 +376,13 @@ class PageSpeechModel {
     page.hooks = hooks;
     this.publish({ status: 'preparing' });
     this.publishLines();
+    if (generating) {
+      // Stop detaches playback without cancelling the user's script-only request.
+      const expectedScriptRevision = await generating;
+      if (this.current !== page || page.controller.signal.aborted) return;
+      if (!expectedScriptRevision) { this.reset(); return; }
+      input = { ...input, expectedScriptRevision };
+    }
     if (page.script) hooks?.onScript(page.script);
     if (page.done) hooks?.onReceived();
     this.playWhenReady(page);
