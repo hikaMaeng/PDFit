@@ -96,7 +96,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const headingRef = useRef<HTMLDivElement>(null);
   const logButtonRef = useRef<HTMLButtonElement>(null);
   const [logOpen, setLogOpen] = useState(false);
-  const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'outline', bookKey, defaultRect: defaultOutlineRect, minWidth: 300, minHeight: 260, open,
   });
   const model = getOutlineModel(readOutline, storage);
@@ -201,7 +201,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       }
     }}
     sx={{
-      boxSizing: 'border-box', position: 'absolute', zIndex: 26,
+      boxSizing: 'border-box', position: 'absolute', zIndex,
       left: rect.x, top: rect.y, width: rect.width, height: rect.height,
       display: open ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden',
       border: 1, borderColor: 'divider', borderRadius: 2,

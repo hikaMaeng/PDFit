@@ -45,7 +45,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   const speechLocked = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getLocked, pageSpeechScriptModel.getLocked);
   const { t, language } = usePdfitI18n();
   const { state, autoFollow, continuingSpeech } = pageOcrModel;
-  const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'ocr', bookKey, defaultRect, minWidth, minHeight: 280, open: true,
   });
   const moveHandleRef = useRef<HTMLDivElement>(null);
@@ -93,7 +93,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   return <Portal><Paper ref={popupRef} role="dialog" aria-modal={false} aria-labelledby="page-ocr-dialog-title" data-testid="page-ocr-dialog" elevation={16}
     sx={{
       position: 'fixed', left: rect.x, top: rect.y, width: rect.width, height: rect.height, boxSizing: 'border-box',
-      zIndex: (theme) => theme.zIndex.modal - 1, display: 'flex', flexDirection: 'column',
+      zIndex, display: 'flex', flexDirection: 'column',
       border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden',
       bgcolor: 'background.paper', backgroundImage: 'none', containerType: 'inline-size', containerName: 'page-ocr',
     }}

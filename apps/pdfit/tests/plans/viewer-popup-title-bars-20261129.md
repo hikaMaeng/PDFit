@@ -17,6 +17,13 @@ Build and deploy Free with `npm run deploy:standalone`. Confirm Docker health an
 
 Scope each title bar to its named dialog or panel using `data-viewer-popup-title-bar`. Use accessible button names for toolbar actions, with `page-ocr-open`, `viewer-outline-open`, `document-export-open`, and `bookmark-card` for the existing test anchors.
 
+## Overlapping windows
+
+1. Open Contents, Bot, and OCR in that order. Arrange them so they overlap and part of each title bar stays visible.
+2. Press the Contents title without dragging. Check that Contents covers both other windows and stays in place. OCR should still cover Bot where those two overlap outside Contents.
+3. Press an empty part of the Bot title bar, then press the OCR title. Each window should come to the front on press. Drag a window and check that it stays in front.
+4. Close and reopen Contents. Check that it opens in front and that its close button still works.
+
 ## Source inventory
 
 | Viewer entry | Surface | Previous movement |

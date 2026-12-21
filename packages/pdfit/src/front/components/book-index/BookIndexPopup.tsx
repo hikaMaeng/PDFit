@@ -42,7 +42,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
       window.removeEventListener('resize', measure);
     };
   }, [toolbar]);
-  const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'index', bookKey, minWidth: 300, minHeight: 260, open: true,
     defaultRect: ({ width, height }) => {
       const panelWidth = Math.min(540, width - 16);
@@ -99,7 +99,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
         } else close();
       }}
       sx={{
-        position: 'fixed', zIndex: 27, top: rect.y, left: rect.x, width: rect.width, height: rect.height,
+        position: 'fixed', zIndex, top: rect.y, left: rect.x, width: rect.width, height: rect.height,
         boxSizing: 'border-box', display: 'flex', flexDirection: 'column', overflow: 'hidden',
         bgcolor: 'background.paper', backgroundImage: 'none', border: 1, borderColor: 'divider', borderRadius: 2,
       }}>

@@ -138,7 +138,7 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
   const styleTitleId = useId();
   const moveActionsId = useId();
   const moveButton = useRef<HTMLButtonElement>(null);
-  const { paletteRef, position, dragHandleProps } = useDraggablePalette('pdfit.annotationPalette.position');
+  const { paletteRef, position, zIndex, dragHandleProps } = useDraggablePalette('pdfit.annotationPalette.position');
   const saveLabel = saveState === 'loading' ? ui("주석 불러오는 중") : saveState === 'saving' ? ui("주석 저장 중") : saveState === 'saved' ? ui("주석 저장됨") : ui("주석 저장 실패");
   const SaveIcon = saveState === 'error' ? ErrorOutlineIcon : saveState === 'saved' ? CloudDoneOutlinedIcon : SyncIcon;
 
@@ -166,7 +166,7 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
         borderColor: 'divider',
         borderRadius: 1,
         boxShadow: 4,
-        zIndex: 10,
+        zIndex,
       }}
     >
       <Box component="header" {...viewerPopupTitleBarProps(dragHandleProps, t(RSC.movePalette))}
@@ -200,7 +200,7 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
           </ToggleButton>
           <Popper open={canvasMove.enabled && !collapsed} anchorEl={moveButton.current} placement="right"
             modifiers={[{ name: 'offset', options: { offset: [0, 6] } }]}
-            sx={{ zIndex: 11, '&[data-popper-reference-hidden]': { visibility: 'hidden' } }}>
+            sx={{ zIndex: zIndex + 1, '&[data-popper-reference-hidden]': { visibility: 'hidden' } }}>
             <Box id={moveActionsId} role="group" aria-label={t(RSC.canvasMove)} dir="ltr" sx={{
               display: 'flex', gap: 0.25, p: 0.25, border: '1px solid', borderColor: 'divider', borderRadius: 1, boxShadow: 4,
               bgcolor: (theme) => theme.palette.mode === 'light' ? '#f5efe4' : 'background.paper',

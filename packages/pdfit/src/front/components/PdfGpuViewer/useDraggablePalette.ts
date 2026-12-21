@@ -1,4 +1,5 @@
 import { accountScopedName } from '../../model/browserAccount.js';
+import { useViewerPopupLayer } from '../../hooks/useViewerPopupLayer.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 
 type PalettePosition = { x: number; y: number };
@@ -21,6 +22,7 @@ export function savedPosition(storageKey: string, initialPosition: PalettePositi
 export function useDraggablePalette(storageKey: string, initialPosition = DEFAULT_POSITION) {
   const { x: initialX, y: initialY } = initialPosition;
   const paletteRef = useRef<HTMLDivElement>(null);
+  const { zIndex, bringToFront } = useViewerPopupLayer(true);
   const dragStartRef = useRef<DragStart | null>(null);
   const dragPositionRef = useRef<PalettePosition | null>(null);
   const [position, setPosition] = useState<PalettePosition>(() => savedPosition(storageKey, initialPosition));
@@ -72,6 +74,7 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (!event.isPrimary || event.button !== 0 || dragStartRef.current) return;
+    bringToFront();
     event.stopPropagation();
     if (event.pointerType !== 'touch') {
       event.preventDefault();
@@ -135,6 +138,7 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
 
   return {
     paletteRef,
+    zIndex,
     position,
     dragHandleProps: { onPointerDown, onKeyDown },
   };

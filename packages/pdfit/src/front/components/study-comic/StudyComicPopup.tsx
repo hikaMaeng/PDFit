@@ -29,7 +29,7 @@ export function StudyComicPopup({ kind, bookKey, title, subtitle, onClose, child
   const titleId = useId();
   const heading = useRef<HTMLDivElement>(null);
   const queue = kind === 'study-comic-queue';
-  const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind, bookKey, defaultRect: queue ? queueRect : readingRect, minWidth: 300, minHeight: 220, open: true,
   });
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
@@ -40,7 +40,7 @@ export function StudyComicPopup({ kind, bookKey, title, subtitle, onClose, child
       event.stopPropagation();
       if (event.key === 'Escape' && !event.defaultPrevented) onClose();
     }}
-    sx={{ boxSizing: 'border-box', position: 'absolute', zIndex: queue ? 32 : 31,
+    sx={{ boxSizing: 'border-box', position: 'absolute', zIndex,
       left: rect.x, top: rect.y, width: rect.width, height: rect.height, display: 'flex', flexDirection: 'column',
       overflow: 'hidden', borderRadius: 2, border: 1, borderColor: 'divider', bgcolor: 'background.paper', backgroundImage: 'none' }}>
     <Box component="header" ref={heading} {...viewerPopupTitleBarProps(moveHandleProps, t(k.move))}

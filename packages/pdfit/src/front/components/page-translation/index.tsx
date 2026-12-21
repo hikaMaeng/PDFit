@@ -54,7 +54,7 @@ export const PageTranslationDialog = memo(function PageTranslationDialog({ folde
 
 function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target: Target; onPage: (page: number) => void }) {
   const { t, language } = usePdfitI18n();
-  const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'translation', bookKey, defaultRect, minWidth: 435, minHeight: 280, open: true,
   });
   const header = useRef<HTMLElement>(null);
@@ -90,7 +90,7 @@ function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target
   return <Portal><Paper ref={popupRef} role="dialog" aria-modal={false} aria-label={t(R.VIEWER_TRANSLATION_TITLE_TEXT)}
     data-testid="page-translation-dialog" elevation={16} sx={{
       position: 'fixed', left: rect.x, top: rect.y, width: rect.width, height: rect.height, boxSizing: 'border-box',
-      zIndex: (theme) => theme.zIndex.modal - 1, display: 'flex', flexDirection: 'column',
+      zIndex, display: 'flex', flexDirection: 'column',
       border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden', bgcolor: 'background.paper', backgroundImage: 'none',
     }} onKeyDown={(event) => {
       event.stopPropagation();

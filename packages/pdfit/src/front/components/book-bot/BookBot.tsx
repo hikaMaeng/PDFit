@@ -53,7 +53,7 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
   const { t } = usePdfitI18n();
   useEffect(() => model.watchUpdates(documentUrl), [documentUrl, model]);
   const titleId = useId();
-  const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'bot', bookKey: model.popupBookKey, open: true, minWidth: 320, minHeight: 300,
     defaultRect: ({ width }) => ({ x: width - 488, y: 12, width: 480, height: 600 }),
   });
@@ -73,7 +73,7 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
       if (event.key === 'Escape' && !event.defaultPrevented) close();
     }}
     sx={{
-      position: 'absolute', left: rect.x, top: rect.y, zIndex: 27, display: 'flex', flexDirection: 'column',
+      position: 'absolute', left: rect.x, top: rect.y, zIndex, display: 'flex', flexDirection: 'column',
       width: rect.width, height: rect.height, boxSizing: 'border-box',
       border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden',
       bgcolor: 'background.paper', backgroundImage: 'none',

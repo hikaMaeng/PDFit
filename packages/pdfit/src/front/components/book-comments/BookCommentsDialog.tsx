@@ -202,7 +202,7 @@ export default function BookCommentsDialog(props: BoardProps) {
 
 export const FloatingBookComments = memo(function FloatingBookComments({ id, ...props }: BoardProps & { id: string }) {
   const titleId = useId();
-  const { popupRef, rect, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'comments', bookKey: viewerPopupBookKey(props.book), open: true,
     defaultRect: ({ width }) => ({ x: width - 480 - 8, y: 12, width: 480, height: 620 }),
     minWidth: 320, minHeight: 300,
@@ -213,7 +213,7 @@ export const FloatingBookComments = memo(function FloatingBookComments({ id, ...
       if (event.key === 'Escape' && !viewerBookCommentsModel.saving) props.onClose();
     }}
     sx={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height,
-      boxSizing: 'border-box', zIndex: 25, display: 'flex', flexDirection: 'column',
+      boxSizing: 'border-box', zIndex, display: 'flex', flexDirection: 'column',
       border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
     <BookCommentsBoard {...props} titleId={titleId} model={viewerBookCommentsModel} dragHandle={moveHandleProps} />
     <ViewerPopupResizeHandle {...resizeHandleProps} />
