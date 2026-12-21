@@ -9,7 +9,7 @@ export const Neuron = memo(function Neuron({ small = false, speaking }: { small?
     if (!small && svg.current) return animateNeuron(svg.current, !!speaking);
   }, [small, speaking]);
 
-  return <svg ref={svg} viewBox={small ? '5 0 120 102' : '0 0 130 160'} width="100%" height="100%"
+  return <svg ref={svg} viewBox={small ? '5 0 120 102' : '0 -16 130 176'} width="100%" height="100%"
     style={{ display: 'block', overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
     <defs>
       {[
@@ -26,6 +26,10 @@ export const Neuron = memo(function Neuron({ small = false, speaking }: { small?
       </radialGradient>
       <linearGradient id={id + 'rim'} x2="0.35" y2="1">
         <stop stopColor="#8589ba"/><stop offset=".35" stopColor="#292f59"/><stop offset=".82" stopColor="#0c132d"/><stop offset="1" stopColor="#455386"/>
+      </linearGradient>
+      <linearGradient id={id + 'neck'}>
+        <stop stopColor="#182240"/><stop offset=".19" stopColor="#7895c8"/><stop offset=".34" stopColor="#465b89"/>
+        <stop offset=".78" stopColor="#0f1733"/><stop offset="1" stopColor="#415883"/>
       </linearGradient>
       <path id={id + 'star'} d="M0 -14 Q3 -14 5 -6 L12 -5 Q16 -4 10 2 L8 4 Q12 18 0 10 Q-12 18 -8 4 L-13 -2 Q-16 -6 -5 -6 Q-2 -14 0 -14Z" fill={paint('gold')}/>
     </defs>
@@ -46,40 +50,45 @@ export const Neuron = memo(function Neuron({ small = false, speaking }: { small?
         </g>)}
         <path d="M39 119 Q40 95 60 93 H70 Q90 95 91 119 Q93 129 65 129 Q37 129 39 119Z" fill={paint('sky')} stroke="#286caa"/>
         <path d="M45 121 Q65 128 85 121" fill="none" stroke="#cff6ff" opacity=".6" strokeWidth="1.4"/>
-        <rect x="50" y="87" width="30" height="15" rx="7" fill={paint('ink')}/>
-        <ellipse cx="65" cy="100" rx="27" ry="9" fill={paint('shadow')}/>
+        <ellipse cx="65" cy="96" rx="22" ry="6" fill={paint('shadow')}/>
+        <ellipse cx="65" cy="94" rx="14" ry="4" fill={paint('rim')} stroke="#90c6ed"/>
+        <path d="M55 75 H75 V93 Q65 98 55 93Z" fill={paint('neck')} stroke="#0b1936"/>
+        <path d="M55 89 Q65 93 75 89" fill="none" stroke="#88dfff" strokeWidth="2"/>
+        <path d="M55 83 Q65 86 75 83" fill="none" stroke="#0d1630" strokeWidth="2"/>
         <g data-joint="star" opacity="0" transform="translate(115 68)"><use href={'#' + id + 'star'} /></g>
       </>}
-      <g data-joint="tilt">
-        <g data-joint="head">
-          <g data-joint="antenna">
-            <path d="M51 39 Q51 27 35 20 M65 37 V17 M79 37 Q79 26 94 20" fill="none" stroke="#617494" strokeWidth="6" />
-            <path d="M51 39 Q51 27 35 20 M65 37 V17 M79 37 Q79 26 94 20" fill="none" stroke="#12141e" strokeWidth="4" />
-            {[[33,18],[65,10],[96,18]].map(([x,y]) => <g key={x}>
-              <circle cx={x} cy={y} r="7.9" stroke="#8294ad" strokeWidth="6.5" fill="none"/>
-              <circle cx={x} cy={y} r="7.9" stroke={paint('onyx')} strokeWidth="5" fill="none"/>
-              <path d={`M${x - 7} ${y - 4} q2 -4 7 -4`} fill="none" stroke="white" opacity=".55" strokeLinecap="round"/>
-            </g>)}
-          </g>
-          <g transform="rotate(-4 65 65)">
-            <rect x="17" y="32" width="96" height="67" rx="25" fill={paint('rim')} stroke="#151c38"/>
-            {[-1, 1].map(side => <g key={side}>
-              <ellipse cx={65 + side * 46} cy="68" rx="11" ry="16" fill={paint('ink')} stroke="#141534"/>
-              <ellipse cx={65 + side * 51} cy="68" rx="6" ry="11" fill={paint('blue')} stroke="#080d32" strokeWidth="2"/>
-              <ellipse cx={65 + side * 52} cy="65" rx="2" ry="5" fill="#8beaff"/>
-            </g>)}
-            <g data-joint="mask">
-              <rect x="21" y="33" width="88" height="62" rx="21" fill="#0d1534"/>
-              <rect x="24" y="35" width="82" height="57" rx="19" fill={paint('sky')} stroke="#689cd6" strokeWidth="1.4"/>
-              <path d="M29 54 Q30 38 46 38 L70 38 Q37 42 34 53Z" fill="#fff" opacity=".83"/>
-              <path d="M43 88 Q92 96 101 79" fill="none" stroke="#abedff" strokeWidth="2" opacity=".62"/>
-              <g data-joint="gaze">
-                {[47,83].map(x => <g data-joint={x === 47 ? 'eyeL' : 'eyeR'} key={x}>
-                  <ellipse cx={x} cy="62" rx="8.1" ry="8.5" fill={paint('onyx')} />
-                  <ellipse cx={x - 2.3} cy="58.3" rx="2" ry="1.35" fill="white" opacity=".69"/>
-                </g>)}
+      <g transform={small ? undefined : 'translate(0 -16)'}>
+        <g data-joint="tilt">
+          <g data-joint="head">
+            <g data-joint="antenna">
+              <path d="M51 39 Q51 27 35 20 M65 37 V17 M79 37 Q79 26 94 20" fill="none" stroke="#617494" strokeWidth="6" />
+              <path d="M51 39 Q51 27 35 20 M65 37 V17 M79 37 Q79 26 94 20" fill="none" stroke="#12141e" strokeWidth="4" />
+              {[[33,18],[65,10],[96,18]].map(([x,y]) => <g key={x}>
+                <circle cx={x} cy={y} r="7.9" stroke="#8294ad" strokeWidth="6.5" fill="none"/>
+                <circle cx={x} cy={y} r="7.9" stroke={paint('onyx')} strokeWidth="5" fill="none"/>
+                <path d={`M${x - 7} ${y - 4} q2 -4 7 -4`} fill="none" stroke="white" opacity=".55" strokeLinecap="round"/>
+              </g>)}
+            </g>
+            <g transform="rotate(-4 65 65)">
+              <rect x="17" y="32" width="96" height="67" rx="25" fill={paint('rim')} stroke="#151c38"/>
+              {[-1, 1].map(side => <g key={side}>
+                <ellipse cx={65 + side * 46} cy="68" rx="11" ry="16" fill={paint('ink')} stroke="#141534"/>
+                <ellipse cx={65 + side * 51} cy="68" rx="6" ry="11" fill={paint('blue')} stroke="#080d32" strokeWidth="2"/>
+                <ellipse cx={65 + side * 52} cy="65" rx="2" ry="5" fill="#8beaff"/>
+              </g>)}
+              <g data-joint="mask">
+                <rect x="21" y="33" width="88" height="62" rx="21" fill="#0d1534"/>
+                <rect x="24" y="35" width="82" height="57" rx="19" fill={paint('sky')} stroke="#689cd6" strokeWidth="1.4"/>
+                <path d="M29 54 Q30 38 46 38 L70 38 Q37 42 34 53Z" fill="#fff" opacity=".83"/>
+                <path d="M43 88 Q92 96 101 79" fill="none" stroke="#abedff" strokeWidth="2" opacity=".62"/>
+                <g data-joint="gaze">
+                  {[47,83].map(x => <g data-joint={x === 47 ? 'eyeL' : 'eyeR'} key={x}>
+                    <ellipse cx={x} cy="62" rx="8.1" ry="8.5" fill={paint('onyx')} />
+                    <ellipse cx={x - 2.3} cy="58.3" rx="2" ry="1.35" fill="white" opacity=".69"/>
+                  </g>)}
+                </g>
+                <rect data-joint="mouth" x="56" y="74" width="18" height="4.4" rx="2.2" fill={paint('onyx')}/>
               </g>
-              <rect data-joint="mouth" x="56" y="74" width="18" height="4.4" rx="2.2" fill={paint('onyx')}/>
             </g>
           </g>
         </g>

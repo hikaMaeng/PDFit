@@ -158,6 +158,33 @@ test('the reviewer can veto the top line and cannot inject a new answer', () => 
   for (const value of ['0', '3', '1. 새 답변', '', '12']) assert.throws(() => reviewedIdea(value, lines));
 });
 
+test('Qwen can redraft once after rejection but a lost connection never starts a second request', async () => {
+  const replies = ['나무는 봄을 어떻게 준비할까?', '0', '겨울눈 속에 다음 계절이 이미 들어 있네.', '1'];
+  const saved = [];
+  let calls = 0;
+  const options = {
+    resolveModel: async () => ({ model: 'qwen4-35b', baseUrl: 'http://example.test/v1' }),
+    library: { ocr: { pdfPageCount: async () => 1, readReferencePage: async () => '가지의 겨울눈' } },
+    store: {
+      source: async () => ({ title: '숲' }), clips: async () => [], comments: async () => [],
+      robo: { latest: async () => [], excerpts: async () => [], save: async (_, page, text) => saved.push(text) },
+    },
+    request: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      assert.equal(payload.reasoning_effort, 'none');
+      calls++;
+      if (!replies.length) throw new Error('disconnected');
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: replies.shift() } }] });
+    },
+  };
+  const run = () => generateRoboIdea(options, { folder: 'a', filename: 'trees.pdf' }, { page: 1, language: 'ko' });
+  await run();
+  assert.deepEqual(saved, ['겨울눈 속에 다음 계절이 이미 들어 있네.']);
+  assert.equal(calls, 4);
+  await assert.rejects(run);
+  assert.equal(calls, 5);
+});
+
 test('a long generation can send keepalives before the saved bubble arrives', async () => {
   let calls = 0;
   const model = new RoboModel('/robo?folder=test', async (_url, init) => {

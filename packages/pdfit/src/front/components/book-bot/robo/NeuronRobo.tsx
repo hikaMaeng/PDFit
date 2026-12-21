@@ -70,7 +70,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
   </IconButton>;
 
   return <Box ref={root} data-testid="neuron-robo" sx={{ position: 'fixed', zIndex: 20,
-    width: 'clamp(72px, 11vmin, 108px)', aspectRatio: '13 / 16', userSelect: 'none' }}>
+    width: 'clamp(72px, 11vmin, 108px)', aspectRatio: '130 / 176', userSelect: 'none' }}>
     <Box component="button" type="button" aria-label={t(ROBO.move)} title={t(ROBO.move)}
       sx={{ display: 'block', width: '100%', height: '100%', border: 0, p: 0, background: 'none',
         cursor: 'grab', '&:active': { cursor: 'grabbing' }, touchAction: 'none', filter: 'drop-shadow(0 3px 3px #061b3329)' }}

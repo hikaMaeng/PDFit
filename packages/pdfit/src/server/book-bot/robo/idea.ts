@@ -49,15 +49,31 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
     previous: recent.map(m => m.text),
   };
   const complete = (system: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
-    model: model.model, temperature, ...chatPreferences(model.preferences),
+    model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? temperature,
+    // As in the comic JSON pipeline, keep these two short classification and writing turns responsive.
+    ...(/^(?:qwen\/)?qwen(?:4|36)-35b(?:-a3b)?$/i.test(model.model) ? { reasoning_effort: 'none' } : {}),
     messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }],
   }, {
     headers: model.headers, request, priority: AI_MODEL_PRIORITY.background, requestQueue: model.requestQueue,
     concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
   });
-  const answer = await complete(companionPrompt(language, evidence.previous), evidence, .8);
-  const candidates = rankIdeas(answer, language, evidence, seed);
-  const verdict = await complete(REVIEW, { ...evidence, candidates }, .1);
-  const sentence = reviewedIdea(verdict, candidates);
-  return robo.save(book, page, sentence);
+  let prompt = companionPrompt(language, evidence.previous);
+  for (let attempt = 0; ; attempt++) {
+    // Only editorial rejections get a second draft. Transport errors go straight to the five-minute backoff.
+    const answer = await complete(prompt, evidence, .8);
+    let candidates: string[];
+    try {
+      candidates = rankIdeas(answer, language, evidence, seed);
+    } catch (error) {
+      if (attempt) throw error;
+      prompt += '\nDraft again as valid JSON. Use exact clues and fresh details absent from previous bubbles.';
+      continue;
+    }
+    const verdict = await complete(REVIEW, { ...evidence, candidates }, .1);
+    if (!attempt && verdict.trim() === '0') {
+      prompt += '\nThe reviewer rejected all candidates. Start from a different passage. Use one precise observation without speculation.';
+      continue;
+    }
+    return robo.save(book, page, reviewedIdea(verdict, candidates));
+  }
 }

@@ -20,7 +20,7 @@ Robo asks the model for three ways to respond to a passage. One points out a con
 
 The [selector](../src/server/book-bot/robo/voice.ts) checks whether a candidate's clue appears in the supplied text. It screens for copied lines and overlap with the last eight ideas. A recent question lowers the score of another question. A clue match alone cannot establish whether the inference is true. If a model returns plain text, the selector can still check for repetition but has no separate clue to verify.
 
-The same model receives a second request with the passages and ranked lines in a fresh conversation. It checks roles, dates and conditions, then selects a candidate by number or rejects the set. Only the selected line goes into the database. An invalid verdict leaves the previous message in place. This extra request adds latency and can still miss errors.
+The same model receives a second request with the passages and ranked lines in a fresh conversation. It checks roles, dates and conditions, then selects a candidate by number or rejects the set. Only the selected line goes into the database. Robo allows one new draft if the first set is unusable or rejected. Transport failures go straight to the five-minute retry. For Qwen4 and Qwen36 35B, Robo requests non-thinking mode for both steps. This setting applies only to Robo. The second request adds latency and can still miss errors.
 
 ## Dismissing errors
 

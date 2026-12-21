@@ -20,7 +20,7 @@ export function animateNeuron(svg: SVGSVGElement, speaking: boolean) {
   const joints = new Map<string, SVGElement>();
   const origins: Record<string, string> = {
     body: '65px 140px', left: '80px 102px', right: '80px 102px', leftFoot: '77px 117px', rightFoot: '77px 117px',
-    antenna: '65px 35px', tilt: '65px 93px', head: '65px 66px', eyeL: '47px 62px', eyeR: '83px 62px',
+    antenna: '65px 35px', tilt: '65px 101px', head: '65px 66px', eyeL: '47px 62px', eyeR: '83px 62px',
     mouth: '65px 76px', shadow: '65px 151px',
   };
   svg.querySelectorAll<SVGElement>('[data-joint]').forEach(el => {
@@ -33,7 +33,7 @@ export function animateNeuron(svg: SVGSVGElement, speaking: boolean) {
   const look = (event: PointerEvent) => {
     const box = svg.getBoundingClientRect();
     const dx = event.clientX - box.left - box.width / 2;
-    const dy = event.clientY - box.top - box.height * .4;
+    const dy = event.clientY - box.top - box.height * .36;
     const length = Math.hypot(dx, dy, 85);
     const x = dx / length, y = dy / length;
     part('gaze').style.transform = `translate(${x * 6}px, ${y * 4.5}px)`;
