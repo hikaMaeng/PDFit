@@ -2,11 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { RoboModel } from '../dist/front/components/book-bot/robo/model.js';
+import { pose, tricks } from '../dist/front/components/book-bot/robo/pose.js';
 import { generateRoboIdea } from '../dist/server/book-bot/robo/idea.js';
 import { rankIdeas, companionPrompt, oneIdea, reviewedIdea } from '../dist/server/book-bot/robo/voice.js';
 import { parseRoboHistory, parseRoboInput } from '../dist/common/protocol/book-bot/robo.js';
 
 const message = (n) => ({ id: String(n), text: 'Idea ' + n, page: n });
+test('all ten gestures have distinct poses and both motion settings animate idle and speech', () => {
+  assert.equal(tricks.length, 10);
+  for (const reduced of [false, true]) {
+    const sample = name => Array.from({ length: 24 }, (_, i) => pose(i / 8, name, i / 24, reduced));
+    const idle = sample('idle');
+    const talk = sample('talk');
+    assert.equal(new Set(tricks.map(t => JSON.stringify(sample(t)))).size, 10);
+    for (const key of ['lift', 'tilt', 'left', 'right', 'nod']) {
+      assert.ok(new Set(idle.map(p => p[key])).size > 10);
+    }
+    assert.ok(talk.some(p => p.open > .8) && talk.some(p => p.open === 0));
+    assert.ok(idle.every(p => p.open === 0));
+    assert.ok(sample('nap').some(p => p.sleep && !p.eyeR));
+    assert.ok(sample('hearts').some(p => p.hearts));
+  }
+});
 async function reader(t, initial = [], more = false) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
   t.mock.method(performance, 'now', () => Date.now());

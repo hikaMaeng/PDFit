@@ -1,5 +1,6 @@
 import type { Router } from 'express';
 import { openEventStream } from '../../services/eventStream.js';
+import { AiModelRequestError } from '../../services/aiModelRequest.js';
 import { parseBookBotBook } from '../../../common/protocol/book-bot/index.js';
 import { isRoboId, parseRoboInput, ROBO_BATCH, ROBO_MESSAGES, type RoboHistory, type RoboMessage } from '../../../common/protocol/book-bot/robo.js';
 import type { BookBotOptions } from '../router.js';
@@ -36,7 +37,13 @@ export function registerRobo(router: Router, options: BookBotOptions) {
       const message = await pending;
       if (stream) stream.write(message);
       else if (!res.destroyed) res.json(message satisfies RoboMessage);
-    } catch {
+    } catch (error) {
+      // Keep the bubble quiet and leave book contents, paths and model output out of diagnostics.
+      const reason = error instanceof AiModelRequestError ? error.failureKind
+        : error instanceof SyntaxError ? 'invalid-draft'
+        : error instanceof Error && error.message === 'Reading ideas did not pass review' ? 'review'
+        : error instanceof Error && error.message === 'No distinct reading idea' ? 'candidates' : 'unavailable';
+      console.debug('[book-bot] robo deferred:', reason);
       if (!stream && !res.destroyed) res.status(503).end();
     } finally { stream?.close(); }
   });

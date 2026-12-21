@@ -6,7 +6,7 @@ Free enables Bot from [the viewer entry](../../../apps/pdfit/src/front/viewer-ma
 
 ## Neuron Robo
 
-In a Free library PDF, drag the blue robot by its body or focus it and press the arrow keys. The minus button folds it into a small face in the lower right. Click the face to return to the previous position. The eyes follow the pointer. The robot talks when a message appears and cycles through ten gestures between messages. Reduced motion keeps only the gaze.
+In a Free library PDF, drag the blue robot by its body or focus it and press the arrow keys. The minus button folds it into a small face in the lower right. Click the face to return to the previous position. The eyes and head follow the pointer. The robot talks when a message appears and cycles through ten gestures between messages. Click the robot to see a gesture immediately. The reduced motion setting makes body movements smaller.
 
 While the robot and tab are visible, each completed request starts another for the page then on screen. Turning a page leaves the pending request alone. Hiding the robot or tab pauses new requests and the display clock. In-flight work can still finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
 

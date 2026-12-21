@@ -20,10 +20,13 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const message = model.current;
   const [small, minimize] = useState(false);
+  const [trick, play] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const position = useRef<Point>();
   const grip = useRef<Point>();
+  const start = useRef<Point>();
+  const dragged = useRef(false);
   useLayoutEffect(() => { model.follow(page, language); }, [model, page, language]);
   useEffect(() => {
     const sync = () => model.setVisible(!small && !document.hidden);
@@ -78,15 +81,20 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
         if (e.button !== 0 || !e.isPrimary) return;
         e.stopPropagation();
         const rect = e.currentTarget.getBoundingClientRect();
+        start.current = { x: e.clientX, y: e.clientY };
+        dragged.current = false;
         grip.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={e => {
         if (!grip.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        if (!dragged.current && start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) < 5) return;
+        dragged.current = true;
         position.current = { x: e.clientX - grip.current.x, y: e.clientY - grip.current.y };
         place(position.current);
       }}
       onLostPointerCapture={() => { grip.current = undefined; }}
+      onClick={e => { if (!dragged.current || !e.detail) play(value => value + 1); }}
       onKeyDown={e => {
         const delta: Record<string, number[]> = { ArrowRight: [16,0], ArrowLeft: [-16,0], ArrowDown: [0,16], ArrowUp: [0,-16] };
         if (!delta[e.key]) return;
@@ -96,9 +104,9 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
         position.current = { x: rect.x + delta[e.key][0], y: rect.y + delta[e.key][1] };
         place(position.current);
       }}>
-      <Neuron speaking={message?.id} />
+      <Neuron speaking={message?.id} trick={trick} />
     </Box>
-    <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => minimize(true)}
+    <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => { play(0); minimize(true); }}
       sx={{ ...tool, position: 'absolute', top: 0, right: -4, bgcolor: 'background.paper', color: 'text.secondary',
         boxShadow: '0 1px 5px #08295240', '&:hover': { bgcolor: 'background.default' }, width: 22, height: 22 }}>
       <Remove sx={{ fontSize: 16 }}/>

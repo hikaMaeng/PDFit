@@ -1,13 +1,19 @@
 import { memo, useEffect, useId, useRef } from 'react';
 import { animateNeuron } from './motion.js';
 
-export const Neuron = memo(function Neuron({ small = false, speaking }: { small?: boolean; speaking?: string }) {
+export const Neuron = memo(function Neuron({ small = false, speaking, trick }: { small?: boolean; speaking?: string; trick?: number }) {
   const id = useId().replace(/:/g, '');
   const svg = useRef<SVGSVGElement>(null);
+  const motion = useRef<ReturnType<typeof animateNeuron>>();
   const paint = (name: string) => 'url(#' + id + name + ')';
   useEffect(() => {
-    if (!small && svg.current) return animateNeuron(svg.current, !!speaking);
-  }, [small, speaking]);
+    if (small || !svg.current) return;
+    const rig = animateNeuron(svg.current);
+    motion.current = rig;
+    return () => { rig.dispose(); motion.current = undefined; };
+  }, [small]);
+  useEffect(() => { if (speaking) motion.current?.speak(); }, [speaking, small]);
+  useEffect(() => { if (trick) motion.current?.play(); }, [trick]);
 
   return <svg ref={svg} viewBox={small ? '5 0 120 102' : '0 -16 130 176'} width="100%" height="100%"
     style={{ display: 'block', overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
@@ -55,7 +61,6 @@ export const Neuron = memo(function Neuron({ small = false, speaking }: { small?
         <path d="M55 75 H75 V93 Q65 98 55 93Z" fill={paint('neck')} stroke="#0b1936"/>
         <path d="M55 89 Q65 93 75 89" fill="none" stroke="#88dfff" strokeWidth="2"/>
         <path d="M55 83 Q65 86 75 83" fill="none" stroke="#0d1630" strokeWidth="2"/>
-        <g data-joint="star" opacity="0" transform="translate(115 68)"><use href={'#' + id + 'star'} /></g>
       </>}
       <g transform={small ? undefined : 'translate(0 -16)'}>
         <g data-joint="tilt">
@@ -87,12 +92,24 @@ export const Neuron = memo(function Neuron({ small = false, speaking }: { small?
                     <ellipse cx={x - 2.3} cy="58.3" rx="2" ry="1.35" fill="white" opacity=".69"/>
                   </g>)}
                 </g>
-                <rect data-joint="mouth" x="56" y="74" width="18" height="4.4" rx="2.2" fill={paint('onyx')}/>
+                <path data-joint="mouth" d="M57 76 Q65 79 73 76" stroke="#0b1523" strokeLinecap="round" strokeWidth="3.6" fill="#10152e"/>
+                <ellipse data-joint="tongue" cx="65" cy="80" rx="5" ry="2" fill="#ff7996" opacity="0"/>
               </g>
             </g>
           </g>
         </g>
       </g>
+      {!small && <>
+        <g data-joint="star" opacity="0"><use href={'#' + id + 'star'} /></g>
+        <g data-joint="hearts" opacity="0" fill="#ff487d" stroke="#ffd4e6" strokeWidth="1.6">
+          <path d="M0 10 Q-20 -4 -11 -11 Q-5 -15 0 -8 Q5 -15 11 -11 Q20 -4 0 10"/>
+          <path transform="translate(-17 -16) scale(.55)" d="M0 10 Q-20 -4 -11 -11 Q-5 -15 0 -8 Q5 -15 11 -11 Q20 -4 0 10"/>
+        </g>
+        <path data-joint="sleep" opacity="0" d="M0 0 h10 l-10 12 h10 M10 -16 h12 l-12 12 h12"
+          fill="none" stroke="#76dcff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"/>
+        <path data-joint="voice" opacity="0" d="M116 51 q8 6 0 12 M121 46 q14 11 0 22"
+          fill="none" stroke="#79e3ff" strokeWidth="3.4" strokeLinecap="round"/>
+      </>}
     </g>
   </svg>;
 });
