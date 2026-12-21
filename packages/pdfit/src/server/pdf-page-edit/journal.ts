@@ -6,6 +6,7 @@ export type PageEditSource = { revision: string; size: number; modifiedAt: strin
 export type PageEditJournalEntry = {
   book: PageEditBook;
   previous: PageEditSource;
+  viewerRevision?: string;
   change: PdfPageEditChange;
   staged: string;
   digest: string;

@@ -8,8 +8,30 @@ import type { LibraryVolumeGuard } from '../services/libraryVolume.js';
 import type { LibraryPathCheck } from '../services/types.js';
 import { PdfPageEditError } from './editPdfPage.js';
 
+// Linux assigns a new anonymous device number (major 0) when it remounts CIFS.
+// Keep the device identity for ordinary block devices.
+function anonymousMount(dev: bigint) {
+  return process.platform === 'linux' && (dev & 0xfffff000000fff00n) === 0n;
+}
+
+function fileRevision(stat: BigIntStats, device: string | bigint) {
+  return createHash('sha256').update(`${device}:${stat.ino}:${stat.size}:${stat.mtimeNs}`).digest('hex');
+}
+
 export function localPdfRevision(stat: BigIntStats): string {
-  return createHash('sha256').update(`${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`).digest('hex');
+  return fileRevision(stat, anonymousMount(stat.dev) ? 'mount' : stat.dev);
+}
+
+export function matchesFileRevision(stat: BigIntStats, expected: string) {
+  if (localPdfRevision(stat) === expected) return true;
+  if (!anonymousMount(stat.dev) || !/^[a-f0-9]{64}$/.test(expected)) return false;
+  // Older installations persisted the mount number. Bound compatibility work
+  // to the original device and low Linux minors, always retaining inode and ns.
+  if (fileRevision(stat, stat.dev) === expected) return true;
+  for (let minor = 1n; minor <= 255n; minor++) {
+    if (fileRevision(stat, minor) === expected) return true;
+  }
+  return false;
 }
 
 // Unedited books use the catalog stamp. PDFit page edits keep their published
@@ -19,8 +41,8 @@ export function catalogRevision(size: number, modified: number): string {
 }
 
 function matchesRevision(stat: BigIntStats, expected: string) {
-  return localPdfRevision(stat) === expected ||
-    catalogRevision(Number(stat.size), new Date(Math.round(Number(stat.mtimeNs) / 1e6)).getTime()) === expected;
+  return catalogRevision(Number(stat.size), Math.round(Number(stat.mtimeNs) / 1e6)) === expected ||
+    matchesFileRevision(stat, expected);
 }
 
 function requireFile(stat: BigIntStats): void {
@@ -124,7 +146,8 @@ export async function replaceLocalPdf<T>(volume: LibraryVolumeGuard, source: str
       return recorded;
     })());
     return await persist(original, path.basename(staged), async () => {
-      if (localPdfRevision(await localPdfStat(volume, source, check)) !== localPdfRevision(original)) throw new PdfPageEditError('conflict');
+      const current = await localPdfStat(volume, source, check);
+      if (current.dev !== original.dev || localPdfRevision(current) !== localPdfRevision(original)) throw new PdfPageEditError('conflict');
       try {
         await volume.run(async () => {
           await check?.(staged);

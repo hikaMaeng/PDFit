@@ -100,6 +100,8 @@ Insertion and deletion adjust reading position, the table of contents, printed i
 
 `/api/events` emits a `page-edited` event with the previous revision, new revision, and operation. Page-dependent writes from the viewer carry `X-Pdfit-Page-Revision`. Once a PDF has been edited, an omitted or stale revision returns `409` on these writes.
 
+Linux can assign a different device number when it remounts an SMB library. On these mounts, PDFit identifies an edited PDF by its inode, size and nanosecond modification time. Older revisions still match if they used the current device number or a Linux device number from 0:1 through 0:255 and all three file attributes match. The next edit saves a mount-independent revision. A device change during publication still stops the write.
+
 Before replacing the PDF, the server commits a pending edit record with the expected file hash. If the metadata transaction fails after replacing the file, the edit returns an error. Readers reject a pending revision. The scheduler retries pending edits and cleans up deleted clip images.
 
 AI server records retain the legacy `requestTimeoutMinutes` field for compatibility. The model role settings control inference timeouts after migration. [Settings routes](../src/server/routes/settings.ts#createSettingsRouter)

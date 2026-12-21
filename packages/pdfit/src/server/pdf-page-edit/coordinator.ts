@@ -10,7 +10,7 @@ import type { FilesystemService } from '../services/types.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import { PdfPageEditError } from './editPdfPage.js';
 import type { PageEditBook, PageEditJournal, PageEditJournalEntry, PageEditSource } from './journal.js';
-import { localPdfRevision, localPdfStat, readLocalPdf, replaceLocalPdf } from './localFile.js';
+import { localPdfRevision, localPdfStat, matchesFileRevision, readLocalPdf, replaceLocalPdf } from './localFile.js';
 
 function sourceOf(stat: BigIntStats): PageEditSource {
   const size = Number(stat.size);
@@ -41,7 +41,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     await service?.remapPageEdit(entry.book, entry.previous, current, entry.change);
     await journal.complete(entry, current);
     await service?.publishPageEdit(entry.book, current).catch((error) => console.warn('[page-edit] Could not prune old OCR files:', error));
-    changed({ ...entry.book, previousRevision: entry.previous.revision, revision: current.revision, change: entry.change });
+    changed({ ...entry.book, previousRevision: entry.viewerRevision ?? entry.previous.revision, revision: current.revision, change: entry.change });
     try { await journal.cleanAssets(); }
     catch (error) { console.warn('[page-edit] Clip asset cleanup will be retried:', error); }
   }
@@ -49,8 +49,8 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
   async function recover(book: PageEditBook) {
     const entry = await journal.pending(book);
     if (!entry) return;
-    const current = sourceOf(await localPdfStat(volume, file(book), checkLocalPath));
-    if (current.revision === entry.previous.revision) {
+    const stat = await localPdfStat(volume, file(book), checkLocalPath);
+    if (matchesFileRevision(stat, entry.previous.revision)) {
       if (entry.staged.startsWith(UPLOAD_STAGING_PREFIX) && /^[\w.-]+\.part$/.test(entry.staged)) {
         const staged = path.join(path.dirname(file(book)), entry.staged);
         await volume.run(async () => { await checkLocalPath?.(staged, true); await unlink(staged); }).catch((error: NodeJS.ErrnoException) => {
@@ -60,6 +60,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
       await journal.discard(entry);
       return;
     }
+    const current = sourceOf(stat);
     if (digest(await readLocalPdf(volume, file(book), current.revision, checkLocalPath)) !== entry.digest) {
       throw new PdfPageEditError('conflict');
     }
@@ -127,7 +128,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
         return replaceLocalPdf(volume, file(book), revision, bytes, async (original, staged, publish) => {
           const service = ocr();
           const commit = async () => {
-            const entry = { book, previous: sourceOf(original), change, staged, digest: digest(bytes), viewerHost };
+            const entry = { book, previous: sourceOf(original), viewerRevision: revision, change, staged, digest: digest(bytes), viewerHost };
             await journal.begin(entry);
             // A rename can succeed before the follow-up stat fails. See docs/api.md#document-scan.
             service?.scan?.invalidate(book.folder, book.filename);
