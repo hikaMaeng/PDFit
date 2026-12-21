@@ -424,15 +424,13 @@ failure or unavailable model yields `llm_unavailable`. Both the script request a
 stream use these codes. Failed attempts leave the saved OCR and script unchanged.
 
 The [audio cache](../src/server/page-speech/audioCache.ts#createPageSpeechAudioCache)
-stores complete MP3s by line ID, endpoint, model and voice in `/app/data/speech-audio`
-on Free. The app data mount persists across container recreation. On a cache hit, the
+stores complete MP3s by line ID, endpoint, model and voice in the account's
+`speech-audio` directory on Free. The app data mount persists across container recreation. On a cache hit, the
 server streams the file without calling the synthesizer for that line.
 
-The [synthesis code](../src/server/page-speech/synthesis.ts) completes the first
-three sentences before starting the rest. For Qwen3-TTS Base and OmniVoice,
-PDFit reads the ApiBond `voice-tts` capacity for the follow-up requests and
-keeps that many in flight, up to 24. Providers without a compatible status
-endpoint use three. Audio leaves in sentence order. The size limit applies to
+The [synthesis code](../src/server/page-speech/synthesis.ts) uses the account's
+TTS queue to limit concurrent requests. Audio leaves in sentence order.
+The size limit applies to
 the page, and an upstream failure cancels the other requests for that page.
 The response is a `text/event-stream` with keep-alives during preparation.
 For the Qwen3-TTS Base models, the first synthesis request on each page includes
@@ -445,10 +443,10 @@ Add `progress: true` to receive `{ type: "progress", index, state }`, where
 or `failed`. The server marks a line as received after finding a cache hit or
 writing complete audio to disk, so these events can arrive out of script order. The ordered
 `chunk` markers delimit audio in the viewer's MediaSource buffer.
-The [viewer](../src/front/model/pageSpeech.ts) waits for `done` before playing
-the page. It can start loading the next page's audio while the current page
-plays. Browsers without MP3 MediaSource support still show synthesis status
-for each line.
+The [viewer](../src/front/model/pageSpeech.ts) starts playback when the first
+three sentences are buffered, or sooner if a shorter page is complete.
+Browsers without MP3 MediaSource support wait for `done`. The viewer can
+start loading the next page's audio while the current page plays.
 The saved OCR limit is 12,000 UTF-16 code units. The selected text limit is
 4,096 Unicode characters. A missing or changed OCR revision returns 409.
 An empty or oversized OCR source returns 422. If extraction finds no prose,
