@@ -1,5 +1,6 @@
+import { libraryViewPreference } from '../model/libraryViewPreference.js';
 import type { TagIconName } from '../../shared/tagDetails.js';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Chip, CircularProgress, Tab, Tabs, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import FindInPageOutlinedIcon from '@mui/icons-material/FindInPageOutlined';
@@ -86,7 +87,8 @@ function TitleSearchResults({ query }: { query: string }) {
   const { t, ui } = usePdfitI18n();
   const navigate = useNavigate();
   const { serverThumbnails } = usePdfitFrontConfig();
-  const [libraryView, setLibraryView] = useState<'list' | 'covers'>(() => localStorage.getItem('pdfit.library.view') === 'covers' ? 'covers' : 'list');
+  useSyncExternalStore(libraryViewPreference.subscribe, libraryViewPreference.getVersion);
+  const libraryView = libraryViewPreference.view;
   const [result, setResult] = useState<BookSearchResult | null>(null);
   const [books, setBooks] = useState<BookRef[]>([]);
   const [tagColors, setTagColors] = useState<Record<string, string>>({});
@@ -175,7 +177,7 @@ function TitleSearchResults({ query }: { query: string }) {
           <LibraryFixedControls>
             <Box data-testid="search-results-toolbar" role="toolbar" aria-label={t('bookList')} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, px: 1, py: 0.5, borderTop: '1px solid', borderBottom: '1px solid', borderColor: 'divider' }}>
               {result && result.total > books.length && <Typography data-testid="search-results-limited" variant="body2" color="text.secondary">{t('searchResultsLimited', { shown: books.length, total: result.total })}</Typography>}
-              <ToggleButtonGroup exclusive size="small" value={libraryView} onChange={(_, value: 'list' | 'covers' | null) => { if (value) { setLibraryView(value); localStorage.setItem('pdfit.library.view', value); } }} sx={{ ml: 'auto' }}>
+              <ToggleButtonGroup exclusive size="small" value={libraryView} onChange={(_, value: 'list' | 'covers' | null) => { if (value) libraryViewPreference.select(value); }} sx={{ ml: 'auto' }}>
                 <ToggleButton value="list" aria-label={t('listView')}><ViewListIcon fontSize="small" /></ToggleButton>
                 <ToggleButton value="covers" aria-label={t('coverView')}><GridViewIcon fontSize="small" /></ToggleButton>
               </ToggleButtonGroup>

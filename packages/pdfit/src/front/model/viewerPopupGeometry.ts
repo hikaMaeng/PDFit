@@ -1,3 +1,4 @@
+import { accountScopedName } from './browserAccount.js';
 export type ViewerPopupKind = 'bot' | 'clips' | 'comments' | 'ocr' | 'outline' | 'index' | 'translation' | 'study-comic' | 'study-comic-queue';
 export type PopupBounds = { width: number; height: number };
 export type PopupRect = PopupBounds & { x: number; y: number };
@@ -103,7 +104,7 @@ class PopupPreference {
 const preferences = new Map<string, PopupPreference>();
 
 export function getPopupPreference(kind: ViewerPopupKind, bookKey: string) {
-  const key = `pdfit.viewerPopup.v1:${kind}:${bookKey}`;
+  const key = accountScopedName(`pdfit.viewerPopup.v1:${kind}:${bookKey}`);
   let preference = preferences.get(key);
   if (!preference) {
     preference = new PopupPreference(key);

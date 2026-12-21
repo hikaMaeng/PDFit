@@ -1,3 +1,4 @@
+import { accountScopedName } from '../model/browserAccount.js';
 import { LibraryControl } from '../model/libraryControls.js';
 import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
@@ -100,7 +101,7 @@ const COLLAPSED_TAG_FOLDERS_KEY = 'pdfit.lnb.collapsedTagFolders';
 type CollapsedTagFolders = { ids: Set<string>; legacyNames?: Set<string> };
 function readCollapsedTagFolders(): CollapsedTagFolders {
   try {
-    const value = JSON.parse(localStorage.getItem(COLLAPSED_TAG_FOLDERS_KEY) ?? 'null') as unknown;
+    const value = JSON.parse(localStorage.getItem(accountScopedName(COLLAPSED_TAG_FOLDERS_KEY)) ?? 'null') as unknown;
     if (Array.isArray(value)) {
       return { ids: new Set(), legacyNames: new Set(value.filter((name): name is string => typeof name === 'string')) };
     }
@@ -111,7 +112,7 @@ function readCollapsedTagFolders(): CollapsedTagFolders {
   return { ids: new Set() };
 }
 function writeCollapsedTagFolders(ids: Set<string>): void {
-  try { localStorage.setItem(COLLAPSED_TAG_FOLDERS_KEY, JSON.stringify({ ids: [...ids] })); } catch { /* 저장소를 못 써도 이번 화면에서는 동작한다 */ }
+  try { localStorage.setItem(accountScopedName(COLLAPSED_TAG_FOLDERS_KEY), JSON.stringify({ ids: [...ids] })); } catch { /* 저장소를 못 써도 이번 화면에서는 동작한다 */ }
 }
 
 const noopSubscribe = (_listener: () => void) => () => undefined;

@@ -1,3 +1,4 @@
+import { libraryViewPreference } from '../model/libraryViewPreference.js';
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, MenuItem, TextField, ToggleButton, Typography } from '@mui/material';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
@@ -8,14 +9,13 @@ import { compareUnicode } from '../../shared/unicodeOrder.js';
 import LibraryBookCollection from '../components/LibraryBookCollection.js';
 import FreeDriveBookItem from '../components/FreeDriveBookItem.js';
 import LibraryFixedControls from '../components/LibraryFixedControls.js';
-import { LibraryFolderTitle, LibrarySubfolders, LibraryViewToggle, type LibraryView } from '../components/LibraryFolderControls.js';
+import { LibraryFolderTitle, LibrarySubfolders, LibraryViewToggle } from '../components/LibraryFolderControls.js';
 import PdfListHeader from '../components/PdfListHeader.js';
 import { tagsApi, type TagSummary } from '../api/tags.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { subscribeTagChanges, subscribeTagDetailsChanges } from '../model/tagDetailsEvents.js';
 import { driveEntryKey, freeDriveFolderHref, freeDriveFolderModel } from '../model/freeDriveModel.js';
 
-const viewKey = 'pdfit.library.view';
 const noTags: string[] = [];
 
 export default function FreeDriveFolder({ mountId = '', folderId, collection, mountName, renderError }: {
@@ -46,7 +46,8 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
   const [search, setSearch] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [tag, setTag] = useState('');
-  const [view, setView] = useState<LibraryView>(() => localStorage.getItem(viewKey) === 'covers' ? 'covers' : 'list');
+  useSyncExternalStore(libraryViewPreference.subscribe, libraryViewPreference.getVersion);
+  const view = libraryViewPreference.view;
   const { files, subfolders } = useMemo(() => {
     const entries = [...(page?.entries ?? [])].sort((a, b) => compareUnicode(a.name, b.name));
     return {
@@ -94,7 +95,7 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
             {tags.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
           </TextField>}
         </Box>
-        <LibraryViewToggle view={view} onChange={(value) => { setView(value); localStorage.setItem(viewKey, value); }} />
+        <LibraryViewToggle view={view} onChange={libraryViewPreference.select} />
       </Box>}
       {visible.length > 0 && view === 'list' && <PdfListHeader />}
     </LibraryFixedControls>

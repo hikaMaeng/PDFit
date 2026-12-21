@@ -1,3 +1,4 @@
+import { accountScopedName } from '../model/browserAccount.js';
 import { normalizeViewerPage, type PdfGpuSpreadPairing } from '@pdfgpu/core';
 
 /**
@@ -62,13 +63,13 @@ export function nextSpreadToggleMemory(
 const STORAGE_KEY = 'pdfit.viewer.spreadCover';
 
 /**
- * Per-browser reader preference. Key `pdfit.viewer.spreadCover` in `localStorage`,
+ * Per-account browser preference. Key `pdfit.viewer.spreadCover` in `localStorage`,
  * shared by both viewers and every document of this origin, lifetime until the reader
  * clears site data. Storage failures (private mode, blocked storage) fall back to the default.
  */
 export function readSpreadCoverPreference(): SpreadCover {
   try {
-    const value = globalThis.localStorage?.getItem(STORAGE_KEY);
+    const value = globalThis.localStorage?.getItem(accountScopedName(STORAGE_KEY));
     return value === 'alone' || value === 'paired' ? value : DEFAULT_SPREAD_COVER;
   } catch {
     return DEFAULT_SPREAD_COVER;
@@ -77,7 +78,7 @@ export function readSpreadCoverPreference(): SpreadCover {
 
 export function writeSpreadCoverPreference(cover: SpreadCover): void {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, cover);
+    globalThis.localStorage?.setItem(accountScopedName(STORAGE_KEY), cover);
   } catch {
     // Preference only; the current session keeps the in-memory value.
   }

@@ -1,3 +1,4 @@
+import { accountScopedName, onPdfitBrowserAccountConfigured } from './browserAccount.js';
 export type PdfitColorMode = 'light' | 'dark';
 
 export const PDFIT_COLOR_MODE_STORAGE_KEY = 'pdfit.color-mode';
@@ -5,7 +6,7 @@ export const PDFIT_COLOR_MODE_STORAGE_KEY = 'pdfit.color-mode';
 function initialMode(): PdfitColorMode {
   if (typeof window === 'undefined') return 'dark';
   try {
-    const stored = window.localStorage.getItem(PDFIT_COLOR_MODE_STORAGE_KEY);
+    const stored = window.localStorage.getItem(accountScopedName(PDFIT_COLOR_MODE_STORAGE_KEY));
     if (stored === 'light' || stored === 'dark') return stored;
   } catch { /* browser storage is optional */ }
   return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
@@ -18,10 +19,11 @@ class PdfitAppearancePreferenceModel {
 
   constructor() {
     if (typeof window === 'undefined') return;
+    onPdfitBrowserAccountConfigured(() => this.applyMode(initialMode()));
     window.addEventListener('storage', (event) => {
-      if (event.key !== PDFIT_COLOR_MODE_STORAGE_KEY) return;
-      if (event.newValue !== 'light' && event.newValue !== 'dark') return;
-      this.applyMode(event.newValue);
+      if (event.key === null || event.key === accountScopedName(PDFIT_COLOR_MODE_STORAGE_KEY)) {
+        this.applyMode(initialMode());
+      }
     });
   }
 
@@ -36,7 +38,7 @@ class PdfitAppearancePreferenceModel {
   /** Apply and persist an explicitly selected display mode. */
   setMode(mode: PdfitColorMode): void {
     if (mode === this.current) return;
-    try { window.localStorage.setItem(PDFIT_COLOR_MODE_STORAGE_KEY, mode); } catch { /* unavailable storage */ }
+    try { window.localStorage.setItem(accountScopedName(PDFIT_COLOR_MODE_STORAGE_KEY), mode); } catch { /* unavailable storage */ }
     this.applyMode(mode);
   }
 

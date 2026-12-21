@@ -1,3 +1,4 @@
+import { accountScopedName } from '../model/browserAccount.js';
 import React, { useState } from 'react';
 import { IconButton, Popover, Box, Tooltip } from '@mui/material';
 import HashTagIcon from './HashTagIcon.js';
@@ -14,13 +15,13 @@ export const TAG_COLORS = [
 
 /** 태그 입력 색상 기억 규칙은 docs/internals.md를 따른다. */
 export function lastTagInputColor(): string {
-  try { const color = localStorage.getItem('pdfit.tag-input-color'); return color && /^#[0-9a-f]{6}$/i.test(color) ? color : '#3b82f6'; }
+  try { const color = localStorage.getItem(accountScopedName('pdfit.tag-input-color')); return color && /^#[0-9a-f]{6}$/i.test(color) ? color : '#3b82f6'; }
   catch { return '#3b82f6'; }
 }
 
 /** 사용자가 직접 고른 태그 입력 색상을 기억한다. */
 export function rememberTagInputColor(color: string): void {
-  try { localStorage.setItem('pdfit.tag-input-color', color); } catch { /* See docs/internals.md. */ }
+  try { localStorage.setItem(accountScopedName('pdfit.tag-input-color'), color); } catch { /* See docs/internals.md. */ }
 }
 
 interface Props { color: string; onChange: (color: string) => void; size?: 'small' | 'medium'; label?: string; icon?: ReactNode; variant?: 'tag' | 'swatch'; disabled?: boolean; }

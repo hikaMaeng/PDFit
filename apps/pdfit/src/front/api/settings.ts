@@ -34,11 +34,12 @@ export async function listAiServers(): Promise<AiServer[]> {
 }
 
 export class AiServerSaveError extends Error {
-  constructor(readonly activeRole?: DefaultAiModelRole, readonly stale = false) { super('AI server settings could not be saved'); }
+  constructor(readonly activeRole?: DefaultAiModelRole, readonly stale = false, readonly originDenied = false) { super('AI server settings could not be saved'); }
 }
 
 async function checkSaveResponse(response: Response): Promise<void> {
   if (response.ok) return;
+  if (response.status === 403) throw new AiServerSaveError(undefined, false, true);
   if (response.status === 409) {
     const body = await response.json().catch(() => null);
     throw new AiServerSaveError(DEFAULT_AI_MODEL_ROLES.find((role) => role === body?.role), !body?.role);

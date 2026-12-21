@@ -1,3 +1,4 @@
+import { accountScopedName } from '../../model/browserAccount.js';
 import {
   BOOK_BOT_EDITS, BOOK_BOT_IMAGE_LIMIT, BOOK_BOT_IMAGE_BYTES, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION,
   BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, isBookBotImageType, parseBookBotSession,
@@ -67,7 +68,7 @@ export class BookBotSessionModel {
 
   viewerApplied(id: string) {
     if (this.executedViewerCommands.has(id)) return true;
-    try { return window.sessionStorage.getItem('pdfit.bot.viewer.' + id) === 'applied'; }
+    try { return window.sessionStorage.getItem(accountScopedName('pdfit.bot.viewer.' + id)) === 'applied'; }
     catch { return false; }
   }
 
@@ -93,7 +94,7 @@ export class BookBotSessionModel {
       }
       this.executedViewerCommands.add(turn.id);
       this.viewerAttempts.delete(turn.id);
-      try { window.sessionStorage.setItem('pdfit.bot.viewer.' + turn.id, 'applied'); }
+      try { window.sessionStorage.setItem(accountScopedName('pdfit.bot.viewer.' + turn.id), 'applied'); }
       catch { /* Status remains available in the live viewer session. */ }
     } catch {
       this.editErrors.set(turn.id, 'failed');

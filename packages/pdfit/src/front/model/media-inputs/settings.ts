@@ -1,3 +1,4 @@
+import { onPdfitBrowserAccountConfigured } from '../browserAccount.js';
 import { Emitter } from '../page-translation/Emitter.js';
 import { captureIssue, mediaDeviceKind, mediaIssue, openMediaInput, saveDevice, selectedDevice, type MediaInput, type MediaIssue } from './devices.js';
 
@@ -55,3 +56,7 @@ export const mediaInputSettings = {
   camera: new MediaInputSettings('camera'),
   microphone: new MediaInputSettings('microphone'),
 };
+
+onPdfitBrowserAccountConfigured(() => {
+  for (const input of Object.values(mediaInputSettings)) input.select(selectedDevice(input.input) ?? '');
+});

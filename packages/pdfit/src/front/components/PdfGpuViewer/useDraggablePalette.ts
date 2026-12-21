@@ -1,3 +1,4 @@
+import { accountScopedName } from '../../model/browserAccount.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 
 type PalettePosition = { x: number; y: number };
@@ -9,7 +10,7 @@ const EDGE_GAP = 8;
 export function savedPosition(storageKey: string, initialPosition: PalettePosition): PalettePosition {
   if (typeof window === 'undefined') return initialPosition;
   try {
-    const value = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null') as Partial<PalettePosition> | null;
+    const value = JSON.parse(window.localStorage.getItem(accountScopedName(storageKey)) ?? 'null') as Partial<PalettePosition> | null;
     return Number.isFinite(value?.x) && Number.isFinite(value?.y) ? { x: Number(value?.x), y: Number(value?.y) } : initialPosition;
   } catch {
     return initialPosition;
@@ -37,7 +38,7 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
 
   const save = useCallback((position: PalettePosition) => {
     preferred.current = position;
-    try { window.localStorage.setItem(storageKey, JSON.stringify(position)); } catch { /* Storage is optional. */ }
+    try { window.localStorage.setItem(accountScopedName(storageKey), JSON.stringify(position)); } catch { /* Storage is optional. */ }
   }, [storageKey]);
 
   useEffect(() => {
@@ -47,7 +48,7 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
       const next = clamp(preferred.current);
       setPosition((current) => current.x === next.x && current.y === next.y ? current : next);
     };
-    const onStorage = (event: StorageEvent) => { if (event.key === null || event.key === storageKey) reload(); };
+    const onStorage = (event: StorageEvent) => { if (event.key === null || event.key === accountScopedName(storageKey)) reload(); };
     window.addEventListener('storage', onStorage);
     window.addEventListener('pageshow', reload);
     return () => {

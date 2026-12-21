@@ -1,8 +1,9 @@
+import { accountScopedName } from '../browserAccount.js';
 export type MediaInput = 'camera' | 'microphone';
 export type MediaIssue = 'https' | 'unsupported' | 'denied' | 'unavailable' | 'failed';
 
 export const mediaDeviceKind = { camera: 'videoinput', microphone: 'audioinput' } as const;
-const preferenceKey = (input: MediaInput) => `pdfit.media.${input}.device`;
+const preferenceKey = (input: MediaInput) => accountScopedName(`pdfit.media.${input}.device`);
 
 export function selectedDevice(input: MediaInput): string | null {
   try { return localStorage.getItem(preferenceKey(input)); } catch { return null; }

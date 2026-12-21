@@ -1,3 +1,4 @@
+import { accountScopedName } from './browserAccount.js';
 export type ViewerPopupTextKind = 'comments' | 'clip-comment' | 'translation' | 'ocr' | 'bot';
 
 const defaultFontSize = 14;
@@ -52,7 +53,7 @@ class PopupFontSizePreference {
 const preferences = new Map<string, PopupFontSizePreference>();
 
 export function getPopupFontSizePreference(bookKey: string, kind: ViewerPopupTextKind) {
-  const key = `pdfit.viewerPopupFontSize.v1:${kind}:${bookKey}`;
+  const key = accountScopedName(`pdfit.viewerPopupFontSize.v1:${kind}:${bookKey}`);
   let preference = preferences.get(key);
   if (!preference) {
     preference = new PopupFontSizePreference(key);

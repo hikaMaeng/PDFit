@@ -1,3 +1,4 @@
+import { accountScopedName, onPdfitBrowserAccountConfigured } from './browserAccount.js';
 /** OBDILCI V6 (July 2025): internet users L1+L2; Korean and existing Japanese retained. */
 export const PDFIT_LANGUAGES = ['zh', 'en', 'es', 'ar', 'hi', 'ru', 'fr', 'pt', 'ms', 'bn', 'ko', 'ja'] as const;
 export type PdfitLanguage = (typeof PDFIT_LANGUAGES)[number];
@@ -21,7 +22,7 @@ export function resolvePdfitLanguage(value: unknown): PdfitLanguage {
 function readStoredLanguage(): PdfitLanguage | null {
   if (typeof window === 'undefined') return null;
   try {
-    const stored = window.localStorage.getItem(PDFIT_LANGUAGE_STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_LANGUAGE_STORAGE_KEY);
+    const stored = window.localStorage.getItem(accountScopedName(PDFIT_LANGUAGE_STORAGE_KEY)) ?? window.localStorage.getItem(accountScopedName(LEGACY_LANGUAGE_STORAGE_KEY));
     if (!stored) return null;
     const normalized = stored.trim().toLowerCase();
     return PDFIT_LANGUAGES.includes(normalized as PdfitLanguage) ? normalized as PdfitLanguage : null;
@@ -65,16 +66,17 @@ export class PdfitLanguagePreferenceModel {
   setLanguage(language: PdfitLanguage): void {
     if (language === this.currentLanguage) return;
     if (typeof window !== 'undefined') {
-      try { window.localStorage.setItem(PDFIT_LANGUAGE_STORAGE_KEY, language); } catch { /* unavailable storage */ }
+      try { window.localStorage.setItem(accountScopedName(PDFIT_LANGUAGE_STORAGE_KEY), language); } catch { /* unavailable storage */ }
     }
     this.applyLanguage(language);
   }
 
   private onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === PDFIT_LANGUAGE_STORAGE_KEY || event.key === LEGACY_LANGUAGE_STORAGE_KEY) this.reloadLanguage();
+    if (event.key === null || event.key === accountScopedName(PDFIT_LANGUAGE_STORAGE_KEY)
+      || event.key === accountScopedName(LEGACY_LANGUAGE_STORAGE_KEY)) this.reloadLanguage();
   };
 
-  private reloadLanguage() {
+  reloadLanguage() {
     this.applyLanguage(readStoredLanguage() ?? resolvePdfitLanguage(readBrowserLanguage()));
   }
 
@@ -94,3 +96,4 @@ export class PdfitLanguagePreferenceModel {
 }
 
 export const pdfitLanguagePreferenceModel = new PdfitLanguagePreferenceModel();
+onPdfitBrowserAccountConfigured(() => pdfitLanguagePreferenceModel.reloadLanguage());

@@ -1,3 +1,4 @@
+import { libraryViewPreference } from '../model/libraryViewPreference.js';
 import type { TagIconName } from '../../shared/tagDetails.js';
 import { compareUnicode } from '../../shared/unicodeOrder.js';
 import { libraryFolderLabel, normalizeNewFolderName } from '../../common/protocol/library-folder/index.js';
@@ -106,7 +107,8 @@ function FolderPage({ folderName: requestedFolderName }: {
         name: string;
     } | null>(null);
     const search = useMemo(() => new LibraryControl(''), [folderName]);
-    const [libraryView, setLibraryView] = useState<'list' | 'covers'>(() => window.localStorage.getItem('pdfit.library.view') === 'covers' ? 'covers' : 'list');
+    useSyncExternalStore(libraryViewPreference.subscribe, libraryViewPreference.getVersion);
+    const libraryView = libraryViewPreference.view;
     const [metadataTarget, setMetadataTarget] = useState<BookMetadataTarget | null>(null);
     const [coverVersions, setCoverVersions] = useState<Record<string, number>>({});
     const sortedFiles = useMemo(() => [...files].sort((left, right) => compareUnicode(left.name, right.name)), [files]);
@@ -536,10 +538,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     <LibraryFixedControls>
         {files.length > 0 && (<Box data-testid="folder-list-toolbar" role="toolbar" aria-label={t('bookList')} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5, mt: 2, px: 0.5, py: 0.5, minHeight: 44, borderTop: '1px solid', borderBottom: '1px solid', borderColor: 'divider', }}>
         <Typography data-testid="folder-document-count" variant="body2" color="text.secondary" sx={{ mx: 0.75, whiteSpace: 'nowrap' }}>{t('pdfCount', { count: files.length })}</Typography>
-        <LibraryViewToggle view={libraryView} onChange={(value) => {
-                setLibraryView(value);
-                window.localStorage.setItem('pdfit.library.view', value);
-            }} />
+        <LibraryViewToggle view={libraryView} onChange={libraryViewPreference.select} />
         </Box>)}
     {uploading && <FolderUploadProgress progress={progress} />}
     {libraryView === 'list' && <FolderListHeader results={results} />}

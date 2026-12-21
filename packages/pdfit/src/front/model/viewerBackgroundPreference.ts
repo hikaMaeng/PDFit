@@ -1,3 +1,4 @@
+import { accountScopedName, onPdfitBrowserAccountConfigured } from './browserAccount.js';
 export const viewerBackgroundPalette = [
   ['darkGray', '#3a3a3a'],
   ['nearBlack', '#18181b'],
@@ -32,7 +33,7 @@ function paletteColor(stored: string | null): ViewerBackgroundColor {
 }
 
 function readColor(): ViewerBackgroundColor {
-  try { return paletteColor(window.localStorage.getItem(storageKey)); }
+  try { return paletteColor(window.localStorage.getItem(accountScopedName(storageKey))); }
   catch { return defaultColor; }
 }
 
@@ -42,8 +43,9 @@ class ViewerBackgroundPreference {
 
   constructor() {
     if (typeof window === 'undefined') return;
+    onPdfitBrowserAccountConfigured(() => this.apply(readColor()));
     window.addEventListener('storage', (event) => {
-      if (event.key === storageKey) this.apply(paletteColor(event.newValue));
+      if (event.key === accountScopedName(storageKey)) this.apply(paletteColor(event.newValue));
       if (event.key === null) this.apply(readColor());
     });
   }
@@ -55,7 +57,7 @@ class ViewerBackgroundPreference {
   };
 
   select(color: ViewerBackgroundColor): void {
-    try { window.localStorage.setItem(storageKey, color); } catch { /* Storage is optional. */ }
+    try { window.localStorage.setItem(accountScopedName(storageKey), color); } catch { /* Storage is optional. */ }
     this.apply(color);
   }
 

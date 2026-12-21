@@ -1,3 +1,4 @@
+import { libraryViewPreference } from '../model/libraryViewPreference.js';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import GridViewIcon from '@mui/icons-material/GridView';
@@ -89,7 +90,8 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
 
   const tagName = tagNameFromPath(pathname) ?? '';
 
-  const [libraryView, setLibraryView] = useState<'list' | 'covers'>(() => localStorage.getItem('pdfit.library.view') === 'covers' ? 'covers' : 'list');
+  useSyncExternalStore(libraryViewPreference.subscribe, libraryViewPreference.getVersion);
+  const libraryView = libraryViewPreference.view;
   const [refreshing, setRefreshing] = useState(false);
   const [books, setBooks] = useState<BookRef[]>([]);
   const [loading, setLoading] = useState(true);
@@ -573,7 +575,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           <Box data-testid="tag-list-toolbar" role="toolbar" aria-label={t('bookList')} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, px: 1, py: .5, borderTop: '1px solid', borderBottom: '1px solid', borderColor: 'divider' }}>
             {!recent && !favorites && !untagged && tagName && batchBooks.length > 0 &&
               <TagStudyBatch key={tagName} tag={tagName} books={batchBooks} reloadBooks={refreshBooks} />}
-            <ToggleButtonGroup exclusive size="small" value={libraryView} onChange={(_, value: 'list' | 'covers' | null) => { if (value) { setLibraryView(value); localStorage.setItem('pdfit.library.view', value); } }} sx={{ ml: 'auto' }}>
+            <ToggleButtonGroup exclusive size="small" value={libraryView} onChange={(_, value: 'list' | 'covers' | null) => { if (value) libraryViewPreference.select(value); }} sx={{ ml: 'auto' }}>
               <ToggleButton value="list" aria-label={t('listView')}><ViewListIcon fontSize="small" /></ToggleButton>
               <ToggleButton value="covers" aria-label={t('coverView')}><GridViewIcon fontSize="small" /></ToggleButton>
             </ToggleButtonGroup>

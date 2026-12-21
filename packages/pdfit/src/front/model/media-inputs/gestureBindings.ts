@@ -1,3 +1,4 @@
+import { accountScopedName, onPdfitBrowserAccountConfigured } from '../browserAccount.js';
 import { Emitter } from '../page-translation/Emitter.js';
 import { HAND_GESTURES, type HandGesture } from './handGestures.js';
 import { newCondition, parseCondition, type GestureCondition } from './gestureRules.js';
@@ -82,7 +83,7 @@ export function positiveInterval(value: unknown): number | undefined {
 }
 
 function readRules(): GestureRule[] {
-  try { return parseGestureRules(window.localStorage.getItem(STORAGE_KEY), window.localStorage.getItem(LEGACY_KEY)); }
+  try { return parseGestureRules(window.localStorage.getItem(accountScopedName(STORAGE_KEY)), window.localStorage.getItem(accountScopedName(LEGACY_KEY))); }
   catch { return migrate(DEFAULT_BINDINGS); }
 }
 
@@ -93,10 +94,14 @@ class GestureBindings extends Emitter {
   constructor() {
     super();
     if (typeof window === 'undefined') return;
-    window.addEventListener('storage', (event) => {
-      if (event.key !== null && event.key !== STORAGE_KEY && event.key !== LEGACY_KEY) return;
+    const reload = () => {
       this.rules = readRules();
+      this.saveFailed = false;
       this.emit();
+    };
+    onPdfitBrowserAccountConfigured(reload);
+    window.addEventListener('storage', (event) => {
+      if (event.key === null || event.key === accountScopedName(STORAGE_KEY) || event.key === accountScopedName(LEGACY_KEY)) reload();
     });
   }
 
@@ -122,7 +127,7 @@ class GestureBindings extends Emitter {
 
   private save(rules: GestureRule[]): void {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(rules));
+      window.localStorage.setItem(accountScopedName(STORAGE_KEY), JSON.stringify(rules));
       this.rules = rules;
       this.saveFailed = false;
     } catch {

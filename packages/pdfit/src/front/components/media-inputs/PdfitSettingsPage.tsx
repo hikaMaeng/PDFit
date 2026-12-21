@@ -12,7 +12,7 @@ import { MediaInputsSettings } from './MediaInputsSettings.js';
 import { RSC } from './resource.js';
 
 interface PdfitSettingsPageProps {
-  accountSettings?: { label: string; content: ReactNode };
+  accountSettings?: { email?: string; label: string; content: ReactNode };
   aiSettings?: ReactNode;
   mcpSettings?: { label: string; content: ReactNode };
   educationSettings?: ReactNode;
@@ -26,7 +26,12 @@ export function PdfitSettingsPage({ accountSettings, aiSettings, mcpSettings, ed
     ...(accountSettings ? ['account'] : [])];
   const tab = requested && tabs.includes(requested) ? requested : accountSettings ? 'account' : aiSettings ? 'ai' : 'media';
   return <Box>
-    <Typography variant="h5" fontWeight={700} gutterBottom>{t('settings')}</Typography>
+    <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 2, mb: 1 }}>
+      <Typography variant="h5" fontWeight={700}>{t('settings')}</Typography>
+      {accountSettings?.email && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+        {accountSettings.label} · <bdi>{accountSettings.email}</bdi>
+      </Typography>}
+    </Box>
     <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
       <Tabs variant="scrollable" scrollButtons="auto" value={tab} onChange={(_event, value: string) => setParams({ tab: value }, { replace: true })} aria-label={t('settings')}>
         {accountSettings && <Tab value="account" id="settings-tab-account" aria-controls="settings-panel-account"
