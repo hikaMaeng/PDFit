@@ -3,6 +3,13 @@ import type { AiModelProgress } from '../ai-model/index.js';
 export interface OcrScanPages {
   pages: number[];
   blankPages: number[];
+  speechPages?: SpeechPageProgress[];
+}
+
+export interface SpeechPageProgress {
+  pageIndex: number;
+  ready: number;
+  total: number;
 }
 
 export interface OcrScanJob {

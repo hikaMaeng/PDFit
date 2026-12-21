@@ -4,6 +4,7 @@ import { catalogRevision } from '../pdf-page-edit/localFile.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { CachedPageOcrRecord } from '../ocr/ocrService.js';
 import type { OcrDocument } from '../ocr/ocrScan.js';
+import { speechLineIds } from '../page-speech/audioCache.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import { removePageOcrSearchText, savePageOcrSearchText } from './contentSearch.js';
 import type { CoverOverrideRecord } from '../covers/coverOverrideStore.js';
@@ -24,6 +25,8 @@ export const readerSchema = `
   );
   CREATE INDEX IF NOT EXISTS reader_blank_pages ON reader_ocr_pages(folder, filename, stamp, page_index)
     WHERE payload->>'source' = 'blank';
+  CREATE INDEX IF NOT EXISTS reader_speech_pages ON reader_ocr_pages(folder, filename, stamp, page_index)
+    WHERE jsonb_typeof(payload->'speech'->'sentences') = 'array';
   CREATE TABLE IF NOT EXISTS reader_bookstore_contents (
     folder text NOT NULL, filename text NOT NULL, lookup_key text NOT NULL,
     payload jsonb, checked_at timestamptz NOT NULL DEFAULT now(),
@@ -102,6 +105,26 @@ export class ReaderCatalog {
         AND payload->>'source'='blank' ORDER BY page_index
     `, [document.folder, document.filename, document.stamp]);
     return rows.map(row => row.page_index);
+  }
+
+  async speechPages({ folder, filename, stamp }: OcrDocument, profile: string | null) {
+    // Count cached lines in the database. Only legacy scripts need IDs derived in Node.
+    const { rows } = await this.pool.query<{
+      pageIndex: number; total: number; ready: number; legacy: CachedPageOcrRecord['speech'] | null;
+    }>(`
+      SELECT page_index AS "pageIndex", jsonb_array_length(speech->'sentences') AS total,
+        (SELECT count(*)::int FROM jsonb_array_elements_text(speech->'lineIds') AS line(id)
+          JOIN reader_audio ON line_id=line.id AND profile=$4) AS ready,
+        CASE WHEN speech->'lineIds' IS NULL AND $4 IS NOT NULL THEN speech END AS legacy
+      FROM (SELECT page_index, payload->'speech' AS speech FROM reader_ocr_pages
+        WHERE folder=$1 AND filename=$2 AND stamp=$3 AND jsonb_typeof(payload->'speech'->'sentences')='array') scripts
+      ORDER BY page_index
+    `, [folder, filename, stamp, profile]);
+    const legacy = new Map(rows.filter(row => row.legacy).map(row => [row.pageIndex, speechLineIds(row.legacy!)]));
+    const cached = new Set(profile && legacy.size ? await this.ready([...legacy.values()].flat(), profile) : []);
+    return rows.filter(row => row.total > 0).map(({ pageIndex, total, ready }) => ({
+      pageIndex, total, ready: legacy.get(pageIndex)?.filter(id => cached.has(id)).length ?? ready,
+    }));
   }
 
   async write(book: PageEditBook, stamp: string, index: number, record: CachedPageOcrRecord | null, importing = false) {

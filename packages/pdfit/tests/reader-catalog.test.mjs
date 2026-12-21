@@ -12,6 +12,7 @@ import { createFoldersRouter } from '../dist/server/routes/folders.js';
 import { createFilesystemService } from '../dist/server/services/filesystem.js';
 import { createPostgresMetadataStore } from '../dist/server/postgres/index.js';
 import { createOcrService } from '../dist/server/ocr/ocrService.js';
+import { speechAudioProfile, speechLineIds } from '../dist/server/page-speech/audioCache.js';
 import { createPageEditCoordinator } from '../dist/server/pdf-page-edit/coordinator.js';
 import { updatePdfPageEdit } from '../dist/server/postgres/pdfPageEdit.js';
 
@@ -31,7 +32,10 @@ test('an offline library supports metadata, OCR edits, remapping and deletion', 
   const store = await createPostgresMetadataStore(pool, path.join(root, 'assets'));
   const catalog = store.readerCatalog;
   const offline = () => assert.fail('attempted to access the offline library');
+  const endpoint = { baseUrl: 'https://example.invalid', model: 'test', voice: 'first' };
+  let voice = endpoint;
   const ocr = createOcrService({
+    resolveSpeech: async () => voice,
     catalog, catalogPath: () => 'unmounted.pdf', cacheRoot: null,
     resolveStampedSource: offline, resolveSourcePath: offline, submit: offline,
     pageSearchIndex: {
@@ -77,7 +81,29 @@ test('an offline library supports metadata, OCR edits, remapping and deletion', 
   const blank = { text: '', source: 'blank', pageIndex: 41, pageCount: 324 };
   await catalog.write(book, stamp, 41, blank);
   assert.deepEqual(await ocr.listScanPages(folder, filename, 'display'), { pages: [40], blankPages: [41] });
+  const progress = async () => (await ocr.listScanPages(folder, filename, 'display')).speechPages;
+  const speech = await ocr.savePageSpeechScript(folder, filename, 40, changed.revision, null, ['One.', 'Two.']);
+  const profile = speechAudioProfile(endpoint);
+  assert.deepEqual(await progress(), [{ pageIndex: 40, ready: 0, total: 2 }]);
+  assert.equal((await ocr.listScanPages(folder, filename)).speechPages, undefined);
+  await catalog.audio(speech.lineIds[1], profile, true);
+  assert.deepEqual(await progress(), [{ pageIndex: 40, ready: 1, total: 2 }]);
+  await catalog.audio(speech.lineIds[0], profile, true);
+  assert.deepEqual(await progress(), [{ pageIndex: 40, ready: 2, total: 2 }]);
+  voice = { ...endpoint, voice: 'other' };
+  assert.deepEqual(await progress(), [{ pageIndex: 40, ready: 0, total: 2 }]);
+  voice = null;
+  assert.deepEqual(await progress(), [{ pageIndex: 40, ready: 0, total: 2 }]);
+  voice = endpoint;
+  await ocr.savePageSpeechScript(folder, filename, 40, changed.revision, speech.scriptRevision, null);
+  assert.equal(await progress(), undefined);
+  const legacy = { sentences: ['Old.'], scriptRevision: randomUUID() };
+  await catalog.write(book, stamp, 40, { ...changed, speech: legacy });
+  await catalog.audio(speechLineIds(legacy)[0], profile, true);
+  assert.deepEqual(await progress(), [{ pageIndex: 40, ready: 1, total: 1 }]);
+  assert.deepEqual(await catalog.speechPages({ ...book, stamp: 'other' }, profile), []);
   await ocr.deletePageText(folder, filename, 40, changed.revision);
+  assert.equal(await progress(), undefined);
   await catalog.write(book, stamp, 40, original, true);
   assert.equal(await ocr.getCachedPage(folder, filename, 40), null);
   await catalog.write(book, stamp, 42, { ...blank, pageIndex: 42, text: 'keep', source: 'vision' });

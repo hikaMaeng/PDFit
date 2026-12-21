@@ -28,7 +28,7 @@ import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 import type { PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
 
 import { parseStoredPageSpeechScript, type SpeechLineEdit, type StoredPageSpeechScript } from '../../common/protocol/ocr/speech.js';
-import { speechLineIds, type PageSpeechAudioCache } from '../page-speech/audioCache.js';
+import { speechAudioProfile, speechLineIds, type PageSpeechAudioCache } from '../page-speech/audioCache.js';
 import { hasLegacySpeechBoundaries } from '../page-speech/prompt.js';
 
 export const PAGE_TEXT_TASK_TYPE = 'page-text';
@@ -84,6 +84,7 @@ export interface OcrServiceOptions {
   cacheRoot: string;
   memoryCache?: WorkspaceMemoryCache;
   speechAudio?: PageSpeechAudioCache;
+  resolveSpeech?: import('../page-speech/router.js').PageSpeechOptions['resolveSpeech'];
   pageSearchIndex?: PageOcrSearchIndex;
   registrationScans?: RegistrationScanStore;
   bookmarks?: BookmarkOcrStore & {
@@ -726,7 +727,15 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     async listScanPages(folder, filename, mode) {
       const document = await resolveDocument(folder, filename);
       const pages = await queryIndexedPages?.(folder, filename, document.stamp) ?? [];
-      if (catalog) return { pages, blankPages: await catalog.blankPages(document) };
+      if (catalog) {
+        const result: OcrScanPages = { pages, blankPages: await catalog.blankPages(document) };
+        if (mode === 'display' && options.resolveSpeech) {
+          const endpoint = await options.resolveSpeech().catch(() => null);
+          const speech = await catalog.speechPages(document, endpoint ? speechAudioProfile(endpoint) : null);
+          if (speech.length) result.speechPages = speech;
+        }
+        return result;
+      }
       const indexed = new Set(pages);
       const candidates = (await listCachedPageIndices(document, mode)).filter((page) => !indexed.has(page));
       const blankPages: number[] = [];

@@ -1,5 +1,6 @@
 import { parsePageSpeechSentences, type PageSpeechError, type PageSpeechRequest, type PageSpeechScript, type SpeechLineEdit, type StoredPageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { fetchPageSpeechScript, managePageSpeechScript } from '../api/pageSpeech.js';
+import { refreshExistingOcrScan } from './ocrScanModel.js';
 
 type Scope = { input: PageSpeechRequest; fileRevision?: string | null; key: string };
 type Operation = 'loading' | 'generating' | 'saving' | 'deleting' | 'clearingAudio';
@@ -84,6 +85,7 @@ class PageSpeechScriptModel {
     this.pending = this.error = undefined;
     this.value = script;
     this.cached = script.cached;
+    if (!script.cached) refreshExistingOcrScan(input, true);
     this.emit();
   }
 
@@ -91,6 +93,9 @@ class PageSpeechScriptModel {
     const value = this.value;
     if (value?.scriptRevision !== scriptRevision || value.audioReady?.includes(id)) return;
     value.audioReady = [...(value.audioReady ?? []), id];
+    if (this.scope && (value.audioReady.length === 1 || value.audioReady.length === value.sentences?.length)) {
+      refreshExistingOcrScan(this.scope.input, true);
+    }
     this.emit(true);
   }
 
@@ -174,6 +179,7 @@ class PageSpeechScriptModel {
     else {
       this.value = result.script;
       this.cached = operation !== 'generating';
+      if (operation !== 'loading') refreshExistingOcrScan(this.scope.input, true);
       this.draft = undefined;
       this.confirming = false;
     }

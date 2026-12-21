@@ -1,4 +1,4 @@
-import { isOcrScanActive, type OcrScanJob, type OcrScanPages } from '../../common/protocol/ocr/scan.js';
+import { isOcrScanActive, type OcrScanJob, type OcrScanPages, type SpeechPageProgress } from '../../common/protocol/ocr/scan.js';
 import { changeOcrScan, getOcrScan, listOcrScanPages, type OcrScanBook } from '../api/ocr.js';
 
 const ACTIVE_POLL_MS = 750;
@@ -14,7 +14,11 @@ function savedPageStatuses({ pages, blankPages }: OcrScanPages): SavedScanPages 
 }
 
 export type ScanPageJob = Pick<OcrScanJob, 'status' | 'endPage' | 'pageCount' | 'scanQueue' | 'modelPages'>;
-interface PageStatusSnapshot { pages: SavedScanPages | null; job: ScanPageJob | null }
+interface PageStatusSnapshot {
+  pages: SavedScanPages | null;
+  job: ScanPageJob | null;
+  speech: ReadonlyMap<number, SpeechPageProgress> | null;
+}
 
 interface ScanWorkload {
   jobId: string;
@@ -27,7 +31,8 @@ interface ScanWorkload {
 class OcrScanModel {
   private version = 0;
   private controlsVersion = 0;
-  private pageStatus: PageStatusSnapshot = { pages: null, job: null };
+  private pageStatus: PageStatusSnapshot = { pages: null, job: null, speech: null };
+  private speech = new Map<number, SpeechPageProgress>();
   private pageJobKey = 'null';
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -101,8 +106,9 @@ class OcrScanModel {
     const job = active && { status: active.status, endPage: active.endPage, pageCount: active.pageCount,
       scanQueue: active.scanQueue, modelPages: active.modelPages };
     const key = JSON.stringify(job);
-    if (pages !== this.pageStatus.pages || key !== this.pageJobKey) {
-      this.pageStatus = { pages, job };
+    const speech = this.pagesFailed ? null : this.speech;
+    if (pages !== this.pageStatus.pages || key !== this.pageJobKey || speech !== this.pageStatus.speech) {
+      this.pageStatus = { pages, job, speech };
       this.pageJobKey = key;
     }
     this.listeners.forEach((listener) => listener());
@@ -200,12 +206,20 @@ class OcrScanModel {
     this.pagesPending = true;
     this.lastPagesRequest = Date.now();
     try {
-      const saved = savedPageStatuses(await listOcrScanPages(this.book));
+      const result = await listOcrScanPages(this.book);
+      const saved = savedPageStatuses(result);
+      const speech = result.speechPages ?? [];
+      const speechChanged = speech.length !== this.speech.size || speech.some(({ pageIndex, ready, total }) => {
+        const prior = this.speech.get(pageIndex);
+        return prior?.ready !== ready || prior.total !== total;
+      });
+      if (speechChanged) this.speech = new Map(speech.map(row => [row.pageIndex, row]));
       const previous = this.pages;
       const workload = this.workload;
       this.updateWorkload(saved);
       if (!this.pagesFailed && previous?.size === saved.size && [...saved].every(([page, status]) => previous.get(page) === status)) {
         if (this.workload !== workload) this.emit();
+        else if (speechChanged) this.emit(true);
         return;
       }
       this.savedPages = saved;

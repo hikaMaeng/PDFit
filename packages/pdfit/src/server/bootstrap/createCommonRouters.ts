@@ -299,6 +299,7 @@ export function createPdfitCommonRouterAssembly(options: {
       cacheRoot: background.ocrCacheRoot ?? path.join(path.dirname(background.thumbnailRoot), 'ocr'),
       memoryCache: options.memoryCache,
       speechAudio,
+      resolveSpeech: options.pageSpeech?.resolveSpeech,
       pageSearchIndex: store.savePageOcrText ? {
         listBooks: () => store.listTrackedBooks(),
         ...(background.embedding && {

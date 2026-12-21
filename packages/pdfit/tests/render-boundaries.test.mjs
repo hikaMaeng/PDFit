@@ -59,6 +59,28 @@ test('scan pages ignore progress ticks while controls ignore idle page refreshes
   assert.equal(model.getPageStatus().pages.get(1), 'blank');
 });
 
+test('scrollbar follows speech changes even when OCR and scan controls stay unchanged', async t => {
+  const saved = { pages: [0, 1], blankPages: [] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(saved));
+  const model = getOcrScanModel('render', 'speech.pdf', '1');
+  await model.refreshPages();
+  const pages = model.getPageStatus().pages;
+  for (const ready of [0, 1, 2, 1]) {
+    saved.speechPages = [{ pageIndex: 1, ready, total: 2 }];
+    await model.refreshPages();
+    const markers = model.getPageStatus();
+    assert.equal(markers.pages, pages);
+    assert.equal(markers.speech.get(1).ready, ready);
+    assert.equal(markers.speech.has(0), false);
+    await model.refreshPages();
+    assert.equal(model.getPageStatus(), markers);
+  }
+  delete saved.speechPages;
+  await model.refreshPages();
+  assert.equal(model.getPageStatus().speech.size, 0);
+  assert.equal(model.getControlsVersion(), 0);
+});
+
 test('comic polling skips duplicate rows and equal responses but publishes progress and ordering', async t => {
   const queue = new StudyComicQueue();
   const a = { id: 'a', jobId: '1', status: 'queued' };

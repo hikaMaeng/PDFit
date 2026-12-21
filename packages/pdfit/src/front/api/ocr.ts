@@ -135,10 +135,10 @@ export function getOcrScan(book: OcrScanBook) {
 }
 
 export async function listOcrScanPages(book: OcrScanBook, signal?: AbortSignal): Promise<OcrScanPages> {
-  const { pages, blankPages = [] } = await requestScan<Partial<OcrScanPages> & Pick<OcrScanPages, 'pages'>>(
+  const { pages, blankPages = [], speechPages } = await requestScan<Partial<OcrScanPages> & Pick<OcrScanPages, 'pages'>>(
     `/pages?${new URLSearchParams({ folder: book.folder, filename: book.filename })}`, { signal },
   );
-  return { pages, blankPages };
+  return { pages, blankPages, speechPages };
 }
 
 export function changeOcrScan(book: OcrScanBook, change: { startPage: number } | { id: string }) {
