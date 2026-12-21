@@ -11,6 +11,7 @@ import { ROBO } from './resource.js';
 
 type Point = { x: number; y: number };
 const clamp = (value: number, max: number) => Math.max(8, Math.min(value, max - 8));
+const hideOffset = 24;
 const tool = { p: 0, width: 26, height: 26, color: 'inherit', '&:hover': { bgcolor: '#67baff33' },
   '&:disabled': { color: 'inherit', opacity: .27 }, '&:focus-visible': { outline: '2px solid #3698fc' } };
 
@@ -40,7 +41,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
     if (!el) return;
     const { innerWidth: w, innerHeight: h } = window;
     const { offsetWidth: width, offsetHeight: height } = el;
-    const x = clamp(at?.x ?? w - width - 32, w - width);
+    const x = clamp(at?.x ?? w - width - 32, w - width - hideOffset);
     const y = clamp(at?.y ?? h - height - 19, h - height);
     el.style.left = x + 'px';
     el.style.top = y + 'px';
@@ -107,7 +108,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
       <Neuron speaking={message?.id} trick={trick} />
     </Box>
     <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => { play(0); minimize(true); }}
-      sx={{ ...tool, position: 'absolute', top: 0, right: -4, bgcolor: 'background.paper', color: 'text.secondary',
+      sx={{ ...tool, position: 'absolute', top: 0, right: -hideOffset, bgcolor: 'background.paper', color: 'text.secondary',
         boxShadow: '0 1px 5px #08295240', '&:hover': { bgcolor: 'background.default' }, width: 22, height: 22 }}>
       <Remove sx={{ fontSize: 16 }}/>
     </IconButton>

@@ -74,7 +74,8 @@ export function pose(time: number, action: Action, progress: number, reduced: bo
       break;
   }
   const scale = reduced ? .4 : 1;
+  const reach = reduced ? .7 : 1;
   return { lift: lift * scale, lean: lean * scale, tilt: tilt * scale, nod: nod * scale,
-    left: left * scale, right: right * scale, footL: footL * scale, footR: footR * scale,
+    left: left * reach, right: right * reach, footL: footL * scale, footR: footR * scale,
     eyeL, eyeR, open, smile, star, hearts, sleep };
 }
