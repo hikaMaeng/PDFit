@@ -156,6 +156,15 @@ export async function createAccountWorkspace(
   if (sharing) {
     const copies = createInboxCopies(scope, assembly, metadataStore, sharing.store, sharing.root);
     router.use((_req, _res, next) => { void copies.check().then(() => next(), next); });
+    const file = '/api/folders/:folder/files/:filename';
+    router.get([file, file + '/page-edit'], (req, _res, next) => {
+      // Resolve old copy timestamps before the viewer obtains its revision. The normal
+      // reader still enforces that revision and handles missing or offline files.
+      void copies.prepareRead(req.params.folder, req.params.filename).then(() => next(), () => {
+        console.warn('[book sharing] Could not check the copy timestamp. Will retry on the next read.');
+        next();
+      });
+    });
     router.use(BOOK_SHARING_PATH, createBookShareRouter(scope, assembly.filesystem, sharing.store, sharing.root, copies));
   }
   for (const mount of assembly.routers) router.use(mount.path, mount.router);

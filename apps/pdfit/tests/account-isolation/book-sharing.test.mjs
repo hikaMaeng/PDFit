@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -145,20 +145,68 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
         await thirdStore.libraryFileOperations.enqueue(ref, destination);
       },
     };
-    const copies = createInboxCopies({ accountId: other, pool: c },
-      { filesystem: disk, watcher, fileOperations }, thirdStore, liveStore, shared);
+    const mountInbox = (filesystem = disk) => createInboxCopies({ accountId: other, pool: c },
+      { filesystem, watcher, fileOperations }, thirdStore, liveStore, shared);
+    // Model a NAS that publishes its final modification time when the writer closes.
+    const finalized = new Date('2026-12-16T17:53:49.000Z');
+    const targetPath = disk.getFilePath('공유함', 'original (2).pdf');
+    let writerClosed = false;
+    const copies = mountInbox({ ...disk, volume: { ...disk.volume, async run(operation) {
+      const result = await disk.volume.run(operation);
+      if (result?.writeFile && !writerClosed) {
+        const close = result.close.bind(result);
+        result.close = async () => {
+          await close();
+          await utimes(targetPath, finalized, finalized);
+          writerClosed = true;
+        };
+      }
+      return result;
+    } } });
     await saveSharedProgress(c, await liveStore.find(other, live.id), 3);
     await disk.createFolder('공유함');
     await writeFile(disk.getFilePath('공유함', live.name), 'private');
     const [[copy], same] = await Promise.all([copies.list(), copies.list()]);
     assert.deepEqual([copy], same);
     assert.equal(copy.name, 'original (2).pdf');
+    assert.equal(copy.modified_at, finalized.toISOString());
     assert.equal(await readFile(disk.getFilePath(copy.folder, live.name), 'utf8'), 'private');
     const ref = { folder: copy.folder, filename: copy.name };
     assert.deepEqual(await readFile(disk.getFilePath(copy.folder, copy.name)), input);
     assert.equal(await thirdStore.getProgress(copy.folder, copy.name), 3);
     assert.equal((await thirdStore.getViewerState(copy.folder, copy.name)).page, 3);
     assert.deepEqual(copy.tags, []);
+    // An older copy was catalogued one second early. Hold the original grant and reading state.
+    const stale = new Date(finalized.getTime() - 1000).toISOString();
+    const markStale = () => c.query('UPDATE books SET modified_at=$3 WHERE (folder,filename)=($1,$2)',
+      [ref.folder, ref.filename, stale]);
+    const expected = createHash('sha256').update('book:' + input.length + ':' + finalized.getTime()).digest('hex');
+    const copyRevision = async () => (await thirdStore.readerCatalog.book(ref)).revision;
+    await markStale();
+    assert.notEqual(await copyRevision(), expected);
+    await Promise.all([copies.prepareRead(ref.folder, ref.filename), copies.prepareRead(ref.folder, ref.filename)]);
+    assert.equal(await copyRevision(), expected);
+    assert.equal(await thirdStore.getProgress(ref.folder, ref.filename), 3);
+    assert.equal((await copies.list())[0].id, copy.id);
+
+    const checkReopened = async () => {
+      const reopened = mountInbox();
+      await reopened.check();
+      await reopened.prepareRead(ref.folder, ref.filename);
+      return (await reopened.list())[0].modified_at;
+    };
+    await markStale();
+    const different = Buffer.from(input);
+    different[10] ^= 1;
+    await writeFile(targetPath, different);
+    await utimes(targetPath, finalized, finalized);
+    assert.equal(await checkReopened(), stale);
+    await writeFile(targetPath, input);
+    await utimes(targetPath, finalized, finalized);
+    await c.query("INSERT INTO pdf_page_edit_versions VALUES ($1,$2,'edited')", [ref.folder, ref.filename]);
+    assert.equal(await checkReopened(), stale);
+    await c.query('DELETE FROM pdf_page_edit_versions WHERE (folder,filename)=($1,$2)', [ref.folder, ref.filename]);
+    assert.equal(await checkReopened(), finalized.toISOString());
     await thirdStore.addTag(copy.folder, copy.name, 'mine');
     await thirdStore.setFavorite(copy.folder, copy.name, true);
     await thirdStore.bookComments.createBookComment(ref, { id: randomUUID(), body: 'mine' });
