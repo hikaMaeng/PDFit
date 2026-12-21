@@ -3,11 +3,31 @@ import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { RoboModel } from '../dist/front/components/book-bot/robo/model.js';
 import { pose, tricks } from '../dist/front/components/book-bot/robo/pose.js';
+import { Antennae } from '../dist/front/components/book-bot/robo/antennae.js';
 import { generateRoboIdea } from '../dist/server/book-bot/robo/idea.js';
 import { rankIdeas, companionPrompt, oneIdea, reviewedIdea } from '../dist/server/book-bot/robo/voice.js';
 import { parseRoboHistory, parseRoboInput } from '../dist/common/protocol/book-bot/robo.js';
 
 const message = (n) => ({ id: String(n), text: 'Idea ' + n, page: n });
+test('the three stalks bend independently, remain attached and trail a head turn', () => {
+  const rig = new Antennae();
+  const still = new Antennae();
+  const gaps = new Set();
+  for (let i = 0; i < 600; i++) {
+    const action = i < 300 ? 'idle' : 'talk';
+    const a = rig.advance(1/30, action, i < 60 ? 0 : 12, false);
+    const b = still.advance(1/30, action, 0, false);
+    if (i === 60) assert.ok(a[1].x < b[1].x);
+    if (i === 180) assert.ok(Math.abs(a[1].x - b[1].x) < .001);
+    for (const [j, tip] of a.entries()) {
+      assert.ok(tip.path.startsWith('M' + (45 + j * 20) + ' 38'));
+      const [x,y] = tip.path.split(' L').at(-1).split(' ').map(Number);
+      assert.ok(Math.abs(Math.hypot(tip.x-x, tip.y-y)-8) < .001);
+    }
+    gaps.add(Math.round(a[2].x-a[1].x));
+  }
+  assert.ok(gaps.size > 10);
+});
 test('all ten gestures have distinct poses and both motion settings animate idle and speech', () => {
   assert.equal(tricks.length, 10);
   for (const reduced of [false, true]) {
@@ -172,7 +192,29 @@ test('a grounded fresh observation wins over a missing clue, a near-repeat or an
 test('the reviewer can veto the top line and cannot inject a new answer', () => {
   const lines = ['서명자가 확인 주체가 돼.', '캡처만 보면 어느 계정 화면인지 헷갈리겠네.'];
   assert.equal(reviewedIdea(' 2\n', lines), lines[1]);
-  for (const value of ['0', '3', '1. 새 답변', '', '12']) assert.throws(() => reviewedIdea(value, lines));
+  assert.equal(reviewedIdea('{"pick":2}', lines), lines[1]);
+  for (const value of ['0', '{"pick":0}', '3', '1. 새 답변', '', '12']) assert.equal(reviewedIdea(value, lines), null);
+});
+
+test('editorial rejection schedules another draft without counting it as a transport outage', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  t.mock.method(performance, 'now', () => Date.now());
+  let calls = 0;
+  const model = new RoboModel('/robo?folder=test', async (_url, init) => {
+    if (!init.body) return Response.json({ messages: [message(1)], more: false });
+    calls++;
+    return Response.json({ redraft: true });
+  });
+  model.follow(1, 'ko');
+  model.setVisible(true);
+  await flush();
+  t.mock.timers.tick(14_999);
+  assert.equal(calls, 1);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(calls, 2);
+  assert.equal(model.current.id, '1');
+  model.setVisible(false);
 });
 
 test('Qwen can redraft once after rejection but a lost connection never starts a second request', async () => {

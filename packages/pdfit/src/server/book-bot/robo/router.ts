@@ -1,8 +1,7 @@
 import type { Router } from 'express';
 import { openEventStream } from '../../services/eventStream.js';
-import { AiModelRequestError } from '../../services/aiModelRequest.js';
 import { parseBookBotBook } from '../../../common/protocol/book-bot/index.js';
-import { isRoboId, parseRoboInput, ROBO_BATCH, ROBO_MESSAGES, type RoboHistory, type RoboMessage } from '../../../common/protocol/book-bot/robo.js';
+import { isRoboId, parseRoboInput, ROBO_BATCH, ROBO_MESSAGES, ROBO_REDRAFT, type RoboHistory, type RoboMessage } from '../../../common/protocol/book-bot/robo.js';
 import type { BookBotOptions } from '../router.js';
 import { generateRoboIdea } from './idea.js';
 
@@ -20,7 +19,7 @@ export function registerRobo(router: Router, options: BookBotOptions) {
   });
 
   // Two views of the same page in this workspace can share the pending generation.
-  const running = new Map<string, Promise<RoboMessage>>();
+  const running = new Map<string, Promise<RoboMessage | null>>();
   router.post(ROBO_MESSAGES, async (req, res) => {
     const book = parseBookBotBook(req.query);
     const input = parseRoboInput(req.body);
@@ -32,18 +31,12 @@ export function registerRobo(router: Router, options: BookBotOptions) {
       running.set(key, pending);
     }
     const stream = req.accepts(['json', 'text/event-stream']) === 'text/event-stream'
-      ? openEventStream<RoboMessage>(res, 'text/event-stream') : null;
+      ? openEventStream<RoboMessage | typeof ROBO_REDRAFT>(res, 'text/event-stream') : null;
     try {
-      const message = await pending;
+      const message = await pending ?? ROBO_REDRAFT;
       if (stream) stream.write(message);
-      else if (!res.destroyed) res.json(message satisfies RoboMessage);
-    } catch (error) {
-      // Keep the bubble quiet and leave book contents, paths and model output out of diagnostics.
-      const reason = error instanceof AiModelRequestError ? error.failureKind
-        : error instanceof SyntaxError ? 'invalid-draft'
-        : error instanceof Error && error.message === 'Reading ideas did not pass review' ? 'review'
-        : error instanceof Error && error.message === 'No distinct reading idea' ? 'candidates' : 'unavailable';
-      console.debug('[book-bot] robo deferred:', reason);
+      else if (!res.destroyed) res.json(message);
+    } catch {
       if (!stream && !res.destroyed) res.status(503).end();
     } finally { stream?.close(); }
   });

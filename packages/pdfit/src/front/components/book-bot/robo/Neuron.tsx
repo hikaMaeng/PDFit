@@ -15,7 +15,7 @@ export const Neuron = memo(function Neuron({ small = false, speaking, trick }: {
   useEffect(() => { if (speaking) motion.current?.speak(); }, [speaking, small]);
   useEffect(() => { if (trick) motion.current?.play(); }, [trick]);
 
-  return <svg ref={svg} viewBox={small ? '5 0 120 102' : '0 -16 130 176'} width="100%" height="100%"
+  return <svg ref={svg} viewBox={small ? '5 0 120 102' : '0 -29 130 189'} width="100%" height="100%"
     style={{ display: 'block', overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
     <defs>
       {[
@@ -65,15 +65,15 @@ export const Neuron = memo(function Neuron({ small = false, speaking, trick }: {
       <g transform={small ? undefined : 'translate(0 -16)'}>
         <g data-joint="tilt">
           <g data-joint="head">
-            <g data-joint="antenna">
-              <path d="M51 39 Q51 27 35 20 M65 37 V17 M79 37 Q79 26 94 20" fill="none" stroke="#617494" strokeWidth="6" />
-              <path d="M51 39 Q51 27 35 20 M65 37 V17 M79 37 Q79 26 94 20" fill="none" stroke="#12141e" strokeWidth="4" />
-              {[[33,18],[65,10],[96,18]].map(([x,y]) => <g key={x}>
-                <circle cx={x} cy={y} r="7.9" stroke="#8294ad" strokeWidth="6.5" fill="none"/>
-                <circle cx={x} cy={y} r="7.9" stroke={paint('onyx')} strokeWidth="5" fill="none"/>
-                <path d={`M${x - 7} ${y - 4} q2 -4 7 -4`} fill="none" stroke="white" opacity=".55" strokeLinecap="round"/>
-              </g>)}
-            </g>
+            {['M48 38 Q48 27 39 22','M65 38 V17','M82 38 Q82 27 91 22'].map((d, i) => <g key={i}>
+              <path data-joint={'edge' + i} d={d} fill="none" stroke="#8198bc" strokeWidth="6.5"/>
+              <path data-joint={'stem' + i} d={d} fill="none" stroke="#131726" strokeWidth="4.5"/>
+              <g data-joint={'ring' + i} transform={`translate(${33 + i * 32} ${i === 1 ? 10 : 18})`}>
+                <circle r="7.9" stroke="#869dbb" strokeWidth="6.5" fill="none"/>
+                <circle r="7.9" stroke={paint('onyx')} strokeWidth="5" fill="none"/>
+                <path d="M-7 -4 q2 -4 7 -4" fill="none" stroke="white" opacity=".7" strokeLinecap="round"/>
+              </g>
+            </g>)}
             <g transform="rotate(-4 65 65)">
               <rect x="17" y="32" width="96" height="67" rx="25" fill={paint('rim')} stroke="#151c38"/>
               {[-1, 1].map(side => <g key={side}>

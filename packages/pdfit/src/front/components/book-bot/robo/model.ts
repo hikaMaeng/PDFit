@@ -1,7 +1,7 @@
 import { Emitter } from '../../../model/page-translation/Emitter.js';
 import { readServerSentData } from '../../../../common/protocol/server-sent-data.js';
 import {
-  ROBO_MESSAGES, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
+  ROBO_MESSAGES, isRoboRedraft, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
 } from '../../../../common/protocol/book-bot/robo.js';
 import type { BookBotModel } from '../model.js';
 
@@ -117,10 +117,15 @@ export class RoboModel extends Emitter {
       const response = await this.request(this.url, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(this.input),
       });
-      let message: RoboMessage | null = null;
+      let result: unknown;
       if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
-        for await (const data of readServerSentData(response.body)) message = parseRoboMessage(JSON.parse(data));
-      } else if (response.ok) message = parseRoboMessage(await response.json());
+        for await (const data of readServerSentData(response.body)) result = JSON.parse(data);
+      } else if (response.ok) result = await response.json();
+      if (isRoboRedraft(result)) {
+        this.retryAt = performance.now() + 15_000;
+        return;
+      }
+      const message = parseRoboMessage(result);
       if (!message) throw new Error('No idea available');
       this.messages.push(message);
       if (!this.current) this.show(0);

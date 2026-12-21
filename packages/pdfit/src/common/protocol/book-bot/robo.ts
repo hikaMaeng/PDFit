@@ -1,4 +1,8 @@
 export const ROBO_MESSAGES = '/robo';
+export const ROBO_REDRAFT = { redraft: true } as const;
+export function isRoboRedraft(data: unknown): data is typeof ROBO_REDRAFT {
+  return !!data && typeof data === 'object' && 'redraft' in data && data.redraft === true;
+}
 export const ROBO_BATCH = 64;
 export type RoboInput = { page: number; language: string };
 export type RoboMessage = { id: string; page: number; text: string };

@@ -8,7 +8,9 @@ Free enables Bot from [the viewer entry](../../../apps/pdfit/src/front/viewer-ma
 
 In a Free library PDF, drag the blue robot by its body or focus it and press the arrow keys. The minus button folds it into a small face in the lower right. Click the face to return to the previous position. The eyes and head follow the pointer. The robot talks when a message appears and cycles through ten gestures between messages. Click the robot to see a gesture immediately. The reduced motion setting makes body movements smaller.
 
-While the robot and tab are visible, each completed request starts another for the page then on screen. Turning a page leaves the pending request alone. Hiding the robot or tab pauses new requests and the display clock. In-flight work can still finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
+The three antennae bend independently. Their tips trail the head when it turns. They move faster during speech and slow down when Robo dozes.
+
+While the robot and tab are visible, each accepted line starts another request for the page then on screen. Turning a page leaves the pending request alone. Hiding the robot or tab pauses new requests and the display clock. In-flight work can still finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
 
 Each bubble shows the PDF page where the request began. Automatic changes follow generation order and wait for 60 seconds of visible time. The arrows revisit messages already shown. Only a successful move restarts the minute. Reopening the book starts at the latest saved idea. The viewer fetches older entries in batches of 64. On failure the last bubble stays visible and the viewer retries after five minutes.
 
@@ -20,7 +22,7 @@ Robo asks the model for three ways to respond to a passage. One points out a con
 
 The [selector](../src/server/book-bot/robo/voice.ts) checks whether a candidate's clue appears in the supplied text. It screens for copied lines and overlap with the last eight ideas. A recent question lowers the score of another question. A clue match alone cannot establish whether the inference is true. If a model returns plain text, the selector can still check for repetition but has no separate clue to verify.
 
-The same model receives a second request with the passages and ranked lines in a fresh conversation. It checks roles, dates and conditions, then selects a candidate by number or rejects the set. Only the selected line goes into the database. Robo allows one new draft if the first set is unusable or rejected. Transport failures go straight to the five-minute retry. For Qwen4 and Qwen36 35B, Robo requests non-thinking mode for both steps. This setting applies only to Robo. The second request adds latency and can still miss errors.
+The same model receives a second request with the passages and ranked lines in a fresh conversation. It checks roles, dates and conditions, then returns the candidate number in JSON or zero to reject the set. Only the selected line goes into the database. Robo allows one new draft if the first set is unusable or rejected. If neither set passes, it keeps the current bubble and tries again in 15 seconds. Transport failures go straight to the five-minute retry. For Qwen4 and Qwen36 35B, Robo requests non-thinking mode for both steps. This setting applies only to Robo. The second request adds latency and can still miss errors.
 
 ## Dismissing errors
 

@@ -1,4 +1,5 @@
 import { pose, tricks, type Action } from './pose.js';
+import { Antennae } from './antennae.js';
 
 export function animateNeuron(svg: SVGSVGElement) {
   const joints = new Map<string, SVGElement>();
@@ -6,11 +7,12 @@ export function animateNeuron(svg: SVGSVGElement) {
   const set = (name: string, transform: string) => joints.get(name)!.setAttribute('transform', transform);
   const alpha = (name: string, value: number) => joints.get(name)!.setAttribute('opacity', String(value));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const antennae = new Antennae();
   let x = 0, y = 0, aimX = 0, aimY = 0;
   const look = (e: PointerEvent) => {
     const box = svg.getBoundingClientRect();
     const dx = e.clientX - box.left - box.width / 2;
-    const dy = e.clientY - box.top - box.height * .36;
+    const dy = e.clientY - box.top - box.height * .4;
     const distance = Math.hypot(dx, dy, 64);
     aimX = dx / distance;
     aimY = dy / distance;
@@ -27,7 +29,7 @@ export function animateNeuron(svg: SVGSVGElement) {
   function draw(timestamp: number) {
     frame = requestAnimationFrame(draw);
     if (timestamp - last < 30) return;
-    const dt = Math.min(.09, (timestamp - last) / 1000);
+    const dt = last ? Math.min(.5, (timestamp - last) / 1000) : 0;
     last = timestamp;
     time += dt;
     elapsed += dt;
@@ -49,7 +51,11 @@ export function animateNeuron(svg: SVGSVGElement) {
     set('body', `translate(0 ${-p.lift}) rotate(${p.lean} 65 135)`);
     set('tilt', `rotate(${p.tilt} 65 101)`);
     set('head', `translate(${x * 5} ${p.nod + y * 3}) rotate(${x * 10} 65 78)`);
-    set('antenna', `rotate(${Math.sin(time * 4) * 6 - p.tilt * .35} 65 35)`);
+    antennae.advance(dt, action, p.lean + p.tilt + x * 10, reduced.matches).forEach((tip, i) => {
+      joints.get('edge' + i)!.setAttribute('d', tip.path);
+      joints.get('stem' + i)!.setAttribute('d', tip.path);
+      set('ring' + i, `translate(${tip.x} ${tip.y})`);
+    });
     set('mask', `translate(${x * 5} ${y * 3})`);
     set('gaze', `translate(${x * 6} ${y * 4})`);
     for (const side of ['left', 'right'] as const) {

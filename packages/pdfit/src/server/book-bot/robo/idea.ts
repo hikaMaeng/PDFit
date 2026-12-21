@@ -64,16 +64,15 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
     let candidates: string[];
     try {
       candidates = rankIdeas(answer, language, evidence, seed);
-    } catch (error) {
-      if (attempt) throw error;
+    } catch {
+      if (attempt) return null;
       prompt += '\nDraft again as valid JSON. Use exact clues and fresh details absent from previous bubbles.';
       continue;
     }
     const verdict = await complete(REVIEW, { ...evidence, candidates }, .1);
-    if (!attempt && verdict.trim() === '0') {
-      prompt += '\nThe reviewer rejected all candidates. Start from a different passage. Use one precise observation without speculation.';
-      continue;
-    }
-    return robo.save(book, page, reviewedIdea(verdict, candidates));
+    const line = reviewedIdea(verdict, candidates);
+    if (line) return robo.save(book, page, line);
+    if (attempt) return null;
+    prompt += '\nThe reviewer rejected all candidates. Start from a different detail. Use one precise observation without speculation.';
   }
 }
