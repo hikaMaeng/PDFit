@@ -1,6 +1,7 @@
 export interface FreeSession {
   accountId: string;
   email: string;
+  importBrowserSettings?: boolean;
 }
 
 const send = globalThis.fetch.bind(globalThis);
@@ -32,7 +33,7 @@ async function session(response: Response): Promise<FreeSession> {
   if (typeof body.accountId !== 'string' || !body.accountId || typeof body.email !== 'string' || !body.email) {
     throw new AuthRequestError('AUTH_UNAVAILABLE', 503);
   }
-  return { accountId: body.accountId, email: body.email };
+  return { accountId: body.accountId, email: body.email, importBrowserSettings: body.importBrowserSettings === true };
 }
 
 export async function getSession(): Promise<FreeSession | null> {

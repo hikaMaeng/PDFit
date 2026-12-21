@@ -170,7 +170,7 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
       const id = await call(() => api.generateEpisodes({
         count, language, library: { set: { ...set, references: [] }, episodes }, pdfitText,
         ...(usedOutlineIds.length > 0 && { usedOutlineIds }),
-      }, key));
+      }, pdfitText ? createHash('sha256').update(JSON.stringify([key, pdfitText])).digest('hex') : key));
       return { id, url, setId, status: 'queued', requested: count, progress: { phase: 'preparing' } };
     });
     res.status(202).json(summary(result));
@@ -227,8 +227,8 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
         const details = episodeGenerationProgress(job, stored);
         return { ...stored, ...details, status: job.status === 'succeeded' ? 'running' : job.status };
       }
-      const key = createHash('sha256').update(stored.id + ':episode_drafts').digest('hex');
       const pdfitText = await textSelection();
+      const key = createHash('sha256').update(stored.id + ':episode_drafts' + (pdfitText ? JSON.stringify(pdfitText) : '')).digest('hex');
       const id = await call(() => api.retry(stored.id, { pdfitText }, key));
       return { ...stored, id, status: 'queued', count: undefined, progress: { phase: 'preparing' }, issue: null };
     });

@@ -15,7 +15,7 @@ import { plotEvidenceMatches } from '../../common/protocol/study-comic/plot.js';
 import { ComicFailure, ComicSourceOcrFailure, comicErrorCode, comicJobActive, sameComicSource, type createComicSource } from './source.js';
 import type { StudyComicStore } from './store.js';
 import { createComicAiJobs, parseComicAiTask, projectComicAiJob, projectComicAiTasks } from './comicAiJobs.js';
-import { EDUCATION_LANGUAGES, type ResolveComicAiText } from '../../common/protocol/study-comic/education.js';
+import { EDUCATION_LANGUAGES, type ResolveComicAiText, type ComicAiTextSelection } from '../../common/protocol/study-comic/education.js';
 
 export type StudyComicOptions = {
   enableTagBatch?: boolean;
@@ -25,7 +25,7 @@ export type StudyComicOptions = {
   education: StudyEducationStore;
   comicAiToken?: string;
   resolveComicAiText?: ResolveComicAiText;
-  hasDefaultImage?: () => Promise<boolean>;
+  hasDefaultImage?: () => Promise<boolean | ComicAiTextSelection>;
   request?: typeof fetch;
 };
 

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment, STUDY_EDUCATION_MODEL_PATH } from '@pdfit/pdfit/server';
 import { createFreeAuth } from './auth/index.js';
+import { readSettingsGrants, relayTarget } from './accounts/settings.js';
 import { createAccountScopeRegistry } from './accounts/index.js';
 import { accountMaintenance } from './runtime/maintenanceClient.js';
 import { createAccountWorkspace } from './runtime/workspace.js';
@@ -76,7 +77,9 @@ async function removeWorkspace(accountId: string) {
   }
 }
 
+const grants = await readSettingsGrants(config.state);
 const options = {
+  importBrowserSettings: (id: string) => grants.some(grant => grant.accountId === id),
   pool: control, baseURL: config.baseURL, trustedOrigins: config.trustedOrigins, secret: secrets.secret,
   isAccountReady: registry.isReady,
   provisionAccount: async (id: string) => {
@@ -123,7 +126,7 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
       try {
         const owner = await control.query('SELECT 1 FROM pdfit_auth_bootstrap WHERE account_id=$1', [accountId]);
         const workspace = await createAccountWorkspace(lease.scope, config.booksRootName,
-          config.maximumUpload, index, owner.rowCount === 1, bookSharing);
+          config.maximumUpload, index, owner.rowCount === 1, bookSharing, grants.find(grant => grant.accountId === accountId));
         const refresh = createPrivateSourceSync(workspace);
         index.register({
           type: 'private-metadata-sync',
@@ -208,11 +211,24 @@ const app = createPdfitServer({
     auth.mount(server);
     server.use(STUDY_EDUCATION_MODEL_PATH, createComicAiRelayRouter(process.env.PDFIT_COMICAI_API_TOKEN, (req, res, next) => {
       void (async () => {
-        const owner = await control.query<{ account_id: string }>(
-          "SELECT b.account_id FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state = 'ready'",
-        );
-        if (owner.rows.length !== 1) { res.sendStatus(503); return; }
-        const accountId = owner.rows[0].account_id;
+        const target = relayTarget(req.body?.selection);
+        if (target === null) { res.sendStatus(409); return; }
+        let accountId: string;
+        if (target) {
+          const match = await control.query<{ account_id: string }>(
+            "SELECT account_id FROM pdfit_account_databases WHERE database_name=$1 AND state='ready'", [target.database],
+          );
+          if (match.rows.length !== 1) { res.sendStatus(409); return; }
+          accountId = match.rows[0].account_id;
+          req.body.selection.connectionVersion = target.revision;
+        } else {
+          // Jobs submitted before account-aware routing used the installation owner's connection.
+          const owner = await control.query<{ account_id: string }>(
+            "SELECT b.account_id FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state = 'ready'",
+          );
+          if (owner.rows.length !== 1) { res.sendStatus(503); return; }
+          accountId = owner.rows[0].account_id;
+        }
         const mounted = await workspaceFor(accountId);
         if (trackWorkspaceRequest(accountId, mounted, res, null)) mounted.workspace.comicAiModelRouter(req, res, next);
       })().catch(next);

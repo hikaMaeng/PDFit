@@ -44,6 +44,7 @@ export async function bootFreeApp(variant: 'service' | 'viewer', load: (session:
       window.history.replaceState(null, '', LIBRARY_ENTRY);
     }
 
+    if (session.importBrowserSettings) importBrowserSettings(session.accountId);
     startAccountScope(session, container);
     const App = await load(session);
     root.render(<App />);
@@ -53,4 +54,21 @@ export async function bootFreeApp(variant: 'service' | 'viewer', load: (session:
       <button type="button" onClick={retry}>{t(RSC.ACCOUNT_ENTRY_RETRY)}</button>
     </main>);
   }
+}
+
+// Copy only preferences from this browser, before loading the signed-in app.
+// Histories, session data, book identifiers and credentials never migrate.
+export function importBrowserSettings(accountId: string) {
+  const suffix = '.account.' + encodeURIComponent(accountId);
+  const marker = 'pdfit.settings.imported.v1' + suffix;
+  try {
+    if (localStorage.getItem(marker)) return;
+    for (const key of ['pdfit.language', 'pdfit.color-mode', 'pdfit.viewer.background', 'pdfit.viewer.spreadCover',
+      'pdfit.library.view', 'pdfit.tag-input-color', 'pdfit.media.camera.device', 'pdfit.media.microphone.device',
+      'pdfit.media.gestureRules.v2', 'pdfit.media.gestureBindings.v1']) {
+      const value = localStorage.getItem(key);
+      if (value !== null && localStorage.getItem(key + suffix) === null) localStorage.setItem(key + suffix, value);
+    }
+    localStorage.setItem(marker, '1');
+  } catch { /* Storage is optional. */ }
 }

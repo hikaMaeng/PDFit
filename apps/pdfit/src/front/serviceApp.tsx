@@ -1,4 +1,4 @@
-import { configurePdfitBrowserAccount, createPdfitServiceApp, enableFreeDriveTags } from '@pdfit/pdfit/client/service';
+import { configurePdfitBrowserAccount, gestureBindings, createPdfitServiceApp, enableFreeDriveTags } from '@pdfit/pdfit/client/service';
 import type { FreeSession } from './auth/api';
 import { settingsNavItem } from './nav/settingsNavItem';
 import { settingsRoute } from './routes/settingsRoute';
@@ -10,6 +10,7 @@ import { DriveBookCollection, DriveLibrary, DriveMountedFolder, DriveSidebarSect
 
 export function createAuthenticatedService(session: FreeSession) {
   configurePdfitBrowserAccount(session.accountId);
+  void gestureBindings.connectAccount();
   enableFreeDriveTags();
   return createPdfitServiceApp({
     appName: 'PDFit',

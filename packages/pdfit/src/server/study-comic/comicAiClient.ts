@@ -5,7 +5,7 @@ import type { ComicAiTextSelection } from '../../common/protocol/study-comic/edu
 
 export type ComicAiStage = ComicLlmStage | ComicProductionStage | 'lettering';
 export type ComicAiRetry = { from?: ComicAiStage; panel?: number; panelEdit?: ComicPanelEdit; tailEdit?: ComicTailEdit;
-  balloonEdit?: ComicBalloonEdit; marginPanel?: number; previous?: Partial<Record<ComicAiStage, unknown>>; pdfitText?: ComicAiTextSelection; pdfitImage?: true };
+  balloonEdit?: ComicBalloonEdit; marginPanel?: number; previous?: Partial<Record<ComicAiStage, unknown>>; pdfitText?: ComicAiTextSelection; pdfitImage?: true; pdfitImageSelection?: ComicAiTextSelection };
 export type ComicAiJob = {
   id: string;
   kind?: string;

@@ -1,3 +1,4 @@
+import type { AccountSettingsGrant } from '../accounts/settings.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { RequestHandler } from 'express';
@@ -11,7 +12,7 @@ const seededImageModel = 'unsloth-flux2-klein-9b';
 
 // apps/pdfit/docs/api.md#기본-ai-모델
 export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 'resolveMedia'>,
-  request: typeof fetch, options: { modelOverride?: string; textOnlyModels?: ReadonlySet<string>; negativePrompt?: string } = {}): RequestHandler {
+  request: typeof fetch, options: { importedImage?: AccountSettingsGrant['image']; modelOverride?: string; textOnlyModels?: ReadonlySet<string>; negativePrompt?: string } = {}): RequestHandler {
   return async (req, res, next) => {
     const { prompt, size, quality: requestedQuality, references, seed } = req.body ?? {};
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 64_000 ||
@@ -31,10 +32,19 @@ export function createComicAiImageHandler(settings: Pick<PostgresSettingsStore, 
         return;
       }
       const { server, requestQueue, timeoutMs } = endpoint;
+      const selection = req.body.selection;
+      if (selection !== undefined && (selection?.serverId !== server.id || selection.modelId !== endpoint.model.id
+        || selection.connectionVersion !== server.connectionVersion || selection.model !== endpoint.model.name)) {
+        res.status(409).json({ error: 'PDFit image settings changed. Retry with the current model.' });
+        return;
+      }
+      const imported = options.importedImage;
+      const initialOverride = imported && imported.serverId === server.id && imported.modelId === endpoint.model.id
+        && imported.name === endpoint.model.name ? imported.override : undefined;
       const editor = references.length
         ? server.mediaCandidates?.find(item => item.role === 'imageEdit' && item.useForEdits) : undefined;
       const selected = editor ?? endpoint.model;
-      const model = editor?.name || options.modelOverride || selected.name;
+      const model = editor?.name || initialOverride || options.modelOverride || selected.name;
       const quality = selected.quality ?? requestedQuality;
       const url = new URL(server.url);
       const textOnly = options.textOnlyModels?.has(model) === true;

@@ -37,6 +37,7 @@
 * `GET /api/ocr/scan`, `POST /api/ocr/scan`, `POST /api/ocr/scan/cancel`, `GET /api/ocr/scan/pages` — [local document scan](../../../packages/pdfit/docs/api.md#document-scan)
 * `POST /api/bookmarks/:id/ocr` — read a clip's text again; clips are read automatically after they are saved (contract in `packages/pdfit/docs/api.md`, "OCR")
 * `/api/settings/ai-servers` — AI server CRUD. `ocrConcurrency` is an optional positive PostgreSQL integer on create or update. List responses include the configured value. Existing entries and creates that omit it use 1.
+* `GET /api/settings/gestures` returns the current account’s `{ rules }`. A null value means no saved rules. `PUT` saves the full list, including an empty list. With `If-None-Match: *` the server returns 412 if another device has already saved rules.
 * `POST /api/settings/translations` translates texts explicitly submitted to the endpoint. It uses the default LLM and the deadline of its AI server.
 
 AI server records accept `botContextTokens` on create and update. An integer from 16,384 to 2,097,152 sets the Bot window for that record. `null` returns to automatic chunking. See [Bot context preparation](../../../packages/pdfit/docs/book-bot.md#answer-context).

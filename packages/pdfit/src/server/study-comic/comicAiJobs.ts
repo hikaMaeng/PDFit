@@ -18,7 +18,7 @@ import { comicAiClient, ComicAiHttpFailure, type ComicAiJob, type ComicAiStage, 
 import { followManualBatchRetry } from './batchState.js';
 import { updateStudyBatch, wakeStudyBatchAfterHandoff } from './batchStorage.js';
 import { productionSource } from './productionSource.js';
-import { COMICAI_REFERENCE_LIMIT, type EducationSet, type EducationSetSnapshot, type ResolveComicAiText, type SetReference } from '../../common/protocol/study-comic/education.js';
+import { COMICAI_REFERENCE_LIMIT, type EducationSet, type EducationSetSnapshot, type ResolveComicAiText, type ComicAiTextSelection, type SetReference } from '../../common/protocol/study-comic/education.js';
 
 type JobInput = {
   section: ComicSection;
@@ -173,7 +173,7 @@ function withLettering(story: ComicStoryboard, job: ComicAiJob): ComicStoryboard
 }
 
 export function createComicAiJobs(store: StudyComicStore, education: StudyEducationStore,
-  token: string | undefined, request?: typeof fetch, resolveText?: ResolveComicAiText, hasDefaultImage?: () => Promise<boolean>,
+  token: string | undefined, request?: typeof fetch, resolveText?: ResolveComicAiText, hasDefaultImage?: () => Promise<boolean | ComicAiTextSelection>,
   options?: { followManualBatchRetry: boolean }) {
   const links = store.comicAiLinks;
   const client = (url: string) => comicAiClient(url, token, request);
@@ -182,10 +182,11 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
     if (resolveText && !selection) throw new ComicFailure('educationLlm');
     return selection ?? undefined;
   }
-  async function imageRouting(): Promise<{ pdfitImage?: true }> {
+  async function imageRouting(): Promise<{ pdfitImage?: true; pdfitImageSelection?: ComicAiTextSelection }> {
     if (!hasDefaultImage) return {};
-    if (!await hasDefaultImage()) throw new ComicFailure('educationImage');
-    return { pdfitImage: true };
+    const selection = await hasDefaultImage();
+    if (!selection) throw new ComicFailure('educationImage');
+    return selection === true ? { pdfitImage: true } : { pdfitImage: true, pdfitImageSelection: selection };
   }
   const requireUrl = async () => {
     const url = await education.comicAiUrl();
@@ -267,8 +268,8 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       }
       const remote = client(url);
       const input = { ...body, ...await imageRouting() };
-      const key = idempotencyKey([book.folder, book.filename, book.key, revision, sourceHash, prior?.id, input]);
       const payload = { ...input, ...(kind === 'production' ? { pdfitText: await textSelection() } : {}) };
+      const key = idempotencyKey([book.folder, book.filename, book.key, revision, sourceHash, prior?.id, payload]);
       const id = await remote.start(payload, key);
       if (id === refresh?.parentId) throw new ComicFailure('changed');
       const link = await links.add({ ...book, id, section, url, kind, language, revision, source: sourceHash, setName }, connection);
@@ -344,7 +345,7 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const input = { ...retry, ...await imageRouting() };
       if (incompleteArt) delete input.panel;
       const payload = { ...input, ...(link.kind === 'production' ? { pdfitText: await textSelection() } : {}) };
-      const id = await client(url).retry(link.id, payload, idempotencyKey([link.id, input]));
+      const id = await client(url).retry(link.id, payload, idempotencyKey([link.id, payload]));
       const next = await links.add({ ...link, id, setName: job.setName ?? link.setName, revision: current?.revision ?? null }, connection);
       if (options?.followManualBatchRetry && job.status === 'failed' && link.kind === 'production') {
         await updateStudyBatch(connection, batch => {

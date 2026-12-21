@@ -3,8 +3,8 @@ import { Emitter } from '../page-translation/Emitter.js';
 import { HAND_GESTURES, type HandGesture } from './handGestures.js';
 import { newCondition, parseCondition, type GestureCondition } from './gestureRules.js';
 
-export const VIEWER_GESTURE_COMMANDS = ['none', 'nextPage', 'previousPage', 'firstPage', 'lastPage', 'zoomIn', 'zoomOut', 'fitWidth', 'fitHeight'] as const;
-export type GestureCommand = typeof VIEWER_GESTURE_COMMANDS[number];
+import { gestureRoute, isGestureCommand, parseGestureSettings, type GestureCommand, type GestureRule } from '../../../common/protocol/media-inputs/index.js';
+export { VIEWER_GESTURE_COMMANDS, type GestureCommand, type GestureTrigger, type GestureRule } from '../../../common/protocol/media-inputs/index.js';
 type Bindings = Record<HandGesture, GestureCommand>;
 
 const DEFAULT_BINDINGS: Readonly<Bindings> = {
@@ -14,21 +14,6 @@ const DEFAULT_BINDINGS: Readonly<Bindings> = {
 const LEGACY_KEY = 'pdfit.media.gestureBindings.v1';
 const STORAGE_KEY = 'pdfit.media.gestureRules.v2';
 export const DEFAULT_GESTURE_INTERVAL_MS = 500;
-export type GestureTrigger = 'once' | 'repeat';
-export type GestureRule = {
-  id: string;
-  name: string;
-  conditions: GestureCondition[];
-  command: GestureCommand;
-  trigger: GestureTrigger;
-  intervalMs?: number;
-  mix: boolean;
-};
-
-function isGestureCommand(value: unknown): value is GestureCommand {
-  return VIEWER_GESTURE_COMMANDS.some((command) => command === value);
-}
-
 export function parseGestureBindings(raw: string | null): Bindings {
   const result = { ...DEFAULT_BINDINGS };
   if (!raw) return result;
@@ -90,11 +75,58 @@ function readRules(): GestureRule[] {
 class GestureBindings extends Emitter {
   rules = readRules();
   saveFailed = false;
+  private connected = false;
+  private writes = Promise.resolve();
+  private revision = 0;
+
+  async connectAccount() {
+    this.connected = true;
+    const revision = this.revision;
+    try {
+      const response = await fetch(gestureRoute.path, { method: gestureRoute.read, cache: 'no-store', signal: AbortSignal.timeout(5000) });
+      const saved = response.ok && parseGestureSettings(await response.json());
+      if (revision !== this.revision) return;
+      if (!saved) throw new Error('Gesture settings unavailable');
+      if (saved.rules) {
+        this.rules = saved.rules;
+        try { localStorage.setItem(accountScopedName(STORAGE_KEY), JSON.stringify(saved.rules)); } catch { /* Optional cache. */ }
+        this.emit();
+      } else if (localStorage.getItem(accountScopedName(STORAGE_KEY)) !== null || localStorage.getItem(accountScopedName(LEGACY_KEY)) !== null) {
+        this.persist(this.rules, true);
+      }
+    } catch {
+      this.saveFailed = true;
+      this.emit();
+    }
+  }
+
+  private persist(rules: GestureRule[], initial = false) {
+    const revision = ++this.revision;
+    this.writes = this.writes.then(async () => {
+      if (revision !== this.revision) return;
+      try {
+        const response = await fetch(gestureRoute.path, {
+          method: gestureRoute.save, headers: { 'Content-Type': 'application/json', ...(initial && { 'If-None-Match': '*' }) },
+          body: JSON.stringify({ rules }), signal: AbortSignal.timeout(10000),
+        });
+        if (initial && response.status === 412 && revision === this.revision) {
+          await this.connectAccount();
+          return;
+        }
+        if (!response.ok) throw new Error('Could not save gestures');
+      } catch {
+        if (revision !== this.revision) return;
+        this.saveFailed = true;
+        this.emit();
+      }
+    });
+  }
 
   constructor() {
     super();
     if (typeof window === 'undefined') return;
     const reload = () => {
+      this.revision++;
       this.rules = readRules();
       this.saveFailed = false;
       this.emit();
@@ -107,18 +139,18 @@ class GestureBindings extends Emitter {
 
   add(): void {
     const id = Array.from(globalThis.crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, '0')).join('');
-    this.save([...readRules(), {
+    this.save([...this.rules, {
       id, name: '', conditions: [newCondition('rightFingers')], command: 'none',
       trigger: 'once', intervalMs: DEFAULT_GESTURE_INTERVAL_MS, mix: false,
     }]);
   }
 
   update(id: string, update: (rule: GestureRule) => GestureRule): void {
-    this.save(readRules().map((rule) => rule.id === id ? update(rule) : rule));
+    this.save(this.rules.map((rule) => rule.id === id ? update(rule) : rule));
   }
 
   remove(id: string): void {
-    this.save(readRules().filter((rule) => rule.id !== id));
+    this.save(this.rules.filter((rule) => rule.id !== id));
   }
 
   reset(): void {
@@ -128,11 +160,12 @@ class GestureBindings extends Emitter {
   private save(rules: GestureRule[]): void {
     try {
       window.localStorage.setItem(accountScopedName(STORAGE_KEY), JSON.stringify(rules));
-      this.rules = rules;
       this.saveFailed = false;
     } catch {
-      this.saveFailed = true;
+      this.saveFailed = !this.connected;
     }
+    this.rules = rules;
+    if (this.connected) this.persist(rules);
     this.emit();
   }
 }

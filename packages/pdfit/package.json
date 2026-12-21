@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./common/protocol/media-inputs": {
+      "types": "./dist/common/protocol/media-inputs/index.d.ts",
+      "default": "./dist/common/protocol/media-inputs/index.js"
+    },
     "./common/protocol/book-sharing": {
       "types": "./dist/common/protocol/book-sharing/index.d.ts",
       "default": "./dist/common/protocol/book-sharing/index.js"

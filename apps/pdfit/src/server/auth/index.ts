@@ -271,7 +271,8 @@ export async function createFreeAuth(options: FreeAuthOptions) {
       response.status(401).json({ error: 'UNAUTHENTICATED' });
       return;
     }
-    response.json({ accountId: session.accountId, email: session.email });
+    response.json({ accountId: session.accountId, email: session.email,
+      ...(options.importBrowserSettings?.(session.accountId) && { importBrowserSettings: true }) });
   }));
 
   router.post('/sign-out', run(async (request, response) => {

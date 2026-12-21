@@ -11,6 +11,7 @@ import { configurePdfitMetadataCache, refreshPdfitMetadataCache } from '../../..
 import { configureMetadataOutbox } from '../../../front/cache/metadataOutbox.js';
 import { ensureCredentialFreeBase } from '../../../front/api/credentialFreeBase.js';
 
+export { gestureBindings } from '../../../front/model/media-inputs/gestureBindings.js';
 export { accountScopedResourceUrl, configurePdfitBrowserAccount } from '../../../front/model/browserAccount.js';
 export { enableFreeDriveTags } from '../../../front/api/tags.js';
 export type { PdfitServiceExtension, PdfitSidebarItem } from '../../shared/runtime.js';

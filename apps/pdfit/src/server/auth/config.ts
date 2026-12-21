@@ -19,6 +19,7 @@ export interface FreeAuthOptions {
   secret: string;
   provisionAccount: (accountId: string) => Promise<void>;
   isAccountReady: (accountId: string) => Promise<boolean>;
+  importBrowserSettings?: (accountId: string) => boolean;
   isRegistrationOpen?: () => Promise<boolean>;
   beginAccountDeletion?: (accountId: string) => Promise<void>;
   deleteAccount?: (accountId: string) => Promise<void>;

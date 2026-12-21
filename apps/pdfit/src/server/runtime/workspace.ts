@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import path from 'node:path';
+import { permitsModelUrl, type AccountSettingsGrant } from '../accounts/settings.js';
 import { readerPool } from './readerTiming.js';
 import { statfs } from 'node:fs/promises';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
@@ -11,6 +12,7 @@ import {
 import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { createMcpRouter } from '../routes/mcp.js';
 import { createMcpSettings } from '../services/mcpSettings.js';
+import { createGestureRouter } from '../routes/gestures.js';
 import { createSettingsRouter } from '../routes/settings.js';
 import { fetchAiModel } from '../services/aiModelFetch.js';
 import { PostgresSettingsStore } from '../services/settingsStore.js';
@@ -53,6 +55,7 @@ export async function createAccountWorkspace(
   scheduler: ReturnType<TaskScheduler['forAccount']>,
   installationOwner: boolean,
   sharing?: { store: BookShareStore; root: string },
+  grant?: AccountSettingsGrant,
 ) {
   const booksRoot = scope.booksRoot;
   const memoryCache = new WorkspaceMemoryCache();
@@ -67,7 +70,7 @@ export async function createAccountWorkspace(
     if (installationOwner) return true;
     const address = typeof value === 'string' ? value : value instanceof URL ? value.href : value.url;
     const url = parseAiUrl(address);
-    return url !== null && permittedOrigins.has(url.origin);
+    return url !== null && (permittedOrigins.has(url.origin) || (!!grant && permitsModelUrl(grant.ai, url)));
   };
   const modelRequest: typeof fetch = (input, init) => {
     if (!permitted(input)) return Promise.reject(new Error('This AI origin is not enabled for this account.'));
@@ -76,7 +79,10 @@ export async function createAccountWorkspace(
     for (const name of [...headers.keys()]) if (routingHeader.test(name)) headers.delete(name);
     return fetchAiModel(input, { ...init, headers, redirect: 'error' });
   };
-  const mcp = createMcpSettings(pool, permitted, modelRequest);
+  const mcp = createMcpSettings(pool, address => {
+    const url = parseAiUrl(address);
+    return installationOwner || (!!url && permittedOrigins.has(url.origin));
+  }, modelRequest);
   const embedding = new EmbeddingService(embeddings, async (choice) => {
     const endpoint = await settings.embeddingEndpoint(choice);
     return endpoint && permitted(endpoint.baseUrl) ? endpoint : null;
@@ -84,11 +90,24 @@ export async function createAccountWorkspace(
   const studyComics = createStudyComicStore(pool);
   let queuedWork = installationOwner;
   const studyEducation = createStudyEducationStore(pool);
-  const token = installationOwner ? process.env.PDFIT_COMICAI_API_TOKEN : undefined;
+  const trusted = process.env.PDFIT_COMICAI_TOKEN_ORIGIN;
+  const comicAccess = !!grant && !!trusted && new URL(grant.comicAi).origin === new URL(trusted).origin;
+  const token = installationOwner || comicAccess ? process.env.PDFIT_COMICAI_API_TOKEN : undefined;
+  const requestComic = comicAiRequest(trusted);
+  const scopedComicRequest: typeof fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (!installationOwner && (!comicAccess || !permitsModelUrl([grant!.comicAi], url))) {
+      return Promise.reject(new Error('ComicAI server not enabled for this account.'));
+    }
+    return requestComic(input, init);
+  };
+  // Bind every new request to its account, including accounts created after the settings migration.
+  const version = (revision: string) => scope.database.slice('pdfit_a_'.length) + '.' + revision;
   const comicText = createComicAiText(settings, modelRequest, settings.queues.llm);
   const textOnlyImages = new Set(process.env.PDFIT_COMICAI_TEXT_ONLY_IMAGE_MODELS?.split(',').map(name => name.trim()).filter(Boolean));
   comicText.router.post('/images', createComicAiImageHandler(settings, modelRequest, {
-    modelOverride: process.env.PDFIT_COMICAI_IMAGE_MODEL?.trim(),
+    modelOverride: grant || !installationOwner ? undefined : process.env.PDFIT_COMICAI_IMAGE_MODEL?.trim(),
+    importedImage: grant?.image,
     textOnlyModels: textOnlyImages,
     negativePrompt: process.env.PDFIT_COMICAI_TEXT_ONLY_IMAGE_NEGATIVE_PROMPT?.trim(),
   }));
@@ -144,9 +163,17 @@ export async function createAccountWorkspace(
       },
       onBatchActivity: active => { queuedWork = active; },
       store: studyComics, education: studyEducation, comicAiToken: token,
-      request: installationOwner ? comicAiRequest(process.env.PDFIT_COMICAI_TOKEN_ORIGIN) : modelRequest,
-      resolveComicAiText: comicText.resolve,
-      hasDefaultImage: async () => Boolean(await settings.resolveMedia('image')),
+      request: installationOwner || comicAccess ? scopedComicRequest : modelRequest,
+      resolveComicAiText: async () => {
+        const selected = await comicText.resolve();
+        return selected && { ...selected, connectionVersion: version(selected.connectionVersion) };
+      },
+      hasDefaultImage: async () => {
+        const endpoint = await settings.resolveMedia('image');
+        if (!endpoint || !permitted(endpoint.server.url) || !endpoint.model.id) return false;
+        return { serverId: endpoint.server.id, modelId: endpoint.model.id,
+          connectionVersion: version(endpoint.server.connectionVersion), model: endpoint.model.name };
+      },
     },
     bookBot: { resolveMcpTools: mcp.botTools, store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest,
       searchBook: (book, query, progress) => embedding.searchBook(book, query, progress),
@@ -168,6 +195,7 @@ export async function createAccountWorkspace(
     router.use(BOOK_SHARING_PATH, createBookShareRouter(scope, assembly.filesystem, sharing.store, sharing.root, copies));
   }
   for (const mount of assembly.routers) router.use(mount.path, mount.router);
+  router.use(createGestureRouter(pool));
   router.use('/api/settings/mcp', createMcpRouter(mcp));
   router.use('/api/settings', createSettingsRouter(
     settings, embedding, installationOwner ? undefined : { permits: permitted, request: modelRequest },

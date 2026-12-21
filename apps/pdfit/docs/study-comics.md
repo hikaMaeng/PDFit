@@ -26,11 +26,11 @@ PDFit PostgreSQL에서 세트와 에피소드를 관리한다. 목차에서 고�
 
 사전 에피소드 자동 생성과 교육 만화 제작의 텍스트 단계는 **설정 → AI 서버 → 기본 LLM**을 사용한다. 작업 접수와 재시도 때 현재 설정을 읽는다. 기본 LLM 선택은 접수한 작업에 기록한다. 접수 후 설정을 바꿨다면 새 작업이나 재시도부터 반영된다.
 
-PDFit은 세트와 편수를 ComicAI의 `POST /v1/episodes/generate`로 보내고 완료된 에피소드를 세트에 저장한다. ComicAI의 `COMICAI_PDFIT_TEXT_RELAY_URL`에는 PDFit의 `/api/study-education/comicai-model` 주소를 지정한다. ComicAI는 이 주소의 `POST /chat/completions`와 `POST /images`에 서비스 토큰(`COMICAI_PDFIT_RELAY_KEY`)을 보낸다. PDFit은 토큰을 `PDFIT_COMICAI_API_TOKEN`으로 검증하고 설치 관리자 계정의 모델 설정을 사용한다. 교육 설정과 학습 만화 작업 화면을 열려면 브라우저에서 PDFit에 로그인한다. [PDFit 모델 릴레이](../src/server/runtime/comicAiRelay.ts)
+PDFit은 세트와 편수를 ComicAI의 `POST /v1/episodes/generate`로 보내고 완료된 에피소드를 세트에 저장한다. ComicAI의 `COMICAI_PDFIT_TEXT_RELAY_URL`에는 PDFit의 `/api/study-education/comicai-model` 주소를 지정한다. ComicAI는 이 주소의 `POST /chat/completions`와 `POST /images`에 서비스 토큰(`COMICAI_PDFIT_RELAY_KEY`)을 보낸다. PDFit은 토큰을 `PDFIT_COMICAI_API_TOKEN`으로 검증한다. 접수할 때 로그인한 계정의 모델 선택을 `pdfitText`와 `pdfitImageSelection`에 담는다. ComicAI가 `selection`으로 돌려준 연결 버전과 모델을 확인한 뒤 해당 계정의 인증 헤더를 붙인다. 알 수 없는 계정이나 변경된 연결은 409로 거절한다. 계정 구분 정보가 없는 이전 작업만 설치자 연결을 사용한다. 교육 설정과 학습 만화 작업 화면을 열려면 브라우저에서 PDFit에 로그인한다. [PDFit 모델 릴레이](../src/server/runtime/comicAiRelay.ts)
 
 ### 참조 사진을 받지 않는 이미지 모델
 
-ComicAI의 작화에만 다른 모델을 쓰려면 Free의 `.env`에서 `PDFIT_COMICAI_IMAGE_MODEL`을 지정한다. 기본 이미지 모델에 연결된 제공기의 주소와 인증을 사용해 지정한 모델 이름으로 요청한다.
+이전 대상 계정은 이관 당시의 서버와 이미지 모델을 선택했을 때만 기존 작화용 모델 이름을 사용한다. 운영자가 이전 목록의 `image`에 `serverId`, `modelId`, `name`, `override`를 기록한다. 이전 목록에 없는 설치자는 Free의 `PDFIT_COMICAI_IMAGE_MODEL`로 작화용 모델을 지정한다.
 
 이미지 모델이 텍스트로만 새 그림을 만든다면 Free의 `.env`에 `PDFIT_COMICAI_TEXT_ONLY_IMAGE_MODELS`를 추가하고 모델 이름을 쉼표로 구분해 적는다. 작화와 다시 그리기에서 인물 외형과 장면 설명만 보내고 PNG 본문(`b64_json`)을 요청한다. 세트에 저장한 사진은 보존한다. 목록에 없는 모델에는 참조 사진이 있을 때 이미지 편집 요청을 보낸다.
 
@@ -69,7 +69,7 @@ ComicAI가 전체 원화를 저장하기 전에 작화가 멈추면 실패한 �
 - 저장한 목차에서 장을 고르면 하위 절을 모두 포함한다. 다음 장의 시작 쪽 직전까지 읽고 마지막 항목은 PDF 끝까지 읽는다. 두 항목이 같은 쪽에서 시작하면 그 쪽의 OCR 제목을 찾아 본문을 나눈다.
 - 선택한 범위에서 저장한 OCR이나 읽을 수 있는 내장 텍스트를 찾는다. 둘 다 없는 쪽만 스캔한다. 빈 쪽으로 확인된 면은 건너뛴다. 긴 장은 원문을 나눠 읽고 각 묶음에서 고른 구절을 실제 PDF 쪽 번호와 함께 보관한다.
 - 원문 요약은 선택한 장의 OCR을 사용한다. 목차와 서문은 책에서 그 장이 맡은 역할을 파악하는 데 쓴다.
-- **설정 → AI 서버**에서 **기본 이미지 생성 모델**을 선택한다. 새 작화와 재작화는 컷을 그릴 때마다 현재 기본값을 조회한다. 인물 참고 이미지가 있으면 선택한 모델 서버의 `/images/edits`를 사용한다. 참고 이미지가 없으면 `/images/generations`를 호출한다.
+- **설정 → AI 서버**에서 **기본 이미지 생성 모델**을 선택한다. 작화와 재작화 요청은 접수할 때 선택한 모델을 쓴다. 작업 도중 기본 이미지 모델을 변경하면 새 설정으로 재시도한다. 인물 참고 이미지가 있으면 선택한 모델 서버의 `/images/edits`를 사용한다. 참고 이미지가 없으면 `/images/generations`를 호출한다.
 
 ### 기존 세계관과 참조 사진
 
