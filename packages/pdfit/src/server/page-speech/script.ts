@@ -21,6 +21,9 @@ export function createPageSpeechPlanner(ocr: SpeechScriptStore, options: PageSpe
     const cached = await ocr.getPageSpeechScript(folder, filename, pageIndex, revision);
     signal.throwIfAborted();
     if (!cached) throw new PageSpeechFailure(409, 'changed');
+    if (page.fromLine && (cached.scriptRevision !== page.fromLine.scriptRevision || !cached.lineIds?.includes(page.fromLine.id))) {
+      throw new PageSpeechFailure(409, 'changed');
+    }
     if (cached.sentences && cached.scriptRevision) {
       return { ...cached, sentences: cached.sentences, scriptRevision: cached.scriptRevision, cached: true };
     }

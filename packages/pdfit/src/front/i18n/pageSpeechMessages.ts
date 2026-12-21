@@ -1,4 +1,5 @@
 export const pageSpeechMessages = {
+  'viewer.ocr.speech.line.play.button': ["Read from sentence {line}", "{line}번째 문장부터 낭독", "从第 {line} 句开始朗读", "Leer desde la frase {line}", "वाक्य {line} से पढ़ें", "القراءة من الجملة {line}", "Lire à partir de la phrase {line}", "Ler a partir da frase {line}", "Читать с предложения {line}", "Baca mulai kalimat {line}", "{line} নম্বর বাক্য থেকে পড়ুন", "{line} 番目の文から読み上げる"],
   'viewer.ocr.speech.script.generating.status': ["Generating read-aloud script…", "낭독 문장 생성 중…", "正在生成朗读稿…", "Generando el guion de lectura…", "वाचन पाठ तैयार हो रहा है…", "جارٍ إنشاء نص القراءة…", "Création du texte à lire…", "Gerando o texto para leitura…", "Создание текста для чтения…", "Menjana skrip bacaan…", "পাঠের লেখা তৈরি হচ্ছে…", "読み上げ原稿を作成中…"],
   'viewer.ocr.speech.generating.status': ["Generating audio", "음성 생성 중", "正在生成音频", "Generando audio", "ऑडियो बन रहा है", "جارٍ إنشاء الصوت", "Génération de l’audio", "Gerando áudio", "Создание аудио", "Menjana audio", "অডিও তৈরি হচ্ছে", "音声を生成中"],
   'viewer.ocr.title': ["OCR","OCR","OCR","OCR","OCR","OCR","OCR","OCR","OCR","OCR","OCR","OCR"],

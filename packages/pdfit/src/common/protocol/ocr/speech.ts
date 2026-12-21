@@ -16,6 +16,7 @@ export type PageSpeechRequest = {
   revision: string;
   details?: true;
   progress?: true;
+  fromLine?: { id: string; scriptRevision: string };
 };
 
 export type SpeechLineEdit = { id?: string; text: string };
@@ -91,12 +92,18 @@ export type PageSpeechEvent =
 
 export function parsePageSpeechRequest(value: unknown): PageSpeechRequest | null {
   if (!value || typeof value !== 'object') return null;
-  const { folder, filename, pageIndex, revision, details, progress } = value as Record<string, unknown>;
+  const { folder, filename, pageIndex, revision, details, progress, fromLine } = value as Record<string, unknown>;
   if (!isLibraryFolderPath(folder) || typeof filename !== 'string' || filename.length > 500 ||
     /[/\\\0]/.test(filename) || !/\.pdf$/i.test(filename) || typeof pageIndex !== 'number' ||
     !Number.isSafeInteger(pageIndex) || pageIndex < 0 || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) ||
     (details !== undefined && details !== true) || (progress !== undefined && (progress !== true || details !== true))) return null;
-  return { folder, filename, pageIndex, revision, ...(details === true && { details }), ...(progress === true && { progress }) };
+  const page: PageSpeechRequest = { folder, filename, pageIndex, revision, ...(details === true && { details }), ...(progress === true && { progress }) };
+  if (fromLine !== undefined) {
+    if (!details || !fromLine || typeof fromLine !== 'object' || !('id' in fromLine) || !isLineId(fromLine.id) ||
+      !('scriptRevision' in fromLine) || !isLineId(fromLine.scriptRevision)) return null;
+    page.fromLine = { id: fromLine.id, scriptRevision: fromLine.scriptRevision };
+  }
+  return page;
 }
 
 export function parsePageSpeechError(value: unknown): PageSpeechError | undefined {

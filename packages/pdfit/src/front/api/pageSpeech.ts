@@ -70,7 +70,7 @@ export async function fetchPageSpeech(
   }
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
-  for await (const data of readServerSentData(response.body)) {
+  for await (const data of readServerSentData(response.body, signal)) {
     const event = parsePageSpeechEvent(JSON.parse(data));
     if (!event) break;
     if (event.type === 'error') return { error: event.code } as const;

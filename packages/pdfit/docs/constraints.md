@@ -10,8 +10,9 @@ dialog, a plain textarea named **Page text (Markdown)**, and named page arrows.
 `page-ocr-dialog` anchors the same window across page changes. `page-ocr-scroll`
 contains OCR Markdown and `page-speech-script`. `page-speech-progress-box` and
 `page-speech-line` expose `data-tts-state` as `pending`, `requested` or `received`.
-The one footer button uses `page-ocr-speech` or `page-ocr-speech-stop` while audio
-is preparing. [Browser scenario](testing.md#page-text-popup)
+The footer playback control uses `page-ocr-speech` or `page-ocr-speech-stop` while audio
+is preparing. Next to it, each `page-speech-progress-box` is a button. Only cached
+lines accept clicks, and editing locks the buttons. [Browser scenario](testing.md#page-text-popup)
 
 The Free [translation popup](api.md#page-translation-local-runtime) exposes the
 **Translation** dialog, **Source language** and **Target language** comboboxes,

@@ -187,7 +187,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
       pl: 1, pr: 3, py: .25, gap: .5, borderTop: 1, borderColor: 'divider' }}>
       {showSpeech && !confirming ? <>
         <PageSpeechButton following={continuingSpeech} onPage={onPage} />
-        {state.status === 'ready' && <PageSpeechProgressBoxes />}
+        {state.status === 'ready' && <PageSpeechProgressBoxes onPage={onPage} />}
       </> : null}
       <PageSpeechProgress />
     </Box>

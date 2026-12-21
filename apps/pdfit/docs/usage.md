@@ -387,6 +387,8 @@ Choose **Prepare script** to review the sentences before playback. PDFit keeps p
 
 The boxes next to **Read aloud** stay visible at the bottom of the OCR window as the script scrolls. Each box matches one line in reading order. Both the box and the text show the line's audio status. Gray means pending, yellow means loading, and green means ready. A white outline marks the box for the sentence playing now.
 
+Select a green box to start at that sentence, even while PDFit is reading or paused. Each click stops the previous playback and starts a new queue. PDFit reuses saved audio and plays the selected sentence as soon as it loads. It fills gaps after that sentence first, then saves any missing audio for earlier lines without reading them aloud. If playback catches up with synthesis, it waits and resumes automatically. Reading continues on the next page as usual.
+
 Use the pencil beside the script heading to edit or remove individual lines, insert a line above an existing one, or add a line at the end. A line keeps its audio if its text stays the same. The trash icon next to a green line clears that line’s audio. The trash icon beside the heading clears the script and its audio.
 
 In Chrome, PDFit starts playback when the first three sentences are buffered. On shorter pages, it starts when all sentences are buffered. The server synthesizes the remaining sentences in parallel while the page plays. Playback waits for more audio if it catches up with the buffer. The left footer button pauses or resumes playback and cancels audio while it is preparing. The viewer can load the next page's audio in advance. It advances when playback ends and stops at the last page. Closing the popup or editing OCR ends the reading session.

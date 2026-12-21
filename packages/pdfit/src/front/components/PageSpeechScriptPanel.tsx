@@ -81,24 +81,31 @@ function useSpeechLine({ id, revision, index }: LineProps) {
   return { status, playback, cached };
 }
 
-export const PageSpeechProgressBoxes = memo(function PageSpeechProgressBoxes() {
+type Navigation = { onPage: (page: number) => void };
+
+export const PageSpeechProgressBoxes = memo(function PageSpeechProgressBoxes({ onPage }: Navigation) {
   useSyncExternalStore(script.subscribe, script.getPanelVersion, script.getPanelVersion);
   const { sentences, lineIds, scriptRevision } = script.value ?? {};
   if (!sentences?.length) return null;
-  return <Box aria-hidden="true" sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0,
+  return <Box sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0,
     columnGap: `min(2px, calc(20% / ${sentences.length}))` }}>
     {sentences.map((_, index) => <SpeechProgress key={lineIds?.[index] ?? index}
-      id={lineIds?.[index]} revision={scriptRevision} index={index} />)}
+      id={lineIds?.[index]} revision={scriptRevision} index={index} onPage={onPage} locked={script.getReadLocked()} />)}
   </Box>;
 });
 
-const SpeechProgress = memo(function SpeechProgress(props: LineProps) {
+const SpeechProgress = memo(function SpeechProgress(props: LineProps & Navigation & { locked: boolean }) {
   const { t } = usePdfitI18n();
-  const { status, playback } = useSpeechLine(props);
-  return <Box data-testid="page-speech-progress-box" data-tts-state={status} data-playback-state={playback}
-    title={t(statusStyle[status].label)}
-    sx={{ flex: '1 1 9px', minWidth: 0, maxWidth: 9, height: 8, borderRadius: .25, bgcolor: statusStyle[status].box,
-      outline: playback === 'playing' ? '1px solid #fff' : undefined, outlineOffset: '-1px' }} />;
+  const { status, playback, cached } = useSpeechLine(props);
+  const { id, index, onPage, locked } = props;
+  const label = cached ? t(RSC.VIEWER_OCR_SPEECH_LINE_PLAY_BUTTON, { line: index + 1 }) : t(statusStyle[status].label);
+  return <Box component="button" type="button" disabled={!cached || locked} aria-label={label} title={label}
+    onClick={() => pageOcrModel.readAloud(onPage, id)}
+    data-testid="page-speech-progress-box" data-tts-state={status} data-playback-state={playback}
+    sx={{ flex: '1 1 9px', minWidth: 0, maxWidth: 9, height: 28, p: 0, border: 0, bgcolor: 'transparent',
+      '&:enabled': { cursor: 'pointer' }, '&:enabled:hover::before, &:focus-visible::before': { height: 14 },
+      '&::before': { content: '""', display: 'block', height: 8, borderRadius: .25, bgcolor: statusStyle[status].box,
+        outline: playback === 'playing' ? '1px solid #fff' : undefined, outlineOffset: '-1px' } }} />;
 });
 
 const SpeechLine = memo(function SpeechLine(props: LineProps & { sentence: string; locked: boolean }) {

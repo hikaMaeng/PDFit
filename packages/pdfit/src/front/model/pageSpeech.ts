@@ -25,6 +25,7 @@ type SpeechLines = {
 
 type AudioPage = {
   key: string;
+  startIndex: number;
   controller: AbortController;
   loading?: Promise<void>;
   media?: ReturnType<typeof createMp3MediaSource>;
@@ -43,7 +44,7 @@ type AudioPage = {
 const pageKey = ({ folder, filename, pageIndex, revision }: PageSpeechRequest, fileRevision?: string | null) =>
   JSON.stringify([folder, filename, pageIndex, revision, fileRevision]);
 const createAudioPage = (key: string): AudioPage => ({
-  key, controller: new AbortController(), chunks: 0,
+  key, startIndex: 0, controller: new AbortController(), chunks: 0,
   lines: { synthesis: [], ends: [], bufferedEnd: 0, completed: 0 },
 });
 
@@ -51,6 +52,7 @@ class PageSpeechModel {
   state: Playback = { status: 'idle' };
   private current?: AudioPage;
   private next?: AudioPage;
+  private readonly backfills = new Set<AbortController>();
   private version = 0;
   private lineVersion = 0;
   private readonly listeners = new Set<() => void>();
@@ -80,8 +82,10 @@ class PageSpeechModel {
     const page = this.current;
     if (!page?.script || page.script.scriptRevision !== scriptRevision) return { synthesis: 'pending' };
     const { synthesis, completed, active } = page.lines;
-    const playback = index < completed ? 'played'
-      : index === active && (this.state.status === 'playing' || this.state.status === 'paused') ? this.state.status : undefined;
+    // Synthesis events use script indices. The media clock starts at the selected line.
+    const position = index - page.startIndex;
+    const playback = position >= 0 && position < completed ? 'played'
+      : position === active && (this.state.status === 'playing' || this.state.status === 'paused') ? this.state.status : undefined;
     return { synthesis: synthesis[index] ?? 'pending', playback };
   }
 
@@ -97,7 +101,7 @@ class PageSpeechModel {
     const next = lines.ends.findIndex((end) => time < end);
     const completed = next < 0 ? lines.ends.length : next;
     const active = time < lines.bufferedEnd ? completed
-      : !page.media && page.script?.sentences.length === 1 && !page.audio.ended ? 0 : undefined;
+      : !page.media && page.script?.sentences.length === page.startIndex + 1 && !page.audio.ended ? 0 : undefined;
     if (completed === lines.completed && active === lines.active) return;
     lines.completed = completed;
     lines.active = active;
@@ -114,6 +118,8 @@ class PageSpeechModel {
 
   reset = () => {
     this.cancelPrefetch();
+    for (const controller of this.backfills) controller.abort();
+    this.backfills.clear();
     const page = this.current;
     this.current = undefined;
     if (page) this.release(page);
@@ -125,12 +131,12 @@ class PageSpeechModel {
     const page = this.current;
     if (!page?.script) { this.reset(); return; }
     this.cancelPrefetch();
-    page.hooks = undefined;
     if (page.done && page.audio) {
       page.audio.pause();
       page.audio.currentTime = 0;
       this.publish({ status: 'ready' });
     } else {
+      page.hooks = undefined;
       page.interrupted = true;
       this.cancelUnfinishedLines(page);
       this.release(page);
@@ -149,8 +155,14 @@ class PageSpeechModel {
     this.next = undefined;
   }
 
-  private release(page: AudioPage) {
-    page.controller.abort();
+  private release(page: AudioPage, advancing = false) {
+    if (advancing && page.done && page.startIndex > 0 && page.loading) {
+      // Let the previous page finish caching skipped lines after automatic page advance.
+      const { controller } = page;
+      this.backfills.add(controller);
+      void page.loading.finally(() => this.backfills.delete(controller));
+      page.hooks = undefined;
+    } else page.controller.abort();
     if (page.audio) {
       page.audio.onended = page.audio.onerror = page.audio.ontimeupdate = null;
       page.audio.pause();
@@ -187,7 +199,7 @@ class PageSpeechModel {
     audio.onerror = () => this.fail(page, 'speech_failed');
     audio.onended = () => {
       if (this.current !== page) return;
-      page.lines.completed = page.script?.sentences.length ?? page.chunks;
+      page.lines.completed = page.chunks;
       page.lines.active = undefined;
       if (page.hooks?.onEnded()) this.publish({ status: 'preparing' });
       else this.stop();
@@ -213,9 +225,9 @@ class PageSpeechModel {
     }
   }
 
-  private playWhenReady(page: AudioPage) {
+  private playWhenReady(page: AudioPage, fromLine = false) {
     if (this.current !== page || this.state.status !== 'preparing') return;
-    const opening = Math.min(PAGE_SPEECH_OPENING_SENTENCES, page.script?.sentences.length ?? PAGE_SPEECH_OPENING_SENTENCES);
+    const opening = fromLine ? 1 : Math.min(PAGE_SPEECH_OPENING_SENTENCES, page.script?.sentences.length ?? PAGE_SPEECH_OPENING_SENTENCES);
     // Only the ordered chunk markers confirm that the audio reached the browser buffer.
     if (page.done || (page.media && page.chunks >= opening && page.lines.bufferedEnd > 0)) {
       void this.play(page);
@@ -224,6 +236,16 @@ class PageSpeechModel {
 
   private async load(page: AudioPage, input: PageSpeechRequest, revision?: string | null) {
     const { signal } = page.controller;
+    const { fromLine } = input;
+    const finishPlaybackBuffer = () => {
+      if (page.done) return;
+      page.media?.finish();
+      page.done = true;
+      if (this.current !== page) return;
+      this.publish(this.state);
+      page.hooks?.onReceived();
+      this.playWhenReady(page);
+    };
     const mp3 = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(PAGE_SPEECH_MEDIA_TYPE);
     try {
       const result = await fetchPageSpeech(input, revision, signal, mp3 ? async (chunk) => {
@@ -235,21 +257,32 @@ class PageSpeechModel {
         page.lines.bufferedEnd = await page.media.append(chunk);
       } : undefined, {
         onScript: (script) => {
+          if (fromLine) {
+            page.startIndex = script.lineIds?.indexOf(fromLine.id) ?? -1;
+            if (page.startIndex < 0 || script.scriptRevision !== fromLine.scriptRevision) {
+              this.fail(page, 'changed');
+              return;
+            }
+          }
           page.script = script;
-          page.lines.synthesis = script.sentences.map(() => 'pending');
+          const ready = new Set(script.audioReady);
+          page.lines.synthesis = script.sentences.map((_, i) => ready.has(script.lineIds?.[i] ?? '') ? 'received' : 'pending');
           if (this.current !== page) return;
           this.publish(this.state);
           this.publishLines();
           page.hooks?.onScript(script);
         },
         onChunk: () => {
-          page.lines.synthesis[page.chunks] = 'received';
+          page.lines.synthesis[page.startIndex + page.chunks] = 'received';
           page.chunks++;
           if (page.media) page.lines.ends.push(page.lines.bufferedEnd);
           if (this.current === page) {
             this.publishLines();
             this.updateCursor(page);
-            this.playWhenReady(page);
+            this.playWhenReady(page, !!fromLine);
+            if (fromLine && page.media && page.startIndex + page.chunks === page.script?.sentences.length) {
+              finishPlaybackBuffer();
+            }
           }
         },
         onProgress: ({ index, state }) => {
@@ -264,16 +297,11 @@ class PageSpeechModel {
         },
       });
       if (signal.aborted) return;
-      if (result.error) { this.fail(page, result.error); return; }
-      page.done = true;
-      page.media?.finish();
+      if (result.error) { if (!page.done) this.fail(page, result.error); return; }
       if (result.audio) this.attachAudio(page, URL.createObjectURL(result.audio));
-      if (this.current !== page) return;
-      this.publish(this.state);
-      page.hooks?.onReceived();
-      this.playWhenReady(page);
+      finishPlaybackBuffer();
     } catch {
-      if (!signal.aborted) this.fail(page, 'speech_failed');
+      if (!signal.aborted && !page.done) this.fail(page, 'speech_failed');
     }
   }
 
@@ -287,6 +315,8 @@ class PageSpeechModel {
   }
 
   async start(input: PageSpeechRequest, fileRevision?: string | null, hooks?: PlaybackHooks) {
+    // A line click always starts a fresh queue, even on the same page or the same line.
+    if (input.fromLine) this.reset();
     const key = pageKey(input, fileRevision);
     if (this.current?.key === key && !this.current.error && !this.current.interrupted && this.state.status !== 'ready') {
       if (this.state.status === 'preparing' || this.state.status === 'playing') return;
@@ -296,7 +326,7 @@ class PageSpeechModel {
       await this.play(this.current);
       return;
     }
-    if (this.current) this.release(this.current);
+    if (this.current) this.release(this.current, !!this.current.audio?.ended && this.current.key !== key);
     const prepared = this.next?.key === key ? this.next : undefined;
     if (prepared) this.next = undefined;
     else this.cancelPrefetch();

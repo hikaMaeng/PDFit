@@ -89,7 +89,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       else res.status(status).json({ code });
     };
     const input = parsePageSpeechRequest(req.body);
-    if (!input) { fail(400, 'invalid'); return; }
+    if (!input || (scriptOnly && input.fromLine)) { fail(400, 'invalid'); return; }
     const { folder, filename, pageIndex, revision } = input;
     const client = new AbortController();
     const disconnect = () => client.abort();
@@ -115,9 +115,6 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
         stream.write({ type: 'done' });
         return;
       }
-      if (input.details) stream.write({ type: 'script', script });
-      if (!script.sentences.length) { fail(422, 'no_text'); return; }
-
       failure = 'speech_failed';
       const output = stream;
       const ids = script.lineIds;
@@ -130,6 +127,17 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
           if (current?.lineIds?.includes(ids[index])) await audioCache.write(ids[index], profile, data);
         })),
       } : undefined;
+      const startIndex = input.fromLine ? ids?.indexOf(input.fromLine.id) ?? -1 : 0;
+      const opening = input.fromLine && startIndex >= 0 ? await cache?.read(startIndex) : undefined;
+      if (input.fromLine && !opening) {
+        // A voice change or cache eviction can invalidate a green button between display and click.
+        output.write({ type: 'script', script: await withAudioStatus(script, speech) });
+        fail(409, 'changed');
+        return;
+      }
+      if (input.details) output.write({ type: 'script', script });
+      if (!script.sentences.length) { fail(422, 'no_text'); return; }
+      const ready = new Set(script.audioReady);
       await streamPageSpeech(script.sentences, speech, options.request ?? fetch, client.signal, async (chunk, signal) => {
         for (let offset = 0; offset < chunk.length; offset += 32_768) {
           signal.throwIfAborted();
@@ -138,7 +146,8 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
           }
         }
       }, input.details ? () => { output.write({ type: 'chunk' }); } : undefined,
-      input.progress ? (event) => { output.write(event); } : undefined, cache);
+      input.progress ? (event) => { output.write(event); } : undefined, cache,
+      opening && ids ? { index: startIndex, audio: opening, cached: (index) => ready.has(ids[index]) } : undefined);
       output.write({ type: 'done' });
     } catch (error) {
       if (client.signal.aborted) return;

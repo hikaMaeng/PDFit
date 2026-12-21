@@ -448,8 +448,17 @@ Add `progress: true` to receive `{ type: "progress", index, state }`, where
 or `failed`. The server marks a line as received after finding a cache hit or
 writing complete audio to disk, so these events can arrive out of script order. The ordered
 `chunk` markers delimit audio in the viewer's MediaSource buffer.
+
+With `details: true`, send `fromLine: { id, scriptRevision }` to start at a cached line.
+The server checks the saved script and the current voice's audio file. A stale
+selection returns `changed`. The script and progress indices still cover the whole
+page. The first audio belongs to the selected line. Only that line and the lines
+after it produce audio and chunk markers. Earlier gaps receive cache updates at
+background priority after the remaining lines finish. Each new selection cancels
+the viewer's previous stream and lookahead. Chrome starts after one complete line.
+
 The [viewer](../src/front/model/pageSpeech.ts) starts playback when the first
-three sentences are buffered, or sooner if a shorter page is complete.
+three sentences are buffered for **Read aloud**, or sooner if a shorter page is complete.
 Browsers without MP3 MediaSource support wait for `done`. The viewer can
 start loading the next page's audio while the current page plays.
 The saved OCR limit is 12,000 UTF-16 code units. The selected text limit is

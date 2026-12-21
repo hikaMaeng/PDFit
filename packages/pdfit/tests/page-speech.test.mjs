@@ -323,6 +323,26 @@ test('line audio survives restart and insertion; editing, clearing and OCR delet
   assert.deepEqual(cleared.sentences, during.sentences);
   assert.deepEqual(cleared.audioReady, [during.lineIds[0]]);
   assert.equal(await audio.read(keep, profile), null);
+  const jump = (id, scriptRevision = cleared.scriptRevision) =>
+    request('/speech', { details: true, progress: true, fromLine: { id, scriptRevision } });
+  assert.equal((await jump('bad')).status, 400);
+  assert.match(await (await jump(keep)).text(), /"code":"changed"/, 'uncached line');
+  assert.match(await (await jump(cleared.lineIds[0], randomUUID())).text(), /"code":"changed"/);
+  assert.equal(calls.length, 5);
+  const [selected] = cleared.lineIds;
+  const reordered = await edit(cleared, { lines: [
+    { text: 'Earlier.' }, { id: selected, text: 'Changed.' }, { text: 'Next.' }, { text: 'Last.' },
+  ] });
+  const jumped = [];
+  for await (const data of readServerSentData((await jump(selected, reordered.scriptRevision)).body)) jumped.push(JSON.parse(data));
+  assert.deepEqual(jumped[0].script.sentences, reordered.sentences);
+  assert.deepEqual(calls.slice(5), ['Next.', 'Last.', 'Earlier.']);
+  assert.deepEqual(jumped.filter(e => e.state === 'requested').map(e => e.index), [2, 3, 0]);
+  assert.deepEqual(jumped.filter(e => e.type === 'audio').map(e => Buffer.from(e.data, 'base64')),
+    await Promise.all(reordered.lineIds.slice(1).map(id => audio.read(id, profile))));
+  assert.equal(jumped.filter(e => e.type === 'chunk').length, 3);
+  assert.equal(jumped.at(-1).type, 'done');
+  assert.deepEqual((await status()).audioReady, reordered.lineIds);
   assert.equal((await request('/speech/script', { scriptRevision: during.scriptRevision, clearAudioId: keep }, 'PUT')).status, 409);
   assert.equal((await request('/ocr/page', undefined, 'DELETE')).status, 204);
   assert.equal(await ocr.getCachedPage(input.folder, input.filename, 0), null);
@@ -439,6 +459,37 @@ test('concurrent pages share voice slots and time each synthesis request separat
   assert.deepEqual(deadlines, Array(words.length).fill(300_000));
 });
 
+test('a replacement stream drops both queued and active synthesis without resetting unrelated requests', { timeout: 5000 }, async () => {
+  const queue = new AiModelQueue(2);
+  const other = Promise.withResolvers();
+  const busy = queue.run({}, () => other.promise);
+  const endpoint = { requestQueue: queue, baseUrl: 'http://fixture/v1', model: 'voice', voice: 'sample' };
+  const previous = new AbortController();
+  const started = [];
+  const request = async (_url, { body, signal }) => {
+    started.push(JSON.parse(body).input);
+    if (started.length === 1) return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    return new Response(Buffer.from('new'), { headers: { 'content-type': 'audio/mpeg' } });
+  };
+  const old = assert.rejects(streamPageSpeech(['old', 'queued', 'later'], endpoint, request, previous.signal, () => {}),
+    { name: 'AbortError' });
+  assert.equal(queue.waiting, 1);
+  previous.abort();
+  assert.equal(queue.waiting, 0);
+  const output = [];
+  const cache = { read: async () => null, write: async () => {} };
+  await streamPageSpeech(['A', 'B', 'C'], endpoint, request, new AbortController().signal, data => output.push(data.toString()),
+    undefined, undefined, cache, { index: 1, audio: Buffer.from('B'), cached: i => i < 2 });
+  await old;
+  assert.deepEqual(started, ['old', 'C']);
+  assert.deepEqual(output, ['B', 'new']);
+  assert.equal(queue.idle, false);
+  other.resolve();
+  await busy;
+});
+
 test('automatic and manual script preparation exclude each other and unlock after stop or failure', async t => {
   const calls = [];
   t.after(pageOcrModel.close);
@@ -485,7 +536,7 @@ test('automatic and manual script preparation exclude each other and unlock afte
   assert.equal(pageSpeechModel.state.status, 'idle');
 });
 
-test('the browser model starts after buffering the opening three sentences', { timeout: 5000 }, async (t) => {
+function mockPlayback(t) {
   let source;
   let audio;
   const appends = [];
@@ -530,6 +581,12 @@ test('the browser model starts after buffering the opening three sentences', { t
     } }), { headers: { 'content-type': 'text/event-stream' } });
   });
   const send = (event) => body.enqueue(encode.encode(`data: ${JSON.stringify(event)}\n\n`));
+  return { appends, send, get audio() { return audio; }, get body() { return body; }, get signal() { return signal; } };
+}
+
+test('the browser model starts after buffering the opening three sentences', { timeout: 5000 }, async (t) => {
+  const mock = mockPlayback(t);
+  const { send, appends } = mock;
   const turn = () => new Promise(setImmediate);
   const loading = pageSpeechModel.start(input);
   assert.equal(pageSpeechModel.getAwaitingScript(), true);
@@ -570,6 +627,7 @@ test('the browser model starts after buffering the opening three sentences', { t
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'playing');
   assert.deepEqual(pageSpeechModel.getLine(script.scriptRevision, 3), { synthesis: 'requested', playback: undefined });
   assert.equal(pageSpeechModel.receivingAudio, true);
+  const { audio, body } = mock;
   audio.currentTime = 0.9;
   audio.ontimeupdate();
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'played');
@@ -588,4 +646,68 @@ test('the browser model starts after buffering the opening three sentences', { t
   pageSpeechModel.stop();
   assert.equal(pageSpeechModel.state.status, 'ready');
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, undefined);
+});
+
+test('green line clicks rebuild the queue, start with one line and keep absolute playback positions', async t => {
+  const mock = mockPlayback(t);
+  const turn = () => new Promise(setImmediate);
+  const lineIds = Array.from({ length: 5 }, () => randomUUID());
+  const scriptRevision = randomUUID();
+  const script = { scriptRevision, lineIds, sentences: ['A', 'B', 'C', 'D', 'E'], cached: true, audioReady: lineIds.slice(1, 3) };
+  const jump = index => pageSpeechModel.start({ ...input, fromLine: { id: lineIds[index], scriptRevision } });
+  const playback = index => pageSpeechModel.getLine(scriptRevision, index).playback;
+  const sendLine = () => { mock.send({ type: 'audio', data: 'QUJD' }); mock.send({ type: 'chunk' }); };
+  const old = pageSpeechModel.start(input);
+  const oldSignal = mock.signal;
+  mock.send({ type: 'script', script });
+  sendLine(); sendLine(); sendLine();
+  await turn();
+  const oldAudio = mock.audio;
+  assert.equal(playback(0), 'playing');
+  pageSpeechModel.prefetch({ ...input, pageIndex: 1 });
+  const nextSignal = mock.signal;
+  const first = jump(1);
+  const firstSignal = mock.signal;
+  assert.ok(oldSignal.aborted && nextSignal.aborted && oldAudio.paused);
+  assert.equal(oldAudio.onended, null);
+  mock.send({ type: 'script', script });
+  sendLine();
+  await turn();
+  assert.equal(playback(1), 'playing');
+  const second = jump(2);
+  const secondSignal = mock.signal;
+  const last = jump(2);
+  assert.ok(firstSignal.aborted && secondSignal.aborted);
+  mock.send({ type: 'script', script });
+  sendLine();
+  await turn();
+  assert.equal(playback(0), undefined);
+  assert.equal(playback(1), undefined);
+  assert.equal(playback(2), 'playing');
+  assert.equal(pageSpeechModel.getLine(scriptRevision, 3).synthesis, 'pending');
+  const end = mock.appends.length * 0.4;
+  mock.audio.currentTime = end;
+  mock.audio.ontimeupdate();
+  assert.equal(playback(3), undefined);
+  assert.equal(mock.audio.paused, false);
+  sendLine();
+  await turn();
+  assert.equal(playback(3), 'playing');
+  pageSpeechModel.pause();
+  assert.equal(playback(3), 'paused');
+  const pausedSignal = mock.signal;
+  const restart = jump(1);
+  assert.ok(pausedSignal.aborted);
+  mock.send({ type: 'script', script });
+  sendLine(); sendLine(); sendLine(); sendLine();
+  await turn();
+  assert.equal(playback(1), 'playing');
+  assert.equal(pageSpeechModel.receivingAudio, false, 'the earlier cache fill must not delay the end of playback');
+  mock.send({ type: 'progress', index: 0, state: 'received' });
+  mock.send({ type: 'done' });
+  mock.body.close();
+  await Promise.all([old, first, second, last, restart]);
+  assert.equal(playback(0), undefined);
+  assert.equal(playback(1), 'playing');
+  assert.equal(pageSpeechModel.getLine(scriptRevision, 0).synthesis, 'received');
 });

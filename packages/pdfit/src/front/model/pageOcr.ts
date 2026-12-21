@@ -208,16 +208,20 @@ class PageOcrModel {
     return pageSpeechScriptModel.generate();
   };
 
-  readAloud = (navigate?: (page: number) => void) => {
+  readAloud = (navigate?: (page: number) => void, lineId?: string) => {
     const { target, state } = this;
     if (!target || this.changedRevision !== undefined || pageSpeechScriptModel.getReadLocked() || state.status !== 'ready' || state.deletePrompt || state.deleting ||
       !state.result.revision || !state.result.text.trim()) return;
     const { folder, filename, page, revision } = target;
+    const scriptRevision = pageSpeechScriptModel.value?.scriptRevision;
+    if (lineId && (!scriptRevision || !pageSpeechScriptModel.audioReady(lineId))) return;
+    const fromLine = lineId && scriptRevision ? { id: lineId, scriptRevision } : undefined;
+    if (fromLine) this.cancelSpeechLookahead();
     pageSpeechScriptModel.clearError();
     this.navigateSpeech = navigate ?? this.navigateSpeech;
     const run = this.speechRun ?? { target, page, received: false };
     this.speechRun = run;
-    const input = { folder, filename, pageIndex: page - 1, revision: state.result.revision };
+    const input = { folder, filename, pageIndex: page - 1, revision: state.result.revision, fromLine };
     void pageSpeechModel.start(input, revision, {
       onScript: (script) => {
         pageSpeechScriptModel.receive(input, revision, script);
