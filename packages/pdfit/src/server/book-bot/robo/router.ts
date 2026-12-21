@@ -1,4 +1,5 @@
 import type { Router } from 'express';
+import { openEventStream } from '../../services/eventStream.js';
 import { parseBookBotBook } from '../../../common/protocol/book-bot/index.js';
 import { isRoboId, parseRoboInput, ROBO_BATCH, ROBO_MESSAGES, type RoboHistory, type RoboMessage } from '../../../common/protocol/book-bot/robo.js';
 import type { BookBotOptions } from '../router.js';
@@ -29,11 +30,14 @@ export function registerRobo(router: Router, options: BookBotOptions) {
       pending = generateRoboIdea(options, book, input).finally(() => running.delete(key));
       running.set(key, pending);
     }
+    const stream = req.accepts(['json', 'text/event-stream']) === 'text/event-stream'
+      ? openEventStream<RoboMessage>(res, 'text/event-stream') : null;
     try {
       const message = await pending;
-      if (!res.destroyed) res.json(message satisfies RoboMessage);
+      if (stream) stream.write(message);
+      else if (!res.destroyed) res.json(message satisfies RoboMessage);
     } catch {
-      if (!res.destroyed) res.status(503).end();
-    }
+      if (!stream && !res.destroyed) res.status(503).end();
+    } finally { stream?.close(); }
   });
 }

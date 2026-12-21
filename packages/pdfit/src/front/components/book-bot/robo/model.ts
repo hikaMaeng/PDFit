@@ -1,4 +1,5 @@
 import { Emitter } from '../../../model/page-translation/Emitter.js';
+import { readServerSentData } from '../../../../common/protocol/server-sent-data.js';
 import {
   ROBO_MESSAGES, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
 } from '../../../../common/protocol/book-bot/robo.js';
@@ -114,9 +115,12 @@ export class RoboModel extends Emitter {
       }
       // Snapshot only at dispatch. Turning a page never cancels an in-flight request.
       const response = await this.request(this.url, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.input),
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(this.input),
       });
-      const message = response.ok && parseRoboMessage(await response.json());
+      let message: RoboMessage | null = null;
+      if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
+        for await (const data of readServerSentData(response.body)) message = parseRoboMessage(JSON.parse(data));
+      } else if (response.ok) message = parseRoboMessage(await response.json());
       if (!message) throw new Error('No idea available');
       this.messages.push(message);
       if (!this.current) this.show(0);

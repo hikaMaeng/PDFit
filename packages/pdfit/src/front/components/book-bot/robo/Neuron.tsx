@@ -34,7 +34,7 @@ export const Neuron = memo(function Neuron({ small = false, speaking }: { small?
       {!small && <>
         {[-1, 1].map(side => <g key={side} transform={side < 0 ? 'translate(130 0) scale(-1 1)' : undefined}>
           <g data-joint={side < 0 ? 'leftFoot' : 'rightFoot'}>
-            <path d="M77 117 L83 143" stroke={paint('rim')} strokeWidth="12" strokeLinecap="round"/>
+            <path d="M77 117 L83 143" stroke="#465581" strokeWidth="12" strokeLinecap="round"/>
             <path d="M76 146 Q76 135 85 135 Q98 135 98 147 Q98 153 79 151 Q75 151 76 146Z" fill={paint('ink')}/>
           </g>
           <g data-joint={side < 0 ? 'left' : 'right'}>
@@ -53,9 +53,11 @@ export const Neuron = memo(function Neuron({ small = false, speaking }: { small?
       <g data-joint="tilt">
         <g data-joint="head">
           <g data-joint="antenna">
-            <path d="M51 39 Q51 27 35 20 M65 37 V13 M79 37 Q79 26 94 20" fill="none" stroke="#12141e" strokeWidth="6" />
+            <path d="M51 39 Q51 27 35 20 M65 37 V17 M79 37 Q79 26 94 20" fill="none" stroke="#617494" strokeWidth="6" />
+            <path d="M51 39 Q51 27 35 20 M65 37 V17 M79 37 Q79 26 94 20" fill="none" stroke="#12141e" strokeWidth="4" />
             {[[33,18],[65,10],[96,18]].map(([x,y]) => <g key={x}>
-              <circle cx={x} cy={y} r="7.9" stroke={paint('onyx')} strokeWidth="5.5" fill="none"/>
+              <circle cx={x} cy={y} r="7.9" stroke="#8294ad" strokeWidth="6.5" fill="none"/>
+              <circle cx={x} cy={y} r="7.9" stroke={paint('onyx')} strokeWidth="5" fill="none"/>
               <path d={`M${x - 7} ${y - 4} q2 -4 7 -4`} fill="none" stroke="white" opacity=".55" strokeLinecap="round"/>
             </g>)}
           </g>

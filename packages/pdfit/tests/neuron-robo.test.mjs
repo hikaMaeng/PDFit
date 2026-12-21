@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { RoboModel } from '../dist/front/components/book-bot/robo/model.js';
-import { generateRoboIdea, oneIdea } from '../dist/server/book-bot/robo/idea.js';
+import { generateRoboIdea } from '../dist/server/book-bot/robo/idea.js';
+import { chooseIdea, companionPrompt, oneIdea } from '../dist/server/book-bot/robo/voice.js';
 import { parseRoboHistory, parseRoboInput } from '../dist/common/protocol/book-bot/robo.js';
 
 const message = (n) => ({ id: String(n), text: 'Idea ' + n, page: n });
@@ -130,4 +131,32 @@ test('contracts reject malformed items and tool text, preserving decimal points 
   assert.throws(() => oneIdea('<tool_call>oops', 'en'));
   assert.equal(parseRoboInput({ page: 0, language: 'ko' }), null);
   assert.equal(parseRoboHistory({ more: false, messages: [message(2), message(1)] }), null);
+});
+
+test('a grounded fresh observation wins over a missing clue, a near-repeat or another quiz', () => {
+  const evidence = { book: '숲', current: '나무는 겨울에 잎을 떨구고 싹을 준비해.', excerpts: [], chapters: [],
+    sparse: false, previous: ['잎이 떨어진 뒤엔 어떤 모습일까?'] };
+  const notice = { clue: '싹을 준비', line: '겨울 나뭇가지를 확대하면 봄이 벌써 짐을 싸 둔 셈이네.' };
+  const play = { clue: '잎을', line: '잎이 떨어진 뒤엔 어떤 모습일까, 궁금하지?' };
+  const attempt = { clue: '다람쥐', line: '다람쥐도 여기서 잠을 자겠네.' };
+  assert.match(companionPrompt('ko', evidence.previous), /No questions/);
+  assert.equal(chooseIdea(JSON.stringify({ notice, play, try: attempt }), 'ko', evidence, 1), notice.line);
+  assert.throws(() => chooseIdea(JSON.stringify({ play, try: attempt }), 'ko', evidence, 2));
+  const quiz = { clue: '겨울', line: '겨울에 나뭇가지가 어떤 색일까?' };
+  assert.equal(chooseIdea(JSON.stringify({ notice, try: quiz }), 'ko', evidence, 2), notice.line);
+});
+
+test('a long generation can send keepalives before the saved bubble arrives', async () => {
+  let calls = 0;
+  const model = new RoboModel('/robo?folder=test', async (_url, init) => {
+    if (!init.body) return Response.json({ messages: [], more: false });
+    if (++calls > 1) return new Promise(() => {});
+    return new Response(': keep-alive\n\ndata: ' + JSON.stringify(message(6)) + '\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  model.follow(6, 'ko');
+  model.setVisible(true);
+  await flush();
+  assert.equal(model.current.id, '6');
+  assert.equal(calls, 2);
+  model.setVisible(false);
 });

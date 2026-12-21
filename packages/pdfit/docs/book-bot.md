@@ -14,6 +14,12 @@ Each bubble shows the PDF page where the request began. Automatic changes follow
 
 The [companion route](../src/server/book-bot/robo/router.ts) shares Bot's workspace and model queue at background priority. Its history lives in `book_robo_messages`, separate from chats. The [reader model](../src/front/components/book-bot/robo/model.ts) owns the display queue for the open book.
 
+### How Robo chooses a line
+
+Robo asks the model for three ways to respond to a passage. One points out a consequence, one uses a playful comparison and one changes a detail to see what happens. Each candidate names a short passage as its clue. On pages with little text, Robo can draw on nearby passages and a rotating sample from the book. A title can prompt a tentative question when no passage is available.
+
+The [selector](../src/server/book-bot/robo/voice.ts) checks whether a candidate's clue appears in the supplied text. It screens for copied lines and overlap with the last eight ideas. A recent question lowers the score of another question. A clue match alone cannot establish whether the inference is true. If a model returns plain text, the selector can still check for repetition but has no separate clue to verify.
+
 ## Dismissing errors
 
 Select × at the right edge of a message to dismiss it. The Bot panel stays open and keeps your draft and attachments. If the conversation failed to load, **Retry** stays available.
