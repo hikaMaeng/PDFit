@@ -61,6 +61,7 @@ type ModelOptions = AiModelQueueOptions & {
   requestQueue?: AiModelQueue;
   request?: typeof fetch;
   onHttpStatus?: (status: number, backend?: string) => void;
+  onTotalTokens?: (tokens: number) => void;
   onDelta?: (text: string) => void;
   onReasoning?: () => void;
   onReasoningDelta?: (text: string) => void;
@@ -69,6 +70,7 @@ type ModelOptions = AiModelQueueOptions & {
 
 type Reasoning = { reasoning_content?: unknown; reasoning?: unknown };
 type Completion = {
+  usage?: { total_tokens?: unknown };
   error?: unknown;
   choices?: Array<{
     index?: number;
@@ -104,10 +106,14 @@ function queueCompletion<T>(endpoint: string, options: ModelOptions,
 }
 
 async function readAiCompletion(endpoint: string, payload: object, {
-  headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onDelta, onHttpStatus, onReasoning, onReasoningDelta, onToolCallDelta,
+  headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onTotalTokens, onDelta, onHttpStatus, onReasoning, onReasoningDelta, onToolCallDelta,
 }: ModelOptions & { signal: AbortSignal }, allowToolCalls: boolean): Promise<AiChatCompletion> {
   let content = '';
   let sawReasoning = false;
+  const readUsage = (frame: Completion) => {
+    const total = frame.usage?.total_tokens;
+    if (typeof total === 'number' && Number.isSafeInteger(total) && total > 0) onTotalTokens?.(total);
+  };
   let finishReason: string | null = null;
   const calls = new Map<number, AiChatToolCall>();
   const invalidToolCall = () => new Error('AI model returned an invalid tool call');
@@ -168,6 +174,7 @@ async function readAiCompletion(endpoint: string, payload: object, {
         if (!data.trim()) continue;
         const frame = JSON.parse(data) as Completion | null;
         if (!frame || frame.error) throw modelStreamFailure(frame?.error, httpStatus, backend);
+        readUsage(frame);
         const choice = frame.choices?.find((item) => (item.index ?? 0) === 0);
         keepReasoning(choice?.delta);
         keep(choice?.delta?.content);
@@ -183,7 +190,8 @@ async function readAiCompletion(endpoint: string, payload: object, {
       // Some compatible endpoints answer a streaming request with a complete JSON body.
       const frame = await response.json() as Completion | null;
       const choice = frame?.choices?.[0];
-      if (frame?.error || !choice?.message) throw new Error('AI model returned no message');
+      if (!frame || frame.error || !choice?.message) throw new Error('AI model returned no message');
+      readUsage(frame);
       keepReasoning(choice.message);
       keep(choice.message.content);
       keepToolCalls(choice.message.tool_calls, false);

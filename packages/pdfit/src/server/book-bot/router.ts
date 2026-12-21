@@ -1,11 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { Router } from 'express';
 import {
-  BOOK_BOT_EDITS, BOOK_BOT_ID, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION, BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, parseBookBotBook, parseBookBotQuestion,
+  BOOK_BOT_EDITS, BOOK_BOT_ID, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION, BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, lastBookBotUsage, parseBookBotBook, parseBookBotQuestion,
   type BookBotBook, type BookBotProgress, type BookBotSession, type BookBotStreamEvent, type BookBotTurn, type BookBotSessionPayload, type BookBotSessionsPayload,
 } from '../../common/protocol/book-bot/index.js';
 import { IdeaSourceError } from './ideas.js';
-import { answerBookQuestion } from './answer.js';
+import { answerBookQuestion, initialBookBotUsage } from './answer.js';
 import { createBotScanQueue, sessionKey } from './scanQueue.js';
 import { openEventStream } from '../services/eventStream.js';
 import { AiModelRequestError } from '../services/aiModelRequest.js';
@@ -41,9 +41,9 @@ export interface BookBotOptions {
   onSessionChanged?: (book: BookBotBook) => void;
 }
 
-function publicTurn({ id, question, answer, pageMap, imageNames, preparedEdit, editApplied, autoApply, tools, parts, scanNotice }: BookBotStoredTurn): BookBotTurn {
+function publicTurn({ id, usage, question, answer, pageMap, imageNames, preparedEdit, editApplied, autoApply, tools, parts, scanNotice }: BookBotStoredTurn): BookBotTurn {
   const pending = autoApply && !editApplied;
-  return { id, question, answer: pending || hasBookBotControlText(answer) ? '' : answer, pageMap, imageNames, scanNotice,
+  return { id, usage, question, answer: pending || hasBookBotControlText(answer) ? '' : answer, pageMap, imageNames, scanNotice,
     tools: editApplied ? tools?.map(t => t.status === 'prepared' ? { ...t, status: 'done' } : t) : tools,
     parts: pending ? parts?.filter(p => p.kind === 'tool') : editApplied ? parts?.map(p =>
       p.kind === 'tool' && p.status === 'prepared' ? { ...p, status: 'done' } : p) : parts,
@@ -106,6 +106,18 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       stream.write({ type: 'changed' });
     } catch (error) { next(error); }
   });
+  async function sessionPayload(book: BookBotBook, session: BookBotStoredSession | null): Promise<BookBotSessionPayload> {
+    const context = await store.source(book);
+    let usage = session ? lastBookBotUsage(session.turns) : undefined;
+    // A replay without book data needs neither the model settings nor tokenization.
+    if (context && !usage) {
+      try {
+        const model = await options.resolveModel();
+        if (model) usage = await initialBookBotUsage(session, model);
+      } catch { /* Saved replies remain readable when an estimate is unavailable. */ }
+    }
+    return { session: session && publicSession(session), context: context ?? undefined, usage };
+  }
   router.get(BOOK_BOT_SESSIONS, async (req, res, next) => {
     const book = parseBookBotBook(req.query);
     if (!book || book.driveFileId) { res.status(400).end(); return; }
@@ -119,8 +131,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       if (typeof id !== 'string' || (id !== 'latest' && !BOOK_BOT_ID.test(id))) { res.status(400).end(); return; }
       const session = await store.get(book, id === 'latest' ? undefined : id);
       if (!session && id !== 'latest') { res.status(404).end(); return; }
-      const context = await store.source(book);
-      res.json({ session: session && publicSession(session), context: context ?? undefined } satisfies BookBotSessionPayload);
+      res.json(await sessionPayload(book, session));
     } catch (error) { next(error); }
   });
   router.post(BOOK_BOT_SESSIONS, async (req, res, next) => {
@@ -131,8 +142,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       const session = await store.create(book, id);
       if (!session) { res.status(404).end(); return; }
       changed(book, session.id);
-      const context = await store.source(book);
-      res.status(201).json({ session: publicSession(session), context: context ?? undefined } satisfies BookBotSessionPayload);
+      res.status(201).json(await sessionPayload(book, session));
     } catch (error) { next(error); }
   });
   router.post(BOOK_BOT_EDITS, async (req, res, next) => {
@@ -285,7 +295,7 @@ export function createBookBotRouter(options: BookBotOptions): Router {
       if (!result) return;
       reportProgress?.({ phase: 'saving' });
       // A closed browser connection may be retried by turn ID. Finish saving upstream success.
-      const turn: BookBotStoredTurn = { id: turnId, question, answer: result.answer, imageNames: images?.length ? images.map(({ name }) => name) : undefined,
+      const turn: BookBotStoredTurn = { id: turnId, question, usage: result.usage, answer: result.answer, imageNames: images?.length ? images.map(({ name }) => name) : undefined,
         imageFingerprint, ideaPage, preparedEdit: libraryTools?.preparedEdit, autoApply: libraryTools?.preparedEdit ? true : undefined,
         tools: tools.length ? tools : undefined, parts: result.parts };
       if (isViewerCommand(turn)) turn.autoApply = undefined;

@@ -45,7 +45,7 @@ export function createBotScanQueue(options: BookBotOptions, busy: Set<string>, c
             searchBook: options.searchBook, turns: session.turns.filter(t => t.id !== job.id), historySummary: session.historySummary,
             onToolActivity: event => { if (event.status !== 'running') activity.push(event); },
             request: options.request ?? fetch });
-          reply = { answer: result.answer, parts: result.parts, tools: activity };
+          reply = { answer: result.answer, usage: result.usage, parts: result.parts, tools: activity };
         }
       }
     } catch { console.warn('[book-bot] scan follow-up unavailable:', job.id); }

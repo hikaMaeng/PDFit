@@ -22,8 +22,24 @@ export const BOOK_BOT_PROGRESS_VERSION = '5';
 export const BOOK_BOT_MIN_CONTEXT_TOKENS = 16_384;
 export const BOOK_BOT_MAX_CONTEXT_TOKENS = 2_097_152;
 
+export type BookBotUsage = {
+  used: number;
+  limit: number;
+  source: 'model' | 'estimate' | 'history' | 'empty';
+};
+
+function parseUsage(value: unknown): BookBotUsage | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { used, limit, source } = value as Record<string, unknown>;
+  if (typeof used !== 'number' || !Number.isSafeInteger(used) || used < 0 || !isBookBotContextTokens(limit)) return;
+  if (source === 'model' || source === 'estimate' || source === 'history' || (source === 'empty' && used === 0)) {
+    return { used, limit, source };
+  }
+}
+
 export type BookBotProgress =
-  | { phase: 'preparing' | 'queued' | 'analyzing' | 'loadingPages' | 'generating' | 'thinking' | 'saving' }
+  | { phase: 'preparing' | 'queued' | 'analyzing' | 'loadingPages' | 'thinking' | 'saving' }
+  | { phase: 'generating'; usage?: BookBotUsage }
   | { phase: 'clips' | 'history' | 'evidence'; completed: number; total: number };
 
 export type BookBotBook = CommentBook;
@@ -35,6 +51,7 @@ export interface BookBotSessionSummary {
 }
 
 export interface BookBotTurn {
+  usage?: BookBotUsage;
   scanNotice?: { page: number; ok: boolean };
   id: string;
   question: string;
@@ -46,6 +63,12 @@ export interface BookBotTurn {
   parts?: BookBotTranscriptPart[];
 }
 
+export function lastBookBotUsage(turns: BookBotTurn[]): BookBotUsage | undefined {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (turns[i].usage) return turns[i].usage;
+  }
+}
+
 export interface BookBotSession extends BookBotSessionSummary {
   turns: BookBotTurn[];
 }
@@ -55,6 +78,7 @@ export interface BookBotSessionsPayload {
 }
 
 export interface BookBotSessionPayload {
+  usage?: BookBotUsage;
   session: BookBotSession | null;
   context?: BookBotContext;
 }
@@ -156,13 +180,14 @@ function parseSummary(value: unknown): BookBotSessionSummary | null {
 function parseTurn(value: unknown): BookBotTurn | null {
   if (!value || typeof value !== 'object') return null;
   const { id, question, answer, pageMap, edit, imageNames, tools, parts, scanNotice } = value as Record<string, unknown>;
+  const usage = parseUsage('usage' in value ? value.usage : undefined);
   const mapping = parseBookIndexPageMap(pageMap);
   const card = edit && typeof edit === 'object' && 'change' in edit ? parseBookBotEdit(edit.change) : null;
   const activity = Array.isArray(tools) && tools.length <= BOOK_BOT_TOOL_LIMIT
     ? tools.map(parseBookBotToolActivity).filter((row): row is BookBotToolActivity => !!row && row.status !== 'running') : [];
   const transcript = Array.isArray(parts) ? parts.map(parseBookBotTranscriptPart) : [];
   return typeof id === 'string' && BOOK_BOT_ID.test(id) && typeof question === 'string' && typeof answer === 'string'
-    ? { id, question, answer, ...(mapping && { pageMap: mapping }),
+    ? { id, question, answer, ...(usage && { usage }), ...(mapping && { pageMap: mapping }),
       ...(scanNotice && typeof scanNotice === 'object' && 'page' in scanNotice && typeof scanNotice.page === 'number' &&
         'ok' in scanNotice && typeof scanNotice.ok === 'boolean' ? { scanNotice: { page: scanNotice.page, ok: scanNotice.ok } } : {}),
       ...(card && typeof edit === 'object' && edit !== null && { edit: { change: card, applied: 'applied' in edit && edit.applied === true,
@@ -191,7 +216,9 @@ export function parseBookBotSession(value: unknown): BookBotSessionPayload | nul
     context = { title: entry.title, outline };
   }
   const entry = value.session;
-  if (entry === null) return { session: null, ...(context && { context }) };
+  const usage = parseUsage('usage' in value ? value.usage : undefined);
+  const metadata = { ...(usage && { usage }), ...(context && { context }) };
+  if (entry === null) return { session: null, ...metadata };
   const summary = parseSummary(entry);
   if (!summary || !entry || typeof entry !== 'object' || !('turns' in entry) || !Array.isArray(entry.turns)) return null;
   const turns: BookBotTurn[] = [];
@@ -200,7 +227,7 @@ export function parseBookBotSession(value: unknown): BookBotSessionPayload | nul
     if (!turn) return null;
     turns.push(turn);
   }
-  return { session: { ...summary, turns }, ...(context && { context }) };
+  return { session: { ...summary, turns }, ...metadata };
 }
 
 export function parseBookBotStreamEvent(value: unknown): BookBotStreamEvent | null {
@@ -218,6 +245,10 @@ export function parseBookBotStreamEvent(value: unknown): BookBotStreamEvent | nu
   }
   if (value.type === 'progress' && 'phase' in value) {
     const { phase } = value;
+    if (phase === 'generating' && 'usage' in value) {
+      const usage = parseUsage(value.usage);
+      if (usage) return { type: 'progress', phase, usage };
+    }
     if (phase === 'preparing' || phase === 'queued' || phase === 'analyzing' || phase === 'loadingPages' ||
       phase === 'generating' || phase === 'thinking' || phase === 'saving') {
       return { type: 'progress', phase };

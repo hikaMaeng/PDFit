@@ -57,7 +57,7 @@ type AgentOptions = SearchServices & {
   store: BookBotStore;
   libraryTools?: BookBotLibraryTools;
   mcpTools?: BookBotMcpTools;
-  complete: (messages: BotPromptMessage[], canUseTools: boolean, onDelta?: (text: string) => void) => Promise<AiChatCompletion>;
+  complete: (messages: BotPromptMessage[], canUseTools: boolean, onDelta: ((text: string) => void) | undefined, pageImageTokens: number) => Promise<AiChatCompletion>;
   recoverFinal: (messages: BotPromptMessage[], pageImageTokens: number, onDelta?: (text: string) => void) => Promise<AiChatCompletion>;
   fits: (messages: BotPromptMessage[], pageImageTokens?: number) => boolean;
   countMaterial: (entry: object) => number;
@@ -117,7 +117,7 @@ export async function runBookAgent({ messages, book, store, searchBook, searchLi
     const canUseTools = remaining > 0 && !libraryTools?.preparedEdit && !scanQueued;
     libraryTools?.nextRound?.();
     const collect = onDelta && ((fragment: string) => deltas.push(fragment));
-    let reply = await complete(messages, canUseTools, collect);
+    let reply = await complete(messages, canUseTools, collect, pageImageTokens);
     if (!canUseTools && (reply.toolCalls.length || hasBookBotControlText(reply.content))) {
       deltas.length = 0;
       reply = await recoverFinal(messages, pageImageTokens, collect);

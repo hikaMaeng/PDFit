@@ -23,6 +23,7 @@ import type { BookBotSessionModel } from './sessionModel.js';
 import { BOT } from './resource.js';
 import { bookBotWebCitationUrls, pdfPageFromCitation, remarkPdfPageCitations } from './pageCitations.js';
 import { BookBotAttachments, imagesFromPaste } from './BookBotAttachments.js';
+import { BookBotContextMeter } from './BookBotContextMeter.js';
 import { BookBotEditCard } from './BookBotEditCard.js';
 import { BookBotThinking, BookBotToolActivity } from './BookBotToolActivity.js';
 import type { BookBotTurn } from '../../../common/protocol/book-bot/index.js';
@@ -254,10 +255,13 @@ const QuestionForm = memo(function QuestionForm({ model, documentUrl, currentPag
             send();
           }
         }} />
-      <Tooltip title={t(BOT.SEND)}>
-        <span><IconButton type="submit" color="primary" aria-label={t(BOT.SEND)}
-          disabled={!model.canSend}><SendOutlinedIcon /></IconButton></span>
-      </Tooltip>
+      <Stack alignItems="center">
+        <BookBotContextMeter model={model} />
+        <Tooltip title={t(BOT.SEND)}>
+          <span><IconButton type="submit" color="primary" aria-label={t(BOT.SEND)}
+            disabled={!model.canSend}><SendOutlinedIcon /></IconButton></span>
+        </Tooltip>
+      </Stack>
     </Stack>
   </Stack>;
 });

@@ -2,7 +2,7 @@ import { accountScopedName } from '../../model/browserAccount.js';
 import {
   BOOK_BOT_EDITS, BOOK_BOT_IMAGE_LIMIT, BOOK_BOT_IMAGE_BYTES, BOOK_BOT_PROGRESS_HEADER, BOOK_BOT_PROGRESS_VERSION,
   BOOK_BOT_SESSIONS, BOOK_BOT_TURNS, BOOK_BOT_STREAM_TYPE, isBookBotImageType, parseBookBotSession,
-  parseBookBotStreamEvent, type BookBotImage, type BookBotTurn,
+  lastBookBotUsage, parseBookBotStreamEvent, type BookBotUsage, type BookBotImage, type BookBotTurn,
   type BookBotProgress, type BookBotQuestion, type BookBotSession, type BookBotSessionSummary,
 } from '../../../common/protocol/book-bot/index.js';
 import { readServerSentData } from '../../../common/protocol/server-sent-data.js';
@@ -58,6 +58,14 @@ export class BookBotSessionModel {
   readonly pendingParts: BookBotTranscriptPart[] = [];
   partVersion = 0;
   progress: BookBotProgress | null = null;
+  private pendingUsage?: BookBotUsage;
+  private savedUsage?: BookBotUsage;
+  getUsage = () => this.pendingUsage ?? this.savedUsage;
+
+  loadUsage(usage?: BookBotUsage) {
+    this.savedUsage = usage ?? lastBookBotUsage(this.session?.turns ?? []);
+    this.emit('usage');
+  }
   images: BookBotImage[] = [];
   readingImages = false;
   imageError = false;
@@ -108,7 +116,9 @@ export class BookBotSessionModel {
     return this.phase === 'ready' && !this.readingImages && (!!this.draft.trim() || this.images.length > 0);
   }
 
-  constructor(private readonly owner: BookBotModel, readonly key: string, public session: BookBotSession | null = null) {}
+  constructor(private readonly owner: BookBotModel, readonly key: string, public session: BookBotSession | null = null) {
+    this.savedUsage = lastBookBotUsage(session?.turns ?? []);
+  }
 
   get summary(): BookBotSessionSummary | null {
     if (this.session?.title) return this.session;
@@ -128,7 +138,7 @@ export class BookBotSessionModel {
     this.emit();
   };
 
-  private setSession(session: BookBotSession) {
+  private setSession(session: BookBotSession, usage?: BookBotUsage) {
     const previous = this.session;
     // Focus and SSE can replay the same history. Only a new answer proves recovery.
     if (this.phase === 'ready' && (this.attempted || this.error)) {
@@ -148,6 +158,7 @@ export class BookBotSessionModel {
       }
     }
     this.session = session;
+    this.savedUsage = usage ?? lastBookBotUsage(session.turns) ?? this.savedUsage;
     if (this.editErrors.size) {
       for (const turn of session.turns) {
         if (turn.edit?.applied) this.editErrors.delete(turn.id);
@@ -168,8 +179,8 @@ export class BookBotSessionModel {
   getControlsVersion = () => this.controlsVersion;
   getDraft = () => this.draft;
 
-  private emit(change?: 'draft' | 'stream') {
-    if (change !== 'draft') this.logVersion += 1;
+  private emit(change?: 'draft' | 'stream' | 'usage') {
+    if (change !== 'draft' && change !== 'usage') this.logVersion += 1;
     if (!change) this.controlsVersion += 1;
     this.version += 1;
     this.listeners.forEach((listener) => listener());
@@ -196,7 +207,7 @@ export class BookBotSessionModel {
           if (this.operation !== operation) this.needsRefresh = true;
           if (this.needsRefresh || result?.session?.id !== sessionId) continue;
           const applied = new Set(previous?.turns.filter(turn => turn.edit?.applied).map(turn => turn.id));
-          this.setSession(result.session);
+          this.setSession(result.session, result.usage);
           for (const turn of result.session.turns) {
             if (turn.edit?.applied && !applied.has(turn.id)) this.owner.refreshEdit(turn.edit, true);
           }
@@ -375,7 +386,11 @@ export class BookBotSessionModel {
         const event = await readTurnStream(response, {
           delta: (text) => this.updatePart({ kind: 'text', index: BOOK_BOT_TOOL_LIMIT, text }),
           part: (part) => this.updatePart(part),
-          progress: (progress) => { this.progress = progress; this.emit('stream'); },
+          progress: (progress) => {
+            if (progress.phase === 'generating' && progress.usage) this.pendingUsage = progress.usage;
+            this.progress = progress;
+            this.emit('stream');
+          },
           tool: (activity) => this.updatePart({ ...activity, kind: 'tool', index: activity.step - 1 }),
         });
         if (event.type === 'error') {
@@ -411,6 +426,7 @@ export class BookBotSessionModel {
       this.error = 'send';
     } finally {
       this.progress = null;
+      this.pendingUsage = undefined;
       this.phase = 'ready';
       this.emit();
       void this.flushRefresh();

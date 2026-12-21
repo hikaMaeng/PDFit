@@ -16,6 +16,14 @@ Open **Chat history** or **New chat** while Bot is answering. The original reply
 
 Each chat accepts one pending question at a time. Separate chats can submit questions independently. In Free, the default LLM concurrency determines how many model calls run at once. Chat history shows the first question while it waits for a reply and title. PostgreSQL stores the initial chat with its first successful reply, or earlier if a tool schedules a scan in it.
 
+## Context meter
+
+Hover over the ring above **Send question** or press Tab from the question field. The tooltip shows the percentage used, the percentage left and the token counts. The ring turns amber at 80% and red at 95%.
+
+A new chat starts at zero. During generation, the ring estimates the input for the current model call, including tool definitions and images. When the answer arrives, Bot saves the provider's `usage.total_tokens` if available. Otherwise it estimates the input and output, including reasoning, and labels the result as an estimate. Each tool round replaces the previous reading. Unsent drafts and reserved space for output do not count.
+
+Reopening a chat restores its last reading and the context limit used for that request. For older chats without a reading, Bot estimates only the saved summary and subsequent messages. The limit comes from the Bot model settings and defaults to 16,384 tokens. If neither a saved reading nor a configured model is available, the ring stays hidden.
+
 ## Answer context
 
 Opening a chat loads the open book's title and original table of contents. The [viewer model](../src/front/components/book-bot/model.ts) reads the PDF's embedded outline if the server has no stored copy. An empty stored outline records a deletion. The model receives the full available outline, the active dialogue and the reader's question before any search.

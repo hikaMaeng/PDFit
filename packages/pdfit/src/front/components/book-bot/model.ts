@@ -232,6 +232,7 @@ export class BookBotModel {
       const result = response.ok ? parseBookBotSession(await response.json()) : null;
       if (!result || (id !== 'latest' && result.session?.id !== id)) throw new Error('Failed to load Bot conversation');
       this.active = result.session ? this.remember(result.session) : this.draft;
+      this.active.loadUsage(result.usage);
       this.history = false;
     });
   };
@@ -244,6 +245,7 @@ export class BookBotModel {
       const result = response.ok ? parseBookBotSession(await response.json()) : null;
       if (result?.session?.id !== id) throw new Error('Failed to create Bot session');
       this.active = this.remember(result.session);
+      this.active.loadUsage(result.usage);
       this.history = false;
     });
   }
