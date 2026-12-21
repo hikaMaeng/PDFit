@@ -96,6 +96,13 @@ export interface DragPayload {
 
 export const DRAG_TYPE = 'application/pdf-item';
 
+const tagActionsSx = {
+  display: 'flex', alignItems: 'center', alignSelf: 'stretch', flexShrink: 0, gap: 0.25,
+  opacity: 0, transition: 'opacity 120ms ease',
+  '&:hover, &:has(:focus-visible)': { opacity: 1 },
+  '@media (hover: none)': { opacity: 1 },
+} as const;
+
 // Folder IDs keep collapsed rows closed after a rename. See docs/internals.md#태그-폴더.
 const COLLAPSED_TAG_FOLDERS_KEY = 'pdfit.lnb.collapsedTagFolders';
 type CollapsedTagFolders = { ids: Set<string>; legacyNames?: Set<string> };
@@ -851,12 +858,13 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     const dragOver = dragOverTag === rowKey;
     const dragPayload: TagDragPayload = { tag: tag.name, ...(folderName !== undefined ? { fromFolder: folderName } : {}) };
     const menuOpen = tagFolderMenu?.tag === tag.name && folderName === undefined;
-    const rowButtonSx = { p: 0.25, color: sidebarTextSecondary, opacity: 0, transition: 'opacity 120ms ease', '.pdfit-tag-row:hover &, .pdfit-tag-row:focus-within &': { opacity: 0.8 }, '&:focus-visible, &:hover': { opacity: 1, color: 'error.main', bgcolor: sidebarHover }, '@media (hover: none)': { opacity: 0.8 } };
-    const folderButtonSx = { ...rowButtonSx, '&:focus-visible, &:hover': { opacity: 1, color: sidebarTextPrimary, bgcolor: sidebarHover } };
+    const tagButtonSx = {
+      p: 0.25, color: sidebarTextSecondary, opacity: 0.8,
+      '&:focus-visible, &:hover': { opacity: 1, color: sidebarTextPrimary, bgcolor: sidebarHover },
+    };
     return (
       <ListItem
         key={rowKey}
-        className="pdfit-tag-row"
         data-testid={folderName === undefined ? 'lnb-tag-row' : 'lnb-folder-tag-row'}
         draggable={tagFoldersAvailable}
         onDragStart={(event) => {
@@ -922,7 +930,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
             disableTypography
           />
         </ListItemButton>
-        <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 0.25 }}>
+        <Box sx={tagActionsSx}>
           {folderName !== undefined && (
             <Tooltip title={t('removeTagFromFolder')} placement="right" arrow>
               <IconButton
@@ -930,7 +938,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                 data-testid="lnb-folder-tag-remove"
                 aria-label={`${tag.name} ${t('removeTagFromFolder')}`}
                 onClick={(event) => { event.stopPropagation(); void tagFoldersModel.removeTag(folderName, tag.name).catch(() => undefined); }}
-                sx={folderButtonSx}
+                sx={tagButtonSx}
               >
                 <FolderOffOutlinedIcon sx={{ fontSize: 14 }} />
               </IconButton>
@@ -945,7 +953,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                 aria-expanded={menuOpen}
                 aria-controls={menuOpen ? tagFolderMenuId : undefined}
                 onClick={(event) => setTagFolderMenu({ anchor: event.currentTarget, tag: tag.name })}
-                sx={folderButtonSx}
+                sx={tagButtonSx}
               >
                 <FolderOutlinedIcon sx={{ fontSize: 14 }} />
               </IconButton>
@@ -955,7 +963,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
             <Tooltip title={language === 'ko' ? '공유' : 'Share'} placement="right" arrow>
               <IconButton size="small" aria-label={language === 'ko' ? `${tag.name} 공유` : `Share ${tag.name}`}
                 aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); setShareTag(tag.name); }}
-                sx={{ ...folderButtonSx, opacity: activeTag === tag.name ? 0.8 : 0 }}>
+                sx={tagButtonSx}>
                 <ShareOutlinedIcon sx={{ fontSize: 14 }} />
               </IconButton>
             </Tooltip>
@@ -964,7 +972,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
             <Tooltip title={t(RSC.SIDEBAR_TAG_EDIT_BUTTON, { name: tag.name })} slotProps={{ tooltip: { translate: 'no' } }} placement="right" arrow>
               <IconButton size="small" aria-label={t(RSC.SIDEBAR_TAG_EDIT_BUTTON, { name: tag.name })}
                 aria-haspopup="dialog" onClick={() => setEditTag({ ...tag, id: editId })}
-                sx={{ ...folderButtonSx, opacity: activeTag === tag.name ? 0.8 : 0 }}>
+                sx={tagButtonSx}>
                 <EditOutlinedIcon sx={{ fontSize: 14 }} />
               </IconButton>
             </Tooltip>
@@ -974,7 +982,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               size="small"
               aria-label={t('deleteTag')}
               onClick={(event) => void handleDeleteTag(tag, event)}
-              sx={rowButtonSx}
+              sx={{ ...tagButtonSx, '&:focus-visible, &:hover': { opacity: 1, color: 'error.main', bgcolor: sidebarHover } }}
             >
               <DeleteIcon sx={{ fontSize: 14 }} />
             </IconButton>
@@ -1022,7 +1030,6 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       >
         <ListItem
           component="div"
-          className="pdfit-tag-row"
           disablePadding
           sx={{ px: 1, columnGap: 0.25 }}
         >
@@ -1061,38 +1068,40 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               disableTypography
             />
           </ListItemButton>
-          <Tooltip title={editLabel} arrow>
-            <IconButton size="small" aria-label={editLabel} aria-haspopup="dialog"
-              onClick={() => setEditTagFolder(folder)} sx={actionSx}>
-              <EditOutlinedIcon sx={{ fontSize: 15 }} />
-            </IconButton>
-          </Tooltip>
-          {([
-            { direction: 'up', Icon: ArrowUpwardIcon, label: RSC.SIDEBAR_TAGFOLDER_UP_BUTTON, atEdge: index === 0 },
-            { direction: 'down', Icon: ArrowDownwardIcon, label: RSC.SIDEBAR_TAGFOLDER_DOWN_BUTTON, atEdge: index === tagFolders.length - 1 },
-          ] as const).map(({ direction, Icon, label, atEdge }) => {
-            const buttonLabel = t(label, { name: folder.name });
-            const disabled = atEdge || tagFoldersModel.isMoving();
-            return (
-              <Tooltip key={direction} title={buttonLabel} arrow>
-                <IconButton size="small" aria-label={buttonLabel} aria-disabled={disabled}
-                  onClick={() => { if (!disabled) moveTagFolder(folder.id, direction); }} sx={actionSx}>
-                  <Icon sx={{ fontSize: 15 }} />
-                </IconButton>
-              </Tooltip>
-            );
-          })}
-          <Tooltip title={t('deleteTagFolder')} placement="right" arrow>
-            <IconButton
-              size="small"
-              data-testid="lnb-tag-folder-delete"
-              aria-label={`${folder.name} ${t('deleteTagFolder')}`}
-              onClick={(event) => { event.stopPropagation(); setConfirmDelete({ kind: 'tag_folder', name: folder.name }); }}
-              sx={{ ...actionSx, '&:focus-visible, &:hover': { color: 'error.main', bgcolor: sidebarHover } }}
-            >
-              <DeleteIcon sx={{ fontSize: 14 }} />
-            </IconButton>
-          </Tooltip>
+          <Box sx={tagActionsSx}>
+            <Tooltip title={editLabel} arrow>
+              <IconButton size="small" aria-label={editLabel} aria-haspopup="dialog"
+                onClick={() => setEditTagFolder(folder)} sx={actionSx}>
+                <EditOutlinedIcon sx={{ fontSize: 15 }} />
+              </IconButton>
+            </Tooltip>
+            {([
+              { direction: 'up', Icon: ArrowUpwardIcon, label: RSC.SIDEBAR_TAGFOLDER_UP_BUTTON, atEdge: index === 0 },
+              { direction: 'down', Icon: ArrowDownwardIcon, label: RSC.SIDEBAR_TAGFOLDER_DOWN_BUTTON, atEdge: index === tagFolders.length - 1 },
+            ] as const).map(({ direction, Icon, label, atEdge }) => {
+              const buttonLabel = t(label, { name: folder.name });
+              const disabled = atEdge || tagFoldersModel.isMoving();
+              return (
+                <Tooltip key={direction} title={buttonLabel} arrow>
+                  <IconButton size="small" aria-label={buttonLabel} aria-disabled={disabled}
+                    onClick={() => { if (!disabled) moveTagFolder(folder.id, direction); }} sx={actionSx}>
+                    <Icon sx={{ fontSize: 15 }} />
+                  </IconButton>
+                </Tooltip>
+              );
+            })}
+            <Tooltip title={t('deleteTagFolder')} placement="right" arrow>
+              <IconButton
+                size="small"
+                data-testid="lnb-tag-folder-delete"
+                aria-label={`${folder.name} ${t('deleteTagFolder')}`}
+                onClick={(event) => { event.stopPropagation(); setConfirmDelete({ kind: 'tag_folder', name: folder.name }); }}
+                sx={{ ...actionSx, '&:focus-visible, &:hover': { color: 'error.main', bgcolor: sidebarHover } }}
+              >
+                <DeleteIcon sx={{ fontSize: 14 }} />
+              </IconButton>
+            </Tooltip>
+          </Box>
         </ListItem>
         {open && (
           <List dense disablePadding data-testid="lnb-tag-folder-tags">
