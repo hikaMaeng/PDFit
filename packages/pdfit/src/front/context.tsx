@@ -2,7 +2,6 @@ import { createContext, useContext } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import type { SxProps, Theme, ThemeOptions } from '@mui/material/styles';
 import type { PdfitLanguage, PdfitLanguagePreferenceModel } from './model/languagePreference.js';
-import type { PdfitMetadataCacheOptions } from './cache/metadataCache.js';
 import type { BookGrant, ShareSource } from '../common/protocol/book-sharing/index.js';
 
 export interface PdfitSidebarItem {
@@ -21,10 +20,6 @@ export interface PdfitFrontExtension {
   extraSidebarFooter?: ReactNode;
   extraFolderSections?: (closeSidebar: () => void, folderSx: SxProps<Theme>, subfolderSx: SxProps<Theme>) => ReactNode;
   navigationGuard?: (path: string) => string;
-  /** Whether the current account owns the paid AI metadata feature. */
-  aiAutoTagAccess?: () => boolean;
-  /** 실제 제거된 AI 태그 문서 자리를 반환한 뒤 사용량을 갱신한다. */
-  onAiTagRemoved?: (removal: { folder?: string; filename?: string; driveFileId?: string | null; tag?: string }) => Promise<void>;
   /** Enables account-scoped book research and manual metadata editing. */
   bookMetadataEnabled?: boolean;
   /** Covers come from the server's thumbnail task (local or hosted) instead of a browser-side render. */
@@ -48,7 +43,6 @@ export interface PdfitFrontExtension {
   displayTranslation?: {
     translate: (texts: string[], language: PdfitLanguage) => Promise<string[]>;
   };
-  metadataCache?: PdfitMetadataCacheOptions;
 }
 
 export interface PdfitFrontRuntimeConfig {
@@ -59,8 +53,6 @@ export interface PdfitFrontRuntimeConfig {
   extraSidebarFooter?: ReactNode;
   extraFolderSections?: PdfitFrontExtension['extraFolderSections'];
   navigationGuard?: (path: string) => string;
-  aiAutoTagAccess?: PdfitFrontExtension['aiAutoTagAccess'];
-  onAiTagRemoved?: PdfitFrontExtension['onAiTagRemoved'];
   bookMetadataEnabled?: boolean;
   serverThumbnails?: boolean;
   contentSearch?: PdfitFrontExtension['contentSearch'];
@@ -75,7 +67,6 @@ export interface PdfitFrontRuntimeConfig {
   themeOptions?: ThemeOptions;
   languagePreference?: PdfitFrontExtension['languagePreference'];
   displayTranslation?: PdfitFrontExtension['displayTranslation'];
-  metadataCache?: PdfitMetadataCacheOptions;
 }
 
 const PdfitFrontContext = createContext<PdfitFrontRuntimeConfig>({

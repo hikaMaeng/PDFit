@@ -7,8 +7,6 @@ import { createPdfitBaseTheme } from '../../shared/theme.js';
 import { pdfitAppearancePreferenceModel } from '../../../front/model/appearancePreference.js';
 import PdfitServiceAppRoutes from '../../service/common/App.js';
 import { PDFIT_LANGUAGES, pdfitLanguagePreferenceModel, type PdfitLanguage } from '../../../front/model/languagePreference.js';
-import { configurePdfitMetadataCache, refreshPdfitMetadataCache } from '../../../front/cache/metadataCache.js';
-import { configureMetadataOutbox } from '../../../front/cache/metadataOutbox.js';
 import { ensureCredentialFreeBase } from '../../../front/api/credentialFreeBase.js';
 
 export { gestureBindings } from '../../../front/model/media-inputs/gestureBindings.js';
@@ -44,8 +42,6 @@ export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
     extraSidebarFooter: extension.extraSidebarFooter,
     extraFolderSections: extension.extraFolderSections,
     navigationGuard: extension.navigationGuard,
-    aiAutoTagAccess: extension.aiAutoTagAccess,
-    onAiTagRemoved: extension.onAiTagRemoved,
     bookMetadataEnabled: extension.bookMetadataEnabled,
     serverThumbnails: extension.serverThumbnails,
     contentSearch: extension.contentSearch,
@@ -57,11 +53,8 @@ export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
     languagePreference: extension.languagePreference ?? defaultLanguagePreference,
     displayTranslation: extension.displayTranslation,
     themeOptions: extension.themeOptions,
-    metadataCache: extension.metadataCache,
   };
 
-  configurePdfitMetadataCache(config.metadataCache);
-  configureMetadataOutbox(config.metadataCache ? { scope: config.metadataCache.scope, onFlushed: refreshPdfitMetadataCache } : undefined);
 
   return function PdfitServiceApp() {
     const appearanceVersion = useSyncExternalStore(pdfitAppearancePreferenceModel.subscribe, pdfitAppearancePreferenceModel.getVersion, pdfitAppearancePreferenceModel.getVersion);

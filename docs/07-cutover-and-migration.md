@@ -1,11 +1,7 @@
-# Cutover And Migration
+# Upgrading PDFit
 
-The repository was consolidated from two app modules into `apps/pdfit`.
+Back up PostgreSQL and the library before upgrading. Keep the current volume names and the paths for data, books, and bookmarks in the local `.env`.
 
-1. Move the Free base entrypoints, Docker assets, docs, and tests into `apps/pdfit`.
-2. Merge the Pro settings UI, settings API, and PostgreSQL store into the same app.
-3. Rename the runtime to `pdfit`, retain port `15201`, and remove the second Compose service.
-4. Keep `/viewer` as a separate browser entry while serving it from the same Express process.
-5. Verify the integrated artifact and migrate legacy metadata during startup.
+Run `npm install` and `npm run verify:repo` from the repository root. Run `npm run deploy:standalone` and check [health](http://127.0.0.1:15203/health). Open an existing book and check the saved page and bookmarks.
 
-Rollback is a Git revert of the consolidation commit plus restoration of the prior Compose service only after checking the PostgreSQL data directory backup. The old generated `apps/pro` runtime artifacts are not source inputs for the integrated build.
+The service and viewer share one Express process. The default host port is 15203. The port inside the container remains 15201.

@@ -19,7 +19,7 @@ import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { FolderRows, FolderListHeader, FolderSearch, FolderUploadProgress } from '../components/FolderControls.js';
 import { folderResults, LibraryControl, UploadProgress } from '../model/libraryControls.js';
 import { foldersApi, FolderInfo, type PdfInfo } from '../api/folders';
-import { prepareDroppedPdfFile } from '../upload/resumableUpload';
+import { prepareDroppedPdfFile } from '../upload/pdfFile';
 import { tagsApi } from '../api/tags';
 import LibraryBookItem from '../components/LibraryBookItem.js';
 import LibraryFixedControls from '../components/LibraryFixedControls';
@@ -37,7 +37,6 @@ import { publishTagSummaryOptimistic } from '../model/tagSummaryEvents';
 import TagNoticeSnackbar, { type TagNotice } from '../components/TagNoticeSnackbar';
 import BookTagDialog from '../components/BookTagDialog.js';
 import { useTagMutationLocks } from '../components/useTagMutationLocks';
-import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
 const folderBookIdentity = (file: PdfInfo) => fileIdentity(file.name, file.driveFileId);
 interface TagDialogState {
     file: string;
@@ -52,8 +51,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     const aiAccentColor = theme.palette.mode === 'light' ? '#b7791f' : '#f59e0b';
     const aiAccentHover = theme.palette.mode === 'light' ? '#956318' : '#fbbf24';
     const aiAccentContrast = theme.palette.mode === 'light' ? '#ffffff' : '#251703';
-    const { aiAutoTagAccess, onAiTagRemoved, bookMetadataEnabled, bookResearchAccess, serverThumbnails } = usePdfitFrontConfig();
-    const canUseAiAutoTag = aiAutoTagAccess?.() ?? true;
+    const { bookMetadataEnabled, bookResearchAccess, serverThumbnails } = usePdfitFrontConfig();
     const { name } = useParams<{
         name: string;
     }>();
@@ -133,7 +131,6 @@ function FolderPage({ folderName: requestedFolderName }: {
         setRefreshing(true);
         try {
             await foldersApi.refresh();
-            await synchronizeLibraryMetadata();
             await folderModel.refresh();
             window.dispatchEvent(new Event('folders-changed'));
             window.dispatchEvent(new Event('tags-changed'));
@@ -344,7 +341,6 @@ function FolderPage({ folderName: requestedFolderName }: {
             return true;
         }
         catch (e) {
-            await tagsApi.restoreCachedRelation(folderName, filename, trimmed, false, driveFileId);
             setAllTags(await tagsApi.list());
             setTagDialog((prev) => prev && prev.file === tagDialog.file && prev.driveFileId === tagDialog.driveFileId
                 ? { ...prev, currentTags: prev.currentTags.filter((item) => item !== trimmed) } : prev);
@@ -371,12 +367,10 @@ function FolderPage({ folderName: requestedFolderName }: {
         publishTagSummaryOptimistic(tag, -1);
         try {
             await tagsApi.removeTag(folderName, filename, tag, driveFileId);
-            await onAiTagRemoved?.({ folder: folderName, filename, driveFileId, tag });
             window.dispatchEvent(new Event('tags-changed'));
             setTagNotice({ message: ui("\"{p0}\" 태그가 삭제되었습니다.", { p0: tag }), severity: 'success' });
         }
         catch (e) {
-            await tagsApi.restoreCachedRelation(folderName, filename, tag, true, driveFileId);
             setTagDialog((prev) => prev && !prev.currentTags.includes(tag) ? { ...prev, currentTags: [...prev.currentTags, tag] } : prev);
             folderModel.addTag(filename, tag, driveFileId);
             publishTagSummaryOptimistic(tag, 1);
@@ -390,10 +384,6 @@ function FolderPage({ folderName: requestedFolderName }: {
     const handleAutoTag = async (file = tagDialog?.file, driveFileId = tagDialog?.driveFileId) => {
         if (!file || folderMutation)
             return;
-        if (!canUseAiAutoTag) {
-            setTagNotice({ message: t('aiAutoTagPaidOnly'), severity: 'error' });
-            return;
-        }
         const bookKey = driveFileId ?? file;
         if (!locks.begin('ai', bookKey))
             return;
@@ -442,7 +432,6 @@ function FolderPage({ folderName: requestedFolderName }: {
         setTagNotice({ message: t('clearingFolderTags', { total: targets.length }), severity: 'info' });
         try {
             const result = await tagsApi.clearFolderTags(folderName);
-            await onAiTagRemoved?.({ folder: folderName });
             for (const target of targets)
                 folderModel.removeTag(target.filename, target.tag, target.driveFileId);
             window.dispatchEvent(new Event('tags-changed'));
@@ -467,12 +456,10 @@ function FolderPage({ folderName: requestedFolderName }: {
         folderModel.removeTag(filename, tag, driveFileId);
         try {
             await tagsApi.removeTag(folderName, filename, tag, driveFileId);
-            await onAiTagRemoved?.({ folder: folderName, filename, driveFileId, tag });
             window.dispatchEvent(new Event('tags-changed'));
             setTagNotice({ message: ui("\"{p0}\" 태그가 삭제되었습니다.", { p0: tag }), severity: 'success' });
         }
         catch (e) {
-            await tagsApi.restoreCachedRelation(folderName, filename, tag, true, driveFileId);
             folderModel.addTag(filename, tag, driveFileId);
             const message = e instanceof Error ? e.message : ui("태그 삭제 실패");
             setTagNotice({ message: ui("태그를 삭제하지 못했습니다. {p0}", { p0: message }), severity: 'error' });
@@ -494,17 +481,17 @@ function FolderPage({ folderName: requestedFolderName }: {
             tags={fileTags[fileIdentity(file.name, file.driveFileId)] ?? fileTags[file.name] ?? []} tagColors={tagColors} tagIcons={tagIcons}
             onTagDelete={(folder, filename, tag) => removeRowTag(folder, filename, tag, file.driveFileId)}
             onManageTags={(folder, filename) => openTagDialog(folder, filename, file.driveFileId)}
-            onAutoTag={canUseAiAutoTag ? (_folder, filename) => void autoTagRow(filename, file.driveFileId) : undefined}
+            onAutoTag={(_folder, filename) => void autoTagRow(filename, file.driveFileId)}
             autoTagging={autoTagging}
             autoTagPhase={autoTagPhase(actionKey)}
-            autoTagDisabled={!canUseAiAutoTag || folderMutation !== null || isBookBusy(actionKey) || (autoTagSlotsFull && !autoTagging)}
+            autoTagDisabled={folderMutation !== null || isBookBusy(actionKey) || (autoTagSlotsFull && !autoTagging)}
             onEditMetadata={bookMetadataEnabled && !isPendingUploadDriveFileId(file.driveFileId) ? () => void openDocumentMetadata(file) : undefined}
             onCoverVisible={bookMetadataEnabled ? (driveFileId) => queueAutomaticCoverLookup(driveFileId, () => setCoverVersions((current) => ({ ...current, [driveFileId]: Date.now() }))) : undefined}
             onMove={(folder, filename) => void openMoveDialog(folder, filename, file.driveFileId)}
             onDelete={(folder, filename) => handleDelete(folder, filename, file.driveFileId)}
         />;
     }, [folderName, libraryView, fileTags, tagColors, tagIcons, coverVersions, serverThumbnails, bookMetadataEnabled,
-        canUseAiAutoTag, folderMutation, isAutoTagging, isBookBusy, autoTagPhase, autoTagSlotsFull,
+        folderMutation, isAutoTagging, isBookBusy, autoTagPhase, autoTagSlotsFull,
         autoTagRow, removeRowTag, openMoveDialog, openDocumentMetadata, openTagDialog, handleDelete]);
     if (loading) {
         return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 8 }}><CircularProgress /></Box>;
@@ -560,7 +547,7 @@ function FolderPage({ folderName: requestedFolderName }: {
         </Button>
         </Box>) : <FolderRows view={libraryView} folderName={folderName} results={results} renderItem={renderFile} />}
     </Box>
-    <BookMetadataDialog target={metadataTarget} onClose={() => setMetadataTarget(null)} onCoverChanged={(driveFileId) => setCoverVersions((current) => ({ ...current, [driveFileId]: Date.now() }))} canUseAiResearch={bookResearchAccess?.() ?? false} onUpgrade={() => { setMetadataTarget(null); navigate('/pricing'); }}/>
+    <BookMetadataDialog target={metadataTarget} onClose={() => setMetadataTarget(null)} onCoverChanged={(driveFileId) => setCoverVersions((current) => ({ ...current, [driveFileId]: Date.now() }))} canUseAiResearch={bookResearchAccess?.() ?? false} />
     {/* 숨겨진 파일 input */}
     <input ref={fileInputRef} type="file" accept=".pdf" multiple hidden onChange={handleUpload}/>
     {/* 파일 이동 다이얼로그 */}
@@ -616,10 +603,10 @@ function FolderPage({ folderName: requestedFolderName }: {
     </Dialog>
     {/* 태그 관리 다이얼로그 */}
     {tagDialog && <BookTagDialog key={dialogBookKey} file={tagDialog.file} currentTags={tagDialog.currentTags}
-      tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy} canUseAi={canUseAiAutoTag}
+      tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy}
       onAdd={handleAddTag} onRemove={handleRemoveTag} onClose={() => { ++tagRequest.current; setTagDialog(null); }}
-      actions={canUseAiAutoTag && <Box sx={{ minWidth: 0 }}>
-    <Button startIcon={dialogAutoTagging ? <CircularProgress size={16}/> : <AutoAwesomeIcon />} disabled={!canUseAiAutoTag || tagLoading || dialogBusy || folderMutation !== null} title={!canUseAiAutoTag ? t('aiAutoTagPaidOnly') : t('aiAutoTag')} onClick={() => void handleAutoTag()} sx={{ color: aiAccentColor, '&:hover': { bgcolor: `${aiAccentColor}1f` } }}>
+      actions={ <Box sx={{ minWidth: 0 }}>
+    <Button startIcon={dialogAutoTagging ? <CircularProgress size={16}/> : <AutoAwesomeIcon />} disabled={tagLoading || dialogBusy || folderMutation !== null} title={t('aiAutoTag')} onClick={() => void handleAutoTag()} sx={{ color: aiAccentColor, '&:hover': { bgcolor: `${aiAccentColor}1f` } }}>
     {dialogAutoTagPhase ? t(dialogAutoTagPhase === 'queued' ? 'aiModelQueued' : 'aiModelRunning') : t(dialogAutoTagging ? 'aiTagging' : 'aiAutoTag')}
     </Button>
     </Box>} />}

@@ -1,5 +1,3 @@
-import { getCachedViewerState, saveCachedViewerState } from '../cache/metadataCache.js';
-import { requestWithMetadataOutbox } from '../cache/metadataOutbox.js';
 import { pageRevisionHeaders } from './pageRevision.js';
 
 export interface ViewerStatePayload {
@@ -22,14 +20,12 @@ const stateUrl = (folder: string, filename: string, driveFileId?: string | null)
 
 export const viewerStateApi = {
   get: async (folder: string, filename: string, driveFileId?: string | null): Promise<ViewerStatePayload | null> => {
-    const cached = await getCachedViewerState(folder, filename, driveFileId); if (cached !== undefined) return cached;
     const res = await fetch(stateUrl(folder, filename, driveFileId));
     const data = await res.json();
     return data ?? null;
   },
 
   save: (folder: string, filename: string, state: ViewerStatePayload, driveFileId?: string | null, immediate = false, revision?: string | null): void | Promise<void> => {
-    const cached = saveCachedViewerState(folder, filename, state, driveFileId).catch(() => {});
     const key = driveFileId ?? `${folder}\0${filename}`;
     const pending = pendingViewerState.get(key);
     if (pending) clearTimeout(pending);
@@ -37,15 +33,13 @@ export const viewerStateApi = {
 
     const send = () => {
       const write = async () => {
-        const response = await requestWithMetadataOutbox({
-          coalesceKey: `viewer:${key}`,
-          url: stateUrl(folder, filename, driveFileId),
+        const response = await fetch(stateUrl(folder, filename, driveFileId), {
+          keepalive: immediate,
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) },
           body: JSON.stringify(state),
-        }, immediate);
+        });
         if (!response.ok) throw new Error(`Viewer state save failed: HTTP ${response.status}`);
-        await cached;
       };
       const previous = savingViewerState.get(key);
       const saving = previous ? previous.catch(() => {}).then(write) : write();

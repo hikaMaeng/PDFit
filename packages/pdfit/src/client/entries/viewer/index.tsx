@@ -6,8 +6,6 @@ import { PdfitFrontProvider } from '../../shared/runtime.js';
 import { createPdfitBaseTheme } from '../../shared/theme.js';
 import { pdfitAppearancePreferenceModel } from '../../../front/model/appearancePreference.js';
 import PdfitViewerAppRoutes from '../../viewer/common/App.js';
-import { configurePdfitMetadataCache, refreshPdfitMetadataCache } from '../../../front/cache/metadataCache.js';
-import { configureMetadataOutbox } from '../../../front/cache/metadataOutbox.js';
 import { PDFIT_LANGUAGES, pdfitLanguagePreferenceModel, type PdfitLanguage } from '../../../front/model/languagePreference.js';
 import { ensureCredentialFreeBase } from '../../../front/api/credentialFreeBase.js';
 
@@ -27,8 +25,6 @@ export function createPdfitViewerApp(extension: PdfitViewerExtension = {}) {
     selectorLabel: () => 'Language',
     menuLabel: () => 'Language selection',
   };
-  configurePdfitMetadataCache(extension.metadataCache);
-  configureMetadataOutbox(extension.metadataCache ? { scope: extension.metadataCache.scope, onFlushed: refreshPdfitMetadataCache } : undefined);
   const config = {
     appName: extension.appName ?? 'PDFit',
     appVersion: extension.appVersion ?? '0.0.0',

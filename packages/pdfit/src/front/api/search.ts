@@ -1,5 +1,4 @@
 import { uiText } from '../i18n/uiText.js';
-import { searchCachedBooksByTitle } from '../cache/metadataCache.js';
 import type { BookRef } from './tags.js';
 import { BOOK_CONTENT_SEARCH_SEGMENT, SEARCH_PATH, parseContentSearchResult, type BookSearchScope, type ContentSearchResult,
   type ContentSearchScope, type SearchBook } from '../../common/protocol/search/index.js';
@@ -14,14 +13,12 @@ export interface BookSearchResult {
 
 export const searchApi = {
   /**
-   * 책 제목 부분 문자열 검색. Pro는 하이드레이트된 브라우저 메타데이터 DB, 로컬 런타임은 서버 PostgreSQL을 조회한다.
+   * PostgreSQL에서 책 제목의 일부를 검색한다.
    * 파일 시스템은 조회하지 않는다.
    */
   booksByTitle: async (query: string, signal?: AbortSignal): Promise<BookSearchResult> => {
     const trimmed = query.trim();
     if (!trimmed) return { query: '', total: 0, books: [] };
-    const cached = await searchCachedBooksByTitle(trimmed);
-    if (cached) return { query: trimmed, total: cached.total, books: cached.books };
     signal?.throwIfAborted();
     const response = await fetch(`${SEARCH_PATH}/books?q=${encodeURIComponent(trimmed)}`, { signal });
     const data = await response.json().catch(() => ({})) as Partial<BookSearchResult> & { error?: string };

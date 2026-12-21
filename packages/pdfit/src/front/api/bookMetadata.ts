@@ -1,5 +1,4 @@
 import { uiText } from '../i18n/uiText.js';
-import { pdfitMetadataScope } from '../cache/metadataCache.js';
 import { publishWindowSyncMessage, subscribeWindowSyncMessage } from '../model/windowSync.js';
 export interface BookMetadataRecord {
   driveFileId: string;
@@ -35,7 +34,7 @@ const path = (driveFileId: string) => `/api/books/${encodeURIComponent(driveFile
 const METADATA_CACHE_MS = 30_000;
 const METADATA_CACHE_LIMIT = 32;
 const metadataRequests = new Map<string, { expiresAt: number; promise: Promise<BookMetadataRecord | null> }>();
-const metadataKey = (driveFileId: string) => `${pdfitMetadataScope()}\0${driveFileId}`;
+const metadataKey = (driveFileId: string) => `${driveFileId}`;
 const metadataTopic = 'book-metadata.changed';
 type MetadataChange = { key: string; origin?: string };
 let listening = false;
@@ -101,7 +100,7 @@ function pumpCoverLookups(): void {
   }
 }
 
-/** Runs paid automatic lookups only for cover cards that enter the viewport. */
+/** Runs automatic lookups only for cover cards that enter the viewport. */
 export function queueAutomaticCoverLookup(driveFileId: string, onApplied: () => void): void {
   const listeners = coverLookupListeners.get(driveFileId);
   if (listeners) { listeners.add(onApplied); return; }

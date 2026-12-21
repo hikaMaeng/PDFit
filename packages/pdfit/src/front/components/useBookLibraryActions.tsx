@@ -1,5 +1,4 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Typography,
 } from '@mui/material';
@@ -31,7 +30,6 @@ export interface BookLibraryActions {
   tagsOf: (book: BookRef) => string[];
   tagColors: Record<string, string>;
   setTagColors: React.Dispatch<React.SetStateAction<Record<string, string>>>;
-  canUseAiAutoTag: boolean;
   bookMetadataEnabled: boolean;
   /** 이 책의 AI 자동 태그가 진행 중인지(스피너). */
   isAutoTagging: (bookKey: string) => boolean;
@@ -61,9 +59,7 @@ export function useBookLibraryActions(options: {
 }): BookLibraryActions {
   const { books, setBooks, tagColors, setTagColors, onError } = options;
   const { t, ui } = usePdfitI18n();
-  const navigate = useNavigate();
-  const { aiAutoTagAccess, bookMetadataEnabled, bookResearchAccess, onAiTagRemoved } = usePdfitFrontConfig();
-  const canUseAiAutoTag = aiAutoTagAccess?.() ?? true;
+  const { bookMetadataEnabled, bookResearchAccess } = usePdfitFrontConfig();
 
   /** identity → 태그 목록. 서버 응답(book.tags)을 덮어쓰는 낙관적 값만 담는다. */
   const [tagOverrides, setTagOverrides] = useState<Record<string, string[]>>({});
@@ -197,7 +193,6 @@ export function useBookLibraryActions(options: {
       setTagNotice({ message: ui("\"{p0}\" 태그가 추가되었습니다.", { p0: trimmed }), severity: 'success' });
       return true;
     } catch (e) {
-      await tagsApi.restoreCachedRelation(folder, file, trimmed, false, driveFileId);
       setTagDialog((prev) => prev && prev.file === tagDialog.file && prev.driveFileId === tagDialog.driveFileId && prev.folder === tagDialog.folder
         ? { ...prev, currentTags: prev.currentTags.filter((item) => item !== trimmed) } : prev);
       setTagOverrides((prev) => ({ ...prev, [key]: currentTagsOf(key).filter((item) => item !== trimmed) }));
@@ -221,11 +216,9 @@ export function useBookLibraryActions(options: {
     folderLibraryModel.get(folder).removeTag(filename, tag, driveFileId);
     try {
       await tagsApi.removeTag(folder, filename, tag, driveFileId);
-      await onAiTagRemoved?.({ folder, filename, driveFileId, tag });
       window.dispatchEvent(new Event('tags-changed'));
       setTagNotice({ message: ui("\"{p0}\" 태그가 삭제되었습니다.", { p0: tag }), severity: 'success' });
     } catch (e) {
-      await tagsApi.restoreCachedRelation(folder, filename, tag, true, driveFileId);
       setTagOverrides((prev) => {
         const tags = currentTagsOf(key);
         return { ...prev, [key]: tags.includes(tag) ? tags : [...tags, tag] };
@@ -237,7 +230,7 @@ export function useBookLibraryActions(options: {
     } finally {
       locks.end('tag', key);
     }
-  }, [currentTagsOf, locks, onAiTagRemoved]);
+  }, [currentTagsOf, locks]);
 
   const handleRemoveDialogTag = async (tag: string) => {
     if (!tagDialog) return;
@@ -245,7 +238,6 @@ export function useBookLibraryActions(options: {
   };
 
   const autoTag = useCallback(async (book: BookRef) => {
-    if (!canUseAiAutoTag) return;
     const key = bookActionIdentity(book);
     if (!locks.begin('ai', key)) return;
     try {
@@ -266,7 +258,7 @@ export function useBookLibraryActions(options: {
     } finally {
       locks.end('ai', key);
     }
-  }, [books, canUseAiAutoTag, locks]);
+  }, [books, locks]);
 
   const openDocumentMetadata = useCallback(async (book: BookRef) => {
     if (isPendingUploadDriveFileId(book.driveFileId)) { setTagNotice({ message: t('pdfStillUploading'), severity: 'info' }); return; }
@@ -288,7 +280,6 @@ export function useBookLibraryActions(options: {
         onClose={() => setMetadataTarget(null)}
         onCoverChanged={() => window.dispatchEvent(new Event('folders-changed'))}
         canUseAiResearch={bookResearchAccess?.() ?? false}
-        onUpgrade={() => { setMetadataTarget(null); navigate('/pricing'); }}
       />
 
       <Dialog open={!!moveDialog} onClose={() => setMoveDialog(null)} maxWidth="xs" fullWidth>
@@ -316,7 +307,7 @@ export function useBookLibraryActions(options: {
       </Dialog>
 
       {tagDialog && <BookTagDialog key={dialogBookKey} file={tagDialog.file} currentTags={tagDialog.currentTags}
-        tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy} canUseAi={canUseAiAutoTag}
+        tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy}
         onAdd={handleAddTag} onRemove={handleRemoveDialogTag} onClose={() => { ++tagRequest.current; setTagDialog(null); }} />}
 
       <TagNoticeSnackbar notice={tagNotice} onClose={() => setTagNotice(null)} />
@@ -327,7 +318,6 @@ export function useBookLibraryActions(options: {
     tagsOf,
     tagColors,
     setTagColors,
-    canUseAiAutoTag,
     bookMetadataEnabled: bookMetadataEnabled ?? false,
     isAutoTagging: locks.isAutoTagging,
     autoTagPhase: locks.autoTagPhase,

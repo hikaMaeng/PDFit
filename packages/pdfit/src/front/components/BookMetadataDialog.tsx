@@ -28,7 +28,7 @@ function mergeMetadataDraft(saved: Editable, draft: Editable, next: Editable): E
   return { ...next, ...Object.fromEntries(changes.map((key) => [key, draft[key]])) };
 }
 
-export default function BookMetadataDialog({ target, onClose, onCoverChanged, canUseAiResearch, onUpgrade, movableTitle = false }: { target: BookMetadataTarget | null; onClose: () => void; onCoverChanged: (driveFileId: string) => void; canUseAiResearch: boolean; onUpgrade: () => void; movableTitle?: boolean }) {
+export default function BookMetadataDialog({ target, onClose, onCoverChanged, canUseAiResearch, movableTitle = false }: { target: BookMetadataTarget | null; onClose: () => void; onCoverChanged: (driveFileId: string) => void; canUseAiResearch: boolean; movableTitle?: boolean }) {
   const { t, ui } = usePdfitI18n();
   const { paperRef, titleBarProps } = useViewerPopupOffset(movableTitle && Boolean(target));
   const [form, setForm] = useState<Editable | null>(null);
@@ -214,9 +214,7 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
     </DialogContent>
     <Divider />
     <DialogActions sx={{ px: 3, py: 2, justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{canUseAiResearch
-        ? <Button variant="outlined" color={working === 'research' ? 'warning' : 'primary'} startIcon={working === 'research' ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeIcon />} onClick={working === 'research' ? cancelResearch : () => void research()} disabled={loading || !form || (Boolean(working) && working !== 'research')}>{working === 'research' ? ui("검색 중단") : ui("파일정보 찾기")}</Button>
-        : <Stack spacing={1} alignItems="flex-start"><Typography variant="body2" color="text.secondary">{ui("AI 파일정보 찾기는 유료 이용권에서 사용할 수 있습니다.")}</Typography><Button variant="outlined" color="warning" startIcon={<AutoAwesomeIcon />} onClick={onUpgrade} disabled={loading || Boolean(working)}>{ui("유료 이용권 안내")}</Button></Stack>}</Stack>
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{canUseAiResearch && <Button variant="outlined" color={working === 'research' ? 'warning' : 'primary'} startIcon={working === 'research' ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeIcon />} onClick={working === 'research' ? cancelResearch : () => void research()} disabled={loading || !form || (Boolean(working) && working !== 'research')}>{working === 'research' ? ui("검색 중단") : ui("파일정보 찾기")}</Button>}</Stack>
       <Stack direction="row" spacing={1}><Button onClick={requestClose} disabled={Boolean(working) && working !== 'research'}>{ui("닫기")}</Button><Button variant="contained" startIcon={working === 'save' ? <CircularProgress color="inherit" size={17} /> : <SaveOutlinedIcon />} onClick={() => void save()} disabled={loading || !form || !dirty || Boolean(working)}>{ui("변경사항 저장")}</Button></Stack>
     </DialogActions>
   </Dialog>;

@@ -1,6 +1,5 @@
 import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Autocomplete, Box, Button, TextField, Typography } from '@mui/material';
-import { pdfitMetadataScope } from '../cache/metadataCache.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { recentTagsForScope } from '../model/recentTags.js';
 import { RSC } from './resource.js';
@@ -19,7 +18,7 @@ export default function ManualTagInput({ tags, assignedTags, value, disabled, on
   const { t } = usePdfitI18n();
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
   const [popupWidth, setPopupWidth] = useState<number>();
-  const history = recentTagsForScope(pdfitMetadataScope());
+  const history = recentTagsForScope('');
   const recent = useSyncExternalStore(history.subscribe, history.getSnapshot, history.getSnapshot)
     .filter((tag) => tags.includes(tag));
   const recentLabel = t(RSC.TAG_MANAGE_RECENT_LABEL);

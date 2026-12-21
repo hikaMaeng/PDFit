@@ -2,9 +2,7 @@
 
 | Surface | Path | Compose service | Host ports |
 | --- | --- | --- | --- |
-| Standalone NAS app (Free) | `apps/pdfit/dist` | `pdfit` (profile `standalone`) | `127.0.0.1:${PDFIT_STANDALONE_PORT:-15203}` |
-| Hosted service (Pro) | `apps/service/dist` | `service` | `127.0.0.1:15201`, `127.0.0.1:15202` |
-| LAN redirect (Pro) | `apps/service/docker` | `service-lan` | `192.168.0.5:15202` |
+| Standalone NAS app (Free) | `apps/pdfit/dist` | `pdfit` | `127.0.0.1:${PDFIT_STANDALONE_PORT:-15203}` |
 
 ## Commands
 
@@ -12,16 +10,10 @@
 | --- | --- |
 | `npm run build` | Sync PDFGPU, check the release contract, and build every workspace |
 | `npm run deploy:standalone` | Build the Free app, recreate only `pdfit`, and refresh the library index |
-| `npm run deploy` | Alias of `deploy:service` (private checkout only) |
-| `npm run deploy:service` | Build locally and recreate the hosted `service` container |
-| `npm run verify:service-parity` | Check hosted-service alignment with the Docker PDFit release |
-| `npm run verify:repo` | Repository and Compose contract checks, including service parity |
+| `npm run deploy` | Alias of `deploy:standalone` |
+| `npm run verify:repo` | Check both workspace manifests and the single Compose service |
+| `npm run verify:shared-runtime-parity` | Compare the package build with the copy inside the app |
 | `npm run verify:pdfit` | Free service and viewer build artifact checks |
-
-`deploy:service`, `verify:service-parity`, and therefore `verify:repo` need the
-private `apps/service` and `packages/service_domain` checkouts at their current
-`origin/main`. A stale private checkout fails parity (for example, a service
-version that differs from the Docker PDFit version).
 
 `deploy:standalone` removes and recreates only the `pdfit` container. It never
 passes `-v`, so `/app/data` (PostgreSQL in `/app/data/pgvector`, bookmarks) and
@@ -54,10 +46,6 @@ Cover thumbnails are written to `/app/data/thumbnails`, inside `PDFIT_DATA_PATH`
 | `PDFIT_TASK_CONCURRENCY` | `2` | Worker threads shared by all background jobs |
 | `PDFIT_TASK_INITIAL_DELAY_SECONDS` | `30` | Delay before the first run after the container starts |
 | `PDFIT_TASK_COOLDOWN_MS` | `0` | Pause after each task before its worker takes the next |
-
-The `service` container reads the same four variables. Its cover thumbnails are written
-to `/app/data/thumbnails`, a subfolder of the existing `service-data` volume; no
-additional volume is declared for either service.
 
 Two Compose projects must never share one `PDFIT_DATA_PATH`: both containers would
 start PostgreSQL on the same data directory. Use a separate path and

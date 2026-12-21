@@ -9,8 +9,7 @@ if (!appDirArg) {
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const appDir = path.resolve(root, appDirArg);
-const apps = ['apps/pdfit', 'apps/service'].map((name) => path.join(root, name));
-if (!apps.includes(appDir) || realpathSync(appDir) !== appDir) {
+if (appDir !== path.join(root, 'apps/pdfit') || realpathSync(appDir) !== appDir) {
   throw new Error(`Unsupported PDFit app path: ${appDirArg}`);
 }
 const packageDir = path.join(root, 'packages/pdfit');

@@ -1,6 +1,6 @@
 # Overview
 
-`apps/pdfit` is the only deployable PDFit app. It combines the former Free library/viewer workflow with the former Pro Settings (AI servers) workflow. The embedded PostgreSQL/pgvector database needs no settings screen.
+`apps/pdfit` is the only deployable PDFit app. It serves the library, viewer, and AI settings from one image. The embedded PostgreSQL/pgvector database needs no settings screen.
 
 The service entry serves the library UI and `/api/*`. The viewer entry at `/viewer` uses the shared PDFium/WebGPU implementation and requires a usable WebGPU device.
 

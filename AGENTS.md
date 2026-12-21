@@ -1,18 +1,18 @@
 # PDFit workspace rules
 
-Read `AGENTS.local.md` when present for this checkout's paths, deployment settings, and edition-specific instructions.
+Read `AGENTS.local.md` when present for this checkout's paths and deployment settings.
 
 ## LLM 요청
 
 LLM 관련 기능을 구현하거나 수정할 때 PDFit의 모델 요청에 출력 토큰 수를 제한하는 파라미터를 보내지 않는다. `max_tokens`, `max_completion_tokens`, `max_output_tokens`와 공급자별 동등 옵션을 생략한다.
 
-`npm run verify:llm-requests`는 공유 패키지와 Free·Pro의 소스를 검사한다. 이 검사는 저장소 검증과 공식 빌드에서 실행한다. 공용 LLM 요청 함수도 출력 토큰 상한이 든 요청을 전송 전에 거절한다.
+`npm run verify:llm-requests`는 공유 패키지와 PDFit 앱의 소스를 검사한다. 이 검사는 저장소 검증과 공식 빌드에서 실행한다. 공용 LLM 요청 함수도 출력 토큰 상한이 든 요청을 전송 전에 거절한다.
 
 모델 응답을 받는 쪽에서도 본문 또는 추론의 누적 글자 수로 생성을 중단하지 않는다. 공식 빌드는 `npm run test:llm-requests`에서 긴 스트림의 종료까지 확인한다.
 
 ## 실증 테스트
 
-Free와 Pro의 실행 화면, 성능 실측, 통합 동작, 인수 및 회귀 검증은 Chrome용 Browser Use로 실제 Google Chrome 탭에서만 수행한다. Chrome 확장에 연결된 브라우저 도구에서 대상이 `chrome`인지 먼저 확인한다. Codex 내장 브라우저(`iab`)는 사용하지 않는다. 내장 브라우저 전용 스킬만 보이더라도 Chrome 연결을 별도로 확인한다.
+PDFit의 실행 화면, 성능 실측, 통합 동작, 인수 및 회귀 검증은 Chrome용 Browser Use로 실제 Google Chrome 탭에서만 수행한다. Chrome 확장에 연결된 브라우저 도구에서 대상이 `chrome`인지 먼저 확인한다. Codex 내장 브라우저(`iab`)는 사용하지 않는다. 내장 브라우저 전용 스킬만 보이더라도 Chrome 연결을 별도로 확인한다.
 
 Playwright, Puppeteer, Selenium, 브라우저 직접 제어 스크립트, 헤드리스 브라우저와 직접 API 호출을 실증 검증의 대체 수단으로 사용하지 않는다.
 
@@ -28,7 +28,7 @@ A feature is complete only after you have verified it, committed and pushed it, 
 
 1. Run the feature tests, update the documentation and test report, and verify changed behavior in Google Chrome with Browser Use.
 2. Commit the feature to its owning repository. Integrate it into the intended delivery branch and push that branch to its upstream. Verify that the remote branch contains the commit before removing any working copy.
-3. Deploy the pushed revision to the affected service using the repository deployment command. For Free, run `npm run deploy:standalone`. Verify Docker health, the published endpoint, and the changed behavior.
+3. Deploy the pushed revision to the affected service using the repository deployment command. Run `npm run deploy:standalone`. Verify Docker health, the published endpoint, and the changed behavior.
 4. Remove temporary test and build containers created for the feature. Identify each container by its name, Compose project and mounts. Preserve live services and persistent volumes.
 5. Remove the feature's temporary worktrees and its merged local and remote feature branches. Before removal, verify the repository, absolute worktree path, branch, commit, and clean status. Check that the upstream delivery branch contains the changes and that no other session is using the worktree or branch. Preserve the main checkout and any unmerged or uncommitted work.
 

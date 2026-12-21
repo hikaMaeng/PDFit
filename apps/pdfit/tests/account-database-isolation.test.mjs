@@ -30,8 +30,7 @@ test('real PostgreSQL account databases and cache roots are isolated', async (t)
   const registry = createAccountScopeRegistry({
     control, secret,
     connection: { host: url.hostname, port: Number(url.port) },
-    cacheRoot: path.join(directory, 'cache'),
-    assetsRoot: path.join(directory, 'assets'),
+    accountsRoot: path.join(directory, 'accounts'),
     maxActiveAccounts: 2,
   });
   t.after(async () => {
@@ -75,6 +74,8 @@ test('real PostgreSQL account databases and cache roots are isolated', async (t)
   assert.notEqual(accountA.database, accountB.database);
   assert.notEqual(accountA.role, accountB.role);
   assert.equal(await registry.get(accountAId), accountA);
+  assert.notEqual(accountA.accountRoot, accountB.accountRoot);
+  assert.notEqual(accountA.booksRoot, accountB.booksRoot);
   assert.notEqual(accountA.cacheRoot, accountB.cacheRoot);
   assert.notEqual(accountA.assetsRoot, accountB.assetsRoot);
 

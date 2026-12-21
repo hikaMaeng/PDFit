@@ -4,30 +4,11 @@ import { createRequire } from 'node:module';
 const ts = createRequire(new URL('../packages/pdfit/package.json', import.meta.url))('typescript');
 
 // 개발 시 정적 UI 문구만 처리한다. 사용자 파일·태그·환경 설정은 읽지 않는다.
-const root = process.cwd();
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]);
 const parse = (file) => ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, file.endsWith('tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-const strings = (node) => {
-  if (ts.isStringLiteralLike(node)) return [node.text];
-  const result = [];
-  ts.forEachChild(node, (child) => { result.push(...strings(child)); });
-  return result;
-};
 const english = new Set();
 const korean = new Set();
 ['Saving {count} changes…', '{count} changes failed', 'Drag to move annotation tools', 'Annotation color', 'Annotation fill color'].forEach((s) => english.add(s));
-for (const file of walk(path.join(root, 'apps/service/src/front')).filter((f) => /\.tsx?$/.test(f))) {
-  const source = parse(file);
-  const visit = (node) => {
-    if (ts.isVariableDeclaration(node) && node.type?.getText(source).includes('Record<PdfitLanguage') && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
-      const en = node.initializer.properties.find((p) => p.name?.getText(source) === 'en');
-      if (en && ts.isPropertyAssignment(en)) strings(en.initializer).forEach((s) => english.add(s));
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-}
-Object.values(JSON.parse(fs.readFileSync('apps/service/assets/i18n/en.json', 'utf8'))).forEach((s) => english.add(s));
 const messageSource = parse('packages/pdfit/src/front/i18n/messages.ts');
 const visitMessages = (node) => {
   if (ts.isPropertyAssignment(node) && ts.isArrayLiteralExpression(node.initializer)) {

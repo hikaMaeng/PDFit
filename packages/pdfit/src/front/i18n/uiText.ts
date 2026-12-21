@@ -1,20 +1,20 @@
 import type { PdfitLanguage } from '../model/languagePreference.js';
 import { pdfitLanguagePreferenceModel } from '../model/languagePreference.js';
-import enRu from './catalog/en-ru.json';
-import enMs from './catalog/en-ms.json';
-import enBn from './catalog/en-bn.json';
-import enJa from './catalog/en-ja.json';
-import koEn from './catalog/ko-en.json';
-import koJa from './catalog/ko-ja.json';
-import koZh from './catalog/ko-zh.json';
-import koEs from './catalog/ko-es.json';
-import koHi from './catalog/ko-hi.json';
-import koAr from './catalog/ko-ar.json';
-import koFr from './catalog/ko-fr.json';
-import koPt from './catalog/ko-pt.json';
-import koRu from './catalog/ko-ru.json';
-import koMs from './catalog/ko-ms.json';
-import koBn from './catalog/ko-bn.json';
+import enRu from './catalog/en-ru.json' with { type: 'json' };
+import enMs from './catalog/en-ms.json' with { type: 'json' };
+import enBn from './catalog/en-bn.json' with { type: 'json' };
+import enJa from './catalog/en-ja.json' with { type: 'json' };
+import koEn from './catalog/ko-en.json' with { type: 'json' };
+import koJa from './catalog/ko-ja.json' with { type: 'json' };
+import koZh from './catalog/ko-zh.json' with { type: 'json' };
+import koEs from './catalog/ko-es.json' with { type: 'json' };
+import koHi from './catalog/ko-hi.json' with { type: 'json' };
+import koAr from './catalog/ko-ar.json' with { type: 'json' };
+import koFr from './catalog/ko-fr.json' with { type: 'json' };
+import koPt from './catalog/ko-pt.json' with { type: 'json' };
+import koRu from './catalog/ko-ru.json' with { type: 'json' };
+import koMs from './catalog/ko-ms.json' with { type: 'json' };
+import koBn from './catalog/ko-bn.json' with { type: 'json' };
 
 export type EstablishedPdfitLanguage = Exclude<PdfitLanguage, 'ru' | 'ms' | 'bn'>;
 
@@ -54,7 +54,6 @@ const koreanTerminologyCopy: Record<string, string> = {
   '북마크를 저장하지 못했습니다.': '보관함에 저장하지 못했습니다.',
   '도서 정보 찾기': '문서 정보 찾기',
   '도서 항목 직접 입력': '문서 항목 직접 입력',
-  '12,000원 결제 후 도서 정보 찾기': '12,000원 결제 후 문서 정보 찾기',
   '도서 정보 찾기를 중단했습니다.': '문서 정보 찾기를 중단했습니다.',
   '도서 정보 조회 시간이 지났습니다.': '문서 정보 조회 시간이 지났습니다.',
   '도서 정보 조회 시간이 지났습니다. 다시 시도하거나 직접 입력해 주세요.': '문서 정보 조회 시간이 지났습니다. 다시 시도하거나 직접 입력해 주세요.',

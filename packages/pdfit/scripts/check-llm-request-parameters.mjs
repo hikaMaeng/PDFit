@@ -9,12 +9,9 @@ const { names, exactNames } = JSON.parse(readFileSync(policy, 'utf8'));
 const outputTokenKeys = new Set(names.map(key => key.replaceAll('_', '')));
 const exactOutputTokenKeys = new Set(exactNames);
 const roots = [join(root, 'bin'), join(root, 'scripts')];
-for (const kind of ['apps', 'packages']) {
-  const workspace = join(root, kind);
-  if (!existsSync(workspace)) continue;
-  for (const module of readdirSync(workspace, { withFileTypes: true })) {
-    if (module.isDirectory()) roots.push(join(workspace, module.name, 'src'), join(workspace, module.name, 'scripts'));
-  }
+const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+for (const workspace of manifest.workspaces) {
+  roots.push(join(root, workspace, 'src'), join(root, workspace, 'scripts'));
 }
 
 for (const directory of roots.filter(path => existsSync(path))) {

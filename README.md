@@ -33,7 +33,7 @@ The brand mark is the same compact transparent PNG used by the service header an
 - **Visual bookmarks** — drag a page region to save a high-resolution JPEG capture with absolute PDF coordinates, border/fill color, opacity, and comments. The overlay follows zoom, scroll, page changes, and two-page layout changes.
 - **Bookmark workspace** — review recent or book-grouped captures, preview the original image, jump to its page, edit colors/comments, and delete from the library or viewer.
 - **AI-ready foundation** — configure AI servers from the Settings page (the embedded pgvector database needs no setup).
-- **Local-first deployment** — the public checkout keeps the local/USB/SMB contract and does not require an account or remote storage service.
+- Mount a local, USB, or SMB library and keep reading data in PostgreSQL.
 
 ## Quick start
 
@@ -44,7 +44,7 @@ Requirements: Node.js 20 or newer with npm, and Docker Desktop (or Docker Engine
 Install the released launcher directly from the GitHub repository with npm:
 
 ```bash
-npm install https://github.com/hikaMaeng/PDFit.git#v0.6.1
+npm install https://github.com/hikaMaeng/PDFit.git#v0.7.0
 ```
 
 After installation, run the launcher with `npx`:
@@ -74,27 +74,21 @@ To see all launcher options, run:
 npx pdfit --help
 ```
 
-To use a different release, replace `v0.6.1` in the install command with the desired Git tag.
+To use a different release, replace `v0.7.0` in the install command with the desired Git tag.
 
 ### Install from a source checkout
 
 For development or local source changes, clone the repository and install its npm workspace dependencies:
 
 ```bash
-git clone --branch v0.6.1 https://github.com/hikaMaeng/PDFit.git
+git clone --branch v0.7.0 https://github.com/hikaMaeng/PDFit.git
 cd PDFit
 npm install
 npm run deploy:standalone
 ```
 
 `npm run deploy:standalone` builds and starts the standalone NAS app on
-[http://127.0.0.1:15203](http://127.0.0.1:15203). Maintainers with the private
-hosted-service modules use `npm run deploy` instead.
-
-With `npm run deploy`, open [http://127.0.0.1:15201](http://127.0.0.1:15201) to use the real local
-service application. The separate `192.168.0.5:15202` binding redirects to
-`https://pdfit.io`. Local sign-in uses the approved public callback and a
-single-use handoff to return the session to the loopback app.
+[http://127.0.0.1:15203](http://127.0.0.1:15203). Use `npm run deploy` for the same deployment.
 
 The repository Compose contract mounts the configured library into `/app/data/books`.
 Set `PDFIT_BOOKMARKS_PATH` in the repository's local `.env` to a writable local
@@ -113,7 +107,7 @@ in PostgreSQL. Deleting a bookmark removes both records and its JPEG asset.
 | Command | Purpose |
 | --- | --- |
 | `npm run build` | Build the shared package and integrated app |
-| `npm run deploy` | Build and recreate the authenticated service used by both local and hosted bindings |
+| `npm run deploy` | Build PDFit and recreate its container on the configured library volume |
 | `npm run verify:repo` | Check repository and Compose contracts |
 | `npm run verify:pdfit` | Check the Free service and viewer build artifacts |
 | [Chrome Browser Use](docs/08-verification-and-evidence.md#chrome-실증-테스트) | Run live acceptance and regression checks |
@@ -124,14 +118,9 @@ Use `npm run deploy` as the Docker entrypoint. The runtime image copies the preb
 ## Architecture at a glance
 
 ```text
-apps/service                Authentication, billing, Drive library, local port 15201 and diagnostic port 15202
-        │
-        └── packages/pdfit   Shared React UI, viewer, routes, and metadata contracts
-
-apps/pdfit                  Opt-in legacy NAS standalone profile on port 15203
+apps/pdfit                  Library, viewer, settings, and Docker runtime on port 15203
+        └── packages/pdfit   Shared React UI, PDF rendering, routes, and metadata contracts
 ```
-
-Ports 15201 and 15202 serve the same browser build, API process, metadata, and release version. The account footer and logout action therefore cannot drift between local and service deployments.
 
 ## Documentation
 

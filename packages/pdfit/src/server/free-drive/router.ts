@@ -11,7 +11,7 @@ import {
   parseDrivePairing, secretPattern, uuidPattern, type DriveFolderPage, type DriveLibraryState,
 } from '../../common/protocol/free-drive/index.js';
 import { matchesReadTag } from '../routes/cachedPdf.js';
-import { parsePdfitByteRange } from '../routes/remoteFolders.js';
+import { parsePdfitByteRange } from '../routes/byteRange.js';
 import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import { createFreeDriveStore, type Grant, type MountedFolder } from './store.js';
 import { createFreeDriveClient, DriveRouteError, parseFolderReference, type IndexedDriveEntry } from './drive.js';

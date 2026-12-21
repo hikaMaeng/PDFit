@@ -85,8 +85,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
 } = {}) {
   const loadSelection = selection?.load;
   const { t, ui } = usePdfitI18n();
-  const { bookMetadataEnabled, bookResearchAccess, aiAutoTagAccess, onAiTagRemoved, serverThumbnails } = usePdfitFrontConfig();
-  const canUseAiAutoTag = aiAutoTagAccess?.() ?? true;
+  const { bookMetadataEnabled, bookResearchAccess, serverThumbnails } = usePdfitFrontConfig();
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
@@ -398,7 +397,6 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
       setTagNotice({ message: ui("\"{p0}\" 태그가 추가되었습니다.", { p0: trimmed }), severity: 'success' });
       return true;
     } catch (e) {
-      await tagsApi.restoreCachedRelation(folder, file, trimmed, false, driveFileId);
       setTagDialog((prev) => prev && prev.file === tagDialog.file && prev.driveFileId === tagDialog.driveFileId && prev.folder === tagDialog.folder
         ? { ...prev, currentTags: prev.currentTags.filter((item) => item !== trimmed) } : prev);
       setBookTags((prev) => ({ ...prev, [key]: (prev[key] ?? []).filter((item) => item !== trimmed) }));
@@ -425,11 +423,9 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
     folderLibraryModel.get(folder).removeTag(file, tag, driveFileId);
     try {
       await tagsApi.removeTag(folder, file, tag, driveFileId);
-      await onAiTagRemoved?.({ folder, filename: file, driveFileId, tag });
       window.dispatchEvent(new Event('tags-changed'));
       setTagNotice({ message: ui("\"{p0}\" 태그가 삭제되었습니다.", { p0: tag }), severity: 'success' });
     } catch (e) {
-      await tagsApi.restoreCachedRelation(folder, file, tag, true, driveFileId);
       setTagDialog((prev) => prev && !prev.currentTags.includes(tag) ? { ...prev, currentTags: [...prev.currentTags, tag] } : prev);
       setBookTags((prev) => ({ ...prev, [key]: (prev[key] ?? []).includes(tag) ? (prev[key] ?? []) : [...(prev[key] ?? []), tag] }));
       publishTagSummaryOptimistic(tag, 1);
@@ -452,11 +448,9 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
     folderLibraryModel.get(folder).removeTag(filename, tag, driveFileId);
     try {
       await tagsApi.removeTag(folder, filename, tag, driveFileId);
-      await onAiTagRemoved?.({ folder, filename, driveFileId, tag });
       window.dispatchEvent(new Event('tags-changed'));
       setTagNotice({ message: ui("\"{p0}\" 태그가 삭제되었습니다.", { p0: tag }), severity: 'success' });
     } catch (e) {
-      await tagsApi.restoreCachedRelation(folder, filename, tag, true, driveFileId);
       setBookTags((prev) => ({ ...prev, [key]: (prev[key] ?? []).includes(tag) ? (prev[key] ?? []) : [...(prev[key] ?? []), tag] }));
       if (tag === tagName && removedBook) setBooks((prev) => prev.some((book) => bookIdentity(book) === key) ? prev : [...prev, removedBook]);
       folderLibraryModel.get(folder).addTag(filename, tag, driveFileId);
@@ -468,7 +462,6 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   }, [books, locks, tagName]);
 
   const handleBookAutoTag = async (book: BookRef) => {
-    if (!canUseAiAutoTag) return;
     const key = bookIdentity(book);
     if (!locks.begin('ai', key)) return;
     try {
@@ -523,7 +516,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           serverCover={serverThumbnails} tags={bookTags[identity] ?? []} tagColors={tagColors} tagIcons={tagIcons}
           onMove={(folder, filename) => void moveRow(folder, filename, book.driveFileId)}
           onDelete={() => setConfirmDelete(book)}
-          onAutoTag={canUseAiAutoTag ? () => void autoTagRow(book) : undefined}
+          onAutoTag={() => void autoTagRow(book)}
           autoTagging={autoTagging}
           autoTagPhase={autoTagPhase(identity)}
           autoTagDisabled={isBookBusy(identity) || (autoTagSlotsFull && !autoTagging)}
@@ -532,7 +525,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
           onEditMetadata={bookMetadataEnabled ? () => void editRowMetadata(book) : undefined}
         />;
       }} />
-  ), [libraryView, recent, selection?.listTestId, pathname, books, keys, tagColors, tagIcons, bookTags, serverThumbnails, canUseAiAutoTag,
+  ), [libraryView, recent, selection?.listTestId, pathname, books, keys, tagColors, tagIcons, bookTags, serverThumbnails,
     bookMetadataEnabled, isAutoTagging, autoTagPhase, isBookBusy, autoTagSlotsFull, moveRow, manageRowTags,
     editRowMetadata, autoTagRow, removeRowTag, reloadRows]);
 
@@ -595,7 +588,6 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
         onClose={() => setMetadataTarget(null)}
         onCoverChanged={() => window.dispatchEvent(new Event('folders-changed'))}
         canUseAiResearch={bookResearchAccess?.() ?? false}
-        onUpgrade={() => { setMetadataTarget(null); navigate('/pricing'); }}
       />
 
       {/* 이동 다이얼로그 */}
@@ -627,7 +619,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
 
       {/* 태그 관리 다이얼로그 */}
       {tagDialog && <BookTagDialog key={dialogBookKey} file={tagDialog.file} currentTags={tagDialog.currentTags}
-        tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy} canUseAi={canUseAiAutoTag}
+        tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy}
         onAdd={handleAddTag} onRemove={handleRemoveTag} onClose={() => { ++tagRequest.current; setTagDialog(null); }} />}
       <TagNoticeSnackbar notice={tagNotice} onClose={() => setTagNotice(null)} />
     </Box>

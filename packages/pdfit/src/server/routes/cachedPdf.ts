@@ -4,7 +4,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
-import { parsePdfitByteRange } from './remoteFolders.js';
+import { parsePdfitByteRange } from './byteRange.js';
 import type { PdfFileCache } from '../services/pdfFileCache.js';
 
 // Only call after authorizing the current representation. ETag takes

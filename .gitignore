@@ -14,8 +14,10 @@ AGENTS.md
 **/AGENTS.md
 !/AGENTS.md
 /AGENTS.local.md
-/apps/service/
-/packages/service_domain/
+/apps/*/
+!/apps/pdfit/
+/packages/*/
+!/packages/pdfit/
 apps/*/.env
 apps/*/docker/volumes/data/
 apps/*/.turbo/

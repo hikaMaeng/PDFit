@@ -27,7 +27,7 @@ PDFit의 가장 큰 가치는 두 가지입니다.
 - **시각적 북마크** — 페이지 영역을 고해상도 JPEG로 캡처하고 PDF 좌표, 색상, 투명도, 코멘트를 함께 저장합니다.
 - **북마크 작업공간** — 최근 캡처 또는 책별 북마크를 검토하고 원본 미리보기, 페이지 이동, 편집, 삭제를 지원합니다.
 - **AI 확장 기반** — Settings에서 AI 서버를 설정할 수 있습니다(내장 pgvector DB는 설정이 필요 없습니다).
-- **로컬 우선 배포** — 계정 로그인이나 원격 저장소 없이 공개 저장소만으로 로컬 Docker 서비스를 실행할 수 있습니다.
+- 공개 저장소에서 바로 로컬 Docker 서비스를 실행합니다.
 
 ## 빠른 시작
 
@@ -38,7 +38,7 @@ PDFit의 가장 큰 가치는 두 가지입니다.
 GitHub 저장소에서 최신 릴리스의 런처를 설치합니다.
 
 ```bash
-npm install https://github.com/hikaMaeng/PDFit.git#v0.6.1
+npm install https://github.com/hikaMaeng/PDFit.git#v0.7.0
 ```
 
 설치가 끝나면 `npx`로 런처를 실행합니다.
@@ -68,20 +68,20 @@ Windows 경로는 `D:\\Books`나 `S:\\pdf-library`처럼 드라이브를 포함�
 npx pdfit --help
 ```
 
-다른 릴리스를 사용하려면 설치 명령의 `v0.6.1`를 원하는 Git tag로 바꾸면 됩니다.
+다른 릴리스를 사용하려면 설치 명령의 `v0.7.0`를 원하는 Git tag로 바꾸면 됩니다.
 
 ### 소스에서 실행
 
 개발 또는 로컬 소스 변경이 필요하면 다음과 같이 실행합니다.
 
 ```bash
-git clone --branch v0.6.1 https://github.com/hikaMaeng/PDFit.git
+git clone --branch v0.7.0 https://github.com/hikaMaeng/PDFit.git
 cd PDFit
 npm install
 npm run deploy:standalone
 ```
 
-그 다음 [http://127.0.0.1:15203](http://127.0.0.1:15203)을 엽니다. 비공개 호스팅 서비스 모듈이 있는 관리자 환경에서는 `npm run deploy`로 15201의 서비스 앱을 배포합니다.
+그 다음 [http://127.0.0.1:15203](http://127.0.0.1:15203)을 엽니다. `npm run deploy`도 같은 앱을 시작합니다.
 
 ## 개발 명령
 
@@ -89,7 +89,7 @@ npm run deploy:standalone
 | --- | --- |
 | `npm run build` | 공유 패키지와 통합 앱 빌드 |
 | `npm run deploy:standalone` | 독립 실행형 앱 빌드 후 `pdfit` 컨테이너만 재생성 |
-| `npm run deploy` | 호스팅 서비스 빌드 후 `service` 컨테이너 재생성(비공개 모듈 필요) |
+| `npm run deploy` | 같은 독립 실행형 앱 배포 |
 | `npm run verify:repo` | 저장소와 Compose 계약 검사 |
 | `npm run verify:pdfit` | Free 서비스와 뷰어 빌드 산출물 검사 |
 | [Chrome Browser Use](docs/08-verification-and-evidence.md#chrome-실증-테스트) | 실증 인수·회귀 시험 |

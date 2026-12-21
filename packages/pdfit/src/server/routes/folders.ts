@@ -23,7 +23,7 @@ import type { ThumbnailValidators } from '../thumbnails/validators.js';
 import { catalogCover } from '../covers/coverOverrideStore.js';
 import { matchesReadTag, serveCachedPdf } from './cachedPdf.js';
 import type { PdfPreviewRenderer } from '../pdf-preview/service.js';
-import { parsePdfitByteRange } from './remoteFolders.js';
+import { parsePdfitByteRange } from './byteRange.js';
 
 type ReqWithParams = { params: Record<string, string> };
 

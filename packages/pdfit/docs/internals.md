@@ -169,54 +169,6 @@ Bookmark assets are served from the current sibling `books/bookmarks` directory
 with the historical `data/bookmarks` directory as a read-only fallback. New
 captures are stored only at the current location.
 
-## Hosted IndexedDB cache
-
-The optional browser cache owns `meta`, `folders`, `pdfs`, `tags`, `pdfTags`,
-`bookmarks`, `progress`, `viewerStates`, and `syncState`. A schema-versioned hydration
-marker makes subsequent service loads read locally. Cache replacement uses one read-write
-transaction so the UI never observes a partially hydrated snapshot.
-
-[IndexedDB lookup and reconciliation](../src/front/cache/metadataCache.ts) upgrades
-the database in place. Folder reads use the folder-name and parent-folder indexes.
-Tag reads fetch relations by PDF ID and load each referenced tag once. Background
-revalidation writes changed rows in one transaction and returns the folder names
-whose files or tags changed. The rail uses this result to target invalidation.
-
-PDF list projections retain each row's `driveFileId`. Folder navigation places that ID
-in the viewer URL, and the viewer chooses `/api/folders/by-id/:driveFileId` for PDF bytes.
-The folder/name URL remains a compatibility fallback only when no ID is available. The
-hosted adapter can therefore serve repeated PDF Range reads without rebuilding a Drive
-snapshot or searching by mutable names.
-
-## Direct resumable upload
-
-The hosted client first validates the `%PDF-` signature, requests a metadata-only remote
-session, and uploads sequential 8 MiB chunks from `File` slices. A network interruption
-causes an empty status PUT; the next offset always comes from the remote `Range` response.
-One expired session may be recreated. Multiple selected files share aggregate progress and
-the IndexedDB snapshot is invalidated only after every completed file has been verified by
-the service. Local adapters continue using the multipart endpoint.
-
-## Hosted incremental refresh
-
-The common browser refresh contract remains `POST /api/folders/refresh`; hosted storage
-implements it with a Spreadsheet `changePageToken`. After the server applies all Drive
-change pages, the browser invalidates and atomically rehydrates IndexedDB. Local filesystem
-refresh behavior is unchanged.
-
-## Hosted metadata outbox
-
-Hosted tag, bookmark, progress, and viewer-state mutations are written to the separate
-`pdfit-metadata-outbox-{account}` IndexedDB before their HTTP request begins. A successful
-response removes the exact operation; a terminal 4xx response also removes it and restores
-the authoritative cache. Network and 5xx failures remain durable for startup/online retry.
-Coalescing keys retain only the latest progress, viewer state, tag relation, color, or edit
-intent. Bookmark creation instead retains its UUID operation ID so a repeated request maps
-to the same service-side bookmark and Drive image identities.
-
-The outbox is a narrow partial-failure bridge, not a general reconciliation engine. It does
-not scan Drive for orphan images or delete remotely unreferenced data.
-
 ## Document list open history
 
 The list shares a responsive grid with `PdfListHeader` for name, last-opened time,
@@ -541,9 +493,7 @@ GPU 뷰어는 저장된 페이지를 `loadPhase === 'ready'`에서 적용한다.
 
 ## Background tasks
 
-`src/server/tasks/` is a general periodic-work layer in the shared package, so the local
-runtime and a hosted runtime run the same scheduler, queue, and worker pool. Thumbnails
-are its first job; later periodic jobs reuse it unchanged.
+`src/server/tasks/` provides a scheduler, queue, and worker pool for thumbnails and other periodic tasks.
 
 | File | Role |
 | --- | --- |
@@ -575,27 +525,6 @@ Adding a job:
 3. Register it on the scheduler. The local runtime does that next to the thumbnail job
    in `bootstrap/createCommonRouters.ts`.
 
-Hosted runtime: the local assembly (`backgroundTasks` option) only exists on the
-`booksRoot` path, which a hosted server does not use. A hosted server builds its own
-scheduler from the same entry and registers its own definitions:
-
-```ts
-const scheduler = createPdfitTaskScheduler(readPdfitTaskSchedulerEnvironment(process.env));
-scheduler.register(accountThumbnailJob);   // its own plan(), any task script
-scheduler.start();
-// mount createTasksRouter(scheduler) behind the server's own authentication
-```
-
-What differs per edition is only the job definition: which items exist (`plan`), where
-a result is stored, and who may read it. The local thumbnail job lists a directory and
-writes files; a hosted job lists an account's library and stores results per account.
-The hosted service does this for Drive libraries: its job plans from each active
-account's library index, `prepare` issues a one-time loopback URL so no credential
-reaches a worker, and results go to a per-account subfolder of its data volume.
-The hosted service does this for Drive libraries: its job plans from each active
-account's library index, `prepare` issues a one-time loopback URL so no credential
-reaches a worker, and results go to a per-account subfolder of its data volume.
-
 ## Server thumbnails
 
 `src/server/thumbnails/` renders page 1 of each library PDF to a 360 px wide JPEG.
@@ -603,7 +532,7 @@ reaches a worker, and results go to a per-account subfolder of its data volume.
 * `thumbnailTask.worker.ts` is the task script. PDF.js (`pdfjs-dist` legacy build) reads
   the source in 256 KB ranges and draws on `@napi-rs/canvas`; the result is written to a
   temporary file and renamed. The source is `{ kind: 'file', path }` or
-  `{ kind: 'http', url, headers }`, so a hosted job can render a PDF behind a storage API
+  `{ kind: 'http', url, headers }`, so a worker can render a PDF behind a storage API
   that honours `Range` (for example with a bearer token) using the same script,
   exported as `THUMBNAIL_TASK_SCRIPT_URL`.
 * `thumbnailStore.ts` owns the file naming. A thumbnail is
@@ -632,14 +561,13 @@ glibc's default dynamic thresholds the freed memory stays in the process heap. T
 standalone entrypoint starts Node with `MALLOC_MMAP_THRESHOLD_=65536` and
 `MALLOC_TRIM_THRESHOLD_=131072`; measured on 120 library PDFs with 2 workers, resident
 memory after the batch was 367 MB without and 117 MB with these settings (peak 692 MB
-vs 414 MB, same duration). `MALLOC_ARENA_MAX=2` alone made no difference. A hosted
-image that enables background tasks should start Node the same way.
+vs 414 MB, same duration). `MALLOC_ARENA_MAX=2` alone made no difference.
 
 ### LNB 제목 검색 (2026-11-10)
 
 LNB 상단(앱 이름 헤더 바로 아래, 스크롤 영역 밖)에 검색창과 검색 버튼이 고정되어 있다. `role="search"` 폼이며 테스트 훅은 `lnb-search`, `lnb-search-input`, `lnb-search-submit`, `lnb-search-clear`다. 입력이 비어 있으면 버튼은 비활성이고 Enter·버튼 모두 `/search?q=<검색어>`로 이동한다. 모바일 드로어는 제출 후 닫힌다. `/search`에서는 입력값이 주소의 `q`와 동기화되고, 다른 페이지에서는 입력 중이던 값을 유지한다.
 
-검색 대상은 책 제목(확장자 제외 파일명)뿐이며 부분 문자열, 대소문자 무시, NFC 정규화 기준이다. 검색어가 초성(ㅇㅂ 등)이면 `books.title_choseong`(한글 음절을 초성으로 바꾸고 공백을 뺀 값)과 제목을 동시에 찾는다. 안내 문구는 한국어에서 `책 제목 검색 (초성 가능)`이다. 조회는 파일 시스템이 아니라 DB다(서버는 `books` 테이블, 호스팅 런타임은 IndexedDB 스냅샷). 규칙은 `docs/api.md`의 Title search endpoint 참고.
+검색 대상은 책 제목(확장자 제외 파일명)뿐이며 부분 문자열, 대소문자 무시, NFC 정규화 기준이다. 검색어가 초성(ㅇㅂ 등)이면 `books.title_choseong`(한글 음절을 초성으로 바꾸고 공백을 뺀 값)과 제목을 동시에 찾는다. 안내 문구는 한국어에서 `책 제목 검색 (초성 가능)`이다. 서버는 `books` 테이블을 조회한다. 규칙은 `docs/api.md`의 Title search endpoint 참고.
 
 `front/pages/SearchPage.tsx`는 별도 결과 페이지다. 헤더에 건수(`search-result-count`), 목록/표지 보기 전환, 행마다 폴더 위치 버튼과 태그를 보여 주며 폴더·태그 변경 이벤트에서 같은 검색어로 다시 조회한다. 결과 상한(500)에서 잘리면 `search-results-limited`로 전체 건수를 알린다. `PdfCoverItem`의 `onTagDelete`, `onManageTags`, `onMove`, `onDelete`는 선택값이라 넘기지 않으면 해당 버튼을 그리지 않는다.
 

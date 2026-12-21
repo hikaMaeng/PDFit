@@ -175,11 +175,10 @@ export { createPdfitCommonRouterAssembly, createPdfitMetadataRouterMounts } from
 export type { MetadataStoreResolver } from '../routes/metadataStoreResolver.js';
 export { createFreeDriveStore } from '../free-drive/store.js';
 export { createPdfitFreeDriveRouter } from '../free-drive/router.js';
-export { createPdfitRemoteFoldersRouter, parsePdfitByteRange } from '../routes/remoteFolders.js';
+export { parsePdfitByteRange } from '../routes/byteRange.js';
 export { createFilesystemService, DestinationFileExistsError } from '../services/filesystem.js';
 export { createLibraryVolumeGuard } from '../services/libraryVolume.js';
 export { localPdfRevision, localPdfStat } from '../pdf-page-edit/localFile.js';
-export type { PdfitRemoteFile, PdfitRemoteFoldersRouterOptions, PdfitRemoteLibraryAdapter, PdfitRemoteRefreshResult, PdfitRemoteThumbnail, PdfitRemoteThumbnailState, PdfitResumableUploadSession } from '../routes/remoteFolders.js';
 export { createThumbnailStore, isThumbnailStamp, thumbnailFileName, thumbnailSourceStamp, THUMBNAIL_FAILURE_RETRY_MS } from '../thumbnails/thumbnailStore.js';
 export type { ThumbnailStore } from '../thumbnails/thumbnailStore.js';
 export { AUTOMATIC_TAG_MAX, AUTOMATIC_TAG_MIN, AUTOMATIC_TAG_SYSTEM_PROMPT, BOOKSTORE_TAG_TAXONOMY, bookTitleFromFilename, createLocalTitleTagSuggestionProvider, createOpenAiCompatibleTagSuggestionProvider, createTagSuggestionProviderFromEnvironment, createYes24PublicBookLookup, createYes24PublicPageTagSuggestionProvider, createYes24TagSuggestionProvider, normalizeSuggestedTags, scoreBookTitleMatch, selectAutomaticTags } from '../services/tagSuggestion.js';

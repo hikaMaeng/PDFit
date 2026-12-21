@@ -145,14 +145,20 @@ test('source verification rejects output token keys in all workspaces', async (t
   const root = await mkdtemp(join(tmpdir(), 'pdfit-llm-policy-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const script = fileURLToPath(new URL('../scripts/check-llm-request-parameters.mjs', import.meta.url));
-  for (const [module, source] of [
-    ['apps/pdfit', 'send({ max_completion_tokens: 8192 });'],
-    ['apps/service', 'send({ generationConfig: { maxOutputTokens: 1000 } });'],
-    ['packages/service_domain', 'send({ options: { ["num_predict"]: 123 } });'],
+  await writeFile(join(root, 'package.json'), JSON.stringify({ workspaces: ['apps/pdfit', 'packages/pdfit'] }));
+  const sibling = join(root, 'apps', 'unrelated', 'src');
+  await mkdir(sibling, { recursive: true });
+  await writeFile(join(sibling, 'ignored.ts'), 'send({ max_tokens: 1 });');
+  const isolated = spawnSync(process.execPath, [script, root], { encoding: 'utf8' });
+  assert.equal(isolated.status, 0, isolated.stderr);
+  for (const [module, name, source] of [
+    ['apps/pdfit', 'app', 'send({ max_completion_tokens: 8192 });'],
+    ['packages/pdfit', 'google', 'send({ generationConfig: { maxOutputTokens: 1000 } });'],
+    ['packages/pdfit', 'local', 'send({ options: { ["num_predict"]: 123 } });'],
   ]) {
     const directory = join(root, module, 'src');
     await mkdir(directory, { recursive: true });
-    await writeFile(join(directory, 'fixture.ts'), source);
+    await writeFile(join(directory, name + '.ts'), source);
   }
   const rejected = spawnSync(process.execPath, [script, root], { encoding: 'utf8' });
   assert.equal(rejected.status, 1, rejected.stderr);

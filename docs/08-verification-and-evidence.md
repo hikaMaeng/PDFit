@@ -24,7 +24,7 @@ Node.js 22.10 이상과 로컬 Docker 엔진을 사용한다. `npm ci` 후 `npm 
 
 ## Chrome 실증 테스트
 
-1. 대상 에디션을 공식 명령으로 배포한다. Free는 `npm run deploy:standalone`, Pro는 `npm run deploy:service`를 쓴다. 데이터를 수정하는 시나리오는 별도 Compose 프로젝트와 시험 서재에서 실행한다.
+1. `npm run deploy:standalone`으로 배포한다. 데이터를 수정하는 시나리오는 별도 Compose 프로젝트와 시험 서재에서 실행한다.
 2. Browser Use로 실제 Google Chrome 탭을 열고 대상 URL로 이동한다. 해당 [기능별 계획](../apps/pdfit/tests/plans/)이나 [인수 시험](../apps/pdfit/tests/plans/free-acceptance-matrix-20260416.md)의 동작을 화면에서 수행한다.
 3. 화면 결과, 오류 메시지, 재조회나 새로고침 뒤의 상태를 확인한다. 화면 조작에서 발생한 요청은 Chrome 네트워크 기록에서 확인한다. 지연이나 실패 응답이 필요하면 격리 서비스에서 시험 조건을 준비한다.
 4. Chrome 또는 Browser Use에 연결할 수 없거나 시험 조건을 마련할 수 없으면 결과를 미실행으로 기록한다.

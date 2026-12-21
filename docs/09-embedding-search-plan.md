@@ -6,7 +6,7 @@
 
 ## 첫 적용 범위
 
-첫 적용은 Free로 잡는다. 원문 조회, PostgreSQL 저장, 큐와 검색은 `packages/pdfit`이 맡는다. Free의 AI 설정과 라우터 연결은 `apps/pdfit`에 둔다. Pro 적용에는 계정별 원문·검색·삭제를 공용 로직과 연결하는 별도 설계가 필요하다.
+원문 조회, PostgreSQL 저장, 큐와 검색은 `packages/pdfit`이 맡는다. Free의 AI 설정과 라우터 연결은 `apps/pdfit`에 둔다.
 
 | `ref` | 원문 | `refid` |
 | --- | --- | --- |

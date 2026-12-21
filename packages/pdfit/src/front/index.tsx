@@ -115,8 +115,6 @@ export function createPdfitFrontApp(extension: PdfitFrontExtension = {}) {
     appVersion: extension.appVersion ?? '0.0.0',
     extraRoutes: extension.extraRoutes ?? [],
     extraSidebarItems: extension.extraSidebarItems ?? [],
-    aiAutoTagAccess: extension.aiAutoTagAccess,
-    onAiTagRemoved: extension.onAiTagRemoved,
     bookMetadataEnabled: extension.bookMetadataEnabled,
     serverThumbnails: extension.serverThumbnails,
     contentSearch: extension.contentSearch,

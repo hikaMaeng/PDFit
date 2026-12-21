@@ -59,7 +59,7 @@ Shared package changes are verified through:
   failed plan, urgent submissions, timers), worker pool with real worker threads
   (script error, contract violation, timeout recovery), and the thumbnail job end to
   end with real PDF.js rendering (fresh/stale/orphan/failed thumbnails, offline-library
-  guard, HTTP route states), and a hosted-style job on `createPdfitTaskScheduler` that
+  guard, HTTP route states), and an authenticated HTTP job on `createPdfitTaskScheduler` that
   renders through authenticated HTTP range reads with the shared script
 * `npm run verify:release-contract`
 * integrated app build and deploy
@@ -202,17 +202,6 @@ and captures top/middle browser screenshots under `test/YYYYMMDD/<run>/`.
 
 The performance scenario must load a real PDF, assert page shells and canvas
 output, exercise zoom, fit, and view-mode controls, and verify the `webgpu` backend.
-
-Hosted IndexedDB changes require a real browser engine. The service browser fixture uses
-mock authentication and a mock Spreadsheet snapshot to verify first hydration, reload
-without another request, and reconstruction after database deletion without Google API calls.
-
-For metadata cache regressions, start Chrome with a version-1
-IndexedDB fixture. Check an in-place upgrade, indexed reads for 120 books, and
-row-level writes for a remote move and tag edit. The cached reading position
-survives both the upgrade and the move.
-
-Title-based automatic tagging is covered by `npm run test:ai-tags`. The suite verifies filename-to-title derivation, prompt data isolation, fenced JSON handling, tag bounds and de-duplication, and persistence through the shared Express route.
 
 ## Viewer Bot
 

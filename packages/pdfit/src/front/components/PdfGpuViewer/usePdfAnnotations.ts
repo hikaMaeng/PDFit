@@ -1,3 +1,4 @@
+import { accountScopedName } from '../../model/browserAccount.js';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Annotation, AnnotationStyle, AnnotationTool } from '../../../common/protocol/annotations/index.js';
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from '../../api/annotations.js';
@@ -6,7 +7,6 @@ import { DEFAULT_ANNOTATION_STYLE } from '../../annotation/model.js';
 import { canEditAnnotation, ViewerToolModel } from '../../viewer/toolModel.js';
 import { pageRevisionFromUrl } from '../../api/pageRevision.js';
 import { createBrowserUuid } from '../../browserUuid.js';
-import { pdfitMetadataScope } from '../../cache/metadataCache.js';
 import { publishWindowSyncMessage, subscribeWindowSyncMessage } from '../../model/windowSync.js';
 import { sameSnapshot } from '../../model/sameSnapshot.js';
 
@@ -67,7 +67,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
           else sync.failed.delete(id);
         });
         if (results.some((result) => result.status === 'fulfilled')) {
-          publishWindowSyncMessage<AnnotationChange>(ANNOTATIONS_CHANGED, { documentId, origin: sync.origin, scope: pdfitMetadataScope() });
+          publishWindowSyncMessage<AnnotationChange>(ANNOTATIONS_CHANGED, { documentId, origin: sync.origin, scope: accountScopedName('') });
         }
         if (sync.refresh && retryRef.current === saving) {
           if (results.some((result) => result.status === 'rejected')) setSaveState('error');
@@ -158,7 +158,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
     const invalidate = () => { dirty = true; return refresh(); };
     sync.invalidate = invalidate;
     const unsubscribe = subscribeWindowSyncMessage<AnnotationChange>(ANNOTATIONS_CHANGED, (change) => {
-      if (change?.documentId === documentId && change.origin !== sync.origin && change.scope === pdfitMetadataScope()) invalidate();
+      if (change?.documentId === documentId && change.origin !== sync.origin && change.scope === accountScopedName('')) invalidate();
     });
     const onFocus = () => { if (!reading) invalidate(); };
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) onFocus(); };

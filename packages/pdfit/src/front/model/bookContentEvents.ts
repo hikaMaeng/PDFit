@@ -1,5 +1,5 @@
+import { accountScopedName } from './browserAccount.js';
 import { parseCommentBook, type CommentBook } from '../../common/protocol/book-comments/index.js';
-import { pdfitMetadataScope } from '../cache/metadataCache.js';
 import { notifyWindowSyncMessage, publishWindowSyncMessage, subscribeWindowSyncMessage } from './windowSync.js';
 
 const topic = 'book-content.changed';
@@ -8,7 +8,7 @@ export type BookContentChangeKind = typeof kinds[number];
 type Change = { scope: string; book: CommentBook; kind: BookContentChangeKind; origin?: string };
 
 function change(book: CommentBook, kind: BookContentChangeKind, origin?: string): Change {
-  return { scope: pdfitMetadataScope(), book, kind, origin };
+  return { scope: accountScopedName(''), book, kind, origin };
 }
 
 export function sameContentBook(book: CommentBook, target: CommentBook): boolean {
@@ -31,7 +31,7 @@ export function notifyBookContentChange(book: CommentBook, kind: BookContentChan
 
 export function subscribeBookContentChanges(book: CommentBook, listener: (kind: BookContentChangeKind) => void, ignoreOrigin?: string) {
   return subscribeWindowSyncMessage<Change>(topic, (payload) => {
-    if (payload?.scope !== pdfitMetadataScope() || (ignoreOrigin && payload.origin === ignoreOrigin)
+    if (payload?.scope !== accountScopedName('') || (ignoreOrigin && payload.origin === ignoreOrigin)
       || !kinds.includes(payload.kind)) return;
     const target = parseCommentBook(payload.book);
     if (target && sameContentBook(book, target)) listener(payload.kind);

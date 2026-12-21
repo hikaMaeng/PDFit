@@ -14,14 +14,13 @@ type Props = {
   tags: string[];
   loading: boolean;
   busy: boolean;
-  canUseAi: boolean;
   actions?: ReactNode;
   onAdd: (tag: string, color: string) => Promise<boolean>;
   onRemove: (tag: string) => void;
   onClose: () => void;
 };
 
-export default function BookTagDialog({ file, currentTags, tags, colors, loading, busy, canUseAi, actions, onAdd, onRemove, onClose }: Props) {
+export default function BookTagDialog({ file, currentTags, tags, colors, loading, busy, actions, onAdd, onRemove, onClose }: Props) {
   const { t, ui } = usePdfitI18n();
   const [draft, setDraft] = useState('');
   const [color, setColor] = useState(lastTagInputColor);
@@ -66,8 +65,6 @@ export default function BookTagDialog({ file, currentTags, tags, colors, loading
             }}
             sx={{ flexShrink: 0, bgcolor: '#3b82f6', color: '#ffffff', '&:hover': { bgcolor: '#2563eb' } }}>{ui("추가")}</Button>
         </ManualTagInput>
-        {!canUseAi && <Typography data-testid="pdf-auto-classify-access-guide" variant="body2" color="text.secondary"
-          sx={{ mt: 2, fontSize: 14, lineHeight: 1.6 }}>{ui('유료 이용권 결제 시 AI 자동태그를 사용할 수 있습니다.')}</Typography>}
       </>}
     </DialogContent>
     <DialogActions sx={{ justifyContent: actions ? 'space-between' : 'flex-end' }}>

@@ -1,6 +1,6 @@
 {
   "name": "@pdfit/pdfit",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -86,7 +86,7 @@
     }
   },
   "scripts": {
-    "build": "node scripts/clean-server-dist.mjs && tsc -p tsconfig.json && tsc -p tsconfig.front.json && node scripts/copy-assets.mjs",
+    "build": "node scripts/clean-server-dist.mjs --all && tsc -p tsconfig.json && tsc -p tsconfig.front.json && node scripts/copy-assets.mjs",
     "build:front": "tsc -p tsconfig.front.json && node scripts/copy-assets.mjs",
     "build:server": "node scripts/clean-server-dist.mjs && tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "deploy": "npm run build"

@@ -98,8 +98,6 @@ if (!existsSync(resolve(root, 'node_modules', '.bin', process.platform === 'win3
   run(npmCommand, npmArgs('install --no-audit --no-fund'));
 }
 
-// deploy:standalone recreates only the `pdfit` container. `npm run deploy` is the
-// hosted service and needs private modules that the public checkout does not have.
 run(npmCommand, npmArgs('run deploy:standalone'), {
   PDFIT_BOOKS_HOST_PATH: resolvedBooksPath,
   // Bind the chosen folder itself as the library root instead of the external NAS volume.

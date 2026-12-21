@@ -1,20 +1,7 @@
-# Workspace Overview
+# PDFit workspace
 
-PDFit is a monorepo for the public local-library app and its shared package. Maintainer workspaces can also include the authenticated hosted edition.
+`apps/pdfit` builds the library, settings, and viewer into one Docker image. `packages/pdfit` provides the viewer components, server routes, PDFGPU runtime, and PostgreSQL metadata store.
 
-| Location | Role | Public repo |
-| --- | --- | --- |
-| `packages/pdfit` | Shared viewer, server, types, PostgreSQL metadata, remote-library router, and PDFGPU code | Yes |
-| `apps/pdfit` | Standalone NAS service and viewer entrypoints, settings, Docker image, docs, and tests | Yes |
-| `docker-compose.yml` | Root orchestration for the hosted service and opt-in standalone runtime | Yes |
-| `apps/service`, `packages/service_domain` | Hosted edition, kept in separate private repositories | No (ignored) |
+The root manifest lists these two npm workspaces explicitly. Keep the lockfile in sync. Run `npm run verify:repo` to check the workspace list, import boundaries, Compose configuration, model requests, and release contract.
 
-From a public checkout, target the standalone service explicitly with
-`docker compose --profile standalone up -d --build pdfit`. Its default host port
-is 15203. The default Compose services in a maintainer checkout require the
-private modules. Loopback ports 15201 and 15202 route to the same authenticated
-service container.
-
-Maintainer-only commands read the private checkouts and fail without them.
-These include `npm run deploy:service`, `npm run test:service`,
-`npm run verify:service-parity`, and `npm run verify:repo`.
+Run `npm run deploy:standalone` or `npm run deploy` to start the app. Open [PDFit](http://127.0.0.1:15203/) on the host. See [build and deployment](03-build-deploy-and-compose.md) for volume and port settings.

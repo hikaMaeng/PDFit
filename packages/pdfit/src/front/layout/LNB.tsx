@@ -81,7 +81,6 @@ import { RSC } from './resource.js';
 import SidebarPreferencesDialog from './SidebarPreferencesDialog.js';
 import SidebarFolderSection from './SidebarFolderSection.js';
 import { pdfitAppearancePreferenceModel } from '../model/appearancePreference.js';
-import { synchronizeLibraryMetadata } from '../model/libraryMetadataSync.js';
 import { backgroundSyncModel } from '../model/backgroundSyncModel.js';
 import { useLibraryPointerDrag } from '../components/LibraryDragHandle.js';
 import { sameSnapshot } from '../model/sameSnapshot.js';
@@ -248,7 +247,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const activeTag = tagNameFromPath(location.pathname);
-  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, beforeFolders, extraFolderSections, navigationGuard, onAiTagRemoved, contentSearch, recentBooks, metadataCache, ShareDialog } = usePdfitFrontConfig();
+  const { appName, appVersion, extraSidebarItems, extraSidebarFooter, beforeFolders, extraFolderSections, navigationGuard, contentSearch, recentBooks, ShareDialog } = usePdfitFrontConfig();
   const go = (path: string) => navigate(navigationGuard?.(path) ?? path);
   const { languagePreference } = usePdfitFrontConfig();
   const sidebarLabel = (item: { path: string; label: string; localizedLabels?: Partial<Record<PdfitLanguage, string>> }) => item.path === '/settings'
@@ -436,7 +435,6 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     setSidebarError(null);
     try {
       await foldersApi.refresh();
-      await synchronizeLibraryMetadata();
       folderLibraryModel.invalidateFiles();
       folderLibraryModel.invalidateTags();
       await Promise.all([loadFolders(), loadTags(), loadBookmarkCount(), favoritesModel.load(), tagFoldersModel.load()]);
@@ -458,43 +456,6 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     });
     return () => {
       active = false;
-    };
-  }, [loadBookmarkCount, loadFolders, loadTags]);
-
-  useEffect(() => {
-    let active = true;
-    let syncing = false;
-    const reconcile = async () => {
-      if (!active || syncing || document.hidden) return;
-      syncing = true;
-      try {
-        const changes = await synchronizeLibraryMetadata();
-        if (!active || !changes) return;
-        if (changes.allFolders) folderLibraryModel.invalidateFiles();
-        else {
-          folderLibraryModel.invalidateFiles(changes.files);
-          folderLibraryModel.invalidateTags([...changes.tags].filter((name) => !changes.files.has(name)));
-        }
-        const refreshes = [loadBookmarkCount(), favoritesModel.load(), tagFoldersModel.load()];
-        if (changes.folderSummary) refreshes.push(loadFolders());
-        if (changes.tagSummary) refreshes.push(loadTags());
-        await Promise.all(refreshes);
-      } catch (error) {
-        console.warn('[library-sync] Remote metadata refresh failed; keeping the local snapshot.', error);
-      } finally {
-        syncing = false;
-      }
-    };
-    const onFocus = () => { void reconcile(); };
-    void reconcile();
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onFocus);
-    const timer = window.setInterval(onFocus, 60_000);
-    return () => {
-      active = false;
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onFocus);
-      window.clearInterval(timer);
     };
   }, [loadBookmarkCount, loadFolders, loadTags]);
 
@@ -547,18 +508,15 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       // The open folder loads the new snapshot through its existing model subscription.
       folderLibraryModel.invalidateFiles();
     };
-    const disconnectSync = metadataCache ? undefined : backgroundSyncModel.subscribe(revalidateFolders);
+    const disconnectSync = backgroundSyncModel.subscribe(revalidateFolders);
 
     const connect = () => {
       source = new EventSource('/api/events');
       source.onmessage = (event) => {
         if (event.data === 'folders-changed') {
           void loadFolders();
-          // Cached libraries revalidate through the existing outbox-aware metadata sync.
-          if (!metadataCache) {
-            folderChangesPending = true;
-            revalidateFolders();
-          }
+          folderChangesPending = true;
+          revalidateFolders();
           if (recentBooks) window.dispatchEvent(new Event(RECENT_BOOKS_CHANGED_EVENT));
         }
         if (event.data === 'tags-changed') {
@@ -589,12 +547,12 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     connect();
     return () => {
       source?.close();
-      disconnectSync?.();
+      disconnectSync();
       if (retryTimer) {
         clearTimeout(retryTimer);
       }
     };
-  }, [loadFolders, loadTags, metadataCache, recentBooks]);
+  }, [loadFolders, loadTags, recentBooks]);
 
   // Resolve old name-based preferences and remove records of deleted folders.
   useEffect(() => {
@@ -672,12 +630,10 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
         folderLibraryModel.invalidateTags();
         void tagFoldersModel.load();
         window.dispatchEvent(new Event('tags-changed'));
-        await onAiTagRemoved?.({ tag: target.name });
       } else if (target.kind === 'tag_folder') {
         await tagFoldersModel.remove(target.name);
       } else {
         await tagsApi.deleteAll();
-        await onAiTagRemoved?.({});
         setTags([]);
         folderLibraryModel.invalidateTags();
         void tagFoldersModel.load();

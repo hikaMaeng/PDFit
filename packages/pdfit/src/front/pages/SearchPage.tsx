@@ -193,7 +193,7 @@ function TitleSearchResults({ query }: { query: string }) {
                 onOpenFolder={openFolder}
                 onTagDelete={(folder, filename, tag) => void actions.removeTagInline(folder, filename, tag, book.driveFileId)}
                 onManageTags={(folder, filename) => void actions.openTagDialog(folder, filename, book.driveFileId)}
-                onAutoTag={actions.canUseAiAutoTag ? () => void actions.autoTag(book) : undefined}
+                onAutoTag={() => void actions.autoTag(book)}
                 autoTagging={actions.isAutoTagging(bookActionIdentity(book))}
                 autoTagPhase={actions.autoTagPhase(bookActionIdentity(book))}
                 autoTagDisabled={actions.isAutoTagDisabled(bookActionIdentity(book))}

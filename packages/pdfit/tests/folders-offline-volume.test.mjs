@@ -3,7 +3,6 @@ import test from 'node:test';
 import { once } from 'node:events';
 import express from 'express';
 import { createFoldersRouter } from '../dist/server/routes/folders.js';
-import { createPdfitRemoteFoldersRouter } from '../dist/server/routes/remoteFolders.js';
 
 // A library volume that never answers: every directory read hangs or fails.
 function offlineFilesystem(behavior) {
@@ -96,22 +95,11 @@ test('confirmed folder mutations survive an older disk read', async () => {
   assert.deepEqual(afterScan.body.map(({ name }) => name), ['Library', 'Existing', 'Renamed']);
 });
 
-test('folder creation validates input in both standalone and remote routers', async () => {
+test('folder creation rejects invalid names before calling the filesystem', async () => {
   const fixture = offlineFilesystem(async () => []);
   fixture.fs.createFolder = async () => { throw new Error('invalid input reached the filesystem'); };
   const local = express().use(express.json()).use('/api/folders', createFoldersRouter(fixture.fs));
-  const received = [];
-  const remote = express().use(express.json()).use('/api/folders', createPdfitRemoteFoldersRouter({
-    async createFolder(_request, name) {
-      received.push(name);
-      return { name, driveFolderId: 'remote-id' };
-    },
-  }));
   for (const name of ['', '  ', '..', '.', 'a/b', 'a\\b', 'a\0b', 17, null]) {
     assert.deepEqual((await create(local, name)).body, { error: 'Invalid folder name.' });
-    assert.equal((await create(remote, name)).status, 400);
   }
-  assert.deepEqual(received, []);
-  assert.equal((await create(remote, '  AI 100% #연구  ')).body.name, 'AI 100_ #연구');
-  assert.deepEqual(received, ['AI 100_ #연구']);
 });

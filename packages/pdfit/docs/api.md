@@ -15,13 +15,7 @@ Extension fields:
 * `themeOptions`
 * `serverThumbnails`: `true` on the local runtime. Covers of files without a
   `driveFileId` are then `<img>` elements pointing at the server thumbnail route, and
-  the browser never renders those PDFs itself. Hosted runtimes leave it unset.
-* `metadataCache`: optional `{ scope, bootstrapUrl }` adapter for account-scoped
-  IndexedDB hydration and folder/PDF list reads
-
-When the adapter is configured, tag, progress, viewer-state, and bookmark reads use the
-same cache. Tag changes update IndexedDB before the service request; progress and viewer
-state remote writes use a 750 ms debounce.
+  the browser never renders those PDFs itself.
 
 ## Client Viewer
 
@@ -45,8 +39,6 @@ Extension fields:
 * `appVersion`
 * `basename`
 * `themeOptions`
-* `metadataCache`: optional `{ scope, bootstrapUrl }` adapter shared with the service
-  entry so a dedicated viewer can resolve account-scoped IndexedDB state
 
 ## Client Shared
 
@@ -91,31 +83,14 @@ runtime: `createPdfitTaskScheduler`, `readPdfitTaskSchedulerEnvironment`,
 `ThumbnailTaskSource`, `ThumbnailTaskResult`. See `internals.md`, "Background tasks".
 
 The server bootstrap also accepts `commonRouters`, `configureApp`, and
-`defaultMiddlewareEnabled` so authenticated hosted runtimes reuse PDFit's
+`defaultMiddlewareEnabled` to configure
 logging, health, static service/viewer entries, and API fallback.
 
 `createPdfitMetadataRouterMounts(storeResolver, eventBus)` builds the canonical
 progress, tags, viewer-state, bookmarks, and SSE routes. The resolver may
 return an account-scoped `MetadataStore` for each request.
 
-`createPdfitRemoteFoldersRouter(adapter, options)` owns folder/file HTTP
-validation, multipart upload handling, byte ranges, and response contracts;
-the adapter owns only remote storage operations. An adapter may implement
-`getFileById` and `openFileById` to expose `GET /by-id/:driveFileId`; common code
-validates the identifier and Range response while the adapter verifies ownership.
-An authenticated adapter may additionally implement `openThumbnailById` to expose
-`GET /by-id/:driveFileId/thumbnail`. The common route proxies the image with private
-browser caching, so remote credentials and short-lived provider URLs never reach the
-client. The adapter may set `cacheControl` on the image (for a URL versioned with
-`?v=<mtimeMs>-<size>`), or return `{ state: 'queued' | 'failed' | 'missing' }` instead
-of an image; the route then answers `202 { state: 'queued' }` or `404 { state }`, the
-same contract as the local thumbnail route. With `serverThumbnails` set, the cover
-card uses that contract for remote files too.
-
-Adapters may also implement `createResumableUploadSession` and
-`completeResumableUpload`. The common router then exposes metadata-only session and
-completion routes while the browser uploads PDF chunks directly to the returned remote
-session. Adapters without those methods retain the multipart compatibility endpoint.
+`parsePdfitByteRange` validates a single HTTP range for local files, cached PDFs, and Drive content.
 
 ## PostgreSQL
 
@@ -129,11 +104,11 @@ The shared tags router in [`src/server/routes/tags.ts`](../src/server/routes/tag
 
 `PATCH /api/tags/:id/details` requires `previousName` and one or more of `name`, `color`, `icon`. It returns the stored `{ name, color, icon }`. New names are trimmed, limited to 200 UTF-16 units, and compared using the same exact matching as manual tags. Colors are `#RRGGBB` and icon keys come from [`TAG_ICONS`](../src/shared/tagDetails.ts). It returns 400 for invalid input, 404 for a missing ID, 409 for an existing destination name, 412 when the original name changed, and 501 when the store does not implement tag editing. `PATCH /api/tags/:tag/color` still supports older callers.
 
-`GET /api/tags/index` returns `TagIndexEntry[]` (`{ name, color, icon?, books: [{ folder, filename }] }`) for every tag that has at least one book, from the optional `MetadataStore.listTagIndex()` (answers `501` otherwise). The PostgreSQL implementation reads tags, `book_tags` and `books` in one query with the same rule as `listBooksByTag` (a link whose `books` row is gone is not counted), so a card's book count equals the sidebar `bookCount` and the `GET /api/tags/:tag/books` length. It is a single segment on purpose: a real tag named `index` is still read through `GET /api/tags/:tag/books`. The hydrated browser cache (`listCachedTagIndex`) computes the same grouping locally for the hosted runtime.
+`GET /api/tags/index` returns `TagIndexEntry[]` (`{ name, color, icon?, books: [{ folder, filename }] }`) for every tag that has at least one book, from the optional `MetadataStore.listTagIndex()` (answers `501` otherwise). The PostgreSQL implementation reads tags, `book_tags` and `books` in one query with the same rule as `listBooksByTag` (a link whose `books` row is gone is not counted), so a card's book count equals the sidebar `bookCount` and the `GET /api/tags/:tag/books` length. It is a single segment on purpose: a real tag named `index` is still read through `GET /api/tags/:tag/books`.
 
-`GET /api/tags/untagged-books` returns the books with no `book_tags` row (`TaggedBookRecord[]`, `tags: []`) and `GET /api/tags/untagged-count` returns `{ count }`; both come from the optional `MetadataStore.listUntaggedBooks()` / `countUntaggedBooks()` and answer `501` for stores that do not implement them. The paths are single segments on purpose: a real tag named `untagged-books` is still read through `GET /api/tags/:tag/books`. The hydrated browser cache (`listCachedUntaggedBooks`) computes the same set locally, so the hosted runtime needs no server route.
+`GET /api/tags/untagged-books` returns the books with no `book_tags` row (`TaggedBookRecord[]`, `tags: []`) and `GET /api/tags/untagged-count` returns `{ count }`; both come from the optional `MetadataStore.listUntaggedBooks()` / `countUntaggedBooks()` and answer `501` for stores that do not implement them. The paths are single segments on purpose: a real tag named `untagged-books` is still read through `GET /api/tags/:tag/books`.
 
-`POST /api/tags/book/:folder/:filename/auto` derives the book title from the PDF filename, selects one bookstore category plus up to five subject tags (4 to 6 with an AI server; one category from the rule-based classifiers), persists only new normalized tags, and returns `title`, `suggestedTags` (category first), `addedTags` and `removedTags` (old controlled categories). A configured OpenAI-compatible endpoint supplies the tags; its first tag must come from the shared bookstore taxonomy, and subject tags reuse matching library tag names. Without one, the shared zero-configuration category classifier is used so local and hosted Docker runtimes remain functional.
+`POST /api/tags/book/:folder/:filename/auto` derives the book title from the PDF filename, selects one bookstore category plus up to five subject tags (4 to 6 with an AI server; one category from the rule-based classifiers), persists only new normalized tags, and returns `title`, `suggestedTags` (category first), `addedTags` and `removedTags` (old controlled categories). A configured OpenAI-compatible endpoint supplies the tags; its first tag must come from the shared bookstore taxonomy, and subject tags reuse matching library tag names. Without one, the shared zero-configuration category classifier is used for automatic tags.
 
 `POST /api/tags/folder/:folder/auto` accepts 1-500 `{ filename, driveFileId? }` book references, classifies them concurrently (using the default LLM limit in Free), and persists all successful tag relations through one metadata batch when the storage adapter supports it. The response includes processed/failed counts, the total number of added tags, per-book results (`assignedTag` is the category, `assignedTags` every applied tag, category first), and per-book classifier errors.
 
@@ -149,7 +124,7 @@ The shared tags router in [`src/server/routes/tags.ts`](../src/server/routes/tag
 
 `title_choseong` is derived by `titleChoseong()` in [`src/shared/choseong.ts`](../src/shared/choseong.ts). Every write to `books` goes through `PostgresMetadataStore.syncBooks` (folder refresh, file add/upload, watcher), which computes it for each row and rewrites it on conflict, so it cannot drift from `filename`. The column is nullable: `ensureSchema()` adds it (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`) and then `backfillTitleChoseong()` fills every row where it is `NULL` in batches of 1000, which covers existing records and rows that `ensureSchema` seeds from `book_tags`. A new writer to `books` must set the field too.
 
-The route is part of `createPdfitMetadataRouterMounts`, so the hosted runtime mounts it too. A hosted store answers from the browser's hydrated IndexedDB snapshot instead (`searchCachedBooksByTitle` in `front/cache/metadataCache.ts`, same rules), and `front/api/search.ts` picks whichever exists.
+`front/api/search.ts` queries the PostgreSQL-backed title search route.
 
 `GET /api/search/content/:scope?q=&limit=` queries a single scope described in [Content search and indexes](content-search.md). It accepts the same query length as title search, with an optional integer limit from 1 to 100. The response contains `hits` (id, folder, filename, nullable 1-based page and snippet) and `hasMore`. Invalid input returns `400`; a store without a content index returns `501`. Responses use `Cache-Control: no-store`.
 

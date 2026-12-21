@@ -2,7 +2,6 @@ import { createBrowserUuid } from '../browserUuid.js';
 import { uiText } from '../i18n/uiText.js';
 import type { BookmarkRecord, CreateBookmarkRequest, UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
 import { createBookmark, deleteBookmark, updateBookmark } from '../api/bookmarks.js';
-import { cacheBookmarkRecord, deleteCachedBookmark } from '../cache/metadataCache.js';
 import { publishBookmarkChange } from './bookmarkEvents.js';
 import { publishBookContentChange } from './bookContentEvents.js';
 import { publishBookClipCount } from './bookClipCountModel.js';
@@ -61,13 +60,10 @@ export function createBookmarkOptimistically(
 
   const synchronize = async (): Promise<boolean> => {
     try {
-      await cacheBookmarkRecord(optimistic);
-      timing.mark('indexeddb');
       timing.mark('request-start');
       backgroundSyncModel.syncing(syncId);
       const saved = await createBookmark(folder, filename, { ...input, operationId }, driveFileId, revision);
       timing.mark('server-response');
-      await deleteCachedBookmark(optimistic.id);
       hooks.remove(optimistic.id);
       hooks.upsert(saved);
       publishBookmarkChange({ folder, filename, kind: 'deleted', id: optimistic.id });
@@ -77,7 +73,6 @@ export function createBookmarkOptimistically(
       backgroundSyncModel.complete(syncId);
       return true;
     } catch (error) {
-      await deleteCachedBookmark(optimistic.id).catch(() => undefined);
       hooks.remove(optimistic.id);
       publishBookmarkChange({ folder, filename, kind: 'deleted', id: optimistic.id });
       hooks.failed?.(errorMessage(error, uiText("북마크를 저장하지 못했습니다.")), retry);
@@ -103,8 +98,6 @@ export function updateBookmarkOptimistically(
   timing.mark('ui');
   const synchronize = async (): Promise<boolean> => {
     try {
-      await cacheBookmarkRecord(optimistic);
-      timing.mark('indexeddb');
       timing.mark('request-start');
       backgroundSyncModel.syncing(syncId);
       const saved = await updateBookmark(current.id, update);
@@ -115,7 +108,6 @@ export function updateBookmarkOptimistically(
       backgroundSyncModel.complete(syncId);
       return true;
     } catch (error) {
-      await cacheBookmarkRecord(current).catch(() => undefined);
       hooks.upsert(current);
       publishBookmarkChange({ folder: current.folder, filename: current.filename, kind: 'updated', record: current });
       hooks.failed?.(errorMessage(error, uiText("북마크를 수정하지 못했습니다.")), retry);
@@ -136,8 +128,6 @@ export function deleteBookmarkOptimistically(record: BookmarkRecord, hooks: Book
   timing.mark('ui');
   const synchronize = async (): Promise<boolean> => {
     try {
-      await deleteCachedBookmark(record.id);
-      timing.mark('indexeddb');
       timing.mark('request-start');
       backgroundSyncModel.syncing(syncId);
       const count = await deleteBookmark(record.id);
@@ -149,7 +139,6 @@ export function deleteBookmarkOptimistically(record: BookmarkRecord, hooks: Book
       backgroundSyncModel.complete(syncId);
       return true;
     } catch (error) {
-      await cacheBookmarkRecord(record).catch(() => undefined);
       hooks.upsert(record);
       publishBookmarkChange({ folder: record.folder, filename: record.filename, kind: 'created', record });
       hooks.failed?.(errorMessage(error, uiText("북마크를 삭제하지 못했습니다.")), retry);

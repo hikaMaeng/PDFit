@@ -1,6 +1,6 @@
 # PDFit 리팩터링 계획
 
-2026-12-06 KST에 시작했다. 기준은 공개 `main`의 `b2a3e92`다. 저장소, 라우터, HTTP 계약, 프런트의 변경 범위를 줄이면서 Free와 Pro의 기존 동작을 보존한다.
+2026-12-06 KST에 시작했다. 기준은 공개 `main`의 `b2a3e92`다. 저장소, 라우터, HTTP 계약, 프런트의 변경 범위를 줄이면서 PDFit의 기존 동작을 보존한다.
 
 ## 작업 순서와 완료 기준
 
@@ -94,7 +94,7 @@
 
 ### 단계 4 결과
 
-[시험](../packages/pdfit/tests/tag-editing.test.mjs)에서 실제 태그 이름과 기대 이름을 각각 정렬한 뒤 비교했다. 태그 누락, 추가, 중복을 계속 검출한다. Claude와 서브에이전트의 검토를 [저장소 SQL](../packages/pdfit/src/server/postgres/index.ts#L511), [책별 태그 경로](../packages/pdfit/src/front/api/tags.ts#L105), [캐시 정렬](../packages/pdfit/src/front/cache/metadataCache.ts#L487)과 대조했다. SQL은 DB 로캘로 정렬하고 캐시는 JavaScript의 기본 정렬을 쓴다. 이 시험은 태그 이름 변경 뒤 책과의 연결을 검증한다.
+[시험](../packages/pdfit/tests/tag-editing.test.mjs)에서 실제 태그 이름과 기대 이름을 각각 정렬한 뒤 비교했다. 태그 누락, 추가, 중복을 계속 검출한다. Claude와 서브에이전트의 검토를 [저장소 SQL](../packages/pdfit/src/server/postgres/index.ts#L511), [책별 태그 경로](../packages/pdfit/src/front/api/tags.ts#L105)과 대조했다. 이 시험은 태그 이름 변경 뒤 책과의 연결을 검증한다.
 
 | 검사 | 결과 |
 | --- | --- |
@@ -145,7 +145,7 @@
 
 ## 단계 7 공유 패키지 import 경계 검사
 
-`packages/pdfit/src`에서 서버와 브라우저 사이의 양방향 참조를 검출한다. `shared`에서 서버·브라우저로 향하는 참조와 프로토콜 디렉터리 밖을 향하는 참조도 검사한다. 내부 프로토콜 간 참조와 기존 `PageEditJournal` 인라인 타입 참조 한 곳의 허용 조건을 검증한다. Docker나 Pro 작업 트리 없이 독립 명령을 실행한다. `verify:repo`에도 같은 검사를 연결하고 Free 배포 뒤 Chrome에서 서재와 PDF 뷰어를 연다.
+`packages/pdfit/src`에서 서버와 브라우저 사이의 양방향 참조를 검출한다. `shared`에서 서버·브라우저로 향하는 참조와 프로토콜 디렉터리 밖을 향하는 참조도 검사한다. 내부 프로토콜 간 참조와 기존 `PageEditJournal` 인라인 타입 참조 한 곳의 허용 조건을 검증한다. Docker 없이 독립 명령을 실행한다. `verify:repo`에도 같은 검사를 연결하고 Free 배포 뒤 Chrome에서 서재와 PDF 뷰어를 연다.
 
 ### 단계 7 결과
 
@@ -204,7 +204,7 @@
 
 ### 단계 9b 결과
 
-[즐겨찾기 마운트](../packages/pdfit/src/server/api/favorites/index.ts)를 기능 모듈에서 만들고 공용 배열의 기존 위치에 넣었다. Claude의 검토를 반영해 두 저장소의 조회 요청이 동시에 대기하도록 시험을 보강했다. 공용 조립이 Pro와 같은 `/api` 접두 경로 아래에서 요청별 저장소를 사용함을 검증했다. 기존 내보내기, 마운트 순서, 미지원 501 응답과 성공한 변경의 이벤트도 확인했다.
+[즐겨찾기 마운트](../packages/pdfit/src/server/api/favorites/index.ts)를 기능 모듈에서 만들고 공용 배열의 기존 위치에 넣었다. Claude의 검토를 반영해 두 저장소의 조회 요청이 동시에 대기하도록 시험을 보강했다. 공용 조립이 `/api` 접두 경로 아래에서 요청별 저장소를 사용함을 검증했다. 기존 내보내기, 마운트 순서, 미지원 501 응답과 성공한 변경의 이벤트도 확인했다.
 
 | 검사 | 결과 |
 | --- | --- |
@@ -236,4 +236,4 @@
 | --- | --- |
 | 마이그레이션 러너 추출 | `ensureSchema()`는 기존 `schema_migrations` 이력과 `remove-bookmarks-v1`의 삭제·재생성 순서를 사용한다. 클립 트리거와 초성 채우기도 이 경로에서 실행된다. 기존 DB에서 `ensureSchema()`를 재실행하는 통합 시험을 확인했다. 러너 전환 시에는 기존 이력과 중간 실패 뒤 재개를 별도로 검증해야 하므로 현행 초기화를 유지한다. |
 | 공용 라우터 레지스트리 도입 | 9b에서 즐겨찾기 조립을 기능 모듈로 옮겼다. 공용 목록은 기존 마운트 순서와 서비스별 활성화 조건을 명시한다. 이번 변경에서 요구한 기능 조립 분리는 이 구조에서 검증했으므로 공용 목록을 유지한다. |
-| 워크스페이스 패키지 추출 | 7단계 import 검사가 공유 패키지의 소스 경계를 검사한다. Free와 Pro는 현재 [`sync-shared-runtime`](../scripts/sync-shared-runtime.mjs)이 복사한 `@pdfit/pdfit` 빌드 산출물을 사용한다. 별도 배포 요구가 확인되지 않아 현재 패키지와 런타임 복사 구조를 유지한다. |
+| 워크스페이스 패키지 추출 | 7단계 import 검사가 공유 패키지의 소스 경계를 검사한다. PDFit은 현재 [`sync-shared-runtime`](../scripts/sync-shared-runtime.mjs)이 복사한 `@pdfit/pdfit` 빌드 산출물을 사용한다. 별도 배포 요구가 확인되지 않아 현재 패키지와 런타임 복사 구조를 유지한다. |

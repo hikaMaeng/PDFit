@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.0] - 2026-12-22
+
+- Neuron Robo joins the viewer with reading suggestions, draggable controls, and a history for each book. When visible, it sends passages and recent ideas to your configured AI server.
+- Start reading aloud from a sentence and see how much context the viewer Bot has used.
+- Both `npm run deploy` and `npm run deploy:standalone` now start the same PDFit container on loopback port 15203 by default. The build and repository checks use only `apps/pdfit` and `packages/pdfit`.
+
 ## [0.6.1] - 2026-12-21
 
 - **Read aloud** now shows when PDFit is preparing the script. The audio counter appears once the script is ready. While either button prepares the script, the other button cannot start a second request.

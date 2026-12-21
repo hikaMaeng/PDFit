@@ -49,7 +49,6 @@ import { notifyBookContentChange, subscribeBookContentChanges } from '../model/b
 import { parseCommentBook } from '../../common/protocol/book-comments/index.js';
 import { getBookBotModel } from '../components/book-bot/model.js';
 import { ViewerBookSearchContext } from '../components/book-search/context.js';
-import { pdfitMetadataScope } from '../cache/metadataCache.js';
 import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
 import { PageEditModel, type OnPageEditSaved } from '../components/page-edit/model.js';
 import { mapEditedPage, type PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
@@ -109,8 +108,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const [fullscreen, setFullscreen] = useState(false);
   const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
   const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled, studyComicEnabled } = usePdfitFrontConfig();
-  const [resolvedDriveFileId, setResolvedDriveFileId] = useState<string | null>(requestedDriveFileId);
-  const driveFileId = requestedDriveFileId ?? resolvedDriveFileId;
+  const driveFileId = requestedDriveFileId;
   const pendingUpload = isPendingUploadDriveFileId(driveFileId);
   const commentsButtonId = useId();
   const commentsPanelId = useId();
@@ -122,7 +120,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const documentUrl = pendingUpload ? '' : sample && driveFileId
     ? `/api/samples/${encodeURIComponent(driveFileId)}/content`
     : foldersApi.fileUrl(folderName, fileName, driveFileId);
-  const canEditPage = !sample && !driveFileId && !pdfitMetadataScope();
+  const canEditPage = !sample && !driveFileId;
   const pageEditor = useMemo(() => canEditPage ? new PageEditModel(documentUrl) : null, [canEditPage, documentUrl]);
   const revision = useSyncExternalStore(pageEditor?.subscribe ?? noSubscription,
     pageEditor?.getDocumentRevision ?? noRevision);
@@ -150,27 +148,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   }, [fileName, folderName, navigationModel]);
   const pageEdit = useMemo(() => pageEditor && revision ? { model: pageEditor, onSaved: onPageEditSaved } : undefined,
     [onPageEditSaved, pageEditor, revision]);
-
-  useEffect(() => {
-    let active = true;
-    if (sample || requestedDriveFileId || !pdfitMetadataScope()) {
-      setResolvedDriveFileId(requestedDriveFileId);
-      return () => { active = false; };
-    }
-    setResolvedDriveFileId(null);
-    const resolveId = async () => {
-      let files = await foldersApi.listFiles(folderName);
-      let match = files.find((file) => file.name === fileName && file.driveFileId);
-      if (!match) {
-        await foldersApi.refresh();
-        files = await foldersApi.listFiles(folderName);
-        match = files.find((file) => file.name === fileName && file.driveFileId);
-      }
-      if (active) setResolvedDriveFileId(match?.driveFileId ?? null);
-    };
-    void resolveId().catch(() => { if (active) setResolvedDriveFileId(null); });
-    return () => { active = false; };
-  }, [fileName, folderName, requestedDriveFileId, sample]);
 
   useEffect(() => {
     document.title = fileName;
@@ -635,7 +612,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
           onClose={metadataPanel.close}
           onCoverChanged={() => window.dispatchEvent(new Event('folders-changed'))}
           canUseAiResearch={bookResearchAccess?.() ?? false}
-          onUpgrade={() => window.location.assign('/pricing')} />
+          />
       }</ViewerPanelSlot>
 
       <Snackbar
