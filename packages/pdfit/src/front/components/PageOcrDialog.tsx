@@ -18,7 +18,7 @@ import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButto
 import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
 import { PageSpeechAlert, PageSpeechButton, PageSpeechProgress } from './PageSpeechControls.js';
-import { PageSpeechScriptPanel } from './PageSpeechScriptPanel.js';
+import { PageSpeechProgressBoxes, PageSpeechScriptPanel } from './PageSpeechScriptPanel.js';
 import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
 import { ViewerPopupResizeHandle } from './viewer-popup/ViewerPopupResizeHandle.js';
 
@@ -184,8 +184,11 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
       <PageSpeechAlert />
     </Box>
     <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', minHeight: 36,
-      pl: 1, py: .25, borderTop: 1, borderColor: 'divider' }}>
-      {showSpeech && !confirming ? <PageSpeechButton following={continuingSpeech} onPage={onPage} /> : null}
+      pl: 1, pr: 3, py: .25, gap: .5, borderTop: 1, borderColor: 'divider' }}>
+      {showSpeech && !confirming ? <>
+        <PageSpeechButton following={continuingSpeech} onPage={onPage} />
+        {state.status === 'ready' && <PageSpeechProgressBoxes />}
+      </> : null}
       <PageSpeechProgress />
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />

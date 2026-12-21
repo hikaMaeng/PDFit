@@ -32,14 +32,9 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
     data-source={lines ? script.cached ? 'cache' : 'prepared' : undefined}
     sx={{ mt: 2, pt: 1, borderTop: 1, borderColor: 'divider', fontSize: '0.875rem' }}>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: .5 }}>
-      <Typography component="h3" id="page-speech-script-title" variant="subtitle2" sx={{ flexShrink: 0 }}>
+      <Typography component="h3" id="page-speech-script-title" variant="subtitle2" sx={{ flex: 1 }}>
         {t(RSC.VIEWER_OCR_SPEECH_SCRIPT)}
       </Typography>
-      <Box aria-hidden="true" sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0,
-        columnGap: lines?.length ? `min(2px, calc(20% / ${lines.length}))` : 0 }}>
-        {lines?.map((_, index) => <SpeechProgress key={value?.lineIds?.[index] ?? index}
-          id={value?.lineIds?.[index]} revision={revision} index={index} />)}
-      </Box>
       <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!lines || locked} onClick={() => {
         pageOcrModel.resetSpeechForScriptEdit();
         script.beginEdit();
@@ -85,6 +80,17 @@ function useSpeechLine({ id, revision, index }: LineProps) {
   const status: keyof typeof statusStyle = cached ? 'received' : requested ? 'requested' : 'pending';
   return { status, playback, cached };
 }
+
+export const PageSpeechProgressBoxes = memo(function PageSpeechProgressBoxes() {
+  useSyncExternalStore(script.subscribe, script.getPanelVersion, script.getPanelVersion);
+  const { sentences, lineIds, scriptRevision } = script.value ?? {};
+  if (!sentences?.length) return null;
+  return <Box aria-hidden="true" sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0,
+    columnGap: `min(2px, calc(20% / ${sentences.length}))` }}>
+    {sentences.map((_, index) => <SpeechProgress key={lineIds?.[index] ?? index}
+      id={lineIds?.[index]} revision={scriptRevision} index={index} />)}
+  </Box>;
+});
 
 const SpeechProgress = memo(function SpeechProgress(props: LineProps) {
   const { t } = usePdfitI18n();

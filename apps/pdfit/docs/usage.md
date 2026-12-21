@@ -385,9 +385,9 @@ Open **OCR** on a scanned page and choose **Read aloud**. If the page has no sav
 
 Choose **Prepare script** to review the sentences before playback. PDFit keeps passages in their original order and skips figure captions, labels, tables and parenthetical references. **Read aloud** becomes available again when the request finishes.
 
-Each line has a box beside the script heading. Both the box and the text show the line's audio status. Gray means pending, yellow means loading, and green means ready. Use the pencil beside the heading to edit or remove individual lines, insert a line above an existing one, or add a line at the end. A line keeps its audio if its text stays the same. The trash icon next to a green line clears that line’s audio. The trash icon beside the heading clears the script and its audio.
+The boxes next to **Read aloud** stay visible at the bottom of the OCR window as the script scrolls. Each box matches one line in reading order. Both the box and the text show the line's audio status. Gray means pending, yellow means loading, and green means ready. A white outline marks the box for the sentence playing now.
 
-During playback, each script line shows when PDFit requests synthesis and when the speech server finishes its audio response. A white outline on the progress box above the script marks the highlighted sentence as it plays. Later lines can receive audio before the current line has finished playing.
+Use the pencil beside the script heading to edit or remove individual lines, insert a line above an existing one, or add a line at the end. A line keeps its audio if its text stays the same. The trash icon next to a green line clears that line’s audio. The trash icon beside the heading clears the script and its audio.
 
 In Chrome, PDFit starts playback when the first three sentences are buffered. On shorter pages, it starts when all sentences are buffered. The server synthesizes the remaining sentences in parallel while the page plays. Playback waits for more audio if it catches up with the buffer. The left footer button pauses or resumes playback and cancels audio while it is preparing. The viewer can load the next page's audio in advance. It advances when playback ends and stops at the last page. Closing the popup or editing OCR ends the reading session.
 

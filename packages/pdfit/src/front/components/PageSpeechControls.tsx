@@ -62,7 +62,8 @@ export const PageSpeechProgress = memo(function PageSpeechProgress() {
   const label = pageSpeechModel.getAwaitingScript() && !hasScript
     ? RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATING_STATUS
     : progress ? RSC.VIEWER_OCR_SPEECH_GENERATING_STATUS : RSC.VIEWER_OCR_SPEECH_PREPARING_STATUS;
-  return <Typography variant="caption" color="text.secondary" role="status" dir="auto" sx={{ pl: 1, pr: 3, py: .5 }}>
+  return <Typography variant="caption" color="text.secondary" role="status" dir="auto"
+    sx={{ maxWidth: hasScript ? '55%' : undefined, overflowWrap: 'anywhere', py: .5 }}>
     {t(label)}
     {progress ? ` ${progress.received}/${progress.total}` : null}
   </Typography>;
