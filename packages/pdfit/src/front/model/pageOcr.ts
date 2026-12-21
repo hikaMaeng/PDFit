@@ -203,13 +203,14 @@ class PageOcrModel {
   };
 
   generateSpeechScript = () => {
+    if (pageSpeechModel.getAwaitingScript()) return;
     if (pageSpeechModel.state.status === 'failed') this.resetSpeechForScriptEdit();
     return pageSpeechScriptModel.generate();
   };
 
   readAloud = (navigate?: (page: number) => void) => {
     const { target, state } = this;
-    if (!target || this.changedRevision !== undefined || pageSpeechScriptModel.locked || state.status !== 'ready' || state.deletePrompt || state.deleting ||
+    if (!target || this.changedRevision !== undefined || pageSpeechScriptModel.getReadLocked() || state.status !== 'ready' || state.deletePrompt || state.deleting ||
       !state.result.revision || !state.result.text.trim()) return;
     const { folder, filename, page, revision } = target;
     pageSpeechScriptModel.clearError();

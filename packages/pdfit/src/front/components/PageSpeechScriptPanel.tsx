@@ -21,6 +21,7 @@ const statusStyle = {
 export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
   const { t } = usePdfitI18n();
   useSyncExternalStore(script.subscribe, script.getPanelVersion, script.getPanelVersion);
+  const awaitingScript = useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getAwaitingScript, pageSpeechModel.getAwaitingScript);
   const { value, pending, confirming, draft, error } = script;
   const revision = value?.scriptRevision;
   const lines = value?.sentences;
@@ -50,9 +51,9 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
     </Box>
     {error && <DismissibleAlert severity="warning" sx={{ my: .5 }}>{t(error === 'speech_failed' || error === 'invalid'
       ? RSC.VIEWER_OCR_SPEECH_SCRIPT_FAILED_ALERT : pageSpeechErrors[error])}</DismissibleAlert>}
-    {(pending === 'loading' || pending === 'generating') && <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
+    {!awaitingScript && (pending === 'loading' || pending === 'generating') && <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
       <CircularProgress size={14} aria-hidden="true" />
-      {t(RSC.VIEWER_OCR_SPEECH_SCRIPT_LOADING_STATUS)}
+      {t(pending === 'generating' ? RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATING_STATUS : RSC.VIEWER_OCR_SPEECH_SCRIPT_LOADING_STATUS)}
     </Box>}
     {draft ? <SpeechScriptEditor /> : <>
       {confirming && <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: .5 }}>
@@ -64,7 +65,9 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
         {lines.map((sentence, index) => <SpeechLine key={value?.lineIds?.[index] ?? index}
           id={value?.lineIds?.[index]} revision={revision} index={index} sentence={sentence} locked={locked} />)}
       </Box> : lines ? <Typography variant="body2">{t(RSC.VIEWER_OCR_SPEECH_EMPTY_MESSAGE)}</Typography>
-        : !pending && <Button size="small" onClick={pageOcrModel.generateSpeechScript}>{t(RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATE_BUTTON)}</Button>}
+        : <Button size="small" disabled={awaitingScript || !!pending} onClick={pageOcrModel.generateSpeechScript}>
+          {t(RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATE_BUTTON)}
+        </Button>}
     </>}
   </Box>;
 });

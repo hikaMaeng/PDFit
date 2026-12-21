@@ -17,6 +17,8 @@ import { createOcrRouter } from '../dist/server/routes/ocr.js';
 import { readServerSentData } from '../dist/common/protocol/server-sent-data.js';
 import { fetchPageSpeechScript } from '../dist/front/api/pageSpeech.js';
 import { pageSpeechModel } from '../dist/front/model/pageSpeech.js';
+import { pageSpeechScriptModel } from '../dist/front/model/pageSpeechScript.js';
+import { pageOcrModel } from '../dist/front/model/pageOcr.js';
 
 const revision = 'a'.repeat(64);
 const changed = 'b'.repeat(64);
@@ -437,6 +439,52 @@ test('concurrent pages share voice slots and time each synthesis request separat
   assert.deepEqual(deadlines, Array(words.length).fill(300_000));
 });
 
+test('automatic and manual script preparation exclude each other and unlock after stop or failure', async t => {
+  const calls = [];
+  t.after(pageOcrModel.close);
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    if (url.endsWith('/script/status')) return Response.json({ sentences: null, scriptRevision: null });
+    if (!url.includes('/speech')) return Response.json({
+      text: 'Read this.', revision, pageIndex: 0, source: 'text-layer', cached: true, durationMs: 1, pageCount: 1,
+    });
+    const reply = Promise.withResolvers();
+    calls.push({ url, signal, reply });
+    signal.addEventListener('abort', () => reply.reject(signal.reason), { once: true });
+    return reply.promise;
+  });
+  pageOcrModel.open(input.folder, input.filename, 1, 1);
+  await new Promise(setImmediate);
+  assert.equal(pageSpeechScriptModel.getHasScript(), false);
+  pageOcrModel.readAloud();
+  pageOcrModel.generateSpeechScript();
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /\/speech$/);
+  assert.equal(pageSpeechModel.getAwaitingScript(), true);
+  assert.equal(pageSpeechModel.receivingAudio, false);
+  pageOcrModel.stopSpeech();
+  assert.equal(calls[0].signal.aborted, true);
+  assert.equal(pageSpeechModel.getAwaitingScript(), false);
+
+  const manual = pageOcrModel.generateSpeechScript();
+  assert.equal(pageSpeechScriptModel.getReadLocked(), true);
+  pageOcrModel.readAloud();
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /\/speech\/script$/);
+  calls[1].reply.resolve(Response.json({ code: 'llm_unavailable' }, { status: 503 }));
+  await manual;
+  assert.equal(pageSpeechScriptModel.getReadLocked(), false);
+  pageOcrModel.readAloud();
+  calls[2].reply.resolve(Response.json({ code: 'llm_unavailable' }, { status: 503 }));
+  await new Promise(setImmediate);
+  assert.equal(pageSpeechModel.getAwaitingScript(), false);
+  assert.equal(pageSpeechModel.state.error, 'llm_unavailable');
+  const retry = pageOcrModel.generateSpeechScript();
+  calls[3].reply.resolve(Response.json({ sentences, scriptRevision: randomUUID(), cached: false }));
+  await retry;
+  assert.equal(pageSpeechScriptModel.getHasScript(), true);
+  assert.equal(pageSpeechModel.state.status, 'idle');
+});
+
 test('the browser model starts after buffering the opening three sentences', { timeout: 5000 }, async (t) => {
   let source;
   let audio;
@@ -484,8 +532,13 @@ test('the browser model starts after buffering the opening three sentences', { t
   const send = (event) => body.enqueue(encode.encode(`data: ${JSON.stringify(event)}\n\n`));
   const turn = () => new Promise(setImmediate);
   const loading = pageSpeechModel.start(input);
+  assert.equal(pageSpeechModel.getAwaitingScript(), true);
+  assert.equal(pageSpeechModel.audioProgress, undefined);
   const script = { sentences: ['First.', 'Second.', 'Third.', 'Fourth.'], scriptRevision: randomUUID(), cached: false };
   send({ type: 'script', script });
+  await turn();
+  assert.equal(pageSpeechModel.getAwaitingScript(), false);
+  assert.deepEqual(pageSpeechModel.audioProgress, { received: 0, total: 4 });
   send({ type: 'progress', index: 0, state: 'requested' });
   send({ type: 'progress', index: 1, state: 'requested' });
   send({ type: 'progress', index: 1, state: 'received' });

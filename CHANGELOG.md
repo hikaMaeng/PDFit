@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.1] - 2026-12-21
+
+- **Read aloud** now shows when PDFit is preparing the script. The audio counter appears once the script is ready. While either button prepares the script, the other button cannot start a second request.
+
 ## [0.6.0] - 2026-12-17
 
 ### Library and sharing

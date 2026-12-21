@@ -33,6 +33,8 @@ export enum RSC {
   VIEWER_OCR_SPEECH_PAUSE_BUTTON = 'viewer.ocr.speech.pause.button',
   VIEWER_OCR_SPEECH_RESUME_BUTTON = 'viewer.ocr.speech.resume.button',
   VIEWER_OCR_SPEECH_PREPARING_STATUS = 'viewer.ocr.speech.preparing.status',
+  VIEWER_OCR_SPEECH_GENERATING_STATUS = 'viewer.ocr.speech.generating.status',
+  VIEWER_OCR_SPEECH_SCRIPT_GENERATING_STATUS = 'viewer.ocr.speech.script.generating.status',
   VIEWER_OCR_SPEECH_SCRIPT = 'viewer.ocr.speech.script.label',
   VIEWER_OCR_SPEECH_LINE_PENDING_STATUS = 'viewer.ocr.speech.line.pending.status',
   VIEWER_OCR_SPEECH_LINE_REQUESTED_STATUS = 'viewer.ocr.speech.line.requested.status',

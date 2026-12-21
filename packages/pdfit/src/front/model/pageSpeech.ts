@@ -57,7 +57,8 @@ class PageSpeechModel {
   private readonly lineListeners = new Set<() => void>();
 
   get script() { return this.current?.script; }
-  get receivingAudio() { return this.current !== undefined && !this.current.done && !this.current.error && !this.current.interrupted; }
+  getAwaitingScript = () => this.state.status === 'preparing' && !this.current?.script;
+  get receivingAudio() { return !!this.current?.script?.sentences.length && !this.current.done && !this.current.error && !this.current.interrupted; }
   get audioProgress() {
     const synthesis = this.current?.lines.synthesis;
     return this.receivingAudio && synthesis?.length

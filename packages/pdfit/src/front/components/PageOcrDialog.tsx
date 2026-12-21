@@ -17,7 +17,7 @@ import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from './viewer-popup
 import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButton.js';
 import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
-import { PageSpeechButton, PageSpeechFeedback } from './PageSpeechControls.js';
+import { PageSpeechAlert, PageSpeechButton, PageSpeechProgress } from './PageSpeechControls.js';
 import { PageSpeechScriptPanel } from './PageSpeechScriptPanel.js';
 import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
 import { ViewerPopupResizeHandle } from './viewer-popup/ViewerPopupResizeHandle.js';
@@ -181,11 +181,12 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
         onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
       {editing && <OcrEditor />}
       {state.status === 'ready' && showSpeech && !confirming ? <PageSpeechScriptPanel /> : null}
-      <PageSpeechFeedback />
+      <PageSpeechAlert />
     </Box>
     <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', minHeight: 36,
       pl: 1, py: .25, borderTop: 1, borderColor: 'divider' }}>
       {showSpeech && !confirming ? <PageSpeechButton following={continuingSpeech} onPage={onPage} /> : null}
+      <PageSpeechProgress />
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper></Portal>;

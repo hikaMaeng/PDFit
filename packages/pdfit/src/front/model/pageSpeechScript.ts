@@ -26,6 +26,8 @@ class PageSpeechScriptModel {
 
   get locked() { return this.draft !== undefined || this.confirming || this.pending === 'saving' || this.pending === 'deleting' || this.pending === 'clearingAudio'; }
   getLocked = () => this.locked;
+  getReadLocked = () => this.locked || this.pending === 'generating';
+  getHasScript = () => !!this.value?.sentences;
   get canSave() {
     const draft = this.draft;
     if (!draft || !parsePageSpeechSentences(draft.map(({ text }) => text))) return false;

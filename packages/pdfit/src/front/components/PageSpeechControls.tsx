@@ -29,7 +29,7 @@ export const pageSpeechErrors = {
 export const PageSpeechButton = memo(function PageSpeechButton({ following = false, onPage }: { following?: boolean; onPage: (page: number) => void }) {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
-  const locked = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getLocked, pageSpeechScriptModel.getLocked);
+  const locked = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getReadLocked, pageSpeechScriptModel.getReadLocked);
   const status = following ? 'preparing' : pageSpeechModel.state.status;
   const playback = {
     idle: RSC.VIEWER_OCR_SPEECH_READ_BUTTON,
@@ -50,20 +50,30 @@ export const PageSpeechButton = memo(function PageSpeechButton({ following = fal
   </IconButton>;
 });
 
-export const PageSpeechFeedback = memo(function PageSpeechFeedback() {
+export const PageSpeechProgress = memo(function PageSpeechProgress() {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
   const readProgress = () => pageSpeechModel.state.status === 'preparing' ? pageSpeechModel.getLineVersion() : 0;
   useSyncExternalStore(pageSpeechModel.subscribeLines, readProgress, readProgress);
   const state = pageSpeechModel.state;
-  const progress = state.status === 'preparing' ? pageSpeechModel.audioProgress : undefined;
-  return <>
-    {state.status === 'preparing' ? <Typography variant="caption" color="text.secondary" role="status" sx={{ px: 2, py: .5 }}>
-      {t(RSC.VIEWER_OCR_SPEECH_PREPARING_STATUS)}
-      {progress ? ` ${progress.received}/${progress.total}` : null}
-    </Typography> : null}
-    {state.status === 'failed' ? <DismissibleAlert severity={state.error === 'no_text' ? 'info' : 'warning'} sx={{ mx: 1, my: .5 }}>
-      {t(pageSpeechErrors[state.error])}
-    </DismissibleAlert> : null}
-  </>;
+  const hasScript = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getHasScript, pageSpeechScriptModel.getHasScript);
+  if (state.status !== 'preparing') return null;
+  const progress = pageSpeechModel.audioProgress;
+  const label = pageSpeechModel.getAwaitingScript() && !hasScript
+    ? RSC.VIEWER_OCR_SPEECH_SCRIPT_GENERATING_STATUS
+    : progress ? RSC.VIEWER_OCR_SPEECH_GENERATING_STATUS : RSC.VIEWER_OCR_SPEECH_PREPARING_STATUS;
+  return <Typography variant="caption" color="text.secondary" role="status" dir="auto" sx={{ pl: 1, pr: 3, py: .5 }}>
+    {t(label)}
+    {progress ? ` ${progress.received}/${progress.total}` : null}
+  </Typography>;
+});
+
+export const PageSpeechAlert = memo(function PageSpeechAlert() {
+  const { t } = usePdfitI18n();
+  useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
+  const state = pageSpeechModel.state;
+  if (state.status !== 'failed') return null;
+  return <DismissibleAlert severity={state.error === 'no_text' ? 'info' : 'warning'} sx={{ mx: 1, my: .5 }}>
+    {t(pageSpeechErrors[state.error])}
+  </DismissibleAlert>;
 });

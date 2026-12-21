@@ -381,7 +381,9 @@ An explicit scan keeps running when you browse another page or close the dialog.
 
 ### Read the page aloud
 
-Open **OCR** on a scanned page and choose **Read aloud**. The script appears below the OCR text in the same scroll area. **Prepare script** selects passages in their original order before you play audio. It skips figure captions, labels, tables and parenthetical references.
+Open **OCR** on a scanned page and choose **Read aloud**. If the page has no saved script, PDFit shows **Generating read-aloud script…** and disables **Prepare script**. The script appears below the OCR text. **Generating audio** shows how many sentences have audio, starting at zero. Playback starts automatically.
+
+Choose **Prepare script** to review the sentences before playback. PDFit keeps passages in their original order and skips figure captions, labels, tables and parenthetical references. **Read aloud** becomes available again when the request finishes.
 
 Each line has a box beside the script heading. Both the box and the text show the line's audio status. Gray means pending, yellow means loading, and green means ready. Use the pencil beside the heading to edit or remove individual lines, insert a line above an existing one, or add a line at the end. A line keeps its audio if its text stays the same. The trash icon next to a green line clears that line’s audio. The trash icon beside the heading clears the script and its audio.
 
