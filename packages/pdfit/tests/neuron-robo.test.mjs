@@ -189,6 +189,16 @@ test('a grounded fresh observation wins over a missing clue, a near-repeat or an
   assert.equal(rankIdeas(JSON.stringify({ notice, try: quiz }), 'ko', evidence, 2)[0], notice.line);
 });
 
+test('Korean drafts drop stray fragments and unsupported clause numbers while keeping source terms', () => {
+  const evidence = { book: '규칙', current: '서비스 약관 제3조, API와 pdf 파일', excerpts: [], chapters: [],
+    sparse: false, previous: [] };
+  const rank = line => rankIdeas(JSON.stringify({ notice: { clue: '약관', line } }), 'ko', evidence, 0);
+  assert.throws(() => rank('어느 쪽인지orc를 따라가면 보이네.'));
+  assert.throws(() => rank('약관 4조가 없어지면 그때는 어떨까?'));
+  const valid = '제3조에서 말한pdf를 API로 볼 수 있을까?';
+  assert.deepEqual(rank(valid + '.'), [valid]);
+});
+
 test('the reviewer can veto the top line and cannot inject a new answer', () => {
   const lines = ['서명자가 확인 주체가 돼.', '캡처만 보면 어느 계정 화면인지 헷갈리겠네.'];
   assert.equal(reviewedIdea(' 2\n', lines), lines[1]);

@@ -33,7 +33,7 @@ export function oneIdea(answer: string, language: string) {
   assertBookBotAnswerText(answer);
   const plain = answer.trim().replace(/^[-*•]\s+/, '').replace(/\s+/g, ' ');
   const [first] = new Intl.Segmenter(language, { granularity: 'sentence' }).segment(plain);
-  const sentence = first?.segment.trim();
+  const sentence = first?.segment.trim().replace(/([?!？！])[.。]+$/u, '$1');
   if (!sentence || !/[\p{L}\p{N}]/u.test(sentence) || sentence.length > 300) throw new Error('Invalid idea');
   return sentence;
 }
@@ -66,7 +66,14 @@ export function rankIdeas(answer: string, language: string, evidence: {
     if (structured && (clue.length < 2 || !sources.some(source => source.includes(clue)))) continue;
     let line: string;
     try { line = oneIdea(item.line, language); } catch { continue; }
-    if (language === 'ko' && !/[가-힣]/.test(line)) continue;
+    if (language === 'ko') {
+      if (!/[가-힣]/.test(line)) continue;
+      // A stray Latin fragment can slip into a Korean word even after review.
+      const embedded = line.matchAll(/[가-힣]([a-z]{2,})(?=[가-힣])/gu);
+      if (Array.from(embedded).some(([, word]) => !sources.some(s => s.includes(word)))) continue;
+      const clauses = line.matchAll(/(?:제|약관\s*|계약서?\s*|법\s*)(\d+조(?:\s*제?\d+항)?)/gu);
+      if (Array.from(clauses).some(([, clause]) => !sources.some(s => s.includes(compact(clause))))) continue;
+    }
     const parts = triples(line);
     if (parts.size < 4 || sources.some(s => s.includes(compact(line)))) continue;
     const overlap = Math.max(0, ...prior.map(old => {
