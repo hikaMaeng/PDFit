@@ -46,12 +46,14 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   }
   const samePage = recent.filter(row => row.page === page);
   const previous = [...new Set([...recent.slice(0, 6), ...samePage, ...recent].map(row => row.text))].slice(0, 14);
+  // The writer sees one passage on navigation pages, not a collage of unrelated chapters.
+  const selected = sparse && excerpts.length ? [excerpts[seed % excerpts.length]] : excerpts;
   const mode = nextTurn(recent, !sparse || excerpts.length > 0);
   const passage = sparse ? { current: excerpts.length ? '' : text.slice(0, 2600) } : readingFocus(text, language, previous, samePage.length);
   const evidence = {
     book: source.title, page, sparse, ...passage, section: section?.title.slice(0, 100),
     chapters: outline.filter((_, i) => i % Math.ceil(outline.length / 12) === 0).map(row => row.title.slice(0, 60)),
-    excerpts,
+    excerpts: selected,
     clips: clips.sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))
       .map(c => ({ page: c.page, text: [c.comment, c.ocr, c.imageDescription].filter(Boolean).join(' ').slice(0, 240) }))
       .filter(c => c.text).slice(0, 4),
@@ -72,7 +74,14 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   let prompt = turn === 'quiz' ? quizPrompt(language) : companionPrompt(language, previous, turn === 'question');
   for (let attempt = 0; ; attempt++) {
     // Only editorial rejections get a second draft. Transport errors go straight to the five-minute backoff.
-    const answer = await complete(prompt, { ...evidence, rejected }, .8);
+    // Keep old wording out of the writer's examples. The reviewer checks full messages.
+    const writing = language === 'ko' ? {
+      ...evidence,
+      previous: previous.map(line => line.split(/\s+/).slice(0, 5).join(' ')),
+      chapters: selected.length || !sparse ? [] : evidence.chapters,
+      excerpts: sparse ? selected : [],
+    } : evidence;
+    const answer = await complete(prompt, { ...writing, rejected }, .8);
     if (turn === 'quiz') {
       let draft;
       try { draft = quizDraft(answer, language, evidence, seed); } catch { draft = null; }

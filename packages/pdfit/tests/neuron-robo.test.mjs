@@ -213,7 +213,7 @@ test('a clue must come from the current passage and Korean lines cannot add freq
   const evidence = { book: '업무', current: '회의 녹음 전에 동의를 확인한다. PDF 파일과 Teams 설정', sparse: false,
     excerpts: [{ text: '첨부 파일 관리' }], chapters: [], previous: [] };
   const rank = (line, clue = '회의 녹음') => rankIdeas(JSON.stringify({ notice: { line, clue } }), 'ko', evidence, 0);
-  for (const line of ['22쪽의 그 대목을 다시 읽어봐.', '이건 참고 메모가 아니다.', '빈 칸이 드러나不漏을 찾을 수 있잖아.', '직원 계정에서 새는 걸 발견하면 bans만 세우게 돼.', '지운 파일이 우표Stamped인 줄 아는 거지.', '동의가 뒤늦게 따라오는 건 꽤 흔한 일이야.']) {
+  for (const line of ['2장 얘기랑 1절 마지막이 같은 구조네.', '22쪽의 그 대목을 다시 읽어봐.', '이건 참고 메모가 아니다.', '빈 칸이 드러나不漏을 찾을 수 있잖아.', '직원 계정에서 새는 걸 발견하면 bans만 세우게 돼.', '지운 파일이 우표Stamped인 줄 아는 거지.', '동의가 뒤늦게 따라오는 건 꽤 흔한 일이야.']) {
     assert.throws(() => rank(line));
   }
   assert.throws(() => rank('파일을 붙여 보면 차이를 알 수 있어.', '첨부 파일'));
@@ -378,6 +378,9 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
   const history = parseRoboHistory({ messages: [{ id: '9', ...saved[0] }], more: false });
   assert.deepEqual(history.messages[0].quiz.feedback, feedback);
   pick = 1;
+  assert.equal(await run(), null);
+  pick = 2;
+  feedback[0] = '33쪽에서만 확인할 수 있어.';
   assert.equal(await run(), null);
   assert.equal(saved.length, 1);
 });
