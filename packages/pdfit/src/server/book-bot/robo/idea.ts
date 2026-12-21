@@ -2,7 +2,7 @@ import { chatPreferences } from '../../../common/protocol/ai-model/index.js';
 import type { BookBotBook } from '../../../common/protocol/book-bot/index.js';
 import type { RoboInput } from '../../../common/protocol/book-bot/robo.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../../services/aiModelRequest.js';
-import { rankIdeas, companionPrompt, REVIEW, reviewedIdea } from './voice.js';
+import { rankIdeas, companionPrompt, REVIEW, reviewResult, readingFocus } from './voice.js';
 import type { BookBotOptions } from '../router.js';
 
 export async function generateRoboIdea(options: BookBotOptions, book: BookBotBook, { page, language }: RoboInput) {
@@ -13,7 +13,7 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   if (!ocr || !robo || !model) throw new Error('Reading companion unavailable');
   await options.pageEdits?.ready(book);
   const [source, count, recent] = await Promise.all([
-    store.source(book), ocr.pdfPageCount(book.folder, book.filename), robo.latest(book, 8),
+    store.source(book), ocr.pdfPageCount(book.folder, book.filename), robo.latest(book, 32),
   ]);
   if (!source || page > count) throw new Error('Missing page');
   const seed = Number(BigInt(recent[0]?.id ?? '0') % 1000003n);
@@ -38,15 +38,18 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
       }
     }
   }
+  const samePage = recent.filter(row => row.page === page);
+  const previous = [...new Set([...recent.slice(0, 6), ...samePage, ...recent].map(row => row.text))].slice(0, 14);
+  const passage = sparse ? { current: text.slice(0, 2600) } : readingFocus(text, language, previous, samePage.length);
   const evidence = {
-    book: source.title, page, sparse, current: text.slice(0, 2600), section: section?.title.slice(0, 100),
+    book: source.title, page, sparse, ...passage, section: section?.title.slice(0, 100),
     chapters: outline.filter((_, i) => i % Math.ceil(outline.length / 12) === 0).map(row => row.title.slice(0, 60)),
     excerpts,
     clips: clips.sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))
       .map(c => ({ page: c.page, text: [c.comment, c.ocr, c.imageDescription].filter(Boolean).join(' ').slice(0, 240) }))
       .filter(c => c.text).slice(0, 4),
     comments: comments.slice(-4).map(c => c.body.slice(0, 200)),
-    previous: recent.map(m => m.text),
+    previous,
   };
   const complete = (system: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
     model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? temperature,
@@ -57,10 +60,11 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
     headers: model.headers, request, priority: AI_MODEL_PRIORITY.background, requestQueue: model.requestQueue,
     concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
   });
+  let rejected: string[] = [];
   let prompt = companionPrompt(language, evidence.previous);
   for (let attempt = 0; ; attempt++) {
     // Only editorial rejections get a second draft. Transport errors go straight to the five-minute backoff.
-    const answer = await complete(prompt, evidence, .8);
+    const answer = await complete(prompt, { ...evidence, rejected }, .8);
     let candidates: string[];
     try {
       candidates = rankIdeas(answer, language, evidence, seed);
@@ -70,9 +74,10 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
       continue;
     }
     const verdict = await complete(REVIEW, { ...evidence, candidates }, .1);
-    const line = reviewedIdea(verdict, candidates);
+    const { line, retry } = reviewResult(verdict, candidates);
     if (line) return robo.save(book, page, line);
     if (attempt) return null;
-    prompt += '\nThe reviewer rejected all candidates. Start from a different detail. Use one precise observation without speculation.';
+    rejected = candidates;
+    prompt += '\nTry a different approach. Do not reuse rejected lines. ' + retry;
   }
 }

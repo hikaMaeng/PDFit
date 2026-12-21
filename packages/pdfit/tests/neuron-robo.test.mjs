@@ -5,7 +5,7 @@ import { RoboModel } from '../dist/front/components/book-bot/robo/model.js';
 import { pose, tricks } from '../dist/front/components/book-bot/robo/pose.js';
 import { Antennae } from '../dist/front/components/book-bot/robo/antennae.js';
 import { generateRoboIdea } from '../dist/server/book-bot/robo/idea.js';
-import { rankIdeas, companionPrompt, oneIdea, reviewedIdea } from '../dist/server/book-bot/robo/voice.js';
+import { rankIdeas, companionPrompt, oneIdea, readingFocus, reviewResult } from '../dist/server/book-bot/robo/voice.js';
 import { parseRoboHistory, parseRoboInput } from '../dist/common/protocol/book-bot/robo.js';
 
 const message = (n) => ({ id: String(n), text: 'Idea ' + n, page: n });
@@ -152,10 +152,10 @@ test('sparse page uses another passage, history and notes, then saves one senten
       const data = JSON.parse(payload.messages[1].content);
       if (data.candidates) {
         reviewed = data.candidates;
-        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '1' } }] });
+        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ pick: 1, gain: 'reread' }) } }] });
       }
       evidence = data;
-      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '잎이 없다면 어떨까요? 다음 문장.' } }] });
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ notice: { clue: '본문', line: '잎이 없다면 어떨까요? 다음 문장.' } }) } }] });
     },
   }, book, { page: 2, language: 'ko' });
   assert.equal(evidence.sparse, true);
@@ -201,9 +201,34 @@ test('Korean drafts drop stray fragments and unsupported clause numbers while ke
 
 test('the reviewer can veto the top line and cannot inject a new answer', () => {
   const lines = ['서명자가 확인 주체가 돼.', '캡처만 보면 어느 계정 화면인지 헷갈리겠네.'];
-  assert.equal(reviewedIdea(' 2\n', lines), lines[1]);
-  assert.equal(reviewedIdea('{"pick":2}', lines), lines[1]);
-  for (const value of ['0', '{"pick":0}', '3', '1. 새 답변', '', '12']) assert.equal(reviewedIdea(value, lines), null);
+  assert.equal(reviewResult('{"pick":2,"gain":"decision"}', lines).line, lines[1]);
+  for (const value of ['0', '{"pick":0}', '{"pick":1}', '{"pick":2,"gain":"summary"}', '{"pick":3,"gain":"example"}', '1. 새 답변', '', '12']) {
+    assert.equal(reviewResult(value, lines).line, null);
+  }
+  assert.match(reviewResult('{"pick":0,"reason":"style"}', lines).retry, /aloud/);
+});
+
+test('a clue must come from the current passage and Korean lines cannot add frequency or stray words', () => {
+  const evidence = { book: '업무', current: '회의 녹음 전에 동의를 확인한다. PDF 파일과 Teams 설정', sparse: false,
+    excerpts: [{ text: '첨부 파일 관리' }], chapters: [], previous: [] };
+  const rank = (line, clue = '회의 녹음') => rankIdeas(JSON.stringify({ notice: { line, clue } }), 'ko', evidence, 0);
+  for (const line of ['직원 계정에서 새는 걸 발견하면 bans만 세우게 돼.', '지운 파일이 우표Stamped인 줄 아는 거지.', '동의가 뒤늦게 따라오는 건 꽤 흔한 일이야.']) {
+    assert.throws(() => rank(line));
+  }
+  assert.throws(() => rank('파일을 붙여 보면 차이를 알 수 있어.', '첨부 파일'));
+  assert.throws(() => rankIdeas('근거가 없어도 한마디 할게.', 'ko', evidence, 0));
+  assert.equal(rank('Teams에서 녹음을 켜기 전에 동의 문구부터 띄워 볼래.').length, 1);
+});
+
+test('Robo revisits neglected details and can focus beyond the first OCR window', () => {
+  const a = '비가 오는 날마다 정류장에서 가방에 넣어 둔 보라색 우산을 꺼냈다. '.repeat(3);
+  const b = '다음 기차가 떠난 뒤에도 안내판에는 두 사람 이름이 나란히 남아 있었다. '.repeat(3);
+  const first = readingFocus(a+b, 'ko', [], 0);
+  assert.match(first.focus, /우산/);
+  const later = readingFocus(a.repeat(35)+b, 'ko', ['정류장에서 가방에 넣어 둔 보라색 우산을 꺼냈네.'], 1);
+  assert.match(later.focus, /기차/);
+  assert.ok(later.current.includes(later.focus));
+  assert.ok(later.current.length <= 2600);
 });
 
 test('editorial rejection schedules another draft without counting it as a transport outage', async t => {
@@ -228,7 +253,9 @@ test('editorial rejection schedules another draft without counting it as a trans
 });
 
 test('Qwen can redraft once after rejection but a lost connection never starts a second request', async () => {
-  const replies = ['나무는 봄을 어떻게 준비할까?', '0', '겨울눈 속에 다음 계절이 이미 들어 있네.', '1'];
+  const draft = line => JSON.stringify({ notice: { clue: '겨울눈', line } });
+  const replies = [draft('나무는 봄을 어떻게 준비할까?'), '{"pick":0,"reason":"repeat"}',
+    draft('겨울눈 속에 다음 계절이 이미 들어 있네.'), '{"pick":1,"gain":"connection"}'];
   const saved = [];
   let calls = 0;
   const options = {
@@ -240,6 +267,10 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
     },
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
+      if (calls === 2) {
+        assert.match(payload.messages[0].content, /different implication/);
+        assert.deepEqual(JSON.parse(payload.messages[1].content).rejected, ['나무는 봄을 어떻게 준비할까?']);
+      }
       assert.equal(payload.reasoning_effort, 'none');
       calls++;
       if (!replies.length) throw new Error('disconnected');
