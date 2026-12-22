@@ -15,6 +15,7 @@ type PlaybackHooks = {
   onAudioReady?(scriptRevision: string, id: string): void;
   onReceived(): void;
   onEnded(): boolean;
+  onFailed?(): void;
 };
 
 export type SpeechSynthesisState = PageSpeechProgress['state'] | 'pending' | 'cancelled';
@@ -230,6 +231,7 @@ class PageSpeechModel {
   private fail(page: AudioPage, error: PageSpeechError) {
     page.error = error;
     if (this.current === page) {
+      page.hooks?.onFailed?.();
       this.cancelPrefetch();
       this.cancelUnfinishedLines(page);
       this.release(page);
@@ -355,7 +357,7 @@ class PageSpeechModel {
     }
   }
 
-  prefetch(input: PageSpeechRequest, fileRevision?: string | null) {
+  prefetch(input: PlaybackRequest, fileRevision?: string | null) {
     const key = pageKey(input, fileRevision);
     if (this.next?.key === key || this.current?.key === key) return;
     this.cancelPrefetch();

@@ -4,10 +4,29 @@ import { requestSummary, type SummaryOperation } from '../api/pageSummary.js';
 import { pageSpeechModel } from './pageSpeech.js';
 
 type Scope = SummaryPage & { fileRevision?: string | null };
+export type PreparedSummary = { status?: SummaryStatus; error?: PageSpeechError };
+type Advance = (prepared: PreparedSummary) => void;
+type NextPage = {
+  controller: AbortController;
+  result: Promise<PreparedSummary>;
+  advance: Advance;
+  received: boolean;
+  ended: boolean;
+};
+
+async function prepareSummary({ fileRevision, ...page }: Scope, signal: AbortSignal): Promise<PreparedSummary> {
+  const status = await requestSummary(page, fileRevision, signal, 'loading');
+  if (typeof status === 'string') return { error: status };
+  if (status.missing.length || status.summary || signal.aborted) return { status };
+  const result = await requestSummary(page, fileRevision, signal, 'generating', status)
+    .catch(() => 'extraction_failed' as const);
+  return typeof result === 'string' ? { status, error: result } : { status: result };
+}
 
 class PageSummaryModel {
   private scope?: Scope;
   private controller?: AbortController;
+  private next?: NextPage;
   private version = 0;
   private panelVersion = 0;
   private readonly listeners = new Set<() => void>();
@@ -32,14 +51,20 @@ class PageSummaryModel {
     this.listeners.forEach(listener => listener());
   }
 
-  show(scope?: Scope) {
+  show(scope?: Scope, prepared?: PreparedSummary) {
     if (scope?.folder === this.scope?.folder && scope?.filename === this.scope?.filename &&
       scope?.pageIndex === this.scope?.pageIndex && scope?.fileRevision === this.scope?.fileRevision) return;
+    this.cancelNext();
     this.scope = scope;
     this.controller?.abort();
     this.status = this.draft = this.pending = this.error = undefined;
     this.ready.clear();
-    if (scope) void this.run('loading');
+    if (prepared) {
+      this.status = prepared.status;
+      this.error = prepared.error;
+      this.ready = new Set(this.value?.audioReady);
+      this.emit();
+    } else if (scope) void this.run('loading');
     else this.emit();
   }
 
@@ -50,6 +75,7 @@ class PageSummaryModel {
 
   edit = () => {
     if (!this.playable || !this.value) return;
+    this.cancelNext();
     pageSpeechModel.reset();
     this.error = undefined;
     this.draft = this.value.sentences.join('\n');
@@ -79,6 +105,7 @@ class PageSummaryModel {
 
   private async run(action: SummaryOperation) {
     if (!this.scope) return;
+    this.cancelNext();
     pageSpeechModel.reset();
     this.controller?.abort();
     const { signal } = this.controller = new AbortController();
@@ -99,23 +126,76 @@ class PageSummaryModel {
     this.emit();
   }
 
-  read(lineId?: string) {
+  cancelNext() {
+    this.next?.controller.abort();
+    this.next = undefined;
+  }
+
+  refreshNext() {
+    const next = this.next;
+    if (!next) return;
+    this.cancelNext();
+    pageSpeechModel.cancelPrefetch();
+    this.prepareNext(next.advance);
+    if (next.received) this.prefetchAudio();
+    if (next.ended) this.advance();
+  }
+
+  private prepareNext(advance: Advance) {
+    if (!this.scope || this.next) return;
+    const controller = new AbortController();
+    const scope = { ...this.scope, pageIndex: this.scope.pageIndex + 1 };
+    const result = prepareSummary(scope, controller.signal).catch(() => ({ error: 'extraction_failed' as const }));
+    this.next = { controller, result, advance, received: false, ended: false };
+  }
+
+  private prefetchAudio() {
+    const next = this.next;
+    if (!next || next.received) return;
+    next.received = true;
+    void next.result.then(({ status }) => {
+      if (this.next !== next || !this.scope || !status?.summary || status.missing.length) return;
+      const { fileRevision, ...page } = this.scope;
+      pageSpeechModel.prefetch({ ...page, pageIndex: page.pageIndex + 1, revision: status.context,
+        summary: status.summary, expectedScriptRevision: status.summary.scriptRevision }, fileRevision);
+    });
+  }
+
+  private advance() {
+    const next = this.next;
+    if (!next) return false;
+    next.ended = true;
+    void next.result.then(prepared => {
+      if (this.next !== next) return;
+      this.next = undefined;
+      next.advance(prepared);
+    });
+    return true;
+  }
+
+  read(lineId?: string, advance?: Advance) {
     if (!this.playable || !this.scope || !this.status || !this.value) return;
     const { fileRevision, ...page } = this.scope;
     const summary = this.value;
     const { scriptRevision } = summary;
     if (lineId && !summary.lineIds.includes(lineId)) return;
+    if (lineId) this.cancelNext();
     void pageSpeechModel.start({ ...page, revision: this.status.context, summary,
       ...(lineId ? { fromLine: { id: lineId, scriptRevision } } : { expectedScriptRevision: scriptRevision }),
     }, fileRevision, {
-      onScript() {},
-      onReceived() {},
+      onScript: script => {
+        this.ready = new Set(script.audioReady);
+        this.emit(true);
+        if (advance) this.prepareNext(advance);
+      },
+      onReceived: () => this.prefetchAudio(),
       onAudioReady: (revision, id) => {
         if (revision !== this.value?.scriptRevision) return;
         this.ready.add(id);
         this.emit(true);
       },
-      onEnded: () => false,
+      onEnded: () => this.advance(),
+      onFailed: () => this.cancelNext(),
     });
   }
 }

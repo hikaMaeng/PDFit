@@ -145,7 +145,9 @@ geometry for each book. The minimum is 340 × 280 CSS pixels, bounded by the vie
 
 The **OCR** tab shows the original text and its read-aloud script. The
 [Summary tab](../../../apps/pdfit/docs/usage.md#summarize-the-current-page)
-shows the saved summary one sentence per line. Switching tabs cancels playback,
+shows the saved summary one sentence per line. Playback prepares one page ahead,
+keeps saved edits and stops at the first page that lacks the required OCR.
+Switching tabs cancels playback,
 script preparation and requests for the next page.
 
 The OCR header has icons to copy Markdown, edit text, and delete the saved OCR result.

@@ -5,7 +5,7 @@ import type { PageOcrResult } from '../../common/protocol/ocr/index.js';
 import type { PageOcrChange } from '../../common/protocol/ocr/change.js';
 import type { PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 import { refreshExistingOcrScan } from './ocrScanModel.js';
-import { pageSummaryModel } from './pageSummary.js';
+import { pageSummaryModel, type PreparedSummary } from './pageSummary.js';
 import { pageSpeechModel } from './pageSpeech.js';
 import { pageSpeechScriptModel } from './pageSpeechScript.js';
 
@@ -49,7 +49,7 @@ class PageOcrModel {
     return () => this.listeners.delete(listener);
   };
 
-  private publish(state: PageOcrState, keepSpeech = false) {
+  private publish(state: PageOcrState, keepSpeech = false, prepared?: PreparedSummary) {
     if (!keepSpeech && this.state.status === 'ready' && (state.status !== 'ready' || this.state.result !== state.result)) {
       this.cancelSpeechLookahead();
       pageSpeechModel.reset();
@@ -59,7 +59,7 @@ class PageOcrModel {
     const summary = this.tab === 'summary';
     pageSummaryModel.show(summary && target ? {
       folder: target.folder, filename: target.filename, pageIndex: target.page - 1, fileRevision: target.revision,
-    } : undefined);
+    } : undefined, prepared);
     const revision = !summary && state.status === 'ready' && state.result.text.trim() ? state.result.revision : undefined;
     pageSpeechScriptModel.show(target && revision ? {
       folder: target.folder, filename: target.filename, pageIndex: target.page - 1, revision,
@@ -190,6 +190,7 @@ class PageOcrModel {
   };
 
   private cancelSpeechLookahead() {
+    pageSummaryModel.cancelNext();
     this.speechRun?.next?.controller.abort();
     this.speechRun = undefined;
     pageSpeechModel.cancelPrefetch();
@@ -206,6 +207,7 @@ class PageOcrModel {
     if (!target || target.folder !== change.folder || target.filename !== change.filename) return;
     const page = change.pageIndex + 1;
     if (this.tab === 'summary' && Math.abs(target.page - page) <= 1) void pageSummaryModel.refresh();
+    if (this.tab === 'summary' && page === target.page + 2) pageSummaryModel.refreshNext();
     const run = this.speechRun;
     const prefetched = run?.next?.candidate;
     if (run && prefetched?.page === page && prefetched.input.revision !== change.revision) {
@@ -249,7 +251,17 @@ class PageOcrModel {
 
   readAloud = (navigate?: (page: number) => void, lineId?: string) => {
     const { target, state } = this;
-    if (this.tab === 'summary') return pageSummaryModel.read(lineId);
+    if (this.tab === 'summary') {
+      if (!target || !navigate || target.page >= target.pageCount) return pageSummaryModel.read(lineId);
+      const page = target.page + 1;
+      return pageSummaryModel.read(lineId, prepared => {
+        if (!prepared.status?.summary || prepared.status.missing.length) pageSpeechModel.reset();
+        target.page = page;
+        this.publish({ status: 'checking' }, true, prepared);
+        navigate(page);
+        if (pageSummaryModel.playable) this.readAloud(navigate);
+      });
+    }
     if (!target || this.changedRevision !== undefined || pageSpeechScriptModel.locked || state.status !== 'ready' || state.deletePrompt || state.deleting ||
       !state.result.revision || !state.result.text.trim()) return;
     const { folder, filename, page, revision } = target;
@@ -535,6 +547,7 @@ class PageOcrModel {
       if (controller.signal.aborted) return;
       this.scans.delete(page);
       if (this.tab === 'summary' && this.target && Math.abs(this.target.page - page) <= 1) void pageSummaryModel.refresh();
+      if (this.tab === 'summary' && this.target && page === this.target.page + 2) pageSummaryModel.refreshNext();
       if (!showingScan()) return;
       if (scan.changedRevision !== undefined && (state.status !== 'ready' || state.result.revision !== scan.changedRevision)) {
         this.changedRevision = scan.changedRevision;

@@ -389,7 +389,9 @@ Choose **Generate** to summarize the page shown in the popup. The default LLM us
 
 The pencil opens the saved summary. **Save** splits the edited text into sentences. **Regenerate** asks before replacing your edits. Correcting the OCR leaves the summary in place with a warning. Deleting the current page’s OCR also deletes its summary.
 
-**Read aloud** uses those same sentences and stops at the end of the summary. Select a progress box to start from that sentence. Switching tabs stops playback and cancels pending narration requests.
+**Read aloud** reads the summary and continues to the next page. Select a progress box to start from that sentence. While you listen, PDFit looks up the next summary and saves a new one only if none exists. It prepares the next page’s audio once it has received the current page’s audio.
+
+If required OCR is missing, playback stops on the affected page and lists the pages to scan. Switching tabs cancels playback and pending requests for the next page. Any summaries already saved remain available.
 
 ### Read the page aloud
 
