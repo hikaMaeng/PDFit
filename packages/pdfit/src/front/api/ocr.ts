@@ -102,13 +102,13 @@ export async function deletePageText(folder: string, filename: string, pageIndex
  * Text of one page. A request that never reached the server is retried with a backoff,
  * so a page read across a restart recovers on its own instead of failing the dialog.
  */
-export async function recognizePageText(folder: string, filename: string, pageIndex: number, signal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void, fileRevision?: string | null, refreshEmpty = false): Promise<PageOcrResult> {
+export async function recognizePageText(folder: string, filename: string, pageIndex: number, signal?: AbortSignal, onProgress?: (phase: AiModelProgress) => void, fileRevision?: string | null, refreshEmpty = false, forSpeech = false): Promise<PageOcrResult> {
   for (let index = 0; ; index += 1) {
     try {
       const response = await requestPageOcr(PAGE_OCR_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_PROGRESS_MEDIA_TYPE, ...pageRevisionHeaders(fileRevision) },
-        body: JSON.stringify({ folder, filename, pageIndex, ...(refreshEmpty && { refreshEmpty }) }),
+        body: JSON.stringify({ folder, filename, pageIndex, ...(refreshEmpty && { refreshEmpty }), ...(forSpeech && { forSpeech }) }),
         signal,
       }, onProgress);
       return await readPageOcrResult(response);

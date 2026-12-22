@@ -143,7 +143,12 @@ In Free, select **OCR** in the viewer toolbar. Drag the grip next to the **OCR**
 to move the popup, or use the lower-right handle to resize it. The browser remembers the
 geometry for each book. The minimum is 340 × 280 CSS pixels, bounded by the viewport.
 
-The header has icons to copy Markdown, edit text, and delete the saved OCR result.
+The **OCR** tab shows the original text and its read-aloud script. The
+[Summary tab](../../../apps/pdfit/docs/usage.md#summarize-the-current-page)
+shows the saved summary one sentence per line. Switching tabs cancels playback,
+script preparation and requests for the next page.
+
+The OCR header has icons to copy Markdown, edit text, and delete the saved OCR result.
 Select the **p.115** button to jump to that page in the viewer. The arrows browse OCR
 results independently. The link icon follows the viewer’s page, and it starts off each
 time you open the popup. Refresh checks for a saved result. Choose **Scan page** when

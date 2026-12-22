@@ -28,13 +28,19 @@ function isOcrRevision(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
-export function parsePageOcrWriteRequest(value: unknown): PageOcrWriteRequest | null {
+export function parseOcrPage(value: unknown) {
   if (!value || typeof value !== 'object') return null;
-  const { folder, filename, pageIndex, revision, source, text } = value as Record<string, unknown>;
+  const { folder, filename, pageIndex } = value as Record<string, unknown>;
   if (!isLibraryFolderPath(folder) || typeof filename !== 'string' || filename.length > 500 ||
     /[/\\\0]/.test(filename) || !/\.pdf$/i.test(filename) || typeof pageIndex !== 'number' ||
     !Number.isSafeInteger(pageIndex) || pageIndex < 0) return null;
-  const page = { folder, filename, pageIndex };
+  return { folder, filename, pageIndex };
+}
+
+export function parsePageOcrWriteRequest(value: unknown): PageOcrWriteRequest | null {
+  const page = parseOcrPage(value);
+  if (!page) return null;
+  const { revision, source, text } = value as Record<string, unknown>;
   if (source === 'blank' && text === undefined && (revision === null || isOcrRevision(revision))) {
     return { ...page, revision, source };
   }

@@ -370,6 +370,27 @@ is a gateway or a restarting runtime answering, and is retried after 1, 2, 4, 8 
 seconds (about 30 s in all) before `OcrUnreachableError` reaches the caller. A JSON error
 from the runtime is not retried.
 
+### Page summaries
+
+Use the viewer’s PDF revision header for all four operations. The base path is
+`/api/ocr/page/speech/summary`. Each request includes `folder`, `filename` and a
+zero-based `pageIndex`.
+
+| Method and path | Request and result |
+| --- | --- |
+| `POST /status` | Returns `{ missing, context, summary }`. Missing page numbers start at 1. This reads saved OCR only. |
+| `POST` at the base path | Send `context` and `expected` (the current summary’s `scriptRevision`, or `null` for a new one). After an SSE `done` event, read `/status` again. An `error` event reports failure. |
+| `PUT` at the base path | Add `text` to the same fields to edit an existing summary. Returns the updated status. |
+| `POST /audio` | Send `revision` equal to `context`, `details: true`, `progress: true` and either `expectedScriptRevision` or `fromLine: { id, scriptRevision }`. The audio stream uses the stored sentences directly and omits the script event. |
+
+The server checks the current page and each existing neighbor against the PDF page count.
+A blank neighbor supplies empty context. A blank target cannot produce a summary.
+The [prompt](../src/server/page-speech/summary.ts) receives the full OCR of each page.
+The server checks the OCR and summary revisions again before committing the result to
+`reader_ocr_pages.payload.summary`. A stale request returns `changed`.
+The summary has its own sentence IDs and audio cache. Its text has no application word or
+character quota. Streaming audio uses a per-sentence byte limit.
+
 ### Page read-aloud
 
 `POST /api/ocr/page/speech` accepts `{ folder, filename, pageIndex, revision }`.

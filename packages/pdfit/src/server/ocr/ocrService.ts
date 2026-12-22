@@ -27,6 +27,7 @@ import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 import type { PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
 
+import { parseSummary, type PageSummary, type SummaryPage, type SummaryStatus } from '../../common/protocol/ocr/summary.js';
 import { parseStoredPageSpeechScript, type SpeechLineEdit, type StoredPageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { speechAudioProfile, speechLineIds, type PageSpeechAudioCache } from '../page-speech/audioCache.js';
 import { hasLegacySpeechBoundaries } from '../page-speech/prompt.js';
@@ -49,7 +50,11 @@ const PENDING_BOOKMARKS_PER_PLAN = 200;
 
 export type { OcrSource, PageOcrResult } from '../../common/protocol/ocr/index.js';
 
-export type CachedPageOcrRecord = Omit<PageOcrResult, 'cached' | 'durationMs' | 'revision'> & { speech?: StoredPageSpeechScript };
+export type CachedPageOcrRecord = Omit<PageOcrResult, 'cached' | 'durationMs' | 'revision'> & { speech?: StoredPageSpeechScript; summary?: PageSummary };
+
+export type SummarySource = SummaryStatus & {
+  pages: { page: number; position: 'previous' | 'current' | 'next'; text: string }[];
+};
 
 function pageRevision(record: CachedPageOcrRecord, stamp: string) {
   return record.source === 'none' ? undefined : createHash('sha256')
@@ -57,7 +62,7 @@ function pageRevision(record: CachedPageOcrRecord, stamp: string) {
 }
 
 function pageResult(record: CachedPageOcrRecord, stamp: string, cached: boolean, started: number): PageOcrResult {
-  const { speech: _speech, ...page } = record;
+  const { speech: _speech, summary: _summary, ...page } = record;
   return { ...page, revision: pageRevision(record, stamp), cached, durationMs: Date.now() - started };
 }
 
@@ -130,6 +135,8 @@ export interface OcrService {
   }>;
   loadPageTextLayer(folder: string, filename: string, pageIndex: number,
     lockSource?: <T>(work: () => Promise<T>) => Promise<T>): Promise<PageOcrResult | null>;
+  summarySource(page: SummaryPage): Promise<SummarySource>;
+  saveSummary(page: SummaryPage, context: string, expected: string | null, sentences: string[], signal: AbortSignal): Promise<PageSummary>;
   getPageSpeechScript(folder: string, filename: string, pageIndex: number, revision: string): Promise<StoredPageSpeechScript | null>;
   savePageSpeechScript(folder: string, filename: string, pageIndex: number, revision: string,
     expected: string | null, sentences: string[] | null, lines?: SpeechLineEdit[]): Promise<StoredPageSpeechScript | null>;
@@ -146,7 +153,7 @@ export interface OcrService {
   deletePageText(folder: string, filename: string, pageIndex: number, revision: string): Promise<void>;
   /** Text of one page: cache, then text layer, then the vision model on a rendering. */
   recognizePage(folder: string, filename: string, pageIndex: number, onProgress?: (phase: AiModelProgress) => void,
-    lockSource?: <T>(work: () => Promise<T>) => Promise<T>, rescan?: boolean | 'empty'): Promise<PageOcrResult>;
+    lockSource?: <T>(work: () => Promise<T>) => Promise<T>, rescan?: boolean | 'empty', signal?: AbortSignal): Promise<PageOcrResult>;
 }
 
 export function pageOcrCacheName(folder: string, filename: string, stamp: string, pageIndex: number): string {
@@ -185,7 +192,8 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
       if (speechVersion === 2 && speech?.sentences && hasLegacySpeechBoundaries(cached.text, speech.sentences)) {
         speech.sentences = null;
       }
-      const record = { text, source, pageCount: cached.pageCount ?? null, pageIndex, ...(speech && { speech }) };
+      const summary = parseSummary(cached.summary);
+      const record = { text, source, ...(summary && { summary }), pageCount: cached.pageCount ?? null, pageIndex, ...(speech && { speech }) };
       return cached.edited === true ? { ...record, edited: true } : record;
     } catch (error) {
       if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -561,9 +569,9 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
   }
 
   async function writeCachedPage(document: OcrDocument, record: CachedPageOcrRecord, cleanup: boolean) {
-    const { text, source, pageIndex, pageCount, edited, speech } = record;
+    const { text, source, pageIndex, pageCount, edited, speech, summary } = record;
     if (catalog) {
-      await catalog.write(document, document.stamp, pageIndex, { text, source, pageIndex, pageCount, edited, speech });
+      await catalog.write(document, document.stamp, pageIndex, { text, source, pageIndex, pageCount, edited, speech, summary });
       return;
     }
     const cachePath = cachedPagePath(document, pageIndex);
@@ -571,7 +579,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     if (cleanup) await clearOldPageCaches(document);
     const temporary = `${cachePath}.${randomUUID()}.tmp`;
     try {
-      await fs.writeFile(temporary, JSON.stringify({ text, source, pageIndex, pageCount, edited, metadataStamp: document.stamp,
+      await fs.writeFile(temporary, JSON.stringify({ text, source, pageIndex, pageCount, edited, summary, metadataStamp: document.stamp,
         ...(speech && { speech: { version: SPEECH_SCRIPT_VERSION, ...speech } }),
       }), 'utf8');
       await fs.rename(temporary, cachePath);
@@ -586,7 +594,8 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     if (result.cached || result.source === 'none') return;
     const previous = await cachedPage(document, result.pageIndex);
     const speech = result.source !== 'blank' && previous?.text === result.text ? previous.speech : undefined;
-    await writeCachedPage(document, { ...result, speech }, cleanup);
+    // Keep authored summaries across OCR corrections. Their context revision marks them stale.
+    await writeCachedPage(document, { ...result, speech, summary: previous?.summary }, cleanup);
     if (!speech) await removeSpeechAudio(speechLineIds(previous?.speech));
   }
 
@@ -703,8 +712,49 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
     return result.pageCount;
   }
 
+  async function readSummarySource({ folder, filename, pageIndex }: SummaryPage) {
+    const document = await resolveDocument(folder, filename);
+    const count = await readPageCount(document);
+    if (pageIndex >= count) throw changedSource();
+    const pages: SummarySource['pages'] = [];
+    const missing: number[] = [];
+    const revisions = [];
+    let current: CachedPageOcrRecord | null = null;
+    for (let index = Math.max(0, pageIndex - 1); index <= Math.min(count - 1, pageIndex + 1); index++) {
+      const record = await savedPage(document, index, false);
+      if (index === pageIndex) current = record;
+      const revision = record && pageRevision(record, document.stamp);
+      revisions.push(revision);
+      // A confirmed blank supplies an empty boundary. The target itself needs prose.
+      if (!revision || (!record?.text.trim() && (index === pageIndex || record?.source !== 'blank'))) missing.push(index + 1);
+      pages.push({ page: index + 1, position: index === pageIndex ? 'current' : index < pageIndex ? 'previous' : 'next',
+        text: record?.text ?? '' });
+    }
+    await assertCurrent(document);
+    const context = createHash('sha256').update(JSON.stringify([pageIndex, revisions])).digest('hex');
+    const source: SummarySource = { pages, missing, context, summary: parseSummary(current?.summary) };
+    return { source, current, document };
+  }
+
   return {
     withPageEdit: persistPage,
+    async summarySource(page) {
+      return (await readSummarySource(page)).source;
+    },
+    async saveSummary(page, context, expected, sentences, signal) {
+      return persistPage(async () => {
+        const { source, current, document } = await readSummarySource(page);
+        if (!current || source.missing.length || context !== source.context ||
+          (source.summary?.scriptRevision ?? null) !== expected) throw changedSource();
+        const old = source.summary;
+        const lineIds = sentences.map((text, i) => old?.sentences[i] === text ? old.lineIds[i] : randomUUID());
+        const summary = { context, sentences, lineIds, scriptRevision: randomUUID() };
+        signal.throwIfAborted();
+        await writeCachedPage(document, { ...current, summary }, false);
+        if (old) await removeSpeechAudio(old.lineIds.filter((id, index) => lineIds[index] !== id));
+        return summary;
+      });
+    },
     async remapPageEdit(book, previous, current, change) {
       if (catalog) return; // The edit transaction remaps the records alongside the search index.
       const from = { ...book, sourcePath: '', cacheStamp: previous.cacheStamp, stamp: thumbnailSourceStamp(Date.parse(previous.modifiedAt), previous.size) };
@@ -953,11 +1003,11 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
           await fs.rm(cachedFile, { force: true });
           recordCacheName(path.basename(cachedFile), false);
         }
-        await removeSpeechAudio(speechLineIds(cached.speech));
+        await removeSpeechAudio([...speechLineIds(cached.speech), ...(cached.summary?.lineIds ?? [])]);
         options.onPageChanged?.({ folder, filename, pageIndex, revision: null, scan: false });
       });
     },
-    async recognizePage(folder, filename, pageIndex, onProgress, lockSource, rescan = false) {
+    async recognizePage(folder, filename, pageIndex, onProgress, lockSource, rescan = false, signal) {
       const started = Date.now();
       const resolve = () => resolveDocument(folder, filename, undefined, true);
       const document = await (lockSource ? lockSource(resolve) : resolve());
@@ -967,8 +1017,9 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
         if (saved && (saved.text.trim() || saved.source === 'blank')) return pageResult(saved, document.stamp, true, started);
       }
       const reread = rescan === true || (rescan === 'empty' && before !== null);
-      const result = await readPage(document, pageIndex, false, undefined, undefined, onProgress, reread);
+      const result = await readPage(document, pageIndex, false, undefined, signal, onProgress, reread);
       return persistPage(async () => {
+        signal?.throwIfAborted();
         await assertCurrent(document);
         if (reread) {
           const latest = await cachedPage(document, pageIndex);
@@ -977,6 +1028,7 @@ export function createOcrService(options: OcrServiceOptions): OcrService {
           }
         }
         const current = reread ? result : await preferEditedPage(document, result);
+        signal?.throwIfAborted();
         await cachePage(document, current, true);
         try {
           if (!catalog && reread && current.source === 'blank') {

@@ -381,6 +381,16 @@ For a page without body text, choose **Mark as no text** beside **Scan page**. I
 
 An explicit scan keeps running when you browse another page or close the dialog. Its result stays available until the PDF changes. A scan request that fails to reach the runtime retries for about 30 seconds. Page and clip OCR are available for local library files. See the [page OCR API](../../../packages/pdfit/docs/api.md#ocr-local-runtime).
 
+### Summarize the current page
+
+Open **OCR** and select **Summary**. The underline marks the active tab. If the popup lists missing pages, switch to **OCR** and scan those pages first. PDFit needs the current page and its immediate neighbors. A confirmed blank counts as a neighbor. A one-page document needs only its own text.
+
+Choose **Generate** to summarize the page shown in the popup. The default LLM uses the neighboring pages to interpret references and sentences that cross a page break. Check the result against the original, especially numbers and qualifications.
+
+The pencil opens the saved summary. **Save** splits the edited text into sentences. **Regenerate** asks before replacing your edits. Correcting the OCR leaves the summary in place with a warning. Deleting the current page’s OCR also deletes its summary.
+
+**Read aloud** uses those same sentences and stops at the end of the summary. Select a progress box to start from that sentence. Switching tabs stops playback and cancels pending narration requests.
+
 ### Read the page aloud
 
 Open **OCR** on a scanned page and choose **Read aloud**. If the page has no saved script, PDFit shows **Generating read-aloud script…** and disables **Prepare script**. The script appears below the OCR text. **Generating audio** shows how many sentences have audio, starting at zero. Playback starts automatically.

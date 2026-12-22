@@ -1,3 +1,4 @@
+import { PAGE_SUMMARY_PATH, type PageSummary } from '../../common/protocol/ocr/summary.js';
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
 import { PAGE_SPEECH_MAX_AUDIO_BYTES, PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_PATH, PAGE_SPEECH_SCRIPT_PATH, PAGE_SPEECH_SCRIPT_STATUS_PATH, parsePageSpeechError, parsePageSpeechEvent, parsePageSpeechScript, parseStoredPageSpeechScript, type EditPageSpeechScriptRequest, type PageSpeechProgress, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { readServerSentData } from '../../common/protocol/server-sent-data.js';
@@ -49,16 +50,17 @@ export async function fetchPageSpeechScript(input: PageSpeechRequest, fileRevisi
 }
 
 export async function fetchPageSpeech(
-  input: PageSpeechRequest,
+  input: PageSpeechRequest & { summary?: PageSummary },
   fileRevision: string | null | undefined,
   signal: AbortSignal,
   appendAudio?: (chunk: Uint8Array<ArrayBuffer>) => Promise<void>,
   events?: { onScript(script: PageSpeechScript): void; onChunk(): void; onProgress(event: PageSpeechProgress): void },
 ) {
-  const response = await fetch(PAGE_SPEECH_PATH, {
+  const { summary, ...page } = input;
+  const response = await fetch(summary ? `${PAGE_SUMMARY_PATH}/audio` : PAGE_SPEECH_PATH, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: AI_MODEL_EVENT_STREAM, ...pageRevisionHeaders(fileRevision) },
-    body: JSON.stringify({ ...input, details: true, progress: true }),
+    body: JSON.stringify({ ...page, details: true, progress: true }),
     signal,
   });
   if (!response.ok) {
@@ -68,22 +70,26 @@ export async function fetchPageSpeech(
   if (!response.body || !response.headers.get('content-type')?.startsWith(AI_MODEL_EVENT_STREAM)) {
     return { error: 'speech_failed' } as const;
   }
+  // The server checked the requested summary revision before opening the stream.
+  if (summary) events?.onScript({ ...summary, cached: true });
   const parts: Uint8Array<ArrayBuffer>[] = [];
+  let segmentBytes = 0;
   let size = 0;
   for await (const data of readServerSentData(response.body, signal)) {
-    const event = parsePageSpeechEvent(JSON.parse(data));
+    const event = parsePageSpeechEvent(JSON.parse(data), !!summary);
     if (!event) break;
     if (event.type === 'error') return { error: event.code } as const;
     if (event.type === 'script') { events?.onScript(event.script); continue; }
     if (event.type === 'progress') { events?.onProgress(event); continue; }
-    if (event.type === 'chunk') { events?.onChunk(); continue; }
+    if (event.type === 'chunk') { segmentBytes = 0; events?.onChunk(); continue; }
     if (event.type === 'done') {
       if (size) return { audio: appendAudio ? null : new Blob(parts, { type: PAGE_SPEECH_MEDIA_TYPE }) };
       break;
     }
     const chunk = Uint8Array.from(atob(event.data), (byte) => byte.charCodeAt(0));
     size += chunk.byteLength;
-    if (size > PAGE_SPEECH_MAX_AUDIO_BYTES) break;
+    segmentBytes += chunk.byteLength;
+    if ((summary && appendAudio ? segmentBytes : size) > PAGE_SPEECH_MAX_AUDIO_BYTES) break;
     if (appendAudio) await appendAudio(chunk);
     else parts.push(chunk);
   }

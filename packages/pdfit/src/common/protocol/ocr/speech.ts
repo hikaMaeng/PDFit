@@ -28,23 +28,27 @@ export type EditPageSpeechScriptRequest = PageSpeechRequest & {
   scriptRevision: string; text?: string; lines?: SpeechLineEdit[]; clearAudioId?: string;
 };
 
-function isLineId(value: unknown): value is string {
+export function isLineId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 }
 
+export function validSentences(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((sentence) =>
+    typeof sentence === 'string' && sentence.trim() && !/[\r\n\0]/.test(sentence));
+}
+
 export function parsePageSpeechSentences(value: unknown): string[] | null {
-  if (!Array.isArray(value) || value.length > PAGE_SPEECH_LIMIT || !value.every((sentence) =>
-    typeof sentence === 'string' && sentence.trim() && !/[\r\n\0]/.test(sentence))) return null;
+  if (!validSentences(value) || value.length > PAGE_SPEECH_LIMIT) return null;
   return Array.from(value.join(' ')).length <= PAGE_SPEECH_LIMIT ? value : null;
 }
 
-export function parseStoredPageSpeechScript(value: unknown): StoredPageSpeechScript | null {
+export function parseStoredPageSpeechScript(value: unknown, summary = false): StoredPageSpeechScript | null {
   if (!value || typeof value !== 'object' || !('sentences' in value) || !('scriptRevision' in value)) return null;
   const { sentences, scriptRevision } = value;
   if (sentences === null && scriptRevision === null) return { sentences, scriptRevision };
   if (typeof scriptRevision !== 'string' || !/^[a-f0-9-]{36}$/.test(scriptRevision)) return null;
   if (sentences === null) return { sentences, scriptRevision };
-  const lines = parsePageSpeechSentences(sentences);
+  const lines = summary && validSentences(sentences) ? sentences : parsePageSpeechSentences(sentences);
   if (!lines) return null;
   const { lineIds, audioReady } = value as SpeechLineMetadata;
   if (lineIds !== undefined && (!Array.isArray(lineIds) || !lineIds.every(isLineId) ||
@@ -117,7 +121,7 @@ export function parsePageSpeechError(value: unknown): PageSpeechError | undefine
   }
 }
 
-export function parsePageSpeechEvent(value: unknown): PageSpeechEvent | null {
+export function parsePageSpeechEvent(value: unknown, summary = false): PageSpeechEvent | null {
   if (!value || typeof value !== 'object' || !('type' in value)) return null;
   if (value.type === 'audio' && 'data' in value && typeof value.data === 'string' && value.data.length > 0) {
     return { type: 'audio', data: value.data };
@@ -125,7 +129,7 @@ export function parsePageSpeechEvent(value: unknown): PageSpeechEvent | null {
   if (value.type === 'done') return { type: 'done' };
   if (value.type === 'chunk') return { type: 'chunk' };
   if (value.type === 'progress' && 'index' in value && typeof value.index === 'number' &&
-    Number.isSafeInteger(value.index) && value.index >= 0 && value.index < PAGE_SPEECH_LIMIT && 'state' in value &&
+    Number.isSafeInteger(value.index) && value.index >= 0 && (summary || value.index < PAGE_SPEECH_LIMIT) && 'state' in value &&
     (value.state === 'requested' || value.state === 'received' || value.state === 'failed')) {
     return { type: 'progress', index: value.index, state: value.state };
   }

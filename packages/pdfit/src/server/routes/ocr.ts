@@ -84,6 +84,9 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
       return;
     }
     const progress = createAiProgressResponse(req, res);
+    // Explicit scans survive closing the popup. Speculative narration belongs to its listener.
+    const speech = mode === 'scan' && input.forSpeech === true ? new AbortController() : undefined;
+    if (speech) res.once('close', () => speech.abort());
     try {
       const book = { folder, filename };
       let result;
@@ -98,11 +101,12 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
         result = await ocr.loadPageTextLayer(folder, filename, pageIndex, (work) => write(req, book, work));
       } else {
         result = await ocr.recognizePage(folder, filename, pageIndex, progress.report,
-          (work) => write(req, book, work), input.refreshEmpty === true ? 'empty' : false);
+          (work) => write(req, book, work), input.refreshEmpty === true ? 'empty' : false, speech?.signal);
       }
       if (result) progress.send(200, result);
       else res.status(204).end();
     } catch (error) {
+      if (speech?.signal.aborted) return;
       const status = (error as { status?: number }).status;
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof LibraryOfflineError) {

@@ -26,6 +26,7 @@ export async function streamPageSpeech(
   progress?: (event: PageSpeechProgress) => void,
   cache?: { read(index: number): Promise<Buffer | null>; write(index: number, data: Buffer): Promise<void> },
   opening?: { index: number; audio: Buffer | null; cached(index: number): boolean },
+  summary = false,
 ) {
   const url = new URL(speech.baseUrl);
   url.pathname = `${url.pathname.replace(/\/$/, '')}/audio/speech`;
@@ -41,6 +42,7 @@ export async function streamPageSpeech(
   const segments = sentences.map((input, index) => ({
     input,
     index,
+    bytes: 0,
     audio: index >= start ? new Readable({ read() {} }) : undefined,
   }));
   let size = 0;
@@ -48,11 +50,12 @@ export async function streamPageSpeech(
 
   function enqueue(segment: typeof segments[number], chunk: Buffer) {
     size += chunk.length;
-    if (size > PAGE_SPEECH_MAX_AUDIO_BYTES) throw new Error('Page speech audio exceeded the limit');
+    segment.bytes += chunk.length;
+    if ((summary ? segment.bytes : size) > PAGE_SPEECH_MAX_AUDIO_BYTES) throw new Error('Page speech audio exceeded the limit');
     segment.audio?.push(chunk);
   }
 
-  // The page limit bounds all audio, including out-of-order bytes held for later segments.
+  // Long summaries use a per-sentence ceiling and bounded lookahead.
   async function synthesize(segment: typeof segments[number]) {
     signal.throwIfAborted();
     // Admit known misses in reading order without racing independent disk lookups.
@@ -113,14 +116,23 @@ export async function streamPageSpeech(
       if (segment.audio) siblings.abort(error);
     }
   };
-  const closeQueues = () => { for (const segment of segments) segment.audio?.destroy(); };
+  let drained = start;
+  const waiting = new Set<() => void>();
+  const resume = () => { for (const wake of waiting) wake(); waiting.clear(); };
+  const closeQueues = () => { resume(); for (const segment of segments) segment.audio?.destroy(); };
   signal.addEventListener('abort', closeQueues, { once: true });
   const produce = (async () => {
     if (!segments.length) return;
     let next = start + 1;
     const limit = Math.min(queue.limit, segments.length - start);
     const fill = async () => {
-      while (!signal.aborted && next < segments.length) await run(segments[next++]);
+      while (!signal.aborted && next < segments.length) {
+        if (summary && next >= drained + Math.max(limit, OPENING_SENTENCES)) {
+          await new Promise<void>(resolve => waiting.add(resolve));
+          continue;
+        }
+        await run(segments[next++]);
+      }
     };
     const first = run(segments[start]);
     if (qwenOpeningPriority && limit > 1) {
@@ -146,6 +158,8 @@ export async function streamPageSpeech(
       }
       signal.throwIfAborted();
       await finishChunk?.(signal);
+      drained++;
+      resume();
     }
     signal.throwIfAborted();
   } catch (error) {

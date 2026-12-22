@@ -76,13 +76,14 @@ export const PageSpeechSettings = memo(function PageSpeechSettings() {
   </Box>;
 });
 
-export const PageSpeechProgress = memo(function PageSpeechProgress() {
+export const PageSpeechProgress = memo(function PageSpeechProgress({ summary = false }: { summary?: boolean }) {
   const { t } = usePdfitI18n();
   useSyncExternalStore(pageSpeechModel.subscribe, pageSpeechModel.getVersion, pageSpeechModel.getVersion);
   const readProgress = () => pageSpeechModel.state.status === 'preparing' ? pageSpeechModel.getLineVersion() : 0;
   useSyncExternalStore(pageSpeechModel.subscribeLines, readProgress, readProgress);
   const state = pageSpeechModel.state;
-  const hasScript = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getHasScript, pageSpeechScriptModel.getHasScript);
+  const hasOcrScript = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getHasScript, pageSpeechScriptModel.getHasScript);
+  const hasScript = summary || hasOcrScript;
   if (state.status !== 'preparing') return null;
   const progress = pageSpeechModel.audioProgress;
   const label = pageSpeechModel.getAwaitingScript() && !hasScript

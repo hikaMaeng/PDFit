@@ -1,3 +1,4 @@
+import type { PageSummary } from '../../common/protocol/ocr/summary.js';
 import { fetchPageSpeech } from '../api/pageSpeech.js';
 import { PAGE_SPEECH_MEDIA_TYPE, PAGE_SPEECH_OPENING_SENTENCES, type PageSpeechError, type PageSpeechProgress, type PageSpeechRequest, type PageSpeechScript } from '../../common/protocol/ocr/speech.js';
 import { createMp3MediaSource } from './mp3MediaSource.js';
@@ -26,8 +27,9 @@ type SpeechLines = {
   active?: number;
 };
 
+type PlaybackRequest = PageSpeechRequest & { summary?: PageSummary };
 type AudioPage = {
-  input: PageSpeechRequest;
+  input: PlaybackRequest;
   key: string;
   startIndex: number;
   controller: AbortController;
@@ -45,9 +47,9 @@ type AudioPage = {
   interrupted?: boolean;
 };
 
-const pageKey = ({ folder, filename, pageIndex, revision }: PageSpeechRequest, fileRevision?: string | null) =>
-  JSON.stringify([folder, filename, pageIndex, revision, fileRevision]);
-const createAudioPage = (key: string, input: PageSpeechRequest): AudioPage => ({
+const pageKey = ({ folder, filename, pageIndex, revision, summary }: PlaybackRequest, fileRevision?: string | null) =>
+  JSON.stringify([folder, filename, pageIndex, revision, fileRevision, summary?.scriptRevision]);
+const createAudioPage = (key: string, input: PlaybackRequest): AudioPage => ({
   key, input, startIndex: 0, controller: new AbortController(), chunks: 0,
   lines: { synthesis: [], ends: [], bufferedEnd: 0, completed: 0 },
 });
@@ -282,7 +284,7 @@ class PageSpeechModel {
     }
   }
 
-  private async load(page: AudioPage, input: PageSpeechRequest, revision?: string | null) {
+  private async load(page: AudioPage, input: PlaybackRequest, revision?: string | null) {
     const { signal } = page.controller;
     const { fromLine } = input;
     const finishPlaybackBuffer = () => {
@@ -362,7 +364,7 @@ class PageSpeechModel {
     page.loading = this.load(page, input, fileRevision);
   }
 
-  async start(input: PageSpeechRequest, fileRevision?: string | null, hooks?: PlaybackHooks, generating?: Promise<string | undefined>) {
+  async start(input: PlaybackRequest, fileRevision?: string | null, hooks?: PlaybackHooks, generating?: Promise<string | undefined>) {
     // A line click always starts a fresh queue, even on the same page or the same line.
     if (input.fromLine) this.reset();
     const key = pageKey(input, fileRevision);

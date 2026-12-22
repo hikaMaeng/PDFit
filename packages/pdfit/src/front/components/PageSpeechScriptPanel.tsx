@@ -6,6 +6,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
+import { pageSummaryModel } from '../model/pageSummary.js';
 import { pageOcrModel } from '../model/pageOcr.js';
 import { pageSpeechScriptModel as script } from '../model/pageSpeechScript.js';
 import { pageSpeechModel } from '../model/pageSpeech.js';
@@ -60,12 +61,13 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
   </Box>;
 });
 
-type LineProps = { id?: string; revision?: string | null; index: number };
+type LineProps = { summary?: boolean; id?: string; revision?: string | null; index: number };
 
 // Select primitive snapshots so moving playback updates only the affected rows.
-function useSpeechLine({ id, revision, index }: LineProps) {
-  const readCache = () => script.audioReady(id);
-  const cached = useSyncExternalStore(script.subscribe, readCache, readCache);
+function useSpeechLine({ id, revision, index, summary }: LineProps) {
+  const model = summary ? pageSummaryModel : script;
+  const readCache = () => model.audioReady(id);
+  const cached = useSyncExternalStore(model.subscribe, readCache, readCache);
   const readRequested = () => !cached && pageSpeechModel.getLine(revision, index).synthesis === 'requested';
   const readPlayback = () => pageSpeechModel.getLine(revision, index).playback;
   const requested = useSyncExternalStore(pageSpeechModel.subscribeLines, readRequested, readRequested);
@@ -91,15 +93,16 @@ function PrepareScriptButton() {
   </Button>;
 }
 
-export const PageSpeechProgressBoxes = memo(function PageSpeechProgressBoxes({ onPage }: Navigation) {
-  useSyncExternalStore(script.subscribe, script.getPanelVersion, script.getPanelVersion);
-  const { sentences, lineIds, scriptRevision } = script.value ?? {};
-  if (!sentences) return <PrepareScriptButton />;
+export const PageSpeechProgressBoxes = memo(function PageSpeechProgressBoxes({ onPage, summary }: Navigation & { summary?: boolean }) {
+  const model = summary ? pageSummaryModel : script;
+  useSyncExternalStore(model.subscribe, model.getPanelVersion, model.getPanelVersion);
+  const { sentences, lineIds, scriptRevision } = model.value ?? {};
+  if (!sentences) return summary ? null : <PrepareScriptButton />;
   if (!sentences.length) return null;
   return <Box sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0,
     columnGap: `min(2px, calc(20% / ${sentences.length}))` }}>
     {sentences.map((_, index) => <SpeechProgress key={lineIds?.[index] ?? index}
-      id={lineIds?.[index]} revision={scriptRevision} index={index} onPage={onPage} locked={script.locked} />)}
+      id={lineIds?.[index]} revision={scriptRevision} index={index} onPage={onPage} summary={summary} locked={model.locked} />)}
   </Box>;
 });
 

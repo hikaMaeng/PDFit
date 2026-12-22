@@ -11,6 +11,7 @@ import { pageTranslationMessages } from './pageTranslationMessages.js';
 import { aiServerMessages } from './aiServerMessages.js';
 import { studyMessages } from './studyMessages.js';
 import { studyBatchMessages } from './studyBatchMessages.js';
+import { pageSummaryMessages } from './pageSummaryMessages.js';
 import { pageSpeechMessages } from './pageSpeechMessages.js';
 import { mediaInputMessages } from './mediaInputMessages.js';
 import { translateEnglishUi } from './uiText.js';
@@ -35,6 +36,7 @@ const rows = {
   ...pageEditMessages,
   ...pageTranslationMessages,
   ...pageSpeechMessages,
+  ...pageSummaryMessages,
   ...studyMessages,
   ...aiServerMessages,
   ...studyBatchMessages,
