@@ -40,8 +40,11 @@ function assertAutomaticTagQuality(tags: string[], title: string, minimum: numbe
 async function applyAutomaticTags(
   metadataStore: MetadataStore,
   target: { folder: string; filename: string; driveFileId?: string },
-  change: { addedTags: string[]; removedTags: string[] },
+  change: { expected: string[]; addedTags: string[]; removedTags: string[] },
 ): Promise<void> {
+  if (metadataStore.changeBookTags && !target.driveFileId) {
+    return metadataStore.changeBookTags(target.folder, target.filename, change);
+  }
   const added: string[] = [];
   const removed: string[] = [];
   try {
@@ -282,7 +285,7 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
       const selectedTag = suggestedTags[0];
       const addedTags = suggestedTags.filter((tag) => !currentTags.includes(tag));
       const removedTags = currentTags.filter((tag) => isReplaceableAutomaticCategory(tag) && tag !== selectedTag);
-      await applyAutomaticTags(metadataStore, { folder: req.params.folder, filename: req.params.filename, driveFileId }, { addedTags, removedTags });
+      await applyAutomaticTags(metadataStore, { folder: req.params.folder, filename: req.params.filename, driveFileId }, { expected: currentTags, addedTags, removedTags });
       successful.push({ filename: req.params.filename, driveFileId, assignedTag: selectedTag });
       await usage?.finish(successful);
       usage = undefined;
@@ -363,7 +366,7 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
             await persist(() => applyAutomaticTags(
               metadataStore,
               { folder: req.params.folder, filename: book.filename, driveFileId: book.driveFileId },
-              { addedTags, removedTags },
+              { expected: currentTags, addedTags, removedTags },
             ));
             persistedRelationCount += addedTags.length;
             results.push({ filename: book.filename, ...(book.driveFileId ? { driveFileId: book.driveFileId } : {}), assignedTag: selectedTag, assignedTags: suggestedTags, addedTags, removedTags });

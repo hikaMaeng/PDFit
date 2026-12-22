@@ -1,6 +1,9 @@
 import { BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../protocol/outlines/index.js';
 import type { OutlineReadObserver } from './outlineProgress.js';
 
+export type OutlineMissCache = (rows: OutlineTextRow[], pageCount: number) =>
+  Promise<{ hit: boolean; remember(): void } | undefined>;
+
 export interface BookstoreContents {
   title: string;
   contents: string;
@@ -228,7 +231,7 @@ function createHeadingMatcher(rows: OutlineTextRow[], pageCount: number) {
   return { addPage, resolve };
 }
 
-export async function readBookstoreOutline(source: OutlinePageSource, lookup: BookstoreOutlineLookup, signal?: AbortSignal, observer?: OutlineReadObserver): Promise<BookOutlineEntry[] | null> {
+export async function readBookstoreOutline(source: OutlinePageSource, lookup: BookstoreOutlineLookup, signal?: AbortSignal, observer?: OutlineReadObserver, misses?: OutlineMissCache): Promise<BookOutlineEntry[] | null> {
   const pages = new Map<number, PageText>();
   observer?.stage({ stage: 'isbn', status: 'running' });
   const identityPages = [...new Set([1, 2, 3, source.numPages - 1, source.numPages])].filter((page) => page >= 1 && page <= source.numPages);
@@ -251,8 +254,15 @@ export async function readBookstoreOutline(source: OutlinePageSource, lookup: Bo
   const rows = book ? parseOutlineText(book.contents, book.title) : [];
   observer?.stage({ stage: 'catalog', status: rows.length ? 'done' : 'empty' });
   if (!rows.length) return null;
-  observer?.preview({ status: 'ok', source: 'yes24', entries: outlineTextEntries(rows) });
-  const entries = await matchOutlineText(source, rows, 'yes24', signal, observer, pages);
+  const titles = outlineTextEntries(rows);
+  observer?.preview({ status: 'ok', source: 'yes24', entries: titles });
+  const miss = await misses?.(rows, source.numPages).catch(() => undefined);
+  signal?.throwIfAborted();
+  if (miss?.hit) {
+    observer?.stage({ stage: 'match', status: 'empty' });
+    return titles;
+  }
+  const entries = await matchOutlineText(source, rows, 'yes24', signal, observer, pages, miss?.remember);
   observer?.preview({ status: 'ok', source: 'yes24', entries });
   return entries;
 }
@@ -272,7 +282,7 @@ async function readPages(source: OutlinePageSource, pages: Map<number, PageText>
 }
 
 export async function matchOutlineText(source: OutlinePageSource, rows: OutlineTextRow[], origin: 'yes24' | 'text', signal?: AbortSignal,
-  observer?: OutlineReadObserver, pages = new Map<number, PageText>()): Promise<BookOutlineEntry[]> {
+  observer?: OutlineReadObserver, pages = new Map<number, PageText>(), rememberMiss?: () => void): Promise<BookOutlineEntry[]> {
   const remaining = Array.from({ length: Math.min(source.numPages, 600) }, (_, i) => i + 1).filter((page) => !pages.has(page));
   const alreadyRead = pages.size;
   const total = alreadyRead + remaining.length;
@@ -284,7 +294,8 @@ export async function matchOutlineText(source: OutlinePageSource, rows: OutlineT
     stage: 'match', status: 'running', pages: { checked: alreadyRead + checked, total },
   });
   reportPages(0);
-  const labelsPromise = source.getPageLabels().catch(() => null);
+  let labelsFailed = false;
+  const labelsPromise = source.getPageLabels().catch(() => { labelsFailed = true; return null; });
   await readPages(source, pages, remaining, signal, (checked, batch) => {
     for (const page of batch) {
       const text = pages.get(page);
@@ -316,6 +327,7 @@ export async function matchOutlineText(source: OutlinePageSource, rows: OutlineT
     if (entry.page === null && rows[i].printed === null && child.depth > entry.depth) entry.page = child.page;
   }
   const linked = entries.filter(({ page }) => page !== null).length;
+  if (!linked && !labelsFailed && pages.size === total) rememberMiss?.();
   observer?.stage({ stage: 'match', status: linked === entries.length ? 'done' : linked ? 'partial' : 'empty' });
   return entries;
 }

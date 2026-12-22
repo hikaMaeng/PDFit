@@ -1,3 +1,4 @@
+import { writeEventFrame } from '../services/eventStream.js';
 import type { EventEmitter } from 'node:events';
 import { Router, type Request, type Response } from 'express';
 import type { PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
@@ -12,7 +13,7 @@ export function createEventsRouter(bus: EventEmitter): Router {
   bus.on('change', (event: string) => {
     for (const client of clients) {
       try {
-        client.write(`data: ${event}\n\n`);
+        writeEventFrame(client, `data: ${event}\n\n`);
       } catch {
         // ignore broken clients
       }
@@ -21,7 +22,7 @@ export function createEventsRouter(bus: EventEmitter): Router {
   function sendEvent(name: string, event: PdfPageEditEvent | PageOcrChange | ClipOcrChange | CommentBook | TranslationChange) {
     const message = `event: ${name}\ndata: ${JSON.stringify(event)}\n\n`;
     for (const client of clients) {
-      try { client.write(message); }
+      try { writeEventFrame(client, message); }
       catch { /* The close listener removes disconnected clients. */ }
     }
   }
@@ -42,13 +43,14 @@ export function createEventsRouter(bus: EventEmitter): Router {
     clients.add(res);
     const heartbeat = setInterval(() => {
       try {
-        res.write(': heartbeat\n\n');
+        writeEventFrame(res, ': heartbeat\n\n');
       } catch {
         clearInterval(heartbeat);
       }
     }, 30_000);
 
-    req.on('close', () => {
+    heartbeat.unref();
+    res.once('close', () => {
       clients.delete(res);
       clearInterval(heartbeat);
     });

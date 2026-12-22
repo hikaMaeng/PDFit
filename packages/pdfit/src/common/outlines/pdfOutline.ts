@@ -12,7 +12,7 @@ import {
   BOOK_OUTLINE_MAX_TITLE_LENGTH,
   type BookOutlineEntry,
 } from '../protocol/outlines/index.js';
-import { matchOutlineText, readBookstoreOutline, type BookstoreOutlineLookup, type OutlinePageSource, type OutlineTextRow } from './bookstoreOutline.js';
+import { matchOutlineText, readBookstoreOutline, type OutlineMissCache, type BookstoreOutlineLookup, type OutlinePageSource, type OutlineTextRow } from './bookstoreOutline.js';
 import type { OutlineReadObserver } from './outlineProgress.js';
 
 /** Explicit PDF destination: `[pageRef | pageIndex, /XYZ | /Fit ..., ...]`. */
@@ -130,7 +130,7 @@ async function readEmbeddedOutline(source: PdfOutlineSource, signal?: AbortSigna
 
 // The viewer and Bot use the same source selection. See docs/api.md#table-of-contents-endpoints.
 export async function readPdfOutline(source: PdfOutlineSource, lookup?: BookstoreOutlineLookup, signal?: AbortSignal,
-  observer?: OutlineReadObserver, imported?: OutlineTextRow[]): Promise<PdfOutlineResult> {
+  observer?: OutlineReadObserver, imported?: OutlineTextRow[], misses?: OutlineMissCache): Promise<PdfOutlineResult> {
   signal?.throwIfAborted();
   if (imported) {
     if (!source.getPage || !source.getPageLabels) return { status: 'failed', reason: 'error' };
@@ -150,6 +150,6 @@ export async function readPdfOutline(source: PdfOutlineSource, lookup?: Bookstor
   });
   if (embedded.status === 'ok') observer?.preview({ ...embedded, source: 'pdf' });
   if (navigable || !lookup || !source.getPage || !source.getPageLabels) return embedded;
-  const entries = await readBookstoreOutline(source as OutlinePageSource, lookup, signal, observer);
+  const entries = await readBookstoreOutline(source as OutlinePageSource, lookup, signal, observer, misses);
   return entries ? { status: 'ok', entries, source: 'yes24' } : embedded;
 }

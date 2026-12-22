@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+import type { OutlineProgress } from '../../viewer/outlineModel.js';
 import { Box, CircularProgress, Paper, Typography } from '@mui/material';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { OutlineStage, OutlineStageUpdate } from '../../../common/outlines/outlineProgress.js';
@@ -22,15 +24,16 @@ const statusLabel = {
   failed: RSC.VIEWER_OUTLINE_FAILED_STATUS,
 } satisfies Record<OutlineStageUpdate['status'], RSC>;
 
-export function PdfOutlineProgress({ id, stages, linked, total, retained }: {
+export function PdfOutlineProgress({ id, progress, linked, total, retained }: {
   id: string;
-  stages: Iterable<OutlineStageUpdate>;
+  progress: OutlineProgress;
   linked: number;
   total: number;
   retained: boolean;
 }) {
   const { t } = usePdfitI18n();
-  const steps = Array.from(stages);
+  useSyncExternalStore(progress.subscribe, progress.getVersion, progress.getVersion);
+  const steps = Array.from(progress.steps.values());
   const saveFailed = steps.some(({ stage, status }) => stage === 'save' && status === 'failed');
   return <Paper id={id} component="section" aria-label={t(RSC.VIEWER_OUTLINE_SHOW_LOG_BUTTON)}
     aria-live="polite" data-testid="pdf-outline-progress" elevation={8} tabIndex={0} sx={{

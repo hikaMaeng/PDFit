@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { KeyedWork } from '../services/keyedWork.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
@@ -172,10 +176,18 @@ function withLettering(story: ComicStoryboard, job: ComicAiJob): ComicStoryboard
   }) };
 }
 
+// Batch and interactive routers can share the same account pool. Serialize
+// provider mutations per section without making a DB connection their mutex.
+const sectionWork = new WeakMap<object, KeyedWork>();
+
 export function createComicAiJobs(store: StudyComicStore, education: StudyEducationStore,
   token: string | undefined, request?: typeof fetch, resolveText?: ResolveComicAiText, hasDefaultImage?: () => Promise<boolean | ComicAiTextSelection>,
   options?: { followManualBatchRetry: boolean }) {
   const links = store.comicAiLinks;
+  const owner = store.batchPool ?? store;
+  const work = sectionWork.get(owner) ?? new KeyedWork();
+  sectionWork.set(owner, work);
+  const sectionKey = (book: ComicBook) => JSON.stringify([book.folder, book.filename, book.key]);
   const client = (url: string) => comicAiClient(url, token, request);
   async function textSelection() {
     const selection = await resolveText?.();
@@ -235,11 +247,13 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
   function start(book: ComicBook, url: string, section: ComicSection, language: string, revision: string | null,
     sourceHash: string, kind: ComicAiLink['kind'], body: object, stage: ComicAiStage, artifacts: ComicAiJob['artifacts'], setName?: string,
     refresh?: SourceRefresh) {
-    return store.jobs.guard(book, async connection => {
-      if (((await store.get(book, connection))?.revision ?? null) !== revision) throw new ComicFailure('changed');
-      const prior = await links.latest(book, connection);
+    return work.run(sectionKey(book), async () => {
+      const prior = await store.jobs.guard(book, async connection => {
+        if (((await store.get(book, connection))?.revision ?? null) !== revision) throw new ComicFailure('changed');
+        return links.latest(book, connection);
+      });
       if (refresh) {
-        const parent = prior?.id === refresh.parentId ? prior : await links.byId(refresh.parentId, connection);
+        const parent = prior?.id === refresh.parentId ? prior : await links.byId(refresh.parentId);
         const matches = (link: ComicAiLink | null): link is ComicAiLink => Boolean(link && link.kind === 'production' &&
           link.folder === book.folder && link.filename === book.filename && link.key === book.key &&
           link.url === url && link.language === language && link.setName === setName && !link.imported &&
@@ -272,8 +286,13 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const key = idempotencyKey([book.folder, book.filename, book.key, revision, sourceHash, prior?.id, payload]);
       const id = await remote.start(payload, key);
       if (id === refresh?.parentId) throw new ComicFailure('changed');
-      const link = await links.add({ ...book, id, section, url, kind, language, revision, source: sourceHash, setName }, connection);
-      return projectComicAiJob(link, { id, status: 'queued', stage, artifacts, error: null });
+      return store.jobs.guard(book, async connection => {
+        const latest = await links.latest(book, connection);
+        if (latest?.id !== prior?.id || latest?.imported !== prior?.imported ||
+            ((await store.get(book, connection))?.revision ?? null) !== revision) throw new ComicFailure('changed');
+        const link = await links.add({ ...book, id, section, url, kind, language, revision, source: sourceHash, setName }, connection);
+        return projectComicAiJob(link, { id, status: 'queued', stage, artifacts, error: null });
+      });
     });
   }
 
@@ -287,10 +306,9 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
     if (job.status !== 'succeeded' || link.imported) return;
     const story = storyboardResult(link, job);
     if (!story) throw new ComicFailure('script');
-    await store.jobs.guard(link, async connection => {
-      const current = await links.latest(link, connection);
-      if (current?.id !== link.id || current.imported) return;
-      if (((await store.get(link, connection))?.revision ?? null) !== link.revision) throw new ComicFailure('changed');
+    await work.run(sectionKey(link), async () => {
+      const snapshot = await links.latest(link);
+      if (snapshot?.id !== link.id || snapshot.imported) return;
       const remote = client(link.url);
       const production = link.kind === 'production';
       const pages = production ? parseComicAssembledPages(job.artifacts.assemble, story.panels.length) : null;
@@ -309,32 +327,49 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const published = pages ? { ...story, assembledPages: pages,
         production: proof ? { ...details, volumeReview: proof } : details } : withLettering(story, job);
       const images = pages ? [] : await Promise.all(story.panels.map((_, index) => remote.png(link.id, index + 1)));
-      const revision = await store.save(link, link.revision, link.source, story, { storyboard: published, images }, connection);
-      if (!revision) throw new ComicFailure('changed');
-      if (pages) {
-        const parallelDownloads = 4;
-        for (let offset = 0; offset < pages.length; offset += parallelDownloads) {
-          const batch = pages.slice(offset, offset + parallelDownloads);
-          const downloaded = await Promise.all(batch.map(async ({ page, width, height }) => {
-            const png = await remote.page(link.id, page);
-            const metadata = await sharp(png).metadata().catch(() => null);
-            if (metadata?.width !== width || metadata.height !== height) throw new ComicFailure('image');
-            return { page, png };
-          }));
-          for (const { page, png } of downloaded) await store.saveAssembledPage(link, page, png, connection);
+      // Stage bounded batches on private local storage. A volume may contain
+      // many large pages. Never retain an entire assembled volume in memory.
+      const directory = pages ? await mkdtemp(join(tmpdir(), 'pdfit-comic-')) : undefined;
+      try {
+        if (pages && directory) {
+          for (let offset = 0; offset < pages.length; offset += 4) {
+            const batch = pages.slice(offset, offset + 4);
+            const results = await Promise.allSettled(batch.map(async ({ page, width, height }) => {
+              const png = await remote.page(link.id, page);
+              const metadata = await sharp(png).metadata().catch(() => null);
+              if (metadata?.width !== width || metadata.height !== height) throw new ComicFailure('image');
+              await writeFile(join(directory, String(page)), png, { flag: 'wx', mode: 0o600 });
+            }));
+            for (const result of results) if (result.status === 'rejected') throw result.reason;
+          }
         }
+        await store.jobs.guard(link, async connection => {
+          const current = await links.latest(link, connection);
+          if (current?.id !== link.id || current.imported) return;
+          if (((await store.get(link, connection))?.revision ?? null) !== link.revision) throw new ComicFailure('changed');
+          const revision = await store.save(link, link.revision, link.source, story, { storyboard: published, images }, connection);
+          if (!revision) throw new ComicFailure('changed');
+          if (pages && directory) for (const { page } of pages) {
+            await store.saveAssembledPage(link, page, await readFile(join(directory, String(page))), connection);
+          }
+          await links.imported(link.id, connection, revision);
+        });
+      } finally {
+        if (directory) await rm(directory, { recursive: true, force: true });
       }
-      await links.imported(link.id, connection, revision);
     });
   }
 
   async function restart(link: ComicAiLink, url: string, retry: ComicAiRetry) {
     let handedOff = false;
-    const result = await store.jobs.guard(link, async connection => {
-      if ((await links.latest(link, connection))?.id !== link.id) throw new ComicFailure('changed');
-      const current = await store.get(link, connection);
-      const expected = link.imported ? link.publishedRevision ?? current?.revision ?? null : link.revision;
-      if (expected !== (current?.revision ?? null)) throw new ComicFailure('changed');
+    return work.run(sectionKey(link), async () => {
+      const expected = await store.jobs.guard(link, async connection => {
+        const latest = await links.latest(link, connection);
+        if (latest?.id !== link.id || latest.imported !== link.imported) throw new ComicFailure('changed');
+        const revision = (await store.get(link, connection))?.revision ?? null;
+        if ((link.imported ? link.publishedRevision ?? revision : link.revision) !== revision) throw new ComicFailure('changed');
+        return revision;
+      });
       const job = await show(link, url);
       if (job.status === 'queued' || job.status === 'running') throw new ComicFailure('busy');
       if (retry.panel !== undefined && retry.panel > panelCount(job, link.kind)) throw new ComicFailure('script');
@@ -346,17 +381,22 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       if (incompleteArt) delete input.panel;
       const payload = { ...input, ...(link.kind === 'production' ? { pdfitText: await textSelection() } : {}) };
       const id = await client(url).retry(link.id, payload, idempotencyKey([link.id, payload]));
-      const next = await links.add({ ...link, id, setName: job.setName ?? link.setName, revision: current?.revision ?? null }, connection);
-      if (options?.followManualBatchRetry && job.status === 'failed' && link.kind === 'production') {
-        await updateStudyBatch(connection, batch => {
-          handedOff = followManualBatchRetry(batch, link, link.id, next.id);
-          return batch;
-        });
-      }
-      return projectComicAiJob(next, { id, status: 'queued', stage: retry.from ?? null, artifacts: retry.previous ?? {}, error: null });
+      const result = await store.jobs.guard(link, async connection => {
+        const latest = await links.latest(link, connection);
+        if (latest?.id !== link.id || latest.imported !== link.imported ||
+            ((await store.get(link, connection))?.revision ?? null) !== expected) throw new ComicFailure('changed');
+        const next = await links.add({ ...link, id, setName: job.setName ?? link.setName, revision: expected }, connection);
+        if (options?.followManualBatchRetry && job.status === 'failed' && link.kind === 'production') {
+          await updateStudyBatch(connection, batch => {
+            handedOff = followManualBatchRetry(batch, link, link.id, next.id);
+            return batch;
+          });
+        }
+        return projectComicAiJob(next, { id, status: 'queued', stage: retry.from ?? null, artifacts: retry.previous ?? {}, error: null });
+      });
+      if (handedOff) wakeStudyBatchAfterHandoff(store.batchPool);
+      return result;
     });
-    if (handedOff) wakeStudyBatchAfterHandoff(store.batchPool);
-    return result;
   }
 
   function retry(link: ComicAiLink, url: string, stage?: ComicTaskStage, page?: number) {

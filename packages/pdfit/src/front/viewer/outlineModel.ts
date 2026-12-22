@@ -1,7 +1,22 @@
+import { Emitter } from '../model/page-translation/Emitter.js';
 import { BOOK_OUTLINE_MAX_ENTRIES, parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import { hasOutlineDestination, loadOutlineWithStorage, tryReadPdfOutline, type OutlineReader, type PdfOutlineStorage, type ViewerOutlineResult } from './storedOutline.js';
 import type { OutlinePreview, OutlineReadObserver, OutlineStage, OutlineStageUpdate } from '../../common/outlines/outlineProgress.js';
 import { MAX_OUTLINE_TEXT_LENGTH, outlineTextEntries, parseOutlineText, type OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
+
+export class OutlineProgress extends Emitter {
+  readonly steps = new Map<OutlineStage, OutlineStageUpdate>();
+
+  update(step: OutlineStageUpdate) {
+    this.steps.set(step.stage, step);
+    this.emit();
+  }
+
+  clear() {
+    this.steps.clear();
+    this.emit();
+  }
+}
 
 type DraftRow = { id: number; entry?: BookOutlineEntry };
 
@@ -15,7 +30,8 @@ export class OutlineModel {
   private imported: OutlinePreview | null = null;
   private importedRows: OutlineTextRow[] = [];
   private importController: AbortController | null = null;
-  readonly stages = new Map<OutlineStage, OutlineStageUpdate>();
+  readonly progress = new OutlineProgress();
+  get hasProgress() { return this.progress.steps.size > 0; }
   result: ViewerOutlineResult | null = null;
   canSave = false;
   pending: 'load' | 'generate' | 'change' | null = null;
@@ -47,8 +63,9 @@ export class OutlineModel {
 
   private readonly observer: OutlineReadObserver = {
     stage: (update) => {
-      this.stages.set(update.stage, update);
-      this.emit();
+      const first = !this.hasProgress;
+      this.progress.update(update);
+      if (first) this.emit(); // The dialog only needs to enable the log button once.
     },
     preview: (result) => {
       this.preview = result;
@@ -60,7 +77,7 @@ export class OutlineModel {
     if (this.pending) return;
     this.pending = kind;
     this.resetView();
-    this.stages.clear();
+    this.progress.clear();
     this.retained = false;
     this.preview = null;
     this.emit();
@@ -101,7 +118,7 @@ export class OutlineModel {
     if (this.imported) {
       this.imported = null;
       this.importedRows = [];
-      this.stages.clear();
+      this.progress.clear();
     }
   }
 
@@ -231,7 +248,7 @@ export class OutlineModel {
   }
 
   regenerate = () => this.generate('generate', async () => {
-    const result = await tryReadPdfOutline(this.readPdf, this.observer);
+    const result = await tryReadPdfOutline((signal, observer) => this.readPdf(signal, observer, undefined, true), this.observer);
     if (result.status === 'failed') {
       this.error = result.reason === 'empty' ? 'empty' : 'read';
       return;
@@ -257,7 +274,7 @@ export class OutlineModel {
   remove = () => this.change(async () => {
     if (!await this.storage?.remove()) throw new Error('Outline deletion failed');
     this.result = { status: 'deleted' };
-    this.stages.clear();
+    this.progress.clear();
     this.retained = false;
     this.resetView();
   });
@@ -266,7 +283,7 @@ export class OutlineModel {
     if (!await this.storage?.save(entries)) throw new Error('Outline write failed');
     this.result = { status: 'ok', entries, source: 'stored' };
     if (this.imported) this.rawText = '';
-    this.stages.clear();
+    this.progress.clear();
     this.retained = false;
     this.resetView();
   }

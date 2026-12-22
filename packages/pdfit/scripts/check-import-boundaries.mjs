@@ -4,6 +4,8 @@ import ts from 'typescript';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const sourceRoot = path.join(packageRoot, 'src');
+const appRoot = path.resolve(packageRoot, '../../apps/pdfit');
+const appPrefix = relativePath(appRoot) + '/';
 const protocolRoot = 'src/common/protocol/';
 const browserLayers = new Set(['client', 'front']);
 const canonical = ts.sys.useCaseSensitiveFileNames ? (file) => file : (file) => file.toLowerCase();
@@ -13,21 +15,24 @@ function relativePath(file) {
 }
 
 function layer(file) {
+  if (file?.startsWith(appPrefix)) file = file.slice(appPrefix.length);
   return file?.startsWith('src/') ? file.split('/')[1] : undefined;
 }
 
-function resolverFor(configName) {
-  const configFile = path.join(packageRoot, configName);
+function resolverFor(configName, root = packageRoot) {
+  const configFile = path.join(root, configName);
   const config = ts.readConfigFile(configFile, ts.sys.readFile);
   if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'));
 
-  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, packageRoot, undefined, configFile);
+  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root, undefined, configFile);
   if (parsed.errors.length) {
     throw new Error(parsed.errors.map((error) => ts.flattenDiagnosticMessageText(error.messageText, '\n')).join('\n'));
   }
 
-  const cache = ts.createModuleResolutionCache(packageRoot, canonical, parsed.options);
+  const cache = ts.createModuleResolutionCache(root, canonical, parsed.options);
   return (specifier, importer, mode) => {
+    // Resolve workspace layers even before the first build has emitted declarations.
+    if (specifier.startsWith('@pdfit/pdfit/')) return 'src/' + specifier.slice('@pdfit/pdfit/'.length);
     const resolved = ts.resolveModuleName(specifier, importer, parsed.options, ts.sys, cache, undefined, mode).resolvedModule;
     // Package exports can point at declarations in dist. Classify them by their source layer.
     return resolved && canonical(relativePath(resolved.resolvedFileName)).replace(/^dist\//, 'src/');
@@ -61,6 +66,7 @@ function isLegacyJournalType(importer, target, node) {
 }
 
 function violatesBoundary(importer, target, node) {
+  if (!importer.startsWith(appPrefix) && target?.startsWith(appPrefix)) return true;
   if (importer.startsWith(protocolRoot)) return !target?.startsWith(protocolRoot);
   const from = layer(importer);
   const to = layer(target);
@@ -72,7 +78,10 @@ function violatesBoundary(importer, target, node) {
 
 const resolveServer = resolverFor('tsconfig.json');
 const resolveFront = resolverFor('tsconfig.front.json');
-const files = ts.sys.readDirectory(sourceRoot, ['.ts', '.tsx', '.mts', '.cts'], undefined, ['**/*']).sort();
+const appServer = resolverFor('tsconfig.server.json', appRoot);
+const appFront = resolverFor('tsconfig.json', appRoot);
+const files = [sourceRoot, path.join(appRoot, 'src')].flatMap(root =>
+  ts.sys.readDirectory(root, ['.ts', '.tsx', '.mts', '.cts'], undefined, ['**/*'])).sort();
 const violations = [];
 
 for (const file of files) {
@@ -82,7 +91,8 @@ for (const file of files) {
     continue;
   }
 
-  const resolvers = from === 'server' ? [resolveServer]
+  const resolvers = importer.startsWith(appPrefix) ? [from === 'server' ? appServer : appFront]
+    : from === 'server' ? [resolveServer]
     : browserLayers.has(from) ? [resolveFront]
     : [resolveServer, resolveFront];
   const text = ts.sys.readFile(file);

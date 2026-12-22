@@ -1,9 +1,14 @@
+import { changeBookTags } from './bookTags.js';
+import { bookmarkSchema } from './bookmarkSchema.js';
+import { inTransaction } from './transaction.js';
+import { purgeLibraryRecords } from './libraryRemoval.js';
 import type { Pool, PoolClient } from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import type {
+  BookTagChange,
   BookRecord,
   BookTitleSearchResult,
   MetadataStore,
@@ -13,7 +18,7 @@ import type {
   TaggedBookRecord,
   ViewerStateRecord,
 } from '../../shared/index.js';
-import { distinctTagColor, withDistinctTagColors } from '../../shared/index.js';
+import { withDistinctTagColors } from '../../shared/index.js';
 import { DEFAULT_TAG_ICON, isTagIconName, type TagDetailsPatch, type TagDetailsUpdateResult } from '../../shared/tagDetails.js';
 import { compactSearchText, titleChoseong } from '../../shared/choseong.js';
 import type { BookClipCount, BookmarkOcr, BookmarkRecord, CreateBookmarkRequest, UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
@@ -93,13 +98,10 @@ export class PostgresMetadataStore implements MetadataStore {
     this.pageTranslation = createPostgresPageTranslation(db);
     this.bookIndex = createPostgresBookIndex(db);
     this.bookBot = createPostgresBookBot(db, this);
-    this.pageEditJournal = createPdfPageEditJournal(db, bookmarkAssetRoot, (work) => this.inTransaction(work));
+    this.pageEditJournal = createPdfPageEditJournal(db, bookmarkAssetRoot, (work) => inTransaction(this.db, work));
     this.libraryFileOperations = createPostgresLibraryFileOperations(db, {
       relocate: (client, source, folder, file) => this.relocateBookInTransaction(client, source.folder, source.filename, folder, file),
-      purge: async (client, { folder, filename }) => {
-        await client.query('SELECT lock_book_clip_count($1, $2)', [folder, filename]);
-        await this.purgeFileRecords(client, folder, filename);
-      },
+      purge: (client, { folder, filename }) => purgeLibraryRecords(client, folder, filename),
     });
   }
 
@@ -137,6 +139,8 @@ export class PostgresMetadataStore implements MetadataStore {
       SELECT DISTINCT t.name
       FROM tags t
       JOIN book_tags bt ON bt.tag_id = t.id
+      LEFT JOIN books visible ON (visible.folder,visible.filename)=(bt.folder,bt.filename)
+      WHERE visible.available IS DISTINCT FROM false
       ORDER BY t.name
     `);
     return result.rows.map((row) => String(row.name));
@@ -147,6 +151,8 @@ export class PostgresMetadataStore implements MetadataStore {
       SELECT t.id, t.name, t.color, t.icon, COUNT(DISTINCT (bt.folder, bt.filename))::int AS book_count
       FROM tags t
       JOIN book_tags bt ON bt.tag_id = t.id
+      LEFT JOIN books visible ON (visible.folder,visible.filename)=(bt.folder,bt.filename)
+      WHERE visible.available IS DISTINCT FROM false
       GROUP BY t.id, t.name
       ORDER BY t.name
     `);
@@ -288,9 +294,7 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async moveTagFolder(id: string, move: MoveTagFolderRequest): Promise<'moved' | 'missing' | 'stale'> {
-    const client = await this.db.connect();
-    try {
-      await client.query('BEGIN');
+    return inTransaction(this.db, async client => {
       // Serialize position changes with folder creation, editing and deletion.
       await client.query('LOCK TABLE tag_folders IN SHARE ROW EXCLUSIVE MODE');
       const { rows } = await client.query<TagFolderPosition>('SELECT id, name, position FROM tag_folders');
@@ -298,7 +302,6 @@ export class PostgresMetadataStore implements MetadataStore {
       const index = rows.findIndex((folder) => folder.id === id);
       const neighbor = index + (move.direction === 'up' ? -1 : 1);
       if (index === -1 || rows[neighbor]?.id !== move.neighborId) {
-        await client.query('ROLLBACK');
         return index === -1 ? 'missing' : 'stale';
       }
       [rows[index], rows[neighbor]] = [rows[neighbor], rows[index]];
@@ -308,14 +311,8 @@ export class PostgresMetadataStore implements MetadataStore {
         FROM unnest($1::uuid[]) WITH ORDINALITY AS ordered(id, ordinality)
         WHERE folder.id = ordered.id AND folder.position IS DISTINCT FROM ordered.ordinality - 1
       `, [rows.map((folder) => folder.id)]);
-      await client.query('COMMIT');
-      return 'moved';
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+      return 'moved' as const;
+    });
   }
 
   async deleteTagFolder(name: string): Promise<boolean> {
@@ -485,7 +482,8 @@ export class PostgresMetadataStore implements MetadataStore {
       SELECT bt.filename, t.name
       FROM book_tags bt
       JOIN tags t ON t.id = bt.tag_id
-      WHERE bt.folder = $1
+      WHERE NOT EXISTS (SELECT FROM books b WHERE (b.folder,b.filename)=(bt.folder,bt.filename) AND NOT b.available)
+        AND bt.folder = $1
       ORDER BY bt.filename, t.name
     `, [folder]);
     const map: Record<string, string[]> = {};
@@ -502,31 +500,23 @@ export class PostgresMetadataStore implements MetadataStore {
       SELECT t.name
       FROM book_tags bt
       JOIN tags t ON t.id = bt.tag_id
-      WHERE bt.folder = $1 AND bt.filename = $2
+      WHERE NOT EXISTS (SELECT FROM books b WHERE (b.folder,b.filename)=(bt.folder,bt.filename) AND NOT b.available)
+        AND bt.folder = $1 AND bt.filename = $2
       ORDER BY t.name
     `, [folder, filename]);
     return result.rows.map((row) => String(row.name));
   }
 
-  async addTag(folder: string, filename: string, tag: string): Promise<void> {
-    const colors = await this.db.query('SELECT color FROM tags');
-    const color = distinctTagColor(tag, colors.rows.map((row) => String(row.color)));
-    await this.db.query('INSERT INTO tags (name, color) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING', [tag, color]);
-    const tagRow = await this.db.query('SELECT id FROM tags WHERE name = $1', [tag]);
-    if (!tagRow.rows[0]) throw new Error('Tag was not created.');
-    await this.db.query(`
-      INSERT INTO book_tags (folder, filename, tag_id)
-      VALUES ($1, $2, $3)
-      ON CONFLICT (folder, filename, tag_id) DO NOTHING
-    `, [folder, filename, (tagRow.rows[0] as { id: string }).id]);
+  changeBookTags(folder: string, filename: string, change: BookTagChange) {
+    return changeBookTags(this.db, folder, filename, change);
   }
 
-  async removeTag(folder: string, filename: string, tag: string): Promise<void> {
-    await this.db.query(`
-      DELETE FROM book_tags
-      WHERE folder = $1 AND filename = $2
-        AND tag_id = (SELECT id FROM tags WHERE name = $3)
-    `, [folder, filename, tag]);
+  addTag(folder: string, filename: string, tag: string) {
+    return this.changeBookTags(folder, filename, { addedTags: [tag], removedTags: [] });
+  }
+
+  removeTag(folder: string, filename: string, tag: string) {
+    return this.changeBookTags(folder, filename, { addedTags: [], removedTags: [tag] });
   }
 
   async removeFolderTags(folder: string): Promise<number> {
@@ -539,18 +529,10 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async deleteAllTags(): Promise<void> {
-    const client = await this.db.connect();
-    try {
-      await client.query('BEGIN');
+    return inTransaction(this.db, async client => {
       await client.query('DELETE FROM book_tags');
       await client.query('DELETE FROM tags');
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async updateTagColor(tag: string, color: string): Promise<void> {
@@ -678,11 +660,11 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async relocateBook(fromFolder: string, filename: string, toFolder: string, file: RenamedPdf): Promise<RenamedPdf> {
-    return this.inTransaction((client) => this.relocateBookInTransaction(client, fromFolder, filename, toFolder, file));
+    return inTransaction(this.db, (client) => this.relocateBookInTransaction(client, fromFolder, filename, toFolder, file));
   }
 
   async relocateFolder(fromFolder: string, toFolder: string): Promise<void> {
-    await this.inTransaction(async (client) => {
+    await inTransaction(this.db, async (client) => {
       const { rows } = await client.query<{ folder: string; filename: string; size: string; modified_at: string }>(`
         SELECT folder, filename, size, modified_at FROM books
         WHERE folder = $1 OR starts_with(folder, $1 || '/') ORDER BY folder, filename
@@ -732,39 +714,12 @@ export class PostgresMetadataStore implements MetadataStore {
     return { ...file, ...bookClipCountFromRow(row) };
   }
 
-  private async inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.db.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
   async purgeFile(folder: string, filename: string): Promise<void> {
-    await this.purgeFileRecords(this.db, folder, filename);
-  }
-
-  private async purgeFileRecords(client: Pool | PoolClient, folder: string, filename: string): Promise<void> {
-    const key = [folder, filename];
-    for (const table of ['books', 'reading_progress', 'book_tags', 'viewer_state', 'bookmarks', 'book_outlines', 'book_favorites']) {
-      await client.query(`DELETE FROM ${table} WHERE (folder, filename) = ($1, $2)`, key);
-    }
+    await inTransaction(this.db, client => purgeLibraryRecords(client, folder, filename));
   }
 
   async purgeFolder(folder: string): Promise<void> {
-    await this.inTransaction(async (client) => {
-      for (const table of ['books', 'reading_progress', 'book_tags', 'viewer_state', 'bookmarks', 'book_outlines', 'book_favorites']) {
-        await client.query(`DELETE FROM ${table} WHERE folder = $1 OR starts_with(folder, $1 || '/')`, [folder]);
-      }
-      await client.query("DELETE FROM folders WHERE name = $1 OR starts_with(name, $1 || '/')", [folder]);
-    });
+    await inTransaction(this.db, client => purgeLibraryRecords(client, folder));
   }
 
   async purgeOrphanTags(): Promise<void> {
@@ -782,7 +737,7 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async listAllBookmarks(): Promise<BookmarkRecord[]> {
-    const result = await this.db.query('SELECT id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at FROM bookmarks ORDER BY created_at DESC');
+    const result = await this.db.query('SELECT id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at FROM bookmarks WHERE NOT EXISTS (SELECT FROM books b WHERE (b.folder,b.filename)=(bookmarks.folder,bookmarks.filename) AND NOT b.available) ORDER BY created_at DESC');
     return result.rows.map((row) => this.bookmarkFromRow(row));
   }
 
@@ -793,7 +748,7 @@ export class PostgresMetadataStore implements MetadataStore {
     const input = Buffer.from(bookmark.imageBase64.replace(/^data:[^,]+,/, ''), 'base64');
     const output = path.join(bookDir, 'capture.jpg');
     const image = await sharp(input).jpeg({ quality: 90 }).toBuffer();
-    const record = await this.inTransaction(async (client) => {
+    const record = await inTransaction(this.db, async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
       const deleted = await client.query('SELECT 1 FROM deleted_bookmark_operations WHERE id = $1', [id]);
       if (deleted.rowCount) throw Object.assign(new Error('This clip was deleted.'), { status: 409 });
@@ -804,7 +759,8 @@ export class PostgresMetadataStore implements MetadataStore {
         if (saved.folder !== folder || saved.filename !== filename || saved.pageDeleted || saved.pageIndex !== bookmark.pageIndex ||
           !sameRect || saved.borderColor !== bookmark.borderColor || saved.fillColor !== (bookmark.fillColor ?? null) ||
           saved.fillOpacity !== (bookmark.fillOpacity ?? 0.2) || saved.comment !== (bookmark.comment ?? null) ||
-          !(await fs.promises.readFile(path.join(this.bookmarkAssetRoot, existing.rows[0].image_path))).equals(image)) {
+          path.dirname(path.resolve(this.bookmarkAssetRoot, existing.rows[0].image_path)) !== path.resolve(bookDir) ||
+          !(await fs.promises.readFile(path.resolve(this.bookmarkAssetRoot, existing.rows[0].image_path))).equals(image)) {
           throw Object.assign(new Error('Clip operation ID already used.'), { status: 409 });
         }
         return saved;
@@ -829,7 +785,7 @@ export class PostgresMetadataStore implements MetadataStore {
       const input = Buffer.from(imageBase64.replace(/^data:[^,]+,/, ''), 'base64');
       const jpeg = await sharp(input, { limitInputPixels: 24_000_000 }).jpeg({ quality: 90 }).toBuffer();
       const imagePath = `${id}/${randomUUID()}.jpg`;
-      return this.inTransaction(async (client) => {
+      return inTransaction(this.db, async (client) => {
         const { rows: [old] } = await client.query(
           `SELECT image_path FROM bookmarks WHERE id=$1 AND NOT page_deleted AND page_index=$2
            AND (x,y,width,height)=($3,$4,$5,$6)
@@ -857,7 +813,7 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async deleteBookmark(id: string, expectedUpdatedAt?: string): Promise<BookClipCount | undefined> {
-    const result = await this.inTransaction(async (client) => {
+    const result = await inTransaction(this.db, async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
       const deleted = await client.query<{ image_path: string; folder: string; filename: string }>(
         `DELETE FROM bookmarks WHERE id = $1 AND ($2::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $2::timestamptz)
@@ -1060,40 +1016,7 @@ export class PostgresMetadataStore implements MetadataStore {
         PRIMARY KEY (folder, filename)
       );
       ALTER TABLE viewer_state ALTER COLUMN scale SET DEFAULT 1;
-      CREATE TABLE IF NOT EXISTS bookmarks (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        folder TEXT NOT NULL,
-        filename TEXT NOT NULL,
-        page_index INTEGER NOT NULL CHECK (page_index >= 0),
-        x DOUBLE PRECISION NOT NULL CHECK (x >= 0 AND x <= 1),
-        y DOUBLE PRECISION NOT NULL CHECK (y >= 0 AND y <= 1),
-        width DOUBLE PRECISION NOT NULL CHECK (width > 0 AND x + width <= 1),
-        height DOUBLE PRECISION NOT NULL CHECK (height > 0 AND y + height <= 1),
-        border_color TEXT NOT NULL,
-        fill_color TEXT,
-        fill_opacity DOUBLE PRECISION NOT NULL DEFAULT 0.2 CHECK (fill_opacity >= 0 AND fill_opacity <= 1),
-        comment TEXT,
-        image_mime_type TEXT NOT NULL DEFAULT 'image/jpeg' CHECK (image_mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
-        image_path TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE TABLE IF NOT EXISTS deleted_bookmark_operations (id UUID PRIMARY KEY);
-      ALTER TABLE bookmarks DROP CONSTRAINT IF EXISTS bookmarks_check;
-      ALTER TABLE bookmarks DROP CONSTRAINT IF EXISTS bookmarks_width_check;
-      ALTER TABLE bookmarks DROP CONSTRAINT IF EXISTS bookmarks_height_check;
-      ALTER TABLE bookmarks DROP CONSTRAINT IF EXISTS bookmarks_absolute_rect_check;
-      DO $$
-      DECLARE constraint_name TEXT;
-      BEGIN
-        FOR constraint_name IN
-          SELECT conname FROM pg_constraint
-          WHERE conrelid = 'bookmarks'::regclass AND contype = 'c'
-        LOOP
-          EXECUTE format('ALTER TABLE bookmarks DROP CONSTRAINT %I', constraint_name);
-        END LOOP;
-      END $$;
-      ALTER TABLE bookmarks ADD CONSTRAINT bookmarks_absolute_rect_check CHECK (x >= 0 AND y >= 0 AND width > 0 AND height > 0);
+      ${bookmarkSchema}
       CREATE INDEX IF NOT EXISTS bookmarks_calendar_date ON bookmarks(created_at);
       CREATE INDEX IF NOT EXISTS idx_bookmarks_book_page ON bookmarks (folder, filename, page_index);
       ALTER TABLE bookmarks ADD COLUMN IF NOT EXISTS page_deleted BOOLEAN NOT NULL DEFAULT false;

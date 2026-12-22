@@ -257,7 +257,7 @@ test('next audio waits for current audio and switching tabs aborts the prefetch'
     if (r.index) return new Promise(resolve => r.signal.addEventListener('abort', () => resolve(Response.error())));
     return new Response(new ReadableStream({ async start(controller) {
       await gate.promise;
-      controller.enqueue(new TextEncoder().encode('data: {"type":"audio","data":"QUJD"}\n\ndata: {"type":"done"}\n\n'));
+      controller.enqueue(new TextEncoder().encode('data: {"type":"audio","data":"QUJD"}\n\ndata: {"type":"chunk"}\n\ndata: {"type":"done"}\n\n'));
       controller.close();
     } }), { headers: { 'Content-Type': 'text/event-stream' } });
   });
@@ -306,4 +306,21 @@ test('a generation failure leaves the next page available for manual retry', asy
   assert.deepEqual(pageSummaryModel.status.missing, []);
   assert.equal(requests.filter(r => r.path === '/audio').length, 1);
   assert.equal(pageSpeechModel.state.status, 'idle');
+});
+
+test('summary fallback applies the same audio budget per sentence as streaming', async t => {
+  const { fetchPageSpeech } = await import('../dist/front/api/pageSpeech.js');
+  const chunk = 'data: ' + JSON.stringify({ type: 'audio', data: Buffer.alloc(32768).toString('base64') }) + '\n\n';
+  const summary = { context: 'c'.repeat(64), scriptRevision: randomUUID(), sentences: ['A', 'B'], lineIds: [randomUUID(), randomUUID()] };
+  const input = { ...page, summary, revision: summary.context };
+  let batches = [288, 288];
+  t.mock.method(globalThis, 'fetch', async () => new Response(batches.map(n =>
+    chunk.repeat(n) + 'data: {"type":"chunk"}\n\n').join('') + 'data: {"type":"done"}\n\n',
+    { headers: { 'content-type': 'text/event-stream' } }));
+  const result = await fetchPageSpeech(input, null, signal);
+  assert.equal(result.audio?.size, 18 * 1024 * 1024);
+  batches = [1];
+  assert.equal((await fetchPageSpeech(input, null, signal)).error, 'speech_failed');
+  batches = [513, 1];
+  assert.equal((await fetchPageSpeech(input, null, signal)).error, 'speech_failed');
 });

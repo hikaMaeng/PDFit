@@ -13,7 +13,7 @@ import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { BookCommentMarkdown } from './BookCommentMarkdown.js';
 import { bookCommentsModel, viewerBookCommentsModel } from './model.js';
 import { COMMENT } from './resource.js';
-import { useViewerPopupGeometry, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
+import { ViewerPopupLayer, useViewerPopupGeometry, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
@@ -202,20 +202,20 @@ export default function BookCommentsDialog(props: BoardProps) {
 
 export const FloatingBookComments = memo(function FloatingBookComments({ id, ...props }: BoardProps & { id: string }) {
   const titleId = useId();
-  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'comments', bookKey: viewerPopupBookKey(props.book), open: true,
     defaultRect: ({ width }) => ({ x: width - 480 - 8, y: 12, width: 480, height: 620 }),
     minWidth: 320, minHeight: 300,
   });
-  return <Paper ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={12}
+  return <ViewerPopupLayer id={layerId}><Paper ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={12}
     onKeyDown={(event) => {
       event.stopPropagation();
       if (event.key === 'Escape' && !viewerBookCommentsModel.saving) props.onClose();
     }}
     sx={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height,
-      boxSizing: 'border-box', zIndex, display: 'flex', flexDirection: 'column',
+      boxSizing: 'border-box', display: 'flex', flexDirection: 'column',
       border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
     <BookCommentsBoard {...props} titleId={titleId} model={viewerBookCommentsModel} dragHandle={moveHandleProps} />
     <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper>;
+  </Paper></ViewerPopupLayer>;
 });

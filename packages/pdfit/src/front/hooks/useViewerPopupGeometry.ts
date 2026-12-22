@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react';
 import { adjustPopupRect, fitPopupRect, getPopupPreference, type PopupBounds, type PopupGesture,
   type PopupRect, type ViewerPopupKind } from '../model/viewerPopupGeometry.js';
-import { useViewerPopupLayer } from './useViewerPopupLayer.js';
+export { ViewerPopupLayer } from './useViewerPopupLayer.js';
+import { useViewerPopupIdentity } from './useViewerPopupLayer.js';
 
 export { viewerPopupBookKey } from '../model/viewerPopupGeometry.js';
 
@@ -65,7 +66,7 @@ function viewportBounds(): PopupBounds {
 /** Bind popupRef to the positioned element. Absolute popups use their offset parent's client area. */
 export function useViewerPopupGeometry({ kind, bookKey, defaultRect, minWidth, minHeight, open, boundsElement }: Options) {
   const popupRef = useRef<HTMLDivElement>(null);
-  const { zIndex, bringToFront } = useViewerPopupLayer(open);
+  const { layerId, bringToFront } = useViewerPopupIdentity(open);
   const dragRef = useRef<Drag | null>(null);
   const [bounds, setBounds] = useState(viewportBounds);
   const preference = getPopupPreference(kind, bookKey);
@@ -154,5 +155,5 @@ export function useViewerPopupGeometry({ kind, bookKey, defaultRect, minWidth, m
     };
   }
 
-  return { popupRef, rect, zIndex, moveHandleProps: handleProps('move'), resizeHandleProps: handleProps('resize') };
+  return { popupRef, rect, layerId, moveHandleProps: handleProps('move'), resizeHandleProps: handleProps('resize') };
 }

@@ -37,3 +37,19 @@ export interface PdfPageEditVersion {
   revision: string;
   sizeBytes?: number;
 }
+
+export function parsePdfPageEditEvent(data: string): PdfPageEditEvent | null {
+  let value: unknown;
+  try { value = JSON.parse(data); } catch { return null; }
+  if (!value || typeof value !== 'object') return null;
+  const { folder, filename, previousRevision, revision, change } = value as Partial<PdfPageEditEvent>;
+  if (!folder || typeof folder !== 'string' || !filename || typeof filename !== 'string' ||
+      !previousRevision || typeof previousRevision !== 'string' || !revision || typeof revision !== 'string' ||
+      !change || !Number.isSafeInteger(change.page) || change.page < 1 ||
+      !Number.isSafeInteger(change.pageCount) || change.pageCount < 1 ||
+      !['left', 'right', 'replace', 'delete', 'insert-before', 'insert-after'].includes(change.operation)) return null;
+  const { rotationBasis } = change;
+  if (rotationBasis && (!(Number.isFinite(rotationBasis.width) && rotationBasis.width > 0) ||
+      !(Number.isFinite(rotationBasis.height) && rotationBasis.height > 0))) return null;
+  return { folder, filename, previousRevision, revision, change };
+}

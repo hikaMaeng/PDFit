@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { Alert, Box, Button, CircularProgress, LinearProgress, Paper, Portal, Stack, TextField, Typography } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { BOOK_INDEX_MAX_ENTRIES, BOOK_INDEX_MAX_TERM_LENGTH } from '../../../common/protocol/book-index/index.js';
-import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
+import { ViewerPopupLayer, useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { groupBookIndexEntries, indexJumpLabels, prepareBookIndexEntries } from '../../model/book-index/groups.js';
 import type { BookIndexModel } from '../../model/book-index/model.js';
@@ -42,7 +42,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
       window.removeEventListener('resize', measure);
     };
   }, [toolbar]);
-  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'index', bookKey, minWidth: 300, minHeight: 260, open: true,
     defaultRect: ({ width, height }) => {
       const panelWidth = Math.min(540, width - 16);
@@ -90,7 +90,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
   };
 
   return <Portal>
-    <Paper ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={16}
+    <ViewerPopupLayer id={layerId}><Paper ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={16}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -99,7 +99,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
         } else close();
       }}
       sx={{
-        position: 'fixed', zIndex, top: rect.y, left: rect.x, width: rect.width, height: rect.height,
+        position: 'fixed', top: rect.y, left: rect.x, width: rect.width, height: rect.height,
         boxSizing: 'border-box', display: 'flex', flexDirection: 'column', overflow: 'hidden',
         bgcolor: 'background.paper', backgroundImage: 'none', border: 1, borderColor: 'divider', borderRadius: 2,
       }}>
@@ -193,6 +193,6 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
         </>}
       </Stack>}
       <ViewerPopupResizeHandle {...resizeHandleProps} />
-    </Paper>
+    </Paper></ViewerPopupLayer>
   </Portal>;
 }

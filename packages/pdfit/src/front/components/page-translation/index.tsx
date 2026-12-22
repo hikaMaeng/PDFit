@@ -9,7 +9,7 @@ import TranslateIcon from '@mui/icons-material/Translate';
 import { TRANSLATION_LANGUAGE_NAMES, TRANSLATION_RESULT_LIMIT, TRANSLATION_TEXT_LIMIT, isTranslationLanguage,
   type TranslationError, type TranslationLanguages } from '../../../common/protocol/page-translation/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { useViewerPopupGeometry, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
+import { ViewerPopupLayer, useViewerPopupGeometry, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
 import { pageTranslationModel } from '../../model/page-translation/index.js';
 import type { TranslationPageModel } from '../../model/page-translation/page.js';
 import { BookCommentMarkdown } from '../book-comments/BookCommentMarkdown.js';
@@ -54,7 +54,7 @@ export const PageTranslationDialog = memo(function PageTranslationDialog({ folde
 
 function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target: Target; onPage: (page: number) => void }) {
   const { t, language } = usePdfitI18n();
-  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'translation', bookKey, defaultRect, minWidth: 435, minHeight: 280, open: true,
   });
   const header = useRef<HTMLElement>(null);
@@ -87,10 +87,10 @@ function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target
     document.querySelector<HTMLButtonElement>('[data-testid="page-translation-open"]')?.focus();
   };
 
-  return <Portal><Paper ref={popupRef} role="dialog" aria-modal={false} aria-label={t(R.VIEWER_TRANSLATION_TITLE_TEXT)}
+  return <Portal><ViewerPopupLayer id={layerId}><Paper ref={popupRef} role="dialog" aria-modal={false} aria-label={t(R.VIEWER_TRANSLATION_TITLE_TEXT)}
     data-testid="page-translation-dialog" elevation={16} sx={{
       position: 'fixed', left: rect.x, top: rect.y, width: rect.width, height: rect.height, boxSizing: 'border-box',
-      zIndex, display: 'flex', flexDirection: 'column',
+      display: 'flex', flexDirection: 'column',
       border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden', bgcolor: 'background.paper', backgroundImage: 'none',
     }} onKeyDown={(event) => {
       event.stopPropagation();
@@ -126,7 +126,7 @@ function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target
     </Box>
     <TranslationBody key={number} bookKey={bookKey} page={page} preferences={session.languages} />
     <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper></Portal>;
+  </Paper></ViewerPopupLayer></Portal>;
 }
 
 function TranslationRefresh({ page }: { page: TranslationPageModel }) {

@@ -1,3 +1,4 @@
+import { outlineMissCache } from '../../viewer/outlineMissCache.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -213,8 +214,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const outlinePanel = useMemo(() => new ViewerPanel(), [documentId]);
   const openOutline = outlinePanel.open;
   const outlineId = useId();
-  const readOutline = useCallback<OutlineReader>((signal, observer, imported) => (
-    readPdfOutlineFromUrl(loadSource?.pdfSource(url) ?? url, outlineLookup, signal, observer, imported)
+  const readOutline = useCallback<OutlineReader>((signal, observer, imported, force) => (
+    readPdfOutlineFromUrl(loadSource?.pdfSource(url) ?? url, outlineLookup, signal, observer, imported, force ? undefined : outlineMissCache(url))
   ), [url, outlineLookup, loadSource]);
   const clipPanelId = useId();
   const clipArmed = annotation.tool === 'bookmark';
@@ -780,7 +781,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           {documentActions?.(page, count)}
           <ClipButton toolModel={annotation.toolModel} panelId={clipPanelId} armed={clipArmed}
             disabled={!pageCount || openingLocked} selectTool={annotation.selectTool} />
-        </> : documentActions} gestureControl={pageCount ? gestureControl : undefined} pageOcrAction={pageOcrAction} scanBook={scanBook}
+        </> : documentActions} gestureControl={pageCount ? gestureControl : undefined} pageOcrAction={pageOcrAction}
+        previewReady={opening?.status === 'preview' && openingImage?.page === opening.page} scanBook={scanBook}
         goToPage={goToPage} setZoom={setDisplayZoom} stepZoom={stepDisplayZoom} fit={fitDisplay}
         changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll} botModel={botViewer?.model} />}
 

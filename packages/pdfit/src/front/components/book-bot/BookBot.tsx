@@ -12,7 +12,7 @@ import Markdown from 'react-markdown';
 import { BOOK_BOT_QUESTION_LIMIT } from '../../../common/protocol/book-bot/index.js';
 import { bookIndexDestination, type BookIndexPageMap } from '../../../common/protocol/book-index/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
+import { ViewerPopupLayer, useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
@@ -54,7 +54,7 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
   const { t } = usePdfitI18n();
   useEffect(() => model.watchUpdates(documentUrl), [documentUrl, model]);
   const titleId = useId();
-  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'bot', bookKey: model.popupBookKey, open: true, minWidth: 320, minHeight: 300,
     defaultRect: ({ width }) => ({ x: width - 488, y: 12, width: 480, height: 600 }),
   });
@@ -68,13 +68,13 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
     model.close();
     document.getElementById(buttonId)?.focus();
   };
-  return <Paper ref={popupRef} id={panelId} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={16}
+  return <ViewerPopupLayer id={layerId}><Paper ref={popupRef} id={panelId} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={16}
     onKeyDown={(event) => {
       event.stopPropagation();
       if (event.key === 'Escape' && !event.defaultPrevented) close();
     }}
     sx={{
-      position: 'absolute', left: rect.x, top: rect.y, zIndex, display: 'flex', flexDirection: 'column',
+      position: 'absolute', left: rect.x, top: rect.y, display: 'flex', flexDirection: 'column',
       width: rect.width, height: rect.height, boxSizing: 'border-box',
       border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden',
       bgcolor: 'background.paper', backgroundImage: 'none',
@@ -109,7 +109,7 @@ function FloatingChat({ model, buttonId, panelId, documentUrl, pageCount, curren
       active && <Conversation key={active.key} bookKey={model.popupBookKey} model={active} documentUrl={documentUrl} pageCount={pageCount}
         currentPage={currentPage} onPage={onPage} />}
     <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper>;
+  </Paper></ViewerPopupLayer>;
 }
 
 function SessionList({ model }: { model: Model }) {

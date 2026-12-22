@@ -32,6 +32,7 @@ export interface TaskRunner {
 interface Slot {
   worker?: TaskWorkerLike;
   busy: boolean;
+  retiring?: Promise<void>;
   tasksRun: number;
   idleTimer?: ReturnType<typeof setTimeout>;
   /** Settles the task currently running in this slot. */
@@ -69,11 +70,18 @@ export class TaskWorkerPool implements TaskRunner {
     return this.closed ? 0 : this.slots.filter((slot) => !slot.busy).length;
   }
 
-  run(envelope: TaskEnvelope): Promise<TaskOutcome> {
+  async run(envelope: TaskEnvelope): Promise<TaskOutcome> {
     const slot = this.closed ? undefined : this.slots.find((candidate) => !candidate.busy);
     if (!slot) return Promise.reject(new Error('No idle task worker is available.'));
     slot.busy = true;
     if (slot.idleTimer) { clearTimeout(slot.idleTimer); slot.idleTimer = undefined; }
+    // An idle timeout may already have started termination. Reserve this slot
+    // synchronously, but never start a replacement before the previous exit.
+    if (slot.retiring) await slot.retiring;
+    if (this.closed) {
+      slot.busy = false;
+      throw new Error('The task worker pool was closed.');
+    }
     const started = performance.now();
 
     return new Promise<TaskOutcome>((resolve) => {
@@ -84,10 +92,13 @@ export class TaskWorkerPool implements TaskRunner {
         slot.currentId = undefined;
         if (timeout) clearTimeout(timeout);
         slot.tasksRun += 1;
-        if (discardWorker || slot.tasksRun >= this.maxTasksPerWorker) this.discard(slot);
-        slot.busy = false;
-        if (slot.worker) this.armIdleTimer(slot);
-        resolve(outcome);
+        const release = () => {
+          slot.busy = false;
+          if (slot.worker) this.armIdleTimer(slot);
+          resolve(outcome);
+        };
+        if (discardWorker || slot.tasksRun >= this.maxTasksPerWorker) void this.discard(slot).then(release);
+        else release();
       };
       const settle = (outcome: TaskOutcome) => finish(outcome, !outcome.ok && outcome.error.code !== 'script-error');
       slot.settle = settle;
@@ -111,9 +122,7 @@ export class TaskWorkerPool implements TaskRunner {
     await Promise.all(this.slots.map(async (slot) => {
       if (slot.idleTimer) { clearTimeout(slot.idleTimer); slot.idleTimer = undefined; }
       slot.settle?.({ ok: false, error: { code: 'worker-exit', name: 'TaskPoolClosedError', message: 'The task worker pool was closed.' }, durationMs: 0 });
-      const worker = slot.worker;
-      slot.worker = undefined;
-      if (worker) await worker.terminate().catch(() => undefined);
+      await this.discard(slot);
     }));
   }
 
@@ -139,11 +148,15 @@ export class TaskWorkerPool implements TaskRunner {
     return worker;
   }
 
-  private discard(slot: Slot): void {
+  private discard(slot: Slot): Promise<void> {
+    if (slot.retiring) return slot.retiring;
     const worker = slot.worker;
     slot.worker = undefined;
     if (slot.idleTimer) { clearTimeout(slot.idleTimer); slot.idleTimer = undefined; }
-    if (worker) void worker.terminate().catch(() => undefined);
+    if (!worker) return Promise.resolve();
+    slot.retiring = worker.terminate().then(() => undefined, () => undefined)
+      .finally(() => { slot.retiring = undefined; });
+    return slot.retiring;
   }
 
   private armIdleTimer(slot: Slot): void {

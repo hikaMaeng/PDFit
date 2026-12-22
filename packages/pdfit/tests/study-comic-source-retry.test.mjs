@@ -107,7 +107,7 @@ describe('study comic source recovery', () => {
       assert.equal(requests.length, 2);
       assert.deepEqual(requests[0], requests[1]);
       assert.equal(JSON.parse(requests[1].options.body).mode, saved ? 'rewrite' : 'initial');
-      assert.deepEqual(calls, { guard: 1, remote: 1 });
+      assert.deepEqual(calls, { guard: 2, remote: 1 });
       assert.equal(review.mock.callCount(), 1);
       assert.equal(model.waitingForSource, false);
     });

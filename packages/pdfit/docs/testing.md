@@ -214,3 +214,9 @@ the selected box. Use the named **Font color** and **Background color** dialogs
 and their **Opacity (%)** sliders. Use `annotation-text` for the persisted box
 and `annotation-resize-se` for the lower-right handle.
 [Browser scenario](../../../apps/pdfit/tests/plans/annotation-text-formatting-20261202.md)
+
+## Connection ownership
+
+Run `npm run test:integration` from the workspace root. It builds the shared package and the Free server before starting PostgreSQL. For a new metadata test, keep the `PDFIT_TEST_DATABASE_URL` skip condition in the test file and use `await schemaPool(t)` from `tests/fixtures/schemaPool.mjs`. Each checkout must have its own release. The runner rejects the old inline pattern that returns a borrowed client.
+
+Both official builds run `npm run test:integrity` after compilation. The tests cover worker termination, scheduler failures, rollback errors, event backpressure and recovery of the owner batch subscription.

@@ -120,7 +120,8 @@ export class TaskScheduler {
   // dispatch until the outcome is handled. Bound: the runner's size. Cleared as each task settles.
   private readonly running = new Map<string, TaskEnvelope>();
   // Slots resting between tasks; counted against the parallelism budget. Bound: runner size.
-  private cooling = 0;
+  private readonly cooldowns = new Set<ReturnType<typeof setTimeout>>();
+  private stopped = false;
   // Slots reserved by tasks whose prepare() is still running. Bound: runner size.
   private preparing = 0;
   private firstTimer: ReturnType<typeof setTimeout> | undefined;
@@ -150,7 +151,7 @@ export class TaskScheduler {
   }
 
   start(): void {
-    if (this.started) return;
+    if (this.started || this.stopped) return;
     this.started = true;
     const initialDelayMs = Math.max(0, this.options.initialDelayMs ?? 0);
     this.nextPlanAt = this.now() + initialDelayMs;
@@ -183,17 +184,22 @@ export class TaskScheduler {
 
   /** Stops planning, drops pending work, and closes a pool this scheduler created. */
   async stop(): Promise<void> {
+    this.stopped = true;
     this.started = false;
+    for (const timer of this.cooldowns) clearTimeout(timer);
+    this.cooldowns.clear();
     if (this.firstTimer) clearTimeout(this.firstTimer);
     this.followUps.clear();
     this.firstTimer = undefined;
     this.nextPlanAt = null;
     this.queue.clear();
     if (this.ownsRunner) await this.runner.close();
+    this.notifyIdle();
   }
 
   /** Recomputes every registered job's queue now. Overlapping calls share one plan. */
   planNow(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
     if (!this.planning) {
       this.planning = this.plan().finally(() => { this.planning = null; this.pump(); });
     }
@@ -203,7 +209,7 @@ export class TaskScheduler {
   /** Queues one task outside the periodic plan, for example when a user is waiting for it. */
   submit(type: string, task: PlannedTask): TaskSubmitOutcome {
     const state = this.types.get(type);
-    if (!state) return 'unknown-type';
+    if (this.stopped || !state) return 'unknown-type';
     if (this.running.has(taskIdentity(type, task.key))) return 'running';
     const result = this.queue.submit(this.envelope(state.definition, task));
     if (result === 'queued' || result === 'promoted') this.pump();
@@ -290,7 +296,9 @@ export class TaskScheduler {
       const { definition } = state;
       const started = this.now();
       try {
+        if (this.stopped) break;
         const planned = await definition.plan();
+        if (this.stopped) break;
         if (this.types.get(definition.type) !== state) continue;
         // A task still in a worker from the previous plan finishes there; queueing it again would run it twice.
         const envelopes = planned
@@ -331,7 +339,7 @@ export class TaskScheduler {
   }
 
   private pump(): void {
-    while (this.runner.idleSlots - this.cooling - this.preparing > 0) {
+    while (this.runner.idleSlots - this.cooldowns.size - this.preparing > 0) {
       const envelope = this.queue.take();
       if (!envelope) break;
       const identity = taskIdentity(envelope.type, envelope.key);
@@ -356,6 +364,7 @@ export class TaskScheduler {
       }
     }
     try {
+      if (this.stopped || !this.types.has(envelope.type)) throw new Error('Task scope closed during preparation.');
       return await this.runner.run(toRun);
     } catch (error) {
       return { ok: false, error: { code: 'worker-exit', name: 'TaskDispatchError', message: error instanceof Error ? error.message : String(error) }, durationMs: 0 };
@@ -382,15 +391,17 @@ export class TaskScheduler {
     }
     this.running.delete(identity);
     if (state && this.started && this.types.get(envelope.type) === state) {
-      const next = state.definition.continuation?.();
+      let next;
+      try { next = state.definition.continuation?.(); }
+      catch (error) { this.log('continuation ' + envelope.type + ' failed: ' + String(error)); }
       if (next && Number.isFinite(next.afterMs)) {
         this.followUps.set(envelope.type, { task: next.task, at: this.now() + Math.max(100, next.afterMs) });
         this.armClock();
       }
     }
     if (this.cooldownMs > 0 && this.queue.size > 0) {
-      this.cooling += 1;
-      const timer = setTimeout(() => { this.cooling -= 1; this.notifyCapacity(); }, this.cooldownMs);
+      const timer = setTimeout(() => { this.cooldowns.delete(timer); this.notifyCapacity(); }, this.cooldownMs);
+      this.cooldowns.add(timer);
       timer.unref?.();
       return;
     }
@@ -398,12 +409,17 @@ export class TaskScheduler {
   }
 
   private notifyCapacity(): void {
-    if (this.started) for (const { definition } of this.types.values()) definition.onCapacity?.();
+    if (this.started) for (const { definition } of this.types.values()) {
+      if (!definition.onCapacity) continue;
+      const failed = (error: unknown) => this.log('onCapacity ' + definition.type + ' failed: ' + String(error));
+      try { void Promise.resolve(definition.onCapacity()).catch(failed); }
+      catch (error) { failed(error); }
+    }
     this.pump();
   }
 
   private isIdle(): boolean {
-    return this.queue.size === 0 && this.running.size === 0 && this.cooling === 0 && this.preparing === 0 && this.planning === null;
+    return this.queue.size === 0 && this.running.size === 0 && this.cooldowns.size === 0 && this.preparing === 0 && this.planning === null;
   }
 
   private notifyIdle(): void {

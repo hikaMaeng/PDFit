@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { Box, Paper, Typography } from '@mui/material';
-import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
+import { ViewerPopupLayer, useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { PopupBounds } from '../../model/viewerPopupGeometry.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
@@ -29,18 +29,18 @@ export function StudyComicPopup({ kind, bookKey, title, subtitle, onClose, child
   const titleId = useId();
   const heading = useRef<HTMLDivElement>(null);
   const queue = kind === 'study-comic-queue';
-  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind, bookKey, defaultRect: queue ? queueRect : readingRect, minWidth: 300, minHeight: 220, open: true,
   });
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
 
-  return <Paper ref={popupRef} role="dialog" aria-modal={false} aria-labelledby={titleId}
+  return <ViewerPopupLayer id={layerId}><Paper ref={popupRef} role="dialog" aria-modal={false} aria-labelledby={titleId}
     data-testid={queue ? 'study-comic-queue' : 'study-comic-dialog'} elevation={16}
     onKeyDown={(event) => {
       event.stopPropagation();
       if (event.key === 'Escape' && !event.defaultPrevented) onClose();
     }}
-    sx={{ boxSizing: 'border-box', position: 'absolute', zIndex,
+    sx={{ boxSizing: 'border-box', position: 'absolute',
       left: rect.x, top: rect.y, width: rect.width, height: rect.height, display: 'flex', flexDirection: 'column',
       overflow: 'hidden', borderRadius: 2, border: 1, borderColor: 'divider', bgcolor: 'background.paper', backgroundImage: 'none' }}>
     <Box component="header" ref={heading} {...viewerPopupTitleBarProps(moveHandleProps, t(k.move))}
@@ -55,5 +55,5 @@ export function StudyComicPopup({ kind, bookKey, title, subtitle, onClose, child
     </Box>
     {children}
     <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper>;
+  </Paper></ViewerPopupLayer>;
 }

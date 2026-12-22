@@ -12,7 +12,7 @@ export interface PdfOutlineStorage {
   subscribeChanges?(listener: () => void): () => void;
 }
 
-export type OutlineReader = (signal: AbortSignal, observer?: OutlineReadObserver, imported?: OutlineTextRow[]) => Promise<PdfOutlineResult>;
+export type OutlineReader = (signal: AbortSignal, observer?: OutlineReadObserver, imported?: OutlineTextRow[], force?: boolean) => Promise<PdfOutlineResult>;
 export type ViewerOutlineResult = PdfOutlineResult | { status: 'deleted' };
 
 const OUTLINE_READ_TIMEOUT_MS = 30_000;

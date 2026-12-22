@@ -1,3 +1,4 @@
+import { KeyedWork } from '../services/keyedWork.js';
 
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -325,6 +326,35 @@ export async function createPdfitFreeDriveRouter(
     res.status(204).end();
   }));
 
+  // Concurrent first opens share the initial recursive import. A mount lock
+  // belongs to this router, not to a checked-out database connection.
+  const scans = new KeyedWork();
+  async function refreshFolder(owner: string, mountId: string, folderId: string, manual: boolean) {
+    const current = await store.mount(owner, mountId);
+    if (!current) throw new DriveRouteError(404);
+    const root = current.folder_id;
+    if (current.indexed && !manual && await store.folderPage(owner, mountId, folderId)) return true;
+    const path = await store.entryPath(owner, mountId, folderId);
+    const knownKeys = new Map(path.flatMap(({ id, resourceKey }) => resourceKey ? [[id, resourceKey]] : []));
+    const drive = await driveForMount(current);
+    const initial = current.indexed ? undefined : await drive.scan(root, root, true);
+    let entries: IndexedDriveEntry[] | undefined;
+    if (!initial?.some(entry => entry.id === folderId)) {
+      try { entries = await drive.scan(root, folderId, manual, knownKeys); }
+      catch (error) {
+        if (!(error instanceof DriveRouteError) || error.status !== 404) throw error;
+      }
+    } else entries = [];
+    return store.updateCatalog(owner, mountId, async (latest, index) => {
+      if (latest.grant_id !== current.grant_id || latest.resource_key !== current.resource_key ||
+          latest.catalog_revision !== current.catalog_revision) throw new DriveRouteError(409);
+      if (initial) await index.save(initial, root);
+      if (!entries) { await index.forget(folderId, true); return false; }
+      if (entries.length) await index.save(entries, manual ? folderId : undefined);
+      return true;
+    });
+  }
+
   const mountedFolders = handler(async (req, res, owner) => {
     const folder = req.query.folder;
     if (folder !== undefined && (typeof folder !== 'string' || !driveIdPattern.test(folder))) throw new DriveRouteError(404);
@@ -336,27 +366,8 @@ export async function createPdfitFreeDriveRouter(
     const cached = await store.folderPage(owner, mountId, folderId);
     if (cached && !manual && mount.indexed) { res.json(cached); return; }
 
-    const cachedPath = await store.entryPath(owner, mountId, folderId);
-    const knownKeys = new Map(cachedPath.flatMap(({ id, resourceKey }) => resourceKey ? [[id, resourceKey]] : []));
-    const exists = await store.updateCatalog(owner, mountId, async (current, index) => {
-      const root = current.folder_id;
-      if (!current.indexed) {
-        const drive = await driveForMount(current);
-        await index.save(await drive.scan(root, root, true), root);
-        if (folderId === root || await index.entry(folderId)) return true;
-      } else if (!manual && (await index.entry(folderId))?.loaded) {
-        return true;
-      }
-      const drive = await driveForMount(current);
-      try {
-        await index.save(await drive.scan(root, folderId, manual, knownKeys), manual ? folderId : undefined);
-        return true;
-      } catch (error) {
-        if (!(error instanceof DriveRouteError) || error.status !== 404) throw error;
-        await index.forget(folderId, true);
-        return false;
-      }
-    });
+    const key = JSON.stringify([owner, mountId]);
+    const exists = await scans.run(key, () => refreshFolder(owner, mountId, folderId, manual));
     const listing: DriveFolderPage | undefined = exists ? await store.folderPage(owner, mountId, folderId) : undefined;
     if (!listing) throw new DriveRouteError(404);
     res.json({ ...listing, catalogChanged: true } satisfies DriveFolderPage);

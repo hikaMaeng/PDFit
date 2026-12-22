@@ -22,6 +22,10 @@
       "dependsOn": ["^build"],
       "inputs": [
         "src/front/**",
+        "src/common/**",
+        "src/client/**",
+        "src/shared/**",
+        "tsconfig.front.json",
         "assets/**",
         "public/**",
         "src/vite-env.d.ts",
@@ -36,6 +40,7 @@
       "dependsOn": ["^build"],
       "inputs": [
         "src/server/**",
+        "src/common/**",
         "src/shared/**",
         "scripts/**",
         "package.json",

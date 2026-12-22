@@ -13,3 +13,4 @@
 | OCR·코멘트 임베딩 검색 계획 | [docs/09-embedding-search-plan.md](09-embedding-search-plan.md) |
 | Windows·macOS 데스크톱 포팅 계획 | [docs/10-native-desktop-port-plan.md](10-native-desktop-port-plan.md) |
 | PDFit 리팩터링 계획과 진행 기록 | [docs/11-refactoring-plan.md](11-refactoring-plan.md) |
+| 개편 전후 변경 이력과 오류 재발 방지 | [docs/12-architecture-review.md](12-architecture-review.md) |

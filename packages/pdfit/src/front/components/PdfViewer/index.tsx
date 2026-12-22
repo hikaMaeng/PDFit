@@ -1,3 +1,4 @@
+import { outlineMissCache } from '../../viewer/outlineMissCache.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import React, { useState, useEffect, useId, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -518,10 +519,10 @@ export default function PdfViewer({
 
   // ── 목차 ──────────────────────────────────────────────────────
   const outlineDocument = docReady ? docRef.current : null;
-  const readOutline = useCallback<OutlineReader>((signal, observer, imported) => {
+  const readOutline = useCallback<OutlineReader>((signal, observer, imported, force) => {
     if (!outlineDocument) return Promise.resolve({ status: 'failed', reason: 'error' });
-    return readPdfOutline(outlineDocument, outlineLookup, signal, observer, imported);
-  }, [outlineDocument, outlineLookup]);
+    return readPdfOutline(outlineDocument, outlineLookup, signal, observer, imported, force ? undefined : outlineMissCache(url));
+  }, [outlineDocument, outlineLookup, url]);
 
   // ── goToPage (안정적인 ref 기반) ──────────────────────────────
   const goToPage = useCallback((n: number, mode?: ViewMode, scroll: ScrollIntoViewOptions = { behavior: 'smooth', block: 'start' }) => {

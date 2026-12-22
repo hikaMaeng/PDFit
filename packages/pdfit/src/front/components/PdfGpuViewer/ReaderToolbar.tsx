@@ -10,6 +10,7 @@ import type { BookBotModel } from '../book-bot/model.js';
 type Props = {
   controller: PdfGpuViewerController | null;
   startup: boolean;
+  previewReady: boolean;
   page: number;
   pageCount: number;
   zoom: number;
@@ -36,7 +37,7 @@ type Props = {
   botModel?: BookBotModel;
 };
 
-export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
+export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, previewReady, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
   onColorAdjustmentsChange, outlinePanel, outlineId, onOpenOutline, documentActions, gestureControl, pageOcrAction, scanBook, goToPage, setZoom, stepZoom, fit,
   changePageLayout, selectSpreadCover, toggleContinuousScroll, botModel }: Props) {
   const zoomValue = String(Math.round(zoom * 100));
@@ -76,7 +77,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, 
     colorAdjustments={colorAdjustments}
     documentActions={documentActions?.(page, pageCount)}
     gestureControl={gestureControl}
-    pageOcrAction={pageOcrAction?.(page, startup ? 0 : pageCount)}
+    pageOcrAction={pageOcrAction?.(page, startup && !previewReady ? 0 : pageCount)}
     scanBook={scanBook}
     outlinePanel={outlinePanel}
     outlineDisabled={!pageCount}

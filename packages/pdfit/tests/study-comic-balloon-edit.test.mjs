@@ -172,11 +172,18 @@ it('uses a failed review’s saved slots for one further edit while layout resul
     downloads.push(pageNumber);
     return new Response(png);
   };
-  const server = createComicAiJobs({ jobs: { guard: async (_book, run) => run({}) }, get: async () => ({ revision: 'r1' }),
+  let locked = false;
+  const server = createComicAiJobs({ jobs: { guard: async (_book, run) => {
+    locked = true;
+    try { return await run({}); } finally { locked = false; }
+  } }, get: async () => ({ revision: 'r1' }),
     comicAiLinks: { latest: async () => link, add: async next => next, imported: async () => {} },
     save: async (_link, _revision, _source, _story, published) => { assert.deepEqual(published.storyboard.assembledPages, pages); return 'r2'; },
     saveAssembledPage: async (_link, page, bytes) => { assert.deepEqual(bytes, png); stored.push(page); },
-  }, { comicAiUrl: async () => url }, undefined, request);
+  }, { comicAiUrl: async () => url }, undefined, (...args) => {
+    assert.equal(locked, false, 'ComicAI network requests must run outside the publication transaction');
+    return request(...args);
+  });
   const pipeline = await server.pipeline(link);
   assert.deepEqual(pipeline.balloonDraft, balloonDraft);
   assert.deepEqual(pipeline.artifacts.layout, layout);

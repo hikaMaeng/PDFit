@@ -1,7 +1,7 @@
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { Box, Typography } from '@mui/material';
 import { useMemo, type ReactNode } from 'react';
-import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
+import { ViewerPopupLayer, useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { RSC } from './resource.js';
 import { savedPosition } from './useDraggablePalette.js';
@@ -26,18 +26,18 @@ export function BookmarkPanel({ id, bookKey, armed, count, onClose, onRefresh, c
   const showHint = armed || count === 0;
   // A card can include a comment line. Leave room for a wrapped hint above it.
   const initialHeight = count === 0 ? 96 : 66 + (armed ? 50 : 0) + count * 164;
-  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'clips', bookKey, open: true, minWidth: 210, minHeight: 96,
     defaultRect: () => ({ ...initialPosition, width: 220, height: Math.min(480, initialHeight) }),
   });
   return (
-    <Box
+    <ViewerPopupLayer id={layerId}><Box
       id={id}
       ref={popupRef}
       component="aside"
       aria-label={t(RSC.clipPanel)}
       sx={{
-        position: 'absolute', zIndex, top: rect.y, left: rect.x,
+        position: 'absolute', top: rect.y, left: rect.x,
         width: rect.width, height: rect.height, overflow: 'hidden',
         boxSizing: 'border-box', display: 'flex', flexDirection: 'column',
         bgcolor: (theme) => theme.palette.mode === 'light' ? '#f5efe4' : '#242426',
@@ -58,6 +58,6 @@ export function BookmarkPanel({ id, bookKey, armed, count, onClose, onRefresh, c
         {children}
       </Box>
       <ViewerPopupResizeHandle {...resizeHandleProps} />
-    </Box>
+    </Box></ViewerPopupLayer>
   );
 }

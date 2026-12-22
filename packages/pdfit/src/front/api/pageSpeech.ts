@@ -73,6 +73,9 @@ export async function fetchPageSpeech(
   // The server checked the requested summary revision before opening the stream.
   if (summary) events?.onScript({ ...summary, cached: true });
   const parts: Uint8Array<ArrayBuffer>[] = [];
+  const sentences: Blob[] = [];
+  const start = page.fromLine && summary ? summary.lineIds.indexOf(page.fromLine.id) : 0;
+  let completed = 0;
   let segmentBytes = 0;
   let size = 0;
   for await (const data of readServerSentData(response.body, signal)) {
@@ -81,15 +84,26 @@ export async function fetchPageSpeech(
     if (event.type === 'error') return { error: event.code } as const;
     if (event.type === 'script') { events?.onScript(event.script); continue; }
     if (event.type === 'progress') { events?.onProgress(event); continue; }
-    if (event.type === 'chunk') { segmentBytes = 0; events?.onChunk(); continue; }
+    if (event.type === 'chunk') {
+      if (summary && (!segmentBytes || completed + start >= summary.sentences.length)) break;
+      if (summary && !appendAudio) {
+        sentences.push(new Blob(parts));
+        parts.length = 0;
+      }
+      completed++;
+      segmentBytes = 0;
+      events?.onChunk();
+      continue;
+    }
     if (event.type === 'done') {
-      if (size) return { audio: appendAudio ? null : new Blob(parts, { type: PAGE_SPEECH_MEDIA_TYPE }) };
+      if (summary && (segmentBytes || completed + start !== summary.sentences.length)) break;
+      if (size) return { audio: appendAudio ? null : new Blob(summary ? sentences : parts, { type: PAGE_SPEECH_MEDIA_TYPE }) };
       break;
     }
     const chunk = Uint8Array.from(atob(event.data), (byte) => byte.charCodeAt(0));
     size += chunk.byteLength;
     segmentBytes += chunk.byteLength;
-    if ((summary && appendAudio ? segmentBytes : size) > PAGE_SPEECH_MAX_AUDIO_BYTES) break;
+    if ((summary ? segmentBytes : size) > PAGE_SPEECH_MAX_AUDIO_BYTES) break;
     if (appendAudio) await appendAudio(chunk);
     else parts.push(chunk);
   }

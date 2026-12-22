@@ -12,7 +12,7 @@ import BlockOutlinedIcon from '@mui/icons-material/BlockOutlined';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
-import { useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
+import { ViewerPopupLayer, useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { getOutlineModel } from '../../viewer/outlineModel.js';
@@ -96,12 +96,12 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const headingRef = useRef<HTMLDivElement>(null);
   const logButtonRef = useRef<HTMLButtonElement>(null);
   const [logOpen, setLogOpen] = useState(false);
-  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'outline', bookKey, defaultRect: defaultOutlineRect, minWidth: 300, minHeight: 260, open,
   });
   const model = getOutlineModel(readOutline, storage);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { visibleOutline: result, canSave, draft, error, mode, pending, retained, stages } = model;
+  const { visibleOutline: result, canSave, draft, error, mode, pending, retained, hasProgress } = model;
   const comic = getStudyComicModel(model);
   const comicSections = useMemo(() => {
     const sections = new Map<string, ComicSection>();
@@ -127,7 +127,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   }, [mode, open, result]);
   const changing = pending === 'change';
   const busy = pending !== null || (mode === 'view' && model.needsLoad);
-  const logAvailable = stages.size > 0;
+  const logAvailable = hasProgress;
   const logVisible = logOpen && logAvailable && (mode === 'view' || mode === 'review');
   const logButton = <Button type="button" ref={logButtonRef} disabled={!logAvailable}
     aria-expanded={logVisible} aria-controls={logVisible ? logId : undefined}
@@ -188,7 +188,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     </IconButton>;
   };
 
-  return <>{keepOutline && <Paper key={bookKey} ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
+  return <>{keepOutline && <ViewerPopupLayer id={layerId}><Paper key={bookKey} ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
     elevation={16}
     onKeyDown={(event) => {
       event.stopPropagation();
@@ -201,7 +201,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       }
     }}
     sx={{
-      boxSizing: 'border-box', position: 'absolute', zIndex,
+      boxSizing: 'border-box', position: 'absolute',
       left: rect.x, top: rect.y, width: rect.width, height: rect.height,
       display: open ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden',
       border: 1, borderColor: 'divider', borderRadius: 2,
@@ -346,7 +346,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
         </List>}</OutlineRows></>
       )}
       </Box>
-      {logVisible && <PdfOutlineProgress id={logId} stages={stages.values()} linked={chapterStarts.length}
+      {logVisible && <PdfOutlineProgress id={logId} progress={model.progress} linked={chapterStarts.length}
         total={result?.status === 'ok' ? result.entries.length : 0} retained={retained} />}
     </Box>
     {comicBook && <StudyComicEntryNotice model={comic} />}
@@ -383,7 +383,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
       </Box>}
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper>}
+  </Paper></ViewerPopupLayer>}
   {comicBook && <>
     <StudyComicDialog model={comic} bookKey={bookKey} onPage={onSelectPage} />
     <StudyComicQueuePopup />

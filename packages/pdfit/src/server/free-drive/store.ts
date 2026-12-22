@@ -1,3 +1,4 @@
+import { inTransaction } from '../postgres/transaction.js';
 
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
@@ -14,6 +15,7 @@ export interface MountedFolder extends Grant {
   folder_id: string;
   resource_key: string | null;
   indexed: boolean;
+  catalog_revision: string;
 }
 
 const entryColumns = 'id,name,kind,parent_id AS "parentId",resource_key AS "resourceKey",size::double precision,modified_at AS "modifiedAt",loaded';
@@ -25,27 +27,12 @@ const subtree = `
     WHERE entry.owner=$1 AND entry.mount_id=$2
   )`;
 const mountQuery = `
-  SELECT mount.folder_id,mount.resource_key,mount.indexed,account.grant_id,account.request_secret
+  SELECT mount.folder_id,mount.resource_key,mount.indexed,mount.catalog_revision,account.grant_id,account.request_secret
   FROM free_drive_mounts AS mount
   JOIN free_drive_accounts AS account ON account.owner=mount.owner AND account.id=mount.account_id
   WHERE mount.owner=$1 AND mount.id=$2`;
 
 export function createFreeDriveStore(pool: Pool) {
-  async function transaction<T>(work: (connection: PoolClient) => Promise<T>): Promise<T> {
-    const connection = await pool.connect();
-    try {
-      await connection.query('BEGIN');
-      const result = await work(connection);
-      await connection.query('COMMIT');
-      return result;
-    } catch (error) {
-      await connection.query('ROLLBACK');
-      throw error;
-    } finally {
-      connection.release();
-    }
-  }
-
   function catalog(connection: PoolClient, owner: string, mountId: string, mount: MountedFolder) {
     return {
       async save(entries: IndexedDriveEntry[], replaceId?: string) {
@@ -110,6 +97,7 @@ export function createFreeDriveStore(pool: Pool) {
           UNIQUE(owner,account_id,folder_id),
           FOREIGN KEY(owner,account_id) REFERENCES free_drive_accounts(owner,id) ON DELETE CASCADE
         );
+        ALTER TABLE free_drive_mounts ADD COLUMN IF NOT EXISTS catalog_revision bigint NOT NULL DEFAULT 0;
         ALTER TABLE free_drive_mounts ADD COLUMN IF NOT EXISTS indexed boolean NOT NULL DEFAULT false;
         CREATE TABLE IF NOT EXISTS free_drive_entries (
           owner text NOT NULL,
@@ -180,9 +168,7 @@ export function createFreeDriveStore(pool: Pool) {
         SELECT id,owner,request_secret FROM removed ON CONFLICT(grant_id) DO NOTHING`, [owner, id]);
     },
     async finishPairing(owner: string, claim: DrivePairingClaim) {
-      const connection = await pool.connect();
-      try {
-        await connection.query('BEGIN');
+      await inTransaction(pool, async connection => {
         const { rows: [pair] } = await connection.query<{ request_secret: string }>(
           'DELETE FROM free_drive_pairings WHERE owner=$1 AND id=$2 RETURNING request_secret', [owner, claim.id]);
         if (pair) {
@@ -198,13 +184,7 @@ export function createFreeDriveStore(pool: Pool) {
             ON CONFLICT(owner,subject) DO UPDATE SET email=EXCLUDED.email, grant_id=EXCLUDED.grant_id,
               request_secret=EXCLUDED.request_secret`, [owner, randomUUID(), claim.subject, claim.email, claim.id, pair.request_secret]);
         }
-        await connection.query('COMMIT');
-      } catch (error) {
-        await connection.query('ROLLBACK');
-        throw error;
-      } finally {
-        connection.release();
-      }
+      });
     },
     async retired(owner: string) {
       const { rows } = await pool.query<Grant>('SELECT grant_id,request_secret FROM free_drive_retired WHERE owner=$1 LIMIT 20', [owner]);
@@ -225,7 +205,16 @@ export function createFreeDriveStore(pool: Pool) {
     },
     async attach(owner: string, accountId: string, folder: { id: string; resourceKey: string | null },
       scan: (mount: MountedFolder) => Promise<IndexedDriveEntry[]>) {
-      await transaction(async (connection) => {
+      // A failed scan must never leave a half-mounted or visible folder.
+      const { rows: [snapshot] } = await pool.query<MountedFolder & { mount_id: string | null }>(`
+        SELECT m.id AS mount_id,a.grant_id,a.request_secret,$3::text AS folder_id,COALESCE($4,m.resource_key) AS resource_key,
+               COALESCE(m.indexed,false) AS indexed,COALESCE(m.catalog_revision,0) AS catalog_revision
+        FROM free_drive_accounts a LEFT JOIN free_drive_mounts m
+          ON (m.owner,m.account_id,m.folder_id)=(a.owner,a.id,$3)
+        WHERE a.owner=$1 AND a.id=$2`, [owner, accountId, folder.id, folder.resourceKey]);
+      if (!snapshot) throw new DriveRouteError(404);
+      const entries = snapshot.indexed ? undefined : await scan(snapshot);
+      await inTransaction(pool, async connection => {
         const { rows: [attached] } = await connection.query<{ id: string }>(`
           INSERT INTO free_drive_mounts (owner,id,account_id,folder_id,resource_key,name)
           SELECT $1,$2,$3,$4,$5,$4 FROM free_drive_accounts WHERE owner=$1 AND id=$3
@@ -234,7 +223,14 @@ export function createFreeDriveStore(pool: Pool) {
         [owner, randomUUID(), accountId, folder.id, folder.resourceKey]);
         if (!attached) throw new DriveRouteError(404);
         const { rows: [mount] } = await connection.query<MountedFolder>(mountQuery, [owner, attached.id]);
-        if (!mount.indexed) await catalog(connection, owner, attached.id, mount).save(await scan(mount), folder.id);
+        if (mount.grant_id !== snapshot.grant_id || (snapshot.mount_id && snapshot.mount_id !== attached.id)) {
+          throw new DriveRouteError(409);
+        }
+        if (!mount.indexed) {
+          if (!entries || mount.resource_key !== snapshot.resource_key ||
+              mount.catalog_revision !== snapshot.catalog_revision) throw new DriveRouteError(409);
+          await catalog(connection, owner, attached.id, mount).save(entries, folder.id);
+        }
       });
     },
     async removeMount(owner: string, mountId: string) {
@@ -282,10 +278,13 @@ export function createFreeDriveStore(pool: Pool) {
     },
     async updateCatalog<T>(owner: string, mountId: string,
       work: (mount: MountedFolder, index: ReturnType<typeof catalog>) => Promise<T>) {
-      return transaction(async (connection) => {
+      return inTransaction(pool, async connection => {
         const { rows: [mount] } = await connection.query<MountedFolder>(mountQuery + ' FOR UPDATE OF mount', [owner, mountId]);
         if (!mount) throw new DriveRouteError(404);
-        return work(mount, catalog(connection, owner, mountId, mount));
+        const result = await work(mount, catalog(connection, owner, mountId, mount));
+        await connection.query('UPDATE free_drive_mounts SET catalog_revision=catalog_revision+1 WHERE owner=$1 AND id=$2',
+          [owner, mountId]);
+        return result;
       });
     },
   };

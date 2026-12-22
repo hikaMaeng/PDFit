@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -35,18 +36,16 @@ requireEqual('@pdfit/pdfit version', pdfitPackage.version, expectedPdfitVersion)
 requireEqual('apps/pdfit version', appPackage.version, expectedPdfitVersion);
 requireEqual('apps/pdfit/docker version', dockerPackage.version, expectedPdfitVersion);
 requireEqual('apps/pdfit workspace dependency', appPackage.dependencies['@pdfit/pdfit'], '*');
-requireEqual('pdfgpu package name', pdfitPackage.dependencies['@pdfgpu/core'] && expectedPdfgpu.packageName, expectedPdfgpu.packageName);
+requireEqual('pdfgpu package name', expectedPdfgpu.packageName, '@pdfgpu/core');
 requireEqual('pdfgpu dependency source', pdfitPackage.dependencies['@pdfgpu/core'], expectedPdfgpu.sourceSpec);
 requireEqual('installed pdfgpu package name', installedPdfgpu.name, expectedPdfgpu.packageName);
 requireEqual('installed pdfgpu package version', installedPdfgpu.version, expectedPdfgpu.packageVersion);
 
 for (const [key, expected] of Object.entries(expectedPdfgpu)) {
-  if (key === 'packageName' || key === 'packageVersion') {
-    requireEqual(`pdfgpu manifest ${key}`, pdfgpuManifest[key], expected);
-  } else {
-    requireEqual(`pdfgpu manifest ${key}`, pdfgpuManifest[key], expected);
-  }
+  requireEqual(`pdfgpu manifest ${key}`, pdfgpuManifest[key], expected);
 }
+const archive = readFileSync(join(repoRoot, 'packages/pdfit/vendor', pdfgpuManifest.tarball));
+requireEqual('pdfgpu tarball SHA-256', createHash('sha256').update(archive).digest('hex'), pdfgpuManifest.tarballSha256);
 if (pdfgpuManifest.sourceDirty !== false) {
   throw new Error('pdfgpu manifest sourceDirty must be false for a release contract');
 }

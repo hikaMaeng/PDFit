@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { listenForOwnerBatch } from './runtime/ownerBatchListener.js';
 import { protectAccountCache } from './runtime/browserCache.js';
 import express, { type Request, type Response } from 'express';
 import path from 'node:path';
@@ -169,19 +170,9 @@ async function restoreOwnerBatch(wake = false) {
     } finally { mounted.readers--; }
   }
 }
-void (async () => {
-  const listener = await control.connect();
-  listener.on('error', () => {
-    console.warn('[study-batch] Command notifications unavailable until restart.');
-    listener.release(true);
-  });
-  listener.on('notification', message => {
-    if (message.channel === 'pdfit_owner_batch') {
-      void restoreOwnerBatch(true).catch(() => console.warn('[study-batch] Command deferred to next plan.'));
-    }
-  });
-  await listener.query('LISTEN pdfit_owner_batch');
-})().catch(() => console.warn('[study-batch] Command notifications unavailable.'));
+listenForOwnerBatch(control, () => {
+  void restoreOwnerBatch(true).catch(() => console.warn('[study-batch] Command deferred to next plan.'));
+});
 void restoreOwnerBatch().catch(() => console.warn('[study-batch] Owner workspace will be restored on the next access.'));
 
 const browsers = new Map([config.baseURL, ...config.trustedOrigins].map((value) => {

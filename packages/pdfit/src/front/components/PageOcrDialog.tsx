@@ -13,7 +13,7 @@ import { pageOcrModel } from '../model/pageOcr.js';
 import { pageSummaryModel } from '../model/pageSummary.js';
 import { PageSummaryPanel, SummaryActions } from './PageSummaryPanel.js';
 import { pageSpeechScriptModel } from '../model/pageSpeechScript.js';
-import { useViewerPopupGeometry, viewerPopupBookKey } from '../hooks/useViewerPopupGeometry.js';
+import { ViewerPopupLayer, useViewerPopupGeometry, viewerPopupBookKey } from '../hooks/useViewerPopupGeometry.js';
 import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from './viewer-popup/viewerPopupTitleBar.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from './viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButton.js';
@@ -51,7 +51,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   const summary = tab === 'summary';
   const savingSummary = pageSummaryModel.pending === 'saving';
   const titleId = summary ? 'page-summary-dialog-title' : 'page-ocr-dialog-title';
-  const { popupRef, rect, zIndex, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
+  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind: 'ocr', bookKey, defaultRect, minWidth, minHeight: 280, open: true,
   });
   const moveHandleRef = useRef<HTMLDivElement>(null);
@@ -96,10 +96,10 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   const showSpeech = summary ? pageSummaryModel.playable : continuingSpeech || (state.status === 'ready' && panel?.status === 'done'
     && state.result.revision && panel.text.trim());
 
-  return <Portal><Paper ref={popupRef} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="page-ocr-dialog" elevation={16}
+  return <Portal><ViewerPopupLayer id={layerId}><Paper ref={popupRef} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="page-ocr-dialog" elevation={16}
     sx={{
       position: 'fixed', left: rect.x, top: rect.y, width: rect.width, height: rect.height, boxSizing: 'border-box',
-      zIndex, display: 'flex', flexDirection: 'column',
+      display: 'flex', flexDirection: 'column',
       border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden',
       bgcolor: 'background.paper', backgroundImage: 'none', containerType: 'inline-size', containerName: 'page-ocr',
     }}
@@ -216,7 +216,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
       </> : null}
     </Box>
     <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper></Portal>;
+  </Paper></ViewerPopupLayer></Portal>;
 }
 
 const OcrEditor = memo(function OcrEditor() {

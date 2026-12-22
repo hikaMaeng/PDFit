@@ -1,3 +1,4 @@
+import { inTransaction } from './transaction.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { RenamedPdf } from '../../common/protocol/file-rename/index.js';
@@ -18,6 +19,8 @@ export const libraryFileOperationsSchema = `
     last_error TEXT,
     CHECK ((destination_folder IS NULL) = (destination_filename IS NULL))
   );
+  CREATE INDEX IF NOT EXISTS library_file_operations_deleting
+    ON library_file_operations (source_folder, source_filename) WHERE destination_folder IS NULL;
   CREATE INDEX IF NOT EXISTS library_file_operations_destination ON library_file_operations (destination_folder, destination_filename);
 `;
 
@@ -54,20 +57,11 @@ async function book(client: PoolClient, ref: LibraryFileRef): Promise<RenamedPdf
 const samePath = (left: LibraryFileRef, right: LibraryFileRef) => left.folder === right.folder && left.filename === right.filename;
 
 export function createPostgresLibraryFileOperations(db: Pool, projection: Projection): LibraryFileOperationStore {
-  async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await db.connect();
-    try {
-      await client.query('BEGIN');
+  function transaction<T>(work: (client: PoolClient) => Promise<T>) {
+    return inTransaction(db, async client => {
       await client.query('LOCK TABLE library_file_operations IN SHARE ROW EXCLUSIVE MODE');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+      return work(client);
+    });
   }
 
   return {
@@ -111,13 +105,19 @@ export function createPostgresLibraryFileOperations(db: Pool, projection: Projec
         const file = await projection.relocate(client, source, destination.folder, { ...current, name: destination.filename });
         return { operation, file };
       }
-      await projection.purge(client, source);
+      // Registration only hides the book. Keep its dependent rows until disk
+      // confirms deletion, including across worker failures and process restarts.
+      await client.query('UPDATE books SET available=false WHERE (folder,filename)=($1,$2)', [source.folder, source.filename]);
       return { operation };
     }),
     finish: (operation, outcome) => transaction(async (client) => {
       const result = await client.query('DELETE FROM library_file_operations WHERE id = $1', [operation.id]);
-      if (!result.rowCount || outcome.status === 'applied') return;
+      if (!result.rowCount) return;
       const source = operation.source;
+      if (outcome.status === 'applied') {
+        if (!operation.destination) await projection.purge(client, source);
+        return;
+      }
       if (operation.destination) {
         const current = await book(client, operation.destination);
         if (!current) throw new Error('The pending destination row is missing.');
@@ -128,7 +128,7 @@ export function createPostgresLibraryFileOperations(db: Pool, projection: Projec
       } else if (outcome.status === 'source-changed') {
         await client.query(`
           INSERT INTO books (folder, filename, size, modified_at, title_choseong) VALUES ($1, $2, $3, $4, $5)
-          ON CONFLICT (folder, filename) DO UPDATE SET size = EXCLUDED.size, modified_at = EXCLUDED.modified_at
+          ON CONFLICT (folder, filename) DO UPDATE SET available=true, size = EXCLUDED.size, modified_at = EXCLUDED.modified_at
         `, [source.folder, source.filename, outcome.size, outcome.modifiedAt, titleChoseong(source.filename)]);
       }
     }),

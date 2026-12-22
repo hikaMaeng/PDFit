@@ -51,7 +51,7 @@ import { getBookBotModel } from '../components/book-bot/model.js';
 import { ViewerBookSearchContext } from '../components/book-search/context.js';
 import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
 import { PageEditModel, type OnPageEditSaved } from '../components/page-edit/model.js';
-import { mapEditedPage, type PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
+import { mapEditedPage, parsePdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
 import { createBrowserUuid } from '../browserUuid.js';
 import { DocumentLoadSource } from '../viewer/documentLoadSource.js';
 import { ViewerLoadSourceIcon } from './ViewerLoadSourceIcon.js';
@@ -245,7 +245,8 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       if (message.data === 'tags-changed') window.dispatchEvent(new Event('tags-changed'));
     });
     events.addEventListener('page-edited', (message: MessageEvent<string>) => {
-      const update = JSON.parse(message.data) as PdfPageEditEvent;
+      const update = parsePdfPageEditEvent(message.data);
+      if (!update) return;
       if (update.folder !== folderName || update.filename !== fileName) return;
       pageEditor.accept(update.previousRevision, update.revision, () => {
         const page = latestViewerStateRef.current?.page ?? initialPageFromUrl ?? 1;

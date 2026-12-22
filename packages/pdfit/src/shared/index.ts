@@ -94,6 +94,12 @@ export interface PageTranslationStore {
   save(page: TranslationPage, translation: SavedTranslation): Promise<boolean>;
 }
 
+export interface BookTagChange {
+  expected?: readonly string[];
+  addedTags: readonly string[];
+  removedTags: readonly string[];
+}
+
 export interface MetadataStore {
   bookstoreLinks?: BookstoreLinkStore;
   pageEditJournal?: import('../server/pdf-page-edit/journal.js').PageEditJournal;
@@ -159,6 +165,7 @@ export interface MetadataStore {
   readonly libraryFileOperations?: import('./libraryFileOperations.js').LibraryFileOperationStore;
   listFolderTags(folder: string): Promise<Record<string, string[]>>;
   listBookTags(folder: string, filename: string, driveFileId?: string): Promise<string[]>;
+  changeBookTags?(folder: string, filename: string, change: BookTagChange): Promise<void>;
   addTag(folder: string, filename: string, tag: string, driveFileId?: string): Promise<void>;
   addTags?(relations: Array<{ folder: string; filename: string; tag: string; driveFileId?: string }>): Promise<void>;
   removeTag(folder: string, filename: string, tag: string, driveFileId?: string): Promise<void>;

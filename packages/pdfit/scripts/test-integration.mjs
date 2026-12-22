@@ -27,7 +27,12 @@ async function discoverTests(directoryUrl, variable) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.test.mjs')) continue;
     const file = join(directory, entry.name);
-    if ((await readFile(file, 'utf8')).includes(variable)) files.push(file);
+    const source = await readFile(file, 'utf8');
+    if (!source.includes(variable)) continue;
+    if (/connect\s*:\s*async\s*\(\s*\)\s*=>\s*client\b/.test(source) && /await\s+\w+\.connect\(/.test(source)) {
+      throw new Error('Use schemaPool(t) instead of returning a borrowed client from connect(): ' + file);
+    }
+    files.push(file);
   }
   if (files.length === 0) throw new Error(`No tests reference ${variable} in ${directory}`);
   return files.sort();
