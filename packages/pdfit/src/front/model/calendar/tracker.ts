@@ -6,14 +6,19 @@ import { pageSpeechModel } from '../pageSpeech.js';
 import type { ViewerOpeningModel } from '../viewerOpening.js';
 import { ReadingClock } from './clock.js';
 
-export function trackReading(book: ReadingBook, controller: PdfGpuViewerController | null, opening?: ViewerOpeningModel) {
-  const clock = new ReadingClock(book, createBrowserUuid(), report => {
+export function createReadingClock(book: ReadingBook) {
+  return new ReadingClock(book, createBrowserUuid(), report => {
     const body = JSON.stringify(report);
     void fetch(CALENDAR + calendarRoutes.report.path, {
       method: calendarRoutes.report.method, headers: { 'Content-Type': 'application/json' },
       body, keepalive: body.length < 50000,
     }).catch(() => { /* The next cumulative report includes this interval. */ });
   });
+}
+
+// A preview and the PDFGPU controller belong to the same visit.
+export function trackReading(clock: ReadingClock, controller: PdfGpuViewerController | null, opening?: ViewerOpeningModel) {
+  const book = clock.book;
   let away = false;
   let blurred = !document.hasFocus();
   const update = () => {

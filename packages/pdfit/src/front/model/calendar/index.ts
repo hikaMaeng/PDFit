@@ -41,7 +41,8 @@ class CalendarModel extends Emitter {
     this.pending?.abort();
     const { signal } = this.pending = new AbortController();
     try {
-      const data = parseCalendar(await request(routes.month, undefined, '?first=' + this.first, signal));
+      const query = new URLSearchParams({ first: this.first, zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      const data = parseCalendar(await request(routes.month, undefined, '?' + query, signal));
       if (signal.aborted) return;
       this.data = data;
       this.failed = false;

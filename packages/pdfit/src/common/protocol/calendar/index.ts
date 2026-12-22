@@ -9,9 +9,11 @@ export const calendarRoutes = {
   remove: { method: 'delete', path: '/plans/:id' },
 } as const;
 
-export type ReadingBook = { folder: string; filename: string; source: string };
-export type ReadingDay = { date: string; book: ReadingBook; pages: number[]; elapsed: number };
-export type ReadingReport = ReadingDay & { session: string; total: number };
+export type ReadingBook = { folder: string; filename: string; source: string; mountId?: string };
+export type ReadingVisit = { opened: string | null; elapsed: number };
+export type ReadingSession = { date: string; book: ReadingBook; pages: number[]; elapsed: number; opened?: string | null };
+export type ReadingDay = Omit<ReadingSession, 'opened'> & { visits: ReadingVisit[]; clips: number };
+export type ReadingReport = ReadingSession & { session: string; total: number };
 export type PlanInput = { book: ReadingBook; start: string; weekdays: number[]; daily: number; total: number };
 export type ReadingPlan = PlanInput & { id: string };
 export type CalendarMonth = { history: ReadingDay[]; plans: ReadingPlan[] };
@@ -32,6 +34,7 @@ function object(value: unknown): value is Record<string, unknown> {
 export function isBook(value: unknown): value is ReadingBook {
   return object(value) && typeof value.folder === 'string' && value.folder.length <= 1024
     && typeof value.filename === 'string' && !!value.filename && value.filename.length <= 1024
+    && (value.mountId === undefined || validId(value.mountId))
     && typeof value.source === 'string' && value.source.length <= 1024
     && !/[\0]/.test(value.folder + value.filename + value.source);
 }
@@ -42,7 +45,10 @@ export function isPlan(value: unknown): value is PlanInput {
     && new Set(value.weekdays).size === value.weekdays.length
     && value.weekdays.every(n => Number.isInteger(n) && n >= 0 && n < 7);
 }
-function isDay(value: unknown): value is ReadingDay {
+function validOpening(value: unknown) {
+  return value === null || (typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
+}
+function isSession(value: unknown): value is ReadingSession {
   return object(value) && validDate(value.date) && isBook(value.book)
     && Array.isArray(value.pages) && value.pages.length > 0 && value.pages.every(pageNumber)
     && typeof value.elapsed === 'number' && Number.isSafeInteger(value.elapsed) && value.elapsed >= 0;
@@ -50,7 +56,13 @@ function isDay(value: unknown): value is ReadingDay {
 export function isReport(value: unknown): value is ReadingReport {
   if (!object(value) || !validId(value.session) || !pageNumber(value.total)) return false;
   const total = value.total;
-  return isDay(value) && value.elapsed <= 26 * 3600000 && value.pages.every(p => p <= total);
+  return isSession(value) && (value.opened === undefined || validOpening(value.opened)) && value.elapsed <= 26 * 3600000 && value.pages.every(p => p <= total);
+}
+function isDay(value: unknown): value is ReadingDay {
+  return object(value) && typeof value.clips === 'number' && Number.isSafeInteger(value.clips) && value.clips >= 0
+    && Array.isArray(value.visits) && value.visits.every(visit => object(visit) && validOpening(visit.opened)
+      && typeof visit.elapsed === 'number' && Number.isSafeInteger(visit.elapsed) && visit.elapsed >= 0)
+    && isSession(value);
 }
 export function parseCalendar(value: unknown): CalendarMonth {
   if (!object(value) || !Array.isArray(value.history) || !value.history.every(isDay)

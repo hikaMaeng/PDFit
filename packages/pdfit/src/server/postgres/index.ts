@@ -1094,6 +1094,7 @@ export class PostgresMetadataStore implements MetadataStore {
         END LOOP;
       END $$;
       ALTER TABLE bookmarks ADD CONSTRAINT bookmarks_absolute_rect_check CHECK (x >= 0 AND y >= 0 AND width > 0 AND height > 0);
+      CREATE INDEX IF NOT EXISTS bookmarks_calendar_date ON bookmarks(created_at);
       CREATE INDEX IF NOT EXISTS idx_bookmarks_book_page ON bookmarks (folder, filename, page_index);
       ALTER TABLE bookmarks ADD COLUMN IF NOT EXISTS page_deleted BOOLEAN NOT NULL DEFAULT false;
       ALTER TABLE bookmarks ADD COLUMN IF NOT EXISTS ocr_status TEXT;

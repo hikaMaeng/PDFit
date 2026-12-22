@@ -48,7 +48,7 @@ import { ViewerLayers } from './ViewerLayers.js';
 import { ReaderToolbar } from './ReaderToolbar.js';
 import { OpeningPageSurface } from './OpeningPageSurface.js';
 import { PageScrollbar, PAGE_SCROLLBAR_WIDTH } from './PageScrollbar.js';
-import { trackReading } from '../../model/calendar/tracker.js';
+import { createReadingClock, trackReading } from '../../model/calendar/tracker.js';
 import type { ReadingBook } from '../../../common/protocol/calendar/index.js';
 import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
 import { HandGestureButton } from '../../viewer/hand-gestures/HandGestureButton.js';
@@ -281,11 +281,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const opening = useMemo(() => previewRevision ? new ViewerOpeningModel(url, previewRevision) : undefined, [url, previewRevision]);
   useSyncExternalStore(opening?.subscribe ?? emptySubscribe, opening?.getSnapshot ?? emptySnapshot);
   const { folder, filename, source } = readingBook ?? {};
-  useEffect(() => {
-    if (filename && folder !== undefined && source !== undefined) {
-      return trackReading({ folder, filename, source }, controller, opening);
-    }
-  }, [folder, filename, source, controller, opening]);
+  const clock = useMemo(() => filename && folder !== undefined && source !== undefined
+    ? createReadingClock({ folder, filename, source }) : undefined, [folder, filename, source]);
+  useEffect(() => clock && trackReading(clock, controller, opening), [clock, controller, opening]);
   const openingLocked = opening?.locked ?? false;
   useLayoutEffect(() => { if (viewportRef.current) viewportRef.current.inert = openingLocked; }, [openingLocked]);
   const openingPage = opening?.page;

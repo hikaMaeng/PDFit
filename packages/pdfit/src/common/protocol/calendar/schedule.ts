@@ -1,4 +1,4 @@
-import { bookKey, type PlanInput, type ReadingDay } from './index.js';
+import { bookKey, type PlanInput, type ReadingDay, type ReadingSession } from './index.js';
 
 const dayMs = 86400000;
 // Civil dates use UTC arithmetic so a DST change never adds or skips an assignment.
@@ -29,17 +29,24 @@ export function assignment(plan: PlanInput, date: string, history: ReadingDay[])
   return { first, last, done, target, percent: Math.floor(100 * done / target) };
 }
 
-export function mergeHistory(rows: ReadingDay[]): ReadingDay[] {
+export function mergeHistory(rows: ReadingSession[]): ReadingDay[] {
   const groups = new Map<string, { day: ReadingDay; pages: Set<number> }>();
   for (const row of rows) {
     const key = row.date + bookKey(row.book);
     let group = groups.get(key);
     if (!group) {
-      group = { day: { ...row, elapsed: 0, pages: [] }, pages: new Set() };
+      group = { day: { date: row.date, book: row.book, elapsed: 0, pages: [], visits: [], clips: 0 }, pages: new Set() };
       groups.set(key, group);
     }
     group.day.elapsed += row.elapsed;
+    const legacy = !row.opened && group.day.visits.find(visit => !visit.opened);
+    if (legacy) legacy.elapsed += row.elapsed;
+    else group.day.visits.push({ opened: row.opened ?? null, elapsed: row.elapsed });
     for (const page of row.pages) group.pages.add(page);
   }
-  return Array.from(groups.values(), ({ day, pages }) => ({ ...day, pages: [...pages].sort((a, b) => a - b) }));
+  return Array.from(groups.values(), ({ day, pages }) => {
+    day.pages = [...pages].sort((a, b) => a - b);
+    day.visits.sort((a, b) => (a.opened ?? '').localeCompare(b.opened ?? ''));
+    return day;
+  });
 }

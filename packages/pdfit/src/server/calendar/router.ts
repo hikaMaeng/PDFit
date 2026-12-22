@@ -22,7 +22,11 @@ export function createCalendarRouter(catalog: ReaderCatalog, ocr: OcrService) {
   router[routes.month.method](routes.month.path, run(async (req, res) => {
     const first = req.query.first;
     if (!validDate(first) || !first.endsWith('-01')) return res.sendStatus(400);
-    res.json(await store.month(first));
+    const zone = req.query.zone ?? 'UTC';
+    if (typeof zone !== 'string' || zone.length > 100) return res.sendStatus(400);
+    try { new Intl.DateTimeFormat('en', { timeZone: zone }); }
+    catch { return res.sendStatus(400); }
+    res.json(await store.month(first, zone));
   }));
   router[routes.books.method](routes.books.path, run(async (req, res) => {
     const q = req.query.q;

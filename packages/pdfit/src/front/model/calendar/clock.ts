@@ -10,12 +10,13 @@ export class ReadingClock {
   private last = 0;
   private active: number[] = [];
   private date = '';
+  private opened = '';
   private elapsed = 0;
   private pages = new Set<number>();
   private total = 0;
   private dirty = false;
 
-  constructor(private readonly book: ReadingBook, private readonly session: string,
+  constructor(readonly book: ReadingBook, private readonly session: string,
     private readonly send: (report: ReadingReport) => void) {}
 
   sample(now: number, total: number, visible: number[], focused: boolean, spoken?: number) {
@@ -43,6 +44,8 @@ export class ReadingClock {
     if (date !== this.date) {
       this.flush();
       this.date = date;
+      const start = new Date(time);
+      this.opened = [start.getHours(), start.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
       this.elapsed = 0;
       this.pages.clear();
     }
@@ -55,6 +58,6 @@ export class ReadingClock {
     if (!this.dirty || !this.total) return;
     this.dirty = false;
     this.send({ book: this.book, session: this.session, date: this.date,
-      total: this.total, elapsed: this.elapsed, pages: [...this.pages] });
+      opened: this.opened, total: this.total, elapsed: this.elapsed, pages: [...this.pages] });
   }
 }
