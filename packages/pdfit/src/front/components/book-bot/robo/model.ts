@@ -16,8 +16,9 @@ export class RoboModel extends Emitter {
   private more = false;
   private loadingOlder = false;
   private loaded = false;
-  private busy = false;
-  private visible = false;
+  private tabVisible = false;
+  private folded = false;
+  private generation?: AbortController;
   private input?: RoboInput;
   private retryAt = 0;
   private remaining = DISPLAY;
@@ -51,10 +52,25 @@ export class RoboModel extends Emitter {
     void this.generate();
   }
 
+  get minimized() { return this.folded; }
+  private get visible() { return this.tabVisible && !this.folded; }
+
+  setMinimized(minimized: boolean) {
+    if (this.folded === minimized) return;
+    this.folded = minimized;
+    if (minimized) this.generation?.abort();
+    if (this.tabVisible) this.updateVisibility();
+    this.emit();
+  }
+
   setVisible(visible: boolean) {
-    if (visible === this.visible) return;
-    this.visible = visible;
-    if (!visible) {
+    if (visible === this.tabVisible) return;
+    this.tabVisible = visible;
+    if (!this.folded) this.updateVisibility();
+  }
+
+  private updateVisibility() {
+    if (!this.visible) {
       clearTimeout(this.timer);
       clearTimeout(this.retry);
       if (this.current) this.remaining = Math.max(0, this.remaining - (performance.now() - this.since));
@@ -117,14 +133,16 @@ export class RoboModel extends Emitter {
   }
 
   private async generate() {
-    if (this.busy || !this.visible || !this.input) return;
+    if (this.generation || !this.visible || !this.input) return;
     clearTimeout(this.retry);
     const wait = this.retryAt - performance.now();
     if (wait > 0) {
       this.retry = setTimeout(() => void this.generate(), wait);
       return;
     }
-    this.busy = true;
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.generation = controller;
     try {
       if (!this.loaded) {
         const history = await this.history();
@@ -132,16 +150,17 @@ export class RoboModel extends Emitter {
         this.messages = history.messages;
         this.more = history.more;
         if (this.messages.length) this.show(this.messages.length - 1);
-        if (!this.visible) return;
+        if (!this.visible || signal.aborted) return;
       }
       // Snapshot only at dispatch. Turning a page never cancels an in-flight request.
       const response = await this.request(this.url, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(this.input),
+        signal, method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(this.input),
       });
       let result: unknown;
       if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
-        for await (const data of readServerSentData(response.body)) result = JSON.parse(data);
+        for await (const data of readServerSentData(response.body, signal)) result = JSON.parse(data);
       } else if (response.ok) result = await response.json();
+      if (signal.aborted) return;
       if (isRoboRedraft(result)) {
         this.retryAt = performance.now() + 15_000;
         return;
@@ -152,9 +171,9 @@ export class RoboModel extends Emitter {
       if (!this.current) this.show(0);
       else if (this.cursor === this.messages.length - 2) this.schedule();
     } catch {
-      this.retryAt = performance.now() + RETRY;
+      if (!signal.aborted) this.retryAt = performance.now() + RETRY;
     } finally {
-      this.busy = false;
+      this.generation = undefined;
       void this.generate();
     }
   }

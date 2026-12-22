@@ -22,7 +22,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
   const message = model.current;
   const quiz = message?.quiz;
   const selected = model.selection;
-  const [small, minimize] = useState(false);
+  const small = model.minimized;
   const [trick, play] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
@@ -32,11 +32,11 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
   const dragged = useRef(false);
   useLayoutEffect(() => { model.follow(page, language); }, [model, page, language]);
   useEffect(() => {
-    const sync = () => model.setVisible(!small && !document.hidden);
+    const sync = () => model.setVisible(!document.hidden);
     sync();
     document.addEventListener('visibilitychange', sync);
     return () => { document.removeEventListener('visibilitychange', sync); model.setVisible(false); };
-  }, [model, small]);
+  }, [model]);
 
   function place(at?: Point) {
     const el = root.current;
@@ -70,7 +70,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
     return () => { observer.disconnect(); window.removeEventListener('resize', layout); };
   }, [small, message]);
 
-  if (small) return <IconButton aria-label={t(ROBO.restore)} title={t(ROBO.restore)} onClick={() => minimize(false)}
+  if (small) return <IconButton aria-label={t(ROBO.restore)} title={t(ROBO.restore)} onClick={() => model.setMinimized(false)}
     sx={{ position: 'fixed', zIndex: 20, right: 26, bottom: 12, width: 34, height: 34, p: '2px',
       filter: 'drop-shadow(0 2px 3px #0c233d55)', '&:hover': { transform: 'scale(1.12)' } }}>
     <Neuron small />
@@ -110,7 +110,7 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
       }}>
       <Neuron speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
     </Box>
-    <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => { play(0); minimize(true); }}
+    <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => { play(0); model.setMinimized(true); }}
       sx={{ ...tool, position: 'absolute', top: 0, right: -hideOffset, bgcolor: 'background.paper', color: 'text.secondary',
         boxShadow: '0 1px 5px #08295240', '&:hover': { bgcolor: 'background.default' }, width: 22, height: 22 }}>
       <Remove sx={{ fontSize: 16 }}/>

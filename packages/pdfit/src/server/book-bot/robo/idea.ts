@@ -12,7 +12,7 @@ export function sparsePage(text: string) {
     || (text.match(/(?:\.{3,}|…+)\s*\d+/g)?.length ?? 0) >= 3;
 }
 
-export async function generateRoboIdea(options: BookBotOptions, book: BookBotBook, { page, language }: RoboInput) {
+export async function generateRoboIdea(options: BookBotOptions, book: BookBotBook, { page, language }: RoboInput, signal?: AbortSignal) {
   const { store, request } = options;
   const ocr = options.library?.ocr;
   const robo = store.robo;
@@ -61,6 +61,7 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
     comments: comments.slice(-4).map(c => c.body.slice(0, 200)),
     previous,
   };
+  signal?.throwIfAborted();
   const logitBias = await bookBotKoreanLogitBias(model.model, language);
   const complete = (system: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
     model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? temperature,
@@ -69,7 +70,7 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
     ...(/^(?:qwen\/)?qwen(?:4|36)-35b(?:-a3b)?$/i.test(model.model) ? { reasoning_effort: 'none' } : {}),
     messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }],
   }, {
-    headers: model.headers, request, priority: AI_MODEL_PRIORITY.background, requestQueue: model.requestQueue,
+    headers: model.headers, request, signal, priority: AI_MODEL_PRIORITY.background, requestQueue: model.requestQueue,
     concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
   });
   let rejected: string[] = [];
@@ -87,6 +88,7 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
       excerpts: sparse ? selected : [],
     } : evidence;
     const answer = await complete(prompt, { ...writing, rejected }, .8);
+    signal?.throwIfAborted();
     if (turn === 'quiz') {
       let draft;
       try { draft = quizDraft(answer, language, evidence, seed); } catch { draft = null; }
@@ -95,6 +97,7 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
         const verdict = await complete(QUIZ_REVIEW, {
           ...evidence, language, question: text, choices: quiz.choices,
         }, .1);
+        signal?.throwIfAborted();
         const verified = reviewedQuiz(verdict, quiz, language, evidence);
         if (verified) return robo.save(book, page, text, verified);
       }
@@ -115,6 +118,7 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
       continue;
     }
     const verdict = await complete(REVIEW, { ...evidence, turn, candidates }, .1);
+    signal?.throwIfAborted();
     const { line, retry } = reviewResult(verdict, candidates);
     if (line) return robo.save(book, page, line);
     if (attempt) {

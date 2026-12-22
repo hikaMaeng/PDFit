@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
+import { registerRobo } from '../dist/server/book-bot/robo/router.js';
+import { AiModelQueue } from '../dist/server/services/aiModelQueue.js';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { RoboModel } from '../dist/front/components/book-bot/robo/model.js';
@@ -51,7 +54,7 @@ async function reader(t, initial = [], more = false) {
   const posts = [];
   const model = new RoboModel('/robo?folder=test', async (url, init) => {
     if (!init.body) return Response.json(url.includes('&before=') ? { messages: [message(1)], more: false } : { messages: initial, more });
-    return new Promise(resolve => posts.push({ ...JSON.parse(init.body), finish: n => resolve(n ? Response.json(message(n)) : new Response(null, {status: 503})) }));
+    return new Promise(resolve => posts.push({ ...JSON.parse(init.body), signal: init.signal, finish: n => resolve(n ? Response.json(message(n)) : new Response(null, {status: 503})) }));
   });
   model.follow(2, 'ko');
   model.setVisible(true);
@@ -98,7 +101,72 @@ test('only successful navigation resets exposure and queued messages stay privat
   assert.equal(model.current.id, '3');
 });
 
-test('hidden time does not count and hiding preserves an in-flight result', async t => {
+test('minimizing aborts the draft, pauses the queue and resumes on the latest page', async t => {
+  const { model, posts, tick } = await reader(t, [message(1)]);
+  posts[0].finish(2);
+  await flush();
+  await tick(10_000);
+  model.setMinimized(true);
+  assert.equal(model.minimized, true);
+  assert.equal(posts[1].signal.aborted, true);
+  posts[1].finish(3); // A late response from a transport that ignored cancellation.
+  model.follow(8, 'ja');
+  model.setVisible(false);
+  model.setVisible(true);
+  await tick(600_000);
+  assert.equal(posts.length, 2);
+  assert.equal(model.current.id, '1');
+  model.setMinimized(false);
+  assert.equal(posts[2].page, 8);
+  assert.equal(posts[2].language, 'ja');
+  await tick(49_999);
+  assert.equal(model.current.id, '1');
+  await tick(1);
+  assert.equal(model.current.id, '2');
+  await tick(60_000);
+  assert.equal(model.current.id, '2');
+});
+
+test('an interrupted event stream resumes immediately without the offline retry delay', async () => {
+  let cancelled = 0;
+  const pages = [];
+  const model = new RoboModel('/robo', async (_url, init) => {
+    if (!init.body) return Response.json({ messages: [], more: false });
+    pages.push(JSON.parse(init.body).page);
+    return new Response(new ReadableStream({ cancel() { cancelled++; } }), {
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  });
+  model.setMinimized(true);
+  model.follow(1, 'ko');
+  model.setVisible(true);
+  await flush();
+  assert.deepEqual(pages, []);
+  model.setMinimized(false);
+  await flush();
+  model.setMinimized(true);
+  model.follow(3, 'ko');
+  model.setMinimized(false);
+  await flush();
+  assert.equal(cancelled, 1);
+  assert.deepEqual(pages, [1, 3]);
+  model.setMinimized(true);
+  await flush();
+  assert.equal(cancelled, 2);
+});
+
+test('a minimized robot cannot wake up on an offline retry', async t => {
+  const { model, posts, tick } = await reader(t);
+  posts[0].finish(null);
+  await flush();
+  model.setMinimized(true);
+  await tick(300_001);
+  assert.equal(posts.length, 1);
+  model.setMinimized(false);
+  assert.equal(posts.length, 2);
+});
+
+test('hidden tab time does not count and switching tabs preserves an in-flight result', async t => {
   const { model, posts, tick } = await reader(t, [message(1)]);
   await tick(10_000);
   model.setVisible(false);
@@ -444,4 +512,57 @@ test('a long generation can send keepalives before the saved bubble arrives', as
   assert.equal(model.current.id, '6');
   assert.equal(calls, 2);
   model.setVisible(false);
+});
+
+test('only the last disconnect cancels shared AI work, including queued requests', async () => {
+  const queue = new AiModelQueue(1);
+  const calls = [];
+  let post;
+  registerRobo({ get() {}, post(_path, handler) { post = handler; } }, {
+    resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1', requestQueue: queue }),
+    library: { ocr: { pdfPageCount: async () => 2, readReferencePage: async () => '가지의 겨울눈' } },
+    store: {
+      source: async () => ({ title: '숲' }), clips: async () => [], comments: async () => [],
+      robo: { latest: async () => [], excerpts: async () => [], save: async () => assert.fail('cancelled') },
+    },
+    request: async (_url, { signal }) => new Promise((_, reject) => {
+      calls.push(signal);
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }),
+  });
+  const open = (page, destroyed = false) => {
+    const res = new EventEmitter();
+    res.destroyed = destroyed;
+    const req = { query: { folder: 'a', filename: 'trees.pdf' }, body: { page, language: 'ko' }, accepts: () => 'json' };
+    const done = post(req, res);
+    return { done, close() { res.destroyed = true; res.emit('close'); } };
+  };
+  await open(1, true).done;
+  assert.equal(calls.length, 0);
+  const a = open(1), b = open(1);
+  await flush();
+  assert.equal(calls.length, 1);
+  a.close();
+  assert.equal(calls[0].aborted, false);
+  const queued = open(2);
+  await flush();
+  assert.equal(queue.waiting, 1);
+  queued.close();
+  await queued.done;
+  assert.equal(queue.waiting, 0);
+  b.close();
+  assert.equal(calls[0].aborted, true);
+  const restored = open(1);
+  await Promise.all([a.done, b.done]);
+  await flush();
+  const second = open(1);
+  await flush();
+  assert.equal(queue.waiting, 0);
+  assert.equal(calls.length, 2);
+  restored.close();
+  assert.equal(calls[1].aborted, false);
+  second.close();
+  await Promise.all([restored.done, second.done]);
+  assert.equal(calls[1].aborted, true);
+  assert.ok(queue.idle);
 });

@@ -10,7 +10,7 @@ In a Free library PDF, drag the blue robot by its body or focus it and press the
 
 The three antennae bend independently. Their tips trail the head when it turns. They move faster during speech and slow down when Robo dozes.
 
-While the robot and tab are visible, each accepted line starts another request for the page then on screen. Turning a page leaves the pending request alone. Hiding the robot or tab pauses new requests and the display clock. In-flight work can still finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
+While the robot and tab are visible, each accepted line starts another request for the page then on screen. Turning a page leaves the pending request alone. Minimizing Robo stops new requests and retries, cancels the active request and pauses the display clock. If several viewers share a request, the server cancels queued or active model work when the last viewer disconnects. Restoring Robo resumes the display clock and uses the current page for the next request. Switching tabs pauses new requests and the clock but lets an active request finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
 
 Each bubble shows the PDF page where the request began. Automatic changes follow generation order and wait for 60 seconds of visible time. The arrows revisit messages already shown. Only a successful move restarts the minute. Reopening the book starts at the latest saved idea. The viewer fetches older entries in batches of 64. On failure the last bubble stays visible and the viewer retries after five minutes.
 

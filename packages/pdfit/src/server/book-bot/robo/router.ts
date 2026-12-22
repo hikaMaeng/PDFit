@@ -19,26 +19,49 @@ export function registerRobo(router: Router, options: BookBotOptions) {
   });
 
   // Two views of the same page in this workspace can share the pending generation.
-  const running = new Map<string, Promise<RoboMessage | null>>();
+  const running = new Map<string, {
+    controller: AbortController;
+    readers: number;
+    result: Promise<RoboMessage | null>;
+  }>();
   router.post(ROBO_MESSAGES, async (req, res) => {
     const book = parseBookBotBook(req.query);
+    if (res.destroyed) return;
     const input = parseRoboInput(req.body);
     if (!book || book.driveFileId || !input) { res.sendStatus(400); return; }
     const key = JSON.stringify([book.folder, book.filename, input.page, input.language]);
     let pending = running.get(key);
     if (!pending) {
-      pending = generateRoboIdea(options, book, input).finally(() => running.delete(key));
+      const controller = new AbortController();
+      const result = generateRoboIdea(options, book, input, controller.signal).finally(() => {
+        // A quick restore may already have started a new generation for this page.
+        if (running.get(key)?.controller === controller) running.delete(key);
+      });
+      pending = { controller, readers: 0, result };
       running.set(key, pending);
     }
+    const job = pending;
+    job.readers++;
+    const disconnect = () => {
+      if (--job.readers || running.get(key) !== job) return;
+      running.delete(key);
+      job.controller.abort();
+      console.info('[book-bot] Robo generation cancelled: last reader disconnected');
+    };
+    res.once('close', disconnect);
     const stream = req.accepts(['json', 'text/event-stream']) === 'text/event-stream'
       ? openEventStream<RoboMessage | typeof ROBO_REDRAFT>(res, 'text/event-stream') : null;
     try {
-      const message = await pending ?? ROBO_REDRAFT;
+      const message = await job.result ?? ROBO_REDRAFT;
       if (stream) stream.write(message);
       else if (!res.destroyed) res.json(message);
     } catch (error) {
+      if (job.controller.signal.aborted) return;
       console.warn('[book-bot] Robo generation unavailable:', error instanceof Error ? error.name : 'unknown');
       if (!stream && !res.destroyed) res.status(503).end();
-    } finally { stream?.close(); }
+    } finally {
+      res.off('close', disconnect);
+      stream?.close();
+    }
   });
 }
