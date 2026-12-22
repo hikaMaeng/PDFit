@@ -4,6 +4,7 @@ import type { RoboInput } from '../../../common/protocol/book-bot/robo.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../../services/aiModelRequest.js';
 import { rankIdeas, companionPrompt, REVIEW, reviewResult, readingFocus } from './voice.js';
 import { nextTurn, quizDraft, quizPrompt, QUIZ_REVIEW, reviewedQuiz } from './quiz.js';
+import { bookBotKoreanLogitBias } from '../koreanLogitBias.js';
 import type { BookBotOptions } from '../router.js';
 
 export function sparsePage(text: string) {
@@ -60,8 +61,10 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
     comments: comments.slice(-4).map(c => c.body.slice(0, 200)),
     previous,
   };
+  const logitBias = await bookBotKoreanLogitBias(model.model, language);
   const complete = (system: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
     model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? temperature,
+    ...(logitBias && { logit_bias: logitBias }),
     // Keep the draft and review responsive on the local reader model.
     ...(/^(?:qwen\/)?qwen(?:4|36)-35b(?:-a3b)?$/i.test(model.model) ? { reasoning_effort: 'none' } : {}),
     messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }],

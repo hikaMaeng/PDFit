@@ -150,6 +150,7 @@ test('sparse page uses another passage, history and notes, then saves one senten
     request: async (_endpoint, options) => {
       const payload = JSON.parse(options.body);
       assert.equal(payload.stream, true);
+      assert.ok(!('logit_bias' in payload));
       const data = JSON.parse(payload.messages[1].content);
       if (data.candidates) {
         reviewed = data.candidates;
@@ -213,7 +214,8 @@ test('a clue must come from the current passage and Korean lines cannot add freq
   const evidence = { book: '업무', current: '회의 녹음 전에 동의를 확인한다. PDF 파일과 Teams 설정', sparse: false,
     excerpts: [{ text: '첨부 파일 관리' }], chapters: [], previous: [] };
   const rank = (line, clue = '회의 녹음') => rankIdeas(JSON.stringify({ notice: { line, clue } }), 'ko', evidence, 0);
-  for (const line of ['2장 얘기랑 1절 마지막이 같은 구조네.', '22쪽의 그 대목을 다시 읽어봐.', '이건 참고 메모가 아니다.', '빈 칸이 드러나不漏을 찾을 수 있잖아.', '직원 계정에서 새는 걸 발견하면 bans만 세우게 돼.', '지운 파일이 우표Stamped인 줄 아는 거지.', '동의가 뒤늦게 따라오는 건 꽤 흔한 일이야.']) {
+  for (const line of ['2장 얘기랑 1절 마지막이 같은 구조네.', '22쪽의 그 대목을 다시 읽어봐.', '이건 참고 메모가 아니다.', '빈 칸이 드러나不漏을 찾을 수 있잖아.',
+    '어디가 막혔는지 뒤늦게找不到해.', '회의를 かな로 녹음해.', '직원 계정에서 새는 걸 발견하면 bans만 세우게 돼.', '지운 파일이 우표Stamped인 줄 아는 거지.', '동의가 뒤늦게 따라오는 건 꽤 흔한 일이야.']) {
     assert.throws(() => rank(line));
   }
   assert.throws(() => rank('파일을 붙여 보면 차이를 알 수 있어.', '첨부 파일'));
@@ -262,6 +264,11 @@ test('editorial rejection schedules another draft without counting it as a trans
   model.setVisible(false);
 });
 
+function assertKoreanBias(payload) {
+  assert.equal(Object.keys(payload.logit_bias ?? {}).length, 58_913);
+  assert.ok(Object.values(payload.logit_bias).every(value => value === -80));
+}
+
 test('Qwen can redraft once after rejection but a lost connection never starts a second request', async () => {
   const draft = line => JSON.stringify({ notice: { clue: '겨울눈', line } });
   const replies = [draft('나무는 가지에서 봄을 준비해.'), '{"pick":0,"reason":"repeat"}',
@@ -282,6 +289,7 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
         assert.deepEqual(JSON.parse(payload.messages[1].content).rejected, ['나무는 가지에서 봄을 준비해.']);
       }
       assert.equal(payload.reasoning_effort, 'none');
+      assertKoreanBias(payload);
       calls++;
       if (!replies.length) throw new Error('disconnected');
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: replies.shift() } }] });
@@ -356,7 +364,7 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
   let pick = 2;
   const feedback = ['다음 달에는 계절이 바뀔 수 있어.', sampleQuiz.explanation, '연간 매출에는 행사가 없던 달도 섞여.'];
   const run = () => generateRoboIdea({
-    resolveModel: async () => ({ model: 'qwen4-35b', baseUrl: 'http://example.test/v1' }),
+    resolveModel: async () => ({ model: 'qwen/qwen4-35b-a3b', baseUrl: 'http://example.test/v1' }),
     library: { ocr: { pdfPageCount: async () => 1, readReferencePage: async () => source } },
     store: {
       source: async () => ({ title: '매출' }), clips: async () => [], comments: async () => [],
@@ -364,6 +372,7 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
     },
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
+      assertKoreanBias(payload);
       const data = JSON.parse(payload.messages[1].content);
       if (data.choices) {
         assert.deepEqual(data.choices, sampleQuiz.choices);
@@ -403,14 +412,16 @@ test('a rejected reference-page draft switches excerpts and a new request sample
   const samples = [2, 7].map(page => ({ page, text: 'A complete passage. '.repeat(12) }));
   const seen = [];
   const run = () => generateRoboIdea({
-    resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
+    resolveModel: async () => ({ model: 'qwen4-35b', baseUrl: 'http://example.test/v1' }),
     library: { ocr: { pdfPageCount: async () => 10, readReferencePage: async () => 'References' } },
     store: {
       source: async () => ({ title: 'book' }), clips: async () => [], comments: async () => [],
       robo: { latest: async () => [], excerpts: async () => samples, save: async () => assert.fail('unreviewed') },
     },
     request: async (_url, init) => {
-      seen.push(JSON.parse(JSON.parse(init.body).messages[1].content).excerpts.map(row => row.page));
+      const payload = JSON.parse(init.body);
+      assert.ok(!('logit_bias' in payload));
+      seen.push(JSON.parse(payload.messages[1].content).excerpts.map(row => row.page));
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }] });
     },
   }, { folder: 'a', filename: 'x.pdf' }, { page: 10, language: 'en' });
