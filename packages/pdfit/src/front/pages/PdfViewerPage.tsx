@@ -633,6 +633,8 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       ) : stateLoaded && (!pageEditor || revision !== undefined) ? (
         <ViewerIndexBookContext.Provider value={sample ? null : indexBook}>
           <PdfGpuViewer
+            readingBook={{ folder: folderName, filename: fileName,
+              source: sample ? 'sample:' + driveFileId : driveFileId ? 'drive:' + driveFileId : '' }}
             url={pdfUrl}
             loadSource={loadSource}
             previewRevision={revision && !sample && !driveFileId ? revision : undefined}

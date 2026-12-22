@@ -27,6 +27,7 @@ type SpeechLines = {
 };
 
 type AudioPage = {
+  input: PageSpeechRequest;
   key: string;
   startIndex: number;
   controller: AbortController;
@@ -46,8 +47,8 @@ type AudioPage = {
 
 const pageKey = ({ folder, filename, pageIndex, revision }: PageSpeechRequest, fileRevision?: string | null) =>
   JSON.stringify([folder, filename, pageIndex, revision, fileRevision]);
-const createAudioPage = (key: string): AudioPage => ({
-  key, startIndex: 0, controller: new AbortController(), chunks: 0,
+const createAudioPage = (key: string, input: PageSpeechRequest): AudioPage => ({
+  key, input, startIndex: 0, controller: new AbortController(), chunks: 0,
   lines: { synthesis: [], ends: [], bufferedEnd: 0, completed: 0 },
 });
 
@@ -96,6 +97,12 @@ class PageSpeechModel {
     if (this.current?.audio) this.applyAudioSettings(this.current.audio);
     if (this.next?.audio) this.applyAudioSettings(this.next.audio);
     this.settingsListeners.forEach((listener) => listener());
+  }
+
+  playingPage(folder: string, filename: string) {
+    const input = this.current?.input;
+    if (this.state.status === 'playing' && input?.folder === folder && input.filename === filename
+      && !this.current?.audio?.paused && !this.current?.audio?.ended) return input.pageIndex + 1;
   }
 
   get script() { return this.current?.script; }
@@ -350,7 +357,7 @@ class PageSpeechModel {
     const key = pageKey(input, fileRevision);
     if (this.next?.key === key || this.current?.key === key) return;
     this.cancelPrefetch();
-    const page = createAudioPage(key);
+    const page = createAudioPage(key, input);
     this.next = page;
     page.loading = this.load(page, input, fileRevision);
   }
@@ -371,7 +378,7 @@ class PageSpeechModel {
     const prepared = this.next?.key === key ? this.next : undefined;
     if (prepared) this.next = undefined;
     else this.cancelPrefetch();
-    const page = prepared ?? createAudioPage(key);
+    const page = prepared ?? createAudioPage(key, input);
     this.current = page;
     page.hooks = hooks;
     this.publish({ status: 'preparing' });

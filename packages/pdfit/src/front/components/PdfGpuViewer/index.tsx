@@ -48,6 +48,8 @@ import { ViewerLayers } from './ViewerLayers.js';
 import { ReaderToolbar } from './ReaderToolbar.js';
 import { OpeningPageSurface } from './OpeningPageSurface.js';
 import { PageScrollbar, PAGE_SCROLLBAR_WIDTH } from './PageScrollbar.js';
+import { trackReading } from '../../model/calendar/tracker.js';
+import type { ReadingBook } from '../../../common/protocol/calendar/index.js';
 import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
 import { HandGestureButton } from '../../viewer/hand-gestures/HandGestureButton.js';
 import { HandGestureSession } from '../../viewer/hand-gestures/session.js';
@@ -105,6 +107,7 @@ type Props = {
   pageOcrAction?: RenderViewerDocumentActions;
   floatingPanel?: (onPage: (page: number) => void, pageCount: number, currentPage: number) => ReactNode;
   scanBook?: import('../../api/ocr.js').OcrScanBook;
+  readingBook?: ReadingBook;
   commentBook?: CommentBook;
   bookmarks?: BookmarkRecord[];
   openClipsOnMount?: boolean;
@@ -187,6 +190,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   scanBook,
   bookmarks = NO_BOOKMARKS,
   openClipsOnMount = false,
+  readingBook,
   commentBook,
   onBookmarkCaptured,
   onBookmarkUpdated,
@@ -276,6 +280,12 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   useLayoutEffect(() => { controller?.setColorAdjustments(colorAdjustments); }, [controller, colorAdjustments]);
   const opening = useMemo(() => previewRevision ? new ViewerOpeningModel(url, previewRevision) : undefined, [url, previewRevision]);
   useSyncExternalStore(opening?.subscribe ?? emptySubscribe, opening?.getSnapshot ?? emptySnapshot);
+  const { folder, filename, source } = readingBook ?? {};
+  useEffect(() => {
+    if (filename && folder !== undefined && source !== undefined) {
+      return trackReading({ folder, filename, source }, controller, opening);
+    }
+  }, [folder, filename, source, controller, opening]);
   const openingLocked = opening?.locked ?? false;
   useLayoutEffect(() => { if (viewportRef.current) viewportRef.current.inert = openingLocked; }, [openingLocked]);
   const openingPage = opening?.page;

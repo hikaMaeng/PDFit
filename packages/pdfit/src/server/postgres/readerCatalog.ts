@@ -1,3 +1,4 @@
+import { CalendarStore, calendarSchema } from '../calendar/store.js';
 import type { Pool } from 'pg';
 import type { PageEditBook } from '../pdf-page-edit/journal.js';
 import { catalogRevision } from '../pdf-page-edit/localFile.js';
@@ -12,6 +13,7 @@ import type { CoverOverrideRecord } from '../covers/coverOverrideStore.js';
 // One database per account. Null payloads fence deleted data against a late
 // importer. Book moves and deletes cascade with the metadata transaction.
 export const readerSchema = `
+  ${calendarSchema}
   CREATE TABLE IF NOT EXISTS reader_page_counts (
     folder text NOT NULL, filename text NOT NULL, stamp text NOT NULL, pages integer NOT NULL,
     PRIMARY KEY(folder,filename),
@@ -48,7 +50,8 @@ export const readerSchema = `
 const conflict = () => Object.assign(new Error('The document changed.'), { status: 409 });
 
 export class ReaderCatalog {
-  constructor(private readonly pool: Pool) {}
+  readonly calendar: CalendarStore;
+  constructor(private readonly pool: Pool) { this.calendar = new CalendarStore(pool); }
 
   async book({ folder, filename }: PageEditBook) {
     const { rows: [row] } = await this.pool.query(`

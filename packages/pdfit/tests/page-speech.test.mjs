@@ -724,6 +724,8 @@ test('the browser model starts after buffering the opening three sentences', { t
   send({ type: 'chunk' });
   await turn();
   assert.equal(pageSpeechModel.state.status, 'playing');
+  assert.equal(pageSpeechModel.playingPage(input.folder, input.filename), 1);
+  assert.equal(pageSpeechModel.playingPage('Other', input.filename), undefined);
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'playing');
   assert.deepEqual(pageSpeechModel.getLine(script.scriptRevision, 3), { synthesis: 'requested', playback: undefined });
   assert.equal(pageSpeechModel.receivingAudio, true);
@@ -733,6 +735,7 @@ test('the browser model starts after buffering the opening three sentences', { t
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 0).playback, 'played');
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, 'playing');
   pageSpeechModel.pause();
+  assert.equal(pageSpeechModel.playingPage(input.folder, input.filename), undefined);
   assert.equal(pageSpeechModel.getLine(script.scriptRevision, 1).playback, 'paused');
   send({ type: 'audio', data: 'IDg=' });
   send({ type: 'chunk' });

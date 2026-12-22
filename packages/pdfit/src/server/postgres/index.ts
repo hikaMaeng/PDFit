@@ -716,6 +716,9 @@ export class PostgresMetadataStore implements MetadataStore {
     for (const table of ['reading_progress', 'book_tags', 'viewer_state', 'bookmarks', 'book_outlines', 'book_favorites']) {
       await client.query(`UPDATE ${table} SET folder = $3, filename = $4 WHERE (folder, filename) = ($1, $2)`, keys);
     }
+    for (const table of ['reading_sessions', 'reading_plans']) {
+      await client.query(`UPDATE ${table} SET folder=$3, filename=$4 WHERE (folder,filename)=($1,$2) AND source=''`, keys);
+    }
     const fileUrl = (folder: string, name: string) => `/api/folders/${encodeURIComponent(folder)}/files/${encodeURIComponent(name)}`;
     await client.query('UPDATE annotations SET document_id = $2 WHERE document_id = $1', [fileUrl(fromFolder, filename), fileUrl(toFolder, file.name)]);
     let row = moved.rows[0];

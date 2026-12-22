@@ -10,6 +10,9 @@ import { FAVORITES_PATH } from './model/favorites.js';
 import { RECENT_BOOKS_PATH } from './model/recentBooks.js';
 import { TAG_INDEX_PATH } from './model/tagIndex.js';
 
+import { CALENDAR_PAGE } from '../common/protocol/calendar/index.js';
+
+const CalendarPage = lazy(() => import('./pages/calendar/index.js'));
 const PdfViewerPage = lazy(() => import('./pages/PdfViewerPage.js'));
 const TagPage = lazy(() => import('./pages/TagPage.js'));
 const TagIndexPage = lazy(() => import('./pages/TagIndexPage.js'));
@@ -51,6 +54,7 @@ export default function App() {
         <Route element={<Layout />}>
           <Route path="/" element={<HomePage />} />
           <Route path="/folder/:name" element={<FolderPage />} />
+          <Route path={CALENDAR_PAGE} element={<CalendarPage />} />
           <Route path="/bookmarks" element={<BookmarkPage />} />
           <Route path="/tag/:name" element={<TagPage />} />
           <Route path={UNTAGGED_PATH} element={<TagPage untagged />} />

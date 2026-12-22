@@ -1,0 +1,68 @@
+export const CALENDAR = '/api/calendar';
+export const CALENDAR_PAGE = '/calendar';
+export const calendarRoutes = {
+  month: { method: 'get', path: '/month' },
+  books: { method: 'get', path: '/books' },
+  count: { method: 'post', path: '/count' },
+  report: { method: 'post', path: '/report' },
+  save: { method: 'post', path: '/plans' },
+  remove: { method: 'delete', path: '/plans/:id' },
+} as const;
+
+export type ReadingBook = { folder: string; filename: string; source: string };
+export type ReadingDay = { date: string; book: ReadingBook; pages: number[]; elapsed: number };
+export type ReadingReport = ReadingDay & { session: string; total: number };
+export type PlanInput = { book: ReadingBook; start: string; weekdays: number[]; daily: number; total: number };
+export type ReadingPlan = PlanInput & { id: string };
+export type CalendarMonth = { history: ReadingDay[]; plans: ReadingPlan[] };
+
+export function validDate(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9]\d{3}-\d\d-\d\d$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+}
+export function validId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value);
+}
+export function pageNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 1_000_000;
+}
+function object(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+export function isBook(value: unknown): value is ReadingBook {
+  return object(value) && typeof value.folder === 'string' && value.folder.length <= 1024
+    && typeof value.filename === 'string' && !!value.filename && value.filename.length <= 1024
+    && typeof value.source === 'string' && value.source.length <= 1024
+    && !/[\0]/.test(value.folder + value.filename + value.source);
+}
+export function isPlan(value: unknown): value is PlanInput {
+  return object(value) && isBook(value.book) && validDate(value.start)
+    && pageNumber(value.daily) && pageNumber(value.total) && Array.isArray(value.weekdays)
+    && value.weekdays.length > 0 && value.weekdays.length <= 7
+    && new Set(value.weekdays).size === value.weekdays.length
+    && value.weekdays.every(n => Number.isInteger(n) && n >= 0 && n < 7);
+}
+function isDay(value: unknown): value is ReadingDay {
+  return object(value) && validDate(value.date) && isBook(value.book)
+    && Array.isArray(value.pages) && value.pages.length > 0 && value.pages.every(pageNumber)
+    && typeof value.elapsed === 'number' && Number.isSafeInteger(value.elapsed) && value.elapsed >= 0;
+}
+export function isReport(value: unknown): value is ReadingReport {
+  if (!object(value) || !validId(value.session) || !pageNumber(value.total)) return false;
+  const total = value.total;
+  return isDay(value) && value.elapsed <= 26 * 3600000 && value.pages.every(p => p <= total);
+}
+export function parseCalendar(value: unknown): CalendarMonth {
+  if (!object(value) || !Array.isArray(value.history) || !value.history.every(isDay)
+    || !Array.isArray(value.plans) || !value.plans.every(p => validId(p?.id) && isPlan(p))) {
+    throw new Error('Invalid calendar');
+  }
+  return { history: value.history, plans: value.plans };
+}
+export function parseBooks(value: unknown): ReadingBook[] {
+  if (!Array.isArray(value) || !value.every(isBook)) throw new Error('Invalid books');
+  return value;
+}
+export function bookKey(book: ReadingBook) {
+  return book.source || JSON.stringify([book.folder, book.filename]);
+}

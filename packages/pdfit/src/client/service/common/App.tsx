@@ -9,6 +9,9 @@ import { FAVORITES_PATH } from '../../../front/model/favorites.js';
 import { RECENT_BOOKS_PATH } from '../../../front/model/recentBooks.js';
 import { TAG_INDEX_PATH } from '../../../front/model/tagIndex.js';
 
+import { CALENDAR_PAGE } from '../../../common/protocol/calendar/index.js';
+
+const CalendarPage = lazy(() => import('../../../front/pages/calendar/index.js'));
 const TagPage = lazy(() => import('../../../front/pages/TagPage.js'));
 const TagIndexPage = lazy(() => import('../../../front/pages/TagIndexPage.js'));
 const BookmarkPage = lazy(() => import('../../../front/pages/BookmarkPage.js'));
@@ -43,6 +46,7 @@ export default function PdfitServiceAppRoutes() {
       <Route element={<Layout />}>
         <Route path="/" element={<HomePage />} />
         <Route path="/folder/:name" element={<FolderPage />} />
+        <Route path={CALENDAR_PAGE} element={<CalendarPage />} />
         <Route path="/bookmarks" element={<BookmarkPage />} />
         <Route path="/tag/:name" element={<TagPage />} />
         <Route path={UNTAGGED_PATH} element={<TagPage untagged />} />

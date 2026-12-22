@@ -41,6 +41,8 @@ import { createCoverOverrideStore, type CoverOverrideStore } from '../covers/cov
 import { createCoversRouter } from '../routes/covers.js';
 import fs from 'node:fs';
 import { createOcrService, PAGE_TEXT_TASK_TYPE, type OcrService } from '../ocr/ocrService.js';
+import { CALENDAR } from '../../common/protocol/calendar/index.js';
+import { createCalendarRouter } from '../calendar/router.js';
 import { createOcrRouter } from '../routes/ocr.js';
 import { PAGE_SPEECH_PATH } from '../../common/protocol/ocr/speech.js';
 import { createPageSpeechRouter, type PageSpeechOptions } from '../page-speech/router.js';
@@ -416,6 +418,7 @@ export function createPdfitCommonRouterAssembly(options: {
         notifyChange: (event) => watcher.bus.emit('change', event),
         hasFile: async (folder, filename) => (await options.metadataStore.listBooksByFolder(folder)).some((book) => book.filename === filename),
       }) }] : []),
+      ...(catalog && ocr ? [{ path: CALENDAR, router: createCalendarRouter(catalog, ocr) }] : []),
       ...(ocr ? [{ path: '/api/ocr', router: createOcrRouter(ocr, pageEdits) }] : []),
       ...(options.studyComic ? [{ path: STUDY_EDUCATION_PATH, router: createStudyEducationRouter(options.studyComic.education, options.studyComic.comicAiToken, options.studyComic.request, options.studyComic.resolveComicAiText) }] : []),
       ...(tasks && ocr && pageEdits && options.studyComic?.enableTagBatch && options.metadataStore.getBookOutline

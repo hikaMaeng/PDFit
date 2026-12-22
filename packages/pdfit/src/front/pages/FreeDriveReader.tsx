@@ -70,6 +70,7 @@ export default function FreeDriveReader() {
     {url && <>
       {clipsFailed && <Alert severity="error">{t('clipLoadFailed')}</Alert>}
       <PdfGpuViewer key={url} url={url} readOnly uiHidden={fullscreen} colorAdjustments={colorAdjustments}
+        readingBook={{ folder, filename: name, source: 'drive:' + fileId }}
         commentBook={commentBook} bookmarks={clipModel.getAll()} openClipsOnMount={search.get('clips') === '1'}
         onBookmarkCaptured={captureClip} onBookmarkUpdated={updateClip} onBookmarkDeleted={removeClip}
         onBookmarkRefresh={() => reloadClips()} onColorAdjustmentsChange={model.setColorAdjustments} documentActions={() => <>

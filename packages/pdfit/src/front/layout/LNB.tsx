@@ -47,6 +47,9 @@ import TagEditDialog from '../components/TagEditDialog.js';
 import TagFolderEditDialog from '../components/TagFolderEditDialog.js';
 import TagGlyph from '../components/TagGlyph.js';
 import TagNoticeSnackbar from '../components/TagNoticeSnackbar.js';
+import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
+import { RSC as CalendarRsc } from '../pages/calendar/resource.js';
+import { CALENDAR_PAGE } from '../../common/protocol/calendar/index.js';
 import LanguageIcon from '@mui/icons-material/Language';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
@@ -1129,6 +1132,14 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           </Box>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center' }}>
+            <Tooltip title={t(CalendarRsc.CALENDAR_TITLE_TEXT)} placement="bottom" arrow>
+              <IconButton size="small" aria-label={t(CalendarRsc.CALENDAR_TITLE_TEXT)}
+                onClick={() => { go(CALENDAR_PAGE); onMobileClose(); }}
+                sx={{ color: isActive(CALENDAR_PAGE) ? sidebarAccent : sidebarTextSecondary,
+                  '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}>
+                <CalendarMonthOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
             <Tooltip title={t('language')} placement="bottom" arrow>
               <IconButton data-testid="lnb-preferences" size="small" aria-label={t('language')} aria-haspopup="dialog" onClick={() => setPreferencesOpen(true)} sx={{ color: sidebarTextSecondary, '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}>
                 <LanguageIcon fontSize="small" />
