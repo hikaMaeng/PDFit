@@ -1,6 +1,8 @@
 // see docs/internals.md#reused-viewer-window-contract
 import { accountScopedName, accountScopedResourceUrl } from '../model/browserAccount.js';
 
+export const VIEWER_REOPENED = 'pdfit-viewer-reopened';
+
 export interface OpenViewerRequest {
   folder: string;
   filename: string;

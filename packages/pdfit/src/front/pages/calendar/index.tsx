@@ -4,6 +4,7 @@ import ChevronLeft from '@mui/icons-material/ChevronLeft';
 import ChevronRight from '@mui/icons-material/ChevronRight';
 import Add from '@mui/icons-material/Add';
 import { DayEntries } from './DayEntries.js';
+import { GoalCounts } from './GoalCounts.js';
 import { Details } from './Details.js';
 import { dayInfo } from '../../model/calendar/day.js';
 import { bookKey } from '../../../common/protocol/calendar/index.js';
@@ -77,10 +78,11 @@ export default function CalendarPage() {
               bgcolor: 'background.paper', outline: active ? '2px solid' : undefined, outlineOffset: -2, outlineColor: 'primary.main',
               '&:hover, &.Mui-focusVisible': { boxShadow: 'inset 0 0 0 2px currentColor' },
               '&::before': active ? { content: '""', position: 'absolute', inset: 0, bgcolor: 'primary.main', opacity: 0.08 } : {} }}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between">
+            <Stack component="span" direction="row" alignItems="center" flexWrap="wrap" gap={0.4}>
               <Box component="span" sx={{ display: 'grid', placeItems: 'center', width: 25, height: 25, borderRadius: '50%', fontSize: 13, fontWeight: 600,
                 ...(date === today && { bgcolor: 'primary.main', color: 'primary.contrastText' }) }}>{number}</Box>
               {day.percent !== undefined && day.plans.length > 1 && <Typography variant="caption" fontSize={10}>{day.percent}%</Typography>}
+              <GoalCounts day={day} compact />
             </Stack>
             <DayEntries day={day} />
           </ButtonBase>;

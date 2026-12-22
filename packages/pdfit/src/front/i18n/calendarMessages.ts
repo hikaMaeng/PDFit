@@ -1,4 +1,5 @@
 export const calendarMessages = {
+  'calendar.unknownOpening.text': ['Time unknown', '시각 미기록', '时间未记录', 'Hora sin registrar', 'समय दर्ज नहीं', 'الوقت غير مسجل', 'Heure inconnue', 'Hora não registrada', 'Время неизвестно', 'Masa tidak direkodkan', 'সময় অজানা', '時刻未記録'],
   'calendar.minutes.text': ['{n} min', '{n}분', '{n}分钟', '{n} min', '{n} मिनट', '{n} د', '{n} min', '{n} min', '{n} мин', '{n} min', '{n} মিনিট', '{n}分'],
   'calendar.clips.text': ['Clips {n}', '클립 {n}개', '剪辑 {n}', 'Recortes {n}', 'क्लिप {n}', 'مقاطع {n}', 'Extraits {n}', 'Recortes {n}', 'Фрагменты {n}', 'Klip {n}', 'ক্লিপ {n}', 'クリップ {n}件'],
   'calendar.complete.label': ['Goal met', '달성', '已达成', 'Meta cumplida', 'लक्ष्य पूरा', 'تحقق الهدف', 'Objectif atteint', 'Meta atingida', 'Цель достигнута', 'Sasaran tercapai', 'লক্ষ্য পূরণ', '達成'],

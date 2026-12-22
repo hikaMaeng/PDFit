@@ -39,14 +39,12 @@ export function mergeHistory(rows: ReadingSession[]): ReadingDay[] {
       groups.set(key, group);
     }
     group.day.elapsed += row.elapsed;
-    const legacy = !row.opened && group.day.visits.find(visit => !visit.opened);
-    if (legacy) legacy.elapsed += row.elapsed;
-    else group.day.visits.push({ opened: row.opened ?? null, elapsed: row.elapsed });
+    group.day.visits.push({ opened: row.opened ?? null, elapsed: row.elapsed });
     for (const page of row.pages) group.pages.add(page);
   }
   return Array.from(groups.values(), ({ day, pages }) => {
     day.pages = [...pages].sort((a, b) => a - b);
-    day.visits.sort((a, b) => (a.opened ?? '').localeCompare(b.opened ?? ''));
+    day.visits.sort((a, b) => Number(!a.opened) - Number(!b.opened) || (a.opened ?? '').localeCompare(b.opened ?? ''));
     return day;
   });
 }

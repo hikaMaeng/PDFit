@@ -56,7 +56,9 @@ function isSession(value: unknown): value is ReadingSession {
 export function isReport(value: unknown): value is ReadingReport {
   if (!object(value) || !validId(value.session) || !pageNumber(value.total)) return false;
   const total = value.total;
-  return isSession(value) && (value.opened === undefined || validOpening(value.opened)) && value.elapsed <= 26 * 3600000 && value.pages.every(p => p <= total);
+  return isSession(value) && (value.opened === undefined || validOpening(value.opened)
+    || (typeof value.opened === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}$/.test(value.opened)))
+    && value.elapsed <= 26 * 3600000 && value.pages.every(p => p <= total);
 }
 function isDay(value: unknown): value is ReadingDay {
   return object(value) && typeof value.clips === 'number' && Number.isSafeInteger(value.clips) && value.clips >= 0

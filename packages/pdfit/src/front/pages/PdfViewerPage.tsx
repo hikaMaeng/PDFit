@@ -16,7 +16,7 @@ import type { UpdateBookmarkRequest } from '../../common/protocol/bookmarks/inde
 import { getViewerNavigationModel } from '../model/viewerNavigationModel.js';
 import { notifyBookmarkChange, publishBookmarkChange, subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
 import { createBookmarkOptimistically, deleteBookmarkOptimistically, updateBookmarkOptimistically } from '../model/optimisticBookmarks.js';
-import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow, viewerDocumentKey } from '../viewer/openViewer.js';
+import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow, VIEWER_REOPENED, viewerDocumentKey } from '../viewer/openViewer.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { ViewerPanel } from '../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../components/viewer-popup/ViewerPanelSlot.js';
@@ -168,6 +168,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       if (!sample) recordDocumentOpened({ folder: folderName, filename: fileName, driveFileId: command.driveFileId ?? driveFileId });
       navigationModel.requestPage(command.page);
       window.focus();
+      window.dispatchEvent(new Event(VIEWER_REOPENED));
       if (event.source) (event.source as WindowProxy).postMessage({ type: 'pdfit-viewer-command-ack', requestId: command.requestId }, event.origin);
     };
     window.addEventListener('message', onCommand);

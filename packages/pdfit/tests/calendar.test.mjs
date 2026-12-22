@@ -24,34 +24,108 @@ test('sum visits, deduplicate pages, count only assigned pages of the same book 
   const history = mergeHistory([visit, { ...visit, elapsed: 200, pages: [5, 7, 10] },
     { ...visit, book: { ...book, folder: 'elsewhere' }, pages: [6] },
     { ...visit, date: '2026-12-29', pages: [8] }]);
-  assert.deepEqual(history[0], { ...visit, elapsed: 300, pages: [2, 5, 7, 9, 10], clips: 0, visits: [{ opened: null, elapsed: 300 }] });
+  assert.deepEqual(history[0], { ...visit, elapsed: 300, pages: [2, 5, 7, 9, 10], clips: 0, visits: [{ opened: null, elapsed: 100 }, { opened: null, elapsed: 200 }] });
   assert.deepEqual(assignment(plan, visit.date, history), { first: 5, last: 8, target: 4, done: 2, percent: 50 });
 });
 
 test('focus, pause, background narration, visible spread and jump without intervening pages', () => {
   const reports = [];
-  const clock = new ReadingClock(book, session, r => reports.push(r));
+  const clock = new ReadingClock(book, () => crypto.randomUUID(), r => reports.push(r));
   clock.sample(noon, 20, [1, 2], true);
   clock.sample(noon + 5000, 20, [1, 2], false);
   clock.sample(noon + 10000, 20, [3, 4], false, 8);
   clock.sample(noon + 17000, 20, [11], false);
   clock.sample(noon + 30000, 20, [13], true, 13);
   clock.sample(noon + 34000, 20, [], false);
-  assert.deepEqual(reports.map(r => r.elapsed), [5000, 12000, 16000]);
-  assert.deepEqual(reports[2].pages, [1, 2, 8, 13]);
+  assert.deepEqual(reports.map(r => r.elapsed), [5000, 7000, 4000]);
+  assert.equal(new Set(reports.map(r => r.session)).size, 3);
+  const [day] = mergeHistory(reports);
+  assert.equal(day.elapsed, 16000);
+  assert.deepEqual(day.pages, [1, 2, 8, 13]);
   assert.ok(reports.every(isReport));
-  assert.deepEqual(reports.map(r => r.opened), ['12:00', '12:00', '12:00']);
+  assert.deepEqual(reports.map(r => r.opened), ['12:00:00.000', '12:00:10.000', '12:00:30.000']);
   assert.ok(!isReport({ ...reports[0], opened: '24:15' }));
+});
+
+test('resume in one viewer starts a separate visit while repeated reports remain cumulative', () => {
+  const reports = [];
+  const clock = new ReadingClock(book, () => crypto.randomUUID(), r => reports.push(r));
+  clock.sample(noon, 20, [1], true);
+  clock.sample(noon + 15000, 20, [2], true);
+  clock.flush();
+  clock.sample(noon + 60000, 20, [], false);
+  clock.sample(noon + 180000, 20, [2], true);
+  clock.sample(noon + 240000, 20, [3], true);
+  clock.sample(noon + 300000, 20, [], false);
+  assert.equal(reports[0].session, reports[1].session);
+  assert.notEqual(reports[1].session, reports[2].session);
+  assert.deepEqual(reports.map(r => r.elapsed), [15000, 60000, 120000]);
+  const [day] = mergeHistory(reports.slice(1).reverse());
+  assert.deepEqual(day.visits, [{ opened: '12:00:00.000', elapsed: 60000 }, { opened: '12:03:00.000', elapsed: 120000 }]);
+  assert.deepEqual(day.pages, [1, 2, 3]);
+  assert.equal(day.elapsed, 180000);
+});
+
+test('a preview handoff and uninterrupted narration through blur do not split a visit', () => {
+  const reports = [];
+  const clock = new ReadingClock(book, () => crypto.randomUUID(), r => reports.push(r));
+  clock.sample(noon, 12, [1], true);
+  clock.sample(noon + 1000, 0, [], true);
+  clock.sample(noon + 1100, 12, [1], true);
+  clock.sample(noon + 2000, 12, [], false, 2);
+  clock.sample(noon + 10000, 12, [3], true, 2);
+  clock.sample(noon + 20000, 12, [], false);
+  assert.equal(new Set(reports.map(r => r.session)).size, 1);
+  assert.equal(reports.at(-1).elapsed, 19900);
+  assert.deepEqual(reports.at(-1).pages, [1, 2, 3]);
+  assert.ok(isReport({ ...reports[0], opened: '10:30' }));
+  assert.ok(!isReport({ ...reports[0], opened: '10:30:60.000' }));
+});
+
+test('a reused window reports each open command, without double counting the accompanying focus', () => {
+  const reports = [];
+  const clock = new ReadingClock(book, () => crypto.randomUUID(), r => reports.push(r));
+  clock.sample(noon, 10, [1], true);
+  clock.sample(noon + 60000, 10, [2], true, undefined, true);
+  clock.sample(noon + 75000, 10, [2], false);
+  clock.sample(noon + 80000, 10, [2], true);
+  clock.sample(noon + 80030, 10, [2], false);
+  clock.sample(noon + 80050, 10, [2], true, undefined, true);
+  clock.sample(noon + 80100, 10, [2], false);
+  clock.sample(noon + 80130, 10, [2], true);
+  clock.sample(noon + 85000, 10, [], false);
+  clock.sample(noon + 95000, 10, [2], false, undefined, true);
+  clock.flush();
+  clock.sample(noon + 96000, 10, [2], true);
+  clock.sample(noon + 98000, 10, [], false);
+  const visits = [...new Map(reports.map(r => [r.session, r])).values()];
+  assert.deepEqual(visits.map(r => r.elapsed), [60000, 15000, 4950, 2000]);
+  assert.deepEqual(visits.map(r => r.opened), ['12:00:00.000','12:01:00.000','12:01:20.000','12:01:35.000']);
+});
+
+test('transient focus when a window closes does not create another visit', () => {
+  const reports = [];
+  const clock = new ReadingClock(book, () => crypto.randomUUID(), r => reports.push(r));
+  clock.sample(noon, 10, [1], true);
+  clock.sample(noon + 5000, 10, [1], false);
+  clock.sample(noon + 10000, 10, [1], true);
+  clock.sample(noon + 10100, 10, [], false);
+  clock.flush();
+  assert.equal(reports.length, 1);
+  clock.sample(noon + 20000, 10, [2], true);
+  clock.sample(noon + 23000, 10, [], false);
+  assert.deepEqual(reports.map(r => r.elapsed), [5000, 3000]);
+  assert.ok(reports.every(isReport));
 });
 
 test('split a live page at local midnight', () => {
   const reports = [];
-  const clock = new ReadingClock(book, session, r => reports.push(r));
+  const clock = new ReadingClock(book, () => crypto.randomUUID(), r => reports.push(r));
   const midnight = new Date(2027, 0, 1).getTime();
   clock.sample(midnight - 5000, 5, [2], true);
   clock.sample(midnight + 3000, 5, [3], true);
   clock.flush();
-  assert.deepEqual(reports.map(r => r.opened), ['23:59', '00:00']);
+  assert.deepEqual(reports.map(r => r.opened), ['23:59:55.000', '00:00:00.000']);
   assert.deepEqual(reports.map(r => [r.date, r.elapsed, r.pages]), [
     ['2026-12-31', 5000, [2]], ['2027-01-01', 3000, [2, 3]],
   ]);
@@ -60,7 +134,7 @@ test('split a live page at local midnight', () => {
 test('group multiple openings, keep undated duration, and sort page numbers into contiguous runs', () => {
   const row = { date: '2026-12-22', book, pages: [58, 57, 119, 121, 120, 1], elapsed: 60000 };
   const history = mergeHistory([{ ...row, opened: '16:20' }, row, { ...row, opened: '09:00', pages: [1, 4, 5, 56] }]);
-  assert.deepEqual(history[0].visits.map(v => v.opened), [null, '09:00', '16:20']);
+  assert.deepEqual(history[0].visits.map(v => v.opened), ['09:00', '16:20', null]);
   assert.equal(history[0].elapsed, 180000);
   assert.equal(pageRanges(history[0].pages), '1, 4–5, 56–58, 119–121');
   assert.equal(pageRanges([4,4,2,1,3,7]), '1–4, 7');

@@ -1,13 +1,14 @@
 import type { PdfGpuViewerController } from '@pdfgpu/core';
 import { CALENDAR, calendarRoutes, type ReadingBook } from '../../../common/protocol/calendar/index.js';
 import { createBrowserUuid } from '../../browserUuid.js';
+import { VIEWER_REOPENED } from '../../viewer/openViewer.js';
 import { spreadRowPages } from '../../viewer/spreadPairing.js';
 import { pageSpeechModel } from '../pageSpeech.js';
 import type { ViewerOpeningModel } from '../viewerOpening.js';
 import { ReadingClock } from './clock.js';
 
 export function createReadingClock(book: ReadingBook) {
-  return new ReadingClock(book, createBrowserUuid(), report => {
+  return new ReadingClock(book, createBrowserUuid, report => {
     const body = JSON.stringify(report);
     void fetch(CALENDAR + calendarRoutes.report.path, {
       method: calendarRoutes.report.method, headers: { 'Content-Type': 'application/json' },
@@ -21,7 +22,7 @@ export function trackReading(clock: ReadingClock, controller: PdfGpuViewerContro
   const book = clock.book;
   let away = false;
   let blurred = !document.hasFocus();
-  const update = () => {
+  const sample = (reopened: boolean) => {
     const state = controller?.getState();
     let total = state?.pageCount ?? 0;
     let pages: number[] = [];
@@ -34,14 +35,16 @@ export function trackReading(clock: ReadingClock, controller: PdfGpuViewerContro
       pages = state.visiblePages.map(index => index + 1);
     }
     const spoken = !away && !book.source ? pageSpeechModel.playingPage(book.folder, book.filename) : undefined;
-    clock.sample(Date.now(), total, away ? [] : pages, !away && !blurred && !document.hidden && document.hasFocus(), spoken);
+    clock.sample(Date.now(), total, away ? [] : pages, !away && !blurred && !document.hidden && document.hasFocus(), spoken, reopened);
   };
+  const update = () => sample(false);
+  const reopen = () => { blurred = !document.hasFocus(); sample(true); clock.flush(); };
   const flush = () => { update(); clock.flush(); };
   const focus = () => { blurred = false; update(); };
   const blur = () => { blurred = true; flush(); };
   const hide = () => { away = true; flush(); };
   const show = () => { away = false; blurred = !document.hasFocus(); update(); };
-  const events = { focus, blur, pagehide: hide, pageshow: show };
+  const events = { focus, blur, pagehide: hide, pageshow: show, [VIEWER_REOPENED]: reopen };
   for (const [name, handler] of Object.entries(events)) window.addEventListener(name, handler);
   document.addEventListener('visibilitychange', flush);
   const subscriptions = [controller?.subscribe(update), controller?.subscribeViewport(update),
@@ -53,6 +56,8 @@ export function trackReading(clock: ReadingClock, controller: PdfGpuViewerContro
     for (const dispose of subscriptions) dispose?.();
     for (const [name, handler] of Object.entries(events)) window.removeEventListener(name, handler);
     document.removeEventListener('visibilitychange', flush);
-    hide();
+    // A controller handoff is not a blur. Stop the timer without splitting the visit.
+    clock.sample(Date.now(), 0, [], true);
+    clock.flush();
   };
 }

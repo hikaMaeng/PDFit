@@ -25,7 +25,7 @@ export class CalendarStore {
   async month(first: string, zone: string): Promise<CalendarMonth> {
     const [sessions, plans] = await Promise.all([
       this.pool.query<ReadingSession>(`SELECT day::text AS date, ${book}, elapsed, pages, to_char(opened,'HH24:MI') AS opened FROM reading_sessions
-        WHERE day >= $1::date AND day < $1::date + interval '1 month' ORDER BY day,filename`, [first]),
+        WHERE day >= $1::date AND day < $1::date + interval '1 month' ORDER BY day,filename,opened,session_id`, [first]),
       this.pool.query<ReadingPlan>(`SELECT id, ${book}, start_day::text AS start, weekdays, daily, total
         FROM reading_plans WHERE end_day >= $1::date AND start_day < $1::date + interval '1 month'
         ORDER BY start_day,filename,id`, [first]),
@@ -79,6 +79,7 @@ export class CalendarStore {
     await this.pool.query(`INSERT INTO reading_sessions AS s(day,session_id,folder,filename,source,total,elapsed,pages,opened)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
       ON CONFLICT(day,session_id) DO UPDATE SET elapsed=greatest(s.elapsed,excluded.elapsed),
+        opened=coalesce(s.opened,excluded.opened),
         pages=ARRAY(SELECT DISTINCT p FROM unnest(s.pages || excluded.pages) p)`,
     [date, session, book.folder, book.filename, book.source, total, elapsed, pages, opened]);
   }

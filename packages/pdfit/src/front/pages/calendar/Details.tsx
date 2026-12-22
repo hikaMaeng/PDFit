@@ -1,8 +1,8 @@
-import { Box, Button, Divider, IconButton, LinearProgress, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Divider, IconButton, LinearProgress, Stack, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import AccessTime from '@mui/icons-material/AccessTime';
-import CheckCircle from '@mui/icons-material/CheckCircle';
-import RemoveCircle from '@mui/icons-material/RemoveCircle';
+import ExpandMore from '@mui/icons-material/ExpandMore';
+import { GoalCounts, Status } from './GoalCounts.js';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import { bookKey, type ReadingBook, type ReadingDay } from '../../../common/protocol/calendar/index.js';
 import { FREE_DRIVE_PATH, freeDriveBookPath, driveIdPattern } from '../../../common/protocol/free-drive/index.js';
@@ -29,25 +29,35 @@ function Cover({ book }: { book: ReadingBook }) {
   </Box>;
 }
 
-function Status({ complete, count }: { complete: boolean; count?: number }) {
+function VisitTimes({ read }: { read?: ReadingDay }) {
   const { t } = usePdfitI18n();
-  const label = t(complete ? RSC.CALENDAR_COMPLETE_LABEL : RSC.CALENDAR_INCOMPLETE_LABEL);
-  const Icon = complete ? CheckCircle : RemoveCircle;
-  return <Tooltip title={label}>
-    <Box component="span" sx={{ display: 'inline-flex', gap: 0.45, alignItems: 'center', fontSize: 13,
-      fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
-      <Icon titleAccess={label} sx={{ color: complete ? 'success.light' : 'error.light', fontSize: 18 }} />
-      {count}
-    </Box>
-  </Tooltip>;
+  const visits = read?.visits.map(({ opened, elapsed }) => {
+    const minutes = t(RSC.CALENDAR_MINUTES_TEXT, { n: readingMinutes(elapsed) });
+    return (opened ?? t(RSC.CALENDAR_UNKNOWN_OPENING_TEXT)) + '(' + minutes + ')';
+  }) ?? [];
+  const text = visits.join(' · ') || '—';
+  const line = <Typography variant="caption" noWrap title={text}
+    sx={{ fontVariantNumeric: 'tabular-nums', 'details[open] &': { display: 'none' } }}>{text}</Typography>;
+  return <Stack direction="row" alignItems="baseline" gap={0.6} color="text.secondary">
+    <AccessTime sx={{ fontSize: 14, alignSelf: 'flex-start', mt: '3px' }} />
+    {visits.length < 2 ? line : <Box component="details" sx={{ minWidth: 0,
+      '& summary': { cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 0.4 },
+      '& summary::-webkit-details-marker': { display: 'none' },
+      '&[open] summary svg': { transform: 'rotate(180deg)' },
+      '&[open] summary span': { whiteSpace: 'pre-line' },
+    }}>
+      <summary>
+        {line}
+        <Typography variant="caption" sx={{ display: 'none', 'details[open] &': { display: 'block' },
+          fontVariantNumeric: 'tabular-nums' }}>{visits.join('\n')}</Typography>
+        <ExpandMore sx={{ fontSize: 15, alignSelf: 'flex-start', mt: '2px' }} />
+      </summary>
+    </Box>}
+  </Stack>;
 }
 
 function BookRow({ book, read, goal }: { book: ReadingBook; read?: ReadingDay; goal?: Goal }) {
   const { t } = usePdfitI18n();
-  const visits = read?.visits.map(({ opened, elapsed }) => {
-    const minutes = t(RSC.CALENDAR_MINUTES_TEXT, { n: readingMinutes(elapsed) });
-    return opened ? opened + '(' + minutes + ')' : minutes;
-  }).join('  ·  ') || '—';
   const pages = read ? t(RSC.CALENDAR_PAGES_TEXT, { n: pageRanges(read.pages) }) : '—';
   const range = goal && t(RSC.CALENDAR_PAGES_TEXT, { n: goal.first === goal.last ? goal.first : goal.first + '–' + goal.last });
   return <Box sx={{ display: 'grid', gridTemplateColumns: 'clamp(54px, 22%, 72px) minmax(0, 1fr)', gap: 1.5,
@@ -60,10 +70,7 @@ function BookRow({ book, read, goal }: { book: ReadingBook; read?: ReadingDay; g
           <EditOutlined sx={{ fontSize: 15 }} />
         </IconButton>}
       </Stack>
-      <Stack direction="row" alignItems="center" gap={0.6} color="text.secondary">
-        <AccessTime sx={{ fontSize: 14 }} />
-        <Typography variant="caption" noWrap title={visits} sx={{ fontVariantNumeric: 'tabular-nums' }}>{visits}</Typography>
-      </Stack>
+      <VisitTimes read={read} />
       <Typography variant="caption" title={pages} sx={{ overflowWrap: 'anywhere', lineHeight: 1.5 }}>{pages}</Typography>
       {goal && <Stack direction="row" alignItems="center" gap={0.8} flexWrap="wrap" title={t(RSC.CALENDAR_PROGRESS_TEXT) + ' · ' + range}>
         <Typography variant="caption" color="text.secondary">{range}</Typography>
@@ -83,10 +90,7 @@ export function Details({ day }: { day: CalendarDay }) {
       <Typography variant="h6" fontWeight={700} sx={{ fontSize: 18 }}>
         {new Date(day.date).toLocaleDateString(language, { month: 'long', day: 'numeric', weekday: 'short', timeZone: 'UTC' })}
       </Typography>
-      <Stack direction="row" gap={1.25}>
-        <Status complete count={day.completed} />
-        <Status complete={false} count={day.incomplete} />
-      </Stack>
+      <GoalCounts day={day} />
     </Stack>
     <Divider />
     {day.plans.map(goal => <BookRow key={goal.plan.id} book={goal.plan.book} read={goal.read} goal={goal} />)}

@@ -4,6 +4,7 @@ export enum RSC {
   CALENDAR_TODAY_BUTTON = 'calendar.today.button',
   CALENDAR_PREVIOUS_BUTTON = 'calendar.previous.button',
   CALENDAR_NEXT_BUTTON = 'calendar.next.button',
+  CALENDAR_UNKNOWN_OPENING_TEXT = 'calendar.unknownOpening.text',
   CALENDAR_MINUTES_TEXT = 'calendar.minutes.text',
   CALENDAR_CLIPS_TEXT = 'calendar.clips.text',
   CALENDAR_COMPLETE_LABEL = 'calendar.complete.label',
