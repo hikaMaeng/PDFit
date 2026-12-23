@@ -5,6 +5,20 @@
 @AGENTS.md
 @AGENTS.local.md
 
+## 개발은 이 PC, 배포는 Helios
+
+이 프로젝트에서 가장 먼저 알아야 할 점이다.
+
+| | 개발 PC (이 PC) | Helios (운영) |
+| --- | --- | --- |
+| 하는 일 | 소스 수정, 빌드, 시험, Git 커밋·푸시 | 운영 서비스 실행, 운영 데이터·비밀 보관, 백업 |
+| 실행 형태 | `F:\dev\pdfit` 체크아웃 | Windows 네이티브 설치(Docker 아님) |
+
+- 이 PC에서 빌드나 `npm run deploy`를 해도 운영에는 반영되지 않는다. 운영 반영은 이 PC에서 `pdfit-helios-deploy` 스킬의 배포 스크립트를 실행하는 것이다.
+- 로컬 Docker, `localhost`의 결과를 운영 검증으로 보고하지 않는다. 배포 뒤에는 공개 주소에서 확인한다.
+- 운영 상태와 로그, 데이터 문제는 Helios에서 확인한다. 이 PC의 `data/`나 로컬 DB는 운영 데이터가 아니다.
+- 접속 주소와 설치 경로는 `AGENTS.local.md`에 있다.
+
 ## Codex 표현을 Claude Code에서 읽는 법
 
 | 원본의 표현 | Claude Code에서 할 일 |
