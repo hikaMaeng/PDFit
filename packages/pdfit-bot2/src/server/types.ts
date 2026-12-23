@@ -39,7 +39,7 @@ export type RunState = {
   context: Bot2Context;
   messages: Bot2ModelMessage[];
   calls: Bot2ModelToolCall[];
-  pending?: { command: Bot2Command; toolCallId: string; issuedAt: number };
+  pending?: { command: Bot2Command; toolCallId: string; issuedAt: number; delivered?: boolean };
   modelRounds: number;
   historyCount: number;
   pendingImages: { mimeType: string; imageBase64: string; page: number | undefined }[];

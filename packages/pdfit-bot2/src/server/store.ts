@@ -134,7 +134,7 @@ export class Bot2Store {
       const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
       if (!rows[0]) throw new Bot2Conflict('Turn not found.', 404);
       const run = runFrom(rows[0]);
-      if (run.phase !== 'waiting' || !run.state.pending) throw new Bot2Conflict('The command is no longer waiting for a receipt.');
+      if (run.phase !== 'waiting' || !run.state.pending || run.state.pending.delivered === false) throw new Bot2Conflict('The command is no longer waiting for a receipt.');
       if (run.expiresAt.getTime() <= Date.now()) throw new Bot2Conflict('The command expired.');
       update(run);
       run.phase = 'processing';
@@ -144,6 +144,22 @@ export class Bot2Store {
         [id, run.phase, run.lease, JSON.stringify(run.state), run.expiresAt]);
       await client.query(`UPDATE pdfit_bot2_sessions SET updated_at=now() WHERE id=$1`, [run.sessionId]);
       return run;
+    });
+  }
+
+  async claimCommand(id: string, tabId: string): Promise<{ run: Run; command?: NonNullable<RunState['pending']>['command'] }> {
+    return this.transaction(async client => {
+      const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
+      if (!rows[0]) throw new Bot2Conflict('Turn not found.', 404);
+      const run = runFrom(rows[0]);
+      if (run.state.context.tabId !== tabId) throw new Bot2Conflict('This turn belongs to another tab.');
+      const pending = run.state.pending;
+      if (run.phase !== 'waiting' || !pending || pending.delivered !== false) return { run };
+      if (run.expiresAt.getTime() <= Date.now()) throw new Bot2Conflict('The command expired.');
+      // A claimed command is never delivered a second time, even if the client loses its response.
+      pending.delivered = true;
+      await client.query('UPDATE pdfit_bot2_turns SET state=$2 WHERE id=$1', [id, JSON.stringify(run.state)]);
+      return { run, command: pending.command };
     });
   }
 

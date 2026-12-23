@@ -29,6 +29,15 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
 
 const post = (body: object, signal?: AbortSignal): RequestInit => ({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal });
 
+function waitForProgress(signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    const timeout = window.setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 1000);
+    function abort() { window.clearTimeout(timeout); reject(signal.reason); }
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
 function sessionSummary(value: unknown): value is Bot2SessionSummary {
   return isRecord(value) && isBot2Id(value.id) && typeof value.title === 'string' && typeof value.updatedAt === 'string';
 }
@@ -172,7 +181,14 @@ export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2
         run.sessionId = step.session.id;
         setSession(step.session);
         const command = step.command;
-        if (!command) break;
+        if (!command) {
+          const turn = step.session.turns.find(item => item.id === id);
+          if (!turn || turn.status !== 'running') break;
+          setWorking(turn.steps.find(item => item.status === 'running')?.label ?? 'Working');
+          await waitForProgress(controller.signal);
+          step = parseStep(await request(`/turns/${id}/next`, post({ tabId: run.context.tabId }, controller.signal)));
+          continue;
+        }
         if (executed.has(command.id)) throw new Error('This action was already executed. Check the saved result before retrying.');
         executed.add(command.id);
         setWorking(command.label);

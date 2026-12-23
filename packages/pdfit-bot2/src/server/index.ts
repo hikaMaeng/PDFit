@@ -173,16 +173,14 @@ export function createBot2Router(options: Bot2RouterOptions) {
     if (phase === 'finished') outstanding.delete(run.state.turn.id);
   }
 
-  async function processRun(run: Run, res: Response): Promise<Bot2Step> {
+  async function processRun(run: Run): Promise<Bot2Step> {
     const { state } = run;
     const controller = new AbortController();
     const { signal } = controller;
     const id = state.turn.id;
-    active.set(id, { controller, expiresAt: Date.now() + RUN_TTL_MS });
+    const worker = { controller, expiresAt: Date.now() + RUN_TTL_MS };
+    active.set(id, worker);
     outstanding.delete(id);
-    const onClose = () => { if (!res.writableEnded) controller.abort(); };
-    res.once('close', onClose);
-    if (res.destroyed) controller.abort();
     try {
       const configuredExternal = await externalTools(options, state.turn.question);
       const external = configuredExternal?.tools ?? [];
@@ -263,7 +261,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
           const { command } = invocation;
           state.turn.steps.push({ id: command.id, action: command.action, label: command.label, status: 'running' });
           recordAttempt(state, command.id, command.action, command.args);
-          state.pending = { command, toolCallId: call.id, issuedAt: Date.now() };
+          state.pending = { command, toolCallId: call.id, issuedAt: Date.now(), delivered: false };
           await saveOrStop(run, 'waiting');
           return responseStep(run, command);
         }
@@ -294,9 +292,12 @@ export function createBot2Router(options: Bot2RouterOptions) {
       if (!current) throw error;
       return responseStep(current);
     } finally {
-      res.off('close', onClose);
-      active.delete(id);
+      if (active.get(id) === worker) active.delete(id);
     }
+  }
+
+  function launch(run: Run) {
+    void processRun(run).catch(error => console.error('[bot2] Background turn failed:', error instanceof Error ? error.name : 'unknown'));
   }
 
   router.get('/sessions', route(async (_req, res) => {
@@ -323,16 +324,23 @@ export function createBot2Router(options: Bot2RouterOptions) {
     }
     const session = input.sessionId ? await store.session(input.sessionId) : null;
     const run = await store.start(input, newState(input, session));
-    const step = await processRun(run, res);
-    if (!res.destroyed) res.json(step);
+    launch(run);
+    res.status(202).json(await responseStep(run));
+  }));
+  router.post('/turns/:id/next', route(async (req, res) => {
+    const tabId = req.body?.tabId;
+    if (!isBot2Id(req.params.id) || !isBot2Id(tabId)) { res.sendStatus(400); return; }
+    await store.expire();
+    const { run, command } = await store.claimCommand(req.params.id, tabId);
+    res.json(await responseStep(run, command));
   }));
   router.post('/turns/:id/receipt', route(async (req, res) => {
     const input = parseBot2ReceiptRequest(req.body);
     if (!isBot2Id(req.params.id) || !input) { res.sendStatus(400); return; }
     await store.expire();
     const run = await store.acceptReceipt(req.params.id, current => acceptReceipt(current, input));
-    const step = await processRun(run, res);
-    if (!res.destroyed) res.json(step);
+    launch(run);
+    res.status(202).json(await responseStep(run));
   }));
   router.post('/turns/:id/cancel', route(async (req, res) => {
     const context = parseBot2Context(req.body?.context);
