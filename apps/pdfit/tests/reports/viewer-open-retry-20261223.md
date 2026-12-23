@@ -12,4 +12,6 @@ WebGPU 원본 요청에 기존 `openPdfWithRetry`를 적용했다. 서버의 `Re
 
 격리 worktree에서 `npm run build:front --workspace=@pdfit/pdfit`와 `npm run verify:repo`가 통과했다. `open-pdf-reader.test.mjs`와 `viewer-opening.test.mjs`는 10건 모두 통과했다. 타이머를 모의해 15초 대기가 두 차례 이어지는 경우, 계속 실패하는 경우, 탭을 닫는 경우와 404·409 응답을 확인했다. 기존 단일 다운로드와 미리보기 시험도 통과했다.
 
+`npm run test:pdfgpu` 14건과 `library-volume-guard.test.mjs` 5건도 통과했다.
+
 배포 후 Chrome 확인 결과는 실행 뒤 기록한다.
