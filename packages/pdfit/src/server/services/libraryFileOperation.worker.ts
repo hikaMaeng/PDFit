@@ -41,6 +41,27 @@ async function moveExclusive(source: string, destination: string): Promise<boole
     await exec('mv', ['--no-clobber', '--no-target-directory', '--', source, destination]);
     return !(await stat(source));
   }
+  if (process.platform === 'win32') {
+    // SMB servers can reject hard links. File.Move uses Windows' exclusive
+    // rename semantics, while Node's rename replaces an occupied destination.
+    const script = `
+      try { [IO.File]::Move($env:PDFIT_MOVE_SOURCE, $env:PDFIT_MOVE_DESTINATION) }
+      catch [IO.IOException] {
+        $code = $_.Exception.GetBaseException().HResult -band 0xffff
+        if ($code -eq 80 -or $code -eq 183) { exit 17 }
+        throw
+      }
+    `;
+    try {
+      await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+        env: { ...process.env, PDFIT_MOVE_SOURCE: source, PDFIT_MOVE_DESTINATION: destination }, windowsHide: true,
+      });
+      return true;
+    } catch (error) {
+      if ((error as { code?: number }).code === 17) return false;
+      throw error;
+    }
+  }
   try { await fs.link(source, destination); }
   catch (error) { if (codeOf(error) === 'EEXIST') return false; throw error; }
   await fs.unlink(source);

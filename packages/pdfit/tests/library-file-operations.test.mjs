@@ -19,6 +19,28 @@ import { TaskScheduler } from '../dist/server/tasks/taskScheduler.js';
 
 const database = process.env.PDFIT_TEST_DATABASE_URL;
 
+test('exclusive file publication works without replacing an occupied destination', async context => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfit-exclusive-move-'));
+  context.after(async () => {
+    assert.ok(path.basename(root).startsWith('pdfit-exclusive-move-'));
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const source = path.join(root, '원본.pdf');
+  const destination = path.join(root, '대상.pdf');
+  const staging = path.join(root, '.pdfit-staged');
+  await fs.writeFile(source, 'first PDF');
+  const stat = await fs.stat(source);
+  const operation = { source, destination, staging, size: stat.size, modifiedAt: stat.mtime.toISOString(), libraryRoot: root };
+  assert.deepEqual(await operationScript.run(operation), { status: 'applied' });
+  assert.equal(await fs.readFile(destination, 'utf8'), 'first PDF');
+  await assert.rejects(fs.stat(source), { code: 'ENOENT' });
+  await fs.writeFile(source, 'another PDF');
+  const next = await fs.stat(source);
+  assert.deepEqual(await operationScript.run({ ...operation, size: next.size, modifiedAt: next.mtime.toISOString() }), { status: 'restore' });
+  assert.equal(await fs.readFile(destination, 'utf8'), 'first PDF');
+  assert.equal(await fs.readFile(source, 'utf8'), 'another PDF');
+});
+
 test('Free commits PDF mutations before disk I/O and reconciles them across scans and retries', { skip: !database, timeout: 20000 }, async (context) => {
   const schema = `file_operations_${randomUUID().replaceAll('-', '')}`;
   const admin = new pg.Pool({ connectionString: database });
