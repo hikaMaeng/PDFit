@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { createMaintenance, launchMaintenance } from './runtime/maintenance.js';
 
 const command = process.argv[2];
@@ -17,6 +18,11 @@ if (!command) {
     } else if (command === 'book-root-migrate') {
       await service.migrateLibrary();
       console.log('[pdfit] Configured book root is ready.');
+    } else if (command === 'book-root-relocate') {
+      const expected = process.argv[3];
+      if (!expected) throw new Error('The previous configured book root is required.');
+      await service.migrateLibrary(expected);
+      console.log('[pdfit] Configured book root relocation verified.');
     } else {
       throw new Error('Unknown maintenance command.');
     }

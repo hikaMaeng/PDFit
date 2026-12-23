@@ -19,6 +19,7 @@ export async function ensureBookRootLayout(
   secret: string,
   accountPool: (name: string) => Pool,
   prepareVolumeStorage: (accountId: string) => Promise<{ assetsRoot: string; cacheRoot: string }>,
+  relocateFrom?: string,
 ): Promise<void> {
   const client = await control.connect();
   try {
@@ -27,15 +28,16 @@ export async function ensureBookRootLayout(
       singleton boolean PRIMARY KEY CHECK (singleton), root text NOT NULL
     )`);
     const root = await realpath(config.booksRoot);
-    if (root !== config.booksRoot || !(await lstat(root)).isDirectory()) throw new Error('Invalid configured book root.');
-    const storage = path.join(root, '.pdfit-data');
+    if (path.relative(root, config.booksRoot) || !(await lstat(root)).isDirectory()) throw new Error('Invalid configured book root.');
+    const volumeStorage = path.join(root, '.pdfit-data');
+    const storage = config.generatedRoot ?? volumeStorage;
     const marker = path.join(storage, 'installation');
     const token = createHmac('sha256', secret).update('pdfit book root layout v1').digest('hex');
     const { rows: [layout] } = await client.query<{ root: string }>('SELECT root FROM pdfit_book_root_layout WHERE singleton');
     let ownerToken: string | null = null;
     try {
       const directory = await lstat(storage);
-      if (!directory.isDirectory() || directory.isSymbolicLink() || await realpath(storage) !== storage) {
+      if (!directory.isDirectory() || directory.isSymbolicLink() || path.relative(storage, await realpath(storage))) {
         throw new Error('The reserved volume metadata directory redirects to another path.');
       }
       try {
@@ -51,15 +53,29 @@ export async function ensureBookRootLayout(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    if (ownerToken !== null && ownerToken !== token || layout && (layout.root !== root || ownerToken !== token)) {
+    if (config.generatedRoot) {
+      // The local generated-data directory replaces a Docker bind mount. Its
+      // marker and the actual NAS marker must both identify this installation.
+      const volumeMarker = path.join(volumeStorage, 'installation');
+      const info = await lstat(volumeMarker);
+      if (!layout || !info.isFile() || info.isSymbolicLink() ||
+          path.relative(volumeStorage, await realpath(volumeStorage)) || await readFile(volumeMarker, 'utf8') !== token) {
+        throw new Error('The generated data and book volume do not belong to the same installation.');
+      }
+    }
+    if (ownerToken !== null && ownerToken !== token || layout && (ownerToken !== token ||
+      (layout.root !== root && layout.root !== relocateFrom))) {
       throw new Error('The mounted book root does not match this PDFit installation.');
     }
-    if (layout) return;
+    if (relocateFrom && (!layout || layout.root !== relocateFrom || root === relocateFrom)) {
+      throw new Error('The previous book root does not match the requested relocation.');
+    }
+    if (layout && !relocateFrom) return;
 
     const { rows: accounts } = await client.query<AccountRegistration>(
       "SELECT account_id,database_name,state FROM pdfit_account_databases WHERE state<>'deleted' ORDER BY database_name",
     );
-    if (accounts.length && !config.migrateBookRoot) {
+    if (!relocateFrom && accounts.length && !config.migrateBookRoot) {
       throw new Error('Set PDFIT_MIGRATE_BOOK_ROOT=1 to move an existing installation to account folders in the configured book root.');
     }
     const { rows: mounts } = await client.query<{ account_id: string; owner: boolean; prefix: string }>(
@@ -84,6 +100,22 @@ export async function ensureBookRootLayout(
           if (pending.rowCount) throw new Error('Finish pending PDF file operations and page edits before moving the book root.');
         }
       } finally { await db.end(); }
+    }
+
+    if (relocateFrom) {
+      for (const account of accounts) {
+        const directories = [path.join(root, account.database_name),
+          path.join(storage, account.database_name, 'assets'), path.join(storage, account.database_name, 'cache')];
+        for (const directory of directories) {
+          const entry = await lstat(directory);
+          if (!entry.isDirectory() || entry.isSymbolicLink() || path.relative(directory, await realpath(directory))) {
+            throw new Error('The relocated account storage is missing or redirects to another path.');
+          }
+        }
+      }
+      const result = await client.query('UPDATE pdfit_book_root_layout SET root=$1 WHERE singleton AND root=$2', [root, relocateFrom]);
+      if (result.rowCount !== 1) throw new Error('The configured book root changed during relocation.');
+      return;
     }
 
     const stateDirectory = path.join(config.state, 'config', 'book-root-migration');

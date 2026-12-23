@@ -12,15 +12,18 @@ export function accountRuntimeConfig(env = process.env) {
   const port = positiveInteger(env.SERVER_PORT, 15201, 10000, 59999);
   const publicPort = positiveInteger(env.PDFIT_STANDALONE_PORT, 15203, 10000, 59999);
   const state = path.resolve(env.PDFIT_ACCOUNT_DATA ?? '/app/data/pdfit-accounts');
+  const booksRoot = path.resolve(env.BOOKS_ROOT);
   const baseURL = env.PDFIT_AUTH_ORIGIN || 'http://127.0.0.1:' + publicPort;
   const trustedOrigins = [...new Set([baseURL, 'http://127.0.0.1:' + publicPort, 'http://localhost:' + publicPort])].filter((value) => value !== baseURL);
   return {
-    port, state, baseURL, trustedOrigins,
+    port, state, baseURL, trustedOrigins, listenHost: env.PDFIT_LISTEN_HOST,
     requireOwnerBootstrap: env.PDFIT_REQUIRE_OWNER_BOOTSTRAP === '1',
     socketPath: env.PDFIT_MAINTENANCE_SOCKET ?? '/run/pdfit-account/maintenance.sock',
+    maintenancePort: env.PDFIT_MAINTENANCE_PORT ? positiveInteger(env.PDFIT_MAINTENANCE_PORT, 0, 10000, 59999) : undefined,
     runtimeFile: path.join(state, 'config', 'runtime.json'),
     accountsRoot: path.join(state, 'accounts'),
-    booksRoot: path.resolve(env.BOOKS_ROOT),
+    booksRoot,
+    generatedRoot: env.PDFIT_GENERATED_ROOT ? path.resolve(env.PDFIT_GENERATED_ROOT) : undefined,
     migrateBookRoot: env.PDFIT_MIGRATE_BOOK_ROOT === '1',
     booksRootName: env.BOOKS_ROOT_NAME ?? 'PDF library',
     legacyDatabase: env.PGDATABASE ?? 'books',

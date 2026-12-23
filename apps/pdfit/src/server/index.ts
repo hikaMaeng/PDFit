@@ -25,7 +25,7 @@ const control = new Pool({ ...connection, database: ACCOUNT_DATABASE, user: AUTH
 control.on('error', (error) => console.error('[pdfit] database pool', error.message));
 const registry = createAccountScopeRegistry({
   control, connection, secret: secrets.secret, accountsRoot: config.accountsRoot,
-  bookVolumeRoot: config.booksRoot, maxActiveAccounts: 12,
+  bookVolumeRoot: config.booksRoot, generatedRoot: config.generatedRoot, maxActiveAccounts: 12,
 });
 const schedulerOptions = readPdfitTaskSchedulerEnvironment(process.env);
 const scheduler = createPdfitTaskScheduler(schedulerOptions);
@@ -86,15 +86,15 @@ const options = {
   provisionAccount: async (id: string) => {
     const pendingOwner = await control.query('SELECT 1 FROM pdfit_auth_bootstrap WHERE account_id=$1', [id]);
     if (pendingOwner.rowCount) throw new Error('The installation owner data is still being prepared.');
-    await accountMaintenance(config.socketPath, 'provision', id);
+    await accountMaintenance(config, secrets.secret, 'provision', id);
   },
   async beginAccountDeletion(id: string) {
-    await accountMaintenance(config.socketPath, 'begin-deletion', id);
+    await accountMaintenance(config, secrets.secret, 'begin-deletion', id);
     bookSharing.store.invalidate();
   },
   deleteAccount: async (id: string) => {
     await removeWorkspace(id);
-    await accountMaintenance(config.socketPath, 'delete', id);
+    await accountMaintenance(config, secrets.secret, 'delete', id);
   },
   onSessionsRevoked: ({ accountId, onlySessionId }: { accountId: string; onlySessionId?: string }) => hardClose(accountId, onlySessionId),
   isRegistrationOpen: async () => !config.requireOwnerBootstrap ||
@@ -266,4 +266,6 @@ const app = createPdfitServer({
     });
   },
 });
-app.listen(config.port, () => console.log('[pdfit] account runtime listening on port ' + config.port));
+const listening = () => console.log('[pdfit] account runtime listening on port ' + config.port);
+if (config.listenHost) app.listen(config.port, config.listenHost, listening);
+else app.listen(config.port, listening);

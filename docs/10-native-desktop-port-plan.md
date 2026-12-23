@@ -98,3 +98,25 @@ Windows는 사용자 권한의 서명된 `.exe` 설치 프로그램부터 검토
 ## 계획 검토 기록
 
 2026-11-29 재검토에서 `f177dc7` 스냅샷의 DB 선언과 공용 작업 트리의 실행 경로를 확인했다. 기존 Free 컨테이너는 `healthy`였다. 읽기 전용 카탈로그 조회에서 PostgreSQL 17.12, `vector` 0.8.6, `pgcrypto` 1.3, `textsearch_ko` 1.0을 확인했다. Windows x64 호스트의 Node 26.4.0에서는 현 작업 트리에 설치된 `pg`, `sharp`, `@napi-rs/canvas`, `@huggingface/tokenizers`, `tesseract.js`의 import가 성공했다. Docker의 Node 22와 맞춘 서비스 시작, Windows·macOS용 PostgreSQL 패키지, 스키마 복원, 이관과 성능은 실행 검증이 남아 있다.
+
+## Windows 서버 운영용 빌드
+
+개발 PC에서 `npm run build:native -- <새 출력 폴더>`를 실행하면 웹 화면과 서버, 공용 패키지 런타임, 운영용 의존성 목록, 리비전 정보를 함께 준비한다. Windows 운영 PC에서 해당 폴더에 Node 22로 `npm install --omit=dev --no-fund --no-audit`를 실행한다. PostgreSQL 17과 pgvector는 별도의 Windows 프로세스로 실행한다.
+
+| 환경 변수 | Windows 운영 시 값 |
+| --- | --- |
+| `BOOKS_ROOT` | 접근 권한을 확인한 NAS UNC 경로 |
+| `PDFIT_ACCOUNT_DATA` | 운영 폴더의 계정 상태 디렉터리 |
+| `PDFIT_GENERATED_ROOT` | 기존 설치에서 이전한 `.pdfit-data`의 로컬 사본 |
+| `PDFIT_LEGACY_DATA_ROOT` | 기존 설치의 레거시 데이터 디렉터리 |
+| `PGPORT` | PDFit 전용 PostgreSQL 루프백 포트 |
+| `PDFIT_POSTGRES_ADMIN_PASSWORD_FILE` | 유지보수 계정만 읽을 수 있는 관리자 암호 파일 |
+| `PDFIT_MAINTENANCE_PORT` | 계정 유지보수 프로세스의 루프백 포트 |
+| `SERVER_PORT`, `PDFIT_LISTEN_HOST` | 프록시가 연결할 HTTP 포트와 수신 주소 |
+| `UV_THREADPOOL_SIZE` | 서재 접근이 멈췄을 때 다른 파일 처리를 계속할 수 있도록 32 사용 |
+
+HTTP와 유지보수 프로세스는 서로 다른 비관리자 Windows 계정으로 실행한다. 유지보수 TCP 요청은 기존 설치의 비밀로 만든 인증 토큰을 검증하고 루프백에서만 수신한다. 데이터베이스 관리자 암호는 HTTP 계정의 파일 접근 권한에서 제외한다. `runtime.json`을 포함한 기존 계정 설정은 그대로 옮긴다.
+
+기존 설치를 옮길 때는 원본의 DB별 논리 백업, 역할 및 권한, 계정 파일, 생성 데이터, 공유 PDF를 확보한다. 서비스 쓰기가 멈춘 상태에서 마지막 백업을 만들고 새 호스트에서 복원한다. NAS 서재를 그대로 사용할 경우 로컬 생성 데이터와 NAS의 설치 식별자가 같아야 한다.
+
+이관한 DB에서 유지보수 프로세스의 권한으로 `node dist/server/maintenance-main.js book-root-relocate <이전 서재 절대 경로>`를 실행한다. 이 명령은 기존 DB에 등록된 경로, 두 설치 식별자, 계정별 서재 및 생성 데이터 디렉터리, 보류 중인 파일 작업을 확인한 뒤 경로만 등록한다. 서비스 시작 순서는 PostgreSQL, 유지보수, HTTP다.

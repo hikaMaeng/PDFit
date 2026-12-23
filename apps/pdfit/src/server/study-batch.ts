@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { PostgresMetadataStore, createStudyEducationStore, submitStudyBatch, rebuildBatchOutline, syncBatchOutline } from '@pdfit/pdfit/server/postgres';
@@ -21,7 +22,7 @@ async function main() {
   const control = new Pool({ ...connection, database: ACCOUNT_DATABASE, user: AUTH_ROLE, password: secrets.authPassword, max: 2 });
   const registry = createAccountScopeRegistry({
     control, connection, secret: secrets.secret, accountsRoot: config.accountsRoot,
-    bookVolumeRoot: config.booksRoot, maxActiveAccounts: 1,
+    bookVolumeRoot: config.booksRoot, generatedRoot: config.generatedRoot, maxActiveAccounts: 1,
   });
   try {
     const owner = await control.query<{ account_id: string }>(

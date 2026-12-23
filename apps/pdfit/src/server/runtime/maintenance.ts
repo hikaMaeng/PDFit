@@ -1,6 +1,6 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, lstat, mkdir, open, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readFile, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -16,15 +16,11 @@ import { ensureBookRootLayout } from './bookRootLayout.js';
 import { copyVerifiedBookRootTree, migrateBookRootFiles } from './bookRootMigration.js';
 import { initializeBookSharingControl, sharingControlTables } from '../book-sharing/schema.js';
 import { cleanSharingStorage } from '../book-sharing/store.js';
+import { acceptsMaintenanceToken } from './maintenanceClient.js';
 
 const exec = promisify(execFile);
-const postgresSocket = process.env.PDFIT_POSTGRES_SOCKET ?? '/var/run/postgresql';
 const controlTables = ['pdfit_account_databases', 'pdfit_account_mounts'];
 const journalTables = ['shared_folder_roots', 'shared_folder_operations', 'shared_folder_changes'];
-
-function socketPool(database: string, port: number): Pool {
-  return new Pool({ host: postgresSocket, port, database, user: 'postgres', max: 4, connectionTimeoutMillis: 5000 });
-}
 
 async function bootstrapSecrets(file: string) {
   try {
@@ -45,7 +41,15 @@ async function bootstrapSecrets(file: string) {
 export async function createMaintenance() {
   const config = accountRuntimeConfig();
   const secrets = await bootstrapSecrets(config.runtimeFile);
-  const base = socketPool('postgres', config.pgPort);
+  const passwordFile = process.env.PDFIT_POSTGRES_ADMIN_PASSWORD_FILE;
+  const adminPassword = passwordFile ? (await readFile(passwordFile, 'utf8')).trim() : undefined;
+  if (passwordFile && (!adminPassword || adminPassword.length < 32 || /[\r\n]/.test(adminPassword))) {
+    throw new Error('Invalid PostgreSQL maintenance password file.');
+  }
+  const adminConnection = { host: passwordFile ? '127.0.0.1' : process.env.PDFIT_POSTGRES_SOCKET ?? '/var/run/postgresql',
+    port: config.pgPort, user: 'postgres', password: adminPassword };
+  const adminPool = (database: string) => new Pool({ ...adminConnection, database, max: 4, connectionTimeoutMillis: 5000 });
+  const base = adminPool('postgres');
   try {
     for (const [role, password] of [[AUTH_ROLE, secrets.authPassword], [JOURNAL_ROLE, secrets.journalPassword]]) {
       const existing = await base.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [role]);
@@ -62,14 +66,14 @@ export async function createMaintenance() {
     await base.end();
   }
 
-  const control = socketPool(ACCOUNT_DATABASE, config.pgPort);
+  const control = adminPool(ACCOUNT_DATABASE);
   const safeStorage = createAccountScopeRegistry({
     control, connection: { host: '127.0.0.1', port: config.pgPort }, secret: secrets.secret,
-    accountsRoot: config.accountsRoot, bookVolumeRoot: config.booksRoot,
+    accountsRoot: config.accountsRoot, bookVolumeRoot: config.booksRoot, generatedRoot: config.generatedRoot,
   });
   const initSchema = async (pool: Pool, accountId: string) => {
     const storage = await safeStorage.prepareStorage(accountId);
-    await chmod(storage.accountRoot, 0o2770);
+    if (process.platform !== 'win32') await chmod(storage.accountRoot, 0o2770);
     const pdfCache = path.join(storage.cacheRoot, 'pdf-files');
     await mkdir(pdfCache, { mode: 0o2770, recursive: true });
     const pdfCacheInfo = await lstat(pdfCache);
@@ -78,7 +82,7 @@ export async function createMaintenance() {
     await initializeSharedFileProjection(pool);
   };
   const provisioner = createAccountDatabaseProvisioner({
-    admin: control, secret: secrets.secret, connectAdmin: (database) => socketPool(database, config.pgPort),
+    admin: control, secret: secrets.secret, connectAdmin: adminPool,
     controlRole: AUTH_ROLE, protectedDatabases: [config.legacyDatabase], allowTenantSchemaCreate: true, allowTenantTempTables: true,
     grantLegacyBookRoot: false,
     initializeAccount: initSchema,
@@ -110,7 +114,9 @@ export async function createMaintenance() {
       const expected = path.relative(config.accountsRoot, storage.accountRoot);
       if (!/^pdfit_a_[0-9a-f]{40}$/.test(expected)) throw new Error('Deletion escaped account storage.');
       const generated = path.dirname(storage.assetsRoot);
-      if (generated !== path.join(config.booksRoot, '.pdfit-data', expected)) throw new Error('Deletion escaped generated assets.');
+      if (path.relative(generated, path.join(config.generatedRoot ?? path.join(config.booksRoot, '.pdfit-data'), expected))) {
+        throw new Error('Deletion escaped generated assets.');
+      }
       await rm(generated, { recursive: true, force: true });
       await rm(storage.accountRoot, { recursive: true, force: true });
     });
@@ -126,7 +132,7 @@ export async function createMaintenance() {
         await deleteAccount(account_id);
         continue;
       }
-      const db = socketPool(database_name, config.pgPort);
+      const db = adminPool(database_name);
       try {
         await initSchema(db, account_id);
         const role = escapeIdentifier(runtime_role);
@@ -147,8 +153,9 @@ export async function createMaintenance() {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         const pending = archivePath + '.partial';
-        await exec('pg_dump', ['--host', postgresSocket, '--port', String(config.pgPort), '--username', 'postgres',
-          '--format=custom', '--file', pending, '--dbname', config.legacyDatabase]);
+        await exec('pg_dump', ['--host', adminConnection.host, '--port', String(config.pgPort), '--username', 'postgres',
+          '--format=custom', '--file', pending, '--dbname', config.legacyDatabase],
+          { env: { ...process.env, ...(adminPassword && { PGPASSWORD: adminPassword }) } });
         const { rename } = await import('node:fs/promises');
         await chmod(pending, 0o600);
         await rename(pending, archivePath);
@@ -157,7 +164,7 @@ export async function createMaintenance() {
       for await (const chunk of createReadStream(archivePath)) hash.update(chunk);
       await provisioner.provisionLegacy(accountId, {
         archivePath, sha256: hash.digest('hex'),
-        connection: { host: postgresSocket, port: config.pgPort, user: 'postgres' },
+        connection: adminConnection,
         beforeActivate: async () => {
           const directory = databaseIdentity(accountId, secrets.secret).database;
           const stateDirectory = path.join(config.state, 'config', 'legacy-owner-book-root');
@@ -168,7 +175,7 @@ export async function createMaintenance() {
           });
           const scope = await safeStorage.prepareStorage(accountId);
           await Promise.all(['bookmarks', 'thumbnails', 'ocr', 'speech-audio'].map(async (name) => {
-            const source = config.legacyDirectory + '/' + name;
+            const source = path.join(config.legacyDirectory, name);
             try {
               const entry = await lstat(source);
               if (!entry.isDirectory()) return;
@@ -190,10 +197,11 @@ export async function createMaintenance() {
     return owner;
   }
 
-  const migrateLibrary = () => ensureBookRootLayout(control, config, secrets.secret,
-    (database) => socketPool(database, config.pgPort), safeStorage.prepareStorage);
+  const migrateLibrary = (relocateFrom?: string) => ensureBookRootLayout(control, config, secrets.secret,
+    adminPool, safeStorage.prepareStorage, relocateFrom);
 
   return { config, provisioner, upgradeExisting, bootstrapOwner, migrateLibrary, deleteAccount,
+    authorizeMaintenance: (token: string | undefined) => acceptsMaintenanceToken(secrets.secret, token),
     cleanBookSharingStorage: () => cleanSharingStorage(control, path.join(config.state, 'shared-pdfs')),
     close: async () => { await safeStorage.close(); await control.end(); } };
 }
@@ -206,6 +214,10 @@ export async function launchMaintenance() {
     console.warn('[book sharing] Startup could not finish PDF cleanup.', error instanceof Error ? error.message : '');
   });
   const app = express();
+  if (service.config.maintenancePort) app.use((req, res, next) => {
+    if (!service.authorizeMaintenance(req.get('X-Pdfit-Maintenance'))) { res.sendStatus(403); return; }
+    next();
+  });
   app.use(express.json({ limit: '1kb' }));
   app.post('/:action', async (req, res) => {
     const id: unknown = req.body?.accountId;
@@ -225,10 +237,9 @@ export async function launchMaintenance() {
       res.status(503).end();
     }
   });
-  await rm(service.config.socketPath, { force: true });
-  const server = app.listen(service.config.socketPath, () => {
-    void chmod(service.config.socketPath, 0o660);
-  });
+  if (!service.config.maintenancePort) await rm(service.config.socketPath, { force: true });
+  const server = service.config.maintenancePort ? app.listen(service.config.maintenancePort, '127.0.0.1')
+    : app.listen(service.config.socketPath, () => { void chmod(service.config.socketPath, 0o660); });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => {
     server.close(() => void service.close());
   });
