@@ -28,11 +28,10 @@ const artifactTools = [
 // Keep the tools and their order stable across turns on the same surface. Changes to the
 // question or viewer data must not invalidate the provider's shared tool/system prefix.
 const commonDirect = ['library.search', 'library.list_folders', 'library.list_books', 'library.open_book', 'library.book_content',
-  'library.find_content', 'tags.list', 'tags.add', 'library.favorite_set', 'ocr.read', 'ocr.status', 'ocr.coverage',
-  'outline.stored', 'comments.list', 'comments.create', 'clips.list'];
+  'library.find_content', 'ocr.read', 'ocr.status', 'ocr.coverage', 'comments.list'];
 const viewerDirect = ['viewer.state', 'viewer.outline', 'outline.align', 'viewer.navigate', 'viewer.open', 'viewer.configure',
-  'viewer.read_image', 'ocr.scan_page', 'ocr.scan_document', 'ocr.text_layer', 'outline.save', 'index.read', 'translation.read', 'speech.summary'];
-const libraryDirect = ['library.navigate', 'library.recent', 'library.create_folder', 'library.refresh', 'tags.books', 'calendar.month', 'settings.model_defaults'];
+  'viewer.read_image', 'ocr.scan_page', 'ocr.scan_document', 'ocr.text_layer'];
+const libraryDirect = ['library.navigate', 'library.recent', 'settings.model_defaults'];
 const directName = (id: string) => `pdfit_${id.replaceAll('.', '__')}`;
 const directId = (name: string) => name.startsWith('pdfit_') ? name.slice(6).replaceAll('__', '.') : undefined;
 const availableActions = (context: Bot2Context) => actionCatalog.filter(spec => isActionAvailable(spec, context));

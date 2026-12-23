@@ -213,6 +213,30 @@ test('a pending model round releases the HTTP response and a later poll claims e
     }
     assert.equal(rounds, 5);
     assert.equal(aligned.status, 'complete');
+    const directId = randomUUID();
+    const directStart = await post('/turns', { sessionId: initial.step.session.id, turnId: directId,
+      question: '현재 목차 첫 5개 제목과 연결 여부, 전체 목차 항목 수, 현재 PDF 페이지를 알려 주세요. 조회만 수행해 주세요.', context });
+    assert.equal(directStart.step.session.turns.at(-1).executionMode, 'direct');
+    for (const expected of ['viewer.outline', 'viewer.state']) {
+      let command;
+      for (let attempt = 0; attempt < 100 && !command; attempt++) {
+        command = (await post(`/turns/${directId}/next`, { tabId, consumerId })).step.command;
+        if (!command) await delay(20);
+      }
+      assert.equal(command.action, expected);
+      await post(`/turns/${directId}/begin`, { tabId, consumerId, commandId: command.id });
+      const data = expected === 'viewer.outline' ? { status: 'ok', entries: Array.from({ length: 213 }, (_, i) => ({ title: `Chapter ${i}`, key: String(i), page: null, depth: 0 })) } : { page: 74, pageCount: 290 };
+      assert.equal((await post(`/turns/${directId}/receipt`, { context, consumerId, receipt: { commandId: command.id, status: 'done', data } })).status, 202);
+    }
+    let directTurn;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      directTurn = (await post(`/turns/${directId}/next`, { tabId, consumerId })).step.session.turns.at(-1);
+      if (directTurn.status !== 'running') break;
+      await delay(20);
+    }
+    assert.equal(directTurn.status, 'complete');
+    assert.match(directTurn.answer, /213개/);
+    assert.equal(rounds, 5, 'direct structured reads do not use the language model');
   } finally {
     gate.resolve();
     if (server) await new Promise(resolve => server.close(resolve));

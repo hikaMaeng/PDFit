@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import type { Bot2Activity, Bot2Command, Bot2Context, Bot2ModelRound, Bot2Turn } from '../common/protocol/bot2/index.js';
+import type { DirectOperation } from './directOperations.js';
 
 export type Bot2ModelToolCall = {
   id: string;
@@ -46,6 +47,7 @@ export type RunState = {
   receiptDigests?: Record<string, string>;
   lastModelInput?: { toolset: string; messages: { hash: string; length: number }[] };
   modelRouting?: Bot2ModelRouting;
+  directOperation?: DirectOperation;
   deferredOutline?: { toolCallId: string; stepId: string; jobId: string; args: Record<string, unknown>; nextCheckAt: number; mode: 'status' | 'align'; previousResult: unknown };
   modelRounds: number;
   historyCount: number;

@@ -40,6 +40,7 @@ export type Bot2Turn = {
   artifacts: Bot2Artifact[];
   rounds?: Bot2ModelRound[];
   activity?: Bot2Activity;
+  executionMode?: 'direct';
 };
 export type Bot2Session = { id: string; title: string; turns: Bot2Turn[]; updatedAt: string };
 export type Bot2SessionSummary = Pick<Bot2Session, 'id' | 'title' | 'updatedAt'>;

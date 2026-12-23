@@ -99,6 +99,7 @@ function Reply({ turn, host }: { turn: Bot2Turn; host: Bot2Host }) {
       } }}>{turn.answer.replace(/\[PDF\s+p\.\s*(\d+)\]/gi, '[PDF p. $1](#pdfit-page-$1)')}</ReactMarkdown>
     </Box>}
     {turn.artifacts.map(artifact => <Artifact key={artifact.id} artifact={artifact} />)}
+    {turn.executionMode === 'direct' && <Typography variant="caption" color="text.secondary">PDFit 도구 직접 실행 · 모델 호출 없음</Typography>}
     {!!turn.rounds?.length && <Box component="details" sx={{ fontSize: 12, color: 'text.secondary' }}>
       <summary>모델 호출 {turn.rounds.length}회 · {(turn.rounds.reduce((sum, round) => sum + round.elapsedMs, 0) / 1000).toFixed(1)}초</summary>
       {turn.rounds.map(round => <Typography key={round.number} variant="caption" component="div" sx={{ overflowWrap: 'anywhere' }}>

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bot2Tools, invokeBot2Tool, sanitizeData } from '../dist/server/tools.js';
 import { trackPendingJob, reconcileJob, recordAttempt, reconcileRetry, unfinished } from '../dist/server/reconcile.js';
+import { directOperation, directOperationAnswer } from '../dist/server/directOperations.js';
 
 const context = { tabId: 'tab', surface: 'viewer', book: { folder: 'folder', filename: 'book.pdf' }, revision: 'one' };
 const options = { pool: undefined, complete: async () => ({ content: '', toolCalls: [] }) };
@@ -33,6 +34,21 @@ test('stable surface tools execute outline and state directly and discovery supp
   const found = await invoke('discover_actions', { query: '목차 연결' });
   assert.ok(found.result.actions.some(action => action.id === 'outline.align' && action.parameters));
   assert.equal((await invoke('discover_actions', { query: 'nonexistent-unique-query' })).status, 'done');
+});
+
+test('explicit structured viewer queries and whole-outline linking use deterministic operations, ambiguous edits stay with the model', () => {
+  const read = directOperation('목차 인수 시험입니다. 현재 뷰어의 실제 목차를 도구로 읽고 첫 5개 제목, 각 제목의 PDF 페이지 연결 여부, 전체 목차 항목 수를 알려 주세요. 현재 뷰어 상태도 조회하여 현재 PDF 페이지 및 전체 페이지 수를 알려 주세요. 조회만 수행하고 목차나 책을 변경하지 마세요.', context);
+  assert.deepEqual(read.actions, [{ action: 'viewer.outline', args: { offset: 0, limit: 5 } }, { action: 'viewer.state', args: {} }]);
+  assert.equal(directOperation('목차에서 실제 페이지가 연결되지 않았다. 목차의 각 아이템 명을 검색하고 실제 페이지에 연결하라', context).kind, 'outline-align');
+  assert.equal(directOperation('목차 첫 5개만 페이지 연결해줘', context), undefined);
+  assert.equal(directOperation('목차의 2번 항목을 페이지에 연결해줘', context), undefined);
+  assert.equal(directOperation('목차 내용을 요약하고 분석해 줘', context), undefined);
+  assert.equal(directOperation('목차 연결하지 말고 현재 연결 여부를 조회해 줘', context).kind, 'outline-read');
+  assert.deepEqual(directOperation('목차 6~10번째 제목을 알려 줘', context).actions[0].args, { offset: 5, limit: 5 });
+  read.results = [{ action: 'viewer.outline', status: 'done', data: { status: 'ok', total: 213, linked: 0, unlinked: 213, entries: [{ title: '첫 제목', page: null }] } },
+    { action: 'viewer.state', status: 'done', data: { page: 74, pageCount: 290 } }];
+  assert.match(directOperationAnswer(read), /213개/);
+  assert.match(directOperationAnswer(read), /74 \/ 290쪽/);
 });
 
 test('quiz and diagram are structured artifacts with validated references and correct choices', async () => {
