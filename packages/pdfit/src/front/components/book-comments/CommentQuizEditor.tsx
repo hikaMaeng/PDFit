@@ -9,6 +9,8 @@ import { DismissibleAlert } from '../DismissibleAlert.js';
 import type { bookCommentsModel } from './model.js';
 import { COMMENT } from './resource.js';
 
+const showError = (element: HTMLElement | null) => element?.scrollIntoView({ block: 'nearest' });
+
 /** Rendered inside the comment form; the parent re-renders it on model changes. */
 export function CommentQuizEditor({ model }: { model: typeof bookCommentsModel }) {
   const { t } = usePdfitI18n();
@@ -42,7 +44,10 @@ export function CommentQuizEditor({ model }: { model: typeof bookCommentsModel }
       <TextField fullWidth multiline dir="auto" label={t(COMMENT.QUIZ_EXPLANATION)} value={quiz.explanation} sx={{ mt: 1 }}
         onChange={(event) => model.setExplanation(event.target.value)}
         inputProps={{ maxLength: BOOK_COMMENT_QUIZ_NOTE_LIMIT, readOnly: saving }} />
-      {quizError && <DismissibleAlert severity="warning" onDismiss={model.dismissQuizError}>{t(COMMENT.QUIZ_ERROR)}</DismissibleAlert>}
+      {/* The form is taller than the popup, so bring a refused save into view. */}
+      {quizError && <Box ref={showError}>
+        <DismissibleAlert severity="warning" onDismiss={model.dismissQuizError}>{t(COMMENT.QUIZ_ERROR)}</DismissibleAlert>
+      </Box>}
     </Box>}
   </Box>;
 }
