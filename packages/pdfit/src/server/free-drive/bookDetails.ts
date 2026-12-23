@@ -39,6 +39,8 @@ export const driveBookDetailsSchema = `
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY(folder,filename) REFERENCES free_drive_book_details(folder,filename) ON DELETE CASCADE
   );
+  ALTER TABLE free_drive_book_comments ADD COLUMN IF NOT EXISTS quiz jsonb;
+  ALTER TABLE free_drive_book_comments ADD COLUMN IF NOT EXISTS source text;
   CREATE INDEX IF NOT EXISTS free_drive_comment_pages ON free_drive_book_comments(folder,filename,created_at DESC,id DESC);
   CREATE TABLE IF NOT EXISTS free_drive_book_clips (
     folder text NOT NULL, filename text NOT NULL, id uuid NOT NULL,

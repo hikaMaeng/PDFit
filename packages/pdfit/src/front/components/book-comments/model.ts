@@ -1,7 +1,8 @@
 import {
   BOOK_COMMENT_IMAGE_BYTES, BOOK_COMMENT_IMAGE_LIMIT, BOOK_COMMENT_IMAGE_NAME_LIMIT,
-  bookCommentUrl, isBookCommentImageType, parseBookComment, parseBookCommentPage, parseBookCommentReferencePages,
-  type BookCommentImage, type BookCommentPage, type CommentBook,
+  bookCommentUrl, isBookCommentImageType, parseBookComment, parseBookCommentQuiz, parseBookCommentPage, parseBookCommentReferencePages,
+  BOOK_COMMENT_QUIZ_MAX_CHOICES, BOOK_COMMENT_QUIZ_MIN_CHOICES,
+  type BookCommentImage, type BookCommentPage, type BookCommentQuiz, type CommentBook,
 } from '../../../common/protocol/book-comments/index.js';
 import { createBrowserUuid } from '../../browserUuid.js';
 import { publishBookCommentChange } from './countModel.js';
@@ -11,6 +12,23 @@ import { localPageRevision, pageRevisionHeaders } from '../../api/pageRevision.j
 type Mode = 'read' | 'create' | 'edit' | 'delete';
 type ListFilter = 'latest' | 'current';
 type DraftImage = BookCommentImage & { file?: File };
+type DraftChoice = { key: string; text: string; note: string };
+type DraftQuiz = { choices: DraftChoice[]; correct: number; explanation: string };
+
+const draftChoice = (text = '', note = ''): DraftChoice => ({ key: createBrowserUuid(), text, note });
+
+function toDraftQuiz(quiz?: BookCommentQuiz): DraftQuiz {
+  return quiz
+    ? { choices: quiz.choices.map((text, i) => draftChoice(text, quiz.feedback?.[i])), correct: quiz.correct, explanation: quiz.explanation ?? '' }
+    : { choices: [draftChoice(), draftChoice(), draftChoice()], correct: -1, explanation: '' };
+}
+
+/** Untouched rows are dropped; anything else incomplete is rejected. */
+function fromDraftQuiz({ choices, correct, explanation }: DraftQuiz) {
+  const kept = choices.map((choice, index) => ({ ...choice, index })).filter(({ text, note }) => text.trim() || note.trim());
+  return parseBookCommentQuiz({ choices: kept.map(({ text }) => text), feedback: kept.map(({ note }) => note),
+    correct: kept.findIndex(({ index }) => index === correct), explanation });
+}
 
 function parseReferencePageInput(value: string) {
   const tokens = value.split(/[,，、،\s]+/).filter(Boolean);
@@ -56,6 +74,8 @@ class BookCommentsModel {
   draftReferencePages = '';
   imageError = false;
   referencePagesError = false;
+  draftQuiz: DraftQuiz | null = null;
+  quizError = false;
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -92,6 +112,8 @@ class BookCommentsModel {
     this.draftImages = [];
     this.imageError = false;
     this.referencePagesError = false;
+    this.draftQuiz = null;
+    this.quizError = false;
     void this.load(1);
   }
 
@@ -172,6 +194,8 @@ class BookCommentsModel {
     this.referencePagesError = false;
     const comment = mode === 'edit' ? this.page?.comments.find(({ id }) => id === commentId) : undefined;
     this.draftImages = comment?.images?.slice() ?? [];
+    this.draftQuiz = comment?.quiz ? toDraftQuiz(comment.quiz) : null;
+    this.quizError = false;
     this.draftReferencePages = comment?.referencePages?.join(', ') ?? String(this.viewerPage ?? '');
     if (mode === 'create') this.draftId = createBrowserUuid();
     if (mode === 'read' && this.refreshOnRead) {
@@ -181,6 +205,46 @@ class BookCommentsModel {
       this.emit();
     }
   }
+
+  private editQuiz(change: (quiz: DraftQuiz) => DraftQuiz) {
+    if (this.saving || !this.draftQuiz) return;
+    this.draftQuiz = change(this.draftQuiz);
+    this.quizError = false;
+    this.emit(true);
+  }
+
+  toggleQuiz() {
+    if (this.saving || (this.mode !== 'create' && this.mode !== 'edit')) return;
+    this.draftQuiz = this.draftQuiz ? null : toDraftQuiz();
+    this.quizError = false;
+    this.emit(true);
+  }
+
+  setChoice(index: number, field: 'text' | 'note', value: string) {
+    this.editQuiz((quiz) => ({ ...quiz, choices: quiz.choices.map((choice, i) => i === index ? { ...choice, [field]: value } : choice) }));
+  }
+
+  setCorrectChoice(correct: number) { this.editQuiz((quiz) => ({ ...quiz, correct })); }
+
+  setExplanation(explanation: string) { this.editQuiz((quiz) => ({ ...quiz, explanation })); }
+
+  addChoice() {
+    this.editQuiz((quiz) => quiz.choices.length >= BOOK_COMMENT_QUIZ_MAX_CHOICES ? quiz
+      : { ...quiz, choices: [...quiz.choices, draftChoice()] });
+  }
+
+  removeChoice(index: number) {
+    this.editQuiz((quiz) => quiz.choices.length <= BOOK_COMMENT_QUIZ_MIN_CHOICES ? quiz : {
+      ...quiz,
+      choices: quiz.choices.filter((_, i) => i !== index),
+      correct: quiz.correct === index ? -1 : quiz.correct > index ? quiz.correct - 1 : quiz.correct,
+    });
+  }
+
+  dismissQuizError = () => {
+    this.quizError = false;
+    this.emit(true);
+  };
 
   addImages(files: File[]) {
     if (this.saving || (this.mode !== 'create' && this.mode !== 'edit')) return;
@@ -229,6 +293,18 @@ class BookCommentsModel {
       this.emit(true);
       return;
     }
+    // undefined keeps the stored quiz, null removes it.
+    let quiz: BookCommentQuiz | null | undefined;
+    if (mode !== 'delete' && this.draftQuiz) {
+      quiz = body?.trim() ? fromDraftQuiz(this.draftQuiz) : null;
+      this.quizError = !quiz;
+      if (this.quizError) {
+        this.emit(true);
+        return;
+      }
+    } else if (mode === 'edit' && this.page?.comments.find((comment) => comment.id === id)?.quiz) {
+      quiz = null;
+    }
     this.saving = true;
     this.error = null;
     this.emit();
@@ -236,7 +312,7 @@ class BookCommentsModel {
       const images = mode === 'delete' ? undefined : await Promise.all(this.draftImages.map(encodeImage));
       const response = await fetch(`${bookCommentUrl(book)}&id=${encodeURIComponent(id)}`, mode === 'delete'
         ? { method: 'DELETE' }
-        : { method: mode === 'create' ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) }, body: JSON.stringify({ body: body ?? '', images, referencePages }) });
+        : { method: mode === 'create' ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) }, body: JSON.stringify({ body: body ?? '', images, referencePages, quiz }) });
       if (!response.ok || (mode !== 'delete' && !parseBookComment(await response.json()))) throw new Error('Unable to save book comment.');
       publishBookCommentChange(book, mode !== 'edit', origin);
       if (this.changeOrigin !== origin || this.book !== book) return;

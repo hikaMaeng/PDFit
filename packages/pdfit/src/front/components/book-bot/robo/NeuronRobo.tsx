@@ -2,6 +2,9 @@ import { Box, Button, IconButton } from '@mui/material';
 import ChevronLeft from '@mui/icons-material/ChevronLeft';
 import ChevronRight from '@mui/icons-material/ChevronRight';
 import Remove from '@mui/icons-material/Remove';
+import AddCommentOutlined from '@mui/icons-material/AddCommentOutlined';
+import MarkChatReadOutlined from '@mui/icons-material/MarkChatReadOutlined';
+import { QuizChoices } from '../../quiz/QuizChoices.js';
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePdfitI18n } from '../../../i18n/usePdfitI18n.js';
 import type { BookBotModel } from '../model.js';
@@ -128,33 +131,24 @@ export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBot
         overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text', maxHeight: quiz ? 'min(440px, var(--room, 50dvh))' : 'max(24px, min(200px, 50dvh - 145px))', overflowY: 'auto' }}>
         {quiz && <Box sx={{ fontSize: 12, color: 'primary.main', fontWeight: 700, mb: .5 }}>{t(ROBO.quiz)}</Box>}
         {message.text}
-        {quiz && <Box sx={{ display: 'grid', gap: .5, mt: 1 }}>
-          {quiz.choices.map((label, i) => {
-            const right = selected !== undefined && i === quiz.correct;
-            const wrong = selected === i && !right;
-            return <Button key={i} variant="outlined" onClick={() => model.answer(i)}
-              disabled={selected !== undefined} aria-pressed={selected === i}
-              aria-label={right ? label + ' · ' + t(ROBO.correct) : label}
-              sx={{ justifyContent: 'flex-start', textAlign: 'start', lineHeight: 1.35, textTransform: 'none',
-                fontSize: 13, fontWeight: 500, gap: 1, minHeight: 34, px: 1, borderRadius: '10px', color: 'text.primary',
-                borderColor: 'divider', '&.Mui-disabled': {
-                  color: right ? 'success.main' : wrong ? 'error.main' : 'text.secondary',
-                  borderColor: right || wrong ? 'currentColor' : 'divider',
-                } }}>
-              <Box component="span" aria-hidden sx={{ fontWeight: 700 }}>{right ? '✓' : wrong ? '×' : i + 1}</Box>
-              {label}
-            </Button>;
-          })}
-          {selected !== undefined && <Box role="status" sx={{ mt: .5, fontSize: 13 }}>
-            <Box sx={{ fontWeight: 700 }}>{t(selected === quiz.correct ? ROBO.correct : ROBO.wrong)}</Box>
-            {quiz.feedback?.[selected] ?? quiz.explanation}
-          </Box>}
-        </Box>}
+        {quiz && <QuizChoices quiz={quiz} selected={selected} onSelect={i => model.answer(i)}
+          correctLabel={t(ROBO.correct)} wrongLabel={t(ROBO.wrong)} />}
       </Box>
+      {model.commentFailed && <Box role="alert" sx={{ fontSize: 12, color: 'error.main', mt: .5 }}>{t(ROBO.commentFailed)}</Box>}
       <Box dir="ltr" sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary', mt: .5, mr: '-5px', gap: .25 }}>
-        <Box component="span" sx={{ fontSize: 11, flex: 1 }}>{t(ROBO.page, { page: message.page })}</Box>
+        <Box component="span" sx={{ fontSize: 11, flex: 1, display: 'flex', alignItems: 'center', gap: .5 }}>
+          {t(ROBO.page, { page: message.page })}
+          {message.commented && <Box component="span" role="img" aria-label={t(ROBO.commented)} title={t(ROBO.commented)}
+            data-testid="robo-commented" sx={{ display: 'inline-flex', color: 'success.main' }}>
+            <MarkChatReadOutlined sx={{ fontSize: 15 }} />
+          </Box>}
+        </Box>
         {quiz && selected !== undefined && <Button size="small" onClick={() => model.tryAgain()}
           sx={{ fontSize: 12, py: .25, textTransform: 'none' }}>{t(ROBO.retry)}</Button>}
+        {model.canComment && <IconButton sx={tool} aria-label={t(ROBO.comment)} title={t(ROBO.comment)}
+          disabled={model.commenting} onClick={() => void model.comment()}>
+          <AddCommentOutlined sx={{ fontSize: 17 }}/>
+        </IconButton>}
         <IconButton sx={tool} aria-label={t(ROBO.previous)} disabled={!model.previous} onClick={() => void model.move(-1)}>
           <ChevronLeft fontSize="small"/>
         </IconButton>

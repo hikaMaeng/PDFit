@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import {
   BOOK_COMMENT_PAGE_SIZE, type BookComment, type BookCommentImage, type BookCommentImageType,
-  type BookCommentStore, type WriteBookCommentImage,
+  type BookCommentQuiz, type BookCommentStore, type WriteBookCommentImage,
 } from '../../common/protocol/book-comments/index.js';
 
 export const bookCommentsSchema = `
@@ -17,6 +17,8 @@ export const bookCommentsSchema = `
   CREATE INDEX IF NOT EXISTS idx_book_comments_page ON book_comments (folder, filename, created_at DESC, id DESC);
   ALTER TABLE book_comments ADD COLUMN IF NOT EXISTS images JSONB NOT NULL DEFAULT '[]'::jsonb;
   ALTER TABLE book_comments ADD COLUMN IF NOT EXISTS reference_pages INTEGER[];
+  ALTER TABLE book_comments ADD COLUMN IF NOT EXISTS quiz JSONB;
+  ALTER TABLE book_comments ADD COLUMN IF NOT EXISTS source TEXT;
 
   DO $$
   BEGIN
@@ -36,8 +38,8 @@ export const bookCommentsSchema = `
   END $$;
 `;
 
-type CommentRow = { id: string; body: string; created_at: Date; updated_at: Date; images: BookCommentImage[] | null; reference_pages: number[] | null };
-const commentColumns = `id, body, created_at, updated_at, reference_pages,
+type CommentRow = { id: string; body: string; created_at: Date; updated_at: Date; images: BookCommentImage[] | null; reference_pages: number[] | null; quiz: BookCommentQuiz | null; source: string | null };
+const commentColumns = `id, body, created_at, updated_at, reference_pages, quiz, source,
   (SELECT jsonb_agg(jsonb_build_object('id', image->>'id', 'name', image->>'name') ORDER BY position)
    FROM jsonb_array_elements(images) WITH ORDINALITY AS attachment(image, position)) AS images`;
 
@@ -51,7 +53,9 @@ function fromRow(row?: CommentRow | null): BookComment | null {
   if (!row?.id) return null;
   return { id: row.id, body: row.body, createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
     ...(row.images?.length ? { images: row.images } : {}),
-    ...(row.reference_pages ? { referencePages: row.reference_pages } : {}) };
+    ...(row.reference_pages ? { referencePages: row.reference_pages } : {}),
+    ...(row.quiz ? { quiz: row.quiz } : {}),
+    ...(row.source === 'robo' ? { source: 'robo' as const } : {}) };
 }
 
 export function createPostgresBookComments(db: Pool, source: 'local' | 'free-drive' = 'local'): BookCommentStore {
@@ -101,21 +105,31 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
       const comments = result.rows.map(fromRow).filter((comment) => comment !== null);
       return { page: row.page, total: row.total, comments };
     },
-    async createBookComment({ folder, filename }, { id, body, images, referencePages }) {
-      const result = await db.query<CommentRow>(`
-        INSERT INTO ${commentsTable} AS current (id, folder, filename, body, images, reference_pages)
-        SELECT $3, folder, filename, $4, COALESCE($5::jsonb, '[]'::jsonb), $6::int[]
+    async createBookComment({ folder, filename }, { id, body, images, referencePages, quiz, roboId }) {
+      const insert = `
+        INSERT INTO ${commentsTable} AS current (id, folder, filename, body, images, reference_pages, quiz, source)
+        SELECT $3, folder, filename, $4, COALESCE($5::jsonb, '[]'::jsonb), $6::int[], $7::jsonb, $8
         FROM ${booksTable} WHERE (folder, filename) = ($1, $2)
         ON CONFLICT (id) DO UPDATE SET body = current.body
           WHERE (current.folder, current.filename) = (EXCLUDED.folder, EXCLUDED.filename)
-        RETURNING ${commentColumns}
-      `, [folder, filename, id, body, serializeImages(images), referencePages ?? null]);
+        RETURNING ${commentColumns}`;
+      const values = [folder, filename, id, body, serializeImages(images), referencePages ?? null,
+        quiz ? JSON.stringify(quiz) : null, roboId ? 'robo' : null];
+      // Robot history belongs to local books. The mark stays when the comment is later deleted.
+      const result = roboId && source === 'local' ? await db.query<CommentRow>(`
+        WITH saved AS (${insert}), marked AS (
+          UPDATE book_robo_messages SET commented_at = COALESCE(commented_at, clock_timestamp())
+          WHERE (folder, filename, id) = ($1, $2, $9::bigint) AND EXISTS (SELECT 1 FROM saved)
+        )
+        SELECT * FROM saved
+      `, [...values, roboId]) : await db.query<CommentRow>(insert, values);
       return fromRow(result.rows[0]);
     },
-    async updateBookComment({ folder, filename }, { id, body, images, referencePages }, expectedUpdatedAt) {
+    async updateBookComment({ folder, filename }, { id, body, images, referencePages, quiz }, expectedUpdatedAt) {
       const result = await db.query<CommentRow>(`
         UPDATE ${commentsTable} SET body = $4, updated_at = NOW(),
           reference_pages = COALESCE($6::int[], reference_pages),
+          quiz = CASE WHEN $8::boolean THEN $9::jsonb ELSE quiz END,
           images = CASE WHEN $5::jsonb IS NULL THEN images ELSE COALESCE((
             SELECT jsonb_agg(COALESCE(stored.image, incoming.image) ORDER BY incoming.position)
             FROM jsonb_array_elements($5::jsonb) WITH ORDINALITY AS incoming(image, position)
@@ -123,6 +137,8 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
               ON NOT (incoming.image ? 'base64') AND stored.image->>'id' = incoming.image->>'id'
           ), '[]'::jsonb) END
         WHERE (folder, filename, id) = ($1, $2, $3)
+          -- A kept quiz must not lose its question.
+          AND ($8::boolean OR quiz IS NULL OR length(btrim($4)) > 0)
           AND ($7::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $7::timestamptz)
           AND NOT EXISTS (
             SELECT 1 FROM jsonb_array_elements($5::jsonb) AS incoming(image)
@@ -132,7 +148,8 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
             )
           )
         RETURNING ${commentColumns}
-      `, [folder, filename, id, body, serializeImages(images), referencePages ?? null, expectedUpdatedAt ?? null]);
+      `, [folder, filename, id, body, serializeImages(images), referencePages ?? null, expectedUpdatedAt ?? null,
+        quiz !== undefined, quiz ? JSON.stringify(quiz) : null]);
       return fromRow(result.rows[0]);
     },
     async deleteBookComment({ folder, filename }, id, expectedUpdatedAt) {

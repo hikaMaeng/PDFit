@@ -122,6 +122,20 @@ It supports line breaks, headings, emphasis, links, images, quotes, lists,
 code blocks, and GitHub-style tables, task lists, strikethrough, and footnotes.
 Task lists display their saved checked state. Raw HTML is displayed as text.
 
+### Comment quizzes
+
+Select **Add quiz** while creating or editing a post. The text area becomes the
+question. Enter two to six different choices and mark the correct one. Each
+choice can carry its own note, and the common explanation is shown when a choice
+has none. Rows you leave empty are dropped.
+
+In the list, pick a choice to see whether it is right and read the note.
+**Try again** clears the answer. Answers are not saved. **Remove quiz** in the
+editor turns the post back into a plain comment.
+
+Posts copied from Neuron Robo show a robot icon. See
+[Neuron Robo](book-bot.md#saving-a-line-to-comments).
+
 ## Book clips
 
 The paperclip at the right of a cover card's filename shows the saved clip count

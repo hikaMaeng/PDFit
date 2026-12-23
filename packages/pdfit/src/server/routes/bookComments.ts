@@ -5,9 +5,10 @@ import {
   BOOK_COMMENT_COUNTS_LIMIT, BOOK_COMMENT_COUNTS_PATH, BOOK_COMMENT_ID, BOOK_COMMENT_LIMIT,
   BOOK_COMMENT_IMAGE_BYTES, BOOK_COMMENT_IMAGE_LIMIT, BOOK_COMMENT_IMAGE_PATH, BOOK_COMMENT_PAGES_PATH,
   bookCommentPageCount,
-  isBookCommentImageType, isBookCommentReferencePage, parseBookCommentImage, parseBookCommentReferencePages, parseCommentBook,
+  isBookCommentImageType, isBookCommentReferencePage, parseBookCommentImage, parseBookCommentQuiz, parseBookCommentReferencePages, parseCommentBook,
   type BookComment, type BookCommentPage, type BookCommentStore, type CommentBook, type WriteBookCommentImage,
 } from '../../common/protocol/book-comments/index.js';
+import { isRoboId } from '../../common/protocol/book-bot/robo.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
 import type { MetadataStore } from '../../shared/index.js';
 
@@ -156,13 +157,19 @@ export function createBookCommentsRouter(
           const body: unknown = req.body?.body;
           const imageInput: unknown = req.body?.images;
           const pagesInput: unknown = req.body?.referencePages;
+          const quizInput: unknown = req.body?.quiz;
+          const roboId: unknown = req.method === 'POST' ? req.body?.roboId : undefined;
           if (typeof id !== 'string' || !BOOK_COMMENT_ID.test(id) || typeof body !== 'string' ||
             body.length > BOOK_COMMENT_LIMIT || body.includes('\0')) { res.status(400).end(); return; }
           const referencePages = pagesInput === undefined ? undefined : parseBookCommentReferencePages(pagesInput);
           if (referencePages === null) { res.status(400).end(); return; }
           const images = imageInput === undefined ? undefined : await parseImages(imageInput, req.method === 'POST');
           if (images === null || (!body.trim() && !images?.length)) { res.status(400).end(); return; }
-          const input = { id: id.toLowerCase(), body, images, referencePages };
+          const quiz = quizInput === undefined || quizInput === null ? quizInput : parseBookCommentQuiz(quizInput);
+          // A quiz needs its question, which is the body.
+          if ((quizInput && (!quiz || !body.trim())) || (roboId !== undefined && !isRoboId(roboId))) { res.status(400).end(); return; }
+          const input = { id: id.toLowerCase(), body, images, referencePages,
+            ...(quiz !== undefined ? { quiz } : {}), ...(roboId !== undefined ? { roboId } : {}) };
           const saved = req.method === 'POST' ? await store.createBookComment(book, input) : await store.updateBookComment(book, input);
           if (!saved) { res.status(404).end(); return; }
           res.status(req.method === 'POST' ? 201 : 200).json(saved satisfies BookComment);

@@ -16,6 +16,7 @@ export const bookBotSchema = `
     FOREIGN KEY (folder, filename) REFERENCES books (folder, filename) ON UPDATE CASCADE ON DELETE CASCADE
   );
   ALTER TABLE book_robo_messages ADD COLUMN IF NOT EXISTS quiz JSONB;
+  ALTER TABLE book_robo_messages ADD COLUMN IF NOT EXISTS commented_at TIMESTAMPTZ;
   CREATE INDEX IF NOT EXISTS idx_book_robo_latest ON book_robo_messages (folder, filename, id DESC);
   CREATE TABLE IF NOT EXISTS book_bot_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -68,7 +69,7 @@ export function createPostgresBookBot(db: Pool, metadata: MetadataStore): BookBo
     robo: {
       async latest({ folder, filename }, limit, before) {
         const { rows } = await db.query<RoboMessage>(`
-          SELECT id::text AS id, page, body AS text, quiz FROM book_robo_messages m
+          SELECT id::text AS id, page, body AS text, quiz, commented_at IS NOT NULL AS commented FROM book_robo_messages m
           WHERE (folder, filename) = ($1, $2) AND ($3::bigint IS NULL OR m.id < $3)
           ORDER BY m.id DESC LIMIT $4`, [folder, filename, before ?? null, limit]);
         return rows;

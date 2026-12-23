@@ -24,6 +24,12 @@ The database keeps the question, options, answer key and explanation together. Y
 
 A separate model request checks each quiz against the passage without seeing the answer index or draft explanation. The reviewer explains each option in the order displayed. If the reviewer rejects the options or picks a different answer, Robo tries an observation instead. On a contents or references page, it looks for prose elsewhere in the book.
 
+### Saving a line to comments
+
+The comment button to the left of the arrows copies the bubble on screen into a new comment. The text becomes the comment body and the bubble's PDF page becomes its reference page. A quiz is copied with its choices, answer and notes, so you can solve or edit it in **Comments**. Your current answer is not copied.
+
+The comment shows a robot icon. The bubble gets a saved mark next to its page number. The mark stays after you delete the comment, and the button keeps working: each press adds another comment. If saving fails, the bubble says so, and pressing again reuses the same comment id to avoid a duplicate.
+
 ### How Robo chooses a line
 
 Robo looks for a passage that recent bubbles have covered least. It compares groups of three consecutive characters in the text and the message history. On a long page it can move the text window to include that passage. It uses up to 14 distinct messages from the last 32, keeping the latest six first and giving priority to earlier messages about the same page. On a divider, contents page or bibliography it picks a single passage elsewhere in the book. A second draft can use the next passage. Each new request samples the book again, even when nothing has been saved. For Korean drafts it shares just the opening words of previous bubbles with the writer to limit imitation. The reviewer still sees the complete lines.

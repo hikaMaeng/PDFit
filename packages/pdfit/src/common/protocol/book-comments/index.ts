@@ -14,6 +14,42 @@ export interface BookComment {
   updatedAt: string;
   images?: BookCommentImage[];
   referencePages?: number[];
+  quiz?: BookCommentQuiz;
+  /** Set when the comment was created from a viewer robot message. */
+  source?: 'robo';
+}
+
+/** The comment body is the question. */
+export interface BookCommentQuiz {
+  choices: string[];
+  correct: number;
+  explanation?: string;
+  /** One note per choice; an empty string falls back to the explanation. */
+  feedback?: string[];
+}
+
+export const BOOK_COMMENT_QUIZ_MIN_CHOICES = 2;
+export const BOOK_COMMENT_QUIZ_MAX_CHOICES = 6;
+export const BOOK_COMMENT_QUIZ_CHOICE_LIMIT = 200;
+export const BOOK_COMMENT_QUIZ_NOTE_LIMIT = 1_000;
+
+export function parseBookCommentQuiz(value: unknown): BookCommentQuiz | null {
+  if (!value || typeof value !== 'object') return null;
+  const { choices, correct, explanation, feedback } = value as Record<string, unknown>;
+  const note = (text: unknown): text is string => typeof text === 'string' &&
+    text.length <= BOOK_COMMENT_QUIZ_NOTE_LIMIT && !text.includes('\0');
+  if (!Array.isArray(choices) || choices.length < BOOK_COMMENT_QUIZ_MIN_CHOICES || choices.length > BOOK_COMMENT_QUIZ_MAX_CHOICES ||
+    !choices.every((choice) => typeof choice === 'string' && choice.trim() &&
+      choice.length <= BOOK_COMMENT_QUIZ_CHOICE_LIMIT && !choice.includes('\0')) ||
+    typeof correct !== 'number' || !Number.isInteger(correct) || correct < 0 || correct >= choices.length ||
+    (explanation !== undefined && !note(explanation)) ||
+    (feedback !== undefined && (!Array.isArray(feedback) || feedback.length !== choices.length || !feedback.every(note)))) return null;
+  const quiz: BookCommentQuiz = { choices: (choices as string[]).map((choice) => choice.trim()), correct };
+  if (new Set(quiz.choices).size !== quiz.choices.length) return null;
+  if (typeof explanation === 'string' && explanation.trim()) quiz.explanation = explanation.trim();
+  const notes = (feedback as string[] | undefined)?.map((text) => text.trim());
+  if (notes?.some(Boolean)) quiz.feedback = notes;
+  return quiz;
 }
 
 export interface BookCommentImage {
@@ -53,6 +89,10 @@ export interface WriteBookComment {
   body: string;
   images?: WriteBookCommentImage[];
   referencePages?: number[];
+  /** Omitted keeps the stored quiz on update; null removes it. */
+  quiz?: BookCommentQuiz | null;
+  /** Create only: the robot message this comment was copied from. */
+  roboId?: string;
 }
 
 export interface BookCommentStore {
@@ -128,6 +168,12 @@ export function parseBookComment(value: unknown): BookComment | null {
     if (!pages) return null;
     comment.referencePages = pages;
   }
+  if ('quiz' in value && value.quiz !== undefined) {
+    const quiz = parseBookCommentQuiz(value.quiz);
+    if (!quiz) return null;
+    comment.quiz = quiz;
+  }
+  if ('source' in value && value.source === 'robo') comment.source = 'robo';
   if (!('images' in value) || value.images === undefined) return comment;
   if (!Array.isArray(value.images) || value.images.length > BOOK_COMMENT_IMAGE_LIMIT) return null;
   const images = value.images.map(parseBookCommentImage);

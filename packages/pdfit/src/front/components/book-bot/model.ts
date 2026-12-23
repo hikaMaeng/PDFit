@@ -39,7 +39,7 @@ export class BookBotModel {
   loadError = false;
   active: BookBotSessionModel | null = null;
 
-  constructor(private readonly book: BookBotBook) {
+  constructor(readonly book: BookBotBook) {
     this.popupBookKey = viewerPopupBookKey(book);
     this.bookQuery = new URLSearchParams({ folder: book.folder, filename: book.filename });
     if (book.driveFileId) this.bookQuery.set('driveFileId', book.driveFileId);

@@ -4,9 +4,28 @@ import {
   ROBO_MESSAGES, isRoboRedraft, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
 } from '../../../../common/protocol/book-bot/robo.js';
 import type { BookBotModel } from '../model.js';
+import { bookCommentUrl, parseBookComment, type CommentBook } from '../../../../common/protocol/book-comments/index.js';
+import { createBrowserUuid } from '../../../browserUuid.js';
+import { localPageRevision, pageRevisionHeaders } from '../../../api/pageRevision.js';
+import { publishBookCommentChange } from '../../book-comments/countModel.js';
 
 const DISPLAY = 60_000;
 const RETRY = 300_000;
+
+export type SaveRoboComment = (message: RoboMessage, id: string) => Promise<void>;
+
+export function roboCommentWriter(book: CommentBook, request: typeof fetch = fetch): SaveRoboComment {
+  return async ({ id: roboId, page, text, quiz }, id) => {
+    const revision = await localPageRevision(book.folder, book.filename, AbortSignal.timeout(15_000));
+    const response = await request(`${bookCommentUrl(book)}&id=${id}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) },
+      body: JSON.stringify({ body: text, referencePages: [page], roboId, ...(quiz ? { quiz } : {}) }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok || !parseBookComment(await response.json())) throw new Error('Unable to save book comment.');
+    publishBookCommentChange(book);
+  };
+}
 
 export class RoboModel extends Emitter {
   private messages: RoboMessage[] = [];
@@ -25,8 +44,13 @@ export class RoboModel extends Emitter {
   private since = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private retry?: ReturnType<typeof setTimeout>;
+  // Key: robot message id; the value is the comment id to reuse until that save succeeds.
+  // Bounded by the messages held for this book and cleared on success.
+  private readonly commentIds = new Map<string, string>();
+  private readonly saving = new Set<string>();
+  private readonly failed = new Set<string>();
 
-  constructor(private url: string, private request = fetch) { super(); }
+  constructor(private url: string, private request = fetch, private readonly writeComment?: SaveRoboComment) { super(); }
 
   get current() { return this.messages[this.cursor]; }
   get selection() { return this.selected; }
@@ -42,6 +66,32 @@ export class RoboModel extends Emitter {
     if (this.selected === undefined) return;
     this.selected = undefined;
     this.restartDisplay();
+  }
+
+  get canComment() { return !!this.writeComment; }
+  get commenting() { return !!this.current && this.saving.has(this.current.id); }
+  get commentFailed() { return !!this.current && this.failed.has(this.current.id); }
+
+  /** Each successful call adds another comment. */
+  async comment() {
+    const message = this.current;
+    if (!message || !this.writeComment || this.saving.has(message.id)) return;
+    const commentId = this.commentIds.get(message.id) ?? createBrowserUuid();
+    this.commentIds.set(message.id, commentId);
+    this.saving.add(message.id);
+    this.failed.delete(message.id);
+    this.restartDisplay();
+    try {
+      await this.writeComment(message, commentId);
+      this.commentIds.delete(message.id);
+      // Mutate in place: `move` compares message identity while older history loads.
+      message.commented = true;
+    } catch {
+      this.failed.add(message.id);
+    } finally {
+      this.saving.delete(message.id);
+      this.emit();
+    }
   }
 
   get previous() { return this.cursor > 0 || (this.more && !this.loadingOlder); }
@@ -183,7 +233,7 @@ const companions = new WeakMap<BookBotModel, RoboModel>();
 export function getRobo(bot: BookBotModel) {
   let model = companions.get(bot);
   if (!model) {
-    model = new RoboModel(bot.url(ROBO_MESSAGES));
+    model = new RoboModel(bot.url(ROBO_MESSAGES), undefined, roboCommentWriter(bot.book));
     companions.set(bot, model);
   }
   return model;

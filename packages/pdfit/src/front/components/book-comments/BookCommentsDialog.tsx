@@ -5,6 +5,9 @@ import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import CloseIcon from '@mui/icons-material/Close';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
+import { CommentQuiz } from './CommentQuiz.js';
+import { CommentQuizEditor } from './CommentQuizEditor.js';
 import {
   BOOK_COMMENT_IMAGE_BYTES, BOOK_COMMENT_IMAGE_LIMIT, BOOK_COMMENT_IMAGE_TYPES, BOOK_COMMENT_LIMIT,
   bookCommentImageUrl, bookCommentPageCount, type BookComment, type CommentBook,
@@ -29,6 +32,7 @@ function BookCommentContent({ book, comment }: { book: CommentBook; comment: Boo
       {t(COMMENT.REFERENCE_PAGES)} · {comment.referencePages?.join(', ')}
     </Typography>}
     {comment.body.trim() && <BookCommentMarkdown body={comment.body} />}
+    {comment.quiz && <CommentQuiz key={comment.updatedAt} quiz={comment.quiz} />}
     {comment.images?.map(({ id, name }) => <Box component="img" key={id} alt={name}
       src={bookCommentImageUrl(book, comment.id, id)} loading="lazy"
       sx={{ display: 'block', width: '100%', height: 'auto', mt: 1 }} />)}
@@ -56,7 +60,13 @@ const CommentRow = memo(function CommentRow({ book, model, entry, disabled, date
     '&:not(:last-of-type)': { borderBottom: '1px solid', borderColor: 'divider' },
   }}>
     <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={.5}>
-      <Typography component="time" variant="caption" color="text.secondary" dateTime={entry.updatedAt}>{dateFormat.format(new Date(entry.updatedAt))}</Typography>
+      <Stack direction="row" alignItems="center" spacing={.75}>
+        {entry.source === 'robo' && <Box component="span" role="img" aria-label={t(COMMENT.FROM_ROBO)} title={t(COMMENT.FROM_ROBO)}
+          data-testid="comment-from-robo" sx={{ display: 'inline-flex', color: 'primary.main' }}>
+          <SmartToyOutlinedIcon fontSize="small" />
+        </Box>}
+        <Typography component="time" variant="caption" color="text.secondary" dateTime={entry.updatedAt}>{dateFormat.format(new Date(entry.updatedAt))}</Typography>
+      </Stack>
       <Stack direction="row" spacing={.5}>
         <Button size="small" disabled={disabled} onClick={() => model.setMode('edit', entry.id)}>{t('edit')}</Button>
         <Button size="small" color="error" disabled={disabled} onClick={() => model.setMode('delete', entry.id)}>{t('delete')}</Button>
@@ -72,7 +82,7 @@ const CommentEditor = memo(function CommentEditor({ model, formId, comment }: {
   const { t } = usePdfitI18n();
   const imageInput = useRef<HTMLInputElement>(null);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { mode, saving, draftImages, draftReferencePages, imageError, referencePagesError } = model;
+  const { mode, saving, draftImages, draftReferencePages, imageError, referencePagesError, draftQuiz } = model;
   return <Box component="form" id={formId} onSubmit={(event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -80,9 +90,10 @@ const CommentEditor = memo(function CommentEditor({ model, formId, comment }: {
     const pages = form.get('referencePages');
     if (typeof body === 'string' && typeof pages === 'string') void model.save(body, pages);
   }}>
-    <TextField autoFocus fullWidth multiline required={!draftImages.length} minRows={5} maxRows={12} name="body"
-      label={t(COMMENT.BODY)} defaultValue={mode === 'edit' ? comment?.body : ''}
+    <TextField autoFocus fullWidth multiline required={!!draftQuiz || !draftImages.length} minRows={draftQuiz ? 2 : 5} maxRows={12} name="body"
+      label={t(draftQuiz ? COMMENT.QUIZ_QUESTION : COMMENT.BODY)} defaultValue={mode === 'edit' ? comment?.body : ''}
       inputProps={{ maxLength: BOOK_COMMENT_LIMIT, readOnly: saving }} />
+    <CommentQuizEditor model={model} />
     <TextField fullWidth name="referencePages" label={t(COMMENT.REFERENCE_PAGES)}
       defaultValue={draftReferencePages} error={referencePagesError} onChange={model.clearReferencePagesError}
       helperText={referencePagesError ? <DismissibleAlert compact onDismiss={model.clearReferencePagesError}>

@@ -6,7 +6,8 @@ export function isRoboRedraft(data: unknown): data is typeof ROBO_REDRAFT {
 export const ROBO_BATCH = 64;
 export type RoboInput = { page: number; language: string };
 export type RoboQuiz = { choices: string[]; correct: number; explanation: string; feedback?: string[] };
-export type RoboMessage = { id: string; page: number; text: string; quiz?: RoboQuiz };
+/** `commented` stays true once the message was copied into a comment. */
+export type RoboMessage = { id: string; page: number; text: string; quiz?: RoboQuiz; commented?: boolean };
 
 export function parseRoboQuiz(value: unknown): RoboQuiz | null {
   if (!value || typeof value !== 'object') return null;
@@ -45,7 +46,8 @@ export function parseRoboMessage(value: unknown): RoboMessage | null {
   if (!isRoboId(id) || typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 ||
       typeof text !== 'string' || !text.trim()) return null;
   const quiz = 'quiz' in value ? parseRoboQuiz(value.quiz) : null;
-  return quiz ? { id, page, text, quiz } : { id, page, text };
+  const commented = 'commented' in value && value.commented === true;
+  return { id, page, text, ...(quiz ? { quiz } : {}), ...(commented ? { commented } : {}) };
 }
 
 export function parseRoboHistory(value: unknown): RoboHistory | null {

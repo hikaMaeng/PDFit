@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Save a Neuron Robo bubble to Comments with one button. The comment keeps the page and any quiz and shows a robot icon, and the bubble shows that you saved it.
+- Write quizzes in comments: two to six choices, a correct answer and optional notes.
+
 ## [0.7.0] - 2026-12-22
 
 - Neuron Robo joins the viewer with reading suggestions, draggable controls, and a history for each book. When visible, it sends passages and recent ideas to your configured AI server.
