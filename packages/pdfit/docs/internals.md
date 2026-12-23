@@ -223,6 +223,12 @@ connection failures and 502, 503 or 504 through the library guard's cooldown.
 The viewer offers a manual retry after five automatic attempts. A missing file
 still triggers the existing library refresh and missing-document message.
 
+PDFGPU also uses the initial-open retry when [loading the full PDF](../src/front/viewer/documentLoadSource.ts).
+For 502, 503 and 504 responses, it waits for the backoff or the server's numeric
+`Retry-After` (up to 15 seconds), whichever is longer. After five retries, it
+shows the opening error. Closing the viewer cancels the pending retry. A 404 or
+409 takes the existing error or revision-conflict path immediately.
+
 ## Sidebar preferences and document selection
 
 왼쪽 폴더·태그 항목은 이름과 개수만 표시한다. 섹션 제목 아이콘, 항목 이동,

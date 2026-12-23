@@ -21,7 +21,7 @@ function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export async function openPdfWithRetry<T>(open: () => Promise<T>, signal: AbortSignal, onRetry: () => void): Promise<T> {
+export async function openPdfWithRetry<T>(open: () => Promise<T>, signal: AbortSignal, onRetry?: () => void): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     signal.throwIfAborted();
     try {
@@ -29,8 +29,11 @@ export async function openPdfWithRetry<T>(open: () => Promise<T>, signal: AbortS
     } catch (error) {
       const delay = RETRY_DELAYS_MS[attempt];
       if (signal.aborted || delay === undefined || !isTransientPdfOpenError(error)) throw error;
-      onRetry();
-      await waitForRetry(delay, signal);
+      const retryAfterMs = (error as { retryAfterMs?: number }).retryAfterMs;
+      const serverDelay = typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) ? Math.min(15_000, retryAfterMs) : 0;
+      const wait = Math.max(delay, serverDelay);
+      onRetry?.();
+      await waitForRetry(wait, signal);
     }
   }
 }

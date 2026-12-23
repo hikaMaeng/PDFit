@@ -1,4 +1,5 @@
 import type { PdfDocumentEngine } from '@pdfgpu/core';
+import { openPdfWithRetry } from './pdfOpenRetry.js';
 
 type PdfCacheSource = 'memory' | 'disk' | 'miss';
 
@@ -30,8 +31,14 @@ export class DocumentLoadSource {
       if (source !== url) return open(source, onProgress);
 
       // Revalidate the bytes even when this URL was opened before a page edit.
-      const response = await fetch(url, { cache: 'no-cache', signal });
-      if (!response.ok) throw Object.assign(new Error(`failed to fetch document: ${response.status}`), { status: response.status });
+      const response = await openPdfWithRetry(async () => {
+        const reply = await fetch(url, { cache: 'no-cache', signal });
+        if (reply.ok) return reply;
+        const retryAfter = reply.headers.get('Retry-After');
+        const retryAfterMs = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : undefined;
+        await reply.body?.cancel().catch(() => undefined);
+        throw Object.assign(new Error(`failed to fetch document: ${reply.status}`), { status: reply.status, retryAfterMs });
+      }, signal);
       const tier = response.headers.get('X-Pdfit-Cache');
       const totalBytes = Number(response.headers.get('Content-Length'));
       let body = response;
