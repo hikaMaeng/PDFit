@@ -11,9 +11,10 @@ import { popupTextFontSize } from '../viewer-popup/ViewerPopupText.js';
 const remarkPlugins = [remarkGfm, remarkBreaks];
 
 // See docs/usage.md#book-comments-markdown.
-export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body, renderImages = true }: {
+export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body, renderImages = true, wrapCodeBlocks = false }: {
   body: string;
   renderImages?: boolean;
+  wrapCodeBlocks?: boolean;
 }) {
   const { t } = usePdfitI18n();
   const prefix = `comment-${useId()}-`;
@@ -37,8 +38,8 @@ export const BookCommentMarkdown = memo(function BookCommentMarkdown({ body, ren
     '& blockquote': { mx: 0, paddingInlineStart: '0.75em', borderInlineStart: '3px solid', borderColor: 'divider', color: 'text.secondary' },
     '& code, & pre': { bgcolor: 'action.hover', borderRadius: 1 },
     '& :not(pre) > code': { px: .5 },
-    '& pre': { p: 1, overflowX: 'auto' },
-    '& pre > code': { bgcolor: 'transparent', overflowWrap: 'normal' },
+    '& pre': { p: 1, overflowX: wrapCodeBlocks ? 'visible' : 'auto', whiteSpace: wrapCodeBlocks ? 'break-spaces' : 'pre' },
+    '& pre > code': { bgcolor: 'transparent', overflowWrap: wrapCodeBlocks ? 'anywhere' : 'normal' },
     '& .comment-markdown-table': { my: 1, overflowX: 'auto' },
     '& table': { borderCollapse: 'collapse' },
     '& th, & td': { border: '1px solid', borderColor: 'divider', px: 1, py: .5 },

@@ -39,7 +39,7 @@ export default PageOcrDialog;
 
 const defaultRect = () => ({ x: 24, y: 84, width: 680, height: 550 });
 const minWidth = 340;
-const renderMarkdown = (text: string) => <BookCommentMarkdown body={text} />;
+const renderMarkdown = (text: string) => <BookCommentMarkdown body={text} wrapCodeBlocks />;
 
 function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   bookKey: string; page: number; pageCount: number; viewerPage: number; onPage: (page: number) => void;
