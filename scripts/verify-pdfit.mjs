@@ -36,5 +36,8 @@ function includesInEntry(entry, text) {
 assert(serviceEntry.file !== viewerEntry.file, 'The integrated app needs separate service and viewer entries.');
 assert(includesInEntry('index.html', '/settings'), 'Integrated service bundle is missing the settings route.');
 assert(includesInEntry('viewer/index.html', 'PDF Viewer'), 'Integrated viewer bundle is missing viewer entry content.');
+assert(existsSync(path.join(dist, 'node_modules/@pdfit/bot2/dist/server/index.js')), 'Integrated artifact is missing Bot2 runtime.');
+assert(includesInEntry('viewer/index.html', '/api/bot2'), 'Integrated viewer bundle is missing Bot2.');
+assert(includesInEntry('index.html', '/api/bot2'), 'Integrated service bundle is missing Bot2.');
 
 console.log('verify:pdfit artifact checks passed');

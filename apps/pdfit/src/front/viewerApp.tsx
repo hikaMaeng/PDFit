@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { configurePdfitBrowserAccount, gestureBindings, createPdfitViewerApp } from '@pdfit/pdfit/client/viewer';
+import { Bot2Assistant } from '@pdfit/bot2/front';
 import type { FreeSession } from './auth/api';
 import { SHARED_BOOK_VIEWER } from '@pdfit/pdfit/common/protocol/book-sharing';
 
@@ -10,6 +11,7 @@ export function createAuthenticatedViewer(session: FreeSession) {
   configurePdfitBrowserAccount(session.accountId);
   void gestureBindings.connectAccount();
   return createPdfitViewerApp({
+    AssistantExtension: Bot2Assistant,
     extraRoutes: [{ path: '/drive/:mountId/:fileId', element: <FreeDriveReader /> },
       { path: SHARED_BOOK_VIEWER + '/:id', element: <SharedReader /> }],
     appName: 'PDFit Viewer',

@@ -18,6 +18,7 @@ AGENTS.md
 !/apps/pdfit/
 /packages/*/
 !/packages/pdfit/
+!/packages/pdfit-bot2/
 apps/*/.env
 apps/*/docker/volumes/data/
 apps/*/.turbo/

@@ -110,9 +110,11 @@ try {
   if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 10)) {
     throw new Error('The integration runner requires Node.js 22.10 or later');
   }
-  const files = [
+  const bot2Files = await discoverTests('../../pdfit-bot2/tests/', 'PDFIT_TEST_DATABASE_URL');
+  const files = process.argv.includes('--bot2') ? bot2Files : [
     ...await discoverTests('../tests/', 'PDFIT_TEST_DATABASE_URL'),
     ...await discoverTests('../../../apps/pdfit/tests/', 'FREE_DRIVE_TEST_DATABASE_URL'),
+    ...bot2Files,
   ];
   const endpoint = !process.env.DOCKER_CONTEXT && process.env.DOCKER_HOST
     ? process.env.DOCKER_HOST

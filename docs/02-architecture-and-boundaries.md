@@ -6,6 +6,10 @@
 
 The filesystem, PDF cache, and Drive adapter use the same HTTP byte-range parser.
 
+## Bot2 package
+
+`packages/pdfit-bot2` owns the new assistant's frontend, protocol, execution and storage. The PDFit app supplies account-scoped model and search adapters. The viewer provides a feature-neutral extension interface. Bot2 has its own import boundary check and no dependency on the original book Bot.
+
 ### 앱과 공유 패키지의 import 검사
 
 `npm run verify:import-boundaries`는 `packages/pdfit/src`와 `apps/pdfit/src`를 검사한다. 공유 패키지에서 앱으로 향하는 참조도 차단한다. `verify:repo`에도 같은 검사가 포함되어 있다. 독립 명령은 Docker 없이 실행한다.

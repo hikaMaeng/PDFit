@@ -1,0 +1,32 @@
+{
+  "name": "@pdfit/bot2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./front": { "types": "./dist/front/index.d.ts", "default": "./dist/front/index.js" },
+    "./server": { "types": "./dist/server/index.d.ts", "default": "./dist/server/index.js" },
+    "./protocol": { "types": "./dist/common/protocol/bot2/index.d.ts", "default": "./dist/common/protocol/bot2/index.js" }
+  },
+  "scripts": { "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.json && tsc -p tsconfig.front.json" },
+  "dependencies": {
+    "express": "4.22.2",
+    "pg": "8.16.3",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
+  },
+  "peerDependencies": {
+    "@mui/icons-material": "5.16.0",
+    "@mui/material": "5.16.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/express": "4.17.21",
+    "@types/node": "22.10.0",
+    "@types/pg": "8.15.6",
+    "@types/react": "18.2.79",
+    "@types/react-dom": "18.2.25",
+    "typescript": "5.7.3"
+  }
+}

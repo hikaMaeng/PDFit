@@ -1,0 +1,125 @@
+export const BOT2_PATH = '/api/bot2';
+
+export type Bot2Book = { folder: string; filename: string; driveFileId?: string };
+export type Bot2Surface = 'viewer' | 'library';
+export type Bot2Context = {
+  tabId: string;
+  surface: Bot2Surface;
+  book?: Bot2Book;
+  page?: number;
+  pageCount?: number;
+  revision?: string;
+  selection?: string;
+  viewer?: Record<string, unknown>;
+  outline?: unknown;
+  location?: string;
+};
+
+export type Bot2ActionKind = 'read' | 'change' | 'viewer' | 'job';
+export type Bot2ReceiptStatus = 'done' | 'failed' | 'pending' | 'unknown';
+export type Bot2Command = {
+  id: string;
+  action: string;
+  args: Record<string, unknown>;
+  kind: Bot2ActionKind;
+  label: string;
+};
+export type Bot2Receipt = { commandId: string; status: Bot2ReceiptStatus; data?: unknown; message?: string };
+export type Bot2Artifact = { id: string; kind: 'quiz' | 'diagram' | 'image' | 'audio'; title: string; data: unknown };
+export type Bot2StepLog = { id: string; action: string; label: string; status: 'running' | Bot2ReceiptStatus; message?: string };
+export type Bot2Turn = {
+  id: string;
+  question: string;
+  answer: string;
+  status: 'running' | 'complete' | 'failed' | 'cancelled' | 'incomplete';
+  steps: Bot2StepLog[];
+  artifacts: Bot2Artifact[];
+};
+export type Bot2Session = { id: string; title: string; turns: Bot2Turn[]; updatedAt: string };
+export type Bot2SessionSummary = Pick<Bot2Session, 'id' | 'title' | 'updatedAt'>;
+export type Bot2Step = { session: Bot2Session; command?: Bot2Command };
+export type Bot2Image = { name: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; base64: string };
+export type Bot2Upload = { name: string; size: number };
+export type Bot2Start = { sessionId?: string; turnId: string; question: string; context: Bot2Context; images?: Bot2Image[]; uploads?: Bot2Upload[] };
+export type Bot2ReceiptRequest = { context: Bot2Context; receipt: Bot2Receipt };
+
+export const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+export const isBot2Id = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max && !value.includes('\0');
+const positive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+
+export function parseBot2Context(value: unknown): Bot2Context | null {
+  if (!isRecord(value) || !isBot2Id(value.tabId) || (value.surface !== 'viewer' && value.surface !== 'library')) return null;
+  const { tabId, surface, book, page, pageCount, revision, selection, viewer, outline, location } = value;
+  if (book !== undefined && (!isRecord(book) || !text(book.folder, 1024) || !text(book.filename, 500) ||
+      (book.driveFileId !== undefined && !text(book.driveFileId, 1024)))) return null;
+  if (page !== undefined && !positive(page) || pageCount !== undefined && !positive(pageCount) ||
+      revision !== undefined && !text(revision, 300) || selection !== undefined && !text(selection, 32000) ||
+      viewer !== undefined && !isRecord(viewer) || location !== undefined && !text(location, 2048)) return null;
+  const target = book as Bot2Book | undefined;
+  return { tabId, surface, ...(target && { book: { folder: target.folder, filename: target.filename, ...(target.driveFileId && { driveFileId: target.driveFileId }) } }), ...(page && { page }), ...(pageCount && { pageCount }),
+    ...(revision !== undefined && { revision }), ...(selection !== undefined && { selection }), ...(viewer && { viewer }),
+    ...(outline !== undefined && { outline }), ...(location !== undefined && { location }) };
+}
+
+export function parseBot2Start(value: unknown): Bot2Start | null {
+  if (!isRecord(value) || !isBot2Id(value.turnId) || value.sessionId !== undefined && !isBot2Id(value.sessionId) ||
+      !text(value.question, 32000)) return null;
+  const images = value.images;
+  if (images !== undefined && (!Array.isArray(images) || images.length > 3 || images.some(image => !isRecord(image) ||
+    !text(image.name, 200) || !['image/png', 'image/jpeg', 'image/webp'].includes(image.mimeType as string) ||
+    typeof image.base64 !== 'string' || !image.base64.length || image.base64.length > 4_000_000 || image.base64.length % 4 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(image.base64)))) return null;
+  if (!value.question.trim() && !images?.length) return null;
+  const uploads = value.uploads;
+  if (uploads !== undefined && (!Array.isArray(uploads) || uploads.length > 3 || uploads.some(file => !isRecord(file) ||
+      !text(file.name, 500) || !/\.pdf$/i.test(file.name) || /[/\\]/.test(file.name) || !positive(file.size)))) return null;
+  const context = parseBot2Context(value.context);
+  return context ? { turnId: value.turnId, question: value.question.trim(), context, ...(value.sessionId && { sessionId: value.sessionId }),
+    ...(images?.length && { images: (images as Bot2Image[]).map(({ name, mimeType, base64 }) => ({ name, mimeType, base64 })) }),
+    ...(uploads?.length && { uploads: (uploads as Bot2Upload[]).map(({ name, size }) => ({ name, size })) }) } : null;
+}
+
+export function parseBot2Receipt(value: unknown): Bot2Receipt | null {
+  if (!isRecord(value) || !isBot2Id(value.commandId) || !['done', 'failed', 'pending', 'unknown'].includes(value.status as string) ||
+      (value.message !== undefined && !text(value.message, 4096))) return null;
+  return { commandId: value.commandId, status: value.status as Bot2ReceiptStatus,
+    ...(value.data !== undefined && { data: value.data }), ...(value.message !== undefined && { message: value.message }) };
+}
+
+export function parseBot2ReceiptRequest(value: unknown): Bot2ReceiptRequest | null {
+  if (!isRecord(value)) return null;
+  const context = parseBot2Context(value.context);
+  const receipt = parseBot2Receipt(value.receipt);
+  return context && receipt ? { context, receipt } : null;
+}
+
+export function parseBot2Session(value: unknown): Bot2Session | null {
+  if (!isRecord(value) || !isBot2Id(value.id) || !text(value.title, 32000) || !Array.isArray(value.turns) ||
+      !text(value.updatedAt, 100)) return null;
+  for (const turn of value.turns) {
+    if (!isRecord(turn) || !isBot2Id(turn.id) || typeof turn.question !== 'string' || typeof turn.answer !== 'string' ||
+        !['running', 'complete', 'failed', 'cancelled', 'incomplete'].includes(turn.status as string) ||
+        !Array.isArray(turn.steps) || !Array.isArray(turn.artifacts)) return null;
+    for (const step of turn.steps) {
+      if (!isRecord(step) || !text(step.id, 256) || !text(step.action, 256) || !text(step.label, 500) ||
+          !['running', 'done', 'failed', 'pending', 'unknown'].includes(step.status as string) ||
+          (step.message !== undefined && !text(step.message, 8000))) return null;
+    }
+    for (const artifact of turn.artifacts) {
+      if (!isRecord(artifact) || !isBot2Id(artifact.id) || !text(artifact.title, 500) ||
+          !['quiz', 'diagram', 'image', 'audio'].includes(artifact.kind as string)) return null;
+    }
+  }
+  return value as Bot2Session;
+}
+
+export function parseBot2Step(value: unknown): Bot2Step | null {
+  if (!isRecord(value)) return null;
+  const session = parseBot2Session(value.session);
+  if (!session) return null;
+  const command = value.command;
+  if (command !== undefined && (!isRecord(command) || !isBot2Id(command.id) || !text(command.action, 256) ||
+      !text(command.label, 500) || !isRecord(command.args) || !['read', 'change', 'viewer', 'job'].includes(command.kind as string))) return null;
+  return { session, ...(command && { command: command as Bot2Command }) };
+}

@@ -16,7 +16,7 @@ import type { UpdateBookmarkRequest } from '../../common/protocol/bookmarks/inde
 import { getViewerNavigationModel } from '../model/viewerNavigationModel.js';
 import { notifyBookmarkChange, publishBookmarkChange, subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
 import { createBookmarkOptimistically, deleteBookmarkOptimistically, updateBookmarkOptimistically } from '../model/optimisticBookmarks.js';
-import { isPendingUploadDriveFileId, isViewerCommand, registerViewerWindow, VIEWER_REOPENED, viewerDocumentKey } from '../viewer/openViewer.js';
+import { isPendingUploadDriveFileId, isViewerCommand, openViewer, registerViewerWindow, VIEWER_REOPENED, viewerDocumentKey } from '../viewer/openViewer.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { ViewerPanel } from '../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../components/viewer-popup/ViewerPanelSlot.js';
@@ -34,6 +34,7 @@ import { parseClipOcrChange, parsePageOcrChange } from '../../common/protocol/oc
 import { addSampleToLibrary, getSampleLibraryStatus } from '../api/samples.js';
 import BookMetadataDialog from '../components/BookMetadataDialog.js';
 import { usePdfitFrontConfig } from '../context.js';
+import { assistantTabId, invalidateAssistantContent, uploadAssistantCover, type AssistantHost } from '../assistantHost.js';
 import { tagsApi } from '../api/tags.js';
 import TagChip from '../components/TagChip.js';
 import { recordDocumentOpened } from '../model/documentOpenHistory.js';
@@ -107,7 +108,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const { t, ui } = usePdfitI18n();
   const [fullscreen, setFullscreen] = useState(false);
   const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
-  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled, studyComicEnabled } = usePdfitFrontConfig();
+  const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled, studyComicEnabled, AssistantExtension } = usePdfitFrontConfig();
   const driveFileId = requestedDriveFileId;
   const pendingUpload = isPendingUploadDriveFileId(driveFileId);
   const commentsButtonId = useId();
@@ -518,6 +519,49 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       return false;
     },
   }), [bot, folderName, fileName, revision, pageTranslationEnabled, commentsBook, commentsPanel, exportPanel]);
+  const assistantPort = useRef<AssistantHost | null>(null);
+  const assistantViewer = useMemo(() => AssistantExtension && !pendingUpload ? {
+    book: commentsBook,
+    access: sample ? 'sample' as const : 'local' as const,
+    captureClip: !sample ? async (capture: PdfGpuCaptureResult, update: UpdateBookmarkRequest) => {
+      let saved: import('../../common/protocol/bookmarks/index.js').BookmarkRecord | undefined;
+      const operation = createBookmarkOptimistically(folderName, fileName, { pageIndex: capture.pageIndex, rect: capture.rect,
+        borderColor: update.borderColor ?? '#f59e0b', fillColor: update.fillColor ?? null, fillOpacity: update.fillOpacity ?? 0.2,
+        comment: update.comment ?? null, imageMimeType: capture.mimeType, imageBase64: capture.imageBase64 }, {
+        upsert(record) { bookmarkModel.upsert(record); if (!record.id.startsWith('pending-bookmark-')) saved = record; },
+        remove: id => bookmarkModel.remove(id),
+      }, driveFileId, revision);
+      if (!await operation.completion || !saved) throw new Error('The clip was not saved.');
+      return saved;
+    } : undefined,
+    register(port: AssistantHost) {
+      assistantPort.current = port;
+      return () => { if (assistantPort.current === port) assistantPort.current = null; };
+    },
+    openPanel(panel: string, page: number, pageCount: number) {
+      if (panel === 'ocr' && localOcr) { pageOcrModel.open(folderName, fileName, page, pageCount, revision); return true; }
+      if (panel === 'translation' && localOcr && pageTranslationEnabled) { pageTranslationModel.open(commentsBook, page, pageCount, revision); return true; }
+      if (panel === 'comments' && !sample) { viewerBookCommentsModel.open(commentsBook, page, undefined, revision); commentsPanel.open(); return true; }
+      if (panel === 'export') { exportPanel.open(); return true; }
+      return false;
+    },
+  } : undefined, [AssistantExtension, sample, pendingUpload, commentsBook, localOcr, folderName, fileName, revision, pageTranslationEnabled, commentsPanel, exportPanel, bookmarkModel, driveFileId]);
+  const assistantHost = useMemo<AssistantHost>(() => ({
+    snapshot: () => assistantPort.current?.snapshot() ?? { tabId: assistantTabId(), surface: 'viewer', book: commentsBook,
+      revision: revision ?? undefined, location: window.location.pathname, viewer: { access: sample ? 'sample' : 'local' }, outline: { status: 'unloaded' } },
+    async execute(action, args) {
+      if (action === 'host.invalidate') return invalidateAssistantContent(args);
+      if (action === 'cover.upload') return uploadAssistantCover(args);
+      if (action === 'library.open_book') {
+        const { folder, filename, driveFileId, page } = args;
+        if (typeof folder !== 'string' || typeof filename !== 'string' || !filename) throw new Error('Book is required.');
+        openViewer({ folder, filename, driveFileId: typeof driveFileId === 'string' ? driveFileId : undefined, page: typeof page === 'number' ? page : undefined });
+        return { requested: filename };
+      }
+      if (!assistantPort.current) throw new Error('Viewer is not available.');
+      return assistantPort.current.execute(action, args);
+    },
+  }), [commentsBook, revision, sample]);
   const commentsLayer = useMemo(() => <ViewerPanelSlot panel={commentsPanel}>{open =>
     open && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />
   }</ViewerPanelSlot>, [commentsPanel, commentsPanelId, commentsBook, closeComments]);
@@ -549,8 +593,9 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
         } : undefined} />
     }</ViewerPanelSlot>
     {bot && <BookBotButton {...bot} documentUrl={pdfUrl} />}
+    {AssistantExtension && !pendingUpload && <AssistantExtension host={assistantHost} surface="viewer" />}
   </>, [bot, closeComments, commentsBook, commentsPanel, commentsButtonId, commentsPanelId, exportPanel,
-    pdfUrl, pendingUpload, revision, sample, stateLoaded]);
+    pdfUrl, pendingUpload, revision, sample, stateLoaded, AssistantExtension, assistantHost]);
   const documentActions = usePageCommands(documentButtons);
   const pageOcrAction = usePageCommands(ocrButtons);
 
@@ -644,6 +689,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             documentId={documentUrl}
             pageEdit={pageEdit}
             botViewer={botViewer ?? undefined}
+            assistantViewer={assistantViewer}
             initialPage={initialPage ?? savedState?.page ?? null}
             initialScale={initialViewerScale}
             initialFitMode={initialViewerFitMode}

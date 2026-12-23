@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { IconButton, Tooltip } from '@mui/material';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
@@ -24,7 +24,7 @@ const graphics = [
 const emptySnapshot = () => undefined;
 const noopUnsubscribe = () => {};
 
-export default function BookCommentButton({ book, disabled }: { book: CommentBook; disabled: boolean }) {
+export default function BookCommentButton({ book, disabled, registerOpen }: { book: CommentBook; disabled: boolean; registerOpen?: (open: () => boolean) => () => void }) {
   const { folder, filename, driveFileId, freeDrive } = book;
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
@@ -33,11 +33,16 @@ export default function BookCommentButton({ book, disabled }: { book: CommentBoo
   const count = useSyncExternalStore(subscribe, () => bookCommentCountModel.get(book), emptySnapshot);
   const label = t(COMMENT.BUTTON);
   const countLabel = count === undefined ? undefined : t(COMMENT.COUNT, { count });
+  const openComments = useCallback(() => {
+    if (disabled) return false;
+    bookCommentsModel.open(book); setOpen(true); return true;
+  }, [book, disabled]);
+  useEffect(() => registerOpen?.(openComments), [registerOpen, openComments]);
 
   return <>
     <Tooltip title={countLabel ?? label}><span>
       <IconButton aria-label={label} aria-description={countLabel} aria-haspopup="dialog" size="small" disabled={disabled}
-        onClick={() => { bookCommentsModel.open(book); setOpen(true); }} sx={{ color: 'primary.main' }}>
+        onClick={openComments} sx={{ color: 'primary.main' }}>
         {count === undefined
           ? <ChatBubbleOutlineIcon fontSize="small" />
           : <img src={graphics[Math.min(count, 10)]} alt="" width={28} height={27} draggable={false} />}

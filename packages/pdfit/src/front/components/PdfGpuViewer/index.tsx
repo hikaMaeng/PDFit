@@ -34,6 +34,11 @@ import { viewerBackgroundPalette, viewerBackgroundPreference } from '../../model
 import { RSC } from './resource.js';
 import PdfOutlineDialog from '../PdfViewer/PdfOutlineDialog.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
+import { getOutlineModel } from '../../viewer/outlineModel.js';
+import { assistantTabId, type AssistantHost, type AssistantPanelRegistrar } from '../../assistantHost.js';
+import type { PdfPageEditOperation } from '../../../common/protocol/pdf-page-edit/index.js';
+import { PDF_PAGE_EDIT_MAX_BYTES } from '../../../common/protocol/pdf-page-edit/index.js';
+import { downloadExportFile, exportBaseName, formatDocumentExportMarkdown, loadDocumentExportBundle, originalPdfDownloadUrl } from '../../export/documentExport.js';
 import type { BookstoreOutlineLookup } from '../../../common/outlines/bookstoreOutline.js';
 import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
 import { ClipCommentLayer } from './ClipCommentLayer.js';
@@ -94,6 +99,10 @@ type Props = {
   pageEdit?: { model: PageEditModel; onSaved: OnPageEditSaved };
   botViewer?: { model: BookBotModel; folder: string; filename: string;
     openPanel(panel: string, page: number, pageCount: number, args: ViewerPanelRequest): boolean };
+  assistantViewer?: { register(host: AssistantHost): () => void; book: { folder: string; filename: string; driveFileId?: string };
+    access?: 'local' | 'free-drive' | 'sample';
+    captureClip?: (capture: PdfGpuCaptureResult, update: UpdateBookmarkRequest) => Promise<BookmarkRecord>;
+    openPanel(panel: string, page: number, pageCount: number, args: Record<string, unknown>): boolean };
   initialPage?: number | null;
   initialScale?: number;
   initialFitMode?: 'none' | 'width' | 'height';
@@ -174,6 +183,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   documentId = url,
   pageEdit,
   botViewer,
+  assistantViewer,
   initialPage,
   initialScale,
   initialFitMode,
@@ -205,6 +215,11 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const loadSource = useMemo(() => suppliedSource ?? (/^\/api\/(?:book-sharing|drive\/mounts)\//.test(url)
     ? new DocumentLoadSource() : undefined), [suppliedSource, url]);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const assistantPanels = useRef(new Map<string, (args: Record<string, unknown>) => boolean | Promise<boolean>>());
+  const registerAssistantPanel = useCallback<AssistantPanelRegistrar>((panel, open) => {
+    assistantPanels.current.set(panel, open);
+    return () => { if (assistantPanels.current.get(panel) === open) assistantPanels.current.delete(panel); };
+  }, []);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const viewportId = useId();
   const [controller, setController] = useState<PdfGpuViewerController | null>(null);
@@ -630,7 +645,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const previousSelection = useRef('');
   useEffect(() => {
     previousSelection.current = '';
-    if (!botViewer) return;
+    if (!botViewer && !assistantViewer) return;
     const remember = () => {
       const active = activePdfTextSelection();
       if (active?.layer instanceof HTMLElement && canvasMove.frameRef.current?.contains(active.layer)) {
@@ -639,7 +654,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     };
     document.addEventListener('selectionchange', remember);
     return () => document.removeEventListener('selectionchange', remember);
-  }, [documentId, botViewer?.model, canvasMove.frameRef]);
+  }, [documentId, botViewer?.model, assistantViewer, canvasMove.frameRef]);
 
   useEffect(() => botViewer && subscribeBookContentChanges(botViewer, kind => {
     if (kind === 'annotation') annotation.refresh();
@@ -744,6 +759,176 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   }, [annotation, botViewer, canvasMove, changePageLayout, controller, documentId, goToPage, onColorAdjustmentsChange, openingLocked,
     openOutline, pageEdit, selectSpreadCover, toggleContinuousScroll, url]);
 
+  useLayoutEffect(() => {
+    if (!assistantViewer || !controller) return;
+    const outline = getOutlineModel(readOutline, outlineStorage);
+    const documentRevision = () => pageEdit?.model.getDocumentRevision() ?? pageRevisionFromUrl(url);
+    const outlineState = () => ({ ...(outline.visibleOutline ?? { status: 'unloaded' }), pending: outline.pending, needsLoad: outline.needsLoad,
+      mode: outline.mode, error: outline.error, canSave: outline.canSave, retained: outline.retained });
+    const snapshot = () => {
+      const current = controller.getState();
+      return { tabId: assistantTabId(), surface: 'viewer' as const, book: assistantViewer.book,
+        revision: documentRevision() ?? undefined, page: current.activePage ?? 1, pageCount: current.pageCount || undefined,
+        selection: previousSelection.current || undefined, outline: outlineState(),
+        viewer: { documentId, access: assistantViewer.access ?? 'local', readOnly, layout: current.viewMode === 'spread' ? 'double' : 'single', continuous: current.scrollMode === 'continuous',
+          zoom: Math.round(current.zoom * 100), fit: current.fitMode, coverAlone: current.spreadPairing === 'alone',
+          deskew: current.deskew, ...current.colorAdjustments, tool: annotation.tool,
+          canUndo: annotation.canUndo, canRedo: annotation.canRedo, loadPhase: current.loadPhase,
+          background: viewerBackgroundPreference.getColor(), canvas: canvasMove.model.isEnabled() } };
+    };
+    const waitForPage = async (page: number) => {
+      const current = controller.getState();
+      const expected = normalizeViewerPage(page, current.pageCount, viewerModeFromParts(current.scrollMode, current.viewMode), current.spreadPairing);
+      goToPage(page);
+      for (let attempt = 0; attempt < 80; attempt++) {
+        if (controller.getState().activePage === expected) return;
+        await new Promise(resolve => window.setTimeout(resolve, 50));
+      }
+      throw new Error('Viewer page navigation did not finish.');
+    };
+    const unsubscribeOutline = outlineStorage?.subscribeChanges?.(outline.invalidate);
+    const unregisterHost = assistantViewer.register({ snapshot, async execute(action, args) {
+      if (Object.prototype.hasOwnProperty.call(args, '__assistantRevision') && args.__assistantRevision !== (documentRevision() ?? undefined)) throw new Error('The PDF revision changed.');
+      if (action === 'viewer.state') return snapshot();
+      if (action === 'viewer.outline') {
+        if (!outline.pending && outline.needsLoad && outline.mode === 'view') await outline.load();
+        return outlineState();
+      }
+      const current = controller.getState();
+      if (openingLocked || !['ready', 'rendering'].includes(current.loadPhase) || !current.pageCount) throw new Error('Viewer is not ready.');
+      const page = typeof args.page === 'number' ? args.page : current.activePage ?? 1;
+      if (!Number.isInteger(page) || page < 1 || page > current.pageCount) throw new Error('Invalid PDF page.');
+      if (action === 'viewer.navigate' || action === 'viewer.select_text') {
+        previousSelection.current = '';
+        await waitForPage(page);
+        if (action === 'viewer.select_text') {
+          if (typeof args.text !== 'string' || !args.text.trim()) throw new Error('Text required.');
+          canvasMove.model.setEnabled(false);
+          if (annotation.tool !== 'select') annotation.selectTool('select');
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const layer = canvasMove.frameRef.current?.querySelector<HTMLElement>(`[data-testid="pdf-selectable-page"][data-page-index="${page - 1}"]`);
+            if (layer && selectPdfPhrase(layer, args.text.trim())) { previousSelection.current = args.text.trim(); return snapshot(); }
+            await new Promise(resolve => window.setTimeout(resolve, 50));
+          }
+          throw new Error('Text was not found in the viewer.');
+        }
+        return snapshot();
+      }
+      if (action === 'viewer.open') {
+        if (args.panel === 'outline') { openOutline(); return outlineState(); }
+        if (args.panel === 'clips') {
+          if (assistantViewer.access === 'sample' || !onBookmarkCaptured) throw new Error('Clips are unavailable for this document.');
+          canvasMove.model.setEnabled(false); if (!annotation.toolModel.isClipPanelOpen()) annotation.selectTool('bookmark'); return { opened: true };
+        }
+        if (args.panel === 'index' || args.panel === 'search') {
+          if (!await assistantPanels.current.get(args.panel)?.(args)) throw new Error('Panel unavailable.');
+          return { opened: args.panel };
+        }
+        if (typeof args.panel === 'string' && assistantViewer.openPanel(args.panel, page, current.pageCount, args)) return { opened: args.panel };
+        throw new Error('Panel unavailable.');
+      }
+      if (action === 'viewer.select_tool') {
+        if (typeof args.tool !== 'string' || !['select', 'bookmark', 'highlight', 'text', 'pen', 'rectangle', 'circle', 'line', 'arrow'].includes(args.tool)) throw new Error('Unknown annotation tool.');
+        if ((assistantViewer.access === 'sample' && args.tool !== 'select') || (readOnly && args.tool !== 'select' && args.tool !== 'bookmark')) throw new Error('Tool unavailable in this reader.');
+        canvasMove.model.setEnabled(false);
+        annotation.selectTool(args.tool as AnnotationTool);
+        return snapshot();
+      }
+      if (action === 'viewer.undo' || action === 'viewer.redo') {
+        if (action === 'viewer.undo' && annotation.canUndo) annotation.undo();
+        else if (action === 'viewer.redo' && annotation.canRedo) annotation.redo();
+        else throw new Error('No matching annotation operation.');
+        return snapshot();
+      }
+      if (action === 'viewer.edit_pdf') {
+        const operation = args.operation;
+        if (!pageEdit || !documentRevision() || pageEdit.model.saving || typeof operation !== 'string' || !['left', 'right', 'delete', 'replace', 'insert-before', 'insert-after'].includes(operation)) throw new Error('PDF edit unavailable.');
+        if (operation === 'delete' && current.pageCount <= 1) throw new Error('Cannot delete the last page.');
+        let image: File | undefined;
+        if (typeof args.imageBase64 === 'string' && typeof args.mimeType === 'string' && /^image\/(png|jpeg|webp)$/.test(args.mimeType)) {
+          image = new File([Uint8Array.from(atob(args.imageBase64), char => char.charCodeAt(0))], 'page-image', { type: args.mimeType });
+        }
+        if (operation === 'replace' && !image) throw new Error('Replacement image required.');
+        let saved = false;
+        await pageEdit.model.save({ page, pageCount: current.pageCount, operation: operation as PdfPageEditOperation, image },
+          (...values) => { saved = true; pageEdit.onSaved(...values); });
+        if (!saved) throw new Error(`PDF edit was not saved (${pageEdit.model.error ?? 'unavailable'}).`);
+        return { saved: true, revision: documentRevision() };
+      }
+      if (action === 'viewer.copy') {
+        const selected = typeof args.text === 'string' ? args.text : previousSelection.current;
+        if (!selected || !navigator.clipboard) throw new Error('No available text or clipboard.');
+        await navigator.clipboard.writeText(selected);
+        return { copied: selected.length };
+      }
+      if (action === 'viewer.export') {
+        const filename = exportBaseName(assistantViewer.book.filename);
+        if (args.format === 'markdown' || args.format === 'json') {
+          if (assistantViewer.access && assistantViewer.access !== 'local') throw new Error('Metadata export is unavailable for this document.');
+          const bundle = await loadDocumentExportBundle({ ...assistantViewer.book, documentId });
+          if (args.format === 'markdown') downloadExportFile(filename + '.md', formatDocumentExportMarkdown(bundle), 'text/markdown;charset=utf-8');
+          else downloadExportFile(filename + '.json', JSON.stringify(bundle, null, 2), 'application/json;charset=utf-8');
+          return { downloaded: filename };
+        }
+        if (args.startPage === undefined && args.endPage === undefined) {
+          const anchor = document.createElement('a'); anchor.href = originalPdfDownloadUrl(url); anchor.download = assistantViewer.book.filename; anchor.click();
+          return { downloadRequested: assistantViewer.book.filename };
+        }
+        const start = typeof args.startPage === 'number' ? args.startPage : 1, end = typeof args.endPage === 'number' ? args.endPage : current.pageCount;
+        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start || end > current.pageCount) throw new Error('Invalid page range.');
+        const response = await fetch(url, { cache: 'no-cache' });
+        if (!response.ok || Number(response.headers.get('content-length')) > PDF_PAGE_EDIT_MAX_BYTES) throw new Error('PDF download unavailable.');
+        const bytes = await response.arrayBuffer();
+        if (bytes.byteLength > PDF_PAGE_EDIT_MAX_BYTES) throw new Error('PDF is too large for range export.');
+        const { PDFDocument } = await import('pdf-lib');
+        const input = await PDFDocument.load(bytes), output = await PDFDocument.create();
+        if (end > input.getPageCount()) throw new Error('PDF page count changed.');
+        for (const selected of await output.copyPages(input, Array.from({ length: end - start + 1 }, (_, index) => start + index - 1))) output.addPage(selected);
+        downloadExportFile(filename + `-${start}-${end}.pdf`, new Blob([new Uint8Array(await output.save())], { type: 'application/pdf' }));
+        return { downloaded: filename, start, end };
+      }
+      if (action === 'viewer.read_image' || action === 'viewer.clip_create') {
+        await waitForPage(page);
+        const rect = args.rect && typeof args.rect === 'object' ? args.rect as Record<string, unknown> : { x: 0, y: 0, width: 1, height: 1 };
+        const { x, y, width, height } = rect;
+        if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number' || x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1 || y + height > 1) throw new Error('Invalid capture region.');
+        const view = viewportRef.current;
+        const shell = view?.querySelector<HTMLElement>(`[data-pdfgpu-page-shell="true"][data-page-index="${page - 1}"]`);
+        if (!view || !shell) throw new Error('Page is not rendered.');
+        const bounds = shell.getBoundingClientRect(), origin = view.getBoundingClientRect();
+        const start = { x: bounds.left - origin.left + bounds.width * x, y: bounds.top - origin.top + bounds.height * y };
+        const capture = await controller.captureRegion(start, { x: start.x + bounds.width * width, y: start.y + bounds.height * height }, { minSize: 1 });
+        if (action === 'viewer.read_image') return { imageBase64: capture.imageBase64, mimeType: capture.mimeType, page };
+        if (!assistantViewer.captureClip) throw new Error('Clip creation unavailable.');
+        const patch: UpdateBookmarkRequest = {};
+        if (typeof args.borderColor === 'string') patch.borderColor = args.borderColor;
+        if (typeof args.fillColor === 'string' || args.fillColor === null) patch.fillColor = args.fillColor;
+        if (typeof args.fillOpacity === 'number') patch.fillOpacity = args.fillOpacity;
+        if (typeof args.comment === 'string') patch.comment = args.comment;
+        const clip = await assistantViewer.captureClip(capture, patch);
+        return { id: clip.id, page, rect: capture.rect };
+      }
+      if (action !== 'viewer.configure') throw new Error('Unknown viewer action.');
+      const background = viewerBackgroundPalette.find(([, color]) => color === (typeof args.background === 'string' ? args.background.toLowerCase() : undefined))?.[1];
+      if (args.background !== undefined && !background) throw new Error('Invalid viewer background.');
+      if (args.layout === 'single' || args.layout === 'double') changePageLayout(args.layout);
+      if (typeof args.coverAlone === 'boolean') selectSpreadCover(args.coverAlone ? 'alone' : 'paired');
+      if (typeof args.continuous === 'boolean' && (controller.getState().scrollMode === 'continuous') !== args.continuous) toggleContinuousScroll();
+      if (typeof args.zoom === 'number') controller.setZoom(args.zoom / 100);
+      if (args.zoomStep === 'in') controller.zoomIn(); else if (args.zoomStep === 'out') controller.zoomOut();
+      if (args.fit === 'width') controller.fitWidth(); else if (args.fit === 'height') controller.fitHeight(); else if (args.fit === 'page') controller.fitPage();
+      if (typeof args.deskew === 'boolean') controller.setDeskew(args.deskew);
+      const colors = Object.fromEntries(['invert', 'brightness', 'contrast', 'saturation'].filter(key => key in args).map(key => [key, args[key]]));
+      if (Object.keys(colors).length) onColorAdjustmentsChange(colors);
+      if (background) viewerBackgroundPreference.select(background);
+      if (args.canvas === 'reset') canvasMove.reset(); else if (args.canvas === 'left' || args.canvas === 'right') canvasMove.align(args.canvas);
+      if (args.canvas === 'enable' || args.canvas === 'disable') { if (args.canvas === 'enable') annotation.selectTool('select'); canvasMove.model.setEnabled(args.canvas === 'enable'); }
+      return snapshot();
+    } });
+    return () => { unregisterHost(); unsubscribeOutline?.(); };
+  }, [assistantViewer, controller, openingLocked, readOutline, outlineStorage, pageEdit, url, documentId, annotation, canvasMove, readOnly,
+    goToPage, openOutline, changePageLayout, selectSpreadCover, toggleContinuousScroll, onColorAdjustmentsChange, onBookmarkCaptured, onBookmarkUpdated]);
+
   const selectAnnotationTool = useCallback((tool: AnnotationTool) => {
     canvasMove.model.setEnabled(false);
     annotation.selectTool(tool);
@@ -784,7 +969,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         </> : documentActions} gestureControl={pageCount ? gestureControl : undefined} pageOcrAction={pageOcrAction}
         previewReady={opening?.status === 'preview' && openingImage?.page === opening.page} scanBook={scanBook}
         goToPage={goToPage} setZoom={setDisplayZoom} stepZoom={stepDisplayZoom} fit={fitDisplay}
-        changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll} botModel={botViewer?.model} />}
+        changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll} botModel={botViewer?.model}
+        registerAssistantPanel={assistantViewer ? registerAssistantPanel : undefined} />}
 
       <ViewerRenderStatus controller={controller} unavailable={gpuUnavailable} startup={openingLocked ? opening?.status : undefined}
         pendingPage={openingImage && openingPage !== openingImage.page ? openingPage : undefined}

@@ -3,6 +3,7 @@ import type { ComponentType, ReactNode } from 'react';
 import type { SxProps, Theme, ThemeOptions } from '@mui/material/styles';
 import type { PdfitLanguage, PdfitLanguagePreferenceModel } from './model/languagePreference.js';
 import type { BookGrant, ShareSource } from '../common/protocol/book-sharing/index.js';
+import type { AssistantHost, AssistantSurface } from './assistantHost.js';
 
 export interface PdfitSidebarItem {
   label: string;
@@ -13,6 +14,7 @@ export interface PdfitSidebarItem {
 }
 
 export interface PdfitFrontExtension {
+  AssistantExtension?: ComponentType<{ host: AssistantHost; surface: AssistantSurface }>;
   appName?: string;
   appVersion?: string;
   extraRoutes?: Array<{ path: string; element: ReactNode }>;
@@ -46,6 +48,7 @@ export interface PdfitFrontExtension {
 }
 
 export interface PdfitFrontRuntimeConfig {
+  AssistantExtension?: PdfitFrontExtension['AssistantExtension'];
   appName: string;
   appVersion: string;
   extraRoutes: Array<{ path: string; element: ReactNode }>;

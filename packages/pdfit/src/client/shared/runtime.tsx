@@ -7,6 +7,7 @@ export { PdfitFrontProvider };
 export type PdfitServiceExtension = PdfitFrontExtension;
 
 export interface PdfitViewerExtension {
+  AssistantExtension?: PdfitFrontExtension['AssistantExtension'];
   extraRoutes?: PdfitFrontExtension['extraRoutes'];
   bookBotEnabled?: boolean;
   pageTranslationEnabled?: boolean;

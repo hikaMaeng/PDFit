@@ -36,6 +36,7 @@ export function createPdfitServiceApp(extension: PdfitServiceExtension = {}) {
   };
   const config = {
     appName: extension.appName ?? 'PDFit',
+    AssistantExtension: extension.AssistantExtension,
     appVersion: extension.appVersion ?? '0.0.0',
     extraRoutes: extension.extraRoutes ?? [],
     extraSidebarItems: extension.extraSidebarItems ?? [],

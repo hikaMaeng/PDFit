@@ -2,12 +2,15 @@ import React, { Component, Suspense, type ErrorInfo, type ReactNode } from 'reac
 import { Box, Button, CircularProgress, Fade, IconButton, Stack, Tooltip, Typography, useMediaQuery, useTheme } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import LNB from './LNB';
 import { UNTAGGED_PATH } from '../model/untagged.js';
 import { FAVORITES_PATH } from '../model/favorites.js';
 import { RECENT_BOOKS_PATH } from '../model/recentBooks.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
+import { usePdfitFrontConfig } from '../context.js';
+import { assistantTabId, invalidateAssistantContent, uploadAssistantCover, type AssistantHost } from '../assistantHost.js';
+import { openViewer } from '../viewer/openViewer.js';
 
 function RouteErrorState() {
   const { t } = usePdfitI18n();
@@ -58,6 +61,30 @@ export default function Layout() {
   const theme = useTheme();
   const isTabletDrawer = useMediaQuery('(min-width: 720px) and (max-width: 899.95px) and (pointer: coarse)');
   const location = useLocation();
+  const navigate = useNavigate();
+  const { AssistantExtension } = usePdfitFrontConfig();
+  const assistantLocation = React.useRef(location);
+  assistantLocation.current = location;
+  const assistantHost = React.useMemo<AssistantHost>(() => ({
+    snapshot: () => ({ tabId: assistantTabId(), surface: 'library', location: assistantLocation.current.pathname + assistantLocation.current.search }),
+    async execute(action, args) {
+      if (action === 'host.invalidate') return invalidateAssistantContent(args);
+      if (action === 'cover.upload') return uploadAssistantCover(args);
+      if (action === 'library.navigate') {
+        const path = args.path;
+        if (typeof path !== 'string' || !/^\/(?:$|(?:folder|tag|tags|calendar|bookmarks|favorites|recent-books|untagged|search|settings|shared-books|drive)(?:[/?]|$))/.test(path) || path.includes('\\') || path.includes('..')) throw new Error('Invalid library destination.');
+        navigate(path);
+        return { destination: path };
+      }
+      if (action === 'library.open_book') {
+        const { folder, filename, driveFileId, page } = args;
+        if (typeof folder !== 'string' || typeof filename !== 'string' || !filename) throw new Error('Book is required.');
+        openViewer({ folder, filename, driveFileId: typeof driveFileId === 'string' ? driveFileId : undefined, page: typeof page === 'number' ? page : undefined });
+        return { opened: filename };
+      }
+      throw new Error('Action unavailable on this surface.');
+    },
+  }), [navigate]);
   const isLibraryList = location.pathname.startsWith('/folder/') || location.pathname.startsWith('/tag/') || location.pathname === UNTAGGED_PATH || location.pathname === FAVORITES_PATH || location.pathname === RECENT_BOOKS_PATH || location.pathname === '/bookmarks';
   const mainBackground = 'background.default';
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
@@ -125,6 +152,7 @@ export default function Layout() {
           </Box>
         </Fade>
       </Box>
+      {AssistantExtension && <AssistantExtension host={assistantHost} surface="library" />}
     </Box>
   );
 }

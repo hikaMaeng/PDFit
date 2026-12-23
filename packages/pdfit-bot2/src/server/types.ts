@@ -1,0 +1,58 @@
+import type { Pool } from 'pg';
+import type { Bot2Command, Bot2Context, Bot2Turn } from '../common/protocol/bot2/index.js';
+
+export type Bot2ModelToolCall = {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+};
+
+export type Bot2ModelMessage = {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | null | { type: 'text'; text: string }[] | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[];
+  tool_calls?: Bot2ModelToolCall[];
+  tool_call_id?: string;
+};
+
+export type Bot2ModelTool = {
+  type: 'function';
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+};
+
+export type Bot2Completion = { content: string; toolCalls: Bot2ModelToolCall[] };
+export type Bot2Media = { bytes: Buffer; mimeType: string };
+
+export interface Bot2RouterOptions {
+  pool: Pool;
+  complete: (messages: Bot2ModelMessage[], tools: Bot2ModelTool[], signal: AbortSignal) => Promise<Bot2Completion>;
+  generateImage?: (prompt: string, signal: AbortSignal) => Promise<Bot2Media>;
+  synthesizeAudio?: (text: string, signal: AbortSignal) => Promise<Bot2Media>;
+  searchBook?: (book: NonNullable<Bot2Context['book']>, query: string, signal: AbortSignal) => Promise<unknown>;
+  searchLibrary?: (query: string, signal: AbortSignal) => Promise<unknown>;
+  searchWeb?: (query: string, signal: AbortSignal) => Promise<unknown>;
+  resolveExternalTools?: () => Promise<{ tools: Bot2ModelTool[]; invoke: (name: string, args: Record<string, unknown>) => Promise<unknown> } | undefined>;
+  contextTokens?: () => Promise<number | undefined>;
+}
+
+export type RunState = {
+  turn: Bot2Turn;
+  context: Bot2Context;
+  messages: Bot2ModelMessage[];
+  calls: Bot2ModelToolCall[];
+  pending?: { command: Bot2Command; toolCallId: string; issuedAt: number };
+  modelRounds: number;
+  historyCount: number;
+  pendingImages: { mimeType: string; imageBase64: string; page: number | undefined }[];
+  pendingJobs: { stepId: string; kind: 'ocr' | 'study' | 'clip' | 'education' | 'batch'; id: string; book?: Bot2Context['book'];
+    targetId?: string; desiredStatus?: 'running' | 'paused'; issuedAt: number }[];
+  attemptKeys: Record<string, string>;
+  recoveredSteps: string[];
+};
+
+export type Run = {
+  sessionId: string;
+  lease: string | null;
+  phase: 'processing' | 'waiting' | 'finished';
+  state: RunState;
+  expiresAt: Date;
+};

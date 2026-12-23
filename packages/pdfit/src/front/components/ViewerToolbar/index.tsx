@@ -35,6 +35,7 @@ import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { ViewerIndexBookContext } from '../book-index/context.js';
 import type { BookBotModel } from '../book-bot/model.js';
+import type { AssistantPanelRegistrar } from '../../assistantHost.js';
 import type { SearchTab } from '../book-search/resource.js';
 import type { SearchHit } from '../book-search/BookSearchResults.js';
 import { searchApi } from '../../api/search.js';
@@ -66,6 +67,7 @@ type Props = {
   pageOcrAction?: ReactNode;
   scanBook?: OcrScanBook;
   botModel?: BookBotModel;
+  registerAssistantPanel?: AssistantPanelRegistrar;
   outlineOpen?: boolean;
   outlinePanel?: ViewerPanel;
   outlineDisabled: boolean;
@@ -187,18 +189,19 @@ function ViewerBackgroundControl() {
   </>;
 }
 
-function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel }: {
-  book: IndexBook & { pageRevision?: string | null }; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage']; botModel?: BookBotModel;
+function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel, registerAssistantPanel }: {
+  book: IndexBook & { pageRevision?: string | null }; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage']; botModel?: BookBotModel; registerAssistantPanel?: AssistantPanelRegistrar;
 }) {
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const id = useId();
-  useEffect(() => botModel?.registerPanel('index', () => {
-    if (!pageCount) return false;
-    setOpen(true);
-    return true;
-  }), [botModel, pageCount]);
+  useEffect(() => {
+    const show = () => { if (!pageCount) return false; setOpen(true); return true; };
+    const unregisterBot = botModel?.registerPanel('index', show);
+    const unregisterAssistant = registerAssistantPanel?.('index', show);
+    return () => { unregisterBot?.(); unregisterAssistant?.(); };
+  }, [botModel, pageCount, registerAssistantPanel]);
   const close = () => {
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
@@ -216,18 +219,20 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel }: 
   </>;
 }
 
-function BookSearchControl({ search, pageCount, navigate, openOutline, botModel }: {
+function BookSearchControl({ search, pageCount, navigate, openOutline, botModel, registerAssistantPanel }: {
   search: NonNullable<React.ContextType<typeof ViewerBookSearchContext>>;
   pageCount: number;
   navigate: (page: number) => void;
   openOutline: () => void;
   botModel?: BookBotModel;
+  registerAssistantPanel?: AssistantPanelRegistrar;
 }) {
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
   const [seed, setSeed] = useState<{ version: number; query?: string; scope?: SearchTab; hit?: SearchHit }>({ version: 0 });
   const id = useId();
-  useEffect(() => botModel?.registerPanel('search', async (args) => {
+  useEffect(() => {
+    const show = async (args: Record<string, unknown>) => {
     if (!pageCount || args.scope === 'bot-session' && !search.openBotSession) return false;
     const query = args.query as string | undefined;
     const scope = args.scope as SearchTab | undefined ?? 'outline';
@@ -244,8 +249,12 @@ function BookSearchControl({ search, pageCount, navigate, openOutline, botModel 
     }
     setSeed(previous => ({ version: previous.version + 1, query, scope, hit }));
     setOpen(true);
-    return true;
-  }), [botModel, pageCount, search.book, search.openBotSession]);
+      return true;
+    };
+    const unregisterBot = botModel?.registerPanel('search', show);
+    const unregisterAssistant = registerAssistantPanel?.('search', show);
+    return () => { unregisterBot?.(); unregisterAssistant?.(); };
+  }, [botModel, pageCount, search.book, search.openBotSession, registerAssistantPanel]);
   return <>
     <ToolbarButton icon={<SearchIcon />} caption={labels.search} label={t(BOOK_SEARCH.title)}
       data-testid="viewer-search-open" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
@@ -358,7 +367,7 @@ const ImageControls = memo(function ImageControls(props: Pick<Props,
 
 const BookControls = memo(function BookControls(props: Pick<Props,
   'pageCount' | 'scanBook' | 'outlineId' | 'onOpenOutline' | 'outlineDisabled' | 'botModel' | 'onNavigateToPage' |
-  'outlinePanel' | 'outlineOpen' | 'onSubmitPage'>) {
+  'outlinePanel' | 'outlineOpen' | 'onSubmitPage' | 'registerAssistantPanel'>) {
   const { t } = usePdfitI18n();
   const indexBook = useContext(ViewerIndexBookContext);
   const search = useContext(ViewerBookSearchContext);
@@ -371,12 +380,12 @@ const BookControls = memo(function BookControls(props: Pick<Props,
         onClick={props.onOpenOutline} disabled={props.outlineDisabled} color={open ? 'primary' : 'default'} />
   );
   return <>
-    {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount} botModel={props.botModel}
+    {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount} botModel={props.botModel} registerAssistantPanel={props.registerAssistantPanel}
       navigate={props.onNavigateToPage} openOutline={props.onOpenOutline} />}
     {props.outlinePanel
       ? <ViewerPanelSlot panel={props.outlinePanel}>{outlineButton}</ViewerPanelSlot>
       : outlineButton(!!props.outlineOpen)}
-    {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)} botModel={props.botModel}
+    {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)} botModel={props.botModel} registerAssistantPanel={props.registerAssistantPanel}
       pageCount={props.pageCount} onSubmitPage={props.onSubmitPage} />}
   </>;
 });
@@ -428,7 +437,7 @@ export function ViewerToolbar(props: Props) {
     </Box>}
     <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
       <BookControls pageCount={props.pageCount} scanBook={props.scanBook} outlineId={props.outlineId}
-        onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} botModel={props.botModel}
+        onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} botModel={props.botModel} registerAssistantPanel={props.registerAssistantPanel}
         onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen}
         onSubmitPage={props.onSubmitPage} />
       {props.gestureControl}

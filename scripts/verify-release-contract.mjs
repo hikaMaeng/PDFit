@@ -36,6 +36,7 @@ requireEqual('@pdfit/pdfit version', pdfitPackage.version, expectedPdfitVersion)
 requireEqual('apps/pdfit version', appPackage.version, expectedPdfitVersion);
 requireEqual('apps/pdfit/docker version', dockerPackage.version, expectedPdfitVersion);
 requireEqual('apps/pdfit workspace dependency', appPackage.dependencies['@pdfit/pdfit'], '*');
+requireEqual('apps/pdfit Bot2 workspace dependency', appPackage.dependencies['@pdfit/bot2'], '*');
 requireEqual('pdfgpu package name', expectedPdfgpu.packageName, '@pdfgpu/core');
 requireEqual('pdfgpu dependency source', pdfitPackage.dependencies['@pdfgpu/core'], expectedPdfgpu.sourceSpec);
 requireEqual('installed pdfgpu package name', installedPdfgpu.name, expectedPdfgpu.packageName);

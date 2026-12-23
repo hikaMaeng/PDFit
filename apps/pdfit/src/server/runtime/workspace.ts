@@ -4,11 +4,14 @@ import { permitsModelUrl, type AccountSettingsGrant } from '../accounts/settings
 import { readerPool } from './readerTiming.js';
 import { statfs } from 'node:fs/promises';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
-import { aiModelTimeoutMs, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
+import { aiModelTimeoutMs, chatPreferences, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
   createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
   createPdfPreviewRenderer, EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
+  AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiChatCompletion, searchPublicWeb,
 } from '@pdfit/pdfit/server';
+import { createBot2Router } from '@pdfit/bot2/server';
+import { createBot2Media } from '../services/bot2Media.js';
 import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { createMcpRouter } from '../routes/mcp.js';
 import { createMcpSettings } from '../services/mcpSettings.js';
@@ -179,7 +182,26 @@ export async function createAccountWorkspace(
       searchBook: (book, query, progress) => embedding.searchBook(book, query, progress),
       searchLibraryOcr: (query, progress) => embedding.searchLibraryOcr(query, progress) },
   });
+  const bot2 = createBot2Router({
+    pool,
+    async complete(messages, tools, signal) {
+      const model = await resolveChat();
+      if (!model) throw new Error('Select a default LLM in PDFit AI settings');
+      return streamAiChatCompletion(chatCompletionsUrl(model.baseUrl), {
+        model: model.model, messages, temperature: 0.2, ...chatPreferences(model.preferences),
+        ...(tools.length ? { tools, tool_choice: 'auto' } : {}),
+      }, { signal, queueSignal: signal, headers: model.headers, request: modelRequest,
+        requestQueue: model.requestQueue, timeoutMs: model.timeoutMs, priority: AI_MODEL_PRIORITY.interactive });
+    },
+    ...createBot2Media(settings, modelRequest),
+    searchBook: (book, query) => embedding.searchBook(book, query),
+    searchLibrary: query => embedding.searchLibraryOcr(query),
+    searchWeb: (query, signal) => searchPublicWeb(query, signal),
+    resolveExternalTools: mcp.botTools,
+    contextTokens: async () => (await resolveChat())?.contextTokens ?? undefined,
+  });
   const router = Router();
+  router.use('/api/bot2', bot2.router);
   if (sharing) {
     const copies = createInboxCopies(scope, assembly, metadataStore, sharing.store, sharing.root);
     router.use((_req, _res, next) => { void copies.check().then(() => next(), next); });
@@ -213,6 +235,7 @@ export async function createAccountWorkspace(
   ));
   assembly.registrationScans?.wake();
   const hasActiveBatch = () => {
+    if (bot2.hasActiveRuns()) return true;
     if (assembly.registrationScans?.active()) return true;
     return installationOwner && (queuedWork || scheduler.status().types.some(type =>
       type.type.startsWith('study-batch-') && (type.running > 0 || type.pending > 0)));
