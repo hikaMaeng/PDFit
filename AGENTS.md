@@ -24,12 +24,12 @@ Chrome 또는 Browser Use에 연결할 수 없으면 실증 테스트를 미실�
 
 ## Finishing a feature
 
-A feature is complete only after you have verified it, committed and pushed it, deployed it, and removed its temporary resources. Carry out these steps as part of the feature request, without asking the user to approve each step.
+A feature is complete after its tests, documentation, Git delivery, temporary resource cleanup, and final production deployment with verification. Carry out the authorized steps as part of the feature request.
 
-1. Run the feature tests, update the documentation and test report, and verify changed behavior in Google Chrome with Browser Use.
+1. Run the feature tests, update the documentation and test report, and use Google Chrome with Browser Use for runtime acceptance as specified above.
 2. Commit the feature to its owning repository. Integrate it into the intended delivery branch and push that branch to its upstream. Verify that the remote branch contains the commit before removing any working copy.
-3. Deploy the pushed revision to the affected service using the repository deployment command. Run `npm run deploy:standalone`. Verify Docker health, the published endpoint, and the changed behavior.
-4. Remove temporary test and build containers created for the feature. Identify each container by its name, Compose project and mounts. Preserve live services and persistent volumes.
-5. Remove the feature's temporary worktrees and its merged local and remote feature branches. Before removal, verify the repository, absolute worktree path, branch, commit, and clean status. Check that the upstream delivery branch contains the changes and that no other session is using the worktree or branch. Preserve the main checkout and any unmerged or uncommitted work.
+3. Clean up resources created for the feature. Identify temporary test and build containers by name, project and mounts. Remove the feature's temporary files and completed Codex support sessions if their ownership is established and nobody is using them. Preserve live services, persistent data, and the current conversation.
+4. Remove the feature's temporary worktrees and its merged local and remote feature branches. Before removal, verify the repository, absolute worktree path, branch, commit, and clean status. Check that the upstream delivery branch contains the changes and that no other session is using the worktree or branch. Preserve the main checkout and any unmerged or uncommitted work.
+5. Finish with production deployment of the pushed revision. Use the production deployment skill and command defined in `AGENTS.local.md` for this checkout. Use `npm run deploy:standalone` when a standalone Docker deployment is explicitly required. Wait for deployment completion, verify the service health and published endpoint, and run the required Chrome acceptance tests.
 
-Run independent checks in parallel. Report the pushed commit and branch, the deployment and verification results, and which containers, worktrees, and branches you removed. Record zero when none qualify. If a required step fails, resolve it or report the specific blocker and leave the feature open.
+Run independent checks in parallel. Report the pushed commit and branch, the temporary resources removed, and the final deployment and verification results. Record zero when none qualify. If a required step fails, resolve it or report the specific blocker and leave the feature open.
