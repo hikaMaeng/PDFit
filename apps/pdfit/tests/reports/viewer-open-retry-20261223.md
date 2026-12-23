@@ -14,4 +14,8 @@ WebGPU 원본 요청에 기존 `openPdfWithRetry`를 적용했다. 서버의 `Re
 
 `npm run test:pdfgpu` 14건과 `library-volume-guard.test.mjs` 5건도 통과했다.
 
+## 배포 방법
+
+사용자 요청에 따라 이번 배포에서 운영 DB와 계정·생성 데이터의 복사를 생략한다. 앞선 운영 리비전과 비교해 같은 버전의 프런트엔드 수정인지 확인한 뒤 앱을 교체한다. 변경 전 앱은 배포 디렉터리에 보관한다.
+
 배포 후 Chrome 확인 결과는 실행 뒤 기록한다.
