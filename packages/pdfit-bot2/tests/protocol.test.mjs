@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBot2Start, parseBot2ReceiptRequest, parseBot2Step } from '../dist/common/protocol/bot2/index.js';
+import { compactBot2Context, summarizeBot2Outline, parseBot2Start, parseBot2ReceiptRequest, parseBot2Step } from '../dist/common/protocol/bot2/index.js';
 
 const tabId = 'a0000000-0000-4000-8000-000000000001';
 const turnId = 'a0000000-0000-4000-8000-000000000002';
@@ -14,6 +14,20 @@ test('an effective outline with an unlinked heading survives the Bot2 question p
   assert.deepEqual(parseBot2Start(input), input);
   assert.equal(parseBot2Start({ ...input, context: { ...context, tabId: 'bad' } }), null);
   assert.equal(parseBot2Start({ ...input, context: { ...context, page: 0 } }), null);
+});
+
+test('a large unlinked outline is summarized once and may be paged to its final row', () => {
+  const entries = Array.from({ length: 5000 }, (_, i) => ({ key: String(i), title: `Chapter ${i}`, page: i === 0 ? 1 : null, depth: 0 }));
+  const raw = { status: 'ok', saved: false, entries };
+  const summary = compactBot2Context({ ...context, outline: raw }).outline;
+  assert.equal(summary.total, 5000);
+  assert.equal(summary.linked, 1);
+  assert.equal(summary.unlinked, 4999);
+  assert.equal(summary.entries.length, 5);
+  assert.deepEqual(summarizeBot2Outline(summary), summary);
+  const final = summarizeBot2Outline(raw, 4990, 100);
+  assert.equal(final.entries.at(-1).key, '4999');
+  assert.equal(final.nextOffset, null);
 });
 
 test('PDF upload attachments send file metadata and keep binary content out of the model request', () => {

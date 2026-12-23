@@ -40,6 +40,7 @@ export type AiChatToolCall = {
 };
 
 export type AiChatCompletion = { content: string; toolCalls: AiChatToolCall[] };
+export type AiTokenUsage = { promptTokens?: number; cachedTokens?: number; completionTokens?: number };
 
 const modelQueues = new Map<string, AiModelQueue>();
 
@@ -61,7 +62,9 @@ type ModelOptions = AiModelQueueOptions & {
   requestQueue?: AiModelQueue;
   request?: typeof fetch;
   onHttpStatus?: (status: number, backend?: string) => void;
+  onRelaySession?: (session: string) => void;
   onTotalTokens?: (tokens: number) => void;
+  onTokenUsage?: (usage: AiTokenUsage) => void;
   onDelta?: (text: string) => void;
   onReasoning?: () => void;
   onReasoningDelta?: (text: string) => void;
@@ -70,7 +73,8 @@ type ModelOptions = AiModelQueueOptions & {
 
 type Reasoning = { reasoning_content?: unknown; reasoning?: unknown };
 type Completion = {
-  usage?: { total_tokens?: unknown };
+  usage?: { total_tokens?: unknown; prompt_tokens?: unknown; completion_tokens?: unknown;
+    prompt_tokens_details?: { cached_tokens?: unknown }; prompt_cache_hit_tokens?: unknown; cache_read_input_tokens?: unknown };
   error?: unknown;
   choices?: Array<{
     index?: number;
@@ -106,13 +110,21 @@ function queueCompletion<T>(endpoint: string, options: ModelOptions,
 }
 
 async function readAiCompletion(endpoint: string, payload: object, {
-  headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onTotalTokens, onDelta, onHttpStatus, onReasoning, onReasoningDelta, onToolCallDelta,
+  headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onTotalTokens, onTokenUsage, onDelta, onHttpStatus, onRelaySession, onReasoning, onReasoningDelta, onToolCallDelta,
 }: ModelOptions & { signal: AbortSignal }, allowToolCalls: boolean): Promise<AiChatCompletion> {
   let content = '';
   let sawReasoning = false;
   const readUsage = (frame: Completion) => {
     const total = frame.usage?.total_tokens;
     if (typeof total === 'number' && Number.isSafeInteger(total) && total > 0) onTotalTokens?.(total);
+    if (!frame.usage || !onTokenUsage) return;
+    const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    const promptTokens = count(frame.usage.prompt_tokens);
+    const completionTokens = count(frame.usage.completion_tokens);
+    const candidate = count(frame.usage.prompt_tokens_details?.cached_tokens) ?? count(frame.usage.prompt_cache_hit_tokens) ?? count(frame.usage.cache_read_input_tokens);
+    const cachedTokens = candidate !== undefined && (promptTokens === undefined || candidate <= promptTokens) ? candidate : undefined;
+    onTokenUsage({ ...(promptTokens !== undefined && { promptTokens }), ...(cachedTokens !== undefined && { cachedTokens }),
+      ...(completionTokens !== undefined && { completionTokens }) });
   };
   let finishReason: string | null = null;
   const calls = new Map<number, AiChatToolCall>();
@@ -166,6 +178,8 @@ async function readAiCompletion(endpoint: string, payload: object, {
     httpStatus = response.status;
     onHttpStatus?.(httpStatus, backend);
     if (!response.ok) throw await modelHttpFailure(response, backend);
+    const relaySession = response.headers.get('x-apibond-session-id');
+    if (relaySession && /^[a-z0-9][a-z0-9._:-]{0,255}$/i.test(relaySession)) onRelaySession?.(relaySession);
     if (/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
       if (!response.body) throw new Error('AI model returned no stream');
       let done = false;

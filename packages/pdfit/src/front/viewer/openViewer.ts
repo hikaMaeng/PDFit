@@ -106,7 +106,7 @@ export function isViewerCommand(value: unknown): value is ViewerCommand {
  * immediately navigated as a new viewer instead.
  */
 export function openViewer(request: OpenViewerRequest) {
-  if (isPendingUploadDriveFileId(request.driveFileId)) return;
+  if (isPendingUploadDriveFileId(request.driveFileId)) return false;
   const { folder, filename, driveFileId, sample } = request;
   const target = viewerWindowName(folder, filename, driveFileId, sample);
   const url = viewerUrl(request);
@@ -115,7 +115,7 @@ export function openViewer(request: OpenViewerRequest) {
   if (!record || record.target !== target) {
     const opened = window.open(url, target);
     opened?.focus();
-    return;
+    return Boolean(opened);
   }
 
   // An empty URL reuses a named browsing context without replacing its current
@@ -124,7 +124,7 @@ export function openViewer(request: OpenViewerRequest) {
   if (!existing || existing.closed) {
     const opened = window.open(url, target);
     opened?.focus();
-    return;
+    return Boolean(opened);
   }
 
   const requestId = randomId();
@@ -143,4 +143,5 @@ export function openViewer(request: OpenViewerRequest) {
 
   existing.postMessage({ type: 'pdfit-viewer-command', requestId, ...request } satisfies ViewerCommand, window.location.origin);
   existing.focus();
+  return true;
 }

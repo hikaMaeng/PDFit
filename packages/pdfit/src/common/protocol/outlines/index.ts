@@ -20,6 +20,8 @@ export interface BookOutlinePayload {
   entries: BookOutlineEntry[];
   /** PUT marks an explicit regeneration. A normal PUT is a manual edit. */
   generated?: boolean;
+  /** Optional compare-and-write condition for edits based on a previously read outline. */
+  expectedEntries?: BookOutlineEntry[];
 }
 
 /** Upper bound on stored entries; the viewer stops reading at the same count. */

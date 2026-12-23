@@ -27,6 +27,10 @@ export type Bot2Command = {
 export type Bot2Receipt = { commandId: string; status: Bot2ReceiptStatus; data?: unknown; message?: string };
 export type Bot2Artifact = { id: string; kind: 'quiz' | 'diagram' | 'image' | 'audio'; title: string; data: unknown };
 export type Bot2StepLog = { id: string; action: string; label: string; status: 'running' | Bot2ReceiptStatus; message?: string };
+export type Bot2ModelRound = { number: number; elapsedMs: number; queueMs?: number; firstTokenMs?: number;
+  promptTokens?: number; cachedTokens?: number; completionTokens?: number; backend?: string; model?: string;
+  toolset?: string; affinity?: boolean; inputCharacters: number; sharedPrefixCharacters?: number; toolCalls: number };
+export type Bot2Activity = { phase: 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string };
 export type Bot2Turn = {
   id: string;
   question: string;
@@ -34,19 +38,36 @@ export type Bot2Turn = {
   status: 'running' | 'complete' | 'failed' | 'cancelled' | 'incomplete';
   steps: Bot2StepLog[];
   artifacts: Bot2Artifact[];
+  rounds?: Bot2ModelRound[];
+  activity?: Bot2Activity;
 };
 export type Bot2Session = { id: string; title: string; turns: Bot2Turn[]; updatedAt: string };
 export type Bot2SessionSummary = Pick<Bot2Session, 'id' | 'title' | 'updatedAt'>;
-export type Bot2Step = { session: Bot2Session; command?: Bot2Command };
+export type Bot2Step = { session: Bot2Session; command?: Bot2Command; connection?: 'owner' | 'observer'; cursor?: string };
 export type Bot2Image = { name: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; base64: string };
 export type Bot2Upload = { name: string; size: number };
 export type Bot2Start = { sessionId?: string; turnId: string; question: string; context: Bot2Context; images?: Bot2Image[]; uploads?: Bot2Upload[] };
 export type Bot2ReceiptRequest = { context: Bot2Context; receipt: Bot2Receipt };
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+export function summarizeBot2Outline(value: unknown, offset = 0, limit = 5): unknown {
+  if (!isRecord(value)) return value;
+  const { entries, ...metadata } = value;
+  if (!Array.isArray(entries)) return metadata;
+  // A previously paged response retains the authoritative whole-outline counts.
+  if (Number.isSafeInteger(metadata.total) && Number.isSafeInteger(metadata.offset)) return value;
+  const linked = entries.filter(entry => isRecord(entry) && Number.isInteger(entry.page) && Number(entry.page) > 0).length;
+  const rows = entries.slice(offset, offset + limit);
+  return { ...metadata, total: entries.length, linked, unlinked: entries.length - linked, offset, limit, entries: rows,
+    nextOffset: offset + rows.length < entries.length ? offset + rows.length : null };
+}
+export function compactBot2Context(context: Bot2Context): Bot2Context {
+  return { ...context, ...(context.outline !== undefined && { outline: summarizeBot2Outline(context.outline) }) };
+}
 export const isBot2Id = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max && !value.includes('\0');
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+const nonnegative = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 export function parseBot2Context(value: unknown): Bot2Context | null {
   if (!isRecord(value) || !isBot2Id(value.tabId) || (value.surface !== 'viewer' && value.surface !== 'library')) return null;
@@ -101,6 +122,12 @@ export function parseBot2Session(value: unknown): Bot2Session | null {
     if (!isRecord(turn) || !isBot2Id(turn.id) || typeof turn.question !== 'string' || typeof turn.answer !== 'string' ||
         !['running', 'complete', 'failed', 'cancelled', 'incomplete'].includes(turn.status as string) ||
         !Array.isArray(turn.steps) || !Array.isArray(turn.artifacts)) return null;
+    if (turn.activity !== undefined && (!isRecord(turn.activity) || !['queued', 'generating', 'tool', 'browser', 'waiting_job'].includes(String(turn.activity.phase)) ||
+        !nonnegative(turn.activity.startedAt) || turn.activity.label !== undefined && !text(turn.activity.label, 500))) return null;
+    if (turn.rounds !== undefined && (!Array.isArray(turn.rounds) || !turn.rounds.every(round => isRecord(round) && positive(round.number) && nonnegative(round.elapsedMs) &&
+        nonnegative(round.inputCharacters) && nonnegative(round.toolCalls) && ['queueMs', 'firstTokenMs', 'promptTokens', 'cachedTokens', 'completionTokens', 'sharedPrefixCharacters']
+          .every(key => round[key] === undefined || nonnegative(round[key])) && (round.affinity === undefined || typeof round.affinity === 'boolean') &&
+          ['backend', 'model', 'toolset'].every(key => round[key] === undefined || text(round[key], 500))))) return null;
     for (const step of turn.steps) {
       if (!isRecord(step) || !text(step.id, 256) || !text(step.action, 256) || !text(step.label, 500) ||
           !['running', 'done', 'failed', 'pending', 'unknown'].includes(step.status as string) ||
@@ -121,5 +148,7 @@ export function parseBot2Step(value: unknown): Bot2Step | null {
   const command = value.command;
   if (command !== undefined && (!isRecord(command) || !isBot2Id(command.id) || !text(command.action, 256) ||
       !text(command.label, 500) || !isRecord(command.args) || !['read', 'change', 'viewer', 'job'].includes(command.kind as string))) return null;
-  return { session, ...(command && { command: command as Bot2Command }) };
+  return { session, ...(command && { command: command as Bot2Command }),
+    ...(value.connection === 'owner' || value.connection === 'observer' ? { connection: value.connection } : {}),
+    ...(typeof value.cursor === 'string' ? { cursor: value.cursor } : {}) };
 }

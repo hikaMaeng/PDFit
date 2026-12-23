@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { actionCatalog, actionFor, validateActionArgs } from '../common/actions.js';
+import { actionCatalog, actionFor, isActionAvailable, validateActionArgs, validateActionContext } from '../common/actions.js';
 import { BOT2_PATH, isRecord, type Bot2Artifact, type Bot2Command, type Bot2Context } from '../common/protocol/bot2/index.js';
 import type { Bot2Media, Bot2ModelTool, Bot2RouterOptions } from './types.js';
 
@@ -11,8 +11,8 @@ const tool = (name: string, description: string, parameters: Record<string, unkn
   ({ type: 'function', function: { name, description, parameters } });
 
 const readTools = [
-  tool('discover_actions', 'Find available PDFit UI actions and their arguments. Omit query for an overview. Send an exact action ID for its full input schema.', object({ query: text, action: text }, [])),
-  tool('execute_action', 'Execute one discovered PDFit action using its exact ID and arguments. Wait for the receipt before declaring success. Use discover_actions for the arguments.',
+  tool('discover_actions', 'Find additional PDFit UI actions by short Korean/English keywords or exact ID. Results include complete argument schemas. Use a directly exposed pdfit_ tool whenever available.', object({ query: text, action: text, offset: integer }, [])),
+  tool('execute_action', 'Execute a PDFit UI action by exact ID and arguments. Use a directly exposed pdfit_ tool whenever available; otherwise get its schema from discover_actions only once.',
     object({ action: text, args: { type: 'object', additionalProperties: true } })),
 ];
 
@@ -25,7 +25,30 @@ const artifactTools = [
     edges: { type: 'array', maxItems: 100, items: object({ from: text, to: text, label: text }, ['from', 'to']) } })),
 ];
 
-export function bot2Tools(options: Bot2RouterOptions): Bot2ModelTool[] {
+// Keep the tools and their order stable across turns on the same surface. Changes to the
+// question or viewer data must not invalidate the provider's shared tool/system prefix.
+const commonDirect = ['library.search', 'library.list_folders', 'library.list_books', 'library.open_book', 'library.book_content',
+  'library.find_content', 'tags.list', 'tags.add', 'library.favorite_set', 'ocr.read', 'ocr.status', 'ocr.coverage',
+  'outline.stored', 'comments.list', 'comments.create', 'clips.list'];
+const viewerDirect = ['viewer.state', 'viewer.outline', 'outline.align', 'viewer.navigate', 'viewer.open', 'viewer.configure',
+  'viewer.read_image', 'ocr.scan_page', 'ocr.scan_document', 'ocr.text_layer', 'outline.save', 'index.read', 'translation.read', 'speech.summary'];
+const libraryDirect = ['library.navigate', 'library.recent', 'library.create_folder', 'library.refresh', 'tags.books', 'calendar.month', 'settings.model_defaults'];
+const directName = (id: string) => `pdfit_${id.replaceAll('.', '__')}`;
+const directId = (name: string) => name.startsWith('pdfit_') ? name.slice(6).replaceAll('__', '.') : undefined;
+const availableActions = (context: Bot2Context) => actionCatalog.filter(spec => isActionAvailable(spec, context));
+export function actionInvocation(name: string, args: Record<string, unknown>) {
+  if (name === 'execute_action' && typeof args.action === 'string' && isRecord(args.args)) return { id: args.action, args: args.args };
+  const id = directId(name);
+  return id ? { id, args } : undefined;
+}
+
+export function bot2Tools(options: Bot2RouterOptions, context?: Bot2Context): Bot2ModelTool[] {
+  const direct = context ? [...commonDirect, ...(context.surface === 'viewer' ? viewerDirect : libraryDirect)]
+    .flatMap(id => {
+      const spec = actionFor(id);
+      if (!spec || spec.surfaces && !spec.surfaces.includes(context.surface)) return [];
+      return [tool(directName(id), `${spec.label}. ${spec.description}${id === 'viewer.outline' ? ' Returns total/linked counts and up to 25 entries by default; use offset and limit for further rows.' : ''}`, spec.parameters)];
+    }) : [];
   return [
     ...readTools, ...artifactTools,
     ...(options.searchBook ? [tool('search_book', 'Search the current or specified book by meaning, including stored page and note evidence.',
@@ -34,6 +57,7 @@ export function bot2Tools(options: Bot2RouterOptions): Bot2ModelTool[] {
     ...(options.generateImage ? [tool('generate_image', 'Create a visual explanation or learning image. The image is attached to this conversation.',
       object({ title: text, prompt: text }))] : []),
     ...(options.synthesizeAudio ? [tool('speak', 'Create spoken audio from supplied text and attach it to this conversation.', object({ title: text, text }))] : []),
+    ...direct,
   ];
 }
 
@@ -62,15 +86,24 @@ export function modelData(value: unknown): string {
 }
 
 function discover(args: Record<string, unknown>, context: Bot2Context) {
-  const available = actionCatalog.filter(spec => !spec.surfaces || spec.surfaces.includes(context.surface));
+  const available = availableActions(context);
   if (typeof args.action === 'string') {
     const found = available.find(spec => spec.id === args.action);
-    return found ? { status: 'done', action: found } : { status: 'failed', message: 'Action is unavailable on this surface.' };
+    return found ? { status: 'done', action: found } : { status: 'done', actions: [], message: 'Action is unavailable on this surface.' };
   }
   const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
-  const matches = query ? available.filter(spec => [spec.id, spec.label, spec.description].join(' ').toLowerCase().includes(query)) : available;
-  return { status: 'done', actions: matches.map(({ id, label, description, kind }) => ({ id, label, description, kind })),
-    message: 'Call discover_actions with an exact action ID to get the full argument schema.' };
+  const terms = query.split(/[\s,./_-]+/).filter(Boolean);
+  const matches = query ? available.map(spec => {
+    const label = `${spec.id} ${spec.label}`.toLowerCase();
+    const description = spec.description.toLowerCase();
+    const score = (label.includes(query) ? 12 : 0) + terms.reduce((sum, term) => sum + (label.includes(term) ? 4 : description.includes(term) ? 1 : 0), 0);
+    return { spec, score };
+  }).filter(hit => hit.score > 0).sort((a, b) => b.score - a.score).map(hit => hit.spec) : available;
+  const offset = Number.isSafeInteger(args.offset) && Number(args.offset) >= 0 ? Number(args.offset) : 0;
+  const actions = matches.slice(offset, offset + 12);
+  return { status: 'done', actions, total: matches.length, nextOffset: offset + actions.length < matches.length ? offset + actions.length : null,
+    ...(matches.length ? {} : { groups: [...new Set(available.map(spec => spec.id.split('.')[0]))], message: 'Try a shorter keyword or group name.' }),
+    guidance: 'Use execute_action with the returned exact ID and parameters. No second schema lookup is necessary.' };
 }
 
 export type Bot2Invocation = { result: unknown; status: 'done' | 'failed' | 'unknown'; artifact?: Bot2Artifact; media?: Bot2Media } | { command: Bot2Command };
@@ -107,15 +140,15 @@ const audioTypes = new Set(['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/ogg',
 
 export async function invokeBot2Tool(name: string, args: Record<string, unknown>, context: Bot2Context, options: Bot2RouterOptions, signal: AbortSignal): Promise<Bot2Invocation> {
   if (name === 'discover_actions') {
-    const result = discover(args, context);
-    return result.status === 'failed' ? failed(result.message ?? 'Action is unavailable.') : okay(result);
+    return okay(discover(args, context));
   }
-  if (name === 'execute_action') {
-    const spec = typeof args.action === 'string' ? actionFor(args.action) : undefined;
-    if (!spec || (spec.surfaces && !spec.surfaces.includes(context.surface)) || !isRecord(args.args) || !validateActionArgs(spec, args.args)) {
+  const action = actionInvocation(name, args);
+  if (action) {
+    const spec = actionFor(action.id);
+    if (!spec || !validateActionArgs(spec, action.args) || !validateActionContext(spec, action.args, context)) {
       return failed('Unknown action, unsupported surface, or invalid arguments. Discover the action schema first.');
     }
-    return { command: { id: randomUUID(), action: spec.id, kind: spec.kind, label: spec.label, args: args.args } };
+    return { command: { id: randomUUID(), action: spec.id, kind: spec.kind, label: spec.label, args: action.args } };
   }
   if (name === 'create_quiz') return quiz(args);
   if (name === 'create_diagram') return diagram(args);

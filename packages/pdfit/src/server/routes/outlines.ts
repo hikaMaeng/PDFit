@@ -69,6 +69,9 @@ export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolve
   router.put('/:folder/:filename', async (req: Request, res: Response) => {
     const entries = parseBookOutlineEntries((req.body as Partial<BookOutlinePayload> | undefined)?.entries);
     if (!entries) { res.status(400).json({ error: 'Invalid outline.' }); return; }
+    const compare = req.body?.expectedEntries !== undefined;
+    const expected = compare ? parseBookOutlineEntries(req.body.expectedEntries, { allowEmpty: true }) : null;
+    if (compare && (!expected || req.get('If-None-Match') === '*')) { res.status(400).json({ error: 'Invalid outline comparison.' }); return; }
     try {
       const store = await resolveMetadataStore(metadataStoreResolver, req);
       const folder = req.params.folder;
@@ -78,6 +81,9 @@ export function createOutlinesRouter(metadataStoreResolver: MetadataStoreResolve
         if (!store.initializeBookOutline) { res.status(501).json({ error: 'Outline initialization is not supported.' }); return; }
         const initialized = await store.initializeBookOutline(folder, filename, entries, id);
         if (!initialized) { res.status(412).json({ error: 'An outline is already stored.' }); return; }
+      } else if (expected) {
+        if (!store.compareBookOutline) { res.status(501).json({ error: 'Conditional outline editing is not supported.' }); return; }
+        if (!await store.compareBookOutline(folder, filename, expected, entries, id)) { res.status(412).json({ error: 'The stored outline changed.' }); return; }
       } else {
         if (!store.setBookOutline) { res.status(501).json({ error: 'Stored outlines are not supported.' }); return; }
         await store.setBookOutline(folder, filename, entries, id, req.body?.generated === true);

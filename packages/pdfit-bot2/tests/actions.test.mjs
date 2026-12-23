@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { actionCatalog, actionFor, validateActionArgs } from '../dist/common/actions.js';
+import { actionCatalog, actionFor, isActionAvailable, validateActionArgs, validateActionContext } from '../dist/common/actions.js';
 import { alignOutlineRows, executeBrowserAction } from '../dist/front/actions.js';
 
 const tabId = '11111111-1111-4111-8111-111111111111';
@@ -22,6 +22,45 @@ test('catalog action ids are unique and contract validation accepts only declare
   assert.equal(validateActionArgs(actionFor('ocr.read'), { page: 0 }), false);
   assert.equal(validateActionArgs(actionFor('outline.save'), { entries: [{ key: '0', title: 'Chapter', depth: 0, page: null }] }), true);
   assert.equal(validateActionArgs(actionFor('outline.save'), { entries: [{ key: '0', title: 'Chapter', depth: 0, page: '3' }] }), false);
+  assert.equal(validateActionArgs(actionFor('viewer.outline'), { offset: 100,limit: 50 }), true);
+  assert.equal(validateActionArgs(actionFor('viewer.outline'), { limit: 101 }), false);
+  assert.equal(validateActionArgs(actionFor('study.preview_image'), { source: 'panel', panel: 0, section: '2', revision: 'r1' }), true);
+  assert.equal(validateActionArgs(actionFor('study.preview_image'), { source: 'task', id: 'a', url: 'http://remote' }), false);
+  assert.equal(validateActionArgs(actionFor('settings.model_candidate_save'), {serverId:1,expectedVersion:'v1',candidate:{role:'tts',name:'voice',voice:'alloy'}}), true);
+  assert.equal(validateActionArgs(actionFor('settings.mcp_create'), {name:'test',url:'http://local.dev',token:'secret'}), false);
+  const drive={...context,book:{...book,driveFileId:'drive-file'},viewer:{access:'free-drive',readOnly:true}};
+  assert.equal(isActionAvailable(actionFor('viewer.edit_pdf'),drive),false);
+  assert.equal(isActionAvailable(actionFor('viewer.clip_create'),drive),true);
+  assert.equal(validateActionContext(actionFor('viewer.open'),{panel:'ocr'},drive),false);
+  assert.equal(validateActionContext(actionFor('viewer.open'),{panel:'comments'},drive),true);
+  assert.equal(validateActionContext(actionFor('ocr.read'),{page:1},drive),false);
+  assert.equal(validateActionContext(actionFor('ocr.read'),{folder:'Local',filename:'Another.pdf',page:1},drive),true);
+});
+
+test('index edit retains existing page remapping and comic preview reads only its declared image route', async () => {
+  const original = globalThis.window;
+  const requests = [];
+  const index = { firstPdfPage: 5, entries: [], pageMap: [[1, 4], [100, 5]] };
+  globalThis.window = {
+    dispatchEvent: () => true,
+    fetch: async (path, options) => {
+      requests.push({ path, options });
+      if (path.startsWith('/api/study-comics/')) return new Response(Uint8Array.of(1, 2, 3), { headers: { 'Content-Type': 'image/png' } });
+      return Response.json({ stored: { revision: 'revision1', index } });
+    },
+  };
+  const host = { snapshot: () => context, execute: async () => true };
+  try {
+    const result = await executeBrowserAction(command('index.save', { firstPdfPage: 5, entries: [], expectedRevision: 'revision1' }), context, host, signal);
+    assert.equal(result.status, 'done');
+    assert.deepEqual(JSON.parse(requests[1].options.body).index.pageMap, index.pageMap);
+    const preview = await executeBrowserAction(command('study.preview_image', { source: 'candidate', section: '2', revision: 'r1', page: 2, attempt: 'candidate1' }), context, host, signal);
+    assert.equal(preview.status, 'done');
+    assert.equal(preview.data.imageBase64, 'AQID');
+    assert.equal(preview.data.mimeType, 'image/png');
+    assert.match(requests[2].path, /^\/api\/study-comics\/editor\/candidate\/2\?/);
+    assert.equal(new URLSearchParams(requests[2].path.split('?')[1]).get('attempt'), 'candidate1');
+  } finally { globalThis.window = original; }
 });
 
 test('outline matcher fills only unique exact saved OCR evidence and keeps existing links', () => {
@@ -83,7 +122,7 @@ test('settings and drive projections never return sensitive provider fields', as
     const host = { snapshot: () => context, execute: async () => true };
     const settings = await executeBrowserAction(command('settings.model_list'), context, host, signal);
     assert.equal(settings.status, 'done');
-    assert.deepEqual(settings.data, [{ id: 1, name: 'Model server', connectionVersion: 'v1', mediaCandidates: [{ id: 'tts', name: 'voice', role: 'tts' }] }]);
+    assert.deepEqual(settings.data, [{ id: 1, name: 'Model server', connectionVersion: 'v1',hasCredentials:true, mediaCandidates: [{ id: 'tts', name: 'voice', role: 'tts' }] }]);
     const drive = await executeBrowserAction(command('drive.mounts'), context, host, signal);
     assert.deepEqual(drive.data, { accounts: [{ id: 'account', name: 'Drive' }], mounts: [] });
     assert.ok(!JSON.stringify([settings, drive]).includes('secret'));
@@ -122,4 +161,63 @@ test('alignment saves the unlinked visible outline even when no stored outline e
     assert.equal(writes, 1);
     assert.equal(invalidations, 1);
   } finally { globalThis.window = original; }
+});
+
+test('outline alignment preserves verified partial results and queues missing OCR without a false success', async () => {
+  const original=globalThis.window;
+  const rows=[{key:'0',title:'Agent design',depth:0,page:null},{key:'1',title:'Missing section',depth:0,page:null}];
+  let stored=null;
+  let scanned=false;
+  let currentJob=null;
+  const host={snapshot:()=>({...context,pageCount:10}),execute:async action=> {
+    if(action==='viewer.outline') return {status:'ok',entries:stored?.entries??rows,needsLoad:false,pending:null};
+    if(action==='host.match_outline')return {status:'ok',entries:[{...rows[0],page:7},rows[1]]};
+  }};
+  globalThis.window={fetch:async(path,options)=>{
+    if(path.startsWith('/api/outlines/')){
+      if(options.method==='PUT'){if(!stored)assert.equal(options.headers.get('If-None-Match'),'*');stored=JSON.parse(options.body);}
+      return stored?Response.json(stored):Response.json({error:'No stored outline.'},{status:404});
+    }
+    if(path.startsWith('/api/ocr/scan/pages'))return Response.json({pages:[6],blankPages:[]});
+    if(path.startsWith('/api/ocr/page?'))return Response.json({text:'Agent design'});
+    if(path.startsWith('/api/ocr/scan?'))return Response.json({job:currentJob});
+    if(path==='/api/ocr/scan'&&options.method==='POST'){
+      scanned=true;assert.equal(JSON.parse(options.body).startPage,1);currentJob={id:'job',status:'running',startPage:1};return Response.json({job:currentJob},{status:202});
+    }
+    throw new Error('Unexpected route');
+  }};
+  try {
+    const pending=await executeBrowserAction(command('outline.align'),{...context,pageCount:10},host,signal);
+    assert.equal(pending.status,'pending');assert.equal(pending.data.linked,1);assert.equal(pending.data.unresolved,1);assert.equal(pending.data.resumeAction,'outline.align');assert.ok(scanned);
+    assert.deepEqual(stored.entries,[{...rows[0],page:7},rows[1]]);
+    assert.match(pending.data.outlineVersion,/^[a-f0-9]{64}$/);
+    const unchanged = structuredClone(stored.entries);
+    stored.entries[1].title = 'Edited during scan';
+    const conflict = await executeBrowserAction(command('outline.align',{scanMissing:false,expectedOutline:pending.data.outlineVersion}),{...context,pageCount:10},host,signal);
+    assert.equal(conflict.status,'failed');
+    assert.match(conflict.message,/changed while the OCR job/);
+    stored.entries = unchanged;
+    currentJob={id:'job',status:'failed',startPage:1};scanned=false;
+    const incomplete=await executeBrowserAction(command('outline.align'),{...context,pageCount:10},host,signal);
+    assert.equal(incomplete.status,'failed');assert.equal(incomplete.data.unresolved,1);assert.equal(scanned,false);
+  }finally{globalThis.window=original;}
+});
+
+test('MCP refresh uses existing credentials only on the existing address without returning endpoint credentials', async()=>{
+  const original=globalThis.window;
+  let write;
+  const endpoint='http://local.dev/tools?access=secret';
+  globalThis.window={fetch:async(path,options)=>{
+    if(path==='/api/settings/mcp')return Response.json([{id:'mcp1',revision:'v1',name:'Service',url:endpoint,hasToken:true,selected:[],tools:[]}]);
+    if(path==='/api/settings/mcp/mcp1'){write=JSON.parse(options.body);return Response.json({id:'mcp1',revision:'v2',name:'Service',url:endpoint,hasToken:true,token:'secret',selected:[],tools:[]});}
+    throw Error('Unexpected route');
+  }};
+  try {
+    const host={snapshot:()=>context,execute:async()=>true};
+    const refresh=await executeBrowserAction(command('settings.mcp_refresh',{id:'mcp1',revision:'v1'}),context,host,signal);
+    assert.equal(refresh.status,'done');assert.equal(write.url,endpoint);assert.equal(write.token,undefined);assert.ok(!JSON.stringify(refresh).includes('secret'));
+    write=undefined;
+    const moved=await executeBrowserAction(command('settings.mcp_edit',{id:'mcp1',revision:'v1',name:'Service',url:'http://other.dev'}),context,host,signal);
+    assert.equal(moved.status,'failed');assert.equal(write,undefined);
+  }finally{globalThis.window=original;}
 });

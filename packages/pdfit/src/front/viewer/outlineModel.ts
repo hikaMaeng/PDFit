@@ -288,9 +288,9 @@ export class OutlineModel {
     this.resetView();
   }
 
-  setEntryPage(key: string, page: number, pageCount: number) {
+  setEntryPage(key: string, page: number | null, pageCount: number) {
     if (this.pending || !this.canSave || this.mode !== 'view' || this.result?.status !== 'ok') return;
-    if (!Number.isInteger(page) || page < 1 || page > pageCount) return;
+    if (page !== null && (!Number.isInteger(page) || page < 1 || page > pageCount)) return;
 
     const entry = this.result.entries.find((item) => item.key === key);
     if (!entry || entry.page === page) return;

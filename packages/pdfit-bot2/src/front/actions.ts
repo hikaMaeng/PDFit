@@ -1,4 +1,4 @@
-import { actionFor, validateActionArgs } from '../common/actions.js';
+import { actionFor, validateActionArgs, validateActionContext } from '../common/actions.js';
 import type { Bot2Command, Bot2Context, Bot2Receipt } from '../common/protocol/bot2/index.js';
 
 type Book = NonNullable<Bot2Context['book']>;
@@ -7,7 +7,7 @@ type Host = {
   execute(action: string, args: Record<string, unknown>): Promise<unknown>;
 };
 type JsonRecord = Record<string, unknown>;
-type ApiResult = { data: unknown; status: number };
+type ApiResult = { data: unknown; status: number; receiptStatus?: Bot2Receipt['status']; message?: string };
 class ApiFailure extends Error {
   constructor(readonly status: number, message = `PDFit returned HTTP ${status}.`) { super(message); }
 }
@@ -113,6 +113,74 @@ async function request(path: string, signal: AbortSignal, method = 'GET', body?:
   throw new ActionFailure('PDFit returned an unsupported response format.');
 }
 
+async function upload(path: string, signal: AbortSignal, method: 'POST'|'PUT', body: FormData | Blob, revision?: string): Promise<ApiResult> {
+  if (!path.startsWith('/api/') || path.includes('#')) throw new ActionFailure('Invalid upload target.');
+  const headers = new Headers({ Accept: 'application/json' });
+  if (revision) headers.set('X-Pdfit-Page-Revision', revision);
+  const response = await window.fetch(path, { method, headers, body, signal, cache:'no-store', redirect:'error' });
+  if (!response.ok) throw new ApiFailure(response.status);
+  return { status:response.status, data:response.status === 204 ? null : await response.json() };
+}
+
+async function previewImage(path: string, signal: AbortSignal, page: unknown): Promise<ApiResult> {
+  const response = await window.fetch(path, { signal, cache: 'no-store', redirect: 'error', headers: { Accept: 'image/png, image/jpeg, image/webp' } });
+  if (!response.ok) throw new ApiFailure(response.status);
+  let blob = await response.blob();
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(blob.type) || blob.size === 0 || blob.size > 32 * 1024 * 1024) {
+    throw new ActionFailure('PDFit did not return a supported preview image.');
+  }
+  const maximumBytes = 2_000_000;
+  if (blob.size > maximumBytes) {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
+      const context = canvas.getContext('2d');
+      if (!context) throw new ActionFailure('The preview image could not be rendered.');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
+    } finally { bitmap.close(); }
+  }
+  if (blob.size > maximumBytes) throw new ActionFailure('The preview image is too large for the model attachment.');
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  return { status: response.status, data: { page, imageBase64: btoa(binary), mimeType: blob.type } };
+}
+
+async function readerImage(host: Host, index: unknown): Promise<{file:File; base64:string; mimeType:string}> {
+  if (!Number.isInteger(index) || Number(index) < 1 || Number(index) > 3) throw new ActionFailure('A reader image attachment index is required.');
+  const result = await host.execute('host.image_attachment', { attachment:index });
+  if (result instanceof File) {
+    const bytes = new Uint8Array(await result.arrayBuffer());
+    let binary = '';
+    for (let offset=0;offset<bytes.length;offset+=8192) binary += String.fromCharCode(...bytes.subarray(offset,offset+8192));
+    return { file:result, base64:btoa(binary), mimeType:result.type };
+  }
+  const value = record(result);
+  if (typeof value?.imageBase64 !== 'string' || typeof value.mimeType !== 'string' || !['image/png','image/jpeg','image/webp','image/gif'].includes(value.mimeType)) throw new ActionFailure('The specified reader image attachment is unavailable.');
+  const bytes = Uint8Array.from(atob(value.imageBase64),character=>character.charCodeAt(0));
+  const filename = typeof value.name === 'string' ? value.name : `attachment-${index}.${value.mimeType.split('/')[1]}`;
+  return {file:new File([bytes],filename,{type:value.mimeType}),base64:value.imageBase64,mimeType:value.mimeType};
+}
+
+async function commentImages(args:JsonRecord, host:Host, existing?: JsonRecord): Promise<unknown[]|undefined> {
+  if (args.attachments === undefined && args.retainedImageIds === undefined) return undefined;
+  const images = Array.isArray(existing?.images) ? existing.images : [];
+  const ids = Array.isArray(args.retainedImageIds) ? args.retainedImageIds : images.map(image=>record(image)?.id);
+  if (ids.some(id=>!images.some(image=>record(image)?.id===id))) throw new ActionFailure('A retained comment image no longer exists.');
+  const payload: unknown[] = [...new Set(ids)].map(id=>({id}));
+  for(const index of Array.isArray(args.attachments)?[...new Set(args.attachments)]:[]) {
+    const image=await readerImage(host,index);
+    if(image.file.size>3*1024*1024) throw new ActionFailure('A comment image exceeds the 3 MB limit.');
+    payload.push({id:crypto.randomUUID(),name:image.file.name.slice(0,200),mimeType:image.mimeType,base64:image.base64});
+  }
+  if(payload.length>4) throw new ActionFailure('An existing comment supports at most four images.');
+  return payload;
+}
+
 type Invalidation = 'outline' | 'index' | 'comments' | 'page-ocr' | 'clip-ocr' | 'clip-memo' | 'annotation';
 async function invalidate(host: Host, book: Book, kind: Invalidation) {
   // The app owns the account-scoped content-change bus. Server writes must refresh the real UI model.
@@ -137,11 +205,12 @@ function safeSettings(value: unknown): unknown {
     if (!source) return {};
     const fields = ['id', 'name', 'type', 'connectionVersion', 'requestTimeoutMinutes', 'botContextTokens', 'concurrency', 'timeoutMinutes', 'llm', 'llmExplicit', 'ocr', 'image', 'tts', 'embedding'];
     const safe = Object.fromEntries(fields.filter(key => Object.hasOwn(source, key)).map(key => [key, source[key]]));
+    if(source.headers) safe.hasCredentials = Object.keys(record(source.headers) ?? {}).length>0;
     if (source.server) safe.server = project(source.server);
     for (const key of ['llmCandidates', 'embeddingCandidates', 'mediaCandidates']) {
       if (Array.isArray(source[key])) safe[key] = source[key].map(candidate => {
         const data = record(candidate) ?? {};
-        return Object.fromEntries(['id', 'name', 'role', 'voice', 'quality', 'useForEdits'].filter(field => Object.hasOwn(data, field)).map(field => [field, data[field]]));
+        return Object.fromEntries(['id', 'name', 'role', 'voice', 'quality', 'useForEdits','contextTokens','temperature','reasoning','reasoningReserve','dimensions','indexDimensions','embeddingConcurrency','maxInputTokens','matryoshka','revision','documentPrefix','queryPrefix','durationSeconds'].filter(field => Object.hasOwn(data, field)).map(field => [field, data[field]]));
       });
     }
     return safe;
@@ -149,12 +218,26 @@ function safeSettings(value: unknown): unknown {
   return Array.isArray(value) ? value.map(project) : project(value);
 }
 
+function endpointLabel(raw: string): string|undefined {
+  try { const url = new URL(raw); return ['http:','https:'].includes(url.protocol) ? url.origin : undefined; }
+  catch { return undefined; }
+}
+
+function safeMcp(value: unknown):unknown {
+  if(Array.isArray(value)) return value.map(safeMcp);
+  const row=record(value);
+  if(!row)return null;
+  return { id:row.id,revision:row.revision,name:row.name, endpoint:typeof row.url==='string'?endpointLabel(row.url):undefined,
+    enabled:row.enabled,hasToken:Boolean(row.hasToken),selected:row.selected,
+    tools:Array.isArray(row.tools)?row.tools.map(item=>({name:record(item)?.name,description:record(item)?.description})):[] };
+}
+
 function safeDrive(value: unknown): unknown {
   const project = (item: unknown): unknown => {
     if (Array.isArray(item)) return item.map(project);
     const source = record(item);
     if (!source) return item;
-    const fields = ['id', 'name', 'email', 'accountId', 'mountId', 'folderId', 'fileId', 'kind', 'size', 'modifiedAt', 'pdfCount', 'parentId', 'parentName', 'favorite', 'tags', 'clipCount', 'accounts', 'mounts', 'entries', 'details', 'nextPageToken', 'catalogChanged'];
+    const fields = ['id', 'name', 'email', 'accountId', 'mountId', 'folderId', 'fileId', 'kind', 'size', 'modifiedAt', 'pdfCount', 'parentId', 'parentName', 'favorite', 'tags', 'clipCount', 'accounts', 'mounts', 'entries', 'details', 'nextPageToken', 'catalogChanged','folders','children','rootFolderId'];
     return Object.fromEntries(fields.filter(key => Object.hasOwn(source, key)).map(key => [key, project(source[key])]));
   };
   return project(value);
@@ -183,13 +266,23 @@ function safeServerUrl(raw: unknown): string {
   return result.toString();
 }
 
+function structuredInput(raw: unknown):unknown {
+  if(typeof raw!=='string')throw new ActionFailure('A JSON structured edit is required.');
+  try {
+    return JSON.parse(raw,(key,value)=>{
+      if(['__proto__','prototype','constructor'].includes(key))throw new Error('invalid key');return value;
+    });
+  } catch { throw new ActionFailure('The structured edit JSON is invalid.'); }
+}
+
 type OutlineRow = { key: string; title: string; depth: number; page: number | null };
 function outlineRows(value: unknown): OutlineRow[] | null {
   const source = record(value);
   const result = record(source?.outline) ?? record(source?.result) ?? source;
   const rows = result?.entries;
   if (!Array.isArray(rows) || !rows.length || rows.length > 5000 || result?.status === 'pending' || result?.status === 'loading' || result?.pending || result?.needsLoad || (result?.mode !== undefined && result.mode !== 'view')) return null;
-  return rows.every(row => typeof row?.key === 'string' && typeof row?.title === 'string' && Number.isInteger(row?.depth) && (row?.page === null || Number.isInteger(row?.page))) ? rows : null;
+  return rows.every(row => typeof row?.key === 'string' && typeof row?.title === 'string' && Number.isInteger(row?.depth) && (row?.page === null || Number.isInteger(row?.page)))
+    ? rows.map(({ key, title, depth, page }) => ({ key, title, depth, page })) : null;
 }
 const normalizeHeading = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, '');
 
@@ -235,11 +328,17 @@ export function alignOutlineRows(rows: OutlineRow[], pages: { page: number; text
   return linked;
 }
 
-async function alignOutline(context: Bot2Context, host: Host, signal: AbortSignal): Promise<ApiResult> {
+async function outlineVersion(entries: OutlineRow[]) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(entries)));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function alignOutline(context: Bot2Context, host: Host, signal: AbortSignal, scanMissing: boolean, expected?: string): Promise<ApiResult> {
   const book = targetBook({}, context);
   const revision = await revisionFor(book, context, signal);
   const visible = outlineRows(await host.execute('viewer.outline', {}));
   if (!visible) throw new ActionFailure('An effective, fully loaded visible outline is required.');
+  if (expected && await outlineVersion(visible) !== expected) throw new ActionFailure('The visible outline changed while the OCR job was running. Review the new outline before continuing.');
   const target = bookPath('/api/outlines', book);
   const storedBefore = await request(target, signal).then(result => result.data).catch(error => {
     if (error instanceof ApiFailure && error.status === 404) return null;
@@ -249,6 +348,11 @@ async function alignOutline(context: Bot2Context, host: Host, signal: AbortSigna
   if (Array.isArray(stored) && (!stored.length || JSON.stringify(stored) !== JSON.stringify(visible))) {
     throw new ActionFailure('The displayed outline and stored outline disagree. Refresh or save the displayed outline before matching pages.');
   }
+  const textLayer = await host.execute('host.match_outline', { entries:visible }).catch(() => null);
+  signal.throwIfAborted();
+  const nativeRows = outlineRows(textLayer);
+  const direct = nativeRows?.length === visible.length && nativeRows.every((row,index)=>row.key===visible[index].key&&row.title===visible[index].title&&row.depth===visible[index].depth)
+    ? nativeRows : null;
   const coverage = record((await request('/api/ocr/scan/pages' + query(book), signal)).data);
   if (!Array.isArray(coverage?.pages)) throw new ActionFailure('The OCR coverage is unavailable.');
   const indices = [...new Set(coverage.pages)].filter((index): index is number => Number.isSafeInteger(index) && index >= 0 && (!context.pageCount || index < context.pageCount));
@@ -262,21 +366,68 @@ async function alignOutline(context: Bot2Context, host: Host, signal: AbortSigna
     }));
     pages.push(...batch);
   }
-  const entries = alignOutlineRows(visible, pages);
+  const ocrEntries = alignOutlineRows(visible, pages);
+  // Both sources must agree where they supply destinations. Existing reader links are never overwritten.
+  const entries = visible.map((entry,index)=> {
+    if (entry.page !== null) return {...entry};
+    const native = direct?.[index].page ?? null;
+    const recognized = ocrEntries[index].page;
+    const candidate = native !== null && recognized !== null && native !== recognized ? null : native ?? recognized;
+    return { ...entry, page: Number.isInteger(candidate)&&candidate!>0&&(!context.pageCount||candidate!<=context.pageCount)?candidate:null };
+  });
+  // Reject mutually contradictory newly proposed links instead of saving an arbitrary winner.
+  const invalid = new Set<number>();
+  let priorMaximum=0;
+  for(let index=0;index<entries.length;index++) {
+    const current=entries[index].page;
+    if(current===null)continue;
+    if(visible[index].page===null&&priorMaximum>current)invalid.add(index);
+    priorMaximum=Math.max(priorMaximum,current);
+  }
+  let laterMinimum=Number.MAX_SAFE_INTEGER;
+  for(let index=entries.length-1;index>=0;index--) {
+    const current=entries[index].page;
+    if(current===null)continue;
+    if(visible[index].page===null&&laterMinimum<current)invalid.add(index);
+    laterMinimum=Math.min(laterMinimum,current);
+  }
+  for(const index of invalid) entries[index].page=null;
   const matched = entries.filter((row, index) => row.page !== null && visible[index].page === null).length;
-  if (!matched) return { status: 200, data: { matched: 0, scanned: pages.length, unresolved: entries.filter(row => row.page === null).length, entries } };
+  const linked=entries.filter(row=>row.page!==null).length;
+  const unresolved=entries.length-linked;
+  const data = { matched, linked, total:entries.length, scanned:pages.length, unresolved, entries, usedPdfTextLayer:Boolean(direct), persisted:false };
   const latest = await host.snapshot();
   if (!sameBook(latest.book, book) || latest.revision !== context.revision) throw new ActionFailure('The reader or document revision changed during outline matching.');
-  const storedAfter = await request(target, signal).then(result => result.data).catch(error => {
-    if (error instanceof ApiFailure && error.status === 404) return null;
-    throw error;
-  });
-  if (JSON.stringify(storedAfter) !== JSON.stringify(storedBefore)) throw new ActionFailure('The stored outline changed during matching.');
-  await request(target, signal, 'PUT', { entries }, revision, storedBefore === null);
-  await invalidate(host, book, 'outline');
-  const saved = record((await request(target, signal, 'GET', undefined, revision)).data)?.entries;
-  if (JSON.stringify(saved) !== JSON.stringify(entries)) throw new ActionFailure('The saved outline could not be confirmed after matching.', true);
-  return { status: 200, data: { matched, scanned: pages.length, unresolved: entries.filter(row => row.page === null).length, entries } };
+  if (matched || (linked && storedBefore===null)) {
+    const storedAfter = await request(target, signal).then(result => result.data).catch(error => {
+      if (error instanceof ApiFailure && error.status === 404) return null;
+      throw error;
+    });
+    if (JSON.stringify(storedAfter) !== JSON.stringify(storedBefore)) throw new ActionFailure('The stored outline changed during matching.');
+    await request(target, signal, 'PUT', { entries, ...(Array.isArray(stored) && { expectedEntries: stored }) }, revision, storedBefore === null);
+    await invalidate(host, book, 'outline');
+    const saved = record((await request(target, signal, 'GET', undefined, revision)).data)?.entries;
+    if (JSON.stringify(saved) !== JSON.stringify(entries)) throw new ActionFailure('The saved outline could not be confirmed after matching.', true);
+    data.persisted=true;
+  } else data.persisted=storedBefore!==null;
+  if (!unresolved) return { status:200,data,receiptStatus:'done',message:'All outline entries have verified destinations.' };
+  const total=latest.pageCount??context.pageCount;
+  const indexed = new Set([...indices,...(Array.isArray(coverage.blankPages)?coverage.blankPages:[])]);
+  const firstMissing = total ? Array.from({length:total},(_,index)=>index).find(index=>!indexed.has(index)) : undefined;
+  const summary = { ...data, outlineVersion: await outlineVersion(entries), coverage:{ saved:indexed.size,total:total??null } };
+  if (scanMissing && firstMissing!==undefined) {
+    const statusPath='/api/ocr/scan'+query(book);
+    const currentJob=record(record((await request(statusPath,signal)).data)?.job);
+    if (currentJob&&['running','cancelling','stopping'].includes(String(currentJob.status))) {
+      return {status:202,receiptStatus:'pending',data:{...summary,job:currentJob,resumeAction:'outline.align'},message:`${unresolved} outline entries remain unresolved. Await the running OCR scan before continuing.`};
+    }
+    // Avoid an endless loop on a terminal OCR attempt which already covered the missing range.
+    if (!currentJob || !['failed','cancelled','completed'].includes(String(currentJob.status)) || (typeof currentJob.startPage==='number' && currentJob.startPage>firstMissing+1)) {
+      const started=await request('/api/ocr/scan',signal,'POST',{...book,startPage:firstMissing+1},revision);
+      return {status:202,receiptStatus:'pending',data:{...summary,job:record(started.data)?.job,resumeAction:'outline.align'},message:`${unresolved} outline entries remain unresolved. OCR was queued to obtain missing page evidence.`};
+    }
+  }
+  return {status:200,receiptStatus:'failed',data:summary,message:`${linked}/${entries.length} outline entries are linked; ${unresolved} remain unresolved. The verified partial result is preserved; review conflicting or missing evidence.`};
 }
 
 async function runAction(command: Bot2Command, context: Bot2Context, host: Host, signal: AbortSignal): Promise<ApiResult> {
@@ -286,6 +437,8 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
   const book = () => targetBook(a, context);
   const path = (prefix: string) => bookPath(prefix, book());
   const bookQuery = (extra: JsonRecord = {}) => query({ ...book(), ...extra });
+  const drivePath = () => `/api/drive/mounts/${encode(a.mountId)}/books/${encode(a.fileId)}`;
+  const driveCommentQuery = (extra: JsonRecord = {}) => query({ folder:a.mountId,filename:a.filename,driveFileId:a.fileId,...extra });
   const page = () => targetPage(a, context, book());
   const ocrPage = () => ({ folder: book().folder, filename: book().filename, pageIndex: page() - 1 });
   const revision = () => revisionFor(book(), context, signal);
@@ -308,7 +461,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
   const tagPath = () => `/api/tags/book/${encode(book().folder)}/${encode(book().filename)}`;
   const comicQuery = (extra: JsonRecord = {}) => bookQuery({ key: a.section, ...extra });
   const tagFolderPath = `/api/tag-folders`;
-  if (command.action.startsWith('viewer.') || command.action === 'library.open_book' || command.action === 'library.navigate' || command.action === 'library.upload_pdf' || command.action === 'cover.upload') {
+  if (command.action.startsWith('viewer.') || ['library.open_book','library.navigate','library.preferences','library.upload_pdf','cover.upload','settings.media','settings.account_open','drive.connect','drive.cancel_connect','drive.connection_state','drive.open_book'].includes(command.action)) {
     if (context.viewer?.access === 'sample' && ['viewer.clip_create', 'viewer.edit_pdf'].includes(command.action) || context.viewer?.access === 'free-drive' && command.action === 'viewer.edit_pdf') {
       throw new ActionFailure('This document access mode does not support that PDF modification.');
     }
@@ -316,7 +469,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     const data = await host.execute(command.action, args);
     if (data === false || record(data)?.ok === false || record(data)?.status === 'failed') throw new ActionFailure('The active PDFit surface did not complete the operation.');
     if (data === undefined) throw new ActionFailure('The active PDFit surface does not support this action.');
-    return { data, status: 200 };
+    return {data,status:200,...(record(data)?.status==='pending'&&{receiptStatus:'pending' as const})};
   }
 
   if (command.action.startsWith('annotations.') && context.viewer?.access !== undefined && context.viewer.access !== 'local') {
@@ -339,21 +492,49 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'library.book_content': return get(`/api/search/book-content/${encode(a.scope)}` + bookQuery({ q: a.query }));
     case 'library.favorite_books': return get('/api/favorites/books');
     case 'library.favorite_set': return mutation(send(path('/api/favorites'), a.enabled ? 'PUT' : 'DELETE'), ['favorites-changed']);
+    case 'bookstore.read': return get('/api/bookstore-links'+bookQuery());
+    case 'bookstore.find': {
+      const result=await send('/api/bookstore-links'+bookQuery(),'POST');
+      return { ...result,receiptStatus:record(result.data)?.polling?'pending':'done' };
+    }
+    case 'bookstore.edit': return send('/api/bookstore-links'+bookQuery(),'PATCH',{yes24:a.yes24,kyobo:a.kyobo});
     case 'cover.list': return get('/api/covers');
     case 'cover.find': return get('/api/covers/candidates' + query({ q: a.query, source: a.source }));
     case 'cover.apply': return mutation(send('/api/covers', 'PUT', { ...book(), title: a.title ?? '', imageUrl: a.imageUrl, source: a.source, pageUrl: a.pageUrl }), ['covers-changed']);
     case 'cover.restore': return mutation(send('/api/covers' + bookQuery(), 'DELETE'), ['covers-changed']);
     case 'library.reading_progress': return get(path('/api/progress'));
     case 'library.set_reading_progress': return send(path('/api/progress'), 'PUT', { page: page() });
-    case 'tags.list': return get('/api/tags/summary');
-    case 'tags.books': return get(`/api/tags/${encode(a.tag)}/books`);
+    case 'tags.list': return get('/api/drive/library-tags/summary');
+    case 'tags.index': return get('/api/drive/library-tags/index');
+    case 'tags.untagged_count': return get('/api/tags/untagged-count');
+    case 'tags.folder': return get(`/api/tags/folder/${encode(a.folder)}`);
+    case 'tags.books': return get(`/api/drive/library-tags/${encode(a.tag)}/books`);
     case 'tags.untagged': return get('/api/tags/untagged-books');
     case 'tags.book': return get(tagPath() + query({ driveFileId: book().driveFileId }));
     case 'tags.add': return mutation(send(tagPath(), 'POST', { tag: a.tag, driveFileId: book().driveFileId }), ['tags-changed']);
     case 'tags.remove': return mutation(send(`${tagPath()}/${encode(a.tag)}` + query({ driveFileId: book().driveFileId }), 'DELETE'), ['tags-changed']);
     case 'tags.delete': return mutation(send(`/api/tags/${encode(a.tag)}`, 'DELETE'), ['tags-changed']);
+    case 'tags.delete_all': return mutation(send('/api/tags','DELETE'),['tags-changed']);
+    case 'tags.clear_folder': return mutation(send(`/api/tags/folder/${encode(a.folder)}`,'DELETE'),['tags-changed']);
     case 'tags.color': return mutation(send(`/api/tags/${encode(a.tag)}/color`, 'PATCH', { color: a.color }), ['tags-changed']);
+    case 'tags.details': return mutation(send(`/api/tags/${encode(a.id)}/details`,'PATCH',{ previousName:a.previousName,name:a.name,color:a.color,icon:a.icon }),['tags-changed']);
     case 'tags.auto': return mutation(send(`${tagPath()}/auto`, 'POST', { driveFileId: book().driveFileId }), ['tags-changed']);
+    case 'tags.auto_folder': {
+      const folder=`/api/folders/${encode(a.folder)}/files`;
+      const files=(await get(folder)).data;
+      if(!Array.isArray(files)) throw new ActionFailure('The folder listing could not be read.');
+      const books=files.map(file=>({filename:record(file)?.name,driveFileId:record(file)?.driveFileId}));
+      if(books.some(item=>typeof item.filename!=='string'))throw new ActionFailure('The folder contains invalid file identities.');
+      const results:unknown[]=[];
+      let failed=0;
+      for(let offset=0;offset<books.length;offset+=500) {
+        const result=await send(`/api/tags/folder/${encode(a.folder)}/auto`,'POST',{books:books.slice(offset,offset+500)});
+        failed+=Number(record(result.data)?.failed??0);
+        results.push(result.data);
+        notify('tags-changed');
+      }
+      return {status:200,data:{total:books.length,failed,results},receiptStatus:failed?'failed':'done',message:failed?`${failed} books could not be automatically tagged.`:undefined};
+    }
     case 'tag_folders.list': return get(tagFolderPath);
     case 'tag_folders.create': return mutation(send(tagFolderPath, 'POST', { name: a.name }), ['tags-changed', 'tag-folders-changed']);
     case 'tag_folders.edit': return mutation(send(`${tagFolderPath}/${encode(a.id)}/details`, 'PATCH', { name: a.name, color: a.color }), ['tags-changed', 'tag-folders-changed']);
@@ -373,7 +554,11 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       return { ...result, data: { ...record(result.data), pageIndicesStartAt: 0, totalPages: sameBook(book(), context.book) ? context.pageCount : undefined } };
     }
     case 'ocr.scan_document': return send('/api/ocr/scan', 'POST', { ...book(), startPage: a.startPage }, await revision());
-    case 'ocr.cancel_scan': return send('/api/ocr/scan/cancel', 'POST', { ...book(), id: a.id }, await revision());
+    case 'ocr.cancel_scan': {
+      const result=await send('/api/ocr/scan/cancel','POST',{...book(),id:a.id},await revision());
+      const status=record(record(result.data)?.job)?.status;
+      return {...result,receiptStatus:['running','cancelling','stopping'].includes(String(status))?'pending':'done'};
+    }
     case 'ocr.edit': return contentMutation(send('/api/ocr/page', 'PUT', { ...ocrPage(), revision: a.revision, text: a.text }, await revision()), 'page-ocr');
     case 'ocr.blank': return contentMutation(send('/api/ocr/page', 'PUT', { ...ocrPage(), revision: a.revision, source: 'blank' }, await revision()), 'page-ocr');
     case 'ocr.delete': return contentMutation(send('/api/ocr/page', 'DELETE', { ...ocrPage(), revision: a.revision }, await revision()), 'page-ocr');
@@ -391,15 +576,29 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       return get(target);
     }
     case 'outline.delete': return contentMutation(send(path('/api/outlines'), 'DELETE', undefined, await revision()), 'outline');
-    case 'outline.align': return alignOutline(context, host, signal);
+    case 'outline.align': return alignOutline(context, host, signal, a.scanMissing!==false, typeof a.expectedOutline === 'string' ? a.expectedOutline : undefined);
     case 'index.read': return get(path('/api/book-index'));
-    case 'index.save': return contentMutation(send(path('/api/book-index'), 'PUT', { index: { firstPdfPage: a.firstPdfPage, entries: a.entries }, expectedRevision: a.expectedRevision }, await revision()), 'index');
+    case 'index.save': {
+      const target = path('/api/book-index');
+      const previous = record(record((await get(target)).data)?.stored);
+      if ((previous?.revision ?? null) !== a.expectedRevision) throw new ActionFailure('The index changed. Read its current revision first.');
+      const oldIndex = record(previous?.index);
+      const pageMap = oldIndex?.firstPdfPage === a.firstPdfPage ? oldIndex?.pageMap : undefined;
+      return contentMutation(send(target, 'PUT', { index: { firstPdfPage: a.firstPdfPage, entries: a.entries, pageMap }, expectedRevision: a.expectedRevision }, await revision()), 'index');
+    }
     case 'index.reset': return contentMutation(send(path('/api/book-index'), 'PUT', { index: { firstPdfPage: 1, entries: [] }, expectedRevision: a.expectedRevision }, await revision()), 'index');
     case 'comments.list': return get('/api/book-comments' + bookQuery({ id: a.id, page: a.listPage, referencePage: a.referencePage }));
-    case 'comments.create': return contentMutation(send('/api/book-comments' + bookQuery({ id: command.id }), 'POST', { body: a.body, referencePages: a.referencePages }, await revision()), 'comments');
-    case 'comments.edit': return contentMutation(send('/api/book-comments' + bookQuery({ id: a.id }), 'PATCH', { body: a.body, referencePages: a.referencePages }, await revision()), 'comments');
+    case 'comments.create': return contentMutation(send('/api/book-comments' + bookQuery({ id: command.id }), 'POST', { body: a.body, referencePages: a.referencePages,images:await commentImages(a,host) }, await revision()), 'comments');
+    case 'comments.edit': {
+      const target='/api/book-comments'+bookQuery({id:a.id});
+      const previous=record((await get(target)).data)?.comments;
+      const existing=Array.isArray(previous)?record(previous.find(item=>record(item)?.id===a.id)):undefined;
+      if(!existing) throw new ActionFailure('The comment no longer exists.');
+      return contentMutation(send(target,'PATCH',{body:a.body,referencePages:a.referencePages,images:await commentImages(a,host,existing)},await revision()),'comments');
+    }
     case 'comments.delete': return contentMutation(send('/api/book-comments' + bookQuery({ id: a.id }), 'DELETE', undefined, await revision()), 'comments');
     case 'clips.list': return get(path('/api/bookmarks'));
+    case 'clips.all': return get('/api/bookmarks');
     case 'clips.edit': {
       const { id, ...patch } = a;
       const saved = await send(`/api/bookmarks/${encode(id)}`, 'PATCH', patch, context.revision);
@@ -430,9 +629,20 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     }
     case 'speech.script': return send('/api/ocr/page/speech/script', 'POST', { ...ocrPage(), revision: a.revision }, await revision());
     case 'speech.status': return send('/api/ocr/page/speech/script/status', 'POST', { ...ocrPage(), revision: a.revision }, await revision());
+    case 'speech.summary_edit': return send('/api/ocr/page/speech/summary','PUT',{...ocrPage(),context:a.context,expected:a.expected,text:a.text},await revision());
+    case 'speech.script_edit': return send('/api/ocr/page/speech/script','PUT',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision,text:a.text,lines:a.lines},await revision());
+    case 'speech.script_reset': return send('/api/ocr/page/speech/script','DELETE',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision},await revision());
+    case 'speech.clear_audio': return send('/api/ocr/page/speech/script','PUT',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision,clearAudioId:a.lineId},await revision());
     case 'calendar.month': return get('/api/calendar/month' + query({ first: a.first, zone: a.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone }));
     case 'calendar.books': return get('/api/calendar/books' + query({ q: a.query }));
-    case 'calendar.plan': return send('/api/calendar/plans', 'POST', { id: a.id, book: { folder: book().folder, filename: book().filename, source: a.source ?? '', mountId: a.mountId }, start: a.start, weekdays: a.weekdays, daily: a.daily, total: a.total });
+    case 'calendar.count': {
+      const target=targetBook(a,context,true);
+      return send('/api/calendar/count','POST',{folder:target.folder,filename:target.filename,source:a.source??'',mountId:a.mountId});
+    }
+    case 'calendar.plan': {
+      const target=targetBook(a,context,true);
+      return send('/api/calendar/plans','POST',{id:a.id,book:{folder:target.folder,filename:target.filename,source:a.source??'',mountId:a.mountId},start:a.start,weekdays:a.weekdays,daily:a.daily,total:a.total});
+    }
     case 'calendar.delete_plan': return send(`/api/calendar/plans/${encode(a.id)}`, 'DELETE');
     case 'sharing.recipients': return get('/api/book-sharing/recipients');
     case 'sharing.inbox': return get('/api/book-sharing/library');
@@ -441,6 +651,9 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'sharing.send_tag': return send('/api/book-sharing', 'POST', { kind: 'tag', tag: a.tag, recipient: a.recipient });
     case 'sharing.revoke': return send(`/api/book-sharing/grants/${encode(a.id)}`, 'DELETE');
     case 'sharing.dismiss': return send(`/api/book-sharing/incoming/${encode(a.id)}`, 'DELETE');
+    case 'sharing.book': return get(`/api/book-sharing/books/${encode(a.id)}`);
+    case 'sharing.progress': return get(`/api/book-sharing/books/${encode(a.id)}/progress`+query({version:a.version}));
+    case 'sharing.set_progress': return send(`/api/book-sharing/books/${encode(a.id)}/progress`+query({version:a.version}),'PUT',{page:a.page});
     case 'drive.books': {
       const result = await get('/api/drive/books' + query({ collection: a.collection ?? 'favorites' }));
       return { ...result, data: safeDrive(result.data) };
@@ -463,6 +676,36 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'drive.remove_account': return send(`/api/drive/accounts/${encode(a.id)}`, 'DELETE');
     case 'drive.favorite': return mutation(send(`/api/drive/mounts/${encode(a.mountId)}/books/${encode(a.fileId)}`, 'PATCH', { favorite: a.favorite }), ['favorites-changed']);
     case 'drive.tag': return mutation(send(`/api/drive/mounts/${encode(a.mountId)}/books/${encode(a.fileId)}`, 'PATCH', { tag: a.tag, assigned: a.assigned }), ['tags-changed']);
+    case 'drive.cover_status': return get(drivePath()+'/cover-override');
+    case 'drive.cover_apply': return mutation(send(drivePath()+'/cover-override','PUT',{folder:`drive:${a.mountId}`,filename:a.fileId,imageUrl:a.imageUrl,source:a.source,title:a.title??'',pageUrl:a.pageUrl}),['covers-changed']);
+    case 'drive.cover_upload': {
+      const image=await readerImage(host,a.attachment);
+      return mutation(upload(drivePath()+'/cover-override/image'+query({folder:`drive:${a.mountId}`,filename:a.fileId,source:'upload',title:a.title??''}),signal,'PUT',new Blob([image.file],{type:'application/octet-stream'})),['covers-changed']);
+    }
+    case 'drive.cover_restore': return mutation(send(drivePath()+'/cover-override'+query({folder:`drive:${a.mountId}`,filename:a.fileId}),'DELETE'),['covers-changed']);
+    case 'drive.clips': return get(drivePath()+'/clips');
+    case 'drive.clip_edit': return mutation(send(drivePath()+`/clips/${encode(a.id)}`,'PATCH',{comment:a.comment,borderColor:a.borderColor,fillColor:a.fillColor,fillOpacity:a.fillOpacity}),['bookmarks-changed']);
+    case 'drive.clip_delete': return mutation(send(drivePath()+`/clips/${encode(a.id)}`,'DELETE'),['bookmarks-changed']);
+    case 'drive.comments': return get('/api/drive/book-comments'+driveCommentQuery({id:a.id,page:a.listPage,referencePage:a.referencePage}));
+    case 'drive.comment_create':
+    case 'drive.comment_edit': {
+      const editing=command.action==='drive.comment_edit';
+      const target='/api/drive/book-comments'+driveCommentQuery({id:editing?a.id:command.id});
+      let existing:JsonRecord|undefined;
+      if(editing){
+        const comments=record((await get(target)).data)?.comments;
+        existing=Array.isArray(comments)?record(comments.find(comment=>record(comment)?.id===a.id)):undefined;
+        if(!existing)throw new ActionFailure('The Drive comment no longer exists.');
+      }
+      const result=await send(target,editing?'PATCH':'POST',{body:a.body,referencePages:a.referencePages,images:await commentImages(a,host,existing)});
+      await host.execute('host.invalidate',{book:{folder:a.mountId,filename:a.filename,driveFileId:a.fileId,freeDrive:true},kind:'comments'}).catch(()=>undefined);
+      return result;
+    }
+    case 'drive.comment_delete': {
+      const result=await send('/api/drive/book-comments'+driveCommentQuery({id:a.id}),'DELETE');
+      await host.execute('host.invalidate',{book:{folder:a.mountId,filename:a.filename,driveFileId:a.fileId,freeDrive:true},kind:'comments'}).catch(()=>undefined);
+      return result;
+    }
     case 'settings.model_defaults':
     case 'settings.model_list': {
       const result = await get(command.action === 'settings.model_list' ? '/api/settings/ai-servers' : '/api/settings/ai-models/defaults');
@@ -477,21 +720,118 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       return { ...result, data: safeSettings(result.data) };
     }
     case 'settings.server_create': {
-      const result = await send('/api/settings/ai-servers', 'POST', { ...a, url: safeServerUrl(a.url) });
+      const models=record(a.models);
+      const mapped=models?{...models,vision:models.ocr,ocr:undefined}:undefined;
+      const result = await send('/api/settings/ai-servers', 'POST', { ...a, models:mapped,url: safeServerUrl(a.url) });
       return { ...result, data: safeSettings(result.data) };
     }
     case 'settings.server_edit': {
       const { id, ...patch } = a;
-      const result = await send(`/api/settings/ai-servers/${encode(id)}`, 'PATCH', patch);
+      const models=record(patch.models);
+      const mapped=models?{...models,vision:models.ocr,ocr:undefined}:undefined;
+      const result = await send(`/api/settings/ai-servers/${encode(id)}`, 'PATCH', {...patch,models:mapped});
       return { ...result, data: safeSettings(result.data) };
     }
     case 'settings.server_delete': return send(`/api/settings/ai-servers/${encode(a.id)}`, 'DELETE');
+    case 'settings.embedding_tables': return get('/api/settings/ai-models/embedding-tables');
+    case 'settings.model_candidate_save':
+    case 'settings.model_candidate_delete': {
+      const servers=(await get('/api/settings/ai-servers')).data;
+      const current=Array.isArray(servers)?record(servers.find(row=>record(row)?.id===a.serverId)):undefined;
+      if(!current||current.connectionVersion!==a.expectedVersion)throw new ActionFailure('The AI server changed. Read its current candidate list and revision first.');
+      const deleting=command.action==='settings.model_candidate_delete';
+      const candidate=record(a.candidate);
+      const selectedRole=deleting?a.role:candidate?.role;
+      const field=selectedRole==='llm'?'llmCandidates':selectedRole==='embedding'?'embeddingCandidates':'mediaCandidates';
+      const rows=current[field];
+      if(!Array.isArray(rows)||(!deleting&&!candidate))throw new ActionFailure('The current candidate list is unavailable.');
+      const candidateId=deleting?a.id:candidate?.id;
+      const matches=(row:unknown)=>record(row)?.id===candidateId&&(field!=='mediaCandidates'||record(row)?.role===selectedRole);
+      if(candidateId!==undefined&&!rows.some(matches))throw new ActionFailure('The selected candidate no longer exists.');
+      const submitted=field==='mediaCandidates'?candidate:candidate&&Object.fromEntries(Object.entries(candidate).filter(([key])=>key!=='role'));
+      const next=rows.flatMap(row=>candidateId!==undefined&&matches(row)?deleting?[]:[submitted]:[!deleting&&candidate?.useForEdits&&record(row)?.useForEdits?{...record(row),useForEdits:false}:row]);
+      if(!deleting&&candidateId===undefined)next.push(submitted);
+      const result=await send(`/api/settings/ai-servers/${encode(a.serverId)}`,'PATCH',{expectedVersion:a.expectedVersion,[field]:next});
+      return {...result,data:safeSettings(result.data)};
+    }
+    case 'settings.mcp_list': {
+      const result=await get('/api/settings/mcp');return {...result,data:safeMcp(result.data)};
+    }
+    case 'settings.mcp_create': {
+      const result=await send('/api/settings/mcp','POST',{name:a.name,url:safeServerUrl(a.url)});return {...result,data:safeMcp(result.data)};
+    }
+    case 'settings.mcp_refresh':
+    case 'settings.mcp_edit': {
+      const services=(await get('/api/settings/mcp')).data;
+      const previous=Array.isArray(services)?record(services.find(row=>record(row)?.id===a.id)):undefined;
+      if(!previous||previous.revision!==a.revision||typeof previous.url!=='string')throw new ActionFailure('This MCP service changed. Read its current revision first.');
+      const url=a.url===undefined?previous.url:safeServerUrl(a.url);
+      if(previous.hasToken&&url!==previous.url)throw new ActionFailure('Change the endpoint and its credential together in the native MCP settings.');
+      const result=await send(`/api/settings/mcp/${encode(a.id)}`,'PUT',{name:a.name??previous.name,url,revision:a.revision});
+      return {...result,data:safeMcp(result.data)};
+    }
+    case 'settings.mcp_select': {
+      const result=await send(`/api/settings/mcp/${encode(a.id)}`,'PATCH',{revision:a.revision,enabled:a.enabled,selected:a.selected});return {...result,data:safeMcp(result.data)};
+    }
+    case 'settings.mcp_delete': return send(`/api/settings/mcp/${encode(a.id)}`,'DELETE',{revision:a.revision});
+    case 'settings.gestures': return get('/api/settings/gestures');
+    case 'settings.gestures_save': {
+      const result=await send('/api/settings/gestures','PUT',{rules:a.rules});
+      await host.execute('host.gesture_refresh',{}).catch(()=>undefined);
+      return result;
+    }
     case 'study.comic_sections': return get('/api/study-comics/published' + bookQuery());
     case 'study.comic_status': return get('/api/study-comics' + comicQuery());
-    case 'study.comic_generate': return send('/api/study-comics' + comicQuery(), 'POST', { mode: a.mode, revision: a.revision, language: a.language, setId: a.setId, bookSummary: a.bookSummary }, await revision());
+    case 'study.comic_generate': {
+      const result=await send('/api/study-comics'+comicQuery(),'POST',{mode:a.mode,revision:a.revision,language:a.language,setId:a.setId,bookSummary:a.bookSummary},await revision());
+      return {...result,receiptStatus:result.status===202?'pending':'done'};
+    }
     case 'study.comic_delete': return send('/api/study-comics' + comicQuery({ revision: a.revision }), 'DELETE', undefined, await revision());
+    case 'study.comic_saved': return get('/api/study-comics/saved'+comicQuery());
+    case 'study.comic_freshness': return get('/api/study-comics/freshness'+comicQuery());
+    case 'study.pipeline': return get('/api/study-comics/pipeline'+comicQuery());
+    case 'study.pipeline_rework': return send('/api/study-comics/pipeline/rework'+comicQuery(),'POST',{from:a.from,stage:a.stage,page:a.page,value:a.valueJson===undefined?undefined:structuredInput(a.valueJson),revision:a.revision});
+    case 'study.tasks': return get('/api/study-comics/tasks'+query({ids:Array.isArray(a.ids)?a.ids.join(','):undefined,active:a.active?'1':undefined,review:a.review}));
+    case 'study.task_result': return get(`/api/study-comics/tasks/${encode(a.id)}/result`);
+    case 'study.preview_image': {
+      if (a.source === 'task') return previewImage(`/api/study-comics/tasks/${encode(a.id)}/art`, signal, undefined);
+      if (typeof a.section !== 'string' || typeof a.revision !== 'string') throw new ActionFailure('A saved section and revision are required.');
+      const imageRoutes: Record<string, string> = { panel: 'image', assembled: 'page', editor: 'editor/art', candidate: 'editor/candidate' };
+      const source = String(a.source);
+      const position = source === 'panel' ? a.panel : a.page;
+      if (typeof position !== 'number' || (source === 'candidate' && typeof a.attempt !== 'string')) throw new ActionFailure('The exact saved image position and candidate attempt are required.');
+      return previewImage(`/api/study-comics/${imageRoutes[source]}/${encode(position)}` + comicQuery({ revision: a.revision, ...(source === 'candidate' ? { attempt: a.attempt } : {}) }), signal, source === 'panel' ? undefined : position);
+    }
+    case 'study.editor': return get('/api/study-comics/editor'+comicQuery());
+    case 'study.lettering': return get(`/api/study-comics/editor/lettering/${encode(a.panel)}`+comicQuery());
+    case 'study.lettering_edit': return send(`/api/study-comics/editor/lettering/${encode(a.panel)}`+comicQuery(),'PUT',{revision:a.revision,balloons:a.balloons,clearInk:a.clearInk});
+    case 'study.manual_save': {
+      const editor=record((await get('/api/study-comics/editor'+comicQuery())).data);
+      if(!editor||editor.revision!==a.revision||!Array.isArray(editor.pages)||!Array.isArray(a.pages))throw new ActionFailure('The manual comic editor changed. Read its current snapshot first.');
+      const storyboard=record(structuredInput(a.storyboardJson));
+      if(!storyboard||!Array.isArray(storyboard.panels)||storyboard.panels.length!==a.pages.length)throw new ActionFailure('The storyboard and page image mappings must have the same length.');
+      const form=new FormData();
+      const uploads:File[]=[];
+      const mappings:unknown[]=[];
+      for(const value of a.pages){
+        const item=record(value)!;
+        if(item.attachment!==undefined){
+          const image=await readerImage(host,item.attachment);
+          if(image.file.size>8*1024*1024)throw new ActionFailure('A comic page image exceeds the 8 MB limit.');
+          uploads.push(image.file);
+        }
+        mappings.push({from:item.from,upload:item.attachment!==undefined,clearInk:item.clearInk,balloons:item.balloons,candidate:item.candidate});
+      }
+      form.append('edit',JSON.stringify({revision:a.revision,storyboard,language:a.language,stopActive:a.stopActive??false,pages:mappings}));
+      for(const file of uploads)form.append('image',file);
+      await upload('/api/study-comics/editor'+comicQuery(),signal,'POST',form,await revision());
+      return get('/api/study-comics/editor'+comicQuery());
+    }
     case 'study.jobs': return get('/api/study-comics/jobs' + query({ ids: Array.isArray(a.ids) ? a.ids.join(',') : undefined, active: a.active ? '1' : undefined }));
-    case 'study.cancel_job': return send(`/api/study-comics/jobs/${encode(a.id)}`, 'DELETE');
+    case 'study.cancel_job': {
+      const result=await send(`/api/study-comics/jobs/${encode(a.id)}`,'DELETE');
+      return {...result,receiptStatus:record(result.data)?.running?'pending':'done'};
+    }
     case 'study.retry_job': return send(`/api/study-comics/tasks/${encode(a.id)}/retry`, 'POST');
     case 'study.education_sets': return get('/api/study-education/library/sets');
     case 'study.education_set': {
@@ -524,13 +864,48 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       const result = await send(target, 'PUT', { revision: a.revision, name: set.name, settings: { background: a.background, characters }, references });
       return { ...result, data: educationView(result.data) };
     }
+    case 'study.education_reference_add':
+    case 'study.education_reference_remove': {
+      const target=`/api/study-education/library/sets/${encode(a.id)}`;
+      const previous=record((await get(target)).data);
+      const set=record(previous?.set);
+      const settings=record(set?.settings);
+      if(!set||previous?.revision!==a.revision||!Array.isArray(settings?.characters)||!Array.isArray(set.references)||!settings.characters.some(item=>record(item)?.id===a.characterId))throw new ActionFailure('The selected set or character changed. Read the current education set.');
+      const references=[...set.references];
+      if(command.action==='study.education_reference_add'){
+        const image=await readerImage(host,a.attachment);
+        if(image.file.size>5*1024*1024)throw new ActionFailure('An education reference image exceeds 5 MB.');
+        const response=await upload('/api/study-education/library/reference',signal,'POST',image.file);
+        const saved=record(response.data)?.image;
+        if(typeof saved!=='string')throw new ActionFailure('The server did not return a validated reference photo.');
+        references.push({profileId:a.characterId,image:saved});
+      }else{
+        const positions=references.map((item,index)=>record(item)?.profileId===a.characterId?index:null).filter((index):index is number=>index!==null);
+        if(positions[Number(a.index)]===undefined)throw new ActionFailure('The requested character image does not exist.');
+        references.splice(positions[Number(a.index)],1);
+      }
+      const result=await send(target,'PUT',{...set,references,revision:a.revision});
+      return {...result,data:educationView(result.data)};
+    }
+    case 'study.comicai_settings': {
+      const result=await get('/api/study-education/comicai');const raw=record(result.data)?.url;
+      return {...result,data:{configured:Boolean(raw),endpoint:typeof raw==='string'?endpointLabel(raw):undefined}};
+    }
+    case 'study.comicai_set_url': {
+      const url=a.url===''?'':safeServerUrl(a.url);
+      const result=await send('/api/study-education/comicai','PUT',{url});
+      return {...result,data:{configured:Boolean(url),endpoint:url?endpointLabel(url):undefined}};
+    }
     case 'study.episode_create': return send(`/api/study-education/library/sets/${encode(a.id)}/episodes`, 'POST', a.episode);
     case 'study.episode_edit': return send(`/api/study-education/library/sets/${encode(a.id)}/episodes/${encode(a.episodeId)}`, 'PUT', a.episode);
     case 'study.episode_delete': return send(`/api/study-education/library/sets/${encode(a.id)}/episodes/${encode(a.episodeId)}`, 'DELETE');
     case 'study.education_delete': return send(`/api/study-education/library/sets/${encode(a.id)}`, 'DELETE');
     case 'study.education_generation': return get(`/api/study-education/library/sets/${encode(a.id)}/generation`);
     case 'study.education_generate': return send(`/api/study-education/library/sets/${encode(a.id)}/generate`, 'POST', { language: a.language, count: a.count, key: command.id });
-    case 'study.education_cancel': return send(`/api/study-education/library/sets/${encode(a.id)}/generation/cancel`, 'POST', { id: a.jobId });
+    case 'study.education_cancel': {
+      const result=await send(`/api/study-education/library/sets/${encode(a.id)}/generation/cancel`,'POST',{id:a.jobId});
+      return {...result,receiptStatus:['queued','running'].includes(String(record(result.data)?.status))?'pending':'done'};
+    }
     case 'study.education_retry': return send(`/api/study-education/library/sets/${encode(a.id)}/generation/retry`, 'POST', { id: a.jobId });
     case 'study.batch_status': return get('/api/study-comics/batch');
     case 'study.batch_start': {
@@ -541,7 +916,10 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       const books = entries.map(item => ({ folder: record(item)?.folder, filename: record(item)?.filename }));
       return send('/api/study-comics/batch', 'POST', { action: 'start', tag: a.tag, setId: a.setId, language: a.language, books });
     }
-    case 'study.batch_control': return send('/api/study-comics/batch', 'POST', { action: a.action, id: a.id });
+    case 'study.batch_control': {
+      const result=await send('/api/study-comics/batch','POST',{action:a.action,id:a.id});
+      return {...result,receiptStatus:a.action==='pause'&&record(record(result.data)?.batch)?.status==='paused'?'done':'pending'};
+    }
     case 'study.batch_retry_section': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retrySection', refreshSource: a.refreshSource || undefined });
     case 'study.batch_retry_preparation': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retryPreparation' });
     default: throw new ActionFailure('This action has no browser implementation.');
@@ -552,14 +930,18 @@ const confirmationActions = new Set([
   'library.delete_folder', 'library.delete_book', 'tags.delete', 'tag_folders.remove', 'ocr.delete', 'outline.delete', 'index.reset',
   'calendar.delete_plan', 'sharing.send_book', 'sharing.send_tag', 'sharing.revoke', 'sharing.dismiss', 'drive.remove_mount',
   'study.comic_delete', 'study.education_delete', 'study.episode_delete', 'drive.remove_account', 'settings.server_delete',
+  'tags.delete_all','tags.clear_folder','speech.script_reset','drive.clip_delete','drive.comment_delete','settings.model_candidate_delete','settings.mcp_delete','settings.mcp_create','study.education_reference_remove',
 ]);
 
 async function confirmAction(command: Bot2Command, context: Bot2Context, signal: AbortSignal): Promise<boolean> {
-  if (!confirmationActions.has(command.action) && !(command.action === 'viewer.edit_pdf' && ['delete', 'replace'].includes(String(command.args.operation)))) return true;
+  if (!confirmationActions.has(command.action) && !(command.action === 'viewer.edit_pdf' && ['delete', 'replace'].includes(String(command.args.operation)))
+      && !(command.action==='viewer.outline_import'&&command.args.save===true)
+      && !(command.action==='settings.mcp_select'&&command.args.enabled===true)
+      && !(command.action==='study.manual_save'&&command.args.stopActive===true)) return true;
   const args = command.args;
   const bookTarget = ['library.delete_book', 'ocr.delete', 'outline.delete', 'index.reset', 'sharing.send_book', 'study.comic_delete', 'viewer.edit_pdf'].includes(command.action);
   const targetFields = bookTarget ? [args.folder ?? context.book?.folder, args.filename ?? context.book?.filename, args.section, args.page ?? (command.action === 'ocr.delete' ? context.page : undefined)]
-    : [args.folder, args.tag, args.name, args.id, args.episodeId];
+    : [args.folder, args.tag, args.name, args.id, args.episodeId,args.mountId,args.fileId,args.serverId,args.role,args.characterId,typeof args.url==='string'?endpointLabel(args.url):undefined];
   const target = targetFields.filter(item => typeof item === 'string' || typeof item === 'number').join(' / ');
   let recipient = '';
   if (command.action === 'sharing.send_book' || command.action === 'sharing.send_tag') {
@@ -578,7 +960,7 @@ async function confirmAction(command: Bot2Command, context: Bot2Context, signal:
 export async function executeBrowserAction(command: Bot2Command, context: Bot2Context, host: Host, signal: AbortSignal): Promise<Bot2Receipt> {
   const spec = actionFor(command.action);
   const failure = (message: string): Bot2Receipt => ({ commandId: command.id, status: 'failed', message });
-  if (!spec || spec.kind !== command.kind || (spec.surfaces && !spec.surfaces.includes(context.surface)) || !validateActionArgs(spec, command.args)) {
+  if (!spec || spec.kind !== command.kind || !validateActionArgs(spec, command.args) || !validateActionContext(spec,command.args,context)) {
     return failure('The requested PDFit action or parameters are invalid for this surface.');
   }
   let started = false;
@@ -592,6 +974,7 @@ export async function executeBrowserAction(command: Bot2Command, context: Bot2Co
     signal.throwIfAborted();
     started = true;
     const result = await runAction(command, live, host, signal);
+    if (result.receiptStatus) return { commandId:command.id,status:result.receiptStatus,data:result.data,message:result.message };
     if (result.status === 202 || command.kind === 'job') {
       return { commandId: command.id, status: 'pending', data: result.data, message: 'PDFit accepted the background operation. Its final state must be checked using the matching status action.' };
     }

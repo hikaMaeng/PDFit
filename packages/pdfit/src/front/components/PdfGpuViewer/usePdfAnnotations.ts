@@ -126,6 +126,11 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
     const pending = retryRef.current;
     if (pending) void persist(pending.previous, pending.next);
   }, [persist]);
+  const waitForWrites = useCallback(async () => {
+    const queued = sync.queue;
+    await queued;
+    return { pending: sync.writes, failed: sync.failed.size, complete: sync.writes === 0 && sync.failed.size === 0 && retryRef.current === null };
+  }, [sync]);
 
   useEffect(() => {
     retryRef.current = null;
@@ -207,5 +212,6 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
     canRetry: saveState === 'error' && retryRef.current !== null,
     refresh,
     retry,
+    waitForWrites,
   };
 }

@@ -1,7 +1,7 @@
 import { currentDraft, type NumberDraft } from './numberInput.js';
 import type { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
-import { memo, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Box, ButtonBase, IconButton, Popover, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, type IconButtonProps } from '@mui/material';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
@@ -196,12 +196,23 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel, re
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const id = useId();
+  const model = getBookIndexModel(book, book.pageRevision);
   useEffect(() => {
     const show = () => { if (!pageCount) return false; setOpen(true); return true; };
     const unregisterBot = botModel?.registerPanel('index', show);
-    const unregisterAssistant = registerAssistantPanel?.('index', show);
+    const state = () => ({ open, mode: model.mode, pending: model.pending, error: model.error, entries: model.savedIndex.entries.length });
+    const unregisterAssistant = registerAssistantPanel?.('index', {
+      open: show, state,
+      close: () => {
+        if (model.pending === 'save') throw new Error('The index is being saved.');
+        if (model.mode !== 'view') model.cancel();
+        setOpen(false); trigger.current?.focus({ preventScroll: true });
+        return { ...state(), open: false };
+      },
+      refresh: async () => { if (model.mode !== 'view') throw new Error('The index is being edited.'); await model.load(); return state(); },
+    });
     return () => { unregisterBot?.(); unregisterAssistant?.(); };
-  }, [botModel, pageCount, registerAssistantPanel]);
+  }, [botModel, pageCount, registerAssistantPanel, model, open]);
   const close = () => {
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
@@ -213,7 +224,7 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel, re
         trigger.current = event.currentTarget;
         if (open) close(); else setOpen(true);
       }} />
-    {open && pageCount > 0 && <BookIndexPopup id={id} bookKey={bookKey} model={getBookIndexModel(book, book.pageRevision)}
+    {open && pageCount > 0 && <BookIndexPopup id={id} bookKey={bookKey} model={model}
       toolbar={trigger.current?.closest<HTMLElement>('[role="toolbar"]') ?? null}
       pageCount={pageCount} onPage={(page) => onSubmitPage(String(page))} close={close} />}
   </>;
@@ -231,6 +242,11 @@ function BookSearchControl({ search, pageCount, navigate, openOutline, botModel,
   const [open, setOpen] = useState(false);
   const [seed, setSeed] = useState<{ version: number; query?: string; scope?: SearchTab; hit?: SearchHit }>({ version: 0 });
   const id = useId();
+  const childControl = useRef<{ state(): Record<string, unknown>; refresh(): unknown } | null>(null);
+  const registerChild = useCallback((control: { state(): Record<string, unknown>; refresh(): unknown }) => {
+    childControl.current = control;
+    return () => { if (childControl.current === control) childControl.current = null; };
+  }, []);
   useEffect(() => {
     const show = async (args: Record<string, unknown>) => {
     if (!pageCount || args.scope === 'bot-session' && !search.openBotSession) return false;
@@ -252,15 +268,19 @@ function BookSearchControl({ search, pageCount, navigate, openOutline, botModel,
       return true;
     };
     const unregisterBot = botModel?.registerPanel('search', show);
-    const unregisterAssistant = registerAssistantPanel?.('search', show);
+    const unregisterAssistant = registerAssistantPanel?.('search', {
+      open: show, state: () => ({ open, ...childControl.current?.state() }),
+      close: () => { setOpen(false); return { open: false }; },
+      refresh: () => { if (!childControl.current) throw new Error('Search panel is not open.'); return childControl.current.refresh(); },
+    });
     return () => { unregisterBot?.(); unregisterAssistant?.(); };
-  }, [botModel, pageCount, search.book, search.openBotSession, registerAssistantPanel]);
+  }, [botModel, pageCount, search.book, search.openBotSession, registerAssistantPanel, open]);
   return <>
     <ToolbarButton icon={<SearchIcon />} caption={labels.search} label={t(BOOK_SEARCH.title)}
       data-testid="viewer-search-open" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
       disabled={!pageCount} onClick={() => { setSeed(previous => ({ version: previous.version + 1 })); setOpen(true); }} />
     {open && <BookSearchDialog key={seed.version} id={id} {...search} initialQuery={seed.query} initialScope={seed.scope} initialHit={seed.hit} pageCount={pageCount} close={() => setOpen(false)}
-      navigate={navigate} openOutline={openOutline} />}
+      navigate={navigate} openOutline={openOutline} registerAssistantControl={registerChild} />}
   </>;
 }
 
@@ -433,7 +453,7 @@ export function ViewerToolbar(props: Props) {
     {(props.pageOcrAction || scanBook) && <Box sx={{ ...dividedGroupStyle, borderColor: 'action.disabled' }}>
       {props.pageOcrAction}
       {scanBook && <ScanControls key={JSON.stringify([scanBook.folder, scanBook.filename, scanBook.revision])}
-        {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} />}
+        {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} registerAssistantPanel={props.registerAssistantPanel} />}
     </Box>}
     <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
       <BookControls pageCount={props.pageCount} scanBook={props.scanBook} outlineId={props.outlineId}

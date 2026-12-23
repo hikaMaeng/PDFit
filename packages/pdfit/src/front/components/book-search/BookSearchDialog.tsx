@@ -21,9 +21,10 @@ type Props = {
   initialQuery?: string;
   initialScope?: SearchTab;
   initialHit?: SearchHit;
+  registerAssistantControl?: (control: { state(): Record<string, unknown>; refresh(): unknown }) => () => void;
 };
 
-export default function BookSearchDialog({ id, book, pageCount, close, navigate, openOutline, openBotSession, initialQuery = '', initialScope = 'outline', initialHit }: Props) {
+export default function BookSearchDialog({ id, book, pageCount, close, navigate, openOutline, openBotSession, initialQuery = '', initialScope = 'outline', initialHit, registerAssistantControl }: Props) {
   const { t } = usePdfitI18n();
   const titleId = useId();
   const [tab, setTab] = useState<SearchTab>(initialScope);
@@ -39,6 +40,15 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
   const trimmed = input.trim();
   const activeQuery = !composing && query && query === trimmed ? query : '';
   const tabs: SearchTab[] = [...BOOK_SEARCH_SCOPES.filter((scope) => scope !== 'bot-session' || openBotSession), 'semantic'];
+
+  useEffect(() => registerAssistantControl?.({
+    state: () => ({ query: input, scope: tab, searching }),
+    refresh: () => {
+      if (!activeQuery) throw new Error('Enter a search query before refreshing.');
+      setBotBusy(false); setRefreshVersion(version => version + 1);
+      return { query: input, scope: tab, refreshRequested: true };
+    },
+  }), [registerAssistantControl, input, tab, searching, activeQuery]);
 
   useEffect(() => {
     if (composing) return;

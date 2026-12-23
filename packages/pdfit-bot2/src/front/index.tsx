@@ -8,7 +8,7 @@ import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { BOT2_PATH, isBot2Id, isRecord, parseBot2Context, parseBot2Session, parseBot2Step, type Bot2Context, type Bot2Receipt, type Bot2Session,
+import { BOT2_PATH, compactBot2Context, isBot2Id, isRecord, parseBot2Context, parseBot2Session, parseBot2Step, summarizeBot2Outline, type Bot2Context, type Bot2Receipt, type Bot2Session,
   type Bot2SessionSummary, type Bot2Step, type Bot2Turn, type Bot2Surface, type Bot2Image } from '../common/protocol/bot2/index.js';
 import { executeBrowserAction } from './actions.js';
 import { Artifact } from './artifacts.js';
@@ -18,24 +18,40 @@ export type Bot2Host = {
   execute(action: string, args: Record<string, unknown>): Promise<unknown>;
 };
 
+class Bot2RequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await window.fetch(`${BOT2_PATH}${path}`, { cache: 'no-store', ...init });
   if (!response.ok) {
     const data: unknown = await response.json().catch(() => null);
-    throw new Error(isRecord(data) && typeof data.error === 'string' ? data.error : `Bot2 request failed (${response.status}).`);
+    throw new Bot2RequestError(isRecord(data) && typeof data.error === 'string' ? data.error : `Bot2 request failed (${response.status}).`, response.status);
   }
   return response.status === 204 ? null : response.json();
 }
 
 const post = (body: object, signal?: AbortSignal): RequestInit => ({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal });
 
-function waitForProgress(signal: AbortSignal) {
+function waitForProgress(signal: AbortSignal, ms = 500) {
   return new Promise<void>((resolve, reject) => {
     signal.throwIfAborted();
-    const timeout = window.setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 1000);
+    const timeout = window.setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, ms);
     function abort() { window.clearTimeout(timeout); reject(signal.reason); }
     signal.addEventListener('abort', abort, { once: true });
   });
+}
+
+async function reliableRequest(path: string, init: RequestInit, signal: AbortSignal): Promise<unknown> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await request(path, init); }
+    catch (error) {
+      signal.throwIfAborted();
+      const transient = error instanceof TypeError || error instanceof Bot2RequestError && [408, 429, 502, 503, 504].includes(error.status);
+      if (!transient || attempt >= 3) throw error;
+      await waitForProgress(signal, 500 * 2 ** attempt);
+    }
+  }
 }
 
 function sessionSummary(value: unknown): value is Bot2SessionSummary {
@@ -83,11 +99,24 @@ function Reply({ turn, host }: { turn: Bot2Turn; host: Bot2Host }) {
       } }}>{turn.answer.replace(/\[PDF\s+p\.\s*(\d+)\]/gi, '[PDF p. $1](#pdfit-page-$1)')}</ReactMarkdown>
     </Box>}
     {turn.artifacts.map(artifact => <Artifact key={artifact.id} artifact={artifact} />)}
+    {!!turn.rounds?.length && <Box component="details" sx={{ fontSize: 12, color: 'text.secondary' }}>
+      <summary>모델 호출 {turn.rounds.length}회 · {(turn.rounds.reduce((sum, round) => sum + round.elapsedMs, 0) / 1000).toFixed(1)}초</summary>
+      {turn.rounds.map(round => <Typography key={round.number} variant="caption" component="div" sx={{ overflowWrap: 'anywhere' }}>
+        #{round.number} · {(round.elapsedMs / 1000).toFixed(1)}초{round.queueMs !== undefined ? ` · 대기 ${(round.queueMs / 1000).toFixed(1)}초` : ''}
+        {round.firstTokenMs !== undefined ? ` · 첫 토큰 ${(round.firstTokenMs / 1000).toFixed(1)}초` : ''}
+        {round.promptTokens !== undefined ? ` · 입력 ${round.promptTokens.toLocaleString()} 토큰` : ''}
+        {round.cachedTokens !== undefined ? ` · 캐시 적중 ${round.cachedTokens.toLocaleString()}${round.promptTokens ? ` (${(100 * round.cachedTokens / round.promptTokens).toFixed(1)}%)` : ''}` : ' · 캐시 사용량 미보고'}
+        {round.backend ? ` · ${round.backend}` : ''}
+        {round.model ? ` · ${round.model}` : ''}
+        {round.affinity !== undefined ? ` · 릴레이 세션 ${round.affinity ? '지정' : '미지정'}` : ''}
+        {round.sharedPrefixCharacters !== undefined ? ` · 동일 입력 접두사 ${round.sharedPrefixCharacters.toLocaleString()}자(로컬 비교)` : ''}
+      </Typography>)}
+    </Box>}
     {turn.status !== 'complete' && turn.status !== 'running' && <Alert severity={turn.status === 'failed' ? 'error' : 'warning'}>{statusLabels[turn.status]}</Alert>}
   </Stack>;
 }
 
-export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2Surface }) {
+export function Bot2Assistant({ host, surface, launcher }: { host: Bot2Host; surface: Bot2Surface; launcher?: Element | null }) {
   const [open, setOpen] = useState(false);
   const [sessions, setSessions] = useState<Bot2SessionSummary[]>([]);
   const [session, setSession] = useState<Bot2Session | null>(null);
@@ -99,12 +128,16 @@ export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState<string>();
   const [pendingQuestion, setPendingQuestion] = useState<string>();
-  const abandoned = !busy ? session?.turns.find(turn => turn.status === 'running') : undefined;
+  const [connection, setConnection] = useState<'owner' | 'observer'>();
+  const runningTurn = session?.turns.find(turn => turn.status === 'running');
+  const [elapsed, setElapsed] = useState(Date.now());
   const panelId = useId();
   const currentHost = useRef(host);
   currentHost.current = host;
-  type ActiveRun = { id: string; controller: AbortController; sessionId?: string; context: Bot2Context };
+  type ActiveRun = { id: string; controller: AbortController; sessionId?: string; context: Bot2Context; consumerId: string;
+    attachments: Bot2Image[]; uploads: File[]; unsubmitted?: { receipt: Bot2Receipt; context: Bot2Context } };
   const active = useRef<ActiveRun | null>(null);
+  const recoverable = useRef<ActiveRun | null>(null);
   const tail = useRef<HTMLDivElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const pdfUpload = useRef<HTMLInputElement>(null);
@@ -150,8 +183,14 @@ export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2
   }, [open, reloadHistory]);
   useEffect(() => { tail.current?.scrollIntoView({ block: 'end', behavior: 'instant' }); }, [session, pendingQuestion, working]);
   useEffect(() => () => { active.current?.controller.abort(); }, []);
+  useEffect(() => {
+    if (!runningTurn && !busy) return;
+    const timer = window.setInterval(() => setElapsed(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [runningTurn?.id, busy]);
 
   const chooseSession = async (id: string) => {
+    setConnection(undefined);
     if (!id) { setSession(null); setError(''); return; }
     setLoading(true); setError('');
     try { setSession(parseSession(await request(`/sessions/${encodeURIComponent(id)}`))); }
@@ -159,38 +198,41 @@ export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2
     finally { setLoading(false); }
   };
 
-  const submit = async () => {
-    const text = question.trim();
-    if ((!text && !images.length) || busy || loading || active.current || abandoned) return;
-    const attachments = images;
-    const uploads = pdfs;
-    setBusy(true); setError(''); setPendingQuestion(text || 'Image attachment'); setWorking('Reading context');
-    const controller = new AbortController();
-    const id = uuid();
-    let run: ActiveRun | undefined;
+  const driveRun = async (run: ActiveRun, initial: Bot2Step) => {
+    const { id, controller, attachments, uploads, consumerId } = run;
+    active.current = run;
+    recoverable.current = run;
+    setBusy(true);
+    setConnection('owner');
+    setError('');
     try {
-      const context = parseBot2Context(await currentHost.current.snapshot());
-      if (!context) throw new Error('The PDFit context is unavailable.');
-      run = { id, controller, sessionId: session?.id, context };
-      active.current = run;
       const executed = new Set<string>();
-      let step = parseStep(await request('/turns', post({ sessionId: session?.id, turnId: id, question: text, context, images: attachments,
-        uploads: uploads.map(file => ({ name: file.name, size: file.size })) }, controller.signal)));
-      setQuestion(''); setImages([]); setPdfs([]); setPendingQuestion(undefined);
+      let step = initial;
+      const sendReceipt = async () => {
+        if (!run.unsubmitted) throw new Error('The action receipt is unavailable.');
+        const result = parseStep(await reliableRequest(`/turns/${id}/receipt`, post({ ...run.unsubmitted, consumerId }, controller.signal), controller.signal));
+        run.unsubmitted = undefined;
+        return result;
+      };
+      if (run.unsubmitted) step = await sendReceipt();
       while (!controller.signal.aborted) {
         run.sessionId = step.session.id;
         setSession(step.session);
+        if (step.connection === 'observer') { setConnection('observer'); break; }
         const command = step.command;
         if (!command) {
           const turn = step.session.turns.find(item => item.id === id);
           if (!turn || turn.status !== 'running') break;
-          setWorking(turn.steps.find(item => item.status === 'running')?.label ?? 'Working');
-          await waitForProgress(controller.signal);
-          step = parseStep(await request(`/turns/${id}/next`, post({ tabId: run.context.tabId }, controller.signal)));
+          setWorking(turn.activity?.label ?? (turn.activity?.phase === 'queued' ? '모델 요청 대기 중' : turn.activity?.phase === 'generating' ? '모델 응답 생성 중' : turn.steps.find(item => item.status === 'running')?.label ?? '작업 중'));
+          await waitForProgress(controller.signal, turn.activity?.phase === 'browser' ? 150 : 600);
+          const live = parseBot2Context(await currentHost.current.snapshot());
+          const result = await reliableRequest(`/turns/${id}/next`, post({ tabId: run.context.tabId, consumerId, context: live && compactBot2Context(live), cursor: step.cursor }, controller.signal), controller.signal);
+          if (result) step = parseStep(result);
           continue;
         }
         if (executed.has(command.id)) throw new Error('This action was already executed. Check the saved result before retrying.');
         executed.add(command.id);
+        await reliableRequest(`/turns/${id}/begin`, post({ tabId: run.context.tabId, consumerId, commandId: command.id }, controller.signal), controller.signal);
         setWorking(command.label);
         const before = parseBot2Context(await currentHost.current.snapshot());
         let receipt: Bot2Receipt;
@@ -215,6 +257,11 @@ export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2
                 window.dispatchEvent(new Event('folders-changed'));
                 return { folder, files: result };
               }
+              if (action === 'host.image_attachment') {
+                const attachment = Number.isInteger(args.attachment) ? attachments[Number(args.attachment) - 1] : undefined;
+                if (!attachment) throw new Error('The referenced reader attachment is unavailable.');
+                return { imageBase64: attachment.base64, mimeType: attachment.mimeType };
+              }
               const hostArgs = action.startsWith('viewer.') ? { ...args, __assistantRevision: before.revision } : args;
               if ((action === 'viewer.edit_pdf' || action === 'cover.upload') && args.attachment !== undefined) {
                 const attachment = typeof args.attachment === 'number' ? attachments[args.attachment - 1] : undefined;
@@ -224,25 +271,31 @@ export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2
               return currentHost.current.execute(action, hostArgs);
             },
           };
+          const heartbeat = window.setInterval(() => { void request(`/turns/${id}/heartbeat`, post({ tabId: run.context.tabId, commandId: command.id }, controller.signal)).catch(() => undefined); }, 15_000);
           try { receipt = await executeBrowserAction(command, before, executionHost, controller.signal); }
           catch (reason) { receipt = { commandId: command.id, status: command.kind === 'change' || command.kind === 'job' ? 'unknown' : 'failed', message: reason instanceof Error ? reason.message : String(reason) }; }
+          finally { window.clearInterval(heartbeat); }
         }
         if (controller.signal.aborted) break;
-        const currentAfter = parseBot2Context(await currentHost.current.snapshot()) ?? before ?? context;
+        if (command.action === 'viewer.outline') receipt.data = summarizeBot2Outline(receipt.data, Number(command.args.offset ?? 0), Number(command.args.limit ?? 25));
+        if (command.action === 'viewer.state' && isRecord(receipt.data)) receipt.data = { ...receipt.data, outline: summarizeBot2Outline(receipt.data.outline) };
+        const currentAfter = parseBot2Context(await currentHost.current.snapshot()) ?? before ?? run.context;
         const sameDocument = currentAfter.tabId === run.context.tabId && currentAfter.surface === run.context.surface &&
           JSON.stringify(currentAfter.book) === JSON.stringify(run.context.book);
         const expectedRevision = currentAfter.revision === run.context.revision || command.action === 'viewer.edit_pdf' && receipt.status === 'done';
         const after = sameDocument && !contextChanged && expectedRevision ? currentAfter : run.context;
         setWorking('Checking action result');
-        run.context = after;
-        step = parseStep(await request(`/turns/${id}/receipt`, post({ receipt, context: after }, controller.signal)));
+        run.context = compactBot2Context(after);
+        run.unsubmitted = { receipt, context: run.context };
+        step = await sendReceipt();
       }
       if (controller.signal.aborted) return;
+      if (step.session.turns.find(item => item.id === id)?.status !== 'running') recoverable.current = null;
       await reloadHistory();
     } catch (reason) {
       if (!controller.signal.aborted) {
         setError(reason instanceof Error ? reason.message : String(reason));
-        if (run?.sessionId) {
+        if (run.sessionId) {
           try { setSession(parseSession(await request(`/sessions/${encodeURIComponent(run.sessionId)}`))); } catch { /* Retain the last verified transcript. */ }
         }
       }
@@ -254,30 +307,90 @@ export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2
     }
   };
 
+  const submit = async () => {
+    const text = question.trim();
+    if ((!text && !images.length) || busy || loading || active.current || runningTurn) return;
+    setBusy(true); setError(''); setPendingQuestion(text || 'Image attachment'); setWorking('Reading context');
+    const controller = new AbortController();
+    const id = uuid();
+    let run: ActiveRun | undefined;
+    try {
+      const context = parseBot2Context(await currentHost.current.snapshot());
+      if (!context) throw new Error('The PDFit context is unavailable.');
+      run = { id, controller, sessionId: session?.id, context: compactBot2Context(context), consumerId: uuid(), attachments: images, uploads: pdfs };
+      active.current = run;
+      const step = parseStep(await reliableRequest('/turns', post({ sessionId: session?.id, turnId: id, question: text, context: run.context, images: run.attachments,
+        uploads: run.uploads.map(file => ({ name: file.name, size: file.size })) }, controller.signal), controller.signal));
+      setQuestion(''); setImages([]); setPdfs([]); setPendingQuestion(undefined);
+      await driveRun(run, step);
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (!controller.signal.aborted && active.current === run) active.current = null;
+      if (!controller.signal.aborted) { setBusy(false); setWorking(undefined); setPendingQuestion(undefined); }
+    }
+  };
+
+  // Opening a saved conversation observes the actual server state. If the original
+  // document is still this tab, safely reconnect the browser execution instead.
+  useEffect(() => {
+    if (!open || busy || loading || !runningTurn || !session) return;
+    const controller = new AbortController();
+    const turnId = runningTurn.id;
+    void (async () => {
+      try {
+        const context = parseBot2Context(await currentHost.current.snapshot());
+        if (!context) return;
+        let cursor: string | undefined;
+        while (!controller.signal.aborted) {
+          const result = await reliableRequest(`/turns/${turnId}/next`, post({ tabId: context.tabId, context: compactBot2Context(context), claim: false, cursor }, controller.signal), controller.signal);
+          if (result) {
+            const step = parseStep(result);
+            setSession(step.session);
+            cursor = step.cursor;
+            setConnection(step.connection);
+            if (step.session.turns.find(turn => turn.id === turnId)?.status !== 'running') return;
+            if (step.connection === 'owner' && !active.current) {
+              const previous = recoverable.current?.id === turnId ? recoverable.current : undefined;
+              const run: ActiveRun = previous ? { ...previous, controller: new AbortController() } : { id: turnId, sessionId: session.id, context: compactBot2Context(context),
+                controller: new AbortController(), consumerId: uuid(), attachments: [], uploads: [] };
+              await driveRun(run, step);
+              return;
+            }
+          }
+          await waitForProgress(controller.signal, 2000);
+        }
+      } catch (reason) { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)); }
+    })();
+    return () => controller.abort();
+    // The running turn ID and open state define the lifetime of the observer.
+  }, [open, busy, loading, runningTurn?.id, session?.id]);
+
   const cancel = async () => {
     const run = active.current;
-    if (!run && !abandoned) return;
+    if (!run && !runningTurn) return;
     run?.controller.abort();
     setBusy(true);
     setWorking('Cancelling');
     try {
       const context = run?.context ?? parseBot2Context(await currentHost.current.snapshot());
       if (!context) throw new Error('The PDFit context is unavailable.');
-      const turnId = run?.id ?? abandoned!.id;
+      const turnId = run?.id ?? runningTurn!.id;
       const sessionId = run?.sessionId ?? session?.id;
       const result = await request(`/turns/${turnId}/cancel`, post({ tabId: context.tabId, sessionId, context }));
       if (result) setSession(parseStep(result).session);
       else if (sessionId) await chooseSession(sessionId);
     } catch (reason) { setError(`Cancellation status unknown. ${reason instanceof Error ? reason.message : String(reason)}`); }
-    finally { setWorking(undefined); setBusy(false); setPendingQuestion(undefined); active.current = null; }
+    finally { setWorking(undefined); setBusy(false); setPendingQuestion(undefined); active.current = null; recoverable.current = null; }
   };
 
-  return <>
-    <Tooltip title="Bot2"><IconButton data-testid={surface === 'viewer' ? 'viewer-bot2-toggle' : 'library-bot2-toggle'} aria-haspopup="dialog" aria-label="Bot2"
+  const launcherButton = <Tooltip title="Bot2"><IconButton data-testid={surface === 'viewer' ? 'viewer-bot2-toggle' : 'library-bot2-toggle'} aria-haspopup="dialog" aria-label="Bot2"
       aria-controls={open ? panelId : undefined} aria-expanded={open} color={open ? 'primary' : 'default'} onClick={() => setOpen(value => !value)}
-      sx={surface === 'viewer' ? { flexDirection: 'column', borderRadius: 1, gap: 0.25, px: 0.8, py: 0.4 } : { position: 'fixed', right: 18, bottom: 78, zIndex: 45, width: 46, height: 46, color: 'primary.main', bgcolor: 'background.paper', border: '1px solid', borderColor: 'primary.main', boxShadow: 3 }}>
+      sx={surface === 'viewer' && launcher !== null ? { flexDirection: 'column', borderRadius: 1, gap: 0.25, px: 0.8, py: 0.4 } : { position: 'fixed', right: 18, bottom: 78, zIndex: 45, width: 46, height: 46, color: 'primary.main', bgcolor: 'background.paper', border: '1px solid', borderColor: 'primary.main', boxShadow: 3 }}>
       <AutoAwesomeOutlinedIcon fontSize={surface === 'viewer' ? 'small' : 'medium'} />{surface === 'viewer' && <Typography fontSize="0.625rem" lineHeight={1}>Bot2</Typography>}
-    </IconButton></Tooltip>
+    </IconButton></Tooltip>;
+  return <>
+    {launcher ? <Portal container={launcher}>{launcherButton}</Portal> : launcherButton}
     {open && <Portal><Paper id={panelId} role="dialog" aria-label="Bot2" aria-modal={false} data-testid="bot2-panel" elevation={16}
       sx={{ position: 'fixed', right: { xs: 6, md: 14 }, top: { xs: 58, md: 72 }, zIndex: 1200, width: { xs: 'calc(100vw - 12px)', sm: 440 }, height: 'min(760px, calc(100dvh - 95px))', minHeight: 240, maxWidth: 'calc(100vw - 12px)', maxHeight: 'calc(100dvh - 72px)', resize: 'both', overflow: 'hidden', display: 'flex', flexDirection: 'column', border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ p: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
@@ -295,8 +408,9 @@ export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2
         {!session && !pendingQuestion && !loading && <Typography variant="body2" color="text.secondary">Ask about your reading or ask Bot2 to operate PDFit.</Typography>}
         <Stack spacing={2}>{session?.turns.map(turn => <Reply key={turn.id} turn={turn} host={host} />)}</Stack>
         {pendingQuestion && <Paper elevation={0} sx={{ p: 1.5, mt: 1, bgcolor: 'action.selected' }}><Typography variant="body2">{pendingQuestion}</Typography></Paper>}
-        {working && <Stack role="status" direction="row" spacing={1} alignItems="center" sx={{ mt: 2 }}><CircularProgress size={16} /><Typography variant="caption">{working}</Typography></Stack>}
-        {abandoned && <Alert severity="warning" sx={{ mt: 1 }}>An earlier Bot2 turn is still marked as running. Cancel it to check its recorded state.</Alert>}
+        {(working || runningTurn) && <Stack role="status" direction="row" spacing={1} alignItems="center" sx={{ mt: 2 }}><CircularProgress size={16} /><Typography variant="caption">{working ?? runningTurn?.activity?.label ?? (connection === 'observer' ? '다른 탭 또는 문서의 작업 상태를 확인하는 중' : '서버 실행 상태 확인 중')}{runningTurn?.activity && ` · ${Math.max(0, Math.floor((elapsed - runningTurn.activity.startedAt) / 1000))}초`}</Typography></Stack>}
+        {runningTurn?.status === 'running' && !busy && connection === 'observer' && <Alert severity="info" sx={{ mt: 1 }}>이 대화는 다른 탭이나 문서에서 실행 중입니다. 결과가 갱신되면 표시합니다.</Alert>}
+        {!runningTurn && !busy && session?.turns.at(-1)?.status === 'incomplete' && <Button size="small" onClick={() => setQuestion(session.turns.at(-1)!.question)}>마지막 질문 다시 작성</Button>}
         {error && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setError('')}>{error}</Alert>}
         <div ref={tail} />
       </Box>
@@ -314,9 +428,9 @@ export function Bot2Assistant({ host, surface }: { host: Bot2Host; surface: Bot2
           <IconButton aria-label="Attach images to Bot2" color="primary" disabled={busy || images.length >= 3} onClick={() => upload.current?.click()}><AttachFileIcon fontSize="small" /></IconButton>
           <input type="file" ref={pdfUpload} accept="application/pdf,.pdf" multiple hidden onChange={event => void attachPdfs(event.target.files)} />
           <Tooltip title="Attach PDFs for library upload"><Button size="small" disabled={busy || pdfs.length >= 3} onClick={() => pdfUpload.current?.click()} sx={{ minWidth: 38, px: 0.5 }}>PDF</Button></Tooltip>
-          <TextField aria-label="Bot2 question" inputProps={{ maxLength: 32000, 'aria-label': 'Bot2 question' }} data-testid="bot2-question" size="small" multiline maxRows={5} fullWidth placeholder="Ask Bot2" value={question} disabled={busy}
+          <TextField aria-label="Bot2 question" inputProps={{ maxLength: 32000, 'aria-label': 'Bot2 question' }} data-testid="bot2-question" size="small" multiline maxRows={5} fullWidth placeholder="Ask Bot2" value={question} disabled={busy || !!runningTurn}
             onChange={event => setQuestion(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
-          {busy || abandoned ? <IconButton aria-label="Cancel Bot2 turn" color="error" onClick={() => void cancel()}><StopCircleOutlinedIcon /></IconButton> : <IconButton aria-label="Send Bot2 question" type="submit" color="primary" disabled={(!question.trim() && !images.length) || loading}><SendRoundedIcon /></IconButton>}
+          {busy || runningTurn ? <IconButton aria-label="Cancel Bot2 turn" color="error" onClick={() => void cancel()}><StopCircleOutlinedIcon /></IconButton> : <IconButton aria-label="Send Bot2 question" type="submit" color="primary" disabled={(!question.trim() && !images.length) || loading}><SendRoundedIcon /></IconButton>}
         </Stack>
       </Box>
     </Paper></Portal>}

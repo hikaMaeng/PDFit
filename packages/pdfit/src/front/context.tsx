@@ -14,7 +14,7 @@ export interface PdfitSidebarItem {
 }
 
 export interface PdfitFrontExtension {
-  AssistantExtension?: ComponentType<{ host: AssistantHost; surface: AssistantSurface }>;
+  AssistantExtension?: ComponentType<{ host: AssistantHost; surface: AssistantSurface; launcher?: Element | null }>;
   appName?: string;
   appVersion?: string;
   extraRoutes?: Array<{ path: string; element: ReactNode }>;

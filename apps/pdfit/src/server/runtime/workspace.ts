@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { permitsModelUrl, type AccountSettingsGrant } from '../accounts/settings.js';
 import { readerPool } from './readerTiming.js';
@@ -182,16 +183,45 @@ export async function createAccountWorkspace(
       searchBook: (book, query, progress) => embedding.searchBook(book, query, progress),
       searchLibraryOcr: (query, progress) => embedding.searchLibraryOcr(query, progress) },
   });
+  const unsupportedUsage = new Set<string>();
   const bot2 = createBot2Router({
     pool,
-    async complete(messages, tools, signal) {
+    async complete(messages, tools, signal, progress, routing) {
       const model = await resolveChat();
       if (!model) throw new Error('Select a default LLM in PDFit AI settings');
-      return streamAiChatCompletion(chatCompletionsUrl(model.baseUrl), {
+      const started = Date.now();
+      let queueMs: number | undefined;
+      let firstTokenMs: number | undefined;
+      let backend: string | undefined;
+      let usage: { promptTokens?: number; cachedTokens?: number; completionTokens?: number } = {};
+      const firstToken = () => { firstTokenMs ??= Date.now() - started; };
+      const key = `${model.baseUrl}\n${model.model}`;
+      const endpointKey = createHash('sha256').update(key).digest('hex');
+      const headers = { ...model.headers };
+      const configuredSession = Object.keys(headers).some(name => /^(x-apibond-session-id|x-session-id)$/i.test(name));
+      let relaySession = !configuredSession && routing?.endpointKey === endpointKey ? routing.relaySession : undefined;
+      if (relaySession) headers['x-apibond-session-id'] = relaySession;
+      const affinity = configuredSession || !!relaySession;
+      const invoke = (includeUsage: boolean) => streamAiChatCompletion(chatCompletionsUrl(model.baseUrl), {
         model: model.model, messages, temperature: 0.2, ...chatPreferences(model.preferences),
+        ...(includeUsage && { stream_options: { include_usage: true } }),
         ...(tools.length ? { tools, tool_choice: 'auto' } : {}),
-      }, { signal, queueSignal: signal, headers: model.headers, request: modelRequest,
-        requestQueue: model.requestQueue, timeoutMs: model.timeoutMs, priority: AI_MODEL_PRIORITY.interactive });
+      }, { signal, queueSignal: signal, headers, request: modelRequest,
+        requestQueue: model.requestQueue, timeoutMs: model.timeoutMs, priority: AI_MODEL_PRIORITY.interactive,
+        onStarted: () => { queueMs = Date.now() - started; progress?.('generating'); },
+        onQueued: () => progress?.('queued'), onHttpStatus: (_status, value) => { backend = value; },
+        onRelaySession: value => { if (!configuredSession) relaySession = value; },
+        onDelta: firstToken, onReasoningDelta: firstToken, onToolCallDelta: firstToken,
+        onTokenUsage: value => { usage = { ...usage, ...value }; } });
+      let completion;
+      try { completion = await invoke(!unsupportedUsage.has(key)); }
+      catch (error) {
+        if (unsupportedUsage.has(key) || !error || typeof error !== 'object' || !('code' in error) || error.code !== 'STREAM_USAGE_UNSUPPORTED') throw error;
+        unsupportedUsage.add(key);
+        completion = await invoke(false);
+      }
+      return { ...completion, ...(relaySession && { routing: { endpointKey, relaySession } }),
+        metrics: { ...usage, model: model.model, queueMs, firstTokenMs, backend, affinity } };
     },
     ...createBot2Media(settings, modelRequest),
     searchBook: (book, query) => embedding.searchBook(book, query),

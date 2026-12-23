@@ -641,6 +641,15 @@ export class PostgresMetadataStore implements MetadataStore {
     return this.writeBookOutline(folder, filename, entries, true, false);
   }
 
+  async compareBookOutline(folder: string, filename: string, expected: BookOutlineEntry[], entries: BookOutlineEntry[]): Promise<boolean> {
+    const result = await this.db.query(`UPDATE book_outlines o SET entries=$4::jsonb, updated_at=NOW(), is_manually_edited=TRUE
+      FROM (SELECT 1) AS one LEFT JOIN books b ON b.folder=$1 AND b.filename=$2
+      WHERE o.folder=$1 AND o.filename=$2 AND o.entries=$3::jsonb
+        AND o.source_size IS NOT DISTINCT FROM b.size AND o.source_modified_at IS NOT DISTINCT FROM b.modified_at
+        AND NOT (${LEGACY_PLACEHOLDER_OUTLINE})`, [folder, filename, JSON.stringify(expected), JSON.stringify(entries)]);
+    return result.rowCount === 1;
+  }
+
   private async writeBookOutline(folder: string, filename: string, entries: BookOutlineEntry[], onlyIfMissing: boolean, manuallyEdited: boolean): Promise<boolean> {
     const result = await this.db.query(`
       INSERT INTO book_outlines AS o (folder, filename, entries, source_size, source_modified_at, updated_at, is_manually_edited)

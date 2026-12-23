@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { invokeBot2Tool, sanitizeData } from '../dist/server/tools.js';
+import { bot2Tools, invokeBot2Tool, sanitizeData } from '../dist/server/tools.js';
 import { trackPendingJob, reconcileJob, recordAttempt, reconcileRetry, unfinished } from '../dist/server/reconcile.js';
 
 const context = { tabId: 'tab', surface: 'viewer', book: { folder: 'folder', filename: 'book.pdf' }, revision: 'one' };
@@ -18,6 +18,21 @@ test('browser commands require a real action, allowed surface, and valid argumen
   const discovered = await invoke('discover_actions', { action: 'outline.align' });
   assert.equal(discovered.result.action.id, 'outline.align');
   assert.ok(discovered.result.action.parameters);
+});
+
+test('stable surface tools execute outline and state directly and discovery supplies schemas in one result', async () => {
+  const first = bot2Tools(options, context);
+  const next = bot2Tools(options, { ...context, page: 42, outline: { entries: [{ title: 'changed' }] } });
+  assert.deepEqual(first, next);
+  assert.ok(first.some(tool => tool.function.name === 'pdfit_viewer__outline'));
+  assert.ok(first.some(tool => tool.function.name === 'pdfit_outline__align'));
+  const command = (await invoke('pdfit_viewer__outline', { offset: 213, limit: 10 })).command;
+  assert.deepEqual(command.args, { offset: 213, limit: 10 });
+  assert.equal((await invoke('pdfit_viewer__outline', { limit: 101 })).status, 'failed');
+  assert.equal((await invoke('pdfit_viewer__outline', {}, {}, { ...context, surface: 'library' })).status, 'failed');
+  const found = await invoke('discover_actions', { query: '목차 연결' });
+  assert.ok(found.result.actions.some(action => action.id === 'outline.align' && action.parameters));
+  assert.equal((await invoke('discover_actions', { query: 'nonexistent-unique-query' })).status, 'done');
 });
 
 test('quiz and diagram are structured artifacts with validated references and correct choices', async () => {

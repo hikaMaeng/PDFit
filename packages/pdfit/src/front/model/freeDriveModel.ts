@@ -113,7 +113,7 @@ class DriveLibraryModel {
   cancel() {
     const id = this.pairingId;
     this.clearPairing();
-    void this.action(async () => {
+    return this.action(async () => {
       if (id) await request('/pairings/' + id, { method: 'DELETE' });
       await this.reload();
     });

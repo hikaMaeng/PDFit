@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { Bot2Session, Bot2Start } from '../common/protocol/bot2/index.js';
-import type { Bot2Media, Run, RunState } from './types.js';
+import type { Bot2Media, Run, RunState, RunView } from './types.js';
 
 export const RUN_TTL_MS = 60 * 60 * 1000;
+const COMMAND_TTL_MS = 90_000;
 
 type Row = { session_id: string; phase: Run['phase']; lease: string | null; state: RunState; expires_at: Date };
 const runFrom = (row: Row): Run => ({ sessionId: row.session_id, phase: row.phase, lease: row.lease, state: row.state, expiresAt: row.expires_at });
@@ -14,6 +15,8 @@ export class Bot2Conflict extends Error {
 
 function markInterrupted(state: RunState, status: 'incomplete' | 'cancelled') {
   state.turn.status = status;
+  delete state.turn.activity;
+  if (!state.turn.answer) state.turn.answer = status === 'cancelled' ? '작업을 취소했습니다. 저장된 작업 결과를 확인해 주세요.' : '실행 연결이 끊겼습니다. 완료된 작업과 결과가 확인되지 않은 작업을 확인한 뒤 다시 요청할 수 있습니다.';
   state.turn.steps.forEach(step => {
     if (step.status === 'running') {
       step.status = 'unknown';
@@ -71,11 +74,13 @@ export class Bot2Store {
     } finally { client.release(); }
   }
 
-  async expire(): Promise<void> {
+  async expire(owner?: string, isLive?: (id: string) => boolean, knownLive: string[] = []): Promise<void> {
     await this.transaction(async client => {
       const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns
-        WHERE phase <> 'finished' AND expires_at <= now() FOR UPDATE SKIP LOCKED`);
+        WHERE phase <> 'finished' AND (expires_at <= now() OR ($1::text IS NOT NULL AND
+          (state->>'owner' IS NULL OR (phase='processing' AND (state->>'owner' <> $1 OR ($2 AND NOT(id=ANY($3::uuid[])))))))) FOR UPDATE SKIP LOCKED`, [owner ?? null, !!isLive, knownLive]);
       for (const row of rows) {
+        if (owner && row.state.owner === owner && row.phase === 'processing' && isLive?.(row.state.turn.id)) continue;
         markInterrupted(row.state, 'incomplete');
         row.state.pending = undefined;
         removeImageInputs(row.state);
@@ -108,6 +113,22 @@ export class Bot2Store {
     return rows[0] ? runFrom(rows[0]) : null;
   }
 
+  async view(id: string): Promise<RunView | null> {
+    await this.ready;
+    const { rows } = await this.pool.query<Omit<Row, 'state'> & { state: RunView['state'] }>(`SELECT session_id,phase,lease,expires_at,
+      jsonb_build_object('turn',state->'turn','context',state->'context','pending',state->'pending') AS state
+      FROM pdfit_bot2_turns WHERE id=$1`, [id]);
+    const row = rows[0];
+    return row ? { sessionId: row.session_id, phase: row.phase, lease: row.lease, expiresAt: row.expires_at, state: row.state } : null;
+  }
+
+  async lastFinished(sessionId: string): Promise<Run | null> {
+    await this.ready;
+    const { rows } = await this.pool.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns
+      WHERE session_id=$1 AND phase='finished' ORDER BY created_at DESC,id DESC LIMIT 1`, [sessionId]);
+    return rows[0] ? runFrom(rows[0]) : null;
+  }
+
   async start(input: Bot2Start, state: RunState): Promise<Run> {
     return this.transaction(async client => {
       const sessionId = input.sessionId ?? randomUUID();
@@ -129,14 +150,27 @@ export class Bot2Store {
     });
   }
 
-  async acceptReceipt(id: string, update: (run: Run) => void): Promise<Run> {
+  async acceptReceipt(id: string, update: (run: Run) => void, evidence?: { commandId: string; tabId: string; digest: string; owner: string; consumerId?: string }): Promise<Run> {
     return this.transaction(async client => {
       const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
       if (!rows[0]) throw new Bot2Conflict('Turn not found.', 404);
       const run = runFrom(rows[0]);
-      if (run.phase !== 'waiting' || !run.state.pending || run.state.pending.delivered === false) throw new Bot2Conflict('The command is no longer waiting for a receipt.');
+      if (evidence) {
+        if (run.state.context.tabId !== evidence.tabId) throw new Bot2Conflict('This command belongs to another tab.');
+        const previous = run.state.receiptDigests?.[evidence.commandId];
+        if (previous) {
+          if (previous !== evidence.digest) throw new Bot2Conflict('This command already has a different receipt.');
+          return { ...run, replayed: true };
+        }
+      }
+      if (run.phase !== 'waiting' || !run.state.pending || run.state.pending.delivered === false || run.state.pending.started === false ||
+          run.state.pending.consumerId && run.state.pending.consumerId !== evidence?.consumerId) throw new Bot2Conflict('The command is no longer waiting for this receipt.');
       if (run.expiresAt.getTime() <= Date.now()) throw new Bot2Conflict('The command expired.');
       update(run);
+      if (evidence) {
+        (run.state.receiptDigests ??= {})[evidence.commandId] = evidence.digest;
+        run.state.owner = evidence.owner;
+      }
       run.phase = 'processing';
       run.lease = randomUUID();
       run.expiresAt = new Date(Date.now() + RUN_TTL_MS);
@@ -147,25 +181,49 @@ export class Bot2Store {
     });
   }
 
-  async claimCommand(id: string, tabId: string): Promise<{ run: Run; command?: NonNullable<RunState['pending']>['command'] }> {
+  async claimCommand(id: string, tabId: string, verify?: (run: Run) => boolean, consumerId?: string): Promise<{ run: Run; command?: NonNullable<RunState['pending']>['command'] }> {
     return this.transaction(async client => {
       const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
       if (!rows[0]) throw new Bot2Conflict('Turn not found.', 404);
       const run = runFrom(rows[0]);
       if (run.state.context.tabId !== tabId) throw new Bot2Conflict('This turn belongs to another tab.');
       const pending = run.state.pending;
-      if (run.phase !== 'waiting' || !pending || pending.delivered !== false) return { run };
+      if (run.phase !== 'waiting' || !pending || pending.delivered !== false && !(consumerId && pending.started === false)) return { run };
+      if (verify && !verify(run)) throw new Bot2Conflict('The original document or its revision changed.');
       if (run.expiresAt.getTime() <= Date.now()) throw new Bot2Conflict('The command expired.');
-      // A claimed command is never delivered a second time, even if the client loses its response.
+      // Delivery and execution are distinct. A lost poll can recover an unstarted command,
+      // but after the browser acknowledges execution no other consumer can receive it.
       pending.delivered = true;
-      await client.query('UPDATE pdfit_bot2_turns SET state=$2 WHERE id=$1', [id, JSON.stringify(run.state)]);
+      if (consumerId) { pending.consumerId = consumerId; pending.started = false; }
+      run.expiresAt = new Date(Date.now() + COMMAND_TTL_MS);
+      await client.query('UPDATE pdfit_bot2_turns SET state=$2,expires_at=$3 WHERE id=$1', [id, JSON.stringify(run.state), run.expiresAt]);
       return { run, command: pending.command };
     });
   }
 
+  async beginCommand(id: string, tabId: string, commandId: string, consumerId: string) {
+    return this.transaction(async client => {
+      const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
+      const run = rows[0] && runFrom(rows[0]);
+      const pending = run?.state.pending;
+      if (!run || run.phase !== 'waiting' || run.expiresAt.getTime() <= Date.now() || run.state.context.tabId !== tabId ||
+          !pending?.delivered || pending.command.id !== commandId || pending.consumerId !== consumerId) throw new Bot2Conflict('This command is no longer assigned to this browser execution.');
+      pending.started = true;
+      await client.query(`UPDATE pdfit_bot2_turns SET state=$2,expires_at=now()+interval '90 seconds' WHERE id=$1`, [id, JSON.stringify(run.state)]);
+    });
+  }
+
+  async heartbeat(id: string, tabId: string, commandId: string) {
+    await this.ready;
+    const result = await this.pool.query(`UPDATE pdfit_bot2_turns SET expires_at=now()+interval '90 seconds'
+      WHERE id=$1 AND phase='waiting' AND expires_at>now() AND state->'context'->>'tabId'=$2
+      AND state->'pending'->'command'->>'id'=$3 AND state->'pending'->>'delivered'='true'`, [id, tabId, commandId]);
+    return result.rowCount === 1;
+  }
+
   async save(run: Run, phase: Run['phase'], assets: (Bot2Media & { id: string })[] = []): Promise<boolean> {
     return this.transaction(async client => {
-      const expiresAt = new Date(Date.now() + RUN_TTL_MS);
+      const expiresAt = new Date(Date.now() + (phase === 'waiting' ? COMMAND_TTL_MS : RUN_TTL_MS));
       if (phase === 'finished') removeImageInputs(run.state);
       const result = await client.query(`UPDATE pdfit_bot2_turns SET phase=$3,lease=$4,state=$5,expires_at=$6
         WHERE id=$1 AND phase='processing' AND lease=$2`,

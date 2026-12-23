@@ -35,7 +35,10 @@ import { RSC } from './resource.js';
 import PdfOutlineDialog from '../PdfViewer/PdfOutlineDialog.js';
 import { readPdfOutlineFromUrl } from '../../viewer/readPdfOutlineFromUrl.js';
 import { getOutlineModel } from '../../viewer/outlineModel.js';
-import { assistantTabId, type AssistantHost, type AssistantPanelRegistrar } from '../../assistantHost.js';
+import { assistantTabId, type AssistantHost, type AssistantPanelRegistrar, type AssistantPanelControls } from '../../assistantHost.js';
+import { assistantOutlineState, matchAssistantOutline, runAssistantOutlineAction } from '../../viewer/assistantOutline.js';
+import { runAssistantIndexAction } from '../../viewer/assistantIndex.js';
+import { getBookIndexModel } from '../../model/book-index/model.js';
 import type { PdfPageEditOperation } from '../../../common/protocol/pdf-page-edit/index.js';
 import { PDF_PAGE_EDIT_MAX_BYTES } from '../../../common/protocol/pdf-page-edit/index.js';
 import { downloadExportFile, exportBaseName, formatDocumentExportMarkdown, loadDocumentExportBundle, originalPdfDownloadUrl } from '../../export/documentExport.js';
@@ -45,7 +48,7 @@ import { ClipCommentLayer } from './ClipCommentLayer.js';
 import { BookmarkSidebar } from './BookmarkSidebar.js';
 import { useBookmarkEditor } from './BookmarkEditorDialog.js';
 import { BookmarkCapturePreview } from './BookmarkOverlayLayer.js';
-import { usePdfBookmarks } from './usePdfBookmarks.js';
+import { usePdfBookmarks, waitForCaptureDetail } from './usePdfBookmarks.js';
 import { AnnotationControls } from './AnnotationControls.js';
 import { CanvasMoveSurface, PositionedCanvas } from './CanvasMoveSurface.js';
 import { useCanvasMove } from './useCanvasMove.js';
@@ -74,7 +77,7 @@ import { PageEditLayer } from '../page-edit/PageEditLayer.js';
 import type { OnPageEditSaved, PageEditModel } from '../page-edit/model.js';
 import type { BookBotModel } from '../book-bot/model.js';
 import { runPdfDocumentCommand, type ViewerPanelRequest } from '../book-bot/viewerCommands.js';
-import type { AnnotationTool } from '../../../common/protocol/annotations/index.js';
+import type { AnnotationTool, AnnotationStyle } from '../../../common/protocol/annotations/index.js';
 import { subscribeBookContentChanges } from '../../model/bookContentEvents.js';
 import { pageRevisionFromUrl } from '../../api/pageRevision.js';
 import {
@@ -102,7 +105,11 @@ type Props = {
   assistantViewer?: { register(host: AssistantHost): () => void; book: { folder: string; filename: string; driveFileId?: string };
     access?: 'local' | 'free-drive' | 'sample';
     captureClip?: (capture: PdfGpuCaptureResult, update: UpdateBookmarkRequest) => Promise<BookmarkRecord>;
-    openPanel(panel: string, page: number, pageCount: number, args: Record<string, unknown>): boolean };
+    openPanel(panel: string, page: number, pageCount: number, args: Record<string, unknown>): boolean;
+    panelAction?: (panel: string, operation: string) => unknown | Promise<unknown>;
+    execute?: (action: string, args: Record<string, unknown>, page: number, pageCount: number, navigate: (page: number) => void) => Promise<unknown>;
+    fullscreen?: () => boolean;
+    setFullscreen?: (fullscreen: boolean) => void };
   initialPage?: number | null;
   initialScale?: number;
   initialFitMode?: 'none' | 'width' | 'height';
@@ -215,7 +222,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const loadSource = useMemo(() => suppliedSource ?? (/^\/api\/(?:book-sharing|drive\/mounts)\//.test(url)
     ? new DocumentLoadSource() : undefined), [suppliedSource, url]);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const assistantPanels = useRef(new Map<string, (args: Record<string, unknown>) => boolean | Promise<boolean>>());
+  const assistantPanels = useRef(new Map<string, AssistantPanelControls>());
   const registerAssistantPanel = useCallback<AssistantPanelRegistrar>((panel, open) => {
     assistantPanels.current.set(panel, open);
     return () => { if (assistantPanels.current.get(panel) === open) assistantPanels.current.delete(panel); };
@@ -225,6 +232,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const [controller, setController] = useState<PdfGpuViewerController | null>(null);
   const canvasMove = useCanvasMove(documentId, controller, viewportRef, uiHidden);
   const annotation = usePdfAnnotations(documentId, url, !readOnly);
+  const assistantAnnotation = useRef(annotation);
+  assistantAnnotation.current = annotation;
   const pageText = useMemo(() => new PageTextModel(), [url]);
   const outlinePanel = useMemo(() => new ViewerPanel(), [documentId]);
   const openOutline = outlinePanel.open;
@@ -763,18 +772,21 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     if (!assistantViewer || !controller) return;
     const outline = getOutlineModel(readOutline, outlineStorage);
     const documentRevision = () => pageEdit?.model.getDocumentRevision() ?? pageRevisionFromUrl(url);
-    const outlineState = () => ({ ...(outline.visibleOutline ?? { status: 'unloaded' }), pending: outline.pending, needsLoad: outline.needsLoad,
-      mode: outline.mode, error: outline.error, canSave: outline.canSave, retained: outline.retained });
+    const outlineState = () => assistantOutlineState(outline);
     const snapshot = () => {
       const current = controller.getState();
+      const activeAnnotation = assistantAnnotation.current;
       return { tabId: assistantTabId(), surface: 'viewer' as const, book: assistantViewer.book,
         revision: documentRevision() ?? undefined, page: current.activePage ?? 1, pageCount: current.pageCount || undefined,
         selection: previousSelection.current || undefined, outline: outlineState(),
         viewer: { documentId, access: assistantViewer.access ?? 'local', readOnly, layout: current.viewMode === 'spread' ? 'double' : 'single', continuous: current.scrollMode === 'continuous',
           zoom: Math.round(current.zoom * 100), fit: current.fitMode, coverAlone: current.spreadPairing === 'alone',
-          deskew: current.deskew, ...current.colorAdjustments, tool: annotation.tool,
-          canUndo: annotation.canUndo, canRedo: annotation.canRedo, loadPhase: current.loadPhase,
-          background: viewerBackgroundPreference.getColor(), canvas: canvasMove.model.isEnabled() } };
+          deskew: current.deskew, ...current.colorAdjustments, tool: activeAnnotation.toolModel.getTool(),
+          annotationStyle: activeAnnotation.displayedStyle, selectedAnnotation: activeAnnotation.selectedId,
+          annotationSaveState: activeAnnotation.saveState, canUndo: activeAnnotation.canUndo, canRedo: activeAnnotation.canRedo, loadPhase: current.loadPhase,
+          background: viewerBackgroundPreference.getColor(), canvas: canvasMove.model.isEnabled(), fullscreen: assistantViewer.fullscreen?.() ?? uiHidden,
+          panX: viewportRef.current?.clientWidth ? canvasMove.model.position.x / viewportRef.current.clientWidth : 0,
+          panY: viewportRef.current?.clientHeight ? canvasMove.model.position.y / viewportRef.current.clientHeight : 0 } };
     };
     const waitForPage = async (page: number) => {
       const current = controller.getState();
@@ -790,14 +802,60 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     const unregisterHost = assistantViewer.register({ snapshot, async execute(action, args) {
       if (Object.prototype.hasOwnProperty.call(args, '__assistantRevision') && args.__assistantRevision !== (documentRevision() ?? undefined)) throw new Error('The PDF revision changed.');
       if (action === 'viewer.state') return snapshot();
-      if (action === 'viewer.outline') {
-        if (!outline.pending && outline.needsLoad && outline.mode === 'view') await outline.load();
-        return outlineState();
+      if (action === 'host.match_outline') return matchAssistantOutline(readOutline, args.entries);
+      if (['viewer.outline', 'viewer.outline_log', 'viewer.outline_regenerate', 'viewer.outline_import', 'viewer.outline_set_page'].includes(action)) {
+        if (action !== 'viewer.outline' && action !== 'viewer.outline_log' && assistantViewer.access !== 'local') {
+          if (action !== 'viewer.outline_regenerate') throw new Error('Outline changes are not supported in this reader.');
+        }
+        const result = await runAssistantOutlineAction(outline, action, args, controller.getState().pageCount);
+        if (action === 'viewer.outline_import' && args.save !== true) openOutline();
+        return result;
       }
       const current = controller.getState();
       if (openingLocked || !['ready', 'rendering'].includes(current.loadPhase) || !current.pageCount) throw new Error('Viewer is not ready.');
-      const page = typeof args.page === 'number' ? args.page : current.activePage ?? 1;
+      const existingClip = action === 'viewer.clip_recapture' ? bookmarks.find(item => item.id === args.id && !item.pageDeleted) : undefined;
+      const page = typeof args.page === 'number' ? args.page : existingClip ? existingClip.pageIndex + 1 : current.activePage ?? 1;
       if (!Number.isInteger(page) || page < 1 || page > current.pageCount) throw new Error('Invalid PDF page.');
+      if (action === 'viewer.gesture') {
+        if (args.operation === 'start' && !gestureSession.active) await gestureSession.toggle(runGestureCommand);
+        else if (args.operation === 'stop') gestureSession.stop();
+        else if (args.operation !== 'state' && args.operation !== 'start') throw new Error('Invalid gesture control.');
+        return { active: gestureSession.active, status: gestureSession.status };
+      }
+      if (action === 'viewer.index_import' || action === 'viewer.index_filter') {
+        if (assistantViewer.access !== 'local') throw new Error('The book index is unavailable in this reader.');
+        const index = getBookIndexModel(assistantViewer.book, documentRevision());
+        const release = index.subscribe(() => undefined);
+        try {
+          const result = await runAssistantIndexAction(index, action, args, current.pageCount);
+          if (action === 'viewer.index_filter' || args.save !== true) await assistantPanels.current.get('index')?.open({});
+          return result;
+        } finally { release(); }
+      }
+      if (action === 'viewer.panel') {
+        const panel = args.panel, operation = args.operation;
+        if (typeof panel !== 'string' || typeof operation !== 'string' || !['state', 'close', 'refresh'].includes(operation)) throw new Error('Invalid panel operation.');
+        if (panel === 'outline') {
+          if (operation === 'close') { if (outline.pending === 'change') throw new Error('The table of contents is being saved.'); if (outline.mode !== 'view') outline.cancel(); outlinePanel.close(); }
+          if (operation === 'refresh') { if (outline.pending || outline.mode !== 'view') throw new Error('The table of contents is busy.'); await outline.load(); }
+          return { open: outlinePanel.isOpen(), ...outlineState() };
+        }
+        if (panel === 'clips') {
+          if (operation === 'close') annotation.toolModel.closeClipPanel();
+          if (operation === 'refresh') await onBookmarkRefresh?.();
+          return { open: annotation.toolModel.isClipPanelOpen() };
+        }
+        const controls = assistantPanels.current.get(panel);
+        if (controls) {
+          if (operation === 'state') return controls.state();
+          if (operation === 'close' && controls.close) return controls.close();
+          if (operation === 'refresh' && controls.refresh) return controls.refresh();
+          throw new Error('Panel operation unavailable.');
+        }
+        const handled = await assistantViewer.panelAction?.(panel, operation);
+        if (handled !== undefined) return handled;
+        throw new Error('Panel unavailable.');
+      }
       if (action === 'viewer.navigate' || action === 'viewer.select_text') {
         previousSelection.current = '';
         await waitForPage(page);
@@ -820,8 +878,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           if (assistantViewer.access === 'sample' || !onBookmarkCaptured) throw new Error('Clips are unavailable for this document.');
           canvasMove.model.setEnabled(false); if (!annotation.toolModel.isClipPanelOpen()) annotation.selectTool('bookmark'); return { opened: true };
         }
-        if (args.panel === 'index' || args.panel === 'search') {
-          if (!await assistantPanels.current.get(args.panel)?.(args)) throw new Error('Panel unavailable.');
+        if (typeof args.panel === 'string' && assistantPanels.current.has(args.panel)) {
+          if (!await assistantPanels.current.get(args.panel)?.open(args)) throw new Error('Panel unavailable.');
           return { opened: args.panel };
         }
         if (typeof args.panel === 'string' && assistantViewer.openPanel(args.panel, page, current.pageCount, args)) return { opened: args.panel };
@@ -831,14 +889,49 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         if (typeof args.tool !== 'string' || !['select', 'bookmark', 'highlight', 'text', 'pen', 'rectangle', 'circle', 'line', 'arrow'].includes(args.tool)) throw new Error('Unknown annotation tool.');
         if ((assistantViewer.access === 'sample' && args.tool !== 'select') || (readOnly && args.tool !== 'select' && args.tool !== 'bookmark')) throw new Error('Tool unavailable in this reader.');
         canvasMove.model.setEnabled(false);
-        annotation.selectTool(args.tool as AnnotationTool);
+        if (annotation.toolModel.getTool() !== args.tool) annotation.selectTool(args.tool as AnnotationTool);
         return snapshot();
       }
+      if (action === 'viewer.annotation_select' || action === 'viewer.annotation_style' || action === 'viewer.annotation_sync') {
+        if (readOnly || assistantViewer.access === 'sample') throw new Error('Annotations cannot be changed in this reader.');
+        const active = assistantAnnotation.current;
+        if (action === 'viewer.annotation_select') {
+          if (args.id === null) { active.setSelectedId(null); return { selected: null }; }
+          const selected = active.annotations.find(item => item.id === args.id);
+          if (!selected) throw new Error('The annotation was not found.');
+          await waitForPage(selected.pageIndex + 1);
+          const tool = selected.type === 'ink' ? 'pen' : selected.type;
+          if (active.toolModel.getTool() !== tool) active.selectTool(tool);
+          active.setSelectedId(selected.id);
+          await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+          return { selected: selected.id, tool, page: selected.pageIndex + 1 };
+        }
+        if (action === 'viewer.annotation_sync') {
+          if (args.operation === 'retry') { if (active.canRetry) active.retry(); else throw new Error('No failed annotation write to retry.'); }
+          else if (args.operation === 'refresh') await active.refresh();
+          else throw new Error('Invalid annotation sync operation.');
+        } else {
+          const patch: Partial<AnnotationStyle> = {};
+          if (typeof args.color === 'string') patch.color = args.color;
+          if (typeof args.strokeWidth === 'number') patch.strokeWidth = args.strokeWidth;
+          if (typeof args.opacity === 'number') patch.opacity = args.opacity;
+          if (typeof args.fillColor === 'string' || args.fillColor === null) patch.fillColor = args.fillColor;
+          if (typeof args.fillOpacity === 'number') patch.fillOpacity = args.fillOpacity;
+          if (active.tool === 'select' || active.tool === 'bookmark') throw new Error('Select an annotation tool before changing its style.');
+          active.updateStyle(patch);
+        }
+        const saved = await active.waitForWrites();
+        if (!saved.complete) throw new Error('Annotation changes are not yet confirmed by the server.');
+        return { ...saved, style: assistantAnnotation.current.displayedStyle };
+      }
       if (action === 'viewer.undo' || action === 'viewer.redo') {
+        if (readOnly || assistantViewer.access === 'sample') throw new Error('Annotations cannot be changed in this reader.');
         if (action === 'viewer.undo' && annotation.canUndo) annotation.undo();
         else if (action === 'viewer.redo' && annotation.canRedo) annotation.redo();
         else throw new Error('No matching annotation operation.');
-        return snapshot();
+        const saved = await annotation.waitForWrites();
+        if (!saved.complete) throw new Error('Annotation changes are not yet confirmed by the server.');
+        return { ...snapshot(), annotationWrite: saved };
       }
       if (action === 'viewer.edit_pdf') {
         const operation = args.operation;
@@ -887,7 +980,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         downloadExportFile(filename + `-${start}-${end}.pdf`, new Blob([new Uint8Array(await output.save())], { type: 'application/pdf' }));
         return { downloaded: filename, start, end };
       }
-      if (action === 'viewer.read_image' || action === 'viewer.clip_create') {
+      if (action === 'viewer.read_image' || action === 'viewer.clip_create' || action === 'viewer.clip_recapture') {
         await waitForPage(page);
         const rect = args.rect && typeof args.rect === 'object' ? args.rect as Record<string, unknown> : { x: 0, y: 0, width: 1, height: 1 };
         const { x, y, width, height } = rect;
@@ -897,8 +990,19 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         if (!view || !shell) throw new Error('Page is not rendered.');
         const bounds = shell.getBoundingClientRect(), origin = view.getBoundingClientRect();
         const start = { x: bounds.left - origin.left + bounds.width * x, y: bounds.top - origin.top + bounds.height * y };
-        const capture = await controller.captureRegion(start, { x: start.x + bounds.width * width, y: start.y + bounds.height * height }, { minSize: 1 });
+        const capturePage = () => controller.captureRegion(start, { x: start.x + bounds.width * width, y: start.y + bounds.height * height }, { minSize: 1 });
+        const capture = await capturePage().catch(async error => {
+          if ((error as { code?: string }).code !== 'high-resolution-not-ready' || !await waitForCaptureDetail(controller)) throw error;
+          return capturePage();
+        });
         if (action === 'viewer.read_image') return { imageBase64: capture.imageBase64, mimeType: capture.mimeType, page };
+        if (action === 'viewer.clip_recapture') {
+          const clip = existingClip;
+          if (!clip || !onBookmarkUpdated || assistantViewer.access === 'sample') throw new Error('The clip cannot be updated.');
+          await onBookmarkUpdated(clip.id, { capture: { pageIndex: capture.pageIndex, rect: capture.rect, previousRect: clip.rect,
+            imageMimeType: capture.mimeType, imageBase64: capture.imageBase64 } });
+          return { id: clip.id, page, rect: capture.rect };
+        }
         if (!assistantViewer.captureClip) throw new Error('Clip creation unavailable.');
         const patch: UpdateBookmarkRequest = {};
         if (typeof args.borderColor === 'string') patch.borderColor = args.borderColor;
@@ -908,7 +1012,10 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         const clip = await assistantViewer.captureClip(capture, patch);
         return { id: clip.id, page, rect: capture.rect };
       }
-      if (action !== 'viewer.configure') throw new Error('Unknown viewer action.');
+      if (action !== 'viewer.configure') {
+        if (assistantViewer.execute) return assistantViewer.execute(action, args, page, current.pageCount, goToPage);
+        throw new Error('Unknown viewer action.');
+      }
       const background = viewerBackgroundPalette.find(([, color]) => color === (typeof args.background === 'string' ? args.background.toLowerCase() : undefined))?.[1];
       if (args.background !== undefined && !background) throw new Error('Invalid viewer background.');
       if (args.layout === 'single' || args.layout === 'double') changePageLayout(args.layout);
@@ -918,16 +1025,31 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       if (args.zoomStep === 'in') controller.zoomIn(); else if (args.zoomStep === 'out') controller.zoomOut();
       if (args.fit === 'width') controller.fitWidth(); else if (args.fit === 'height') controller.fitHeight(); else if (args.fit === 'page') controller.fitPage();
       if (typeof args.deskew === 'boolean') controller.setDeskew(args.deskew);
+      if (typeof args.fullscreen === 'boolean') {
+        if (!assistantViewer.setFullscreen) throw new Error('Fullscreen switching is unavailable.');
+        assistantViewer.setFullscreen(args.fullscreen);
+      }
+      if (args.imagePreset === 'reset') onColorAdjustmentsChange(DEFAULT_COLOR_ADJUSTMENTS);
+      if (args.imagePreset === 'night') onColorAdjustmentsChange({ ...DEFAULT_COLOR_ADJUSTMENTS, invert: true, brightness: -0.08, saturation: 0.75 });
+      if (args.imagePreset === 'grayscale') onColorAdjustmentsChange({ ...DEFAULT_COLOR_ADJUSTMENTS, saturation: 0 });
+      if (args.imagePreset === 'high-contrast') onColorAdjustmentsChange({ ...DEFAULT_COLOR_ADJUSTMENTS, contrast: 1.4 });
       const colors = Object.fromEntries(['invert', 'brightness', 'contrast', 'saturation'].filter(key => key in args).map(key => [key, args[key]]));
       if (Object.keys(colors).length) onColorAdjustmentsChange(colors);
       if (background) viewerBackgroundPreference.select(background);
       if (args.canvas === 'reset') canvasMove.reset(); else if (args.canvas === 'left' || args.canvas === 'right') canvasMove.align(args.canvas);
       if (args.canvas === 'enable' || args.canvas === 'disable') { if (args.canvas === 'enable') annotation.selectTool('select'); canvasMove.model.setEnabled(args.canvas === 'enable'); }
+      const viewport = viewportRef.current;
+      if (viewport && (typeof args.panX === 'number' || typeof args.panY === 'number')) {
+        const position = canvasMove.model.position;
+        position.moveTo(typeof args.panX === 'number' ? args.panX * viewport.clientWidth : position.x,
+          typeof args.panY === 'number' ? args.panY * viewport.clientHeight : position.y);
+      }
+      await new Promise<void>(resolve => window.setTimeout(resolve, 0));
       return snapshot();
     } });
     return () => { unregisterHost(); unsubscribeOutline?.(); };
   }, [assistantViewer, controller, openingLocked, readOutline, outlineStorage, pageEdit, url, documentId, annotation, canvasMove, readOnly,
-    goToPage, openOutline, changePageLayout, selectSpreadCover, toggleContinuousScroll, onColorAdjustmentsChange, onBookmarkCaptured, onBookmarkUpdated]);
+    goToPage, openOutline, changePageLayout, selectSpreadCover, toggleContinuousScroll, onColorAdjustmentsChange, onBookmarkCaptured, onBookmarkUpdated, bookmarks, onBookmarkRefresh, outlinePanel, uiHidden, gestureSession, runGestureCommand]);
 
   const selectAnnotationTool = useCallback((tool: AnnotationTool) => {
     canvasMove.model.setEnabled(false);

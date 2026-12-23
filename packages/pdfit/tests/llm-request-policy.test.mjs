@@ -12,6 +12,21 @@ import { streamAiChatCompletion, streamAiCompletion } from '../dist/server/servi
 
 const url = 'http://example.test/v1/chat/completions';
 
+test('model usage reports provider prefix cache counts without estimating missing statistics', async () => {
+  const frames = [
+    { choices: [{ delta: { content: 'Answer' }, finish_reason: 'stop' }] },
+    { choices: [], usage: { prompt_tokens: 1234, completion_tokens: 56, total_tokens: 1290, prompt_tokens_details: { cached_tokens: 1024 } } },
+  ].map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n';
+  const usage = [];
+  let relay;
+  await streamAiChatCompletion(url, { stream_options: { include_usage: true } }, { request: async () => new Response(frames, { headers: { 'Content-Type': 'text/event-stream', 'X-Apibond-Session-Id': 'apibond-test-session' } }), onTokenUsage: value => usage.push(value), onRelaySession: value => { relay = value; } });
+  assert.deepEqual(usage.at(-1), { promptTokens: 1234, cachedTokens: 1024, completionTokens: 56 });
+  assert.equal(relay, 'apibond-test-session');
+  const noCacheData = [];
+  await streamAiChatCompletion(url, {}, { request: async () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'Answer' } }], usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 200 } } }), onTokenUsage: value => noCacheData.push(value) });
+  assert.deepEqual(noCacheData, [{ promptTokens: 100 }]);
+});
+
 test('model transport rejects output token parameters before sending the request', async () => {
   const request = () => assert.fail('The model must not receive the request');
   await assert.rejects(streamAiCompletion(url, { max_tokens: 5000 }, { request }), { code: 'OUTPUT_TOKEN_PARAMETER' });

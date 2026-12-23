@@ -99,6 +99,9 @@ export async function modelHttpFailure(response: Response, backend?: string): Pr
       error = prefix;
     }
     const text = providerMessage(error);
+    if (/stream_options|include_usage/i.test(text) && /not supported|unsupported|unknown|unrecognized|unexpected|not allowed|extra (?:field|input)/i.test(text)) {
+      return new AiModelRequestError('request-invalid', message, { ...details, code: 'STREAM_USAGE_UNSUPPORTED' });
+    }
     if (modelUnavailable(text)) {
       return new AiModelRequestError('model-unavailable', message, { ...details, code: 'MODEL_UNAVAILABLE' });
     }

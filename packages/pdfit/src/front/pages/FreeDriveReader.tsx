@@ -18,7 +18,7 @@ import { accountScopedResourceUrl } from '../model/browserAccount.js';
 import { createBrowserUuid } from '../browserUuid.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { usePdfitFrontConfig } from '../context.js';
-import { assistantTabId, invalidateAssistantContent, uploadAssistantCover, type AssistantHost } from '../assistantHost.js';
+import { assistantTabId, invalidateAssistantContent, uploadAssistantCover, runAssistantPreferenceAction, openAssistantDriveBook, type AssistantHost, type AssistantPanelControls } from '../assistantHost.js';
 import { openViewer } from '../viewer/openViewer.js';
 
 export default function FreeDriveReader() {
@@ -39,6 +39,9 @@ export default function FreeDriveReader() {
   const colorAdjustments = useSyncExternalStore(model.subscribe, model.getColorAdjustments);
   const [exportOpen, setExportOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const fullscreenRef = useRef(fullscreen);
+  fullscreenRef.current = fullscreen;
+  const [assistantLauncher, setAssistantLauncher] = useState<HTMLElement | null>(null);
   const [clipsFailed, setClipsFailed] = useState(false);
   useEffect(() => { document.title = name; }, [name]);
   const reloadClips = useCallback(async (signal?: AbortSignal) => {
@@ -69,14 +72,16 @@ export default function FreeDriveReader() {
   const commentBook = useMemo(() => ({ folder: mountId, filename: name, driveFileId: fileId, freeDrive: true as const }), [mountId, name, fileId]);
   const assistantBook = useMemo(() => ({ folder: mountId, filename: name, driveFileId: fileId }), [mountId, name, fileId]);
   const port = useRef<AssistantHost | null>(null);
-  const commentsOpen = useRef<(() => boolean) | null>(null);
-  const registerComments = useCallback((open: () => boolean) => {
-    commentsOpen.current = open;
-    return () => { if (commentsOpen.current === open) commentsOpen.current = null; };
+  const commentsControls = useRef<AssistantPanelControls | null>(null);
+  const registerComments = useCallback((controls: AssistantPanelControls) => {
+    commentsControls.current = controls;
+    return () => { if (commentsControls.current === controls) commentsControls.current = null; };
   }, []);
   const assistantViewer = useMemo(() => AssistantExtension && url ? {
     book: assistantBook,
     access: 'free-drive' as const,
+    fullscreen: () => fullscreenRef.current,
+    setFullscreen: (value: boolean) => { setFullscreen(value); },
     register(host: AssistantHost) { port.current = host; return () => { if (port.current === host) port.current = null; }; },
     async captureClip(capture: PdfGpuCaptureResult, update: UpdateBookmarkRequest) {
       const item = await clips.create({ operationId: createBrowserUuid(), pageIndex: capture.pageIndex, rect: capture.rect,
@@ -87,19 +92,35 @@ export default function FreeDriveReader() {
     },
     openPanel(panel: string) {
       if (panel === 'export') { setExportOpen(true); return true; }
-      if (panel === 'comments') return commentsOpen.current?.() ?? false;
+      if (panel === 'comments') return commentsControls.current?.open({}) === true;
       return false;
     },
-  } : undefined, [AssistantExtension, url, assistantBook, clips, clipModel]);
+    async panelAction(panel: string, operation: string) {
+      if (panel === 'export') {
+        if (operation === 'refresh') throw new Error('Panel refresh is unavailable.');
+        if (operation === 'close') { setExportOpen(false); return { open: false }; }
+        return { open: exportOpen };
+      }
+      if (panel === 'comments' && commentsControls.current) {
+        const controls = commentsControls.current;
+        if (operation === 'state') return controls.state();
+        if (operation === 'close') return controls.close?.();
+        if (operation === 'refresh') return controls.refresh?.();
+      }
+      return undefined;
+    },
+  } : undefined, [AssistantExtension, url, assistantBook, clips, clipModel, exportOpen]);
   const assistantHost = useMemo<AssistantHost>(() => ({
     snapshot: () => port.current?.snapshot() ?? { tabId: assistantTabId(), surface: 'viewer', book: assistantBook, viewer: { access: 'free-drive' }, outline: { status: 'unloaded' } },
     async execute(action, args) {
       if (action === 'host.invalidate') return invalidateAssistantContent(args);
       if (action === 'cover.upload') return uploadAssistantCover(args);
+      if (action === 'drive.open_book') return openAssistantDriveBook(args);
+      if (['library.preferences', 'settings.media', 'host.gesture_refresh'].includes(action)) return runAssistantPreferenceAction(action, args);
       if (action === 'library.open_book') {
         const { folder, filename, driveFileId, page } = args;
         if (typeof folder !== 'string' || typeof filename !== 'string' || !filename) throw new Error('Book is required.');
-        openViewer({ folder, filename, driveFileId: typeof driveFileId === 'string' ? driveFileId : undefined, page: typeof page === 'number' ? page : undefined });
+        if (!openViewer({ folder, filename, driveFileId: typeof driveFileId === 'string' ? driveFileId : undefined, page: typeof page === 'number' ? page : undefined })) throw new Error('The reader tab could not be opened.');
         return { requested: filename };
       }
       if (!port.current) throw new Error('Viewer is not available.');
@@ -119,10 +140,11 @@ export default function FreeDriveReader() {
         onBookmarkCaptured={captureClip} onBookmarkUpdated={updateClip} onBookmarkDeleted={removeClip}
         onBookmarkRefresh={() => reloadClips()} onColorAdjustmentsChange={model.setColorAdjustments} documentActions={() => <>
           <ViewerDocumentActions onDownload={() => setExportOpen(true)} />
-          <BookCommentButton book={commentBook} disabled={false} registerOpen={registerComments} />
-          {AssistantExtension && <AssistantExtension host={assistantHost} surface="viewer" />}
+          <BookCommentButton book={commentBook} disabled={false} registerControls={registerComments} />
+          {AssistantExtension && <Box ref={setAssistantLauncher} sx={{ display: 'contents' }} data-testid="viewer-assistant-launcher" />}
         </>} />
       <DocumentExportDialog open={exportOpen} folder={folder} filename={name} documentUrl={url} onClose={() => setExportOpen(false)} />
+      {AssistantExtension && <AssistantExtension host={assistantHost} surface="viewer" launcher={assistantLauncher} />}
     </>}
   </Box>;
 }

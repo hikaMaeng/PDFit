@@ -7,6 +7,7 @@ import BookCommentsDialog from './BookCommentsDialog.js';
 import { bookCommentCountModel } from './countModel.js';
 import { bookCommentsModel } from './model.js';
 import { COMMENT } from './resource.js';
+import type { AssistantPanelControls } from '../../assistantHost.js';
 
 const graphics = [
   new URL('./assets/book-comment-0.svg', import.meta.url).href,
@@ -24,7 +25,7 @@ const graphics = [
 const emptySnapshot = () => undefined;
 const noopUnsubscribe = () => {};
 
-export default function BookCommentButton({ book, disabled, registerOpen }: { book: CommentBook; disabled: boolean; registerOpen?: (open: () => boolean) => () => void }) {
+export default function BookCommentButton({ book, disabled, registerControls }: { book: CommentBook; disabled: boolean; registerControls?: (controls: AssistantPanelControls) => () => void }) {
   const { folder, filename, driveFileId, freeDrive } = book;
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
@@ -37,7 +38,20 @@ export default function BookCommentButton({ book, disabled, registerOpen }: { bo
     if (disabled) return false;
     bookCommentsModel.open(book); setOpen(true); return true;
   }, [book, disabled]);
-  useEffect(() => registerOpen?.(openComments), [registerOpen, openComments]);
+  useEffect(() => registerControls?.({
+    open: openComments,
+    state: () => ({ open, mode: bookCommentsModel.mode, loading: bookCommentsModel.loading, error: bookCommentsModel.error }),
+    close: () => {
+      if (bookCommentsModel.saving) throw new Error('The comment is being saved.');
+      if (open) { bookCommentsModel.close(); setOpen(false); }
+      return { open: false };
+    },
+    refresh: async () => {
+      if (!open || bookCommentsModel.mode !== 'read') throw new Error('Comment panel refresh is unavailable.');
+      await bookCommentsModel.load(bookCommentsModel.page?.page ?? 1);
+      return { open, loading: bookCommentsModel.loading, error: bookCommentsModel.error };
+    },
+  }), [registerControls, openComments, open]);
 
   return <>
     <Tooltip title={countLabel ?? label}><span>

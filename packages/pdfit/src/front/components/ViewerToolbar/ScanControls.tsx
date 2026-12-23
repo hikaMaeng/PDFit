@@ -13,6 +13,7 @@ import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { scanKeys, toolbarLabels } from './resource.js';
 import { scanFeedback } from './scanFeedback.js';
+import type { AssistantPanelRegistrar } from '../../assistantHost.js';
 import { pageStatusKeys, scanPageColor, scanPageStatuses, type ScanPageStatus } from './scanPageAppearance.js';
 
 function statusStyle(status: ScanPageStatus | undefined) {
@@ -173,9 +174,10 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, failed, onRefres
 }
 
 // see apps/pdfit/docs/usage.md#document-scan
-export const ScanControls = memo(function ScanControls({ folder, filename, revision, pageCount, onNavigateToPage }: OcrScanBook & {
+export const ScanControls = memo(function ScanControls({ folder, filename, revision, pageCount, onNavigateToPage, registerAssistantPanel }: OcrScanBook & {
   pageCount: number;
   onNavigateToPage: (page: number) => void;
+  registerAssistantPanel?: AssistantPanelRegistrar;
 }) {
   const { t, language } = usePdfitI18n();
   const model = getOcrScanModel(folder, filename, revision);
@@ -183,6 +185,14 @@ export const ScanControls = memo(function ScanControls({ folder, filename, revis
   const snapshot = dialogOpen ? model.getVersion : model.getControlsVersion;
   useSyncExternalStore(model.subscribe, snapshot, snapshot);
   const [activeDialogOpen, setActiveDialogOpen] = useState(false);
+  useEffect(() => {
+    const state = () => ({ open: dialogOpen, activeDialogOpen, job: model.getPageStatus().job, pending: model.pending });
+    return registerAssistantPanel?.('scan', {
+      open: () => { setDialogOpen(true); return true; }, state,
+      close: () => { setDialogOpen(false); setActiveDialogOpen(false); return { ...state(), open: false, activeDialogOpen: false }; },
+      refresh: async () => { await model.refreshStatus(); return state(); },
+    });
+  }, [registerAssistantPanel, model, dialogOpen, activeDialogOpen]);
   useEffect(() => dialogOpen ? model.watchPages() : undefined, [dialogOpen, model]);
   const activeDialogId = useId();
   const [pageInput, setPageInput] = useState('1');

@@ -34,7 +34,8 @@ import { parseClipOcrChange, parsePageOcrChange } from '../../common/protocol/oc
 import { addSampleToLibrary, getSampleLibraryStatus } from '../api/samples.js';
 import BookMetadataDialog from '../components/BookMetadataDialog.js';
 import { usePdfitFrontConfig } from '../context.js';
-import { assistantTabId, invalidateAssistantContent, uploadAssistantCover, type AssistantHost } from '../assistantHost.js';
+import { assistantTabId, invalidateAssistantContent, uploadAssistantCover, runAssistantPreferenceAction, openAssistantDriveBook, type AssistantHost } from '../assistantHost.js';
+import { runAssistantPageAction, runAssistantPagePanel } from '../viewer/assistantPageControls.js';
 import { tagsApi } from '../api/tags.js';
 import TagChip from '../components/TagChip.js';
 import { recordDocumentOpened } from '../model/documentOpenHistory.js';
@@ -107,6 +108,9 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
 }) {
   const { t, ui } = usePdfitI18n();
   const [fullscreen, setFullscreen] = useState(false);
+  const fullscreenRef = useRef(fullscreen);
+  fullscreenRef.current = fullscreen;
+  const [assistantLauncher, setAssistantLauncher] = useState<HTMLElement | null>(null);
   const isTabletTouch = useMediaQuery('(min-width: 720px) and (pointer: coarse)');
   const { bookMetadataEnabled, bookResearchAccess, bookBotEnabled, contentSearch, pageTranslationEnabled, studyComicEnabled, AssistantExtension } = usePdfitFrontConfig();
   const driveFileId = requestedDriveFileId;
@@ -453,16 +457,19 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   }, [driveFileId, sample]);
 
   const handleAddSampleToLibrary = useCallback(async () => {
-    if (!driveFileId || sampleLibraryState === 'adding' || sampleLibraryState === 'added') return;
+    if (!driveFileId || sampleLibraryState === 'adding') return false;
+    if (sampleLibraryState === 'added') return true;
     setSampleLibraryState('adding');
     try {
       await addSampleToLibrary(driveFileId);
       setSampleLibraryState('added');
       setSampleLibraryNotice(t('sampleAddedToLibrary'));
       window.dispatchEvent(new Event('folders-changed'));
+      return true;
     } catch {
       setSampleLibraryState('error');
       setSampleLibraryNotice(t('sampleAddToLibraryFailed'));
+      return false;
     }
   }, [driveFileId, sampleLibraryState, t]);
 
@@ -523,6 +530,8 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const assistantViewer = useMemo(() => AssistantExtension && !pendingUpload ? {
     book: commentsBook,
     access: sample ? 'sample' as const : 'local' as const,
+    fullscreen: () => fullscreenRef.current,
+    setFullscreen: (value: boolean) => { setFullscreen(value); },
     captureClip: !sample ? async (capture: PdfGpuCaptureResult, update: UpdateBookmarkRequest) => {
       let saved: import('../../common/protocol/bookmarks/index.js').BookmarkRecord | undefined;
       const operation = createBookmarkOptimistically(folderName, fileName, { pageIndex: capture.pageIndex, rect: capture.rect,
@@ -540,22 +549,49 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     },
     openPanel(panel: string, page: number, pageCount: number) {
       if (panel === 'ocr' && localOcr) { pageOcrModel.open(folderName, fileName, page, pageCount, revision); return true; }
+      if (panel === 'summary' && localOcr) { pageOcrModel.open(folderName, fileName, page, pageCount, revision); pageOcrModel.selectTab('summary'); return true; }
       if (panel === 'translation' && localOcr && pageTranslationEnabled) { pageTranslationModel.open(commentsBook, page, pageCount, revision); return true; }
       if (panel === 'comments' && !sample) { viewerBookCommentsModel.open(commentsBook, page, undefined, revision); commentsPanel.open(); return true; }
       if (panel === 'export') { exportPanel.open(); return true; }
+      if (panel === 'metadata' && bookMetadataEnabled && driveFileId && !sample) { metadataPanel.open(); return true; }
       return false;
     },
-  } : undefined, [AssistantExtension, sample, pendingUpload, commentsBook, localOcr, folderName, fileName, revision, pageTranslationEnabled, commentsPanel, exportPanel, bookmarkModel, driveFileId]);
+    async panelAction(panel: string, operation: string) {
+      if (['ocr', 'summary', 'translation'].includes(panel) && localOcr) return runAssistantPagePanel({ folder: folderName, filename: fileName, revision }, panel, operation);
+      const target = panel === 'export' ? exportPanel : panel === 'comments' && !sample ? commentsPanel : panel === 'metadata' && bookMetadataEnabled && driveFileId && !sample ? metadataPanel : undefined;
+      if (!target) return undefined;
+      if (operation === 'close') {
+        if (panel === 'comments') { if (viewerBookCommentsModel.saving) throw new Error('The book comment is being saved.'); closeComments(); }
+        else target.close();
+      } else if (operation === 'refresh') {
+        if (panel !== 'comments' || !target.isOpen() || viewerBookCommentsModel.mode !== 'read') throw new Error('Panel refresh is unavailable.');
+        await viewerBookCommentsModel.load(viewerBookCommentsModel.page?.page ?? 1);
+      }
+      return { open: target.isOpen(), ...(panel === 'comments' && target.isOpen() && { mode: viewerBookCommentsModel.mode, loading: viewerBookCommentsModel.loading, error: viewerBookCommentsModel.error }) };
+    },
+    async execute(action: string, args: Record<string, unknown>, page: number, pageCount: number, navigate: (page: number) => void) {
+      if ((action === 'viewer.ocr_control' || action === 'viewer.speech_control') && localOcr) return runAssistantPageAction({ folder: folderName, filename: fileName, revision }, action, args, page, pageCount, navigate);
+      if (action === 'viewer.sample_add' && sample && driveFileId) {
+        if (!await handleAddSampleToLibrary()) throw new Error('The sample book was not registered.');
+        return { added: true, filename: fileName };
+      }
+      if (action === 'viewer.metadata_open' && bookMetadataEnabled && driveFileId && !sample) { metadataPanel.open(); return { open: metadataPanel.isOpen() }; }
+      throw new Error('Action unavailable for this document.');
+    },
+  } : undefined, [AssistantExtension, sample, pendingUpload, commentsBook, localOcr, folderName, fileName, revision, pageTranslationEnabled,
+    commentsPanel, exportPanel, bookmarkModel, driveFileId, bookMetadataEnabled, metadataPanel, closeComments, handleAddSampleToLibrary]);
   const assistantHost = useMemo<AssistantHost>(() => ({
     snapshot: () => assistantPort.current?.snapshot() ?? { tabId: assistantTabId(), surface: 'viewer', book: commentsBook,
       revision: revision ?? undefined, location: window.location.pathname, viewer: { access: sample ? 'sample' : 'local' }, outline: { status: 'unloaded' } },
     async execute(action, args) {
       if (action === 'host.invalidate') return invalidateAssistantContent(args);
       if (action === 'cover.upload') return uploadAssistantCover(args);
+      if (action === 'drive.open_book') return openAssistantDriveBook(args);
+      if (['library.preferences', 'settings.media', 'host.gesture_refresh'].includes(action)) return runAssistantPreferenceAction(action, args);
       if (action === 'library.open_book') {
         const { folder, filename, driveFileId, page } = args;
         if (typeof folder !== 'string' || typeof filename !== 'string' || !filename) throw new Error('Book is required.');
-        openViewer({ folder, filename, driveFileId: typeof driveFileId === 'string' ? driveFileId : undefined, page: typeof page === 'number' ? page : undefined });
+        if (!openViewer({ folder, filename, driveFileId: typeof driveFileId === 'string' ? driveFileId : undefined, page: typeof page === 'number' ? page : undefined })) throw new Error('The reader tab could not be opened.');
         return { requested: filename };
       }
       if (!assistantPort.current) throw new Error('Viewer is not available.');
@@ -593,9 +629,9 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
         } : undefined} />
     }</ViewerPanelSlot>
     {bot && <BookBotButton {...bot} documentUrl={pdfUrl} />}
-    {AssistantExtension && !pendingUpload && <AssistantExtension host={assistantHost} surface="viewer" />}
+    {AssistantExtension && !pendingUpload && <Box ref={setAssistantLauncher} sx={{ display: 'contents' }} data-testid="viewer-assistant-launcher" />}
   </>, [bot, closeComments, commentsBook, commentsPanel, commentsButtonId, commentsPanelId, exportPanel,
-    pdfUrl, pendingUpload, revision, sample, stateLoaded, AssistantExtension, assistantHost]);
+    pdfUrl, pendingUpload, revision, sample, stateLoaded, AssistantExtension]);
   const documentActions = usePageCommands(documentButtons);
   const pageOcrAction = usePageCommands(ocrButtons);
 
@@ -720,6 +756,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
           <CircularProgress size={28} />
         </Box>
       )}
+      {AssistantExtension && !pendingUpload && <AssistantExtension host={assistantHost} surface="viewer" launcher={assistantLauncher} />}
     </Box>
   </ViewerBookSearchContext.Provider>;
 }
