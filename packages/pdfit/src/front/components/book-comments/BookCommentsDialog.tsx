@@ -23,14 +23,14 @@ import { ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
 
 type BoardProps = { book: CommentBook; onClose: () => void };
 
-function BookCommentContent({ book, comment }: { book: CommentBook; comment: BookComment }) {
+function BookCommentContent({ book, comment, model }: { book: CommentBook; comment: BookComment; model: BoardModel }) {
   const { t } = usePdfitI18n();
   return <>
     {Boolean(comment.referencePages?.length) && <Typography variant="body2" color="text.secondary" sx={{ mb: .5, overflowWrap: 'anywhere' }}>
       {t(COMMENT.REFERENCE_PAGES)} · {comment.referencePages?.join(', ')}
     </Typography>}
     {comment.body.trim() && <BookCommentMarkdown body={comment.body} />}
-    {comment.quiz && <CommentQuiz key={comment.updatedAt} quiz={comment.quiz} />}
+    {comment.quiz && <CommentQuiz quiz={comment.quiz} model={model} answerKey={`${comment.id}:${comment.updatedAt}`} />}
     {comment.images?.map(({ id, name }) => <Box component="img" key={id} alt={name}
       src={bookCommentImageUrl(book, comment.id, id)} loading="lazy"
       sx={{ display: 'block', width: '100%', height: 'auto', mt: 1 }} />)}
@@ -70,7 +70,7 @@ const CommentRow = memo(function CommentRow({ book, model, entry, disabled, date
         <Button size="small" color="error" disabled={disabled} onClick={() => model.setMode('delete', entry.id)}>{t('delete')}</Button>
       </Stack>
     </Stack>
-    <BookCommentContent book={book} comment={entry} />
+    <BookCommentContent book={book} comment={entry} model={model} />
   </Box>;
 });
 
@@ -173,7 +173,7 @@ function BookCommentsBoard({ book, model, floating }: { book: CommentBook; model
       {mode === 'delete' && comment && <ViewerPopupText kind="comments" bookKey={viewerPopupBookKey(book)} sx={{ mb: 2 }}>
         <Box component="article">
           <Typography component="time" variant="caption" color="text.secondary" dateTime={comment.updatedAt}>{dateFormat.format(new Date(comment.updatedAt))}</Typography>
-          <BookCommentContent book={book} comment={comment} />
+          <BookCommentContent book={book} comment={comment} model={model} />
         </Box>
       </ViewerPopupText>}
       {mode === 'delete' && <Alert severity="warning">{t(COMMENT.DELETE_CONFIRM)}</Alert>}

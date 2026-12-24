@@ -837,6 +837,14 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         if (!saved.complete) throw new Error('Annotation changes are not yet confirmed by the server.');
         return { ...saved, style: assistantAnnotation.current.displayedStyle };
       }
+      if (action === 'viewer.scroll') {
+        const viewport = viewportRef.current;
+        if (!viewport) throw new Error('Viewer is not ready.');
+        // Fractions of the scrollable distance: 0 is the left or top edge, 1 the right or bottom.
+        if (typeof args.x === 'number') viewport.scrollLeft = args.x * (viewport.scrollWidth - viewport.clientWidth);
+        if (typeof args.y === 'number') viewport.scrollTop = args.y * (viewport.scrollHeight - viewport.clientHeight);
+        return { scrollLeft: Math.round(viewport.scrollLeft), scrollTop: Math.round(viewport.scrollTop) };
+      }
       if (action === 'viewer.undo' || action === 'viewer.redo') {
         if (readOnly || assistantViewer.access === 'sample') throw new Error('Annotations cannot be changed in this reader.');
         if (action === 'viewer.undo' && annotation.canUndo) annotation.undo();

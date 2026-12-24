@@ -137,3 +137,15 @@ test('a quiz can be saved into a book comment, and malformed quizzes never reach
   assert.equal((await invoke('pdfit_comments__create', { body: 'Q', quiz: { choices: ['only'], correct: 0 } })).status, 'failed');
   assert.equal((await invoke('pdfit_comments__create', { body: 'Q', quiz: { choices: ['A', 'B'] } })).status, 'failed');
 });
+
+test('reader-only controls are offered in the local reader and refused elsewhere', async () => {
+  const { actionFor, isActionAvailable } = await import('../dist/common/actions.js');
+  const spec = actionFor;
+  const local = { surface: 'viewer', viewer: { access: 'local' } };
+  const drive = { surface: 'viewer', viewer: { access: 'free-drive' } };
+  for (const id of ['viewer.robo', 'viewer.comments_control', 'viewer.comic_open', 'viewer.outline_stop']) {
+    assert.ok(isActionAvailable(spec(id), local), id);
+    assert.equal(isActionAvailable(spec(id), drive), false, id);
+  }
+  for (const id of ['viewer.back', 'viewer.scroll']) assert.ok(isActionAvailable(spec(id), drive), id);
+});

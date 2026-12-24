@@ -4,7 +4,10 @@
 
 - Viewer popups now behave the same way. Press a title bar to bring the popup to the front and drag it. Every popup has the same title bar, close button and resize corner, and Esc closes it, including the clip list. Comments and the clip list use the same title size as the others.
 - Move the book search, clip list of a book, clip detail, clip text, page edit and study comic preview dialogs by their title bars.
-- The viewer's earlier **Bot** is gone. Use **Bot2** to chat. Conversations saved by the earlier Bot stay in the database, and search no longer lists them. Neuron Robo is unchanged.
+- **Bot** in the viewer and library is now the agent that was called Bot2. The earlier Bot is gone. Its conversations stay in the database but the app no longer shows them, and search no longer lists them.
+- Bot shows its answer as it writes, reopens the latest conversation of each book, links page citations, accepts pasted images, and lives in the same popup as the other viewer windows.
+- Ask Bot to write a quiz about the page into Comments. It can also work the comment quizzes and filters, the Neuron Robo bubble, study comic windows, outline matching, page scrolling and the back button.
+- When Bot changes clips or read-aloud text, the open reader reloads them.
 - Save a Neuron Robo bubble to Comments with one button. The comment keeps the page and any quiz and shows a robot icon, and the bubble shows that you saved it.
 - Write quizzes in comments: two to six choices, a correct answer and optional notes.
 

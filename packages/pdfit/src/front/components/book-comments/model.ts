@@ -65,6 +65,8 @@ class BookCommentsModel {
 
   page: BookCommentPage | null = null;
   filter: ListFilter = 'latest';
+  // Chosen quiz answers, keyed by comment id and revision. One book's session; cleared by open().
+  readonly quizAnswers = new Map<string, number>();
   mode: Mode = 'read';
   selectedId: string | null = null;
   loading = false;
@@ -114,6 +116,7 @@ class BookCommentsModel {
     this.referencePagesError = false;
     this.draftQuiz = null;
     this.quizError = false;
+    this.quizAnswers.clear();
     void this.load(1);
   }
 
@@ -179,6 +182,12 @@ class BookCommentsModel {
       this.refreshOnRead = true;
     }
   };
+
+  answerQuiz(key: string, choice: number | undefined) {
+    if (choice === undefined) this.quizAnswers.delete(key);
+    else this.quizAnswers.set(key, choice);
+    this.emit();
+  }
 
   setFilter(filter: ListFilter) {
     if (filter === this.filter || this.mode !== 'read') return;

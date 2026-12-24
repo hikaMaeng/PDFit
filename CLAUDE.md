@@ -44,7 +44,7 @@ npm workspaces 세 개와 Turbo로 구성한다(`package.json`의 `workspaces`).
 | 경로 | 맡은 일 |
 | --- | --- |
 | `packages/pdfit` | 서재·뷰어 React UI, 서버 라우터와 작업기, PostgreSQL 어댑터, PDFGPU(WebGPU/PDFium) 뷰어 |
-| `packages/pdfit-bot2` | 독립 에이전트 Bot2. 도구 목록은 `src/common/actions.ts`, 기존 Bot(`server/book-bot`)에 의존하지 않는다 |
+| `packages/pdfit-bot2` | 화면의 봇(Bot2). 도구 목록은 `src/common/actions.ts`. 화면 조작을 바꾸면 액션도 함께 고친다. `server/book-bot`에는 뉴런 로봇과 목차 OCR만 남았다 |
 | `apps/pdfit` | 앱 조립: 진입점, 계정·인증, 공유, Drive, 설정, 계정별 워크스페이스, Docker 자산 |
 | `scripts/`, `release-contracts/` | 빌드·배포·검증 스크립트, 버전별 PDFGPU 고정 기록 |
 | `docs/` | 전체 문서(`docs/README.md`가 목차) |

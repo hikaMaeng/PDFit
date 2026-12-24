@@ -45,6 +45,7 @@ import { FloatingBookComments } from '../components/book-comments/BookCommentsDi
 import { viewerBookCommentsModel } from '../components/book-comments/model.js';
 import { pageSummaryModel } from '../model/pageSummary.js';
 import { pageSpeechScriptModel } from '../model/pageSpeechScript.js';
+import { runAssistantCommentsAction } from '../components/book-comments/assistantComments.js';
 import { NeuronRobo } from '../components/book-bot/robo/NeuronRobo.js';
 import { getRobo, runAssistantRoboAction } from '../components/book-bot/robo/model.js';
 import { notifyBookContentChange, subscribeBookContentChanges } from '../model/bookContentEvents.js';
@@ -533,6 +534,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       }
       if (action === 'viewer.metadata_open' && bookMetadataEnabled && driveFileId && !sample) { metadataPanel.open(); return { open: metadataPanel.isOpen() }; }
       if (action === 'viewer.robo' && robo) return runAssistantRoboAction(getRobo(commentsBook), args);
+      if (action === 'viewer.comments_control' && !sample) return runAssistantCommentsAction(viewerBookCommentsModel, args);
       // Answer first: leaving the page ends the bot's connection to this tab.
       if (action === 'viewer.back') { window.setTimeout(returnToFolder, 1500); return { leaving: true }; }
       throw new Error('Action unavailable for this document.');
