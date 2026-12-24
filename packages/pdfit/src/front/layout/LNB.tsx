@@ -347,6 +347,8 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const tagFolderMenuId = useId();
   const [tagFolderMenu, setTagFolderMenu] = useState<{ anchor: HTMLElement; tag: string } | null>(null);
   const [sidebarError, setSidebarError] = useState<string | null>(null);
+  /** Folders whose deletion is still waiting for the server; a sleeping disk can take a minute. */
+  const [deletingFolders, setDeletingFolders] = useState<ReadonlySet<string>>(new Set());
   const [tagFolderDialogOpen, setTagFolderDialogOpen] = useState(false);
   const [editTagFolder, setEditTagFolder] = useState<TagFolder | null>(null);
   const foldersSection = useMemo(() => new LibraryControl(true), []);
@@ -620,7 +622,15 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
     try {
       if (target.kind === 'folder') {
-        await foldersApi.deleteConfirmed(target.name);
+        setDeletingFolders((current) => new Set(current).add(target.name));
+        try { await foldersApi.deleteConfirmed(target.name); }
+        finally {
+          setDeletingFolders((current) => {
+            const next = new Set(current);
+            next.delete(target.name);
+            return next;
+          });
+        }
         folderLibraryModel.drop(target.name);
         await loadFolders();
         if (location.pathname.startsWith('/folder/') && isFolderOrChild(decodeURIComponent(location.pathname.slice('/folder/'.length)), target.name)) {
@@ -1399,15 +1409,20 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                                 <EditOutlinedIcon sx={{ fontSize: 16 }} />
                               </IconButton>
                             </Tooltip>
-                            {!folder.isRoot && <Tooltip title={t('deleteFolder')} placement="right" arrow>
+                            {!folder.isRoot && <Tooltip title={t(deletingFolders.has(folder.name) ? 'deleting' : 'deleteFolder')} placement="right" arrow>
                               <IconButton
                                 size="small"
                                 data-testid="lnb-folder-delete"
-                                  aria-label={`${label} ${t('deleteFolder')}`}
-                                onClick={(event) => void handleDeleteFolder(folder.name, event)}
+                                aria-label={`${label} ${t(deletingFolders.has(folder.name) ? 'deleting' : 'deleteFolder')}`}
+                                aria-busy={deletingFolders.has(folder.name)}
+                                aria-disabled={deletingFolders.has(folder.name)}
+                                onClick={(event) => {
+                                  if (deletingFolders.has(folder.name)) event.stopPropagation();
+                                  else void handleDeleteFolder(folder.name, event);
+                                }}
                                 sx={{ p: 0.5, color: sidebarTextSecondary, opacity: 0.8, '&:hover': { opacity: 1, color: 'error.main', bgcolor: sidebarHover } }}
                               >
-                                <DeleteIcon sx={{ fontSize: 16 }} />
+                                {deletingFolders.has(folder.name) ? <CircularProgress size={16} color="inherit" /> : <DeleteIcon sx={{ fontSize: 16 }} />}
                               </IconButton>
                             </Tooltip>}
                             {folder.isRoot && <Box aria-hidden="true" sx={{ width: 24, height: 24 }} />}

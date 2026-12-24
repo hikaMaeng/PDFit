@@ -11,6 +11,7 @@
 - Ask Bot to write a quiz about the page into Comments. It can also work the comment quizzes and filters, the Neuron Robo bubble, study comic windows, outline matching, page scrolling and the back button.
 - When Bot changes clips or read-aloud text, the open reader reloads them.
 - Save a Neuron Robo bubble to Comments with one button. The comment keeps the page and any quiz and shows a robot icon, and the bubble shows that you saved it.
+- Deleting a folder now waits up to 75 seconds for a sleeping NAS disk, and the folder's trash button shows that it is working. A folder already removed from disk no longer stays in the list with an error.
 - Write quizzes in comments: two to six choices, a correct answer and optional notes.
 
 ## [0.7.0] - 2026-12-22

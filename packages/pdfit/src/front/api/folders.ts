@@ -41,9 +41,10 @@ async function renameFile(input: RenamePdfRequest): Promise<void> {
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch('/api' + url, options);
   if (res.status === 204) return undefined as T;
-  let data: { error?: string } & T;
-  try { data = await res.json() as { error?: string } & T; }
+  let data: { error?: string; code?: string } & T;
+  try { data = await res.json() as { error?: string; code?: string } & T; }
   catch { throw new Error(responseError(res.status)); }
+  if (!res.ok && data.code === 'LIBRARY_OFFLINE') throw new Error(uiText("저장소가 응답하지 않습니다. 잠시 후 다시 시도해 주세요."));
   if (!res.ok) throw new Error(res.status === 429 ? responseError(429) : data.error ?? responseError(res.status));
   return data as T;
 }

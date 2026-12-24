@@ -27,8 +27,11 @@ export class LibraryOfflineError extends Error {
 }
 
 export interface LibraryVolumeGuard {
-  /** Runs one disk operation; rejects with `LibraryOfflineError` while the volume is down. */
-  run<T>(operation: () => Promise<T>): Promise<T>;
+  /**
+   * Runs one disk operation; rejects with `LibraryOfflineError` while the volume is down.
+   * `timeoutMs` replaces the default limit for work that is slow on a healthy volume.
+   */
+  run<T>(operation: () => Promise<T>, timeoutMs?: number): Promise<T>;
   /** True while calls are refused without touching the disk. */
   isOffline(): boolean;
 }
@@ -37,7 +40,7 @@ const OFFLINE_CODES = new Set(['EHOSTDOWN', 'EHOSTUNREACH', 'ETIMEDOUT', 'ENOTCO
 export const LIBRARY_VOLUME_COOLDOWN_MS = 15_000;
 
 export function createLibraryVolumeGuard(options: { timeoutMs?: number; maxInFlight?: number; cooldownMs?: number; now?: () => number } = {}): LibraryVolumeGuard {
-  const timeoutMs = options.timeoutMs ?? 8_000;
+  const defaultTimeoutMs = options.timeoutMs ?? 8_000;
   const maxInFlight = options.maxInFlight ?? 12;
   const cooldownMs = options.cooldownMs ?? LIBRARY_VOLUME_COOLDOWN_MS;
   const now = options.now ?? Date.now;
@@ -48,7 +51,7 @@ export function createLibraryVolumeGuard(options: { timeoutMs?: number; maxInFli
 
   return {
     isOffline: () => now() < openUntil,
-    run<T>(operation: () => Promise<T>): Promise<T> {
+    run<T>(operation: () => Promise<T>, timeoutMs = defaultTimeoutMs): Promise<T> {
       if (now() < openUntil) return Promise.reject(new LibraryOfflineError(undefined, 'cooldown'));
       // Full means hung calls (or a burst): refuse this one, but let the timeout decide the cooldown.
       if (inFlight >= maxInFlight) return Promise.reject(new LibraryOfflineError('The library volume is busy.', 'busy'));
@@ -72,4 +75,18 @@ export function createLibraryVolumeGuard(options: { timeoutMs?: number; maxInFli
       });
     },
   };
+}
+
+/**
+ * Runs `operation` again while the volume wakes up (a sleeping NAS disk can need a minute).
+ * Only for operations that are safe to repeat. Ends with the last volume error at `deadline`.
+ */
+export async function retryWhileVolumeWakes<T>(operation: () => Promise<T>, deadline: number, retryMs = 1_000): Promise<T> {
+  for (;;) {
+    try { return await operation(); }
+    catch (error) {
+      if (!(error instanceof LibraryOfflineError) || Date.now() + retryMs >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryMs));
+    }
+  }
 }

@@ -27,7 +27,8 @@ export interface FilesystemService {
   listFolders(): Promise<FolderInfo[]>;
   listPdfs(folder: string): Promise<PdfInfo[]>;
   createFolder(name: string): Promise<void>;
-  deleteFolder(name: string): Promise<void>;
+  /** Waits for a sleeping volume. A folder that is already gone from a readable library counts as deleted. */
+  deleteFolder(name: string, timeoutMs?: number): Promise<void>;
   renameFolder(oldName: string, newName: string): Promise<void>;
   deleteFile(folder: string, filename: string): Promise<void>;
   moveFile(fromFolder: string, toFolder: string, filename: string): Promise<void>;

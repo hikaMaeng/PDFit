@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isLibraryFolderPath, parentLibraryFolder } from '../../common/protocol/library-folder/index.js';
-import { createLibraryVolumeGuard, type LibraryVolumeGuard } from './libraryVolume.js';
+import { createLibraryVolumeGuard, retryWhileVolumeWakes, type LibraryVolumeGuard } from './libraryVolume.js';
 import type { FilesystemService, FolderInfo, LibraryPathCheck, PdfInfo } from './types.js';
+
+/** One folder deletion, including the wait for a sleeping disk. Stays below the proxy's 90-second read timeout. */
+export const FOLDER_DELETE_TIMEOUT_MS = 75_000;
 
 export const UPLOAD_STAGING_PREFIX = '.pdfit-upload-';
 
@@ -199,14 +202,26 @@ export function createFilesystemService(
         throw error;
       }
     }),
-    deleteFolder: (name: string) => disk(async () => {
+    deleteFolder: async (name: string, timeoutMs = FOLDER_DELETE_TIMEOUT_MS) => {
       if (!name || name === '.' || name === '..') throw new Error('Invalid folder name.');
       if (name === normalizedRootFolderName) throw new Error('The library root cannot be deleted.');
       const target = getFolderPath(name);
-      await checkLocalPath?.(target, true);
-      if (!(await exists(target))) throw new Error('Folder does not exist.');
-      await fs.promises.rm(target, { recursive: true, force: true });
-    }),
+      const deadline = Date.now() + timeoutMs;
+      // The read-only check waits for the volume, so a timeout here cannot delete anything later.
+      const present = await retryWhileVolumeWakes(() => disk(async () => {
+        await checkLocalPath?.(target, true);
+        if (await exists(target)) return true;
+        // A missing library root is an outage or a wrong mount, not a deleted folder.
+        await fs.promises.access(booksRoot);
+        return false;
+      }), deadline);
+      // An earlier request may have removed the directory after its caller stopped waiting.
+      if (!present) return;
+      await retryWhileVolumeWakes(() => volume.run(
+        () => fs.promises.rm(target, { recursive: true, force: true }),
+        Math.max(1, deadline - Date.now()),
+      ), deadline);
+    },
     renameFolder: (oldName: string, newName: string) => disk(async () => {
       if ([oldName, newName].some((name) => !name || name === '.' || name === '..')) throw new Error('Invalid folder name.');
       if (oldName === normalizedRootFolderName || newName === normalizedRootFolderName) throw new Error('The library root cannot be renamed.');
