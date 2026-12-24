@@ -42,6 +42,17 @@ describe('PDFit pdfgpu artifact integration', () => {
     assert.ok(existsSync(join(engineDir, 'pdfiumWorkerMain.js')));
   });
 
+  it('sizes the viewer canvas in device pixels up to the WebGPU texture limit', async () => {
+    const entry = fileURLToPath(import.meta.resolve('@pdfgpu/core'));
+    const { backingSize } = await import(pathToFileURL(join(dirname(entry), 'render', 'renderer.js')).href);
+    assert.deepEqual(backingSize({ width: 1200, height: 900, pixelRatio: 1.5 }), { ratio: 1.5, width: 1800, height: 1350 });
+    assert.deepEqual(backingSize({ width: 1200, height: 900 }), { ratio: 1, width: 1200, height: 900 });
+    // Chrome presents a blank canvas without an error when a side exceeds 8192 pixels.
+    const capped = backingSize({ width: 5000, height: 1000, pixelRatio: 2 });
+    assert.equal(capped.width, 8192);
+    assert.ok(capped.ratio < 2);
+  });
+
   it('keeps interaction behavior framework-independent at the app boundary', () => {
     const state = createViewerInteractionState({ page: 3, pageCount: 6, mode: 'single' });
     const transition = reduceViewerInteraction(state, { type: 'key', key: 'PageDown' });

@@ -2,10 +2,10 @@
   "pdfitVersion": "0.7.1",
   "pdfgpu": {
     "packageName": "@pdfgpu/core",
-    "packageVersion": "0.1.18",
-    "sourceCommit": "67f8da08601206271376951575e0f501b820a391",
-    "sourceSpec": "file:vendor/pdfgpu-core-0.1.18.tgz",
-    "tarball": "pdfgpu-core-0.1.18.tgz",
-    "tarballSha256": "0ad608564dbb04082dc4ceec69a8695b4baa035a7d4288a6369be606991752d0"
+    "packageVersion": "0.1.19",
+    "sourceCommit": "bf85ef4940b82fbddfb8d57a1ef30196d13f0335",
+    "sourceSpec": "file:vendor/pdfgpu-core-0.1.19.tgz",
+    "tarball": "pdfgpu-core-0.1.19.tgz",
+    "tarballSha256": "4a529d29095e539d83eb1327bace03758d888536227fe02119c5dbfa7826748c"
   }
 }
