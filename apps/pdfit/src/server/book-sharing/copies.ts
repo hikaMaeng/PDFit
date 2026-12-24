@@ -131,7 +131,11 @@ export function createInboxCopies(
         const generation = store.generation();
         const [incoming, { rows }] = await Promise.all([
           store.incoming(accountId),
-          pool.query<Copy>('SELECT grant_id,folder,filename FROM book_sharing_copies WHERE folder IS NOT NULL'),
+          // A copy keeps its path until the disk confirms the deletion. One that is already
+          // registered for deletion needs nothing more, so leave it out.
+          pool.query<Copy>(`SELECT grant_id,folder,filename FROM book_sharing_copies c WHERE folder IS NOT NULL
+            AND NOT EXISTS (SELECT FROM library_file_operations o
+              WHERE (o.source_folder,o.source_filename)=(c.folder,c.filename) AND o.destination_folder IS NULL)`),
         ]);
         byPath.clear();
         const active = new Set(incoming.map(book => book.id));
@@ -143,12 +147,20 @@ export function createInboxCopies(
               continue;
             }
             if (!fileOperations) throw new Error('File operations are required for shared copies.');
-            await fileOperations.enqueue({ folder: row.folder, filename: row.filename }, null, async ref => {
-              await readyForFileChange?.(ref);
-              const current = await pool.query(`SELECT 1 FROM book_sharing_copies
-                WHERE grant_id=$1 AND (folder,filename)=($2,$3)`, [row.grant_id, ref.folder, ref.filename]);
-              if (!current.rowCount) throw new BookSharingError(409, 'SOURCE_CHANGED');
-            });
+            // The row can be purged or moved after it was listed. The path may then hold
+            // another file, so skip it without failing the request that ran this check.
+            const gone = new Error('The shared copy moved or is already removed.');
+            try {
+              await fileOperations.enqueue({ folder: row.folder, filename: row.filename }, null, async ref => {
+                await readyForFileChange?.(ref);
+                const current = await pool.query(`SELECT 1 FROM book_sharing_copies
+                  WHERE grant_id=$1 AND (folder,filename)=($2,$3)`, [row.grant_id, ref.folder, ref.filename]);
+                if (!current.rowCount) throw gone;
+              });
+            } catch (error) {
+              if (error !== gone) throw error;
+              continue;
+            }
             notify();
           }
         }
