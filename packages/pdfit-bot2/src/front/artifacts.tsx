@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material';
 import { BOT2_PATH, isRecord, type Bot2Artifact } from '../common/protocol/bot2/index.js';
+import { botText } from './messages.js';
 
 type Question = { question: string; choices: string[]; correctIndex: number; explanation: string };
 
@@ -9,6 +10,7 @@ function Quiz({ data }: { data: Record<string, unknown> }) {
     isRecord(value) && typeof value.question === 'string' && Array.isArray(value.choices) && value.choices.every(choice => typeof choice === 'string') &&
     typeof value.correctIndex === 'number' && value.correctIndex >= 0 && value.correctIndex < value.choices.length && typeof value.explanation === 'string') : [];
   const [selected, setSelected] = useState<Record<number, number>>({});
+  const t = botText();
   return <Stack spacing={2}>{questions.map((question, index) => <Box key={index}>
     <Typography fontWeight={600} sx={{ mb: 1 }}>{index + 1}. {question.question}</Typography>
     <Stack spacing={0.75}>{question.choices.map((choice, choiceIndex) => <Button key={choiceIndex} size="small"
@@ -16,9 +18,9 @@ function Quiz({ data }: { data: Record<string, unknown> }) {
       disabled={selected[index] !== undefined} sx={{ justifyContent: 'flex-start', textAlign: 'left', textTransform: 'none' }}
       onClick={() => setSelected(previous => ({ ...previous, [index]: choiceIndex }))}>{choice}</Button>)}</Stack>
     {selected[index] !== undefined && <Alert sx={{ mt: 1 }} severity={selected[index] === question.correctIndex ? 'success' : 'info'}>
-      {selected[index] === question.correctIndex ? 'Correct · ' : `Correct answer · ${question.choices[question.correctIndex]} · `}{question.explanation}
+      {selected[index] === question.correctIndex ? t.correct : t.correctAnswer(question.choices[question.correctIndex])} · {question.explanation}
     </Alert>}
-  </Box>)}{questions.length > 0 && Object.keys(selected).length === questions.length && <Button onClick={() => setSelected({})}>Try again</Button>}</Stack>;
+  </Box>)}{questions.length > 0 && Object.keys(selected).length === questions.length && <Button onClick={() => setSelected({})}>{t.retryQuiz}</Button>}</Stack>;
 }
 
 type Node = { id: string; label: string };
@@ -44,7 +46,7 @@ function Diagram({ data, title }: { data: Record<string, unknown>; title: string
       <foreignObject x={position.x + 8} y={position.y + 4} width={nodeWidth - 16} height={nodeHeight - 8}>
         <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', overflow: 'hidden', textAlign: 'center', color: 'currentColor', fontSize: 14 }}>{node.label}</div>
       </foreignObject></g>; })}
-  </Box><details><summary>Diagram relationships</summary><ul>{edges.map((edge, index) => <li key={index}>{nodes.find(node => node.id === edge.from)?.label} → {nodes.find(node => node.id === edge.to)?.label}{edge.label && ` (${edge.label})`}</li>)}</ul></details></Box>;
+  </Box><details><summary>{botText().relationships}</summary><ul>{edges.map((edge, index) => <li key={index}>{nodes.find(node => node.id === edge.from)?.label} → {nodes.find(node => node.id === edge.to)?.label}{edge.label && ` (${edge.label})`}</li>)}</ul></details></Box>;
 }
 
 export function Artifact({ artifact }: { artifact: Bot2Artifact }) {
@@ -56,6 +58,6 @@ export function Artifact({ artifact }: { artifact: Bot2Artifact }) {
     {artifact.kind === 'diagram' && <Diagram title={artifact.title} data={data} />}
     {artifact.kind === 'image' && <Box component="img" src={assetUrl} alt={artifact.title} sx={{ width: '100%', display: 'block', objectFit: 'contain' }} />}
     {artifact.kind === 'audio' && <Box component="audio" src={assetUrl} aria-label={artifact.title} controls preload="metadata" sx={{ width: '100%' }} />}
-    {(artifact.kind === 'image' || artifact.kind === 'audio') && <Button href={assetUrl} download size="small">Download</Button>}
+    {(artifact.kind === 'image' || artifact.kind === 'audio') && <Button href={assetUrl} download size="small">{botText().download}</Button>}
   </Paper>;
 }

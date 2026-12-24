@@ -1,6 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
 import type { BookSearchScope, ContentSearchResult, ContentSearchScope, SearchBook } from '../../common/protocol/search/index.js';
-import { CONTROL_MARKERS } from '../book-bot/answerText.js';
 
 // Keep the same text-search expression in the GIN definitions and the query.
 // See docs/content-search.md#indexes for the tokenizer and migration contract.
@@ -140,7 +139,7 @@ export function searchLibraryContent(db: Pool, scope: ContentSearchScope, query:
 
 // See docs/content-search.md#search-in-the-viewer for book identity and result units.
 export function searchBookContent(db: Pool, book: SearchBook, scope: BookSearchScope, query: string, limit = 100): Promise<ContentSearchResult> {
-  return scope === 'bot-session' ? searchBotSessions(db, book, query, limit) : searchText(db, scope, query, limit, book);
+  return searchText(db, scope, query, limit, book);
 }
 
 async function searchText(db: Pool, scope: keyof typeof sources, query: string, limit = 100, book?: SearchBook): Promise<ContentSearchResult> {
@@ -168,39 +167,6 @@ async function searchText(db: Pool, scope: keyof typeof sources, query: string, 
     FROM matches ORDER BY rank DESC, folder, filename, page NULLS LAST, id
   `, book ? [query, limit + 1, book.folder, book.filename] : [query, limit + 1]);
   return { hits: result.rows.slice(0, limit), hasMore: result.rows.length > limit };
-}
-
-async function searchBotSessions(db: Pool, book: SearchBook, query: string, limit: number): Promise<ContentSearchResult> {
-  const { rows } = await db.query(`
-    WITH matches AS MATERIALIZED (
-      SELECT s.id::text AS id, s.folder, s.filename, s.title, s.created_at, best.body, best.rank, q
-      FROM book_bot_sessions s CROSS JOIN ${searchQuery} AS q
-      CROSS JOIN LATERAL (
-        SELECT body, ts_rank(terms, q, 32) AS rank
-        FROM (
-          SELECT s.title AS body, 0 AS position, 0 AS field
-          UNION ALL
-          SELECT part.body, turn.position, part.field
-          FROM jsonb_array_elements(s.turns) WITH ORDINALITY AS turn(item, position)
-          CROSS JOIN LATERAL (VALUES
-            (1, item->>'question'),
-            (2, CASE WHEN NOT EXISTS (
-              SELECT 1 FROM unnest($5::text[]) AS marker WHERE strpos(lower(item->>'answer'), marker) > 0
-            ) THEN item->>'answer' END)
-          ) AS part(field, body)
-        ) AS texts CROSS JOIN ${vector('body')} AS terms
-        WHERE terms @@ q
-        ORDER BY rank DESC, position, field
-        LIMIT 1
-      ) AS best
-      WHERE (s.folder, s.filename) = ($3, $4)
-      ORDER BY best.rank DESC, s.created_at DESC, s.id::text DESC
-      LIMIT $2
-    )
-    SELECT id, folder, filename, NULL::int AS page, title, ${snippet} AS snippet
-    FROM matches ORDER BY rank DESC, created_at DESC, id DESC
-  `, [query, limit + 1, book.folder, book.filename, CONTROL_MARKERS]);
-  return { hits: rows.slice(0, limit), hasMore: rows.length > limit };
 }
 
 function parsePageSourceStamp(stamp: string) {

@@ -2,27 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { bookCommentsModel } from '../dist/front/components/book-comments/model.js';
 import { groupBookIndexEntries, prepareBookIndexEntries } from '../dist/front/model/book-index/groups.js';
-import { BookBotSessionModel } from '../dist/front/components/book-bot/sessionModel.js';
 import { pageOcrModel } from '../dist/front/model/pageOcr.js';
 import { pageSpeechScriptModel } from '../dist/front/model/pageSpeechScript.js';
 import { TranslationPageModel } from '../dist/front/model/page-translation/page.js';
-
-test('bot drafts skip the log and streaming keeps saved turns and controls stable', () => {
-  const turns = [{ id: 'first', question: 'Example', answer: 'Saved text' }];
-  const model = new BookBotSessionModel({}, 'test', { id: 'session', turns });
-  const log = model.getLogVersion();
-  const controls = model.getControlsVersion();
-  model.edit('Next question');
-  assert.equal(model.getDraft(), 'Next question');
-  assert.equal(model.getLogVersion(), log);
-  assert.equal(model.getControlsVersion(), controls);
-  model.updatePart({ kind: 'text', index: 0, text: 'First' });
-  model.updatePart({ kind: 'text', index: 0, text: ' part' });
-  assert.equal(model.pendingParts[0].text, 'First part');
-  assert.equal(model.session.turns, turns);
-  assert.equal(model.getLogVersion(), log + 2);
-  assert.equal(model.getControlsVersion(), controls);
-});
 
 test('OCR edits notify the input without republishing the panel', () => {
   const model = new pageOcrModel.constructor();

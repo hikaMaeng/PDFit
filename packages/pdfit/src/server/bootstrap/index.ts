@@ -28,7 +28,7 @@ export interface PdfitServerOptions {
   suggestBookTags?: import('../services/tagSuggestion.js').BookTagSuggestionProvider;
   /** Local runtime only: periodic background jobs such as thumbnail generation. */
   backgroundTasks?: PdfitBackgroundTaskOptions;
-  bookBot?: import('../book-bot/router.js').BookBotOptions;
+  robo?: import('./createCommonRouters.js').PdfitRoboOptions;
   pageTranslation?: import('../page-translation/router.js').PageTranslationOptions;
   pageSpeech?: import('../page-speech/router.js').PageSpeechOptions;
   studyComic?: import('../study-comic/router.js').StudyComicOptions;
@@ -96,7 +96,7 @@ export function createPdfitServer(options: PdfitServerOptions): Express {
       pdfCacheRoot: options.pdfCacheRoot,
       suggestBookTags: options.suggestBookTags,
       backgroundTasks: options.backgroundTasks,
-      bookBot: options.bookBot,
+      robo: options.robo,
       pageTranslation: options.pageTranslation,
       pageSpeech: options.pageSpeech,
       studyComic: options.studyComic,

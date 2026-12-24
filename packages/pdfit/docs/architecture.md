@@ -34,7 +34,7 @@ Server:
 
 * `server/api/*`: folders, tags, progress, viewer-state, events router factories
 * `server/bootstrap/*`: common router assembly and `createPdfitServer(options)`
-* The [viewer Bot](book-bot.md) uses shared chat protocol, presentation, context preparation, and PostgreSQL storage. Free binds the viewer and the AI Settings resolver.
+* [Neuron Robo](book-bot.md) uses a shared protocol, view and PostgreSQL storage. Free binds the viewer and the AI Settings resolver. Chat lives in the [Bot2 package](../../pdfit-bot2/README.md).
 * `server/postgres`: shared PostgreSQL metadata store
 * `server/routes/metadataStoreResolver.ts`: request-scoped account adapter for the same metadata routers
 

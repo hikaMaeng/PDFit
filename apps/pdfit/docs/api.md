@@ -42,7 +42,7 @@
 * `GET /api/settings/gestures` returns the current account’s `{ rules }`. A null value means no saved rules. `PUT` saves the full list, including an empty list. With `If-None-Match: *` the server returns 412 if another device has already saved rules.
 * `POST /api/settings/translations` translates texts explicitly submitted to the endpoint. It uses the default LLM and the deadline of its AI server.
 
-AI server records accept `botContextTokens` on create and update. An integer from 16,384 to 2,097,152 sets the Bot window for that record. `null` returns to automatic chunking. See [Bot context preparation](../../../packages/pdfit/docs/book-bot.md#answer-context).
+AI server records accept `botContextTokens` on create and update. An integer from 16,384 to 2,097,152 sets the model context window for that record. `null` leaves it unset.
 
 ## Reader timing
 

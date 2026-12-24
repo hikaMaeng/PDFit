@@ -14,7 +14,7 @@ import { BookmarkModel } from '../model/bookmarkModel';
 import { DEFAULT_COLOR_ADJUSTMENTS, type PdfGpuCaptureResult } from '@pdfgpu/core';
 import type { UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
 import { getViewerNavigationModel } from '../model/viewerNavigationModel.js';
-import { notifyBookmarkChange, publishBookmarkChange, subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
+import { publishBookmarkChange, subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
 import { createBookmarkOptimistically, deleteBookmarkOptimistically, updateBookmarkOptimistically } from '../model/optimisticBookmarks.js';
 import { isPendingUploadDriveFileId, isViewerCommand, openViewer, registerViewerWindow, VIEWER_REOPENED, viewerDocumentKey } from '../viewer/openViewer.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
@@ -29,7 +29,6 @@ import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageTranslationModel } from '../model/page-translation/index.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, parseTranslationChange } from '../../common/protocol/page-translation/index.js';
 import { handlePageOcrChange, pageOcrModel, refreshPageOcr } from '../model/pageOcr.js';
-import { refreshExistingOcrScan } from '../model/ocrScanModel.js';
 import { parseClipOcrChange, parsePageOcrChange } from '../../common/protocol/ocr/change.js';
 import { addSampleToLibrary, getSampleLibraryStatus } from '../api/samples.js';
 import BookMetadataDialog from '../components/BookMetadataDialog.js';
@@ -44,12 +43,8 @@ import { outlinesApi } from '../api/outlines.js';
 import type { PdfOutlineStorage } from '../viewer/storedOutline.js';
 import { FloatingBookComments } from '../components/book-comments/BookCommentsDialog.js';
 import { viewerBookCommentsModel } from '../components/book-comments/model.js';
-import { bookCommentCountModel } from '../components/book-comments/countModel.js';
-import { BookBotButton, BookBotPanel } from '../components/book-bot/BookBot.js';
 import { NeuronRobo } from '../components/book-bot/robo/NeuronRobo.js';
 import { notifyBookContentChange, subscribeBookContentChanges } from '../model/bookContentEvents.js';
-import { parseCommentBook } from '../../common/protocol/book-comments/index.js';
-import { getBookBotModel } from '../components/book-bot/model.js';
 import { ViewerBookSearchContext } from '../components/book-search/context.js';
 import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
 import { PageEditModel, type OnPageEditSaved } from '../components/page-edit/model.js';
@@ -117,8 +112,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const pendingUpload = isPendingUploadDriveFileId(driveFileId);
   const commentsButtonId = useId();
   const commentsPanelId = useId();
-  const botButtonId = useId();
-  const botPanelId = useId();
   const commentsPanel = useMemo(() => new ViewerPanel(), [folderName, fileName, driveFileId, sample, pendingUpload]);
   useEffect(() => () => viewerBookCommentsModel.close(), [commentsPanel]);
   const initialPageFromUrl = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : null;
@@ -224,27 +217,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     events.addEventListener('clip-ocr.changed', (message: MessageEvent<string>) => {
       const change = parseClipOcrChange(message.data);
       if (change?.folder === folderName && change.filename === fileName) notifyBookContentChange(change, 'clip-ocr');
-    });
-    events.addEventListener('bot-session.changed', (message: MessageEvent<string>) => {
-      try {
-        const book = parseCommentBook(JSON.parse(message.data));
-        if (book?.folder === folderName && book.filename === fileName) notifyBookContentChange(book, 'bot-session');
-      } catch { /* Ignore invalid event data. */ }
-    });
-    events.addEventListener('bot-content.changed', (message: MessageEvent<string>) => {
-      try {
-        const change = JSON.parse(message.data);
-        const target = parseCommentBook(change);
-        if (!target || target.folder !== folderName || target.filename !== fileName) return;
-        if (change.kind === 'clip') notifyBookmarkChange({ ...target, kind: 'created' });
-        if (change.kind === 'comment') {
-          notifyBookContentChange(target, 'comments');
-          bookCommentCountModel.invalidate(target);
-        }
-        if (change.kind === 'annotation') notifyBookContentChange(target, 'annotation');
-        if (change.kind === 'index') notifyBookContentChange(target, 'index');
-        if (change.kind === 'scan') refreshExistingOcrScan(target);
-      } catch { /* Ignore invalid event data. */ }
     });
     events.addEventListener('message', (message: MessageEvent<string>) => {
       if (message.data === 'tags-changed') window.dispatchEvent(new Event('tags-changed'));
@@ -502,30 +474,8 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     if (localOcr) pageOcrModel.followViewerPage({ folder: folderName, filename: fileName }, page);
     if (localOcr && pageTranslationEnabled) pageTranslationModel.followViewerPage({ folder: folderName, filename: fileName }, page);
   }, [fileName, folderName, localOcr, pageTranslationEnabled]);
-  const bot = useMemo(() => bookBotEnabled && localOcr && stateLoaded ? {
-    model: getBookBotModel(commentsBook), buttonId: botButtonId, panelId: botPanelId,
-  } : null, [bookBotEnabled, botButtonId, botPanelId, commentsBook, localOcr, stateLoaded]);
-  const bookSearch = useMemo(() => contentSearch && scanBook ? {
-    book: scanBook,
-    openBotSession: bot ? (id: string) => bot.model.openSession(pdfUrl, id) : undefined,
-  } : null, [bot, contentSearch, pdfUrl, scanBook]);
-  const botViewer = useMemo(() => bot && ({
-    model: bot.model, folder: folderName, filename: fileName,
-    openPanel(panel: string, page: number, pageCount: number) {
-      if (panel === 'ocr') { pageOcrModel.open(folderName, fileName, page, pageCount, revision); return true; }
-      if (panel === 'translation' && pageTranslationEnabled) {
-        pageTranslationModel.open(commentsBook, page, pageCount, revision);
-        return true;
-      }
-      if (panel === 'comments') {
-        viewerBookCommentsModel.open(commentsBook, page, undefined, revision);
-        commentsPanel.open();
-        return true;
-      }
-      if (panel === 'export') { exportPanel.open(); return true; }
-      return false;
-    },
-  }), [bot, folderName, fileName, revision, pageTranslationEnabled, commentsBook, commentsPanel, exportPanel]);
+  const robo = !!(bookBotEnabled && localOcr && stateLoaded);
+  const bookSearch = useMemo(() => contentSearch && scanBook ? { book: scanBook } : null, [contentSearch, scanBook]);
   const assistantPort = useRef<AssistantHost | null>(null);
   const assistantViewer = useMemo(() => AssistantExtension && !pendingUpload ? {
     book: commentsBook,
@@ -607,11 +557,10 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     : undefined, [fileName, folderName, localOcr, revision, studyComicEnabled]);
   const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number, currentPage: number) => <>
     {commentsLayer}
-    {bot && pageCount > 0 && currentPage > 0 && <NeuronRobo bot={bot.model} page={currentPage} />}
-    {bot && <BookBotPanel {...bot} documentUrl={pdfUrl} pageCount={pageCount} currentPage={currentPage} onPage={onPage} />}
+    {robo && pageCount > 0 && currentPage > 0 && <NeuronRobo book={commentsBook} page={currentPage} />}
     {localOcr && <PageOcrDialog folder={folderName} filename={fileName} viewerPage={currentPage} onPage={onPage} />}
     {localOcr && pageTranslationEnabled && <PageTranslationDialog folder={folderName} filename={fileName} pageCount={pageCount} revision={revision} onPage={onPage} />}
-  </>, [bot, commentsLayer, fileName, folderName, localOcr, pageTranslationEnabled, pdfUrl, revision]);
+  </>, [robo, commentsBook, commentsLayer, fileName, folderName, localOcr, pageTranslationEnabled, revision]);
   const ocrButtons = useCallback<PageCommands>((page, pageCount) => <>
     {pageTranslationEnabled && <PageTranslationButton disabled={pageCount === 0}
       onOpen={() => pageTranslationModel.open({ folder: folderName, filename: fileName }, page(), pageCount, revision)} />}
@@ -628,10 +577,9 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
           },
         } : undefined} />
     }</ViewerPanelSlot>
-    {bot && <BookBotButton {...bot} documentUrl={pdfUrl} />}
     {AssistantExtension && !pendingUpload && <Box ref={setAssistantLauncher} sx={{ display: 'contents' }} data-testid="viewer-assistant-launcher" />}
-  </>, [bot, closeComments, commentsBook, commentsPanel, commentsButtonId, commentsPanelId, exportPanel,
-    pdfUrl, pendingUpload, revision, sample, stateLoaded, AssistantExtension]);
+  </>, [closeComments, commentsBook, commentsPanel, commentsButtonId, commentsPanelId, exportPanel,
+    pendingUpload, revision, sample, stateLoaded, AssistantExtension]);
   const documentActions = usePageCommands(documentButtons);
   const pageOcrAction = usePageCommands(ocrButtons);
 
@@ -724,7 +672,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             onPreviewConflict={onPreviewConflict}
             documentId={documentUrl}
             pageEdit={pageEdit}
-            botViewer={botViewer ?? undefined}
             assistantViewer={assistantViewer}
             initialPage={initialPage ?? savedState?.page ?? null}
             initialScale={initialViewerScale}

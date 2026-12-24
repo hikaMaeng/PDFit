@@ -208,7 +208,7 @@ test('sparse page uses another passage, history and notes, then saves one senten
   let saved, evidence, reviewed;
   const result = await generateRoboIdea({
     resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
-    library: { ocr: { pdfPageCount: async () => 10, readReferencePage: async (_f,_n,i) => i === 1 ? '목차\n' + 'Chapter '.repeat(30) : '본문'.repeat(90) } },
+    ocr: { pdfPageCount: async () => 10, readReferencePage: async (_f,_n,i) => i === 1 ? '목차\n' + 'Chapter '.repeat(30) : '본문'.repeat(90) },
     store: {
       source: async () => ({ title: 'Test', outline: [{ title: 'Trees', page: 1 }] }),
       clips: async () => [{ page: 3, comment: 'leaf' }], comments: async () => [{ body: 'question' }],
@@ -345,7 +345,7 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
   let calls = 0;
   const options = {
     resolveModel: async () => ({ model: 'qwen4-35b', baseUrl: 'http://example.test/v1' }),
-    library: { ocr: { pdfPageCount: async () => 1, readReferencePage: async () => '가지의 겨울눈' } },
+    ocr: { pdfPageCount: async () => 1, readReferencePage: async () => '가지의 겨울눈' },
     store: {
       source: async () => ({ title: '숲' }), clips: async () => [], comments: async () => [],
       robo: { latest: async () => [], excerpts: async () => [], save: async (_, page, text) => saved.push(text) },
@@ -433,7 +433,7 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
   const feedback = ['다음 달에는 계절이 바뀔 수 있어.', sampleQuiz.explanation, '연간 매출에는 행사가 없던 달도 섞여.'];
   const run = () => generateRoboIdea({
     resolveModel: async () => ({ model: 'qwen/qwen4-35b-a3b', baseUrl: 'http://example.test/v1' }),
-    library: { ocr: { pdfPageCount: async () => 1, readReferencePage: async () => source } },
+    ocr: { pdfPageCount: async () => 1, readReferencePage: async () => source },
     store: {
       source: async () => ({ title: '매출' }), clips: async () => [], comments: async () => [],
       robo: { latest: async () => [message(1)], excerpts: async () => [], save: async (_, page, text, quiz) => saved.push({ page, text, quiz }) },
@@ -481,7 +481,7 @@ test('a rejected reference-page draft switches excerpts and a new request sample
   const seen = [];
   const run = () => generateRoboIdea({
     resolveModel: async () => ({ model: 'qwen4-35b', baseUrl: 'http://example.test/v1' }),
-    library: { ocr: { pdfPageCount: async () => 10, readReferencePage: async () => 'References' } },
+    ocr: { pdfPageCount: async () => 10, readReferencePage: async () => 'References' },
     store: {
       source: async () => ({ title: 'book' }), clips: async () => [], comments: async () => [],
       robo: { latest: async () => [], excerpts: async () => samples, save: async () => assert.fail('unreviewed') },
@@ -520,7 +520,7 @@ test('only the last disconnect cancels shared AI work, including queued requests
   let post;
   registerRobo({ get() {}, post(_path, handler) { post = handler; } }, {
     resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1', requestQueue: queue }),
-    library: { ocr: { pdfPageCount: async () => 2, readReferencePage: async () => '가지의 겨울눈' } },
+    ocr: { pdfPageCount: async () => 2, readReferencePage: async () => '가지의 겨울눈' },
     store: {
       source: async () => ({ title: '숲' }), clips: async () => [], comments: async () => [],
       robo: { latest: async () => [], excerpts: async () => [], save: async () => assert.fail('cancelled') },

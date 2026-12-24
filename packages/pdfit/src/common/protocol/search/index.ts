@@ -4,7 +4,7 @@ export const BOOK_CONTENT_SEARCH_SEGMENT = '/book-content';
 export const CONTENT_SEARCH_SCOPES = ['outline', 'page-ocr', 'clip-ocr', 'clip-memo'] as const;
 export type ContentSearchScope = typeof CONTENT_SEARCH_SCOPES[number];
 
-export const BOOK_SEARCH_SCOPES = [...CONTENT_SEARCH_SCOPES, 'book-comment', 'bot-session'] as const;
+export const BOOK_SEARCH_SCOPES = [...CONTENT_SEARCH_SCOPES, 'book-comment'] as const;
 export type BookSearchScope = typeof BOOK_SEARCH_SCOPES[number];
 export type SearchBook = { folder: string; filename: string };
 export const SEARCH_QUERY_MAX_LENGTH = 200;

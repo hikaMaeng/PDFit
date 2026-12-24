@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { Bot2Session, Bot2Start } from '../common/protocol/bot2/index.js';
+import type { Bot2Context, Bot2Session, Bot2Start } from '../common/protocol/bot2/index.js';
 import type { Bot2Media, Run, RunState, RunView } from './types.js';
 
 export const RUN_TTL_MS = 60 * 60 * 1000;
@@ -45,6 +45,7 @@ export class Bot2Store {
       CREATE TABLE IF NOT EXISTS pdfit_bot2_sessions (
         id UUID PRIMARY KEY, title TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
       );
+      ALTER TABLE pdfit_bot2_sessions ADD COLUMN IF NOT EXISTS book JSONB;
       CREATE TABLE IF NOT EXISTS pdfit_bot2_turns (
         id UUID PRIMARY KEY, session_id UUID NOT NULL REFERENCES pdfit_bot2_sessions(id) ON DELETE CASCADE,
         phase TEXT NOT NULL CHECK (phase IN ('processing', 'waiting', 'finished')),
@@ -97,6 +98,15 @@ export class Bot2Store {
     return rows.map(row => ({ id: row.id, title: row.title, updatedAt: row.updated_at.toISOString(), turns: [] }));
   }
 
+  /** The conversation to resume when the reader opens this book: the last one started on it. */
+  async latestFor(book: NonNullable<Bot2Context['book']>): Promise<string | null> {
+    await this.ready;
+    const { rows } = await this.pool.query<{ id: string }>(`SELECT id FROM pdfit_bot2_sessions
+      WHERE book->>'folder'=$1 AND book->>'filename'=$2 AND COALESCE(book->>'driveFileId','')=$3
+      ORDER BY updated_at DESC,id LIMIT 1`, [book.folder, book.filename, book.driveFileId ?? '']);
+    return rows[0]?.id ?? null;
+  }
+
   async session(id: string): Promise<Bot2Session | null> {
     await this.ready;
     const { rows: sessions } = await this.pool.query<{ id: string; title: string; updated_at: Date }>(
@@ -133,7 +143,8 @@ export class Bot2Store {
     return this.transaction(async client => {
       const sessionId = input.sessionId ?? randomUUID();
       if (!input.sessionId) {
-        await client.query(`INSERT INTO pdfit_bot2_sessions(id,title) VALUES($1,$2)`, [sessionId, state.turn.question.slice(0,100)]);
+        await client.query(`INSERT INTO pdfit_bot2_sessions(id,title,book) VALUES($1,$2,$3)`,
+          [sessionId, state.turn.question.slice(0,100), state.context.book ? JSON.stringify(state.context.book) : null]);
       }
       const locked = await client.query(`SELECT id FROM pdfit_bot2_sessions WHERE id=$1 FOR UPDATE`, [sessionId]);
       if (!locked.rowCount) throw new Bot2Conflict('Session not found.', 404);

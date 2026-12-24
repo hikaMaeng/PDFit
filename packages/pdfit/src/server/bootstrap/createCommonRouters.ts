@@ -29,7 +29,6 @@ import express from 'express';
 import path from 'node:path';
 import type { MetadataStoreResolver } from '../routes/metadataStoreResolver.js';
 import type { BookTagSuggestionProvider } from '../services/tagSuggestion.js';
-import { createYes24PublicBookLookup } from '../services/tagSuggestion.js';
 import type { AutomaticTagUsage } from '../routes/tags.js';
 import { createTasksRouter } from '../api/tasks/index.js';
 import { createPdfitTaskScheduler, type PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
@@ -51,16 +50,13 @@ import type { VisionOcrServer } from '../ocr/visionOcr.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import type { BookmarkOcrQueue } from '../api/bookmarks/index.js';
 import { BOOK_BOT_PATH } from '../../common/protocol/book-bot/index.js';
-import { createBookBotRouter, type BookBotOptions } from '../book-bot/router.js';
-import { searchDuckDuckGo } from '../book-bot/webSearch.js';
+import { createRoboRouter } from '../book-bot/robo/router.js';
+import type { RoboOptions } from '../book-bot/robo/idea.js';
 import { SEMANTIC_SEARCH_PATH } from '../../common/protocol/embedding-search/index.js';
 import type { EmbeddingService } from '../embedding/service.js';
 import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { pageRevisionMetadata } from '../pdf-page-edit/metadata.js';
 import type { PdfPreviewRenderer } from '../pdf-preview/service.js';
-import { localPdfStat } from '../pdf-page-edit/localFile.js';
-import { createBookBotEdits } from '../book-bot/edits.js';
-import { createBookBotOperations } from '../book-bot/operations.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, PAGE_TRANSLATION_PATH } from '../../common/protocol/page-translation/index.js';
 import { createPageTranslationRouter, type PageTranslationOptions } from '../page-translation/router.js';
 import { createPageTranslationService } from '../page-translation/service.js';
@@ -72,6 +68,9 @@ import { createStudyComicRouter, type StudyComicOptions } from '../study-comic/r
 import { createStudyBatchRouter } from '../study-comic/batchRouter.js';
 import { createStudyEducationRouter } from '../study-comic/educationRouter.js';
 import { createComicSource } from '../study-comic/source.js';
+
+/** The reading companion. It gets OCR and page-edit coordination from the router assembly. */
+export type PdfitRoboOptions = Omit<RoboOptions, 'ocr' | 'pageEdits'>;
 
 export interface PdfitServerRouterMount {
   path: string;
@@ -157,7 +156,7 @@ export function createPdfitCommonRouterAssembly(options: {
   suggestBookTags?: BookTagSuggestionProvider;
   autoTagConcurrency?: () => number;
   backgroundTasks?: PdfitBackgroundTaskOptions;
-  bookBot?: BookBotOptions;
+  robo?: PdfitRoboOptions;
   pageTranslation?: PageTranslationOptions;
   pageSpeech?: PageSpeechOptions;
   studyComic?: StudyComicOptions;
@@ -352,27 +351,6 @@ export function createPdfitCommonRouterAssembly(options: {
   };
   const translation = ocr && translationStore && translationOptions
     ? createPageTranslationService(translationStore, ocr, translationOptions) : undefined;
-  const botContentChanged = (book: import('../../common/protocol/book-bot/index.js').BookBotBook, kind: string) => {
-    watcher.bus.emit('bot-content.changed', { ...book, kind });
-    if (kind === 'tags') watcher.bus.emit('change', 'tags-changed');
-    if (kind === 'favorite') watcher.bus.emit('change', 'favorites-changed');
-  };
-  const operations = ocr && options.bookBot ? createBookBotOperations(options.metadataStore, ocr, translation, async (clip) => {
-    const prefix = '/api/bookmark-assets/';
-    if (!clip.imageUrl.startsWith(prefix)) throw new Error('Invalid clip asset');
-    const relative = decodeURIComponent(clip.imageUrl.slice(prefix.length));
-    const locate = (root: string) => {
-      const asset = path.resolve(root, relative);
-      if (!asset.startsWith(root + path.sep)) throw new Error('Invalid clip asset');
-      return asset;
-    };
-    try { return await fs.promises.readFile(locate(bookmarkAssetRoot)); }
-    catch (error) {
-      if (options.legacyBookmarkAssets === false || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      return fs.promises.readFile(locate(legacyBookmarkAssetRoot));
-    }
-  }, botContentChanged, !!covers) : undefined;
-
   return {
     filesystem,
     watcher,
@@ -431,33 +409,7 @@ export function createPdfitCommonRouterAssembly(options: {
       ...(ocr && options.pageSpeech ? [{ path: PAGE_SPEECH_PATH, router: createPageSpeechRouter(ocr, { ...options.pageSpeech, audioCache: speechAudio }, pageEdits) }] : []),
       ...(translation && translationStore && translationOptions && ocr ? [{ path: PAGE_TRANSLATION_PATH,
         router: createPageTranslationRouter(translationStore, ocr, translationOptions, pageEdits, translation) }] : []),
-      ...(options.bookBot ? [{ path: BOOK_BOT_PATH, router: createBookBotRouter({
-        searchWeb: searchDuckDuckGo,
-        ...options.bookBot,
-        onSessionChanged: (book) => watcher.bus.emit('bot-session.changed', book),
-        pageEdits,
-        library: {
-          ocr,
-          getClip: options.metadataStore.getBookmark?.bind(options.metadataStore),
-          index: options.metadataStore.bookIndex,
-          translation,
-          operations,
-          edits: createBookBotEdits(options.metadataStore, ocr, translation, botContentChanged, operations),
-          lookupYes24: createYes24PublicBookLookup(),
-          getPdfFile: async ({ folder, filename }) => {
-            const file = filesystem.getFilePath(folder, filename);
-            if (catalog) {
-              const book = await catalog.book({ folder, filename });
-              if (!book) throw Object.assign(new Error('File not found.'), { status: 404 });
-              return { path: file, sizeBytes: book.sizeBytes };
-            }
-            const stat = await localPdfStat(filesystem.volume, file, filesystem.checkLocalPath);
-            return { path: file, sizeBytes: Number(stat.size) };
-          },
-        },
-        getCachedPageText: async ({ folder, filename }, page) =>
-          (await ocr?.getCachedPage(folder, filename, page - 1).catch(() => null))?.text ?? null,
-      }) }] : []),
+      ...(options.robo ? [{ path: BOOK_BOT_PATH, router: createRoboRouter({ ...options.robo, ocr, pageEdits }) }] : []),
       ...(tasks ? [{ path: '/api/tasks', router: createTasksRouter(tasks, async () => ({
         thumbnail: { lastPlan: thumbnailService?.lastPlan() ?? null },
         ...(ocr?.registrations && { registrationScan: ocr.registrations.current() ?? null }),

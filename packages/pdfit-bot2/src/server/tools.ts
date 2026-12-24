@@ -17,7 +17,7 @@ const readTools = [
 ];
 
 const artifactTools = [
-  tool('create_quiz', 'Create an interactive multiple-choice quiz with answer explanations.', object({ title: text,
+  tool('create_quiz', 'Show an interactive multiple-choice quiz in this chat only; it is not saved to the book. To put a quiz in book comments use comments.create with quiz.', object({ title: text,
     questions: { type: 'array', minItems: 1, maxItems: 30, items: object({ question: text,
       choices: { type: 'array', minItems: 2, maxItems: 8, items: text }, correctIndex: integer, explanation: text }) } })),
   tool('create_diagram', 'Create an editable node-and-edge concept diagram. Every edge must refer to an existing node ID.', object({ title: text,
@@ -30,7 +30,7 @@ const artifactTools = [
 const commonDirect = ['library.search', 'library.list_folders', 'library.list_books', 'library.open_book', 'library.book_content',
   'library.find_content', 'ocr.read', 'ocr.status', 'ocr.coverage', 'comments.list'];
 const viewerDirect = ['viewer.state', 'viewer.outline', 'outline.align', 'viewer.navigate', 'viewer.open', 'viewer.configure',
-  'viewer.read_image', 'ocr.scan_page', 'ocr.scan_document', 'ocr.text_layer'];
+  'viewer.read_image', 'ocr.scan_page', 'ocr.scan_document', 'ocr.text_layer', 'comments.create'];
 const libraryDirect = ['library.navigate', 'library.recent', 'settings.model_defaults'];
 const directName = (id: string) => `pdfit_${id.replaceAll('.', '__')}`;
 const directId = (name: string) => name.startsWith('pdfit_') ? name.slice(6).replaceAll('__', '.') : undefined;

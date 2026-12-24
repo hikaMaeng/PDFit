@@ -1,4 +1,5 @@
 
+import { subscribeBookContentChanges } from '../model/bookContentEvents.js';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Box } from '@mui/material';
 import type { PdfGpuCaptureResult } from '@pdfgpu/core';
@@ -71,6 +72,8 @@ export default function FreeDriveReader() {
   }, [clipModel, clips]);
   const commentBook = useMemo(() => ({ folder: mountId, filename: name, driveFileId: fileId, freeDrive: true as const }), [mountId, name, fileId]);
   const assistantBook = useMemo(() => ({ folder: mountId, filename: name, driveFileId: fileId }), [mountId, name, fileId]);
+  // Clip changes made outside this reader (the bot) arrive on the content-change bus.
+  useEffect(() => subscribeBookContentChanges(commentBook, (kind) => { if (kind === 'clip-ocr') void reloadClips(); }), [commentBook, reloadClips]);
   const port = useRef<AssistantHost | null>(null);
   const commentsControls = useRef<AssistantPanelControls | null>(null);
   const registerComments = useCallback((controls: AssistantPanelControls) => {

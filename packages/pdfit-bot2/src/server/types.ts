@@ -27,7 +27,7 @@ export type Bot2Media = { bytes: Buffer; mimeType: string };
 
 export interface Bot2RouterOptions {
   pool: Pool;
-  complete: (messages: Bot2ModelMessage[], tools: Bot2ModelTool[], signal: AbortSignal, progress?: (activity: Bot2Activity['phase']) => void, routing?: Bot2ModelRouting) => Promise<Bot2Completion>;
+  complete: (messages: Bot2ModelMessage[], tools: Bot2ModelTool[], signal: AbortSignal, progress?: (activity: Bot2Activity['phase']) => void, routing?: Bot2ModelRouting, stream?: (delta: string) => void) => Promise<Bot2Completion>;
   generateImage?: (prompt: string, signal: AbortSignal) => Promise<Bot2Media>;
   synthesizeAudio?: (text: string, signal: AbortSignal) => Promise<Bot2Media>;
   searchBook?: (book: NonNullable<Bot2Context['book']>, query: string, signal: AbortSignal) => Promise<unknown>;

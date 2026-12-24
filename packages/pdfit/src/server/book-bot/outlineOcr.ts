@@ -1,7 +1,7 @@
 import { BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import type { BookBotBook } from '../../common/protocol/book-bot/index.js';
 import { outlineTextEntries, parseOutlineText, type OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
-import type { BookBotStore } from './types.js';
+import type { SavedPageReader } from './types.js';
 
 const compact = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const HEADING_NUMBER = /^(?:chapter\s+)?(\d{1,3}(?:\.\d{1,3})*)(?:[.:]\s*|\s+|$)(.*)$/i;
@@ -399,8 +399,8 @@ function legacyBodyOutline(pages: BodyPage[], title: string): BookOutlineEntry[]
   return body;
 }
 
-// See docs/book-bot.md#editing-from-chat.
-export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string, total: number, store: BookBotStore) {
+// See docs/book-bot.md#outline-from-saved-ocr.
+export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string, total: number, store: SavedPageReader) {
   const bodyPages: BodyPage[] = [];
   const backMatter: BackMatterHeading[] = [];
   const partStarts = new Map<number, string>();
@@ -486,7 +486,7 @@ export async function buildOutlineFromSavedOcr(book: BookBotBook, title: string,
   return { entries: chapterOutline(body, backMatter) ?? legacyBodyOutline(body, titleKey), scanned, source: 'body_headings' as const };
 }
 
-export async function numberOutlineTitlesFromOcr(book: BookBotBook, outline: BookOutlineEntry[], total: number, store: BookBotStore,
+export async function numberOutlineTitlesFromOcr(book: BookBotBook, outline: BookOutlineEntry[], total: number, store: SavedPageReader,
   { firstRow, endRow }: { firstRow: number; endRow: number }) {
   const keys = outline.map(({ title }) => HEADING_NUMBER.test(title.normalize('NFKC').trim()) ? '' : compact(title));
   const occurrences = new Map<string, number>();
@@ -537,7 +537,7 @@ export async function numberOutlineTitlesFromOcr(book: BookBotBook, outline: Boo
 }
 
 // Match whole lines (including wrapped headings), never substrings from a paragraph.
-export async function matchSavedOutline(book: BookBotBook, outline: BookOutlineEntry[], total: number, store: BookBotStore) {
+export async function matchSavedOutline(book: BookBotBook, outline: BookOutlineEntry[], total: number, store: SavedPageReader) {
   const keys = outline.map(({ title }) => compact(title));
   const titles = new Set(keys.filter(Boolean));
   const longestTitle = Math.max(0, ...keys.map(key => key.length));

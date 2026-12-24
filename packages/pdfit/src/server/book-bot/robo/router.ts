@@ -1,13 +1,26 @@
-import type { Router } from 'express';
+import { Router } from 'express';
 import { openEventStream } from '../../services/eventStream.js';
 import { parseBookBotBook } from '../../../common/protocol/book-bot/index.js';
 import { isRoboId, parseRoboInput, ROBO_BATCH, ROBO_MESSAGES, ROBO_REDRAFT, type RoboHistory, type RoboMessage } from '../../../common/protocol/book-bot/robo.js';
-import type { BookBotOptions } from '../router.js';
-import { generateRoboIdea } from './idea.js';
+import { generateRoboIdea, type RoboOptions } from './idea.js';
 
-export function registerRobo(router: Router, options: BookBotOptions) {
+export function createRoboRouter(options: RoboOptions): Router {
+  const router = Router();
+  router.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    const origin = req.get('origin');
+    if (origin) {
+      const valid = URL.canParse(origin) && new URL(origin).host === req.get('host');
+      if (!valid) { res.status(403).end(); return; }
+    }
+    next();
+  });
+  registerRobo(router, options);
+  return router;
+}
+
+export function registerRobo(router: Router, options: RoboOptions) {
   const store = options.store.robo;
-  if (!store) return;
   router.get(ROBO_MESSAGES, async (req, res, next) => {
     const book = parseBookBotBook(req.query);
     const { before } = req.query;

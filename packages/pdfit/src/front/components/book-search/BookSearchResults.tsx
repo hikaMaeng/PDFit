@@ -5,7 +5,6 @@ import type { BookSearchScope, ContentSearchHit, SearchBook } from '../../../com
 import type { SemanticSearchResult } from '../../../common/protocol/embedding-search/index.js';
 import { searchApi } from '../../api/search.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { BOT } from '../book-bot/resource.js';
 import { BOOK_SEARCH, type SearchTab } from './resource.js';
 import { subscribeBookContentChanges } from '../../model/bookContentEvents.js';
 
@@ -94,9 +93,6 @@ export function BookSearchResults({ book, query, tab, pageCount, select, refresh
         <ListItemButton component="button" type="button" onClick={() => select(hit)}
           disabled={hit.scope === 'page-ocr' && (hit.page === null || hit.page < 1 || hit.page > pageCount)}
           sx={{ display: 'block', width: '100%', textAlign: 'start', overflowWrap: 'anywhere' }}>
-          {hit.scope === 'bot-session' && <Typography component="span" variant="body2" display="block" fontWeight={700} dir="auto">
-            {hit.title || t(BOT.UNTITLED)}
-          </Typography>}
           {hit.snippet !== hit.title && <Typography component="span" variant="body2" display="block" dir="auto">{hit.snippet}</Typography>}
           {(tab === 'semantic' || hit.page !== null) && <Typography component="span" variant="caption" color="text.secondary">
             {tab === 'semantic' && t(BOOK_SEARCH.tabs[hit.scope])}

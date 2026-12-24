@@ -7,7 +7,6 @@ import type { BookRecord } from '../../shared/index.js';
 import { titleChoseong } from '../../shared/choseong.js';
 import type { PageEditSource } from '../pdf-page-edit/journal.js';
 import { moveMarkdownPageLinks } from '../pdf-page-edit/markdownLinks.js';
-import type { BookBotStoredTurn } from '../book-bot/types.js';
 import { remapPageTranslations } from './pageTranslation.js';
 
 function moveIndexedPages(current: BookIndexPageMap, change: PdfPageEditChange, invalidateReplacement = false): BookIndexPageMap {
@@ -36,10 +35,13 @@ async function moveStoredLinks(client: PoolClient, book: BookRecord, change: Pdf
   }
 }
 
+/** Page references in the conversations saved by the removed chat bot. */
+type SavedBotTurn = { answer: string; pageMap?: BookIndexPageMap; addedPages?: Array<{ page: number }> };
+
 async function moveBotReferences(client: PoolClient, book: BookRecord, change: PdfPageEditChange, viewerHost?: string) {
   const key = [book.folder, book.filename];
   const path = `/viewer/${encodeURIComponent(book.folder)}/${encodeURIComponent(book.filename)}`;
-  const sessions = await client.query<{ id: string; folder: string; filename: string; turns: BookBotStoredTurn[] }>(`
+  const sessions = await client.query<{ id: string; folder: string; filename: string; turns: SavedBotTurn[] }>(`
     SELECT id, folder, filename, turns FROM book_bot_sessions
     WHERE (folder, filename) = ($1, $2) OR strpos(turns::text, $3) > 0 ORDER BY id FOR UPDATE`, [...key, path]);
   const reset = change.operation === 'replace' || change.operation === 'delete';

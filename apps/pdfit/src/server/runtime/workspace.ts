@@ -179,14 +179,12 @@ export async function createAccountWorkspace(
           connectionVersion: version(endpoint.server.connectionVersion), model: endpoint.model.name };
       },
     },
-    bookBot: { resolveMcpTools: mcp.botTools, store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest,
-      searchBook: (book, query, progress) => embedding.searchBook(book, query, progress),
-      searchLibraryOcr: (query, progress) => embedding.searchLibraryOcr(query, progress) },
+    robo: { store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest },
   });
   const unsupportedUsage = new Set<string>();
   const bot2 = createBot2Router({
     pool,
-    async complete(messages, tools, signal, progress, routing) {
+    async complete(messages, tools, signal, progress, routing, stream) {
       const model = await resolveChat();
       if (!model) throw new Error('Select a default LLM in PDFit AI settings');
       const started = Date.now();
@@ -211,7 +209,7 @@ export async function createAccountWorkspace(
         onStarted: () => { queueMs = Date.now() - started; progress?.('generating'); },
         onQueued: () => progress?.('queued'), onHttpStatus: (_status, value) => { backend = value; },
         onRelaySession: value => { if (!configuredSession) relaySession = value; },
-        onDelta: firstToken, onReasoningDelta: firstToken, onToolCallDelta: firstToken,
+        onDelta: text => { firstToken(); stream?.(text); }, onReasoningDelta: firstToken, onToolCallDelta: firstToken,
         onTokenUsage: value => { usage = { ...usage, ...value }; } });
       let completion;
       try { completion = await invoke(!unsupportedUsage.has(key)); }

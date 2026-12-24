@@ -5,19 +5,28 @@ import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../..
 import { rankIdeas, companionPrompt, REVIEW, reviewResult, readingFocus } from './voice.js';
 import { nextTurn, quizDraft, quizPrompt, QUIZ_REVIEW, reviewedQuiz } from './quiz.js';
 import { bookBotKoreanLogitBias } from '../koreanLogitBias.js';
-import type { BookBotOptions } from '../router.js';
+import type { OcrService } from '../../ocr/ocrService.js';
+import type { PageEditCoordinator } from '../../pdf-page-edit/coordinator.js';
+import type { BookBotModelConfig, BookBotStore } from '../types.js';
+
+export interface RoboOptions {
+  store: BookBotStore;
+  resolveModel: () => Promise<BookBotModelConfig | null>;
+  request?: typeof fetch;
+  ocr?: OcrService;
+  pageEdits?: PageEditCoordinator;
+}
 
 export function sparsePage(text: string) {
   return text.trim().length < 140 || /^(?:목차|차례|색인|찾아보기|참고\s*문헌|참고\s*자료|(?:table of )?contents|index|references|bibliography|目录|目次|参考文献)(?:\s|$)/imu.test(text.trim())
     || (text.match(/(?:\.{3,}|…+)\s*\d+/g)?.length ?? 0) >= 3;
 }
 
-export async function generateRoboIdea(options: BookBotOptions, book: BookBotBook, { page, language }: RoboInput, signal?: AbortSignal) {
-  const { store, request } = options;
-  const ocr = options.library?.ocr;
+export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, { page, language }: RoboInput, signal?: AbortSignal) {
+  const { store, request, ocr } = options;
   const robo = store.robo;
   const model = await options.resolveModel();
-  if (!ocr || !robo || !model) throw new Error('Reading companion unavailable');
+  if (!ocr || !model) throw new Error('Reading companion unavailable');
   await options.pageEdits?.ready(book);
   const [source, count, recent] = await Promise.all([
     store.source(book), ocr.pdfPageCount(book.folder, book.filename), robo.latest(book, 32),
@@ -28,7 +37,7 @@ export async function generateRoboIdea(options: BookBotOptions, book: BookBotBoo
   const anchor = 1 + Math.floor(Math.random() * count);
   const read = (n: number) => ocr.readReferencePage(book.folder, book.filename, n - 1).catch(() => null);
   const [current, samples, clips, comments] = await Promise.all([
-    read(page), robo.excerpts(book, page, anchor), store.clips(book, []), store.comments(book),
+    read(page), robo.excerpts(book, page, anchor), store.clips(book), store.comments(book),
   ]);
   const outline = (source.outline ?? []).filter(row => row.title.trim());
   const section = outline.filter(row => row.page && row.page <= page).at(-1);

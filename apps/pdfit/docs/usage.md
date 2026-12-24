@@ -34,7 +34,7 @@ model or clear the selection before saving.
 ## MCP tools in the viewer
 
 Open **Settings → MCP** next to **AI Servers**. Add a Streamable HTTP
-endpoint and an optional Bearer token. Select the tools the bot may call
+endpoint and an optional Bearer token. Select the tools Bot2 may call
 automatically. Each call sends its arguments to that server. Turn off the
 server to pause all calls without losing your selections. See the
 [MCP setup guide](viewer-mcp.md) for access and refresh rules.
@@ -131,7 +131,7 @@ Use **Untagged** to find documents without tags, or **Favorites** for frequent r
 If the library list fails to load, use **Retry**.
 
 **Set up AI servers** opens Settings from the OCR and AI tabs. Connect the vision
-model for AI scanning, a language model for translation and Bot, and an embedding
+model for AI scanning, a language model for translation and Bot2, and an embedding
 model for search by meaning. The clips tab links to the library-wide clip collection.
 The Drive tab links to **Manage Drive**, where you connect a Google account and
 add a folder to the sidebar. PDFs in a Drive folder open with read-only access.
@@ -234,11 +234,11 @@ The icon to the left of **Enter fullscreen** shows where the viewer read the PDF
 
 Select **Deskew** in the toolbar to correct mild tilt in the open scan. New documents open with Deskew off. The PDF stays open at the current page when you toggle the button.
 
-The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot** and marks the **Translate**, **OCR**, and **Scan** group. The group stays together when the toolbar wraps. Use **OCR** to open the text dialog for the current page and **Download** to save the document. Tooltips and accessible button names follow the interface language.
+The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot2** and marks the **Translate**, **OCR**, and **Scan** group. The group stays together when the toolbar wraps. Use **OCR** to open the text dialog for the current page and **Download** to save the document. Tooltips and accessible button names follow the interface language.
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
-Open **Search** to the left of **Contents** and enter a term. Use the tabs to search this book's contents, indexed pages, clips, comments, or saved Bot conversations. Select a result to jump to its page or open the matching clip, comment, or conversation. [Search scopes and indexing](../../../packages/pdfit/docs/content-search.md#search-in-the-viewer)
+Open **Search** to the left of **Contents** and enter a term. Use the tabs to search this book's contents, indexed pages, clips, or comments. Select a result to jump to its page or open the matching clip or comment. [Search scopes and indexing](../../../packages/pdfit/docs/content-search.md#search-in-the-viewer)
 
 The annotation tool palette and clip list float above the full-width PDF. Use the chevron at the top of the palette to collapse or expand the tools. The browser remembers both panel positions.
 
@@ -317,31 +317,15 @@ An open popup can receive changes made in another tab. For example, a clip edito
 
 Use **Refresh** in a popup's title bar to read the latest saved data for that book or page. The button also works in search results, scan status, clips, translation, file information, and annotation style. Wait for a save to finish if the button is disabled.
 
-Bot, Comments, page OCR, Contents, and Index keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
+Comments, page OCR, Contents, and Index keep the viewer usable while they are open. Drag the lower-right corner to resize them or focus it and use the arrow keys. Close with the upper-right X or press Escape while the popup has focus. The browser remembers their positions and sizes for each book. These windows fit temporarily when the viewport shrinks and return to their saved geometry when there is room again. Download, scan, file information, clip editing, and settings popups open at their usual positions each time.
 
-Use the small and large **F** buttons at the top right of the text area to decrease or increase the text size by 1 px. Comments, clip memos, translation results, OCR, and Bot messages start at 14 px and can go from 10 to 32 px. The browser remembers the size for each book and popup type. Page OCR and clip OCR use the same OCR size for that book.
+Use the small and large **F** buttons at the top right of the text area to decrease or increase the text size by 1 px. Comments, clip memos, translation results, and OCR start at 14 px and can go from 10 to 32 px. The browser remembers the size for each book and popup type. Page OCR and clip OCR use the same OCR size for that book.
 
 While a PDF stays open, reopening **Contents** returns to where you last scrolled in its list.
 
-## Viewer Bot
+## Bot2
 
-Choose **Bot** in the viewer toolbar to open a floating chat for the current book. Ask a question or request a summary. The reply can cite the PDF page number and distinguish your comments from the book's text.
-
-Ask Bot to search your whole library when you do not know which book contains a passage. Bot searches indexed page OCR and can link each excerpt to its book and PDF page. Set an embedding model in **Settings → AI Servers** to use this search. For public sources, ask Bot to search the web with DuckDuckGo. DuckDuckGo receives the search query and returns links Bot can cite.
-
-Bot shows its current stage while it prepares context, reads sections, waits for the model, or saves the conversation. Answer text appears as it arrives. Select a page reference such as **p. 9** to jump to that PDF page while keeping the chat open. If a reply fails, send the question again using the draft left in the input.
-
-Select the **Ideas** lightbulb above **Attach images** beside the question field. Bot reads the linked contents section and the book's introduction when available, then adds a question about the current page to the chat. Your draft and attachments stay in the input.
-
-Bot opens the most recently started chat for this book. **Chat history** shows each saved title and start time. Choose an earlier row to continue that conversation or **New chat** to start another. The title comes from the first completed exchange.
-
-In **Settings → AI Servers**, set an LLM model for chat. The configured AI server receives the question, conversation and relevant book material. Bot reads the saved or embedded contents, scanned page text, saved clips, clip OCR and notes, and book comments. Clip image descriptions use the configured vision model or an LLM that supports images. Use **Scan** to make more page text available.
-
-Set **Bot context limit (tokens)** to the window available on that LLM or gateway. Within the estimated window, Bot sends the book material and conversation directly in one answer request.
-
-Ask Bot to rename contents headings, restore chapter and section numbers from saved OCR, or update PDF page links. Bot also accepts the **Contents** popup actions **Regenerate**, **Build from text**, and **Delete outline**. To build from text, paste the original contents or give the PDF page numbers where it was scanned. The open popup refreshes after the chat shows **Applied**. [Bot editing tools](../../../packages/pdfit/docs/book-bot.md#editing-from-chat)
-
-See [context and storage](../../../packages/pdfit/docs/book-bot.md).
+Choose **Bot2** to chat about the current book or to ask for work in the library. See [Bot2](../../../packages/pdfit-bot2/README.md). The blue robot in the viewer is [Neuron Robo](../../../packages/pdfit/docs/book-bot.md).
 
 ## Table of contents
 

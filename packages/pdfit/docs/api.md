@@ -263,21 +263,21 @@ oldest dropped first, pruned after each download and at start; concurrent previe
 one download). Applying a candidate reads the staged file instead of downloading again,
 also after a restart. Without a staging directory the images are kept in memory instead.
 
-## Book Bot
+## Neuron Robo
 
-See the [session and turn API](book-bot.md#api).
+See the [reading companion API](book-bot.md#api).
 
 ## AI model requests
 
-The shared [AI completion transport](../src/server/services/aiModelRequest.ts#streamAiCompletion) requests `stream: true` for Bot answers, evidence summaries, clip descriptions, visual OCR, display translation, and model-based tagging. It collects only answer content from SSE. The server validates the completed output before writing OCR, tags, or a chat turn. Translation and the OCR and tagging APIs continue returning their structured results. Compatible providers that return a single JSON body still work. A stream without a completion marker or finish reason is treated as incomplete.
+The shared [AI completion transport](../src/server/services/aiModelRequest.ts#streamAiCompletion) requests `stream: true` for Bot2 replies, Neuron Robo messages, visual OCR, display translation, and model-based tagging. It collects only answer content from SSE. The server validates the completed output before writing OCR or tags. Translation and the OCR and tagging APIs continue returning their structured results. Compatible providers that return a single JSON body still work. A stream without a completion marker or finish reason is treated as incomplete.
 
 The [completion transport](../src/server/services/aiModelRequest.ts#completionBody) rejects requests that set an [output token limit](../src/server/services/llm-output-token-parameters.json) before contacting the model. The [source check](../scripts/check-llm-request-parameters.mjs) applies the same list in the official builds and `verify:repo`. The transport reads the complete answer and reasoning stream without a cumulative character limit.
 
-Free gives each account's default LLM, OCR, embedding, TTS, and image role its own [request queue](../src/server/services/aiModelQueue.ts#AiModelQueue). Roles use their own limits even when the URL and model match. Book Bot and tagging take precedence over background LLM work. Explicit page OCR takes precedence over scans. Equal-priority requests start in enqueue order. A request holds its slot until its response body settles. [Default AI model settings](../../../apps/pdfit/docs/api.md#기본-ai-모델)
+Free gives each account's default LLM, OCR, embedding, TTS, and image role its own [request queue](../src/server/services/aiModelQueue.ts#AiModelQueue). Roles use their own limits even when the URL and model match. Bot2 and tagging take precedence over background LLM work. Explicit page OCR takes precedence over scans. Equal-priority requests start in enqueue order. A request holds its slot until its response body settles. [Default AI model settings](../../../apps/pdfit/docs/api.md#기본-ai-모델)
 
-The [model deadline](../src/server/services/aiModelRequest.ts#streamAiCompletion) starts when a worker takes the request and covers response headers and the full body. Free passes the selected server's `requestTimeoutMinutes` to OCR, Bot, display translation, and model-based tagging. Calls without a configured deadline get 20 minutes. A Bot turn shares the deadline across its upstream model calls and counts only execution time. The [Free transport](../../../apps/pdfit/src/server/services/aiModelFetch.ts#fetchAiModel) uses the request's abort signal for both headers and body.
+The [model deadline](../src/server/services/aiModelRequest.ts#streamAiCompletion) starts when a worker takes the request and covers response headers and the full body. Free passes the selected server's `requestTimeoutMinutes` to OCR, Bot2, display translation, and model-based tagging. Calls without a configured deadline get 20 minutes. The [Free transport](../../../apps/pdfit/src/server/services/aiModelFetch.ts#fetchAiModel) uses the request's abort signal for both headers and body.
 
-With `Accept: application/vnd.pdfit.ai-progress+event-stream`, page OCR, automatic tagging and display translation emit SSE [progress frames](../src/common/protocol/ai-model/index.ts) on model queue wait and inference start. A terminal `result` includes the original JSON body and its HTTP status. Bulk tagging identifies the item by its zero-based index after deduplication. Requests that never reach a model and callers using the default response format receive JSON as before. For Bot, see its [progress protocol](book-bot.md#api). Pending clip records expose `ocr.modelPhase`, and document scan jobs report `modelPages` keyed by 1-based PDF page.
+With `Accept: application/vnd.pdfit.ai-progress+event-stream`, page OCR, automatic tagging and display translation emit SSE [progress frames](../src/common/protocol/ai-model/index.ts) on model queue wait and inference start. A terminal `result` includes the original JSON body and its HTTP status. Bulk tagging identifies the item by its zero-based index after deduplication. Requests that never reach a model and callers using the default response format receive JSON as before. Pending clip records expose `ocr.modelPhase`, and document scan jobs report `modelPages` keyed by 1-based PDF page.
 
 ## Page translation (local runtime)
 

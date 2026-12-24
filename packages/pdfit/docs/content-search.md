@@ -40,11 +40,11 @@
 
 ## Search in the viewer
 
-Free 뷰어 툴바에서 **Search**는 **Contents** 왼쪽에 있다. 검색어를 입력하거나 Enter를 누르면 열린 탭이 현재 책의 결과를 불러온다. 목차와 페이지 OCR은 현재 뷰어에서 해당 페이지로 이동한다. 페이지가 연결되지 않은 목차 항목을 누르면 목차 팝업이 열린다. 클립과 일반 코멘트는 선택한 항목을 팝업으로 연다. 봇 대화는 Bot 패널에서 저장한 세션을 불러온다.
+Free 뷰어 툴바에서 **Search**는 **Contents** 왼쪽에 있다. 검색어를 입력하거나 Enter를 누르면 열린 탭이 현재 책의 결과를 불러온다. 목차와 페이지 OCR은 현재 뷰어에서 해당 페이지로 이동한다. 페이지가 연결되지 않은 목차 항목을 누르면 목차 팝업이 열린다. 클립과 일반 코멘트는 선택한 항목을 팝업으로 연다.
 
-`GET /api/search/book-content/:scope`는 `folder`, `filename`, `q`가 필요하다. 목차·페이지 OCR·클립 OCR·클립 메모는 라이브러리와 같은 전문 검색을 사용한다. 코멘트는 본문을 검색한다. 봇 대화는 세션 제목과 저장된 각 질문·답변을 검색해 가장 잘 일치한 문구를 세션마다 한 건 표시한다. 검색 결과는 폴더와 파일명이 모두 같은 책으로 제한한다. 페이지 OCR은 텍스트가 색인된 페이지를 조회한다.
+`GET /api/search/book-content/:scope`는 `folder`, `filename`, `q`가 필요하다. 목차·페이지 OCR·클립 OCR·클립 메모는 라이브러리와 같은 전문 검색을 사용한다. 코멘트는 본문을 검색한다. 검색 결과는 폴더와 파일명이 모두 같은 책으로 제한한다. 페이지 OCR은 텍스트가 색인된 페이지를 조회한다.
 
-의미 검색은 `POST /api/search/semantic/book`에 `book`과 `q`를 보낸다. 기본 임베딩 모델로 해당 책의 페이지 OCR·클립 OCR·클립 메모·코멘트 벡터를 비교한다. 봇 대화의 키워드 검색은 모델 연결 없이 저장된 대화를 조회한다.
+의미 검색은 `POST /api/search/semantic/book`에 `book`과 `q`를 보낸다. 기본 임베딩 모델로 해당 책의 페이지 OCR·클립 OCR·클립 메모·코멘트 벡터를 비교한다.
 
 - UI · [BookSearchDialog](../src/front/components/book-search/BookSearchDialog.tsx#BookSearchDialog) · [BookSearchResults](../src/front/components/book-search/BookSearchResults.tsx#BookSearchResults)
 - 서버 · [createSearchRouter](../src/server/routes/search.ts#createSearchRouter) · [searchBookContent](../src/server/postgres/contentSearch.ts#searchBookContent) · [EmbeddingService](../src/server/embedding/service.ts#EmbeddingService)
@@ -66,4 +66,4 @@ OCR을 저장할 때 전체 원문과 검색용 본문이 같으면 `body`에 �
 
 원문을 수정하면 최신 리비전을 기록하고 이전 리비전을 기다리는 프로필별 작업에 `needs_refresh`를 표시한다. 대기열을 갱신할 때는 이 표시가 있는 대기 작업만 부분 인덱스로 찾는다. 기존 대기 작업의 리비전은 신규 등록을 건너뛴 주기에도 갱신한다. 삽입된 문서와 처리 완료된 원문의 수정은 변경 기록에 남는다. 변경 기록을 확인한 위치도 DB에 남겨 앞쪽 레코드의 반복 수정으로 나중 레코드가 밀리지 않게 한다. 요청 직전과 결과를 저장할 때 리비전을 비교한다. 계속 바뀌는 원문은 최신 리비전의 색인이 끝날 때 검색에 나타난다. [중첩 주기 검증 계획](../../../apps/pdfit/tests/plans/embedding-rollover-20261128.md)
 
-Book Bot은 같은 임베딩 모델과 큐를 쓴다. 현재 책 검색은 뷰어의 책을 대상으로 삼고 다른 책 검색은 제목이나 파일명으로 확인한 책 한 권을 대상으로 삼는다. PostgreSQL은 대상의 폴더와 파일명으로 원본 키를 모은다. 그 후보만 원본 차원 벡터로 비교해 원본별로 점수가 가장 높은 조각을 남긴다. [Bot 컨텍스트](book-bot.md#answer-context)
+Bot2는 같은 임베딩 모델과 큐를 쓴다. 현재 책 검색은 뷰어의 책을 대상으로 삼고 다른 책 검색은 제목이나 파일명으로 확인한 책 한 권을 대상으로 삼는다. PostgreSQL은 대상의 폴더와 파일명으로 원본 키를 모은다. 그 후보만 원본 차원 벡터로 비교해 원본별로 점수가 가장 높은 조각을 남긴다.

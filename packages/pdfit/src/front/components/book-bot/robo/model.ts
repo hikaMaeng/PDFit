@@ -3,7 +3,7 @@ import { readServerSentData } from '../../../../common/protocol/server-sent-data
 import {
   ROBO_MESSAGES, isRoboRedraft, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
 } from '../../../../common/protocol/book-bot/robo.js';
-import type { BookBotModel } from '../model.js';
+import { BOOK_BOT_PATH } from '../../../../common/protocol/book-bot/index.js';
 import { bookCommentUrl, parseBookComment, type CommentBook } from '../../../../common/protocol/book-comments/index.js';
 import { createBrowserUuid } from '../../../browserUuid.js';
 import { localPageRevision, pageRevisionHeaders } from '../../../api/pageRevision.js';
@@ -229,12 +229,17 @@ export class RoboModel extends Emitter {
   }
 }
 
-const companions = new WeakMap<BookBotModel, RoboModel>();
-export function getRobo(bot: BookBotModel) {
-  let model = companions.get(bot);
+// Key: folder, filename and Drive file id. One entry per book opened in this tab, never cleared:
+// the companion keeps its history and pending request while the reader is reopened.
+const companions = new Map<string, RoboModel>();
+export function getRobo(book: CommentBook) {
+  const key = JSON.stringify([book.folder, book.filename, book.driveFileId]);
+  let model = companions.get(key);
   if (!model) {
-    model = new RoboModel(bot.url(ROBO_MESSAGES), undefined, roboCommentWriter(bot.book));
-    companions.set(bot, model);
+    const query = new URLSearchParams({ folder: book.folder, filename: book.filename });
+    if (book.driveFileId) query.set('driveFileId', book.driveFileId);
+    model = new RoboModel(`${BOOK_BOT_PATH}${ROBO_MESSAGES}?${query}`, undefined, roboCommentWriter(book));
+    companions.set(key, model);
   }
   return model;
 }

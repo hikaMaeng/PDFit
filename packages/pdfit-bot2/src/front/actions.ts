@@ -457,6 +457,12 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     await invalidate(host, book(), kind);
     return value;
   };
+  // The open reader reloads its clips from the content-change bus, not from the window event.
+  const refreshOpenClips = async (value: ApiResult) => {
+    if (context.book) await invalidate(host, context.book, 'clip-ocr');
+    return value;
+  };
+  const clipMutation = (result: Promise<ApiResult>) => mutation(result, ['bookmarks-changed']).then(refreshOpenClips);
   const events = ['folders-changed', 'tags-changed', 'favorites-changed'];
   const tagPath = () => `/api/tags/book/${encode(book().folder)}/${encode(book().filename)}`;
   const comicQuery = (extra: JsonRecord = {}) => bookQuery({ key: a.section, ...extra });
@@ -588,13 +594,13 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     }
     case 'index.reset': return contentMutation(send(path('/api/book-index'), 'PUT', { index: { firstPdfPage: 1, entries: [] }, expectedRevision: a.expectedRevision }, await revision()), 'index');
     case 'comments.list': return get('/api/book-comments' + bookQuery({ id: a.id, page: a.listPage, referencePage: a.referencePage }));
-    case 'comments.create': return contentMutation(send('/api/book-comments' + bookQuery({ id: command.id }), 'POST', { body: a.body, referencePages: a.referencePages,images:await commentImages(a,host) }, await revision()), 'comments');
+    case 'comments.create': return contentMutation(send('/api/book-comments' + bookQuery({ id: command.id }), 'POST', { body: a.body, referencePages: a.referencePages,quiz: a.quiz,images:await commentImages(a,host) }, await revision()), 'comments');
     case 'comments.edit': {
       const target='/api/book-comments'+bookQuery({id:a.id});
       const previous=record((await get(target)).data)?.comments;
       const existing=Array.isArray(previous)?record(previous.find(item=>record(item)?.id===a.id)):undefined;
       if(!existing) throw new ActionFailure('The comment no longer exists.');
-      return contentMutation(send(target,'PATCH',{body:a.body,referencePages:a.referencePages,images:await commentImages(a,host,existing)},await revision()),'comments');
+      return contentMutation(send(target,'PATCH',{body:a.body,referencePages:a.referencePages,quiz:a.removeQuiz?null:a.quiz,images:await commentImages(a,host,existing)},await revision()),'comments');
     }
     case 'comments.delete': return contentMutation(send('/api/book-comments' + bookQuery({ id: a.id }), 'DELETE', undefined, await revision()), 'comments');
     case 'clips.list': return get(path('/api/bookmarks'));
@@ -603,12 +609,12 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       const { id, ...patch } = a;
       const saved = await send(`/api/bookmarks/${encode(id)}`, 'PATCH', patch, context.revision);
       const owner = record(saved.data);
-      if (typeof owner?.folder === 'string' && typeof owner.filename === 'string') await invalidate(host, { folder: owner.folder, filename: owner.filename }, 'clip-memo');
+      if (typeof owner?.folder === 'string' && typeof owner.filename === 'string') await invalidate(host, { folder: owner.folder, filename: owner.filename }, 'clip-ocr');
       notify('bookmarks-changed');
       return saved;
     }
-    case 'clips.delete': return mutation(send(`/api/bookmarks/${encode(a.id)}`, 'DELETE'), ['bookmarks-changed']);
-    case 'clips.retry_ocr': return mutation(send(`/api/bookmarks/${encode(a.id)}/ocr`, 'POST'), ['bookmarks-changed']);
+    case 'clips.delete': return clipMutation(send(`/api/bookmarks/${encode(a.id)}`, 'DELETE'));
+    case 'clips.retry_ocr': return clipMutation(send(`/api/bookmarks/${encode(a.id)}/ocr`, 'POST'));
     case 'annotations.list': return get('/api/annotations' + query({ documentId: documentId() }));
     case 'annotations.create': return contentMutation(send('/api/annotations', 'POST', {
       id: command.id, operationId: command.id, documentId: documentId(), pageIndex: page() - 1, type: a.type, geometry: a.geometry, style: a.style,
@@ -684,8 +690,8 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     }
     case 'drive.cover_restore': return mutation(send(drivePath()+'/cover-override'+query({folder:`drive:${a.mountId}`,filename:a.fileId}),'DELETE'),['covers-changed']);
     case 'drive.clips': return get(drivePath()+'/clips');
-    case 'drive.clip_edit': return mutation(send(drivePath()+`/clips/${encode(a.id)}`,'PATCH',{comment:a.comment,borderColor:a.borderColor,fillColor:a.fillColor,fillOpacity:a.fillOpacity}),['bookmarks-changed']);
-    case 'drive.clip_delete': return mutation(send(drivePath()+`/clips/${encode(a.id)}`,'DELETE'),['bookmarks-changed']);
+    case 'drive.clip_edit': return mutation(send(drivePath()+`/clips/${encode(a.id)}`,'PATCH',{comment:a.comment,borderColor:a.borderColor,fillColor:a.fillColor,fillOpacity:a.fillOpacity}),['bookmarks-changed']).then(refreshOpenClips);
+    case 'drive.clip_delete': return clipMutation(send(drivePath()+`/clips/${encode(a.id)}`,'DELETE'));
     case 'drive.comments': return get('/api/drive/book-comments'+driveCommentQuery({id:a.id,page:a.listPage,referencePage:a.referencePage}));
     case 'drive.comment_create':
     case 'drive.comment_edit': {
@@ -697,7 +703,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
         existing=Array.isArray(comments)?record(comments.find(comment=>record(comment)?.id===a.id)):undefined;
         if(!existing)throw new ActionFailure('The Drive comment no longer exists.');
       }
-      const result=await send(target,editing?'PATCH':'POST',{body:a.body,referencePages:a.referencePages,images:await commentImages(a,host,existing)});
+      const result=await send(target,editing?'PATCH':'POST',{body:a.body,referencePages:a.referencePages,quiz:a.removeQuiz?null:a.quiz,images:await commentImages(a,host,existing)});
       await host.execute('host.invalidate',{book:{folder:a.mountId,filename:a.filename,driveFileId:a.fileId,freeDrive:true},kind:'comments'}).catch(()=>undefined);
       return result;
     }
@@ -954,7 +960,7 @@ async function confirmAction(command: Bot2Command, context: Bot2Context, signal:
   const spec = actionFor(command.action)!;
   // Reproduce the human UI's explicit delete/share decision for irreversible or externally visible changes.
   const detail = (target + recipient).replace(/[\r\n\0]/g, ' ').slice(0, 1500);
-  return window.confirm(`Bot2 · ${spec.label}\n${detail}\n\n이 작업을 실행하시겠습니까?`);
+  return window.confirm(`Bot · ${spec.label}\n${detail}\n\n이 작업을 실행하시겠습니까?`);
 }
 
 export async function executeBrowserAction(command: Bot2Command, context: Bot2Context, host: Host, signal: AbortSignal): Promise<Bot2Receipt> {

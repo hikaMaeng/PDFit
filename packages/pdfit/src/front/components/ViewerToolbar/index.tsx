@@ -34,7 +34,6 @@ import { COMMENT } from '../book-comments/resource.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { ViewerIndexBookContext } from '../book-index/context.js';
-import type { BookBotModel } from '../book-bot/model.js';
 import type { AssistantPanelRegistrar } from '../../assistantHost.js';
 import type { SearchTab } from '../book-search/resource.js';
 import type { SearchHit } from '../book-search/BookSearchResults.js';
@@ -66,7 +65,6 @@ type Props = {
   gestureControl?: ReactNode;
   pageOcrAction?: ReactNode;
   scanBook?: OcrScanBook;
-  botModel?: BookBotModel;
   registerAssistantPanel?: AssistantPanelRegistrar;
   outlineOpen?: boolean;
   outlinePanel?: ViewerPanel;
@@ -189,8 +187,8 @@ function ViewerBackgroundControl() {
   </>;
 }
 
-function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel, registerAssistantPanel }: {
-  book: IndexBook & { pageRevision?: string | null }; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage']; botModel?: BookBotModel; registerAssistantPanel?: AssistantPanelRegistrar;
+function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, registerAssistantPanel }: {
+  book: IndexBook & { pageRevision?: string | null }; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage']; registerAssistantPanel?: AssistantPanelRegistrar;
 }) {
   const { t } = usePdfitI18n();
   const [open, setOpen] = useState(false);
@@ -199,7 +197,6 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel, re
   const model = getBookIndexModel(book, book.pageRevision);
   useEffect(() => {
     const show = () => { if (!pageCount) return false; setOpen(true); return true; };
-    const unregisterBot = botModel?.registerPanel('index', show);
     const state = () => ({ open, mode: model.mode, pending: model.pending, error: model.error, entries: model.savedIndex.entries.length });
     const unregisterAssistant = registerAssistantPanel?.('index', {
       open: show, state,
@@ -211,8 +208,8 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel, re
       },
       refresh: async () => { if (model.mode !== 'view') throw new Error('The index is being edited.'); await model.load(); return state(); },
     });
-    return () => { unregisterBot?.(); unregisterAssistant?.(); };
-  }, [botModel, pageCount, registerAssistantPanel, model, open]);
+    return () => { unregisterAssistant?.(); };
+  }, [pageCount, registerAssistantPanel, model, open]);
   const close = () => {
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
@@ -230,12 +227,11 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, botModel, re
   </>;
 }
 
-function BookSearchControl({ search, pageCount, navigate, openOutline, botModel, registerAssistantPanel }: {
+function BookSearchControl({ search, pageCount, navigate, openOutline, registerAssistantPanel }: {
   search: NonNullable<React.ContextType<typeof ViewerBookSearchContext>>;
   pageCount: number;
   navigate: (page: number) => void;
   openOutline: () => void;
-  botModel?: BookBotModel;
   registerAssistantPanel?: AssistantPanelRegistrar;
 }) {
   const { t } = usePdfitI18n();
@@ -249,7 +245,7 @@ function BookSearchControl({ search, pageCount, navigate, openOutline, botModel,
   }, []);
   useEffect(() => {
     const show = async (args: Record<string, unknown>) => {
-    if (!pageCount || args.scope === 'bot-session' && !search.openBotSession) return false;
+    if (!pageCount) return false;
     const query = args.query as string | undefined;
     const scope = args.scope as SearchTab | undefined ?? 'outline';
     let hit: SearchHit | undefined;
@@ -261,20 +257,18 @@ function BookSearchControl({ search, pageCount, navigate, openOutline, botModel,
         if (row) hit = { ...row, scope };
       }
       if (!hit || hit.page !== null && (hit.page < 1 || hit.page > pageCount)) return false;
-      if (hit.scope === 'bot-session') return search.openBotSession?.(hit.id) ?? false;
     }
     setSeed(previous => ({ version: previous.version + 1, query, scope, hit }));
     setOpen(true);
       return true;
     };
-    const unregisterBot = botModel?.registerPanel('search', show);
     const unregisterAssistant = registerAssistantPanel?.('search', {
       open: show, state: () => ({ open, ...childControl.current?.state() }),
       close: () => { setOpen(false); return { open: false }; },
       refresh: () => { if (!childControl.current) throw new Error('Search panel is not open.'); return childControl.current.refresh(); },
     });
-    return () => { unregisterBot?.(); unregisterAssistant?.(); };
-  }, [botModel, pageCount, search.book, search.openBotSession, registerAssistantPanel, open]);
+    return () => { unregisterAssistant?.(); };
+  }, [pageCount, search.book, registerAssistantPanel, open]);
   return <>
     <ToolbarButton icon={<SearchIcon />} caption={labels.search} label={t(BOOK_SEARCH.title)}
       data-testid="viewer-search-open" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
@@ -386,7 +380,7 @@ const ImageControls = memo(function ImageControls(props: Pick<Props,
 });
 
 const BookControls = memo(function BookControls(props: Pick<Props,
-  'pageCount' | 'scanBook' | 'outlineId' | 'onOpenOutline' | 'outlineDisabled' | 'botModel' | 'onNavigateToPage' |
+  'pageCount' | 'scanBook' | 'outlineId' | 'onOpenOutline' | 'outlineDisabled' | 'onNavigateToPage' |
   'outlinePanel' | 'outlineOpen' | 'onSubmitPage' | 'registerAssistantPanel'>) {
   const { t } = usePdfitI18n();
   const indexBook = useContext(ViewerIndexBookContext);
@@ -400,12 +394,12 @@ const BookControls = memo(function BookControls(props: Pick<Props,
         onClick={props.onOpenOutline} disabled={props.outlineDisabled} color={open ? 'primary' : 'default'} />
   );
   return <>
-    {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount} botModel={props.botModel} registerAssistantPanel={props.registerAssistantPanel}
+    {search && <BookSearchControl key={JSON.stringify([viewerPopupBookKey(search.book), scanBook?.revision])} search={search} pageCount={props.pageCount} registerAssistantPanel={props.registerAssistantPanel}
       navigate={props.onNavigateToPage} openOutline={props.onOpenOutline} />}
     {props.outlinePanel
       ? <ViewerPanelSlot panel={props.outlinePanel}>{outlineButton}</ViewerPanelSlot>
       : outlineButton(!!props.outlineOpen)}
-    {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)} botModel={props.botModel} registerAssistantPanel={props.registerAssistantPanel}
+    {indexBook && indexKey && <BookIndexControl key={indexKey} book={indexBook} bookKey={viewerPopupBookKey(indexBook)} registerAssistantPanel={props.registerAssistantPanel}
       pageCount={props.pageCount} onSubmitPage={props.onSubmitPage} />}
   </>;
 });
@@ -457,7 +451,7 @@ export function ViewerToolbar(props: Props) {
     </Box>}
     <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
       <BookControls pageCount={props.pageCount} scanBook={props.scanBook} outlineId={props.outlineId}
-        onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} botModel={props.botModel} registerAssistantPanel={props.registerAssistantPanel}
+        onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} registerAssistantPanel={props.registerAssistantPanel}
         onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen}
         onSubmitPage={props.onSubmitPage} />
       {props.gestureControl}

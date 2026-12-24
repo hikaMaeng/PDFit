@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { Alert, Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Tab, Tabs, TextField } from '@mui/material';
+import { Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Tab, Tabs, TextField } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import { BOOK_SEARCH_SCOPES, SEARCH_QUERY_MAX_LENGTH, type SearchBook } from '../../../common/protocol/search/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -17,14 +17,13 @@ type Props = {
   close: () => void;
   navigate: (page: number) => void;
   openOutline: () => void;
-  openBotSession?: (id: string) => boolean;
   initialQuery?: string;
   initialScope?: SearchTab;
   initialHit?: SearchHit;
   registerAssistantControl?: (control: { state(): Record<string, unknown>; refresh(): unknown }) => () => void;
 };
 
-export default function BookSearchDialog({ id, book, pageCount, close, navigate, openOutline, openBotSession, initialQuery = '', initialScope = 'outline', initialHit, registerAssistantControl }: Props) {
+export default function BookSearchDialog({ id, book, pageCount, close, navigate, openOutline, initialQuery = '', initialScope = 'outline', initialHit, registerAssistantControl }: Props) {
   const { t } = usePdfitI18n();
   const titleId = useId();
   const [tab, setTab] = useState<SearchTab>(initialScope);
@@ -34,18 +33,17 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
   const composingRef = useRef(false);
   const [preview, setPreview] = useState<SearchHit | null>(null);
   const initialHitOpened = useRef(false);
-  const [botBusy, setBotBusy] = useState(false);
   const [searching, setSearching] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const trimmed = input.trim();
   const activeQuery = !composing && query && query === trimmed ? query : '';
-  const tabs: SearchTab[] = [...BOOK_SEARCH_SCOPES.filter((scope) => scope !== 'bot-session' || openBotSession), 'semantic'];
+  const tabs: SearchTab[] = [...BOOK_SEARCH_SCOPES, 'semantic'];
 
   useEffect(() => registerAssistantControl?.({
     state: () => ({ query: input, scope: tab, searching }),
     refresh: () => {
       if (!activeQuery) throw new Error('Enter a search query before refreshing.');
-      setBotBusy(false); setRefreshVersion(version => version + 1);
+      setRefreshVersion(version => version + 1);
       return { query: input, scope: tab, refreshRequested: true };
     },
   }), [registerAssistantControl, input, tab, searching, activeQuery]);
@@ -57,10 +55,7 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
   }, [composing, trimmed]);
 
   const select = (hit: SearchHit) => {
-    if (hit.scope === 'bot-session') {
-      if (openBotSession?.(hit.id)) close();
-      else setBotBusy(true);
-    } else if (hit.scope === 'book-comment' || hit.scope === 'clip-ocr' || hit.scope === 'clip-memo') {
+    if (hit.scope === 'book-comment' || hit.scope === 'clip-ocr' || hit.scope === 'clip-memo') {
       setPreview(hit);
     } else {
       close();
@@ -84,7 +79,7 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
         <span id={titleId}>{t(BOOK_SEARCH.title)}</span>
         <Box sx={{ display: 'flex', alignItems: 'center' }}>
           <ViewerPopupRefreshButton disabled={!activeQuery} busy={Boolean(activeQuery) && searching}
-            onRefresh={() => { setBotBusy(false); setRefreshVersion((version) => version + 1); }} />
+            onRefresh={() => { setRefreshVersion((version) => version + 1); }} />
           <IconButton size="small" aria-label={t('close')} onClick={close}><CloseIcon fontSize="small" /></IconButton>
         </Box>
       </DialogTitle>
@@ -94,18 +89,17 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
           inputProps={{ maxLength: SEARCH_QUERY_MAX_LENGTH }}
           onCompositionStart={() => { composingRef.current = true; setComposing(true); }}
           onCompositionEnd={() => { composingRef.current = false; setComposing(false); }}
-          onChange={(event) => { setInput(event.target.value); setBotBusy(false); }} />
+          onChange={(event) => { setInput(event.target.value); }} />
         <Button type="submit" variant="contained" disabled={!trimmed}>{t(BOOK_SEARCH.button)}</Button>
       </Box>
       <Tabs value={tab} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
         aria-label={t('searchResultsTitle')} sx={{ borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}
-        onChange={(_, next: SearchTab) => { setTab(next); setBotBusy(false); }}>
+        onChange={(_, next: SearchTab) => { setTab(next); }}>
         {tabs.map((scope) => <Tab key={scope} value={scope} label={t(BOOK_SEARCH.tabs[scope])}
           id={`${id}-tab-${scope}`} aria-controls={`${id}-results-${scope}`}
           sx={{ minWidth: 'auto', px: { xs: 1.25, sm: 1.5 } }} />)}
       </Tabs>
       <DialogContent sx={{ minHeight: { xs: 120, sm: 180 }, px: { xs: 0.5, sm: 1.5 }, py: 1 }}>
-        {botBusy && <Alert severity="info" onClose={() => setBotBusy(false)}>{t(BOOK_SEARCH.botBusy)}</Alert>}
         {tabs.map((scope) => <Box hidden={tab !== scope} key={scope} role="tabpanel"
           id={`${id}-results-${scope}`} aria-labelledby={`${id}-tab-${scope}`}>
           {tab === scope && activeQuery && <BookSearchResults key={activeQuery}

@@ -2,7 +2,7 @@ import { isOcrScanActive, type OcrScanJob } from '../../common/protocol/ocr/scan
 import { parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
 import type { MetadataStore } from '../../shared/index.js';
 import { buildOutlineFromSavedOcr } from '../book-bot/outlineOcr.js';
-import type { BookBotPage, BookBotStore } from '../book-bot/types.js';
+import type { BookBotPage, SavedPageReader } from '../book-bot/types.js';
 import type { OcrService, PageOcrResult } from '../ocr/ocrService.js';
 import { OcrScanError } from '../ocr/ocrScan.js';
 import { linkBatchOutline } from './outlineLinks.js';
@@ -84,7 +84,7 @@ async function outlineFromOcr(ocr: OcrService, book: Book, total: number, readCa
   if (!pages.length) return [];
   const saved = new Set(pages);
   const cache = new Map<number, BookBotPage | null>();
-  const reader: Pick<BookBotStore, 'pages'> = {
+  const reader: SavedPageReader = {
     async pages(_book, ranges) {
       const results: BookBotPage[] = [];
       for (const { first, last } of ranges) {
@@ -113,7 +113,7 @@ async function outlineFromOcr(ocr: OcrService, book: Book, total: number, readCa
     if (validOutline(linked, total)) return linked;
   }
   // The shared outline builder and its matcher only use the store's page reader.
-  const { entries } = await buildOutlineFromSavedOcr(book, filename.replace(/\.pdf$/i, ''), total, reader as BookBotStore);
+  const { entries } = await buildOutlineFromSavedOcr(book, filename.replace(/\.pdf$/i, ''), total, reader);
   return entries.some(entry => entry.page === null)
     ? linkBatchOutline(entries, await reader.pages(book, [{ first: 1, last: total }]), total) : entries;
 }

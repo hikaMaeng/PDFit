@@ -29,8 +29,6 @@ export function createEventsRouter(bus: EventEmitter): Router {
   bus.on('page-edited', (event: PdfPageEditEvent) => sendEvent('page-edited', event));
   bus.on('page-ocr.changed', (event: PageOcrChange) => sendEvent('page-ocr.changed', event));
   bus.on('clip-ocr.changed', (event: ClipOcrChange) => sendEvent('clip-ocr.changed', event));
-  bus.on('bot-session.changed', (event: CommentBook) => sendEvent('bot-session.changed', event));
-  bus.on('bot-content.changed', (event: CommentBook & { kind: string }) => sendEvent('bot-content.changed', event));
   bus.on(PAGE_TRANSLATION_CHANGE_EVENT, (event: TranslationChange) => sendEvent(PAGE_TRANSLATION_CHANGE_EVENT, event));
 
   router.get('/', (req: Request, res: Response) => {

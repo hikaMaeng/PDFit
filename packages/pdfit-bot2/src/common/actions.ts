@@ -56,6 +56,8 @@ const modelCandidate = { anyOf: [
 const gestureCondition = object({ target: choices('leftFingers','rightFingers','leftHand','rightHand','head','mouth','leftEye','rightEye','handPose'), action: choices('extend','fold','showPalm','showBack','nod','shake','tiltLeft','tiltRight','mouthOpen','mouthClosed','smile','pucker','blink','lookLeft','lookRight','lookUp','lookDown','Pointing_Up','Victory','Closed_Fist','Open_Palm','Thumb_Up','Thumb_Down','ILoveYou'), finger: choices('thumb','index','middle','ring','pinky') }, ['target','action']);
 const gestureRule = object({ id, name: string(512), conditions: array(gestureCondition,128), command: choices('none','nextPage','previousPage','firstPage','lastPage','zoomIn','zoomOut','fitWidth','fitHeight'), trigger: choices('once','repeat'), intervalMs: integer(1,1000000), mix: boolean }, ['id','name','conditions','command','trigger','mix']);
 const driveBook = { mountId: id, fileId: id };
+// The comment body is the question. `correct` is the 0-based index of the right choice.
+const commentQuiz = object({ choices: { ...array(nonempty(200), 6), minItems: 2 }, correct: integer(0, 5), explanation: string(1000), feedback: array(string(1000), 6) }, ['choices', 'correct']);
 const viewerPanel = choices('outline','index','search','ocr','translation','comments','clips','export','summary','metadata','scan');
 const studyStage = choices('summary','objectives','scenario','visuals','storyboard','episode_match','layout','review','assemble','image','lettering');
 const speechLine = object({ id, text: nonempty(10000) }, ['text']);
@@ -78,7 +80,7 @@ export const actionCatalog: ActionSpec[] = [
   action('library.preferences', '서재 표시와 언어 설정', 'Set the actual display layout, interface language or theme preferences.', 'viewer', { theme: choices('light','dark'), language:nonempty(16), view:choices('list','covers') }),
   action('library.search', '제목 검색', 'Find books across the library by a title or filename query.', 'read', { query: nonempty(200) }, ['query']),
   action('library.find_content', '서재 내용 검색', 'Search saved text in library outline, OCR and clips.', 'read', { query: nonempty(200), scope: choices('outline', 'page-ocr', 'clip-ocr', 'clip-memo') }, ['query', 'scope']),
-  action('library.book_content', '책 내용 검색', 'Search saved content in a specific book, including book comments and previous chats.', 'read', { ...book, query: nonempty(200), scope: choices('outline', 'page-ocr', 'clip-ocr', 'clip-memo', 'book-comment', 'bot-session') }, ['query', 'scope']),
+  action('library.book_content', '책 내용 검색', 'Search saved content in a specific book, including book comments.', 'read', { ...book, query: nonempty(200), scope: choices('outline', 'page-ocr', 'clip-ocr', 'clip-memo', 'book-comment') }, ['query', 'scope']),
   action('library.favorite_books', '즐겨찾기 목록', 'List favorite books.', 'read'),
   action('library.favorite_set', '즐겨찾기 변경', 'Set or remove a book favorite.', 'change', { ...book, enabled: boolean }, ['enabled']),
   action('bookstore.read', '서점 링크 조회', 'Read stored YES24 and Kyobo product link lookup state for a local book.', 'read', book),
@@ -122,7 +124,7 @@ export const actionCatalog: ActionSpec[] = [
     continuous: boolean, coverAlone: boolean, deskew: boolean, invert: boolean, brightness: number(-1, 1), contrast: number(0, 2), saturation: number(0, 2),
     background: color, canvas: choices('left', 'right', 'reset', 'enable', 'disable'), panX: number(-2, 2), panY: number(-2, 2), imagePreset:choices('reset','night','grayscale','high-contrast'), fullscreen:boolean,
   }, [], viewerOnly),
-  action('viewer.open', '뷰어 패널 열기', 'Open a visible panel in the current PDF reader.', 'viewer', { panel:viewerPanel, page, query: string(), scope: choices('outline', 'page-ocr', 'book-comment', 'clip-ocr', 'clip-memo', 'bot-session', 'semantic') }, ['panel'], viewerOnly),
+  action('viewer.open', '뷰어 패널 열기', 'Open a visible panel in the current PDF reader.', 'viewer', { panel:viewerPanel, page, query: string(), scope: choices('outline', 'page-ocr', 'book-comment', 'clip-ocr', 'clip-memo', 'semantic') }, ['panel'], viewerOnly),
   action('viewer.panel', '뷰어 패널 상태·종료·갱신', 'Inspect, close or refresh the specified actual reader panel.', 'viewer', { panel:viewerPanel, operation:choices('close','refresh','state') }, ['panel','operation'], viewerOnly),
   action('viewer.annotation_style', '주석 도구 스타일', 'Change the selected annotation tool color, opacity, width or fill.', 'viewer', { color,strokeWidth:number(0.1,100),opacity:number(0,1),fillColor:nullable(color),fillOpacity:number(0,1) }, [], viewerOnly),
   action('viewer.annotation_select', '주석 선택', 'Select a stored annotation by ID, or clear the selection with null.', 'viewer', { id:nullable(id) }, ['id'], viewerOnly),
@@ -165,8 +167,8 @@ export const actionCatalog: ActionSpec[] = [
   action('index.save', '색인 저장', 'Save index entries atomically with expected revision. Null expected revision means no stored index.', 'change', { ...book, firstPdfPage: page, entries: array(indexEntry, 5000), expectedRevision: nullable(id) }, ['firstPdfPage', 'entries', 'expectedRevision']),
   action('index.reset', '색인 초기화', 'Clear a book index with its expected revision.', 'change', { ...book, expectedRevision: nullable(id) }, ['expectedRevision']),
   action('comments.list', '코멘트 목록', 'Read book comments by list-page, optionally filtered by referenced PDF page.', 'read', { ...book, listPage: page, referencePage: page, id }),
-  action('comments.create', '코멘트 작성', 'Create a book comment with optional physical-page references and reader-provided image attachment indices.', 'change', { ...book, body: string(10000), referencePages: array(page, 100), attachments:array(integer(1,3),3) }, ['body']),
-  action('comments.edit', '코멘트 편집', 'Replace the text and optional page references of a selected comment, preserving existing images unless retainedImageIds is supplied. Add images by reader attachment index.', 'change', { ...book, id, body: string(10000), referencePages: array(page, 100), retainedImageIds:array(id,20), attachments:array(integer(1,3),3) }, ['id', 'body']),
+  action('comments.create', '코멘트 작성', 'Create a book comment with optional physical-page references and reader-provided image attachment indices. To save a multiple-choice quiz, pass quiz: body is then the question, choices are 2-6 distinct options, correct is the 0-based answer, explanation and per-choice feedback are optional. One comment holds one question.', 'change', { ...book, body: string(10000), referencePages: array(page, 100), quiz: commentQuiz, attachments:array(integer(1,3),3) }, ['body']),
+  action('comments.edit', '코멘트 편집', 'Replace the text and optional page references of a selected comment, preserving existing images unless retainedImageIds is supplied. Add images by reader attachment index. quiz replaces the stored quiz, removeQuiz deletes it, omitting both keeps it.', 'change', { ...book, id, body: string(10000), referencePages: array(page, 100), quiz: commentQuiz, removeQuiz: boolean, retainedImageIds:array(id,20), attachments:array(integer(1,3),3) }, ['id', 'body']),
   action('comments.delete', '코멘트 삭제', 'Delete the specified comment from this book.', 'change', { ...book, id }, ['id']),
   action('clips.list', '책 클립 목록', 'Read saved clips, their OCR, and notes.', 'read', book),
   action('clips.all', '모든 서재 클립', 'Read all saved local library clips and their book associations.', 'read'),
@@ -226,8 +228,8 @@ export const actionCatalog: ActionSpec[] = [
   action('drive.clip_edit', '외부 책 클립 편집', 'Save color or comment changes to a particular Drive clip.', 'change', { ...driveBook,id,comment:nullable(string(10000)),borderColor:color,fillColor:nullable(color),fillOpacity:number(0,1) }, ['mountId','fileId','id']),
   action('drive.clip_delete', '외부 책 클립 삭제', 'Delete a specified Drive-book clip by ID.', 'change', { ...driveBook,id }, ['mountId','fileId','id']),
   action('drive.comments', '외부 책 코멘트 목록', 'Read comments of a mounted Drive book.', 'read', { ...driveBook,filename, listPage:page,referencePage:page,id }, ['mountId','fileId','filename']),
-  action('drive.comment_create', '외부 책 코멘트 작성', 'Create a comment with optional attached reader images for a mounted Drive book.', 'change', { ...driveBook,filename,body:string(10000),referencePages:array(page,100),attachments:array(integer(1,3),3) }, ['mountId','fileId','filename','body']),
-  action('drive.comment_edit', '외부 책 코멘트 편집', 'Edit a Drive-book comment, retaining images unless retainedImageIds is specified.', 'change', { ...driveBook,filename,id,body:string(10000),referencePages:array(page,100),retainedImageIds:array(id,20),attachments:array(integer(1,3),3) }, ['mountId','fileId','filename','id','body']),
+  action('drive.comment_create', '외부 책 코멘트 작성', 'Create a comment with optional attached reader images for a mounted Drive book.', 'change', { ...driveBook,filename,body:string(10000),referencePages:array(page,100),quiz:commentQuiz,attachments:array(integer(1,3),3) }, ['mountId','fileId','filename','body']),
+  action('drive.comment_edit', '외부 책 코멘트 편집', 'Edit a Drive-book comment, retaining images unless retainedImageIds is specified.', 'change', { ...driveBook,filename,id,body:string(10000),referencePages:array(page,100),quiz:commentQuiz,removeQuiz:boolean,retainedImageIds:array(id,20),attachments:array(integer(1,3),3) }, ['mountId','fileId','filename','id','body']),
   action('drive.comment_delete', '외부 책 코멘트 삭제', 'Delete a specified Drive-book comment.', 'change', { ...driveBook,filename,id }, ['mountId','fileId','filename','id']),
   action('settings.model_defaults', 'AI 기본 모델 조회', 'Read the account default AI role selections without authentication data.', 'read'),
   action('settings.model_list', 'AI 모델 목록', 'List configured server display names and candidates; excludes auth headers and credentials.', 'read'),
@@ -306,7 +308,7 @@ function matches(value: unknown, schema: Schema): boolean {
       (schema.type !== 'integer' || Number.isSafeInteger(value)) && value >= Number(schema.minimum ?? -Infinity) && value <= Number(schema.maximum ?? Infinity);
     case 'string': return typeof value === 'string' && !value.includes('\0') && value.length >= Number(schema.minLength ?? 0) &&
       value.length <= Number(schema.maxLength ?? Infinity) && (typeof schema.pattern !== 'string' || new RegExp(schema.pattern, 'i').test(value));
-    case 'array': return Array.isArray(value) && value.length <= Number(schema.maxItems ?? Infinity) &&
+    case 'array': return Array.isArray(value) && value.length >= Number(schema.minItems ?? 0) && value.length <= Number(schema.maxItems ?? Infinity) &&
       value.every(item => matches(item, schema.items as Schema));
     case 'object': {
       if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;

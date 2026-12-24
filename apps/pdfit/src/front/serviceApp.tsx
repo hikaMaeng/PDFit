@@ -1,5 +1,5 @@
-import { configurePdfitBrowserAccount, gestureBindings, createPdfitServiceApp, enableFreeDriveTags } from '@pdfit/pdfit/client/service';
-import { Bot2Assistant } from '@pdfit/bot2/front';
+import { configurePdfitBrowserAccount, gestureBindings, createPdfitServiceApp, enableFreeDriveTags, ViewerPopupFrame } from '@pdfit/pdfit/client/service';
+import { createBotAssistant } from './botAssistant';
 import type { FreeSession } from './auth/api';
 import { settingsNavItem } from './nav/settingsNavItem';
 import { settingsRoute } from './routes/settingsRoute';
@@ -15,7 +15,7 @@ export function createAuthenticatedService(session: FreeSession) {
   void gestureBindings.connectAccount();
   enableFreeDriveTags();
   return createPdfitServiceApp({
-    AssistantExtension: Bot2Assistant,
+    AssistantExtension: createBotAssistant(ViewerPopupFrame),
     appName: 'PDFit',
     appVersion: __APP_VERSION__,
     extraRoutes: [settingsRoute, { path: SHARED_INBOX_PATH + '/:senderId?', element: <SharedInboxPage /> }, { path: '/drive', element: <DriveLibrary /> },

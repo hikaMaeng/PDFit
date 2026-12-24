@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The viewer's earlier **Bot** is gone. Use **Bot2** to chat. Conversations saved by the earlier Bot stay in the database, and search no longer lists them. Neuron Robo is unchanged.
 - Save a Neuron Robo bubble to Comments with one button. The comment keeps the page and any quiz and shows a robot icon, and the bubble shows that you saved it.
 - Write quizzes in comments: two to six choices, a correct answer and optional notes.
 

@@ -7,7 +7,7 @@ import MarkChatReadOutlined from '@mui/icons-material/MarkChatReadOutlined';
 import { QuizChoices } from '../../quiz/QuizChoices.js';
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePdfitI18n } from '../../../i18n/usePdfitI18n.js';
-import type { BookBotModel } from '../model.js';
+import type { CommentBook } from '../../../../common/protocol/book-comments/index.js';
 import { getRobo } from './model.js';
 import { Neuron } from './Neuron.js';
 import { ROBO } from './resource.js';
@@ -18,9 +18,9 @@ const hideOffset = 24;
 const tool = { p: 0, width: 26, height: 26, color: 'inherit', '&:hover': { bgcolor: '#67baff33' },
   '&:disabled': { color: 'inherit', opacity: .27 }, '&:focus-visible': { outline: '2px solid #3698fc' } };
 
-export const NeuronRobo = memo(function NeuronRobo({ bot, page }: { bot: BookBotModel; page: number }) {
+export const NeuronRobo = memo(function NeuronRobo({ book, page }: { book: CommentBook; page: number }) {
   const { t, language } = usePdfitI18n();
-  const model = getRobo(bot);
+  const model = getRobo(book);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const message = model.current;
   const quiz = message?.quiz;

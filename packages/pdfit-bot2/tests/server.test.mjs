@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { bot2Tools, invokeBot2Tool, sanitizeData } from '../dist/server/tools.js';
 import { trackPendingJob, reconcileJob, recordAttempt, reconcileRetry, unfinished } from '../dist/server/reconcile.js';
 import { directOperation, directOperationAnswer } from '../dist/server/directOperations.js';
+import { citationMarkdown, pageFromHref, internalHref } from '../dist/front/links.js';
 
 const context = { tabId: 'tab', surface: 'viewer', book: { folder: 'folder', filename: 'book.pdf' }, revision: 'one' };
 const options = { pool: undefined, complete: async () => ({ content: '', toolCalls: [] }) };
@@ -115,4 +116,24 @@ test('education and batch jobs complete only when their registered IDs are confi
   reconcileJob(run, command('read', 'study.education_generation', { id: 'set' }), { id: 'job', status: 'succeeded' });
   reconcileJob(run, command('read', 'study.batch_status'), { batch: { id: 'batch-id', status: 'done' } });
   assert.equal(unfinished(run), false);
+});
+
+test('page citations become in-viewer links, including ranges and lists, without touching code or links', () => {
+  assert.equal(citationMarkdown('근거 [PDF p. 12] 입니다'), '근거 [PDF p. 12](#pdfit-page-12) 입니다');
+  assert.equal(citationMarkdown('[PDF p. 3-5]'), '[PDF p. 3](#pdfit-page-3)-[5](#pdfit-page-5)');
+  assert.equal(citationMarkdown('[PDF pp. 3, 7]'), '[PDF p. 3](#pdfit-page-3), [7](#pdfit-page-7)');
+  assert.equal(citationMarkdown('`[PDF p. 2]` [PDF p. 2](#x)'), '`[PDF p. 2]` [PDF p. 2](#x)');
+  assert.equal(pageFromHref('#pdfit-page-12'), 12);
+  assert.equal(pageFromHref('#pdfit-page-0'), null);
+  assert.equal(internalHref('/viewer/folder/book.pdf?page=3'), true);
+  assert.equal(internalHref('//evil.example/viewer/a/b'), false);
+});
+
+test('a quiz can be saved into a book comment, and malformed quizzes never reach the browser', async () => {
+  assert.ok(bot2Tools(options, context).some(tool => tool.function.name === 'pdfit_comments__create' && tool.function.parameters.properties.quiz));
+  const quiz = { choices: ['A', 'B', 'C'], correct: 1, explanation: 'B is stated on the page.' };
+  const saved = await invoke('pdfit_comments__create', { body: 'Which is it?', referencePages: [3], quiz });
+  assert.deepEqual(saved.command.args.quiz, quiz);
+  assert.equal((await invoke('pdfit_comments__create', { body: 'Q', quiz: { choices: ['only'], correct: 0 } })).status, 'failed');
+  assert.equal((await invoke('pdfit_comments__create', { body: 'Q', quiz: { choices: ['A', 'B'] } })).status, 'failed');
 });
