@@ -15,3 +15,4 @@
 | PDFit 리팩터링 계획과 진행 기록 | [docs/11-refactoring-plan.md](11-refactoring-plan.md) |
 | 개편 전후 변경 이력과 오류 재발 방지 | [docs/12-architecture-review.md](12-architecture-review.md) |
 | 독립 Bot2 설계와 검토 | [docs/bot2-design.md](bot2-design.md) |
+| Neuron Robo 피드백 반영 계획(미구현) | [docs/13-robo-feedback-plan.md](13-robo-feedback-plan.md) |
