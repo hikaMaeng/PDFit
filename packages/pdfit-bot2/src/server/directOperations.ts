@@ -51,9 +51,12 @@ export function directOperationAnswer(operation: DirectOperation): string {
     if (typeof linked === 'number' && typeof total === 'number' && typeof unresolved === 'number') {
       const lines = [`목차 ${total}개 중 **${linked}개 연결, ${unresolved}개 미연결**입니다.`,
         `확인한 연결 ${typeof data.matched === 'number' ? data.matched : 0}개를 이번 작업에서 추가했습니다.`];
+      if (typeof data.corrected === 'number' && data.corrected > 0) lines.push(`장 표지나 목차 쪽을 가리키던 연결 ${data.corrected}개를 본문 쪽으로 바로잡았습니다.`);
       if (isRecord(data.coverage)) lines.push(`OCR 확인 범위 ${String(data.coverage.saved ?? '미확인')} / ${String(data.coverage.total ?? '미확인')}쪽`);
-      if (unresolved > 0) lines.push('나머지 항목은 본문에서 목적지를 확인하지 못했습니다. 기존에 확인한 링크는 보존했습니다.');
-      if (result?.status !== 'done' && result?.message) lines.push(result.message);
+      if (unresolved > 0) {
+        const open = Array.isArray(data.unresolvedEntries) ? data.unresolvedEntries.filter(isRecord) : [];
+        lines.push('본문 제목을 찾지 못한 항목은 비워 두었습니다.' + (open.length ? '\n\n' + open.map(item => `- ${cell(item.title)}`).join('\n') : ''));
+      }
       return lines.join('\n\n');
     }
     return result?.message || '목차 연결 결과를 확인하지 못했습니다. 작업 기록을 확인해 주세요.';

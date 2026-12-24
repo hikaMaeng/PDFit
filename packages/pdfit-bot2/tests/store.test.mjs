@@ -237,6 +237,29 @@ test('a pending model round releases the HTTP response and a later poll claims e
     assert.equal(directTurn.status, 'complete');
     assert.match(directTurn.answer, /213개/);
     assert.equal(rounds, 5, 'direct structured reads do not use the language model');
+
+    const partialId = randomUUID();
+    await post('/turns', { sessionId: initial.step.session.id, turnId: partialId, question: '목차 항목을 실제 페이지에 연결해', context });
+    let partialCommand;
+    for (let attempt = 0; attempt < 100 && !partialCommand; attempt++) {
+      partialCommand = (await post(`/turns/${partialId}/next`, { tabId, consumerId })).step.command;
+      if (!partialCommand) await delay(20);
+    }
+    assert.equal(partialCommand.action, 'outline.align');
+    await post(`/turns/${partialId}/begin`, { tabId, consumerId, commandId: partialCommand.id });
+    await post(`/turns/${partialId}/receipt`, { context, consumerId, receipt: { commandId: partialCommand.id, status: 'failed',
+      data: { linked: 1, total: 2, matched: 1, unresolved: 1, unresolvedEntries: [{ key: '1', title: 'Missing section', candidates: [9] }] } } });
+    let partialTurn;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      partialTurn = (await post(`/turns/${partialId}/next`, { tabId, consumerId })).step.session.turns.at(-1);
+      if (partialTurn.status !== 'running') break;
+      await delay(20);
+    }
+    assert.equal(rounds, 6, 'unresolved outline entries are handed to the language model');
+    assert.equal(partialTurn.executionMode, undefined);
+    const handoff = prompts.at(-1).at(-1);
+    assert.equal(handoff.tool_call_id, 'direct-align');
+    assert.deepEqual(JSON.parse(handoff.content).data.unresolvedEntries[0].candidates, [9]);
   } finally {
     gate.resolve();
     if (server) await new Promise(resolve => server.close(resolve));

@@ -1,5 +1,6 @@
 import { actionFor, validateActionArgs, validateActionContext } from '../common/actions.js';
 import type { Bot2Command, Bot2Context, Bot2Receipt } from '../common/protocol/bot2/index.js';
+import { alignOutlineRows } from './outlineAlign.js';
 
 type Book = NonNullable<Bot2Context['book']>;
 type Host = {
@@ -284,50 +285,6 @@ function outlineRows(value: unknown): OutlineRow[] | null {
   return rows.every(row => typeof row?.key === 'string' && typeof row?.title === 'string' && Number.isInteger(row?.depth) && (row?.page === null || Number.isInteger(row?.page)))
     ? rows.map(({ key, title, depth, page }) => ({ key, title, depth, page })) : null;
 }
-const normalizeHeading = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, '');
-
-/** Match only unambiguous exact heading lines in already saved OCR, preserving existing links. */
-export function alignOutlineRows(rows: OutlineRow[], pages: { page: number; text: string }[]): OutlineRow[] {
-  const titles = new Map<string, number[]>();
-  rows.forEach((row, index) => {
-    const key = normalizeHeading(row.title);
-    if (key.length < 3) return;
-    const existing = titles.get(key) ?? [];
-    existing.push(index);
-    titles.set(key, existing);
-  });
-  const candidates = new Map<number, Set<number>>();
-  for (const { page, text } of pages) {
-    const matches = new Set<number>();
-    const lines = text.split(/\r?\n/).map(normalizeHeading).filter(Boolean);
-    // Exact one- or two-line matches tolerate line-wrap in OCR without matching substrings.
-    for (let index = 0; index < lines.length; index++) {
-      for (const key of [lines[index], lines[index] + (lines[index + 1] ?? '')]) {
-        const found = titles.get(key);
-        if (found?.length === 1) matches.add(found[0]);
-      }
-    }
-    // Printed table-of-contents pages commonly contain many headings. They are not destination evidence.
-    if (matches.size > 4 || /(?:table\s+of\s+contents|^\s*목\s*차\s*$)/im.test(text)) continue;
-    for (const index of matches) {
-      const existing = candidates.get(index) ?? new Set<number>();
-      existing.add(page);
-      candidates.set(index, existing);
-    }
-  }
-  const linked = rows.map(row => ({ ...row }));
-  for (let index = 0; index < linked.length; index++) {
-    if (linked[index].page !== null) continue;
-    const matches = candidates.get(index);
-    if (matches?.size !== 1) continue;
-    const candidate = [...matches][0];
-    const previous = linked.slice(0, index).reverse().find(row => row.page !== null)?.page ?? 1;
-    const next = rows.slice(index + 1).find(row => row.page !== null)?.page ?? Number.MAX_SAFE_INTEGER;
-    if (candidate >= previous && candidate <= next) linked[index].page = candidate;
-  }
-  return linked;
-}
-
 async function outlineVersion(entries: OutlineRow[]) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(entries)));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -366,13 +323,13 @@ async function alignOutline(context: Bot2Context, host: Host, signal: AbortSigna
     }));
     pages.push(...batch);
   }
-  const ocrEntries = alignOutlineRows(visible, pages);
-  // Both sources must agree where they supply destinations. Existing reader links are never overwritten.
+  const recognizedRows = alignOutlineRows(visible, pages, context.pageCount ?? undefined);
+  const corrected = new Set(recognizedRows.corrected);
+  // A heading found on the page itself wins over the text-layer match. Saved links change only when
+  // they pointed at a contents list instead of the heading.
   const entries = visible.map((entry,index)=> {
-    if (entry.page !== null) return {...entry};
-    const native = direct?.[index].page ?? null;
-    const recognized = ocrEntries[index].page;
-    const candidate = native !== null && recognized !== null && native !== recognized ? null : native ?? recognized;
+    if (entry.page !== null && !corrected.has(entry.key)) return {...entry};
+    const candidate = recognizedRows.rows[index].page ?? direct?.[index].page ?? null;
     return { ...entry, page: Number.isInteger(candidate)&&candidate!>0&&(!context.pageCount||candidate!<=context.pageCount)?candidate:null };
   });
   // Reject mutually contradictory newly proposed links instead of saving an arbitrary winner.
@@ -381,24 +338,26 @@ async function alignOutline(context: Bot2Context, host: Host, signal: AbortSigna
   for(let index=0;index<entries.length;index++) {
     const current=entries[index].page;
     if(current===null)continue;
-    if(visible[index].page===null&&priorMaximum>current)invalid.add(index);
+    if((visible[index].page===null||corrected.has(visible[index].key))&&priorMaximum>current)invalid.add(index);
     priorMaximum=Math.max(priorMaximum,current);
   }
   let laterMinimum=Number.MAX_SAFE_INTEGER;
   for(let index=entries.length-1;index>=0;index--) {
     const current=entries[index].page;
     if(current===null)continue;
-    if(visible[index].page===null&&laterMinimum<current)invalid.add(index);
+    if((visible[index].page===null||corrected.has(visible[index].key))&&laterMinimum<current)invalid.add(index);
     laterMinimum=Math.min(laterMinimum,current);
   }
-  for(const index of invalid) entries[index].page=null;
+  for(const index of invalid) entries[index].page=visible[index].page;
   const matched = entries.filter((row, index) => row.page !== null && visible[index].page === null).length;
+  const fixed = entries.filter((row, index) => visible[index].page !== null && row.page !== visible[index].page).length;
   const linked=entries.filter(row=>row.page!==null).length;
   const unresolved=entries.length-linked;
-  const data = { matched, linked, total:entries.length, scanned:pages.length, unresolved, entries, usedPdfTextLayer:Boolean(direct), persisted:false };
+  const open = recognizedRows.unresolved.filter(item => entries.some(row => row.key === item.key && row.page === null));
+  const data = { matched, corrected: fixed, unresolvedEntries: entries.flatMap(row => row.page === null ? [open.find(item => item.key === row.key) ?? { key: row.key, title: row.title, candidates: [] }] : []).slice(0, 40), linked, total:entries.length, scanned:pages.length, unresolved, entries, usedPdfTextLayer:Boolean(direct), persisted:false };
   const latest = await host.snapshot();
   if (!sameBook(latest.book, book) || latest.revision !== context.revision) throw new ActionFailure('The reader or document revision changed during outline matching.');
-  if (matched || (linked && storedBefore===null)) {
+  if (matched || fixed || (linked && storedBefore===null)) {
     const storedAfter = await request(target, signal).then(result => result.data).catch(error => {
       if (error instanceof ApiFailure && error.status === 404) return null;
       throw error;
@@ -410,7 +369,7 @@ async function alignOutline(context: Bot2Context, host: Host, signal: AbortSigna
     if (JSON.stringify(saved) !== JSON.stringify(entries)) throw new ActionFailure('The saved outline could not be confirmed after matching.', true);
     data.persisted=true;
   } else data.persisted=storedBefore!==null;
-  if (!unresolved) return { status:200,data,receiptStatus:'done',message:'All outline entries have verified destinations.' };
+  if (!unresolved) return { status:200,data,receiptStatus:'done',message:'목차의 모든 항목을 실제 페이지에 연결했습니다.' };
   const total=latest.pageCount??context.pageCount;
   const indexed = new Set([...indices,...(Array.isArray(coverage.blankPages)?coverage.blankPages:[])]);
   const firstMissing = total ? Array.from({length:total},(_,index)=>index).find(index=>!indexed.has(index)) : undefined;
@@ -419,15 +378,15 @@ async function alignOutline(context: Bot2Context, host: Host, signal: AbortSigna
     const statusPath='/api/ocr/scan'+query(book);
     const currentJob=record(record((await request(statusPath,signal)).data)?.job);
     if (currentJob&&['running','cancelling','stopping'].includes(String(currentJob.status))) {
-      return {status:202,receiptStatus:'pending',data:{...summary,job:currentJob,resumeAction:'outline.align'},message:`${unresolved} outline entries remain unresolved. Await the running OCR scan before continuing.`};
+      return {status:202,receiptStatus:'pending',data:{...summary,job:currentJob,resumeAction:'outline.align'},message:`${unresolved}개 항목이 남았습니다. 진행 중인 OCR 스캔을 기다립니다.`};
     }
     // Avoid an endless loop on a terminal OCR attempt which already covered the missing range.
     if (!currentJob || !['failed','cancelled','completed'].includes(String(currentJob.status)) || (typeof currentJob.startPage==='number' && currentJob.startPage>firstMissing+1)) {
       const started=await request('/api/ocr/scan',signal,'POST',{...book,startPage:firstMissing+1},revision);
-      return {status:202,receiptStatus:'pending',data:{...summary,job:record(started.data)?.job,resumeAction:'outline.align'},message:`${unresolved} outline entries remain unresolved. OCR was queued to obtain missing page evidence.`};
+      return {status:202,receiptStatus:'pending',data:{...summary,job:record(started.data)?.job,resumeAction:'outline.align'},message:`${unresolved}개 항목이 남았습니다. 빠진 쪽의 OCR을 시작했습니다.`};
     }
   }
-  return {status:200,receiptStatus:'failed',data:summary,message:`${linked}/${entries.length} outline entries are linked; ${unresolved} remain unresolved. The verified partial result is preserved; review conflicting or missing evidence.`};
+  return {status:200,receiptStatus:'failed',data:summary,message:`${entries.length}개 중 ${linked}개를 연결했고 ${unresolved}개는 본문 제목을 찾지 못했습니다.`};
 }
 
 async function runAction(command: Bot2Command, context: Bot2Context, host: Host, signal: AbortSignal): Promise<ApiResult> {

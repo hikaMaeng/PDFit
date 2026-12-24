@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { actionCatalog, actionFor, isActionAvailable, validateActionArgs, validateActionContext } from '../dist/common/actions.js';
-import { alignOutlineRows, executeBrowserAction } from '../dist/front/actions.js';
+import { executeBrowserAction } from '../dist/front/actions.js';
+import { alignOutlineRows } from '../dist/front/outlineAlign.js';
 
 const tabId = '11111111-1111-4111-8111-111111111111';
 const commandId = '22222222-2222-4222-8222-222222222222';
@@ -78,8 +79,37 @@ test('outline matcher fills only unique exact saved OCR evidence and keeps exist
     { page: 9, text: 'Ambiguous topic' },
     { page: 25, text: 'Missing evidence' },
   ];
-  assert.deepEqual(alignOutlineRows(rows, pages).map(row => row.page), [4, 7, null, null, 20]);
+  const result = alignOutlineRows(rows, pages);
+  // A repeated exact heading resolves to its first body page, in outline order.
+  assert.deepEqual(result.rows.map(row => row.page), [4, 7, 8, null, 20]);
+  assert.deepEqual(result.unresolved.map(item => item.title), ['Missing evidence']);
   assert.equal(rows[1].page, null);
+});
+
+test('outline alignment skips contents and chapter lists, links chapters and corrects a listed page', () => {
+  const row = (key, title, depth, page = null) => ({ key, title, depth, page });
+  const rows = [
+    row('0', '1장. 그래프의 이해', 0), row('0.0', '1.1 그래프란 무엇인가?', 1, 8), row('0.1', '1.2 인공지능과 그래프', 1), row('0.2', '1.3 언어모형과 그래프', 1),
+    row('1', '2장. 그래프의 활용', 0), row('1.0', '2.1 검색 엔진의 시작', 1), row('1.1', '2.2 추천 시스템', 1),
+  ];
+  const listing = (chapter, names) => [chapter, ...names].join('\n');
+  const first = ['1.1. 그래프란 무엇인가?', '1.2. 인공지능과 그래프', '1.3. 언어모형과 그래프'];
+  const second = ['2.1. 검색 엔진의 시작', '2.2. 추천 시스템'];
+  const pages = [
+    { page: 6, text: '목차\n' + [...first, ...second].map((line, i) => `${line}    ${10 + i * 4}`).join('\n') },
+    { page: 8, text: listing('그래프의 이해', first) },
+    { page: 10, text: '앞선 설명이 이어진다.\n1.1. 그래프란 부엇인가?\n본문' },
+    { page: 16, text: '1.2. 인공지능과 그래프\n본문' },
+    { page: 17, text: '1. 그래프의 이해    17\n본문' },
+    { page: 20, text: '1.3.언어모형과 그래프\n1.3.1. 세부 방법\n본문' },
+    { page: 27, text: listing('그래프의 활용', second) },
+    { page: 28, text: '2\n그래프의 활용\n본문을 시작한다.\n2.1. 검색 엔진의 시작' },
+    { page: 37, text: '2.2. 추천 시스템\n본문' },
+  ];
+  const result = alignOutlineRows(rows, pages);
+  assert.deepEqual(result.rows.map(item => item.page), [8, 10, 16, 20, 27, 28, 37]);
+  assert.deepEqual(result.corrected, ['0.0']);
+  assert.deepEqual(result.unresolved, []);
 });
 
 test('browser executor protects stale revisions, denies an unapproved delete, and reports jobs pending', async () => {

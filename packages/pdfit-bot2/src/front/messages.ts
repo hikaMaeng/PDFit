@@ -1,5 +1,5 @@
 const ko = {
-  name: '봇', history: '봇 대화 기록', newConversation: '새 대화', close: '봇 닫기', question: '봇에게 질문', send: '질문 보내기', cancel: '실행 중단',
+  name: 'bot', history: '봇 대화 기록', newConversation: '새 대화', close: '봇 닫기', question: '봇에게 질문', send: '질문 보내기', cancel: '실행 중단',
   empty: '읽고 있는 책에 대해 묻거나 PDFit 작업을 부탁해 보세요.', attachImages: '이미지 첨부', attachPdfs: '서재에 등록할 PDF 첨부',
   ideas: '지금 쪽에서 아이디어 얻기', ideaPrompt: '지금 보고 있는 쪽을 읽고, 생각을 넓힐 수 있는 아이디어를 쪽 번호와 함께 제안해 주세요.',
   imageAttachment: '첨부 이미지', imageLimit: '이미지는 3개까지 첨부할 수 있습니다.', imageType: 'PNG, JPEG, WebP 이미지를 3MB 이하로 첨부해 주세요.',
