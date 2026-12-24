@@ -47,8 +47,8 @@ test('a phrase quoted without the text layer spacing is found only when it occur
   assert.equal(findPhrase(text, '없는 문장'), null);
 });
 
-test('rectangles of one printed line become one highlight', () => {
-  const lines = lineRects([{ left: 10, top: 10, right: 40, bottom: 22 }, { left: 42, top: 11, right: 80, bottom: 23 },
-    { left: 10, top: 30, right: 50, bottom: 42 }, { left: 5, top: 5, right: 5, bottom: 5 }]);
-  assert.deepEqual(lines, [{ left: 10, top: 10, right: 80, bottom: 23 }, { left: 10, top: 30, right: 50, bottom: 42 }]);
+test('rectangles of one printed line become one highlight that ignores an oversized glyph box', () => {
+  const lines = lineRects([{ left: 10, top: 10, right: 40, bottom: 22 }, { left: 42, top: 2, right: 50, bottom: 33 },
+    { left: 52, top: 10, right: 80, bottom: 22 }, { left: 10, top: 30, right: 50, bottom: 42 }, { left: 5, top: 5, right: 5, bottom: 5 }]);
+  assert.deepEqual(lines, [{ left: 10, top: 10, right: 80, bottom: 22 }, { left: 10, top: 30, right: 50, bottom: 42 }]);
 });

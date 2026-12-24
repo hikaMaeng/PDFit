@@ -75,18 +75,24 @@ export function findPhrase(text: string, phrase: string): [number, number] | nul
   return [offsets[start], offsets[start + needle.length - 1] + 1];
 }
 
-/** Joins the client rectangles of a text range into one rectangle per printed line. */
+/**
+ * Joins the client rectangles of a text range into one rectangle per printed line. A text layer can give
+ * one glyph a box several times taller than its neighbours, so a line takes the median top and bottom.
+ */
 export function lineRects(rects: ReadonlyArray<{ left: number; top: number; right: number; bottom: number }>) {
-  const lines: { left: number; top: number; right: number; bottom: number }[] = [];
+  const median = (values: number[]) => values.sort((left, right) => left - right)[values.length >> 1];
+  const lines: { left: number; right: number; tops: number[]; bottoms: number[] }[] = [];
   for (const rect of rects) {
     if (rect.right - rect.left < 1 || rect.bottom - rect.top < 1) continue;
-    const middle = (rect.top + rect.bottom) / 2;
-    const line = lines.find(item => middle > item.top && middle < item.bottom);
-    if (!line) { lines.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }); continue; }
+    const line = lines.find(item => {
+      const top = median([...item.tops]), bottom = median([...item.bottoms]);
+      return Math.abs((rect.top + rect.bottom) - (top + bottom)) < Math.min(rect.bottom - rect.top, bottom - top);
+    });
+    if (!line) { lines.push({ left: rect.left, right: rect.right, tops: [rect.top], bottoms: [rect.bottom] }); continue; }
     line.left = Math.min(line.left, rect.left); line.right = Math.max(line.right, rect.right);
-    line.top = Math.min(line.top, rect.top); line.bottom = Math.max(line.bottom, rect.bottom);
+    line.tops.push(rect.top); line.bottoms.push(rect.bottom);
   }
-  return lines;
+  return lines.map(line => ({ left: line.left, top: median(line.tops), right: line.right, bottom: median(line.bottoms) }));
 }
 
 export function selectPdfPhrase(page: HTMLElement, phrase: string) {
