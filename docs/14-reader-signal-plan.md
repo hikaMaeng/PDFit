@@ -2,162 +2,167 @@
 
 상태: 계획. 구현하지 않았다. [13번 계획](13-robo-feedback-plan.md)을 대신한다.
 
-## 성찰이란
+## 구조
 
-로봇이 자기 결과를 두고 세 가지를 묻는 일이다.
+가중치를 학습시키지 않고 RLHF의 역할을 셋으로 옮긴다.
 
-1. **목표 안에 있었나.** 기능마다 목표 지표를 정해 둔다. 퀴즈는 "첫 답 정답률 40~80%".
-2. **아니면 무엇 하나를 바꿀까.** 난이도, 빈도, 다룰 개념 같은 설정 하나를 고른다.
-3. **바꾼 뒤 나아졌나.** 바꾼 설정으로 만든 결과만 다시 잰다.
+| RLHF | 여기서 |
+| --- | --- |
+| 정책 | 지시문과, 로봇이 이 독자에 대해 적은 **노트** |
+| 보상 | 독자의 반응. 검토 요청에는 남긴 말과 지운 말의 실례로 들어간다 |
+| 탐색 | 시험 중인 노트를 절반의 차례에만 적용 |
 
 ```
- ① 로봇이 설정을 정해 만든다         → robo_acts (설정, 이유, 본문)
- ② 독자가 보고, 풀고, 저장한다       → reader_signals
- ③ 기능의 decide()가 ①②를 읽는다    → 다음 설정 + 이유
- ④ 다음 ①이 그 설정으로 지시문을 바꾼다 → ③에서 다시 잰다
+ 생성  pick()이 기능을 고르고, 적용할 노트를 넣어 만든다      → robo_acts (속성, 적용한 노트)
+ 반응  독자가 보고, 풀고, 저장하고, 지운다                    → reader_signals
+ 성찰  (주기 작업) 코드가 결과표를 만든다
+         → 모델이 표와 본문을 읽고 "왜"를 가설로 적는다         → reader_notes (trial)
+         → 코드가 근거를 확인하고, 적용·미적용을 비교해 유지하거나 버린다
+ 적용  다음 생성이 유지·시험 중인 노트를 읽는다
 ```
 
-③은 저장해 둔 사실만 읽는 함수다. 해석 규칙을 고치면 지난 반응으로 다시 계산할 수 있다. 결과마다 "왜 이 설정이었는지"가 `robo_acts`에 남아 거슬러 올라갈 수 있다.
+모델은 가설만 낸다. 사실 확인과 판정은 코드가 하고, 독자는 노트를 보고 지우거나 고친다.
 
-## 퀴즈로 끝까지 따라가기
+## 퀴즈 따라가기
 
 | 순서 | 일어나는 일 | 남는 것 |
 | --- | --- | --- |
-| 1 | 난이도 2로 "해지 통보 기한" 퀴즈를 낸다 | act: `난이도 2`, 출제한 단락 |
-| 2 | 화면에 뜬다 | `shown` |
-| 3 | 2번 보기를 고른다. 오답이다 | `answered {choice:1, correct:false, first:true}` |
-| 4 | 정답을 보고 "다시 풀기"로 맞힌다 | `answered {first:false}`. 난이도 판정에서 뺀다 |
-| 5 | 난이도 2의 첫 답이 6개 모였고 1개만 맞았다 | `decide()`: 목표보다 낮음 → 난이도 1, 틀린 단락 복습 |
-| 6 | 다음 퀴즈 지시문에 "본문에 적힌 조건 하나를 확인하는 문제"가 들어간다 | act: `난이도 1`, `이유: 2단계 정답 1/6` |
-| 7 | 복습 차례에는 1번의 단락을 입력으로 주고 "지난 화제를 피하라" 지시를 끈다 | act: `복습 대상: 1번 act` |
-| 8 | 난이도 1의 첫 답을 다시 6개 모아 잰다 | 40% 미만이면 난이도 문제가 아니라고 보고 형식을 바꾸는 시험을 연다 |
+| 1 | 난이도 2의 3지선다를 낸다 | act: 난이도, 형식, 근거 단락, 보기마다 "놓친 조건의 종류" |
+| 2 | 2주 동안 9개가 화면에 뜬다. 첫 답은 5개이고 2개 맞았다 | `shown` 9, `answered` 5 |
+| 3 | 성찰이 결과표를 만든다. 오답 3개의 놓친 조건이 모두 `예외`다. 안 푼 4개 중 3개는 쪽을 넘긴 직후였다 | 저장하지 않음 |
+| 4 | 모델이 노트를 낸다. "난이도가 아니라 예외 조항에서 막힌다. 근거 act 3개" | note `trial`: 예외 조항 복습 |
+| 5 | 코드가 근거를 확인한다. act가 있는지, 셋 다 오답이고 놓친 조건이 `예외`인지 | 틀리면 폐기 |
+| 6 | 이후 퀴즈 차례의 절반은 저장해 둔 단락으로 복습 문제를 낸다. 이때 "지난 화제를 피하라"를 끈다 | act: 적용한 노트 또는 `held_out` |
+| 7 | 판정 지표는 **며칠 뒤 같은 개념의 첫 답 정답**과 응답률이다 | note `kept` 또는 `dropped` |
+| 8 | 안 푼 것은 다른 노트다. "쪽을 넘긴 직후에는 퀴즈를 내지 않는다"가 `pick()`을 바꾼다 | 난이도와 섞지 않음 |
 
-7번이 없으면 복습은 일어나지 않는다. 지금 `quizPrompt`는 지난 화제를 피하라 하고 `QUIZ_REVIEW`는 지난 것과 닮은 문제를 탈락시킨다.
+난이도 정답률은 성공 기준으로 쓰지 않는다. 난이도를 내리면 오르는 값이라 나아졌다는 증거가 아니다. 40~80%를 크게 벗어난 상태가 첫 답 12개 이상에서 이어질 때 한 단계 바꾸는 안전 범위로만 둔다. 6개로 판단하면 실제 정답률이 60%인 독자도 약 41% 확률로 난이도가 바뀐다.
 
-### 퀴즈 판정표
+지금 `quizPrompt`와 `QUIZ_REVIEW`는 지난 것과 닮은 문제를 막으므로, 6의 해제가 없으면 복습은 일어나지 않는다.
 
-| 관찰 | 뜻 | 바꾸는 것 |
-| --- | --- | --- |
-| 첫 답 정답률 40% 미만 | 어렵다 | 난이도 한 단계 내림, 틀린 단락 복습 |
-| 80% 초과 | 쉽다 | 한 단계 올림 |
-| 화면에 떴는데 안 푼 것 3개 연속 | 지금은 원하지 않는다 | 빈도 내림 |
-| 빈도를 내려도 계속 안 품 | 형식이 안 맞을 수 있다 | 다른 형식(빈칸, ○×) 시험. 형식을 만들 때 추가 |
-| 코멘트로 저장 | 그 개념에 관심 | 복습 후보. 난이도에는 안 쓴다 |
-| 코멘트 창에서 다시 풂 | 다시 볼 가치를 느낀다 | 관심 |
+## 대사 따라가기
 
-- 난이도는 1(본문 조건 확인), 2(새 상황에 적용, 지금 수준), 3(조건 두 개 구분)이다.
-- 지금 설정으로 만든 문제의 첫 답만 센다. 설정을 바꾸면 처음부터 다시 센다. 그래야 옛 답 때문에 연달아 바뀌지 않는다.
-- 6개가 안 되면 바꾸지 않는다. 책 하나에서 모자라면 계정 전체 값을 쓴다. 퀴즈는 말 다섯 개에 많아야 하나라 책 하나로는 모자란 때가 많을 것이다.
-- 수치는 시작값이고 근거가 있는 값이 아니다.
+| 순서 | 일어나는 일 |
+| --- | --- |
+| 1 | 후보 3개 중 검토가 하나를 고른다. act에 고른 후보의 갈래(`try`), 검토의 `gain`, 탈락 후보와 사유를 남긴다. 지금은 모두 버린다 |
+| 2 | 독자가 3개를 코멘트로 저장하고 2개를 "뻔해"로 지운다 |
+| 3 | 결과표: 저장은 모두 `try`/`example`, 삭제는 `notice`/`decision` |
+| 4 | 노트: "바로 써 볼 예시를 남긴다. 근거 5개" |
+| 5 | 적용: 후보 가산점을 갈래 선호로 바꿔 **상위 2개만** 검토에 넘기고, `REVIEW`에 남긴 말과 지운 말을 실례로 넣는다. 순서만 바꾸면 검토의 선택이 달라지지 않는다 |
+| 6 | 절반의 차례에만 적용하고 남긴 비율을 비교한다. 무반응은 부정이 아니라 빈 값이다 |
 
-난이도를 내리면 정답률이 오르는 것은 당연하다. 그래서 확인할 것은 "모델이 난이도 지시를 따르는가"다. 같은 단락으로 1단계와 3단계를 만들어 사람이 구별되는지 먼저 본다.
+갈래와 `gain`이 취향을 가를 만큼 일관된지는 확인하지 않았다. 0단계에서 본다.
 
-## 한 줄 대사
+## 노트의 일생
 
-대사에는 정답이 없어 목표를 "지우지 않고 남기거나 다시 찾는가"로 둔다.
+| 상태 | 뜻 |
+| --- | --- |
+| `proposed` | 모델이 낸 직후. 코드 확인 전 |
+| `trial` | 해당 차례의 절반에 무작위로 적용 |
+| `kept` | 항상 적용 |
+| `dropped` | 적용하지 않음. 같은 내용을 다시 내지 않는다 |
 
-| 반응 | 뜻 | 다음 생성에서 바뀌는 것 |
-| --- | --- | --- |
-| 코멘트 저장, 화살표로 되돌아와 봄 | 그 개념에 관심. 말투가 좋았는지는 알 수 없다 | 지금 쪽에 그 개념의 단락이 있으면 `readingFocus` 가산. 없으면 복습 차례에 저장한 단락 사용 |
-| 삭제 "뻔해", "또 그 얘기" | 새 정보가 없었다 | 작가 지시에 해당 문장 추가, 그 말을 피할 화제로 |
-| 삭제 "말투가 별로" | 표현 | "바라는 점" 입력을 권한다. 자동으로 말투를 고르지 않는다 |
-| 접기 | 방해됐을 수 있다 | 연속되면 생성 간격을 늘린다 |
+- 판정은 적용·미적용이 각각 반응 8건을 채운 때 한 번만 한다. 성공률의 베타 사후분포에서 적용 쪽이 나을 확률이 0.9를 넘으면 `kept`다. 60일 안에 못 채우면 `dropped`(효과 미확인)다.
+- 이 기준의 한계: 효과가 없어도 약 10%는 통과한다. 40%를 70%로 올리는 효과는 약 49%, 30%를 80%로 올리는 효과는 약 81%를 잡는다. 작은 개선은 거의 못 잡는다.
+- 대사는 반응이 드물어 대부분 판정에 이르지 못할 수 있다. 그래서 노트 화면에서 독자가 바로 `kept`나 `dropped`로 바꿀 수 있다.
+- 같은 (범위, 기능)에는 `trial`을 하나만 둔다.
+- 독자가 직접 적은 노트("바라는 점")는 시험 없이 `kept`이고 다른 노트보다 앞선다.
 
-말투를 자동으로 배우는 경로는 두지 않았다. 지금 구조에서는 후보 순서를 바꿔도 검토 요청의 선택이 바뀌지 않고, 말투만 가리키는 반응도 없다.
+성찰은 새 반응이 20개 쌓이면 기존 주기 작업 스케줄러에서 돈다. 모델은 정해진 조정 항목 가운데 하나를 골라 노트를 최대 1개 낸다. 출력은 형식 검사로 거르고 토큰 상한은 넣지 않는다. 코드는 act id와 셀 수 있는 주장(정오, 반응, 속성)을 확인한다. 문장의 뜻까지는 확인하지 못하며 그 몫은 시험과 독자에게 있다.
 
 ## 반응
 
 | 지금 있는 행동(기록만 하면 됨) | 새로 만드는 것 |
 | --- | --- |
-| 화면에 뜸, 답, 다시 풀기, 화살표 이동, 코멘트 저장, 코멘트 창에서 풀기, 접기 | 좋아요, 삭제와 사유, 바라는 점, 대사에서 대화 열기 |
+| 화면에 뜸, 답, 다시 풀기, 화살표로 되돌아옴, 코멘트 저장, 코멘트 창에서 풀기, 접기 | 좋아요, 삭제와 사유, 바라는 점, 대화 열기 |
 
-반응에는 누가 했는지(`actor`)를 적는다. Bot이 `viewer.robo`로 대신 누른 것은 취향 계산에서 뺀다. 코멘트에는 지금 `source='robo'`만 남으므로 act id도 저장해야 코멘트 창의 풀이가 연결된다. "보였는데 반응 없음"을 알려면 `shown`이 필요하고, 안 본 말을 1개까지만 만드는 제한이 함께 있어야 교훈이 바로 보인다.
+- 이름은 기능과 무관하게 짓는다: `shown`, `answered`, `saved`, `revisited`, `dismissed`, `rated`, `chat_opened`. 기능별 내용은 `value`에 넣는다.
+- 취소가 있는 반응은 마지막 값이 유효하다.
+- Bot이 대신 누른 것은 `actor='bot'`으로 남기고 계산에서 뺀다.
+- `shown`은 화면에 떴다는 뜻이지 읽었다는 뜻이 아니다. 말풍선은 60초마다 넘어간다.
+- 안 본 말은 1개까지만 만든다. 그래야 노트가 바로 보인다.
 
-## 기능 규약
+## DB
 
-```ts
-type Capability = {
-  id: string; version: number;                 // 'quiz', 'line', 'diagram'
-  settings: Record<string, { values: string[]; default: string; instruction(value: string): string }>;
-  signals: string[];
-  decide(history: ActWithSignals[]): { settings: Record<string, string>; review?: ActRef[]; why: string };
-};
-```
-
-엔진은 이 선언을 돌릴 뿐이고 퀴즈의 규칙은 퀴즈의 `decide`에만 있다. 기능 사이에 함께 쓰는 것은 "관심 개념"과 "바라는 점"이다. 관심 개념은 단락 원문과 함께 두어 다른 기능이 입력으로 쓸 수 있게 한다.
-
-### 기능이 늘 때
-
-| 기능 | 담는 방법 | 함께 필요한 작업 |
-| --- | --- | --- |
-| 페이지 다이어그램 이미지 | act `status`가 `pending`에서 `ready`로. 크게 보기, 바로 닫기가 반응 | 이미지 파일의 저장 위치와 삭제 |
-| 대사에서 봇 대화 열기 | 대화 세션에 act id를 저장. 턴 수와 닫기가 반응 | `Bot2Start`에 `actId`, 팝업 대화는 새 세션 |
-| 로봇이 묻고 독자가 글로 답함 | 답 원문은 반응. 모델이 채점한 결과는 `actor='model'` 반응으로 모델 이름과 함께 저장 | 채점 지시문 |
-| 여러 책을 잇는 추천 | act에 책 여러 권 연결 | |
-| 며칠 이어지는 도전 | 도전 act 아래 하위 act(`parent_id`) | 종료 조건 |
-
-새 기능은 선언, 반응 기록, `decide` 시험으로 붙인다. 기존 열을 바꾸지 않는 것이 목표이고 실제로 그런지는 첫 새 기능에서 확인한다.
-
-## 테이블
-
-조회와 연결에 쓰는 값만 열로 두고 기능마다 다른 것은 JSONB에 넣는다. 계정마다 DB가 나뉘어 `user_id`는 없다.
+계정마다 DB가 나뉘어 `user_id`는 없다. 조회와 연결에 쓰는 값만 열이고 기능마다 다른 것은 JSONB다.
 
 ```sql
 CREATE TABLE robo_acts (
-  id UUID PRIMARY KEY,
-  capability TEXT NOT NULL, version INTEGER NOT NULL,
-  scope TEXT NOT NULL,               -- book, books, account
-  status TEXT NOT NULL,              -- pending, ready, failed
-  parent_id UUID REFERENCES robo_acts ON DELETE CASCADE,
-  settings JSONB NOT NULL,           -- 설정값, 이유, 모델, 지시문 버전
-  content JSONB,                     -- 본문과 근거 단락. 한 번만 채운다
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE TABLE robo_act_books (
-  act_id UUID NOT NULL REFERENCES robo_acts ON DELETE CASCADE,
-  folder TEXT NOT NULL, filename TEXT NOT NULL,
-  pages INTEGER[] NOT NULL,
-  PRIMARY KEY (act_id, folder, filename),
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,  -- 옛 메시지 id를 그대로 쓴다
+  capability TEXT NOT NULL,              -- line, quiz, question, diagram ...
+  folder TEXT, filename TEXT,            -- 둘 다 NULL이면 계정 범위
+  pages INTEGER[] NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'ready',  -- pending, ready, failed
+  traits JSONB,                          -- 난이도, 갈래, gain, 개념 등. NULL은 옛 행
+  origin JSONB NOT NULL DEFAULT '{}',    -- 적용·보류한 노트 id, 모델, 지시문 버전, 관련 act
+  content JSONB,                         -- 본문, 근거 단락, 탈락 후보
+  hidden_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  CHECK ((folder IS NULL) = (filename IS NULL)),
   FOREIGN KEY (folder, filename) REFERENCES books ON UPDATE CASCADE ON DELETE CASCADE
 );
+CREATE INDEX ON robo_acts (folder, filename, id DESC);
+
 CREATE TABLE reader_signals (
-  id UUID PRIMARY KEY,               -- 클라이언트가 만든다. 재전송 무시
-  act_id UUID REFERENCES robo_acts ON DELETE CASCADE,
-  type TEXT NOT NULL, version INTEGER NOT NULL,
-  actor TEXT NOT NULL,               -- reader, bot, model
+  id UUID PRIMARY KEY,                   -- 클라이언트가 만든다. 재전송 무시
+  act_id BIGINT REFERENCES robo_acts ON DELETE CASCADE,
+  capability TEXT, folder TEXT, filename TEXT,  -- act 없는 반응의 범위
+  type TEXT NOT NULL, actor TEXT NOT NULL,      -- reader, bot, model
   value JSONB NOT NULL DEFAULT '{}',
-  at TIMESTAMPTZ NOT NULL DEFAULT now()
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  FOREIGN KEY (folder, filename) REFERENCES books ON UPDATE CASCADE ON DELETE CASCADE
 );
-ALTER TABLE book_robo_messages ADD COLUMN act_id UUID REFERENCES robo_acts ON DELETE SET NULL;
+CREATE INDEX ON reader_signals (act_id);
+
+CREATE TABLE reader_notes (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  folder TEXT, filename TEXT,            -- NULL이면 계정 전체
+  capability TEXT NOT NULL,              -- 기능 id, mix(차례), all
+  author TEXT NOT NULL,                  -- rule, model, reader
+  status TEXT NOT NULL,                  -- proposed, trial, kept, dropped
+  change JSONB NOT NULL,                 -- 조정 항목과 값, 한 줄 주장
+  evidence JSONB NOT NULL DEFAULT '{}',  -- 근거 act id와 당시 수치
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((folder IS NULL) = (filename IS NULL)),
+  FOREIGN KEY (folder, filename) REFERENCES books ON UPDATE CASCADE ON DELETE CASCADE
+);
 ```
 
-- act 본문과 반응은 고치지 않는다. `status`와 빈 `content` 채우기만 예외다.
-- 모르는 종류나 버전의 반응은 저장하되 계산에서 건너뛴다.
-- 책을 지우면 `scope='book'`인 act도 지운다. 파일 삭제 처리(`libraryRemoval`)에 넣는다.
-- PDF 쪽 편집은 `pages`를 함께 옮긴다(`pdfPageEdit`).
-- 옛 `book_robo_messages` 행은 `act_id` 없이 두고 계산에서 뺀다.
+- 결과 해석은 저장하지 않는다. 기능의 `outcomes()`가 act와 반응에서 다시 계산하므로 해석을 고쳐도 데이터를 옮기지 않는다.
+- 옛 `book_robo_messages`는 같은 id로 `robo_acts`에 한 번 복사하고 목록을 새 테이블에서 읽는다. 옛 테이블은 남긴다. 복사 뒤 id 순번을 맞춘다.
+- 책 이동과 삭제는 외래 키가 처리한다. 노트의 근거 act가 지워져도 당시 수치가 `evidence`에 남는다.
+- PDF 쪽 편집은 `pages`를 옮긴다(`pdfPageEdit`에 새로 추가).
+- "모두 지우기"는 세 테이블을 비운다.
+- 유저 전체는 책 조건 없이, 책별은 `(folder, filename)`, 기능별은 `capability`, 종류별은 `type`·`actor`로 묶는다. 대화는 `value.sessionId`로 `pdfit_bot2_turns`와 잇는다.
 
-### 가설을 시험해야 할 때
+## 기능 늘리기
 
-판정표처럼 규칙으로 정해지는 것은 `decide()`가 매번 계산하므로 저장할 교훈이 없다. 규칙으로 안 되는 가설(형식 바꾸기, 모델이 반응을 읽고 낸 "틀린 것이 모두 예외 조항 문제다")은 시험 중인지 버렸는지를 기억해야 한다. 그때 `reader_lessons`(범위, 기능, 내용, 근거 수치, 상태 `trial·kept·dropped`)를 더한다. 같은 (범위, 기능)에는 시험 중인 가설을 하나만 둔다. 모델 성찰은 작은 로컬 모델이 잘할지 확인하지 않아 마지막 단계다.
+기능이 코드에 내놓는 것은 넷이다. 만들기(`generate`), 해석(`outcomes`), 조정 항목 목록(`knobs`), 화면 렌더러. 무엇을 낼지는 `pick()` 한 곳이 정한다. 지금의 `nextTurn`을 대신하며 `mix` 노트를 읽는다.
 
-## 지금 코드에서 바꿀 곳
+1. 기능을 등록하고 초기 비중을 준다.
+2. 반응은 공통 이름을 쓰고 새 종류만 허용 목록에 더한다.
+3. `outcomes()`를 가짜 반응으로 시험한다.
+4. 조정 항목은 눈가림 비교에서 결과가 구별될 때만 등록한다.
+5. Bot 액션을 더한다. 모르는 기능 id는 화면이 건너뛴다.
 
-| 지점 (`packages/pdfit/src/`) | 변경 |
-| --- | --- |
-| `server/book-bot/robo/idea.ts` | 생성 전 `decide()`, act 저장, `actId` 반환 |
-| `quiz.ts`, `voice.ts` | 난이도 문장, 복습 입력, 복습 차례의 반복 회피 해제 |
-| `front/components/book-bot/robo/model.ts` | `shown`, 답, 다시 풀기, 이동, 접기 전송. 지금 답은 화면에만 있다 |
-| 코멘트 저장 경로 | act id 저장 |
-| `server/postgres/index.ts`의 파일 이동 | `pdfit_bot2_sessions.book`도 갱신 |
+| 추가 기능 | 담는 방법 | 따로 필요한 작업 |
+| --- | --- | --- |
+| 페이지 다이어그램 | `pending` act, 크게 보기·닫기 반응 | 이미지 저장 테이블과 만료 |
+| 대사에서 대화 열기 | `chat_opened {sessionId}` | Bot2에 출처 전달, 팝업 대화가 책의 최근 대화로 이어지지 않게 |
+| 묻고 글로 답받기 | 답은 반응, 채점은 `actor='model'` 반응(모델 이름 포함) | 채점 지시문 |
+| 여러 책 추천, 며칠 도전 | 그때 연결 테이블 추가 | 기존 열은 그대로 |
+
+조회·연결에 쓰게 된 값만 NULL 허용 열이나 새 테이블로 올리고, 기존 열의 뜻은 바꾸지 않는다.
 
 ## 단계
 
-| 단계 | 내용 | 확인 |
+| 단계 | 내용 | 통과 조건 |
 | --- | --- | --- |
-| 0 | 난이도 1과 3을 같은 단락으로 만들어 비교 | 구별되지 않으면 난이도 지시를 다시 정한다 |
-| 1 | 테이블 셋, 퀴즈의 act와 반응, 대기 1개 | 푼 결과가 DB에 남고 재전송해도 늘지 않는다 |
-| 2 | 퀴즈 `decide()`(난이도, 빈도, 복습) | 가짜 반응 시험에서 다음 지시문이 바뀐다. 설정 직후에는 연달아 바뀌지 않는다 |
-| 3 | 대사의 관심 개념, 삭제 버튼, 바라는 점 | 저장한 개념의 단락이 다음 입력에 들어간다 |
-| 4 | 새 기능 하나(대화 열기) | 테이블의 기존 열을 바꾸지 않았다 |
-| 5 | 가설 시험과 모델 성찰 | 근거가 맞는지 손으로 검토한 뒤 켠다 |
+| 0 | 조정 항목 시험: 같은 단락 20개로 값만 바꿔 생성. 갈래·`gain` 표지의 일관성 확인 | 눈가림으로 구별되는 항목만 남긴다 |
+| 1 | `robo_acts`·`reader_signals`, 옛 데이터 복사, 속성과 반응 기록, 대기 1개 | 기존 말풍선이 그대로 보이고 답이 DB에 남는다 |
+| 2 | `reader_notes`와 노트 화면, "바라는 점", 퀴즈 복습 | 직접 쓴 노트가 다음 act의 `origin`에 남는다 |
+| 3 | `pick()`, 삭제 버튼과 사유 | 노트로 차례가 바뀌는 시험 통과 |
+| 4 | 성찰 작업(결과표, 모델 가설, 근거 확인, 판정) | 가짜 근거를 넣은 가설이 폐기된다. 제안 10건을 손으로 검토한다 |
+| 5 | 새 기능 하나 추가 | 기존 열을 바꾸지 않았다 |
+
+파일 이동 때 `pdfit_bot2_sessions.book`이 갱신되지 않는 것은 1단계에서 함께 고친다. 로컬 35B가 근거를 지키며 쓸 만한 가설을 내는지는 4단계 전까지 모른다. 못 하면 노트의 작성자는 규칙과 독자만 남고 나머지 구조는 그대로 쓴다.
