@@ -43,7 +43,6 @@ export const settingsKeys = {
   activeEmbeddingConflict: 'settings.embedding.active.alert',
   activeLlmConflict: 'settings.llm.active.alert',
   activeMediaConflict: 'settings.media.active.alert',
-  originDenied: 'settings.server.origin.alert',
   serverSaveError: 'settings.server.save.alert',
   ttsVoice: 'settings.speech.voice.label',
   ttsVoiceHelp: 'settings.speech.voice.message',

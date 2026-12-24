@@ -40,15 +40,13 @@ function validCandidates(input: Partial<AiServerInput>): boolean {
         === input.mediaCandidates.filter((model) => model.id).length));
 }
 
-interface AiSettingsPolicy {
-  permits: (url: string) => boolean;
-  request: typeof fetch;
+/** The app appends the operation path, so a pasted chat completions endpoint is stored as its base URL. */
+function aiServerBaseUrl(url: string): string {
+  return url.trim().replace(/\/chat\/completions\/?$/i, '');
 }
 
-const aiOriginError = { error: 'This AI origin is not enabled for this account.' };
-
 export function createSettingsRouter(
-  store: PostgresSettingsStore, embedding: EmbeddingService, policy?: AiSettingsPolicy,
+  store: PostgresSettingsStore, embedding: EmbeddingService, request?: typeof fetch,
 ): Router {
   const router = Router();
 
@@ -75,11 +73,9 @@ export function createSettingsRouter(
           await store.lockDefaults(client);
           const candidate = selected ? await store.embeddingEndpoint(selected, client) : null;
           if (selected && !candidate) throw new ActiveModelConflict('Embedding candidate no longer exists');
-          if (candidate && policy && !policy.permits(candidate.baseUrl)) return 'blocked' as const;
           await client.query('UPDATE embedding_control SET selection = $1 WHERE singleton', [token]);
           return candidate;
         });
-        if (endpoint === 'blocked') { res.status(403).json(aiOriginError); return; }
         if (endpoint) {
           try {
             const input = ['PDFit index check', 'PDFit search check'].slice(0, endpoint.model.embeddingConcurrency);
@@ -123,7 +119,6 @@ export function createSettingsRouter(
       res.status(400).json({ error: 'name and url are required.' });
       return;
     }
-    if (policy && !policy.permits(url)) { res.status(403).json(aiOriginError); return; }
     if (requestTimeoutMinutes !== undefined && !isAiModelTimeoutMinutes(requestTimeoutMinutes)) {
       res.status(400).json({ error: requestTimeoutError });
       return;
@@ -136,7 +131,7 @@ export function createSettingsRouter(
       const id = await store.createAiServer({
         name,
         type: type ?? 'openai-compat',
-        url,
+        url: aiServerBaseUrl(url),
         headers,
         models,
         requestTimeoutMinutes,
@@ -163,9 +158,7 @@ export function createSettingsRouter(
     if (patch.url !== undefined && (typeof patch.url !== 'string' || !patch.url)) {
       res.status(400).json({ error: 'Invalid server URL.' }); return;
     }
-    if (patch.url !== undefined && policy && !policy.permits(patch.url)) {
-      res.status(403).json(aiOriginError); return;
-    }
+    if (patch.url !== undefined) patch.url = aiServerBaseUrl(patch.url);
     if (patch.requestTimeoutMinutes !== undefined && !isAiModelTimeoutMinutes(patch.requestTimeoutMinutes)) {
       res.status(400).json({ error: requestTimeoutError });
       return;
@@ -226,9 +219,8 @@ export function createSettingsRouter(
         res.status(503).json({ error: 'Configure an AI server with an LLM model to translate display names.' });
         return;
       }
-      if (policy && !policy.permits(server.url)) { progress.send(403, aiOriginError); return; }
       const translations = await translateDisplayTexts(
-        server, texts as string[], language as DisplayTranslationLanguage, progress.report, policy?.request,
+        server, texts as string[], language as DisplayTranslationLanguage, progress.report, request,
       );
       progress.send(200, { translations });
     } catch (error) {

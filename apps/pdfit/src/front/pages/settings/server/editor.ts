@@ -99,8 +99,7 @@ export class ServerEditor extends SettingsModel {
       this.saved(this.server);
     } catch (error) {
       const role = error instanceof AiServerSaveError ? error.activeRole : undefined;
-      this.error = error instanceof AiServerSaveError && error.originDenied ? keys.originDenied
-        : error instanceof AiServerSaveError && error.stale ? keys.stale
+      this.error = error instanceof AiServerSaveError && error.stale ? keys.stale
         : role === 'embedding' ? keys.activeEmbeddingConflict : role === 'llm' ? keys.activeLlmConflict
           : role ? keys.activeMediaConflict : keys.serverSaveError;
     } finally { this.pending = false; this.emit(); }

@@ -18,6 +18,10 @@
 - Deleting a folder now waits up to 75 seconds for a sleeping NAS disk, and the folder's trash button shows that it is working. A folder already removed from disk no longer stays in the list with an error.
 - Write quizzes in comments: two to six choices, a correct answer and optional notes.
 
+### Fixed
+
+- AI 서버 주소 제한을 없앴다. 모든 계정이 OpenRouter를 포함한 어떤 주소든 등록해 쓸 수 있고, `/chat/completions`까지 붙여 넣은 주소는 기본 주소로 저장한다.
+
 ## [0.7.0] - 2026-12-22
 
 - Neuron Robo joins the viewer with reading suggestions, draggable controls, and a history for each book. When visible, it sends passages and recent ideas to your configured AI server.

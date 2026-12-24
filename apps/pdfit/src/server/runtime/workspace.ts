@@ -39,7 +39,7 @@ function parseAiUrl(value: string): URL | null {
   }
 }
 
-function allowedAiOrigins(): Set<string> {
+function allowedMcpOrigins(): Set<string> {
   const origins = new Set<string>();
   for (const setting of (process.env.PDFIT_AI_ALLOWED_ORIGINS ?? '').split(',')) {
     const url = parseAiUrl(setting.trim());
@@ -69,28 +69,19 @@ export async function createAccountWorkspace(
   const settings = new PostgresSettingsStore(pool);
   await settings.loadConcurrency();
   const embeddings = new EmbeddingStore(pool, { hideUnavailableBooks: true });
-  const permittedOrigins = allowedAiOrigins();
-  const permitted = (value: string | URL | Request): boolean => {
-    if (installationOwner) return true;
-    const address = typeof value === 'string' ? value : value instanceof URL ? value.href : value.url;
-    const url = parseAiUrl(address);
-    return url !== null && (permittedOrigins.has(url.origin) || (!!grant && permitsModelUrl(grant.ai, url)));
-  };
+  // AI server addresses are unrestricted: each account calls whatever it saved in its own database.
   const modelRequest: typeof fetch = (input, init) => {
-    if (!permitted(input)) return Promise.reject(new Error('This AI origin is not enabled for this account.'));
     if (installationOwner) return fetchAiModel(input, { ...init, redirect: 'error' });
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     for (const name of [...headers.keys()]) if (routingHeader.test(name)) headers.delete(name);
     return fetchAiModel(input, { ...init, headers, redirect: 'error' });
   };
+  const mcpOrigins = allowedMcpOrigins();
   const mcp = createMcpSettings(pool, address => {
     const url = parseAiUrl(address);
-    return installationOwner || (!!url && permittedOrigins.has(url.origin));
+    return installationOwner || (!!url && mcpOrigins.has(url.origin));
   }, modelRequest);
-  const embedding = new EmbeddingService(embeddings, async (choice) => {
-    const endpoint = await settings.embeddingEndpoint(choice);
-    return endpoint && permitted(endpoint.baseUrl) ? endpoint : null;
-  }, installationOwner ? undefined : new EmbeddingClient(modelRequest));
+  const embedding = new EmbeddingService(embeddings, choice => settings.embeddingEndpoint(choice), installationOwner ? undefined : new EmbeddingClient(modelRequest));
   const studyComics = createStudyComicStore(pool);
   let queuedWork = installationOwner;
   const studyEducation = createStudyEducationStore(pool);
@@ -117,7 +108,7 @@ export async function createAccountWorkspace(
   }));
   const resolveChat = async () => {
     const server = await settings.resolveLlm();
-    return server?.models.llm && permitted(server.url) ? {
+    return server?.models.llm ? {
       baseUrl: server.url, model: server.models.llm, headers: server.headers,
       requestQueue: server.requestQueue, contextTokens: server.botContextTokens, preferences: server.candidate,
       timeoutMs: server.timeoutMs,
@@ -125,14 +116,14 @@ export async function createAccountWorkspace(
   };
   const resolveSpeech = async () => {
     const endpoint = await settings.resolveMedia('tts');
-    if (!endpoint || !permitted(endpoint.server.url)) return null;
+    if (!endpoint) return null;
     const { server, model, headers, requestQueue, timeoutMs } = endpoint;
     return { baseUrl: server.url, model: model.name, voice: model.voice || DEFAULT_TTS_VOICE, headers, requestQueue,
       timeoutMs, cacheKey: server.id + ':' + model.id };
   };
   const resolveVision = async () => {
     const endpoint = await settings.resolveMedia('ocr');
-    if (!endpoint || !permitted(endpoint.server.url)) return null;
+    if (!endpoint) return null;
     const { server, model, headers, requestQueue, timeoutMs } = endpoint;
     return { baseUrl: server.url, model: model.name, headers, requestQueue, timeoutMs, temperature: model.temperature, firstTextTimeoutMs: null };
   };
@@ -174,7 +165,7 @@ export async function createAccountWorkspace(
       },
       hasDefaultImage: async () => {
         const endpoint = await settings.resolveMedia('image');
-        if (!endpoint || !permitted(endpoint.server.url) || !endpoint.model.id) return false;
+        if (!endpoint || !endpoint.model.id) return false;
         return { serverId: endpoint.server.id, modelId: endpoint.model.id,
           connectionVersion: version(endpoint.server.connectionVersion), model: endpoint.model.name };
       },
@@ -254,7 +245,7 @@ export async function createAccountWorkspace(
   router.use(createGestureRouter(pool));
   router.use('/api/settings/mcp', createMcpRouter(mcp));
   router.use('/api/settings', createSettingsRouter(
-    settings, embedding, installationOwner ? undefined : { permits: permitted, request: modelRequest },
+    settings, embedding, installationOwner ? undefined : modelRequest,
   ));
   router.use(FREE_DRIVE_PATH, await createPdfitFreeDriveRouter(
     pool, process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, fetch, false, memoryCache,

@@ -17,7 +17,7 @@ Bot2는 선택한 도구를 별도 확인 없이 호출한다. 인자는 외부 
 
 ## 연결 조건
 
-설치 소유자 외 계정에는 AI 서버와 같은 `PDFIT_AI_ALLOWED_ORIGINS` 설정을 적용한다. 관리자는 허용할 출처를 스킴, 호스트, 포트까지 지정한다. 리디렉션은 허용하지 않는다. 토큰은 계정별 PostgreSQL 설정에 평문으로 저장하므로 DB와 백업의 접근 권한을 제한한다. URL은 화면에 표시되므로 인증 정보를 넣지 않는다.
+설치 소유자 외 계정에는 `PDFIT_AI_ALLOWED_ORIGINS` 설정을 적용한다. 관리자는 허용할 출처를 스킴, 호스트, 포트까지 지정한다. 리디렉션은 허용하지 않는다. 토큰은 계정별 PostgreSQL 설정에 평문으로 저장하므로 DB와 백업의 접근 권한을 제한한다. URL은 화면에 표시되므로 인증 정보를 넣지 않는다.
 
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)의 JSON과 SSE 응답을 처리한다. [MCP 도구](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)의 텍스트와 구조화된 결과를 지원한다. stdio, 구형 HTTP+SSE, OAuth 로그인, 리소스와 프롬프트는 지원 범위에서 제외했다.
 
