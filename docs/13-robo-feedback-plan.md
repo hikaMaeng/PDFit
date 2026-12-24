@@ -1,6 +1,6 @@
 # Neuron Robo 피드백 반영 계획
 
-상태: 최종안. 구현하지 않았다. 데이터·API와 로봇 밖의 신호는 [독자 신호 수집·평가와 DB 계획](14-reader-signal-plan.md)이 우선한다.
+상태: 대체됨. [Neuron Robo 성찰 시스템 설계](14-reader-signal-plan.md)를 따른다. 구현하지 않았다.
 
 ## 목표
 
