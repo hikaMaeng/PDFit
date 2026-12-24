@@ -1,17 +1,13 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, CircularProgress, LinearProgress, Paper, Portal, Stack, TextField, Typography } from '@mui/material';
-import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Alert, Box, Button, CircularProgress, LinearProgress, Stack, TextField, Typography } from '@mui/material';
 import { BOOK_INDEX_MAX_ENTRIES, BOOK_INDEX_MAX_TERM_LENGTH } from '../../../common/protocol/book-index/index.js';
-import { ViewerPopupLayer, useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { groupBookIndexEntries, indexJumpLabels, prepareBookIndexEntries } from '../../model/book-index/groups.js';
 import type { BookIndexModel } from '../../model/book-index/model.js';
 import { INDEX_OCR_TEXT_LIMIT } from '../../model/book-index/parseOcrIndex.js';
-import { ViewerPopupCloseButton, VIEWER_POPUP_CLOSE_INSET } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { ViewerPopupFrame } from '../viewer-popup/ViewerPopupFrame.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
-import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
-import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { BookIndexList } from './BookIndexList.js';
 import { RSC } from './resource.js';
 
@@ -26,9 +22,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
   toolbar: HTMLElement | null;
 }) {
   const { t, language } = usePdfitI18n();
-  const titleId = useId();
   const sectionId = useId();
-  const focusHeading = useCallback((heading: HTMLElement | null) => heading?.focus({ preventScroll: true }), []);
   const body = useRef<HTMLDivElement>(null);
   const [toolbarBottom, setToolbarBottom] = useState(() => toolbar?.getBoundingClientRect().bottom ?? 84);
   useLayoutEffect(() => {
@@ -42,14 +36,6 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
       window.removeEventListener('resize', measure);
     };
   }, [toolbar]);
-  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
-    kind: 'index', bookKey, minWidth: 300, minHeight: 260, open: true,
-    defaultRect: ({ width, height }) => {
-      const panelWidth = Math.min(540, width - 16);
-      const y = Math.round(toolbarBottom) + 8;
-      return { x: width - panelWidth - 8, y, width: panelWidth, height: Math.min(660, height - y - 8) };
-    },
-  });
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { mode, pending, error, entry, review, filter, rawText, savedIndex } = model;
   const editing = mode === 'edit';
@@ -89,30 +75,20 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
     section.focus({ preventScroll: true });
   };
 
-  return <Portal>
-    <ViewerPopupLayer id={layerId}><Paper ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={16}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key !== 'Escape' || event.defaultPrevented) return;
+  return <ViewerPopupFrame kind="index" bookKey={bookKey} id={id} title={t(RSC.VIEWER_INDEX_OPEN_BUTTON)}
+      moveLabel={t(RSC.VIEWER_INDEX_MOVE_LABEL)} minWidth={300} minHeight={260}
+      defaultRect={({ width, height }) => {
+        const panelWidth = Math.min(540, width - 16);
+        const y = Math.round(toolbarBottom) + 8;
+        return { x: width - panelWidth - 8, y, width: panelWidth, height: Math.min(660, height - y - 8) };
+      }}
+      actions={<ViewerPopupRefreshButton onRefresh={model.load} busy={pending === 'load'} disabled={mode !== 'view'} />}
+      closeDisabled={resetting && pending !== null} onClose={closePopup}
+      onEscape={() => {
         if (resetting) {
           if (!pending) model.cancel();
         } else close();
-      }}
-      sx={{
-        position: 'fixed', top: rect.y, left: rect.x, width: rect.width, height: rect.height,
-        boxSizing: 'border-box', display: 'flex', flexDirection: 'column', overflow: 'hidden',
-        bgcolor: 'background.paper', backgroundImage: 'none', border: 1, borderColor: 'divider', borderRadius: 2,
       }}>
-      <Box component="header" ref={focusHeading} dir="ltr" {...viewerPopupTitleBarProps(moveHandleProps, t(RSC.VIEWER_INDEX_MOVE_LABEL))}
-        sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: 0.75, pl: 1.5,
-          paddingRight: VIEWER_POPUP_CLOSE_INSET, py: 0.75, borderBottom: 1, borderColor: 'divider' }}>
-        <DragIndicatorIcon fontSize="small" color="action" />
-        <Typography id={titleId} component="h2" dir="auto" variant="subtitle2" fontWeight={700} sx={{ flex: 1 }}>
-          {t(RSC.VIEWER_INDEX_OPEN_BUTTON)}
-        </Typography>
-        <ViewerPopupRefreshButton onRefresh={model.load} busy={pending === 'load'} disabled={mode !== 'view'} />
-        <ViewerPopupCloseButton onClose={closePopup} disabled={resetting && pending !== null} />
-      </Box>
       {showList && entries.length > 0 && <Box component="nav" dir="ltr" aria-label={t(RSC.VIEWER_INDEX_SECTIONS_LABEL)}
         sx={{ display: 'flex', flexWrap: 'wrap', flexShrink: 0, columnGap: '1px', rowGap: 0.25,
           px: 1.5, py: 0.5, borderBottom: 1, borderColor: 'divider' }}>
@@ -192,7 +168,5 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
           </>}
         </>}
       </Stack>}
-      <ViewerPopupResizeHandle {...resizeHandleProps} />
-    </Paper></ViewerPopupLayer>
-  </Portal>;
+  </ViewerPopupFrame>;
 }

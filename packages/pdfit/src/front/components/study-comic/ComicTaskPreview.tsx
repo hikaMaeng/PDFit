@@ -5,6 +5,8 @@ import { STUDY_COMIC_PATH, STUDY_EDUCATION_LAYOUTS_PATH, parseComicLayoutPreview
 import { EPISODE_TEXT_FIELDS, type PreparedEpisode } from '../../../common/protocol/study-comic/education.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { ComicPanelArt } from './ComicPanelArt.js';
 import { ComicPlotFigure } from './ComicPlotFigure.js';
 import { comicKeys as k } from './resource.js';
@@ -118,8 +120,9 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
     void load();
     return () => controller.abort();
   }, [url, task.stage]);
+  const { paperRef, titleBarProps } = useViewerPopupOffset(true);
   return <Dialog open onClose={onClose} aria-labelledby={titleId} maxWidth={isImage ? 'md' : 'xs'} fullWidth
-    container={document.fullscreenElement ?? undefined} PaperProps={{ sx: isImage ? (theme) => ({
+    container={document.fullscreenElement ?? undefined} PaperProps={{ ref: paperRef, sx: isImage ? (theme) => ({
       m: { xs: 1, sm: 2 },
       width: { xs: `calc(100% - ${theme.spacing(2)})`, sm: `calc(100% - ${theme.spacing(4)})` },
       height: { xs: `calc(100dvh - ${theme.spacing(2)})`, sm: `calc(100dvh - ${theme.spacing(4)})` },
@@ -128,7 +131,7 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
       display: 'grid',
       gridTemplateRows: 'auto minmax(min(8rem, 50dvh), 1fr)',
     }) : { maxHeight: 'min(72dvh, 560px)', borderRadius: 2 } }}>
-    <DialogTitle sx={{ px: 2, py: 1, ...(isImage && { overflowWrap: 'anywhere' }) }}>
+    <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, px: 2, py: 1, ...(isImage && { overflowWrap: 'anywhere' }) }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
         <Box id={titleId} component="span" sx={{ typography: 'subtitle1', fontWeight: 700 }}>{stage}</Box>
         <ViewerPopupCloseButton onClose={onClose} />

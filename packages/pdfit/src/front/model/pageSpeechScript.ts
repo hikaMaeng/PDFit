@@ -79,6 +79,13 @@ class PageSpeechScriptModel {
       managePageSpeechScript(input, fileRevision, 'status', signal));
   };
 
+  /** Read the script again after it was changed outside this panel. */
+  refresh() {
+    if (this.getLocked() || this.pending) return;
+    this.value = undefined;
+    return this.load();
+  }
+
   receive(input: PageSpeechRequest, fileRevision: string | null | undefined, script: PageSpeechScript) {
     if (keyFor(input, fileRevision) !== this.scope?.key || this.locked) return;
     this.request?.abort();

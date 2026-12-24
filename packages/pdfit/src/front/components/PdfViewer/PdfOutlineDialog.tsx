@@ -2,25 +2,21 @@ import { DismissibleAlert } from '../DismissibleAlert.js';
 import { type ReactElement, memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Alert, AlertTitle, Box, Button, IconButton, LinearProgress,
-  List, ListItem, ListItemButton, ListItemText, Paper, TextField, Tooltip, Typography,
+  List, ListItem, ListItemButton, ListItemText, TextField, Tooltip, Typography,
 } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
 import AutoStoriesIcon from '@mui/icons-material/AutoStories';
 import BlockOutlinedIcon from '@mui/icons-material/BlockOutlined';
-import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { BOOK_OUTLINE_MAX_DEPTH, BOOK_OUTLINE_MAX_ENTRIES, BOOK_OUTLINE_MAX_TITLE_LENGTH, type BookOutlineEntry } from '../../../common/protocol/outlines/index.js';
-import { ViewerPopupLayer, useViewerPopupGeometry } from '../../hooks/useViewerPopupGeometry.js';
-import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
+import { ViewerPopupFrame } from '../viewer-popup/ViewerPopupFrame.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { getOutlineModel } from '../../viewer/outlineModel.js';
 import { MAX_OUTLINE_TEXT_LENGTH } from '../../../common/outlines/bookstoreOutline.js';
 import type { OutlineReader, PdfOutlineStorage } from '../../viewer/storedOutline.js';
-import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
-import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 import { PdfOutlineProgress } from './PdfOutlineProgress.js';
 import { RSC } from './resource.js';
 import { comicSection, type ComicSection } from '../../../common/protocol/study-comic/index.js';
@@ -91,14 +87,9 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const { t, language } = usePdfitI18n();
   const editorId = useId();
   const importId = useId();
-  const titleId = useId();
   const logId = useId();
-  const headingRef = useRef<HTMLDivElement>(null);
   const logButtonRef = useRef<HTMLButtonElement>(null);
   const [logOpen, setLogOpen] = useState(false);
-  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
-    kind: 'outline', bookKey, defaultRect: defaultOutlineRect, minWidth: 300, minHeight: 260, open,
-  });
   const model = getOutlineModel(readOutline, storage);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { visibleOutline: result, canSave, draft, error, mode, pending, retained, hasProgress } = model;
@@ -144,12 +135,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     invalidRaw: RSC.VIEWER_OUTLINE_INVALID_RAW_ALERT, invalidOffset: RSC.VIEWER_OUTLINE_INVALID_OFFSET_ALERT,
   } as const;
 
-  useEffect(() => {
-    setLogOpen(false);
-    if (open) {
-      headingRef.current?.focus({ preventScroll: true });
-    }
-  }, [open, model]);
+  useEffect(() => { setLogOpen(false); }, [open, model]);
   useEffect(() => storage?.subscribeChanges?.(model.invalidate), [storage, model]);
   useEffect(() => {
     if (open && model.needsLoad && !pending && mode === 'view') void model.load();
@@ -158,7 +144,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
   const close = () => {
     if (changing) return;
     if (mode !== 'view' || error) model.cancel();
-    if (document.activeElement === document.body || popupRef.current?.contains(document.activeElement)) {
+    if (document.activeElement === document.body || document.getElementById(id)?.contains(document.activeElement)) {
       document.getElementById(`${id}-trigger`)?.focus({ preventScroll: true });
     }
     onClose();
@@ -188,11 +174,12 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     </IconButton>;
   };
 
-  return <>{keepOutline && <ViewerPopupLayer id={layerId}><Paper key={bookKey} ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="pdf-outline-dialog"
-    elevation={16}
-    onKeyDown={(event) => {
-      event.stopPropagation();
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+  return <>{keepOutline && <ViewerPopupFrame key={bookKey} kind="outline" bookKey={bookKey} id={id} testId="pdf-outline-dialog"
+    position="absolute" title={t('tableOfContents')} moveLabel={t(RSC.VIEWER_OUTLINE_MOVE_LABEL)}
+    defaultRect={defaultOutlineRect} minWidth={300} minHeight={260} open={open} focusKey={model}
+    actions={<ViewerPopupRefreshButton onRefresh={model.load} busy={busy} disabled={mode !== 'view'} />}
+    closeDisabled={changing} onClose={close}
+    onEscape={() => {
       if (logVisible) {
         setLogOpen(false);
         logButtonRef.current?.focus({ preventScroll: true });
@@ -200,24 +187,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
         close();
       }
     }}
-    sx={{
-      boxSizing: 'border-box', position: 'absolute',
-      left: rect.x, top: rect.y, width: rect.width, height: rect.height,
-      display: open ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden',
-      border: 1, borderColor: 'divider', borderRadius: 2,
-      bgcolor: 'background.paper', backgroundImage: 'none',
-    }}
   >
-    <Box component="header" ref={headingRef} {...viewerPopupTitleBarProps(moveHandleProps, t(RSC.VIEWER_OUTLINE_MOVE_LABEL))}
-      dir="ltr" sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: 0.5, pl: 1,
-        paddingRight: VIEWER_POPUP_CLOSE_INSET, py: 0.75, borderBottom: 1, borderColor: 'divider' }}>
-      <Box dir="auto" sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 0.75, p: 0.5 }}>
-        <DragIndicatorIcon fontSize="small" color="action" />
-        <Typography id={titleId} component="h2" variant="subtitle2" fontWeight={700}>{t('tableOfContents')}</Typography>
-      </Box>
-      <ViewerPopupRefreshButton onRefresh={model.load} busy={busy} disabled={mode !== 'view'} />
-      <ViewerPopupCloseButton onClose={close} disabled={changing} />
-    </Box>
     {changing && <LinearProgress aria-label={t('tableOfContents')} />}
     {error && <DismissibleAlert severity="error" sx={{ m: 2 }}>{t(messages[error])}</DismissibleAlert>}
     <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
@@ -382,8 +352,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
           : <Button variant="contained" color="error" onClick={model.remove} disabled={changing || error === 'conflict'}>{t(RSC.VIEWER_OUTLINE_DELETE_BUTTON)}</Button>}
       </Box>}
     </Box>
-    <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper></ViewerPopupLayer>}
+  </ViewerPopupFrame>}
   {comicBook && <>
     <StudyComicDialog model={comic} bookKey={bookKey} onPage={onSelectPage} />
     <StudyComicQueuePopup />

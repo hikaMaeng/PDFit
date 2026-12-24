@@ -112,7 +112,12 @@ export default function FreeDriveReader() {
       }
       return undefined;
     },
-  } : undefined, [AssistantExtension, url, assistantBook, clips, clipModel, exportOpen]);
+    async execute(action: string) {
+      if (action !== 'viewer.back') throw new Error('Action unavailable for this document.');
+      window.setTimeout(() => window.location.assign(returnPath), 1500);
+      return { leaving: true };
+    },
+  } : undefined, [AssistantExtension, url, assistantBook, clips, clipModel, exportOpen, returnPath]);
   const assistantHost = useMemo<AssistantHost>(() => ({
     snapshot: () => port.current?.snapshot() ?? { tabId: assistantTabId(), surface: 'viewer', book: assistantBook, viewer: { access: 'free-drive' }, outline: { status: 'unloaded' } },
     async execute(action, args) {

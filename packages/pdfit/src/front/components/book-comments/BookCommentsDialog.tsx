@@ -1,10 +1,9 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, TextField, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import CloseIcon from '@mui/icons-material/Close';
-import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import { CommentQuiz } from './CommentQuiz.js';
 import { CommentQuizEditor } from './CommentQuizEditor.js';
@@ -16,11 +15,10 @@ import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { BookCommentMarkdown } from './BookCommentMarkdown.js';
 import { bookCommentsModel, viewerBookCommentsModel } from './model.js';
 import { COMMENT } from './resource.js';
-import { ViewerPopupLayer, useViewerPopupGeometry, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
-import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
+import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
+import { ViewerPopupFrame } from '../viewer-popup/ViewerPopupFrame.js';
 import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
-import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
 import { ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
 
 type BoardProps = { book: CommentBook; onClose: () => void };
@@ -120,15 +118,35 @@ const CommentEditor = memo(function CommentEditor({ model, formId, comment }: {
   </Box>;
 });
 
-function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardProps & {
-  titleId: string;
-  model: typeof bookCommentsModel;
-  dragHandle?: ReturnType<typeof useViewerPopupGeometry>['moveHandleProps'];
-}) {
+type BoardModel = typeof bookCommentsModel;
+
+function useBoard(model: BoardModel) {
+  useSyncExternalStore(model.subscribe, model.getBoardVersion, model.getBoardVersion);
+  return model;
+}
+
+function CommentFilters({ model }: { model: BoardModel }) {
+  const { t } = usePdfitI18n();
+  const { mode, filter } = useBoard(model);
+  return <>
+    <Button size="small" variant={filter === 'latest' ? 'outlined' : 'text'} aria-pressed={filter === 'latest'}
+      disabled={mode !== 'read'} onClick={() => model.setFilter('latest')} sx={{ minWidth: 0, flexShrink: 0 }}>{t(COMMENT.LATEST)}</Button>
+    <Button size="small" variant={filter === 'current' ? 'outlined' : 'text'} aria-pressed={filter === 'current'}
+      disabled={mode !== 'read'} onClick={() => model.setFilter('current')} sx={{ minWidth: 0, flexShrink: 0 }}>{t(COMMENT.CURRENT_PAGE)}</Button>
+  </>;
+}
+
+function CommentRefresh({ model, size }: { model: BoardModel; size?: 'small' | 'medium' }) {
+  const { loading, saving, mode } = useBoard(model);
+  return <ViewerPopupRefreshButton size={size} onRefresh={model.retry} busy={loading} disabled={saving || mode !== 'read'} />;
+}
+
+/** The list, the editor and their buttons, shared by the modal dialog and the floating popup. */
+function BookCommentsBoard({ book, model, floating }: { book: CommentBook; model: BoardModel; floating?: boolean }) {
   const { language, t } = usePdfitI18n();
   const formId = useId();
   const content = useRef<HTMLDivElement>(null);
-  useSyncExternalStore(model.subscribe, model.getBoardVersion, model.getBoardVersion);
+  useBoard(model);
   const { loading, saving, error, mode, page, selectedId, filter } = model;
   const comment = page?.comments.find((entry) => entry.id === selectedId);
   const visiblePage = loading || error === 'load' ? null : page;
@@ -142,24 +160,6 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
   useLayoutEffect(() => { if (content.current) content.current.scrollTop = 0; }, [mode, visiblePage]);
 
   return <>
-    <DialogTitle id={`${titleId}-heading`} {...(dragHandle && viewerPopupTitleBarProps(dragHandle, t(COMMENT.MOVE)))}
-      data-testid={dragHandle ? 'viewer-comments-drag-handle' : undefined}
-      sx={{ ...(dragHandle && viewerPopupTitleBarSx), display: 'flex', direction: 'ltr', alignItems: 'center', gap: .5,
-      pl: { xs: 2, sm: 3 }, paddingRight: VIEWER_POPUP_CLOSE_INSET,
-      py: dragHandle ? { xs: 1, sm: 1.5 } : { xs: 1.5, sm: 2 } }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: .75, flex: 1, minWidth: 0 }}>
-        {dragHandle && <DragIndicatorIcon color="action" fontSize="small" />}
-        <Typography noWrap dir="auto" component="span" variant="h6" id={titleId}>{t(COMMENT.BUTTON)}</Typography>
-      </Box>
-      {dragHandle && <>
-        <Button size="small" variant={filter === 'latest' ? 'outlined' : 'text'} aria-pressed={filter === 'latest'}
-          disabled={!reading} onClick={() => model.setFilter('latest')} sx={{ minWidth: 0, flexShrink: 0 }}>{t(COMMENT.LATEST)}</Button>
-        <Button size="small" variant={filter === 'current' ? 'outlined' : 'text'} aria-pressed={filter === 'current'}
-          disabled={!reading} onClick={() => model.setFilter('current')} sx={{ minWidth: 0, flexShrink: 0 }}>{t(COMMENT.CURRENT_PAGE)}</Button>
-      </>}
-      <ViewerPopupRefreshButton size="medium" onRefresh={model.retry} busy={loading} disabled={saving || !reading} />
-      <ViewerPopupCloseButton size="medium" onClose={onClose} disabled={saving} />
-    </DialogTitle>
     <DialogContent ref={content} dividers tabIndex={0} data-testid="book-comments-content" aria-busy={loading || saving}
       sx={{ minHeight: 0, overflowY: 'auto', overscrollBehaviorY: 'contain', px: { xs: 2, sm: 3 } }}>
       {error === 'load' && <DismissibleAlert severity="error" action={<Button color="inherit" onClick={model.retry}>{t('retry')}</Button>}>{t(COMMENT.LOAD_ERROR)}</DismissibleAlert>}
@@ -179,7 +179,7 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
       {mode === 'delete' && <Alert severity="warning">{t(COMMENT.DELETE_CONFIRM)}</Alert>}
     </DialogContent>
     {reading ? <DialogActions disableSpacing sx={{ flexWrap: 'wrap', gap: .75, pl: { xs: 1, sm: 2 },
-      pr: dragHandle ? 4 : { xs: 1, sm: 2 } }}>
+      pr: floating ? 4 : { xs: 1, sm: 2 } }}>
       {visiblePage && visiblePage.total > 0 && <Stack component="nav" aria-label={t(COMMENT.BUTTON)} direction="row" gap={.5} flexWrap="wrap" alignItems="center">
         <Button disabled={visiblePage.page <= 1} onClick={() => void model.load(visiblePage.page - 1)}>{t('previousPage')}</Button>
         <Typography variant="body2" aria-live="polite">{t(COMMENT.PAGE, { page: visiblePage.page, total: pageCount })}</Typography>
@@ -187,7 +187,7 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
       </Stack>}
       <Button variant="contained" startIcon={<AddIcon />} disabled={loading || Boolean(error)} onClick={() => model.setMode('create')}
         sx={{ marginInlineStart: 'auto' }}>{t(COMMENT.CREATE)}</Button>
-    </DialogActions> : <DialogActions sx={{ paddingRight: dragHandle ? 4 : undefined }}>
+    </DialogActions> : <DialogActions sx={{ paddingRight: floating ? 4 : undefined }}>
       <Button disabled={saving} onClick={() => model.setMode('read')}>{t('cancel')}</Button>
       {composing
         ? <Button variant="contained" disabled={saving} type="submit" form={formId}>{t('save')}</Button>
@@ -196,9 +196,12 @@ function BookCommentsBoard({ book, onClose, titleId, model, dragHandle }: BoardP
   </>;
 }
 
-export default function BookCommentsDialog(props: BoardProps) {
+export default function BookCommentsDialog({ book, onClose }: BoardProps) {
   const titleId = useId();
-  return <Dialog open fullWidth maxWidth={false} onClose={() => { if (!bookCommentsModel.saving) props.onClose(); }} aria-labelledby={titleId}
+  const { t } = usePdfitI18n();
+  const model = bookCommentsModel;
+  const saving = useSyncExternalStore(model.subscribe, () => model.saving, () => model.saving);
+  return <Dialog open fullWidth maxWidth={false} onClose={() => { if (!model.saving) onClose(); }} aria-labelledby={titleId}
     PaperProps={{ 'aria-modal': true, sx: {
       m: { xs: 1, sm: 2, md: 3 },
       width: { xs: 'calc(100% - 16px)', sm: 'calc(100% - 32px)', md: 'calc(100% - 48px)' },
@@ -207,26 +210,26 @@ export default function BookCommentsDialog(props: BoardProps) {
       maxHeight: 'none',
       overflow: 'hidden',
     } }}>
-    <BookCommentsBoard {...props} titleId={titleId} model={bookCommentsModel} />
+    <DialogTitle id={`${titleId}-heading`} sx={{ display: 'flex', direction: 'ltr', alignItems: 'center', gap: .5,
+      pl: { xs: 2, sm: 3 }, paddingRight: VIEWER_POPUP_CLOSE_INSET, py: { xs: 1.5, sm: 2 } }}>
+      <Typography noWrap dir="auto" component="span" variant="h6" id={titleId} sx={{ flex: 1, minWidth: 0 }}>{t(COMMENT.BUTTON)}</Typography>
+      <CommentRefresh model={model} size="medium" />
+      <ViewerPopupCloseButton size="medium" onClose={onClose} disabled={saving} />
+    </DialogTitle>
+    <BookCommentsBoard book={book} model={model} />
   </Dialog>;
 }
 
-export const FloatingBookComments = memo(function FloatingBookComments({ id, ...props }: BoardProps & { id: string }) {
-  const titleId = useId();
-  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
-    kind: 'comments', bookKey: viewerPopupBookKey(props.book), open: true,
-    defaultRect: ({ width }) => ({ x: width - 480 - 8, y: 12, width: 480, height: 620 }),
-    minWidth: 320, minHeight: 300,
-  });
-  return <ViewerPopupLayer id={layerId}><Paper ref={popupRef} id={id} role="dialog" aria-modal={false} aria-labelledby={titleId} elevation={12}
-    onKeyDown={(event) => {
-      event.stopPropagation();
-      if (event.key === 'Escape' && !viewerBookCommentsModel.saving) props.onClose();
-    }}
-    sx={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height,
-      boxSizing: 'border-box', display: 'flex', flexDirection: 'column',
-      border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
-    <BookCommentsBoard {...props} titleId={titleId} model={viewerBookCommentsModel} dragHandle={moveHandleProps} />
-    <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper></ViewerPopupLayer>;
+const floatingCommentsRect = ({ width }: { width: number }) => ({ x: width - 480 - 8, y: 12, width: 480, height: 620 });
+
+export const FloatingBookComments = memo(function FloatingBookComments({ id, book, onClose }: BoardProps & { id: string }) {
+  const { t } = usePdfitI18n();
+  const model = viewerBookCommentsModel;
+  const saving = useSyncExternalStore(model.subscribe, () => model.saving, () => model.saving);
+  return <ViewerPopupFrame kind="comments" book={book} id={id} position="absolute" title={t(COMMENT.BUTTON)}
+    moveLabel={t(COMMENT.MOVE)} headerTestId="viewer-comments-drag-handle"
+    defaultRect={floatingCommentsRect} minWidth={320} minHeight={300} closeDisabled={saving} onClose={onClose}
+    actions={<><CommentFilters model={model} /><CommentRefresh model={model} /></>}>
+    <BookCommentsBoard book={book} model={model} floating />
+  </ViewerPopupFrame>;
 });

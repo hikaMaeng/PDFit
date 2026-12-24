@@ -3,7 +3,7 @@ import { parseCommentBook, type CommentBook } from '../../common/protocol/book-c
 import { notifyWindowSyncMessage, publishWindowSyncMessage, subscribeWindowSyncMessage } from './windowSync.js';
 
 const topic = 'book-content.changed';
-const kinds = ['outline', 'index', 'comments', 'page-ocr', 'clip-ocr', 'clip-memo', 'annotation'] as const;
+const kinds = ['outline', 'index', 'comments', 'page-ocr', 'clip-ocr', 'clip-memo', 'annotation', 'speech'] as const;
 export type BookContentChangeKind = typeof kinds[number];
 type Change = { scope: string; book: CommentBook; kind: BookContentChangeKind; origin?: string };
 

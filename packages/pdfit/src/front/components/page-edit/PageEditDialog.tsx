@@ -5,6 +5,8 @@ import { isPdfPageInsertion, PDF_PAGE_IMAGE_TYPES } from '../../../common/protoc
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { OnPageEditSaved, PageEditModel } from './model.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
+import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { RSC } from './resource.js';
 
 const errors = {
@@ -39,16 +41,17 @@ export function PageEditDialog({ model, onSaved }: { model: PageEditModel; onSav
   const replacing = draft?.operation === 'replace';
   const deleting = draft?.operation === 'delete';
   const message = error && t(errors[error] ?? errors.failed);
+  const { paperRef, titleBarProps } = useViewerPopupOffset(!!draft);
 
   return <>
-    <Dialog open={!!draft} onClose={() => model.close()} fullWidth maxWidth="xs" aria-labelledby={id}
+    <Dialog open={!!draft} onClose={() => model.close()} fullWidth maxWidth="xs" aria-labelledby={id} PaperProps={{ ref: paperRef }}
       onPaste={(event) => {
         if (!inserting && !replacing) return;
         const image = Array.from(event.clipboardData.files).find((file) => file.type.startsWith('image/'));
         if (image) { event.preventDefault(); model.setImage(image); }
       }}>
       {draft && <form onSubmit={(event) => { event.preventDefault(); void model.save(draft, onSaved); }}>
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+        <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
           <span id={id}>{t(inserting ? RSC.VIEWER_PAGE_EDIT_INSERT_TITLE
             : replacing ? RSC.VIEWER_PAGE_EDIT_REPLACE_TITLE : RSC.VIEWER_PAGE_EDIT_DELETE_TITLE, { page: draft.page })}</span>
           <ViewerPopupRefreshButton disabled={saving} onRefresh={() => model.refresh()} />

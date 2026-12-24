@@ -42,7 +42,7 @@ export function assistantTabId() {
   return documentTabId ??= createBrowserUuid();
 }
 
-const contentKinds = new Set<string>(['outline', 'index', 'comments', 'page-ocr', 'clip-ocr', 'clip-memo', 'annotation']);
+const contentKinds = new Set<string>(['outline', 'index', 'comments', 'page-ocr', 'clip-ocr', 'clip-memo', 'annotation', 'speech']);
 export function invalidateAssistantContent(args: Record<string, unknown>) {
   const book = parseCommentBook(args.book);
   if (!book || typeof args.kind !== 'string' || !contentKinds.has(args.kind)) throw new Error('Invalid content change.');

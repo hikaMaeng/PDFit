@@ -144,9 +144,9 @@ API remains the shared source of truth.
 and [clip list](../src/front/components/PdfGpuViewer/BookmarkPanel.tsx#BookmarkPanel)
 over the full-width viewer as siblings of its capture surface. The palette's
 [drag hook](../src/front/components/PdfGpuViewer/useDraggablePalette.ts#useDraggablePalette)
-saves its position. The clip list uses the
-[popup geometry hook](../src/front/hooks/useViewerPopupGeometry.ts#useViewerPopupGeometry)
-to save its position and size per book. Until the first move or resize, it uses
+saves its position. The clip list is a
+[viewer popup frame](../src/front/components/viewer-popup/ViewerPopupFrame.tsx#ViewerPopupFrame)
+that saves its position and size per book. Until the first move or resize, it uses
 the previous clip list position and sizes the list to the number of clips.
 The [tool model](../src/front/viewer/toolModel.ts#ViewerToolModel) uses the
 active tool to determine whether to show the clip list. **Clips** opens the

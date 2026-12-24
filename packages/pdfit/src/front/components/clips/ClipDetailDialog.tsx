@@ -1,7 +1,6 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useState } from 'react';
 import { Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, TextField, Typography } from '@mui/material';
-import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import NotesIcon from '@mui/icons-material/Notes';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -14,6 +13,9 @@ import ClipOcrDialog from './ClipOcrDialog.js';
 import type { ClipBook } from './useClipCollection.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
+import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 
 type Props = {
@@ -28,6 +30,7 @@ type Props = {
 
 export default function ClipDetailDialog({ titleId, record, book, onClose, onDelete, onSaved, refresh }: Props) {
   const { t, ui } = usePdfitI18n();
+  const { paperRef, titleBarProps } = useViewerPopupOffset(true);
   const [ocrOpen, setOcrOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -61,15 +64,15 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
 
   return <>
     <Dialog open hideBackdrop={Boolean(book)} fullWidth maxWidth="sm" onClose={onClose} aria-labelledby={titleId} data-testid="bookmark-preview-dialog"
-      PaperProps={{ sx: { m: { xs: 1.5, sm: 4 }, width: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' }, maxHeight: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' } } }}>
-      <DialogTitle id={titleId} sx={{ display: 'flex', alignItems: 'center', gap: { xs: .5, sm: 1 }, px: { xs: 1.5, sm: 3 }, py: 1.5 }}>
+      PaperProps={{ ref: paperRef, sx: { m: { xs: 1.5, sm: 4 }, width: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' }, maxHeight: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' } } }}>
+      <DialogTitle id={titleId} {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: { xs: .5, sm: 1 }, px: { xs: 1.5, sm: 3 }, py: 1.5 }}>
         <Typography component="span" noWrap translate="no" title={record.filename} fontWeight={700} sx={{ flex: 1, minWidth: 0 }}>{title}</Typography>
         <Typography component="span" variant="body2" color="text.secondary" sx={{ flexShrink: 0 }}>{record.pageDeleted ? t('clipPageDeleted') : t('clipPage', { page })}</Typography>
         <IconButton data-testid="bookmark-preview-text" aria-label={t('ocrShowText')} aria-haspopup="dialog" title={t('ocrShowText')} size="small" disabled={pending} onClick={() => setOcrOpen(true)}><NotesIcon fontSize="small" /></IconButton>
         <IconButton data-testid="bookmark-preview-delete" aria-label={t('deleteBookmark')} title={t('deleteBookmark')} color="error" size="small" disabled={pending || saving} onClick={onDelete}><DeleteOutlineIcon fontSize="small" /></IconButton>
         {!record.pageDeleted && <IconButton data-testid="bookmark-preview-open-viewer" aria-label={t('openPageNewWindow')} title={t('openPageNewWindow')} color="primary" size="small" onClick={() => openViewer({ folder: record.folder, filename: record.filename, driveFileId: book?.driveFileId, page })}><OpenInNewIcon fontSize="small" /></IconButton>}
         <ViewerPopupRefreshButton onRefresh={refreshManually} disabled={saving || pending} />
-        <IconButton aria-label={t('close')} title={t('close')} size="small" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
+        <ViewerPopupCloseButton onClose={onClose} />
       </DialogTitle>
       <DialogContent sx={{ display: 'grid', gap: 2, alignContent: 'start', px: { xs: 1.5, sm: 3 } }}>
         <Box data-testid="bookmark-preview-image-frame" sx={{ position: 'relative', border: `2px solid ${record.borderColor}`, borderRadius: 1.5, overflow: 'hidden', bgcolor: '#101012' }}>

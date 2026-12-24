@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Viewer popups now behave the same way. Press a title bar to bring the popup to the front and drag it. Every popup has the same title bar, close button and resize corner, and Esc closes it, including the clip list. Comments and the clip list use the same title size as the others.
+- Move the book search, clip list of a book, clip detail, clip text, page edit and study comic preview dialogs by their title bars.
 - The viewer's earlier **Bot** is gone. Use **Bot2** to chat. Conversations saved by the earlier Bot stay in the database, and search no longer lists them. Neuron Robo is unchanged.
 - Save a Neuron Robo bubble to Comments with one button. The comment keeps the page and any quiz and shows a robot icon, and the bubble shows that you saved it.
 - Write quizzes in comments: two to six choices, a correct answer and optional notes.

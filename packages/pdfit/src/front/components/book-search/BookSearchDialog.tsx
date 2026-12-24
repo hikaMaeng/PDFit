@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Tab, Tabs, TextField } from '@mui/material';
-import CloseIcon from '@mui/icons-material/Close';
+import { Box, Button, Dialog, DialogContent, DialogTitle, Tab, Tabs, TextField } from '@mui/material';
 import { BOOK_SEARCH_SCOPES, SEARCH_QUERY_MAX_LENGTH, type SearchBook } from '../../../common/protocol/search/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import BookCommentsDialog from '../book-comments/BookCommentsDialog.js';
@@ -9,6 +8,9 @@ import BookClipsDialog from '../clips/BookClipsDialog.js';
 import { BookSearchResults, type SearchHit } from './BookSearchResults.js';
 import { BOOK_SEARCH, type SearchTab } from './resource.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
+import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 
 type Props = {
   id: string;
@@ -26,6 +28,7 @@ type Props = {
 export default function BookSearchDialog({ id, book, pageCount, close, navigate, openOutline, initialQuery = '', initialScope = 'outline', initialHit, registerAssistantControl }: Props) {
   const { t } = usePdfitI18n();
   const titleId = useId();
+  const { paperRef, titleBarProps } = useViewerPopupOffset(true);
   const [tab, setTab] = useState<SearchTab>(initialScope);
   const [input, setInput] = useState(initialQuery);
   const [query, setQuery] = useState(initialQuery.trim());
@@ -71,16 +74,16 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
   });
 
   return <>
-    <Dialog open fullWidth maxWidth="sm" onClose={close} aria-labelledby={titleId} PaperProps={{ id,
+    <Dialog open fullWidth maxWidth="sm" onClose={close} aria-labelledby={titleId} PaperProps={{ id, ref: paperRef,
       onKeyDown: (event: KeyboardEvent) => { if (event.key !== 'Escape') event.stopPropagation(); },
       sx: { m: { xs: 1, sm: 3 }, width: { xs: 'calc(100% - 16px)', sm: 'calc(100% - 48px)' }, maxHeight: 'calc(100% - 16px)' },
     }}>
-      <DialogTitle id={`${titleId}-heading`} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1 }}>
+      <DialogTitle id={`${titleId}-heading`} {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1 }}>
         <span id={titleId}>{t(BOOK_SEARCH.title)}</span>
         <Box sx={{ display: 'flex', alignItems: 'center' }}>
           <ViewerPopupRefreshButton disabled={!activeQuery} busy={Boolean(activeQuery) && searching}
             onRefresh={() => { setRefreshVersion((version) => version + 1); }} />
-          <IconButton size="small" aria-label={t('close')} onClick={close}><CloseIcon fontSize="small" /></IconButton>
+          <ViewerPopupCloseButton onClose={close} />
         </Box>
       </DialogTitle>
       <Box component="form" role="search" sx={{ display: 'flex', gap: 1, px: { xs: 1.5, sm: 3 }, pb: 1.5 }}

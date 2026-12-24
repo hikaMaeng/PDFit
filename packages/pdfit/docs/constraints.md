@@ -30,6 +30,19 @@ with the same name and three localized buttons for reset and left and right
 alignment. `viewer-canvas-frame` marks the fixed boundary and
 `pdfgpu-page-shell` marks each rendered page. [Browser scenario](testing.md#canvas-movement)
 
+## 뷰어 팝업 구조
+
+본문을 읽으면서 함께 쓰는 새 팝업은
+[`ViewerPopupFrame`](../src/front/components/viewer-popup/ViewerPopupFrame.tsx#ViewerPopupFrame)으로 만든다.
+제목줄 클릭(맨 앞으로), 드래그와 방향키 이동, 크기 조절, 책별 위치 저장, 닫기 단추, Esc, 열 때의 포커스를 이 틀이 처리한다.
+팝업마다 `useViewerPopupGeometry`를 직접 부르지 않는다.
+
+* 본문 영역 안에 두는 창은 `position="absolute"`, 화면 전체에 띄우는 창은 기본값인 `fixed`를 쓴다.
+* 탭처럼 제목 대신 넣는 내용은 `heading`에, 단추는 `actions`에 넣는다. 저장 위치의 키는 `kind`와 `book`(또는 `bookKey`)이다.
+* 페이지 옆 도구 패널은 `component="aside"`로 만든다. 대화상자 역할이 없고, Esc를 뺀 키 입력은 뷰어에 전달된다.
+* 모달 대화상자를 옮길 수 있게 할 때는 `useViewerPopupOffset`과 `ViewerPopupCloseButton`을 쓴다. 모달 위에 뜨는 창을 비모달로 만들면 모달 뒤에 가려진다.
+* 누른 자리에 붙는 팝오버와 짧은 확인창은 틀을 쓰지 않는다.
+
 ## Tag folder controls
 
 The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder order and uses the folder ID for collapsed state. `lnb-tag-folder` identifies each row. The edit and arrow buttons include the folder name in their accessible labels. `lnb-tag-folder-icon` exposes the color for browser verification. [Scenario](testing.md#tag-folder-editing)

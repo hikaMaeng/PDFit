@@ -243,3 +243,22 @@ export function getRobo(book: CommentBook) {
   }
   return model;
 }
+
+/** The bot presses the same controls as the reader: read the bubble, turn it, answer, save or fold it. */
+export async function runAssistantRoboAction(model: RoboModel, args: Record<string, unknown>) {
+  if (args.operation === 'previous') await model.move(-1);
+  else if (args.operation === 'next') await model.move(1);
+  else if (args.operation === 'answer') {
+    if (typeof args.choice !== 'number' || !model.current?.quiz?.choices[args.choice]) throw new Error('Give the 0-based choice of the shown quiz.');
+    model.answer(args.choice);
+  } else if (args.operation === 'retry') model.tryAgain();
+  else if (args.operation === 'comment') {
+    if (!model.current) throw new Error('The companion is not showing a message.');
+    await model.comment();
+    if (model.commentFailed) throw new Error('The message was not saved as a comment.');
+  } else if (args.operation === 'minimize') model.setMinimized(true);
+  else if (args.operation === 'restore') model.setMinimized(false);
+  const message = model.current;
+  return { minimized: model.minimized, message: message && { page: message.page, text: message.text, quiz: message.quiz, saved: !!message.commented },
+    selected: model.selection ?? null, hasPrevious: model.previous, hasNext: model.next };
+}

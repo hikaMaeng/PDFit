@@ -1,7 +1,6 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
-import { memo, useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Box, Button, CircularProgress, FormControlLabel, IconButton, Paper, Portal, Radio, Typography } from '@mui/material';
-import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import { memo, useEffect, useId, useMemo, useSyncExternalStore } from 'react';
+import { Box, Button, CircularProgress, FormControlLabel, IconButton, Radio, Typography } from '@mui/material';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
@@ -9,16 +8,14 @@ import TranslateIcon from '@mui/icons-material/Translate';
 import { TRANSLATION_LANGUAGE_NAMES, TRANSLATION_RESULT_LIMIT, TRANSLATION_TEXT_LIMIT, isTranslationLanguage,
   type TranslationError, type TranslationLanguages } from '../../../common/protocol/page-translation/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { ViewerPopupLayer, useViewerPopupGeometry, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
+import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 import { pageTranslationModel } from '../../model/page-translation/index.js';
 import type { TranslationPageModel } from '../../model/page-translation/page.js';
 import { BookCommentMarkdown } from '../book-comments/BookCommentMarkdown.js';
 import { ToolbarButton } from '../ViewerToolbar/index.js';
-import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
-import { ViewerPopupResizeHandle } from '../viewer-popup/ViewerPopupResizeHandle.js';
+import { ViewerPopupFrame } from '../viewer-popup/ViewerPopupFrame.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
-import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { RSC } from '../resource.js';
 import { TRANSLATION as R } from './resource.js';
 
@@ -54,14 +51,9 @@ export const PageTranslationDialog = memo(function PageTranslationDialog({ folde
 
 function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target: Target; onPage: (page: number) => void }) {
   const { t, language } = usePdfitI18n();
-  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
-    kind: 'translation', bookKey, defaultRect, minWidth: 435, minHeight: 280, open: true,
-  });
-  const header = useRef<HTMLElement>(null);
   const { session, page } = target;
   const number = page.target.page;
   const rtl = language === 'ar';
-  useEffect(() => { header.current?.focus(); }, []);
   useEffect(() => {
     let refreshTimer: number | undefined;
     const refresh = () => {
@@ -87,46 +79,35 @@ function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target
     document.querySelector<HTMLButtonElement>('[data-testid="page-translation-open"]')?.focus();
   };
 
-  return <Portal><ViewerPopupLayer id={layerId}><Paper ref={popupRef} role="dialog" aria-modal={false} aria-label={t(R.VIEWER_TRANSLATION_TITLE_TEXT)}
-    data-testid="page-translation-dialog" elevation={16} sx={{
-      position: 'fixed', left: rect.x, top: rect.y, width: rect.width, height: rect.height, boxSizing: 'border-box',
-      display: 'flex', flexDirection: 'column',
-      border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden', bgcolor: 'background.paper', backgroundImage: 'none',
-    }} onKeyDown={(event) => {
-      event.stopPropagation();
-      if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
-    }}>
-    <Box component="header" ref={header} {...viewerPopupTitleBarProps(moveHandleProps, t(R.VIEWER_TRANSLATION_MOVE_LABEL))} dir="ltr" sx={{
-      ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: .5,
-      pl: 1, pr: VIEWER_POPUP_CLOSE_INSET, py: .75, borderBottom: 1, borderColor: 'divider',
-    }}>
-      <DragIndicatorIcon fontSize="small" color="action" />
-      <Typography component="h2" variant="subtitle1" fontWeight={700} dir="auto" noWrap sx={{ minWidth: 0, maxWidth: '34%' }}>
+  return <ViewerPopupFrame kind="translation" bookKey={bookKey} testId="page-translation-dialog"
+    ariaLabel={t(R.VIEWER_TRANSLATION_TITLE_TEXT)} moveLabel={t(R.VIEWER_TRANSLATION_MOVE_LABEL)}
+    defaultRect={defaultRect} minWidth={435} minHeight={280} onClose={close}
+    headerSx={{ flexWrap: 'wrap', gap: .5 }} actionsSx={{ whiteSpace: 'nowrap' }}
+    heading={<>
+      <Typography component="h2" variant="subtitle2" fontWeight={700} dir="auto" noWrap sx={{ minWidth: 0, maxWidth: '34%' }}>
         {t(R.VIEWER_TRANSLATION_TITLE_TEXT)}
       </Typography>
       <LanguageSelectors model={session.languages} />
-      <Box sx={{ display: 'flex', alignItems: 'center', ml: 'auto', gap: .25, whiteSpace: 'nowrap' }}>
-        <Typography variant="body2" component="span" color="text.secondary" aria-live="polite" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-          {t(RSC.VIEWER_OCR_PAGE_TEXT, { page: number })}
-        </Typography>
-        <Button size="small" aria-label={t(RSC.VIEWER_OCR_GO_TO_PAGE_BUTTON, { page: number })} onClick={() => onPage(number)} sx={{ minWidth: 0 }}>
-          {t('move')}
-        </Button>
-        <Box dir={rtl ? 'rtl' : 'ltr'} sx={{ display: 'flex' }}>
-          <IconButton size="small" aria-label={t('previousPage')} disabled={number <= 1} onClick={() => pageTranslationModel.move(-1)}>
-            {rtl ? <NavigateNextIcon /> : <NavigateBeforeIcon />}
-          </IconButton>
-          <IconButton size="small" aria-label={t('nextPage')} disabled={number >= session.pageCount} onClick={() => pageTranslationModel.move(1)}>
-            {rtl ? <NavigateBeforeIcon /> : <NavigateNextIcon />}
-          </IconButton>
-        </Box>
-        <TranslationRefresh page={page} />
-        <ViewerPopupCloseButton onClose={close} />
+    </>}
+    actions={<>
+      <Typography variant="body2" component="span" color="text.secondary" aria-live="polite" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+        {t(RSC.VIEWER_OCR_PAGE_TEXT, { page: number })}
+      </Typography>
+      <Button size="small" aria-label={t(RSC.VIEWER_OCR_GO_TO_PAGE_BUTTON, { page: number })} onClick={() => onPage(number)} sx={{ minWidth: 0 }}>
+        {t('move')}
+      </Button>
+      <Box dir={rtl ? 'rtl' : 'ltr'} sx={{ display: 'flex' }}>
+        <IconButton size="small" aria-label={t('previousPage')} disabled={number <= 1} onClick={() => pageTranslationModel.move(-1)}>
+          {rtl ? <NavigateNextIcon /> : <NavigateBeforeIcon />}
+        </IconButton>
+        <IconButton size="small" aria-label={t('nextPage')} disabled={number >= session.pageCount} onClick={() => pageTranslationModel.move(1)}>
+          {rtl ? <NavigateBeforeIcon /> : <NavigateNextIcon />}
+        </IconButton>
       </Box>
-    </Box>
+      <TranslationRefresh page={page} />
+    </>}>
     <TranslationBody key={number} bookKey={bookKey} page={page} preferences={session.languages} />
-    <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper></ViewerPopupLayer></Portal>;
+  </ViewerPopupFrame>;
 }
 
 function TranslationRefresh({ page }: { page: TranslationPageModel }) {

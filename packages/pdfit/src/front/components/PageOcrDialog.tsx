@@ -1,8 +1,7 @@
 import { DismissibleAlert } from './DismissibleAlert.js';
-import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Box, Button, CircularProgress, Divider, IconButton, Paper, Portal, Tab, Tabs, Typography } from '@mui/material';
+import React, { memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { Box, Button, CircularProgress, Divider, IconButton, Tab, Tabs, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
@@ -13,16 +12,14 @@ import { pageOcrModel } from '../model/pageOcr.js';
 import { pageSummaryModel } from '../model/pageSummary.js';
 import { PageSummaryPanel, SummaryActions } from './PageSummaryPanel.js';
 import { pageSpeechScriptModel } from '../model/pageSpeechScript.js';
-import { ViewerPopupLayer, useViewerPopupGeometry, viewerPopupBookKey } from '../hooks/useViewerPopupGeometry.js';
-import { viewerPopupTitleBarProps, viewerPopupTitleBarSx } from './viewer-popup/viewerPopupTitleBar.js';
-import { VIEWER_POPUP_CLOSE_INSET, ViewerPopupCloseButton } from './viewer-popup/ViewerPopupCloseButton.js';
+import { viewerPopupBookKey } from '../model/viewerPopupGeometry.js';
+import { ViewerPopupFrame } from './viewer-popup/ViewerPopupFrame.js';
 import { ViewerPopupRefreshButton } from './viewer-popup/ViewerPopupRefreshButton.js';
 import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
 import { PageSpeechAlert, PageSpeechButton, PageSpeechProgress, PageSpeechSettings } from './PageSpeechControls.js';
 import { PageSpeechProgressBoxes, PageSpeechScriptPanel } from './PageSpeechScriptPanel.js';
 import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
-import { ViewerPopupResizeHandle } from './viewer-popup/ViewerPopupResizeHandle.js';
 
 // See docs/usage.md#page-text-popup.
 const PageOcrDialog = memo(function PageOcrDialog({ folder, filename, viewerPage, onPage }: {
@@ -51,10 +48,6 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   const summary = tab === 'summary';
   const savingSummary = pageSummaryModel.pending === 'saving';
   const titleId = summary ? 'page-summary-dialog-title' : 'page-ocr-dialog-title';
-  const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
-    kind: 'ocr', bookKey, defaultRect, minWidth, minHeight: 280, open: true,
-  });
-  const moveHandleRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const editor = state.status === 'editing' ? state : null;
   const editing = editor !== null;
@@ -68,7 +61,6 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   const markError = 'markError' in state && state.markError;
   const canEdit = !blocked && state.status === 'ready' && !!state.result.revision;
   useLayoutEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [page, editing, tab, pageSummaryModel.locked]);
-  useEffect(() => { if (!editing) moveHandleRef.current?.focus(); }, [editing]);
   const close = () => {
     if (savingSummary || editor?.saving || deleting || markingBlank) return;
     pageOcrModel.close();
@@ -96,28 +88,19 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   const showSpeech = summary ? pageSummaryModel.playable : continuingSpeech || (state.status === 'ready' && panel?.status === 'done'
     && state.result.revision && panel.text.trim());
 
-  return <Portal><ViewerPopupLayer id={layerId}><Paper ref={popupRef} role="dialog" aria-modal={false} aria-labelledby={titleId} data-testid="page-ocr-dialog" elevation={16}
-    sx={{
-      position: 'fixed', left: rect.x, top: rect.y, width: rect.width, height: rect.height, boxSizing: 'border-box',
-      display: 'flex', flexDirection: 'column',
-      border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden',
-      bgcolor: 'background.paper', backgroundImage: 'none', containerType: 'inline-size', containerName: 'page-ocr',
-    }}
-    onKeyDown={(event) => {
-      event.stopPropagation();
-      if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
-    }}>
-    <Box component="header" ref={moveHandleRef} {...viewerPopupTitleBarProps(moveHandleProps, t(RSC.VIEWER_OCR_MOVE_LABEL))} dir="ltr" sx={{
-      ...viewerPopupTitleBarSx,
-      display: 'flex', alignItems: 'center', gap: .25, pl: .5, paddingRight: VIEWER_POPUP_CLOSE_INSET,
-      py: .75, borderBottom: 1, borderColor: 'divider',
+  return <ViewerPopupFrame kind="ocr" bookKey={bookKey} testId="page-ocr-dialog" labelledBy={titleId}
+    moveLabel={t(RSC.VIEWER_OCR_MOVE_LABEL)} defaultRect={defaultRect} minWidth={minWidth} minHeight={280}
+    // Leaving the editor returns focus to the title bar.
+    focusKey={editing} closeDisabled={savingSummary || editor?.saving || deleting || markingBlank} onClose={close}
+    sx={{ containerType: 'inline-size', containerName: 'page-ocr' }}
+    headerSx={{
+      gap: .25, pl: .5,
       '@container page-ocr (max-width: 449px)': { flexWrap: 'wrap', '& .MuiTabs-root': { flexBasis: 'calc(100% - 36px)' } },
       '@container page-ocr (max-width: 370px)': { gap: 0, '& .MuiIconButton-root': { p: .25 } },
-    }}>
-      <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', p: .25 }}>
-        <DragIndicatorIcon fontSize="small" color="action" />
-      </Box>
-      <Tabs value={tab} onChange={(_, next) => pageOcrModel.selectTab(next)}
+    }}
+    // The buttons wrap one by one in a narrow popup.
+    actionsSx={{ display: 'contents' }}
+    heading={<Tabs value={tab} onChange={(_, next) => pageOcrModel.selectTab(next)}
         sx={{ flex: 1, minWidth: 0, minHeight: 32, '& .MuiTab-root': {
           minWidth: 0, minHeight: 32, px: 1, py: .5, fontSize: '1rem', fontWeight: 700, textTransform: 'none',
           color: 'text.secondary', '&.Mui-selected': { color: 'text.primary', bgcolor: 'action.selected', borderRadius: '5px 5px 0 0' },
@@ -126,7 +109,8 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
           label={t(RSC.VIEWER_OCR_TITLE)} />
         <Tab value="summary" id="page-summary-dialog-title" aria-controls="page-text-panel" disabled={blocked && !summary}
           label={t(RSC.VIEWER_SUMMARY_TITLE_TEXT)} />
-      </Tabs>
+      </Tabs>}
+    actions={<>
       {summary ? <SummaryActions /> : <>
         <OcrTextActions key={page} testId="page-ocr" state={panel ?? { status: 'pending' }} iconOnly />
         <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!canEdit} onClick={pageOcrModel.edit}>
@@ -155,8 +139,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
         </IconButton>
       </Box>
       <ViewerPopupRefreshButton onRefresh={pageOcrModel.checkPage} disabled={blocked || state.status === 'pending'} busy={summary ? !!pageSummaryModel.pending : state.status === 'checking'} />
-      <ViewerPopupCloseButton onClose={close} disabled={savingSummary || editor?.saving || deleting || markingBlank} />
-    </Box>
+    </>}>
     <Box id="page-text-panel" role="tabpanel" aria-labelledby={titleId} ref={scrollRef} data-testid="page-ocr-scroll" sx={{
       display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, p: 2,
       overflow: 'auto', overscrollBehavior: 'contain',
@@ -215,8 +198,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
         <PageSpeechSettings />
       </> : null}
     </Box>
-    <ViewerPopupResizeHandle {...resizeHandleProps} />
-  </Paper></ViewerPopupLayer></Portal>;
+  </ViewerPopupFrame>;
 }
 
 const OcrEditor = memo(function OcrEditor() {

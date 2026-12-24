@@ -43,7 +43,10 @@ import { outlinesApi } from '../api/outlines.js';
 import type { PdfOutlineStorage } from '../viewer/storedOutline.js';
 import { FloatingBookComments } from '../components/book-comments/BookCommentsDialog.js';
 import { viewerBookCommentsModel } from '../components/book-comments/model.js';
+import { pageSummaryModel } from '../model/pageSummary.js';
+import { pageSpeechScriptModel } from '../model/pageSpeechScript.js';
 import { NeuronRobo } from '../components/book-bot/robo/NeuronRobo.js';
+import { getRobo, runAssistantRoboAction } from '../components/book-bot/robo/model.js';
 import { notifyBookContentChange, subscribeBookContentChanges } from '../model/bookContentEvents.js';
 import { ViewerBookSearchContext } from '../components/book-search/context.js';
 import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
@@ -331,7 +334,10 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       else reload();
     });
     const unsubscribeContent = subscribeBookContentChanges({ folder: folderName, filename: fileName,
-      driveFileId: driveFileId ?? undefined }, (kind) => { if (kind === 'clip-ocr') reload(); });
+      driveFileId: driveFileId ?? undefined }, (kind) => {
+      if (kind === 'clip-ocr') reload();
+      if (kind === 'speech') { void pageSummaryModel.refresh(); void pageSpeechScriptModel.refresh(); }
+    });
     const onFocus = () => { if (!reading) reload(); };
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) onFocus(); };
     window.addEventListener('focus', onFocus);
@@ -526,10 +532,13 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
         return { added: true, filename: fileName };
       }
       if (action === 'viewer.metadata_open' && bookMetadataEnabled && driveFileId && !sample) { metadataPanel.open(); return { open: metadataPanel.isOpen() }; }
+      if (action === 'viewer.robo' && robo) return runAssistantRoboAction(getRobo(commentsBook), args);
+      // Answer first: leaving the page ends the bot's connection to this tab.
+      if (action === 'viewer.back') { window.setTimeout(returnToFolder, 1500); return { leaving: true }; }
       throw new Error('Action unavailable for this document.');
     },
   } : undefined, [AssistantExtension, sample, pendingUpload, commentsBook, localOcr, folderName, fileName, revision, pageTranslationEnabled,
-    commentsPanel, exportPanel, bookmarkModel, driveFileId, bookMetadataEnabled, metadataPanel, closeComments, handleAddSampleToLibrary]);
+    commentsPanel, exportPanel, bookmarkModel, driveFileId, bookMetadataEnabled, metadataPanel, closeComments, handleAddSampleToLibrary, robo, returnToFolder]);
   const assistantHost = useMemo<AssistantHost>(() => ({
     snapshot: () => assistantPort.current?.snapshot() ?? { tabId: assistantTabId(), surface: 'viewer', book: commentsBook,
       revision: revision ?? undefined, location: window.location.pathname, viewer: { access: sample ? 'sample' : 'local' }, outline: { status: 'unloaded' } },

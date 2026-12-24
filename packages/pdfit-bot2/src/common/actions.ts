@@ -138,6 +138,10 @@ export const actionCatalog: ActionSpec[] = [
   action('viewer.speech_control', '낭독 조작', 'Play, pause, stop, seek or change viewer reading volume (0–100 percent) or rate by one step (+1/-1).', 'viewer', { operation:choices('state','play','pause','stop','volume','rate','seek'), volume:number(0,100),step:{enum:[-1,1],type:'integer'},lineId:id }, ['operation'], viewerOnly),
   action('viewer.gesture', '뷰어 제스처 제어', 'Read, start, or stop the actual camera gesture session with the normal browser permission flow.', 'viewer', {operation:choices('state','start','stop')}, ['operation'], viewerOnly),
   action('viewer.index_filter', '색인 검색', 'Set the visible index panel search query.', 'viewer', {query:string(1000)}, ['query'], viewerOnly),
+  action('viewer.robo', '뉴런 말풍선 조작', 'The robot companion that talks about the page being read: read its bubble (state), turn to previous/next, answer or retry its quiz (choice is 0-based), save it as a book comment, minimize or restore it.', 'change', { operation:choices('state','previous','next','answer','retry','comment','minimize','restore'), choice:integer(0,5) }, ['operation'], viewerOnly),
+  action('viewer.back', '서재로 돌아가기', 'Leave the reader for the folder of this book, like the back button in its header. The reader closes, so make it the last step.', 'viewer', {}, [], viewerOnly),
+  action('viewer.outline_stop', '목차 쪽 매칭 중지', 'Stop matching imported table-of-contents rows to PDF pages and keep what was matched.', 'viewer', {}, [], viewerOnly),
+  action('viewer.comic_open', '학습만화 창 열기', 'Show the study comic window of a saved table-of-contents section; manual opens the storyboard editor. section is the same section key the study actions use.', 'viewer', { section:nonempty(200), manual:boolean }, ['section'], viewerOnly),
   action('viewer.sample_add', '맛보기 책 서재 등록', 'Add the currently viewed sample book to the library, where this feature is available.', 'change', {}, [], viewerOnly),
   action('viewer.select_text', '본문 선택', 'Select an exact phrase on a known physical page.', 'viewer', { page, text: nonempty(5000) }, ['page', 'text'], viewerOnly),
   action('viewer.select_tool', '편집 도구 선택', 'Choose the tool currently active in the reader.', 'viewer', { tool: choices('select', 'bookmark', 'highlight', 'text', 'pen', 'rectangle', 'circle', 'line', 'arrow') }, ['tool'], viewerOnly),
@@ -327,7 +331,7 @@ export function validateActionArgs(spec: ActionSpec, args: unknown): boolean {
 
 const localViewerOnly = new Set([
   'outline.align','viewer.outline_import','viewer.outline_set_page','viewer.index_import','viewer.index_filter',
-  'viewer.ocr_control','viewer.speech_control','viewer.edit_pdf','viewer.annotation_style','viewer.annotation_select','viewer.annotation_sync',
+  'viewer.ocr_control','viewer.speech_control','viewer.robo','viewer.outline_stop','viewer.comic_open','viewer.edit_pdf','viewer.annotation_style','viewer.annotation_select','viewer.annotation_sync',
   'viewer.undo','viewer.redo','annotations.list','annotations.create','annotations.edit','annotations.delete',
 ]);
 const readonlyAnnotationActions = new Set(['viewer.annotation_style','viewer.annotation_select','viewer.annotation_sync','viewer.undo','viewer.redo','annotations.create','annotations.edit','annotations.delete']);

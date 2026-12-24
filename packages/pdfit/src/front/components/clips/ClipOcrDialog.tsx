@@ -1,13 +1,15 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useId, useState } from 'react';
-import { Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Typography } from '@mui/material';
-import CloseIcon from '@mui/icons-material/Close';
+import { Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, Typography } from '@mui/material';
 import NotesIcon from '@mui/icons-material/Notes';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
 import { retryBookmarkOcr } from '../../api/bookmarks.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import OcrTextPanel, { type OcrPanelState } from '../OcrTextPanel.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
+import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
+import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
+import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 
 function clipOcrState(ocr: BookmarkRecord['ocr']): OcrPanelState | null {
   if (!ocr) return null;
@@ -19,6 +21,7 @@ function clipOcrState(ocr: BookmarkRecord['ocr']): OcrPanelState | null {
 export default function ClipOcrDialog({ record, bookKey, onClose, refresh }: { record: BookmarkRecord; bookKey: string; onClose: () => void; refresh: (force?: boolean) => Promise<void> }) {
   const { t } = usePdfitI18n();
   const titleId = useId();
+  const { paperRef, titleBarProps } = useViewerPopupOffset(true);
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const state = clipOcrState(record.ocr);
@@ -43,11 +46,11 @@ export default function ClipOcrDialog({ record, bookKey, onClose, refresh }: { r
   };
 
   return <Dialog open hideBackdrop fullWidth maxWidth="sm" onClose={onClose} aria-labelledby={titleId} data-testid="clip-text-pane"
-    PaperProps={{ sx: { maxWidth: 520, m: { xs: 2, sm: 4 }, width: { xs: 'calc(100% - 32px)', sm: 'calc(100% - 64px)' } } }}>
-    <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+    PaperProps={{ ref: paperRef, sx: { maxWidth: 520, m: { xs: 2, sm: 4 }, width: { xs: 'calc(100% - 32px)', sm: 'calc(100% - 64px)' } } }}>
+    <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: 1 }}>
       <Box id={titleId} component="span" sx={{ flex: 1 }}>{t('ocrClipTextTitle')}</Box>
       <ViewerPopupRefreshButton onRefresh={refreshManually} disabled={retrying} />
-      <IconButton aria-label={t('ocrHideText')} title={t('ocrHideText')} data-testid="clip-text-pane-close" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
+      <ViewerPopupCloseButton label={t('ocrHideText')} testId="clip-text-pane-close" onClose={onClose} />
     </DialogTitle>
     <DialogContent>
       {error && <DismissibleAlert severity="error" sx={{ mb: 1.5 }}>{error}</DismissibleAlert>}

@@ -181,7 +181,7 @@ async function commentImages(args:JsonRecord, host:Host, existing?: JsonRecord):
   return payload;
 }
 
-type Invalidation = 'outline' | 'index' | 'comments' | 'page-ocr' | 'clip-ocr' | 'clip-memo' | 'annotation';
+type Invalidation = 'outline' | 'index' | 'comments' | 'page-ocr' | 'clip-ocr' | 'clip-memo' | 'annotation' | 'speech';
 async function invalidate(host: Host, book: Book, kind: Invalidation) {
   // The app owns the account-scoped content-change bus. Server writes must refresh the real UI model.
   await host.execute('host.invalidate', { book, kind }).catch(() => undefined);
@@ -631,14 +631,15 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       const source = record((await send('/api/ocr/page/speech/summary/status', 'POST', ocrPage(), pdfRevision)).data);
       if (!source || !source.context || !Array.isArray(source.missing) || source.missing.length) throw new ActionFailure('The page summary requires complete saved OCR for the relevant pages.');
       await send('/api/ocr/page/speech/summary', 'POST', { ...ocrPage(), context: source.context, expected: record(source.summary)?.scriptRevision ?? null }, pdfRevision);
+      await invalidate(host, book(), 'speech');
       return send('/api/ocr/page/speech/summary/status', 'POST', ocrPage(), pdfRevision);
     }
     case 'speech.script': return send('/api/ocr/page/speech/script', 'POST', { ...ocrPage(), revision: a.revision }, await revision());
     case 'speech.status': return send('/api/ocr/page/speech/script/status', 'POST', { ...ocrPage(), revision: a.revision }, await revision());
-    case 'speech.summary_edit': return send('/api/ocr/page/speech/summary','PUT',{...ocrPage(),context:a.context,expected:a.expected,text:a.text},await revision());
-    case 'speech.script_edit': return send('/api/ocr/page/speech/script','PUT',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision,text:a.text,lines:a.lines},await revision());
-    case 'speech.script_reset': return send('/api/ocr/page/speech/script','DELETE',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision},await revision());
-    case 'speech.clear_audio': return send('/api/ocr/page/speech/script','PUT',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision,clearAudioId:a.lineId},await revision());
+    case 'speech.summary_edit': return contentMutation(send('/api/ocr/page/speech/summary','PUT',{...ocrPage(),context:a.context,expected:a.expected,text:a.text},await revision()), 'speech');
+    case 'speech.script_edit': return contentMutation(send('/api/ocr/page/speech/script','PUT',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision,text:a.text,lines:a.lines},await revision()), 'speech');
+    case 'speech.script_reset': return contentMutation(send('/api/ocr/page/speech/script','DELETE',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision},await revision()), 'speech');
+    case 'speech.clear_audio': return contentMutation(send('/api/ocr/page/speech/script','PUT',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision,clearAudioId:a.lineId},await revision()), 'speech');
     case 'calendar.month': return get('/api/calendar/month' + query({ first: a.first, zone: a.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone }));
     case 'calendar.books': return get('/api/calendar/books' + query({ q: a.query }));
     case 'calendar.count': {
