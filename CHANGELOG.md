@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ask Bot to highlight a sentence, and it marks the text where it is printed.
+- Bot reads a whole chapter or section in one step, starts with the text of the page you are on, and reads the page aloud when asked.
 - Bot links far more table-of-contents entries to their pages. It skips the printed contents and chapter lists, follows the order of the outline, links chapter titles to their opening pages, and moves a section that pointed at a list page to its heading. Entries it cannot find are listed in Korean, and the language model then reads those pages.
 - The viewer and library button for Bot is labelled **bot**.
 - Deleting a book received through sharing no longer reports **HTTP 409** after it has already removed the book. Other requests made at the same moment no longer fail with it.

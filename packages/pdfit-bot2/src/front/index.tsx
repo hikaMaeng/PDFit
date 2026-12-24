@@ -11,7 +11,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BOT2_PATH, compactBot2Context, isBot2Id, isRecord, parseBot2Context, parseBot2Session, parseBot2Step, summarizeBot2Outline, type Bot2Context, type Bot2Receipt, type Bot2Session,
   type Bot2SessionSummary, type Bot2Step, type Bot2Turn, type Bot2Surface, type Bot2Image, type Bot2Book } from '../common/protocol/bot2/index.js';
-import { executeBrowserAction } from './actions.js';
+import { executeBrowserAction, readPageText } from './actions.js';
 import { Artifact } from './artifacts.js';
 import { botText, type BotText } from './messages.js';
 import { citationMarkdown, internalHref, pageFromHref } from './links.js';
@@ -360,7 +360,8 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
       if (!context) throw new Error('The PDFit context is unavailable.');
       run = { id, controller, sessionId: session?.id, context: compactBot2Context(context), consumerId: uuid(), attachments: images, uploads: pdfs };
       active.current = run;
-      const step = parseStep(await reliableRequest('/turns', post({ sessionId: session?.id, turnId: id, question: text, context: run.context, images: run.attachments,
+      const pageText = await readPageText(context, controller.signal);
+      const step = parseStep(await reliableRequest('/turns', post({ sessionId: session?.id, turnId: id, question: text, context: { ...run.context, ...(pageText && { pageText }) }, images: run.attachments,
         uploads: run.uploads.map(file => ({ name: file.name, size: file.size })) }, controller.signal), controller.signal));
       if (prompt === undefined) setQuestion('');
       setImages([]); setPdfs([]); setPendingQuestion(undefined);

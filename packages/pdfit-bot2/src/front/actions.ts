@@ -1,5 +1,5 @@
 import { actionFor, validateActionArgs, validateActionContext } from '../common/actions.js';
-import type { Bot2Command, Bot2Context, Bot2Receipt } from '../common/protocol/bot2/index.js';
+import { BOT2_PAGE_TEXT_LIMIT, type Bot2Command, type Bot2Context, type Bot2Receipt } from '../common/protocol/bot2/index.js';
 import { alignOutlineRows } from './outlineAlign.js';
 
 type Book = NonNullable<Bot2Context['book']>;
@@ -15,6 +15,9 @@ class ApiFailure extends Error {
 class ActionFailure extends Error {
   constructor(message: string, readonly uncertain = false) { super(message); }
 }
+
+const READ_PAGES_LIMIT = 40;
+const READ_PAGES_CHARS = 80_000;
 
 function record(value: unknown): JsonRecord | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : undefined;
@@ -511,6 +514,26 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       const result = await send('/api/ocr/page' + query(ocrPage()), 'GET', undefined, sameBook(book(), context.book) ? context.revision : undefined);
       return result.status === 204 ? { status: 200, data: { status: 'missing', page: page(), text: null } } : result;
     }
+    case 'ocr.read_pages': {
+      const target = book(), from = Number(a.from), last = sameBook(target, context.book) && context.pageCount ? Math.min(Number(a.to), context.pageCount) : Number(a.to);
+      if (!(from >= 1 && last >= from)) throw new ActionFailure('A valid page range is required.');
+      const to = Math.min(last, from + READ_PAGES_LIMIT - 1);
+      const numbers = Array.from({ length: to - from + 1 }, (_, index) => from + index);
+      const pages: { page: number; text: string }[] = [], missing: number[] = [];
+      let size = 0, end = to;
+      const expected = sameBook(target, context.book) ? context.revision : undefined;
+      for (let index = 0; index < numbers.length && size < READ_PAGES_CHARS; index += 4) {
+        const batch = await Promise.all(numbers.slice(index, index + 4).map(async number => ({ number, result:
+          await send('/api/ocr/page' + query({ folder: target.folder, filename: target.filename, pageIndex: number - 1 }), 'GET', undefined, expected) })));
+        for (const { number, result } of batch) {
+          const value = record(result.data)?.text;
+          if (result.status !== 204 && typeof value === 'string' && value.trim()) { pages.push({ page: number, text: value }); size += value.length; }
+          else missing.push(number);
+          end = number;
+        }
+      }
+      return { status: 200, data: { from, to: end, ...(end < last && { nextFrom: end + 1 }), missing, pages } };
+    }
     case 'ocr.text_layer': return send('/api/ocr/page/text-layer', 'POST', ocrPage(), await revision());
     case 'ocr.scan_page': return contentMutation(send('/api/ocr/page', 'POST', { ...ocrPage(), refreshEmpty: a.refreshEmpty }, await revision()), 'page-ocr');
     case 'ocr.status': return get('/api/ocr/scan' + bookQuery());
@@ -923,6 +946,20 @@ async function confirmAction(command: Bot2Command, context: Bot2Context, signal:
   // Reproduce the human UI's explicit delete/share decision for irreversible or externally visible changes.
   const detail = (target + recipient).replace(/[\r\n\0]/g, ' ').slice(0, 1500);
   return window.confirm(`Bot · ${spec.label}\n${detail}\n\n이 작업을 실행하시겠습니까?`);
+}
+
+/** Saved OCR of the page on screen, attached to a new request. A missing or unreadable page is left out. */
+export async function readPageText(context: Bot2Context, signal: AbortSignal): Promise<string | undefined> {
+  if (context.surface !== 'viewer' || !context.book || !context.page) return undefined;
+  try {
+    const result = await request('/api/ocr/page' + query({ folder: context.book.folder, filename: context.book.filename, pageIndex: context.page - 1 }),
+      signal, 'GET', undefined, context.revision);
+    const text = record(result.data)?.text;
+    return typeof text === 'string' && text.trim() ? text.replaceAll('\0', '').slice(0, BOT2_PAGE_TEXT_LIMIT) : undefined;
+  } catch {
+    signal.throwIfAborted();
+    return undefined;
+  }
 }
 
 export async function executeBrowserAction(command: Bot2Command, context: Bot2Context, host: Host, signal: AbortSignal): Promise<Bot2Receipt> {

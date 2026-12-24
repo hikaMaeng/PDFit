@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { actionCatalog, actionFor, isActionAvailable, validateActionArgs, validateActionContext } from '../dist/common/actions.js';
-import { executeBrowserAction } from '../dist/front/actions.js';
+import { executeBrowserAction, readPageText } from '../dist/front/actions.js';
+import { parseBot2Context } from '../dist/common/protocol/bot2/index.js';
 import { alignOutlineRows } from '../dist/front/outlineAlign.js';
 
 const tabId = '11111111-1111-4111-8111-111111111111';
@@ -250,4 +251,28 @@ test('MCP refresh uses existing credentials only on the existing address without
     const moved=await executeBrowserAction(command('settings.mcp_edit',{id:'mcp1',revision:'v1',name:'Service',url:'http://other.dev'}),context,host,signal);
     assert.equal(moved.status,'failed');assert.equal(write,undefined);
   }finally{globalThis.window=original;}
+});
+
+test('a chapter is read in one action and the page on screen travels with the request', async () => {
+  const original = globalThis.window;
+  const reads = [];
+  globalThis.window = { fetch: async path => {
+    const page = Number(new URL(path, 'http://reader').searchParams.get('pageIndex')) + 1;
+    reads.push(page);
+    return page === 3 ? new Response(null, { status: 204 }) : Response.json({ text: `page ${page}` });
+  }, confirm: () => true };
+  try {
+    const context = { surface: 'viewer', tabId: '33333333-3333-4333-8333-333333333333', book, page: 2, pageCount: 4, revision: 'r1' };
+    const host = { snapshot: () => context, execute: async () => ({}) };
+    const result = await executeBrowserAction(command('ocr.read_pages', { from: 2, to: 9 }), context, host, new AbortController().signal);
+    assert.equal(result.status, 'done');
+    assert.deepEqual(result.data.pages, [{ page: 2, text: 'page 2' }, { page: 4, text: 'page 4' }]);
+    assert.deepEqual(result.data.missing, [3]);
+    assert.equal(result.data.to, 4);
+    assert.deepEqual(reads, [2, 3, 4]);
+    assert.equal(await readPageText(context, new AbortController().signal), 'page 2');
+    assert.equal(await readPageText({ ...context, page: 3 }, new AbortController().signal), undefined);
+    assert.equal(parseBot2Context({ ...context, pageText: 'page 2' }).pageText, 'page 2');
+    assert.equal(parseBot2Context({ ...context, pageText: 'x'.repeat(20000) }), null);
+  } finally { globalThis.window = original; }
 });

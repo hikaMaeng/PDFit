@@ -13,6 +13,8 @@ export type Bot2Context = {
   viewer?: Record<string, unknown>;
   outline?: unknown;
   location?: string;
+  /** Saved OCR of the current page, so the common page questions need no read round. */
+  pageText?: string;
 };
 
 export type Bot2ActionKind = 'read' | 'change' | 'viewer' | 'job';
@@ -62,6 +64,7 @@ export function summarizeBot2Outline(value: unknown, offset = 0, limit = 5): unk
   return { ...metadata, total: entries.length, linked, unlinked: entries.length - linked, offset, limit, entries: rows,
     nextOffset: offset + rows.length < entries.length ? offset + rows.length : null };
 }
+export const BOT2_PAGE_TEXT_LIMIT = 12000;
 export function compactBot2Context(context: Bot2Context): Bot2Context {
   return { ...context, ...(context.outline !== undefined && { outline: summarizeBot2Outline(context.outline) }) };
 }
@@ -72,16 +75,16 @@ const nonnegative = (value: unknown): value is number => Number.isSafeInteger(va
 
 export function parseBot2Context(value: unknown): Bot2Context | null {
   if (!isRecord(value) || !isBot2Id(value.tabId) || (value.surface !== 'viewer' && value.surface !== 'library')) return null;
-  const { tabId, surface, book, page, pageCount, revision, selection, viewer, outline, location } = value;
+  const { tabId, surface, book, page, pageCount, revision, selection, viewer, outline, location, pageText } = value;
   if (book !== undefined && (!isRecord(book) || !text(book.folder, 1024) || !text(book.filename, 500) ||
       (book.driveFileId !== undefined && !text(book.driveFileId, 1024)))) return null;
   if (page !== undefined && !positive(page) || pageCount !== undefined && !positive(pageCount) ||
       revision !== undefined && !text(revision, 300) || selection !== undefined && !text(selection, 32000) ||
-      viewer !== undefined && !isRecord(viewer) || location !== undefined && !text(location, 2048)) return null;
+      viewer !== undefined && !isRecord(viewer) || location !== undefined && !text(location, 2048) || pageText !== undefined && !text(pageText, BOT2_PAGE_TEXT_LIMIT)) return null;
   const target = book as Bot2Book | undefined;
   return { tabId, surface, ...(target && { book: { folder: target.folder, filename: target.filename, ...(target.driveFileId && { driveFileId: target.driveFileId }) } }), ...(page && { page }), ...(pageCount && { pageCount }),
     ...(revision !== undefined && { revision }), ...(selection !== undefined && { selection }), ...(viewer && { viewer }),
-    ...(outline !== undefined && { outline }), ...(location !== undefined && { location }) };
+    ...(outline !== undefined && { outline }), ...(location !== undefined && { location }), ...(pageText !== undefined && { pageText }) };
 }
 
 export function parseBot2Start(value: unknown): Bot2Start | null {

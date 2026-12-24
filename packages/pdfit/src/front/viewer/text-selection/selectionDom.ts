@@ -55,6 +55,40 @@ export function selectedPdfText(layer: HTMLElement) {
   return text;
 }
 
+/**
+ * Range of the only occurrence of a phrase. A quotation taken from OCR rarely keeps the line breaks and
+ * spacing of the text layer, so a phrase without an exact occurrence is compared with whitespace removed.
+ */
+export function findPhrase(text: string, phrase: string): [number, number] | null {
+  const exact = text.indexOf(phrase);
+  if (exact >= 0) return text.indexOf(phrase, exact + 1) < 0 ? [exact, exact + phrase.length] : null;
+  const offsets: number[] = [];
+  let packed = '';
+  for (let index = 0; index < text.length; index++) {
+    if (/\s/.test(text[index])) continue;
+    packed += text[index];
+    offsets.push(index);
+  }
+  const needle = phrase.replace(/\s+/g, '');
+  const start = needle ? packed.indexOf(needle) : -1;
+  if (start < 0 || packed.indexOf(needle, start + 1) >= 0) return null;
+  return [offsets[start], offsets[start + needle.length - 1] + 1];
+}
+
+/** Joins the client rectangles of a text range into one rectangle per printed line. */
+export function lineRects(rects: ReadonlyArray<{ left: number; top: number; right: number; bottom: number }>) {
+  const lines: { left: number; top: number; right: number; bottom: number }[] = [];
+  for (const rect of rects) {
+    if (rect.right - rect.left < 1 || rect.bottom - rect.top < 1) continue;
+    const middle = (rect.top + rect.bottom) / 2;
+    const line = lines.find(item => middle > item.top && middle < item.bottom);
+    if (!line) { lines.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }); continue; }
+    line.left = Math.min(line.left, rect.left); line.right = Math.max(line.right, rect.right);
+    line.top = Math.min(line.top, rect.top); line.bottom = Math.max(line.bottom, rect.bottom);
+  }
+  return lines;
+}
+
 export function selectPdfPhrase(page: HTMLElement, phrase: string) {
   const runs: Array<{ node: Text; start: number; end: number }> = [];
   let text = '';
@@ -66,9 +100,9 @@ export function selectPdfPhrase(page: HTMLElement, phrase: string) {
     text += node.data;
     runs.push({ node, start, end: text.length });
   }
-  const start = text.indexOf(phrase);
-  if (start < 0 || text.indexOf(phrase, start + 1) >= 0) return false;
-  const end = start + phrase.length;
+  const found = findPhrase(text, phrase);
+  if (!found) return false;
+  const [start, end] = found;
   const first = runs.find(run => start >= run.start && start < run.end);
   const last = runs.find(run => end > run.start && end <= run.end);
   const selection = window.getSelection();

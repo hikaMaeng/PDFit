@@ -70,7 +70,7 @@ import { PageTextModel } from '../../viewer/text-selection/pageTextModel.js';
 import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
 import { ViewerOpeningModel } from '../../model/viewerOpening.js';
 import { DocumentLoadSource } from '../../viewer/documentLoadSource.js';
-import { activePdfTextSelection, selectedPdfText, selectPdfPhrase } from '../../viewer/text-selection/selectionDom.js';
+import { activePdfTextSelection, lineRects, selectedPdfText, selectPdfPhrase } from '../../viewer/text-selection/selectionDom.js';
 import { forwardPageModeWheel } from '../viewerWheel.js';
 import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
 import { DEFAULT_VIEWER_ZOOM } from '../PdfViewer/pdfDisplayScale.js';
@@ -78,6 +78,9 @@ import { usePageSwipe } from '../usePageSwipe.js';
 import { PageEditLayer } from '../page-edit/PageEditLayer.js';
 import type { OnPageEditSaved, PageEditModel } from '../page-edit/model.js';
 import type { AnnotationTool, AnnotationStyle } from '../../../common/protocol/annotations/index.js';
+import { layerPointToPagePoint, projectAnnotationPages } from '../../annotation/coordinates.js';
+import { annotationFromGesture } from '../../annotation/model.js';
+import { createBrowserUuid } from '../../browserUuid.js';
 import { subscribeBookContentChanges } from '../../model/bookContentEvents.js';
 import { pageRevisionFromUrl } from '../../api/pageRevision.js';
 import {
@@ -697,6 +700,26 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       throw new Error('Viewer page navigation did not finish.');
     };
     const unsubscribeOutline = outlineStorage?.subscribeChanges?.(outline.invalidate);
+    // The stored highlight is geometry in PDF page units, taken from where the selected text is drawn.
+    const highlightSelection = async (pageIndex: number, color?: string) => {
+      const range = window.getSelection()?.getRangeAt(0);
+      const layer = canvasMove.frameRef.current?.querySelector('[data-testid="annotation-layer"]');
+      const projection = projectAnnotationPages(controller, [pageIndex]).get(pageIndex);
+      if (!range || !layer || !projection) throw new Error('The page is not ready for annotation.');
+      const origin = layer.getBoundingClientRect();
+      const at = (x: number, y: number) => layerPointToPagePoint(projection, { x: x - origin.left, y: y - origin.top });
+      const created = lineRects(Array.from(range.getClientRects())).map(line => annotationFromGesture({
+        id: createBrowserUuid(), documentId, pageIndex, tool: 'highlight', start: at(line.left, line.top), end: at(line.right, line.bottom), points: [],
+        style: { color: color ?? '#facc15', opacity: 0.35, strokeWidth: 1, fillColor: null },
+      })).filter(item => item !== null);
+      window.getSelection()?.removeAllRanges();
+      if (!created.length) throw new Error('The text has no visible area to highlight.');
+      assistantAnnotation.current.commit([...assistantAnnotation.current.annotations, ...created]);
+      await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+      const saved = await assistantAnnotation.current.waitForWrites();
+      if (!saved.complete) throw new Error('Annotation changes are not yet confirmed by the server.');
+      return { page: pageIndex + 1, highlighted: created.length, ids: created.map(item => item.id) };
+    };
     const unregisterHost = assistantViewer.register({ snapshot, async execute(action, args) {
       if (Object.prototype.hasOwnProperty.call(args, '__assistantRevision') && args.__assistantRevision !== (documentRevision() ?? undefined)) throw new Error('The PDF revision changed.');
       if (action === 'viewer.state') return snapshot();
@@ -769,16 +792,20 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         if (handled !== undefined) return handled;
         throw new Error('Panel unavailable.');
       }
-      if (action === 'viewer.navigate' || action === 'viewer.select_text') {
+      if (action === 'viewer.navigate' || action === 'viewer.select_text' || action === 'viewer.highlight_text') {
         previousSelection.current = '';
         await waitForPage(page);
-        if (action === 'viewer.select_text') {
+        if (action === 'viewer.highlight_text' && (readOnly || assistantViewer.access === 'sample')) throw new Error('Annotations cannot be changed in this reader.');
+        if (action === 'viewer.select_text' || action === 'viewer.highlight_text') {
           if (typeof args.text !== 'string' || !args.text.trim()) throw new Error('Text required.');
           canvasMove.model.setEnabled(false);
           if (annotation.tool !== 'select') annotation.selectTool('select');
           for (let attempt = 0; attempt < 40; attempt++) {
             const layer = canvasMove.frameRef.current?.querySelector<HTMLElement>(`[data-testid="pdf-selectable-page"][data-page-index="${page - 1}"]`);
-            if (layer && selectPdfPhrase(layer, args.text.trim())) { previousSelection.current = args.text.trim(); return snapshot(); }
+            if (layer && selectPdfPhrase(layer, args.text.trim())) {
+              if (action === 'viewer.select_text') { previousSelection.current = args.text.trim(); return snapshot(); }
+              return highlightSelection(page - 1, typeof args.color === 'string' ? args.color : undefined);
+            }
             await new Promise(resolve => window.setTimeout(resolve, 50));
           }
           throw new Error('Text was not found in the viewer.');
