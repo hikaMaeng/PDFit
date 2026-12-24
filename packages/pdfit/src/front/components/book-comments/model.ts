@@ -192,7 +192,7 @@ class BookCommentsModel {
   setFilter(filter: ListFilter) {
     if (filter === this.filter || this.mode !== 'read') return;
     this.filter = filter;
-    void this.load(1);
+    return this.load(1);
   }
 
   setMode(mode: Mode, commentId: string | null = null) {

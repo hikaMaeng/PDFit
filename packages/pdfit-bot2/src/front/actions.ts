@@ -610,6 +610,8 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
       const saved = await send(`/api/bookmarks/${encode(id)}`, 'PATCH', patch, context.revision);
       const owner = record(saved.data);
       if (typeof owner?.folder === 'string' && typeof owner.filename === 'string') await invalidate(host, { folder: owner.folder, filename: owner.filename }, 'clip-ocr');
+      // Memo search results listen for their own kind.
+      if (typeof owner?.folder === 'string' && typeof owner.filename === 'string') await invalidate(host, { folder: owner.folder, filename: owner.filename }, 'clip-memo');
       notify('bookmarks-changed');
       return saved;
     }

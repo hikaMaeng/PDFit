@@ -143,6 +143,8 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
   const launcherRef = useRef<HTMLButtonElement>(null);
   // The book whose conversation is on screen; `undefined` until the panel first looks.
   const shownBook = useRef<string>();
+  // Set only after the lookup finished, so an interrupted one runs again.
+  const resumedBook = useRef<string>();
   const currentHost = useRef(host);
   currentHost.current = host;
   type ActiveRun = { id: string; controller: AbortController; sessionId?: string; context: Bot2Context; consumerId: string;
@@ -200,16 +202,21 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
     void (async () => {
       const book = parseBot2Context(await currentHost.current.snapshot())?.book;
       const key = book ? JSON.stringify([book.folder, book.filename, book.driveFileId ?? '']) : '';
-      if (!current || shownBook.current === key) return;
-      const first = shownBook.current === undefined;
-      shownBook.current = key;
-      setBook(book);
-      if (!first) { setSession(null); setError(''); setConnection(undefined); }
-      if (!book) return;
+      if (!current || resumedBook.current === key) return;
+      if (shownBook.current !== key) {
+        const first = shownBook.current === undefined;
+        shownBook.current = key;
+        setBook(book);
+        if (!first) { setSession(null); setError(''); setConnection(undefined); }
+      }
+      if (!book) { resumedBook.current = key; return; }
       const value = await request(`/sessions?${new URLSearchParams({ folder: book.folder, filename: book.filename, ...(book.driveFileId && { driveFileId: book.driveFileId }) })}`);
-      if (!current || !isRecord(value) || !isBot2Id(value.latest)) return;
+      if (!current) return;
+      if (!isRecord(value) || !isBot2Id(value.latest)) { resumedBook.current = key; return; }
       const latest = parseSession(await request(`/sessions/${value.latest}`));
-      if (current && shownBook.current === key && !active.current) setSession(latest);
+      if (!current || shownBook.current !== key || active.current) return;
+      resumedBook.current = key;
+      setSession(previous => previous ?? latest);
     })().catch(reason => { if (current) setError(reason instanceof Error ? reason.message : String(reason)); });
     return () => { current = false; };
   }, [open, busy, host]);
@@ -423,7 +430,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
   const toolbar = surface === 'viewer' && launcher !== null;
   const launcherButton = <Tooltip title={t.name}><IconButton ref={launcherRef} data-testid={surface === 'viewer' ? 'viewer-bot-toggle' : 'library-bot-toggle'} aria-haspopup="dialog" aria-label={t.name}
       aria-controls={open ? panelId : undefined} aria-expanded={open} color={open ? 'primary' : 'default'} onClick={() => setOpen(value => !value)}
-      sx={toolbar ? { flexDirection: 'column', borderRadius: 1, gap: 0.25, px: 0.8, py: 0.4 } : { position: 'fixed', right: 18, bottom: 78, zIndex: 45, width: 46, height: 46, color: 'primary.main', bgcolor: 'background.paper', border: '1px solid', borderColor: 'primary.main', boxShadow: 3 }}>
+      sx={toolbar ? { flexDirection: 'column', borderRadius: 1, gap: 0.25, px: 0.8, py: 0.4 } : { position: 'fixed', right: 18, bottom: 78, zIndex: 30, width: 46, height: 46, color: 'primary.main', bgcolor: 'background.paper', border: '1px solid', borderColor: 'primary.main', boxShadow: 3 }}>
       <SmartToyOutlinedIcon fontSize={surface === 'viewer' ? 'small' : 'medium'} />{surface === 'viewer' && <Typography fontSize="0.625rem" lineHeight={1}>{t.name}</Typography>}
     </IconButton></Tooltip>;
   return <>
