@@ -22,4 +22,10 @@
 
 ## 운영 확인
 
-배포 후 기록한다.
+- 배포: `bff3f18f` 네이티브 설치 성공, 공개 HTTPS 200.
+- Chrome, `hika00@gmail.com`(설치 소유자 계정): 새 서버 창의 URL 칸은 비어 있었다. `OpenRouter` 서버를 `https://openrouter.ai/api/v1/chat/completions`로 저장하니 목록에 `https://openrouter.ai/api/v1`로 표시됐다. LLM 모델 `nvidia/nemotron-3.5-super-vl:free`를 추가했다.
+- 미실행: 소유자가 아닌 계정의 저장, OpenRouter 실제 호출, 기본 LLM 변경. 실제 호출에는 사용자가 직접 넣어야 하는 API 키가 필요하다.
+
+## 확인된 별도 문제
+
+계정 이전 때 소유자의 AI 서버 설정 두 건(그중 하나는 `Authorization` 헤더 포함)이 다른 두 계정 DB에 복사돼 있다. 이번 변경에서는 운영 데이터를 고치지 않았다.
