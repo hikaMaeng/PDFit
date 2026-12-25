@@ -7,12 +7,15 @@ interface FailureDetails {
   code?: string;
   backend?: string;
   cause?: unknown;
+  providerDetail?: string;
 }
 
 export class AiModelRequestError extends Error {
   readonly httpStatus?: number;
   readonly code?: string;
   readonly backend?: string;
+  /** The provider's own reason for a 402 or 429. Other statuses may echo credentials or request text. */
+  readonly providerDetail?: string;
 
   constructor(readonly failureKind: FailureKind, message: string, details: FailureDetails = {}) {
     super(message, { cause: details.cause });
@@ -20,6 +23,7 @@ export class AiModelRequestError extends Error {
     this.httpStatus = details.httpStatus;
     this.code = details.code;
     this.backend = details.backend;
+    this.providerDetail = details.providerDetail;
   }
 }
 
@@ -34,6 +38,8 @@ const VALIDATION_CODES = new Set([
 ]);
 const ERROR_PREFIX_LIMIT = 8 * 1024;
 const ERROR_READ_TIMEOUT_MS = 1_000;
+const QUOTA_HTTP = new Set([402, 429]);
+const PROVIDER_DETAIL_LIMIT = 240;
 
 export function safeModelBackend(value: unknown): string | undefined {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(value) ? value : undefined;
@@ -85,10 +91,20 @@ async function readErrorPrefix(response: Response): Promise<string> {
   }
 }
 
+async function quotaDetail(response: Response): Promise<string | undefined> {
+  try {
+    // Only a JSON error message is repeated; a gateway's HTML page is not.
+    const body = JSON.parse(await readErrorPrefix(response));
+    return providerMessage(body?.error ?? body).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, PROVIDER_DETAIL_LIMIT) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function modelHttpFailure(response: Response, backend?: string): Promise<AiModelRequestError> {
   const { status: httpStatus } = response;
   const message = `AI model request failed (${httpStatus}).`;
-  const details = { httpStatus, backend };
+  const details = { httpStatus, backend, providerDetail: QUOTA_HTTP.has(httpStatus) ? await quotaDetail(response) : undefined };
   if (httpStatus === 400) {
     const prefix = await readErrorPrefix(response);
     let error: unknown;
@@ -108,7 +124,7 @@ export async function modelHttpFailure(response: Response, backend?: string): Pr
     if (requestInvalid(error, text)) {
       return new AiModelRequestError('request-invalid', message, { ...details, code: 'REQUEST_INVALID' });
     }
-  } else {
+  } else if (!QUOTA_HTTP.has(httpStatus)) {
     void response.body?.cancel().catch(() => undefined);
   }
   const kind = TEMPORARY_HTTP.has(httpStatus) ? 'transient-transport' : 'upstream-error';

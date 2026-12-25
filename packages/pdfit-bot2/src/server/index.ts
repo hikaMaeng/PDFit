@@ -7,6 +7,7 @@ import { Bot2Conflict, Bot2Store } from './store.js';
 import { actionInvocation, bot2Tools, invokeBot2Tool, modelData, sanitizeData, type Bot2Invocation } from './tools.js';
 import { reconcileJob, reconcileRetry, recordAttempt, trackPendingJob, unfinished } from './reconcile.js';
 import { directOperation, directOperationAnswer } from './directOperations.js';
+import { modelFailure, modelFailureAnswer } from './failure.js';
 import type { Bot2ModelMessage, Bot2ModelTool, Bot2RouterOptions, Run, RunState, RunView } from './types.js';
 
 export type { Bot2RouterOptions, Bot2ModelMessage, Bot2ModelTool, Bot2Completion, Bot2Media } from './types.js';
@@ -345,7 +346,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
         }
         if (state.calls.length === 0) {
           if (state.modelRounds >= MAX_ROUNDS || state.turn.steps.length >= MAX_ACTIONS) {
-            state.turn.answer = 'The task reached the execution limit. Review the recorded steps before continuing.';
+            state.turn.answer = '작업이 실행 한도에 닿았습니다. 이어서 진행하기 전에 기록된 단계를 확인해 주세요. (The task reached the execution limit.)';
             state.turn.status = 'incomplete';
             await saveOrStop(run, 'finished');
             return responseStep(run);
@@ -446,10 +447,16 @@ export function createBot2Router(options: Bot2RouterOptions) {
       if (!(error instanceof Bot2Conflict)) {
         state.turn.status = signal.aborted || state.turn.steps.length ? 'incomplete' : 'failed';
         const unconfigured = error instanceof Error && error.message === BOT2_NO_MODEL;
-        state.turn.answer ||= signal.aborted ? 'The request was interrupted. Check the recorded state before retrying.'
+        const failure = signal.aborted ? undefined : modelFailure(error);
+        // The turn keeps only what the reader is told, so the cause has to reach the server log here.
+        if (!signal.aborted && !unconfigured) console.error('[bot2] Turn failed:', error instanceof Error ? error.name : 'unknown',
+          failure?.failureKind ?? '', failure?.code ?? '', failure?.httpStatus ?? '');
+        const interrupted = '(응답이 중간에 끊겼습니다. The reply was interrupted.)';
+        state.turn.answer ||= signal.aborted ? '요청이 중단됐습니다. 다시 시도하기 전에 기록된 상태를 확인해 주세요. (The request was interrupted.)'
           : unconfigured ? '기본 LLM이 설정되어 있지 않습니다. 설정의 AI 모델에서 기본 LLM을 선택해 주세요. (No default LLM is selected in AI settings.)'
-          : worker.partial ? `${worker.partial}\n\n(응답이 중간에 끊겼습니다. The reply was interrupted.)`
-          : 'The requested work could not finish. Review the recorded steps.';
+          : worker.partial ? `${worker.partial}\n\n${interrupted}${failure ? `\n\n${modelFailureAnswer(failure)}` : ''}`
+          : failure ? modelFailureAnswer(failure)
+          : '요청한 작업을 끝내지 못했습니다. 기록된 단계를 확인해 주세요. (The requested work could not finish.)';
         for (const step of state.turn.steps) if (step.status === 'running') {
           step.status = 'unknown';
           step.message = 'Execution was interrupted before its result was recorded.';

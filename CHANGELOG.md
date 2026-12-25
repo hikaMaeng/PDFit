@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- When Bot cannot reach the model, it says why in Korean: rate limit, credit, rejected key, missing model, timeout or a lost connection. Rate-limit and credit refusals include the provider's own message.
 - Tell Neuron Robo what works: like or dislike a bubble, pick a reason, leave a note or dismiss it. Robo turns your reactions into a short list of instructions for its next lines and quizzes. You can read and edit that list, and the lines you write yourself apply to every bubble and quiz.
 - Bot can operate Neuron Robo directly: ask it to rate a bubble or read what the robot keeps in mind.
 - Robo's quizzes adjust to your answers in each book and ask a missed question once more in a new situation.

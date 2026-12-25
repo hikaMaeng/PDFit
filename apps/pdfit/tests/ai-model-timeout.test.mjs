@@ -101,6 +101,16 @@ test('model replies distinguish an unloaded model, a rejected request, and a dro
   }), { failureKind: 'transient-transport', code: 'UND_ERR_SOCKET', cause });
 });
 
+test('only a quota refusal carries the provider reason, bounded and from JSON alone', async () => {
+  const endpoint = 'https://model-quota.test/v1/chat/completions';
+  const failure = response => streamAiCompletion(endpoint, {}, { request: async () => response }).then(assert.fail, error => error);
+  const daily = await failure(Response.json({ error: { message: 'Rate limit exceeded: free-models-per-day.\n' } }, { status: 429 }));
+  assert.deepEqual([daily.httpStatus, daily.code, daily.providerDetail], [429, 'UPSTREAM_HTTP', 'Rate limit exceeded: free-models-per-day.']);
+  assert.equal((await failure(Response.json({ error: { message: 'x'.repeat(2000) } }, { status: 402 }))).providerDetail.length, 240);
+  assert.equal((await failure(new Response('<html>slow down</html>', { status: 429 }))).providerDetail, undefined);
+  assert.equal((await failure(Response.json({ error: { message: 'Incorrect API key sk-abc' } }, { status: 401 }))).providerDetail, undefined);
+});
+
 test('OCR shares provider backoff and cancellation releases a waiting page immediately', async () => {
   const backoff = createVisionBackoff();
   const server = { baseUrl: 'https://vision-backoff.test/v1', model: 'vision' };

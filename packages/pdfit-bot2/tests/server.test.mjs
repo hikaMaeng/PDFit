@@ -4,11 +4,25 @@ import { bot2Tools, invokeBot2Tool, sanitizeData } from '../dist/server/tools.js
 import { trackPendingJob, reconcileJob, recordAttempt, reconcileRetry, unfinished } from '../dist/server/reconcile.js';
 import { directOperation, directOperationAnswer } from '../dist/server/directOperations.js';
 import { citationMarkdown, pageFromHref, internalHref } from '../dist/front/links.js';
+import { modelFailure, modelFailureAnswer } from '../dist/server/failure.js';
 
 const context = { tabId: 'tab', surface: 'viewer', book: { folder: 'folder', filename: 'book.pdf' }, revision: 'one' };
 const options = { pool: undefined, complete: async () => ({ content: '', toolCalls: [] }) };
 const signal = new AbortController().signal;
 const invoke = (name, args, extra = {}, target = context) => invokeBot2Tool(name, args, target, { ...options, ...extra }, signal);
+
+test('a failed model call tells the reader why, and other errors stay private', () => {
+  const failed = fields => modelFailure(Object.assign(new Error('AI model request failed.'), { name: 'AiModelRequestError', ...fields }));
+  const limited = modelFailureAnswer(failed({ httpStatus: 429, providerDetail: 'Rate limit exceeded: `free-models-per-day`.' }));
+  assert.match(limited, /요청 한도.*HTTP 429/);
+  assert.ok(limited.endsWith('공급자 메시지: `Rate limit exceeded: free-models-per-day .`'), limited);
+  assert.match(modelFailureAnswer(failed({ httpStatus: 401 })), /API 키/);
+  assert.match(modelFailureAnswer(failed({ httpStatus: 402 })), /크레딧/);
+  assert.match(modelFailureAnswer(failed({ failureKind: 'transient-transport', httpStatus: 503 })), /끊겼습니다\(HTTP 503\)/);
+  assert.match(modelFailureAnswer(failed({ failureKind: 'upstream-error', httpStatus: 200 })), /처리하지 못했습니다\. \(/);
+  assert.match(modelFailureAnswer(modelFailure(new DOMException('late', 'TimeoutError'))), /제한 시간/);
+  assert.equal(modelFailure(new Error('database password rejected')), undefined);
+});
 
 test('browser commands require a real action, allowed surface, and valid argument schema', async () => {
   assert.equal((await invoke('execute_action', { action: 'made.up', args: {} })).status, 'failed');
