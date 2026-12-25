@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { actionCatalog, actionFor, validateActionArgs } from '../dist/common/actions.js';
+import { approvalFor, executeBrowserAction, needsApproval } from '../dist/front/actions.js';
+
+const tabId = '11111111-1111-4111-8111-111111111111';
+const context = { tabId, surface: 'library', location: '/' };
+const signal = new AbortController().signal;
+const command = (action, args = {}) => ({ id: '22222222-2222-4222-8222-222222222222', action, args, kind: actionFor(action).kind, label: actionFor(action).label });
+const host = { snapshot: () => context, execute: async () => ({ ok: true }) };
+
+/** Runs `body` against an in-memory library that answers the routes the executor uses. */
+async function withLibrary(files, body, override = () => undefined) {
+  const original = globalThis.window;
+  const writes = [], events = [];
+  const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
+  globalThis.window = {
+    dispatchEvent: event => { events.push(event.type); return true; },
+    fetch: async (path, options) => {
+      const method = options.method;
+      const overridden = override(path, method, options);
+      if (overridden) return overridden;
+      const listing = /^\/api\/folders\/([^/]+)\/files$/.exec(path);
+      if (listing && method === 'GET') return json((files[decodeURIComponent(listing[1])] ?? []).map(name => ({ name })));
+      if (method !== 'GET') writes.push({ method, path: decodeURIComponent(path), body: options.body && JSON.parse(options.body) });
+      return json({ ok: true });
+    },
+  };
+  try { return await body({ writes, events }); }
+  finally { globalThis.window = original; }
+}
+
+const three = ['a.pdf', 'b.pdf', 'c.pdf'].map(filename => ({ folder: 'F', filename }));
+
+test('the catalog has unique ids and no viewer action', () => {
+  assert.equal(new Set(actionCatalog.map(action => action.id)).size, actionCatalog.length);
+  assert.equal(actionCatalog.filter(action => /^(viewer|annotations|translation|speech|index)\./.test(action.id)).length, 0);
+  assert.equal(validateActionArgs(actionFor('library.bulk_change'), { operation: 'move', books: [{ folder: 'F', filename: 'a.pdf', toFolder: 'G' }] }), true);
+  assert.equal(validateActionArgs(actionFor('library.bulk_change'), { operation: 'move', books: [] }), false);
+  assert.equal(validateActionArgs(actionFor('tag_folders.order'), { name: '_f', tags: ['b', 'a'] }), true);
+});
+
+test('a bulk change shows every book before anything is written, and nothing runs without approval', async () => {
+  await withLibrary({ F: ['a.pdf', 'b.pdf', 'c.pdf'] }, async ({ writes, events }) => {
+    const bulk = command('library.bulk_change', { operation: 'add_tag', tag: '_사서', books: three });
+    const card = await approvalFor(bulk, signal);
+    assert.equal(card.title, "3권 · 태그 '_사서' 붙이기");
+    assert.deepEqual(card.items, ['F/a.pdf', 'F/b.pdf', 'F/c.pdf']);
+    assert.equal(writes.length, 0);
+    const declined = await executeBrowserAction(bulk, context, host, signal, false);
+    assert.equal(declined.status, 'failed');
+    assert.equal(declined.declined, true);
+    assert.equal(writes.length, 0);
+    const done = await executeBrowserAction(bulk, context, host, signal, true);
+    assert.equal(done.status, 'done');
+    assert.equal(done.message, '3권 중 3권 성공, 0권 실패');
+    assert.equal(writes.length, 3);
+    // The open folder list reads the tags again only on this event.
+    assert.ok(events.includes('book-tags-changed'));
+  });
+});
+
+test('a partly failed bulk change counts and names the failures, and a move can be undone', async () => {
+  await withLibrary({ F: ['a.pdf', 'b.pdf'] }, async ({ writes, events }) => {
+    const bulk = command('library.bulk_change', { operation: 'move', toFolder: 'G', books: three });
+    assert.match((await approvalFor(bulk, signal)).items[2], /찾을 수 없음/);
+    const result = await executeBrowserAction(bulk, context, host, signal, true);
+    assert.equal(result.status, 'failed');
+    assert.match(result.message, /^3권 중 2권 성공, 1권 실패: F\/c\.pdf/);
+    assert.deepEqual(result.data.undo, { operation: 'move', books: [
+      { folder: 'G', filename: 'a.pdf', toFolder: 'F' }, { folder: 'G', filename: 'b.pdf', toFolder: 'F' }] });
+    assert.deepEqual(writes.map(write => write.body.toFolder), ['G', 'G']);
+    assert.ok(events.includes('folders-changed'));
+  });
+});
+
+test('a lost response leaves a bulk change unknown', async () => {
+  await withLibrary({ F: ['a.pdf', 'b.pdf', 'c.pdf'] }, async () => {
+    const result = await executeBrowserAction(command('library.bulk_change', { operation: 'favorite', books: three }), context, host, signal, true);
+    assert.equal(result.status, 'unknown');
+    assert.equal(result.data.succeeded, 2);
+  }, (path, method) => method === 'PUT' && path.includes('b.pdf') ? Promise.reject(new TypeError('network')) : undefined);
+});
+
+test('an empty page text search says how much text is saved', async () => {
+  const json = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+  const answer = path => path.startsWith('/api/search/book-content/') ? json({ hits: [] }) : path.startsWith('/api/ocr/scan/pages') ? json({ pages: [] }) : undefined;
+  await withLibrary({}, async () => {
+    const found = await executeBrowserAction(command('library.book_content', { folder: 'F', filename: 'a.pdf', query: 'q', scope: 'page-ocr' }), context, host, signal);
+    assert.equal(found.status, 'done');
+    assert.equal(found.data.savedTextPages, 0);
+  }, answer);
+});
+
+test('the saved place is the one the viewer keeps', async () => {
+  const json = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+  const sent = [];
+  const answer = (path, method, options) => {
+    if (path.endsWith('/page-edit')) return json({ revision: 'r1' });
+    if (path !== '/api/viewer-state/F/a.pdf') return undefined;
+    sent.push(options.body ? [method, JSON.parse(options.body)] : [method]);
+    return json(method === 'GET' ? { page: 17, scale: 2, fitMode: 'none', viewMode: 'scroll', scrollTop: 900 } : { ok: true });
+  };
+  await withLibrary({}, async () => {
+    const read = await executeBrowserAction(command('library.reading_progress', { folder: 'F', filename: 'a.pdf' }), context, host, signal);
+    assert.equal(read.data.page, 17);
+    const set = await executeBrowserAction(command('library.set_reading_progress', { folder: 'F', filename: 'a.pdf', page: 40 }), context, host, signal, true);
+    assert.equal(set.status, 'done');
+    assert.deepEqual(sent.map(([method]) => method), ['GET', 'GET', 'PUT']);
+    // The view settings stay; only the page changes, and the old scroll offset must not override it.
+    assert.deepEqual(sent[2][1], { page: 40, scale: 2, fitMode: 'none', viewMode: 'scroll', inverted: false, uiHidden: false, scrollTop: 0 });
+  }, answer);
+});
+
+test('the default models are read with their names and without credentials', async () => {
+  const json = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+  const answer = path => path === '/api/settings/ai-models/defaults' ? json({ llm: { serverId: 7, modelId: 'm1' } })
+    : path === '/api/settings/ai-servers' ? json([{ id: 7, name: 'lab', headers: { Authorization: 'secret' }, llmCandidates: [{ id: 'm1', name: 'qwen' }] }]) : undefined;
+  await withLibrary({}, async () => {
+    const found = await executeBrowserAction(command('settings.model_defaults', {}), context, host, signal);
+    assert.deepEqual(found.data.llm, { serverId: 7, modelId: 'm1', server: 'lab', model: 'qwen' });
+    assert.doesNotMatch(JSON.stringify(found), /secret|Authorization/);
+  }, answer);
+});
+
+test('deleting a reading plan shows which plan it is', async () => {
+  const json = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+  const answer = path => path.startsWith('/api/calendar/month?') ? json({ history: [], plans: [
+    { id: 'p1', book: { folder: 'F', filename: 'a.pdf', source: '' }, start: '2027-01-04', weekdays: [1, 3], daily: 2, total: 2 }] }) : undefined;
+  await withLibrary({}, async ({ writes }) => {
+    const card = await approvalFor(command('calendar.delete_plan', { id: 'p1', first: '2027-01-01' }), signal);
+    assert.deepEqual(card.items, ['책: F/a.pdf', '시작: 2027-01-04', '요일: 월·수', '분량: 하루 2쪽, 전체 2쪽']);
+    assert.equal(writes.length, 0);
+  }, answer);
+});
+
+test('a Drive file is never renamed, moved or deleted', async () => {
+  await withLibrary({}, async ({ writes }) => {
+    const drive = { folder: 'mount', filename: 'note.pdf', driveFileId: 'd1' };
+    const rename = await executeBrowserAction(command('library.rename_book', { ...drive, newName: 'a.pdf' }), context, host, signal);
+    assert.equal(rename.status, 'failed');
+    assert.match(rename.message, /읽기 전용/);
+    const bulk = await executeBrowserAction(command('library.bulk_change', { operation: 'delete', books: [drive] }), context, host, signal, true);
+    assert.equal(bulk.status, 'failed');
+    assert.equal(writes.length, 0);
+  });
+});
+
+test('deleting a tag folder asks first; adding a tag does not', async () => {
+  assert.equal(needsApproval(command('tag_folders.remove', { name: '_f' })), true);
+  assert.equal(needsApproval(command('tags.add', { folder: 'F', filename: 'a.pdf', tag: 't' })), false);
+  assert.equal(await approvalFor(command('library.move_book', { fromFolder: 'F', toFolder: 'G', filename: 'a.pdf' }), signal), null);
+  assert.deepEqual((await approvalFor(command('tag_folders.remove', { name: '_f' }), signal)).items, ['이름: _f']);
+  const card = await approvalFor(command('library.delete_book', { folder: 'F', filename: 'a.pdf' }), signal);
+  assert.deepEqual(card.items, ['폴더: F', '파일: a.pdf']);
+  assert.equal(card.note, '삭제한 파일은 되돌릴 수 없습니다.');
+});
+
+test('moving a tag between tag folders adds first and reports a half move', async () => {
+  const folders = [{ name: 'A', tags: ['t'] }, { name: 'B', tags: [] }];
+  const respond = fail => (path, method) => {
+    if (path === '/api/tag-folders' && method === 'GET') return new Response(JSON.stringify(folders), { headers: { 'Content-Type': 'application/json' } });
+    if (fail && method === 'DELETE') return new Response('{"error":"no"}', { status: 409 });
+  };
+  const move = command('tag_folders.move_tag', { tag: 't', from: 'A', to: 'B' });
+  await withLibrary({}, async ({ writes }) => {
+    assert.equal((await executeBrowserAction(move, context, host, signal)).status, 'done');
+    assert.deepEqual(writes.map(write => `${write.method} ${write.path}`), ['PUT /api/tag-folders/B/tags/t', 'DELETE /api/tag-folders/A/tags/t']);
+  }, respond(false));
+  await withLibrary({}, async () => {
+    const result = await executeBrowserAction(move, context, host, signal);
+    assert.equal(result.status, 'failed');
+    assert.match(result.message, /B에는 넣었지만/);
+  }, respond(true));
+});
+
+test('saved page text is read by range with a reader link per page', async () => {
+  await withLibrary({}, async () => {
+    const result = await executeBrowserAction(command('ocr.read_pages', { folder: 'F', filename: 'a.pdf', from: 1, to: 3 }), context, host, signal);
+    assert.deepEqual(result.data.pages.map(page => page.link), ['/viewer/F/a.pdf?page=1', '/viewer/F/a.pdf?page=3']);
+    assert.deepEqual(result.data.missing, [2]);
+  }, path => new URL(path, 'http://x').searchParams.get('pageIndex') === '1' ? new Response(null, { status: 204 })
+    : new Response('{"text":"본문"}', { headers: { 'Content-Type': 'application/json' } }));
+});
+
+test('a command for another tab does not run', async () => {
+  const result = await executeBrowserAction(command('tags.list'), context, { ...host, snapshot: () => ({ ...context, tabId: 'other' }) }, signal);
+  assert.equal(result.status, 'failed');
+});

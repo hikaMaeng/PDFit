@@ -1,0 +1,60 @@
+# 사서 (`@pdfit/librarian`)
+
+PDFit 서재 화면의 봇이다. 화면에서는 **사서**로 표시한다. 뷰어의 봇([Bot2](../pdfit-bot2/README.md))과는 패키지, API, 저장 테이블, 지시문, 도구를 모두 따로 쓴다. 설계는 [본체 봇 설계](../../docs/16-library-agent-design.md)에 있다.
+
+| 항목 | 값 |
+| --- | --- |
+| API | `/api/librarian` |
+| 저장 테이블 | `pdfit_librarian_sessions`, `pdfit_librarian_turns`, `pdfit_librarian_assets`. 처음 쓸 때 만든다 |
+| 화면 | 서재의 오른쪽 아래 버튼(`library-bot-toggle`). 앱이 넘긴 팝업 틀에 그린다 |
+| 모델 | 계정의 기본 LLM. 앱이 `complete` 함수로 넘긴다 |
+
+## 구성
+
+| 경로 | 맡은 일 |
+| --- | --- |
+| `src/common/actions.ts` | 서재에서 할 수 있는 액션 151개의 ID, 설명, 인수 규격 |
+| `src/common/protocol/librarian/` | 화면과 서버의 통신 규약, 책 쪽 링크 |
+| `src/front/` | 대화 화면, 승인 카드, 브라우저에서 액션을 실행하는 코드 |
+| `src/server/` | 에이전트 루프, 도구, 주제 조사, 대화와 작업 저장 |
+| `src/server/catalog.ts` | 서가를 읽는 인터페이스. 구현은 앱의 `server/services/librarianCatalog.ts` |
+
+패키지는 `@pdfit/`로 시작하는 다른 패키지를 import하지 않는다. `scripts/check-boundaries.mjs`가 검사한다.
+
+## 도구
+
+| 종류 | 도구 |
+| --- | --- |
+| 직접 액션 29개 | 찾기, 책과 폴더, 여러 권 변경, 태그와 태그 폴더, 저장된 쪽 읽기, Drive 목록, 학습 달력 월 보기, 기본 모델 조회. 목록은 `src/server/tools.ts`의 `direct` |
+| 서가 | `shelf_status`, `select_books`, `book_card` |
+| 주제 조사 | `research_topic`, `book_evidence` |
+| 그 밖 | `discover_actions`, `execute_action`, `create_quiz`, `create_diagram`, `generate_image`, `speak` |
+
+`research_topic`은 제목, 목차, 저장된 쪽 글자, 태그, 의미 검색의 결과를 책 단위로 묶어 12권까지 돌려준다. `book_evidence`는 책 한 권을 별도 모델 요청으로 읽는다. 모델이 낸 인용 가운데 인용한 쪽의 글자에 실제로 있는 것만 남긴다.
+
+## 승인
+
+삭제, 공유, 학습 배치 시작, MCP 서버 등록처럼 되돌리기 어려운 액션과 `library.bulk_change`는 화면에 승인 카드를 띄운다. 승인 전에는 실행 시작을 서버에 알리지 않는다. 거절하면 영수증에 `declined`를 담고, 서버는 같은 액션을 그 요청에서 다시 내보내지 않는다. 대상은 `src/front/actions.ts`의 `confirmationActions`다.
+
+서버가 거절하는 변경은 둘 더 있다.
+
+- 결과를 확인하지 못한 변경과 같은 변경
+- 태그 붙이고 떼기, 이동, 삭제, 즐겨찾기를 한 권 도구로 두 번째 책에 하는 것. 모델에게 `library.bulk_change`를 쓰라고 알린다
+
+## 한 요청의 한도
+
+모델 호출 24회, 작업 100개다. 일괄 변경은 한 번에 100권까지 받는다. `discover_actions`만 네 번 이어지면 더 찾지 않게 한다. 모델 요청에 출력 토큰 상한은 넣지 않는다.
+
+## 화면 조작을 더할 때
+
+서재에서 사람이 할 수 있는 일을 더하거나 바꾸면 `src/common/actions.ts`, `src/front/actions.ts`, 시험을 같은 작업에서 고친다. 뷰어에서도 같은 조작을 할 수 있으면 Bot2의 액션도 따로 고친다.
+
+## 시험
+
+| 명령 | 내용 |
+| --- | --- |
+| `npm run test:librarian` | 규약, 서버 도구, 브라우저 실행기 |
+| `npm run test:librarian:db` | 임시 PostgreSQL로 대화 흐름 확인(Docker 필요). 서가 조회 SQL 시험은 `apps/pdfit/tests/librarian-catalog.test.mjs`이며 `npm run test:integration`에서 돈다 |
+| `node packages/pdfit-librarian/tests/model-eval.mjs` | 실제 모델과 모의 서가로 과제 8개를 실행. `LLM_URL`, `LLM_MODEL`, `LLM_HEADERS`를 준다 |
+
+실제 화면의 인수 시험은 [계획](../../apps/pdfit/tests/plans/librarian-20261226.md)에 있다.

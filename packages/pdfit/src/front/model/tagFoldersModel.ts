@@ -113,11 +113,26 @@ export const tagFoldersModel = {
   async addTag(folderName: string, tag: string): Promise<void> {
     const target = folders.find((folder) => folder.name === folderName);
     if (!target || target.tags.includes(tag)) return;
-    replace(folders.map((folder) => folder === target ? { ...folder, tags: [...folder.tags, tag].sort() } : folder));
+    replace(folders.map((folder) => folder === target ? { ...folder, tags: [...folder.tags, tag] } : folder));
     try {
       await tagFoldersApi.addTag(folderName, tag);
     } finally {
       // A refresh received while the write was pending may have read the old membership.
+      await this.load();
+    }
+  },
+
+  /** 폴더 안에서 `tag`를 `target` 자리로 옮긴다. 낙관적으로 바꾸고 서버 상태를 다시 읽는다. */
+  async reorder(folderName: string, tag: string, target: string): Promise<void> {
+    const folder = folders.find((item) => item.name === folderName);
+    if (!folder || tag === target || !folder.tags.includes(tag) || !folder.tags.includes(target)) return;
+    const next = folder.tags.filter((name) => name !== tag);
+    // 아래로 끌면 대상 뒤에, 위로 끌면 대상 앞에 놓는다.
+    next.splice(next.indexOf(target) + (folder.tags.indexOf(tag) < folder.tags.indexOf(target) ? 1 : 0), 0, tag);
+    replace(folders.map((item) => item === folder ? { ...item, tags: next } : item));
+    try {
+      await tagFoldersApi.order(folderName, next);
+    } finally {
       await this.load();
     }
   },

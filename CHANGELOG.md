@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The library screen has its own assistant, **사서** (librarian), separate from Bot in the reader. Ask it to organize books, folders, tags and tag folders, to check the shelf for untagged or duplicate books, or to compare what several of your books say about a topic, with links to the pages. It shows a list and waits for your approval before changing several books or deleting anything.
+- Drag tags inside a tag folder to put them in your own order.
 - When Bot cannot reach the model, it says why in Korean: rate limit, credit, rejected key, missing model, timeout or a lost connection. Rate-limit and credit refusals include the provider's own message.
 - Tell Neuron Robo what works: like or dislike a bubble, pick a reason, leave a note or dismiss it. Robo turns your reactions into a short list of instructions for its next lines and quizzes. You can read and edit that list, and the lines you write yourself apply to every bubble and quiz.
 - Bot can operate Neuron Robo directly: ask it to rate a bubble or read what the robot keeps in mind.

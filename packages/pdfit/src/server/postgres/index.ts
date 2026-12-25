@@ -262,15 +262,37 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async listTagFolders(): Promise<TagFolder[]> {
-    const result = await this.db.query<TagFolder & TagFolderPosition>(`
+    const result = await this.db.query<Omit<TagFolder, 'tags'> & TagFolderPosition & { tags: [string, number | null][] }>(`
       SELECT f.id, f.name, f.color, f.position,
-        COALESCE(array_agg(t.name) FILTER (WHERE t.name IS NOT NULL), '{}') AS tags
+        COALESCE(json_agg(json_build_array(t.name, ft.position)) FILTER (WHERE t.name IS NOT NULL), '[]') AS tags
       FROM tag_folders f
       LEFT JOIN tag_folder_tags ft ON ft.folder_name = f.name
       LEFT JOIN tags t ON t.id = ft.tag_id
       GROUP BY f.name
     `);
-    return result.rows.sort(compareTagFolderPosition).map(({ id, name, color, tags }) => ({ id, name, color, tags: tags.sort() }));
+    // Ordered tags come first; the ones never placed keep the code unit order of their names.
+    const place = (position: number | null) => position ?? Number.MAX_SAFE_INTEGER;
+    return result.rows.sort(compareTagFolderPosition).map(({ id, name, color, tags }) => ({ id, name, color,
+      tags: tags.sort(([left, a], [right, b]) => place(a) - place(b) || (left < right ? -1 : left > right ? 1 : 0)).map(([tag]) => tag) }));
+  }
+
+  async orderTagFolder(folderName: string, tags: string[]): Promise<'ordered' | 'missing' | 'stale'> {
+    return inTransaction(this.db, async client => {
+      const folder = await client.query('SELECT 1 FROM tag_folders WHERE name = $1 FOR UPDATE', [folderName]);
+      if (!folder.rows.length) return 'missing';
+      const { rows } = await client.query<{ name: string }>(
+        'SELECT t.name FROM tag_folder_tags ft JOIN tags t ON t.id = ft.tag_id WHERE ft.folder_name = $1', [folderName]);
+      const members = new Set(rows.map(row => row.name));
+      // The request must name the folder's current tags, each exactly once.
+      if (members.size !== tags.length || new Set(tags).size !== tags.length || !tags.every(tag => members.has(tag))) return 'stale';
+      await client.query(`
+        UPDATE tag_folder_tags AS member SET position = ordered.ordinality - 1
+        FROM unnest($2::text[]) WITH ORDINALITY AS ordered(name, ordinality)
+        JOIN tags t ON t.name = ordered.name
+        WHERE member.folder_name = $1 AND member.tag_id = t.id
+      `, [folderName, tags]);
+      return 'ordered' as const;
+    });
   }
 
   async createTagFolder(name: string): Promise<boolean> {
@@ -999,6 +1021,7 @@ export class PostgresMetadataStore implements MetadataStore {
         PRIMARY KEY (folder_name, tag_id)
       );
       CREATE INDEX IF NOT EXISTS idx_tag_folder_tags_tag ON tag_folder_tags (tag_id);
+      ALTER TABLE tag_folder_tags ADD COLUMN IF NOT EXISTS position INTEGER;
       DO $$
       BEGIN
         IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = 'tag-folder-rename-cascade') THEN

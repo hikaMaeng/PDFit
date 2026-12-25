@@ -9,7 +9,7 @@ function walk(dir) {
   for (const name of readdirSync(dir)) {
     const target = path.join(dir, name);
     if (dir === path.join(root, 'apps') && name !== 'pdfit') continue;
-    if (dir === path.join(root, 'packages') && !['pdfit', 'pdfit-bot2'].includes(name)) continue;
+    if (dir === path.join(root, 'packages') && !['pdfit', 'pdfit-bot2', 'pdfit-librarian'].includes(name)) continue;
     if (['.git', 'node_modules', 'dist', '.turbo'].includes(name)) continue;
     if (dir === root && ['.tmp', 'data', 'test'].includes(name)) continue;
     const stat = lstatSync(target);
@@ -52,6 +52,8 @@ const requiredFiles = [
   'packages/pdfit/docs/testing.md',
   'packages/pdfit-bot2/README.md',
   'docs/bot2-design.md',
+  'packages/pdfit-librarian/README.md',
+  'docs/16-library-agent-design.md',
   'apps/pdfit/README.md',
   'apps/pdfit/docs/overview.md',
   'apps/pdfit/docs/architecture.md',
@@ -78,8 +80,10 @@ const imports = spawnSync(process.execPath, ['packages/pdfit/scripts/check-impor
 assert(imports.status === 0, imports.stderr || imports.stdout || 'PDFit import boundary check failed');
 const bot2Imports = spawnSync(process.execPath, ['packages/pdfit-bot2/scripts/check-boundaries.mjs'], { cwd: root, encoding: 'utf-8' });
 assert(bot2Imports.status === 0, bot2Imports.stderr || bot2Imports.stdout || 'Bot2 import boundary check failed');
+const librarianImports = spawnSync(process.execPath, ['packages/pdfit-librarian/scripts/check-boundaries.mjs'], { cwd: root, encoding: 'utf-8' });
+assert(librarianImports.status === 0, librarianImports.stderr || librarianImports.stdout || 'Librarian import boundary check failed');
 
-const workspaces = ['apps/pdfit', 'packages/pdfit', 'packages/pdfit-bot2'];
+const workspaces = ['apps/pdfit', 'packages/pdfit', 'packages/pdfit-bot2', 'packages/pdfit-librarian'];
 for (const manifest of [JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')), lock.packages['']]) {
   assert(JSON.stringify(manifest.workspaces) === JSON.stringify(workspaces), 'Unexpected npm workspace list');
 }
@@ -98,7 +102,7 @@ for (const args of [[], ['--profile', 'standalone']]) {
 }
 
 const legacyDistLiteral = 'apps/' + 'legacy/dist';
-const browserTestPaths = ['scripts/', 'apps/pdfit/tests/', 'packages/pdfit/tests/', 'packages/pdfit-bot2/tests/'];
+const browserTestPaths = ['scripts/', 'apps/pdfit/tests/', 'packages/pdfit/tests/', 'packages/pdfit-bot2/tests/', 'packages/pdfit-librarian/tests/'];
 const standaloneBrowserImport = /\b(?:from|import|require)\s*\(?\s*['"]?(?:playwright(?:-core)?|puppeteer(?:-core)?|selenium(?:-webdriver)?|@playwright\/test)(?=[.'"/)\s])/;
 const standaloneBrowserLaunch = /\b(?:chromium|webkit|firefox)\.launch\s*\(|['"]--headless(?:[='"])/;
 

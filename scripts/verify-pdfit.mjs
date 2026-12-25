@@ -38,6 +38,7 @@ assert(includesInEntry('index.html', '/settings'), 'Integrated service bundle is
 assert(includesInEntry('viewer/index.html', 'PDF Viewer'), 'Integrated viewer bundle is missing viewer entry content.');
 assert(existsSync(path.join(dist, 'node_modules/@pdfit/bot2/dist/server/index.js')), 'Integrated artifact is missing Bot2 runtime.');
 assert(includesInEntry('viewer/index.html', '/api/bot2'), 'Integrated viewer bundle is missing Bot2.');
-assert(includesInEntry('index.html', '/api/bot2'), 'Integrated service bundle is missing Bot2.');
+assert(existsSync(path.join(dist, 'node_modules/@pdfit/librarian/dist/server/index.js')), 'Integrated artifact is missing the librarian runtime.');
+assert(includesInEntry('index.html', '/api/librarian'), 'Integrated service bundle is missing the librarian.');
 
 console.log('verify:pdfit artifact checks passed');

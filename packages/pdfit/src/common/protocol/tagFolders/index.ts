@@ -20,6 +20,7 @@ export interface MoveTagFolderRequest {
 export const TAG_FOLDERS_PATH = '/api/tag-folders';
 export const EDIT_TAG_FOLDER_ROUTE = { method: 'PATCH', path: '/:id/details' } as const;
 export const MOVE_TAG_FOLDER_ROUTE = { method: 'POST', path: '/:id/move' } as const;
+export const ORDER_TAG_FOLDER_ROUTE = { method: 'PUT', path: '/:name/tags' } as const;
 export const TAG_FOLDER_NAME_MAX = 100;
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -57,6 +58,14 @@ export function parseMoveTagFolderRequest(value: unknown): MoveTagFolderRequest 
   const { direction, neighborId } = value;
   if ((direction !== 'up' && direction !== 'down') || !isTagFolderId(neighborId)) return null;
   return { direction, neighborId };
+}
+
+/** The new order of a folder's tags, each tag once. */
+export function parseOrderTagFolderRequest(value: unknown): string[] | null {
+  if (!value || typeof value !== 'object' || !('tags' in value)) return null;
+  const { tags } = value;
+  return Array.isArray(tags) && tags.length > 0 && tags.length <= 1000 && tags.every(tag => typeof tag === 'string' && tag.length > 0 && tag.length <= 500)
+    && new Set(tags).size === tags.length ? tags as string[] : null;
 }
 
 function isTagFolder(value: unknown): value is TagFolder {

@@ -14,6 +14,7 @@
   "dependencies": {
     "@pdfit/pdfit": "*",
     "@pdfit/bot2": "*",
+    "@pdfit/librarian": "*",
     "@emotion/react": "11.13.0",
     "@emotion/styled": "11.13.0",
     "@mui/icons-material": "5.16.0",

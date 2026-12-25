@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const source = ['packages/pdfit/src', 'packages/pdfit-bot2/src', 'apps/pdfit/src'];
+const source = ['packages/pdfit/src', 'packages/pdfit-bot2/src', 'packages/pdfit-librarian/src', 'apps/pdfit/src'];
 const reports = 'apps/pdfit/tests/reports';
 
 /** The reason not to deploy `head` over `deployed`, or null. */

@@ -2,8 +2,8 @@ import type { EventEmitter } from 'node:events';
 import { Router, type Request, type Response } from 'express';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
 import {
-  EDIT_TAG_FOLDER_ROUTE, MOVE_TAG_FOLDER_ROUTE, TAG_FOLDER_NAME_MAX,
-  isTagFolderId, normalizeTagFolderName, parseEditTagFolderRequest, parseMoveTagFolderRequest,
+  EDIT_TAG_FOLDER_ROUTE, MOVE_TAG_FOLDER_ROUTE, ORDER_TAG_FOLDER_ROUTE, TAG_FOLDER_NAME_MAX,
+  isTagFolderId, normalizeTagFolderName, parseEditTagFolderRequest, parseMoveTagFolderRequest, parseOrderTagFolderRequest,
 } from '../../common/protocol/tagFolders/index.js';
 
 /**
@@ -75,6 +75,20 @@ export function createTagFoldersRouter(metadataStoreResolver: MetadataStoreResol
       const removed = await store.deleteTagFolder(req.params.name);
       if (removed) changed();
       res.json({ ok: true, removed });
+    } catch (error) { fail(res, error); }
+  });
+
+  router.put(ORDER_TAG_FOLDER_ROUTE.path, async (req: Request, res: Response) => {
+    try {
+      const store = await resolveMetadataStore(metadataStoreResolver, req);
+      if (!store.orderTagFolder) { unavailable(res); return; }
+      const tags = parseOrderTagFolderRequest(req.body);
+      if (!tags) { res.status(400).json({ error: 'Invalid tag order.' }); return; }
+      const result = await store.orderTagFolder(String(req.params.name), tags);
+      if (result === 'missing') { res.status(404).json({ error: 'Tag folder not found.' }); return; }
+      if (result === 'stale') { res.status(409).json({ error: 'Pass every tag of the folder exactly once.' }); return; }
+      changed();
+      res.json({ ok: true });
     } catch (error) { fail(res, error); }
   });
 

@@ -21,7 +21,7 @@ function collectHashes(directory, current = directory, result = new Map()) {
   return result;
 }
 
-for (const [workspace, name] of [['pdfit', 'pdfit'], ['pdfit-bot2', 'bot2']]) {
+for (const [workspace, name] of [['pdfit', 'pdfit'], ['pdfit-bot2', 'bot2'], ['pdfit-librarian', 'librarian']]) {
   const sourceDir = path.join(root, 'packages', workspace, 'dist');
   const runtimeDir = path.join(root, appDirArg, 'dist/node_modules/@pdfit', name, 'dist');
   if (!existsSync(sourceDir) || !statSync(sourceDir).isDirectory()) throw new Error(`Package ${workspace} dist is missing.`);

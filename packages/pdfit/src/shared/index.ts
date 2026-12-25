@@ -153,6 +153,8 @@ export interface MetadataStore {
   deleteTagFolder?(name: string): Promise<boolean>;
   /** 태그를 폴더에 넣는다. 폴더나 태그가 없으면 false. 이미 들어 있으면 true. */
   addTagToTagFolder?(folderName: string, tag: string): Promise<boolean>;
+  /** 폴더 안 태그의 표시 순서를 정한다. `tags`는 지금 들어 있는 태그를 한 번씩 모두 담아야 한다. */
+  orderTagFolder?(folderName: string, tags: string[]): Promise<'ordered' | 'missing' | 'stale'>;
   /** 태그를 폴더에서 뺀다. 태그 자체는 지우지 않는다. */
   removeTagFromTagFolder?(folderName: string, tag: string): Promise<boolean>;
   listBooksByFolder(folder: string): Promise<BookRecord[]>;

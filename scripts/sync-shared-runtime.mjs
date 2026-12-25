@@ -12,7 +12,7 @@ const appDir = path.resolve(root, appDirArg);
 if (appDir !== path.join(root, 'apps/pdfit') || realpathSync(appDir) !== appDir) {
   throw new Error(`Unsupported PDFit app path: ${appDirArg}`);
 }
-for (const [workspace, name] of [['pdfit', 'pdfit'], ['pdfit-bot2', 'bot2']]) {
+for (const [workspace, name] of [['pdfit', 'pdfit'], ['pdfit-bot2', 'bot2'], ['pdfit-librarian', 'librarian']]) {
   const packageDir = path.join(root, 'packages', workspace);
   const sourceDist = path.join(packageDir, 'dist');
   const runtimePackageDir = path.join(appDir, 'dist/node_modules/@pdfit', name);

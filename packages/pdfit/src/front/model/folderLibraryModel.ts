@@ -239,6 +239,8 @@ class FolderLibraryModel {
     if (typeof window !== 'undefined') subscribeTagDetailsChanges(({ previousName, name }) => {
       if (previousName !== name) this.invalidateTags();
     });
+    // A change made outside the page, by the librarian, has no optimistic update to show it.
+    if (typeof window !== 'undefined') window.addEventListener('book-tags-changed', () => this.invalidateTags());
     subscribeLibraryFileMutations((mutation) => {
       const model = this.folders.get(mutation.folder);
       if (!model) return;

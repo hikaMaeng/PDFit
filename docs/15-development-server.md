@@ -44,6 +44,16 @@ npm run dev -- --stop       # 떠 있는 개발 서버를 끝낸다
 
 셸에 남아 있는 `PDFIT_*`, `PG*` 변수는 서버에 넘기지 않는다. `dev.env`에 적은 값만 쓴다.
 
+## VPN을 켠 PC에서 apibond 쓰기
+
+apibond는 같은 LAN(`192.168.0.0/16`)에서 온 요청이면 토큰 없이 받는다. 이 PC에서 VPN을 전체 경로로 켜면 `apibond.neurondev.net` 요청이 VPN을 거쳐 나가므로, apibond는 LAN 요청으로 보지 않고 `401`을 돌려준다. 봇 화면에는 모델 호출 실패로 나온다.
+
+계정 설정의 모델 주소는 운영과 같이 쓰므로 바꾸지 않는다. 개발 서버 프로세스에서만 이름 풀이를 바꾸려면 `.dev/lan-dns.cjs`를 미리 읽힌다. 이 파일은 `apibond.neurondev.net`을 `192.168.0.6`으로 풀며, `PDFIT_DEV_APIBOND_LAN`으로 다른 주소를 줄 수 있다. 경로는 절대 경로로 적는다.
+
+```powershell
+$env:NODE_OPTIONS='--require F:/dev/pdfit/.dev/lan-dns.cjs'; npm run dev
+```
+
 ## 운영과 같이 쓰는 것, 따로 쓰는 것
 
 | 대상 | 개발 서버 |

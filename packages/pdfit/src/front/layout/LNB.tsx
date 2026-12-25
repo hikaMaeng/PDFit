@@ -487,6 +487,9 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
     window.addEventListener('folders-changed', onFolderChange);
     window.addEventListener('tags-changed', onTagChange);
+    // A tag renamed or deleted outside this sidebar also changes what the tag folders list.
+    const onBookTagsChange = () => void tagFoldersModel.load();
+    window.addEventListener('book-tags-changed', onBookTagsChange);
     window.addEventListener(TAG_SUMMARY_OPTIMISTIC_EVENT, onOptimisticTagChange);
     const unsubscribeBookmarks = subscribeBookmarkChanges(watchBookmarkCount);
     const disconnectBookClipCounts = bookClipCountModel.connect();
@@ -495,6 +498,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     return () => {
       window.removeEventListener('folders-changed', onFolderChange);
       window.removeEventListener('tags-changed', onTagChange);
+      window.removeEventListener('book-tags-changed', onBookTagsChange);
       window.removeEventListener(TAG_SUMMARY_OPTIMISTIC_EVENT, onOptimisticTagChange);
       unsubscribeBookmarks();
       disconnectBookClipCounts();
@@ -820,6 +824,23 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     }
   };
 
+  // Only a tag of the same folder is reordered; any other drop bubbles to the folder, which adds it.
+  const handleDropOnFolderTag = (folderName: string, target: string, event: React.DragEvent) => {
+    setDragOverTag(null);
+    let payload: TagDragPayload;
+    try {
+      payload = JSON.parse(event.dataTransfer.getData(tagFoldersModel.dragType)) as TagDragPayload;
+    } catch {
+      return;
+    }
+    if (payload?.fromFolder !== folderName || typeof payload.tag !== 'string') return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOverTagFolder(null);
+    setSidebarError(null);
+    void tagFoldersModel.reorder(folderName, payload.tag, target).catch(() => setSidebarError(t(RSC.SIDEBAR_TAGFOLDER_REORDERFAILED_ALERT)));
+  };
+
   const renderTagRow = (tag: TagSummary, folderName?: string) => {
     const editId = tag.id;
     const path = tagPath(tag.name);
@@ -841,11 +862,12 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           event.dataTransfer.setData(tagFoldersModel.dragType, JSON.stringify(dragPayload));
           event.dataTransfer.effectAllowed = 'copyMove';
         }}
-        onDragEnd={() => setDragOverTagFolder(null)}
+        onDragEnd={() => { setDragOverTagFolder(null); setDragOverTag(null); }}
         sx={{ px: 1, columnGap: 0.5, userSelect: 'none' }}
         disablePadding
         onDragOver={(event) => {
-          if (!isBookDrag(event)) return;
+          // A tag dropped on a row inside a folder reorders it there.
+          if (!isBookDrag(event) && !(folderName !== undefined && isTagDrag(event))) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = 'copy';
           setDragOverTag(rowKey);
@@ -854,7 +876,10 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
           setDragOverTag((current) => current === rowKey ? null : current);
         }}
-        onDrop={(event) => { if (isBookDrag(event)) void handleDropOnTag(tag.name, event); }}
+        onDrop={(event) => {
+          if (isBookDrag(event)) void handleDropOnTag(tag.name, event);
+          else if (folderName !== undefined && isTagDrag(event)) handleDropOnFolderTag(folderName, tag.name, event);
+        }}
       >
         <ListItemButton
           disableGutters
