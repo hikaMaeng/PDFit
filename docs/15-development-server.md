@@ -111,9 +111,19 @@ npm run dev:schema -- packages/pdfit/dist/server/postgres/bookBot.js bookBotSche
 
 ## 배포
 
-배포 스크립트는 다음을 통과해야 전송한다.
+빌드와 시험은 개발 단계에서 끝낸다. 배포는 만들어 둔 산출물을 Helios에 올리고 앱을 바꿔 끼운다.
 
-- **인수 보고.** `packages/pdfit/src`, `packages/pdfit-bot2/src`, `apps/pdfit/src`를 마지막으로 바꾼 커밋이나 그 뒤 커밋에 `apps/pdfit/tests/reports/`의 보고가 있어야 한다. 비교 대상은 Helios에 설치된 리비전이다(`scripts/verify-release-ready.mjs`). 보고 내용은 검사하지 않는다. `-CheckOnly`도 이 검사를 한다.
-- **시험.** `npm run test:release`가 PostgreSQL 통합 시험과 두 패키지의 단위 시험을 돌린다. 이 PC의 Docker가 떠 있어야 한다.
+### 산출물 준비
 
-개발 서버에서 통과한 결과는 운영 검증이 아니다. 배포 지시를 받으면 `main`에 커밋하고 `pdfit-helios-deploy` 스킬로 배포한 뒤 공개 주소에서 다시 확인한다.
+`main`을 커밋한 뒤 `Deploy-PDFit.ps1 -Prepare`를 실행한다. 다음을 순서대로 하고 산출물을 `.codex/deploy-helios/runs/ready/`에 남긴다. 운영 서비스는 건드리지 않는다.
+
+- **인수 보고 확인.** `packages/pdfit/src`, `packages/pdfit-bot2/src`, `apps/pdfit/src`를 마지막으로 바꾼 커밋이나 그 뒤 커밋에 `apps/pdfit/tests/reports/`의 보고가 있어야 한다. 비교 대상은 Helios에 설치된 리비전이다(`scripts/verify-release-ready.mjs`). 보고 내용은 검사하지 않는다.
+- **빌드와 시험.** 푸시, `npm ci`, 저장소 검사, 네이티브 빌드, `npm run test:release`. 이 PC의 Docker가 떠 있어야 한다.
+
+2026-12-25 실측으로 약 6분 걸렸다.
+
+### 배포
+
+배포 지시를 받으면 `pdfit-helios-deploy` 스킬로 `Deploy-PDFit.ps1`을 실행한다. 게시된 `main`에 맞는 산출물이 없으면 빌드하지 않고 중단한다. 산출물 리비전 뒤의 변경이 `docs/`, `apps/pdfit/docs/`, 시험 계획·보고, 최상위 `*.md`뿐이면 그 산출물을 그대로 쓴다. 작업 폴더에 커밋하지 않은 변경이 있어도 배포는 산출물만 올린다.
+
+개발 서버에서 통과한 결과는 운영 검증이 아니다. 배포 뒤 공개 주소에서 다시 확인한다.
