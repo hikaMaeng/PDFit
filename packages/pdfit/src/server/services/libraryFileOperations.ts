@@ -1,3 +1,4 @@
+import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { PdfFileCache } from './pdfFileCache.js';
@@ -162,6 +163,8 @@ export function createLibraryFileOperations(
       finally { reservations.delete(refs); }
     },
     async retry() {
+      // The backlog belongs to the process that plans. Another one would repeat its file operations.
+      if (!pdfitBackgroundTasksEnabled()) return;
       for (const operation of await store.list()) scheduler.submit(LIBRARY_FILE_OPERATION_TASK, plannedTask(operation));
     },
     async status() {

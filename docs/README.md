@@ -16,4 +16,5 @@
 | 개편 전후 변경 이력과 오류 재발 방지 | [docs/12-architecture-review.md](12-architecture-review.md) |
 | 독립 Bot2 설계와 검토 | [docs/bot2-design.md](bot2-design.md) |
 | Neuron Robo 피드백 반영 계획(14번으로 대체) | [docs/13-robo-feedback-plan.md](13-robo-feedback-plan.md) |
-| Neuron Robo 성찰 시스템 설계(미구현) | [docs/14-reader-signal-plan.md](14-reader-signal-plan.md) |
+| Neuron Robo 피드백과 성찰 | [docs/14-reader-signal-plan.md](14-reader-signal-plan.md) |
+| 개발 서버와 두 단계 작업 | [docs/15-development-server.md](15-development-server.md) |

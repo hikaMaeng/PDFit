@@ -7,6 +7,7 @@ import type { PdfPageEditChange, PdfPageEditEvent } from '../../common/protocol/
 import type { OcrService } from '../ocr/ocrService.js';
 import { UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
 import type { FilesystemService } from '../services/types.js';
+import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import { PdfPageEditError } from './editPdfPage.js';
 import type { PageEditBook, PageEditJournal, PageEditJournalEntry, PageEditSource } from './journal.js';
@@ -122,6 +123,8 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
       });
     },
     async save(book: PageEditBook, revision: string, bytes: Uint8Array, change: PdfPageEditChange, viewerHost?: string) {
+      // The revision written here would not match what the owning installation reads: it could not open the book again.
+      if (!pdfitBackgroundTasksEnabled()) throw new PdfPageEditError('unsupported');
       return serial(book, async () => {
         await recover(book);
         await invalidatePdf?.(file(book));

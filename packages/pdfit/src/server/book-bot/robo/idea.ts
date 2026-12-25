@@ -2,12 +2,14 @@ import { chatPreferences } from '../../../common/protocol/ai-model/index.js';
 import type { BookBotBook } from '../../../common/protocol/book-bot/index.js';
 import type { RoboInput } from '../../../common/protocol/book-bot/robo.js';
 import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../../services/aiModelRequest.js';
-import { rankIdeas, companionPrompt, REVIEW, reviewResult, readingFocus } from './voice.js';
-import { nextTurn, quizDraft, quizPrompt, QUIZ_REVIEW, reviewedQuiz } from './quiz.js';
+import type { RoboGuide } from '../../../common/protocol/book-bot/roboFeedback.js';
+import { rankIdeas, companionPrompt, cluePassage, reviewPrompt, reviewResult, readingFocus, type Candidate } from './voice.js';
+import { nextTurn, quizDraft, quizPrompt, quizReview, reviewedQuiz } from './quiz.js';
+import { quizPlan } from './quizPlan.js';
 import { bookBotKoreanLogitBias } from '../koreanLogitBias.js';
 import type { OcrService } from '../../ocr/ocrService.js';
 import type { PageEditCoordinator } from '../../pdf-page-edit/coordinator.js';
-import type { BookBotModelConfig, BookBotStore } from '../types.js';
+import type { BookBotModelConfig, BookBotStore, RoboQuizTrial } from '../types.js';
 
 export interface RoboOptions {
   store: BookBotStore;
@@ -22,6 +24,16 @@ export function sparsePage(text: string) {
     || (text.match(/(?:\.{3,}|…+)\s*\d+/g)?.length ?? 0) >= 3;
 }
 
+const TRIALS = 60;
+/** The lines for one kind of turn, as the writer sees them. Every line is sent: the card itself is capped. Book lines come first, and the reader's own lines first inside each group. */
+function guidesFor(guides: RoboGuide[], kind: 'line' | 'quiz') {
+  const rank = (guide: RoboGuide) => (guide.scope === 'book' ? 0 : 2) + (guide.by === 'reader' ? 0 : 1);
+  return guides.filter(guide => guide.when === kind || guide.when === 'all').map((guide, i) => ({ guide, i }))
+    .sort((a, b) => rank(a.guide) - rank(b.guide) || a.i - b.i).map(({ guide }) => ({ id: 'c' + guide.id, do: guide.do, ...(guide.by === 'reader' && { must: true }) }));
+}
+/** Guides travel as "c12". Meta keeps the stored ids. */
+const usedGuides = (used: string[] = []) => used.length ? { used: used.map(id => id.slice(1)) } : {};
+
 export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, { page, language }: RoboInput, signal?: AbortSignal) {
   const { store, request, ocr } = options;
   const robo = store.robo;
@@ -29,16 +41,24 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
   if (!ocr || !model) throw new Error('Reading companion unavailable');
   await options.pageEdits?.ready(book);
   const [source, count, recent] = await Promise.all([
-    store.source(book), ocr.pdfPageCount(book.folder, book.filename), robo.latest(book, 32),
+    store.source(book), ocr.pdfPageCount(book.folder, book.filename), robo.recent(book, 32),
   ]);
   if (!source || page > count) throw new Error('Missing page');
   const seed = Number(BigInt(recent[0]?.id ?? '0') % 1000003n);
   // On a rejected set the latest stored id stays the same. Resample independently.
   const anchor = 1 + Math.floor(Math.random() * count);
   const read = (n: number) => ocr.readReferencePage(book.folder, book.filename, n - 1).catch(() => null);
-  const [current, samples, clips, comments] = await Promise.all([
-    read(page), robo.excerpts(book, page, anchor), store.clips(book), store.comments(book),
+  // The reader card is optional. Without it Robo speaks as it did before the card existed.
+  const personal = (async (): Promise<[RoboGuide[], RoboQuizTrial[]]> =>
+    Promise.all([store.feedback.guides(book), store.feedback.quizTrials(book, TRIALS)]))().catch(error => {
+    console.warn('[book-bot] Robo personalization unavailable:', error instanceof Error ? error.name : 'unknown');
+    return [[], []] as [RoboGuide[], RoboQuizTrial[]];
+  });
+  const [current, samples, clips, comments, [guides, trials]] = await Promise.all([
+    read(page), robo.excerpts(book, page, anchor), store.clips(book), store.comments(book), personal,
   ]);
+  const cards = { line: guidesFor(guides, 'line'), quiz: guidesFor(guides, 'quiz') };
+  const plan = quizPlan(trials, recent);
   const outline = (source.outline ?? []).filter(row => row.title.trim());
   const section = outline.filter(row => row.page && row.page <= page).at(-1);
   const text = current?.trim() ?? '';
@@ -59,7 +79,7 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
   const previous = [...new Set([...recent.slice(0, 6), ...samePage, ...recent].map(row => row.text))].slice(0, 14);
   // The writer sees one passage on navigation pages, not a collage of unrelated chapters.
   if (sparse) excerpts.sort((a, b) => Math.abs(a.page - anchor) - Math.abs(b.page - anchor));
-  const mode = nextTurn(recent, !sparse || excerpts.length > 0);
+  const mode = nextTurn(recent, !sparse || excerpts.length > 0, plan.interval);
   const passage = sparse ? { current: excerpts.length ? '' : text.slice(0, 2600) } : readingFocus(text, language, previous, samePage.length);
   const context = {
     book: source.title, page, sparse, ...passage, section: section?.title.slice(0, 100),
@@ -70,6 +90,19 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
     comments: comments.slice(-4).map(c => c.body.slice(0, 200)),
     previous,
   };
+  // A missed quiz is asked again from its own page. If that page or its clue is gone, an ordinary quiz takes the turn.
+  let again: { trial: RoboQuizTrial; context: typeof context & { retry: { question: string; choice: string } } } | null = null;
+  const missed = mode === 'quiz' ? plan.retry : null;
+  if (missed && missed.first !== null && missed.page <= count) {
+    const origin = missed.page === page ? text : (await read(missed.page))?.trim() ?? '';
+    const found = sparsePage(origin) ? null : cluePassage(origin, missed.clue ?? '', language);
+    if (found) again = { trial: missed, context: {
+      ...context, page: missed.page, sparse: false, ...found,
+      section: outline.filter(row => row.page && row.page <= missed.page).at(-1)?.title.slice(0, 100),
+      // The topic rule does not apply to a retry, so neither the writer nor the reviewer gets earlier bubbles.
+      previous: [], retry: { question: missed.text, choice: missed.choices[missed.first] },
+    } };
+  }
   signal?.throwIfAborted();
   const logitBias = await bookBotKoreanLogitBias(model.model, language);
   const complete = (system: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
@@ -84,57 +117,74 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
   });
   let rejected: string[] = [];
   let turn: typeof mode = mode;
-  let prompt = turn === 'quiz' ? quizPrompt(language) : companionPrompt(language, previous, turn === 'question');
+  let note = '';
   for (let attempt = 0; ; attempt++) {
-    const selected = sparse && excerpts.length ? [excerpts[attempt % excerpts.length]] : excerpts;
-    const evidence = { ...context, excerpts: selected };
+    const retry = turn === 'quiz' ? again : null;
+    const sent = cards[turn === 'quiz' ? 'quiz' : 'line'];
+    const ids = sent.map(guide => guide.id);
+    const guided = sent.length ? { guides: sent } : {};
+    const frame = retry?.context ?? context;
+    const selected = retry ? [] : sparse && excerpts.length ? [excerpts[attempt % excerpts.length]] : excerpts;
+    const evidence = { ...frame, excerpts: selected };
+    const prompt = (turn === 'quiz' ? quizPrompt(language, { ...plan, retry: !!retry, guided: sent.length > 0 })
+      : companionPrompt(language, previous, turn === 'question', sent.length > 0)) + note;
     // Only editorial rejections get a second draft. Transport errors go straight to the five-minute backoff.
     // Keep old wording out of the writer's examples. The reviewer checks full messages.
     const writing = language === 'ko' ? {
       ...evidence,
-      previous: previous.map(line => line.split(/\s+/).slice(0, 5).join(' ')),
-      chapters: selected.length || !sparse ? [] : evidence.chapters,
-      excerpts: sparse ? selected : [],
+      previous: evidence.previous.map(line => line.split(/\s+/).slice(0, 5).join(' ')),
+      chapters: selected.length || !evidence.sparse ? [] : evidence.chapters,
+      excerpts: evidence.sparse ? selected : [],
     } : evidence;
-    const answer = await complete(prompt, { ...writing, rejected }, .8);
+    const answer = await complete(prompt, { ...writing, ...guided, rejected }, .8);
     signal?.throwIfAborted();
     if (turn === 'quiz') {
       let draft;
-      try { draft = quizDraft(answer, language, evidence, seed); } catch { draft = null; }
+      try {
+        draft = quizDraft(answer, language, evidence, seed, { level: plan.level, form: plan.form, guides: ids,
+          ...(retry && { retry: { id: retry.trial.id, ...retry.context.retry } }) });
+      } catch { draft = null; }
       if (draft) {
-        const { text, quiz } = draft;
-        const verdict = await complete(QUIZ_REVIEW, {
-          ...evidence, language, question: text, choices: quiz.choices,
+        const { text, quiz, meta } = draft;
+        // The reviewer solves blind: no answer index, no explanation and not the choice the reader once made.
+        const verdict = await complete(quizReview(plan.form, !!retry), {
+          ...evidence, ...(retry && { retry: { question: retry.context.retry.question } }),
+          language, form: plan.form, question: text, choices: quiz.choices,
         }, .1);
         signal?.throwIfAborted();
         const verified = reviewedQuiz(verdict, quiz, language, evidence);
-        if (verified) return robo.save(book, page, text, verified);
+        if (verified) return robo.save(book, evidence.page, { text, quiz: verified, meta: { ...meta, ...usedGuides(meta.used) } });
       }
-      // Don't block a reader on a quiz with no unique answer.
-      turn = 'idea';
-      prompt = companionPrompt(language, previous);
+      // A failed retry stays due. This turn goes on with an ordinary quiz, and a failed quiz with an observation,
+      // so a reader is never blocked on a quiz with no unique answer.
+      if (retry) again = null;
+      else turn = 'idea';
       continue;
     }
-    let candidates: string[];
+    let candidates: Candidate[];
     try {
-      candidates = rankIdeas(answer, language, evidence, seed, turn);
+      candidates = rankIdeas(answer, language, evidence, seed, turn, ids);
     } catch {
       if (attempt) {
         console.info('[book-bot] Robo redraft: no usable candidate');
         return null;
       }
-      prompt += '\nDraft again as valid JSON. Use exact clues and fresh details absent from previous bubbles.';
+      // The checks refuse a second sentence and the wrong ending most often, so the note names them.
+      note += '\nDraft again as valid JSON. Use exact clues and fresh details absent from previous bubbles. Each line is exactly ONE sentence' +
+        (language === 'ko' ? ' of at most 60 characters' : '') + (turn === 'question' ? ' that ends with a question mark.' : ' and not a question.');
       continue;
     }
-    const verdict = await complete(REVIEW, { ...evidence, turn, candidates }, .1);
+    // Without guides the reviewer gets the request it got before reader cards existed.
+    const verdict = await complete(reviewPrompt(sent.length > 0), { ...evidence, ...guided, turn,
+      candidates: sent.length ? candidates.map(({ line, used }) => ({ line, used })) : candidates.map(item => item.line) }, .1);
     signal?.throwIfAborted();
-    const { line, retry } = reviewResult(verdict, candidates);
-    if (line) return robo.save(book, page, line);
+    const { pick, retry: advice } = reviewResult(verdict, candidates);
+    if (pick) return robo.save(book, page, { text: pick.line, meta: { voice: pick.voice, clue: pick.clue, ...usedGuides(pick.used) } });
     if (attempt) {
       console.info('[book-bot] Robo redraft: no selection');
       return null;
     }
-    rejected = candidates;
-    prompt += '\nTry a different approach. Do not reuse rejected lines. ' + retry;
+    rejected = candidates.map(item => item.line);
+    note += '\nTry a different approach. Do not reuse rejected lines. ' + advice;
   }
 }

@@ -569,5 +569,6 @@ export function createBot2Router(options: Bot2RouterOptions) {
     if (!asset) { res.sendStatus(404); return; }
     res.type(asset.mimeType).set('Cache-Control', 'private, no-store').set('X-Content-Type-Options', 'nosniff').send(asset.bytes);
   }));
-  return { router, hasActiveRuns };
+  return { router, hasActiveRuns,
+    readerActivity: (book: NonNullable<Bot2Context['book']>, limit: number) => store.readerActivity(book, limit) };
 }

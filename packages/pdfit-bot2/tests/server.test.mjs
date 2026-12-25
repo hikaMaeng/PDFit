@@ -131,6 +131,7 @@ test('page citations become in-viewer links, including ranges and lists, without
 
 test('a quiz can be saved into a book comment, and malformed quizzes never reach the browser', async () => {
   assert.ok(bot2Tools(options, context).some(tool => tool.function.name === 'pdfit_comments__create' && tool.function.parameters.properties.quiz));
+  assert.ok(bot2Tools(options, context).some(tool => tool.function.name === 'pdfit_viewer__robo'), 'the robot is always on the viewer, so its tool is not left to discovery');
   const quiz = { choices: ['A', 'B', 'C'], correct: 1, explanation: 'B is stated on the page.' };
   const saved = await invoke('pdfit_comments__create', { body: 'Which is it?', referencePages: [3], quiz });
   assert.deepEqual(saved.command.args.quiz, quiz);

@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
 import { parseBookstoreLinkChanges, type BookstoreMatches } from '../../common/protocol/bookstore-links/index.js';
 import type { BookstoreLinkStore } from '../../shared/index.js';
+import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 import { INTERACTIVE_TASK_PRIORITY } from '../tasks/taskProtocol.js';
 import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import type { BookstoreLookup } from './lookup.worker.js';
@@ -16,6 +17,8 @@ export function createBookstoreLinksService(store: BookstoreLinkStore, scheduler
   let shouldRefill = false;
   let waitingForCapacity = false;
   function wake() {
+    // The backlog belongs to the process that plans. A book the reader opens is submitted on its own.
+    if (!pdfitBackgroundTasksEnabled()) return;
     shouldRefill = true;
     refill ??= (async () => {
       while (shouldRefill) {

@@ -8,7 +8,7 @@ In a Free library PDF, drag the blue robot by its body or focus it and press the
 
 The three antennae bend independently. Their tips trail the head when it turns. They move faster during speech and slow down when Robo dozes.
 
-While the robot and tab are visible, each accepted line starts another request for the page then on screen. Turning a page leaves the pending request alone. Minimizing Robo stops new requests and retries, cancels the active request and pauses the display clock. If several viewers share a request, the server cancels queued or active model work when the last viewer disconnects. Restoring Robo resumes the display clock and uses the current page for the next request. Switching tabs pauses new requests and the clock but lets an active request finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
+While the robot and tab are visible, it keeps one bubble ready ahead of the reader. It asks for the next one, for the page then on screen, when that bubble appears. Turning a page leaves the pending request alone. Minimizing Robo stops new requests and retries, cancels the active request and pauses the display clock. If several viewers share a request, the server cancels queued or active model work when the last viewer disconnects. Restoring Robo resumes the display clock and uses the current page for the next request. Switching tabs pauses new requests and the clock but lets an active request finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
 
 Each bubble shows the PDF page where the request began. Automatic changes follow generation order and wait for 60 seconds of visible time. The arrows revisit messages already shown. Only a successful move restarts the minute. Reopening the book starts at the latest saved idea. The viewer fetches older entries in batches of 64. On failure the last bubble stays visible and the viewer retries after five minutes.
 
@@ -16,11 +16,17 @@ The [companion route](../src/server/book-bot/robo/router.ts) runs in the account
 
 ### Questions and quizzes
 
-Robo mixes observations with open questions and short multiple-choice quizzes. It leaves at least one ordinary message between questions. A quiz offers three choices. Click one to see the correct answer and a brief explanation of your choice. Earlier quizzes use one shared explanation. Click **Try again** to solve it again. Choosing an answer or restarting gives you another minute.
+Robo mixes observations with open questions and short multiple-choice quizzes. It leaves at least one ordinary message between questions. The [quiz plan](../src/server/book-bot/robo/quizPlan.ts) sets the depth, the way of asking, the spacing and any missed question to ask again from the reader's first answers in this book. A quiz offers three choices. Click one to see the correct answer and a brief explanation of your choice. Earlier quizzes use one shared explanation. Click **Try again** to solve it again. Choosing an answer or restarting gives you another minute.
 
-The database keeps the question, options, answer key and explanation together. Your choice stays in the open viewer. Leaving the message and coming back starts a fresh attempt. Existing messages keep their original text.
+The database keeps the question, options, answer key and explanation together. The first choice of each attempt goes to the reaction log. The selection on screen stays in the open viewer. Leaving the message and coming back starts a fresh attempt. Existing messages keep their original text.
 
 A separate model request checks each quiz against the passage without seeing the answer index or draft explanation. The reviewer explains each option in the order displayed. If the reviewer rejects the options or picks a different answer, Robo tries an observation instead. On a contents or references page, it looks for prose elsewhere in the book.
+
+### Reactions and the reader card
+
+Like or dislike a bubble, add a reason or a short note, or dismiss it. Dismissing can be undone for ten seconds. These reactions, quiz answers, saved bubbles, your own comments and your questions to Bot go into a log. When four new ones have gathered, or at once after a note, a [reflection](../src/server/book-bot/robo/reflection.ts) asks the default chat model to turn them into short instructions. The code checks each proposed change before storing it.
+
+The writer and the reviewer receive only these instructions, never the log. Lines you wrote yourself apply to every bubble and quiz. A line Robo drew from your reactions is a guess, so only some of the candidates try it, unless it says what to avoid. Without instructions the line prompts are the same as before. Open **What the robot keeps in mind** from the bubble to read, add, edit or delete them, or to start a reflection. Robo cannot change an instruction you wrote and does not write a deleted one again. See the [design](../../../docs/14-reader-signal-plan.md) for the prompts and the rules.
 
 ### Saving a line to comments
 
@@ -54,7 +60,12 @@ The `folder` and `filename` query parameters identify the book.
 | --- | --- |
 | GET `/api/book-bot/robo` | Saved messages, newest batch first. `before=<message id>` reads older ones. |
 | POST `/api/book-bot/robo` | A new message for `page` and `language`. Send `Accept: text/event-stream` for SSE. |
+| POST `/api/book-bot/robo/events` | Stores up to 50 [reactions](../src/common/protocol/book-bot/roboFeedback.ts). Repeated keys are ignored. |
+| GET `/api/book-bot/robo/card` | Instructions with their results, the quiz plan and the number of waiting reactions. |
+| POST `/api/book-bot/robo/card` | Adds an instruction. Status 409 when the scope is full of your own lines. |
+| PATCH, DELETE `/api/book-bot/robo/card/<id>` | Changes or removes an instruction. |
+| POST `/api/book-bot/robo/reflect` | Runs a reflection now and returns the card. |
 
 ## Storage
 
-[PostgreSQL](../src/server/postgres/bookBot.ts#createPostgresBookBot) keeps messages in `book_robo_messages`. The book foreign key follows a rename or move and drops messages when the library record is deleted. The tables `book_bot_sessions`, `book_bot_scan_jobs` and `book_bot_clip_descriptions` still exist with the data saved by the removed chat bot. No screen reads the conversations; a PDF page edit still moves their page references.
+[PostgreSQL](../src/server/postgres/bookBot.ts#createPostgresBookBot) keeps messages in `book_robo_messages`. The book foreign key follows a rename or move and drops messages when the library record is deleted. `book_robo_events` holds the reaction log, `book_robo_guides` the reader card and `book_robo_reflection` the single run slot of the account. Dismissed messages stay in the table so that Robo avoids the topic. The tables `book_bot_sessions`, `book_bot_scan_jobs` and `book_bot_clip_descriptions` still exist with the data saved by the removed chat bot. No screen reads the conversations; a PDF page edit still moves their page references.

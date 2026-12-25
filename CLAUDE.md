@@ -14,8 +14,10 @@
 | 하는 일 | 소스 수정, 빌드, 시험, Git 커밋·푸시 | 운영 서비스 실행, 운영 데이터·비밀 보관, 백업 |
 | 실행 형태 | `F:\dev\pdfit` 체크아웃 | Windows 네이티브 설치(Docker 아님) |
 
+- 작업은 두 단계다. 기능은 이 PC의 개발 서버(`npm run dev`, `http://127.0.0.1:15293`)에서 만들고 시험하며, 운영 배포는 사용자가 지시할 때만 한다.
+- 개발 서버는 운영 PostgreSQL과 NAS 서재를 그대로 쓴다. 클로즈 베타 사용자의 데이터와 같은 곳이므로 [안전 규칙](docs/15-development-server.md#안전-규칙)을 따른다.
 - 이 PC에서 빌드나 `npm run deploy`를 해도 운영에는 반영되지 않는다. 운영 반영은 이 PC에서 `pdfit-helios-deploy` 스킬의 배포 스크립트를 실행하는 것이다.
-- 로컬 Docker, `localhost`의 결과를 운영 검증으로 보고하지 않는다. 배포 뒤에는 공개 주소에서 확인한다.
+- 개발 서버나 로컬 Docker, `localhost`의 결과를 운영 검증으로 보고하지 않는다. 배포 뒤에는 공개 주소에서 확인한다.
 - 운영 상태와 로그, 데이터 문제는 Helios에서 확인한다. 이 PC의 `data/`나 로컬 DB는 운영 데이터가 아니다.
 - 접속 주소와 설치 경로는 `AGENTS.local.md`에 있다.
 
@@ -60,6 +62,7 @@ npm workspaces 세 개와 Turbo로 구성한다(`package.json`의 `workspaces`).
 
 | 명령 | 용도 |
 | --- | --- |
+| `npm run dev` | 개발 서버(`-- --no-build`, `-- --check`, `-- --stop`) |
 | `npm run build` | PDFGPU 동기화, 릴리스 계약 확인, 전체 빌드와 기본 시험 |
 | `npm run build:pdfit` | 앱과 두 패키지만 빌드하고 기본 시험 |
 | `npm run verify:repo` | workspace 목록, import 경계, Compose, 필수 문서 검사(`docker compose config` 실행 필요) |

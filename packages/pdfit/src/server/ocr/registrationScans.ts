@@ -1,5 +1,6 @@
 import type { RegistrationScanStore } from '../../shared/index.js';
 import type { OcrScanService } from './ocrScan.js';
+import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 
 /** One book at a time per workspace. Only the database holds the backlog. */
 export function createRegistrationScans(store: RegistrationScanStore, scan: OcrScanService, log: (message: string) => void) {
@@ -35,6 +36,8 @@ export function createRegistrationScans(store: RegistrationScanStore, scan: OcrS
   }
 
   function wake() {
+    // The backlog belongs to the process that plans. A second drain would claim its pages.
+    if (!pdfitBackgroundTasksEnabled()) return;
     requested = true;
     if (active) return;
     active = true;

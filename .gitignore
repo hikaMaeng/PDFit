@@ -25,6 +25,7 @@ apps/*/.turbo/
 
 # Local Codex/browser verification artifacts
 .tmp/
+/.dev/
 .codex/tmp/
 test/*/mobile-responsive-check/
 test/

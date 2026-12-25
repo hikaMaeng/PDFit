@@ -4,18 +4,26 @@ import ChevronRight from '@mui/icons-material/ChevronRight';
 import Remove from '@mui/icons-material/Remove';
 import AddCommentOutlined from '@mui/icons-material/AddCommentOutlined';
 import MarkChatReadOutlined from '@mui/icons-material/MarkChatReadOutlined';
+import ThumbUpAlt from '@mui/icons-material/ThumbUpAlt';
+import ThumbUpOffAlt from '@mui/icons-material/ThumbUpOffAlt';
+import ThumbDownAlt from '@mui/icons-material/ThumbDownAlt';
+import ThumbDownOffAlt from '@mui/icons-material/ThumbDownOffAlt';
+import DeleteOutline from '@mui/icons-material/DeleteOutline';
+import TipsAndUpdatesOutlined from '@mui/icons-material/TipsAndUpdatesOutlined';
 import { QuizChoices } from '../../quiz/QuizChoices.js';
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePdfitI18n } from '../../../i18n/usePdfitI18n.js';
 import type { CommentBook } from '../../../../common/protocol/book-comments/index.js';
 import { getRobo } from './model.js';
 import { Neuron } from './Neuron.js';
+import { RoboFeedbackPanel } from './RoboFeedbackPanel.js';
+import { RoboCardPopup } from './RoboCardPopup.js';
 import { ROBO } from './resource.js';
 
 type Point = { x: number; y: number };
 const clamp = (value: number, max: number) => Math.max(8, Math.min(value, max - 8));
 const hideOffset = 24;
-const tool = { p: 0, width: 26, height: 26, color: 'inherit', '&:hover': { bgcolor: '#67baff33' },
+const tool = { p: 0, width: 24, height: 24, flexShrink: 0, color: 'inherit', '&:hover': { bgcolor: '#67baff33' },
   '&:disabled': { color: 'inherit', opacity: .27 }, '&:focus-visible': { outline: '2px solid #3698fc' } };
 
 export const NeuronRobo = memo(function NeuronRobo({ book, page }: { book: CommentBook; page: number }) {
@@ -25,6 +33,9 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page }: { book: Comme
   const message = model.current;
   const quiz = message?.quiz;
   const selected = model.selection;
+  const feedback = model.feedback;
+  const undo = model.canUndo;
+  const cardButtonId = useId();
   const small = model.minimized;
   const [trick, play] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -36,9 +47,18 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page }: { book: Comme
   useLayoutEffect(() => { model.follow(page, language); }, [model, page, language]);
   useEffect(() => {
     const sync = () => model.setVisible(!document.hidden);
+    const leave = () => model.setVisible(false);
     sync();
     document.addEventListener('visibilitychange', sync);
-    return () => { document.removeEventListener('visibilitychange', sync); model.setVisible(false); };
+    // Reactions are handed over before the page is gone; pageshow covers a return from the back/forward cache.
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('pageshow', sync);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('pageshow', sync);
+      model.setVisible(false);
+    };
   }, [model]);
 
   function place(at?: Point) {
@@ -71,15 +91,16 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page }: { book: Comme
     if (bubble.current) observer.observe(bubble.current);
     window.addEventListener('resize', layout);
     return () => { observer.disconnect(); window.removeEventListener('resize', layout); };
-  }, [small, message]);
+  }, [small, message, undo]);
 
-  if (small) return <IconButton aria-label={t(ROBO.restore)} title={t(ROBO.restore)} onClick={() => model.setMinimized(false)}
+  const card = <RoboCardPopup book={book} model={model} openerId={cardButtonId} />;
+  if (small) return <><IconButton aria-label={t(ROBO.restore)} title={t(ROBO.restore)} onClick={() => model.setMinimized(false)}
     sx={{ position: 'fixed', zIndex: 20, right: 26, bottom: 12, width: 34, height: 34, p: '2px',
       filter: 'drop-shadow(0 2px 3px #0c233d55)', '&:hover': { transform: 'scale(1.12)' } }}>
     <Neuron small />
-  </IconButton>;
+  </IconButton>{card}</>;
 
-  return <Box ref={root} data-testid="neuron-robo" sx={{ position: 'fixed', zIndex: 20,
+  return <><Box ref={root} data-testid="neuron-robo" sx={{ position: 'fixed', zIndex: 20,
     width: 'clamp(72px, 11vmin, 108px)', aspectRatio: '130 / 189', userSelect: 'none' }}>
     <Box component="button" type="button" aria-label={t(ROBO.move)} title={t(ROBO.move)}
       sx={{ display: 'block', width: '100%', height: '100%', border: 0, p: 0, background: 'none',
@@ -118,8 +139,8 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page }: { book: Comme
         boxShadow: '0 1px 5px #08295240', '&:hover': { bgcolor: 'background.default' }, width: 22, height: 22 }}>
       <Remove sx={{ fontSize: 16 }}/>
     </IconButton>
-    {message && <Box ref={bubble} data-testid="robo-bubble" sx={theme => ({
-      position: 'absolute', width: quiz ? 'min(308px, calc(100vw - 16px))' : 'min(264px, calc(100vw - 16px))', boxSizing: 'border-box',
+    {(message || undo) && <Box ref={bubble} data-testid="robo-bubble" sx={theme => ({
+      position: 'absolute', width: quiz ? 'min(308px, calc(100vw - 16px))' : 'min(288px, calc(100vw - 16px))', boxSizing: 'border-box',
       borderRadius: '18px', bgcolor: 'background.paper', color: 'text.primary', px: '15px', pt: '12px', pb: '6px',
       filter: 'drop-shadow(0 4px 14px #061d3933)', border: '1px solid', borderColor: 'divider',
       '&:after': { content: '""', position: 'absolute', left: 'var(--tip)', width: 12, height: 12,
@@ -127,35 +148,57 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page }: { book: Comme
       '&[data-side=above]:after': { bottom: -7, borderRight: 'inherit', borderBottom: 'inherit' },
       '&[data-side=below]:after': { top: -7, borderLeft: 'inherit', borderTop: 'inherit' },
     })}>
-      <Box key={message.id} dir="auto" aria-live="polite" sx={{ fontSize: '14px', lineHeight: 1.55, fontWeight: 500,
+      {message && <Box key={message.id} dir="auto" aria-live="polite" sx={{ fontSize: '14px', lineHeight: 1.55, fontWeight: 500,
         overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text', maxHeight: quiz ? 'min(440px, var(--room, 50dvh))' : 'max(24px, min(200px, 50dvh - 145px))', overflowY: 'auto' }}>
         {quiz && <Box sx={{ fontSize: 12, color: 'primary.main', fontWeight: 700, mb: .5 }}>{t(ROBO.quiz)}</Box>}
         {message.text}
         {quiz && <QuizChoices quiz={quiz} selected={selected} onSelect={i => model.answer(i)}
           correctLabel={t(ROBO.correct)} wrongLabel={t(ROBO.wrong)} />}
-      </Box>
+        {quiz && selected !== undefined && <Box sx={{ textAlign: 'end' }}><Button size="small" onClick={() => model.tryAgain()}
+          sx={{ fontSize: 12, py: .25, textTransform: 'none' }}>{t(ROBO.retry)}</Button></Box>}
+      </Box>}
       {model.commentFailed && <Box role="alert" sx={{ fontSize: 12, color: 'error.main', mt: .5 }}>{t(ROBO.commentFailed)}</Box>}
-      <Box dir="ltr" sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary', mt: .5, mr: '-5px', gap: .25 }}>
-        <Box component="span" sx={{ fontSize: 11, flex: 1, display: 'flex', alignItems: 'center', gap: .5 }}>
+      {model.feedbackFailed && <Box role="alert" sx={{ fontSize: 12, color: 'error.main', mt: .5 }}>{t(ROBO.feedbackFailed)}</Box>}
+      {message && feedback && <RoboFeedbackPanel key={message.id + feedback.value} model={model} />}
+      {undo && <Box role="status" data-testid="robo-undo" sx={{ display: 'flex', alignItems: 'center', gap: .5, fontSize: 12,
+        color: 'text.secondary', mt: message ? .5 : 0, mb: message ? 0 : '6px' }}>
+        <Box component="span" sx={{ flex: 1 }}>{t(ROBO.dismissed)}</Box>
+        <Button size="small" onClick={() => model.undoDismiss()} sx={{ fontSize: 12, py: 0, minWidth: 0, textTransform: 'none' }}>{t(ROBO.undo)}</Button>
+      </Box>}
+      {message && <Box dir="ltr" sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary', mt: .5, mr: '-5px', gap: '2px' }}>
+        <Box component="span" sx={{ fontSize: 11, flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: .5, whiteSpace: 'nowrap', overflow: 'hidden' }}>
           {t(ROBO.page, { page: message.page })}
           {message.commented && <Box component="span" role="img" aria-label={t(ROBO.commented)} title={t(ROBO.commented)}
             data-testid="robo-commented" sx={{ display: 'inline-flex', color: 'success.main' }}>
             <MarkChatReadOutlined sx={{ fontSize: 15 }} />
           </Box>}
         </Box>
-        {quiz && selected !== undefined && <Button size="small" onClick={() => model.tryAgain()}
-          sx={{ fontSize: 12, py: .25, textTransform: 'none' }}>{t(ROBO.retry)}</Button>}
+        <IconButton sx={{ ...tool, ...(message.rating === 1 && { color: 'primary.main' }) }} aria-label={t(ROBO.like)} title={t(ROBO.like)}
+          aria-pressed={message.rating === 1} data-testid="robo-like" onClick={() => model.rate(1)}>
+          {message.rating === 1 ? <ThumbUpAlt sx={{ fontSize: 16 }}/> : <ThumbUpOffAlt sx={{ fontSize: 16 }}/>}
+        </IconButton>
+        <IconButton sx={{ ...tool, ...(message.rating === -1 && { color: 'primary.main' }) }} aria-label={t(ROBO.dislike)} title={t(ROBO.dislike)}
+          aria-pressed={message.rating === -1} data-testid="robo-dislike" onClick={() => model.rate(-1)}>
+          {message.rating === -1 ? <ThumbDownAlt sx={{ fontSize: 16 }}/> : <ThumbDownOffAlt sx={{ fontSize: 16 }}/>}
+        </IconButton>
+        <IconButton sx={tool} aria-label={t(ROBO.dismiss)} title={t(ROBO.dismiss)} data-testid="robo-dismiss" onClick={() => model.dismiss()}>
+          <DeleteOutline sx={{ fontSize: 17 }}/>
+        </IconButton>
+        <IconButton sx={tool} aria-label={t(ROBO.card)} title={t(ROBO.card)} aria-haspopup="dialog" id={cardButtonId}
+          data-testid="robo-card-open" onClick={() => void model.openCard()}>
+          <TipsAndUpdatesOutlined sx={{ fontSize: 16 }}/>
+        </IconButton>
         {model.canComment && <IconButton sx={tool} aria-label={t(ROBO.comment)} title={t(ROBO.comment)}
           disabled={model.commenting} onClick={() => void model.comment()}>
           <AddCommentOutlined sx={{ fontSize: 17 }}/>
         </IconButton>}
-        <IconButton sx={tool} aria-label={t(ROBO.previous)} disabled={!model.previous} onClick={() => void model.move(-1)}>
+        <IconButton sx={tool} aria-label={t(ROBO.previous)} title={t(ROBO.previous)} disabled={!model.previous} onClick={() => void model.move(-1)}>
           <ChevronLeft fontSize="small"/>
         </IconButton>
-        <IconButton sx={tool} aria-label={t(ROBO.next)} disabled={!model.next} onClick={() => void model.move(1)}>
+        <IconButton sx={tool} aria-label={t(ROBO.next)} title={t(ROBO.next)} disabled={!model.next} onClick={() => void model.move(1)}>
           <ChevronRight fontSize="small"/>
         </IconButton>
-      </Box>
+      </Box>}
     </Box>}
-  </Box>;
+  </Box>{card}</>;
 });

@@ -107,6 +107,29 @@ export class Bot2Store {
     return rows[0]?.id ?? null;
   }
 
+  /**
+   * For the reading companion: the reader's latest questions in conversations started on this book, and the
+   * ids of the comments Bot wrote there (a comments.create step carries the comment id).
+   */
+  async readerActivity(book: NonNullable<Bot2Context['book']>, limit: number) {
+    await this.ready;
+    const about = `s.book->>'folder'=$1 AND s.book->>'filename'=$2 AND COALESCE(s.book->>'driveFileId','')=$3
+      AND COALESCE(t.state->'context'->'book'->>'filename',$2)=$2`;
+    const values = [book.folder, book.filename, book.driveFileId ?? ''];
+    const { rows: asked } = await this.pool.query<{ id: string; text: string; at: Date }>(`
+      SELECT t.id, t.state->'turn'->>'question' AS text, t.created_at AS at
+      FROM pdfit_bot2_sessions s JOIN pdfit_bot2_turns t ON t.session_id=s.id
+      WHERE ${about} ORDER BY t.created_at DESC, t.id LIMIT $4`, [...values, limit]);
+    const { rows: written } = await this.pool.query<{ id: string }>(`
+      SELECT step->>'id' AS id FROM pdfit_bot2_sessions s JOIN pdfit_bot2_turns t ON t.session_id=s.id
+      CROSS JOIN LATERAL jsonb_array_elements(t.state->'turn'->'steps') AS step
+      WHERE ${about} AND step->>'action'='comments.create' ORDER BY t.created_at DESC LIMIT 200`, values);
+    return {
+      asked: asked.filter(row => row.text?.trim()).map(row => ({ key: 'asked:' + row.id, type: 'asked' as const, text: row.text.slice(0, 300), at: row.at.toISOString() })),
+      botComments: written.map(row => row.id),
+    };
+  }
+
   async session(id: string): Promise<Bot2Session | null> {
     await this.ready;
     const { rows: sessions } = await this.pool.query<{ id: string; title: string; updated_at: Date }>(

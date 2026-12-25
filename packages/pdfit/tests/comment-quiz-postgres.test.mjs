@@ -18,7 +18,7 @@ test('PostgreSQL keeps a comment quiz and the robot message mark', { skip: !proc
   await store.syncBooks([{ ...book, size: 1, modified_at: new Date().toISOString() }]);
   const robo = createPostgresBookBot(pool, store).robo;
   const quiz = { choices: ['a', 'b', 'c'], correct: 2 };
-  const saved = await robo.save(book, 4, 'Which?', quiz);
+  const saved = await robo.save(book, 4, { text: 'Which?', quiz, meta: {} });
   assert.equal((await robo.latest(book, 1))[0].commented, false);
 
   const id = randomUUID();

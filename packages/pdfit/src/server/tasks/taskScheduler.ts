@@ -46,6 +46,11 @@ export interface TaskSchedulerOptions {
   initialDelayMs?: number;
   /** Pause after each task before its slot takes the next one. */
   cooldownMs?: number;
+  /**
+   * False makes `start()` do nothing: no plan, no continuation and no capacity callback
+   * ever runs, while `submit()` still dispatches. Default true.
+   */
+  periodic?: boolean;
   runner?: TaskRunner;
   log?: (message: string) => void;
   now?: () => number;
@@ -69,6 +74,8 @@ export interface TaskTypeStatus {
 
 export interface TaskSchedulerStatus {
   running: boolean;
+  /** False when this process was told not to plan (`PDFIT_BACKGROUND_TASKS=off`). */
+  periodic: boolean;
   intervalMs: number;
   concurrency: number;
   cooldownMs: number;
@@ -151,7 +158,7 @@ export class TaskScheduler {
   }
 
   start(): void {
-    if (this.started || this.stopped) return;
+    if (this.started || this.stopped || this.options.periodic === false) return;
     this.started = true;
     const initialDelayMs = Math.max(0, this.options.initialDelayMs ?? 0);
     this.nextPlanAt = this.now() + initialDelayMs;
@@ -265,6 +272,7 @@ export class TaskScheduler {
   status(): TaskSchedulerStatus {
     return {
       running: this.started,
+      periodic: this.options.periodic !== false,
       intervalMs: this.options.intervalMs,
       concurrency: this.runner.size,
       cooldownMs: this.cooldownMs,

@@ -30,7 +30,7 @@ const artifactTools = [
 const commonDirect = ['library.search', 'library.list_folders', 'library.list_books', 'library.open_book', 'library.book_content',
   'library.find_content', 'ocr.read', 'ocr.read_pages', 'ocr.status', 'ocr.coverage', 'comments.list'];
 const viewerDirect = ['viewer.state', 'viewer.outline', 'outline.align', 'viewer.navigate', 'viewer.highlight_text', 'viewer.speech_control', 'translation.generate', 'viewer.open', 'viewer.configure',
-  'viewer.read_image', 'ocr.scan_page', 'ocr.scan_document', 'ocr.text_layer', 'comments.create'];
+  'viewer.read_image', 'ocr.scan_page', 'ocr.scan_document', 'ocr.text_layer', 'comments.create', 'viewer.robo'];
 const libraryDirect = ['library.navigate', 'library.recent', 'settings.model_defaults'];
 const directName = (id: string) => `pdfit_${id.replaceAll('.', '__')}`;
 const directId = (name: string) => name.startsWith('pdfit_') ? name.slice(6).replaceAll('__', '.') : undefined;

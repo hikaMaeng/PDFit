@@ -1,5 +1,5 @@
 import { accountScopedName } from './browserAccount.js';
-export type ViewerPopupKind = 'bot' | 'clips' | 'comments' | 'ocr' | 'outline' | 'index' | 'translation' | 'study-comic' | 'study-comic-queue';
+export type ViewerPopupKind = 'bot' | 'clips' | 'comments' | 'ocr' | 'outline' | 'index' | 'translation' | 'study-comic' | 'study-comic-queue' | 'robo-card';
 export type PopupBounds = { width: number; height: number };
 export type PopupRect = PopupBounds & { x: number; y: number };
 export type PopupGesture = 'move' | 'resize';

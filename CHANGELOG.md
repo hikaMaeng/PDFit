@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Tell Neuron Robo what works: like or dislike a bubble, pick a reason, leave a note or dismiss it. Robo turns your reactions into a short list of instructions for its next lines and quizzes. You can read and edit that list, and the lines you write yourself apply to every bubble and quiz.
+- Bot can operate Neuron Robo directly: ask it to rate a bubble or read what the robot keeps in mind.
+- Robo's quizzes adjust to your answers in each book and ask a missed question once more in a new situation.
 - Ask Bot to highlight a sentence, and it marks the text where it is printed.
 - Bot reads a whole chapter or section in one step, starts with the text of the page you are on, and reads the page aloud when asked.
 - Bot links far more table-of-contents entries to their pages. It skips the printed contents and chapter lists, follows the order of the outline, links chapter titles to their opening pages, and moves a section that pointed at a list page to its heading. Entries it cannot find are listed in Korean, and the language model then reads those pages.

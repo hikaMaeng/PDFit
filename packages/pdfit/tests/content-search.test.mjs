@@ -176,7 +176,7 @@ test('PostgreSQL indexes existing and changed text independently and filters sta
     await store.purgeFile(folder, filename);
     assert.deepEqual(await hits('page-ocr', '본문'), []);
 
-    const { rows } = await pool.query("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexdef LIKE '% USING gin %' ORDER BY indexname", [schema]);
+    const { rows } = await pool.query("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexdef LIKE '% USING gin %' AND indexname LIKE '%search_terms' ORDER BY indexname", [schema]);
     assert.deepEqual(rows.map(({ indexname }) => indexname), ['idx_clip_memo_search_terms', 'idx_clip_ocr_search_terms', 'idx_outline_search_terms', 'idx_page_ocr_search_terms']);
   } finally {
     try {

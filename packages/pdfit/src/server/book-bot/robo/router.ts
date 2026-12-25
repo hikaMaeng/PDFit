@@ -2,9 +2,19 @@ import { Router } from 'express';
 import { openEventStream } from '../../services/eventStream.js';
 import { parseBookBotBook } from '../../../common/protocol/book-bot/index.js';
 import { isRoboId, parseRoboInput, ROBO_BATCH, ROBO_MESSAGES, ROBO_REDRAFT, type RoboHistory, type RoboMessage } from '../../../common/protocol/book-bot/robo.js';
+import {
+  parseRoboEvents, parseRoboGuideInput, parseRoboReflectRequest, ROBO_CARD, ROBO_EVENTS, ROBO_REFLECT, type RoboCard,
+} from '../../../common/protocol/book-bot/roboFeedback.js';
+import type { BookBotBook } from '../../../common/protocol/book-bot/index.js';
 import { generateRoboIdea, type RoboOptions } from './idea.js';
+import { quizPlan } from './quizPlan.js';
+import { createRoboReflection, type RoboReflection, type RoboServerOptions } from './reflection.js';
 
-export function createRoboRouter(options: RoboOptions): Router {
+/** Quizzes and bubbles read for the card: the same window the writer replays in idea.ts. */
+const CARD_TRIALS = 60;
+const CARD_RECENT = 32;
+
+export function createRoboRouter(options: RoboServerOptions, reflection = createRoboReflection(options)): Router {
   const router = Router();
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -16,6 +26,7 @@ export function createRoboRouter(options: RoboOptions): Router {
     next();
   });
   registerRobo(router, options);
+  registerRoboFeedback(router, options, reflection);
   return router;
 }
 
@@ -76,5 +87,88 @@ export function registerRobo(router: Router, options: RoboOptions) {
       res.off('close', disconnect);
       stream?.close();
     }
+  });
+}
+
+/** Reader reactions and the reader card. See docs/14-reader-signal-plan.md. */
+export function registerRoboFeedback(router: Router, options: RoboServerOptions, reflection: RoboReflection) {
+  const localBook = (query: unknown): BookBotBook | null => {
+    const book = parseBookBotBook(query);
+    return book && !book.driveFileId ? book : null;
+  };
+  async function card(book: BookBotBook): Promise<RoboCard> {
+    const feedback = options.store.feedback;
+    const [guides, status, trials, recent] = await Promise.all([
+      feedback.guides(book), feedback.status(), feedback.quizTrials(book, CARD_TRIALS), options.store.robo.recent(book, CARD_RECENT),
+    ]);
+    const plan = quizPlan(trials, recent);
+    return { guides, quiz: { level: plan.level, form: plan.form, retry: plan.retry !== null },
+      pending: status.pending, reflecting: status.reflecting || reflection.active(), reflectedAt: status.reflectedAt };
+  }
+
+  router.post(ROBO_EVENTS, async (req, res, next) => {
+    const book = localBook(req.query);
+    const input = parseRoboEvents(req.body);
+    if (!book || !input) { res.sendStatus(400); return; }
+    try {
+      await options.store.feedback.record(book, input.events);
+      res.sendStatus(204);
+      // The reflection never delays this response.
+      reflection.notify(book, input.language);
+    } catch (error) { next(error); }
+  });
+
+  router.get(ROBO_CARD, async (req, res, next) => {
+    const book = localBook(req.query);
+    if (!book) { res.sendStatus(400); return; }
+    try { res.json(await card(book)); } catch (error) { next(error); }
+  });
+
+  router.post(ROBO_CARD, async (req, res, next) => {
+    const book = localBook(req.query);
+    const input = parseRoboGuideInput(req.body);
+    if (!book || !input) { res.sendStatus(400); return; }
+    try {
+      await options.store.feedback.addGuide(book, input);
+      res.json(await card(book));
+    } catch (error) {
+      // The scope holds only the reader's own lines and has no room: one of them has to go first.
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ROBO_GUIDE_LIMIT') res.sendStatus(409);
+      else next(error);
+    }
+  });
+
+  router.patch(ROBO_CARD + '/:id', async (req, res, next) => {
+    const book = localBook(req.query);
+    // The scope of a line does not change, so only `do` and `when` are read.
+    const input = parseRoboGuideInput({ do: req.body?.do, when: req.body?.when, scope: 'book' });
+    if (!book || !input || !isRoboId(req.params.id)) { res.sendStatus(400); return; }
+    try {
+      if (!await options.store.feedback.updateGuide(req.params.id, input)) { res.sendStatus(404); return; }
+      res.json(await card(book));
+    } catch (error) { next(error); }
+  });
+
+  router.delete(ROBO_CARD + '/:id', async (req, res, next) => {
+    const book = localBook(req.query);
+    if (!book || !isRoboId(req.params.id)) { res.sendStatus(400); return; }
+    try {
+      if (!await options.store.feedback.removeGuide(req.params.id)) { res.sendStatus(404); return; }
+      res.json(await card(book));
+    } catch (error) { next(error); }
+  });
+
+  router.post(ROBO_REFLECT, async (req, res, next) => {
+    const book = localBook(req.query);
+    const input = parseRoboReflectRequest(req.body);
+    if (!book || !input) { res.sendStatus(400); return; }
+    try {
+      await reflection.reflectNow(book, input.language);
+    } catch (error) {
+      console.warn('[book-bot] Robo reflection unavailable:', error instanceof Error ? error.name : 'unknown');
+      res.sendStatus(503);
+      return;
+    }
+    try { res.json(await card(book)); } catch (error) { next(error); }
   });
 }

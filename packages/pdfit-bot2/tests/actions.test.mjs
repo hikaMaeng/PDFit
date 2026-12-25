@@ -276,3 +276,21 @@ test('a chapter is read in one action and the page on screen travels with the re
     assert.equal(parseBot2Context({ ...context, pageText: 'x'.repeat(20000) }), null);
   } finally { globalThis.window = original; }
 });
+
+test('viewer.robo takes the feedback and reader card operations and refuses malformed arguments', () => {
+  const spec = actionFor('viewer.robo');
+  const valid = args => validateActionArgs(spec, args);
+  for (const operation of ['state', 'like', 'dislike', 'clear_rating', 'dismiss', 'undo_dismiss', 'card', 'card_close', 'card_remove', 'reflect']) {
+    assert.equal(valid({ operation }), true, operation);
+  }
+  assert.equal(valid({ operation: 'like', reasons: ['fresh', 'fun'], note: '예시를 더 들어 줘' }), true);
+  assert.equal(valid({ operation: 'card_add', text: '짧게 말해', when: 'line', scope: 'reader' }), true);
+  assert.equal(valid({ operation: 'card_edit', guideId: '12', text: '짧게 말해' }), true);
+  assert.equal(valid({ operation: 'like', reasons: ['boring'] }), false);
+  assert.equal(valid({ operation: 'like', note: 'x'.repeat(301) }), false);
+  assert.equal(valid({ operation: 'card_add', text: 'x'.repeat(201) }), false);
+  assert.equal(valid({ operation: 'card_add', text: '짧게', when: 'page' }), false);
+  assert.equal(valid({ operation: 'card_edit', guideId: '0x1' }), false);
+  assert.equal(valid({ operation: 'rate' }), false);
+  for (const word of ['like', 'dislike', 'dismiss', 'undo_dismiss', 'card_add', 'reflect', 'offtopic']) assert.ok(spec.description.includes(word), word);
+});

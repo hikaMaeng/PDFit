@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { StudyBatch } from '../../common/protocol/study-comic/index.js';
 import type { MetadataStore } from '../../shared/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
+import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import { localStudyRequest } from './educationRouter.js';
 import { createBatchComics } from './batchComics.js';
@@ -108,7 +109,9 @@ export function mergeBatchResult(current: StudyBatch, pick: NonNullable<Selectio
 export function createStudyBatchRouter(options: StudyComicOptions, source: ReturnType<typeof createComicSource>,
   ocr: OcrService, metadata: MetadataStore, scheduler: TaskSchedulerPort) {
   const storage = batchStorage(options.store.batchPool);
-  const track = (batch: StudyBatch | null) => options.onBatchActivity?.(batch?.status === 'running');
+  // The batch belongs to the process that plans. Another process stores commands and leaves the work to it.
+  const background = pdfitBackgroundTasksEnabled();
+  const track = (batch: StudyBatch | null) => options.onBatchActivity?.(background && batch?.status === 'running');
   const deps = {
     prepare: createBatchPrepare(ocr, metadata), comics: createBatchComics(options, source, ocr, metadata),
     async inspect(folder: string, filename: string) {
@@ -129,6 +132,7 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
   const lanes: Lane[] = ['prepare', 'comic'];
   const blocked = new Set<Lane>();
   function wake(lane: Lane) {
+    if (!background) return 'unknown-type';
     const outcome = scheduler.submit(type(lane), task(lane));
     if (outcome === 'full') blocked.add(lane);
     else blocked.delete(lane);

@@ -7,8 +7,21 @@ function positiveInteger(value: string | undefined, fallback: number, minimum: n
   return result;
 }
 
+function databaseHost(value: string | undefined): string {
+  const host = value?.trim() || '127.0.0.1';
+  if (!/^[A-Za-z0-9.:-]+$/.test(host)) throw new Error('Invalid PGHOST.');
+  return host;
+}
+
 export function accountRuntimeConfig(env = process.env) {
   if (!env.BOOKS_ROOT) throw new Error('BOOKS_ROOT is required.');
+  const pgHost = databaseHost(env.PGHOST);
+  // PostgreSQL, maintenance and the generated files of an installation share one machine.
+  // Any other host means this process is a guest on another installation's database.
+  const remoteDatabase = !['127.0.0.1', '::1', 'localhost'].includes(pgHost);
+  if (remoteDatabase && (env.PDFIT_MAINTENANCE_PORT || env.PDFIT_POSTGRES_ADMIN_PASSWORD_FILE || env.PDFIT_MIGRATE_BOOK_ROOT === '1')) {
+    throw new Error('A remote PGHOST cannot be combined with account maintenance settings.');
+  }
   const port = positiveInteger(env.SERVER_PORT, 15201, 10000, 59999);
   const publicPort = positiveInteger(env.PDFIT_STANDALONE_PORT, 15203, 10000, 59999);
   const state = path.resolve(env.PDFIT_ACCOUNT_DATA ?? '/app/data/pdfit-accounts');
@@ -28,9 +41,17 @@ export function accountRuntimeConfig(env = process.env) {
     booksRootName: env.BOOKS_ROOT_NAME ?? 'PDF library',
     legacyDatabase: env.PGDATABASE ?? 'books',
     legacyDirectory: path.resolve(env.PDFIT_LEGACY_DATA_ROOT ?? '/app/data'),
+    pgHost, remoteDatabase,
     pgPort: positiveInteger(env.PGPORT, 5432, 1, 65535),
     maximumUpload: positiveInteger(env.MAX_UPLOAD_MB, 2048, 1, 10240) * 1024 * 1024,
   };
+}
+
+/** A guest process must not plan, drain or recover the work of the installation it reads from. */
+export function requireGuestWithoutBackgroundTasks(config: { remoteDatabase: boolean }, backgroundTasks: boolean): void {
+  if (config.remoteDatabase && backgroundTasks) {
+    throw new Error('A remote PGHOST requires PDFIT_BACKGROUND_TASKS=off.');
+  }
 }
 
 export interface AccountRuntimeSecrets {

@@ -51,7 +51,7 @@ import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import type { BookmarkOcrQueue } from '../api/bookmarks/index.js';
 import { BOOK_BOT_PATH } from '../../common/protocol/book-bot/index.js';
 import { createRoboRouter } from '../book-bot/robo/router.js';
-import type { RoboOptions } from '../book-bot/robo/idea.js';
+import { createRoboReflection, type RoboServerOptions } from '../book-bot/robo/reflection.js';
 import { SEMANTIC_SEARCH_PATH } from '../../common/protocol/embedding-search/index.js';
 import type { EmbeddingService } from '../embedding/service.js';
 import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
@@ -70,7 +70,7 @@ import { createStudyEducationRouter } from '../study-comic/educationRouter.js';
 import { createComicSource } from '../study-comic/source.js';
 
 /** The reading companion. It gets OCR and page-edit coordination from the router assembly. */
-export type PdfitRoboOptions = Omit<RoboOptions, 'ocr' | 'pageEdits'>;
+export type PdfitRoboOptions = Omit<RoboServerOptions, 'ocr' | 'pageEdits'>;
 
 export interface PdfitServerRouterMount {
   path: string;
@@ -87,6 +87,8 @@ export interface PdfitCommonRouterAssembly {
   /** Present when `backgroundTasks` was configured. */
   tasks?: TaskSchedulerPort;
   registrationScans?: OcrService['registrations'];
+  /** Present when `robo` was configured. Call `stop` when the workspace closes. */
+  roboReflection?: { active(): boolean; stop(): void };
 }
 
 /**
@@ -351,9 +353,12 @@ export function createPdfitCommonRouterAssembly(options: {
   };
   const translation = ocr && translationStore && translationOptions
     ? createPageTranslationService(translationStore, ocr, translationOptions) : undefined;
+  const robo = options.robo && { ...options.robo, ocr, pageEdits };
+  const roboReflection = robo && createRoboReflection(robo);
   return {
     filesystem,
     watcher,
+    roboReflection,
     fileOperations,
     readyForFileChange: pageEdits?.ready,
     tasks,
@@ -409,7 +414,7 @@ export function createPdfitCommonRouterAssembly(options: {
       ...(ocr && options.pageSpeech ? [{ path: PAGE_SPEECH_PATH, router: createPageSpeechRouter(ocr, { ...options.pageSpeech, audioCache: speechAudio }, pageEdits) }] : []),
       ...(translation && translationStore && translationOptions && ocr ? [{ path: PAGE_TRANSLATION_PATH,
         router: createPageTranslationRouter(translationStore, ocr, translationOptions, pageEdits, translation) }] : []),
-      ...(options.robo ? [{ path: BOOK_BOT_PATH, router: createRoboRouter({ ...options.robo, ocr, pageEdits }) }] : []),
+      ...(robo ? [{ path: BOOK_BOT_PATH, router: createRoboRouter(robo, roboReflection) }] : []),
       ...(tasks ? [{ path: '/api/tasks', router: createTasksRouter(tasks, async () => ({
         thumbnail: { lastPlan: thumbnailService?.lastPlan() ?? null },
         ...(ocr?.registrations && { registrationScan: ocr.registrations.current() ?? null }),

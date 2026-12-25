@@ -16,19 +16,23 @@ import { createPrivateSourceSync } from './runtime/sourceSync.js';
 import { createComicAiRelayRouter } from './runtime/comicAiRelay.js';
 import { createBookShareStore } from './book-sharing/store.js';
 import { createShareSourceResolver } from './book-sharing/sources.js';
-import { ACCOUNT_DATABASE, AUTH_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './runtime/config.js';
+import { ACCOUNT_DATABASE, AUTH_ROLE, accountRuntimeConfig, readRuntimeSecrets, requireGuestWithoutBackgroundTasks } from './runtime/config.js';
 
 const config = accountRuntimeConfig();
+const schedulerOptions = readPdfitTaskSchedulerEnvironment(process.env);
+const scheduler = createPdfitTaskScheduler(schedulerOptions);
+// PDFIT_BACKGROUND_TASKS=off: serve what a reader asks for and start no plan, backlog drain or recovery.
+// See docs/15-development-server.md.
+const backgroundTasks = scheduler.status().periodic;
+requireGuestWithoutBackgroundTasks(config, backgroundTasks);
 const secrets = await readRuntimeSecrets(config.runtimeFile);
-const connection = { host: '127.0.0.1', port: config.pgPort };
+const connection = { host: config.pgHost, port: config.pgPort };
 const control = new Pool({ ...connection, database: ACCOUNT_DATABASE, user: AUTH_ROLE, password: secrets.authPassword, max: 8 });
 control.on('error', (error) => console.error('[pdfit] database pool', error.message));
 const registry = createAccountScopeRegistry({
   control, connection, secret: secrets.secret, accountsRoot: config.accountsRoot,
   bookVolumeRoot: config.booksRoot, generatedRoot: config.generatedRoot, maxActiveAccounts: 12,
 });
-const schedulerOptions = readPdfitTaskSchedulerEnvironment(process.env);
-const scheduler = createPdfitTaskScheduler(schedulerOptions);
 type Workspace = Awaited<ReturnType<typeof createAccountWorkspace>>;
 interface MountedWorkspace {
   workspace: Workspace;
@@ -69,6 +73,7 @@ async function removeWorkspace(accountId: string) {
   const mounted = await entry.catch(() => null);
   if (!mounted) return;
   hardClose(accountId, undefined, true);
+  mounted.workspace.assembly.roboReflection?.stop();
   try {
     await mounted.workspace.scheduler.stop();
     await mounted.workspace.assembly.closePdfCache();
@@ -84,21 +89,25 @@ const options = {
   pool: control, baseURL: config.baseURL, trustedOrigins: config.trustedOrigins, secret: secrets.secret,
   isAccountReady: registry.isReady,
   provisionAccount: async (id: string) => {
+    // Account databases are created and dropped by the maintenance process beside PostgreSQL.
+    if (config.remoteDatabase) throw new Error('Account maintenance is unavailable on a remote database.');
     const pendingOwner = await control.query('SELECT 1 FROM pdfit_auth_bootstrap WHERE account_id=$1', [id]);
     if (pendingOwner.rowCount) throw new Error('The installation owner data is still being prepared.');
     await accountMaintenance(config, secrets.secret, 'provision', id);
   },
-  async beginAccountDeletion(id: string) {
-    await accountMaintenance(config, secrets.secret, 'begin-deletion', id);
-    bookSharing.store.invalidate();
-  },
-  deleteAccount: async (id: string) => {
-    await removeWorkspace(id);
-    await accountMaintenance(config, secrets.secret, 'delete', id);
-  },
+  ...(!config.remoteDatabase && {
+    async beginAccountDeletion(id: string) {
+      await accountMaintenance(config, secrets.secret, 'begin-deletion', id);
+      bookSharing.store.invalidate();
+    },
+    deleteAccount: async (id: string) => {
+      await removeWorkspace(id);
+      await accountMaintenance(config, secrets.secret, 'delete', id);
+    },
+  }),
   onSessionsRevoked: ({ accountId, onlySessionId }: { accountId: string; onlySessionId?: string }) => hardClose(accountId, onlySessionId),
-  isRegistrationOpen: async () => !config.requireOwnerBootstrap ||
-    (await control.query("SELECT 1 FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state IN ('ready','deleting','deleted')")).rowCount === 1,
+  isRegistrationOpen: async () => !config.remoteDatabase && (!config.requireOwnerBootstrap ||
+    (await control.query("SELECT 1 FROM pdfit_auth_bootstrap b JOIN pdfit_account_databases d ON d.account_id = b.account_id::text WHERE d.state IN ('ready','deleting','deleted')")).rowCount === 1),
 };
 const auth = await createFreeAuth(options);
 const sharingRoot = path.join(config.state, 'shared-pdfs');
@@ -127,9 +136,11 @@ function workspaceFor(accountId: string): Promise<MountedWorkspace> {
       try {
         const owner = await control.query('SELECT 1 FROM pdfit_auth_bootstrap WHERE account_id=$1', [accountId]);
         const workspace = await createAccountWorkspace(lease.scope, config.booksRootName,
-          config.maximumUpload, index, owner.rowCount === 1, bookSharing, grants.find(grant => grant.accountId === accountId));
+          config.maximumUpload, index, owner.rowCount === 1,
+          // Shared PDFs are files beside the database. A guest has none of them and must not publish grants for files it alone holds.
+          config.remoteDatabase ? undefined : bookSharing, grants.find(grant => grant.accountId === accountId));
         const refresh = createPrivateSourceSync(workspace);
-        index.register({
+        if (backgroundTasks) index.register({
           type: 'private-metadata-sync',
           script: new URL('./shared-folders/refresh.worker.js', import.meta.url), timeoutMs: 5000,
           async plan() {
@@ -170,10 +181,12 @@ async function restoreOwnerBatch(wake = false) {
     } finally { mounted.readers--; }
   }
 }
-listenForOwnerBatch(control, () => {
-  void restoreOwnerBatch(true).catch(() => console.warn('[study-batch] Command deferred to next plan.'));
-});
-void restoreOwnerBatch().catch(() => console.warn('[study-batch] Owner workspace will be restored on the next access.'));
+if (backgroundTasks) {
+  listenForOwnerBatch(control, () => {
+    void restoreOwnerBatch(true).catch(() => console.warn('[study-batch] Command deferred to next plan.'));
+  });
+  void restoreOwnerBatch().catch(() => console.warn('[study-batch] Owner workspace will be restored on the next access.'));
+} else console.log('[pdfit] background tasks are off: on-demand work only');
 
 const browsers = new Map([config.baseURL, ...config.trustedOrigins].map((value) => {
   const url = new URL(value);

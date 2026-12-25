@@ -116,10 +116,16 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
       const values = [folder, filename, id, body, serializeImages(images), referencePages ?? null,
         quiz ? JSON.stringify(quiz) : null, roboId ? 'robo' : null];
       // Robot history belongs to local books. The mark stays when the comment is later deleted.
+      // The 'commented' reaction is written with the mark; its key makes a repeated request count once.
       const result = roboId && source === 'local' ? await db.query<CommentRow>(`
         WITH saved AS (${insert}), marked AS (
           UPDATE book_robo_messages SET commented_at = COALESCE(commented_at, clock_timestamp())
           WHERE (folder, filename, id) = ($1, $2, $9::bigint) AND EXISTS (SELECT 1 FROM saved)
+        ), logged AS (
+          INSERT INTO book_robo_events (event_key, folder, filename, message_id, type, detail)
+          SELECT 'comment:' || saved.id::text, m.folder, m.filename, m.id, 'commented', jsonb_build_object('comment', saved.id::text)
+          FROM saved JOIN book_robo_messages m ON (m.folder, m.filename, m.id) = ($1, $2, $9::bigint)
+          ON CONFLICT (event_key) DO NOTHING
         )
         SELECT * FROM saved
       `, [...values, roboId]) : await db.query<CommentRow>(insert, values);

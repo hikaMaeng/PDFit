@@ -170,7 +170,11 @@ export async function createAccountWorkspace(
           connectionVersion: version(endpoint.server.connectionVersion), model: endpoint.model.name };
       },
     },
-    robo: { store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest },
+    robo: {
+      store: metadataStore.bookBot, resolveModel: resolveChat, request: modelRequest,
+      // Bot keeps the reader's questions. `bot2` is assigned below, before any request arrives.
+      readerActivity: (book, limit) => bot2.readerActivity(book, limit),
+    },
   });
   const unsupportedUsage = new Set<string>();
   const bot2 = createBot2Router({
@@ -255,6 +259,8 @@ export async function createAccountWorkspace(
   assembly.registrationScans?.wake();
   const hasActiveBatch = () => {
     if (bot2.hasActiveRuns()) return true;
+    // An idle workspace is not closed in the middle of a reflection.
+    if (assembly.roboReflection?.active()) return true;
     if (assembly.registrationScans?.active()) return true;
     return installationOwner && (queuedWork || scheduler.status().types.some(type =>
       type.type.startsWith('study-batch-') && (type.running > 0 || type.pending > 0)));

@@ -13,6 +13,9 @@ import { rankIdeas, companionPrompt, oneIdea, readingFocus, reviewResult } from 
 import { parseRoboHistory, parseRoboInput } from '../dist/common/protocol/book-bot/robo.js';
 
 const message = (n) => ({ id: String(n), text: 'Idea ' + n, page: n });
+// Server fakes: generation reads bubbles with their meta and an empty reader card.
+const roboTurn = (n) => ({ ...message(n), meta: {}, dismissed: false });
+const noCard = { guides: async () => [], quizTrials: async () => [] };
 test('the three stalks bend independently, remain attached and trail a head turn', () => {
   const rig = new Antennae();
   const still = new Antennae();
@@ -53,6 +56,7 @@ async function reader(t, initial = [], more = false) {
   t.mock.method(performance, 'now', () => Date.now());
   const posts = [];
   const model = new RoboModel('/robo?folder=test', async (url, init) => {
+    if (url.startsWith('/robo/events')) return new Response(null, { status: 204 });
     if (!init.body) return Response.json(url.includes('&before=') ? { messages: [message(1)], more: false } : { messages: initial, more });
     return new Promise(resolve => posts.push({ ...JSON.parse(init.body), signal: init.signal, finish: n => resolve(n ? Response.json(message(n)) : new Response(null, {status: 503})) }));
   });
@@ -62,7 +66,7 @@ async function reader(t, initial = [], more = false) {
   return { model, posts, tick: async ms => { t.mock.timers.tick(ms); await flush(); } };
 }
 
-test('page turns leave the active request intact, restart immediately at the newest page and queue FIFO', async t => {
+test('page turns leave the active request intact, restart at the newest page and wait while one bubble is unseen', async t => {
   const { model, posts, tick } = await reader(t);
   model.follow(3, 'ko');
   model.follow(7, 'ja');
@@ -73,8 +77,7 @@ test('page turns leave the active request intact, restart immediately at the new
   assert.equal(posts[1].language, 'ja');
   posts[1].finish(7);
   await flush();
-  posts[2].finish(8);
-  await flush();
+  assert.equal(posts.length, 2);
   await tick(59_999);
   assert.equal(model.current.page, 2);
   assert.equal(model.next, false);
@@ -82,6 +85,9 @@ test('page turns leave the active request intact, restart immediately at the new
   await model.move(-1);
   await tick(1);
   assert.equal(model.current.page, 7);
+  assert.equal(posts.length, 3);
+  posts[2].finish(8);
+  await flush();
   await tick(60_000);
   assert.equal(model.current.page, 8);
 });
@@ -103,26 +109,26 @@ test('only successful navigation resets exposure and queued messages stay privat
 
 test('minimizing aborts the draft, pauses the queue and resumes on the latest page', async t => {
   const { model, posts, tick } = await reader(t, [message(1)]);
-  posts[0].finish(2);
-  await flush();
   await tick(10_000);
   model.setMinimized(true);
   assert.equal(model.minimized, true);
-  assert.equal(posts[1].signal.aborted, true);
-  posts[1].finish(3); // A late response from a transport that ignored cancellation.
+  assert.equal(posts[0].signal.aborted, true);
+  posts[0].finish(3); // A late response from a transport that ignored cancellation.
   model.follow(8, 'ja');
   model.setVisible(false);
   model.setVisible(true);
   await tick(600_000);
-  assert.equal(posts.length, 2);
+  assert.equal(posts.length, 1);
   assert.equal(model.current.id, '1');
   model.setMinimized(false);
-  assert.equal(posts[2].page, 8);
-  assert.equal(posts[2].language, 'ja');
+  assert.equal(posts[1].page, 8);
+  assert.equal(posts[1].language, 'ja');
+  posts[1].finish(2);
   await tick(49_999);
   assert.equal(model.current.id, '1');
   await tick(1);
   assert.equal(model.current.id, '2');
+  assert.equal(posts.length, 3);
   await tick(60_000);
   assert.equal(model.current.id, '2');
 });
@@ -205,15 +211,16 @@ test('offline replay, paginated history and successive quiet five-minute retries
 
 test('sparse page uses another passage, history and notes, then saves one sentence with the original page', async () => {
   const book = { folder: 'a', filename: 'test.pdf' };
-  let saved, evidence, reviewed;
+  let saved, evidence, reviewed, meta;
   const result = await generateRoboIdea({
     resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
     ocr: { pdfPageCount: async () => 10, readReferencePage: async (_f,_n,i) => i === 1 ? '목차\n' + 'Chapter '.repeat(30) : '본문'.repeat(90) },
     store: {
       source: async () => ({ title: 'Test', outline: [{ title: 'Trees', page: 1 }] }),
       clips: async () => [{ page: 3, comment: 'leaf' }], comments: async () => [{ body: 'question' }],
-      robo: { latest: async () => [message(1)], excerpts: async () => [],
-        save: async (which, page, text) => { saved = which; return { id: '2', page, text }; } },
+      feedback: noCard,
+      robo: { recent: async () => [roboTurn(1)], excerpts: async () => [],
+        save: async (which, page, draft) => { saved = which; meta = draft.meta; return { id: '2', page, text: draft.text }; } },
     },
     request: async (_endpoint, options) => {
       const payload = JSON.parse(options.body);
@@ -235,6 +242,7 @@ test('sparse page uses another passage, history and notes, then saves one senten
   assert.equal(evidence.previous[0], 'Idea 1');
   assert.equal(saved, book);
   assert.deepEqual(reviewed, ['잎이 없다면 나뭇가지가 더 잘 보이겠네.']);
+  assert.deepEqual(meta, { voice: 'notice', clue: '본문' });
   assert.deepEqual(result, { id: '2', text: '잎이 없다면 나뭇가지가 더 잘 보이겠네.', page: 2 });
 });
 
@@ -253,10 +261,11 @@ test('a grounded fresh observation wins over a missing clue, a near-repeat or an
   const play = { clue: '잎을', line: '잎이 떨어진 뒤엔 어떤 모습일까, 궁금하지?' };
   const attempt = { clue: '다람쥐', line: '다람쥐도 여기서 잠을 자겠네.' };
   assert.match(companionPrompt('ko', evidence.previous), /No questions/);
-  assert.deepEqual(rankIdeas(JSON.stringify({ notice, play, try: attempt }), 'ko', evidence, 1), [notice.line]);
+  assert.deepEqual(rankIdeas(JSON.stringify({ notice, play, try: attempt }), 'ko', evidence, 1),
+    [{ line: notice.line, voice: 'notice', clue: notice.clue, used: [] }]);
   assert.throws(() => rankIdeas(JSON.stringify({ play, try: attempt }), 'ko', evidence, 2));
   const quiz = { clue: '겨울', line: '겨울에 나뭇가지가 어떤 색일까?' };
-  assert.equal(rankIdeas(JSON.stringify({ notice, try: quiz }), 'ko', evidence, 2)[0], notice.line);
+  assert.equal(rankIdeas(JSON.stringify({ notice, try: quiz }), 'ko', evidence, 2)[0].line, notice.line);
 });
 
 test('Korean drafts drop stray fragments and unsupported clause numbers while keeping source terms', () => {
@@ -266,14 +275,14 @@ test('Korean drafts drop stray fragments and unsupported clause numbers while ke
   assert.throws(() => rank('어느 쪽인지orc를 따라가면 보이네.'));
   assert.throws(() => rank('약관 4조가 없어지면 그때는 어떨까?'));
   const valid = '제3조에서 말한pdf를 API로 볼 수 있을까?';
-  assert.deepEqual(rank(valid + '.'), [valid]);
+  assert.deepEqual(rank(valid + '.').map(item => item.line), [valid]);
 });
 
 test('the reviewer can veto the top line and cannot inject a new answer', () => {
   const lines = ['서명자가 확인 주체가 돼.', '캡처만 보면 어느 계정 화면인지 헷갈리겠네.'];
-  assert.equal(reviewResult('{"pick":2,"gain":"decision"}', lines).line, lines[1]);
+  assert.equal(reviewResult('{"pick":2,"gain":"decision"}', lines).pick, lines[1]);
   for (const value of ['0', '{"pick":0}', '{"pick":1}', '{"pick":2,"gain":"summary"}', '{"pick":3,"gain":"example"}', '1. 새 답변', '', '12']) {
-    assert.equal(reviewResult(value, lines).line, null);
+    assert.equal(reviewResult(value, lines).pick, null);
   }
   assert.match(reviewResult('{"pick":0,"reason":"style"}', lines).retry, /aloud/);
 });
@@ -348,7 +357,8 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
     ocr: { pdfPageCount: async () => 1, readReferencePage: async () => '가지의 겨울눈' },
     store: {
       source: async () => ({ title: '숲' }), clips: async () => [], comments: async () => [],
-      robo: { latest: async () => [], excerpts: async () => [], save: async (_, page, text) => saved.push(text) },
+      feedback: noCard,
+      robo: { recent: async () => [], excerpts: async () => [], save: async (_, page, draft) => saved.push(draft.text) },
     },
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
@@ -436,7 +446,8 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
     ocr: { pdfPageCount: async () => 1, readReferencePage: async () => source },
     store: {
       source: async () => ({ title: '매출' }), clips: async () => [], comments: async () => [],
-      robo: { latest: async () => [message(1)], excerpts: async () => [], save: async (_, page, text, quiz) => saved.push({ page, text, quiz }) },
+      feedback: noCard,
+      robo: { recent: async () => [roboTurn(1)], excerpts: async () => [], save: async (_, page, draft) => saved.push({ page, ...draft }) },
     },
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
@@ -451,7 +462,7 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
     },
   }, { folder: 'a', filename: 'sales.pdf' }, { page: 1, language: 'ko' });
   await run();
-  assert.deepEqual(saved, [{ page: 1, text: prompt.question, quiz: { ...sampleQuiz, feedback } }]);
+  assert.deepEqual(saved, [{ page: 1, text: prompt.question, quiz: { ...sampleQuiz, feedback }, meta: { level: 1, form: 'case', clue: '같은 달' } }]);
   const history = parseRoboHistory({ messages: [{ id: '9', ...saved[0] }], more: false });
   assert.deepEqual(history.messages[0].quiz.feedback, feedback);
   pick = 1;
@@ -484,7 +495,8 @@ test('a rejected reference-page draft switches excerpts and a new request sample
     ocr: { pdfPageCount: async () => 10, readReferencePage: async () => 'References' },
     store: {
       source: async () => ({ title: 'book' }), clips: async () => [], comments: async () => [],
-      robo: { latest: async () => [], excerpts: async () => samples, save: async () => assert.fail('unreviewed') },
+      feedback: noCard,
+      robo: { recent: async () => [], excerpts: async () => samples, save: async () => assert.fail('unreviewed') },
     },
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
@@ -523,7 +535,8 @@ test('only the last disconnect cancels shared AI work, including queued requests
     ocr: { pdfPageCount: async () => 2, readReferencePage: async () => '가지의 겨울눈' },
     store: {
       source: async () => ({ title: '숲' }), clips: async () => [], comments: async () => [],
-      robo: { latest: async () => [], excerpts: async () => [], save: async () => assert.fail('cancelled') },
+      feedback: noCard,
+      robo: { latest: async () => [], recent: async () => [], excerpts: async () => [], save: async () => assert.fail('cancelled') },
     },
     request: async (_url, { signal }) => new Promise((_, reject) => {
       calls.push(signal);

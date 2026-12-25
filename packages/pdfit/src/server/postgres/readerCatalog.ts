@@ -6,6 +6,7 @@ import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { CachedPageOcrRecord } from '../ocr/ocrService.js';
 import type { OcrDocument } from '../ocr/ocrScan.js';
 import { speechLineIds } from '../page-speech/audioCache.js';
+import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import { removePageOcrSearchText, savePageOcrSearchText } from './contentSearch.js';
 import type { CoverOverrideRecord } from '../covers/coverOverrideStore.js';
@@ -65,7 +66,9 @@ export class ReaderCatalog {
     const size = Number(row.size);
     const modified = Date.parse(row.modified_at);
     const stamp = thumbnailSourceStamp(modified, size);
-    const revision = String(row.revision ?? catalogRevision(size, modified));
+    // A stored edit revision holds the file identity as the installation's own process sees it. A process that
+    // shares the library from another machine or account reads other numbers and has size and time only.
+    const revision = String((pdfitBackgroundTasksEnabled() ? row.revision : null) ?? catalogRevision(size, modified));
     const tag = catalogRevision(size, modified) + '-' + (row.registered_at ? Date.parse(row.registered_at) : 0) + '-' + revision;
     return { sizeBytes: size, revision, stamp, tag };
   }
