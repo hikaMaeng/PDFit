@@ -29,3 +29,11 @@
 ## 확인된 별도 문제
 
 계정 이전 때 소유자의 AI 서버 설정 두 건(그중 하나는 `Authorization` 헤더 포함)이 다른 두 계정 DB에 복사돼 있다. 이번 변경에서는 운영 데이터를 고치지 않았다.
+
+## 2026-12-25 기본 LLM 변경과 봇 호출
+
+사용자 지시에 따라 Chrome에서 `hika00` 계정의 기본 LLM을 `OpenRouter · nvidia/nemotron-3.5-super-vl:free`로 바꿔 저장했다. 변경 전 값은 `apibond · qwen4-35b`다.
+
+- 봇에 "지금 연결된 모델로 한 문장 자기소개를 해 줘."를 보냈고 **실패**했다. 화면에는 `The requested work could not finish. Review the recorded steps.`와 `실패`가 표시됐다.
+- 이때 `OpenRouter` 서버에는 추가 헤더가 없었다. 인증 키가 없는 것이 원인으로 보이지만 확인하지는 못했다. 봇 서버의 실패 처리(`packages/pdfit-bot2/src/server/index.ts`)는 공급자 오류를 남기지 않는다.
+- 기본 LLM은 OpenRouter로 둔 상태다. 키를 넣기 전에는 이 계정의 LLM 기능이 실패할 수 있다.
