@@ -92,9 +92,28 @@ npm run dev -- --stop       # 떠 있는 개발 서버를 끝낸다
 
 - 추가만 한다. `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`처럼 여러 번 실행해도 결과가 같은 DDL만 쓴다. 열을 지우거나 이름이나 형을 바꾸지 않는다.
 - 지금 배포된 운영 코드가 바뀐 스키마에서 그대로 동작해야 한다. 새 열에는 기본값을 두거나 NULL을 허용한다.
-- 개발 시험 전에 시험 계정의 데이터베이스에만 Helios에서 적용한다. 다른 계정은 배포 때 유지보수 단계가 적용한다.
-- 계정을 마운트할 때 스스로 테이블을 만드는 저장소(봇, 설정 등)는 개발 서버가 시험 계정에 그 DDL을 실행한다. 같은 규칙을 따른다.
+- 개발 시험 전에 소유자 계정의 데이터베이스에만 아래 명령으로 적용한다. 다른 계정은 배포 때 유지보수 단계가 적용한다.
+- 계정을 마운트할 때 스스로 테이블을 만드는 저장소(봇, 설정 등)는 개발 서버가 로그인한 계정에 그 DDL을 실행한다. 같은 규칙을 따른다.
+
+### `npm run dev:schema`
+
+빌드한 모듈이 내보내는 스키마 상수나 `.sql` 파일을 받는다. `--apply`가 없으면 검사만 하고 SQL을 출력한다.
+
+```sh
+npm run dev:schema -- packages/pdfit/dist/server/postgres/bookBot.js bookBotSchema
+npm run dev:schema -- packages/pdfit/dist/server/postgres/bookBot.js bookBotSchema --apply
+```
+
+- 받는 문장은 `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`뿐이다. 유니크 색인, 기본값 없는 `NOT NULL` 열, `DO` 블록은 거절한다.
+- `packages/pdfit/src/server/postgres/index.ts`의 본 스키마에는 예전 이전 구문이 섞여 있어 통째로 넘길 수 없다. 새로 추가한 문장만 `.sql` 파일에 적어 넘긴다.
+- 적용은 SSH로 Helios에서 한다. SQL을 담은 스크립트를 복사해 실행하고 지운다. 한 트랜잭션이고 잠금을 5초 넘게 기다리지 않는다. 새 테이블에는 계정 실행 역할의 권한을 준다.
+- `.dev/dev.env`에 `PDFIT_DEV_SCHEMA_SSH`(SSH 호스트)와 `PDFIT_DEV_SCHEMA_ROOT`(설치 폴더)가 있어야 한다.
 
 ## 배포
+
+배포 스크립트는 다음을 통과해야 전송한다.
+
+- **인수 보고.** `packages/pdfit/src`, `packages/pdfit-bot2/src`, `apps/pdfit/src`를 마지막으로 바꾼 커밋이나 그 뒤 커밋에 `apps/pdfit/tests/reports/`의 보고가 있어야 한다. 비교 대상은 Helios에 설치된 리비전이다(`scripts/verify-release-ready.mjs`). 보고 내용은 검사하지 않는다. `-CheckOnly`도 이 검사를 한다.
+- **시험.** `npm run test:release`가 PostgreSQL 통합 시험과 두 패키지의 단위 시험을 돌린다. 이 PC의 Docker가 떠 있어야 한다.
 
 개발 서버에서 통과한 결과는 운영 검증이 아니다. 배포 지시를 받으면 `main`에 커밋하고 `pdfit-helios-deploy` 스킬로 배포한 뒤 공개 주소에서 다시 확인한다.

@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "build": "npm run verify:llm-requests && node scripts/sync-pdfgpu.mjs && node scripts/verify-release-contract.mjs && turbo run build && npm run test:llm-requests && npm run test:integrity && npm run test:bot2",
+    "dev:schema": "node scripts/dev-schema.mjs",
     "dev": "node scripts/dev-server.mjs",
     "sync:pdfgpu": "node scripts/sync-pdfgpu.mjs",
     "build:pdfit": "npm run verify:llm-requests && turbo run build --filter=@pdfit/pdfit --filter=@pdfit/bot2 --filter=pdfit && npm run test:llm-requests && npm run test:integrity && npm run test:bot2",
@@ -30,7 +31,8 @@
     "test:bot2": "node --test packages/pdfit-bot2/tests/protocol.test.mjs packages/pdfit-bot2/tests/server.test.mjs packages/pdfit-bot2/tests/actions.test.mjs apps/pdfit/tests/bot2-media.test.mjs",
     "test:bot2:db": "node packages/pdfit/scripts/test-integration.mjs --bot2",
     "test:pdfgpu": "node scripts/sync-pdfgpu.mjs && node scripts/verify-release-contract.mjs && npm run build --workspace=@pdfit/pdfit && node --test packages/pdfit/tests/pdfgpu-integration.test.mjs packages/pdfit/tests/spread-pairing.test.mjs",
-    "test:integrity": "node --test packages/pdfit/tests/work-lifetime.test.mjs packages/pdfit/tests/viewer-work.test.mjs packages/pdfit/tests/viewer-popup-stack.test.mjs apps/pdfit/tests/owner-batch-listener.test.mjs apps/pdfit/tests/account-isolation/native-relocation.test.mjs apps/pdfit/tests/dev-server.test.mjs",
+    "test:integrity": "node --test packages/pdfit/tests/work-lifetime.test.mjs packages/pdfit/tests/viewer-work.test.mjs packages/pdfit/tests/viewer-popup-stack.test.mjs apps/pdfit/tests/owner-batch-listener.test.mjs apps/pdfit/tests/account-isolation/native-relocation.test.mjs apps/pdfit/tests/dev-server.test.mjs apps/pdfit/tests/release-tools.test.mjs",
+    "test:release": "npm run test:integration && node scripts/test-units.mjs",
     "test:tasks": "npm run build --workspace=@pdfit/pdfit && node --test packages/pdfit/tests/background-tasks.test.mjs packages/pdfit/tests/work-lifetime.test.mjs",
     "test:ai-tags": "npm run build --workspace=@pdfit/pdfit && node --test packages/pdfit/tests/ai-tagging.test.mjs packages/pdfit/tests/tag-ai-server.test.mjs packages/pdfit/tests/auto-tags-multi.test.mjs",
     "test:covers": "npm run build --workspace=@pdfit/pdfit && node --test packages/pdfit/tests/real-covers.test.mjs",
