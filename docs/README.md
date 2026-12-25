@@ -18,3 +18,4 @@
 | Neuron Robo 피드백 반영 계획(14번으로 대체) | [docs/13-robo-feedback-plan.md](13-robo-feedback-plan.md) |
 | Neuron Robo 피드백과 성찰 | [docs/14-reader-signal-plan.md](14-reader-signal-plan.md) |
 | 개발 서버와 두 단계 작업 | [docs/15-development-server.md](15-development-server.md) |
+| 본체 봇(사서) 설계 | [docs/16-library-agent-design.md](16-library-agent-design.md) |
