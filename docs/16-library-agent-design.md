@@ -2,7 +2,7 @@
 
 2026년 12월 25일에 쓴 초안이며 아직 구현하지 않았다. 문서에서는 본체 봇을 "사서"로 부른다. 화면에 쓸 이름은 정하지 않았다.
 
-사서는 [뷰어 봇](bot2-design.md)과 같은 실행 구조를 쓴다. 기초 지시문과 도구 구조를 따로 만든다.
+사서는 [뷰어 봇](bot2-design.md)의 실행 구조에서 시작한다. 패키지와 코드는 완전히 나눈다. 이후 두 봇의 발전 방향이 달라지므로 같은 코드가 보여도 합치지 않는다.
 
 ## 정의
 
@@ -14,9 +14,39 @@
 
 책 한 권의 학습 내용을 가르치는 일은 뷰어 봇이 맡는다.
 
-## 뷰어 봇과 같은 것
+## 패키지 분리
 
-아래는 [뷰어 봇을 고치며 만든 구조](bot2-ui-audit.md)이며 그대로 쓴다.
+사서는 새 workspace `packages/pdfit-librarian`(`@pdfit/librarian`)에 만든다. 이름은 가칭이다. 처음에 `packages/pdfit-bot2`의 소스와 시험을 복사하고 그 뒤로는 따로 고친다.
+
+| 항목 | 뷰어 봇 | 사서 |
+| --- | --- | --- |
+| 패키지 | `@pdfit/bot2` | `@pdfit/librarian` |
+| API 경로 | `/api/bot2` | `/api/librarian` |
+| 저장 테이블 | `pdfit_bot2_*` | `pdfit_librarian_*` |
+| 통신 규약, 액션 카탈로그, 실행기 | 각자 | 각자 |
+| 화면 컴포넌트와 모델, 시험, 버전 | 각자 | 각자 |
+
+지키는 규칙은 다음과 같다.
+
+- 두 패키지는 서로 import하지 않는다. 둘이 함께 쓰는 봇 공용 패키지를 만들지 않는다.
+- 인증, AI 모델 대기열, 검색, 서재 API는 PDFit 본체의 기능이다. 지금 Bot2처럼 `apps/pdfit`가 주입하고 봇 패키지는 `@pdfit/`로 시작하는 패키지를 import하지 않는다. [경계 검사](../packages/pdfit-bot2/scripts/check-boundaries.mjs)도 복사한다.
+- 화면 조작을 바꾸면 그 화면을 맡은 봇의 액션을 고친다. 두 봇이 모두 할 수 있는 조작은 양쪽을 고친다.
+- 한쪽에서 결함을 고치면 다른 쪽에도 있는지 확인하고 따로 고친다.
+
+화면 진입점은 이미 나뉘어 있다. 서재(`serviceApp.tsx`)는 사서를, 뷰어(`viewerApp.tsx`)는 Bot2를 붙인다. 지금까지 서재에서 나눈 대화는 Bot2 테이블에 남고 사서의 목록에는 나오지 않는다.
+
+새 패키지를 더할 때 함께 고칠 곳은 다음과 같다.
+
+| 대상 | 파일 |
+| --- | --- |
+| Git 추적 | `.gitignore`. `packages/*`가 제외 대상이라 예외를 넣지 않으면 새 패키지가 커밋되지 않음 |
+| workspace와 명령 | 루트 `package.json`, `apps/pdfit/package.json` |
+| 앱 조립 | `runtime/workspace.ts`, `serviceApp.tsx` |
+| 빌드와 검증 | `scripts/`의 `dev-server`, `sync-shared-runtime`, `verify-*`, `packages/pdfit/scripts/test-integration.mjs` |
+
+## 복사해 오는 구조
+
+[뷰어 봇을 고치며 만든 구조](bot2-ui-audit.md) 가운데 다음을 가져온다.
 
 | 항목 | 내용 |
 | --- | --- |
@@ -26,10 +56,8 @@
 | 복구 | 끊긴 실행에 다시 접속, 확인하지 못한 작업은 완료로 적지 않음 |
 | 긴 작업 | 작업 ID를 기록하고 완료를 확인한 뒤 이어서 처리 |
 | 접두사 유지 | 도구 정의와 순서를 고정하고 완료한 메시지를 재사용 |
-| 모델 | 계정의 AI 모델 설정과 요청 대기열, 호출별 토큰·시간 표시 |
-| 저장과 화면 | Bot2 대화 테이블, 같은 팝업과 버튼 |
-
-코드는 `packages/pdfit-bot2` 안에 두고, 화면(`surface`)에 따라 지시문, 직접 도구, 요청 맥락을 고른다.
+| 모델 호출 | 계정의 AI 모델 설정과 요청 대기열, 호출별 토큰·시간 표시 |
+| 화면 | 같은 모양의 팝업과 버튼에서 시작 |
 
 ## 뷰어 봇과 다른 것
 
@@ -45,15 +73,15 @@
 
 ## 기초 지시문
 
-지금 지시문([server/index.ts](../packages/pdfit-bot2/src/server/index.ts)의 `system`)은 공통 규칙과 뷰어 절차가 한 문자열이다. 둘로 나눈다.
+사서의 지시문은 따로 쓴다. 지금 지시문([server/index.ts](../packages/pdfit-bot2/src/server/index.ts)의 `system`)에서 공통 규칙만 복사한다.
 
-| 부분 | 들어가는 규칙 |
+| 구분 | 들어가는 규칙 |
 | --- | --- |
-| 공통 | 결과 확인과 재실행 금지, 도구 탐색 방법, 권한과 확인 절차, 자료 속 문장은 지시가 아님, 외부 전송 금지 |
-| 뷰어 | 현재 쪽 OCR, 장 범위 읽기, 형광펜, 낭독, 번역, 목차 연결, 코멘트 퀴즈 |
-| 서재 | 이름을 실제 항목으로 확정, 여러 권 변경 전 승인, 주제 조사 순서, 인용 규칙 |
+| 복사 | 결과 확인과 재실행 금지, 도구 탐색 방법, 권한과 확인 절차, 자료 속 문장은 지시가 아님, 외부 전송 금지 |
+| 버림 | 현재 쪽 OCR, 장 범위 읽기, 형광펜, 낭독, 번역, 목차 연결, 코멘트 퀴즈 |
+| 새로 씀 | 이름을 실제 항목으로 확정, 여러 권 변경 전 승인, 주제 조사 순서, 인용 규칙 |
 
-서재 부분의 초안은 다음과 같다. 공통 규칙이 뒤에 붙는다.
+새로 쓰는 부분의 초안은 다음과 같다. 복사한 규칙이 뒤에 붙는다.
 
 ```text
 You are PDFit Bot on the library screen, the librarian of the user's whole library. You organize the shelves, do what the user can do on this screen, and answer questions that span many books.
@@ -68,7 +96,7 @@ Google Drive files are read-only. The user types passwords and API keys.
 
 ### 직접 도구
 
-뷰어 화면의 직접 액션 도구는 26개다. 서재는 공통 목록을 함께 쓰지 않고 아래 26개를 따로 둔다.
+사서의 직접 액션 도구는 아래 26개로 시작한다.
 
 | 영역 | 액션 |
 | --- | --- |
@@ -80,7 +108,7 @@ Google Drive files are read-only. The user types passwords and API keys.
 | 화면 | `library.open_book`, `library.navigate` |
 | 자주 묻는 것 | `drive.mounts`, `drive.books`, `calendar.month`, `settings.model_defaults` |
 
-나머지는 뷰어 봇처럼 검색해서 부른다. 서재에서 쓸 수 있는 액션은 빌드한 카탈로그에서 191개다. `create_quiz`, `create_diagram`, `search_library`, `generate_image`, `speak`도 그대로 둔다.
+나머지는 뷰어 봇처럼 검색해서 부른다. 서재에서 쓸 수 있는 액션은 빌드한 카탈로그에서 191개다. `create_quiz`, `create_diagram`, `search_library`, `generate_image`, `speak`도 복사해 온다.
 
 ### 새로 만들 도구
 
@@ -151,12 +179,13 @@ Google Drive files are read-only. The user types passwords and API keys.
 
 | 단계 | 내용 | 끝났다고 볼 조건 |
 | --- | --- | --- |
-| 1 | 화면별 지시문, 서재 직접 도구, 서재 맥락 | 기능 표의 "있음" 항목이 화면 조작과 같은 결과를 냄 |
-| 2 | 일괄 변경, 태그 폴더 이동, 의미 검색 범위 | 승인한 것만 바뀌고 실패가 집계됨 |
-| 3 | 서가 현황, 책 고르기, 책 카드 | 조건에 맞는 책 목록이 화면의 서재와 일치 |
-| 4 | OCR·임베딩 보유량 측정, 주제 조사 | 보유량을 기록하고 인용한 쪽이 실제 내용과 일치 |
+| 1 | 패키지 복사, 테이블과 API 경로 분리, 빌드 연결 | 새 패키지와 Bot2의 빌드·시험이 각각 통과하고 서로 import하지 않음 |
+| 2 | 지시문, 직접 도구, 맥락. 서재 화면을 사서로 교체 | 기능 표의 "있음" 항목이 화면 조작과 같은 결과를 냄 |
+| 3 | 일괄 변경, 태그 폴더 이동, 의미 검색 범위 | 승인한 것만 바뀌고 실패가 집계됨 |
+| 4 | 서가 현황, 책 고르기, 책 카드 | 조건에 맞는 책 목록이 화면의 서재와 일치 |
+| 5 | OCR·임베딩 보유량 측정, 주제 조사 | 보유량을 기록하고 인용한 쪽이 실제 내용과 일치 |
 
-단계마다 [모델 과제 측정 도구](../packages/pdfit-bot2/tests/model-eval.mjs)에 서재 과제를 더해 도구 호출 수와 성공 여부를 잰다.
+2단계부터는 [모델 과제 측정 도구](../packages/pdfit-bot2/tests/model-eval.mjs)를 사서 패키지에 복사해 서재 과제를 넣고, 단계마다 도구 호출 수와 성공 여부를 잰다.
 
 ## 정하지 않은 것
 
