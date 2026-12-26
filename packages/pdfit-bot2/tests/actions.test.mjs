@@ -294,3 +294,37 @@ test('viewer.robo takes the feedback and reader card operations and refuses malf
   assert.equal(valid({ operation: 'rate' }), false);
   for (const word of ['like', 'dislike', 'dismiss', 'undo_dismiss', 'card_add', 'reflect', 'offtopic']) assert.ok(spec.description.includes(word), word);
 });
+
+test('the saved reading place is the one the viewer keeps, and the open book is moved on screen', async () => {
+  const original = globalThis.window;
+  const requests = [], executed = [];
+  globalThis.window = {
+    dispatchEvent: () => true,
+    fetch: async (path, options) => {
+      requests.push({ path, method: options.method, revision: options.headers.get('X-Pdfit-Page-Revision'), body: options.body });
+      if (path.endsWith('/page-edit')) return Response.json({ revision: 'r9' });
+      return Response.json(options.method === 'PUT' ? { ok: true } : { page: 17, scale: 1.5, fitMode: 'width', viewMode: 'scroll', inverted: true, uiHidden: false, scrollTop: 900 });
+    },
+  };
+  const host = { snapshot: () => context, execute: async (action, args) => { executed.push([action, args]); return { page: args.page }; } };
+  try {
+    const read = await executeBrowserAction(command('library.reading_progress'), context, host, signal);
+    assert.equal(read.status, 'done');
+    assert.equal(read.data.page, 17);
+    assert.deepEqual(requests.map(request => request.path), ['/api/viewer-state/Science/Test.pdf']);
+
+    requests.length = 0;
+    assert.equal((await executeBrowserAction(command('library.set_reading_progress', { page: 30 }), context, host, signal)).status, 'done');
+    assert.deepEqual(executed, [['viewer.navigate', { page: 30 }]]);
+    assert.equal(requests.length, 0);
+
+    assert.equal((await executeBrowserAction(command('library.set_reading_progress', { folder: 'Math', filename: 'Other.pdf', page: 5 }), context, host, signal)).status, 'done');
+    const write = requests.find(request => request.method === 'PUT');
+    assert.equal(write.path, '/api/viewer-state/Math/Other.pdf');
+    assert.equal(write.revision, 'r9');
+    assert.deepEqual(JSON.parse(write.body), { page: 5, scale: 1.5, fitMode: 'width', viewMode: 'scroll', inverted: true, uiHidden: false, scrollTop: 0 });
+    assert.equal(executed.length, 1);
+  } finally {
+    globalThis.window = original;
+  }
+});

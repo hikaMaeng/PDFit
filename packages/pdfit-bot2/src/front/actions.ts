@@ -470,8 +470,14 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'cover.find': return get('/api/covers/candidates' + query({ q: a.query, source: a.source }));
     case 'cover.apply': return mutation(send('/api/covers', 'PUT', { ...book(), title: a.title ?? '', imageUrl: a.imageUrl, source: a.source, pageUrl: a.pageUrl }), ['covers-changed']);
     case 'cover.restore': return mutation(send('/api/covers' + bookQuery(), 'DELETE'), ['covers-changed']);
-    case 'library.reading_progress': return get(path('/api/progress'));
-    case 'library.set_reading_progress': return send(path('/api/progress'), 'PUT', { page: page() });
+    // The viewer keeps its position in viewer_state. It never writes /api/progress.
+    case 'library.reading_progress': return get(path('/api/viewer-state'));
+    case 'library.set_reading_progress': {
+      // The reader saves over anything written under its open book, so move the reader instead.
+      if (sameBook(book(), context.book)) return runAction({ ...command, action: 'viewer.navigate', args: { page: page() } }, context, host, signal);
+      const saved = record((await get(path('/api/viewer-state'))).data);
+      return send(path('/api/viewer-state'), 'PUT', { scale: 1, fitMode: 'none', viewMode: 'single', inverted: false, uiHidden: false, ...saved, page: page(), scrollTop: 0 }, await revision());
+    }
     case 'tags.list': return get('/api/drive/library-tags/summary');
     case 'tags.index': return get('/api/drive/library-tags/index');
     case 'tags.untagged_count': return get('/api/tags/untagged-count');
