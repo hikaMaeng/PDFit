@@ -83,17 +83,21 @@
 
 ## 도구 구조
 
-직접 액션 도구는 29개다. 나머지는 뷰어 봇처럼 `discover_actions`로 찾아 `execute_action`으로 부른다. 서재 카탈로그의 액션은 151개다. 뷰어에서만 쓰는 액션은 카탈로그에서 뺐다.
+직접 액션 도구는 27개다. 나머지는 뷰어 봇처럼 `discover_actions`로 찾아 `execute_action`으로 부른다. 서재 카탈로그의 액션은 151개다. 뷰어에서만 쓰는 액션은 카탈로그에서 뺐다.
 
 | 영역 | 직접 액션 |
 | --- | --- |
-| 찾기 | `library.search`, `library.find_content`, `library.book_content`, `library.list_folders`, `library.list_books`, `library.recent` |
-| 읽기 확인 | `ocr.read_pages`, `ocr.coverage` |
+| 찾기 | `library.search`, `library.find_content`, `library.list_folders`, `library.list_books`, `library.recent` |
+| 읽기 확인 | `ocr.coverage` |
 | 태그 | `tags.list`, `tags.index`, `tags.books`, `tags.add`, `tags.remove` |
 | 태그 폴더 | `tag_folders.list`, `tag_folders.add_tag`, `tag_folders.remove_tag`, `tag_folders.move_tag`, `tag_folders.order` |
 | 책과 폴더 | `library.bulk_change`, `library.create_folder`, `library.move_book`, `library.rename_book`, `library.delete_book` |
 | 화면 | `library.open_book`, `library.navigate` |
 | 자주 묻는 것 | `drive.mounts`, `drive.books`, `calendar.month`, `settings.model_defaults` |
+
+쪽 본문을 읽는 `ocr.read_pages`와 `library.book_content`는 직접 도구에서 뺐고 `discover_actions`로만 찾는다. 직접 도구였을 때 `qwen4-35b`가 한 권 학습 요청을 뷰어에 넘기지 않고 쪽을 읽어 강의했다.
+
+`library.open_book`은 새 탭으로 뷰어를 연다. 답이 늦으면 브라우저가 팝업을 막으므로, 막힌 경우 액션은 `opened: false`와 누를 수 있는 링크를 돌려주고 사서가 답에 그 링크를 적는다.
 
 서버에서 실행하는 도구는 다음과 같다.
 

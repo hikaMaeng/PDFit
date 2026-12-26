@@ -187,3 +187,11 @@ test('a command for another tab does not run', async () => {
   const result = await executeBrowserAction(command('tags.list'), context, { ...host, snapshot: () => ({ ...context, tabId: 'other' }) }, signal);
   assert.equal(result.status, 'failed');
 });
+
+test('a reader tab the browser blocks is answered with a link to click', async () => {
+  const blocked = { ...host, execute: async () => { throw new Error('The reader tab could not be opened.'); } };
+  const result = await executeBrowserAction(command('library.open_book', { folder: 'AI', filename: 'Book (2).pdf' }), context, blocked, signal);
+  assert.equal(result.status, 'done');
+  assert.equal(result.data.opened, false);
+  assert.equal(result.data.link, '[Book (2).pdf](/viewer/AI/Book%20%282%29.pdf)');
+});

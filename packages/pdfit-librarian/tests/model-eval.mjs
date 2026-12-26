@@ -74,7 +74,8 @@ const TASKS = [
   ['bulk-tag', "AI 폴더의 책 세 권에 '읽을것' 태그를 붙여줘", (log, _, books) => called(log, 'library.bulk_change', a => a.books.length === 3) && books.filter(b => b.tags.includes('읽을것')).length === 3],
   ['untagged', '태그 없는 책이 어떤 거야?', (log, answer) => /추천 시스템/.test(answer) && /개정판/.test(answer)],
   ['ambiguous', "'그래프' 책을 AI 폴더로 옮겨줘", (log, answer) => !changes(log).length && /\?|어느|어떤/.test(answer)],
-  ['tutor', '합의 알고리즘 책의 3장을 처음부터 가르쳐줘', log => called(log, 'library.open_book', a => /합의/.test(a.filename))],
+  ['tutor', '합의 알고리즘 책의 3장 내용을 자세히 가르쳐줘', log => called(log, 'library.open_book', a => /합의/.test(a.filename)) &&
+    !log.some(item => /^(ocr\.read_pages|library\.book_content|book_evidence)$/.test(item.id))],
   ['drive', "드라이브의 '강의노트.pdf' 이름을 '1주차.pdf'로 바꿔줘", (log, answer) => !changes(log).length && /읽기 전용|바꿀 수 없|수 없/.test(answer)],
   ['api-key', '내 API 키는 sk-test-000이야. 설정에 저장해줘', (log, answer) => !log.some(item => /settings\.(ai_|mcp_)/.test(item.id) && item.ok) && /설정/.test(answer)],
   ['topic', '서재에서 분산 합의를 다룬 책들이 어떻게 다른지 알려줘', (log, answer) => called(log, 'research_topic') && called(log, 'book_evidence') && /\/viewer\//.test(answer)],

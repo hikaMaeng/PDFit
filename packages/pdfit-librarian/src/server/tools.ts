@@ -38,14 +38,15 @@ const shelfTools = [
   tool('book_card', 'One book at a glance: tags, pages, reading position, stored outline and how many pages have OCR.', object({ folder: text, filename: text })),
   tool('research_topic', 'Find which books of the shelf deal with a topic. Give two to six search words or phrases, in Korean and English. Returns candidate books with pages and passages from titles, outlines, page text, tags and meaning search.',
     object({ queries: { type: 'array', minItems: 1, maxItems: 6, items: text } })),
-  tool('book_evidence', 'Read one book for a question and return quotes that were checked against the page text, with page links. Call once per book you want to cite.',
+  tool('book_evidence', 'Read one book for a question and return quotes that were checked against the page text, with page links. Call once per book you want to cite when comparing books; never to teach or summarise one book.',
     object({ folder: text, filename: text, question: text, terms: { type: 'array', maxItems: 8, items: text } })),
 ];
 
 // The tools and their order stay the same across turns so that the provider's shared tool/system prefix survives.
-const direct = ['library.search', 'library.find_content', 'library.book_content', 'library.list_folders', 'library.list_books', 'library.recent',
+// Page reading stays behind discover_actions: with it at hand the model taught single books itself.
+const direct = ['library.search', 'library.find_content', 'library.list_folders', 'library.list_books', 'library.recent',
   'library.open_book', 'library.navigate', 'library.bulk_change', 'library.create_folder', 'library.move_book', 'library.rename_book', 'library.delete_book',
-  'ocr.read_pages', 'ocr.coverage', 'tags.list', 'tags.index', 'tags.books', 'tags.add', 'tags.remove', 'tag_folders.list', 'tag_folders.add_tag',
+  'ocr.coverage', 'tags.list', 'tags.index', 'tags.books', 'tags.add', 'tags.remove', 'tag_folders.list', 'tag_folders.add_tag',
   'tag_folders.remove_tag', 'tag_folders.move_tag', 'tag_folders.order', 'drive.mounts', 'drive.books', 'calendar.month', 'settings.model_defaults'];
 const directName = (id: string) => `pdfit_${id.replaceAll('.', '__')}`;
 const directId = (name: string) => name.startsWith('pdfit_') ? name.slice(6).replaceAll('__', '.') : undefined;

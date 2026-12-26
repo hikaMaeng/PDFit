@@ -303,7 +303,17 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
   const tagFolderPath = `/api/tag-folders`;
   const tagFolderTag = (folder: unknown, tag: unknown) => `${tagFolderPath}/${encode(folder)}/tags/${encode(tag)}`;
   const tagFolderEvents = ['tags-changed', 'tag-folders-changed'];
-  if (['library.open_book','library.navigate','library.preferences','library.upload_pdf','cover.upload','settings.media','settings.account_open','drive.connect','drive.cancel_connect','drive.connection_state','drive.open_book'].includes(command.action)) {
+  if (command.action === 'library.open_book') {
+    const { folder, filename, page } = a;
+    if (typeof folder !== 'string' || typeof filename !== 'string' || !filename) throw new ActionFailure('Give the exact folder and filename.');
+    // The reader opens in a new tab, which the browser blocks once the user's click has gone stale.
+    const data = await host.execute(command.action, a).catch(() => undefined);
+    if (data !== undefined && data !== false) return { data, status: 200 };
+    // A blocked tab is the usual case after a slow answer, so it hands over a link instead of failing the turn.
+    return { status: 200, data: { opened: false, message: 'The browser did not open a new tab. Give the user this link to click.',
+      link: `[${filename}](${bookPageLink({ folder, filename }, typeof page === 'number' ? page : undefined)})` } };
+  }
+  if (['library.navigate','library.preferences','library.upload_pdf','cover.upload','settings.media','settings.account_open','drive.connect','drive.cancel_connect','drive.connection_state','drive.open_book'].includes(command.action)) {
     const data = await host.execute(command.action, a);
     if (data === false || record(data)?.ok === false || record(data)?.status === 'failed') throw new ActionFailure('The library screen did not complete the operation.');
     if (data === undefined) throw new ActionFailure('The library screen does not support this action.');

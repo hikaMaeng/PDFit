@@ -124,8 +124,9 @@ export function parseLibrarianStep(value: unknown): LibrarianStep | null {
 }
 
 /** A same-origin reader route for one physical page of a library book. */
-export function bookPageLink(book: LibrarianBook, page: number): string {
+export function bookPageLink(book: LibrarianBook, page?: number): string {
   // Markdown ends a link at a closing parenthesis, so parentheses are encoded as well.
   const segment = (value: string) => encodeURIComponent(value).replace(/\(/g, '%28').replace(/\)/g, '%29');
-  return `/viewer/${segment(book.folder)}/${segment(book.filename)}?page=${page}`;
+  // Without a page the reader opens at the saved place.
+  return `/viewer/${segment(book.folder)}/${segment(book.filename)}${page ? `?page=${page}` : ''}`;
 }
