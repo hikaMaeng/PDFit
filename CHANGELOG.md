@@ -24,6 +24,10 @@
 - Deleting a folder now waits up to 75 seconds for a sleeping NAS disk, and the folder's trash button shows that it is working. A folder already removed from disk no longer stays in the list with an error.
 - Write quizzes in comments: two to six choices, a correct answer and optional notes.
 
+### Added
+
+- 학습달력의 날짜별 상세보기에서 책의 표지나 제목을 누르면 뷰어가 열린다.
+
 ### Fixed
 
 - 뷰어 Bot이 읽기 위치를 조회하거나 바꿀 때 뷰어가 실제로 쓰는 저장 값을 다룬다. 전에는 화면과 무관한 값을 읽고 써서, 바꿨다고 답해도 책은 그 쪽에서 열리지 않았다. 열어 둔 책은 화면도 함께 이동한다.

@@ -4,6 +4,7 @@ import { isReport, isPlan, parseCalendar, validDate } from '../dist/common/proto
 import { assignmentDate, assignment, mergeHistory } from '../dist/common/protocol/calendar/schedule.js';
 import { dayInfo, pageRanges, readingMinutes } from '../dist/front/model/calendar/day.js';
 import { ReadingClock } from '../dist/front/model/calendar/clock.js';
+import { readingBookLink } from '../dist/front/model/calendar/bookLink.js';
 
 const book = { folder: 'test', filename: 'calendar.pdf', source: '' };
 const session = '01010101-1111-2222-3333-123456789012';
@@ -169,4 +170,15 @@ test('reject invalid dates, weekdays, page counts and reports', () => {
   }
   assert.ok(!isReport({ book, session, date: plan.start, elapsed: 300, pages: [8], total: 7 }));
   assert.throws(() => parseCalendar({ history: [], plans: [plan] }));
+});
+
+test('a recorded book opens where its library card does', () => {
+  const local = readingBookLink(book);
+  assert.equal(local.href, '/viewer/test/calendar.pdf');
+  assert.deepEqual(local.request, { folder: 'test', filename: 'calendar.pdf', driveFileId: undefined, sample: false });
+  assert.equal(readingBookLink({ ...book, source: 'drive:abc' }).href, '/viewer/test/calendar.pdf?driveFileId=abc');
+  assert.equal(readingBookLink({ ...book, source: 'sample:abc' }).href, '/viewer/test/calendar.pdf?driveFileId=abc&sample=1');
+  assert.equal(readingBookLink({ ...book, source: 'sample:undefined' }).href, '/viewer/test/calendar.pdf?sample=1');
+  assert.deepEqual(readingBookLink({ ...book, source: 'drive:abc', mountId: session }),
+    { href: '/viewer/drive/' + session + '/abc?name=calendar.pdf&folderName=test' });
 });

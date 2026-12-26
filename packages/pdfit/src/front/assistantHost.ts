@@ -64,7 +64,7 @@ export function openAssistantDriveBook(args: Record<string, unknown>) {
   const { mountId, fileId, filename, folderName, folderId } = args;
   if (typeof mountId !== 'string' || !uuidPattern.test(mountId) || typeof fileId !== 'string' || !driveIdPattern.test(fileId) ||
       typeof filename !== 'string' || !filename || folderId !== undefined && (typeof folderId !== 'string' || !driveIdPattern.test(folderId))) throw new Error('Invalid Drive book reference.');
-  const path = accountScopedResourceUrl(freeDriveViewerHref({ mountId, fileId, folderId: typeof folderId === 'string' ? folderId : undefined, favorite: false, clipCount: 0 },
+  const path = accountScopedResourceUrl(freeDriveViewerHref({ mountId, fileId, folderId: typeof folderId === 'string' ? folderId : undefined },
     typeof folderName === 'string' ? folderName : 'Google Drive', filename, args.clips === true));
   const opened = window.open(path, '_blank');
   if (!opened) throw new Error('The Drive reader tab could not be opened.');

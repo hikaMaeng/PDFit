@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import { Box, Button, Divider, IconButton, LinearProgress, Stack, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import AccessTime from '@mui/icons-material/AccessTime';
@@ -11,7 +12,9 @@ import BookThumbnail from '../../components/BookThumbnail.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { accountScopedResourceUrl } from '../../model/browserAccount.js';
 import { editor } from '../../model/calendar/index.js';
+import { readingBookLink } from '../../model/calendar/bookLink.js';
 import { pageRanges, readingMinutes, type CalendarDay } from '../../model/calendar/day.js';
+import { openViewer } from '../../viewer/openViewer.js';
 import { RSC } from './resource.js';
 
 type Goal = CalendarDay['plans'][number];
@@ -27,6 +30,17 @@ function Cover({ book }: { book: ReadingBook }) {
     <BookThumbnail compact pending={false} book={{ folder, filename, driveFileId, thumbnailUrl,
       url: foldersApi.fileUrl(folder, filename, driveFileId), serverCover: true, previewDisabled: !thumbnailUrl }} />
   </Box>;
+}
+
+/** The cover and the title open the book the way its library card does. */
+function bookAnchor(book: ReadingBook) {
+  const { href, request } = readingBookLink(book);
+  if (!request) return { href, target: '_blank', rel: 'noopener' };
+  return { href, onClick: (event: MouseEvent) => {
+    if (event.button !== 0 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openViewer(request);
+  } };
 }
 
 function VisitTimes({ read }: { read?: ReadingDay }) {
@@ -60,12 +74,17 @@ function BookRow({ book, read, goal }: { book: ReadingBook; read?: ReadingDay; g
   const { t } = usePdfitI18n();
   const pages = read ? t(RSC.CALENDAR_PAGES_TEXT, { n: pageRanges(read.pages) }) : '—';
   const range = goal && t(RSC.CALENDAR_PAGES_TEXT, { n: goal.first === goal.last ? goal.first : goal.first + '–' + goal.last });
-  return <Box sx={{ display: 'grid', gridTemplateColumns: 'clamp(54px, 22%, 72px) minmax(0, 1fr)', gap: 1.5,
+  const anchor = bookAnchor(book);
+  return <Box data-testid="calendar-book-row" sx={{ display: 'grid', gridTemplateColumns: 'clamp(54px, 22%, 72px) minmax(0, 1fr)', gap: 1.5,
     alignItems: 'start', ...(goal && { p: 1.25, borderRadius: 1.5, border: 1, borderColor: 'divider', bgcolor: 'action.hover' }) }}>
-    <Cover book={book} />
+    <Box component="a" {...anchor} aria-label={book.filename} draggable={false} data-testid="calendar-book-cover"
+      sx={{ display: 'block', color: 'inherit', textDecoration: 'none', borderRadius: 0.75 }}>
+      <Cover book={book} />
+    </Box>
     <Stack gap={0.75} minWidth={0}>
       <Stack direction="row" alignItems="center" gap={0.5}>
-        <Typography noWrap title={book.folder + ' / ' + book.filename} sx={{ fontSize: 13, fontWeight: 650, flex: 1 }}>{book.filename}</Typography>
+        <Typography component="a" {...anchor} noWrap translate="no" data-testid="calendar-book-title" title={book.folder + ' / ' + book.filename}
+          sx={{ fontSize: 13, fontWeight: 650, flex: 1, minWidth: 0, color: 'inherit', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>{book.filename}</Typography>
         {goal && <IconButton size="small" aria-label={t('edit')} onClick={() => editor.begin(goal.plan)} sx={{ p: 0.25 }}>
           <EditOutlined sx={{ fontSize: 15 }} />
         </IconButton>}

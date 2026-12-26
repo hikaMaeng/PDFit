@@ -49,7 +49,7 @@ export interface FreeDriveBookReference {
   clipCount: number;
 }
 export const FREE_DRIVE_LIBRARY_TAGS_PATH = '/library-tags';
-export const freeDriveViewerHref = (book: FreeDriveBookReference, folder: string, filename: string, clips = false) => {
+export const freeDriveViewerHref = (book: Pick<FreeDriveBookReference, 'mountId' | 'fileId' | 'folderId'>, folder: string, filename: string, clips = false) => {
   const query = new URLSearchParams({ name: filename, folderName: folder });
   if (book.folderId) query.set('folder', book.folderId);
   if (clips) query.set('clips', '1');
