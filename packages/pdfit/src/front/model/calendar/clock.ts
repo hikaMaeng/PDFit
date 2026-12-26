@@ -13,6 +13,7 @@ export class ReadingClock {
   private date = '';
   private opened = '';
   private started = 0;
+  private span = 0;
   private pausedAt?: number;
   private focusOnly = false;
   private elapsed = 0;
@@ -72,6 +73,8 @@ export class ReadingClock {
       this.elapsed = 0;
       this.pages.clear();
     }
+    // The last active instant includes short pauses, unlike the credited reading time.
+    this.span = time + elapsed - this.started;
     this.elapsed += elapsed;
     for (const page of pages) this.pages.add(page);
     this.dirty = true;
@@ -83,6 +86,6 @@ export class ReadingClock {
     this.focusOnly = false;
     this.dirty = false;
     this.send({ book: this.book, session: this.session, date: this.date,
-      opened: this.opened, total: this.total, elapsed: this.elapsed, pages: [...this.pages] });
+      opened: this.opened, total: this.total, elapsed: this.elapsed, span: this.span, pages: [...this.pages] });
   }
 }

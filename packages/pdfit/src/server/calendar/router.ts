@@ -1,5 +1,5 @@
 import { Router, type RequestHandler, type Request, type Response } from 'express';
-import { calendarRoutes as routes, isBook, isPlan, isReport, pageNumber, validDate, validId, type ReadingBook } from '../../common/protocol/calendar/index.js';
+import { calendarRoutes as routes, isBook, isBoundary, isPlan, isReport, pageNumber, validDate, validId, type ReadingBook } from '../../common/protocol/calendar/index.js';
 import { assignmentDate } from '../../common/protocol/calendar/schedule.js';
 import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
 import type { ReaderCatalog } from '../postgres/readerCatalog.js';
@@ -37,6 +37,11 @@ export function createCalendarRouter(catalog: ReaderCatalog, ocr: OcrService) {
     if (!isReport(req.body)) return res.sendStatus(400);
     await store.report(req.body);
     res.sendStatus(204);
+  }));
+  router[routes.merge.method](routes.merge.path, run(async (req, res) => {
+    const { date, boundary, undo } = req.body ?? {};
+    if (!validDate(date) || !isBoundary(boundary) || typeof undo !== 'boolean') return res.sendStatus(400);
+    res.sendStatus(await store.merge(date, boundary, undo) ? 204 : 409);
   }));
   router[routes.count.method](routes.count.path, run(async (req, res) => {
     if (!isBook(req.body)) return res.sendStatus(400);

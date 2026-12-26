@@ -1,4 +1,4 @@
-import { bookKey, type PlanInput, type ReadingDay, type ReadingSession } from './index.js';
+import { bookKey, type PlanInput, type ReadingDay, type ReadingSession, type ReadingVisit } from './index.js';
 
 const dayMs = 86400000;
 // Civil dates use UTC arithmetic so a DST change never adds or skips an assignment.
@@ -29,22 +29,52 @@ export function assignment(plan: PlanInput, date: string, history: ReadingDay[])
   return { first, last, done, target, percent: Math.floor(100 * done / target) };
 }
 
-export function mergeHistory(rows: ReadingSession[]): ReadingDay[] {
-  const groups = new Map<string, { day: ReadingDay; pages: Set<number> }>();
+export type HistoryRow = ReadingSession & { session?: string; span?: number | null; mergedWith?: string | null };
+const resumeWindow = 120_000;
+
+function groupVisits(rows: HistoryRow[]): ReadingVisit[] {
+  rows.sort((a, b) => (a.opened ?? '99').localeCompare(b.opened ?? '99'));
+  const visits: ReadingVisit[] = [];
+  let end = -Infinity;
+  let previous: string | undefined;
+  for (const row of rows) {
+    if (!row.opened) {
+      visits.push({ opened: null, elapsed: row.elapsed });
+      continue;
+    }
+    const start = Date.parse('1970-01-01T' + row.opened + 'Z');
+    const boundary = previous && row.session ? { previous, current: row.session } : undefined;
+    const last = visits[visits.length - 1];
+    const automatic = start - end <= resumeWindow;
+    if (last && (automatic || (boundary && row.mergedWith === previous))) {
+      last.elapsed += row.elapsed;
+      if (!automatic) last.undo = boundary;
+    } else {
+      visits.push({ opened: row.opened.slice(0, 5), elapsed: row.elapsed, ...(boundary && { merge: boundary }) });
+    }
+    // Use the end of the last interval, never the sum of durations after a pause.
+    end = Math.max(end, start + (row.span ?? row.elapsed));
+    previous = row.session;
+  }
+  return visits;
+}
+
+export function mergeHistory(rows: HistoryRow[]): ReadingDay[] {
+  const groups = new Map<string, { day: ReadingDay; pages: Set<number>; sessions: HistoryRow[] }>();
   for (const row of rows) {
     const key = row.date + bookKey(row.book);
     let group = groups.get(key);
     if (!group) {
-      group = { day: { date: row.date, book: row.book, elapsed: 0, pages: [], visits: [], clips: 0 }, pages: new Set() };
+      group = { day: { date: row.date, book: row.book, elapsed: 0, pages: [], visits: [], clips: 0 }, pages: new Set(), sessions: [] };
       groups.set(key, group);
     }
     group.day.elapsed += row.elapsed;
-    group.day.visits.push({ opened: row.opened ?? null, elapsed: row.elapsed });
+    group.sessions.push(row);
     for (const page of row.pages) group.pages.add(page);
   }
-  return Array.from(groups.values(), ({ day, pages }) => {
+  return Array.from(groups.values(), ({ day, pages, sessions }) => {
     day.pages = [...pages].sort((a, b) => a - b);
-    day.visits.sort((a, b) => Number(!a.opened) - Number(!b.opened) || (a.opened ?? '').localeCompare(b.opened ?? ''));
+    day.visits = groupVisits(sessions);
     return day;
   });
 }

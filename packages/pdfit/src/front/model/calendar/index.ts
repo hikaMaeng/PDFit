@@ -1,5 +1,5 @@
 import { CALENDAR, calendarRoutes as routes, isPlan, pageNumber, parseBooks, parseCalendar, validDate,
-  type CalendarMonth, type PlanInput, type ReadingBook, type ReadingPlan } from '../../../common/protocol/calendar/index.js';
+  type CalendarMonth, type PlanInput, type ReadingBook, type ReadingPlan, type VisitBoundary } from '../../../common/protocol/calendar/index.js';
 import { assignmentDate } from '../../../common/protocol/calendar/schedule.js';
 import { Emitter } from './Emitter.js';
 import { localDate } from './clock.js';
@@ -55,6 +55,29 @@ class CalendarModel extends Emitter {
 }
 
 export const calendar = new CalendarModel();
+
+class VisitEditor extends Emitter {
+  saving = false;
+  failed?: string;
+
+  async merge(date: string, boundary: VisitBoundary, undo = false) {
+    if (this.saving) return;
+    this.saving = true;
+    this.failed = undefined;
+    this.emit();
+    try {
+      await request(routes.merge, { date, boundary, undo });
+    } catch {
+      this.failed = boundary.current;
+    } finally {
+      await calendar.refresh();
+      this.saving = false;
+      this.emit();
+    }
+  }
+}
+
+export const visitEditor = new VisitEditor();
 
 class PlanEditor extends Emitter {
   open = false;

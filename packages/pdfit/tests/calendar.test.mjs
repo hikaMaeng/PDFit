@@ -48,7 +48,7 @@ test('focus, pause, background narration, visible spread and jump without interv
   assert.ok(!isReport({ ...reports[0], opened: '24:15' }));
 });
 
-test('resume in one viewer starts a separate visit while repeated reports remain cumulative', () => {
+test('returning after exactly two minutes merges cumulative sessions without crediting the pause', () => {
   const reports = [];
   const clock = new ReadingClock(book, () => crypto.randomUUID(), r => reports.push(r));
   clock.sample(noon, 20, [1], true);
@@ -62,9 +62,50 @@ test('resume in one viewer starts a separate visit while repeated reports remain
   assert.notEqual(reports[1].session, reports[2].session);
   assert.deepEqual(reports.map(r => r.elapsed), [15000, 60000, 120000]);
   const [day] = mergeHistory(reports.slice(1).reverse());
-  assert.deepEqual(day.visits, [{ opened: '12:00:00.000', elapsed: 60000 }, { opened: '12:03:00.000', elapsed: 120000 }]);
+  assert.deepEqual(day.visits, [{ opened: '12:00', elapsed: 180000 }]);
   assert.deepEqual(day.pages, [1, 2, 3]);
   assert.equal(day.elapsed, 180000);
+});
+
+test('chain visits by the previous end with millisecond precision and keep unknown times separate', () => {
+  const row = { book, date: '2026-12-22', pages: [1], elapsed: 30000 };
+  const [day] = mergeHistory([row, ...['10:07:30.100','10:05:00.099','10:02:30.099','10:00:00.100']
+    .map(opened => ({ ...row, opened }))]);
+  assert.deepEqual(day.visits, [{ opened: '10:00', elapsed: 90000 }, { opened: '10:07', elapsed: 30000 },
+    { opened: null, elapsed: 30000 }]);
+  assert.equal(day.elapsed, 150000);
+});
+
+test('use the last active instant even if a short blur reduced credited time', () => {
+  const reports = new Map();
+  const clock = new ReadingClock(book, () => crypto.randomUUID(), r => reports.set(r.session, r));
+  clock.sample(noon, 10, [1], true);
+  clock.sample(noon + 5000, 10, [], false);
+  clock.sample(noon + 5700, 10, [2], true);
+  clock.sample(noon + 10000, 10, [], false);
+  clock.sample(noon + 130000, 10, [3], true);
+  clock.sample(noon + 135000, 10, [], false);
+  const rows = [...reports.values()];
+  assert.equal(rows[0].span, 10000);
+  assert.ok(!isReport({ ...rows[0], span: 100 }));
+  assert.deepEqual(mergeHistory(rows)[0].visits, [{ opened: '12:00', elapsed: 14300 }]);
+});
+
+test('manual joins apply only to adjacent boundaries and preserve the last automatic end', () => {
+  const ids = Array.from({ length: 4 }, () => crypto.randomUUID());
+  const rows = ['09:00', '09:03', '10:00', '10:03'].map((opened, i) =>
+    ({ book, date: '2026-12-22', pages: [i + 1], elapsed: 60000, opened, session: ids[i] }));
+  const boundary = { previous: ids[1], current: ids[2] };
+  const [day] = mergeHistory(rows);
+  assert.deepEqual(day.visits[1].merge, boundary);
+  rows[2].mergedWith = ids[0];
+  assert.deepEqual(mergeHistory(rows)[0], day);
+  rows[2].mergedWith = ids[1];
+  const [combined] = mergeHistory(rows);
+  assert.deepEqual(combined, { ...day, visits: [{ opened: '09:00', elapsed: 240000, undo: boundary }] });
+  assert.deepEqual(parseCalendar({ history: [combined], plans: [] }).history[0], combined);
+  combined.visits[0].undo.current = 'bad';
+  assert.throws(() => parseCalendar({ history: [combined], plans: [] }));
 });
 
 test('a preview handoff and uninterrupted narration through blur do not split a visit', () => {

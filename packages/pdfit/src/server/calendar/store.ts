@@ -1,7 +1,12 @@
 import type { Pool } from 'pg';
-import type { CalendarMonth, ReadingBook, ReadingSession, ReadingPlan, ReadingReport, PlanInput } from '../../common/protocol/calendar/index.js';
+import type { CalendarMonth, ReadingBook, VisitBoundary, ReadingPlan, ReadingReport, PlanInput } from '../../common/protocol/calendar/index.js';
 import { bookKey } from '../../common/protocol/calendar/index.js';
-import { mergeHistory } from '../../common/protocol/calendar/schedule.js';
+import { mergeHistory, type HistoryRow } from '../../common/protocol/calendar/schedule.js';
+
+export const visitSchema = `
+  ALTER TABLE reading_sessions ADD COLUMN IF NOT EXISTS span_ms integer;
+  ALTER TABLE reading_sessions ADD COLUMN IF NOT EXISTS merged_with uuid;
+`;
 
 export const calendarSchema = `
   CREATE TABLE IF NOT EXISTS reading_sessions (
@@ -10,6 +15,7 @@ export const calendarSchema = `
     PRIMARY KEY(day,session_id)
   );
   ALTER TABLE reading_sessions ADD COLUMN IF NOT EXISTS opened time;
+  ${visitSchema}
   CREATE TABLE IF NOT EXISTS reading_plans (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), folder text NOT NULL, filename text NOT NULL,
     source text NOT NULL, start_day date NOT NULL, end_day date NOT NULL,
@@ -24,8 +30,9 @@ export class CalendarStore {
 
   async month(first: string, zone: string): Promise<CalendarMonth> {
     const [sessions, plans] = await Promise.all([
-      this.pool.query<ReadingSession>(`SELECT day::text AS date, ${book}, elapsed, pages, to_char(opened,'HH24:MI') AS opened FROM reading_sessions
-        WHERE day >= $1::date AND day < $1::date + interval '1 month' ORDER BY day,filename,opened,session_id`, [first]),
+      this.pool.query<HistoryRow>(`SELECT day::text AS date, ${book}, elapsed, pages, to_char(opened,'HH24:MI:SS.MS') AS opened,
+        session_id AS session, span_ms AS span, merged_with AS "mergedWith" FROM reading_sessions
+        WHERE day >= $1::date AND day < $1::date + interval '1 month' ORDER BY day,filename,reading_sessions.opened,session_id`, [first]),
       this.pool.query<ReadingPlan>(`SELECT id, ${book}, start_day::text AS start, weekdays, daily, total
         FROM reading_plans WHERE end_day >= $1::date AND start_day < $1::date + interval '1 month'
         ORDER BY start_day,filename,id`, [first]),
@@ -74,14 +81,29 @@ export class CalendarStore {
     return result.rows[0]?.total;
   }
 
-  async report({ date, session, book, total, elapsed, pages, opened }: ReadingReport) {
+  async report({ date, session, book, total, elapsed, pages, opened, span }: ReadingReport) {
     // A retry or a slow keepalive can arrive after a newer cumulative snapshot.
-    await this.pool.query(`INSERT INTO reading_sessions AS s(day,session_id,folder,filename,source,total,elapsed,pages,opened)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    await this.pool.query(`INSERT INTO reading_sessions AS s(day,session_id,folder,filename,source,total,elapsed,pages,opened,span_ms)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
       ON CONFLICT(day,session_id) DO UPDATE SET elapsed=greatest(s.elapsed,excluded.elapsed),
+        span_ms=greatest(s.span_ms,excluded.span_ms,excluded.elapsed,s.elapsed),
         opened=coalesce(s.opened,excluded.opened),
         pages=ARRAY(SELECT DISTINCT p FROM unnest(s.pages || excluded.pages) p)`,
-    [date, session, book.folder, book.filename, book.source, total, elapsed, pages, opened]);
+    [date, session, book.folder, book.filename, book.source, total, elapsed, pages, opened, span]);
+  }
+
+  async merge(date: string, { previous, current }: VisitBoundary, undo: boolean) {
+    // Check adjacency in the account database. A delayed report may have changed the order.
+    const result = await this.pool.query(`WITH ordered AS (
+        SELECT session_id, lag(session_id) OVER (
+          PARTITION BY source, CASE WHEN source='' THEN folder END, CASE WHEN source='' THEN filename END
+          ORDER BY opened, session_id) AS previous
+        FROM reading_sessions WHERE day=$1 AND opened IS NOT NULL
+      )
+      UPDATE reading_sessions s SET merged_with=CASE WHEN $4 THEN NULL ELSE o.previous END
+      FROM ordered o WHERE s.day=$1 AND s.session_id=o.session_id AND o.session_id=$2 AND o.previous=$3
+        AND (NOT $4 OR s.merged_with=o.previous)`, [date, current, previous, undo]);
+    return result.rowCount === 1;
   }
 
   async save({ book, start, weekdays, daily, total }: PlanInput, end: string, id?: string) {

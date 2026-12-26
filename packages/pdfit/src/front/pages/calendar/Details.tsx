@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { useSyncExternalStore, type MouseEvent } from 'react';
 import { Box, Button, Divider, IconButton, LinearProgress, Stack, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import AccessTime from '@mui/icons-material/AccessTime';
@@ -11,7 +11,7 @@ import { foldersApi } from '../../api/folders.js';
 import BookThumbnail from '../../components/BookThumbnail.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { accountScopedResourceUrl } from '../../model/browserAccount.js';
-import { editor } from '../../model/calendar/index.js';
+import { editor, visitEditor } from '../../model/calendar/index.js';
 import { readingBookLink } from '../../model/calendar/bookLink.js';
 import { pageRanges, readingMinutes, type CalendarDay } from '../../model/calendar/day.js';
 import { openViewer } from '../../viewer/openViewer.js';
@@ -45,6 +45,7 @@ function bookAnchor(book: ReadingBook) {
 
 function VisitTimes({ read }: { read?: ReadingDay }) {
   const { t } = usePdfitI18n();
+  useSyncExternalStore(visitEditor.subscribe, visitEditor.getVersion);
   const visits = read?.visits.map(({ opened, elapsed }) => {
     const minutes = t(RSC.CALENDAR_MINUTES_TEXT, { n: readingMinutes(elapsed) });
     return (opened ?? t(RSC.CALENDAR_UNKNOWN_OPENING_TEXT)) + '(' + minutes + ')';
@@ -54,18 +55,26 @@ function VisitTimes({ read }: { read?: ReadingDay }) {
     sx={{ fontVariantNumeric: 'tabular-nums', 'details[open] &': { display: 'none' } }}>{text}</Typography>;
   return <Stack direction="row" alignItems="baseline" gap={0.6} color="text.secondary">
     <AccessTime sx={{ fontSize: 14, alignSelf: 'flex-start', mt: '3px' }} />
-    {visits.length < 2 ? line : <Box component="details" sx={{ minWidth: 0,
+    {!read || (visits.length < 2 && !read.visits[0]?.undo) ? line : <Box component="details" sx={{ minWidth: 0, flex: 1,
       '& summary': { cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 0.4 },
       '& summary::-webkit-details-marker': { display: 'none' },
       '&[open] summary svg': { transform: 'rotate(180deg)' },
-      '&[open] summary span': { whiteSpace: 'pre-line' },
     }}>
       <summary>
         {line}
         <Typography variant="caption" sx={{ display: 'none', 'details[open] &': { display: 'block' },
-          fontVariantNumeric: 'tabular-nums' }}>{visits.join('\n')}</Typography>
+          fontVariantNumeric: 'tabular-nums' }}>{t(RSC.CALENDAR_MINUTES_TEXT, { n: readingMinutes(read.elapsed) })}</Typography>
         <ExpandMore sx={{ fontSize: 15, alignSelf: 'flex-start', mt: '2px' }} />
       </summary>
+      {read.visits.map(({ merge, undo }, i) => <Stack key={i} direction="row" alignItems="center" flexWrap="wrap" columnGap={0.75}>
+        <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>{visits[i]}</Typography>
+        {merge && <Button size="small" disabled={visitEditor.saving} sx={{ minWidth: 0, fontSize: 12, p: 0.25 }}
+          onClick={() => void visitEditor.merge(read.date, merge)}>{t(RSC.CALENDAR_MERGE_BUTTON)}</Button>}
+        {undo && <Button size="small" color="inherit" disabled={visitEditor.saving} sx={{ minWidth: 0, fontSize: 12, p: 0.25 }}
+          onClick={() => void visitEditor.merge(read.date, undo, true)}>{t(RSC.CALENDAR_UNDO_BUTTON)}</Button>}
+        {visitEditor.failed && (visitEditor.failed === merge?.current || visitEditor.failed === undo?.current) &&
+          <Typography role="alert" variant="caption" color="error">{t(RSC.CALENDAR_ERROR_ALERT)}</Typography>}
+      </Stack>)}
     </Box>}
   </Stack>;
 }

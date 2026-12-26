@@ -5,6 +5,8 @@ export enum RSC {
   CALENDAR_PREVIOUS_BUTTON = 'calendar.previous.button',
   CALENDAR_NEXT_BUTTON = 'calendar.next.button',
   CALENDAR_UNKNOWN_OPENING_TEXT = 'calendar.unknownOpening.text',
+  CALENDAR_MERGE_BUTTON = 'calendar.merge.button',
+  CALENDAR_UNDO_BUTTON = 'calendar.undo.button',
   CALENDAR_MINUTES_TEXT = 'calendar.minutes.text',
   CALENDAR_CLIPS_TEXT = 'calendar.clips.text',
   CALENDAR_COMPLETE_LABEL = 'calendar.complete.label',

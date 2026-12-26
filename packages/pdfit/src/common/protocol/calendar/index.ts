@@ -5,15 +5,17 @@ export const calendarRoutes = {
   books: { method: 'get', path: '/books' },
   count: { method: 'post', path: '/count' },
   report: { method: 'post', path: '/report' },
+  merge: { method: 'post', path: '/visits/merge' },
   save: { method: 'post', path: '/plans' },
   remove: { method: 'delete', path: '/plans/:id' },
 } as const;
 
 export type ReadingBook = { folder: string; filename: string; source: string; mountId?: string };
-export type ReadingVisit = { opened: string | null; elapsed: number };
+export type VisitBoundary = { previous: string; current: string };
+export type ReadingVisit = { opened: string | null; elapsed: number; merge?: VisitBoundary; undo?: VisitBoundary };
 export type ReadingSession = { date: string; book: ReadingBook; pages: number[]; elapsed: number; opened?: string | null };
 export type ReadingDay = Omit<ReadingSession, 'opened'> & { visits: ReadingVisit[]; clips: number };
-export type ReadingReport = ReadingSession & { session: string; total: number };
+export type ReadingReport = ReadingSession & { session: string; total: number; span?: number };
 export type PlanInput = { book: ReadingBook; start: string; weekdays: number[]; daily: number; total: number };
 export type ReadingPlan = PlanInput & { id: string };
 export type CalendarMonth = { history: ReadingDay[]; plans: ReadingPlan[] };
@@ -55,14 +57,20 @@ function isSession(value: unknown): value is ReadingSession {
 }
 export function isReport(value: unknown): value is ReadingReport {
   if (!object(value) || !validId(value.session) || !pageNumber(value.total)) return false;
-  const total = value.total;
+  const { total, span } = value;
   return isSession(value) && (value.opened === undefined || validOpening(value.opened)
     || (typeof value.opened === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}$/.test(value.opened)))
-    && value.elapsed <= 26 * 3600000 && value.pages.every(p => p <= total);
+    && value.elapsed <= 26 * 3600000 && value.pages.every(p => p <= total)
+    && (span === undefined || (typeof span === 'number' && Number.isInteger(span)
+      && span >= value.elapsed && span <= 26 * 3600000));
+}
+export function isBoundary(value: unknown): value is VisitBoundary {
+  return object(value) && validId(value.previous) && validId(value.current) && value.previous !== value.current;
 }
 function isDay(value: unknown): value is ReadingDay {
   return object(value) && typeof value.clips === 'number' && Number.isSafeInteger(value.clips) && value.clips >= 0
     && Array.isArray(value.visits) && value.visits.every(visit => object(visit) && validOpening(visit.opened)
+      && (visit.merge === undefined || isBoundary(visit.merge)) && (visit.undo === undefined || isBoundary(visit.undo))
       && typeof visit.elapsed === 'number' && Number.isSafeInteger(visit.elapsed) && visit.elapsed >= 0)
     && isSession(value);
 }
