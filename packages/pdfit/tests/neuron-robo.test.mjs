@@ -209,17 +209,17 @@ test('offline replay, paginated history and successive quiet five-minute retries
   assert.equal(model.current.id, '12');
 });
 
-test('sparse page uses another passage, history and notes, then saves one sentence with the original page', async () => {
+test('a contents page uses one passage, excludes notes and saves the actual source page', async () => {
   const book = { folder: 'a', filename: 'test.pdf' };
   let saved, evidence, reviewed, meta;
   const result = await generateRoboIdea({
     resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
-    ocr: { pdfPageCount: async () => 10, readReferencePage: async (_f,_n,i) => i === 1 ? '목차\n' + 'Chapter '.repeat(30) : '본문'.repeat(90) },
+    ocr: { pdfPageCount: async () => 10, readReferencePage: async (_f,_n,i) => i === 1 ? '목차\n' + 'Chapter '.repeat(30) : '잎이 지면 나뭇가지가 드러난다. '.repeat(12) },
     store: {
       source: async () => ({ title: 'Test', outline: [{ title: 'Trees', page: 1 }] }),
       clips: async () => [{ page: 3, comment: 'leaf' }], comments: async () => [{ body: 'question' }],
       feedback: noCard,
-      robo: { recent: async () => [roboTurn(1)], excerpts: async () => [],
+      robo: { recent: async () => [{ ...roboTurn(1), quiz: sampleQuiz }], excerpts: async () => [],
         save: async (which, page, draft) => { saved = which; meta = draft.meta; return { id: '2', page, text: draft.text }; } },
     },
     request: async (_endpoint, options) => {
@@ -229,21 +229,23 @@ test('sparse page uses another passage, history and notes, then saves one senten
       const data = JSON.parse(payload.messages[1].content);
       if (data.candidates) {
         reviewed = data.candidates;
+        assert.equal(data.current, evidence.current);
+        assert.equal(data.page, 3);
+        assert.ok(!('clips' in data || 'comments' in data));
         return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ pick: 1, gain: 'reread' }) } }] });
       }
       evidence = data;
-      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ notice: { clue: '본문', line: '잎이 없다면 나뭇가지가 더 잘 보이겠네. 다음 문장.' } }) } }] });
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ notice: { clue: '잎이 지면', line: '잎이 없다면 나뭇가지가 더 잘 보이겠네. 다음 문장.' } }) } }] });
     },
   }, book, { page: 2, language: 'ko' });
-  assert.equal(evidence.sparse, true);
-  assert.equal(evidence.excerpts[0].page, 3);
-  assert.equal(evidence.clips[0].text, 'leaf');
-  assert.equal(evidence.comments[0], 'question');
+  assert.equal(evidence.page, 3);
+  assert.match(evidence.current, /잎이 지면/);
+  assert.ok(!('clips' in evidence || 'comments' in evidence || 'excerpts' in evidence));
   assert.equal(evidence.previous[0], 'Idea 1');
   assert.equal(saved, book);
-  assert.deepEqual(reviewed, ['잎이 없다면 나뭇가지가 더 잘 보이겠네.']);
-  assert.deepEqual(meta, { voice: 'notice', clue: '본문' });
-  assert.deepEqual(result, { id: '2', text: '잎이 없다면 나뭇가지가 더 잘 보이겠네.', page: 2 });
+  assert.deepEqual(reviewed, [{ clue: '잎이 지면', line: '잎이 없다면 나뭇가지가 더 잘 보이겠네.' }]);
+  assert.deepEqual(meta, { voice: 'notice', clue: '잎이 지면' });
+  assert.deepEqual(result, { id: '2', text: '잎이 없다면 나뭇가지가 더 잘 보이겠네.', page: 3 });
 });
 
 test('contracts reject malformed items and tool text, preserving decimal points and CJK punctuation', () => {
@@ -260,7 +262,7 @@ test('a grounded fresh observation wins over a missing clue, a near-repeat or an
   const notice = { clue: '싹을 준비', line: '겨울 나뭇가지를 확대하면 봄이 벌써 짐을 싸 둔 셈이네.' };
   const play = { clue: '잎을', line: '잎이 떨어진 뒤엔 어떤 모습일까, 궁금하지?' };
   const attempt = { clue: '다람쥐', line: '다람쥐도 여기서 잠을 자겠네.' };
-  assert.match(companionPrompt('ko', evidence.previous), /No questions/);
+  assert.match(companionPrompt('ko', evidence.previous), /질문은 하지 마/);
   assert.deepEqual(rankIdeas(JSON.stringify({ notice, play, try: attempt }), 'ko', evidence, 1),
     [{ line: notice.line, voice: 'notice', clue: notice.clue, used: [] }]);
   assert.throws(() => rankIdeas(JSON.stringify({ play, try: attempt }), 'ko', evidence, 2));
@@ -276,6 +278,14 @@ test('Korean drafts drop stray fragments and unsupported clause numbers while ke
   assert.throws(() => rank('약관 4조가 없어지면 그때는 어떨까?'));
   const valid = '제3조에서 말한pdf를 API로 볼 수 있을까?';
   assert.deepEqual(rank(valid + '.').map(item => item.line), [valid]);
+});
+
+test('Korean observations keep conversational endings when comparing a row', () => {
+  const evidence = { book: '그래프', current: '스키마 정의 방식. RDF는 온톨로지, 속성 그래프는 레이블과 속성을 쓴다.',
+    sparse: false, excerpts: [], chapters: [], previous: [] };
+  const rank = line => rankIdeas(JSON.stringify({ notice: { clue: '스키마 정의 방식', line } }), 'ko', evidence, 0, 'idea');
+  assert.throws(() => rank('속성 그래프는 레이블과 속성으로 더 직관적으로 잡는다.'));
+  assert.equal(rank('구조를 정의할 때 RDF는 온톨로지를, 속성 그래프는 레이블과 속성을 써.').length, 1);
 });
 
 test('the reviewer can veto the top line and cannot inject a new answer', () => {
@@ -501,14 +511,14 @@ test('a rejected reference-page draft switches excerpts and a new request sample
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
       assert.ok(!('logit_bias' in payload));
-      seen.push(JSON.parse(payload.messages[1].content).excerpts.map(row => row.page));
+      seen.push(JSON.parse(payload.messages[1].content).page);
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }] });
     },
   }, { folder: 'a', filename: 'x.pdf' }, { page: 10, language: 'en' });
   assert.equal(await run(), null);
   random.mock.mockImplementation(() => .6);
   assert.equal(await run(), null);
-  assert.deepEqual(seen, [[2],[7],[7],[2]]);
+  assert.deepEqual(seen, [2,7,7,2]);
 });
 
 test('a long generation can send keepalives before the saved bubble arrives', async () => {

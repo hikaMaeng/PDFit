@@ -19,9 +19,13 @@ export interface RoboOptions {
   pageEdits?: PageEditCoordinator;
 }
 
-export function sparsePage(text: string) {
-  return text.trim().length < 140 || /^(?:목차|차례|색인|찾아보기|참고\s*문헌|참고\s*자료|(?:table of )?contents|index|references|bibliography|目录|目次|参考文献)(?:\s|$)/imu.test(text.trim())
+function navigationPage(text: string) {
+  return /^(?:목차|차례|색인|찾아보기|참고\s*문헌|참고\s*자료|(?:table of )?contents|index|references|bibliography|目录|目次|参考文献)(?:[ \t]*(?:\r?\n|$)|\s+\d+\s*$)/iu.test(text.trim())
     || (text.match(/(?:\.{3,}|…+)\s*\d+/g)?.length ?? 0) >= 3;
+}
+
+export function sparsePage(text: string) {
+  return text.trim().length < 140 || navigationPage(text);
 }
 
 const TRIALS = 60;
@@ -54,17 +58,22 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
     console.warn('[book-bot] Robo personalization unavailable:', error instanceof Error ? error.name : 'unknown');
     return [[], []] as [RoboGuide[], RoboQuizTrial[]];
   });
-  const [current, samples, clips, comments, [guides, trials]] = await Promise.all([
-    read(page), robo.excerpts(book, page, anchor), store.clips(book), store.comments(book), personal,
-  ]);
+  const [current, [guides, trials]] = await Promise.all([read(page), personal]);
   const cards = { line: guidesFor(guides, 'line'), quiz: guidesFor(guides, 'quiz') };
   const plan = quizPlan(trials, recent);
   const outline = (source.outline ?? []).filter(row => row.title.trim());
   const section = outline.filter(row => row.page && row.page <= page).at(-1);
   const text = current?.trim() ?? '';
-  const sparse = sparsePage(text);
+  // A short paragraph can explain a complete idea even when it is too short for a quiz.
+  const fallback = navigationPage(text) || !/\p{L}/u.test(text);
+  const sparse = fallback || sparsePage(text);
+  const mayQuiz = nextTurn(recent, !sparse || fallback, plan.interval) === 'quiz';
+  const [samples, clips, comments] = await Promise.all([
+    fallback || mayQuiz ? robo.excerpts(book, page, anchor) : [],
+    mayQuiz ? store.clips(book) : [], mayQuiz ? store.comments(book) : [],
+  ]);
   const excerpts = sparse ? samples.filter(row => !sparsePage(row.text)) : samples;
-  if (sparse && !excerpts.length) {
+  if (fallback && !excerpts.length) {
     // A newly opened book may have no searchable OCR yet. Avoid scanning a whole chapter.
     for (const n of new Set([page + 1, anchor, page - 1])) {
       if (n < 1 || n > count || n === page) continue;
@@ -79,6 +88,7 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
   const previous = [...new Set([...recent.slice(0, 6), ...samePage, ...recent].map(row => row.text))].slice(0, 14);
   // The writer sees one passage on navigation pages, not a collage of unrelated chapters.
   if (sparse) excerpts.sort((a, b) => Math.abs(a.page - anchor) - Math.abs(b.page - anchor));
+  if (fallback && !excerpts.length) return null;
   const mode = nextTurn(recent, !sparse || excerpts.length > 0, plan.interval);
   const passage = sparse ? { current: excerpts.length ? '' : text.slice(0, 2600) } : readingFocus(text, language, previous, samePage.length);
   const context = {
@@ -124,36 +134,39 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
     const ids = sent.map(guide => guide.id);
     const guided = sent.length ? { guides: sent } : {};
     const frame = retry?.context ?? context;
-    const selected = retry ? [] : sparse && excerpts.length ? [excerpts[attempt % excerpts.length]] : excerpts;
-    const evidence = { ...frame, excerpts: selected };
+    const excerpt = fallback && !retry ? excerpts[attempt % excerpts.length] : undefined;
+    const selected = retry ? [] : excerpt ? [excerpt] : excerpts;
+    // Keep the writer and reviewer on one passage, including after a failed quiz.
+    const lineInput = { page: excerpt?.page ?? page, ...(excerpt ? { current: excerpt.text } : passage), previous };
     const prompt = (turn === 'quiz' ? quizPrompt(language, { ...plan, retry: !!retry, guided: sent.length > 0 })
       : companionPrompt(language, previous, turn === 'question', sent.length > 0)) + note;
     // Only editorial rejections get a second draft. Transport errors go straight to the five-minute backoff.
-    // Keep old wording out of the writer's examples. The reviewer checks full messages.
-    const writing = language === 'ko' ? {
-      ...evidence,
-      previous: evidence.previous.map(line => line.split(/\s+/).slice(0, 5).join(' ')),
-      chapters: selected.length || !evidence.sparse ? [] : evidence.chapters,
-      excerpts: evidence.sparse ? selected : [],
-    } : evidence;
+    // Keep the existing abbreviated history for Korean quiz drafts.
+    const quizInput = { ...frame, page: excerpt?.page ?? frame.page, excerpts: selected };
+    const writing = turn !== 'quiz' ? lineInput : language === 'ko' ? {
+      ...quizInput,
+      previous: frame.previous.map(line => line.split(/\s+/).slice(0, 5).join(' ')),
+      chapters: [],
+      excerpts: frame.sparse ? selected : [],
+    } : quizInput;
     const answer = await complete(prompt, { ...writing, ...guided, rejected }, .8);
     signal?.throwIfAborted();
     if (turn === 'quiz') {
       let draft;
       try {
-        draft = quizDraft(answer, language, evidence, seed, { level: plan.level, form: plan.form, guides: ids,
+        draft = quizDraft(answer, language, quizInput, seed, { level: plan.level, form: plan.form, guides: ids,
           ...(retry && { retry: { id: retry.trial.id, ...retry.context.retry } }) });
       } catch { draft = null; }
       if (draft) {
         const { text, quiz, meta } = draft;
         // The reviewer solves blind: no answer index, no explanation and not the choice the reader once made.
         const verdict = await complete(quizReview(plan.form, !!retry), {
-          ...evidence, ...(retry && { retry: { question: retry.context.retry.question } }),
+          ...quizInput, ...(retry && { retry: { question: retry.context.retry.question } }),
           language, form: plan.form, question: text, choices: quiz.choices,
         }, .1);
         signal?.throwIfAborted();
-        const verified = reviewedQuiz(verdict, quiz, language, evidence);
-        if (verified) return robo.save(book, evidence.page, { text, quiz: verified, meta: { ...meta, ...usedGuides(meta.used) } });
+        const verified = reviewedQuiz(verdict, quiz, language, quizInput);
+        if (verified) return robo.save(book, quizInput.page, { text, quiz: verified, meta: { ...meta, ...usedGuides(meta.used) } });
       }
       // A failed retry stays due. This turn goes on with an ordinary quiz, and a failed quiz with an observation,
       // so a reader is never blocked on a quiz with no unique answer.
@@ -163,7 +176,7 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
     }
     let candidates: Candidate[];
     try {
-      candidates = rankIdeas(answer, language, evidence, seed, turn, ids);
+      candidates = rankIdeas(answer, language, { ...lineInput, sparse: false, book: '', chapters: [], excerpts: [] }, seed, turn, ids);
     } catch {
       if (attempt) {
         console.info('[book-bot] Robo redraft: no usable candidate');
@@ -171,15 +184,14 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
       }
       // The checks refuse a second sentence and the wrong ending most often, so the note names them.
       note += '\nDraft again as valid JSON. Use exact clues and fresh details absent from previous bubbles. Each line is exactly ONE sentence' +
-        (language === 'ko' ? ' of at most 60 characters' : '') + (turn === 'question' ? ' that ends with a question mark.' : ' and not a question.');
+        (language === 'ko' ? ' in concise, conversational Korean' : '') + (turn === 'question' ? ' that ends with a question mark.' : ' and not a question.');
       continue;
     }
-    // Without guides the reviewer gets the request it got before reader cards existed.
-    const verdict = await complete(reviewPrompt(sent.length > 0), { ...evidence, ...guided, turn,
-      candidates: sent.length ? candidates.map(({ line, used }) => ({ line, used })) : candidates.map(item => item.line) }, .1);
+    const verdict = await complete(reviewPrompt(sent.length > 0), { ...lineInput, ...guided, turn,
+      candidates: candidates.map(({ clue, line, used }) => ({ clue, line, ...(sent.length && { used }) })) }, .1);
     signal?.throwIfAborted();
     const { pick, retry: advice } = reviewResult(verdict, candidates);
-    if (pick) return robo.save(book, page, { text: pick.line, meta: { voice: pick.voice, clue: pick.clue, ...usedGuides(pick.used) } });
+    if (pick) return robo.save(book, lineInput.page, { text: pick.line, meta: { voice: pick.voice, clue: pick.clue, ...usedGuides(pick.used) } });
     if (attempt) {
       console.info('[book-bot] Robo redraft: no selection');
       return null;

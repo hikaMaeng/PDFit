@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { generateRoboIdea } from '../dist/server/book-bot/robo/idea.js';
 import { nextTurn, quizDraft, quizPrompt, quizReview } from '../dist/server/book-bot/robo/quiz.js';
 import { quizPlan } from '../dist/server/book-bot/robo/quizPlan.js';
@@ -109,13 +108,6 @@ test('a quiz missed on its first answer is asked again once, after six more bubb
   assert.equal(quizPlan([retired, trial(13, 1, { retryOf: '10' }), later], after(9).slice(0, 6)).retry, later);
 });
 
-// SHA-256 of the writer and reviewer request bodies produced by the generation code before reader cards (commit a7f08e60).
-const before = {
-  ko: { idea: ['dd7e2f8fa47e6a41de6858a53b587d46f365a4dbb880f7062f1b845b3d862886', 'a881316ec04c3d037670a860ea987b4aa3e96ec6c250e18a6fdb229b10d99005'],
-    question: ['b9e0be173795f895973fca8f3babc78d9b6b5f26c6aac8e0a0e0c3cac27cb44b', 'd21f392afedf480c4e517061fc1501a84abef7bca24e43dacc7fee95bf79fd87'] },
-  en: { idea: ['1bd124af86ab86eb82c4a0d169652b5a0e800eadecfc55e57687953e4c277f1d', 'd5bc1464ee558bb5489806ab892dc8284e8d2b37041c7e83c32ba4bb07725384'],
-    question: ['4e5951e83bd8aa3991944b64b25676d73804f77d5836937ebcec841a6d828d87', '222bea7d57a50a23f20f890a8498326a67aabad015ef7f913061ac222a9af751'] },
-};
 const lines = {
   ko: { idea: '작년 같은 달 장부를 옆에 펴 두면 행사 덕인지 계절 덕인지 갈리겠네.', question: '행사가 없던 해의 같은 달 장부를 본다면 뭘 먼저 비교하고 싶어?' },
   en: { idea: 'Lay last year\'s ledger for that month beside this one and the season drops out.',
@@ -125,23 +117,33 @@ const histories = {
   idea: [],
   question: [{ ...idea(3, '영수증이 없으면 환불 창구에서 돌아서야겠네.') }, { ...asked(2) }],
 };
-const hashes = calls => calls.map(call => createHash('sha256').update(call.body).digest('hex'));
 const plainReply = (language, turn) => kind => kind === 'line' ? { notice: { clue: '같은 달', line: lines[language][turn] } } : { pick: 1, gain: 'decision' };
 
-test('without guides the line and review requests are byte-identical to the ones sent before reader cards', async t => {
+test('unguided lines and questions use the same passage and send each clue to review', async t => {
   for (const language of ['ko', 'en']) for (const turn of ['idea', 'question']) {
     const { calls, saved } = await generate(t, { language, recent: histories[turn], reply: plainReply(language, turn) });
-    assert.deepEqual(hashes(calls), before[language][turn], language + ' ' + turn);
+    const [writer, review] = calls;
+    assert.deepEqual(calls.map(c => c.kind), ['line', 'review']);
+    assert.equal(writer.system, companionPrompt(language, writer.data.previous, turn === 'question'));
+    assert.equal(review.system, REVIEW);
+    for (const { data } of calls) {
+      assert.equal(data.current, sales.trim());
+      assert.equal(data.focus, writer.data.focus);
+      for (const key of ['guides', 'clips', 'comments', 'excerpts', 'chapters', 'section', 'book']) assert.ok(!(key in data));
+    }
+    assert.deepEqual(review.data.candidates, [{ clue: '같은 달', line: lines[language][turn] }]);
     assert.deepEqual(saved, [{ page: 1, text: lines[language][turn], meta: { voice: 'notice', clue: '같은 달' } }]);
   }
   // Lines that apply to quizzes only do not touch a line request.
   const quizOnly = await generate(t, { guides: [guide(4, 'book', 'quiz', 'reader')], reply: plainReply('ko', 'idea') });
-  assert.deepEqual(hashes(quizOnly.calls), before.ko.idea);
+  const plain = await generate(t, { reply: plainReply('ko', 'idea') });
+  assert.deepEqual(quizOnly.calls.map(c => c.body), plain.calls.map(c => c.body));
   assert.equal(companionPrompt('ko', [], false, false), companionPrompt('ko', []));
   assert.equal(reviewPrompt(false), REVIEW);
 });
 
 test('a failed reader-card read is logged and generation goes on as before', async t => {
+  const plain = await generate(t, { reply: plainReply('ko', 'idea') });
   const warn = t.mock.method(console, 'warn', () => {});
   for (const feedback of [
     { guides: async () => { throw new Error('relation "book_robo_guides" does not exist'); }, quizTrials: async () => [] },
@@ -149,11 +151,52 @@ test('a failed reader-card read is logged and generation goes on as before', asy
     undefined,
   ]) {
     const { calls, saved } = await generate(t, { feedback, reply: plainReply('ko', 'idea') });
-    assert.deepEqual(hashes(calls), before.ko.idea);
+    assert.deepEqual(calls.map(c => c.body), plain.calls.map(c => c.body));
     assert.equal(saved.length, 1);
   }
   assert.equal(warn.mock.callCount(), 3);
   assert.ok(warn.mock.calls.every(call => !/book_robo_guides/.test(call.arguments.join(' '))));
+});
+
+test('a short explanation stays on its page even when another page is long enough for a quiz', async t => {
+  const text = '같은 달의 매출을 비교하면 계절의 영향을 줄일 수 있다.';
+  const line = '계절의 영향을 줄이려고 매출을 비교할 때 같은 달을 고르는 거야.';
+  const { calls, saved } = await generate(t, { pages: n => n === 1 ? text : sales, reply: kind =>
+    kind === 'line' ? { notice: { clue: '계절의 영향을 줄일', line } } : { pick: 1, gain: 'explain' } });
+  assert.deepEqual(calls.map(c => c.data.current), [text, text]);
+  assert.equal(saved[0].page, 1);
+  assert.equal(saved[0].text, line);
+});
+
+test('a failed quiz cannot leak its notes or other pages into a line or its review', async t => {
+  const { calls, saved } = await generate(t, { recent: [idea(1)], reply: kind =>
+    kind === 'quiz' ? {} : plainReply('ko', 'idea')(kind) });
+  assert.deepEqual(calls.map(c => c.kind), ['quiz', 'line', 'review']);
+  assert.equal(calls[0].data.comments[0], '의견');
+  for (const { data } of calls.slice(1)) {
+    assert.equal(data.current, sales.trim());
+    assert.ok(!('comments' in data || 'clips' in data || 'excerpts' in data));
+  }
+  assert.equal(saved[0].page, 1);
+});
+
+test('a real term in an unrelated story is not enough to pass review', async t => {
+  const story = '영수증 하나 때문에 내일 사장님한테 구박받을지도 몰라.';
+  const explanation = '환불을 받으려면 구매를 증명할 영수증이 필요해.';
+  const { calls, saved } = await generate(t, { reply: (kind, data, system, n) => {
+    if (kind === 'line') return { notice: { clue: '영수증이 있을 때만', line: n === 1 ? story : explanation } };
+    assert.match(system, /A matching word alone is insufficient/);
+    return data.candidates[0].line === story ? { pick: 0, reason: 'accuracy' } : { pick: 1, gain: 'explain' };
+  } });
+  assert.deepEqual(calls[2].data.rejected, [story]);
+  assert.match(calls[2].system, /Check the line against its clue in current/);
+  assert.deepEqual(saved.map(row => row.text), [explanation]);
+});
+
+test('a navigation page without a passage does not turn the title into a claim', async t => {
+  const { calls, saved } = await generate(t, { pages: () => '목차', reply: () => assert.fail('no evidence') });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(saved, []);
 });
 
 const cards = [
@@ -188,7 +231,7 @@ test('guides reach the writer and the reviewer, survive a redraft and the follow
     assert.ok(review.system.startsWith(REVIEW) && review.system.includes('This request has guides'));
     // Every grounded candidate reaches the reviewer. A guide that was not sent is dropped.
     assert.deepEqual([...review.data.candidates].sort((x, y) => x.line.localeCompare(y.line)),
-      [{ line: a, used: ['c9', 'c12'] }, { line: b, used: [] }, { line: c, used: ['c9'] }].sort((x, y) => x.line.localeCompare(y.line)));
+      [{ ...draft.notice }, { ...draft.try, used: [] }, { ...draft.play }].sort((x, y) => x.line.localeCompare(y.line)));
   }
   assert.deepEqual(saved, [{ page: 1, text: a, meta: { voice: 'notice', clue: '같은 달', used: ['9', '12'] } }]);
 
