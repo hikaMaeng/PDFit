@@ -12,6 +12,55 @@ const context = { tabId, surface: 'viewer', book, page: 2, pageCount: 100, revis
 const signal = new AbortController().signal;
 const command = (action, args = {}) => ({ id: commandId, action, args, kind: actionFor(action).kind, label: actionFor(action).label });
 
+test('calendar registration uses the live book, local day and editor defaults, and reports only successful saves', async () => {
+  const previous = globalThis.window;
+  const calls = [];
+  const live = { ...context, viewer: { ...context.viewer, today: '2026-12-27', readingBook: { ...book, source: '' } } };
+  const host = { snapshot: () => live };
+  globalThis.window = { confirm: () => false, fetch: async (path, init) => {
+    calls.push([path, JSON.parse(init.body)]);
+    return new Response(null, { status: calls.length === 1 ? 204 : 409 });
+  } };
+  try {
+    const saved = await executeBrowserAction(command('calendar.plan'), live, host, signal);
+    assert.equal(saved.status, 'done');
+    const plan = { book: live.viewer.readingBook, start: '2026-12-27', weekdays: [0, 1, 2, 3, 4, 5, 6], daily: 10, total: 100 };
+    assert.deepEqual(calls, [['/api/calendar/plans', plan]]);
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.data)), plan);
+    const changed = { snapshot: () => ({ ...live, book: { ...book, filename: 'Other.pdf' } }) };
+    assert.equal((await executeBrowserAction(command('calendar.plan'), live, changed, signal)).status, 'failed');
+    assert.equal((await executeBrowserAction(command('calendar.delete_plan', { id: tabId }), live, host, signal)).status, 'failed');
+    assert.equal(calls.length, 1);
+    assert.equal((await executeBrowserAction(command('calendar.plan'), live, host, signal)).status, 'failed');
+    assert.equal(calls.length, 2);
+  } finally { globalThis.window = previous; }
+});
+
+test('calendar uses the reading history identity for Drive and counts an explicitly selected book separately', async () => {
+  const previous = globalThis.window;
+  const calls = [];
+  const readingBook = { ...book, source: 'drive:file' };
+  const live = { ...context, book: { ...book, folder: tabId, driveFileId: 'file' }, viewer: { access: 'free-drive', readingBook } };
+  const run = (action, args) => executeBrowserAction(command(action, args), live, { snapshot: () => live }, signal);
+  globalThis.window = { fetch: async (path, init) => {
+    calls.push([path, JSON.parse(init.body)]);
+    return path.endsWith('/count') ? Response.json(43) : new Response(null, { status: 204 });
+  } };
+  try {
+    const schedule = { start: '2026-12-28', weekdays: [1, 3, 5], daily: 5 };
+    assert.equal((await run('calendar.count')).data, 43);
+    assert.equal((await run('calendar.plan', schedule)).status, 'done');
+    const other = { ...book, filename: 'Other.pdf', source: '' };
+    assert.equal((await run('calendar.plan', { ...schedule, ...other, id: commandId })).status, 'done');
+    assert.deepEqual(calls, [
+      ['/api/calendar/count', readingBook],
+      ['/api/calendar/plans', { book: readingBook, ...schedule, total: 100 }],
+      ['/api/calendar/count', other],
+      ['/api/calendar/plans', { book: other, ...schedule, total: 43, id: commandId }],
+    ]);
+  } finally { globalThis.window = previous; }
+});
+
 test('catalog action ids are unique and contract validation accepts only declared inputs', () => {
   assert.equal(new Set(actionCatalog.map(action => action.id)).size, actionCatalog.length);
   assert.equal(validateActionArgs(actionFor('library.rename_book'), { folder: 'Science', filename: 'old.pdf', newName: 'new.pdf' }), true);

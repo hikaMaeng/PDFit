@@ -60,6 +60,7 @@ import { ReaderToolbar } from './ReaderToolbar.js';
 import { OpeningPageSurface } from './OpeningPageSurface.js';
 import { PageScrollbar, PAGE_SCROLLBAR_WIDTH } from './PageScrollbar.js';
 import { createReadingClock, trackReading } from '../../model/calendar/tracker.js';
+import { localDate } from '../../model/calendar/clock.js';
 import type { ReadingBook } from '../../../common/protocol/calendar/index.js';
 import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
 import { HandGestureButton } from '../../viewer/hand-gestures/HandGestureButton.js';
@@ -681,6 +682,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         revision: documentRevision() ?? undefined, page: current.activePage ?? 1, pageCount: current.pageCount || undefined,
         selection: previousSelection.current || undefined, outline: outlineState(),
         viewer: { documentId, access: assistantViewer.access ?? 'local', readOnly, layout: current.viewMode === 'spread' ? 'double' : 'single', continuous: current.scrollMode === 'continuous',
+          today: localDate(), readingBook: source !== undefined ? { folder, filename, source } : undefined,
           zoom: Math.round(current.zoom * 100), fit: current.fitMode, coverAlone: current.spreadPairing === 'alone',
           deskew: current.deskew, ...current.colorAdjustments, tool: activeAnnotation.toolModel.getTool(),
           annotationStyle: activeAnnotation.displayedStyle, selectedAnnotation: activeAnnotation.selectedId,
@@ -996,7 +998,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       return snapshot();
     } });
     return () => { unregisterHost(); unsubscribeOutline?.(); };
-  }, [assistantViewer, controller, openingLocked, readOutline, outlineStorage, pageEdit, url, documentId, annotation, canvasMove, readOnly,
+  }, [assistantViewer, folder, filename, source, controller, openingLocked, readOutline, outlineStorage, pageEdit, url, documentId, annotation, canvasMove, readOnly,
     goToPage, openOutline, changePageLayout, selectSpreadCover, toggleContinuousScroll, onColorAdjustmentsChange, onBookmarkCaptured, onBookmarkUpdated, bookmarks, onBookmarkRefresh, outlinePanel, uiHidden, gestureSession, runGestureCommand]);
 
   const selectAnnotationTool = useCallback((tool: AnnotationTool) => {

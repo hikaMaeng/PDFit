@@ -11,6 +11,7 @@ export type DirectOperation = {
 export function directOperation(question: string, context: Bot2Context): DirectOperation | undefined {
   if (context.surface !== 'viewer' || !context.book) return undefined;
   const text = question.normalize('NFKC').trim();
+  if (/달력|캘린더|(?:독서|학습|읽기)\s*계획/.test(text)) return undefined;
   if (!/[가-힣]/.test(text) || /요약|설명|분석|비교|의견|토론|퀴즈|아이디어|다이어그램|이미지|낭독|번역|추천|그려|만들|방법|어떻게|왜|가능한지|다른\s*책|외부|웹\s*검색/.test(text)) return undefined;
   const hasOutline = /목\s*차/.test(text);
   const hasRead = /조회|읽고|읽어|알려|확인|몇\s*개|몇\s*쪽|몇\s*페이지|보여|개수|항목\s*수/.test(text);

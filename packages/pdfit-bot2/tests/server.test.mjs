@@ -36,6 +36,21 @@ test('browser commands require a real action, allowed surface, and valid argumen
   assert.ok(discovered.result.action.parameters);
 });
 
+test('viewer offers the study calendar directly and reserves plan defaults for creation', async () => {
+  const names = bot2Tools(options, context).map(t => t.function.name);
+  for (const action of ['month', 'books', 'count', 'plan', 'delete_plan']) {
+    assert.ok(names.includes('pdfit_calendar__' + action));
+  }
+  assert.equal((await invoke('pdfit_calendar__plan', {})).command.action, 'calendar.plan');
+  assert.equal((await invoke('pdfit_calendar__plan', {}, {}, { ...context, book: undefined })).status, 'failed');
+  const id = '11111111-1111-4111-8111-111111111111';
+  for (const args of [{ id }, { filename: 'Other.pdf' }, { weekdays: [] }, { weekdays: [1, 1] }, { daily: 0 }]) {
+    assert.equal((await invoke('pdfit_calendar__plan', args)).status, 'failed');
+  }
+  assert.equal((await invoke('pdfit_calendar__plan', { id, start: '2026-12-28', weekdays: [1, 3], daily: 7 })).command.kind, 'change');
+  assert.equal(directOperation('전체 쪽수를 확인하고 이 책을 학습계획으로 등록해 줘', context), undefined);
+});
+
 test('stable surface tools execute outline and state directly and discovery supplies schemas in one result', async () => {
   const first = bot2Tools(options, context);
   const next = bot2Tools(options, { ...context, page: 42, outline: { entries: [{ title: 'changed' }] } });

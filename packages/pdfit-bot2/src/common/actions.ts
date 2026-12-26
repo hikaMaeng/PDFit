@@ -28,6 +28,8 @@ const filename = { ...name, pattern: '^[^/\\\\]+\\.pdf$' };
 const color = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' };
 const page = integer(1);
 const book = { folder: name, filename, driveFileId: id };
+const calendarBook = { ...book, folder: string(1024), source: string(1024), mountId: id };
+const planId = { ...id, pattern: '^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$' };
 const current = { ...book, page };
 const viewerOnly: ActionSpec['surfaces'] = ['viewer'];
 const action = (id: string, label: string, description: string, kind: ActionKind,
@@ -199,11 +201,12 @@ export const actionCatalog: ActionSpec[] = [
   action('speech.script_edit', '낭독 스크립트 편집', 'Save edited text or line IDs using current OCR revision and current speech script revision.', 'change', { ...current,revision:id,scriptRevision:id,text:nonempty(100000),lines:array(speechLine,10000) }, ['revision','scriptRevision']),
   action('speech.script_reset', '낭독 스크립트 삭제', 'Delete one stored speech script using its current OCR and script revisions.', 'change', { ...current,revision:id,scriptRevision:id }, ['revision','scriptRevision']),
   action('speech.clear_audio', '낭독 줄 음성 재생성 준비', 'Clear cached audio for exactly the specified line ID using the current speech script revision.', 'change', { ...current,revision:id,scriptRevision:id,lineId:id }, ['revision','scriptRevision','lineId']),
-  action('calendar.month', '독서 달력', 'Read reading history and plans for a month; first is YYYY-MM-01.', 'read', { first: { ...name, pattern: '^\\d{4}-\\d{2}-01$' }, zone: string(100) }, ['first']),
-  action('calendar.books', '독서 계획용 책 검색', 'Search books to use in reading plans.', 'read', { query: string(2048) }, ['query']),
-  action('calendar.count', '독서 계획용 총 페이지 조회', 'Read the actual total page count used by the reading plan model.', 'read', { ...book,source:string(),mountId:id }),
-  action('calendar.plan', '독서 계획 저장', 'Add or edit a reading plan. weekdays are integers 0 Sunday to 6 Saturday.', 'change', { ...book, source: string(), mountId: id, id, start: { ...name, pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, weekdays: array(integer(0, 6), 7), daily: page, total: page }, ['start', 'weekdays', 'daily', 'total']),
-  action('calendar.delete_plan', '독서 계획 삭제', 'Remove the plan with the supplied plan id.', 'change', { id }, ['id']),
+  action('calendar.month', '학습달력 조회', 'Read reading history and plans including IDs. first is YYYY-MM-01. Use viewer.today for relative dates.', 'read', { first: { ...name, pattern: '^\\d{4}-\\d{2}-01$' }, zone: string(100) }, ['first']),
+  action('calendar.books', '학습달력 책 검색', 'Search other books for reading plans. Use the exact folder, filename and source returned.', 'read', { query: string(2048) }, ['query']),
+  action('calendar.count', '학습달력 총 쪽수 조회', 'Get the page count for a reading plan. Omit book fields for the open book.', 'read', calendarBook),
+  action('calendar.plan', '학습계획 저장', 'Register or edit a reading plan (독서계획) in 학습달력. For 이 책 omit book fields and total. To register with defaults call once with {}. Defaults: viewer.today, every day, 10 pages/day. start is YYYY-MM-DD, weekdays 0 Sunday to 6 Saturday, daily is pages/day. For edits supply the plan id from calendar.month and the full schedule, preserving unchanged fields. Report the saved schedule.', 'change',
+    { ...calendarBook, id: planId, start: { ...name, pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, weekdays: { ...array(integer(0, 6), 7), minItems: 1 }, daily: page, total: page }),
+  action('calendar.delete_plan', '학습계획 삭제', 'Remove the whole reading plan only on explicit request. Use the matching id from calendar.month.', 'change', { id: planId }, ['id']),
   action('sharing.recipients', '공유 대상 목록', 'List users to whom the current account may share PDF books.', 'read'),
   action('sharing.inbox', '받은 책', 'List books shared with the current account.', 'read'),
   action('sharing.grants', '책 공유 상태', 'List existing access grants for one PDF.', 'read', book),
@@ -353,6 +356,13 @@ export function isActionAvailable(spec:ActionSpec, context:Bot2Context):boolean 
 
 export function validateActionContext(spec:ActionSpec,args:Record<string,unknown>,context:Bot2Context):boolean {
   if(!isActionAvailable(spec,context))return false;
+  if (spec.id === 'calendar.plan' || spec.id === 'calendar.count') {
+    if (args.folder !== undefined || args.filename !== undefined || args.driveFileId !== undefined) {
+      if (args.folder === undefined || args.filename === undefined) return false;
+    } else if (!context.book || args.source || args.mountId) return false;
+    if (args.id && (!args.start || !args.daily || !args.weekdays)) return false;
+    if (Array.isArray(args.weekdays) && new Set(args.weekdays).size !== args.weekdays.length) return false;
+  }
   if(context.surface!=='viewer')return true;
   const access=context.viewer?.access??'local';
   if((spec.id==='viewer.open'||spec.id==='viewer.panel')&&args.panel==='metadata'&&context.viewer?.metadataEnabled!==true)return false;

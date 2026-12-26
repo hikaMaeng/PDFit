@@ -52,6 +52,24 @@ function targetBook(args: JsonRecord, context: Bot2Context, allowExternal = fals
   return book;
 }
 
+function calendarTarget(args: JsonRecord, context: Bot2Context) {
+  const target = targetBook(args, context, true);
+  const tracked = record(context.viewer?.readingBook);
+  // Drive uses the mount ID for viewer actions but the display folder for reading history.
+  const current = args.folder === undefined || (target.filename === context.book?.filename &&
+    (target.folder === context.book.folder || target.folder === tracked?.folder) &&
+    (!args.driveFileId || args.driveFileId === context.book.driveFileId) &&
+    (args.source === undefined || args.source === (tracked?.source ?? '')));
+  if (current && tracked) {
+    return { folder: tracked.folder, filename: tracked.filename, source: tracked.source };
+  }
+  if (current && (target.driveFileId || context.viewer?.access === 'sample' || context.viewer?.access === 'free-drive')) {
+    throw new ActionFailure('Wait for the viewer to load the calendar book before planning.');
+  }
+  if (target.driveFileId && !args.source) throw new ActionFailure('Use the source returned by calendar.books.');
+  return { folder: target.folder, filename: target.filename, source: args.source ?? '', mountId: args.mountId };
+}
+
 function targetPage(args: JsonRecord, context: Bot2Context, book: Book): number {
   const page = typeof args.page === 'number' ? args.page : sameBook(book, context.book) ? context.page : undefined;
   if (!page || !Number.isInteger(page) || page < 1 || (sameBook(book, context.book) && context.pageCount && page > context.pageCount)) {
@@ -632,13 +650,17 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'speech.clear_audio': return contentMutation(send('/api/ocr/page/speech/script','PUT',{...ocrPage(),revision:a.revision,scriptRevision:a.scriptRevision,clearAudioId:a.lineId},await revision()), 'speech');
     case 'calendar.month': return get('/api/calendar/month' + query({ first: a.first, zone: a.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone }));
     case 'calendar.books': return get('/api/calendar/books' + query({ q: a.query }));
-    case 'calendar.count': {
-      const target=targetBook(a,context,true);
-      return send('/api/calendar/count','POST',{folder:target.folder,filename:target.filename,source:a.source??'',mountId:a.mountId});
-    }
+    case 'calendar.count': return send('/api/calendar/count', 'POST', calendarTarget(a, context));
     case 'calendar.plan': {
-      const target=targetBook(a,context,true);
-      return send('/api/calendar/plans','POST',{id:a.id,book:{folder:target.folder,filename:target.filename,source:a.source??'',mountId:a.mountId},start:a.start,weekdays:a.weekdays,daily:a.daily,total:a.total});
+      const target = calendarTarget(a, context);
+      const start = a.start ?? context.viewer?.today;
+      if (!start) throw new ActionFailure('Supply a start date or wait for the viewer to load.');
+      const total = a.total ?? (a.folder === undefined ? context.pageCount : undefined)
+        ?? (await send('/api/calendar/count', 'POST', target)).data;
+      if (!Number.isSafeInteger(total) || Number(total) < 1) throw new ActionFailure('The calendar page count is unavailable.');
+      const plan = { id: a.id, book: target, start, weekdays: a.weekdays ?? [0, 1, 2, 3, 4, 5, 6], daily: a.daily ?? 10, total };
+      const saved = await send('/api/calendar/plans', 'POST', plan);
+      return { ...saved, data: plan };
     }
     case 'calendar.delete_plan': return send(`/api/calendar/plans/${encode(a.id)}`, 'DELETE');
     case 'sharing.recipients': return get('/api/book-sharing/recipients');
