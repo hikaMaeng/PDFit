@@ -11,6 +11,7 @@ RUN apt-get update && apt-get install -y \
 RUN curl -LO https://bitbucket.org/eunjeon/mecab-ko/downloads/mecab-0.996-ko-0.9.2.tar.gz \
     && tar zxf mecab-0.996-ko-0.9.2.tar.gz \
     && cd mecab-0.996-ko-0.9.2 \
+    && cp /usr/share/misc/config.guess /usr/share/misc/config.sub . \
     && ./configure && make && make install \
     && ldconfig \
     && cd .. && rm -rf mecab-0.996-ko-0.9.2 mecab-0.996-ko-0.9.2.tar.gz
