@@ -67,6 +67,13 @@ The controller snapshot is deliberately immutable-by-reference per emission so
 `useSyncExternalStore` can detect each update without copying domain state into
 React.
 
+PDFit keeps detail tiles at one raster pixel per device pixel. The adapter leaves the
+192 DPI base at 100% and asks core for
+`normalizeDetailDpi(max(192, 96 × zoom × devicePixelRatio))` through `setDetailDpi`,
+which steps in 48 DPI buckets up to 384. It re-syncs when controller state, window
+size, or the display resolution changes. See
+[detailResolution.ts](../src/front/components/PdfGpuViewer/detailResolution.ts#L1).
+
 The controller publishes viewport geometry separately from its state snapshot.
 [ViewerLayers](../src/front/components/PdfGpuViewer/ViewerLayers.tsx) reads the
 controller's visible page indices and keeps overlays attached to those pages

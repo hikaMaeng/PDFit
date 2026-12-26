@@ -24,6 +24,12 @@ import {
   viewerModeFromParts,
 } from '@pdfgpu/core';
 import { interpolatePdfGpuDisplayProgress } from './loadingProgress.js';
+import {
+  BASE_DETAIL_DPI,
+  currentDevicePixelRatio,
+  detailDpiForView,
+  syncDetailDpi,
+} from './detailResolution.js';
 import { PdfLoadingProgress } from '../PdfLoadingProgress.js';
 import type { ViewerToolModel } from '../../viewer/toolModel.js';
 import { usePdfAnnotations } from './usePdfAnnotations.js';
@@ -152,7 +158,7 @@ const EMPTY_STATE: PdfGpuViewerState = {
   scrollMode: 'continuous',
   queueDepth: 0,
   renderQuality: 'idle',
-  detailDpi: 192,
+  detailDpi: BASE_DETAIL_DPI,
   visiblePages: [],
   loading: true,
   loadPhase: 'opening',
@@ -301,6 +307,30 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     // A window resized during fullscreen may no longer fit at the same zoom.
     if (controller.getState().zoom !== zoom) controller.setZoom(zoom);
   }, [controller, uiHidden]);
+  useEffect(() => {
+    if (!controller) return;
+    const sync = () => { syncDetailDpi(controller); };
+    let query: MediaQueryList | undefined;
+    function listenForRatio() {
+      query?.removeEventListener('change', onRatioChange);
+      query = typeof window.matchMedia === 'function'
+        ? window.matchMedia(`(resolution: ${currentDevicePixelRatio()}dppx)`)
+        : undefined;
+      query?.addEventListener('change', onRatioChange);
+    }
+    const onRatioChange = () => {
+      listenForRatio();
+      sync();
+    };
+    const unsubscribe = controller.subscribe(sync);
+    window.addEventListener('resize', sync);
+    listenForRatio();
+    return () => {
+      unsubscribe();
+      window.removeEventListener('resize', sync);
+      query?.removeEventListener('change', onRatioChange);
+    };
+  }, [controller]);
   const inverted = colorAdjustments.invert;
   useLayoutEffect(() => { controller?.setColorAdjustments(colorAdjustments); }, [controller, colorAdjustments]);
   const opening = useMemo(() => previewRevision ? new ViewerOpeningModel(url, previewRevision) : undefined, [url, previewRevision]);
@@ -435,12 +465,13 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           return;
         }
         loadSource?.observeOpen(provider, url, download.signal);
+        const initialZoom = restored?.zoom ?? initialScale ?? DEFAULT_VIEWER_ZOOM;
         nextController = await createPdfGpuViewer({
           container: viewport,
           provider,
           providerKind: 'in-memory',
           transparentBackground: true,
-          initialZoom: restored?.zoom ?? initialScale ?? DEFAULT_VIEWER_ZOOM,
+          initialZoom,
           minZoom: 0.25,
           maxZoom: 5,
           viewMode: restored?.viewMode ?? (initialViewMode === 'double' ? 'spread' : 'single'),
@@ -451,7 +482,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           overscanPages: 2,
           pageGap: 16,
           spreadGap: 20,
-          detailDpi: 192,
+          detailDpi: detailDpiForView(initialZoom, currentDevicePixelRatio()),
         });
 
         if (cancelled) {

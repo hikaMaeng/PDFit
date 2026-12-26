@@ -13,7 +13,7 @@
 - Bot links far more table-of-contents entries to their pages. It skips the printed contents and chapter lists, follows the order of the outline, links chapter titles to their opening pages, and moves a section that pointed at a list page to its heading. Entries it cannot find are listed in Korean, and the language model then reads those pages.
 - The viewer and library button for Bot is labelled **bot**.
 - Deleting a book received through sharing no longer reports **HTTP 409** after it has already removed the book. Other requests made at the same moment no longer fail with it.
-- Pages in the WebGPU viewer are drawn at the full resolution of high-DPI displays and follow browser zoom. This comes with PDFGPU 0.1.19.
+- Pages in the WebGPU viewer are drawn at the full resolution of high-DPI displays and follow browser zoom. This comes with PDFGPU 0.1.19. Detail tiles also follow zoom and display density, so zoomed-in pages stay sharp on high-DPI displays.
 - Viewer popups now behave the same way. Press a title bar to bring the popup to the front and drag it. Every popup has the same title bar, close button and resize corner, and Esc closes it, including the clip list. Comments and the clip list use the same title size as the others.
 - Move the book search, clip list of a book, clip detail, clip text, page edit and study comic preview dialogs by their title bars.
 - **Bot** in the viewer and library is now the agent that was called Bot2. The earlier Bot is gone. Its conversations stay in the database but the app no longer shows them, and search no longer lists them.
