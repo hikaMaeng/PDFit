@@ -14,7 +14,7 @@ import {
   parseYes24CoverCandidates,
   sniffCoverImageType,
 } from '../dist/server/covers/coverSources.js';
-import { createCoverOverrideStore } from '../dist/server/covers/coverOverrideStore.js';
+import { catalogCover, createCoverOverrideStore } from '../dist/server/covers/coverOverrideStore.js';
 import { createCoversRouter } from '../dist/server/routes/covers.js';
 import { createFoldersRouter } from '../dist/server/routes/folders.js';
 import { createFilesystemService } from '../dist/server/services/filesystem.js';
@@ -219,6 +219,64 @@ test('a warm thumbnail skips the cover store until a cover change', async t => {
   const edited = await get(url, tag);
   assert.equal(edited.status, 200);
   assert.notEqual(edited.headers.get('ETag'), tag);
+});
+
+// The catalog is shared through the database, the image is a file of one installation's disk.
+test('a cover whose image is missing on this disk falls back to the rendered page', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfit-cover-stand-in-'));
+  const rendered = path.join(root, 'demo.v1.jpg');
+  await fs.writeFile(rendered, 'first page');
+  const store = createCoverOverrideStore(path.join(root, 'covers'));
+  const record = { folder: 'Library', filename: 'book.pdf', version: 'abc', type: 'image/png', source: 'upload', title: 'T', at: '' };
+  let state = 'ready';
+  const thumbnails = {
+    find: async () => state === 'ready' ? rendered : null,
+    resolve: async () => state === 'ready' ? { state, path: rendered } : { state },
+  };
+  const { ThumbnailValidators } = await import('../dist/server/thumbnails/validators.js');
+  const validators = new ThumbnailValidators(async () => ({ modified_at: new Date(123).toISOString(), size: 45 }));
+  const app = express();
+  app.use('/api/folders', createFoldersRouter(createFilesystemService(root, 'Library'),
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    thumbnails, store, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    validators, { cover: async () => record }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/folders/Library/files/book.pdf/thumbnail';
+  const get = (query, tag) => fetch(url + query, { headers: tag ? { 'If-None-Match': tag } : {} });
+
+  let tag;
+  for (const query of ['?v=123-45&c=abc', '?c=abc']) {
+    const standIn = await get(query);
+    assert.equal(standIn.status, 200, query);
+    assert.equal(await standIn.text(), 'first page', query);
+    assert.equal(standIn.headers.get('content-type'), 'image/jpeg', query);
+    assert.equal(standIn.headers.get('cache-control'), 'no-cache', 'the stand-in is never pinned under the cover URL');
+    tag = standIn.headers.get('etag');
+    assert.equal((await get(query, tag)).status, 304, query);
+  }
+
+  for (const [next, status] of [['queued', 202], ['missing', 404]]) {
+    state = next;
+    const response = await get('?v=123-45&c=abc');
+    assert.equal(response.status, status);
+    assert.match(response.headers.get('content-type'), /^application\/json/, 'no image header is left over');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), { state: next });
+  }
+
+  state = 'ready';
+  await fs.mkdir(store.root);
+  await fs.writeFile(catalogCover(store.root, record).path, 'real cover');
+  const restored = await get('?v=123-45&c=abc', tag);
+  assert.equal(restored.status, 200, 'the stand-in tag was not remembered as the cover');
+  assert.equal(await restored.text(), 'real cover');
+  assert.match(restored.headers.get('cache-control'), /immutable/);
 });
 
 test('API applies a cover, serves it as the thumbnail with the c version, and restores', async () => {

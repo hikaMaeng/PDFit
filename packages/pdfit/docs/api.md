@@ -215,6 +215,12 @@ The client then adds `c=<version>`: with `c` equal to the stored version the res
 is `immutable`, without it `no-cache`. The type follows the stored image
 (`image/jpeg`, `image/png` or `image/webp`).
 
+The cover record lives in the database, the image on one installation's disk. When the
+image is not there (another installation sharing the database stored it, or the file
+was lost), the route answers as it would for a book without a chosen cover: `200` with
+the rendered first page, or `202`/`404` as above. A stand-in page is always `no-cache`,
+so the chosen cover returns as soon as its file does.
+
 ## Real-book cover endpoints (local runtime)
 
 Mounted with the thumbnail routes (`backgroundTasks`). Images are stored under

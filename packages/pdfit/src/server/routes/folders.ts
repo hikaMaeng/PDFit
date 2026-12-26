@@ -465,6 +465,9 @@ export function createFoldersRouter(
   //   404 {state}          `failed` (rendering failed recently) or `missing` (no such PDF)
   //   A real-book cover the user chose wins over the rendered page. With `c` equal to
   //   its version the response is immutable; without it the client is revalidated.
+  //   The catalog can name a cover whose image is not on this disk (another installation
+  //   sharing the database stored it, or the file was lost). The rendered page then
+  //   stands in, always revalidated, so the chosen cover returns as soon as its file does.
   router.get('/:name/files/:filename/thumbnail', async (req: Request, res: Response) => {
     if (!thumbnails) { res.status(404).json({ error: 'Thumbnails are not enabled.' }); return; }
     const folder = decodeRouteParam(req.params.name);
@@ -476,16 +479,17 @@ export function createFoldersRouter(
       if (matchesReadTag(req, tag)) { res.status(304).end(); return true; }
       return false;
     };
-    const sendOverride = (override: CoverOverride, retry?: () => Promise<void>) => {
+    // Resolves false, with nothing written, when the image could not be sent.
+    const sendOverride = (override: CoverOverride) => new Promise<boolean>((resolve) => {
       res.setHeader('Cache-Control', req.query.c === override.version ? 'public, max-age=31536000, immutable' : 'no-cache');
-      if (validate('cover:' + override.version)) return;
+      if (validate('cover:' + override.version)) { resolve(true); return; }
       res.type(override.type);
       res.sendFile(override.path, { lastModified: false }, (error) => {
-        if (!error || res.headersSent || res.destroyed) return;
-        if (retry) void retry().catch(() => res.status(404).json({ state: 'missing' }));
-        else res.status(404).json({ state: 'missing' });
+        if (!error || res.headersSent || res.destroyed) { resolve(true); return; }
+        for (const header of ['Cache-Control', 'Content-Type', 'ETag']) res.removeHeader(header);
+        resolve(false);
       });
-    };
+    });
     const stamp = typeof req.query.v === 'string' && THUMBNAIL_STAMP_PATTERN.test(req.query.v) ? req.query.v : null;
     const send = (filePath: string, cacheControl: string) => {
       res.setHeader('Cache-Control', cacheControl);
@@ -508,25 +512,31 @@ export function createFoldersRouter(
           if (verified === current && res.statusCode === 200 && typeof tag === 'string') current.remember(tag);
         });
       }
+      let standIn = false;
       if (covers) {
         const original = pending && await covers.get(pending.source.folder, pending.source.filename);
         if (original) {
-          sendOverride(original, async () => {
-            const moved = await covers.get(folder, filename);
-            if (moved) sendOverride(moved);
-            else res.status(404).json({ state: 'missing' });
-          });
-          return;
+          if (await sendOverride(original)) return;
+          // The move finished while we were reading: the image is at the new path now.
+          const moved = await covers.get(folder, filename);
+          if (moved && await sendOverride(moved)) return;
+          standIn = true;
+        } else {
+          const override = catalog && !pending ? catalogCover(covers.root, await catalog.cover(folder, filename))
+            : await covers.get(folder, filename);
+          if (override) {
+            if (await sendOverride(override)) return;
+            standIn = true;
+          }
         }
-        const override = catalog && !pending ? catalogCover(covers.root, await catalog.cover(folder, filename))
-          : await covers.get(folder, filename);
-        if (override) { sendOverride(override); return; }
       }
       // `v` is the source's modification time and size as the client knows them. A hit
       // needs no access to the library volume and can be cached for good under that URL.
       const known = stamp && (!validators || verified || pending) ? await thumbnails.find(folder, filename, stamp) : null;
+      // A stand-in is not this book's cover: never remember it or pin it in the browser.
+      if (standIn) verified = null;
       if (known) {
-        if (!validate('thumbnail:' + path.basename(known))) send(known, 'public, max-age=31536000, immutable');
+        if (!validate('thumbnail:' + path.basename(known))) send(known, standIn ? 'no-cache' : 'public, max-age=31536000, immutable');
         return;
       }
       if (pending) {
