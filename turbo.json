@@ -3,13 +3,17 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": ["VITE_*", "NODE_ENV", "PDFIT_TOOLCHAIN"],
       "inputs": [
         "src/**",
         "scripts/**",
         "$TURBO_ROOT$/scripts/sync-shared-runtime.mjs",
         "assets/**",
         "public/**",
-        "docs/**",
+        "$TURBO_ROOT$/scripts/compile.mjs",
+        "$TURBO_ROOT$/scripts/build-state.mjs",
+        "viewer/index.html",
+        ".env*",
         "package.json",
         "tsconfig*.json",
         "vite.config.ts",

@@ -11,7 +11,7 @@ function walk(dir) {
     if (dir === path.join(root, 'apps') && name !== 'pdfit') continue;
     if (dir === path.join(root, 'packages') && !['pdfit', 'pdfit-bot2', 'pdfit-librarian'].includes(name)) continue;
     if (['.git', 'node_modules', 'dist', '.turbo'].includes(name)) continue;
-    if (dir === root && ['.tmp', 'data', 'test'].includes(name)) continue;
+    if (dir === root && ['.tmp', 'data', 'test', '.dev', '.codex'].includes(name)) continue;
     const stat = lstatSync(target);
     if (stat.isSymbolicLink()) {
       continue;

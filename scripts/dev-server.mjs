@@ -145,9 +145,8 @@ function git(...args) {
 }
 
 function build() {
-  const turbo = path.join(repository, 'node_modules', 'turbo', 'bin', 'turbo');
-  if (!existsSync(turbo)) fail('Dependencies are missing. Run npm ci first.');
-  const result = spawnSync(process.execPath, [turbo, 'run', 'build', '--filter=@pdfit/pdfit', '--filter=@pdfit/bot2', '--filter=@pdfit/librarian', '--filter=pdfit'],
+  if (!existsSync(path.join(repository, 'node_modules/typescript'))) fail('Dependencies are missing. Run npm ci first.');
+  const result = spawnSync(process.execPath, [path.join(repository, 'scripts/build-workspace.mjs')],
     { cwd: repository, stdio: 'inherit' });
   if (result.status !== 0) fail('Build failed. Nothing was started.');
 }

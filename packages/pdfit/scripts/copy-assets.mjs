@@ -35,11 +35,18 @@ const models = {
 for (const [name, expected] of Object.entries(models)) {
   const target = path.join(packageDir, `dist/front/viewer/hand-gestures/assets/${name}.task`);
   if (existsSync(target) && sha256(readFileSync(target)) === expected) continue;
+  const cache = path.join(packageDir, '.turbo/models', name + '.task');
+  if (existsSync(cache) && sha256(readFileSync(cache)) === expected) {
+    cpSync(cache, target);
+    continue;
+  }
   const response = await fetch(`https://storage.googleapis.com/mediapipe-models/${name}/${name}/float16/1/${name}.task`, {
     signal: AbortSignal.timeout(60_000),
   });
   if (!response.ok) throw new Error(`${name} model download failed (HTTP ${response.status})`);
   const bytes = Buffer.from(await response.arrayBuffer());
   if (sha256(bytes) !== expected) throw new Error(`${name} model SHA-256 mismatch`);
+  mkdirSync(path.dirname(cache), { recursive: true });
+  writeFileSync(cache, bytes);
   writeFileSync(target, bytes);
 }

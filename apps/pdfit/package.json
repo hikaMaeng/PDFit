@@ -7,7 +7,7 @@
     "dev:front": "vite",
     "dev:server": "tsx src/server/index.ts",
     "build:front": "vite build",
-    "build:server": "tsc -p tsconfig.server.json",
+    "build:server": "node ../../scripts/compile.mjs tsconfig.server.json",
     "build": "npm run build:front && npm run build:server && node ../../scripts/sync-shared-runtime.mjs apps/pdfit",
     "deploy": "npm --prefix ../.. run deploy:standalone"
   },

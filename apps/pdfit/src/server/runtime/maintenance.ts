@@ -10,6 +10,7 @@ import { bootstrapFreeAuthAccount, completeFreeAuthDeletion, migrateFreeAuth, ty
 import { createAccountDatabaseProvisioner, createAccountScopeRegistry } from '../accounts/index.js';
 import { databaseIdentity } from '../accounts/identity.js';
 import { createSharedFolderJournal, initializeSharedFileProjection } from '../shared-folders/index.js';
+import { catalogKey, nativeSchemaDigest, upgradeBatch, upgradeIfChanged } from './schemaCache.js';
 import { initializeAccountSchema } from './accountSchema.js';
 import { ACCOUNT_DATABASE, AUTH_ROLE, JOURNAL_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './config.js';
 import { ensureBookRootLayout } from './bookRootLayout.js';
@@ -71,21 +72,24 @@ export async function createMaintenance() {
     control, connection: { host: '127.0.0.1', port: config.pgPort }, secret: secrets.secret,
     accountsRoot: config.accountsRoot, bookVolumeRoot: config.booksRoot, generatedRoot: config.generatedRoot,
   });
-  const initSchema = async (pool: Pool, accountId: string) => {
+  const prepareStorage = async (accountId: string) => {
     const storage = await safeStorage.prepareStorage(accountId);
     if (process.platform !== 'win32') await chmod(storage.accountRoot, 0o2770);
     const pdfCache = path.join(storage.cacheRoot, 'pdf-files');
     await mkdir(pdfCache, { mode: 0o2770, recursive: true });
     const pdfCacheInfo = await lstat(pdfCache);
     if (!pdfCacheInfo.isDirectory() || pdfCacheInfo.isSymbolicLink()) throw new Error('Invalid PDF cache directory.');
-    await initializeAccountSchema(pool, storage.assetsRoot);
+    return storage.assetsRoot;
+  };
+  const applySchema = async (pool: Pool, assetsRoot: string) => {
+    await initializeAccountSchema(pool, assetsRoot);
     await initializeSharedFileProjection(pool);
   };
   const provisioner = createAccountDatabaseProvisioner({
     admin: control, secret: secrets.secret, connectAdmin: adminPool,
     controlRole: AUTH_ROLE, protectedDatabases: [config.legacyDatabase], allowTenantSchemaCreate: true, allowTenantTempTables: true,
     grantLegacyBookRoot: false,
-    initializeAccount: initSchema,
+    initializeAccount: async (pool, accountId) => applySchema(pool, await prepareStorage(accountId)),
   });
 
   const authOptions: FreeAuthOptions = {
@@ -126,22 +130,34 @@ export async function createMaintenance() {
     const accounts = await control.query<{ account_id: string; database_name: string; runtime_role: string; state: string }>(
       "SELECT account_id, database_name, runtime_role, state FROM pdfit_account_databases WHERE state IN ('ready','deleting')",
     );
-    for (const { account_id, database_name, runtime_role, state } of accounts.rows) {
-      if (state === 'deleting') {
-        await completeFreeAuthDeletion(authOptions, account_id);
-        await deleteAccount(account_id);
-        continue;
-      }
+    for (const { account_id, state } of accounts.rows) {
+      if (state !== 'deleting') continue;
+      await completeFreeAuthDeletion(authOptions, account_id);
+      await deleteAccount(account_id);
+    }
+    const digest = await nativeSchemaDigest();
+    let migrated = 0;
+    const ready = accounts.rows.filter(row => row.state === 'ready');
+    await upgradeBatch(ready, async ({ account_id, database_name, runtime_role }) => {
+      const assets = await prepareStorage(account_id);
       const db = adminPool(database_name);
       try {
-        await initSchema(db, account_id);
-        const role = escapeIdentifier(runtime_role);
-        await db.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ' + role);
-        await db.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ' + role);
+        const upgrade = async () => {
+          await applySchema(db, assets);
+          const role = escapeIdentifier(runtime_role);
+          await db.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ' + role);
+          await db.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ' + role);
+          migrated++;
+        };
+        if (!digest) return await upgrade();
+        const id = createHash('sha256').update(account_id).digest('hex');
+        const file = path.join(path.dirname(config.runtimeFile), 'schema-' + id);
+        await upgradeIfChanged(file, () => catalogKey(db, [digest, account_id, database_name, runtime_role, assets]), upgrade);
       } finally {
         await db.end();
       }
-    }
+    });
+    console.log('[maintenance] account schemas checked=' + ready.length + ' upgraded=' + migrated);
   }
 
   async function bootstrapOwner(email: string, password?: string, migrate = false) {

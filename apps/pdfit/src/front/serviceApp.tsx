@@ -17,7 +17,7 @@ export function createAuthenticatedService(session: FreeSession) {
   return createPdfitServiceApp({
     AssistantExtension: createServiceAssistant(ViewerPopupFrame),
     appName: 'PDFit',
-    appVersion: __APP_VERSION__,
+    appVersion: document.querySelector<HTMLMetaElement>('meta[name="pdfit-version"]')?.content ?? '0.0.0',
     extraRoutes: [settingsRoute, { path: SHARED_INBOX_PATH + '/:senderId?', element: <SharedInboxPage /> }, { path: '/drive', element: <DriveLibrary /> },
       { path: '/drive/library', element: <DriveBookCollection /> }, { path: '/drive/:mountId', element: <DriveMountedFolder /> }],
     extraFolderSections: (onNavigate, folderSx, subfolderSx) => (

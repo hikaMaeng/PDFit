@@ -15,7 +15,7 @@ export function createAuthenticatedViewer(session: FreeSession) {
     extraRoutes: [{ path: '/drive/:mountId/:fileId', element: <FreeDriveReader /> },
       { path: SHARED_BOOK_VIEWER + '/:id', element: <SharedReader /> }],
     appName: 'PDFit Viewer',
-    appVersion: __APP_VERSION__,
+    appVersion: document.querySelector<HTMLMetaElement>('meta[name="pdfit-version"]')?.content ?? '0.0.0',
     bookBotEnabled: true,
     pageTranslationEnabled: true,
     studyComicEnabled: true,

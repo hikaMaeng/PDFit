@@ -6,10 +6,12 @@ import { readFileSync } from 'node:fs';
 const { version } = JSON.parse(readFileSync('./package.json', 'utf-8')) as { version: string };
 
 export default defineConfig({
-  define: {
-    __APP_VERSION__: JSON.stringify(version),
-  },
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'pdfit-version',
+    transformIndexHtml(html) {
+      return html.replace('</head>', '<meta name="pdfit-version" content="' + version + '">\n</head>');
+    },
+  }],
   server: {
     port: 15211,
     proxy: {

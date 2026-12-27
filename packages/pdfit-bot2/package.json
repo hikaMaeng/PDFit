@@ -8,7 +8,7 @@
     "./server": { "types": "./dist/server/index.d.ts", "default": "./dist/server/index.js" },
     "./protocol": { "types": "./dist/common/protocol/bot2/index.d.ts", "default": "./dist/common/protocol/bot2/index.js" }
   },
-  "scripts": { "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.json && tsc -p tsconfig.front.json" },
+  "scripts": { "build": "node scripts/clean-dist.mjs && node ../../scripts/compile.mjs tsconfig.json && node ../../scripts/compile.mjs tsconfig.front.json" },
   "dependencies": {
     "express": "4.22.2",
     "pg": "8.16.3",
