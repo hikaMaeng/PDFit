@@ -3,8 +3,13 @@ import { openPdfWithRetry } from './pdfOpenRetry.js';
 
 type PdfCacheSource = 'memory' | 'disk' | 'miss';
 
+type ProgressListener = NonNullable<Parameters<PdfDocumentEngine['open']>[1]>;
+type Progress = Parameters<ProgressListener>[0];
+type Download = { blob: Blob; tier: string | null };
+
 export class DocumentLoadSource {
   private opened?: { url: string; blob: Blob };
+  private pending?: { url: string; signal: AbortSignal; result: Promise<Download>; latest?: Progress; listener?: ProgressListener };
 
   pdfSource(url: string): Blob | string {
     return this.opened?.url === url ? this.opened.blob : url;
@@ -13,6 +18,8 @@ export class DocumentLoadSource {
   private source: PdfCacheSource | null = null;
   private readonly listeners = new Set<() => void>();
 
+  // Use the same 34 download steps as PDFGPU until its controller takes over.
+  getDownloadProgress = () => Math.round((this.pending?.latest?.ratio ?? 0) * 34);
   getSource = () => this.source;
 
   subscribe = (listener: () => void): (() => void) => {
@@ -21,8 +28,69 @@ export class DocumentLoadSource {
   };
 
   clear(): void {
+    this.clearPending();
     this.opened = undefined;
     this.setSource(null);
+  }
+
+  private request(url: string, signal: AbortSignal) {
+    return openPdfWithRetry(async () => {
+      const reply = await fetch(url, { cache: 'no-cache', signal });
+      if (reply.ok) return reply;
+      const retryAfter = reply.headers.get('Retry-After');
+      const retryAfterMs = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : undefined;
+      await reply.body?.cancel().catch(() => undefined);
+      throw Object.assign(new Error(`failed to fetch document: ${reply.status}`), { status: reply.status, retryAfterMs });
+    }, signal);
+  }
+
+  private async download(url: string, signal: AbortSignal, onProgress?: ProgressListener): Promise<Download> {
+    const response = await this.request(url, signal);
+    signal.throwIfAborted();
+    const tier = response.headers.get('X-Pdfit-Cache');
+    const totalBytes = Number(response.headers.get('Content-Length'));
+    let body = response;
+    if (response.body && onProgress && totalBytes > 0) {
+      let loadedBytes = 0;
+      const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          loadedBytes += chunk.byteLength;
+          onProgress({ loadedBytes, totalBytes, ratio: Math.min(1, loadedBytes / totalBytes) });
+          controller.enqueue(chunk);
+        },
+      }));
+      body = new Response(stream);
+    }
+    // PDFGPU transfers its ArrayBuffer to a worker. Keep an immutable
+    // snapshot so PDF.js can still request slices of this exact revision.
+    const blob = await body.blob();
+    return { blob, tier };
+  }
+
+  private clearPending() {
+    if (!this.pending) return;
+    this.pending = undefined;
+    this.listeners.forEach(listener => listener());
+  }
+
+  /** Read the body while the GPU starts. Pass the last byte count to the engine on attachment. */
+  start(url: string, signal: AbortSignal): void {
+    if (signal.aborted || (this.pending?.signal === signal && this.pending.url === url)) return;
+    this.clearPending();
+    const result = this.download(url, signal, progress => {
+      const pending = this.pending;
+      if (pending?.result !== result || signal.aborted) return;
+      const previous = this.getDownloadProgress();
+      pending.latest = progress;
+      pending.listener?.(progress);
+      if (previous !== this.getDownloadProgress()) this.listeners.forEach(listener => listener());
+    });
+    // Initialization may still be running when the request fails.
+    void result.catch(() => undefined);
+    this.pending = { url, signal, result };
+    signal.addEventListener('abort', () => {
+      if (this.pending?.result === result) this.clearPending();
+    }, { once: true });
   }
 
   observeOpen(engine: PdfDocumentEngine, url: string, signal: AbortSignal): void {
@@ -31,32 +99,22 @@ export class DocumentLoadSource {
       if (source !== url) return open(source, onProgress);
 
       // Revalidate the bytes even when this URL was opened before a page edit.
-      const response = await openPdfWithRetry(async () => {
-        const reply = await fetch(url, { cache: 'no-cache', signal });
-        if (reply.ok) return reply;
-        const retryAfter = reply.headers.get('Retry-After');
-        const retryAfterMs = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : undefined;
-        await reply.body?.cancel().catch(() => undefined);
-        throw Object.assign(new Error(`failed to fetch document: ${reply.status}`), { status: reply.status, retryAfterMs });
-      }, signal);
-      const tier = response.headers.get('X-Pdfit-Cache');
-      const totalBytes = Number(response.headers.get('Content-Length'));
-      let body = response;
-      if (response.body && onProgress && totalBytes > 0) {
-        let loadedBytes = 0;
-        const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-          transform(chunk, controller) {
-            loadedBytes += chunk.byteLength;
-            onProgress({ loadedBytes, totalBytes, ratio: Math.min(1, loadedBytes / totalBytes) });
-            controller.enqueue(chunk);
-          },
-        }));
-        body = new Response(stream);
-      }
-      // PDFGPU transfers its ArrayBuffer to a worker. Keep an immutable
-      // snapshot so PDF.js can still request slices of this exact revision.
-      const blob = await body.blob();
       signal.throwIfAborted();
+      const pending = this.pending;
+      let download: Download;
+      if (pending?.signal === signal && pending.url === url) {
+        pending.listener = onProgress;
+        if (pending.latest) onProgress?.(pending.latest);
+        try {
+          download = await pending.result;
+        } finally {
+          if (this.pending === pending) this.clearPending();
+        }
+      } else {
+        download = await this.download(url, signal, onProgress);
+      }
+      signal.throwIfAborted();
+      const { blob, tier } = download;
       const bytes = await blob.arrayBuffer();
       signal.throwIfAborted();
       const manifest = await open(bytes, onProgress);

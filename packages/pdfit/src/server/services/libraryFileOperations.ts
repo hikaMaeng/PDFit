@@ -71,11 +71,11 @@ export function createLibraryFileOperations(
 ) {
   const cacheKey = ({ folder, filename }: LibraryFileRef) => filesystem.getFilePath(folder, filename);
   const checkLocalPath = filesystem.checkLocalPath;
-  const checkPaths = async (targets: string[]): Promise<void> => {
+  const checkPaths = async (targets: string[], timeoutMs?: number): Promise<void> => {
     if (!checkLocalPath) return;
     await filesystem.volume.run(async () => {
       for (const target of targets) await checkLocalPath(target, true);
-    });
+    }, timeoutMs);
   };
   const reservations = new Set<Reservation[]>();
   const plannedTask = (operation: LibraryFileOperation) => ({ key: operation.id, payload: operation, priority: INTERACTIVE_TASK_PRIORITY });
@@ -184,12 +184,12 @@ export function createLibraryFileOperations(
       }
       return [...records.values()];
     },
-    async readablePath(ref: LibraryFileRef): Promise<string> {
+    async readablePath(ref: LibraryFileRef, timeoutMs?: number): Promise<string> {
       const operation = await (cache && store.findForRead ? store.findForRead(ref) : store.findDestination(ref));
       if (operation && !operation.destination) throw new LibraryFileOperationError(404, 'File not found.');
       const direct = filesystem.getFilePath(ref.folder, ref.filename);
       if (!operation) {
-        await checkPaths([direct]).catch((error: unknown) => {
+        await checkPaths([direct], timeoutMs).catch((error: unknown) => {
           if (!isMissingLibraryPath(error)) throw error;
           throw new LibraryFileOperationError(404, 'File not found.');
         });
@@ -200,7 +200,7 @@ export function createLibraryFileOperations(
         const stat = await filesystem.volume.run(async () => {
           await checkLocalPath?.(candidate);
           return fs.lstat(candidate);
-        }).catch((error: unknown) => {
+        }, timeoutMs).catch((error: unknown) => {
           if (isMissingLibraryPath(error)) return null;
           throw error;
         });

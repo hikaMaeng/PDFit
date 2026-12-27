@@ -87,10 +87,11 @@ export function localPdfStat(volume: LibraryVolumeGuard, source: string, check?:
   return volume.run(() => openedPdfStat(source, check)).catch(mapLocalError);
 }
 
-export async function openLocalPdfVersion(volume: LibraryVolumeGuard, source: string, expected?: string, check?: LibraryPathCheck) {
+export async function openLocalPdfVersion(volume: LibraryVolumeGuard, source: string, expected?: string, check?: LibraryPathCheck,
+  timeoutMs?: number) {
   let opening: ReturnType<typeof openRegularPdf> | undefined;
   try {
-    const opened = await volume.run(() => opening = openRegularPdf(source, check));
+    const opened = await volume.run(() => opening = openRegularPdf(source, check), timeoutMs);
     if (expected !== undefined && !matchesRevision(opened.stat, expected)) throw new PdfPageEditError('conflict');
     return opened;
   } catch (error) {

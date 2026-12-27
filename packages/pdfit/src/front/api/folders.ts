@@ -2,6 +2,7 @@ import { uiText } from '../i18n/uiText.js';
 import { pdfitMessage } from '../i18n/messages.js';
 import { normalizeNewFolderName, type CreateLibraryFolderRequest, type FolderInfo } from '../../common/protocol/library-folder/index.js';
 import { accountScopedResourceUrl } from '../model/browserAccount.js';
+import { localPdfUrl } from '../viewer/localPdfUrl.js';
 import { pdfitLanguagePreferenceModel } from '../model/languagePreference.js';
 import type { RecentBookRecord } from '../../shared/index.js';
 export type { FolderInfo } from '../../common/protocol/library-folder/index.js';
@@ -217,7 +218,7 @@ export const foldersApi = {
 
   fileUrl: (folder: string, filename: string, driveFileId?: string | null) => driveFileId
     ? `/api/folders/by-id/${encodeURIComponent(driveFileId)}`
-    : `/api/folders/${encodeURIComponent(folder)}/files/${encodeURIComponent(filename)}`,
+    : localPdfUrl(folder, filename),
 
   /** Remote thumbnail. With `modifiedAt` and `size` the URL carries the same `v` stamp as a local one. */
   thumbnailUrl: (driveFileId?: string | null, modifiedAt?: string, size?: number) => {

@@ -1,5 +1,6 @@
 // see docs/internals.md#reused-viewer-window-contract
 import { accountScopedName, accountScopedResourceUrl } from '../model/browserAccount.js';
+import { localPdfUrl } from './localPdfUrl.js';
 
 export const VIEWER_REOPENED = 'pdfit-viewer-reopened';
 
@@ -112,20 +113,26 @@ export function openViewer(request: OpenViewerRequest) {
   const url = viewerUrl(request);
   const record = readRegistry()[viewerDocumentKey(folder, filename, driveFileId, sample)];
 
-  if (!record || record.target !== target) {
+  // Let Windows start its network-file scan during viewer startup. No document
+  // bytes or revisions cross windows. A failed hint must never block navigation.
+  const prepare = () => {
+    if (driveFileId || sample || !/\.pdf$/i.test(filename)) return;
+    void fetch(accountScopedResourceUrl(localPdfUrl(folder, filename)), {
+      method: 'HEAD', cache: 'no-store', headers: { 'X-Pdfit-Open': '1' },
+    }).catch(() => undefined);
+  };
+  const launch = () => {
     const opened = window.open(url, target);
+    if (opened) prepare();
     opened?.focus();
     return Boolean(opened);
-  }
+  };
+  if (!record || record.target !== target) return launch();
 
   // An empty URL reuses a named browsing context without replacing its current
   // document. It creates a blank target only when a stale registry remains.
   const existing = window.open('', target);
-  if (!existing || existing.closed) {
-    const opened = window.open(url, target);
-    opened?.focus();
-    return Boolean(opened);
-  }
+  if (!existing || existing.closed) return launch();
 
   const requestId = randomId();
   let acknowledged = false;
@@ -138,7 +145,10 @@ export function openViewer(request: OpenViewerRequest) {
   window.addEventListener('message', acknowledge);
   window.setTimeout(() => {
     window.removeEventListener('message', acknowledge);
-    if (!acknowledged && !existing.closed) existing.location.replace(url);
+    if (!acknowledged && !existing.closed) {
+      existing.location.replace(url);
+      prepare();
+    }
   }, REUSE_ACK_TIMEOUT_MS);
 
   existing.postMessage({ type: 'pdfit-viewer-command', requestId, ...request } satisfies ViewerCommand, window.location.origin);

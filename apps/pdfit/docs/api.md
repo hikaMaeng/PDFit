@@ -152,4 +152,8 @@ ComicAI는 컷의 `seed`를 `0`~`4294967295` 정수로 보낼 수 있다. PDFit�
 
 ## Startup page preview
 
+When the library opens a new viewer window for a local book, it sends an account-scoped `HEAD /api/folders/:name/files/:filename` with `X-Pdfit-Open: 1`. On a Windows UNC library, this starts the file checks and opens and closes the original while the window loads. It sends no PDF bytes and does not fill the PDF cache. A regular HEAD can still use the catalog alone. Reusing an active window skips the hint.
+
+The viewer starts the revision-bound download alongside the preview and WebGPU initialization. It reads the response once and displays progress as bytes arrive. When the renderer attaches, it receives the current byte count and subsequent updates. Initialization failure or closing the viewer cancels the download. On UNC paths the server allows 16 seconds per guarded path check or open for the hint, the preview and the revision-bound PDF. The default for other operations remains 8 seconds. A timeout still triggers the 15-second cooldown.
+
 `POST /api/folders/:name/files/:filename/preview` accepts the one-based `page` and the current `revision` from the page-edit metadata endpoint. The account-scoped response is a JPEG with the revision, page number, page count, and dimensions under the `X-Pdfit-Preview-*` headers. This endpoint serves one read-only image. The full PDF still opens with its revision-bound file URL. [Folder route](../../../packages/pdfit/src/server/routes/folders.ts)

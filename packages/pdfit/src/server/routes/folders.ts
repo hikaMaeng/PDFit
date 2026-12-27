@@ -111,6 +111,9 @@ export function createFoldersRouter(
   catalog?: import('../postgres/readerCatalog.js').ReaderCatalog,
 ): Router {
   const router = Router();
+  // A cold UNC open can spend over 11 s waiting for the disk and the OnOpen scan.
+  // Keep the normal volume guard and its concurrency limit for all other work.
+  const uncOpenMs = filesystem.booksRoot?.startsWith('\\\\') ? 16_000 : undefined;
   router.param('name', (_req, res, next, name: string) => {
     if (!isLibraryFolderPath(name)) { res.status(400).json({ error: 'Invalid folder path.' }); return; }
     next();
@@ -593,8 +596,8 @@ export function createFoldersRouter(
     try {
       const image = await preview(async () => {
         await pageEdits.ready({ folder, filename });
-        const source = await fileOperations?.readablePath({ folder, filename }) ?? key;
-        const { handle, stat } = await openLocalPdfVersion(filesystem.volume, source, revision, filesystem.checkLocalPath);
+        const source = await fileOperations?.readablePath({ folder, filename }, uncOpenMs) ?? key;
+        const { handle, stat } = await openLocalPdfVersion(filesystem.volume, source, revision, filesystem.checkLocalPath, uncOpenMs);
         return { handle, size: Number(stat.size), page };
       }, abort.signal);
       if (abort.signal.aborted) return;
@@ -644,11 +647,13 @@ export function createFoldersRouter(
         const current = await catalog?.book({ folder, filename });
         if (catalog && !current) throw new PdfPageEditError('missing');
         if (current && revision !== undefined && current.revision !== revision) throw new PdfPageEditError('conflict');
+        const prepare = req.method === 'HEAD' && req.get('X-Pdfit-Open') === '1' && !!uncOpenMs;
+        const timeoutMs = prepare || revision !== undefined ? uncOpenMs : undefined;
         const tag = current ? 'W/"' + createHash('sha256').update(current.tag).digest('base64url') + '"' : undefined;
         if (tag && current && !req.get('If-Match') && !req.get('If-Unmodified-Since')) {
           res.set({ ETag: tag, 'Cache-Control': 'private, no-cache', 'Accept-Ranges': 'bytes' });
           if (matchesReadTag(req, tag)) { res.status(304).end(); return; }
-          if (req.method === 'HEAD' && !req.get('Range') && req.query.download !== '1') {
+          if (req.method === 'HEAD' && !prepare && !req.get('Range') && req.query.download !== '1') {
             res.type('application/pdf').set('Content-Length', String(current.sizeBytes)).end();
             return;
           }
@@ -659,8 +664,8 @@ export function createFoldersRouter(
             let source: string;
             let opened: Awaited<ReturnType<typeof openLocalPdfVersion>>;
             try {
-              source = await fileOperations?.readablePath({ folder, filename }) ?? requestedPath;
-              opened = await openLocalPdfVersion(filesystem.volume, source, current?.revision ?? revision, filesystem.checkLocalPath);
+              source = await fileOperations?.readablePath({ folder, filename }, timeoutMs) ?? requestedPath;
+              opened = await openLocalPdfVersion(filesystem.volume, source, current?.revision ?? revision, filesystem.checkLocalPath, timeoutMs);
             } catch (error) {
               if (error instanceof PdfPageEditError && error.code === 'missing' && attempt === 0 && fileOperations) continue;
               if (!read.isCurrent()) continue;

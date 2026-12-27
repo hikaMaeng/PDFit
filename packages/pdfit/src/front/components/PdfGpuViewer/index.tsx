@@ -415,7 +415,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     let coverFrame = 0;
     let frameDeadline: ReturnType<typeof setTimeout> | undefined;
     const conflict = () => latestOpeningInput.current.onPreviewConflict?.();
-    const previewGate = opening?.start(latestOpeningInput.current.initialPage ?? 1, conflict);
+    void opening?.start(latestOpeningInput.current.initialPage ?? 1, conflict);
     const previous = previousView.current;
     const restored = previous?.documentId === documentId && previous.url !== url ? previous.state : null;
 
@@ -429,6 +429,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       }
 
       try {
+        // The preview and GPU initialization can run while the original arrives.
+        if (opening) loadSource?.start(url, download.signal);
         // Use the four raster slots described in docs/internals.md#webgpu-viewer-contract.
         const provider = await createPdfDocumentEngine({ poolSize: 4 });
         if (cancelled) {
@@ -460,6 +462,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           return;
         }
         if (nextController.getState().backend !== 'webgpu') {
+          download.abort();
           nextController.dispose();
           nextController = null;
           setInitError('gpu');
@@ -502,7 +505,6 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
               stopFrames?.();
             });
           });
-          await previewGate;
         }
         if (cancelled) return;
         await live.load(url, opening ? { initialPage: opening.page } : undefined);
@@ -521,6 +523,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           textSource.dispose();
         };
       } catch (error) {
+        download.abort();
         if (cancelled) return;
         const message = error instanceof Error ? error.message : 'WebGPU PDF viewer initialization failed';
         if ((error as { status?: number })?.status === 409) {
@@ -1044,7 +1047,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll}
         registerAssistantPanel={assistantViewer ? registerAssistantPanel : undefined} />}
 
-      <ViewerRenderStatus controller={controller} unavailable={gpuUnavailable} startup={openingLocked ? opening?.status : undefined}
+      <ViewerRenderStatus controller={controller} download={openingLocked ? loadSource : undefined} unavailable={gpuUnavailable} startup={openingLocked ? opening?.status : undefined}
         pendingPage={openingImage && openingPage !== openingImage.page ? openingPage : undefined}
         companionPage={openingCompanion}
         retryPage={openingPage} />
@@ -1109,8 +1112,9 @@ const ClipButton = memo(function ClipButton({ toolModel, panelId, armed, disable
     disabled={disabled} onClick={() => selectTool('bookmark')} />;
 });
 
-const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, unavailable, startup, pendingPage, companionPage, retryPage }: {
+const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, download, unavailable, startup, pendingPage, companionPage, retryPage }: {
   controller: PdfGpuViewerController | null;
+  download?: DocumentLoadSource;
   unavailable: boolean;
   startup?: ViewerOpeningModel['status'];
   pendingPage?: number;
@@ -1119,7 +1123,8 @@ const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, unavai
 }) {
   const { t } = usePdfitI18n();
   const state = useViewerSnapshot(controller, EMPTY_STATUS, selectStatus);
-  const progress = interpolatePdfGpuDisplayProgress(state.loadProgress);
+  const received = useSyncExternalStore(download?.subscribe ?? emptySubscribe, download?.getDownloadProgress ?? emptySnapshot);
+  const progress = interpolatePdfGpuDisplayProgress(Math.max(received, state.loadProgress));
   return <>
     <Box role="status" aria-label="viewer status" sx={{ position: 'absolute', width: '1px', height: '1px', minWidth: '1px', maxWidth: '1px', p: 0, m: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0, opacity: 0 }}>
       Backend: {state.backend} · Quality: {state.renderQuality} · Pages: {state.pageCount ? `${state.activePage ?? 1} / ${state.pageCount}` : '0 / 0'} · {progress}%
@@ -1139,7 +1144,7 @@ const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, unavai
             </Box> : companionPage != null ? t(RSC.startupPreviewCompanion, { page: companionPage }) :
               startup ? t(RSC.startupPreviewLoading) : null}
           </Box>
-          <PdfLoadingProgress inline progress={startup ? Math.min(99, progress) : progress} determinate={state.loadProgressDeterminate} />
+          <PdfLoadingProgress inline progress={startup ? Math.min(99, progress) : progress} determinate={received > 0 || state.loadProgressDeterminate} />
         </Box>}
   </>;
 });

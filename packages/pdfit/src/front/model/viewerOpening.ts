@@ -73,17 +73,13 @@ export class ViewerOpeningModel {
     this.prefetchedPages.length = 0;
     this.nextPage = page;
     this.emit();
-    const image = this.loadFirst(page, request.signal);
-    return new Promise(resolve => {
-      const timer = setTimeout(resolve, 350);
-      void image.finally(() => { clearTimeout(timer); resolve(); });
-    });
+    return this.loadFirst(page, request.signal);
   }
 
   private async loadFirst(page: number, signal: AbortSignal) {
     let image = await this.fetchPage(page, signal);
     if (image && 'retryAfterMs' in image) {
-      // The full viewer starts independently after the initial 350 ms head start.
+      // Only the preview waits for this retry.
       await waitForRetry(image.retryAfterMs, signal);
       if (signal.aborted) return;
       page = this.nextPage;
