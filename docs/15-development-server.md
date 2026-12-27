@@ -123,19 +123,28 @@ npm run dev:schema -- packages/pdfit/dist/server/postgres/bookBot.js bookBotSche
 
 ## 배포
 
-빌드와 시험은 개발 단계에서 끝낸다. 배포는 만들어 둔 산출물을 Helios에 올리고 앱을 바꿔 끼운다.
+개발 완료 기준은 Helios에서 `-CheckCandidate`가 통과한 상태다. 운영 전환은 사용자가 요청할 때만 한다. 버전도 명시적인 요청이 있을 때만 올린다. 배포 도구와 호스트 설정은 이 PC의 Git 제외 경로에 있다.
 
-### 산출물 준비
+| 시점 | `Deploy-PDFit.ps1` 옵션 | 확인할 결과 |
+| --- | --- | --- |
+| 개발 완료 | `-Prepare` | 게시한 main 빌드와 시험 통과, Helios에 후보 설치 |
+| 패치 버전을 올릴 때 | `-Prepare -BumpPatch` | 새 버전을 커밋하고 같은 준비 절차 수행 |
+| 전송 실패 또는 설치 환경 변경 | `-StageOnly` | 시험을 통과한 압축 파일로 후보만 다시 준비 |
+| 후보 확인 | `-CheckCandidate` | 버전, 리비전과 배포 ID가 붙은 Ready 출력 |
+| 운영 전환 요청 | 옵션 없음 | 새 버전의 공개 HTTPS 응답과 배포 결과 |
+| 대기 중 연결 끊김 | `-ResumeRun <ID>` | 같은 작업의 최종 결과 |
+| 설치 확인 | `-CheckOnly` | 설치 리비전, 예약 작업 3개, 공개 HTTPS 상태 |
 
-`main`을 커밋한 뒤 `Deploy-PDFit.ps1 -Prepare`를 실행한다. 다음을 순서대로 하고 산출물을 `.codex/deploy-helios/runs/ready/`에 남긴다. 운영 서비스는 건드리지 않는다.
+### 개발할 때
 
-- **인수 보고 확인.** `packages/pdfit/src`, `packages/pdfit-bot2/src`, `apps/pdfit/src`를 마지막으로 바꾼 커밋이나 그 뒤 커밋에 `apps/pdfit/tests/reports/`의 보고가 있어야 한다. 비교 대상은 Helios에 설치된 리비전이다(`scripts/verify-release-ready.mjs`). 보고 내용은 검사하지 않는다.
-- **빌드와 시험.** 푸시, `npm ci`, 저장소 검사, 네이티브 빌드, `npm run test:release`. 이 PC의 Docker가 떠 있어야 한다.
+1. 개발 서버에서 Chrome으로 동작을 확인한다. 시험 보고서를 소스 변경과 함께 또는 그 뒤에 커밋한다. `scripts/verify-release-ready.mjs`는 커밋 순서를 확인한다. 보고서 내용은 직접 검토한다.
+2. 깨끗한 main에서 준비 명령을 실행한다. 개발 PC에 Docker가 필요하다. 스크립트는 푸시와 저장소 검사, 네이티브 빌드, `npm run test:release`를 마치고 압축 파일과 SHA-256을 남긴다. Vite가 버전을 화면에 넣으므로 버전을 바꾸면 준비부터 다시 한다. 이미 버전을 올린 뒤 실패했다면 재시도할 때 `-BumpPatch`를 빼야 한다.
+3. Helios에서 압축을 풀고 의존성을 준비한다. 기존 서비스는 계속 실행된다. 준비한 후보는 `helios.json`의 ID로 찾는다. 개발을 마치기 전에 `-CheckCandidate`를 실행하고 결과를 기록한다. 후보가 없으면 준비가 끝나지 않은 상태다.
 
-2026-12-25 실측으로 약 6분 걸렸다.
+### 운영으로 전환할 때
 
-### 배포
+일반 배포는 원격 main과 일치하는 후보만 사용한다. 로컬 미커밋 변경은 포함하지 않는다. 준비 뒤 변경이 `docs/`, `apps/pdfit/docs/`, `apps/pdfit/tests/plans/`, `apps/pdfit/tests/reports/`, 최상위 `*.md`에 한정되면 같은 산출물을 쓴다. 코드가 달라지면 다시 빌드한다. 배포 도구나 운영 환경이 바뀌어 후보가 만료됐다면 `-StageOnly`로 다시 전송한다.
 
-배포 지시를 받으면 `pdfit-helios-deploy` 스킬로 `Deploy-PDFit.ps1`을 실행한다. 게시된 `main`에 맞는 산출물이 없으면 빌드하지 않고 중단한다. 산출물 리비전 뒤의 변경이 `docs/`, `apps/pdfit/docs/`, 시험 계획·보고, 최상위 `*.md`뿐이면 그 산출물을 그대로 쓴다. 작업 폴더에 커밋하지 않은 변경이 있어도 배포는 산출물만 올린다.
+Helios는 외부 접속을 막고 HTTP와 유지보수 프로세스를 멈춘다. PostgreSQL은 계속 실행된다. 파일 작업이나 PDF 편집이 남았으면 교체를 중단하고 이전 앱을 시작한다. 교체 후 유지보수 프로세스가 계정별 초기화를 마쳐야 HTTP 서버가 열린다. 새 앱을 시작한 뒤 장애가 나면 운영 데이터와 새 앱을 유지한 채 복구를 재시도한다.
 
-개발 서버에서 통과한 결과는 운영 검증이 아니다. 배포 뒤 공개 주소에서 다시 확인한다.
+배포 명령 시작부터 공개 HTTPS 확인까지 60초 이내가 목표다. 준비 시간, 공개 응답 확인 시각, 정리까지 포함한 명령 전체 시간을 구분한다. `timing.log`의 Stopping부터 Committed까지는 내부 상태 확인 구간이다. 외부 접속 중단 시간은 따로 측정해야 한다. 배포 후 실제 Google Chrome에서 서재와 변경 기능을 확인하고 결과를 기록한다.
