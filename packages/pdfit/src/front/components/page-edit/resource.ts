@@ -1,4 +1,12 @@
 export enum RSC {
+  VIEWER_PAGE_EDIT_PROGRESS_TEXT = 'viewer.page.edit.progress.text',
+  VIEWER_PAGE_EDIT_SENDING_STATUS = 'viewer.page.edit.sending.status',
+  VIEWER_PAGE_EDIT_READING_STATUS = 'viewer.page.edit.reading.status',
+  VIEWER_PAGE_EDIT_EDITING_STATUS = 'viewer.page.edit.editing.status',
+  VIEWER_PAGE_EDIT_WRITING_STATUS = 'viewer.page.edit.writing.status',
+  VIEWER_PAGE_EDIT_UPDATING_STATUS = 'viewer.page.edit.updating.status',
+  VIEWER_PAGE_EDIT_STEP_STATUS = 'viewer.page.edit.step.status',
+  VIEWER_PAGE_EDIT_ELAPSED_STATUS = 'viewer.page.edit.elapsed.status',
   VIEWER_PAGE_EDIT_GROUP_LABEL = 'viewer.page.edit.group.label',
   VIEWER_PAGE_EDIT_INSERT_LABEL = 'viewer.page.edit.insert.label',
   VIEWER_PAGE_EDIT_DELETE_LABEL = 'viewer.page.edit.delete.label',

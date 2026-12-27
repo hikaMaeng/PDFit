@@ -109,6 +109,21 @@ test('an offline library supports metadata, OCR edits, remapping and deletion', 
   await catalog.write(book, stamp, 42, { ...blank, pageIndex: 42, text: 'keep', source: 'vision' });
   const client = await pool.connect();
   try {
+    // Adjacent OCR records collide if insertion reuses a key before its row has moved.
+    await catalog.write(book, stamp, 0, { ...blank, pageIndex: 0 });
+    await client.query('BEGIN');
+    await updatePdfPageEdit(client, { ...book, size: 850, modified_at: new Date(1700000005000).toISOString() },
+      { size: 800, modifiedAt: modified_at }, { page: 1, operation: 'insert-before', pageCount: 325 });
+    const shifted = await client.query(`
+      SELECT page_index, payload->'pageIndex' AS target, payload->'pageCount' AS pages, payload->>'text' AS body
+      FROM reader_ocr_pages WHERE payload IS NOT NULL ORDER BY page_index
+    `);
+    assert.deepEqual(shifted.rows, [
+      { page_index: 1, target: 1, pages: 325, body: '' },
+      { page_index: 42, target: 42, pages: 325, body: '' },
+      { page_index: 43, target: 43, pages: 325, body: 'keep' },
+    ]);
+    await client.query('ROLLBACK');
     await client.query('BEGIN');
     await updatePdfPageEdit(client, { ...book, size: 900, modified_at: new Date(1700000010000).toISOString() },
       { size: 800, modifiedAt: modified_at }, { page: 1, operation: 'delete', pageCount: 323 });

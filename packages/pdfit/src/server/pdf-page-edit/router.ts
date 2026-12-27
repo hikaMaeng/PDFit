@@ -1,6 +1,6 @@
 import multer from 'multer';
 import type { Request, Response, Router } from 'express';
-import { PDF_PAGE_IMAGE_MAX_BYTES, isPdfPageInsertion, type PdfPageEditErrorCode, type PdfPageEditVersion } from '../../common/protocol/pdf-page-edit/index.js';
+import { PDF_PAGE_EDIT_STREAM, PDF_PAGE_IMAGE_MAX_BYTES, isPdfPageInsertion, type PdfPageEditErrorCode, type PdfPageEditProgress, type PdfPageEditVersion } from '../../common/protocol/pdf-page-edit/index.js';
 import { PdfPageEditError } from './editPdfPage.js';
 import type { PdfPageEditInput } from './editPdfPage.worker.js';
 
@@ -18,7 +18,7 @@ export function mountPdfPageEdit(
   route: string,
   resolve: (req: Request) => {
     version(): Promise<PdfPageEditVersion>;
-    save(revision: string, input: PdfPageEditInput): Promise<string>;
+    save(revision: string, input: PdfPageEditInput, progress?: PdfPageEditProgress): Promise<string>;
   },
   fail: (res: Response, error: unknown) => void,
 ) {
@@ -56,9 +56,25 @@ export function mountPdfPageEdit(
         (operation === 'replace' && !image) || (image && operation !== 'replace' && !isPdfPageInsertion(operation))) {
         throw new PdfPageEditError('invalid');
       }
-      res.json({ revision: await resolve(req).save(revision, { page: pageNumber, operation, image }) });
+      const editor = resolve(req);
+      const input = { page: pageNumber, operation, image };
+      if (req.get('Accept') !== PDF_PAGE_EDIT_STREAM) {
+        res.json({ revision: await editor.save(revision, input) });
+        return;
+      }
+      const saved = await editor.save(revision, input, (stage) => {
+        if (res.destroyed) return;
+        if (!res.headersSent) res.set({ 'Content-Type': PDF_PAGE_EDIT_STREAM, 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
+        res.write(JSON.stringify({ stage }) + '\n');
+      });
+      if (res.destroyed) return;
+      if (res.headersSent) res.end(JSON.stringify({ revision: saved }) + '\n');
+      else res.json({ revision: saved });
     } catch (error) {
-      report(res, error);
+      if (res.destroyed) return;
+      if (!res.headersSent) return report(res, error);
+      if (!(error instanceof PdfPageEditError)) console.error('[page-edit] Save failed:', error);
+      res.end(JSON.stringify({ code: error instanceof PdfPageEditError ? error.code : 'failed' }) + '\n');
     }
   });
 }

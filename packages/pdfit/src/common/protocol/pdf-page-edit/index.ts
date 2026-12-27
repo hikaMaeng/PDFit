@@ -1,6 +1,10 @@
 export const PDF_PAGE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const PDF_PAGE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 export const PDF_PAGE_EDIT_MAX_BYTES = 256 * 1024 * 1024;
+export const PDF_PAGE_EDIT_STREAM = 'application/x-ndjson';
+export const PDF_PAGE_EDIT_STAGES = ['reading', 'editing', 'writing', 'updating'] as const;
+export type PdfPageEditStage = typeof PDF_PAGE_EDIT_STAGES[number];
+export type PdfPageEditProgress = (stage: PdfPageEditStage) => void;
 
 export type PdfPageEditOperation = 'left' | 'right' | 'replace' | 'delete' | 'insert-before' | 'insert-after';
 export type PdfPageEditErrorCode = 'conflict' | 'invalid' | 'image' | 'too-large' | 'unsupported' | 'busy' | 'missing' | 'last-page';

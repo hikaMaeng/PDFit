@@ -1,6 +1,5 @@
 import { parentPort } from 'node:worker_threads';
-import { degrees, EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, PDFString, type PDFImage, type PDFObject, type PDFPage } from 'pdf-lib';
-import sharp from 'sharp';
+import { degrees, EncryptedPDFError, ParseSpeeds, PDFArray, PDFDict, PDFDocument, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, PDFString, type PDFImage, type PDFObject, type PDFPage } from 'pdf-lib';
 import { isPdfPageInsertion, type PdfPageEditChange, type PdfPageEditErrorCode, type PdfPageEditOperation } from '../../common/protocol/pdf-page-edit/index.js';
 
 export interface PdfPageEditInput {
@@ -40,6 +39,7 @@ function drawPageImage(page: PDFPage, replacement: PDFImage, { left, bottom, wid
 
 async function embedPageImage(pdf: PDFDocument, bytes: Uint8Array): Promise<PDFImage | null> {
   try {
+    const { default: sharp } = await import('sharp');
     const decoder = sharp(bytes, { limitInputPixels: 40_000_000, failOn: 'warning' });
     const { format, pages, orientation, space } = await decoder.metadata();
     if (!['jpeg', 'png', 'webp'].includes(format ?? '') || (pages ?? 1) > 1) return null;
@@ -127,7 +127,8 @@ function cleanObjects(pdf: PDFDocument, deleted?: PDFRef) {
 async function edit(source: Uint8Array, { page: pageNumber, operation, image }: PdfPageEditInput): Promise<PdfPageEditResult> {
   let pdf: PDFDocument;
   try {
-    pdf = await PDFDocument.load(source, { updateMetadata: false, throwOnInvalidObject: true });
+    // This dedicated worker can parse and serialize without yielding to UI timers.
+    pdf = await PDFDocument.load(source, { parseSpeed: ParseSpeeds.Fastest, updateMetadata: false, throwOnInvalidObject: true });
   } catch (error) {
     return { error: error instanceof EncryptedPDFError ? 'unsupported' : 'invalid' };
   }
@@ -182,15 +183,14 @@ async function edit(source: Uint8Array, { page: pageNumber, operation, image }: 
     }
   }
   return {
-    bytes: await pdf.save({ addDefaultPage: false, updateFieldAppearances: false }),
+    bytes: await pdf.save({ objectsPerTick: Infinity, addDefaultPage: false, updateFieldAppearances: false }),
     change: { page: pageNumber, pageCount: pdf.getPageCount(), operation, rotationBasis },
   };
 }
 
 if (!parentPort) throw new Error('PDF page editing requires a worker.');
 const port = parentPort;
-port.once('message', async ({ source, input }: { source: Uint8Array; input: PdfPageEditInput }) => {
+port.on('message', async ({ source, input }: { source: Uint8Array; input: PdfPageEditInput }) => {
   const result = await edit(source, input);
   port.postMessage(result, 'bytes' in result ? [result.bytes.buffer as ArrayBuffer] : []);
-  port.close();
 });

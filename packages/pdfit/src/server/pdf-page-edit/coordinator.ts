@@ -3,7 +3,7 @@ import type { BigIntStats } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { isFolderOrChild } from '../../common/protocol/library-folder/index.js';
-import type { PdfPageEditChange, PdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
+import type { PdfPageEditChange, PdfPageEditEvent, PdfPageEditProgress } from '../../common/protocol/pdf-page-edit/index.js';
 import type { OcrService } from '../ocr/ocrService.js';
 import { UPLOAD_STAGING_PREFIX } from '../services/filesystem.js';
 import type { FilesystemService } from '../services/types.js';
@@ -122,7 +122,8 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
         return work();
       });
     },
-    async save(book: PageEditBook, revision: string, bytes: Uint8Array, change: PdfPageEditChange, viewerHost?: string) {
+    async save(book: PageEditBook, revision: string, bytes: Uint8Array, change: PdfPageEditChange, viewerHost?: string,
+      progress?: PdfPageEditProgress) {
       // The revision written here would not match what the owning installation reads: it could not open the book again.
       if (!pdfitBackgroundTasksEnabled()) throw new PdfPageEditError('unsupported');
       return serial(book, async () => {
@@ -136,6 +137,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
             // A rename can succeed before the follow-up stat fails. See docs/api.md#document-scan.
             service?.scan?.invalidate(book.folder, book.filename);
             const current = sourceOf(await publish());
+            progress?.('updating');
             await finish(entry, current, service);
             return current.revision;
           };

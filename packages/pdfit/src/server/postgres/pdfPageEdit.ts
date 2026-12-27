@@ -133,20 +133,30 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
     `, [...key, reset]);
   }
 
-  // Delete and reinsert in a single transaction to avoid collisions on shifts.
   const stamp = (ms: string, bytes: number) => Date.parse(ms) + '-' + bytes;
+  const nextStamp = stamp(modified_at, size);
   await client.query(`
-    WITH moved AS (
-      DELETE FROM reader_ocr_pages WHERE (folder,filename)=($1,$2) RETURNING *
-    ), mapped AS (
-      SELECT folder,filename,payload,
-        CASE WHEN page_index >= $3 THEN page_index + $4::int ELSE page_index END AS target
-      FROM moved WHERE stamp=$5 AND page_index IS DISTINCT FROM $6::int
-    )
-    INSERT INTO reader_ocr_pages(folder,filename,page_index,stamp,payload)
-    SELECT folder,filename,target,$7,payload || jsonb_build_object('pageIndex',target,'pageCount',$8::int)
-    FROM mapped WHERE target>=0 AND target<$8
-  `, [...key, firstShifted - 1, shift, stamp(previous.modifiedAt, previous.size), reset, stamp(modified_at, size), pageCount]);
+    DELETE FROM reader_ocr_pages WHERE (folder,filename)=($1,$2)
+      AND (stamp<>$3 OR page_index=$4::int OR page_index<0 OR page_index>=$5)
+  `, [...key, stamp(previous.modifiedAt, previous.size), reset, pageCount - shift]);
+  if (reordering) {
+    // A DELETE RETURNING CTE can feed the INSERT before adjacent keys have been freed.
+    // Park shifted rows at negative indices, including index zero, inside this transaction.
+    await client.query(`
+      UPDATE reader_ocr_pages SET page_index = -1 - page_index
+      WHERE (folder,filename)=($1,$2) AND page_index >= $3
+    `, [...key, firstShifted - 1]);
+    await client.query(`
+      UPDATE reader_ocr_pages SET stamp=$3,
+        page_index=CASE WHEN page_index<0 THEN -1 - page_index + $4::int ELSE page_index END,
+        payload=payload || jsonb_build_object('pageCount',$5::int,'pageIndex',
+          CASE WHEN page_index<0 THEN -1 - page_index + $4::int ELSE page_index END)
+      WHERE (folder,filename)=($1,$2)
+    `, [...key, nextStamp, shift, pageCount]);
+  } else {
+    // Rotation and replacement leave surviving OCR text and page numbers unchanged.
+    await client.query('UPDATE reader_ocr_pages SET stamp=$3 WHERE (folder,filename)=($1,$2)', [...key, nextStamp]);
+  }
 
   const ocrParams = [...key, previous.size, previous.modifiedAt, reset];
   await client.query(`

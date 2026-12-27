@@ -1,6 +1,14 @@
 import { RSC } from '../components/page-edit/resource.js';
 
 export const pageEditMessages = {
+  [RSC.VIEWER_PAGE_EDIT_PROGRESS_TEXT]: ['Page {page} · {action}', '{page}페이지 · {action}', '第 {page} 页 · {action}', 'Página {page} · {action}', 'पृष्ठ {page} · {action}', 'الصفحة {page} · {action}', 'Page {page} · {action}', 'Página {page} · {action}'],
+  [RSC.VIEWER_PAGE_EDIT_SENDING_STATUS]: ['Sending changes…', '변경 사항 전송 중…', '正在发送更改…', 'Enviando cambios…', 'बदलाव भेजे जा रहे हैं…', 'جارٍ إرسال التغييرات…', 'Envoi des modifications…', 'Enviando alterações…'],
+  [RSC.VIEWER_PAGE_EDIT_READING_STATUS]: ['Reading the original PDF…', '원본 PDF 읽는 중…', '正在读取原始 PDF…', 'Leyendo el PDF original…', 'मूल PDF पढ़ी जा रही है…', 'جارٍ قراءة ملف PDF الأصلي…', 'Lecture du PDF original…', 'Lendo o PDF original…'],
+  [RSC.VIEWER_PAGE_EDIT_EDITING_STATUS]: ['Editing the page…', '페이지 편집 중…', '正在编辑页面…', 'Editando la página…', 'पृष्ठ संपादित किया जा रहा है…', 'جارٍ تحرير الصفحة…', 'Modification de la page…', 'Editando a página…'],
+  [RSC.VIEWER_PAGE_EDIT_WRITING_STATUS]: ['Saving the PDF…', 'PDF 파일 저장 중…', '正在保存 PDF…', 'Guardando el PDF…', 'PDF सहेजी जा रही है…', 'جارٍ حفظ ملف PDF…', 'Enregistrement du PDF…', 'Salvando o PDF…'],
+  [RSC.VIEWER_PAGE_EDIT_UPDATING_STATUS]: ['Updating page information…', '페이지 정보 갱신 중…', '正在更新页面信息…', 'Actualizando los datos de página…', 'पृष्ठ की जानकारी अपडेट हो रही है…', 'جارٍ تحديث بيانات الصفحة…', 'Mise à jour des données de page…', 'Atualizando os dados da página…'],
+  [RSC.VIEWER_PAGE_EDIT_STEP_STATUS]: ['{current}/{total} · {stage}', '{current}/{total} · {stage}', '{current}/{total} · {stage}', '{current}/{total} · {stage}', '{current}/{total} · {stage}', '{current}/{total} · {stage}', '{current}/{total} · {stage}', '{current}/{total} · {stage}'],
+  [RSC.VIEWER_PAGE_EDIT_ELAPSED_STATUS]: ['{seconds}s elapsed', '{seconds}초 경과', '已用 {seconds} 秒', '{seconds} s', '{seconds} सेकंड बीते', 'مضى {seconds} ث', '{seconds} s écoulées', '{seconds} s'],
   [RSC.VIEWER_PAGE_EDIT_GROUP_LABEL]: ['Page {page} editing', '{page}페이지 편집', '编辑第 {page} 页', 'Editar página {page}', 'पृष्ठ {page} संपादित करें', 'تحرير الصفحة {page}', 'Modifier la page {page}', 'Editar página {page}'],
   [RSC.VIEWER_PAGE_EDIT_INSERT_LABEL]: ['Insert page', '페이지 삽입', '插入页面', 'Insertar página', 'पृष्ठ जोड़ें', 'إدراج صفحة', 'Insérer une page', 'Inserir página'],
   [RSC.VIEWER_PAGE_EDIT_DELETE_LABEL]: ['Delete page', '페이지 삭제', '删除页面', 'Eliminar página', 'पृष्ठ हटाएँ', 'حذف الصفحة', 'Supprimer la page', 'Excluir página'],

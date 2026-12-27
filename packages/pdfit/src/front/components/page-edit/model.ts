@@ -1,9 +1,38 @@
-import { isPdfPageInsertion, PDF_PAGE_IMAGE_MAX_BYTES, PDF_PAGE_IMAGE_TYPES, type PdfPageEditChange, type PdfPageEditErrorCode, type PdfPageEditOperation, type PdfPageEditVersion } from '../../../common/protocol/pdf-page-edit/index.js';
+import {
+  isPdfPageInsertion, PDF_PAGE_EDIT_STREAM, PDF_PAGE_EDIT_STAGES, PDF_PAGE_IMAGE_MAX_BYTES, PDF_PAGE_IMAGE_TYPES,
+  type PdfPageEditChange, type PdfPageEditErrorCode, type PdfPageEditOperation, type PdfPageEditProgress,
+  type PdfPageEditStage, type PdfPageEditVersion,
+} from '../../../common/protocol/pdf-page-edit/index.js';
 
 type Edit = { page: number; pageCount: number; operation: PdfPageEditOperation; image?: File };
 type EditFailure = PdfPageEditErrorCode | 'failed' | 'clipboard';
 type RevisionChange = { previous: string; revision: string; onChange?: () => void };
 export type OnPageEditSaved = (page: number, revision: string, change: PdfPageEditChange) => void;
+
+type SaveResult = PdfPageEditVersion | { code: PdfPageEditErrorCode | 'failed' };
+
+async function readSaveResult(response: Response, progress: PdfPageEditProgress): Promise<SaveResult> {
+  if (!response.headers.get('Content-Type')?.startsWith(PDF_PAGE_EDIT_STREAM)) return response.json();
+  if (!response.body) throw new Error('Empty PDF edit response.');
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error('Incomplete PDF edit response.');
+      const lines = (pending + value).split('\n');
+      pending = lines.pop()!;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line) as SaveResult | { stage: PdfPageEditStage };
+        if ('revision' in event || 'code' in event) return event;
+        if (PDF_PAGE_EDIT_STAGES.includes(event.stage)) progress(event.stage);
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined);
+  }
+}
 
 export class PageEditModel {
   private readonly listeners = new Set<() => void>();
@@ -14,7 +43,8 @@ export class PageEditModel {
   private reading: Promise<void> | null = null;
   private refreshAgain = false;
   draft: Edit | null = null;
-  saving = false;
+  progress: { page: number; operation: PdfPageEditOperation; started: number; stage: 'sending' | PdfPageEditStage } | null = null;
+  get saving() { return this.progress !== null; }
   saved = false;
   error: EditFailure | null = null;
 
@@ -100,6 +130,7 @@ export class PageEditModel {
   }
 
   open(page: number, pageCount: number, operation: PdfPageEditOperation) {
+    if (this.saving) return;
     this.draft = { page, pageCount, operation };
     this.clearNotice();
   }
@@ -163,18 +194,27 @@ export class PageEditModel {
     form.set('page', String(page));
     form.set('operation', operation);
     if (image && (operation === 'replace' || isPdfPageInsertion(operation))) form.set('image', image);
-    this.saving = true;
+    const progress: NonNullable<PageEditModel['progress']> = { page, operation, started: performance.now(), stage: 'sending' };
+    this.progress = progress;
     this.error = null;
     this.saved = false;
     this.emit();
     try {
-      const response = await fetch(this.endpoint, { method: 'PATCH', body: form });
+      const response = await fetch(this.endpoint, { method: 'PATCH', body: form, headers: { Accept: PDF_PAGE_EDIT_STREAM } });
       if (!response.ok) {
         const result = await response.json().catch(() => ({})) as { code?: PdfPageEditErrorCode };
         this.error = response.status === 409 ? 'conflict' : result.code ?? 'failed';
         return;
       }
-      const { revision } = await response.json() as PdfPageEditVersion;
+      const result = await readSaveResult(response, (stage) => {
+        progress.stage = stage;
+        this.emit();
+      });
+      if ('code' in result) {
+        this.error = result.code || 'failed';
+        return;
+      }
+      const { revision } = result;
       if (typeof revision !== 'string' || !revision) throw new Error('The saved PDF revision is missing.');
       this.revision = revision;
       this.saved = true;
@@ -185,7 +225,7 @@ export class PageEditModel {
     } catch {
       this.error = 'failed';
     } finally {
-      this.saving = false;
+      this.progress = null;
       this.emit();
       this.applyWaitingChanges();
       if (this.error) void this.refresh(undefined, true);

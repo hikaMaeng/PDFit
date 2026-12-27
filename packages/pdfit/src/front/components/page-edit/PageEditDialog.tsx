@@ -1,7 +1,7 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useRef, useSyncExternalStore, type ChangeEvent } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
-import { isPdfPageInsertion, PDF_PAGE_IMAGE_TYPES } from '../../../common/protocol/pdf-page-edit/index.js';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
+import { isPdfPageInsertion, PDF_PAGE_EDIT_STAGES, PDF_PAGE_IMAGE_TYPES } from '../../../common/protocol/pdf-page-edit/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { OnPageEditSaved, PageEditModel } from './model.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
@@ -22,6 +22,35 @@ const errors = {
   missing: RSC.VIEWER_PAGE_EDIT_FAILED_ALERT,
 } as const;
 
+const stageLabels = {
+  sending: RSC.VIEWER_PAGE_EDIT_SENDING_STATUS,
+  reading: RSC.VIEWER_PAGE_EDIT_READING_STATUS,
+  editing: RSC.VIEWER_PAGE_EDIT_EDITING_STATUS,
+  writing: RSC.VIEWER_PAGE_EDIT_WRITING_STATUS,
+  updating: RSC.VIEWER_PAGE_EDIT_UPDATING_STATUS,
+};
+const actionLabels = {
+  'insert-before': RSC.VIEWER_PAGE_EDIT_INSERT_LABEL,
+  'insert-after': RSC.VIEWER_PAGE_EDIT_INSERT_LABEL,
+  delete: RSC.VIEWER_PAGE_EDIT_DELETE_LABEL,
+  replace: RSC.VIEWER_PAGE_EDIT_REPLACE_LABEL,
+  right: RSC.VIEWER_PAGE_EDIT_RIGHT_LABEL,
+  left: RSC.VIEWER_PAGE_EDIT_LEFT_LABEL,
+};
+
+function tick(listener: () => void) {
+  const timer = window.setInterval(listener, 1000);
+  return () => window.clearInterval(timer);
+}
+
+function Elapsed({ started }: { started: number }) {
+  const { t } = usePdfitI18n();
+  const seconds = useSyncExternalStore(tick, () => Math.floor((performance.now() - started) / 1000));
+  return <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+    {t(RSC.VIEWER_PAGE_EDIT_ELAPSED_STATUS, { seconds })}
+  </Typography>;
+}
+
 function ImagePreview({ image }: { image: File }) {
   const ref = useRef<HTMLImageElement>(null);
   useEffect(() => {
@@ -36,21 +65,40 @@ export function PageEditDialog({ model, onSaved }: { model: PageEditModel; onSav
   const { t } = usePdfitI18n();
   const id = useId();
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { draft, saving, error } = model;
+  const { draft, saving, error, progress } = model;
+  const open = !!draft || saving;
+  const stage = progress && t(stageLabels[progress.stage]);
   const inserting = draft && isPdfPageInsertion(draft.operation);
   const replacing = draft?.operation === 'replace';
   const deleting = draft?.operation === 'delete';
   const message = error && t(errors[error] ?? errors.failed);
-  const { paperRef, titleBarProps } = useViewerPopupOffset(!!draft);
+  const { paperRef, titleBarProps } = useViewerPopupOffset(open);
 
   return <>
-    <Dialog open={!!draft} onClose={() => model.close()} fullWidth maxWidth="xs" aria-labelledby={id} PaperProps={{ ref: paperRef }}
+    <Dialog open={open} onClose={() => model.close()} transitionDuration={0} fullWidth maxWidth="xs" aria-labelledby={id} PaperProps={{ ref: paperRef }}
       onPaste={(event) => {
         if (!inserting && !replacing) return;
         const image = Array.from(event.clipboardData.files).find((file) => file.type.startsWith('image/'));
         if (image) { event.preventDefault(); model.setImage(image); }
       }}>
-      {draft && <form onSubmit={(event) => { event.preventDefault(); void model.save(draft, onSaved); }}>
+      {progress && stage ? <>
+        <DialogTitle {...titleBarProps} id={id} sx={viewerPopupTitleBarSx}>
+          {t(RSC.VIEWER_PAGE_EDIT_PROGRESS_TEXT, { page: progress.page, action: t(actionLabels[progress.operation]) })}
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5} sx={{ pt: 1 }}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+              <Typography variant="body2" role="status">
+                {progress.stage === 'sending' ? stage : t(RSC.VIEWER_PAGE_EDIT_STEP_STATUS, {
+                  current: PDF_PAGE_EDIT_STAGES.indexOf(progress.stage) + 1, total: PDF_PAGE_EDIT_STAGES.length, stage,
+                })}
+              </Typography>
+              <Elapsed started={progress.started} />
+            </Stack>
+            <LinearProgress aria-label={stage} sx={{ height: 6, borderRadius: 1 }} />
+          </Stack>
+        </DialogContent>
+      </> : draft && <form onSubmit={(event) => { event.preventDefault(); void model.save(draft, onSaved); }}>
         <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
           <span id={id}>{t(inserting ? RSC.VIEWER_PAGE_EDIT_INSERT_TITLE
             : replacing ? RSC.VIEWER_PAGE_EDIT_REPLACE_TITLE : RSC.VIEWER_PAGE_EDIT_DELETE_TITLE, { page: draft.page })}</span>

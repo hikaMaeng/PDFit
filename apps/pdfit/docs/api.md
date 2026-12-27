@@ -90,6 +90,10 @@ App renames move the cache entry to the new path. If SMB reports a different fil
 
 ## Page edit behavior
 
+The viewer requests `Accept: application/x-ndjson` on the same multipart `PATCH`. Each line names the stage that just started, in order: `{"stage":"reading"}`, `{"stage":"editing"}`, `{"stage":"writing"}`, then `{"stage":"updating"}`. The dialog shows the stage number and elapsed time. Rotation starts immediately and uses the same progress dialog as insertion, deletion and replacement.
+
+Only the final `{"revision":"…"}` confirms a save. After streaming starts, a failure ends the response with `{"code":"…"}` (including `conflict` for a stale revision). If the connection closes without a result, the viewer checks the revision again and never retries the edit automatically. Errors before streaming and requests without this Accept header keep the usual HTTP status codes and JSON responses.
+
 | Operation | Saved data |
 | --- | --- |
 | Rotate | Keeps OCR results and corrections. Moves clip and graphic coordinates with the page. |

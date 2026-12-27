@@ -571,10 +571,11 @@ export function createFoldersRouter(
     const { volume } = filesystem;
     return {
       version: () => pageEdits.describe({ folder, filename }),
-      save: (revision, input) => editPdfPage(
+      save: (revision, input, progress) => editPdfPage(
         () => readLocalPdf(volume, source, revision, filesystem.checkLocalPath), input,
         (bytes, change) => withPaths([{ folder, filename }],
-          () => mutateFiles(() => pageEdits.save({ folder, filename }, revision, bytes, change, req.get('host')))),
+          () => mutateFiles(() => pageEdits.save({ folder, filename }, revision, bytes, change, req.get('host'), progress))),
+        progress,
       ),
     };
   }, (res, error) => fail(res, error, 500));
