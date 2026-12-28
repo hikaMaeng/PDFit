@@ -1,0 +1,11 @@
+{
+  "pdfitVersion": "0.7.6",
+  "pdfgpu": {
+    "packageName": "@pdfgpu/core",
+    "packageVersion": "0.1.20",
+    "sourceCommit": "eaa510e3a8a2fb91ef9fa5c7ddb7648c6a26383d",
+    "sourceSpec": "file:vendor/pdfgpu-core-0.1.20.tgz",
+    "tarball": "pdfgpu-core-0.1.20.tgz",
+    "tarballSha256": "ea333213113ce9b6c7f063aab7b61442f20cae4cdd5e9e0015fb1b71197ed46e"
+  }
+}
