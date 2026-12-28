@@ -8,7 +8,7 @@ export const ChunkLoadingProgress = memo(function ChunkLoadingProgress({ model }
   const { t } = usePdfitI18n();
   useSyncExternalStore(model.subscribe, model.getChunkVersion);
   const count = model.getChunkProgress();
-  if (!count) return null;
+  if (!count || count.loaded === count.total) return null;
   const { loaded, total } = count;
   const label = t(RSC.chunks, count);
   return <Box data-testid="viewer-load-progress-panel" sx={{ display: 'flex', alignItems: 'center', gap: 1, width: '100%' }}>

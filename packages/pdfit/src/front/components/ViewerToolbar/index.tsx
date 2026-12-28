@@ -1,4 +1,5 @@
 import { currentDraft, type NumberDraft } from './numberInput.js';
+import { PageSlider } from './PageSlider.js';
 import type { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
 import { memo, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -70,7 +71,8 @@ type Props = {
   outlinePanel?: ViewerPanel;
   outlineDisabled: boolean;
   outlineId: string;
-  pageInput: string;
+  currentPage: number;
+  pageInput?: string;
   pageInputDisabled?: boolean;
   pageCount: number;
   previousDisabled: boolean;
@@ -112,8 +114,8 @@ export function ToolbarButton({ icon, caption, label, tooltip = label, ...props 
 
 export function ViewerToolbarFrame({ children }: { children: ReactNode }) {
   return <Box role="toolbar" aria-label={labels.controls} sx={{
-    display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', columnGap: 0.75, rowGap: 0.25,
-    px: { xs: 1, sm: 2 }, py: 0.25, flexShrink: 0,
+    display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', columnGap: 0.75,
+    px: { xs: 1, sm: 2 }, pt: 0.25, flexShrink: 0,
     bgcolor: (theme) => theme.palette.mode === 'light' ? '#f5efe4' : 'background.paper',
     borderBottom: '1px solid', borderColor: 'divider', position: 'relative', zIndex: 10,
   }}>{children}</Box>;
@@ -306,7 +308,7 @@ function ZoomField({ zoomInput, onZoomInputChange, onSubmitZoom }: Pick<Props,
 }
 
 function PageField({ pageInput, pageInputDisabled, onPageInputChange, onSubmitPage }: Pick<Props,
-  'pageInput' | 'pageInputDisabled' | 'onPageInputChange' | 'onSubmitPage'>) {
+  'pageInputDisabled' | 'onPageInputChange' | 'onSubmitPage'> & { pageInput: string }) {
   const { t } = usePdfitI18n();
   const field = useInputDraft(pageInput, onPageInputChange);
   return <TextField size="small" value={field.value} disabled={pageInputDisabled}
@@ -410,23 +412,29 @@ const PageStepButton = memo(function PageStepButton({ direction, disabled, onCli
   const { t } = usePdfitI18n();
   const back = direction === 'previous';
   const label = back ? t('previousPage') : t('nextPage');
-  return <ToolbarButton icon={back ? <NavigateBeforeIcon /> : <NavigateNextIcon />}
-    caption={back ? labels.previous : labels.next} label={label} tooltip={label + (back ? ' (←/PageUp)' : ' (→/PageDown)')}
-    onClick={onClick} disabled={disabled} />;
+  const button = <IconButton size="small" aria-label={label} onClick={onClick} disabled={disabled}
+    sx={{ width: 32, height: 24, p: 0, borderRadius: 1 }}>
+    {back ? <NavigateBeforeIcon fontSize="small" /> : <NavigateNextIcon fontSize="small" />}
+  </IconButton>;
+  return <Tooltip title={label + (back ? ' (←/PageUp)' : ' (→/PageDown)')} describeChild arrow>
+    {disabled ? <span style={{ display: 'flex' }}>{button}</span> : button}
+  </Tooltip>;
 });
 
 const PageNavigation = memo(function PageNavigation(props: Pick<Props,
   'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onPageInputChange' | 'onSubmitPage' |
-  'pageCount' | 'onNext' | 'nextDisabled'>) {
-  return <>
+  'currentPage' | 'coverAloneSelected' | 'onNavigateToPage' | 'pageCount' | 'onNext' | 'nextDisabled'>) {
+  return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, flexBasis: '100%', minWidth: 0, height: 24 }}>
+    <PageSlider currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
+      disabled={props.pageInputDisabled} navigate={props.onNavigateToPage} />
     <PageStepButton direction="previous" onClick={props.onPrevious} disabled={props.previousDisabled} />
     <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>
-      <PageField pageInput={props.pageInput} pageInputDisabled={props.pageInputDisabled}
+      <PageField pageInput={props.pageInput ?? String(props.currentPage)} pageInputDisabled={props.pageInputDisabled}
         onPageInputChange={props.onPageInputChange} onSubmitPage={props.onSubmitPage} />
       <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>/ {props.pageCount}</Typography>
     </Box>
     <PageStepButton direction="next" onClick={props.onNext} disabled={props.nextDisabled} />
-  </>;
+  </Box>;
 });
 
 export function ViewerToolbar(props: Props) {
@@ -455,10 +463,11 @@ export function ViewerToolbar(props: Props) {
         onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen}
         onSubmitPage={props.onSubmitPage} />
       {props.gestureControl}
-      <PageNavigation onPrevious={props.onPrevious} previousDisabled={props.previousDisabled} pageInput={props.pageInput}
-        pageInputDisabled={props.pageInputDisabled} onPageInputChange={props.onPageInputChange}
-        onSubmitPage={props.onSubmitPage} pageCount={props.pageCount} onNext={props.onNext}
-        nextDisabled={props.nextDisabled} />
     </Box>
+    <PageNavigation onPrevious={props.onPrevious} previousDisabled={props.previousDisabled} pageInput={props.pageInput}
+      currentPage={props.currentPage} coverAloneSelected={props.coverAloneSelected} onNavigateToPage={props.onNavigateToPage}
+      pageInputDisabled={props.pageInputDisabled} onPageInputChange={props.onPageInputChange}
+      onSubmitPage={props.onSubmitPage} pageCount={props.pageCount} onNext={props.onNext}
+      nextDisabled={props.nextDisabled} />
   </ViewerToolbarFrame>;
 }

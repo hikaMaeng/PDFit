@@ -915,6 +915,7 @@ export default function PdfViewer({
           outlineOpen={outlineOpen}
           outlineDisabled={!docReady}
           outlineId={outlineId}
+          currentPage={currentPage}
           pageInput={pageInput}
           pageCount={totalPages}
           previousDisabled={isPrevDisabled}

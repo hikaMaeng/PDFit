@@ -20,7 +20,10 @@ export default function ViewerDocumentHeader({ folder, filename, onBack, fullscr
   const { t } = usePdfitI18n();
   const fullscreenLabel = t(fullscreen ? VIEWER_FULLSCREEN_EXIT_BUTTON : VIEWER_FULLSCREEN_ENTER_BUTTON);
   return <Box component="header" dir="ltr" role={fullscreen ? 'presentation' : undefined} sx={fullscreen ? { display: 'contents' } : {
-    display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1.5 }, px: { xs: 1, sm: 2 }, py: 1,
+    display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1.5 }, px: { xs: 1, sm: 2 },
+    height: 25, boxSizing: 'border-box',
+    '& > .MuiIconButton-root': { width: 28, height: 24, p: 0 },
+    '& > .MuiButton-root': { height: 24, py: 0 },
     bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}>
     {!fullscreen && <>
       <Tooltip title={t('backToList')} arrow>

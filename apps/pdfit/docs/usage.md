@@ -222,7 +222,9 @@ The dialog searches YES24 and Open Library for the filename without `.pdf`. The 
 
 ## Viewer toolbar
 
-The progress bar appears at the right of the title bar. When a book loads in chunks, each box represents one chunk in page order. Gray boxes are waiting, yellow boxes are downloading, green boxes have arrived, and red boxes indicate a failed download. Hover over a box to see its page range and status. The count shows how many chunks have arrived.
+The progress bar appears at the right of the title bar while the book loads. When a book loads in chunks, each box represents one chunk in page order. Gray boxes are waiting, yellow boxes are downloading, green boxes have arrived, and red boxes indicate a failed download. Hover over a box to see its page range and status. Once all chunks arrive, the bar disappears. Hover over the source icon to check the final count.
+
+Use the slider below the tools to jump through the book. Click the track or drag the handle and release it at the page number shown above it. In two-page view, each step moves one spread. The arrows and page number field sit at the right end of the slider. To jump to an exact page, type its number and press Enter.
 
 When Free opens the whole file, it tries to preview the requested or saved page of a local-library PDF. This also applies to small PDFs. Use the regular page controls to read the preview and up to two pages on each side. A request outside those pages shows a waiting message and keeps the current image on screen until WebGPU is ready.
 

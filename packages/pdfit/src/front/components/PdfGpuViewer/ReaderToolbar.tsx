@@ -82,7 +82,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, 
     outlinePanel={outlinePanel}
     outlineDisabled={!pageCount}
     outlineId={outlineId}
-    pageInput={String(page)}
+    currentPage={page}
     pageInputDisabled={startup && !pageCount}
     pageCount={pageCount}
     previousDisabled={page <= 1}

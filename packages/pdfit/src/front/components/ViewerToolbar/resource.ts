@@ -25,8 +25,6 @@ export const toolbarLabels = {
   contents: 'Contents',
   index: 'Index',
   scan: 'Scan',
-  previous: 'Prev',
-  next: 'Next',
 } as const;
 
 export const deskewKeys = {

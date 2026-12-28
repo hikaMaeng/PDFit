@@ -26,7 +26,7 @@ export function ViewerLoadSourceIcon({ model }: { model: DocumentLoadSource }) {
 
   return <Tooltip title={label} arrow>
     <Box component="span" role="img" aria-label={label} tabIndex={0}
-      sx={{ display: 'inline-grid', placeItems: 'center', width: 28, height: 28, color, flexShrink: 0, borderRadius: 1 }}>
+      sx={{ display: 'inline-grid', placeItems: 'center', width: 28, height: 24, color, flexShrink: 0, borderRadius: 1 }}>
       <Icon sx={{ fontSize: 19 }} />
     </Box>
   </Tooltip>;
