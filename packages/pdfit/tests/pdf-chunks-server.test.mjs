@@ -8,6 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { degrees, PDFDocument, PDFName, rgb } from 'pdf-lib';
 import { isLibraryFolderPath, normalizeNewFolderName } from '../dist/common/protocol/library-folder/index.js';
 import { createChunkService } from '../dist/server/pdf-chunks/service.js';
+import { mountChunkRoutes } from '../dist/server/pdf-chunks/router.js';
+import { ChunkCatalog } from '../dist/server/postgres/pdfChunks.js';
 import { describe, pdfium } from '../dist/server/pdf-chunks/pdfium.js';
 import { chunkPath, directory, publishChunk } from '../dist/server/pdf-chunks/storage.js';
 import { localPdfRevision } from '../dist/server/pdf-page-edit/localFile.js';
@@ -17,6 +19,85 @@ import { TaskWorkerPool } from '../dist/server/tasks/taskWorkerPool.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const key = () => randomBytes(16).toString('hex');
+
+test('library status uses one ordered PG read, with zero file, queue or write operations', async () => {
+  const queries = [];
+  const catalog = new ChunkCatalog({
+    async query(sql, values) {
+      queries.push([sql, values]);
+      return { rows: values[1].map(name => ({ state: name === 'a.pdf' ? 'ready' : 'missing' })) };
+    },
+  });
+  // Account startup is independent of the status handler.
+  catalog.pendingChunks = async () => [];
+  const forbidden = new Proxy({}, { get() { assert.fail('library status touched the filesystem'); } });
+  const scheduler = { register() {}, submit() { assert.fail('library status enqueued a task'); } };
+  const service = createChunkService({ catalog, scheduler, cacheRoot: '', filesystem: forbidden, fileOperations: forbidden });
+  const posts = new Map();
+  mountChunkRoutes({ get() {}, post(name, handle) { posts.set(name, handle); } }, service);
+  let status = 200;
+  let body;
+  const response = {
+    status(code) { status = code; return this; }, set() { return this; }, json(value) { body = value; },
+  };
+  const read = books => posts.get('/chunk-status')({ body: { books } }, response);
+  const books = ['a.pdf', 'b.pdf', 'a.pdf'].map(filename => ({ folder: 'Books', filename }));
+  await read(books);
+  assert.equal(status, 200);
+  assert.deepEqual(body, { states: ['ready', 'missing', 'ready'] });
+  assert.equal(queries.length, 1);
+  assert.match(queries[0][0], /^\s*SELECT/);
+  assert.match(queries[0][0], /WITH ORDINALITY/);
+  assert.deepEqual(queries[0][1][1], ['a.pdf', 'b.pdf', 'a.pdf']);
+  await read(Array(200).fill(books[0]));
+  assert.equal(body.states.length, 200);
+  for (const invalid of [null, [null], [{ folder: '__chunk', filename: 'a.pdf' }], Array(201).fill(books[0])]) {
+    status = 200;
+    await read(invalid);
+    assert.equal(status, 400);
+  }
+  assert.equal(queries.length, 2);
+  service.close();
+});
+
+test('manual registration, retry and startup replay only access source data once a worker slot is available', async () => {
+  const book = { folder: 'books', filename: 'manual.pdf' };
+  const ticket = { book, id: key() };
+  const tasks = [];
+  let definition;
+  let state = 'pending';
+  const events = [];
+  const catalog = {
+    pendingChunks: async () => [ticket],
+    requestChunk: async () => ({ state, ticket }),
+    settleChunk: async (_, next) => { state = next; return true; },
+    book() { assert.fail('source lookup during queue admission'); },
+  };
+  const scheduler = {
+    register(value) { definition = value; },
+    submit(_, task) { tasks.push(task); return 'queued'; },
+  };
+  const service = createChunkService({ catalog, scheduler, cacheRoot: '', changed: () => events.push(state) });
+  await delay(0);
+  assert.equal(tasks.length, 1);
+  const posts = new Map();
+  mountChunkRoutes({ get() {}, post(name, handle) { posts.set(name, handle); } }, service);
+  let result;
+  const res = { set() { return this; }, json(body) { result = body; } };
+  const register = () => posts.get('/:name/files/:filename/chunks')({
+    body: {}, params: { name: book.folder, filename: book.filename },
+  }, res);
+  await Promise.all([register(), register(), register()]);
+  assert.deepEqual(result, { state: 'pending' });
+  assert.equal(tasks.length, 1);
+  await definition.onSettled(tasks[0], { ok: false });
+  assert.deepEqual(events, ['failed']);
+  state = 'pending';
+  ticket.id = key();
+  await register();
+  assert.equal(tasks.length, 2);
+  service.close();
+});
 
 async function input(count = 42) {
   const document = await PDFDocument.create();
@@ -67,7 +148,26 @@ async function fixture(t, folder = '문서/강의', data) {
   await writeFile(source, original);
   const revision = localPdfRevision(await stat(source, { bigint: true }));
   const state = { current: { revision, stamp: 's' }, physical: revision, count: undefined, plan: undefined, jobs: [] };
+  state.status = 'missing';
+  state.events = [];
   const catalog = {
+    async pendingChunks() { return []; },
+    async requestChunk(book, repair) {
+      if (!repair && ['ready', 'unsupported'].includes(state.status)) return { state: state.status };
+      if (state.status === 'pending') return { state: state.status, ticket: state.ticket };
+      state.status = 'pending';
+      state.ticket = { book, id: key() };
+      return { state: state.status, ticket: state.ticket, changed: true };
+    },
+    async chunkStates(books) { return books.map(() => state.status); },
+    async currentChunkTicket(ticket, stamp) {
+      return !state.obsolete && state.ticket.id === ticket.id && state.current.stamp === stamp;
+    },
+    async settleChunk(ticket, next) {
+      if (ticket.id !== state.ticket.id) return false;
+      state.status = next;
+      return true;
+    },
     async book() { return state.current; },
     async pageCount() { return state.count; },
     async chunkPlan(_, stamp, physical) { if (physical === state.physical && stamp === state.current.stamp) return state.plan; },
@@ -88,7 +188,8 @@ async function fixture(t, folder = '문서/강의', data) {
   };
   const scheduler = new TaskScheduler({ runner, periodic: false, intervalMs: 90000 });
   const cacheRoot = path.join(root, '__chunk');
-  const service = createChunkService({ catalog, filesystem, scheduler, cacheRoot });
+  const service = createChunkService({ catalog, filesystem, scheduler, cacheRoot,
+    changed: () => state.events.push(state.status) });
   async function finish(previous = 0) {
     for (let i = 0; i < 200 && state.jobs.length === previous; i++) await delay(10);
     await scheduler.whenIdle();
@@ -101,16 +202,40 @@ async function fixture(t, folder = '문서/강의', data) {
     await pool.close();
     await rm(root, { recursive: true, force: true });
   });
-  return { filesystem, cacheRoot, service, book, original, revision, source, state, finish };
+  return { filesystem, cacheRoot, service, book, original, revision, source, state, finish, scheduler };
 }
+
+test('an obsolete queue ticket cannot start extraction or mark a replacement book failed', async t => {
+  const { service, book, scheduler, state, cacheRoot } = await fixture(t);
+  state.obsolete = true;
+  assert.equal(await service.request(book), 'pending');
+  await scheduler.whenIdle();
+  assert.deepEqual(state.jobs, []);
+  assert.deepEqual(state.events, ['pending']);
+  await assert.rejects(stat(cacheRoot), { code: 'ENOENT' });
+});
+
+test('while PG reports pending, opening a book or preparing an edit never inspects the volume', async t => {
+  const { service, book, revision, state, source } = await fixture(t);
+  state.status = 'pending';
+  await unlink(source);
+  assert.equal(await service.open(book, revision, 1), undefined);
+  assert.equal(await service.editTarget(book, revision, 1), undefined);
+  assert.deepEqual(state.jobs, []);
+  await assert.rejects(service.open(book, 'old', 1), { code: 'conflict' });
+});
 
 test('one miss returns immediately, coalesces concurrent uploads and renders identical 20+20+2 pages', async t => {
   const { filesystem, service, cacheRoot, book, original, revision, state, finish } = await fixture(t);
   const requests = Array.from({ length: 6 }, () => service.open(book, revision, 24));
   service.enqueue(book);
+  assert.equal(await service.request(book), 'pending');
+  assert.deepEqual(await service.states([book]), ['pending']);
   assert.deepEqual(await Promise.all(requests), Array(6).fill(undefined));
   await finish();
   assert.deepEqual(state.jobs, ['inspect', [1, 2, 3]]);
+  assert.deepEqual(state.events, ['pending', 'ready']);
+  assert.equal(await service.request(book), 'ready');
   const manifest = await service.open(book, revision, 24);
   const expected = await rendered(original);
   assert.equal(manifest.pageCount, 42);
@@ -148,7 +273,10 @@ test('a lost file, damaged metadata and PG count drift only repair affected piec
   const first = await stat(target.path, { bigint: true });
   const second = chunkPath(target.source, state.plan[1].fileKey);
   await unlink(second);
-  assert.equal(await service.open(book, revision, 1), undefined);
+  assert.deepEqual(await service.states([book]), ['ready']);
+  assert.equal((await service.open(book, revision, 1)).pageCount, 42);
+  assert.equal(await service.chunk(book, revision, target.source.generation, 2), undefined);
+  assert.deepEqual(await service.states([book]), ['pending']);
   await finish(2);
   assert.deepEqual(state.jobs.at(-1), [2]);
   await writeFile(second + '.json', '{oops');
@@ -223,6 +351,7 @@ test('source permissions stripped by a splitter cannot enable editing', async t 
   assert.equal(await service.open(book, revision, 1), undefined);
   await finish();
   await assert.rejects(service.editTarget(book, revision, 1), { code: 'unsupported' });
+  assert.deepEqual(await service.states([book]), ['unsupported']);
 });
 
 test('same-size replacements with restored mtime do not reuse an old source descriptor', async t => {

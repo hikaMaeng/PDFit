@@ -58,6 +58,7 @@ test('chunk editing moves the PG map before publication and preserves the reader
     const save = (revision, operation, page) => coordinator.saveChunk(chunks, book, revision, { page, operation });
     const failures = () => scheduler.status().types.flatMap(type => type.recentFailures);
     const start = (await catalog.book(book)).revision;
+    assert.deepEqual(await chunks.states([book]), ['missing']);
     await assert.rejects(save(start, 'insert-before', 20), { code: 'chunk-pending' });
     assert.deepEqual(events, []);
     for (let i = 0; i < 500 && !scheduler.status().types[0].completedTotal; i++) await delay(10);
@@ -65,6 +66,36 @@ test('chunk editing moves the PG map before publication and preserves the reader
     assert.deepEqual(failures(), []);
     const first = await chunks.open(book, start, 20);
     assert.equal(first.pageCount, 41);
+    assert.deepEqual(await chunks.states([book, { ...book, filename: 'absent.pdf' }, book]),
+      ['ready', 'missing', 'ready']);
+    assert.equal(await chunks.request(book), 'ready');
+    // A pre-upgrade mapping is an inventory, never evidence of a complete set.
+    await pool.query('DELETE FROM reader_pdf_chunk_status');
+    assert.deepEqual(await chunks.states([book]), ['missing']);
+    const [legacy] = await catalog.pendingChunks(true);
+    assert.deepEqual(legacy.book, book);
+    const stamp = (await catalog.book(book)).stamp;
+    assert.equal(await catalog.currentChunkTicket(legacy, stamp), true);
+    await pool.query("UPDATE books SET registered_at=now()+interval '1 hour' WHERE filename='lifecycle.pdf'");
+    assert.equal(await catalog.currentChunkTicket(legacy, stamp), false);
+    const replacementJob = await catalog.requestChunk(book, false);
+    assert.equal(await catalog.currentChunkTicket(legacy, stamp), false);
+    assert.equal(await catalog.settleChunk(legacy, 'failed'), false);
+    assert.equal(await catalog.currentChunkTicket(replacementJob.ticket, stamp), true);
+    assert.deepEqual(await chunks.states([book]), ['pending']);
+    assert.equal(await catalog.settleChunk(replacementJob.ticket, 'failed'), true);
+    assert.deepEqual(await chunks.states([book]), ['failed']);
+    assert.equal(await chunks.request(book), 'pending');
+    await scheduler.whenIdle();
+    assert.deepEqual(await chunks.states([book]), ['ready']);
+    assert.equal(await catalog.settleChunk(legacy, 'failed'), false);
+    // An FK cascade alone cannot move a cache directory.
+    await pool.query("UPDATE books SET filename='moved.pdf' WHERE filename='lifecycle.pdf'");
+    assert.deepEqual(await chunks.states([{ ...book, filename: 'moved.pdf' }]), ['missing']);
+    await pool.query("UPDATE books SET filename='lifecycle.pdf' WHERE filename='moved.pdf'");
+    await pool.query("UPDATE books SET size=size+1 WHERE filename='lifecycle.pdf'");
+    assert.deepEqual(await chunks.states([book]), ['missing']);
+    await pool.query("UPDATE books SET size=size-1 WHERE filename='lifecycle.pdf'");
     await pool.query(`INSERT INTO book_page_ocr_search(folder,filename,page_index,source_size,source_modified_at,body)
       SELECT folder,filename,3,size,modified_at,'stay searchable' FROM books WHERE folder=$1 AND filename=$2`,
       [book.folder, book.filename]);
@@ -94,6 +125,7 @@ test('chunk editing moves the PG map before publication and preserves the reader
         assert.equal(current.physicalRevision, localPdfRevision(await stat(source, { bigint: true })));
         assert.equal(await catalog.pageCount({ ...book, stamp: current.stamp }), count);
         assert.equal(await catalog.hasWriteback(book), true);
+        assert.deepEqual(await chunks.states([book]), ['ready']);
         const live = await chunks.open(book, revision, Math.min(page, count));
         assert.deepEqual(ranges(live), expected);
         assert.equal(live.pages.length, count);
@@ -103,6 +135,7 @@ test('chunk editing moves the PG map before publication and preserves the reader
       await scheduler.whenIdle();
       assert.deepEqual(failures(), []);
       assert.equal(await catalog.hasWriteback(book), false);
+      assert.deepEqual(await chunks.states([book]), ['ready']);
       const published = await catalog.book(book);
       assert.equal(published.alias, revision);
       assert.equal(published.revision, localPdfRevision(await stat(source, { bigint: true })));

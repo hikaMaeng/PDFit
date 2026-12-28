@@ -1,5 +1,8 @@
 /** Chunk IDs and user-facing pages start at one. PDFGPU page indexes start at zero. */
 export const PDF_CHUNK_SIZE = 20;
+export const PDF_CHUNK_STATUS_LIMIT = 200;
+export const PDF_CHUNK_STATUS_ROUTE = '/chunk-status';
+export type PdfChunkState = 'missing' | 'pending' | 'ready' | 'failed' | 'unsupported';
 
 /** Inclusive page ranges. Editing a book can change both boundaries. */
 export interface PdfChunkRange {

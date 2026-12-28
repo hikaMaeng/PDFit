@@ -233,7 +233,12 @@ export async function createAccountWorkspace(
   router.use('/api/librarian', librarian.router);
   if (sharing) {
     const copies = createInboxCopies(scope, assembly, metadataStore, sharing.store, sharing.root);
-    router.use((_req, _res, next) => { void copies.check().then(() => next(), next); });
+    router.use((req, _res, next) => {
+      // The account-scoped status query never opens a copy or starts a job.
+      // Keep reconciliation (including revoked file deletion) off this read path.
+      if (req.method === 'POST' && /^\/api\/folders\/chunk-status\/?$/i.test(req.path)) return next();
+      void copies.check().then(() => next(), next);
+    });
     const file = '/api/folders/:folder/files/:filename';
     router.delete(file, (req, res, next) => {
       void copies.dismissFile(req.params.folder, req.params.filename).then(handled => {
