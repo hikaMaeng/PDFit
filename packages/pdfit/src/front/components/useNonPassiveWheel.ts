@@ -13,7 +13,7 @@ export type ViewerWheelEvent = Pick<WheelEvent, 'target' | 'deltaX' | 'deltaY' |
  * listener follows the element (attached on mount, removed on unmount) and always calls the
  * latest handler, so the ref stays stable across renders.
  */
-export function useNonPassiveWheel<T extends HTMLElement>(handler: (event: WheelEvent) => void) {
+export function useNonPassiveWheel<T extends HTMLElement>(handler: (event: WheelEvent) => void, capture = false) {
   const handlerRef = useRef(handler);
   handlerRef.current = handler;
   const detachRef = useRef<(() => void) | null>(null);
@@ -22,7 +22,7 @@ export function useNonPassiveWheel<T extends HTMLElement>(handler: (event: Wheel
     detachRef.current = null;
     if (!element) return;
     const listener = (event: WheelEvent) => handlerRef.current(event);
-    element.addEventListener('wheel', listener, { passive: false });
-    detachRef.current = () => element.removeEventListener('wheel', listener);
-  }, []);
+    element.addEventListener('wheel', listener, { passive: false, capture });
+    detachRef.current = () => element.removeEventListener('wheel', listener, capture);
+  }, [capture]);
 }

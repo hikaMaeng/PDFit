@@ -244,7 +244,11 @@ Open **Search** to the left of **Contents** and enter a term. Use the tabs to se
 
 The annotation tool palette and clip list float above the full-width PDF. Use the chevron at the top of the palette to collapse or expand the tools. The browser remembers both panel positions.
 
-Select **Move canvas** (the four-way arrow) on the left toolbar and drag the PDF to move it. The three buttons beside it reset the position or put the current page or spread against the left or right edge. Turn off **Move canvas** to select text or annotate in the new position.
+Hold **Ctrl** over the PDF and roll the mouse wheel up to zoom in or down to zoom out. The viewer uses the same zoom steps as the toolbar.
+
+To move the PDF once, hold **Shift** and drag with the left mouse button. Release the mouse button to finish. The PDF stays where you dropped it. The selected tool and the **Move canvas** button stay unchanged throughout the drag.
+
+For repeated moves, select **Move canvas** (the four-way arrow) on the left toolbar. The three buttons beside it reset the position or put the current page or spread against the left or right edge. Turn off **Move canvas** to select text or annotate in the new position.
 
 Select **Clips** to open the document's clip list and enable area selection. Drag a rectangle within one page to save a clip. The button turns off when you release a valid selection, and the list stays open. Press the lit **Clips** button again to cancel before selecting, or use **Close** in the list header to dismiss the list.
 
