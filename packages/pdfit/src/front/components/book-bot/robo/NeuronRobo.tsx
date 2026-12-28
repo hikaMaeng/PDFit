@@ -14,7 +14,7 @@ import { QuizChoices } from '../../quiz/QuizChoices.js';
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePdfitI18n } from '../../../i18n/usePdfitI18n.js';
 import type { CommentBook } from '../../../../common/protocol/book-comments/index.js';
-import { getRobo } from './model.js';
+import type { RoboModel } from './model.js';
 import { Neuron } from './Neuron.js';
 import { RoboFeedbackPanel } from './RoboFeedbackPanel.js';
 import { RoboCardPopup } from './RoboCardPopup.js';
@@ -26,9 +26,8 @@ const hideOffset = 24;
 const tool = { p: 0, width: 24, height: 24, flexShrink: 0, color: 'inherit', '&:hover': { bgcolor: '#67baff33' },
   '&:disabled': { color: 'inherit', opacity: .27 }, '&:focus-visible': { outline: '2px solid #3698fc' } };
 
-export const NeuronRobo = memo(function NeuronRobo({ book, page }: { book: CommentBook; page: number }) {
+export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book: CommentBook; page: number; model: RoboModel }) {
   const { t, language } = usePdfitI18n();
-  const model = getRobo(book);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const message = model.current;
   const quiz = message?.quiz;

@@ -180,7 +180,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     };
   }, [driveFileId, fileName, folderName, navigationModel, requestedDriveFileId, sample]);
 
-  const { savedState, stateLoaded, reportState } = useViewerState(folderName, fileName, driveFileId, revision);
+  const { savedState, stateLoaded, stateLoadFailed, reportState } = useViewerState(folderName, fileName, driveFileId, revision);
   const fitRestoredTabletSpread = isTabletTouch && savedState?.viewMode === 'double';
   const initialViewerScale = !fitRestoredTabletSpread && savedState?.fitMode === 'none' ? savedState.scale : undefined;
   const initialViewerFitMode = fitRestoredTabletSpread ? 'height' : 'none';
@@ -481,7 +481,8 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     if (localOcr) pageOcrModel.followViewerPage({ folder: folderName, filename: fileName }, page);
     if (localOcr && pageTranslationEnabled) pageTranslationModel.followViewerPage({ folder: folderName, filename: fileName }, page);
   }, [fileName, folderName, localOcr, pageTranslationEnabled]);
-  const robo = !!(bookBotEnabled && localOcr && stateLoaded);
+  const robo = bookBotEnabled && localOcr && stateLoaded
+    ? getRobo(commentsBook, stateLoadFailed || savedState?.roboMinimized === true) : null;
   const bookSearch = useMemo(() => contentSearch && scanBook ? { book: scanBook } : null, [contentSearch, scanBook]);
   const assistantPort = useRef<AssistantHost | null>(null);
   const assistantViewer = useMemo(() => AssistantExtension && !pendingUpload ? {
@@ -533,7 +534,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
         return { added: true, filename: fileName };
       }
       if (action === 'viewer.metadata_open' && bookMetadataEnabled && driveFileId && !sample) { metadataPanel.open(); return { open: metadataPanel.isOpen() }; }
-      if (action === 'viewer.robo' && robo) return runAssistantRoboAction(getRobo(commentsBook), args);
+      if (action === 'viewer.robo' && robo) return runAssistantRoboAction(robo, args);
       if (action === 'viewer.comments_control' && !sample) return runAssistantCommentsAction(viewerBookCommentsModel, args);
       // Answer first: leaving the page ends the bot's connection to this tab.
       if (action === 'viewer.back') { window.setTimeout(returnToFolder, 1500); return { leaving: true }; }
@@ -568,7 +569,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     : undefined, [fileName, folderName, localOcr, revision, studyComicEnabled]);
   const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number, currentPage: number) => <>
     {commentsLayer}
-    {robo && pageCount > 0 && currentPage > 0 && <NeuronRobo book={commentsBook} page={currentPage} />}
+    {robo && pageCount > 0 && currentPage > 0 && <NeuronRobo model={robo} book={commentsBook} page={currentPage} />}
     {localOcr && <PageOcrDialog folder={folderName} filename={fileName} viewerPage={currentPage} onPage={onPage} />}
     {localOcr && pageTranslationEnabled && <PageTranslationDialog folder={folderName} filename={fileName} pageCount={pageCount} revision={revision} onPage={onPage} />}
   </>, [robo, commentsBook, commentsLayer, fileName, folderName, localOcr, pageTranslationEnabled, revision]);

@@ -8,21 +8,43 @@ export interface ViewerStatePayload {
   inverted: boolean;
   uiHidden: boolean;
   scrollTop: number;
+  roboMinimized?: boolean;
 }
 export type ViewerStateReporter = (state: Omit<ViewerStatePayload, 'uiHidden'>, immediate?: boolean) => void | Promise<void>;
 
 const pendingViewerState = new Map<string, ReturnType<typeof setTimeout>>();
 const savingViewerState = new Map<string, Promise<void>>();
-const stateUrl = (folder: string, filename: string, driveFileId?: string | null) => {
-  const path = `/api/viewer-state/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}`;
+const savingRobo = new Map<string, Promise<void>>();
+const stateUrl = (folder: string, filename: string, driveFileId?: string | null, suffix = '') => {
+  const path = `/api/viewer-state/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}${suffix}`;
   return driveFileId ? `${path}?driveFileId=${encodeURIComponent(driveFileId)}` : path;
 };
 
 export const viewerStateApi = {
   get: async (folder: string, filename: string, driveFileId?: string | null): Promise<ViewerStatePayload | null> => {
-    const res = await fetch(stateUrl(folder, filename, driveFileId));
+    const pending = savingRobo.get(stateUrl(folder, filename, driveFileId, '/robo'));
+    if (pending) await pending.catch(() => {});
+    const res = await fetch(stateUrl(folder, filename, driveFileId), { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Viewer state load failed: HTTP ${res.status}`);
     const data = await res.json();
     return data ?? null;
+  },
+
+  saveRobo: (folder: string, filename: string, minimized: boolean, driveFileId?: string | null) => {
+    const url = stateUrl(folder, filename, driveFileId, '/robo');
+    const write = async () => {
+      const response = await fetch(url, {
+        method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minimized }), signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) throw new Error(`Robo state save failed: HTTP ${response.status}`);
+    };
+    const previous = savingRobo.get(url);
+    const saving = previous ? previous.then(write, write) : write();
+    savingRobo.set(url, saving);
+    return saving.finally(() => {
+      if (savingRobo.get(url) === saving) savingRobo.delete(url);
+    });
   },
 
   save: (folder: string, filename: string, state: ViewerStatePayload, driveFileId?: string | null, immediate = false, revision?: string | null): void | Promise<void> => {

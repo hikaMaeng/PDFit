@@ -11,8 +11,10 @@ const DEBOUNCE_MS = 800;
  * - 즉시 저장은 대기 중인 상태를 대체하고 저장 결과를 반환
  */
 export function useViewerState(folder: string, filename: string, driveFileId?: string | null, revision?: string | null) {
-  const [savedState, setSavedState] = useState<ViewerStatePayload | null>(null);
-  const [stateLoaded, setStateLoaded] = useState(false);
+  const key = JSON.stringify([folder, filename, driveFileId]);
+  const [loaded, setLoaded] = useState<{ key: string; state: ViewerStatePayload | null; failed: boolean }>();
+  const stateLoaded = loaded?.key === key;
+  const savedState = stateLoaded ? loaded.state : null;
 
   const lastSentRef = useRef<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -20,12 +22,15 @@ export function useViewerState(folder: string, filename: string, driveFileId?: s
   // 저장된 상태 로드
   useEffect(() => {
     if (!folder || !filename) return;
-    setStateLoaded(false);
+    let active = true;
+    lastSentRef.current = null;
     viewerStateApi.get(folder, filename, driveFileId).then((state) => {
-      setSavedState(state);
-      setStateLoaded(true);
+      if (active) setLoaded({ key, state, failed: false });
+    }).catch(() => {
+      if (active) setLoaded({ key, state: null, failed: true });
     });
-  }, [driveFileId, folder, filename]);
+    return () => { active = false; };
+  }, [driveFileId, folder, filename, key]);
 
   // 언마운트 시 타이머 정리
   useEffect(() => {
@@ -57,5 +62,5 @@ export function useViewerState(folder: string, filename: string, driveFileId?: s
     [driveFileId, folder, filename, revision],
   );
 
-  return { savedState, stateLoaded, reportState };
+  return { savedState, stateLoaded, stateLoadFailed: stateLoaded && loaded.failed, reportState };
 }

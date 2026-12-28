@@ -4,7 +4,7 @@ import { registerRobo } from '../dist/server/book-bot/robo/router.js';
 import { AiModelQueue } from '../dist/server/services/aiModelQueue.js';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
-import { RoboModel } from '../dist/front/components/book-bot/robo/model.js';
+import { getRobo, RoboModel, runAssistantRoboAction } from '../dist/front/components/book-bot/robo/model.js';
 import { pose, tricks } from '../dist/front/components/book-bot/robo/pose.js';
 import { Antennae } from '../dist/front/components/book-bot/robo/antennae.js';
 import { nextTurn } from '../dist/server/book-bot/robo/quiz.js';
@@ -65,6 +65,32 @@ async function reader(t, initial = [], more = false) {
   await flush();
   return { model, posts, tick: async ms => { t.mock.timers.tick(ms); await flush(); } };
 }
+
+test('a folded book opens silently and rapid reader and assistant toggles save in order', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', (url, init) => new Promise(resolve => calls.push({ url, init, resolve })));
+  const model = getRobo({ folder: 'A/B', filename: 'x y.pdf' }, true);
+  model.follow(3, 'ko');
+  model.setVisible(true);
+  model.follow(4, 'ko');
+  assert.equal(model.minimized, true);
+  assert.equal(calls.length, 0);
+  model.setVisible(false);
+  model.setMinimized(false);
+  model.setMinimized(false);
+  await runAssistantRoboAction(model, { operation: 'minimize' });
+  assert.equal(calls.length, 1);
+  calls[0].resolve(Response.json({ ok: true }));
+  await flush();
+  assert.deepEqual(calls.map(({ init }) => JSON.parse(init.body)), [{ minimized: false }, { minimized: true }]);
+  for (const { url, init, resolve } of calls) {
+    assert.equal(url, '/api/viewer-state/A%2FB/x%20y.pdf/robo');
+    assert.equal(init.method, 'PUT');
+    assert.equal(init.keepalive, true);
+    resolve(Response.json({ ok: true }));
+  }
+  await flush();
+});
 
 test('page turns leave the active request intact, restart at the newest page and wait while one bubble is unseen', async t => {
   const { model, posts, tick } = await reader(t);

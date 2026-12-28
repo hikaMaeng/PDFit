@@ -6,6 +6,8 @@ The reading companion in the Free viewer. The [viewer page](../src/front/pages/P
 
 In a Free library PDF, drag the blue robot by its body or focus it and press the arrow keys. The minus button folds it into a small face in the lower right. Click the face to return to the previous position. The eyes and head follow the pointer. The robot talks when a message appears and cycles through ten gestures between messages. Click the robot to see a gesture immediately. The reduced motion setting makes body movements smaller.
 
+Robo starts open the first time you read a book. Each time you minimize or restore it, PDFit saves your choice for that book in your account. Reopening a book with Robo minimized shows only the small face. Robo waits for you to restore it before asking for a message.
+
 The three antennae bend independently. Their tips trail the head when it turns. They move faster during speech and slow down when Robo dozes.
 
 While the robot and tab are visible, it keeps one bubble ready ahead of the reader. It asks for the next one, for the page then on screen, when that bubble appears. Turning a page leaves the pending request alone. Minimizing Robo stops new requests and retries, cancels the active request and pauses the display clock. If several viewers share a request, the server cancels queued or active model work when the last viewer disconnects. Restoring Robo resumes the display clock and uses the current page for the next request. Switching tabs pauses new requests and the clock but lets an active request finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.

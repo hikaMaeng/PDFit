@@ -590,7 +590,7 @@ export class PostgresMetadataStore implements MetadataStore {
 
   async getViewerState(folder: string, filename: string): Promise<ViewerStateRecord | null> {
     const result = await this.db.query(`
-      SELECT page, scale, fit_mode, view_mode, inverted, ui_hidden, scroll_top
+      SELECT page, scale, fit_mode, view_mode, inverted, ui_hidden, scroll_top, robo_minimized
       FROM viewer_state
       WHERE folder = $1 AND filename = $2
     `, [folder, filename]);
@@ -604,7 +604,17 @@ export class PostgresMetadataStore implements MetadataStore {
       inverted: Boolean(row.inverted),
       uiHidden: Boolean(row.ui_hidden),
       scrollTop: Number(row.scroll_top),
+      roboMinimized: Boolean(row.robo_minimized),
     };
+  }
+
+  // A delayed page save and a Robo toggle can arrive in either order.
+  async setRoboMinimized(folder: string, filename: string, minimized: boolean): Promise<void> {
+    await this.db.query(`
+      INSERT INTO viewer_state (folder, filename, robo_minimized)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (folder, filename) DO UPDATE SET robo_minimized = EXCLUDED.robo_minimized
+    `, [folder, filename, minimized]);
   }
 
   async setViewerState(folder: string, filename: string, state: ViewerStateRecord): Promise<void> {
@@ -1048,6 +1058,7 @@ export class PostgresMetadataStore implements MetadataStore {
         PRIMARY KEY (folder, filename)
       );
       ALTER TABLE viewer_state ALTER COLUMN scale SET DEFAULT 1;
+      ALTER TABLE viewer_state ADD COLUMN IF NOT EXISTS robo_minimized BOOLEAN NOT NULL DEFAULT FALSE;
       ${bookmarkSchema}
       CREATE INDEX IF NOT EXISTS bookmarks_calendar_date ON bookmarks(created_at);
       CREATE INDEX IF NOT EXISTS idx_bookmarks_book_page ON bookmarks (folder, filename, page_index);

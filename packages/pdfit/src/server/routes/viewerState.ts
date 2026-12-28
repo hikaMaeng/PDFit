@@ -25,6 +25,21 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
     }
   });
 
+  router.put('/:folder/:filename/robo', async (req: Request, res: Response) => {
+    const minimized = req.body?.minimized;
+    if (typeof minimized !== 'boolean') {
+      res.status(400).json({ error: 'Invalid Robo state.' });
+      return;
+    }
+    try {
+      const store = await resolveMetadataStore(metadataStoreResolver, req);
+      await store.setRoboMinimized(req.params.folder, sanitizeName(req.params.filename), minimized, driveFileId(req));
+      res.json({ ok: true });
+    } catch (error) {
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
+    }
+  });
+
   router.put('/:folder/:filename', async (req: Request, res: Response) => {
     const { page, scale, fitMode, viewMode, inverted, uiHidden, scrollTop } = req.body as {
       page?: number;

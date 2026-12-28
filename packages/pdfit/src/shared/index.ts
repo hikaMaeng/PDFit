@@ -6,6 +6,7 @@ export interface ViewerStateRecord {
   inverted: boolean;
   uiHidden: boolean;
   scrollTop: number;
+  roboMinimized?: boolean;
 }
 
 export { distinctTagColor, withDistinctTagColors } from './tagColor.js';
@@ -178,6 +179,7 @@ export interface MetadataStore {
   updateTagDetails?(id: string, patch: TagDetailsPatch): Promise<TagDetailsUpdateResult>;
   getViewerState(folder: string, filename: string, driveFileId?: string): Promise<ViewerStateRecord | null>;
   setViewerState(folder: string, filename: string, state: ViewerStateRecord, driveFileId?: string): Promise<void>;
+  setRoboMinimized(folder: string, filename: string, minimized: boolean, driveFileId?: string): Promise<void>;
   /**
    * Stored table of contents (`/api/outlines`). Optional: a store without them answers 501 and the
    * viewer reads the outline from the PDF every time. `getBookOutline` returns null when nothing is

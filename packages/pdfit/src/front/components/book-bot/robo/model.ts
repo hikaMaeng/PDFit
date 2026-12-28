@@ -12,6 +12,7 @@ import { RoboCardModel } from '../../../model/roboCard.js';
 import { bookCommentUrl, parseBookComment, type CommentBook } from '../../../../common/protocol/book-comments/index.js';
 import { createBrowserUuid } from '../../../browserUuid.js';
 import { localPageRevision, pageRevisionHeaders } from '../../../api/pageRevision.js';
+import { viewerStateApi } from '../../../api/viewerState.js';
 import { publishBookCommentChange } from '../../book-comments/countModel.js';
 
 const DISPLAY = 60_000;
@@ -50,7 +51,7 @@ export class RoboModel extends Emitter {
   private loadingOlder = false;
   private loaded = false;
   private tabVisible = false;
-  private folded = false;
+  private folded: boolean;
   private generation?: AbortController;
   private input?: RoboInput;
   private retryAt = 0;
@@ -90,8 +91,10 @@ export class RoboModel extends Emitter {
   readonly card: RoboCardModel;
 
   constructor(private url: string, private request: typeof fetch = (input, init) => fetch(input, init),
-    private readonly writeComment?: SaveRoboComment) {
+    private readonly writeComment?: SaveRoboComment,
+    private readonly visibility?: { minimized: boolean; save: (minimized: boolean) => Promise<void> }) {
     super();
+    this.folded = visibility?.minimized ?? false;
     const [path, query = ''] = url.split('?');
     this.route = to => `${path.slice(0, path.length - ROBO_MESSAGES.length)}${to}?${query}`;
     this.card = new RoboCardModel(this.route, (input, init) => this.request(input, init));
@@ -277,6 +280,7 @@ export class RoboModel extends Emitter {
   setMinimized(minimized: boolean) {
     if (this.folded === minimized) return;
     this.folded = minimized;
+    void this.visibility?.save(minimized).catch(error => console.warn('Could not save Robo visibility', error));
     if (minimized) this.generation?.abort();
     if (this.tabVisible) this.updateVisibility();
     this.emit();
@@ -514,13 +518,16 @@ export class RoboModel extends Emitter {
 // Key: folder, filename and Drive file id. One entry per book opened in this tab, never cleared:
 // the companion keeps its history and pending request while the reader is reopened.
 const companions = new Map<string, RoboModel>();
-export function getRobo(book: CommentBook) {
+export function getRobo(book: CommentBook, minimized: boolean) {
   const key = JSON.stringify([book.folder, book.filename, book.driveFileId]);
   let model = companions.get(key);
   if (!model) {
     const query = new URLSearchParams({ folder: book.folder, filename: book.filename });
     if (book.driveFileId) query.set('driveFileId', book.driveFileId);
-    model = new RoboModel(`${BOOK_BOT_PATH}${ROBO_MESSAGES}?${query}`, undefined, roboCommentWriter(book));
+    model = new RoboModel(`${BOOK_BOT_PATH}${ROBO_MESSAGES}?${query}`, undefined, roboCommentWriter(book), {
+      minimized,
+      save: value => viewerStateApi.saveRobo(book.folder, book.filename, value, book.driveFileId),
+    });
     companions.set(key, model);
   }
   return model;

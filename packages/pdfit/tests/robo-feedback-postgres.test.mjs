@@ -35,6 +35,23 @@ async function secondServer(t, pool, store) {
   return createPostgresBookBot(other, store).feedback;
 }
 
+test('Robo visibility belongs to one account and book and survives independent page saves', { skip }, async t => {
+  const { store } = await setup(t);
+  const { store: other } = await setup(t);
+  const a = [bookA.folder, bookA.filename];
+  const position = { page: 9, scale: 1.5, fitMode: 'none', viewMode: 'single', inverted: true, uiHidden: true, scrollTop: 42 };
+  await other.setViewerState(...a, position);
+  await store.setRoboMinimized(...a, true);
+  assert.equal((await store.getViewerState(...a)).roboMinimized, true);
+  assert.equal((await other.getViewerState(...a)).roboMinimized, false);
+  assert.equal(await store.getViewerState(bookB.folder, bookB.filename), null);
+  assert.equal(await store.getViewerState('Other', bookA.filename), null);
+  await store.setViewerState(...a, position);
+  assert.deepEqual(await store.getViewerState(...a), { ...position, roboMinimized: true });
+  await store.setRoboMinimized(...a, false);
+  assert.deepEqual(await store.getViewerState(...a), { ...position, roboMinimized: false });
+});
+
 test('bubbles keep their meta, hide when dismissed and carry the latest rating', { skip }, async (t) => {
   const { pool, robo, feedback, bubble } = await setup(t);
   const saved = await robo.save(bookA, 4, { text: 'Which?', quiz, meta: { level: 2, form: 'spot', clue: 'x', used: ['7'] } });
