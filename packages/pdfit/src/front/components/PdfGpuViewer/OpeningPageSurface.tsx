@@ -21,13 +21,12 @@ function intrinsicSize(image: OpeningPageImage): Size {
   };
 }
 
-export function OpeningPageSurface({ opening, image, display, colors, onZoom, stepZoom, previous, next }: {
+export function OpeningPageSurface({ opening, image, display, colors, onZoom, previous, next }: {
   opening: ViewerOpeningModel;
   image: OpeningPageImage;
   display: Display;
   colors: PdfGpuColorAdjustmentState;
   onZoom: (zoom: number) => void;
-  stepZoom: (direction: -1 | 1) => void;
   previous: () => void;
   next: () => void;
 }) {
@@ -66,10 +65,7 @@ export function OpeningPageSurface({ opening, image, display, colors, onZoom, st
   const wheel = useNonPassiveWheel<HTMLDivElement>(event => {
     const target = viewport.current;
     if (!target || event.deltaY === 0) return;
-    if (event.ctrlKey) {
-      event.preventDefault();
-      stepZoom(event.deltaY < 0 ? 1 : -1);
-    } else if (!continuous && Math.abs(event.deltaY) >= 30 &&
+    if (!continuous && Math.abs(event.deltaY) >= 30 &&
         (event.deltaY < 0 ? target.scrollTop <= 1 : target.scrollTop + target.clientHeight >= target.scrollHeight - 1)) {
       event.preventDefault();
       if (event.deltaY < 0) previous();

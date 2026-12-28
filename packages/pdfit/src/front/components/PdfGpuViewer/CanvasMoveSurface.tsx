@@ -11,28 +11,41 @@ export function PositionedCanvas({ position, rightInset, children }: { position:
   </Box>;
 }
 
-export function CanvasMoveSurface({ model }: { model: CanvasMoveModel }) {
-  const finish = (event: PointerEvent<HTMLDivElement>) => {
-    if (model.finish(event.pointerId)) delete event.currentTarget.dataset.dragging;
-  };
-
+export function CanvasMoveSurface() {
   return <Box aria-hidden="true" sx={{
     position: 'absolute', inset: 0, zIndex: 5, cursor: 'grab', touchAction: 'none', userSelect: 'none',
-    '&[data-dragging]': { cursor: 'grabbing' },
-  }}
-    onPointerDown={(event) => {
-      if (!event.isPrimary || event.button !== 0 || !model.start(event.pointerId, event.clientX, event.clientY)) return;
+  }} />;
+}
+
+// Capture on the stationary frame before a text, annotation or clip drag can start.
+export function canvasDragHandlers(model: CanvasMoveModel, disabled: boolean) {
+  const finish = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.currentTarget.dataset.canvasDragging !== String(event.pointerId)) return;
+    model.finish(event.pointerId);
+    delete event.currentTarget.dataset.canvasDragging;
+  };
+
+  return {
+    onPointerDownCapture(event: PointerEvent<HTMLDivElement>) {
+      if (disabled || !event.isPrimary || event.button !== 0) return;
+      const temporary = event.shiftKey && event.pointerType === 'mouse';
+      if (!temporary && !model.isEnabled()) return;
+      const target = event.target;
+      if (!(target instanceof Element) || !event.currentTarget.contains(target) ||
+          target.closest('button, input, textarea, select, [contenteditable="true"], [role="dialog"], [role="scrollbar"]')) return;
+      if (!model.start(event.pointerId, event.clientX, event.clientY, temporary)) return;
       event.preventDefault();
+      event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
-      event.currentTarget.dataset.dragging = '';
-    }}
-    onPointerMove={(event) => {
+      event.currentTarget.dataset.canvasDragging = String(event.pointerId);
+    },
+    onPointerMoveCapture(event: PointerEvent<HTMLDivElement>) {
       const target = event.currentTarget;
       if (!target.hasPointerCapture(event.pointerId)) return;
       model.dragTo(event.pointerId, event.clientX, event.clientY, Math.max(0, target.clientWidth - 32), Math.max(0, target.clientHeight - 32));
-    }}
-    onPointerUp={finish}
-    onPointerCancel={finish}
-    onLostPointerCapture={finish}
-  />;
+    },
+    onPointerUpCapture: finish,
+    onPointerCancelCapture: finish,
+    onLostPointerCapture: finish,
+  };
 }

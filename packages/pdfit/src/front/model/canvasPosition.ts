@@ -40,8 +40,8 @@ export class CanvasMoveModel {
     this.listeners.forEach((listener) => listener());
   }
 
-  start(pointerId: number, x: number, y: number) {
-    if (!this.enabled || this.drag) return false;
+  start(pointerId: number, x: number, y: number, temporary = false) {
+    if ((!this.enabled && !temporary) || this.drag) return false;
     this.drag = { pointerId, start: { x, y }, offset: { x: this.position.x, y: this.position.y } };
     return true;
   }

@@ -56,7 +56,7 @@ import { useBookmarkEditor } from './BookmarkEditorDialog.js';
 import { BookmarkCapturePreview } from './BookmarkOverlayLayer.js';
 import { usePdfBookmarks, waitForCaptureDetail } from './usePdfBookmarks.js';
 import { AnnotationControls } from './AnnotationControls.js';
-import { CanvasMoveSurface, PositionedCanvas } from './CanvasMoveSurface.js';
+import { canvasDragHandlers, CanvasMoveSurface, PositionedCanvas } from './CanvasMoveSurface.js';
 import { useCanvasMove } from './useCanvasMove.js';
 import { usePdfPan } from './usePdfPan.js';
 import { ViewerLayers } from './ViewerLayers.js';
@@ -76,7 +76,7 @@ import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
 import { ViewerOpeningModel } from '../../model/viewerOpening.js';
 import { DocumentLoadSource } from '../../viewer/documentLoadSource.js';
 import { activePdfTextSelection, lineRects, selectedPdfText, selectPdfPhrase } from '../../viewer/text-selection/selectionDom.js';
-import { forwardPageModeWheel } from '../viewerWheel.js';
+import { forwardPageModeWheel, zoomOnCtrlWheel } from '../viewerWheel.js';
 import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
 import { DEFAULT_VIEWER_ZOOM } from '../PdfViewer/pdfDisplayScale.js';
 import { usePageSwipe } from '../usePageSwipe.js';
@@ -265,20 +265,18 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     annotation.setSelectedId(null);
     activePdfTextSelection()?.selection.removeAllRanges();
   }, 'native');
-  // Wheel on the surface around the core viewport: page modes forward it to the viewport,
-  // continuous scroll pans with the select tool. Non-passive so both can call preventDefault.
+  // Capture Ctrl+wheel before the core can zoom again or the select tool can scroll.
   const surfaceWheelRef = useNonPassiveWheel<HTMLDivElement>((event) => {
-    if (openingLocked) return;
+    if (zoomOnCtrlWheel(event, stepDisplayZoom) || openingLocked) return;
     const viewport = viewportRef.current;
     if (controller?.getState().scrollMode === 'page') forwardPageModeWheel(event, viewport, true);
     else if (viewport && event.target instanceof Element && event.target.closest('[role="scrollbar"]')) {
-      if (event.ctrlKey) { forwardPageModeWheel(event, viewport, true); return; }
       if (event.shiftKey || !event.deltaY) return;
       event.preventDefault();
       const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
       viewport.scrollTop += event.deltaY * scale;
     } else if (annotation.tool === 'select') pan.wheel(event);
-  });
+  }, true);
   const canvasFrameRef = useCallback((element: HTMLDivElement | null) => {
     canvasMove.frameRef.current = element;
     surfaceWheelRef(element);
@@ -1110,7 +1108,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative', visibility: gpuUnavailable && !openingImage ? 'hidden' : 'visible' }}>
         {uiHidden && <HandGestureButton session={gestureSession} runCommand={runGestureCommand} floating />}
         <ViewerBackground>
-          <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip' }}>
+          <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" {...canvasDragHandlers(canvasMove.model, canvasDisabled)}
+            sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip',
+              '&[data-canvas-dragging], &[data-canvas-dragging] *': { cursor: 'grabbing' } }}>
             <PositionedCanvas position={canvasMove.model.position} rightInset={PAGE_SCROLLBAR_WIDTH}>
               <Box ref={surfaceRef} data-testid="bookmark-capture-surface" sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0, position: 'relative', touchAction, cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default' }} onTouchStart={pageSwipe.touchStart} onTouchEnd={pageSwipe.touchEnd} onTouchCancel={pageSwipe.touchCancel} onMouseDown={annotation.tool === 'select' ? pan.mouseDown : undefined} onPointerDown={annotation.tool === 'bookmark' ? bookmark.pointerDown : annotation.tool === 'select' ? pan.pointerDown : undefined} onPointerMove={annotation.tool === 'bookmark' ? bookmark.pointerMove : annotation.tool === 'select' ? pan.pointerMove : undefined} onPointerUp={annotation.tool === 'bookmark' ? (event) => void bookmark.pointerUp(event) : annotation.tool === 'select' ? pan.pointerUp : undefined} onPointerCancel={annotation.tool === 'bookmark' ? bookmark.cancelCapture : annotation.tool === 'select' ? pan.pointerCancel : undefined} onClickCapture={bookmark.suppressCaptureClick}>
                 <Box ref={viewportRef} id={viewportId} dir="ltr" role="region" aria-label="PDF viewer" data-testid="pdfgpu-scroll-area" sx={{
@@ -1129,9 +1129,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
                 <BookmarkCapturePreview previewRef={bookmark.capturePreviewRef} />
               </Box>
               {opening && openingImage && <OpeningPageSurface opening={opening} image={openingImage} display={state}
-                colors={colorAdjustments} onZoom={setPreviewZoom} stepZoom={stepDisplayZoom} previous={previousPage} next={nextPage} />}
+                colors={colorAdjustments} onZoom={setPreviewZoom} previous={previousPage} next={nextPage} />}
             </PositionedCanvas>
-            {!uiHidden && canvasMove.enabled && <CanvasMoveSurface model={canvasMove.model} />}
+            {!uiHidden && canvasMove.enabled && <CanvasMoveSurface />}
             {!openingLocked && controller && pageCount > 0 && <PageScrollbar viewportId={viewportId}
               currentPage={currentPage} pageCount={pageCount} pageStep={state.scrollMode === 'page' && state.viewMode === 'spread' ? 2 : 1}
               onPage={goToPage} bookmarks={bookmarks} annotations={annotation.annotations} commentBook={commentBook}
