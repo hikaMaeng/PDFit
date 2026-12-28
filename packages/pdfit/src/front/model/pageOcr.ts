@@ -1,13 +1,17 @@
 import { deletePageText, getCachedPageText, OcrSaveConflictError, recognizePageText, writePageOcr } from '../api/ocr.js';
 import { fetchPageSpeechScript } from '../api/pageSpeech.js';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
+import type { PdfPageEditChange } from '../../common/protocol/pdf-page-edit/index.js';
 import type { PageOcrResult } from '../../common/protocol/ocr/index.js';
 import type { PageOcrChange } from '../../common/protocol/ocr/change.js';
 import type { PageSpeechRequest } from '../../common/protocol/ocr/speech.js';
 import { refreshExistingOcrScan } from './ocrScanModel.js';
+import { pageTranslationModel } from './page-translation/index.js';
 import { pageSummaryModel, type PreparedSummary } from './pageSummary.js';
 import { pageSpeechModel } from './pageSpeech.js';
 import { pageSpeechScriptModel } from './pageSpeechScript.js';
+
+type PageTab = 'ocr' | 'summary' | 'translation';
 
 type PageOcrState =
   | { status: 'checking' }
@@ -29,7 +33,7 @@ const SLOW_HINT_MS = 4_000;
 class PageOcrModel {
   target: Target | null = null;
   state: PageOcrState = { status: 'checking' };
-  tab: 'ocr' | 'summary' = 'ocr';
+  tab: PageTab = 'ocr';
   autoFollow = false;
   continuingSpeech = false;
   private deferredViewerPage: number | undefined;
@@ -60,7 +64,7 @@ class PageOcrModel {
     pageSummaryModel.show(summary && target ? {
       folder: target.folder, filename: target.filename, pageIndex: target.page - 1, fileRevision: target.revision,
     } : undefined, prepared);
-    const revision = !summary && state.status === 'ready' && state.result.text.trim() ? state.result.revision : undefined;
+    const revision = this.tab === 'ocr' && state.status === 'ready' && state.result.text.trim() ? state.result.revision : undefined;
     pageSpeechScriptModel.show(target && revision ? {
       folder: target.folder, filename: target.filename, pageIndex: target.page - 1, revision,
     } : undefined, target?.revision);
@@ -88,7 +92,20 @@ class PageOcrModel {
     this.loadPage(false);
   }
 
-  selectTab(tab: 'ocr' | 'summary') {
+  updateDocument(book: Pick<Target, 'folder' | 'filename'>, revision?: string | null, change?: PdfPageEditChange) {
+    pageTranslationModel.updateDocument(book, revision, change);
+    const { target } = this;
+    if (!target || target.folder !== book.folder || target.filename !== book.filename || target.revision === revision) return;
+    const translation = pageTranslationModel.target;
+    if (this.tab !== 'translation' || !translation) return this.close();
+    // The translation session already mapped the page through the PDF edit.
+    target.revision = revision;
+    target.page = translation.page.target.page;
+    target.pageCount = translation.session.pageCount;
+    this.publish({ status: 'checking' });
+  }
+
+  selectTab(tab: PageTab) {
     const { target, state } = this;
     if (!target || tab === this.tab || pageSummaryModel.locked || pageSpeechScriptModel.locked ||
       state.status === 'editing' || state.status === 'marking-blank' || (state.status === 'ready' && state.deletePrompt)) return;
@@ -104,12 +121,14 @@ class PageOcrModel {
     this.continuingSpeech = false;
     this.changedRevision = undefined;
     pageSpeechModel.reset();
+    if (this.tab === 'translation') pageTranslationModel.close();
     this.tab = tab;
     this.loadPage(false);
   }
 
   close = () => {
     if (!this.target) return;
+    if (this.tab === 'translation') pageTranslationModel.close();
     this.target = null;
     this.tab = 'ocr';
     this.cancelSpeechLookahead();
@@ -148,7 +167,7 @@ class PageOcrModel {
 
   followViewerPage(book: { folder: string; filename: string }, page: number) {
     const target = this.target;
-    if (!this.autoFollow || !target || target.folder !== book.folder || target.filename !== book.filename) return;
+    if ((!this.autoFollow && this.tab !== 'translation') || !target || target.folder !== book.folder || target.filename !== book.filename) return;
     if (page < 1 || page > target.pageCount) return;
     if (pageSummaryModel.locked || this.state.status === 'editing' || this.state.status === 'marking-blank' ||
       (this.state.status === 'ready' && this.state.deleting)) {
@@ -229,7 +248,7 @@ class PageOcrModel {
   }
 
   refresh = () => {
-    if (this.tab === 'summary') return;
+    if (this.tab !== 'ocr') return;
     if (!this.target || this.lookup || this.scans.has(this.target.page) || this.state.status === 'marking-blank') return;
     if (this.state.status === 'editing' || (this.state.status === 'ready' && this.state.deleting)) {
       this.changedRevision ??= this.state.result.revision;
@@ -239,12 +258,13 @@ class PageOcrModel {
   };
 
   checkPage = () => {
+    if (this.tab === 'translation' && this.target) return pageTranslationModel.refresh(this.target);
     if (this.tab === 'summary') return pageSummaryModel.refresh();
     if (!this.lookup && this.state.status !== 'pending' && this.state.status !== 'marking-blank') return this.loadPage(false);
   };
 
   generateSpeechScript = () => {
-    if (this.tab === 'summary' || pageSpeechModel.getAwaitingScript()) return;
+    if (this.tab !== 'ocr' || pageSpeechModel.getAwaitingScript()) return;
     if (pageSpeechModel.state.status === 'failed') this.resetSpeechForScriptEdit();
     return pageSpeechScriptModel.generate();
   };
@@ -364,7 +384,11 @@ class PageOcrModel {
   }
 
   private loadPage(background: boolean) {
-    if (this.tab === 'summary') {
+    if (this.tab !== 'ocr') {
+      if (this.tab === 'translation' && this.target) {
+        const { folder, filename, page, pageCount, revision } = this.target;
+        pageTranslationModel.open({ folder, filename }, page, pageCount, revision);
+      }
       this.publish({ status: 'checking' });
       return;
     }
@@ -526,7 +550,7 @@ class PageOcrModel {
   }
 
   scanPage = () => {
-    if (this.tab === 'summary') return;
+    if (this.tab !== 'ocr') return;
     if (!this.target || this.state.status === 'checking' || this.state.status === 'pending' || this.state.status === 'editing' || this.state.status === 'marking-blank') return;
     const { folder, filename, page, revision } = this.target;
     this.lookup?.abort();

@@ -52,7 +52,7 @@ prefetch resumes in both directions from the current page and skips cached
 pages. The 64 MiB preview budget favors nearby pages and the separate 128 MiB
 detail budget protects visible tiles.
 
-The toolbar calls `setDeskew` on the active controller. While Deskew is on, PDFGPU asks its preview workers to measure angles for pages that still need a measurement. The controller uses the same angle for detail tiles, capture, [annotation projection](../src/front/annotation/coordinates.ts), and the [bookmark overlay](../src/front/components/PdfGpuViewer/BookmarkOverlayLayer.tsx). Annotation and bookmark coordinates stay in source PDF points.
+The Deskew switch in the Image dialog calls `setDeskew` on the active controller. While Deskew is on, PDFGPU asks its preview workers to measure angles for pages that still need a measurement. The controller uses the same angle for detail tiles, capture, [annotation projection](../src/front/annotation/coordinates.ts), and the [bookmark overlay](../src/front/components/PdfGpuViewer/BookmarkOverlayLayer.tsx). Annotation and bookmark coordinates stay in source PDF points.
 
 PDFit does not own a second pdfgpu implementation. Core interaction transitions,
 DPI normalization, layout, queueing, and rendering are tested and versioned in

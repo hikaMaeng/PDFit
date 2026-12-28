@@ -10,6 +10,8 @@ import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { OcrUnreachableError } from '../api/ocr.js';
 import { pageOcrModel } from '../model/pageOcr.js';
 import { pageSummaryModel } from '../model/pageSummary.js';
+import { PageTranslationPanel, PageTranslationRefresh } from './page-translation/index.js';
+import { TRANSLATION } from './page-translation/resource.js';
 import { PageSummaryPanel, SummaryActions } from './PageSummaryPanel.js';
 import { pageSpeechScriptModel } from '../model/pageSpeechScript.js';
 import { viewerPopupBookKey } from '../model/viewerPopupGeometry.js';
@@ -22,15 +24,15 @@ import { PageSpeechProgressBoxes, PageSpeechScriptPanel } from './PageSpeechScri
 import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
 
 // See docs/usage.md#page-text-popup.
-const PageOcrDialog = memo(function PageOcrDialog({ folder, filename, viewerPage, onPage }: {
-  folder: string; filename: string; viewerPage: number; onPage: (page: number) => void;
+const PageOcrDialog = memo(function PageOcrDialog({ folder, filename, viewerPage, translationEnabled, onPage }: {
+  folder: string; filename: string; viewerPage: number; translationEnabled?: boolean; onPage: (page: number) => void;
 }) {
   useSyncExternalStore(pageOcrModel.subscribe, pageOcrModel.getPanelVersion, pageOcrModel.getPanelVersion);
   const { target } = pageOcrModel;
   if (!target || target.folder !== folder || target.filename !== filename) return null;
   const bookKey = viewerPopupBookKey({ folder, filename });
   return <PageOcrPopup key={bookKey} bookKey={bookKey} page={target.page} pageCount={target.pageCount}
-    viewerPage={viewerPage} onPage={onPage} />;
+    viewerPage={viewerPage} translationEnabled={translationEnabled} onPage={onPage} />;
 });
 export default PageOcrDialog;
 
@@ -38,8 +40,8 @@ const defaultRect = () => ({ x: 24, y: 84, width: 680, height: 550 });
 const minWidth = 340;
 const renderMarkdown = (text: string) => <BookCommentMarkdown body={text} wrapCodeBlocks />;
 
-function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
-  bookKey: string; page: number; pageCount: number; viewerPage: number; onPage: (page: number) => void;
+function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled, onPage }: {
+  bookKey: string; page: number; pageCount: number; viewerPage: number; translationEnabled?: boolean; onPage: (page: number) => void;
 }) {
   const speechLocked = useSyncExternalStore(pageSpeechScriptModel.subscribe, pageSpeechScriptModel.getLocked, pageSpeechScriptModel.getLocked);
   const { t, language } = usePdfitI18n();
@@ -47,7 +49,8 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
   const { state, autoFollow, continuingSpeech, tab } = pageOcrModel;
   const summary = tab === 'summary';
   const savingSummary = pageSummaryModel.pending === 'saving';
-  const titleId = summary ? 'page-summary-dialog-title' : 'page-ocr-dialog-title';
+  const translating = tab === 'translation';
+  const titleId = `page-${tab}-dialog-title`;
   const scrollRef = useRef<HTMLDivElement>(null);
   const editor = state.status === 'editing' ? state : null;
   const editing = editor !== null;
@@ -95,37 +98,41 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
     sx={{ containerType: 'inline-size', containerName: 'page-ocr' }}
     headerSx={{
       gap: .25, pl: .5,
-      '@container page-ocr (max-width: 449px)': { flexWrap: 'wrap', '& .MuiTabs-root': { flexBasis: 'calc(100% - 36px)' } },
+      '@container page-ocr (max-width: 579px)': { flexWrap: 'wrap', '& .MuiTabs-root': { flexBasis: 'calc(100% - 36px)' } },
       '@container page-ocr (max-width: 370px)': { gap: 0, '& .MuiIconButton-root': { p: .25 } },
     }}
     // The buttons wrap one by one in a narrow popup.
     actionsSx={{ display: 'contents' }}
-    heading={<Tabs value={tab} onChange={(_, next) => pageOcrModel.selectTab(next)}
+    heading={<Tabs value={tab} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile onChange={(_, next) => pageOcrModel.selectTab(next)}
         sx={{ flex: 1, minWidth: 0, minHeight: 32, '& .MuiTab-root': {
           minWidth: 0, minHeight: 32, px: 1, py: .5, fontSize: '1rem', fontWeight: 700, textTransform: 'none',
           color: 'text.secondary', '&.Mui-selected': { color: 'text.primary', bgcolor: 'action.selected', borderRadius: '5px 5px 0 0' },
         } }}>
-        <Tab value="ocr" id="page-ocr-dialog-title" aria-controls="page-text-panel" disabled={blocked && summary}
+        <Tab value="ocr" id="page-ocr-dialog-title" aria-controls="page-text-panel" disabled={blocked && tab !== 'ocr'}
           label={t(RSC.VIEWER_OCR_TITLE)} />
         <Tab value="summary" id="page-summary-dialog-title" aria-controls="page-text-panel" disabled={blocked && !summary}
           label={t(RSC.VIEWER_SUMMARY_TITLE_TEXT)} />
+        {translationEnabled && <Tab value="translation" id="page-translation-dialog-title" aria-controls="page-text-panel"
+          disabled={blocked && !translating} label={t(TRANSLATION.VIEWER_TRANSLATION_TITLE_TEXT)} />}
       </Tabs>}
     actions={<>
-      {summary ? <SummaryActions /> : <>
-        <OcrTextActions key={page} testId="page-ocr" state={panel ?? { status: 'pending' }} iconOnly />
-        <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!canEdit} onClick={pageOcrModel.edit}>
-          <EditOutlinedIcon fontSize="small" />
-        </IconButton>
-        <IconButton size="small" aria-label={deleteLabel} title={deleteLabel} disabled={!canEdit} onClick={pageOcrModel.confirmDelete}>
-          <DeleteOutlineIcon fontSize="small" />
+      {!translating && <>
+        {summary ? <SummaryActions /> : <>
+          <OcrTextActions key={page} testId="page-ocr" state={panel ?? { status: 'pending' }} iconOnly />
+          <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!canEdit} onClick={pageOcrModel.edit}>
+            <EditOutlinedIcon fontSize="small" />
+          </IconButton>
+          <IconButton size="small" aria-label={deleteLabel} title={deleteLabel} disabled={!canEdit} onClick={pageOcrModel.confirmDelete}>
+            <DeleteOutlineIcon fontSize="small" />
+          </IconButton>
+        </>}
+        <Divider orientation="vertical" flexItem sx={{ my: .5, mx: .25 }} />
+        <IconButton size="small" color={autoFollow ? 'primary' : 'default'} aria-pressed={autoFollow} disabled={blocked}
+          aria-label={followLabel} title={followLabel} data-testid="page-ocr-auto-follow"
+          sx={{ bgcolor: autoFollow ? 'action.selected' : undefined }} onClick={() => pageOcrModel.toggleAutoFollow(viewerPage)}>
+          <LinkOutlinedIcon fontSize="small" />
         </IconButton>
       </>}
-      <Divider orientation="vertical" flexItem sx={{ my: .5, mx: .25 }} />
-      <IconButton size="small" color={autoFollow ? 'primary' : 'default'} aria-pressed={autoFollow} disabled={blocked}
-        aria-label={followLabel} title={followLabel} data-testid="page-ocr-auto-follow"
-        sx={{ bgcolor: autoFollow ? 'action.selected' : undefined }} onClick={() => pageOcrModel.toggleAutoFollow(viewerPage)}>
-        <LinkOutlinedIcon fontSize="small" />
-      </IconButton>
       <Box dir={rtl ? 'rtl' : 'ltr'} sx={{ display: 'flex', flexShrink: 0, alignItems: 'center' }}>
         <IconButton size="small" aria-label={t('previousPage')} title={t('previousPage')} disabled={blocked || page <= 1} onClick={() => pageOcrModel.move(-1)}>
           {rtl ? <NavigateNextIcon fontSize="small" /> : <NavigateBeforeIcon fontSize="small" />}
@@ -138,13 +145,13 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
           {rtl ? <NavigateBeforeIcon fontSize="small" /> : <NavigateNextIcon fontSize="small" />}
         </IconButton>
       </Box>
-      <ViewerPopupRefreshButton onRefresh={pageOcrModel.checkPage} disabled={blocked || state.status === 'pending'} busy={summary ? !!pageSummaryModel.pending : state.status === 'checking'} />
+      {translating ? <PageTranslationRefresh /> : <ViewerPopupRefreshButton onRefresh={pageOcrModel.checkPage} disabled={blocked || state.status === 'pending'} busy={summary ? !!pageSummaryModel.pending : state.status === 'checking'} />}
     </>}>
     <Box id="page-text-panel" role="tabpanel" aria-labelledby={titleId} ref={scrollRef} data-testid="page-ocr-scroll" sx={{
       display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, p: 2,
       overflow: 'auto', overscrollBehavior: 'contain',
     }}>
-      {summary ? <PageSummaryPanel bookKey={bookKey} /> : <>
+      {translating ? <PageTranslationPanel bookKey={bookKey} /> : summary ? <PageSummaryPanel bookKey={bookKey} /> : <>
         {state.status === 'checking' ? (
           <Box role="status" sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
             <CircularProgress size={16} />
@@ -183,9 +190,9 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
         {editing && <OcrEditor />}
         {state.status === 'ready' && showSpeech && !confirming ? <PageSpeechScriptPanel /> : null}
       </>}
-      <PageSpeechAlert />
+      {!translating && <PageSpeechAlert />}
     </Box>
-    <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', minHeight: 36,
+    {!translating && <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', minHeight: 36,
       pl: 1, pr: 3, py: .25, columnGap: .5, borderTop: 1, borderColor: 'divider',
       '@container page-ocr (max-width: 460px)': { flexWrap: 'wrap' } }}>
       {showSpeech && !confirming ? <>
@@ -197,7 +204,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, onPage }: {
         </Box>
         <PageSpeechSettings />
       </> : null}
-    </Box>
+    </Box>}
   </ViewerPopupFrame>;
 }
 

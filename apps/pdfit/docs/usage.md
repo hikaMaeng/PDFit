@@ -232,9 +232,9 @@ Select **Enter fullscreen** at the upper right to hide the title bar, top toolba
 
 The icon to the left of **Enter fullscreen** shows where the viewer read the PDF. Hover over it or focus it with Tab to see the source. The chip represents the in-memory cache, the storage icon represents the Docker disk cache, and the file icon represents the original file.
 
-Select **Deskew** in the toolbar to correct mild tilt in the open scan. New documents open with Deskew off. The PDF stays open at the current page when you toggle the button.
+Open **Image** and turn on **Deskew** to correct a slight tilt in a scan. New documents open with Deskew off. Switching it on or off keeps your place.
 
-The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot2** and marks the **Translate**, **OCR**, and **Scan** group. The group stays together when the toolbar wraps. Use **OCR** to open the text dialog for the current page and **Download** to save the document. Tooltips and accessible button names follow the interface language.
+The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot2** and marks the **OCR** and **Scan** group. The group stays together when the toolbar wraps. Select **OCR** for page text, summaries, and translation. To save the document, select **Download** immediately to the right of **Index**. Tooltips and accessible button names follow the interface language.
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
@@ -248,7 +248,7 @@ Select **Clips** to open the document's clip list and enable area selection. Dra
 
 Open **Image** for live page color adjustments. Choose **Night**, **Grayscale**, or **High contrast**, or use the invert switch and the brightness, contrast, and saturation sliders. **Reset** restores the original display. Inversion is saved with the book's reading position. The other adjustments last for the current viewer session. Downloads and clips use the original PDF colors.
 
-Open **Background** to choose one of 20 colors for the area around and between PDF pages. The default is dark gray. The browser remembers your choice across documents and reloads. **Image** controls the colors on the pages.
+Under **Image → Background color**, choose one of 20 colors for the area around and between PDF pages. The default is dark gray. The browser remembers your choice across documents and reloads. Resetting the page colors leaves the background and Deskew setting unchanged.
 
 ## Turn pages with hand gestures
 
@@ -345,7 +345,7 @@ These actions change the viewer’s outline in the database. If a PDF is replace
 
 ## Page translation
 
-Select **Translate** to open the translation popup for the current page. Choose the source and target languages in the title bar. PDFit saves both choices for this book on the server and defaults to English → Korean. The open popup follows page changes in the viewer. Use the popup arrows to browse its pages independently, or select **Move** to open the popup’s page in the viewer.
+Open **OCR** and select **Translation** next to **Summary**. Choose the source and target languages at the top of the tab. PDFit saves both choices for this book on the server and defaults to English → Korean. The Translation tab follows page changes in the viewer. Use the arrows in the dialog to browse independently. Select the page number between the arrows to show that page in the viewer.
 
 Choose **OCR** to use the saved page text. If the page has no text yet, select **Run OCR** first. **Manual input** opens a text box. Once the source is ready, select **Translate**. The default LLM from **Settings → AI Servers** receives the source and streams the Markdown translation below the controls.
 

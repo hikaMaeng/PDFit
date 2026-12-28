@@ -16,8 +16,6 @@ export const toolbarLabels = {
   zoomOut: 'Zoom −',
   zoomIn: 'Zoom +',
   image: 'Image',
-  background: 'Background',
-  deskew: 'Deskew',
   ocr: 'OCR',
   download: 'Download',
   comments: 'Comments',

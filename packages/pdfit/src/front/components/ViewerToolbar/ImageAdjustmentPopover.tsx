@@ -1,9 +1,14 @@
-import { useId } from 'react';
-import { Box, Button, FormControlLabel, Popover, Slider, Stack, Switch, Typography } from '@mui/material';
+import { useId, useSyncExternalStore } from 'react';
+import { Box, Button, ButtonBase, Divider, FormControlLabel, Tooltip, Popover, Slider, Stack, Switch, Typography } from '@mui/material';
 import { DEFAULT_COLOR_ADJUSTMENTS, sameColorAdjustments, type PdfGpuColorAdjustments, type PdfGpuColorAdjustmentState } from '@pdfgpu/core';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
+import CheckIcon from '@mui/icons-material/Check';
+import { backgroundKeys, deskewKeys } from './resource.js';
+import { viewerBackgroundPalette, viewerBackgroundPreference } from '../../model/viewerBackgroundPreference.js';
+
+export type ViewerDeskewControl = { enabled: boolean; disabled?: boolean; onToggle: () => void };
 
 const presets = [
   { label: 'imageNight', colors: { ...DEFAULT_COLOR_ADJUSTMENTS, invert: true, brightness: -0.08, saturation: 0.75 } },
@@ -19,12 +24,15 @@ const sliders = [
 
 type Props = {
   anchor: HTMLElement | null;
+  showBackgroundControl?: boolean;
+  deskew?: ViewerDeskewControl;
+  pageCount: number;
   colors: PdfGpuColorAdjustmentState;
   onChange: (adjustments: PdfGpuColorAdjustments) => void;
   onClose: () => void;
 };
 
-export function ImageAdjustmentPopover({ anchor, colors, onChange, onClose }: Props) {
+export function ImageAdjustmentPopover({ anchor, colors, onChange, onClose, showBackgroundControl, deskew, pageCount }: Props) {
   const { t, language } = usePdfitI18n();
   const titleId = useId();
   const { paperRef, titleBarProps } = useViewerPopupOffset(anchor !== null);
@@ -64,6 +72,10 @@ export function ImageAdjustmentPopover({ anchor, colors, onChange, onClose }: Pr
       <FormControlLabel label={t('invertColors')} sx={{ justifyContent: 'space-between', m: 0 }} labelPlacement="start" control={
         <Switch size="small" checked={colors.invert} inputProps={{ role: 'switch' }} onChange={(_, invert) => onChange({ invert })} />
       } />
+      {deskew && <FormControlLabel label={t(deskewKeys.toggle)} sx={{ justifyContent: 'space-between', m: 0 }} labelPlacement="start"
+        disabled={!pageCount || deskew.disabled} control={
+          <Switch size="small" checked={deskew.enabled} inputProps={{ role: 'switch' }} onChange={deskew.onToggle} />
+        } />}
       {sliders.map(({ key, label, min, max }) => {
         const name = t(label);
         const value = Math.round(colors[key] * 100);
@@ -77,6 +89,31 @@ export function ImageAdjustmentPopover({ anchor, colors, onChange, onClose }: Pr
           }} />
         </Box>;
       })}
+      {showBackgroundControl && <><Divider /><BackgroundPalette /></>}
     </Stack>
   </Popover>;
+}
+
+function BackgroundPalette() {
+  const { t } = usePdfitI18n();
+  const { subscribe, getColor } = viewerBackgroundPreference;
+  const selected = useSyncExternalStore(subscribe, getColor, getColor);
+  const label = t(backgroundKeys.button);
+  return <Box role="group" aria-label={label}>
+    <Typography variant="body2" sx={{ mb: 1 }}>{label}</Typography>
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: .5 }}>
+      {viewerBackgroundPalette.map(([name, color]) => {
+        const colorLabel = t(backgroundKeys.colors[name]);
+        return <Tooltip key={name} title={colorLabel} arrow>
+          <ButtonBase aria-label={colorLabel} aria-pressed={selected === color} onClick={() => viewerBackgroundPreference.select(color)} sx={{
+            width: '100%', height: 32, border: '1px solid', borderColor: 'divider', borderRadius: 1,
+            backgroundColor: color, color: (theme) => theme.palette.getContrastText(color),
+            '&.Mui-focusVisible, &:hover': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 1 },
+          }}>
+            {selected === color && <CheckIcon fontSize="small" />}
+          </ButtonBase>
+        </Tooltip>;
+      })}
+    </Box>
+  </Box>;
 }

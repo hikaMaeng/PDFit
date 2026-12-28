@@ -7,7 +7,6 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { FREE_DRIVE_PATH, driveIdPattern, uuidPattern } from '../../common/protocol/free-drive/index.js';
 import PdfGpuViewer from '../components/PdfGpuViewer/index.js';
 import DocumentExportDialog from '../components/DocumentExportDialog.js';
-import { ViewerDocumentActions } from '../components/ViewerToolbar/index.js';
 import ViewerDocumentHeader from '../components/ViewerToolbar/ViewerDocumentHeader.js';
 import { freeDriveFolderHref } from '../model/freeDriveModel.js';
 import { ViewerSessionModel } from '../viewer/sessionModel.js';
@@ -146,8 +145,7 @@ export default function FreeDriveReader() {
         readingBook={{ folder, filename: name, source: 'drive:' + fileId }}
         commentBook={commentBook} bookmarks={clipModel.getAll()} openClipsOnMount={search.get('clips') === '1'}
         onBookmarkCaptured={captureClip} onBookmarkUpdated={updateClip} onBookmarkDeleted={removeClip}
-        onBookmarkRefresh={() => reloadClips()} onColorAdjustmentsChange={model.setColorAdjustments} documentActions={() => <>
-          <ViewerDocumentActions onDownload={() => setExportOpen(true)} />
+        onBookmarkRefresh={() => reloadClips()} onColorAdjustmentsChange={model.setColorAdjustments} onDownload={() => setExportOpen(true)} documentActions={() => <>
           <BookCommentButton book={commentBook} disabled={false} registerControls={registerComments} />
           {AssistantExtension && <Box ref={setAssistantLauncher} sx={{ display: 'contents' }} data-testid="viewer-assistant-launcher" />}
         </>} />

@@ -31,7 +31,7 @@ import type { ViewerToolModel } from '../../viewer/toolModel.js';
 import { usePdfAnnotations } from './usePdfAnnotations.js';
 import { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
-import { ToolbarButton, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../ViewerToolbar/index.js';
+import { ToolbarButton, ViewerDownloadButton, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../ViewerToolbar/index.js';
 import { viewerBackgroundPalette, viewerBackgroundPreference } from '../../model/viewerBackgroundPreference.js';
 import { RSC } from './resource.js';
 import PdfOutlineDialog from '../PdfViewer/PdfOutlineDialog.js';
@@ -125,6 +125,7 @@ type Props = {
   onPageChange?: (page: number) => void;
   uiHidden?: boolean;
   documentActions?: RenderViewerDocumentActions;
+  onDownload?: () => void;
   pageOcrAction?: RenderViewerDocumentActions;
   floatingPanel?: (onPage: (page: number) => void, pageCount: number, currentPage: number) => ReactNode;
   scanBook?: import('../../api/ocr.js').OcrScanBook;
@@ -205,6 +206,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   onPageChange,
   uiHidden = false,
   documentActions,
+  onDownload,
   readOnly = false,
   pageOcrAction,
   floatingPanel,
@@ -1077,8 +1079,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       data-pdf-preview-state={opening?.status} data-pdf-preview-revision={opening?.revision} data-pdf-preview-shown={opening?.shownPage}
       data-pdf-preview-prefetched={opening?.prefetchedPages.join(',')}>
     <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-      {gpuUnavailable && !uiHidden && (documentActions || pageOcrAction) && <ViewerToolbarFrame>
-        {documentActions?.()}{pageOcrAction?.()}
+      {gpuUnavailable && !uiHidden && (documentActions || pageOcrAction || onDownload) && <ViewerToolbarFrame>
+        {onDownload && <ViewerDownloadButton onDownload={onDownload} />}{documentActions?.()}{pageOcrAction?.()}
       </ViewerToolbarFrame>}
       {gpuUnavailable && <Alert severity="error">{t(initError === 'document' ? RSC.documentUnavailable
         : isSecureContext ? RSC.webgpuUnavailable : RSC.webgpuInsecure)}</Alert>}
@@ -1086,7 +1088,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         zoom={openingImage && state.fitMode !== 'none' ? previewZoom ?? state.zoom : state.zoom}
         deskew={state.deskew === true} viewMode={state.viewMode} scrollMode={state.scrollMode} spreadPairing={state.spreadPairing}
         colorAdjustments={colorAdjustments} onColorAdjustmentsChange={onColorAdjustmentsChange} outlinePanel={outlinePanel} outlineId={outlineId}
-        onOpenOutline={openOutline} documentActions={readOnly && onBookmarkCaptured ? (page, count) => <>
+        onOpenOutline={openOutline} onDownload={onDownload} documentActions={readOnly && onBookmarkCaptured ? (page, count) => <>
           {documentActions?.(page, count)}
           <ClipButton toolModel={annotation.toolModel} panelId={clipPanelId} armed={clipArmed}
             disabled={!pageCount || openingLocked} selectTool={annotation.selectTool} />
