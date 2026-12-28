@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CanvasMoveModel } from '../dist/front/model/canvasPosition.js';
 import { canvasDragHandlers } from '../dist/front/components/PdfGpuViewer/CanvasMoveSurface.js';
-import { zoomOnCtrlWheel } from '../dist/front/components/viewerWheel.js';
+import { createCtrlWheelZoom } from '../dist/front/components/viewerWheel.js';
 
 test('Ctrl+wheel consumes each event once and leaves plain wheel alone', () => {
+  const zoomOnCtrlWheel = createCtrlWheelZoom();
   const steps = [];
   for (const [ctrlKey, deltaY] of [[true, -120], [true, 6], [true, 0], [false, -100]]) {
     const event = new Event('wheel', { cancelable: true });
@@ -13,7 +14,41 @@ test('Ctrl+wheel consumes each event once and leaves plain wheel alone', () => {
     assert.equal(event.defaultPrevented, ctrlKey);
     assert.equal(event.cancelBubble, ctrlKey);
   }
-  assert.deepEqual(steps, [1, -1]);
+  assert.deepEqual(steps, [2, -2]);
+});
+
+function wheelFixture() {
+  const handle = createCtrlWheelZoom();
+  let timeStamp = 0;
+  return (deltaY, gap = 40, ctrlKey = true) => {
+    timeStamp += gap;
+    let step;
+    handle({ ctrlKey, deltaY, timeStamp, preventDefault() {}, stopPropagation() {} }, value => { step = value; });
+    return step;
+  };
+}
+
+test('Ctrl+wheel uses the gap between events, including the 100 ms boundary', () => {
+  const wheel = wheelFixture();
+  assert.deepEqual([wheel(-120), wheel(-1, 100), wheel(-2, 100), wheel(-120, 101)], [2, 3, 4, 2]);
+  assert.deepEqual([wheel(-1), wheel(1, 101), wheel(1, 0)], [3, -2, -3]);
+  assert.deepEqual([wheel(0), wheel(1), wheel(1, 10, false), wheel(1)], [undefined, -4, undefined, -2]);
+  assert.equal(wheelFixture()(1), -2);
+});
+
+test('reversing at 13 brakes through 12 and 11 to 2, then accelerates the other way', () => {
+  for (const sign of [1, -1]) {
+    const wheel = wheelFixture();
+    for (let step = 2; step <= 13; step++) assert.equal(wheel(-sign), sign * step);
+    for (let step = 12; step >= 2; step--) assert.equal(wheel(sign), -sign * step);
+    assert.equal(wheel(sign), -sign * 3);
+  }
+});
+
+test('the step caps at 15 without accumulating extra ticks, even after a second reversal', () => {
+  const wheel = wheelFixture();
+  for (let i = 0; i < 30; i++) assert.equal(wheel(-1, 16), Math.min(2 + i, 15));
+  assert.deepEqual([wheel(1), wheel(1), wheel(-1), wheel(-1)], [-14, -13, 14, 15]);
 });
 
 function dragFixture(t) {

@@ -76,7 +76,7 @@ import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
 import { ViewerOpeningModel } from '../../model/viewerOpening.js';
 import { DocumentLoadSource } from '../../viewer/documentLoadSource.js';
 import { activePdfTextSelection, lineRects, selectedPdfText, selectPdfPhrase } from '../../viewer/text-selection/selectionDom.js';
-import { forwardPageModeWheel, zoomOnCtrlWheel } from '../viewerWheel.js';
+import { createCtrlWheelZoom, forwardPageModeWheel } from '../viewerWheel.js';
 import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
 import { DEFAULT_VIEWER_ZOOM } from '../PdfViewer/pdfDisplayScale.js';
 import { usePageSwipe } from '../usePageSwipe.js';
@@ -265,9 +265,10 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     annotation.setSelectedId(null);
     activePdfTextSelection()?.selection.removeAllRanges();
   }, 'native');
+  const zoomOnCtrlWheel = useMemo(createCtrlWheelZoom, [url]);
   // Capture Ctrl+wheel before the core can zoom again or the select tool can scroll.
   const surfaceWheelRef = useNonPassiveWheel<HTMLDivElement>((event) => {
-    if (zoomOnCtrlWheel(event, stepDisplayZoom) || openingLocked) return;
+    if (zoomOnCtrlWheel(event, changeWheelZoom) || openingLocked) return;
     const viewport = viewportRef.current;
     if (controller?.getState().scrollMode === 'page') forwardPageModeWheel(event, viewport, true);
     else if (viewport && event.target instanceof Element && event.target.closest('[role="scrollbar"]')) {
@@ -346,6 +347,11 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     if (!opening?.locked && activePage !== undefined && live.getState().zoom !== zoom) live.scrollToPage(activePage - 1);
   }), [opening, withDisplayController]);
   const setDisplayZoom = useCallback((zoom: number) => changeDisplayScale(live => live.setZoom(zoom)), [changeDisplayScale]);
+  const changeWheelZoom = (points: number) => changeDisplayScale(live => {
+    const { zoom, fitMode } = live.getState();
+    const current = opening?.locked && previewZoom != null && fitMode !== 'none' ? previewZoom : zoom;
+    live.setZoom((Math.round(current * 100) + points) / 100);
+  });
   const stepDisplayZoom = useCallback((direction: -1 | 1) => changeDisplayScale(live => {
     if (opening?.locked && previewZoom != null && live.getState().fitMode !== 'none') live.setZoom(previewZoom * 1.1 ** direction);
     else if (direction === 1) live.zoomIn();

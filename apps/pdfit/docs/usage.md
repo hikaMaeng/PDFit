@@ -246,7 +246,9 @@ Open **Search** to the left of **Contents** and enter a term. Use the tabs to se
 
 The annotation tool palette and clip list float above the full-width PDF. Use the chevron at the top of the palette to collapse or expand the tools. The browser remembers both panel positions.
 
-Hold **Ctrl** over the PDF and roll the mouse wheel up to zoom in or down to zoom out. The viewer uses the same zoom steps as the toolbar.
+Hold **Ctrl** over the PDF and roll the wheel up to zoom in or down to zoom out. One tick changes the zoom by 2 percentage points. Keep rolling in the same direction, with at most 100 ms between ticks, to take larger steps. For example, three quick ticks take you from 100% to 102%, 105%, then 109%.
+
+Each step grows by one percentage point up to 15. Reverse the wheel to slow down. A 13-point step up becomes a 12-point step down, then 11, and so on down to 2. Keep going to speed up again, or pause for more than 100 ms to start over at 2.
 
 To move the PDF once, hold **Shift** and drag with the left mouse button. Release the mouse button to finish. The PDF stays where you dropped it. The selected tool and the **Move canvas** button stay unchanged throughout the drag.
 
