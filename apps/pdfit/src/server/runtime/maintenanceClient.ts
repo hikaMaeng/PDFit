@@ -1,4 +1,5 @@
 import { request } from 'node:http';
+import { requestJob } from './accountJobs.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export type MaintenanceAction = 'provision' | 'begin-deletion' | 'delete';
@@ -12,8 +13,9 @@ export function acceptsMaintenanceToken(secret: string, candidate: string | unde
     timingSafeEqual(Buffer.from(maintenanceToken(secret), 'hex'), Buffer.from(candidate, 'hex'));
 }
 
-export function accountMaintenance(config: { socketPath: string; maintenancePort?: number }, secret: string,
+export function accountMaintenance(config: { socketPath: string; maintenancePort?: number; jobDirectory?: string }, secret: string,
   action: MaintenanceAction, accountId: string): Promise<void> {
+  if (config.jobDirectory) return requestJob(config.jobDirectory, action, accountId);
   return new Promise((resolve, reject) => {
     const body = JSON.stringify({ accountId });
     const req = request({

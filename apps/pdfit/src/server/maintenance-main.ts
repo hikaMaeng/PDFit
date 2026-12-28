@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import { createMaintenance, launchMaintenance } from './runtime/maintenance.js';
+import { createMaintenance, launchMaintenance, prepareAccounts } from './runtime/maintenance.js';
+import { runJobs } from './runtime/accountJobs.js';
 
 const command = process.argv[2];
 if (!command) {
@@ -7,7 +8,17 @@ if (!command) {
 } else {
   const service = await createMaintenance();
   try {
-    if (command === 'bootstrap') {
+    if (command === 'jobs') {
+      if (!service.config.jobDirectory) throw new Error('Missing account job directory.');
+      await runJobs(service.config.jobDirectory, async (action, id) => {
+        switch (action) {
+          case 'startup': await prepareAccounts(service); break;
+          case 'provision': await service.provisioner.provision(id); break;
+          case 'begin-deletion': await service.provisioner.beginDeletion(id); break;
+          case 'delete': await service.deleteAccount(id); break;
+        }
+      });
+    } else if (command === 'bootstrap') {
       const chunks: Buffer[] = [];
       for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
       const request = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { email?: string; password?: string; migrate?: boolean };

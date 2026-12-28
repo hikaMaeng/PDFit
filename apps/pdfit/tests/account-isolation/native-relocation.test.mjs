@@ -1,12 +1,56 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { databaseIdentity } from '../../dist/server/accounts/identity.js';
 import { ensureBookRootLayout } from '../../dist/server/runtime/bookRootLayout.js';
 import { acceptsMaintenanceToken, maintenanceToken } from '../../dist/server/runtime/maintenanceClient.js';
+import { requestJob, runJobs } from '../../dist/server/runtime/accountJobs.js';
+import { routeHosts } from '../../dist/server/runtime/hostRouter.js';
+import { accountRuntimeConfig } from '../../dist/server/runtime/config.js';
+
+test('Drive never falls through to the PDFit SPA, including with a forged forwarded host', () => {
+  const hosts = new Map([['library.example', 'https://library.example']]);
+  const select = origin => routeHosts(() => 'library', () => 'drive', origin, hosts);
+  const route = select('https://drive.example');
+  const request = (host, url = '/') => {
+    let status;
+    return route({ headers: { host, 'x-forwarded-host': 'drive.example' }, url },
+      { writeHead: code => ({ end: () => { status = code; } }) }) ?? status;
+  };
+  for (const path of ['/', '/health', '/api/free-drive/oauth/callback', '/login', '/api/tasks/status']) {
+    assert.equal(request('DRIVE.example:443', path), 'drive');
+    assert.equal(request('library.example', path), 'library');
+  }
+  assert.equal(request('127.0.0.1:15203', '/health'), 'library');
+  for (const host of [undefined, 'drive.example.attacker', 'drive.example:80', 'drive.example@library.example']) {
+    assert.equal(request(host, '/health'), 421);
+  }
+  assert.throws(() => select('https://library.example'));
+  assert.throws(() => select('http://drive.example'));
+});
+
+test('native account jobs handle concurrent requests, failure and expired work without a listener', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'pdfit-jobs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const id = 'c3c404d9-6bac-4dc3-b87c-329e51f86a75';
+  const calls = [];
+  const start = () => runJobs(dir, async (action, account) => { calls.push([action, account]); });
+  await writeFile(path.join(dir, '1000000000000.' + id + '.delete.' + id + '.new'), '');
+  await requestJob(dir, 'startup', 'all', start);
+  await Promise.all(['provision', 'begin-deletion', 'delete'].map(action => requestJob(dir, action, id, start)));
+  assert.deepEqual(calls.sort(), [['startup', 'all'], ['provision', id], ['begin-deletion', id], ['delete', id]].sort());
+  await assert.rejects(requestJob(dir, 'delete', '../escape', start), /Invalid/);
+  await assert.rejects(requestJob(dir, 'other', id, start), /Invalid/);
+  await assert.rejects(requestJob(dir, 'provision', id, () => runJobs(dir, async () => { throw new Error('test rejection'); })), /failed/);
+  assert.deepEqual(await readdir(dir), []);
+  const config = { BOOKS_ROOT: dir, PDFIT_ACCOUNT_JOBS: dir };
+  assert.throws(() => accountRuntimeConfig({ ...config, PDFIT_MAINTENANCE_PORT: '15204' }));
+  assert.throws(() => accountRuntimeConfig({ ...config, PGHOST: 'other' }));
+  assert.throws(() => accountRuntimeConfig({ BOOKS_ROOT: dir, PGHOST: 'other', PDFIT_DRIVE_MODULE: dir }));
+});
 
 test('native maintenance requires the installation token', () => {
   const secret = 'a'.repeat(64);

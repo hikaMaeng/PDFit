@@ -19,9 +19,13 @@ export function accountRuntimeConfig(env = process.env) {
   // PostgreSQL, maintenance and the generated files of an installation share one machine.
   // Any other host means this process is a guest on another installation's database.
   const remoteDatabase = !['127.0.0.1', '::1', 'localhost'].includes(pgHost);
-  if (remoteDatabase && (env.PDFIT_MAINTENANCE_PORT || env.PDFIT_POSTGRES_ADMIN_PASSWORD_FILE || env.PDFIT_MIGRATE_BOOK_ROOT === '1')) {
+  if (remoteDatabase && (env.PDFIT_ACCOUNT_JOBS || env.PDFIT_DRIVE_MODULE || env.PDFIT_MAINTENANCE_PORT || env.PDFIT_POSTGRES_ADMIN_PASSWORD_FILE || env.PDFIT_MIGRATE_BOOK_ROOT === '1')) {
     throw new Error('A remote PGHOST cannot be combined with account maintenance settings.');
   }
+  if (env.PDFIT_ACCOUNT_JOBS && (env.PDFIT_MAINTENANCE_PORT || env.PDFIT_MAINTENANCE_SOCKET || !path.isAbsolute(env.PDFIT_ACCOUNT_JOBS))) {
+    throw new Error('Account jobs require an absolute directory and no maintenance listener.');
+  }
+  if (env.PDFIT_DRIVE_MODULE && !path.isAbsolute(env.PDFIT_DRIVE_MODULE)) throw new Error('Expected absolute Drive module path.');
   const port = positiveInteger(env.SERVER_PORT, 15201, 10000, 59999);
   const publicPort = positiveInteger(env.PDFIT_STANDALONE_PORT, 15203, 10000, 59999);
   const state = path.resolve(env.PDFIT_ACCOUNT_DATA ?? '/app/data/pdfit-accounts');
@@ -30,6 +34,8 @@ export function accountRuntimeConfig(env = process.env) {
   const trustedOrigins = [...new Set([baseURL, 'http://127.0.0.1:' + publicPort, 'http://localhost:' + publicPort])].filter((value) => value !== baseURL);
   return {
     port, state, baseURL, trustedOrigins, listenHost: env.PDFIT_LISTEN_HOST,
+    jobDirectory: env.PDFIT_ACCOUNT_JOBS,
+    driveModule: env.PDFIT_DRIVE_MODULE,
     requireOwnerBootstrap: env.PDFIT_REQUIRE_OWNER_BOOTSTRAP === '1',
     socketPath: env.PDFIT_MAINTENANCE_SOCKET ?? '/run/pdfit-account/maintenance.sock',
     maintenancePort: env.PDFIT_MAINTENANCE_PORT ? positiveInteger(env.PDFIT_MAINTENANCE_PORT, 0, 10000, 59999) : undefined,

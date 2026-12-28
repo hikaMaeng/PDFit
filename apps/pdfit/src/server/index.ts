@@ -1,4 +1,7 @@
 import 'dotenv/config';
+import { createServer } from 'node:http';
+import { loadDriveHost } from './runtime/hostRouter.js';
+import { requestJob } from './runtime/accountJobs.js';
 import { listenForOwnerBatch } from './runtime/ownerBatchListener.js';
 import { protectAccountCache } from './runtime/browserCache.js';
 import express, { type Request, type Response } from 'express';
@@ -25,6 +28,7 @@ const scheduler = createPdfitTaskScheduler(schedulerOptions);
 // See docs/15-development-server.md.
 const backgroundTasks = scheduler.status().periodic;
 requireGuestWithoutBackgroundTasks(config, backgroundTasks);
+if (config.jobDirectory) await requestJob(config.jobDirectory, 'startup', 'all');
 const secrets = await readRuntimeSecrets(config.runtimeFile);
 const connection = { host: config.pgHost, port: config.pgPort };
 const control = new Pool({ ...connection, database: ACCOUNT_DATABASE, user: AUTH_ROLE, password: secrets.authPassword, max: 8 });
@@ -280,5 +284,6 @@ const app = createPdfitServer({
   },
 });
 const listening = () => console.log('[pdfit] account runtime listening on port ' + config.port);
-if (config.listenHost) app.listen(config.port, config.listenHost, listening);
-else app.listen(config.port, listening);
+const http = createServer(config.driveModule ? await loadDriveHost(config.driveModule, app, browsers) : app);
+if (config.listenHost) http.listen(config.port, config.listenHost, listening);
+else http.listen(config.port, listening);

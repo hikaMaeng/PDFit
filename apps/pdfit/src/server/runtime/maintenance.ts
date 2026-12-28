@@ -222,13 +222,18 @@ export async function createMaintenance() {
     close: async () => { await safeStorage.close(); await control.end(); } };
 }
 
-export async function launchMaintenance() {
-  const service = await createMaintenance();
+export async function prepareAccounts(service: Awaited<ReturnType<typeof createMaintenance>>) {
   await service.migrateLibrary();
   await service.upgradeExisting();
   await service.cleanBookSharingStorage().catch((error: unknown) => {
     console.warn('[book sharing] Startup could not finish PDF cleanup.', error instanceof Error ? error.message : '');
   });
+}
+
+export async function launchMaintenance() {
+  const service = await createMaintenance();
+  if (service.config.jobDirectory) throw new Error('Account jobs cannot start a maintenance listener.');
+  await prepareAccounts(service);
   const app = express();
   if (service.config.maintenancePort) app.use((req, res, next) => {
     if (!service.authorizeMaintenance(req.get('X-Pdfit-Maintenance'))) { res.sendStatus(403); return; }
