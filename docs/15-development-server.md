@@ -160,7 +160,7 @@ GF는 후보 설치 중에 기존 서비스를 계속 실행한다. 전환할 �
 
 ### GF의 단일 HTTP 서버
 
-GF의 `PDFit-HTTP`가 웹과 Drive 도메인을 한 포트에서 받는다. `PDFIT_DRIVE_MODULE`은 설치 관리자가 관리하는 모듈의 절대 경로다. 모듈은 `createDriveHost()`에서 HTTPS 원점과 Node 요청 핸들러를 반환한다. 서버는 `Host`를 보고 두 앱 중 하나만 호출한다. Drive 주소에서 찾지 못한 페이지는 PDFit 로그인 화면으로 넘어가지 않는다. 개발 서버에서는 이 모듈을 로드하지 않는다.
+GF의 `PDFit-HTTP`는 PDFit 도메인만 받는다. Google Drive 인증은 별도 프로그램에서 처리한다. PDFit을 배포하거나 재시작해도 인증 프로그램은 계속 실행된다.
 
 `PDFIT_ACCOUNT_JOBS`는 두 서비스 계정이 함께 쓰는 로컬 폴더다. 폴더를 지정하면 웹 서버가 시작할 때와 가입·탈퇴 시에만 Windows 예약 작업 `PDFit-AccountJob`을 호출한다. 이 작업은 요청 파일 이름에서 작업 종류와 계정 ID를 확인하고 처리 결과를 남긴 뒤 종료한다. 요청 기한은 180초다. 웹 계정은 PostgreSQL 관리자 비밀번호를 읽지 못한다. 독립 Docker 설치에서는 기존 소켓 방식을 쓴다.
 

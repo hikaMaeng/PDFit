@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { createServer } from 'node:http';
-import { loadDriveHost } from './runtime/hostRouter.js';
+import { acceptsHost } from './runtime/hostRouter.js';
 import { requestJob } from './runtime/accountJobs.js';
 import { listenForOwnerBatch } from './runtime/ownerBatchListener.js';
 import { protectAccountCache } from './runtime/browserCache.js';
@@ -209,12 +209,11 @@ const app = createPdfitServer({
   logLabel: 'pdfit', defaultMiddlewareEnabled: false,
   configureApp(server) {
     server.disable('x-powered-by');
-    // The container probe does not use the external browser authority.
-    server.get('/health', (_req, res) => { res.json({ ok: true, service: 'pdfit' }); });
     server.use((req, res, next) => {
-      if (!req.headers.host || !browsers.has(req.headers.host)) { res.status(421).end(); return; }
+      if (!acceptsHost(req.headers.host, req.url, browsers)) { res.status(421).end(); return; }
       next();
     });
+    server.get('/health', (_req, res) => { res.json({ ok: true, service: 'pdfit' }); });
     server.use(traceReader);
     auth.mount(server);
     server.use(STUDY_EDUCATION_MODEL_PATH, createComicAiRelayRouter(process.env.PDFIT_COMICAI_API_TOKEN, (req, res, next) => {
@@ -284,6 +283,6 @@ const app = createPdfitServer({
   },
 });
 const listening = () => console.log('[pdfit] account runtime listening on port ' + config.port);
-const http = createServer(config.driveModule ? await loadDriveHost(config.driveModule, app, browsers) : app);
+const http = createServer(app);
 if (config.listenHost) http.listen(config.port, config.listenHost, listening);
 else http.listen(config.port, listening);

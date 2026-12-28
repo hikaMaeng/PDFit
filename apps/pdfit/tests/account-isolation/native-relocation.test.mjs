@@ -8,28 +8,19 @@ import { databaseIdentity } from '../../dist/server/accounts/identity.js';
 import { ensureBookRootLayout } from '../../dist/server/runtime/bookRootLayout.js';
 import { acceptsMaintenanceToken, maintenanceToken } from '../../dist/server/runtime/maintenanceClient.js';
 import { requestJob, runJobs } from '../../dist/server/runtime/accountJobs.js';
-import { routeHosts } from '../../dist/server/runtime/hostRouter.js';
+import { acceptsHost } from '../../dist/server/runtime/hostRouter.js';
 import { accountRuntimeConfig } from '../../dist/server/runtime/config.js';
 
-test('Drive never falls through to the PDFit SPA, including with a forged forwarded host', () => {
+test('only PDFit hosts and local health probes reach the HTTP application', () => {
   const hosts = new Map([['library.example', 'https://library.example']]);
-  const select = origin => routeHosts(() => 'library', () => 'drive', origin, hosts);
-  const route = select('https://drive.example');
-  const request = (host, url = '/') => {
-    let status;
-    return route({ headers: { host, 'x-forwarded-host': 'drive.example' }, url },
-      { writeHead: code => ({ end: () => { status = code; } }) }) ?? status;
-  };
-  for (const path of ['/', '/health', '/api/free-drive/oauth/callback', '/login', '/api/tasks/status']) {
-    assert.equal(request('DRIVE.example:443', path), 'drive');
-    assert.equal(request('library.example', path), 'library');
+  for (const path of ['/', '/health', '/login', '/api/tasks/status']) {
+    assert.ok(acceptsHost('library.example', path, hosts));
+    for (const host of [undefined, 'other.example', 'library.example.attacker', 'other@library.example']) {
+      assert.equal(acceptsHost(host, path, hosts), false);
+    }
   }
-  assert.equal(request('127.0.0.1:15203', '/health'), 'library');
-  for (const host of [undefined, 'drive.example.attacker', 'drive.example:80', 'drive.example@library.example']) {
-    assert.equal(request(host, '/health'), 421);
-  }
-  assert.throws(() => select('https://library.example'));
-  assert.throws(() => select('http://drive.example'));
+  assert.ok(acceptsHost('127.0.0.1:15203', '/health', hosts));
+  assert.equal(acceptsHost('127.0.0.1:15203', '/', hosts), false);
 });
 
 test('native account jobs handle concurrent requests, failure and expired work without a listener', async t => {
@@ -49,7 +40,6 @@ test('native account jobs handle concurrent requests, failure and expired work w
   const config = { BOOKS_ROOT: dir, PDFIT_ACCOUNT_JOBS: dir };
   assert.throws(() => accountRuntimeConfig({ ...config, PDFIT_MAINTENANCE_PORT: '15204' }));
   assert.throws(() => accountRuntimeConfig({ ...config, PGHOST: 'other' }));
-  assert.throws(() => accountRuntimeConfig({ BOOKS_ROOT: dir, PGHOST: 'other', PDFIT_DRIVE_MODULE: dir }));
 });
 
 test('native maintenance requires the installation token', () => {
