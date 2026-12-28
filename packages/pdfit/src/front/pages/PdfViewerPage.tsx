@@ -107,6 +107,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
 }) {
   const { t, ui } = usePdfitI18n();
   const [fullscreen, setFullscreen] = useState(false);
+  const [progressHost, setProgressHost] = useState<HTMLDivElement | null>(null);
   const fullscreenRef = useRef(fullscreen);
   fullscreenRef.current = fullscreen;
   const [assistantLauncher, setAssistantLauncher] = useState<HTMLElement | null>(null);
@@ -605,6 +606,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, minHeight: 0, overflow: 'hidden' }}>
 
       <ViewerDocumentHeader folder={folderName} filename={fileName} onBack={returnToFolder}
+        progressRef={setProgressHost}
         fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((current) => !current)}
         tags={viewerTags.length > 0 ? (
             <Box data-testid="viewer-header-tags" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0, maxWidth: { xs: '32vw', md: '38vw' }, overflow: 'hidden' }}>
@@ -686,6 +688,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
               source: sample ? 'sample:' + driveFileId : driveFileId ? 'drive:' + driveFileId : '' }}
             url={pdfUrl}
             loadSource={loadSource}
+            progressHost={progressHost}
             previewRevision={revision && !sample && !driveFileId ? revision : undefined}
             onPreviewConflict={onPreviewConflict}
             documentId={documentUrl}

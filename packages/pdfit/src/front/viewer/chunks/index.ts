@@ -2,7 +2,7 @@ import type { PdfDocumentEngine, PdfGpuViewerController, PdfRasterProvider, PdfR
 import { findPdfChunk, type PdfChunkManifest } from '../../../common/protocol/pdfChunks.js';
 import { spreadRowPages } from '../spreadPairing.js';
 import { chunkError, fetchChunk, rippleLimit } from './http.js';
-import { RippleDownloads } from './ripple.js';
+import { RippleDownloads, type ChunkUpdate } from './ripple.js';
 import { ChunkWorkers } from './workers.js';
 
 export { fetchChunkManifest } from './http.js';
@@ -16,7 +16,7 @@ interface Options {
   initialPage?: number | null;
   onConflict(): void;
   onError(error: unknown): void;
-  onProgress?(loaded: number, total: number): void;
+  onProgress?: ChunkUpdate;
 }
 
 /** Remote chunk transport, local PDFium rendering. The webapi scheduler gives

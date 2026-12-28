@@ -4,6 +4,7 @@ import { DismissibleAlert } from '../DismissibleAlert.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Alert, Box } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import {
@@ -27,6 +28,7 @@ import {
 } from '@pdfgpu/core';
 import { interpolatePdfGpuDisplayProgress } from './loadingProgress.js';
 import { PdfLoadingProgress } from '../PdfLoadingProgress.js';
+import { ChunkLoadingProgress } from './ChunkLoadingProgress.js';
 import type { ViewerToolModel } from '../../viewer/toolModel.js';
 import { usePdfAnnotations } from './usePdfAnnotations.js';
 import { ViewerPanel } from '../../model/viewerPanel.js';
@@ -102,6 +104,7 @@ type Props = {
   url: string;
   readOnly?: boolean;
   loadSource?: DocumentLoadSource;
+  progressHost: HTMLElement | null;
   previewRevision?: string;
   onPreviewConflict?: () => Promise<string | null | undefined>;
   documentId?: string;
@@ -189,6 +192,7 @@ function toLegacyViewMode(state: PdfGpuViewerState): ViewerStatePayload['viewMod
 const PdfGpuViewer = memo(function PdfGpuViewer({
   url,
   loadSource: suppliedSource,
+  progressHost,
   previewRevision,
   onPreviewConflict,
   documentId = url,
@@ -431,6 +435,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     const release = () => {
       if (download.signal.aborted) return;
       download.abort();
+      loadSource?.clear();
       cancelAnimationFrame(coverFrame);
       clearTimeout(frameDeadline);
       stopFrames?.();
@@ -485,7 +490,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         if (manifest && opening) {
           chunk = new ChunkPdfProvider({
             url, manifest, initialPage: opening.page,
-            onProgress: (loaded, total) => { if (!download.signal.aborted) loadSource?.setChunkProgress(loaded, total); },
+            onProgress: loadSource?.beginChunks(manifest.chunks),
             onConflict: () => void fail({ status: 409 }, true),
             onError: error => void fail(error, true),
           });
@@ -1096,7 +1101,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll}
         registerAssistantPanel={assistantViewer ? registerAssistantPanel : undefined} />}
 
-      <ViewerRenderStatus controller={controller} download={openingLocked ? loadSource : undefined} unavailable={gpuUnavailable} startup={openingLocked ? opening?.status : undefined}
+      <ViewerRenderStatus controller={controller} download={loadSource} progressHost={progressHost} unavailable={gpuUnavailable} startup={openingLocked ? opening?.status : undefined}
         pendingPage={openingImage && openingPage !== openingImage.page ? openingPage : undefined}
         companionPage={openingCompanion}
         retryPage={openingPage} />
@@ -1167,9 +1172,10 @@ const ClipButton = memo(function ClipButton({ toolModel, panelId, armed, disable
     disabled={disabled} onClick={() => selectTool('bookmark')} />;
 });
 
-const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, download, unavailable, startup, pendingPage, companionPage, retryPage }: {
+const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, download, progressHost, unavailable, startup, pendingPage, companionPage, retryPage }: {
   controller: PdfGpuViewerController | null;
   download?: DocumentLoadSource;
+  progressHost: HTMLElement | null;
   unavailable: boolean;
   startup?: ViewerOpeningModel['status'];
   pendingPage?: number;
@@ -1180,6 +1186,10 @@ const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, downlo
   const state = useViewerSnapshot(controller, EMPTY_STATUS, selectStatus);
   const received = useSyncExternalStore(download?.subscribe ?? emptySubscribe, download?.getDownloadProgress ?? emptySnapshot);
   const progress = interpolatePdfGpuDisplayProgress(Math.max(received, state.loadProgress));
+  const chunked = useSyncExternalStore(download?.subscribe ?? emptySubscribe, () => !!download?.getChunkProgress());
+  const message = pendingPage != null ? t(RSC.startupPreviewPending, { page: pendingPage }) :
+    companionPage != null ? t(RSC.startupPreviewCompanion, { page: companionPage }) :
+    startup ? t(RSC.startupPreviewLoading) : undefined;
   return <>
     <Box role="status" aria-label="viewer status" sx={{ position: 'absolute', width: '1px', height: '1px', minWidth: '1px', maxWidth: '1px', p: 0, m: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0, opacity: 0 }}>
       Backend: {state.backend} · Quality: {state.renderQuality} · Pages: {state.pageCount ? `${state.activePage ?? 1} / ${state.pageCount}` : '0 / 0'} · {progress}%
@@ -1190,17 +1200,15 @@ const ViewerRenderStatus = memo(function ViewerRenderStatus({ controller, downlo
       if (retryPage) destination.searchParams.set('page', String(retryPage));
       window.location.replace(destination);
     }}>{t(RSC.retry)}</Box>}>{t(RSC.startupPreviewError)}</Alert> :
-      !unavailable && (startup || state.loading || state.loadPhase === 'rendering') &&
-        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, px: 2, py: 0.5,
-          flexShrink: 0, bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider' }}>
-          <Box role="status" sx={{ fontSize: '0.75rem' }}>
-            {pendingPage != null ? <Box component="span" data-testid="pdf-startup-requested-page">
-              {t(RSC.startupPreviewPending, { page: pendingPage })}
-            </Box> : companionPage != null ? t(RSC.startupPreviewCompanion, { page: companionPage }) :
-              startup ? t(RSC.startupPreviewLoading) : null}
-          </Box>
-          <PdfLoadingProgress inline progress={startup ? Math.min(99, progress) : progress} determinate={received > 0 || state.loadProgressDeterminate} />
-        </Box>}
+      !unavailable && progressHost && createPortal(
+        chunked && download ? <ChunkLoadingProgress model={download} /> :
+          (startup || state.loading || state.loadPhase === 'rendering') && <>
+            {message && <Box role="status" data-testid={pendingPage != null ? 'pdf-startup-requested-page' : undefined}
+              title={message} sx={{ fontSize: '0.75rem', maxWidth: '48%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {message}
+            </Box>}
+            <PdfLoadingProgress inline progress={startup ? Math.min(99, progress) : progress} determinate={received > 0 || state.loadProgressDeterminate} />
+          </>, progressHost)}
   </>;
 });
 

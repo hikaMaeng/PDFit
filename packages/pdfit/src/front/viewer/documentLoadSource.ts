@@ -1,4 +1,6 @@
 import type { PdfDocumentEngine } from '@pdfgpu/core';
+import type { PdfChunkRange } from '../../common/protocol/pdfChunks.js';
+import type { ChunkState, ChunkUpdate } from './chunks/ripple.js';
 import { openPdfWithRetry } from './pdfOpenRetry.js';
 
 type PdfCacheSource = 'memory' | 'disk' | 'miss';
@@ -17,18 +19,34 @@ export class DocumentLoadSource {
 
   private source: PdfCacheSource | null = null;
   private chunks?: { loaded: number; total: number };
+  private blocks: (PdfChunkRange & { state: ChunkState })[] = [];
+  private chunkVersion = 0;
   private readonly listeners = new Set<() => void>();
 
   // Use the same 34 download steps as PDFGPU until its controller takes over.
   getDownloadProgress = () => Math.round((this.pending?.latest?.ratio ?? 0) * 34);
   getSource = () => this.source;
   getChunkProgress = () => this.chunks;
+  getChunkVersion = () => this.chunkVersion;
+  get chunkBlocks(): readonly (PdfChunkRange & { state: ChunkState })[] { return this.blocks; }
 
-  setChunkProgress(loaded: number, total: number): void {
-    if (this.chunks?.loaded === loaded && this.chunks.total === total) return;
-    this.chunks = { loaded, total };
+  beginChunks(ranges: readonly PdfChunkRange[]): ChunkUpdate {
+    const blocks = ranges.map(range => ({ ...range, state: 'pending' as ChunkState }));
+    this.blocks = blocks;
+    this.chunks = { loaded: 0, total: blocks.length };
     this.source = null;
+    this.chunkVersion++;
     this.listeners.forEach(listener => listener());
+    return (id, state) => {
+      // The manifest validates consecutive, one-based IDs. Ignore a retired provider.
+      if (this.blocks !== blocks || !this.chunks) return;
+      const block = blocks[id - 1];
+      if (block.state === state || block.state === 'received') return;
+      block.state = state;
+      if (state === 'received') this.chunks = { loaded: this.chunks.loaded + 1, total: blocks.length };
+      this.chunkVersion++;
+      this.listeners.forEach(listener => listener());
+    };
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -145,7 +163,11 @@ export class DocumentLoadSource {
 
   private setSource(source: PdfCacheSource | null): void {
     if (source === this.source && !this.chunks) return;
-    this.chunks = undefined;
+    if (this.chunks) {
+      this.chunks = undefined;
+      this.blocks = [];
+      this.chunkVersion++;
+    }
     this.source = source;
     this.listeners.forEach((listener) => listener());
   }
