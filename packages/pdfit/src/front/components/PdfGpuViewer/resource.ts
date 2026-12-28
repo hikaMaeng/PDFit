@@ -2,6 +2,10 @@ import type { PdfitMessageKey } from '../../i18n/messages.js';
 
 export const RSC = {
   loading: 'loading',
+  chunks: 'viewer.pdf.chunks.status',
+  pending: 'viewer.pdf.chunk.pending.status',
+  received: 'viewer.pdf.chunk.received.status',
+  failed: 'viewer.pdf.chunk.failed.status',
   startupPreviewLoading: 'viewer.startupPreview.loading.status',
   startupPreviewError: 'viewer.startupPreview.unavailable.alert',
   startupPreviewLabel: 'viewer.startupPreview.page.label',

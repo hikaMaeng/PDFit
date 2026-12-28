@@ -39,6 +39,7 @@ export default function FreeDriveReader() {
   const colorAdjustments = useSyncExternalStore(model.subscribe, model.getColorAdjustments);
   const [exportOpen, setExportOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [progressHost, setProgressHost] = useState<HTMLDivElement | null>(null);
   const fullscreenRef = useRef(fullscreen);
   fullscreenRef.current = fullscreen;
   const [assistantLauncher, setAssistantLauncher] = useState<HTMLElement | null>(null);
@@ -137,10 +138,12 @@ export default function FreeDriveReader() {
 
   return <Box component="main" sx={{ display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden' }}>
     <ViewerDocumentHeader folder={folder} filename={name} onBack={() => window.location.assign(returnPath)}
+      progressRef={setProgressHost}
       fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((current) => !current)} />
     {url && <>
       {clipsFailed && <Alert severity="error">{t('clipLoadFailed')}</Alert>}
       <PdfGpuViewer key={url} url={url} readOnly uiHidden={fullscreen} colorAdjustments={colorAdjustments}
+        progressHost={progressHost}
         assistantViewer={assistantViewer}
         readingBook={{ folder, filename: name, source: 'drive:' + fileId }}
         commentBook={commentBook} bookmarks={clipModel.getAll()} openClipsOnMount={search.get('clips') === '1'}

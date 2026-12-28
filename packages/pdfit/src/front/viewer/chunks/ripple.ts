@@ -8,13 +8,16 @@ export function* rippleOrder(center: number, count: number) {
   }
 }
 
+export type ChunkState = 'pending' | 'loading' | 'received' | 'failed';
+export type ChunkUpdate = (id: number, state: Exclude<ChunkState, 'pending'>) => void;
+
 interface Options {
   chunks: readonly PdfChunkRange[];
   limit: number;
   download(id: number, signal: AbortSignal, urgent: boolean): Promise<Blob>;
   received(id: number, data: Blob): void;
   failed(error: unknown): void;
-  progress?(loaded: number, total: number): void;
+  progress?: ChunkUpdate;
 }
 
 type Waiter = (blob?: Blob) => void;
@@ -37,9 +40,7 @@ export class RippleDownloads {
   private wave?: { order: Generator<number>; width: number; pending: number };
   private timer?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly options: Options) {
-    options.progress?.(0, options.chunks.length);
-  }
+  constructor(private readonly options: Options) {}
 
   get center() { return this.visible[0]; }
   isVisible(id: number) { return this.visible.includes(id); }
@@ -98,6 +99,7 @@ export class RippleDownloads {
   private start(id: number, reserved: boolean, urgent: boolean) {
     const wave = this.wave!;
     this.running.add(id);
+    this.options.progress?.(id, 'loading');
     if (reserved) this.foreground = true;
     else this.background++;
     const { signal } = this.abort;
@@ -106,9 +108,10 @@ export class RippleDownloads {
       this.blobs.set(id, blob);
       this.options.received(id, blob);
       this.waiting.get(id)?.forEach(resolve => resolve(blob));
-      this.options.progress?.(this.blobs.size, this.options.chunks.length);
+      this.options.progress?.(id, 'received');
     }, error => {
       if (signal.aborted) return;
+      this.options.progress?.(id, 'failed');
       const status = (error as { status?: number })?.status;
       // A background miss can be retried on demand. Access or revision loss is
       // terminal even when discovered by a request from an older wave.

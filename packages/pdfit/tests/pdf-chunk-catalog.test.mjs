@@ -14,25 +14,34 @@ test('only the active book owns the chunk indicator and its localized count', ()
   const source = new DocumentLoadSource();
   let changes = 0;
   const unsubscribe = source.subscribe(() => changes++);
-  source.setChunkProgress(1, 20);
+  const ranges = Array.from({length: 20}, (_, i) => ({id:i+1, start:i*20+1, end:i*20+20}));
+  const update = source.beginChunks(ranges);
+  update(5, 'loading');
+  update(5, 'received');
   const snapshot = source.getChunkProgress();
-  source.setChunkProgress(1, 20);
+  update(5, 'received');
   assert.equal(source.getChunkProgress(), snapshot);
-  assert.equal(changes, 1);
+  assert.equal(changes, 3);
+  assert.deepEqual(source.chunkBlocks[4], {id:5, start:81, end:100, state:'received'});
+  assert.equal(source.chunkBlocks[0].state, 'pending');
   for (const language of ['en','ko','zh','es','hi','ar','fr','pt','ru','ms','bn','ja']) {
     const label = pdfitMessage(language, 'viewer.pdf.chunks.status', snapshot);
     assert.match(label, /1/);
     assert.match(label, /20/);
     assert.doesNotMatch(label, /[{}]/);
   }
-  source.setChunkProgress(20, 20);
+  const next = source.beginChunks(ranges.slice(0, 3));
+  update(2, 'received');
+  assert.equal(source.getChunkProgress().loaded, 0);
   source.clear();
-  assert.equal(changes, 3);
+  next(1, 'received');
+  assert.equal(changes, 5);
+  assert.equal(source.chunkBlocks.length, 0);
   assert.equal(source.getChunkProgress(), undefined);
   assert.equal(source.getSource(), null);
   unsubscribe();
-  source.setChunkProgress(1, 3);
-  assert.equal(changes, 3);
+  source.beginChunks(ranges);
+  assert.equal(changes, 5);
 });
 
 const connectionString = process.env.PDFIT_TEST_DATABASE_URL;

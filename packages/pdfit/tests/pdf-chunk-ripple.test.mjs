@@ -5,6 +5,7 @@ import { RippleDownloads, rippleOrder } from '../dist/front/viewer/chunks/ripple
 import { ChunkWorkers } from '../dist/front/viewer/chunks/workers.js';
 import { fetchChunk, fetchChunkManifest, rippleLimit } from '../dist/front/viewer/chunks/http.js';
 import { ChunkPdfProvider } from '../dist/front/viewer/chunks/index.js';
+import { DocumentLoadSource } from '../dist/front/viewer/documentLoadSource.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const url = '/api/folders/books/files/test.pdf?pageEditRevision=r1';
@@ -23,8 +24,10 @@ const response = (id, overrides = {}) => new Response(data(id), {
 
 function harness(t, {count = 20, limit = 6} = {}) {
   const pending = new Map(), calls = [], failures = [], loaded = [];
+  const source = new DocumentLoadSource();
+  const {chunks} = book(count * 20);
   const loader = new RippleDownloads({
-    chunks: book(count * 20).chunks, limit, received: id => loaded.push(id), failed: error => failures.push(error),
+    chunks, progress: source.beginChunks(chunks), limit, received: id => loaded.push(id), failed: error => failures.push(error),
     download(id, signal, urgent) {
       assert.equal(pending.has(id), false, 'duplicate fetch');
       const next = Promise.withResolvers();
@@ -41,8 +44,30 @@ function harness(t, {count = 20, limit = 6} = {}) {
     }
     await tick();
   };
-  return {loader, calls, pending, failures, loaded, complete};
+  return {loader, calls, pending, failures, loaded, complete, source};
 }
+
+test('header blocks show out-of-order downloads, background failure and retry at their actual positions', async t => {
+  const {loader, pending, complete, source} = harness(t, { count: 5 });
+  const states = () => source.chunkBlocks.map(block => block.state);
+  loader.observe(45, [], true);
+  assert.deepEqual(states(), ['pending','pending','loading','pending','pending']);
+  await complete(3);
+  loader.firstPaint();
+  assert.deepEqual(states(), ['pending','loading','received','loading','pending']);
+  const version = source.getChunkVersion();
+  pending.get(2).reject({status:503});
+  pending.delete(2);
+  await tick();
+  assert.ok(source.getChunkVersion() > version);
+  assert.deepEqual(states(), ['pending','failed','received','loading','pending']);
+  loader.observe(21, [], true);
+  assert.equal(states()[1], 'loading');
+  await complete(2,4);
+  assert.deepEqual(source.getChunkProgress(), {loaded:3, total:5});
+  await complete(...pending.keys());
+  assert.deepEqual(states(), Array(5).fill('received'));
+});
 
 test('ripple keeps expanding to both edges without gaps', () => {
   const { chunks } = book(235);
@@ -252,8 +277,13 @@ test('provider maps edited chunk ranges to local coordinates while publishing th
     },
     renderPreview: render, renderTile: render, renderRegion: render, dispose() {},
   });
+  const source = new DocumentLoadSource();
+  source.subscribe(() => {
+    const {loaded,total} = source.getChunkProgress();
+    if (loaded !== progress.at(-1)?.[0]) progress.push([loaded,total]);
+  });
   const provider = new ChunkPdfProvider({url, manifest, initialPage: 43, onError: e => errors.push(e),
-    onConflict: assert.fail, onProgress: (n, total) => progress.push([n,total])}, create);
+    onConflict: assert.fail, onProgress: source.beginChunks(manifest.chunks)}, create);
   t.after(() => provider.dispose());
   let frame;
   provider.attach({
@@ -268,6 +298,7 @@ test('provider maps edited chunk ranges to local coordinates while publishing th
   assert.equal((await provider.renderRegion({pageIndex:40})).pageIndex, 40);
   assert.deepEqual(renders, [3,2,1]);
   assert.deepEqual(requests, [[3,'high']]);
+  assert.deepEqual(source.chunkBlocks[2], {id:3,start:40,end:43,state:'received'});
   frame({paintedPageIndices:[42]});
   await provider.textPage(0);
   await tick();

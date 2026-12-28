@@ -7,19 +7,20 @@ import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { VIEWER_FULLSCREEN_ENTER_BUTTON, VIEWER_FULLSCREEN_EXIT_BUTTON } from './resource.js';
 
-export default function ViewerDocumentHeader({ folder, filename, onBack, fullscreen, onToggleFullscreen, tags, children }: {
+export default function ViewerDocumentHeader({ folder, filename, onBack, fullscreen, onToggleFullscreen, progressRef, tags, children }: {
   folder: string;
   filename: string;
   onBack: () => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
+  progressRef: (host: HTMLDivElement | null) => void;
   tags?: ReactNode;
   children?: ReactNode;
 }) {
   const { t } = usePdfitI18n();
   const fullscreenLabel = t(fullscreen ? VIEWER_FULLSCREEN_EXIT_BUTTON : VIEWER_FULLSCREEN_ENTER_BUTTON);
   return <Box component="header" dir="ltr" role={fullscreen ? 'presentation' : undefined} sx={fullscreen ? { display: 'contents' } : {
-    display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1,
+    display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1.5 }, px: { xs: 1, sm: 2 }, py: 1,
     bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}>
     {!fullscreen && <>
       <Tooltip title={t('backToList')} arrow>
@@ -35,6 +36,13 @@ export default function ViewerDocumentHeader({ folder, filename, onBack, fullscr
         sx={{ minWidth: 0, maxWidth: { xs: '34vw', md: '42vw' } }}>{filename}</Typography>
       {tags}
       <Box sx={{ flex: 1 }} />
+      <Box ref={progressRef} data-testid="viewer-header-progress" sx={{
+        display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1,
+        flex: '0 1 min(24vw, 380px)', minWidth: 0, overflow: 'hidden', containerType: 'inline-size',
+        '&:empty': { display: 'none' },
+        '@container (width < 180px)': { '& [role="status"]': { display: 'none' } },
+        '@container (width < 100px)': { '& [data-testid="viewer-load-progress"]': { display: 'none' } },
+      }} />
       {children}
     </>}
     <Tooltip title={fullscreenLabel} arrow>

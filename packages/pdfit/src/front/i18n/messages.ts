@@ -93,6 +93,9 @@ const rows = {
   bookFileNameConflict: ['A file with this name already exists in the folder.', '같은 이름의 파일이 이 폴더에 이미 있습니다.', '此文件夹中已有同名文件。', 'Ya existe un archivo con este nombre en la carpeta.', 'इस फ़ोल्डर में इस नाम की फ़ाइल पहले से है।', 'يوجد ملف بهذا الاسم في المجلد بالفعل.', 'Ce dossier contient déjà un fichier portant ce nom.', 'Já existe um arquivo com esse nome na pasta.', 'В папке уже есть файл с таким именем.', 'Fail dengan nama ini sudah ada dalam folder.', 'এই ফোল্ডারে এই নামের ফাইল আগে থেকেই আছে।', 'このフォルダーには同じ名前のファイルがすでにあります。'],
   bookFileRenameError: ['Could not rename the file.', '파일 이름을 바꾸지 못했습니다.', '无法重命名文件。', 'No se pudo cambiar el nombre del archivo.', 'फ़ाइल का नाम नहीं बदला जा सका।', 'تعذّرت إعادة تسمية الملف.', 'Impossible de renommer le fichier.', 'Não foi possível renomear o arquivo.', 'Не удалось переименовать файл.', 'Fail tidak dapat dinamakan semula.', 'ফাইলের নাম পরিবর্তন করা যায়নি।', 'ファイル名を変更できませんでした。'],
   ...scanMessages,
+  'viewer.pdf.chunk.pending.status': ['Waiting', '대기 중', '等待中', 'En espera', 'प्रतीक्षा में', 'قيد الانتظار', 'En attente', 'A aguardar', 'Ожидание', 'Menunggu', 'অপেক্ষায়', '待機中'],
+  'viewer.pdf.chunk.received.status': ['Received', '수신 완료', '已接收', 'Recibido', 'प्राप्त हुआ', 'تم الاستلام', 'Reçu', 'Recebido', 'Получено', 'Diterima', 'পাওয়া গেছে', '受信済み'],
+  'viewer.pdf.chunk.failed.status': ['Download failed', '수신 실패', '下载失败', 'Error de descarga', 'डाउनलोड विफल', 'فشل التنزيل', 'Échec du téléchargement', 'Falha no download', 'Ошибка загрузки', 'Muat turun gagal', 'ডাউনলোড ব্যর্থ', 'ダウンロード失敗'],
   'viewer.pdf.chunks.status': [
     'PDF chunks received: {loaded} of {total}', 'PDF 청크 {total}개 중 {loaded}개 수신', '已接收 {loaded}/{total} 个 PDF 分块',
     'Fragmentos de PDF recibidos: {loaded} de {total}', 'PDF के {total} में से {loaded} भाग मिले', 'تم استلام {loaded} من {total} من أجزاء PDF',

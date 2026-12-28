@@ -222,7 +222,9 @@ The dialog searches YES24 and Open Library for the filename without `.pdf`. The 
 
 ## Viewer toolbar
 
-Free tries to preview the requested or saved page of a local-library PDF while opening the full document. This also applies to small PDFs. The progress bar sits below the toolbar. Use the regular page controls to read the preview and up to two pages on each side. A request outside those pages shows a waiting message and keeps the current image on screen until WebGPU is ready.
+The progress bar appears at the right of the title bar. When a book loads in chunks, each box represents one chunk in page order. Gray boxes are waiting, yellow boxes are downloading, green boxes have arrived, and red boxes indicate a failed download. Hover over a box to see its page range and status. The count shows how many chunks have arrived.
+
+When Free opens the whole file, it tries to preview the requested or saved page of a local-library PDF. This also applies to small PDFs. Use the regular page controls to read the preview and up to two pages on each side. A request outside those pages shows a waiting message and keeps the current image on screen until WebGPU is ready.
 
 One-page and two-page views, continuous scrolling, fit controls, zoom, image adjustments, background colors, and canvas movement also work in the preview. A spread shows a loading message while its second image is pending. You can open the original download, comments, Bot, and saved clips while loading. Drawing, editing, text selection, clip capture, deskew, OCR, and translation require the full page. They become available when WebGPU draws the requested page from the same file revision. If preview preparation fails, the full viewer continues opening the PDF. [Preview acceptance test](../tests/plans/viewer-startup-preview-20261211.md)
 
