@@ -1,4 +1,5 @@
 import { openPdfReader } from './openPdfReader.js';
+import { accountScopedResourceUrl } from '../model/browserAccount.js';
 import { loadPdfJs } from '../pdfjs.js';
 import { readPdfOutline, type PdfOutlineResult, type PdfOutlineSource } from '../../common/outlines/pdfOutline.js';
 import type { OutlineMissCache, BookstoreOutlineLookup, OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
@@ -20,7 +21,7 @@ export async function readPdfOutlineFromUrl(url: string | Blob, lookup?: Booksto
     observer?.stage({ stage: 'openPdf', status: 'running' });
     const pdfjsLib = await loadPdfJs();
     signal?.throwIfAborted();
-    task = openPdfReader(pdfjsLib, url, OUTLINE_RANGE_CHUNK_SIZE);
+    task = openPdfReader(pdfjsLib, typeof url === 'string' ? accountScopedResourceUrl(url) : url, OUTLINE_RANGE_CHUNK_SIZE);
     signal?.addEventListener('abort', destroyTask, { once: true });
     const doc = await task.promise as PdfOutlineSource;
     signal?.throwIfAborted();

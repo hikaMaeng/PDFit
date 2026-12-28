@@ -1,6 +1,7 @@
 import type { PdfitMessageKey } from '../../i18n/messages.js';
 
 export const RSC = {
+  loading: 'loading',
   startupPreviewLoading: 'viewer.startupPreview.loading.status',
   startupPreviewError: 'viewer.startupPreview.unavailable.alert',
   startupPreviewLabel: 'viewer.startupPreview.page.label',

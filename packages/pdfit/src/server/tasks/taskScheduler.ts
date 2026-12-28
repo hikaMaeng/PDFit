@@ -17,6 +17,8 @@ export interface PlannedTask<Payload = unknown> {
  */
 export interface PeriodicTaskDefinition<Payload = unknown, Result = unknown> {
   type: string;
+  /** At most one active task in this group across all accounts, including prepare and settlement. */
+  exclusiveGroup?: string;
   /** ES module whose default export is a TaskScript for this job. */
   script: URL | string;
   timeoutMs?: number;
@@ -126,6 +128,7 @@ export class TaskScheduler {
   // Tasks currently in a worker, by task identity. Scope: this scheduler. Lifetime: from
   // dispatch until the outcome is handled. Bound: the runner's size. Cleared as each task settles.
   private readonly running = new Map<string, TaskEnvelope>();
+  private readonly activeGroups = new Map<string, string>();
   // Slots resting between tasks; counted against the parallelism budget. Bound: runner size.
   private readonly cooldowns = new Set<ReturnType<typeof setTimeout>>();
   private stopped = false;
@@ -348,10 +351,15 @@ export class TaskScheduler {
 
   private pump(): void {
     while (this.runner.idleSlots - this.cooldowns.size - this.preparing > 0) {
-      const envelope = this.queue.take();
+      const envelope = this.queue.take(this.activeGroups.size ? candidate => {
+        const group = this.types.get(candidate.type)?.definition.exclusiveGroup;
+        return !group || !this.activeGroups.has(group);
+      } : undefined);
       if (!envelope) break;
       const identity = taskIdentity(envelope.type, envelope.key);
       this.running.set(identity, envelope);
+      const group = this.types.get(envelope.type)?.definition.exclusiveGroup;
+      if (group) this.activeGroups.set(group, identity);
       void this.dispatch(envelope).then((outcome) => this.settled(identity, envelope, outcome));
     }
     this.notifyIdle();
@@ -398,6 +406,7 @@ export class TaskScheduler {
       }
     }
     this.running.delete(identity);
+    for (const [group, owner] of this.activeGroups) if (owner === identity) this.activeGroups.delete(group);
     if (state && this.started && this.types.get(envelope.type) === state) {
       let next;
       try { next = state.definition.continuation?.(); }

@@ -72,18 +72,21 @@ export class TaskQueue {
   }
 
   /** Removes and returns the next task to run. */
-  take(): TaskEnvelope | undefined {
-    let best: number | undefined;
+  take(eligible?: (task: TaskEnvelope) => boolean): TaskEnvelope | undefined {
+    let best: TaskEnvelope | undefined;
     for (const [priority, bucket] of this.buckets) {
-      if (bucket.size > 0 && (best === undefined || priority > best)) best = priority;
+      if (best && priority <= best.priority) continue;
+      for (const task of bucket.values()) {
+        if (!eligible || eligible(task)) { best = task; break; }
+      }
     }
-    if (best === undefined) return undefined;
-    const bucket = this.buckets.get(best)!;
-    const [identity, envelope] = bucket.entries().next().value as [string, TaskEnvelope];
+    if (!best) return undefined;
+    const bucket = this.buckets.get(best.priority)!;
+    const identity = taskIdentity(best.type, best.key);
     bucket.delete(identity);
-    if (bucket.size === 0) this.buckets.delete(best);
+    if (bucket.size === 0) this.buckets.delete(best.priority);
     this.index.delete(identity);
-    return envelope;
+    return best;
   }
 
   clear(): number {

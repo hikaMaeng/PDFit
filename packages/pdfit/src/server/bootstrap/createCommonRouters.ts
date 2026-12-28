@@ -31,7 +31,7 @@ import type { MetadataStoreResolver } from '../routes/metadataStoreResolver.js';
 import type { BookTagSuggestionProvider } from '../services/tagSuggestion.js';
 import type { AutomaticTagUsage } from '../routes/tags.js';
 import { createTasksRouter } from '../api/tasks/index.js';
-import { createPdfitTaskScheduler, type PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
+import { createPdfitTaskScheduler, pdfitBackgroundTasksEnabled, type PdfitTaskSchedulerOptions } from '../tasks/backgroundTasks.js';
 import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import { ThumbnailValidators } from '../thumbnails/validators.js';
 import { createThumbnailStore } from '../thumbnails/thumbnailStore.js';
@@ -57,6 +57,7 @@ import type { EmbeddingService } from '../embedding/service.js';
 import { createPageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { pageRevisionMetadata } from '../pdf-page-edit/metadata.js';
 import type { PdfPreviewRenderer } from '../pdf-preview/service.js';
+import { createChunkService } from '../pdf-chunks/service.js';
 import { PAGE_TRANSLATION_CHANGE_EVENT, PAGE_TRANSLATION_PATH } from '../../common/protocol/page-translation/index.js';
 import { createPageTranslationRouter, type PageTranslationOptions } from '../page-translation/router.js';
 import { createPageTranslationService } from '../page-translation/service.js';
@@ -275,7 +276,7 @@ export function createPdfitCommonRouterAssembly(options: {
     };
     const resolveStampedSource = async (folder: string, filename: string, reportVolumeFailure = false) => {
       try {
-        if (await journal?.pending({ folder, filename })) return null;
+        if (await journal?.pending({ folder, filename }) || await catalog?.hasWriteback({ folder, filename })) return null;
         const sourcePath = fileOperations
           ? await fileOperations.readablePath({ folder, filename: path.basename(filename) })
           : path.resolve(filesystem.getFolderPath(folder), path.basename(filename));
@@ -337,6 +338,16 @@ export function createPdfitCommonRouterAssembly(options: {
     if (background.autoStart ?? true) scheduler.start();
     tasks = scheduler;
   }
+  const chunks = tasks && options.pdfCacheRoot && catalog && pageEdits
+    ? createChunkService({ cacheRoot: path.join(pdfitBackgroundTasksEnabled() ? filesystem.booksRoot :
+        path.dirname(path.dirname(options.pdfCacheRoot)), '__chunk'),
+      filesystem, catalog, fileOperations, scheduler: tasks }) : undefined;
+  if (chunks && tasks && pageEdits) {
+    pageEdits.bindWriteback(tasks, (book, action) => {
+      const commit = () => watcher.mutateFiles(action);
+      return fileOperations ? fileOperations.withPaths([book], commit) : commit();
+    });
+  }
   const thumbnailService = thumbnails;
   const validators = thumbnailService && options.metadataStore.thumbnailSource
     ? new ThumbnailValidators(options.metadataStore.thumbnailSource.bind(options.metadataStore)) : undefined;
@@ -360,10 +371,10 @@ export function createPdfitCommonRouterAssembly(options: {
     watcher,
     roboReflection,
     fileOperations,
-    readyForFileChange: pageEdits?.ready,
+    readyForFileChange: pageEdits?.originalReady,
     tasks,
     registrationScans: ocr?.registrations,
-    closePdfCache: async () => { await pdfCache?.close(); },
+    closePdfCache: async () => { chunks?.close(); await pdfCache?.close(); },
     routers: [
       ...(bookstoreLinks ? [{ path: BOOKSTORE_LINKS_PATH, router: bookstoreLinks.router }] : []),
       { path: '/api/folders', router: createFoldersRouter(
@@ -392,6 +403,7 @@ export function createPdfitCommonRouterAssembly(options: {
         options.handleUpload?.(filesystem),
         validators,
         catalog,
+        chunks,
       ) },
       ...(covers ? [{ path: '/api/covers', router: createCoversRouter({
         filesystem,

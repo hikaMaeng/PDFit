@@ -1,7 +1,7 @@
 import type { PdfRasterProvider } from '@pdfgpu/core';
-import type { PDFDocumentLoadingTask, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import type { PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { isUntrustedTextLayer } from '../../../common/ocr/textLayerQuality.js';
-import { openPdfReader } from '../openPdfReader.js';
+import { PageTextDocuments } from './pageTextDocuments.js';
 import { loadPdfJs, type PdfJsModule } from '../../pdfjs.js';
 import type { PageTextRun, SelectablePageText } from './pageTextModel.js';
 import type { SelectionOcr } from './ocr.js';
@@ -58,29 +58,30 @@ async function readPdfText(pdfjs: PdfJsModule, page: PDFPageProxy, signal: Abort
 }
 
 export class PageTextSource {
-  private document?: PDFDocumentLoadingTask;
+  private readonly documents: PageTextDocuments;
   private ocr?: SelectionOcr;
-  private disposed = false;
 
-  constructor(private readonly url: string | Blob, private readonly provider: PdfRasterProvider) {}
+  constructor(source: ConstructorParameters<typeof PageTextDocuments>[0], private readonly provider: PdfRasterProvider) {
+    this.documents = new PageTextDocuments(source);
+  }
 
   read = async (pageIndex: number, signal: AbortSignal): Promise<SelectablePageText> => {
     let native: Awaited<ReturnType<typeof readPdfText>> | undefined;
+    // Wait on the raster provider's download. A failed download cannot be fixed by OCR.
+    const location = await this.documents.locate(pageIndex, signal);
     try {
       const pdfjs = await loadPdfJs();
-      signal.throwIfAborted();
-      if (this.disposed) throw new DOMException('Document closed', 'AbortError');
-      const task = this.document ??= openPdfReader(pdfjs, this.url);
-      const page = await (await task.promise).getPage(pageIndex + 1);
+      const page = await this.documents.page(pdfjs, location, signal);
       native = await readPdfText(pdfjs, page, signal);
+      this.documents.check(signal);
       if (!native.untrusted) return native;
     } catch {
-      signal.throwIfAborted();
+      this.documents.check(signal);
     }
 
     try {
       const { SelectionOcr } = await import('./ocr.js');
-      signal.throwIfAborted();
+      this.documents.check(signal);
       const ocr = this.ocr ??= new SelectionOcr();
       const dpi = native ? Math.min(OCR_DPI, Math.max(1, Math.floor(OCR_MAX_EDGE * 72 / Math.max(native.width, native.height)))) : OCR_DPI;
       const raster = await this.provider.renderPreview({ pageIndex, dpi, signal });
@@ -110,8 +111,7 @@ export class PageTextSource {
   };
 
   dispose() {
-    this.disposed = true;
     this.ocr?.dispose();
-    void this.document?.destroy().catch(() => {});
+    this.documents.dispose();
   }
 }

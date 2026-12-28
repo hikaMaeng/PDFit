@@ -39,6 +39,7 @@ export class PageEditModel {
   private version = 0;
   private readonly endpoint: string;
   private revision: string | null | undefined;
+  private alias?: string;
   private waitingChanges: RevisionChange[] = [];
   private reading: Promise<void> | null = null;
   private refreshAgain = false;
@@ -60,18 +61,20 @@ export class PageEditModel {
   getVersion = () => this.version;
 
   getDocumentRevision = () => this.revision;
+  getDocumentAlias = () => this.alias;
 
   accept(previous: string, revision: string, onChange?: () => void) {
     if (this.saving || this.revision === undefined) {
       this.waitingChanges.push({ previous, revision, onChange });
       return;
     }
-    if (this.revision === revision) return;
-    if (this.revision !== previous) {
+    if (this.revision === revision || this.alias === revision) return;
+    if (this.revision !== previous && this.alias !== previous) {
       void this.refresh(undefined, true);
       return;
     }
     this.revision = revision;
+    this.alias = undefined;
     this.draft = null;
     onChange?.();
     this.emit();
@@ -95,9 +98,11 @@ export class PageEditModel {
   }
 
   async load(signal: AbortSignal) {
+    const previous = this.revision;
     const revision = await this.readRevision(signal);
-    if (signal.aborted) return;
+    if (signal.aborted || this.saving || this.revision !== previous) return;
     this.revision = revision?.revision ?? null;
+    this.alias = revision?.alias;
     this.emit();
     this.applyWaitingChanges();
   }
@@ -111,8 +116,10 @@ export class PageEditModel {
     const previous = this.revision;
     const read = this.readRevision(signal).then((result) => {
       if (signal?.aborted || this.saving || this.revision !== previous || !result || result.revision === previous) return;
+      // Publishing an edited PDF changes its file revision, not the page order.
+      if (previous !== result.alias) this.draft = null;
       this.revision = result.revision;
-      this.draft = null;
+      this.alias = result.alias;
       this.emit();
     }).finally(() => {
       this.reading = null;
@@ -217,6 +224,7 @@ export class PageEditModel {
       const { revision } = result;
       if (typeof revision !== 'string' || !revision) throw new Error('The saved PDF revision is missing.');
       this.revision = revision;
+      this.alias = result.alias;
       this.saved = true;
       this.draft = null;
       const count = pageCount + Number(isPdfPageInsertion(operation)) - Number(operation === 'delete');

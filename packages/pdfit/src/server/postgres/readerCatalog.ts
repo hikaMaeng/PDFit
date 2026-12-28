@@ -1,3 +1,4 @@
+import { ChunkCatalog, pdfChunkSchema } from './pdfChunks.js';
 import { CalendarStore, calendarSchema } from '../calendar/store.js';
 import type { Pool } from 'pg';
 import type { PageEditBook } from '../pdf-page-edit/journal.js';
@@ -15,6 +16,7 @@ import type { CoverOverrideRecord } from '../covers/coverOverrideStore.js';
 // importer. Book moves and deletes cascade with the metadata transaction.
 export const readerSchema = `
   ${calendarSchema}
+  ${pdfChunkSchema}
   CREATE TABLE IF NOT EXISTS reader_page_counts (
     folder text NOT NULL, filename text NOT NULL, stamp text NOT NULL, pages integer NOT NULL,
     PRIMARY KEY(folder,filename),
@@ -50,18 +52,21 @@ export const readerSchema = `
 
 const conflict = () => Object.assign(new Error('The document changed.'), { status: 409 });
 
-export class ReaderCatalog {
+export class ReaderCatalog extends ChunkCatalog {
   readonly calendar: CalendarStore;
-  constructor(private readonly pool: Pool) { this.calendar = new CalendarStore(pool); }
+  constructor(pool: Pool) { super(pool); this.calendar = new CalendarStore(pool); }
 
   async book({ folder, filename }: PageEditBook) {
     const { rows: [row] } = await this.pool.query(`
-      SELECT b.size, b.modified_at, b.registered_at, e.revision, p.folder IS NOT NULL AS pending
+      SELECT b.size, b.modified_at, b.registered_at, e.revision, p.folder IS NOT NULL AS pending,
+        w.physical_revision, w.source_identity, c.alias
       FROM books b LEFT JOIN pdf_page_edit_versions e USING(folder,filename)
       LEFT JOIN pdf_page_edit_pending p USING(folder,filename)
+      LEFT JOIN pdf_chunk_writeback w USING(folder,filename)
+      LEFT JOIN reader_pdf_chunks c ON c.folder=b.folder AND c.filename=b.filename AND NOT c.development
       WHERE b.folder=$1 AND b.filename=$2 AND b.available AND b.modified_at IS NOT NULL AND b.size>0
     `, [folder, filename]);
-    if (row?.pending) throw new PdfPageEditError('conflict');
+    if (row?.pending || (row?.physical_revision && !pdfitBackgroundTasksEnabled())) throw new PdfPageEditError('conflict');
     if (!row) return null;
     const size = Number(row.size);
     const modified = Date.parse(row.modified_at);
@@ -70,7 +75,9 @@ export class ReaderCatalog {
     // shares the library from another machine or account reads other numbers and has size and time only.
     const revision = String((pdfitBackgroundTasksEnabled() ? row.revision : null) ?? catalogRevision(size, modified));
     const tag = catalogRevision(size, modified) + '-' + (row.registered_at ? Date.parse(row.registered_at) : 0) + '-' + revision;
-    return { sizeBytes: size, revision, stamp, tag };
+    return { sizeBytes: size, revision, stamp, tag,
+      ...(row.physical_revision ? { physicalRevision: String(row.physical_revision), sourceIdentity: row.source_identity as string | undefined } : {}),
+      ...(pdfitBackgroundTasksEnabled() && row.alias ? { alias: String(row.alias) } : {}) };
   }
 
   async listBooks() {
@@ -100,6 +107,8 @@ export class ReaderCatalog {
     const [time, size] = stamp.split('-');
     await client.query(`INSERT INTO reader_page_counts AS c(folder,filename,stamp,pages)
       SELECT folder,filename,$3,$4 FROM books WHERE folder=$1 AND filename=$2 AND size=$5 AND modified_at=$6
+        AND NOT EXISTS(SELECT 1 FROM pdf_chunk_writeback WHERE folder=$1 AND filename=$2)
+      FOR SHARE
       ON CONFLICT(folder,filename) DO UPDATE SET stamp=excluded.stamp,pages=excluded.pages
       WHERE (c.stamp,c.pages) IS DISTINCT FROM (excluded.stamp,excluded.pages)`,
       [folder, filename, stamp, count, size, new Date(Number(time)).toISOString()]);
@@ -141,6 +150,7 @@ export class ReaderCatalog {
       const { rows: [current] } = await client.query(`
         SELECT size,modified_at FROM books b WHERE folder=$1 AND filename=$2 AND available
           AND NOT EXISTS(SELECT 1 FROM pdf_page_edit_pending p WHERE (p.folder,p.filename)=(b.folder,b.filename))
+          AND NOT EXISTS(SELECT 1 FROM pdf_chunk_writeback w WHERE (w.folder,w.filename)=(b.folder,b.filename))
         FOR SHARE
       `, [folder, filename]);
       if (!current || thumbnailSourceStamp(Date.parse(current.modified_at), Number(current.size)) !== stamp) {

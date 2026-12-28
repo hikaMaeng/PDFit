@@ -1,6 +1,20 @@
 import { RSC } from '../components/page-edit/resource.js';
 
 export const pageEditMessages = {
+  [RSC.VIEWER_PAGE_EDIT_CHUNK_PENDING_ALERT]: [
+    'Editing is unavailable while the server prepares the PDF chunks. Try again shortly.',
+    '서버에서 PDF를 청크로 나누는 동안에는 페이지를 편집할 수 없습니다. 잠시 후 다시 시도하세요.',
+    '服务器正在分割 PDF，暂时无法编辑页面。请稍后重试。',
+    'No puedes editar páginas mientras el servidor divide el PDF. Inténtalo de nuevo en unos momentos.',
+    'सर्वर PDF को भागों में बाँट रहा है। अभी पृष्ठ संपादित नहीं किए जा सकते। थोड़ी देर बाद फिर कोशिश करें।',
+    'لا يمكن تعديل الصفحات أثناء تقسيم الخادم لملف PDF. أعد المحاولة بعد قليل.',
+    'La modification des pages est indisponible pendant le découpage du PDF par le serveur. Réessayez dans un instant.',
+    'Não é possível editar páginas enquanto o servidor divide o PDF. Tente novamente em instantes.',
+    'Пока сервер делит PDF на части, редактирование страниц недоступно. Повторите попытку чуть позже.',
+    'Halaman tidak boleh diedit semasa pelayan membahagikan PDF. Cuba lagi sebentar lagi.',
+    'সার্ভার PDF ভাগ করার সময় পৃষ্ঠা সম্পাদনা করা যাবে না। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
+    'サーバーが PDF を分割している間はページを編集できません。しばらくしてからもう一度お試しください。',
+  ],
   [RSC.VIEWER_PAGE_EDIT_PROGRESS_TEXT]: ['Page {page} · {action}', '{page}페이지 · {action}', '第 {page} 页 · {action}', 'Página {page} · {action}', 'पृष्ठ {page} · {action}', 'الصفحة {page} · {action}', 'Page {page} · {action}', 'Página {page} · {action}'],
   [RSC.VIEWER_PAGE_EDIT_SENDING_STATUS]: ['Sending changes…', '변경 사항 전송 중…', '正在发送更改…', 'Enviando cambios…', 'बदलाव भेजे जा रहे हैं…', 'جارٍ إرسال التغييرات…', 'Envoi des modifications…', 'Enviando alterações…'],
   [RSC.VIEWER_PAGE_EDIT_READING_STATUS]: ['Reading the original PDF…', '원본 PDF 읽는 중…', '正在读取原始 PDF…', 'Leyendo el PDF original…', 'मूल PDF पढ़ी जा रही है…', 'جارٍ قراءة ملف PDF الأصلي…', 'Lecture du PDF original…', 'Lendo o PDF original…'],

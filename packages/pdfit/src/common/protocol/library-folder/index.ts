@@ -1,6 +1,12 @@
+// The server mirrors the library here. Also block Windows case and trailing-dot aliases.
+function reservedFolder(name: string): boolean {
+  return /^__chunk[. ]*$/i.test(name);
+}
+
 export function normalizeNewFolderName(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const name = value.trim();
+  if (reservedFolder(name)) return null;
   if (!name || name === '.' || name === '..' || /[/\\\u0000-\u001f]/.test(name)) return null;
   return name.replace(/[?%*:|"<>]/g, '_');
 }
@@ -24,6 +30,7 @@ export interface CreateLibraryFolderRequest {
 export function isLibraryFolderPath(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const parts = value.split('/');
+  if (reservedFolder(parts[0])) return false;
   return parts.length <= 2 && parts.every((part) => {
     const trimmed = part.trim();
     return trimmed && trimmed !== '.' && trimmed !== '..' && !/[\\?%*:|"<>\u0000-\u001f]/.test(part);

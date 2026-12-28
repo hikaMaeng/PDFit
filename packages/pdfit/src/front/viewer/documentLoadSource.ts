@@ -16,11 +16,20 @@ export class DocumentLoadSource {
   }
 
   private source: PdfCacheSource | null = null;
+  private chunks?: { loaded: number; total: number };
   private readonly listeners = new Set<() => void>();
 
   // Use the same 34 download steps as PDFGPU until its controller takes over.
   getDownloadProgress = () => Math.round((this.pending?.latest?.ratio ?? 0) * 34);
   getSource = () => this.source;
+  getChunkProgress = () => this.chunks;
+
+  setChunkProgress(loaded: number, total: number): void {
+    if (this.chunks?.loaded === loaded && this.chunks.total === total) return;
+    this.chunks = { loaded, total };
+    this.source = null;
+    this.listeners.forEach(listener => listener());
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -39,6 +48,12 @@ export class DocumentLoadSource {
       if (reply.ok) return reply;
       const retryAfter = reply.headers.get('Retry-After');
       const retryAfterMs = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : undefined;
+      if (reply.status === 409) {
+        const body = await reply.json().catch(() => ({}));
+        if (body?.code === 'ACCOUNT_MISMATCH' || body?.error === 'ACCOUNT_MISMATCH') {
+          throw Object.assign(new Error('Account changed'), { status: 409, code: 'ACCOUNT_MISMATCH' });
+        }
+      }
       await reply.body?.cancel().catch(() => undefined);
       throw Object.assign(new Error(`failed to fetch document: ${reply.status}`), { status: reply.status, retryAfterMs });
     }, signal);
@@ -129,7 +144,8 @@ export class DocumentLoadSource {
   }
 
   private setSource(source: PdfCacheSource | null): void {
-    if (source === this.source) return;
+    if (source === this.source && !this.chunks) return;
+    this.chunks = undefined;
     this.source = source;
     this.listeners.forEach((listener) => listener());
   }

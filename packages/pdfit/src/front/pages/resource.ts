@@ -5,6 +5,7 @@ export enum RSC {
 }
 
 export const viewerLoadSourceResource = {
+  chunks: 'viewer.pdf.chunks.status',
   memory: 'viewerPdfFromMemory',
   disk: 'viewerPdfFromDisk',
   original: 'viewerPdfFromOriginal',

@@ -32,7 +32,7 @@ export function trackReading(clock: ReadingClock, controller: PdfGpuViewerContro
       if (page && total) pages = state?.viewMode === 'spread'
         ? spreadRowPages(page, total, state.spreadPairing).filter(n => opening.getImage(n)) : [page];
     } else if (state?.loadPhase === 'ready' && !state.error) {
-      pages = state.visiblePages.map(index => index + 1);
+      pages = state.visiblePages.filter(index => !opening || opening.isPainted(index)).map(index => index + 1);
     }
     const spoken = !away && !book.source ? pageSpeechModel.playingPage(book.folder, book.filename) : undefined;
     clock.sample(Date.now(), total, away ? [] : pages, !away && !blurred && !document.hidden && document.hasFocus(), spoken, reopened);

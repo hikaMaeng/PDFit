@@ -472,6 +472,8 @@ export class PostgresMetadataStore implements MetadataStore {
         )
       ) AND NOT EXISTS (
         SELECT FROM pdf_page_edit_pending pending WHERE (pending.folder, pending.filename) = (snapshot.folder, snapshot.filename)
+      ) AND NOT EXISTS (
+        SELECT FROM pdf_chunk_writeback queued WHERE (queued.folder, queued.filename) = (snapshot.folder, snapshot.filename)
       )
       ON CONFLICT (folder, filename)
       DO UPDATE SET available = TRUE, size = EXCLUDED.size, modified_at = EXCLUDED.modified_at, title_choseong = EXCLUDED.title_choseong,

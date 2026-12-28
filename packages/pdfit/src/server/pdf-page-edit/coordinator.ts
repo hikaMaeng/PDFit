@@ -11,6 +11,12 @@ import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import { PdfPageEditError } from './editPdfPage.js';
 import type { PageEditBook, PageEditJournal, PageEditJournalEntry, PageEditSource } from './journal.js';
+import { chunkIdentity } from '../pdf-chunks/storage.js';
+import { editChunk } from '../pdf-chunks/edit.js';
+import { createWritebackQueue } from '../pdf-chunks/writeback.js';
+import type { ChunkService } from '../pdf-chunks/service.js';
+import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
+import type { PdfPageEditInput } from './editPdfPage.worker.js';
 import { localPdfRevision, localPdfStat, matchesFileRevision, readLocalPdf, replaceLocalPdf } from './localFile.js';
 
 function sourceOf(stat: BigIntStats): PageEditSource {
@@ -24,6 +30,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
   ocr: () => OcrService | undefined, changed: (event: PdfPageEditEvent) => void,
   invalidatePdf?: (path: string) => Promise<void>,
   catalog?: import('../postgres/readerCatalog.js').ReaderCatalog) {
+  let submission: ReturnType<typeof createWritebackQueue> | undefined;
   const tails = new Map<string, Promise<unknown>>();
   const { volume, checkLocalPath } = filesystem;
   const file = ({ folder, filename }: PageEditBook) => filesystem.getFilePath(folder, filename);
@@ -85,7 +92,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     if (catalog) {
       const row = await catalog.book(book);
       if (!row) throw new PdfPageEditError('missing');
-      return { revision: row.revision, sizeBytes: row.sizeBytes };
+      return { revision: row.revision, sizeBytes: row.sizeBytes, ...(row.alias ? { alias: row.alias } : {}) };
     }
     await recover(book);
     const stat = await localPdfStat(volume, file(book), checkLocalPath);
@@ -94,6 +101,46 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
 
   return {
     describe,
+    bindWriteback(scheduler: TaskSchedulerPort,
+      guard: (book: PageEditBook, action: () => Promise<void>) => Promise<void>) {
+      if (!catalog || !pdfitBackgroundTasksEnabled()) return;
+      submission = createWritebackQueue(scheduler, filesystem, catalog,
+        (book, action) => guard(book, () => serial(book, action)), async path => { await invalidatePdf?.(path); },
+        async (book, source) => { await ocr()?.publishPageEdit(book, source); });
+    },
+    async saveChunk(chunks: ChunkService, book: PageEditBook, revision: string, input: PdfPageEditInput,
+      host?: string, progress?: PdfPageEditProgress) {
+      const submit = submission;
+      if (!catalog || !submit) throw new PdfPageEditError('unsupported');
+      return serial(book, async () => {
+        await metadataReady(book);
+        const target = await chunks.editTarget(book, revision, input.page);
+        if (!target) throw new PdfPageEditError('chunk-pending');
+        const { files, change } = await editChunk(target, input, progress);
+        const service = ocr();
+        const commit = async () => {
+          const stat = await localPdfStat(volume, file(book), checkLocalPath);
+          if (chunkIdentity(stat) !== target.source.identity) throw new PdfPageEditError('conflict');
+          const physical = sourceOf(stat);
+          progress?.('updating');
+          service?.scan?.invalidate(book.folder, book.filename);
+          const next = await catalog.commitChunkEdit(book, physical, revision, target.chunk.fileKey, change, files,
+            { page: input.page, operation: input.operation, image: input.image && Buffer.from(input.image).toString('base64') }, host, target.source.identity);
+          // A failed in-memory submission is recovered from the committed outbox.
+          setImmediate(() => submit(book));
+          changed({ ...book, previousRevision: revision, revision: next, change });
+          void journal.cleanAssets().catch(error => console.warn('[page-edit] Cleanup deferred:', error));
+          return next;
+        };
+        return service ? service.withPageEdit(commit) : commit();
+      });
+    },
+    async originalReady(book: PageEditBook) {
+      await serial(book, async () => {
+        await metadataReady(book);
+        if (catalog && await catalog.hasWriteback(book)) throw new PdfPageEditError('busy');
+      });
+    },
     async version(book: PageEditBook) {
       return (await describe(book)).revision;
     },
@@ -101,6 +148,9 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
       await serial(book, () => metadataReady(book));
     },
     async readyFolder(folder: string) {
+      if (catalog && (await catalog.queuedBooks()).some(book => isFolderOrChild(book.folder, folder))) {
+        throw new PdfPageEditError('busy');
+      }
       for (const { book } of await journal.list()) {
         if (isFolderOrChild(book.folder, folder)) await serial(book, () => metadataReady(book));
       }
@@ -115,9 +165,10 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     async write<T>(book: PageEditBook, revision: string | undefined, work: () => Promise<T>): Promise<T> {
       return serial(book, async () => {
         await metadataReady(book);
-        const current = revision && (catalog ? (await catalog.book(book))?.revision
+        const row = revision && catalog ? await catalog.book(book) : undefined;
+        const current = revision && (catalog ? row?.revision
           : localPdfRevision(await localPdfStat(volume, file(book), checkLocalPath)));
-        if ((revision && current !== revision) ||
+        if ((revision && current !== revision && revision !== row?.alias) ||
           (!revision && await journal.requiresRevision(book))) throw new PdfPageEditError('conflict');
         return work();
       });

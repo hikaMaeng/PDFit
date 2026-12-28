@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { Box, IconButton, Tooltip } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -25,15 +25,17 @@ const selectPages = (state: PdfGpuViewerState) => ({
   visiblePages: state.visiblePages, pageCount: state.pageCount, ready: state.loadPhase === 'ready',
 });
 
-export const PageEditLayer = memo(function PageEditLayer({ controller, viewport, model, onSaved }: {
+export const PageEditLayer = memo(function PageEditLayer({ controller, viewport, model, onSaved, painted }: {
   controller: PdfGpuViewerController;
   viewport: HTMLDivElement;
   model: PageEditModel;
   onSaved: OnPageEditSaved;
+  painted?: readonly number[];
 }) {
   const { t } = usePdfitI18n();
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { visiblePages, pageCount, ready } = useViewerSnapshot(controller, EMPTY_PAGES, selectPages);
+  const { visiblePages: visible, pageCount, ready } = useViewerSnapshot(controller, EMPTY_PAGES, selectPages);
+  const visiblePages = useMemo(() => painted ? visible.filter(index => painted.includes(index)) : visible, [painted, visible]);
   const groups = useRef(new Map<number, HTMLElement>());
 
   useLayoutEffect(() => {

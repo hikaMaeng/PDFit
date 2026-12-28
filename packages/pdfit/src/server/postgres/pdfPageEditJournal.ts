@@ -2,6 +2,7 @@ import { lstat, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import type { Pool, PoolClient } from 'pg';
 import type { PageEditJournal, PageEditJournalEntry } from '../pdf-page-edit/journal.js';
+import { remapLegacyChunks } from './pdfChunks.js';
 import { updatePdfPageEdit } from './pdfPageEdit.js';
 
 export const pdfPageEditSchema = `
@@ -51,6 +52,7 @@ export function createPdfPageEditJournal(db: Pool, bookmarkAssetRoot: string, tr
           WHERE (folder, filename) = ($1,$2) AND entry->>'staged' = $3 FOR UPDATE`, [...key, staged]);
         if (!pending.rowCount) return;
         await updatePdfPageEdit(client, { ...book, size: published.size, modified_at: published.modifiedAt }, previous, change, viewerHost);
+        await remapLegacyChunks(client, book, previous, published, change);
         await client.query(`INSERT INTO pdf_page_edit_versions(folder, filename, revision) VALUES ($1,$2,$3)
           ON CONFLICT (folder, filename) DO UPDATE SET revision = EXCLUDED.revision`, [...key, published.revision]);
         await client.query('DELETE FROM pdf_page_edit_pending WHERE (folder, filename) = ($1,$2)', key);

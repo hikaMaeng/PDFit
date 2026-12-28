@@ -93,7 +93,7 @@ export async function ensureBookRootLayout(
       }
       const db = accountPool(account.database_name);
       try {
-        for (const table of ['library_file_operations', 'pdf_page_edit_pending']) {
+        for (const table of ['library_file_operations', 'pdf_page_edit_pending', 'pdf_chunk_writeback']) {
           const { rows: [relation] } = await db.query<{ name: string | null }>('SELECT to_regclass($1)::text AS name', [table]);
           if (!relation.name) continue;
           const pending = await db.query('SELECT 1 FROM public.' + table + ' LIMIT 1');

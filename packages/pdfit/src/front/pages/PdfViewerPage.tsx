@@ -186,7 +186,10 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const initialViewerFitMode = fitRestoredTabletSpread ? 'height' : 'none';
   // A received same-window page command has the same precedence as `?page=`:
   // restoring the saved scroll position afterwards would move away from it.
-  const initialScrollTop = initialPage == null ? savedState?.scrollTop : undefined;
+  // Absolute offsets belong to a particular layout. Restoring a spread at
+  // another zoom can otherwise turn the saved 20/21 pair into 36/37.
+  const initialScrollTop = initialPage == null && savedState?.viewMode === 'scroll' &&
+    initialViewerScale != null ? savedState.scrollTop : undefined;
 
   const exportPanel = useMemo(() => new ViewerPanel(), [documentUrl]);
   const metadataPanel = useMemo(() => new ViewerPanel(), [documentUrl]);
@@ -563,7 +566,10 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const commentsLayer = useMemo(() => <ViewerPanelSlot panel={commentsPanel}>{open =>
     open && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />
   }</ViewerPanelSlot>, [commentsPanel, commentsPanelId, commentsBook, closeComments]);
-  const onPreviewConflict = useCallback(() => void pageEditor?.refresh(), [pageEditor]);
+  const onPreviewConflict = useCallback(async () => {
+    await pageEditor?.refresh();
+    return pageEditor?.getDocumentRevision();
+  }, [pageEditor]);
   const comicBook = useMemo(() => localOcr && studyComicEnabled
     ? { folder: folderName, filename: fileName, sourceRevision: revision ?? undefined }
     : undefined, [fileName, folderName, localOcr, revision, studyComicEnabled]);

@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { setImmediate, setTimeout as delay } from 'node:timers/promises';
+import { PDFDocument } from 'pdf-lib';
+import pg from 'pg';
+import { createPostgresMetadataStore } from '../dist/server/postgres/index.js';
+import { createChunkService } from '../dist/server/pdf-chunks/service.js';
+import { createPageEditCoordinator } from '../dist/server/pdf-page-edit/coordinator.js';
+import { localPdfRevision } from '../dist/server/pdf-page-edit/localFile.js';
+import { createFilesystemService } from '../dist/server/services/filesystem.js';
+import { TaskScheduler } from '../dist/server/tasks/taskScheduler.js';
+
+const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
+test('chunk editing moves the PG map before publication and preserves the reader revision after write-back',
+  { skip: !connectionString, timeout: 60_000 }, async t => {
+    const before = process.env.PDFIT_BACKGROUND_TASKS;
+    process.env.PDFIT_BACKGROUND_TASKS = 'on';
+    const schema = 'lifecycle_' + randomUUID().replaceAll('-', '');
+    const admin = new pg.Pool({ connectionString });
+    await admin.query('CREATE SCHEMA ' + schema);
+    const pool = new pg.Pool({ connectionString, options: '-c search_path=' + schema });
+    const root = await mkdtemp(path.join(tmpdir(), 'pdfit-lifecycle-'));
+    const scheduler = new TaskScheduler({ intervalMs: 90_000, periodic: false, concurrency: 2 });
+    let release;
+    let chunks;
+    t.after(async () => {
+      release?.();
+      chunks?.close();
+      await scheduler.stop();
+      await pool.end();
+      await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
+      await admin.end();
+      await rm(root, { recursive: true, force: true });
+      if (before === undefined) delete process.env.PDFIT_BACKGROUND_TASKS;
+      else process.env.PDFIT_BACKGROUND_TASKS = before;
+    });
+    const store = await createPostgresMetadataStore(pool, path.join(root, 'assets'));
+    const catalog = store.readerCatalog;
+    const book = { folder: 'Library', filename: 'lifecycle.pdf' };
+    const filesystem = createFilesystemService(root, book.folder, undefined, true);
+    const source = path.join(root, book.filename);
+    const doc = await PDFDocument.create();
+    for (let i = 1; i <= 41; i++) doc.addPage([100 + i, 300]);
+    await writeFile(source, await doc.save());
+    const initial = await stat(source);
+    await store.syncBooks([{ ...book, size: initial.size, modified_at: initial.mtime.toISOString() }]);
+    chunks = createChunkService({ catalog, filesystem, scheduler, cacheRoot: path.join(root, '__chunk') });
+    const events = [];
+    const coordinator = createPageEditCoordinator(filesystem, store.pageEditJournal, () => undefined,
+      event => events.push(event), undefined, catalog);
+    // Hold only the publication guard. The real workers and scheduler still execute.
+    let publication;
+    coordinator.bindWriteback(scheduler, async (_, action) => { await publication; return action(); });
+    const save = (revision, operation, page) => coordinator.saveChunk(chunks, book, revision, { page, operation });
+    const failures = () => scheduler.status().types.flatMap(type => type.recentFailures);
+    const start = (await catalog.book(book)).revision;
+    await assert.rejects(save(start, 'insert-before', 20), { code: 'chunk-pending' });
+    assert.deepEqual(events, []);
+    for (let i = 0; i < 500 && !scheduler.status().types[0].completedTotal; i++) await delay(10);
+    await scheduler.whenIdle();
+    assert.deepEqual(failures(), []);
+    const first = await chunks.open(book, start, 20);
+    assert.equal(first.pageCount, 41);
+    await pool.query(`INSERT INTO book_page_ocr_search(folder,filename,page_index,source_size,source_modified_at,body)
+      SELECT folder,filename,3,size,modified_at,'stay searchable' FROM books WHERE folder=$1 AND filename=$2`,
+      [book.folder, book.filename]);
+    const complete = catalog.finishWriteback.bind(catalog);
+    const duringRename = [];
+    catalog.finishWriteback = async (job, physical) => {
+      // The file now has a new inode but the transaction still points at the old base.
+      const snapshot = await chunks.open(book, job.revision, 1);
+      const live = await chunks.chunk(book, job.revision, snapshot.generation, 1);
+      await live.handle.close();
+      duringRename.push(snapshot.pageCount);
+      return complete(job, physical);
+    };
+    const secondFile = (await chunks.editTarget(book, start, 21)).path;
+    const baseline = await stat(secondFile, { bigint: true });
+    const ranges = manifest => manifest.chunks.map(({ start, end }) => [start, end]);
+
+    async function edit(previous, operation, page, expected) {
+      publication = new Promise(resolve => { release = resolve; });
+      const oldBytes = await readFile(source);
+      const revision = await save(previous, operation, page);
+      const count = expected.at(-1)[1];
+      try {
+        await setImmediate();
+        const current = await catalog.book(book);
+        assert.equal(current.revision, revision);
+        assert.equal(current.physicalRevision, localPdfRevision(await stat(source, { bigint: true })));
+        assert.equal(await catalog.pageCount({ ...book, stamp: current.stamp }), count);
+        assert.equal(await catalog.hasWriteback(book), true);
+        const live = await chunks.open(book, revision, Math.min(page, count));
+        assert.deepEqual(ranges(live), expected);
+        assert.equal(live.pages.length, count);
+        assert.deepEqual(await readFile(source), oldBytes);
+        await assert.rejects(coordinator.originalReady(book), { code: 'busy' });
+      } finally { release(); }
+      await scheduler.whenIdle();
+      assert.deepEqual(failures(), []);
+      assert.equal(await catalog.hasWriteback(book), false);
+      const published = await catalog.book(book);
+      assert.equal(published.alias, revision);
+      assert.equal(published.revision, localPdfRevision(await stat(source, { bigint: true })));
+      assert.equal(await catalog.pageCount({ ...book, stamp: published.stamp }), count);
+      const alias = await chunks.open(book, revision, 1);
+      const fresh = await chunks.open(book, published.revision, 1);
+      assert.equal(alias.generation, fresh.generation);
+      assert.deepEqual(ranges(alias), expected);
+      const pdf = await PDFDocument.load(await readFile(source));
+      assert.equal(pdf.getPageCount(), count);
+      const second = await chunks.chunk(book, revision, alias.generation, 2);
+      const bytes = await second.handle.readFile().finally(() => second.handle.close());
+      const chunk = await PDFDocument.load(bytes);
+      const dimensions = page => [page.getWidth(), page.getHeight(), page.getRotation().angle];
+      assert.deepEqual(chunk.getPages().map(dimensions), pdf.getPages().slice(expected[1][0] - 1, expected[1][1]).map(dimensions));
+      return { revision, pdf };
+    }
+
+    const enlarged = [[1, 21], [22, 41], [42, 42]];
+    const inserted = await edit(start, 'insert-before', 20, enlarged);
+    assert.equal(inserted.pdf.getPage(19).getWidth(), 120);
+    assert.equal(inserted.pdf.getPage(20).getWidth(), 120);
+    assert.equal((await chunks.editTarget(book, inserted.revision, 22)).path, secondFile);
+    assert.equal((await stat(secondFile, { bigint: true })).mtimeNs, baseline.mtimeNs);
+    const rotated = await edit(inserted.revision, 'right', 22, enlarged);
+    assert.equal(rotated.pdf.getPage(21).getRotation().angle, 90);
+    const last = await edit(rotated.revision, 'delete', 42, [[1, 21], [22, 41]]);
+    assert.equal(last.pdf.getPage(40).getWidth(), 140);
+    const shrunk = await edit(last.revision, 'delete', 20, [[1, 20], [21, 40]]);
+    assert.equal(shrunk.pdf.getPage(20).getRotation().angle, 90);
+    assert.deepEqual(events.map(event => event.change.pageCount), [42, 42, 41, 40]);
+    assert.deepEqual(duringRename, [42, 42, 41, 40]);
+    assert.equal((await pool.query(`SELECT body FROM book_page_ocr_search s JOIN books b USING(folder,filename)
+      WHERE s.page_index=3 AND s.source_size=b.size AND s.source_modified_at=b.modified_at`)).rows[0]?.body, 'stay searchable');
+
+    // New edits accepted while a write-back is already running must be replayed
+    // together. The first output cannot overwrite the second edit.
+    publication = new Promise(resolve => { release = resolve; });
+    const queued = await save(shrunk.revision, 'insert-after', 2);
+    await setImmediate();
+    const latest = await save(queued, 'right', 3);
+    assert.equal((await catalog.queuedEdit(book)).operations.length, 2);
+    release();
+    for (let i = 0; i < 500 && await catalog.hasWriteback(book); i++) await delay(10);
+    await scheduler.whenIdle();
+    assert.equal(await catalog.hasWriteback(book), false);
+    const replayed = await PDFDocument.load(await readFile(source));
+    assert.equal(replayed.getPageCount(), 41);
+    assert.equal(replayed.getPage(2).getRotation().angle, 90);
+    assert.equal((await chunks.open(book, latest, 3)).pageCount, 41);
+
+    // Hold the publisher and substitute an unrelated external file.
+    // The edited chunks must remain available, the replacement must survive.
+    publication = new Promise(resolve => { release = resolve; });
+    const held = await save(latest, 'right', 6);
+    const replacement = await PDFDocument.create();
+    replacement.addPage([300, 300]);
+    const other = Buffer.from(await replacement.save());
+    await writeFile(source, other);
+    release();
+    await setImmediate();
+    await scheduler.whenIdle();
+    assert.deepEqual(await readFile(source), other);
+    assert.equal((await chunks.open(book, held, 6)).pageCount, 41);
+    assert.equal((await catalog.queuedEdit(book)).revision, held);
+    await assert.rejects(save(held, 'delete', 7), {code: 'conflict'});
+  });

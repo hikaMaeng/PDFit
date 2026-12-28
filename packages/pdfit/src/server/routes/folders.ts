@@ -24,6 +24,8 @@ import { catalogCover } from '../covers/coverOverrideStore.js';
 import { matchesReadTag, serveCachedPdf } from './cachedPdf.js';
 import type { PdfPreviewRenderer } from '../pdf-preview/service.js';
 import { parsePdfitByteRange } from './byteRange.js';
+import { mountChunkRoutes } from '../pdf-chunks/router.js';
+import type { ChunkService } from '../pdf-chunks/service.js';
 
 type ReqWithParams = { params: Record<string, string> };
 
@@ -109,6 +111,7 @@ export function createFoldersRouter(
   handleUpload?: HandleLibraryUpload,
   validators?: ThumbnailValidators,
   catalog?: import('../postgres/readerCatalog.js').ReaderCatalog,
+  chunks?: ChunkService,
 ): Router {
   const router = Router();
   // A cold UNC open can spend over 11 s waiting for the disk and the OnOpen scan.
@@ -118,6 +121,7 @@ export function createFoldersRouter(
     if (!isLibraryFolderPath(name)) { res.status(400).json({ error: 'Invalid folder path.' }); return; }
     next();
   });
+  if (chunks) mountChunkRoutes(router, chunks);
   const upload = createUpload(filesystem, (req) => req.params.name, maxUploadBytes);
   const mutateFiles = metadataMutation?.mutateFiles ?? (<T>(operation: () => Promise<T>) => operation());
   const withPaths = fileOperations?.withPaths ?? (<T>(_refs: Array<{ folder: string; filename?: string }>, operation: () => Promise<T>) => operation());
@@ -175,8 +179,8 @@ export function createFoldersRouter(
   };
 
   const relocateBook = (folder: string, filename: string, destination: string, newName: string) => mutateFiles(async () => {
-    await pageEdits?.ready({ folder, filename });
-    if (folder !== destination || filename !== newName) await pageEdits?.ready({ folder: destination, filename: newName });
+    await pageEdits?.originalReady({ folder, filename });
+    if (folder !== destination || filename !== newName) await pageEdits?.originalReady({ folder: destination, filename: newName });
     const file = await filesystem.relocateFile(folder, filename, destination, newName);
     if (folder === destination && filename === newName) return file;
     let saved = file;
@@ -203,7 +207,7 @@ export function createFoldersRouter(
     if (!fileOperations && !metadataMutation?.relocateBook) { res.status(501).end(); return; }
     try {
       const saved = fileOperations
-        ? await fileOperations.enqueue({ folder: input.folder, filename: input.filename }, { folder: input.folder, filename: input.newName }, pageEdits?.ready)
+        ? await fileOperations.enqueue({ folder: input.folder, filename: input.filename }, { folder: input.folder, filename: input.newName }, pageEdits?.originalReady)
         : await relocateBook(input.folder, input.filename, input.folder, input.newName);
       notifyChange?.('folders-changed');
       notifyChange?.('tags-changed');
@@ -421,7 +425,7 @@ export function createFoldersRouter(
         const books = new Map<string, BookRecord>();
         for (const file of files) {
           const filename = uploadedFilename(file);
-          await pageEdits?.ready({ folder, filename });
+          await pageEdits?.originalReady({ folder, filename });
           const destination = filesystem.getFilePath(folder, filename);
           const stat = await filesystem.volume.run(async () => {
             await filesystem.checkLocalPath?.(file.path);
@@ -450,6 +454,7 @@ export function createFoldersRouter(
           await refresh?.();
           notifyChange?.('folders-changed');
         }
+        for (const book of books) chunks?.enqueue(book);
         res.json(books.map((book) => ({ name: book.filename, size: book.size, modifiedAt: book.modified_at })));
       } catch (error) {
         fail(res, error, 500);
@@ -571,7 +576,10 @@ export function createFoldersRouter(
     const { volume } = filesystem;
     return {
       version: () => pageEdits.describe({ folder, filename }),
-      save: (revision, input, progress) => editPdfPage(
+      save: (revision, input, progress) => chunks
+        ? withPaths([{ folder, filename }], () => mutateFiles(() =>
+          pageEdits.saveChunk(chunks, { folder, filename }, revision, input, req.get('host'), progress)))
+        : editPdfPage(
         () => readLocalPdf(volume, source, revision, filesystem.checkLocalPath), input,
         (bytes, change) => withPaths([{ folder, filename }],
           () => mutateFiles(() => pageEdits.save({ folder, filename }, revision, bytes, change, req.get('host'), progress))),
@@ -596,7 +604,7 @@ export function createFoldersRouter(
     const read = pdfCache?.trackRead(key);
     try {
       const image = await preview(async () => {
-        await pageEdits.ready({ folder, filename });
+        await pageEdits.originalReady({ folder, filename });
         const source = await fileOperations?.readablePath({ folder, filename }, uncOpenMs) ?? key;
         const { handle, stat } = await openLocalPdfVersion(filesystem.volume, source, revision, filesystem.checkLocalPath, uncOpenMs);
         return { handle, size: Number(stat.size), page };
@@ -638,7 +646,7 @@ export function createFoldersRouter(
       res.status(404).json({ error: 'File not found.' });
       return;
     }
-    try { await pageEdits?.ready({ folder, filename }); }
+    try { await pageEdits?.originalReady({ folder, filename }); }
     catch (error) { fail(res, error, 503); return; }
     const requestedPath = path.resolve(filesystem.getFolderPath(folder), filename);
     if (pdfCache && /\.pdf$/i.test(filename)) {
@@ -647,7 +655,7 @@ export function createFoldersRouter(
       try {
         const current = await catalog?.book({ folder, filename });
         if (catalog && !current) throw new PdfPageEditError('missing');
-        if (current && revision !== undefined && current.revision !== revision) throw new PdfPageEditError('conflict');
+        if (current && revision !== undefined && current.revision !== revision && current.alias !== revision) throw new PdfPageEditError('conflict');
         const prepare = req.method === 'HEAD' && req.get('X-Pdfit-Open') === '1' && !!uncOpenMs;
         const timeoutMs = prepare || revision !== undefined ? uncOpenMs : undefined;
         const tag = current ? 'W/"' + createHash('sha256').update(current.tag).digest('base64url') + '"' : undefined;
@@ -762,10 +770,10 @@ export function createFoldersRouter(
     try {
       const folder = req.params.name;
       const filename = sanitizeName(decodeRouteParam(req.params.filename));
-      if (fileOperations) await fileOperations.enqueue({ folder, filename }, null, pageEdits?.ready);
+      if (fileOperations) await fileOperations.enqueue({ folder, filename }, null, pageEdits?.originalReady);
       else {
         await mutateFiles(async () => {
-          await pageEdits?.ready({ folder, filename });
+          await pageEdits?.originalReady({ folder, filename });
           await filesystem.deleteFile(folder, filename);
           await pdfCache?.invalidate(filesystem.getFilePath(folder, filename));
           await metadataMutation?.purgeFile(folder, filename);
@@ -796,7 +804,7 @@ export function createFoldersRouter(
     try {
       const name = sanitizeName(filename);
       if (fileOperations) {
-        await fileOperations.enqueue({ folder: fromFolder, filename: name }, { folder: toFolder, filename: name }, pageEdits?.ready);
+        await fileOperations.enqueue({ folder: fromFolder, filename: name }, { folder: toFolder, filename: name }, pageEdits?.originalReady);
       } else if (metadataMutation?.relocateBook) {
         await relocateBook(fromFolder, name, toFolder, name);
       } else {

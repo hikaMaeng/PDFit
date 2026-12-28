@@ -26,10 +26,12 @@ export class ViewerOpeningModel {
   private version = 0;
   private request?: AbortController;
   private nextPage = 1;
+  private painted?: readonly number[];
+  private originalOnly = false;
   private companion?: number;
   private readonly images = new Map<number, OpeningPageImage>();
   private neighborsStarted = false;
-  private onConflict?: () => void;
+  private onConflict?: (code?: string) => void;
   readonly prefetchedPages: number[] = [];
   image?: OpeningPageImage;
   shownPage?: number;
@@ -38,6 +40,32 @@ export class ViewerOpeningModel {
   constructor(readonly url: string, readonly revision: string) {}
 
   get page() { return this.nextPage; }
+  get useOriginal() { return this.originalOnly; }
+  get paintedPages() { return this.painted; }
+  isPainted(index: number) { return this.painted?.includes(index) ?? true; }
+
+  // A manifest exposes the entire layout before the first texture arrives.
+  showChunks() {
+    this.painted = [];
+    this.complete();
+  }
+
+  presented(indices: readonly number[]) {
+    const previous = this.painted;
+    if (!previous || this.locked || (previous.length === indices.length &&
+      indices.every((index, i) => index === previous[i]))) return;
+    this.painted = indices;
+    this.emit();
+  }
+
+  // A missing chunk can switch this revision back to the original exactly once.
+  fallback(page: number) {
+    if (this.originalOnly) return;
+    this.originalOnly = true;
+    this.nextPage = page;
+    this.status = 'opening';
+    this.emit();
+  }
   get locked() { return this.status !== 'ready'; }
   getImage(page: number) { return this.images.get(page); }
   prioritizeCompanion(page?: number) { this.companion = page; }
@@ -61,8 +89,9 @@ export class ViewerOpeningModel {
     this.emit();
   }
 
-  start(page: number, onConflict: () => void): Promise<void> {
+  start(page: number, onConflict: (code?: string) => void): Promise<void> {
     this.cancel();
+    this.painted = undefined;
     const request = new AbortController();
     this.request = request;
     this.status = 'opening';
@@ -102,10 +131,12 @@ export class ViewerOpeningModel {
         body: JSON.stringify({ page, revision: this.revision }),
       });
       if (response.status === 409 && !signal.aborted) {
+        const reason = await response.json().catch(() => undefined);
+        if (signal.aborted) return;
         this.cancel();
         this.status = 'opening';
         this.emit();
-        this.onConflict?.();
+        this.onConflict?.(reason?.code ?? reason?.error);
         return;
       }
       const retryAfter = response.headers.get('Retry-After');

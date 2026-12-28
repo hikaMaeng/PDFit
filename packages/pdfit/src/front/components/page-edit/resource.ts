@@ -30,6 +30,7 @@ export enum RSC {
   VIEWER_PAGE_EDIT_LIMIT_ALERT = 'viewer.page.edit.limit.alert',
   VIEWER_PAGE_EDIT_UNSUPPORTED_ALERT = 'viewer.page.edit.unsupported.alert',
   VIEWER_PAGE_EDIT_BUSY_ALERT = 'viewer.page.edit.busy.alert',
+  VIEWER_PAGE_EDIT_CHUNK_PENDING_ALERT = 'viewer.page.edit.chunkPending.alert',
   VIEWER_PAGE_EDIT_CLIPBOARD_ALERT = 'viewer.page.edit.clipboard.alert',
   VIEWER_PAGE_EDIT_LAST_ALERT = 'viewer.page.edit.last.alert',
   VIEWER_PAGE_EDIT_FAILED_ALERT = 'viewer.page.edit.failed.alert',

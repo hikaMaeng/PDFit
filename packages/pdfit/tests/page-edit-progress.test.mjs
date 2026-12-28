@@ -3,8 +3,15 @@ import test from 'node:test';
 import { PDFDocument } from 'pdf-lib';
 import { PDF_PAGE_EDIT_STAGES, PDF_PAGE_EDIT_STREAM } from '../dist/common/protocol/pdf-page-edit/index.js';
 import { PageEditModel } from '../dist/front/components/page-edit/model.js';
+import { ViewerOpeningModel } from '../dist/front/model/viewerOpening.js';
 import { editPdfPage, PdfPageEditError } from '../dist/server/pdf-page-edit/editPdfPage.js';
 import { mountPdfPageEdit } from '../dist/server/pdf-page-edit/router.js';
+
+test.beforeEach(t => {
+  if (typeof window !== 'undefined') return;
+  globalThis.window = new EventTarget();
+  t.after(() => { delete globalThis.window; });
+});
 
 function stream(...chunks) {
   return new Response(new ReadableStream({
@@ -65,6 +72,73 @@ test('a streamed error or truncated save clears progress and preserves the draft
     assert.equal(model.saved, false);
     assert.equal(model.getDocumentRevision(), 'A');
   }
+});
+
+test('chunk preparation blocks saving without losing the draft, then an edit opens the new revision', async t => {
+  const replies = [Response.json({ code: 'chunk-pending' }, { status: 423 }),
+    stream('{"code":"chunk-pending"}\n'), stream('{"revision":"B"}\n')];
+  const model = await editor(t, () => replies.shift());
+  const oldOpening = new ViewerOpeningModel('/book?pageEditRevision=A', model.getDocumentRevision());
+  oldOpening.fallback(2);
+  model.open(2, 3, 'insert-after');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await model.save(model.draft, assert.fail);
+    assert.equal(model.error, 'chunk-pending');
+    assert.equal(model.getDocumentRevision(), 'A');
+    assert.equal(model.draft.page, 2);
+  }
+  let saved;
+  await model.save(model.draft, (...args) => { saved = args; });
+  assert.deepEqual(saved, [3, 'B', { operation: 'insert-after', page: 2, pageCount: 4 }]);
+  assert.equal(model.getDocumentRevision(), 'B');
+  const newOpening = new ViewerOpeningModel('/book?pageEditRevision=B', model.getDocumentRevision());
+  assert.equal(model.error, null);
+  assert.equal(newOpening.useOriginal, false);
+  assert.equal(oldOpening.useOriginal, true);
+});
+
+test('publication during entry does not apply a delayed page edit twice or discard an equivalent draft', async t => {
+  const initial = Promise.withResolvers();
+  const replies = [initial.promise, Response.json({ revision: 'physical2', alias: 'logical2' })];
+  const fetch = t.mock.method(globalThis, 'fetch', () => Promise.resolve(replies.shift()));
+  const model = new PageEditModel('/book');
+  const load = model.load(new AbortController().signal);
+  model.accept('original', 'logical', assert.fail);
+  initial.resolve(Response.json({ revision: 'physical', alias: 'logical' }));
+  await load;
+  assert.equal(model.getDocumentRevision(), 'physical');
+  assert.equal(model.getDocumentAlias(), 'logical');
+  let changes = 0;
+  model.accept('logical', 'logical2', () => changes++);
+  model.accept('physical', 'logical2', () => changes++);
+  model.open(3, 5, 'delete');
+  await model.refresh();
+  model.accept('logical', 'logical2', () => changes++);
+  assert.equal(model.getDocumentRevision(), 'physical2');
+  assert.equal(model.draft.page, 3);
+  assert.equal(changes, 1);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('stale focus refresh and a queued live event cannot repeat a locally saved edit', async t => {
+  const pending = Promise.withResolvers();
+  const saving = Promise.withResolvers();
+  const replies = [Response.json({ revision: 'physical', alias: 'logical' }), pending.promise, saving.promise];
+  t.mock.method(globalThis, 'fetch', () => Promise.resolve(replies.shift()));
+  const model = new PageEditModel('/book');
+  await model.load(new AbortController().signal);
+  const refresh = model.refresh();
+  let changes = 0;
+  const save = model.save({ operation: 'delete', page: 2, pageCount: 4 }, () => changes++);
+  model.accept('logical', 'next', () => changes++);
+  saving.resolve(Response.json({ revision: 'next' }));
+  await save;
+  pending.resolve(Response.json({ revision: 'physical', alias: 'logical' }));
+  await refresh;
+  assert.equal(changes, 1);
+  assert.equal(model.getDocumentRevision(), 'next');
+  assert.equal(model.error, null);
+  assert.equal(model.getDocumentAlias(), undefined);
 });
 
 test('insert-after still handles a legacy JSON response', async t => {

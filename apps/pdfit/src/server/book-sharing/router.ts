@@ -59,6 +59,10 @@ export function createBookShareRouter(scope: AccountScope, fs: Filesystem, store
       // One SQL statement fixes the membership before any of the PDF reads begin.
       const rows = await selectShareBooks(pool, input);
       if (!rows.length) throw new BookSharingError(404, 'BOOK_UNAVAILABLE');
+      const queued = await pool.query(`SELECT FROM pdf_chunk_writeback w
+        JOIN jsonb_to_recordset($1::jsonb) AS selected(folder text, filename text) USING(folder, filename) LIMIT 1`,
+        [JSON.stringify(rows)]);
+      if (queued.rowCount) throw new BookSharingError(409, 'BOOK_UNAVAILABLE');
       const seen = new Set<string>();
       for (const { folder, filename } of rows) {
         const snapshot = await fingerprintPdf(fs, fs.getFilePath(folder, filename), abort.signal, root);

@@ -1,6 +1,5 @@
 // see docs/internals.md#reused-viewer-window-contract
 import { accountScopedName, accountScopedResourceUrl } from '../model/browserAccount.js';
-import { localPdfUrl } from './localPdfUrl.js';
 
 export const VIEWER_REOPENED = 'pdfit-viewer-reopened';
 
@@ -113,17 +112,8 @@ export function openViewer(request: OpenViewerRequest) {
   const url = viewerUrl(request);
   const record = readRegistry()[viewerDocumentKey(folder, filename, driveFileId, sample)];
 
-  // Let Windows start its network-file scan during viewer startup. No document
-  // bytes or revisions cross windows. A failed hint must never block navigation.
-  const prepare = () => {
-    if (driveFileId || sample || !/\.pdf$/i.test(filename)) return;
-    void fetch(accountScopedResourceUrl(localPdfUrl(folder, filename)), {
-      method: 'HEAD', cache: 'no-store', headers: { 'X-Pdfit-Open': '1' },
-    }).catch(() => undefined);
-  };
   const launch = () => {
     const opened = window.open(url, target);
-    if (opened) prepare();
     opened?.focus();
     return Boolean(opened);
   };
@@ -147,7 +137,6 @@ export function openViewer(request: OpenViewerRequest) {
     window.removeEventListener('message', acknowledge);
     if (!acknowledged && !existing.closed) {
       existing.location.replace(url);
-      prepare();
     }
   }, REUSE_ACK_TIMEOUT_MS);
 

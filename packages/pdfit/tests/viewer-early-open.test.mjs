@@ -4,7 +4,7 @@ import { configurePdfitBrowserAccount } from '../dist/front/model/browserAccount
 import { openViewer, registerViewerWindow } from '../dist/front/viewer/openViewer.js';
 import { DocumentLoadSource } from '../dist/front/viewer/documentLoadSource.js';
 
-test('only a newly launched local viewer prepares its scoped file', async t => {
+test('launch, reuse and stale-window recovery leave document requests to the viewer', async t => {
   const saved = new Map();
   let ack, timeout, blocked = false, navigated = false;
   const popup = {
@@ -22,10 +22,7 @@ test('only a newly launched local viewer prepares its scoped file', async t => {
   configurePdfitBrowserAccount('test/account');
   const book = { folder: 'A/B', filename: 'one #1.pdf' };
   assert.equal(openViewer(book), true);
-  assert.deepEqual(sends.mock.calls[0].arguments, [
-    '/api/folders/A%2FB/files/one%20%231.pdf?pdfitAccount=test%2Faccount',
-    { method: 'HEAD', cache: 'no-store', headers: { 'X-Pdfit-Open': '1' } },
-  ]);
+  assert.equal(sends.mock.callCount(), 0);
   openViewer({ ...book, driveFileId: 'remote' });
   openViewer({ ...book, sample: true });
   blocked = true;
@@ -38,11 +35,11 @@ test('only a newly launched local viewer prepares its scoped file', async t => {
   ack({ origin: window.location.origin, data: { type: 'pdfit-viewer-command-ack', requestId: command.requestId } });
   timeout();
   assert.equal(navigated, false);
-  assert.equal(sends.mock.callCount(), 1);
+  assert.equal(sends.mock.callCount(), 0);
   openViewer(book);
   timeout();
   assert.equal(navigated, true);
-  assert.equal(sends.mock.callCount(), 2);
+  assert.equal(sends.mock.callCount(), 0);
 });
 
 test('the request starts before GPU initialization and is consumed once with progress', async t => {
