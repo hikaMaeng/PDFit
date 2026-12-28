@@ -3,6 +3,7 @@ import workerPath from 'tesseract.js/dist/worker.min.js?url&no-inline';
 import corePath from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url&no-inline';
 import { VIEWER_OCR_MODELS_PATH } from '../../../common/ocr/modelAssets.js';
 import { buildOcrRuns } from './ocrLayout.js';
+import { ocrImage } from './ocrImage.js';
 
 /** Reuse the loaded worker across pages of this document. */
 export class SelectionOcr {
@@ -17,12 +18,13 @@ export class SelectionOcr {
       throw error;
     });
     // Startup may be shared with the next page. Only terminate an executing recognition job.
-    const worker = await this.untilAborted(generation, taskSignal);
+    const [worker, image] = await this.untilAborted(Promise.all([generation, ocrImage(canvas, taskSignal)]), taskSignal);
     taskSignal.throwIfAborted();
     const cancel = () => this.release(generation);
     taskSignal.addEventListener('abort', cancel, { once: true });
     try {
-      const { data } = await this.untilAborted(worker.recognize(canvas, {}, { blocks: true }), taskSignal);
+      // The browser loader accepts byte arrays, but ImageLike only declares Node's Buffer.
+      const { data } = await this.untilAborted(worker.recognize(image as Buffer, {}, { blocks: true }), taskSignal);
       taskSignal.throwIfAborted();
       return buildOcrRuns(data.blocks ?? [], pageWidth / canvas.width, pageHeight / canvas.height);
     } finally {

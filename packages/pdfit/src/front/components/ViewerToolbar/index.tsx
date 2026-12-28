@@ -375,11 +375,11 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
   return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, flexBasis: '100%', minWidth: 0, height: 24 }}>
     <PageSlider currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
       disabled={props.pageInputDisabled} navigate={props.onNavigateToPage} />
-    <PageStepButton direction="previous" onClick={props.onPrevious} disabled={props.previousDisabled} />
+    <PageStepButton direction="previous" onClick={props.onPrevious} disabled={!props.pageCount || props.previousDisabled} />
     <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>
       <PageField pageInput={props.pageInput ?? String(props.currentPage)} pageInputDisabled={props.pageInputDisabled}
         onPageInputChange={props.onPageInputChange} onSubmitPage={props.onSubmitPage} />
-      <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>/ {props.pageCount}</Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>/ {props.pageCount || '–'}</Typography>
     </Box>
     <PageStepButton direction="next" onClick={props.onNext} disabled={props.nextDisabled} />
   </Box>;

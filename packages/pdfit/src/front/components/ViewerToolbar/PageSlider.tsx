@@ -16,7 +16,8 @@ export const PageSlider = memo(function PageSlider({ currentPage, pageCount, cov
   const last = scale.position(pageCount);
   return <Slider data-testid="viewer-page-slider" aria-label={t('pageNumber')}
     min={1} max={Math.max(2, last)} disabled={disabled || last < 2}
-    value={preview ?? scale.position(currentPage)} scale={last < 2 ? () => 1 : scale.page} valueLabelDisplay="auto"
+    value={last < 2 ? 1 : preview ?? scale.position(currentPage)}
+    scale={last < 2 ? () => 1 : scale.page} valueLabelDisplay="auto"
     onChange={(_, position) => { if (typeof position === 'number') setPreview(position); }}
     onTouchCancel={() => setPreview(null)}
     onChangeCommitted={(_, position) => {
