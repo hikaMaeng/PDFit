@@ -76,6 +76,17 @@ npx pdfit --help
 
 To use a different release, replace `v0.7.0` in the install command with the desired Git tag.
 
+On Apple Silicon and ARM64 Linux, use a revision that includes [#28](https://github.com/hikaMaeng/PDFit/pull/28).
+The `v0.7.0` image build fails when MeCab tries to identify `aarch64`. To install the fixed
+revision, run `npm install https://github.com/hikaMaeng/PDFit.git#8f566a5d55ca2aa9ece70961c7654072b06b619a`.
+The Docker build uses Debian's `config.guess` and `config.sub` for both ARM64 and AMD64.
+
+If a native server on the same machine already uses port 15203, set
+`PDFIT_STANDALONE_PORT` to a free port before running `npx pdfit`.
+Use separate browser profiles or hostnames for the two servers because cookies
+on the same host span ports. Give each server its own data directory and bookmarks. Use a separate library
+for testing so the two servers cannot edit the same PDFs.
+
 ### Install from a source checkout
 
 For development or local source changes, clone the repository and install its npm workspace dependencies:
