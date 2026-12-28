@@ -7,8 +7,12 @@ interface Slot {
   opened?: number;
   assigned?: number;
   pending: number;
+  renders: number;
   tail: Promise<void>;
 }
+
+const MAX_DUPLICATE_BYTES = 16 * 1024 * 1024;
+export const chunkWorkerLimit = () => Math.max(1, Math.min(4, (globalThis.navigator?.hardwareConcurrency || 4) - 1));
 
 const closed = () => new DOMException('Document closed', 'AbortError');
 
@@ -23,22 +27,34 @@ export class ChunkWorkers {
   constructor(private readonly manifest: PdfChunkManifest,
     private readonly center: () => number, private readonly visible: (id: number) => boolean,
     private readonly create = () => createPdfDocumentEngine({ poolSize: 1 }),
-    private readonly limit = Math.max(1, Math.min(4, (globalThis.navigator?.hardwareConcurrency || 4) - 1))) {}
+    private readonly limit = chunkWorkerLimit()) {}
 
-  private slot(id: number) {
-    const match = this.slots.find(slot => slot.assigned === id);
-    if (match) return match;
-    // On low-core devices allow one extra slot when every worker is displaying
-    // a visible chunk. A speculative parse must never churn the current spread.
-    if (this.slots.length < this.limit ||
-        (this.slots.length < 4 && this.slots.every(s => this.visible(s.assigned!)))) {
-      const slot: Slot = { pending: 0, tail: Promise.resolve() };
-      this.slots.push(slot);
-      return slot;
+  private allocate() {
+    const slot: Slot = { pending: 0, renders: 0, tail: Promise.resolve() };
+    this.slots.push(slot);
+    return slot;
+  }
+
+  private slot(id: number, data: Blob, speculative: boolean) {
+    const matches = this.slots.filter(slot => slot.assigned === id).sort((a, b) => a.pending - b.pending);
+    const match = matches[0];
+    if (match) {
+      // A second PDFium instance costs another copy of the source bytes.
+      // Never evict an active spread, or grow the pool just for speculation.
+      if (speculative || !match.renders || matches.length >= 2 || data.size > MAX_DUPLICATE_BYTES ||
+          this.limit < 2 || !this.visible(id)) return match;
+      if (this.slots.length < this.limit) return this.allocate();
+      const spare = this.slots.find(s => !s.pending && !this.visible(s.assigned!));
+      return spare ?? match;
     }
+    // A low-core device can still display a spread across two chunks.
+    if (this.slots.length < this.limit || (!speculative && this.visible(id) &&
+        this.slots.length < 4 && this.slots.every(s => this.visible(s.assigned!)))) return this.allocate();
     // Prefer an idle, distant document. Keep both sides of a spread open.
     const rank = (slot: Slot) => [
-      slot.assigned === this.center() ? 2 : this.visible(slot.assigned!) ? 1 : 0,
+      speculative && (slot.pending || this.visible(slot.assigned!)) ? 1 : 0,
+      this.slots.some(other => other !== slot && other.assigned === slot.assigned) ? 0 :
+        slot.assigned === this.center() ? 2 : this.visible(slot.assigned!) ? 1 : 0,
       slot.pending,
       -Math.abs(this.center() - slot.assigned!),
     ];
@@ -50,10 +66,13 @@ export class ChunkWorkers {
   }
 
   private run<T>(id: number, data: Blob, signal: AbortSignal | undefined,
-    use: (engine: PdfDocumentEngine) => Promise<T>): Promise<T> {
-    const slot = this.slot(id);
+    use: (engine: PdfDocumentEngine) => Promise<T>, speculative = false): Promise<T> {
+    if (this.disposed) return Promise.reject(closed());
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const slot = this.slot(id, data, speculative);
     slot.assigned = id;
     slot.pending++;
+    if (!speculative) slot.renders++;
     const work = slot.tail.then(async () => {
       if (this.disposed) throw closed();
       signal?.throwIfAborted();
@@ -82,28 +101,49 @@ export class ChunkWorkers {
       throw error;
     });
     // A cancelled render must not poison the next request on this slot.
-    const finish = () => { slot.pending--; };
+    const finish = () => {
+      slot.pending--;
+      if (!speculative) slot.renders--;
+    };
     slot.tail = work.then(finish, finish);
     return work;
   }
 
+  canPrefetch(id: number) {
+    return this.slots.length < this.limit || this.slots.some(slot =>
+      slot.assigned === id || (!slot.pending && !this.visible(slot.assigned!)));
+  }
+
   prepare(id: number, blob: Blob) {
-    if (this.disposed) return;
+    if (this.disposed || !this.near(id) || this.slots.some(slot => slot.assigned === id)) return;
     this.warm.set(id, blob);
     this.prepareNext();
   }
 
+  private near(id: number) {
+    return this.visible(id) || Math.abs(id - this.center()) <= 1;
+  }
+
   private prepareNext() {
     if (this.disposed || this.preparing || !this.warm.size) return;
+    for (const id of this.warm.keys()) {
+      if (!this.near(id) || this.slots.some(slot => slot.assigned === id)) this.warm.delete(id);
+    }
+    if (!this.warm.size) return;
     let nearest = this.warm.keys().next().value!;
     for (const id of this.warm.keys()) {
       if (Math.abs(id - this.center()) < Math.abs(nearest - this.center())) nearest = id;
     }
     const blob = this.warm.get(nearest)!;
     this.warm.delete(nearest);
+    // Warm-up must not occupy a busy or visible slot. A later draw can always open the Blob.
+    if (!this.canPrefetch(nearest)) {
+      this.warm.clear();
+      return;
+    }
     this.preparing = true;
     // Only one speculative parse at a time. A failed warm-up is retried on demand.
-    void this.run(nearest, blob, undefined, async () => {}).catch(() => {}).finally(() => {
+    void this.run(nearest, blob, undefined, async () => {}, true).catch(() => {}).finally(() => {
       this.preparing = false;
       this.prepareNext();
     });

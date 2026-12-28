@@ -3,7 +3,7 @@ import { findPdfChunk, type PdfChunkManifest } from '../../../common/protocol/pd
 import { spreadRowPages } from '../spreadPairing.js';
 import { chunkError, fetchChunk, rippleLimit } from './http.js';
 import { RippleDownloads, type ChunkUpdate } from './ripple.js';
-import { ChunkWorkers } from './workers.js';
+import { ChunkWorkers, chunkWorkerLimit } from './workers.js';
 
 export { fetchChunkManifest } from './http.js';
 
@@ -23,7 +23,8 @@ interface Options {
  * raster requests cancellation signals when the viewport moves. */
 export class ChunkPdfProvider implements PdfRasterProvider {
   readonly kind = 'webapi';
-  readonly queueDepth = 3;
+  readonly queueDepth = Math.max(2, chunkWorkerLimit());
+  private readonly ready = new Set<() => void>();
   private readonly downloads: RippleDownloads;
   private readonly workers: ChunkWorkers;
   private readonly disconnect: (() => void)[] = [];
@@ -37,7 +38,16 @@ export class ChunkPdfProvider implements PdfRasterProvider {
       chunks: manifest.chunks,
       limit: rippleLimit(manifest),
       download: (id, signal, urgent) => fetchChunk(url, manifest, id, signal, urgent),
-      received: (id, blob) => this.workers.prepare(id, blob),
+      received: (id, blob) => {
+        this.workers.prepare(id, blob);
+        this.ready.forEach(listener => listener());
+      },
+      moved: center => {
+        for (const id of [center, center - 1, center + 1]) {
+          const blob = this.downloads.received(id);
+          if (blob) this.workers.prepare(id, blob);
+        }
+      },
       failed: error => this.fail(error),
       progress: options.onProgress,
     });
@@ -45,6 +55,16 @@ export class ChunkPdfProvider implements PdfRasterProvider {
     const initial = this.page(options.initialPage);
     this.visiblePages = [initial - 1];
     this.downloads.observe(initial, [], true);
+  }
+
+  canPrefetchPage(pageIndex: number) {
+    const { id } = findPdfChunk(this.options.manifest.chunks, pageIndex + 1);
+    return !!this.downloads.received(id) && this.workers.canPrefetch(id);
+  }
+
+  subscribePrefetchReady(listener: () => void) {
+    this.ready.add(listener);
+    return () => { this.ready.delete(listener); };
   }
 
   private page(value?: number | null) {
@@ -129,6 +149,7 @@ export class ChunkPdfProvider implements PdfRasterProvider {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.ready.clear();
     this.failedPreviews.clear();
     this.disconnect.splice(0).forEach(stop => stop());
     this.downloads.dispose();

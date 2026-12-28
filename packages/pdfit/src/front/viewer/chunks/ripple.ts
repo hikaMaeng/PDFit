@@ -16,6 +16,7 @@ interface Options {
   limit: number;
   download(id: number, signal: AbortSignal, urgent: boolean): Promise<Blob>;
   received(id: number, data: Blob): void;
+  moved?(center: number): void;
   failed(error: unknown): void;
   progress?: ChunkUpdate;
 }
@@ -42,6 +43,8 @@ export class RippleDownloads {
 
   constructor(private readonly options: Options) {}
 
+  received(id: number) { return this.blobs.get(id); }
+
   get center() { return this.visible[0]; }
   isVisible(id: number) { return this.visible.includes(id); }
 
@@ -54,10 +57,12 @@ export class RippleDownloads {
     this.observed = key;
     clearTimeout(this.timer);
     const confirm = () => {
-      if (ids[0] !== this.center) {
+      const changed = ids[0] !== this.center;
+      if (changed) {
         this.wave = { order: rippleOrder(ids[0], this.options.chunks.length), width: 2, pending: 0 };
       }
       this.visible = ids;
+      if (changed) this.options.moved?.(ids[0]);
       this.pump();
     };
     if (immediate) confirm();

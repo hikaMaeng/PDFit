@@ -1,10 +1,10 @@
 {
   "packageName": "@pdfgpu/core",
-  "packageVersion": "0.1.19",
+  "packageVersion": "0.1.20",
   "sourceRepo": "sibling:pdfgpu",
-  "sourceCommit": "bf85ef4940b82fbddfb8d57a1ef30196d13f0335",
+  "sourceCommit": "eaa510e3a8a2fb91ef9fa5c7ddb7648c6a26383d",
   "sourceDirty": false,
-  "sourceSpec": "file:vendor/pdfgpu-core-0.1.19.tgz",
-  "tarball": "pdfgpu-core-0.1.19.tgz",
-  "tarballSha256": "4a529d29095e539d83eb1327bace03758d888536227fe02119c5dbfa7826748c"
+  "sourceSpec": "file:vendor/pdfgpu-core-0.1.20.tgz",
+  "tarball": "pdfgpu-core-0.1.20.tgz",
+  "tarballSha256": "ea333213113ce9b6c7f063aab7b61442f20cae4cdd5e9e0015fb1b71197ed46e"
 }

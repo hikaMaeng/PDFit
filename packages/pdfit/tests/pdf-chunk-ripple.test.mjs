@@ -189,8 +189,8 @@ test('one or two core budgets retain the active spread during warm-up', async ()
     await tick();
     await draw(2);
     await draw(1);
-    assert.deepEqual(opened, [1,2,3,4,5,6,7,8,9,10]);
-    assert.equal(count, 3);
+    assert.deepEqual(opened, [1,2]);
+    assert.equal(count, 2);
     workers.dispose();
     await tick();
     assert.equal(new Set(closed).size, count);
@@ -304,7 +304,11 @@ test('provider maps edited chunk ranges to local coordinates while publishing th
   await tick();
   assert.deepEqual(requests, [[3,'high'],[1,'low'],[2,'low']]);
   assert.deepEqual(progress, [[0,3],[1,3],[2,3],[3,3]]);
-  assert.deepEqual(opened, [3,1,2]);
+  assert.deepEqual(opened, [3,2]);
+  assert.equal(provider.canPrefetchPage(0), true);
+  await provider.renderPreview({pageIndex: 0});
+  assert.deepEqual(opened, [3,2,1]);
+  assert.equal(requests.length, 3);
   assert.equal((await provider.textPage(16)).pageIndex, 0);
   assert.equal((await provider.textPage(38)).pageIndex, 22);
   assert.equal((await provider.textPage(39)).pageIndex, 0);
@@ -333,4 +337,94 @@ test('failed speculative previews trigger fallback only when entering the failed
   view({pageCount:20, activePage:4, visiblePages:[3]});
   assert.equal(errors[0].status, 422);
   await assert.rejects(provider.open(), {name:'AbortError'});
+});
+
+test('same-chunk draws overlap in two workers and serialize for large sources or a single core', async () => {
+  for (const [limit, size, parallel] of [[4, 100, 2], [4, 16*1024**2+1, 1], [1, 100, 1]]) {
+    let instances = 0;
+    const create = async () => ({
+      id: ++instances,
+      async open() { return {pageCount:20, pages:pages(20)}; },
+      dispose() {},
+    });
+    const workers = new ChunkWorkers(book(40), () => 1, id => id === 1, create, limit);
+    const gate = Promise.withResolvers();
+    const started = [];
+    const draws = Array.from({length:3}, () => workers.draw(1, {size}, undefined, async engine => {
+      started.push(engine.id);
+      await gate.promise;
+      return {source:{}};
+    }));
+    await tick();
+    assert.equal(new Set(started).size, parallel);
+    assert.equal(started.length, parallel);
+    assert.equal(instances, parallel);
+    gate.resolve();
+    await Promise.all(draws);
+    assert.equal(started.length,3);
+    assert.equal(workers.canPrefetch(2),limit > 1);
+    workers.dispose();
+  }
+});
+
+test('only prepares nearby chunks and reuses the same bytes when the destination changes', async () => {
+  let center = 5;
+  const opened = [];
+  const create = async () => ({
+    async open(blob) {
+      opened.push(Number((await blob.text()).slice(5)));
+      return {pageCount:20, pages:pages(20)};
+    },
+    dispose() {},
+  });
+  const workers = new ChunkWorkers(book(200), () => center, id => id === center, create, 4);
+  for (const id of [5,4,6,3,7,2,8,1,9,10]) workers.prepare(id, data(id));
+  await tick();
+  assert.deepEqual(opened,[5,4,6]);
+  center = 9;
+  for (const id of [9,8,10]) workers.prepare(id,data(id));
+  await tick();
+  assert.deepEqual(opened,[5,4,6,9,8,10]);
+  workers.dispose();
+});
+
+test('notifies the scheduler about received chunks without speculative network requests', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async target => {
+    calls.push(target);
+    return response(1);
+  });
+  const provider = new ChunkPdfProvider({url,manifest:book(60),onError:assert.fail,onConflict:assert.fail},
+    async () => ({async open(){return {pageCount:20,pages:pages(20)};},dispose(){}}));
+  t.after(() => provider.dispose());
+  const readiness = [];
+  const stop = provider.subscribePrefetchReady(() => readiness.push(provider.canPrefetchPage(0)));
+  assert.equal(provider.canPrefetchPage(20),false);
+  await provider.textPage(0);
+  assert.deepEqual(readiness,[true]);
+  assert.equal(provider.canPrefetchPage(20),false);
+  assert.equal(calls.length,1);
+  stop();
+});
+
+test('an aborted queued request never opens a document or poisons the next draw', async () => {
+  const started = [];
+  const gate = Promise.withResolvers();
+  const workers = new ChunkWorkers(book(40), () => 1, id => id === 1, async () => ({
+    async open() {return {pageCount:20,pages:pages(20)};}, dispose() {},
+  }),1);
+  const draw = (id, signal) => workers.draw(1,data(1),signal,async () => {
+    started.push(id);
+    await gate.promise;
+    return {source:{}};
+  });
+  const first = draw(1);
+  const controller = new AbortController();
+  const cancelled = assert.rejects(draw(2,controller.signal),{name:'AbortError'});
+  controller.abort();
+  const last = draw(3);
+  gate.resolve();
+  await Promise.all([first,cancelled,last]);
+  assert.deepEqual(started,[1,3]);
+  workers.dispose();
 });
