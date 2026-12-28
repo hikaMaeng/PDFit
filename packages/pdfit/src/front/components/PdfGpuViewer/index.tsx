@@ -1114,7 +1114,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative', visibility: gpuUnavailable && !openingImage ? 'hidden' : 'visible' }}>
         {uiHidden && <HandGestureButton session={gestureSession} runCommand={runGestureCommand} floating />}
         <ViewerBackground>
-          <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" {...canvasDragHandlers(canvasMove.model, canvasDisabled)}
+          <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" {...canvasDragHandlers(canvasMove.model, canvasDisabled, canvasMove.beginPan)}
             sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip',
               '&[data-canvas-dragging], &[data-canvas-dragging] *': { cursor: 'grabbing' } }}>
             <PositionedCanvas position={canvasMove.model.position} rightInset={PAGE_SCROLLBAR_WIDTH}>

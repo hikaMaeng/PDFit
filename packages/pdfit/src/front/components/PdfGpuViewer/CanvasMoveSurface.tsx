@@ -1,6 +1,6 @@
 import { Box } from '@mui/material';
 import { useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
-import type { CanvasMoveModel, CanvasPosition } from '../../model/canvasPosition.js';
+import type { CanvasMoveModel, CanvasPan, CanvasPosition } from '../../model/canvasPosition.js';
 
 // See docs/internals.md#canvas-movement.
 export function PositionedCanvas({ position, rightInset, children }: { position: CanvasPosition; rightInset: number; children: ReactNode }) {
@@ -18,7 +18,7 @@ export function CanvasMoveSurface() {
 }
 
 // Capture on the stationary frame before a text, annotation or clip drag can start.
-export function canvasDragHandlers(model: CanvasMoveModel, disabled: boolean) {
+export function canvasDragHandlers(model: CanvasMoveModel, disabled: boolean, beginPan?: () => CanvasPan | undefined) {
   const finish = (event: PointerEvent<HTMLDivElement>) => {
     if (event.currentTarget.dataset.canvasDragging !== String(event.pointerId)) return;
     model.finish(event.pointerId);
@@ -33,7 +33,7 @@ export function canvasDragHandlers(model: CanvasMoveModel, disabled: boolean) {
       const target = event.target;
       if (!(target instanceof Element) || !event.currentTarget.contains(target) ||
           target.closest('button, input, textarea, select, [contenteditable="true"], [role="dialog"], [role="scrollbar"]')) return;
-      if (!model.start(event.pointerId, event.clientX, event.clientY, temporary)) return;
+      if (!model.start(event.pointerId, event.clientX, event.clientY, temporary, beginPan?.())) return;
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);

@@ -100,13 +100,18 @@ gutter and keeps its padding constant across fit modes.
 ## Canvas movement
 
 [PositionedCanvas](../src/front/components/PdfGpuViewer/CanvasMoveSurface.tsx#PositionedCanvas)
-moves the PDFGPU viewport, text layer, annotations, clips and page-edit controls as one.
-The drag overlay and toolbar sit outside that layer. PDFGPU keeps its viewport size
-and page coordinates. For a page wider than the viewport,
+keeps the PDFGPU viewport, text, annotations, clips and page controls together.
+When a drag starts,
 [useCanvasMove](../src/front/components/PdfGpuViewer/useCanvasMove.ts#useCanvasMove)
-scrolls the requested edge into the composited area before aligning it with the frame.
-The offset lives in the open viewer. Reset removes it and restores any horizontal
-scroll position changed by edge alignment.
+measures the current page or spread in scroll coordinates. In continuous mode
+the vertical range covers the whole document. Each axis scrolls until the
+hidden content comes into view. Only the remaining distance moves the viewport.
+Reversing the drag closes that gap first, even across separate drags.
+When zoom or page navigation hides content behind an existing gap, the viewer
+scrolls that content back into view without moving the visible text.
+
+Reset clears the offset and restores the scroll position from before the drag
+or edge alignment. It leaves an axis alone if the reader has since scrolled it.
 
 ## Reused viewer window contract
 
