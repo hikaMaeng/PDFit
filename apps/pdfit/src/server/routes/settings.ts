@@ -167,7 +167,7 @@ export function createSettingsRouter(
     if (!validCandidates(patch)) { res.status(400).json({ error: 'Invalid model candidates' }); return; }
     if (!validSpecializedModels(patch.models)) { res.status(400).json({ error: 'Invalid speech or media model settings' }); return; }
     try {
-      const updated = await store.updateAiServer(id, patch);
+      const updated = await store.updateAiServer(id, patch, () => embedding.wake());
       if (!updated) {
         res.status(404).json({ error: 'server not found' });
         return;

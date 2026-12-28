@@ -98,13 +98,24 @@ export class EmbeddingStore {
     return row ?? null;
   }
 
+  static async deactivate(client: PoolClient): Promise<void> {
+    await client.query(`UPDATE embedding_control SET profile = NULL, model_choice = NULL, selection = NULL,
+      blocked_error = NULL, retry_not_before = NULL, generation = gen_random_uuid() WHERE singleton`);
+  }
+
+  // The caller holds the control row lock. Discard results from requests using the old credentials.
+  static async headersChanged(client: PoolClient): Promise<void> {
+    const authErrors = ['Embedding provider error (401)', 'Embedding provider error (403)'];
+    await client.query(`UPDATE embedding_control SET generation = gen_random_uuid(),
+      blocked_error = CASE WHEN blocked_error = ANY($1) THEN NULL ELSE blocked_error END WHERE singleton`, [authErrors]);
+    await client.query(`UPDATE embedding_work SET failed = false, attempts = 0, error = NULL, due = now()
+      WHERE profile = (SELECT profile FROM embedding_control WHERE singleton)
+        AND failed AND error = ANY($1)`, [authErrors]);
+  }
+
   async activate(client: PoolClient, choice: ModelChoice | null, endpoint: EmbeddingEndpoint | null): Promise<void> {
+    if (!choice || !endpoint) return EmbeddingStore.deactivate(client);
     const current = await this.active(client);
-    if (!choice || !endpoint) {
-      await client.query(`UPDATE embedding_control SET profile = NULL, model_choice = NULL, blocked_error = NULL, retry_not_before = NULL,
-        generation = gen_random_uuid() WHERE singleton`);
-      return;
-    }
     const { profile, table } = modelIdentity(choice, endpoint);
     const identifier = quoteTable(table);
     const { name, dimensions, indexDimensions } = endpoint.model;
@@ -310,9 +321,10 @@ export class EmbeddingStore {
   async retry(active: ActiveIndex, reservation: ReservedWork, error: string, retryAt?: number, permanent = false, sources?: string[]): Promise<void> {
     await this.db.query(`UPDATE embedding_work SET lease = NULL, expires = NULL, attempts = attempts+1, error = $3,
       due = greatest(now() + least(3600, 30 * power(2, least(attempts, 7))) * interval '1 second', $4::timestamptz), failed = $5 OR attempts >= 7
-      WHERE profile = $1 AND lease = $2 AND ($6::bigint[] IS NULL OR source = ANY($6::bigint[]))`,
+      WHERE profile = $1 AND lease = $2 AND ($6::bigint[] IS NULL OR source = ANY($6::bigint[]))
+        AND EXISTS (SELECT 1 FROM embedding_control WHERE singleton AND generation = $7 FOR SHARE)`,
     [active.profile, reservation.lease, error, new Date(Math.min(Number.isFinite(retryAt) ? retryAt! : Date.now(), Date.now() + 86_400_000)),
-      permanent, sources ?? null]);
+      permanent, sources ?? null, active.generation]);
   }
 
   async cleanup(): Promise<boolean> {

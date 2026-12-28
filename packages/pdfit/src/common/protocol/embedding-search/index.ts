@@ -94,7 +94,7 @@ export interface AiServerInput {
   mediaCandidates?: AiMediaModel[];
 }
 
-export type AiServerPatch = Partial<AiServerInput> & { expectedVersion?: string };
+export type AiServerPatch = Partial<AiServerInput> & { expectedVersion?: string; removeDefaultEmbeddingId?: string };
 export interface AiServerSaved { id: number; server: AiServer }
 
 export function parseAiServerSaved(value: unknown): AiServer {

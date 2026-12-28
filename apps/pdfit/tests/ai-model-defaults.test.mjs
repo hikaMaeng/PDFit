@@ -2,11 +2,74 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import pg from 'pg';
+import { EmbeddingStore } from '@pdfit/pdfit/server';
 import { chatPreferences, isAiMediaModel } from '@pdfit/pdfit/common/protocol/ai-model';
 import { isLanguageModel, parseDefaultAiModelUpdate, parseDefaultAiModels } from '@pdfit/pdfit/common/protocol/embedding-search';
 import { PostgresSettingsStore } from '../dist/server/services/settingsStore.js';
 
 const database = process.env.FREE_DRIVE_TEST_DATABASE_URL;
+
+test('active embedding credentials rotate in place and removal requires matching consent', { skip: !database }, async t => {
+  const schema = 'embedding_defaults_' + randomUUID().replaceAll('-', '');
+  const admin = new pg.Pool({ connectionString: database });
+  const pool = new pg.Pool({ connectionString: database, options: `-c search_path=${schema},public` });
+  t.after(async () => {
+    await pool.end();
+    await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await admin.end();
+  });
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  await pool.query(`
+    CREATE TABLE embedding_control(singleton boolean PRIMARY KEY, model_choice jsonb, profile text,
+      selection uuid, generation uuid, blocked_error text, retry_not_before timestamptz);
+    INSERT INTO embedding_control VALUES (true, NULL, 'current', gen_random_uuid(), gen_random_uuid(), 'Embedding provider error (401)');
+    CREATE TABLE embedding_work(profile text, failed boolean, attempts int, error text, due timestamptz, lease uuid, expires timestamptz, source bigint);
+    INSERT INTO embedding_work VALUES ('current',true,1,'Embedding provider error (403)'),
+      ('current',true,1,'Bad input'), ('other',true,1,'Embedding provider error (401)');
+  `);
+  const store = new PostgresSettingsStore(pool);
+  await store.ensureSchema();
+  const model = { id: 'chosen', name: 'embedding', dimensions: 768, indexDimensions: 768, embeddingConcurrency: 1,
+    maxInputTokens: 512, matryoshka: false, revision: '', documentPrefix: '', queryPrefix: '' };
+  const id = await store.createAiServer({ name:'local', type:'openai-compat', url:'https://example.invalid/v1',
+    embeddingCandidates: [model, { ...model, id: 'other' }] });
+  const choice = { serverId: id, modelId: model.id };
+  await pool.query('UPDATE embedding_control SET model_choice = $1', [choice]);
+  const control = async () => (await pool.query('SELECT * FROM embedding_control')).rows[0];
+  const old = await control();
+  let wakes = 0;
+  for (const headers of [{ Authorization: 'Bearer first' }, { Authorization: 'Bearer next' }, {}]) {
+    await store.updateAiServer(id, { headers }, () => wakes++);
+    assert.deepEqual((await store.embeddingEndpoint(choice)).headers, headers);
+    assert.deepEqual((await control()).model_choice, choice);
+  }
+  assert.equal(wakes, 3);
+  assert.equal((await control()).blocked_error, null);
+  assert.notEqual((await control()).generation, old.generation);
+  assert.equal((await control()).profile, old.profile);
+  const lease = randomUUID();
+  await pool.query('UPDATE embedding_work SET lease = $1 WHERE NOT failed', [lease]);
+  await new EmbeddingStore(pool).retry(old, { lease }, 'Embedding provider error (401)', undefined, true);
+  assert.deepEqual((await pool.query('SELECT error FROM embedding_work WHERE failed ORDER BY error')).rows,
+    [{ error: 'Bad input' }, { error: 'Embedding provider error (401)' }]);
+  await assert.rejects(store.updateAiServer(id, { url: 'https://other.invalid' }), { role: 'embedding' });
+  await assert.rejects(store.updateAiServer(id, { embeddingCandidates: [{ ...model, dimensions: 1024 }] }), { role: 'embedding' });
+  const saved = await store.updateAiServer(id, { embeddingCandidates: [model] });
+  assert.deepEqual((await control()).model_choice, choice);
+  const patch = { expectedVersion: saved.connectionVersion, embeddingCandidates: [] };
+  await assert.rejects(store.updateAiServer(id, patch), { role: 'embedding' });
+  await assert.rejects(store.updateAiServer(id, { ...patch, removeDefaultEmbeddingId: 'other' }), /changed/);
+  await assert.rejects(store.updateAiServer(id, { ...patch, expectedVersion: 'stale', removeDefaultEmbeddingId: model.id }), /changed/);
+  assert.deepEqual((await control()).model_choice, choice);
+  assert.ok(await store.embeddingEndpoint(choice));
+  const removed = await store.updateAiServer(id, { ...patch, removeDefaultEmbeddingId: model.id });
+  assert.deepEqual(removed.embeddingCandidates, []);
+  const cleared = await control();
+  assert.equal(cleared.model_choice, null);
+  assert.equal(cleared.profile, null);
+  assert.equal(cleared.selection, null);
+  assert.equal((await pool.query('SELECT * FROM embedding_work')).rowCount, 3);
+});
 
 test('default model settings accept whole-minute limits alongside or independently of concurrency', () => {
   assert.deepEqual(parseDefaultAiModelUpdate({ role: 'ocr', concurrency: 4, timeoutMinutes: 7 }),

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Button,
@@ -30,11 +30,13 @@ import {
 import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { roleLabels, settingsKeys } from './resource';
 import { DefaultModelSelects } from './AiModelSettings';
+import { DefaultModelsModel } from './aiModelSettingsModel';
 import { ServerDialog } from './server/ServerDialog';
 import { ServerEditor, modelRoles } from './server/editor';
 
 export default function AIServersTab() {
   const { t } = usePdfitI18n();
+  const defaults = useMemo(() => new DefaultModelsModel(), []);
   const [servers, setServers] = useState<AiServer[]>([]);
   const [loading, setLoading] = useState(true);
   const [editor, setEditor] = useState<ServerEditor | null>(null);
@@ -56,7 +58,7 @@ export default function AIServersTab() {
   }, []);
 
   function openEditor(server?: AiServer) {
-    setEditor(new ServerEditor(server, saved => {
+    setEditor(new ServerEditor(server, defaults, saved => {
       setServers(rows => rows.some(row => row.id === saved.id)
         ? rows.map(row => row.id === saved.id ? saved : row) : [...rows, saved]);
       setMutationError(false);
@@ -93,7 +95,7 @@ export default function AIServersTab() {
           {t('addServer')}
         </Button>
       </Stack>
-      <DefaultModelSelects servers={servers} />
+      <DefaultModelSelects servers={servers} model={defaults} />
       {mutationError && <DismissibleAlert severity="error" sx={{ mb: 1 }}>{t(settingsKeys.modelError)}</DismissibleAlert>}
 
       {loading ? (
@@ -162,7 +164,10 @@ export default function AIServersTab() {
         </TableContainer>
       )}
 
-      {editor && <ServerDialog editor={editor} onClose={() => { if (editor.error === settingsKeys.stale) void load(); setEditor(null); }} />}
+      {editor && <ServerDialog editor={editor} onClose={() => {
+        if (editor.error === settingsKeys.stale) { void load(); void defaults.load(); }
+        setEditor(null);
+      }} />}
       <Dialog open={deleteId !== null} onClose={() => setDeleteId(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('deleteAiServer')}</DialogTitle>
         <DialogContent>

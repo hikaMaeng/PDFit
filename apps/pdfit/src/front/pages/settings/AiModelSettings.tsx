@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { Box, Button, MenuItem, Stack, TextField } from '@mui/material';
 import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { type DefaultAiModelRole, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, isAiModelTimeoutMinutes, MAX_AI_MODEL_CONCURRENCY } from '@pdfit/pdfit/common/protocol/ai-model';
@@ -31,9 +31,8 @@ function RoleLimits({ model, role, disabled }: { model: DefaultModelsModel; role
   </>;
 }
 
-export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
+export function DefaultModelSelects({ servers, model }: { servers: AiServer[]; model: DefaultModelsModel }) {
   const { t } = usePdfitI18n();
-  const [model] = useState(() => new DefaultModelsModel());
   const settings = useSyncExternalStore(model.subscribe, () => model.defaults);
   const pending = useSyncExternalStore(model.subscribe, () => model.pending);
   const error = useSyncExternalStore(model.subscribe, () => model.error);
@@ -60,13 +59,15 @@ export function DefaultModelSelects({ servers }: { servers: AiServer[] }) {
               event.preventDefault();
               void model.saveLimits(role);
             }}>
-              <TextField select fullWidth size="small" label={label} value={value} disabled={disabled} onChange={(event) => {
+              <TextField select fullWidth size="small" label={label} value={value} disabled={disabled}
+                InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: !!settings }}
+                onChange={(event) => {
                 const option = options.find((item) => choiceValue(item) === event.target.value);
                 const choice = option ? { serverId: option.serverId, modelId: option.modelId } : null;
                 void model.update({ role, choice });
               }}>
                 {legacy && <MenuItem value="legacy" disabled>{t(keys.legacyDefault)}{options[0] ? ` · ${options[0].name}` : ''}</MenuItem>}
-              <MenuItem value="">{t(keys.noDefaultModel)}</MenuItem>
+                <MenuItem value="">{t(keys.noDefaultModel)}</MenuItem>
                 {options.map((option) => <MenuItem key={choiceValue(option)} value={choiceValue(option)}>{option.name}</MenuItem>)}
               </TextField>
               <RoleLimits model={model} role={role} disabled={disabled} />

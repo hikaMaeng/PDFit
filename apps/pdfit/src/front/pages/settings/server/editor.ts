@@ -2,7 +2,7 @@ import { isAiMediaModel, MEDIA_MODEL_ROLES, type AiMediaModel } from '@pdfit/pdf
 import { isEmbeddingModel, isLanguageModel, type AiServer, type AiServerInput, type EmbeddingModel,
   type LanguageModelCandidate } from '@pdfit/pdfit/common/protocol/embedding-search';
 import { AiServerSaveError, createAiServer, updateAiServer } from '../../../api/settings';
-import { SettingsModel } from '../aiModelSettingsModel';
+import { type DefaultModelsModel, SettingsModel } from '../aiModelSettingsModel';
 import { settingsKeys as keys } from '../resource';
 
 export const modelRoles = ['llm', 'embedding', ...MEDIA_MODEL_ROLES] as const;
@@ -79,12 +79,12 @@ export class ServerEditor extends SettingsModel {
   readonly drafts = new ModelDrafts();
   pending = false;
   error?: typeof keys[keyof typeof keys];
-  constructor(public server: AiServer | undefined, private readonly saved: (server: AiServer) => void) {
+  constructor(public server: AiServer | undefined, readonly defaults: DefaultModelsModel, private readonly saved: (server: AiServer) => void) {
     super();
     this.common = new CommonDraft(server);
   }
 
-  async save(row?: ModelDraft, remove = false) {
+  async save(row?: ModelDraft, remove = false, clearDefault = false) {
     if (this.pending || (row && (!this.server || (!remove && !validDraft(row))))) return;
     const input = row && this.server ? modelPatch(this.server, row, remove) : this.common.input;
     this.pending = true;
@@ -92,14 +92,16 @@ export class ServerEditor extends SettingsModel {
     this.emit();
     try {
       this.server = this.server
-        ? await updateAiServer(this.server.id, { ...input, expectedVersion: this.server.connectionVersion })
+        ? await updateAiServer(this.server.id, { ...input, expectedVersion: this.server.connectionVersion,
+          ...(remove && clearDefault && row?.role === 'embedding' && { removeDefaultEmbeddingId: row.id }) })
         : await createAiServer(this.common.input);
       if (row) this.drafts.cancel(row.role);
       else this.common.dirty = false;
       this.saved(this.server);
+      if (remove && row?.role === 'embedding') await this.defaults.load();
     } catch (error) {
       const role = error instanceof AiServerSaveError ? error.activeRole : undefined;
-      this.error = error instanceof AiServerSaveError && error.stale ? keys.stale
+      this.error = (error instanceof AiServerSaveError && error.stale) || (remove && role === 'embedding') ? keys.stale
         : role === 'embedding' ? keys.activeEmbeddingConflict : role === 'llm' ? keys.activeLlmConflict
           : role ? keys.activeMediaConflict : keys.serverSaveError;
     } finally { this.pending = false; this.emit(); }

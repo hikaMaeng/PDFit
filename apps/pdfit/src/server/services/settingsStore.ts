@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Pool, type PoolClient } from 'pg';
-import { AiModelQueue, aiModelQueueKey, chatCompletionsUrl, type EmbeddingEndpoint } from '@pdfit/pdfit/server';
+import { AiModelQueue, aiModelQueueKey, chatCompletionsUrl, EmbeddingStore, type EmbeddingEndpoint } from '@pdfit/pdfit/server';
 import { aiModelTimeoutMs, AI_MODEL_DEFAULT_TIMEOUT_MINUTES, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_CONCURRENCY, DEFAULT_AI_MODEL_ROLES, DEFAULT_MEDIA_MODEL_ROLES, legacyMediaModelField, legacyMediaModels, MEDIA_MODEL_ROLES, type AiMediaModel, type AiServerModels, type DefaultAiModelRole, type DefaultMediaModelRole } from '@pdfit/pdfit/common/protocol/ai-model';
 import type { DefaultAiModels, EmbeddingModel, LanguageModelCandidate, ModelChoice } from '@pdfit/pdfit/common/protocol/embedding-search';
 
@@ -291,7 +291,7 @@ export class PostgresSettingsStore {
     }
   }
 
-  async updateAiServer(id: number, input: AiServerPatch): Promise<AiServer | false> {
+  async updateAiServer(id: number, input: AiServerPatch, onEmbeddingHeadersChanged?: () => void): Promise<AiServer | false> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -394,13 +394,23 @@ export class PostgresSettingsStore {
       if (defaults.llm?.serverId === id && !after.llmCandidates.some((candidate) => candidate.id === defaults.llm?.modelId)) {
         throw new ActiveModelConflict('Choose another default LLM or clear the selection', 'llm');
       }
-      if (defaults.embedding?.serverId === id) {
+      let headersChanged = false;
+      if (input.removeDefaultEmbeddingId !== undefined) {
+        if (!input.expectedVersion || defaults.embedding?.serverId !== id || defaults.embedding.modelId !== input.removeDefaultEmbeddingId
+          || !before.embeddingCandidates.some(candidate => candidate.id === input.removeDefaultEmbeddingId)
+          || after.embeddingCandidates.some(candidate => candidate.id === input.removeDefaultEmbeddingId)) {
+          throw new ActiveModelConflict('Default embedding selection changed. Reopen the editor.');
+        }
+        await EmbeddingStore.deactivate(client);
+      } else if (defaults.embedding?.serverId === id) {
         const oldModel = before.embeddingCandidates.find((candidate) => candidate.id === defaults.embedding?.modelId);
         const newModel = after.embeddingCandidates.find((candidate) => candidate.id === defaults.embedding?.modelId);
-        if (!oldModel || !newModel || before.url !== after.url || before.type !== after.type || !isDeepStrictEqual(before.headers, after.headers)
+        if (!oldModel || !newModel || before.url !== after.url || before.type !== after.type
           || !isDeepStrictEqual(embeddingIndexSettings(oldModel), embeddingIndexSettings(newModel))) {
           throw new ActiveModelConflict('Choose another default embedding model or clear the selection', 'embedding');
         }
+        headersChanged = !isDeepStrictEqual(before.headers, after.headers);
+        if (headersChanged) await EmbeddingStore.headersChanged(client);
       }
       for (const role of DEFAULT_MEDIA_MODEL_ROLES) {
         const choice = defaults[role];
@@ -409,6 +419,7 @@ export class PostgresSettingsStore {
         }
       }
       await client.query('COMMIT');
+      if (headersChanged) onEmbeddingHeadersChanged?.();
       return after;
     } catch (error) {
       await client.query('ROLLBACK');

@@ -43,11 +43,12 @@ const HeaderRow = memo(function HeaderRow({ form, index, pending }: {
   const name = useSyncExternalStore(form.subscribe, () => form.headers[index]?.[0]);
   const value = useSyncExternalStore(form.subscribe, () => form.headers[index]?.[1]);
   if (name === undefined || value === undefined) return null;
-  return <Stack direction="row" spacing={1} alignItems="center" mt={1}>
+  return <Stack direction="row" spacing={1} alignItems="flex-start" mt={1}>
     {(['header', 'value'] as const).map((label, field) => <TextField key={label} label={t(label)} size="small"
       sx={{ flex: field + 1 }} value={field === 0 ? name : value} disabled={pending}
+      helperText={field === 1 && name.trim().toLowerCase() === 'authorization' ? t(keys.authorization) : undefined}
       onChange={event => { form.headers[index][field] = event.target.value; form.change(); }} />)}
-    <IconButton aria-label={t('delete')} size="small" disabled={pending}
+    <IconButton aria-label={t('delete')} size="small" disabled={pending} sx={{ alignSelf: 'flex-start', top: 5 }}
       onClick={() => { form.headers.splice(index, 1); form.change(); }}><DeleteOutline fontSize="small" /></IconButton>
   </Stack>;
 });
@@ -114,30 +115,44 @@ function ModelList({ editor, server, role }: { editor: ServerEditor; server: AiS
   const add = role === 'llm' ? keys.addLlm : role === 'embedding' ? keys.addEmbedding : addMediaModelLabels[role];
   const count = role === 'llm' || role === 'embedding' ? rows.length : server.mediaCandidates.length;
   const [confirm, setConfirm] = useState<string>();
+  const active = useSyncExternalStore(editor.defaults.subscribe, () => editor.defaults.defaults?.embedding);
+  const activeId = active?.serverId === server.id ? active.modelId : undefined;
+  const clearDefault = role === 'embedding' && !!confirm && confirm === activeId;
   return <Stack spacing={1.5}>
-    {role === 'embedding' && <EmbeddingTables />}
+    {role === 'embedding' && <>
+      <EmbeddingTables key={activeId} />
+      <Typography variant="subtitle2">{t(keys.registered)}</Typography>
+    </>}
     {role === 'video' && <Typography variant="body2" color="text.secondary">{t(keys.videoNote)}</Typography>}
     {rows.map(row => draft?.id === row.id && draft ? <ModelForm key={row.id} editor={editor} row={draft} /> :
-      <Stack key={row.id} direction="row" alignItems="center" spacing={1} sx={{ borderBottom: 1, borderColor: 'divider', pb: 1 }}>
-        <Box flex={1} minWidth={0} sx={{ overflowWrap: 'anywhere' }}>
-          <Typography variant="body2" fontWeight={600}>{row.name}</Typography>
-          <Typography variant="caption" color="text.secondary">
-            {row.role === 'embedding' ? [t(keys.dimensions) + ' ' + row.dimensions, t(keys.indexDimensions) + ' ' + row.indexDimensions].join(' · ')
-              : row.role === 'llm' ? [row.contextTokens && t(keys.context) + ' ' + row.contextTokens,
-                row.temperature != null && t(keys.temperature) + ' ' + row.temperature,
-                row.reasoning != null && t(keys.reasoning) + ' ' + (row.reasoning ? row.reasoningReserve : t(keys.off))].filter(Boolean).join(' · ')
-              : row.role === 'tts' ? row.voice : row.role === 'imageEdit' && row.useForEdits ? t(keys.active) : ''}
-          </Typography>
-        </Box>
-        {confirm === row.id ? <>
-          <Button size="small" disabled={editor.pending} onClick={() => setConfirm(undefined)}>{t('cancel')}</Button>
-          <Button size="small" color="error" disabled={editor.pending} onClick={() => { setConfirm(undefined); void editor.save(row, true); }}>{t('delete')}</Button>
-        </> : <>
-          <IconButton size="small" aria-label={t('edit') + ' ' + row.name} disabled={editor.pending || !!draft}
-            onClick={() => { setConfirm(undefined); drafts.edit(row); }}><EditOutlined fontSize="small" /></IconButton>
-          <IconButton size="small" aria-label={t('delete') + ' ' + row.name} disabled={editor.pending || !!draft}
-            onClick={() => setConfirm(row.id)}><DeleteOutline fontSize="small" /></IconButton>
-        </>}
+      <Stack key={row.id} spacing={1} sx={{ borderBottom: 1, borderColor: 'divider', pb: 1 }}>
+        {clearDefault && confirm === row.id && <Alert severity="warning">{t(keys.removeDefault)}</Alert>}
+        <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+          <Box flex={1} minWidth={0} sx={{ overflowWrap: 'anywhere' }}>
+            <Typography variant="body2" fontWeight={600}>{row.name}
+              {role === 'embedding' && row.id === activeId && <Typography component="span" variant="caption" color="primary" ml={1}>{t(keys.active)}</Typography>}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              {row.role === 'embedding' ? [t(keys.dimensions) + ' ' + row.dimensions, t(keys.indexDimensions) + ' ' + row.indexDimensions].join(' · ')
+                : row.role === 'llm' ? [row.contextTokens && t(keys.context) + ' ' + row.contextTokens,
+                  row.temperature != null && t(keys.temperature) + ' ' + row.temperature,
+                  row.reasoning != null && t(keys.reasoning) + ' ' + (row.reasoning ? row.reasoningReserve : t(keys.off))].filter(Boolean).join(' · ')
+                : row.role === 'tts' ? row.voice : row.role === 'imageEdit' && row.useForEdits ? t(keys.active) : ''}
+            </Typography>
+          </Box>
+          {confirm === row.id ? <>
+            <Button size="small" disabled={editor.pending} onClick={() => setConfirm(undefined)}>{t('cancel')}</Button>
+            <Button size="small" color="error" disabled={editor.pending}
+              onClick={() => { setConfirm(undefined); void editor.save(row, true, clearDefault); }}>
+              {t(clearDefault ? keys.clearDefault : 'delete')}
+            </Button>
+          </> : <>
+            <IconButton size="small" aria-label={t('edit') + ' ' + row.name} disabled={editor.pending || !!draft}
+              onClick={() => { setConfirm(undefined); drafts.edit(row); }}><EditOutlined fontSize="small" /></IconButton>
+            <IconButton size="small" aria-label={t('delete') + ' ' + row.name} disabled={editor.pending || !!draft}
+              onClick={() => setConfirm(row.id)}><DeleteOutline fontSize="small" /></IconButton>
+          </>}
+        </Stack>
       </Stack>)}
     {draft && !draft.id && <ModelForm editor={editor} row={draft} />}
     {!draft && <Button size="small" sx={{ alignSelf: 'flex-start' }} startIcon={<Add />}

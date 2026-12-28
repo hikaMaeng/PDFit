@@ -132,7 +132,11 @@ The shared route factories are exported by `@pdfit/pdfit/server`; app-owned sett
 
 `/api/settings/ai-servers`의 `llmCandidates`, `embeddingCandidates`, `mediaCandidates`에 서버별 후보를 저장한다. `GET /api/settings/ai-models/defaults`는 역할별 모델 선택값, 동시 요청 수(`concurrency`), 타임아웃(`timeoutMinutes`)을 반환한다. 역할은 `llm`, `embedding`, `ocr`, `tts`, `image`다.
 
-같은 주소에 `PATCH`로 `{ role, choice }` 또는 `{ role, concurrency?, timeoutMinutes? }`를 보낸다. 제한을 바꿀 때는 두 필드 중 하나 이상을 보낸다. 모델을 고르려면 `{ serverId, modelId }`, 해제하려면 `null`을 `choice`에 넣는다. 기본값으로 선택된 후보와 서버를 삭제하려면 먼저 선택을 바꾼다. 임베딩을 고르면 배열 요청과 테이블 준비를 확인한 뒤 선택값을 저장한다. 활성 임베딩을 다른 배포로 바꾸려면 새 후보를 선택한다.
+같은 주소에 `PATCH`로 `{ role, choice }` 또는 `{ role, concurrency?, timeoutMinutes? }`를 보낸다. 제한을 바꿀 때는 두 필드 중 하나 이상을 보낸다. 모델을 고르려면 `{ serverId, modelId }`, 해제하려면 `null`을 `choice`에 넣는다. 임베딩을 고르면 배열 요청과 테이블 준비를 확인한 뒤 선택값을 저장한다.
+
+기본 임베딩 모델을 쓰는 중에도 **추가 헤더**를 바꾸고 **공통 설정 저장**을 누르면 기본값과 검색 데이터가 유지된다. Bearer 인증을 쓰는 서버의 `Authorization` 값은 `Bearer <전체 토큰>` 형식이다. 헤더가 바뀌면 현재 모델의 401·403 오류로 멈춘 작업을 다시 시도한다. 서버 URL이나 API 유형을 바꾸려면 먼저 AI 서버 탭 상단의 **기본 임베딩 모델**에서 **선택 안 함**이나 다른 모델을 고른다.
+
+임베딩 탭의 등록 모델 목록에서 기본 모델의 휴지통을 누르면 **삭제하고 기본 설정 해제**가 나타난다. 확인하면 모델 등록과 기본 설정이 함께 사라진다. 서재의 검색 테이블은 남고, 기본 모델을 다시 고를 때까지 의미 검색은 멈춘다. 이때 서버 수정 요청의 `embeddingCandidates`에서 해당 모델을 빼고 `removeDefaultEmbeddingId`에 확인한 모델 ID를 보낸다. 기본 모델이나 서버 버전이 달라지면 409로 거절한다. 서버 자체나 다른 역할의 기본 모델을 삭제할 때는 먼저 해당 기본값을 해제한다.
 
 동시 요청 수는 역할마다 1~2,147,483,647의 정수다. 값을 낮추면 실행 중인 호출이 끝나 자리가 날 때까지 새 호출이 기다린다. 타임아웃은 1~35,791분의 정수다. 저장 뒤 준비한 요청에 적용하며, 대기열에서 실행 자리를 얻은 시점부터 모델 응답이 끝날 때까지 잰다. 모델 선택을 바꿔도 그 역할의 수치는 이어진다. 임베딩의 동시 요청 수, 타임아웃, 요청당 텍스트 수를 바꿔도 기존 색인 테이블을 이어 쓴다.
 
