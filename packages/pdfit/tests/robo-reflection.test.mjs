@@ -85,7 +85,7 @@ test('events read as plain sentences and the prompt input carries prefixed ids',
   const quiz = { choices: ['가', '나', '다'], correct: 1, explanation: 'x' };
   const asked = { ...event(1, 'answered', { choice: 2, attempt: 1 }), message: { id: '1', kind: 'bubble', text: '무엇일까?', quiz, meta: { missed: ['a', null, '조건 X'] } } };
   assert.deepEqual(describeEvent(asked, 'ko'), { id: 'e1', fresh: true, book: 'a',
-    robot: '퀴즈: 무엇일까? 보기: 1) 가 2) 나 3) 다 정답: 2번', reader: '퀴즈 1번째 시도에서 오답 "다"을 골랐다. 놓친 조건: 조건 X' });
+    kind: 'quiz', used: [], robot: '퀴즈: 무엇일까? 보기: 1) 가 2) 나 3) 다 정답: 2번', reader: '퀴즈 1번째 시도에서 오답 "다"을 골랐다. 놓친 조건: 조건 X' });
   assert.equal(describeEvent({ ...asked, detail: { choice: 1, attempt: 2 } }, 'ko').reader, '퀴즈를 2번째 시도에 맞혔다.');
   assert.equal(describeEvent({ ...asked, type: 'seen', detail: { ms: 5 } }, 'ko').reader, '퀴즈를 풀지 않고 지나갔다.');
   assert.equal(describeEvent(event(2, 'rated', { value: -1, reasons: ['obvious', 'tone', 'bogus'], note: '짧게' }), 'ko').reader,
@@ -322,4 +322,25 @@ test('feedback routes validate input, answer 204/404/409/503 and return the card
   assert.equal(calls.apply.length, 1);
   await call('POST', '/robo/reflect', { language: 'ko' });
   assert.equal(calls.claim.length, 1, 'nothing pending starts nothing');
+});
+
+test('only reactions to the relevant lesson can teach, revise or remove its instructions', () => {
+  const example = event(1, 'rated', { value: -1, note: '계산 과정을 보여 줘' });
+  example.message.meta = { lesson: 'example', used: ['7'] };
+  const other = event(2, 'commented');
+  other.message.meta = { lesson: 'concept' };
+  const batch = { events: [example, other], guides: [line(7, { when: 'example' }), line(8, { when: 'concept' })], banned: [] };
+  const input = reflectionInput(batch, 'ko');
+  assert.equal(input.events[0].kind, 'example');
+  assert.deepEqual(input.events[0].used, ['c7']);
+  assert.equal(describeEvent(event(3, 'commented'), 'ko').kind, 'line');
+  const run = op => validateGuideOps([op], batch);
+  for (const when of ['all', 'line', 'example']) assert.equal(run(add(['e1'], { when })).changes[0].when, 'example');
+  for (const when of ['concept', 'quiz']) assert.deepEqual(run(add(['e1'], { when })).dropped, { target: 1 });
+  for (const op of ['remove', 'revise']) {
+    assert.deepEqual(run({ op, id: 'c8', do: 'New', events: ['e1'] }).dropped, { target: 1 });
+    assert.equal(run({ op, id: 'c7', do: 'New', events: ['e1'] }).changes.length, 1);
+  }
+  assert.equal(run(add(['e1', 'e2'])).changes[0].when, 'line');
+  assert.deepEqual(run(add(['e1', 'e2'], { when: 'all' })).dropped, { target: 1 });
 });

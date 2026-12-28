@@ -53,7 +53,7 @@ export function registerRobo(router: Router, options: RoboOptions) {
     if (res.destroyed) return;
     const input = parseRoboInput(req.body);
     if (!book || book.driveFileId || !input) { res.sendStatus(400); return; }
-    const key = JSON.stringify([book.folder, book.filename, input.page, input.language]);
+    const key = JSON.stringify([book.folder, book.filename, input]);
     let pending = running.get(key);
     if (!pending) {
       const controller = new AbortController();
@@ -76,7 +76,7 @@ export function registerRobo(router: Router, options: RoboOptions) {
     const stream = req.accepts(['json', 'text/event-stream']) === 'text/event-stream'
       ? openEventStream<RoboMessage | typeof ROBO_REDRAFT>(res, 'text/event-stream') : null;
     try {
-      const message = await job.result ?? ROBO_REDRAFT;
+      const message = await job.result ?? { ...ROBO_REDRAFT, idle: true };
       if (stream) stream.write(message);
       else if (!res.destroyed) res.json(message);
     } catch (error) {

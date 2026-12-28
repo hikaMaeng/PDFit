@@ -9,7 +9,7 @@ import { pose, tricks } from '../dist/front/components/book-bot/robo/pose.js';
 import { Antennae } from '../dist/front/components/book-bot/robo/antennae.js';
 import { nextTurn } from '../dist/server/book-bot/robo/quiz.js';
 import { generateRoboIdea, sparsePage } from '../dist/server/book-bot/robo/idea.js';
-import { rankIdeas, companionPrompt, oneIdea, readingFocus, reviewResult } from '../dist/server/book-bot/robo/voice.js';
+import { rankIdeas, oneIdea, readingFocus } from '../dist/server/book-bot/robo/voice.js';
 import { parseRoboHistory, parseRoboInput } from '../dist/common/protocol/book-bot/robo.js';
 
 const message = (n) => ({ id: String(n), text: 'Idea ' + n, page: n });
@@ -57,7 +57,7 @@ async function reader(t, initial = [], more = false) {
   const posts = [];
   const model = new RoboModel('/robo?folder=test', async (url, init) => {
     if (url.startsWith('/robo/events')) return new Response(null, { status: 204 });
-    if (!init.body) return Response.json(url.includes('&before=') ? { messages: [message(1)], more: false } : { messages: initial, more });
+    if (!init.body) return Response.json(url.includes('&before=') ? { messages: [message(1)], more: false } : { messages: initial.map(m => ({ lesson: 'core', ...m, page: 2 })), more });
     return new Promise(resolve => posts.push({ ...JSON.parse(init.body), signal: init.signal, finish: n => resolve(n ? Response.json(message(n)) : new Response(null, {status: 503})) }));
   });
   model.follow(2, 'ko');
@@ -92,30 +92,37 @@ test('a folded book opens silently and rapid reader and assistant toggles save i
   await flush();
 });
 
-test('page turns leave the active request intact, restart at the newest page and wait while one bubble is unseen', async t => {
+test('a page change rejects late data and clears only unseen prefetch; manual requests override disabled kinds', async t => {
   const { model, posts, tick } = await reader(t);
   model.follow(3, 'ko');
   model.follow(7, 'ja');
-  assert.deepEqual(posts.map(p => p.page), [2]);
+  assert.equal(posts[0].signal.aborted, true);
   posts[0].finish(2);
   await flush();
+  assert.equal(model.current, undefined);
   assert.equal(posts[1].page, 7);
   assert.equal(posts[1].language, 'ja');
   posts[1].finish(7);
   await flush();
-  assert.equal(posts.length, 2);
-  await tick(59_999);
-  assert.equal(model.current.page, 2);
-  assert.equal(model.next, false);
-  await model.move(1);
-  await model.move(-1);
-  await tick(1);
-  assert.equal(model.current.page, 7);
-  assert.equal(posts.length, 3);
   posts[2].finish(8);
   await flush();
-  await tick(60_000);
-  assert.equal(model.current.page, 8);
+  model.toggleKind('example');
+  await tick(60_001);
+  assert.equal(model.current.page, 7);
+  assert.deepEqual(posts[3].disabled, ['example']);
+  model.ask('example');
+  model.configure('depth', 3);
+  model.ask('example');
+  posts[3].finish(9);
+  await flush();
+  assert.equal(posts[4].request, 'example');
+  assert.equal(posts[4].depth, 3);
+  posts[4].finish(10);
+  await flush();
+  assert.equal(model.current.page, 10);
+  assert.equal(model.requested, undefined);
+  await model.move(-1);
+  assert.equal(model.current.page, 7);
 });
 
 test('only successful navigation resets exposure and queued messages stay private until shown', async t => {
@@ -235,43 +242,16 @@ test('offline replay, paginated history and successive quiet five-minute retries
   assert.equal(model.current.id, '12');
 });
 
-test('a contents page uses one passage, excludes notes and saves the actual source page', async () => {
-  const book = { folder: 'a', filename: 'test.pdf' };
-  let saved, evidence, reviewed, meta;
-  const result = await generateRoboIdea({
-    resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
-    ocr: { pdfPageCount: async () => 10, readReferencePage: async (_f,_n,i) => i === 1 ? '목차\n' + 'Chapter '.repeat(30) : '잎이 지면 나뭇가지가 드러난다. '.repeat(12) },
-    store: {
-      source: async () => ({ title: 'Test', outline: [{ title: 'Trees', page: 1 }] }),
-      clips: async () => [{ page: 3, comment: 'leaf' }], comments: async () => [{ body: 'question' }],
-      feedback: noCard,
-      robo: { recent: async () => [{ ...roboTurn(1), quiz: sampleQuiz }], excerpts: async () => [],
-        save: async (which, page, draft) => { saved = which; meta = draft.meta; return { id: '2', page, text: draft.text }; } },
-    },
-    request: async (_endpoint, options) => {
-      const payload = JSON.parse(options.body);
-      assert.equal(payload.stream, true);
-      assert.ok(!('logit_bias' in payload));
-      const data = JSON.parse(payload.messages[1].content);
-      if (data.candidates) {
-        reviewed = data.candidates;
-        assert.equal(data.current, evidence.current);
-        assert.equal(data.page, 3);
-        assert.ok(!('clips' in data || 'comments' in data));
-        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ pick: 1, gain: 'reread' }) } }] });
-      }
-      evidence = data;
-      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ notice: { clue: '잎이 지면', line: '잎이 없다면 나뭇가지가 더 잘 보이겠네. 다음 문장.' } }) } }] });
-    },
-  }, book, { page: 2, language: 'ko' });
-  assert.equal(evidence.page, 3);
-  assert.match(evidence.current, /잎이 지면/);
-  assert.ok(!('clips' in evidence || 'comments' in evidence || 'excerpts' in evidence));
-  assert.equal(evidence.previous[0], 'Idea 1');
-  assert.equal(saved, book);
-  assert.deepEqual(reviewed, [{ clue: '잎이 지면', line: '잎이 없다면 나뭇가지가 더 잘 보이겠네.' }]);
-  assert.deepEqual(meta, { voice: 'notice', clue: '잎이 지면' });
-  assert.deepEqual(result, { id: '2', text: '잎이 없다면 나뭇가지가 더 잘 보이겠네.', page: 3 });
+test('contents and references never sample another page, even when a quiz is due', async () => {
+  for (const pageText of ['목차\n' + 'Chapter '.repeat(30), 'References', '', '123']) {
+    const result = await generateRoboIdea({
+      resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
+      ocr: { pdfPageCount: async () => 10, readReferencePage: async (_f,_n,i) => { assert.equal(i, 1); return pageText; } },
+      store: { source: async () => ({ title: 'Test' }), feedback: noCard, robo: { recent: async () => [roboTurn(1)] } },
+      request: async () => assert.fail('no draft'),
+    }, { folder: 'a', filename: 'test.pdf' }, { page: 2, language: 'ko' });
+    assert.equal(result, null);
+  }
 });
 
 test('contracts reject malformed items and tool text, preserving decimal points and CJK punctuation', () => {
@@ -288,7 +268,6 @@ test('a grounded fresh observation wins over a missing clue, a near-repeat or an
   const notice = { clue: '싹을 준비', line: '겨울 나뭇가지를 확대하면 봄이 벌써 짐을 싸 둔 셈이네.' };
   const play = { clue: '잎을', line: '잎이 떨어진 뒤엔 어떤 모습일까, 궁금하지?' };
   const attempt = { clue: '다람쥐', line: '다람쥐도 여기서 잠을 자겠네.' };
-  assert.match(companionPrompt('ko', evidence.previous), /질문은 하지 마/);
   assert.deepEqual(rankIdeas(JSON.stringify({ notice, play, try: attempt }), 'ko', evidence, 1),
     [{ line: notice.line, voice: 'notice', clue: notice.clue, used: [] }]);
   assert.throws(() => rankIdeas(JSON.stringify({ play, try: attempt }), 'ko', evidence, 2));
@@ -312,15 +291,6 @@ test('Korean observations keep conversational endings when comparing a row', () 
   const rank = line => rankIdeas(JSON.stringify({ notice: { clue: '스키마 정의 방식', line } }), 'ko', evidence, 0, 'idea');
   assert.throws(() => rank('속성 그래프는 레이블과 속성으로 더 직관적으로 잡는다.'));
   assert.equal(rank('구조를 정의할 때 RDF는 온톨로지를, 속성 그래프는 레이블과 속성을 써.').length, 1);
-});
-
-test('the reviewer can veto the top line and cannot inject a new answer', () => {
-  const lines = ['서명자가 확인 주체가 돼.', '캡처만 보면 어느 계정 화면인지 헷갈리겠네.'];
-  assert.equal(reviewResult('{"pick":2,"gain":"decision"}', lines).pick, lines[1]);
-  for (const value of ['0', '{"pick":0}', '{"pick":1}', '{"pick":2,"gain":"summary"}', '{"pick":3,"gain":"example"}', '1. 새 답변', '', '12']) {
-    assert.equal(reviewResult(value, lines).pick, null);
-  }
-  assert.match(reviewResult('{"pick":0,"reason":"style"}', lines).retry, /aloud/);
 });
 
 test('a clue must come from the current passage and Korean lines cannot add frequency or stray words', () => {
@@ -361,7 +331,7 @@ test('editorial rejection schedules another draft without counting it as a trans
   t.mock.method(performance, 'now', () => Date.now());
   let calls = 0;
   const model = new RoboModel('/robo?folder=test', async (_url, init) => {
-    if (!init.body) return Response.json({ messages: [message(1)], more: false });
+    if (!init.body) return Response.json({ messages: [{ ...message(1), lesson: 'core' }], more: false });
     calls++;
     return Response.json({ redraft: true });
   });
@@ -383,9 +353,9 @@ function assertKoreanBias(payload) {
 }
 
 test('Qwen can redraft once after rejection but a lost connection never starts a second request', async () => {
-  const draft = line => JSON.stringify({ notice: { clue: '겨울눈', line } });
-  const replies = [draft('나무는 가지에서 봄을 준비해.'), '{"pick":0,"reason":"repeat"}',
-    draft('겨울눈 속에 다음 계절이 이미 들어 있네.'), '{"pick":1,"gain":"connection"}'];
+  const draft = line => JSON.stringify({ source: 1, principle: line, reason: '봄에 펼칠 잎이 있어요.', term: '겨울눈', meaning: line, application: '봄에 펼칠 잎이 있어요.' });
+  const replies = [draft('나무는 가지에서 봄을 준비해.'), '{"accept":false,"reason":"repeat"}',
+    draft('겨울눈 속에 다음 계절이 이미 들어 있네.'), '{"accept":true}'];
   const saved = [];
   let calls = 0;
   const options = {
@@ -399,8 +369,8 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
       if (calls === 2) {
-        assert.match(payload.messages[0].content, /different implication/);
-        assert.deepEqual(JSON.parse(payload.messages[1].content).rejected, ['나무는 가지에서 봄을 준비해.']);
+        assert.equal(JSON.parse(payload.messages[1].content).reason, 'repeat');
+        assert.deepEqual(JSON.parse(payload.messages[1].content).rejected, ['나무는 가지에서 봄을 준비해. 봄에 펼칠 잎이 있어요.']);
       }
       assert.equal(payload.reasoning_effort, 'none');
       assertKoreanBias(payload);
@@ -411,7 +381,7 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
   };
   const run = () => generateRoboIdea(options, { folder: 'a', filename: 'trees.pdf' }, { page: 1, language: 'ko' });
   await run();
-  assert.deepEqual(saved, ['겨울눈 속에 다음 계절이 이미 들어 있네.']);
+  assert.deepEqual(saved, ['겨울눈 속에 다음 계절이 이미 들어 있네. 봄에 펼칠 잎이 있어요.']);
   assert.equal(calls, 4);
   await assert.rejects(run);
   assert.equal(calls, 5);
@@ -509,42 +479,18 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
   assert.equal(saved.length, 1);
 });
 
-test('questions, quizzes and observations alternate without a run of interrogations', () => {
-  const turns = [];
-  const history = [];
+test('automatic quizzes keep their spacing without open questions', () => {
+  const turns = [], history = [];
   for (let i = 1; i <= 11; i++) {
     const turn = nextTurn(history, true);
     turns.push(turn);
-    history.unshift({ ...message(i), text: turn === 'idea' ? '이런 뜻이네.' : '어떻게 볼까?', quiz: turn === 'quiz' ? sampleQuiz : undefined });
+    history.unshift({ ...message(i), quiz: turn === 'quiz' ? sampleQuiz : undefined });
   }
-  assert.deepEqual(turns, ['idea','quiz','idea','question','idea','idea','quiz','idea','question','idea','idea']);
-  assert.equal(nextTurn([message(1)], false), 'question');
+  assert.deepEqual(turns, ['lesson','quiz','lesson','lesson','lesson','lesson','quiz','lesson','lesson','lesson','lesson']);
+  assert.equal(nextTurn([message(1)], false), 'lesson');
   assert.ok(sparsePage('참고문헌\n' + 'Title, Press, 2023\n'.repeat(13)));
-});
-
-test('a rejected reference-page draft switches excerpts and a new request samples a new anchor', async t => {
-  const random = t.mock.method(Math, 'random', () => .1);
-  const samples = [2, 7].map(page => ({ page, text: 'A complete passage. '.repeat(12) }));
-  const seen = [];
-  const run = () => generateRoboIdea({
-    resolveModel: async () => ({ model: 'qwen4-35b', baseUrl: 'http://example.test/v1' }),
-    ocr: { pdfPageCount: async () => 10, readReferencePage: async () => 'References' },
-    store: {
-      source: async () => ({ title: 'book' }), clips: async () => [], comments: async () => [],
-      feedback: noCard,
-      robo: { recent: async () => [], excerpts: async () => samples, save: async () => assert.fail('unreviewed') },
-    },
-    request: async (_url, init) => {
-      const payload = JSON.parse(init.body);
-      assert.ok(!('logit_bias' in payload));
-      seen.push(JSON.parse(payload.messages[1].content).page);
-      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }] });
-    },
-  }, { folder: 'a', filename: 'x.pdf' }, { page: 10, language: 'en' });
-  assert.equal(await run(), null);
-  random.mock.mockImplementation(() => .6);
-  assert.equal(await run(), null);
-  assert.deepEqual(seen, [2,7,7,2]);
+  for (const bad of [{ request: 'line' }, { depth: 4 }, { disabled: ['all'] }, { length: '1' }])
+    assert.equal(parseRoboInput({ page: 1, language: 'ko', ...bad }), null);
 });
 
 test('a long generation can send keepalives before the saved bubble arrives', async () => {
@@ -614,4 +560,29 @@ test('only the last disconnect cancels shared AI work, including queued requests
   await Promise.all([restored.done, second.done]);
   assert.equal(calls[1].aborted, true);
   assert.ok(queue.idle);
+});
+
+test('legacy history is available on demand but never shown automatically, and an idle page stops polling', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  let calls = 0;
+  const model = new RoboModel('/robo', async (url, init) => {
+    if (url.includes('/events')) return new Response(null, { status: 204 });
+    if (!init.body) return Response.json({ messages: [message(1)], more: false });
+    calls++;
+    return Response.json({ redraft: true, idle: true });
+  });
+  model.follow(1, 'ko');
+  model.setVisible(true);
+  await flush();
+  t.mock.timers.tick(600_000);
+  await flush();
+  assert.equal(calls, 1);
+  assert.equal(model.current, undefined);
+  assert.equal(model.previous, true);
+  await model.move(-1);
+  assert.equal(model.current.id, '1');
+  model.follow(2, 'ko');
+  await flush();
+  assert.equal(calls, 2);
+  model.setVisible(false);
 });

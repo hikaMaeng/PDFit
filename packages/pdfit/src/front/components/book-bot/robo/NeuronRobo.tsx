@@ -18,7 +18,8 @@ import type { RoboModel } from './model.js';
 import { Neuron } from './Neuron.js';
 import { RoboFeedbackPanel } from './RoboFeedbackPanel.js';
 import { RoboCardPopup } from './RoboCardPopup.js';
-import { ROBO } from './resource.js';
+import { ROBO_KINDS, type RoboKind } from '../../../../common/protocol/book-bot/robo.js';
+import { ROBO_TARGET, ROBO } from './resource.js';
 
 type Point = { x: number; y: number };
 const clamp = (value: number, max: number) => Math.max(8, Math.min(value, max - 8));
@@ -75,7 +76,7 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
     const center = x + width / 2;
     const left = clamp(center - card.offsetWidth / 2, w - card.offsetWidth);
     card.style.left = left - x + 'px';
-    card.style.setProperty('--room', Math.max(55, (above ? y : h - y - height) - 82) + 'px');
+    card.style.setProperty('--room', Math.max(55, (above ? y : h - y - height) - 112) + 'px');
     card.style.bottom = above ? 'calc(100% + 13px)' : 'auto';
     card.style.top = above ? 'auto' : 'calc(100% + 13px)';
     card.style.setProperty('--tip', (center - left - 6) + 'px');
@@ -92,6 +93,13 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
     return () => { observer.disconnect(); window.removeEventListener('resize', layout); };
   }, [small, message, undo]);
 
+  const picker = <Box component="select" aria-label={t(ROBO.ask)} title={t(ROBO.ask)} data-testid="robo-ask"
+    disabled={!!model.requested || !!feedback} value="" onChange={e => model.ask((e.target as HTMLSelectElement).value as RoboKind)}
+    sx={{ font: 'inherit', fontSize: 12, fontWeight: 700, color: 'primary.main', bgcolor: 'background.paper',
+      border: 0, borderRadius: 1, cursor: 'pointer', minWidth: 0, maxWidth: '100%', py: .3 }}>
+    <option value="" disabled>{quiz ? t(ROBO.quiz) : message?.lesson ? t(ROBO_TARGET[message.lesson]) : t(ROBO.ask)}</option>
+    {ROBO_KINDS.map(kind => <option key={kind} value={kind}>{t(ROBO_TARGET[kind])}</option>)}
+  </Box>;
   const card = <RoboCardPopup book={book} model={model} openerId={cardButtonId} />;
   if (small) return <><IconButton aria-label={t(ROBO.restore)} title={t(ROBO.restore)} onClick={() => model.setMinimized(false)}
     sx={{ position: 'fixed', zIndex: 20, right: 26, bottom: 12, width: 34, height: 34, p: '2px',
@@ -138,6 +146,18 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
         boxShadow: '0 1px 5px #08295240', '&:hover': { bgcolor: 'background.default' }, width: 22, height: 22 }}>
       <Remove sx={{ fontSize: 16 }}/>
     </IconButton>
+    {!message && !undo && <Box sx={{ position: 'absolute', bottom: '100%', right: 0, display: 'flex', alignItems: 'center', flexWrap: 'wrap', maxWidth: 240,
+      bgcolor: 'background.paper', boxShadow: 1, borderRadius: 2, p: .5, width: 'max-content' }}>
+      {picker}
+      {model.previous && <IconButton sx={tool} aria-label={t(ROBO.previous)} onClick={() => void model.move(-1)}>
+        <ChevronLeft fontSize="small"/>
+      </IconButton>}
+      <IconButton sx={tool} id={cardButtonId} aria-label={t(ROBO.card)} onClick={() => void model.openCard()}>
+        <TipsAndUpdatesOutlined sx={{ fontSize: 16 }}/>
+      </IconButton>
+      {model.requested && <Box role="status" sx={{ fontSize: 12, color: 'text.secondary' }}>{t(ROBO_TARGET[model.requested])}…</Box>}
+      {model.requestFailed && <Box role="status" sx={{ fontSize: 12 }}>{t(ROBO.unavailable)}</Box>}
+    </Box>}
     {(message || undo) && <Box ref={bubble} data-testid="robo-bubble" sx={theme => ({
       position: 'absolute', width: quiz ? 'min(308px, calc(100vw - 16px))' : 'min(288px, calc(100vw - 16px))', boxSizing: 'border-box',
       borderRadius: '18px', bgcolor: 'background.paper', color: 'text.primary', px: '15px', pt: '12px', pb: '6px',
@@ -147,10 +167,12 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
       '&[data-side=above]:after': { bottom: -7, borderRight: 'inherit', borderBottom: 'inherit' },
       '&[data-side=below]:after': { top: -7, borderLeft: 'inherit', borderTop: 'inherit' },
     })}>
+      {message && picker}
+      {model.requested && <Box role="status" sx={{ fontSize: 12, color: 'text.secondary' }}>{t(ROBO_TARGET[model.requested])}…</Box>}
+      {model.requestFailed && <Box role="status" sx={{ fontSize: 12 }}>{t(ROBO.unavailable)}</Box>}
       {message && <Box key={message.id} dir="auto" aria-live="polite" sx={{ fontSize: '14px', lineHeight: 1.55, fontWeight: 500,
         overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text', maxHeight: quiz ? 'min(440px, var(--room, 50dvh))' : 'max(24px, min(200px, 50dvh - 145px))', overflowY: 'auto' }}>
-        {quiz && <Box sx={{ fontSize: 12, color: 'primary.main', fontWeight: 700, mb: .5 }}>{t(ROBO.quiz)}</Box>}
-        {message.text}
+        <Box sx={{ whiteSpace: 'pre-line' }}>{message.text}</Box>
         {quiz && <QuizChoices quiz={quiz} selected={selected} onSelect={i => model.answer(i)}
           correctLabel={t(ROBO.correct)} wrongLabel={t(ROBO.wrong)} />}
         {quiz && selected !== undefined && <Box sx={{ textAlign: 'end' }}><Button size="small" onClick={() => model.tryAgain()}

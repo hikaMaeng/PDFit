@@ -1,3 +1,5 @@
+import { reflectionInput, validateGuideOps } from '../dist/server/book-bot/robo/reflectionPrompt.js';
+import { draftLesson } from '../dist/server/book-bot/robo/lesson.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -334,4 +336,33 @@ test('events and guides follow a renamed book and leave with a deleted one', { s
   assert.deepEqual((await pool.query('SELECT filename FROM book_robo_events')).rows, [{ filename: 'b.pdf' }]);
   assert.deepEqual((await pool.query('SELECT instruction FROM book_robo_guides')).rows, [{ instruction: 'Reader line' }]);
   assert.equal((await feedback.status()).pending, 1);
+});
+
+test('a rated lesson teaches that kind in this book and only a verified use earns credit', { skip }, async t => {
+  const { feedback, robo, bubble } = await setup(t);
+  const original = await bubble(bookA, { meta: { lesson: 'concept', clue: '계절의 영향' } });
+  assert.equal(original.lesson, 'concept');
+  await feedback.record(bookA, [input(original.id, 'rated', { value: -1, reasons: ['hard'], note: '쉬운 말로 풀이' })]);
+  const batch = await feedback.claim('ko');
+  const events = reflectionInput(batch, 'ko').events;
+  assert.equal(events[0].kind, 'concept');
+  const { changes } = validateGuideOps([{ op: 'add', when: 'line', do: '용어를 일상어로 풀어 써', events: [events[0].id] }], batch);
+  assert.equal(await feedback.apply(batch, changes), true);
+  const guides = await feedback.guides(bookA);
+  const [g] = guides;
+  assert.equal(g.when, 'concept');
+  assert.deepEqual(await feedback.guides(bookB), []);
+  const used = ['c' + g.id];
+  const next = await draftLesson({ page: 3, language: 'ko', request: 'concept' }, '계절의 영향은 같은 달끼리 비교하면 줄어든다.', [], [], guides,
+    async (_, data) => {
+      assert.equal(data.guides[0].id, used[0]);
+      return JSON.stringify(data.draft ? { accept: true, used } :
+        { source: 1, term: '계절의 영향', meaning: '계절의 영향은 여름인지 겨울인지에 따라 매출이 달라지는 걸 말해요.', application: '그래서 같은 달끼리 비교해요.', used });
+    });
+  const saved = await bubble(bookA, next);
+  assert.equal((await robo.latest(bookA, 1))[0].lesson, 'concept');
+  await feedback.record(bookA, [input(saved.id, 'rated', { value: 1, reasons: ['useful'] })]);
+  const [counted] = await feedback.guides(bookA);
+  assert.deepEqual([counted.used, counted.good, counted.bad], [1, 1, 0]);
+  assert.deepEqual(reflectionInput(await feedback.claim('ko'), 'ko').events.at(-1).used, used);
 });

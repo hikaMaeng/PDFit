@@ -25,7 +25,15 @@ export class RoboCardModel extends Emitter {
   private poll?: ReturnType<typeof setTimeout>;
   private polls = 0;
 
-  constructor(private readonly route: (path: string) => string, private readonly request: typeof fetch) { super(); }
+  constructor(private readonly route: (path: string) => string, private readonly request: typeof fetch,
+    private readonly guidesChanged?: () => void) { super(); }
+
+  private accept(card: RoboCard) {
+    const signature = (data: RoboCard) => JSON.stringify(data.guides.map(g => [g.id, g.by, g.scope, g.when, g.do]));
+    const changed = this.data && signature(this.data) !== signature(card);
+    this.data = card;
+    if (changed) this.guidesChanged?.();
+  }
 
   get card() { return this.data; }
   get opened() { return this.shown; }
@@ -58,7 +66,7 @@ export class RoboCardModel extends Emitter {
       const card = response.ok ? parseRoboCard(await response.json()) : null;
       if (!card) throw new Error('Missing reader card');
       if (turn !== this.turn) return true;
-      this.data = card;
+      this.accept(card);
       if (this.failure === 'load') this.failure = undefined;
       if (card.reflecting && this.shown && this.polls < POLLS) {
         this.polls++;
@@ -98,7 +106,7 @@ export class RoboCardModel extends Emitter {
     const saved = status >= 200 && status < 300;
     this.working = false;
     if (!saved) this.failure = status === 409 ? 'full' : 'save';
-    else if (card) { this.turn++; this.data = card; }
+    else if (card) { this.turn++; this.accept(card); }
     this.emit();
     if (saved && !card) await this.load();
     return saved;
@@ -121,7 +129,7 @@ export class RoboCardModel extends Emitter {
       if (done) card = parseRoboCard(await response.json().catch(() => null));
     } catch { /* Reported below. */ }
     this.asking = false;
-    if (card) { this.turn++; this.data = card; }
+    if (card) { this.turn++; this.accept(card); }
     this.emit();
     if (!card) await this.load();
     if (!done) { this.failure = 'reflect'; this.emit(); }

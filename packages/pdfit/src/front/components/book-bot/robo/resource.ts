@@ -1,4 +1,5 @@
 export const ROBO = {
+  ask: 'roboAsk', unavailable: 'roboUnavailable', auto: 'roboAuto', depth: 'roboDepth', length: 'roboLength',
   move: 'roboMove', hide: 'roboHide', restore: 'roboRestore', previous: 'roboPrevious', next: 'roboNext',
   page: 'bookBotPageNumber', quiz: 'roboQuiz', correct: 'roboCorrect', wrong: 'roboWrong', retry: 'roboRetry',
   comment: 'roboComment', commented: 'roboCommented', commentFailed: 'roboCommentFailed',
@@ -16,7 +17,11 @@ export const ROBO_REASON = {
   hard: 'roboReasonHard', wrong: 'roboReasonWrong', tone: 'roboReasonTone', offtopic: 'roboReasonOfftopic',
 } as const;
 export const ROBO_AUTHOR = { robo: 'roboCardByRobo', reader: 'roboCardByReader' } as const;
-export const ROBO_TARGET = { line: 'roboCardLine', quiz: 'roboCardQuiz', all: 'roboCardAll' } as const;
+export const ROBO_DEPTH = ['roboBeginner', 'roboStandard', 'roboAdvanced'] as const;
+export const ROBO_LENGTH = ['roboShort', 'roboStandard', 'roboDetailed'] as const;
+export const ROBO_TARGET = {
+  core: 'roboCore', concept: 'roboConcept', compare: 'roboCompare', condition: 'roboCondition', example: 'roboExample', steps: 'roboSteps',
+  line: 'roboCardLine', quiz: 'roboCardQuiz', all: 'roboCardAll' } as const;
 export const ROBO_LEVEL = { 1: 'roboCardLevel1', 2: 'roboCardLevel2', 3: 'roboCardLevel3' } as const;
 export const ROBO_FORM = { case: 'roboCardFormCase', spot: 'roboCardFormSpot', predict: 'roboCardFormPredict' } as const;
 export const ROBO_FAILURE = { load: 'roboCardLoadFailed', save: 'roboCardSaveFailed', full: 'roboCardFull', reflect: 'roboCardReflectFailed' } as const;

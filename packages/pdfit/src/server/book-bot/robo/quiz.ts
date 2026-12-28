@@ -5,11 +5,8 @@ import type { RoboMeta } from '../types.js';
 import { compact, keptGuides, rankIdeas, readable, type Evidence } from './voice.js';
 
 /** `interval` comes from quizPlan: a quiz is due when none of the latest `interval` bubbles is one. */
-export function nextTurn(history: RoboMessage[], hasPassage: boolean, interval = 4): 'idea' | 'quiz' | 'question' {
-  if (!history.length || history[0].quiz || /[?？؟]$/u.test(history[0].text)) return 'idea';
-  if (hasPassage && !history.slice(0, interval).some(item => item.quiz)) return 'quiz';
-  if (!history.slice(0, 4).some(item => !item.quiz && /[?？؟]$/u.test(item.text))) return 'question';
-  return 'idea';
+export function nextTurn(history: RoboMessage[], hasPassage: boolean, interval = 4): 'lesson' | 'quiz' {
+  return history.length && hasPassage && !history.slice(0, interval).some(item => item.quiz) ? 'quiz' : 'lesson';
 }
 
 /** `retry` and `guided` say whether the request carries `retry` and `guides`. Their rules are left out otherwise. */

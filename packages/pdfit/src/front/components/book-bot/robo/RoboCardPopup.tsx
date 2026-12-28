@@ -1,3 +1,4 @@
+import { ROBO_KINDS } from '../../../../common/protocol/book-bot/robo.js';
 import { Alert, Box, Button, Chip, CircularProgress, IconButton, TextField, Typography } from '@mui/material';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import EditOutlined from '@mui/icons-material/EditOutlined';
@@ -11,7 +12,7 @@ import type { RoboCardModel } from '../../../model/roboCard.js';
 import { ViewerPopupFrame } from '../../viewer-popup/ViewerPopupFrame.js';
 import { ViewerPopupRefreshButton } from '../../viewer-popup/ViewerPopupRefreshButton.js';
 import type { RoboModel } from './model.js';
-import { ROBO, ROBO_AUTHOR, ROBO_FAILURE, ROBO_FORM, ROBO_LEVEL, ROBO_TARGET } from './resource.js';
+import { ROBO, ROBO_DEPTH, ROBO_LENGTH, ROBO_AUTHOR, ROBO_FAILURE, ROBO_FORM, ROBO_LEVEL, ROBO_TARGET } from './resource.js';
 
 const SCOPES: readonly RoboGuideScope[] = ['book', 'reader'];
 const blank: RoboGuideInput = { do: '', when: 'all', scope: 'book' };
@@ -87,6 +88,26 @@ function GuideList({ card, scope }: { card: RoboCardModel; scope: RoboGuideScope
   </Box>;
 }
 
+function StudySettings({ model }: { model: RoboModel }) {
+  const { t } = usePdfitI18n();
+  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  return <Box component="section" sx={{ display: 'grid', gap: 1 }}>
+    <Typography variant="subtitle2">{t(ROBO.auto)}</Typography>
+    <Box sx={{ display: 'flex', gap: .5, flexWrap: 'wrap' }}>
+      {ROBO_KINDS.map(kind => <Chip key={kind} size="small" label={t(ROBO_TARGET[kind])}
+        aria-pressed={model.enabled(kind)} color={model.enabled(kind) ? 'primary' : 'default'}
+        variant={model.enabled(kind) ? 'filled' : 'outlined'} onClick={() => model.toggleKind(kind)} />)}
+    </Box>
+    <Box sx={{ display: 'flex', gap: 1, mt: .5 }}>
+      {(['depth', 'length'] as const).map(key => <TextField key={key} select size="small" fullWidth
+        SelectProps={{ native: true }} label={t(ROBO[key])} value={model.preference(key)}
+        onChange={e => model.configure(key, Number(e.target.value) as 1 | 2 | 3)}>
+        {(key === 'depth' ? ROBO_DEPTH : ROBO_LENGTH).map((label, i) => <option key={label} value={i + 1}>{t(label)}</option>)}
+      </TextField>)}
+    </Box>
+  </Box>;
+}
+
 /** The reader card: what the robot has taken from the reader's reactions, and the lines the reader wrote. */
 export function RoboCardPopup({ book, model, openerId }: { book: CommentBook; model: RoboModel; openerId: string }) {
   const { t, language } = usePdfitI18n();
@@ -98,6 +119,7 @@ export function RoboCardPopup({ book, model, openerId }: { book: CommentBook; mo
   return <ViewerPopupFrame kind="robo-card" book={book} testId="robo-card" title={t(ROBO.card)} onClose={() => { card.close(); document.getElementById(openerId)?.focus(); }}
     minWidth={280} minHeight={260} actions={<ViewerPopupRefreshButton onRefresh={card.load} busy={card.loading} />}>
     <Box aria-busy={card.loading || undefined} sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 1.5, display: 'grid', gap: 1.5, alignContent: 'start' }}>
+      <StudySettings model={model} />
       {card.error && <Alert severity="error" data-testid="robo-card-error">{t(ROBO_FAILURE[card.error])}</Alert>}
       {!data && card.loading && <CircularProgress size={22} aria-hidden="true" sx={{ justifySelf: 'center' }} />}
       {data && <>

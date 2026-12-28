@@ -1,7 +1,7 @@
 import { Emitter } from '../../../model/page-translation/Emitter.js';
 import { readServerSentData } from '../../../../common/protocol/server-sent-data.js';
 import {
-  ROBO_MESSAGES, isRoboId, isRoboRedraft, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
+  ROBO_MESSAGES, ROBO_KINDS, type RoboKind, isRoboId, isRoboRedraft, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
 } from '../../../../common/protocol/book-bot/robo.js';
 import {
   ROBO_EVENTS, ROBO_EVENT_BATCH, ROBO_GUIDE_LIMIT, ROBO_GUIDE_TARGETS, ROBO_NOTE_LIMIT, ROBO_REASONS, parseRoboGuideInput,
@@ -55,6 +55,40 @@ export class RoboModel extends Emitter {
   private generation?: AbortController;
   private input?: RoboInput;
   private retryAt = 0;
+  private paused = false;
+  private manual?: RoboKind;
+  private unavailable = false;
+  private readonly disabled = new Set<RoboKind>();
+  private depth: 1 | 2 | 3 = 2;
+  private length: 1 | 2 | 3 = 2;
+  get requested() { return this.manual; }
+  get requestFailed() { return this.unavailable; }
+  enabled(kind: RoboKind) { return !this.disabled.has(kind); }
+  preference(key: 'depth' | 'length') { return this[key]; }
+  configure(key: 'depth' | 'length', value: 1 | 2 | 3) {
+    this[key] = value;
+    this.refresh();
+  }
+  toggleKind(kind: RoboKind) {
+    if (!this.disabled.delete(kind)) this.disabled.add(kind);
+    this.refresh();
+  }
+  ask(kind: RoboKind) { this.refresh(kind); }
+
+  private refresh(kind?: RoboKind) {
+    this.manual = kind;
+    this.unavailable = this.paused = false;
+    if (kind) this.retryAt = 0;
+    clearTimeout(this.retry);
+    this.generation?.abort();
+    // Discard only the unseen prefetch. It never acquires a watch or a reader event.
+    if (this.messages.length > this.shown + 1) {
+      clearTimeout(this.timer);
+      this.messages.splice(this.shown + 1);
+    }
+    this.emit();
+    void this.generate();
+  }
   private remaining = DISPLAY;
   private since = 0;
   private timer?: ReturnType<typeof setTimeout>;
@@ -97,7 +131,7 @@ export class RoboModel extends Emitter {
     this.folded = visibility?.minimized ?? false;
     const [path, query = ''] = url.split('?');
     this.route = to => `${path.slice(0, path.length - ROBO_MESSAGES.length)}${to}?${query}`;
-    this.card = new RoboCardModel(this.route, (input, init) => this.request(input, init));
+    this.card = new RoboCardModel(this.route, (input, init) => this.request(input, init), () => this.refresh(this.manual));
   }
 
   get current() { return this.messages[this.cursor]; }
@@ -266,12 +300,14 @@ export class RoboModel extends Emitter {
     }
   }
 
-  get previous() { return this.cursor > 0 || (this.cursor === 0 && this.more && !this.loadingOlder); }
-  get next() { return this.cursor < this.shown; }
+  get previous() { return (this.cursor < 0 && this.shown >= 0) || this.cursor > 0 || (this.cursor === 0 && this.more && !this.loadingOlder); }
+  get next() { return this.cursor >= 0 && this.cursor < this.shown; }
 
   follow(page: number, language: string) {
+    const changed = this.input && (page !== this.input.page || language !== this.input.language);
     this.input = { page, language };
-    void this.generate();
+    if (changed) this.refresh();
+    else void this.generate();
   }
 
   get minimized() { return this.folded; }
@@ -309,7 +345,7 @@ export class RoboModel extends Emitter {
 
   private schedule() {
     clearTimeout(this.timer);
-    if (!this.visible || this.panel || this.cursor + 1 >= this.messages.length) return;
+    if (!this.visible || !this.current || this.panel || this.cursor + 1 >= this.messages.length) return;
     const wait = this.remaining - (performance.now() - this.since);
     this.timer = setTimeout(() => {
       if (!this.visible) return;
@@ -441,6 +477,11 @@ export class RoboModel extends Emitter {
 
   async move(direction: -1 | 1) {
     if (direction === 1 ? !this.next : !this.previous) return;
+    if (direction === -1 && this.cursor < 0) {
+      this.show(this.shown);
+      this.record(this.current.id, { type: 'revisited', detail: {} });
+      return;
+    }
     if (direction === -1 && this.cursor === 0) {
       this.loadingOlder = true;
       this.emit();
@@ -469,7 +510,9 @@ export class RoboModel extends Emitter {
 
   private async generate() {
     // One unseen bubble is enough: a longer queue would be written before the reader's latest reactions count.
-    if (this.generation || !this.visible || !this.input || (this.loaded && this.messages.length - 1 > this.shown)) return;
+    if (this.generation || !this.visible || !this.input || this.paused ||
+        (!this.manual && this.disabled.size === ROBO_KINDS.length) ||
+        (this.loaded && this.messages.length - 1 > this.shown)) return;
     clearTimeout(this.retry);
     const wait = this.retryAt - performance.now();
     if (wait > 0) {
@@ -478,19 +521,26 @@ export class RoboModel extends Emitter {
     }
     const controller = new AbortController();
     const { signal } = controller;
+    const manual = this.manual;
     this.generation = controller;
     try {
       if (!this.loaded) {
         const history = await this.history();
+        if (signal.aborted) return;
         this.loaded = true;
         this.messages = history.messages;
         this.more = history.more;
-        if (this.messages.length) this.show(this.messages.length - 1);
+        this.shown = this.messages.length - 1;
+        const latest = this.messages[this.shown];
+        if (latest && (latest.quiz || (latest.lesson && latest.page === this.input.page))) this.show(this.shown);
+        else if (latest) this.emit();
         if (!this.visible || signal.aborted) return;
       }
-      // Snapshot only at dispatch. Turning a page never cancels an in-flight request.
+      const input: RoboInput = { ...this.input, ...(manual && { request: manual }),
+        ...(this.disabled.size && { disabled: [...this.disabled] }),
+        ...(this.depth !== 2 && { depth: this.depth }), ...(this.length !== 2 && { length: this.length }) };
       const response = await this.request(this.url, {
-        signal, method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(this.input),
+        signal, method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(input),
       });
       let result: unknown;
       if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
@@ -498,17 +548,29 @@ export class RoboModel extends Emitter {
       } else if (response.ok) result = await response.json();
       if (signal.aborted) return;
       if (isRoboRedraft(result)) {
-        this.retryAt = performance.now() + 15_000;
+        if (manual || ('idle' in result && result.idle)) {
+          this.paused = true;
+          this.unavailable = !!manual;
+        } else this.retryAt = performance.now() + 15_000;
         return;
       }
       const message = parseRoboMessage(result);
       if (!message) throw new Error('No idea available');
+      if (message.lesson && message.page !== this.input.page) { this.paused = true; return; }
       this.messages.push(message);
-      if (!this.current) this.show(0);
+      if (manual || !this.current || (!this.panel && message.lesson && this.current.page !== message.page && !this.current.quiz))
+        this.show(this.messages.length - 1);
       else if (this.cursor === this.messages.length - 2) this.schedule();
     } catch {
-      if (!signal.aborted) this.retryAt = performance.now() + RETRY;
+      if (!signal.aborted) {
+        this.retryAt = performance.now() + RETRY;
+        this.unavailable = !!manual;
+      }
     } finally {
+      if (!signal.aborted && manual) {
+        this.manual = undefined;
+        this.emit();
+      }
       this.generation = undefined;
       void this.generate();
     }
@@ -611,7 +673,7 @@ export async function runAssistantRoboAction(model: RoboModel, args: Record<stri
   const feedback = model.feedback;
   const kept = typeof operation === 'string' && /^(card|reflect)/.test(operation) ? card.card : undefined;
   return { minimized: model.minimized,
-    message: message && { page: message.page, text: message.text, quiz: message.quiz, saved: !!message.commented, rating: message.rating ?? 0,
+    message: message && { page: message.page, text: message.text, ...(message.lesson && { lesson: message.lesson }), quiz: message.quiz, saved: !!message.commented, rating: message.rating ?? 0,
       ...(feedback && { reasons: feedback.reasons, note: feedback.note ?? null }) },
     selected: model.selection ?? null, hasPrevious: model.previous, hasNext: model.next, canUndoDismiss: model.canUndo,
     // False: the reaction is kept in this tab and is still being sent.

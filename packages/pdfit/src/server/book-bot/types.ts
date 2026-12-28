@@ -1,5 +1,5 @@
 import type { AiModelQueue } from '../services/aiModelQueue.js';
-import type { RoboMessage } from '../../common/protocol/book-bot/robo.js';
+import type { RoboLesson, RoboMessage } from '../../common/protocol/book-bot/robo.js';
 import type {
   RoboEventInput, RoboGuide, RoboGuideInput, RoboGuideScope, RoboGuideTarget, RoboQuizForm, RoboReason,
 } from '../../common/protocol/book-bot/roboFeedback.js';
@@ -15,6 +15,7 @@ export type SavedPageReader = { pages(book: BookBotBook, ranges: BookBotPageRang
 
 /** How a bubble was made. Stored as JSON: a new robot feature adds its own optional fields. */
 export type RoboMeta = {
+  lesson?: RoboLesson;
   voice?: 'notice' | 'try' | 'play';
   /** Verbatim source phrase the bubble rests on. */
   clue?: string;

@@ -35,7 +35,7 @@ async function reading(t, history = [message(1)], more = false) {
       calls.push(call);
       return reply.card(call);
     }
-    if (!init.body) return Response.json(url.includes('&before=') ? { messages: [], more: false } : { messages: history, more });
+    if (!init.body) return Response.json(url.includes('&before=') ? { messages: [], more: false } : { messages: history.map(m => ({ ...m, lesson: 'core', page: 2 })), more });
     return new Promise(resolve => posts.push({ finish: (n, extra) => resolve(Response.json({ ...message(n), ...extra })) }));
   });
   model.follow(2, 'ko');
@@ -282,7 +282,7 @@ test('requests use the fetch installed when they are made, so the account header
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
     seen.push({ url, keepalive: init.keepalive });
     if (url.includes('/events')) return saved();
-    return init.body ? new Promise(() => {}) : Response.json({ messages: [message(1)], more: false });
+    return init.body ? new Promise(() => {}) : Response.json({ messages: [{ ...message(1), lesson: 'core' }], more: false });
   });
   model.follow(1, 'ko');
   model.setVisible(true);
@@ -380,7 +380,7 @@ test('the bot rates, dismisses and keeps the card through the same model, with r
   assert.deepEqual(state.card.quiz, { level: 2, form: 'spot', retry: false });
   calls.length = 0;
   await assert.rejects(run({ operation: 'card_add' }), /Give text/);
-  await assert.rejects(run({ operation: 'card_add', text: '짧게', when: 'page' }), /line, quiz, all/);
+  await assert.rejects(run({ operation: 'card_add', text: '짧게', when: 'page' }), /line, core, concept, compare, condition, example, steps, quiz, all/);
   await run({ operation: 'card_add', text: '짧게 말해' });
   await run({ operation: 'card_edit', guideId: '1', when: 'quiz' });
   await assert.rejects(run({ operation: 'card_edit', guideId: '1', scope: 'reader' }), /scope of a line cannot change/);

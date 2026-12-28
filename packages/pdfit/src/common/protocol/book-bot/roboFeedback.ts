@@ -1,4 +1,4 @@
-import { isRoboId } from './robo.js';
+import { isRoboId, ROBO_LESSONS } from './robo.js';
 
 /** Mounted next to ROBO_MESSAGES. Every route takes the book as `?folder=&filename=`. */
 export const ROBO_EVENTS = '/robo/events';
@@ -35,7 +35,7 @@ export type RoboEventInput = { key: string; messageId: string } & (
 export type RoboEventType = RoboEventInput['type'];
 export type RoboEventsRequest = { language: string; events: RoboEventInput[] };
 
-export const ROBO_GUIDE_TARGETS = ['line', 'quiz', 'all'] as const;
+export const ROBO_GUIDE_TARGETS = ['line', ...ROBO_LESSONS, 'quiz', 'all'] as const;
 export type RoboGuideTarget = (typeof ROBO_GUIDE_TARGETS)[number];
 export type RoboGuideScope = 'book' | 'reader';
 /** One line of the reader card: an instruction the writer prompts follow. */

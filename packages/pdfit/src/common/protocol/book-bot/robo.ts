@@ -4,10 +4,18 @@ export function isRoboRedraft(data: unknown): data is typeof ROBO_REDRAFT {
   return !!data && typeof data === 'object' && 'redraft' in data && data.redraft === true;
 }
 export const ROBO_BATCH = 64;
-export type RoboInput = { page: number; language: string };
+export const ROBO_LESSONS = ['core', 'concept', 'compare', 'condition', 'example', 'steps'] as const;
+export type RoboLesson = (typeof ROBO_LESSONS)[number];
+export const ROBO_KINDS = [...ROBO_LESSONS, 'quiz'] as const;
+export type RoboKind = (typeof ROBO_KINDS)[number];
+export const isRoboLesson = (value: unknown): value is RoboLesson => ROBO_LESSONS.includes(value as RoboLesson);
+export type RoboInput = {
+  page: number; language: string; request?: RoboKind; disabled?: RoboKind[];
+  depth?: 1 | 2 | 3; length?: 1 | 2 | 3;
+};
 export type RoboQuiz = { choices: string[]; correct: number; explanation: string; feedback?: string[] };
 /** `commented` stays true once the message was copied into a comment. `rating` is the reader's latest one. */
-export type RoboMessage = { id: string; page: number; text: string; quiz?: RoboQuiz; commented?: boolean; rating?: 1 | -1 };
+export type RoboMessage = { id: string; page: number; text: string; lesson?: RoboLesson; quiz?: RoboQuiz; commented?: boolean; rating?: 1 | -1 };
 
 export function parseRoboQuiz(value: unknown): RoboQuiz | null {
   if (!value || typeof value !== 'object') return null;
@@ -37,7 +45,13 @@ export function parseRoboInput(value: unknown): RoboInput | null {
   const { page, language } = value as Record<string, unknown>;
   if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 ||
       typeof language !== 'string' || !/^[a-z]{2}$/.test(language)) return null;
-  return { page, language };
+  const { request, disabled, depth, length } = value as RoboInput;
+  if ((request !== undefined && !ROBO_KINDS.includes(request)) ||
+      (disabled !== undefined && (!Array.isArray(disabled) || disabled.length > ROBO_KINDS.length ||
+        disabled.some(kind => !ROBO_KINDS.includes(kind)))) ||
+      [depth, length].some(n => n !== undefined && ![1, 2, 3].includes(n))) return null;
+  return { page, language, ...(request && { request }), ...(disabled && { disabled: [...new Set(disabled)].sort() }),
+    ...(depth && { depth }), ...(length && { length }) };
 }
 
 export function parseRoboMessage(value: unknown): RoboMessage | null {
@@ -48,7 +62,8 @@ export function parseRoboMessage(value: unknown): RoboMessage | null {
   const quiz = 'quiz' in value ? parseRoboQuiz(value.quiz) : null;
   const commented = 'commented' in value && value.commented === true;
   const rating = 'rating' in value && (value.rating === 1 || value.rating === -1) ? value.rating : undefined;
-  return { id, page, text, ...(quiz ? { quiz } : {}), ...(commented ? { commented } : {}), ...(rating ? { rating } : {}) };
+  const lesson = 'lesson' in value && isRoboLesson(value.lesson) ? value.lesson : undefined;
+  return { id, page, text, ...(quiz ? { quiz } : lesson ? { lesson } : {}), ...(commented ? { commented } : {}), ...(rating ? { rating } : {}) };
 }
 
 export function parseRoboHistory(value: unknown): RoboHistory | null {

@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import type { RoboMessage } from '../../common/protocol/book-bot/robo.js';
+import { isRoboLesson, type RoboMessage } from '../../common/protocol/book-bot/robo.js';
 import type { MetadataStore } from '../../shared/index.js';
 import { bookTitleFromFilename } from '../services/tagSuggestion.js';
 import type { BookBotClip, BookBotPage, BookBotStore, RoboMeta, RoboTurn } from '../book-bot/types.js';
@@ -89,8 +89,8 @@ const messageColumns = `m.id::text AS id, m.page, m.body AS text, m.quiz, m.comm
   (SELECT (e.detail->>'value')::int FROM book_robo_events e
    WHERE e.message_id = m.id AND e.type = 'rated' ORDER BY e.id DESC LIMIT 1) AS rating,
   m.meta, m.dismissed_at IS NOT NULL AS dismissed`;
-const message = ({ id, page, text, quiz, commented, rating }: MessageRow): RoboMessage => ({
-  id, page, text, ...(quiz ? { quiz } : {}), commented, ...(rating === 1 || rating === -1 ? { rating } : {}),
+const message = ({ id, page, text, quiz, commented, rating, meta }: MessageRow): RoboMessage => ({
+  id, page, text, ...(quiz ? { quiz } : isRoboLesson(meta?.lesson) ? { lesson: meta.lesson } : {}), commented, ...(rating === 1 || rating === -1 ? { rating } : {}),
 });
 export function createPostgresBookBot(db: Pool, metadata: MetadataStore): BookBotStore {
   return {
