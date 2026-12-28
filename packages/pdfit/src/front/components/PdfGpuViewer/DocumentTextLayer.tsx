@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { Box, Button } from '@mui/material';
 import type { PdfGpuViewerController } from '@pdfgpu/core';
 import type { PageTextModel, SelectablePageText } from '../../viewer/text-selection/pageTextModel.js';
@@ -25,7 +26,7 @@ const TextPage = memo(function TextPage({ pageIndex, page }: { pageIndex: number
     data-testid="pdf-selectable-page"
     data-page-index={pageIndex}
     data-text-source={page.source}
-    style={{ position: 'absolute', left: 0, top: 0, width: page.width, height: page.height, overflow: 'hidden', transformOrigin: '0 0' }}
+    style={{ position: 'absolute', left: 0, top: 0, width: page.width, height: page.height, overflow: 'clip', transformOrigin: '0 0' }}
   >
     {page.runs.map((run, index) => <span
       key={index}
@@ -40,16 +41,36 @@ const TextPage = memo(function TextPage({ pageIndex, page }: { pageIndex: number
 
 type Props = {
   controller: PdfGpuViewerController;
+  viewport: HTMLDivElement;
   model: PageTextModel;
   enabled: boolean;
   visiblePages: readonly number[];
   activePageIndex: number;
 };
 
-export const DocumentTextLayer = memo(function DocumentTextLayer({ controller, model, enabled, visiblePages, activePageIndex }: Props) {
+export const DocumentTextLayer = memo(function DocumentTextLayer({ controller, viewport, model, enabled, visiblePages, activePageIndex }: Props) {
   const { t } = usePdfitI18n();
   const rootRef = useRef<HTMLDivElement>(null);
-  const { showCopy, copy, ...touch } = useTouchTextSelection(rootRef, enabled);
+  const host = useMemo(() => document.createElement('div'), [viewport]);
+  const { showCopy, copy } = useTouchTextSelection(rootRef, viewport, enabled);
+  // PDFGPU projects pages in viewport coordinates. Pin the layer like its canvas,
+  // without adding a second page of height to the scrollable content.
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    Object.assign(host.style, { position: 'sticky', top: '0', left: '0', height: '100%', zIndex: '3', pointerEvents: 'none' });
+    viewport.prepend(host);
+    const { overflowX, touchAction } = viewport.style;
+    // The core hides horizontal overflow. Allow native panning when zoomed
+    // and honor the enclosing surface's page-swipe policy on fitted pages.
+    viewport.style.overflowX = 'auto';
+    viewport.style.touchAction = 'inherit';
+    return () => {
+      host.remove();
+      viewport.style.overflowX = overflowX;
+      viewport.style.touchAction = touchAction;
+    };
+  }, [viewport, host, enabled]);
+
   const pageKey = enabled ? visiblePages.join(',') : '';
   const pageIndices = useMemo(() => pageKey ? pageKey.split(',').map(Number) : [], [pageKey]);
   const version = useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
@@ -66,6 +87,8 @@ export const DocumentTextLayer = memo(function DocumentTextLayer({ controller, m
     if (!enabled || !root) return;
     const pages = root.querySelectorAll<HTMLElement>('[data-page-index]');
     const project = () => {
+      const margin = -viewport.clientHeight + 'px';
+      if (host.style.marginBottom !== margin) host.style.marginBottom = margin;
       for (const page of pages) {
         const transform = controller.getPageTransform(Number(page.dataset.pageIndex));
         if (!transform) {
@@ -79,7 +102,7 @@ export const DocumentTextLayer = memo(function DocumentTextLayer({ controller, m
     };
     project();
     return controller.subscribeViewport(project);
-  }, [controller, enabled, pageIndices, version]);
+  }, [controller, viewport, host, enabled, pageIndices, version]);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -91,11 +114,14 @@ export const DocumentTextLayer = memo(function DocumentTextLayer({ controller, m
       const active = activePdfTextSelection();
       if (active?.layer === root) active.selection.removeAllRanges();
     };
-  }, [controller, enabled]);
+  }, [controller, viewport, enabled]);
 
   if (!enabled) return null;
-  return <Box ref={rootRef} data-pdf-document-text="" {...touch} sx={{
-    position: 'absolute', inset: 0, zIndex: 3, overflow: 'hidden', pointerEvents: 'none',
+  return createPortal(<Box ref={rootRef} data-pdf-document-text="" sx={{
+    position: 'absolute', inset: 0, overflow: 'clip', pointerEvents: 'none',
+    '&[data-touch-pending] [data-pdf-text-run]': {
+      userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none',
+    },
     '& [data-pdf-text-run]': { whiteSpace: 'pre', color: 'transparent', pointerEvents: 'auto', cursor: 'text',
       userSelect: 'text', WebkitUserSelect: 'text',
       '&::selection': { color: 'transparent', backgroundColor: 'rgba(64,132,255,0.45)' },
@@ -109,5 +135,5 @@ export const DocumentTextLayer = memo(function DocumentTextLayer({ controller, m
       onClick={() => void copy()} sx={{ position: 'absolute', bottom: 12, insetInlineEnd: 18, pointerEvents: 'auto' }}>
       {t(RSC.copySelectedText)}
     </Button>}
-  </Box>;
+  </Box>, host);
 });

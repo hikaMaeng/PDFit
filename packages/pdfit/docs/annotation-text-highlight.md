@@ -21,8 +21,22 @@ points. The text layer applies `getPageTransform()` on zoom, scroll, and
 Deskew updates. Clipboard copy uses the selected offsets. For scans,
 [OCR layout][layout] infers word gaps and joins wrapped lines of Korean
 prose using the OCR boxes. The selectable boxes keep their original
-positions. If a touch hold has produced no browser
-selection after 650 ms, the viewer selects the word and shows a copy button.
+positions.
+
+## Touch scrolling
+
+Swipe over text or a margin to scroll. Hold a word for 650 ms to select it
+and show **Copy text**. Drag after the hold to extend the selection. Moving
+more than 10 CSS pixels before the hold completes, scrolling the page or
+adding a second finger cancels the hold.
+
+The viewer mounts the text layer inside the PDFGPU scroll area. Its sticky
+host follows the canvas, so the page transform accounts for scrolling once.
+Only a completed hold blocks a single-finger drag. A mouse drag selects
+across text boxes. Chrome handles double-click word selection.
+Dragging on empty space still pans the page.
+See the [touch handler](../src/front/viewer/text-selection/touchSelection.ts)
+and [regression plan](../../../apps/pdfit/tests/plans/viewer-touch-scroll-20261228.md).
 
 Highlights saved by the palette use the dragged area's existing vector
 geometry. A future text-based highlight would need to convert the selection

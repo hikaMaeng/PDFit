@@ -258,7 +258,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const pan = usePdfPan(viewportRef, annotation.tool === 'select', () => {
     annotation.setSelectedId(null);
     activePdfTextSelection()?.selection.removeAllRanges();
-  });
+  }, 'native');
   // Wheel on the surface around the core viewport: page modes forward it to the viewport,
   // continuous scroll pans with the select tool. Non-passive so both can call preventDefault.
   const surfaceWheelRef = useNonPassiveWheel<HTMLDivElement>((event) => {
@@ -402,6 +402,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     live.setSpreadPairing(next);
     if (target !== page) live.scrollToPage(target - 1);
   }), [opening, withDisplayController]);
+  // A height-fitted page can still be wider than the viewport.
+  const touchAction = clipArmed || (state.scrollMode === 'page' && state.fitMode === 'page') ? 'none'
+    : state.scrollMode === 'page' && state.fitMode === 'height' ? 'pan-x' : 'auto';
   const pageSwipe = usePageSwipe(
     viewportRef,
     !openingLocked && state.scrollMode === 'page' && annotation.tool === 'select',
@@ -1102,7 +1105,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         <ViewerBackground>
           <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip' }}>
             <PositionedCanvas position={canvasMove.model.position} rightInset={PAGE_SCROLLBAR_WIDTH}>
-              <Box ref={surfaceRef} data-testid="bookmark-capture-surface" sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0, position: 'relative', touchAction: clipArmed || (state.scrollMode === 'page' && (state.fitMode === 'page' || state.fitMode === 'height')) ? 'none' : 'auto', cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default' }} onTouchStart={pageSwipe.touchStart} onTouchEnd={pageSwipe.touchEnd} onTouchCancel={pageSwipe.touchCancel} onPointerDown={annotation.tool === 'bookmark' ? bookmark.pointerDown : annotation.tool === 'select' ? pan.pointerDown : undefined} onPointerMove={annotation.tool === 'bookmark' ? bookmark.pointerMove : annotation.tool === 'select' ? pan.pointerMove : undefined} onPointerUp={annotation.tool === 'bookmark' ? (event) => void bookmark.pointerUp(event) : annotation.tool === 'select' ? pan.pointerUp : undefined} onPointerCancel={annotation.tool === 'bookmark' ? bookmark.cancelCapture : annotation.tool === 'select' ? pan.pointerCancel : undefined} onClickCapture={bookmark.suppressCaptureClick}>
+              <Box ref={surfaceRef} data-testid="bookmark-capture-surface" sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0, position: 'relative', touchAction, cursor: clipArmed && onBookmarkCaptured ? 'crosshair' : annotation.tool === 'select' ? pan.active ? 'grabbing' : 'grab' : 'default' }} onTouchStart={pageSwipe.touchStart} onTouchEnd={pageSwipe.touchEnd} onTouchCancel={pageSwipe.touchCancel} onMouseDown={annotation.tool === 'select' ? pan.mouseDown : undefined} onPointerDown={annotation.tool === 'bookmark' ? bookmark.pointerDown : annotation.tool === 'select' ? pan.pointerDown : undefined} onPointerMove={annotation.tool === 'bookmark' ? bookmark.pointerMove : annotation.tool === 'select' ? pan.pointerMove : undefined} onPointerUp={annotation.tool === 'bookmark' ? (event) => void bookmark.pointerUp(event) : annotation.tool === 'select' ? pan.pointerUp : undefined} onPointerCancel={annotation.tool === 'bookmark' ? bookmark.cancelCapture : annotation.tool === 'select' ? pan.pointerCancel : undefined} onClickCapture={bookmark.suppressCaptureClick}>
                 <Box ref={viewportRef} id={viewportId} dir="ltr" role="region" aria-label="PDF viewer" data-testid="pdfgpu-scroll-area" sx={{
                   width: '100%', height: '100%', overflow: 'auto', scrollbarWidth: 'none', position: 'relative', visibility: openingLocked ? 'hidden' : 'visible',
                   '& [data-pdfgpu-page-shell][data-render-state="idle"]::after': {

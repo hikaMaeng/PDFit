@@ -26,7 +26,7 @@ const selectPages = (state: PdfGpuViewerState) => ({ visiblePages: state.visible
 export const ViewerLayers = memo(function ViewerLayers({ controller, viewport, pageText, bookmarks, recentId, clipTools, ...annotation }: Props) {
   const { visiblePages, activePageIndex } = useViewerSnapshot(controller, EMPTY_PAGES, selectPages);
   return <>
-    <DocumentTextLayer controller={controller} model={pageText} enabled={annotation.tool === 'select'} visiblePages={visiblePages} activePageIndex={activePageIndex} />
+    <DocumentTextLayer controller={controller} viewport={viewport} model={pageText} enabled={annotation.tool === 'select'} visiblePages={visiblePages} activePageIndex={activePageIndex} />
     <ProjectedAnnotations {...annotation} controller={controller} viewport={viewport} visiblePages={visiblePages} />
     <BookmarkOverlayLayer controller={controller} visiblePages={visiblePages} bookmarks={bookmarks} recentId={recentId} tools={clipTools} viewport={viewport} interactive={annotation.tool === 'bookmark'} />
   </>;
