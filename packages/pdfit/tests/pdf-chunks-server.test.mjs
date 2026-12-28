@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { degrees, PDFDocument, PDFName, rgb } from 'pdf-lib';
 import { isLibraryFolderPath, normalizeNewFolderName } from '../dist/common/protocol/library-folder/index.js';
 import { createChunkService } from '../dist/server/pdf-chunks/service.js';
+import { editChunk } from '../dist/server/pdf-chunks/edit.js';
 import { mountChunkRoutes } from '../dist/server/pdf-chunks/router.js';
 import { ChunkCatalog } from '../dist/server/postgres/pdfChunks.js';
 import { describe, pdfium } from '../dist/server/pdf-chunks/pdfium.js';
@@ -342,6 +343,39 @@ test('an earlier reader can keep its descriptor open across a manifest change', 
     assert.equal(hash(await download.handle.readFile()), download.hash);
   } finally { await download.handle.close(); }
 });
+
+test('an empty AcroForm with appearance defaults allows deleting page 226 of 228', async t => {
+  const doc = await PDFDocument.create();
+  for (let page = 1; page <= 228; page++) doc.addPage([page + 100, 600]);
+  doc.catalog.set(PDFName.of('AcroForm'), doc.context.register(doc.context.obj({ Fields: [], DR: {} })));
+  const { service, book, revision, finish } = await fixture(t, 'Library', await doc.save());
+  service.enqueue(book);
+  await finish();
+  const target = await service.editTarget(book, revision, 226);
+  const { change, files } = await editChunk(target, { page: 226, operation: 'delete' });
+  assert.equal(change.pageCount, 227);
+  const saved = await PDFDocument.load(await readFile(chunkPath(target.source, files[0].fileKey)));
+  assert.deepEqual(saved.getPages().map(page => page.getWidth()), [321, 322, 323, 324, 325, 327, 328]);
+});
+
+for (const kind of ['field', 'orphan widget', 'XFA', 'signature flags', 'missing fields']) {
+  test('chunk extraction rejects a form with ' + kind, async t => {
+    const doc = await PDFDocument.create();
+    doc.addPage();
+    const other = doc.addPage();
+    const form = doc.context.obj({ Fields: [] });
+    doc.catalog.set(PDFName.of('AcroForm'), doc.context.register(form));
+    if (kind === 'field') doc.getForm().createTextField('input');
+    if (kind === 'orphan widget') other.node.addAnnot(doc.context.register(doc.context.obj({ Subtype: 'Widget' })));
+    if (kind === 'XFA') form.set(PDFName.of('XFA'), doc.context.obj([]));
+    if (kind === 'signature flags') form.set(PDFName.of('SigFlags'), doc.context.obj(3));
+    if (kind === 'missing fields') form.delete(PDFName.of('Fields'));
+    const { service, book, revision, finish } = await fixture(t, 'Library', await doc.save({ updateFieldAppearances: false }));
+    service.enqueue(book);
+    await finish();
+    await assert.rejects(service.editTarget(book, revision, 1), { code: 'unsupported' });
+  });
+}
 
 test('source permissions stripped by a splitter cannot enable editing', async t => {
   const doc = await PDFDocument.create();

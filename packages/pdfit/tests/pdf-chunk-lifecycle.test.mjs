@@ -45,6 +45,7 @@ test('chunk editing moves the PG map before publication and preserves the reader
     const source = path.join(root, book.filename);
     const doc = await PDFDocument.create();
     for (let i = 1; i <= 41; i++) doc.addPage([100 + i, 300]);
+    doc.getForm(); // An empty AcroForm must survive extraction and write-back.
     await writeFile(source, await doc.save());
     const initial = await stat(source);
     await store.syncBooks([{ ...book, size: initial.size, modified_at: initial.mtime.toISOString() }]);
@@ -59,6 +60,14 @@ test('chunk editing moves the PG map before publication and preserves the reader
     const failures = () => scheduler.status().types.flatMap(type => type.recentFailures);
     const start = (await catalog.book(book)).revision;
     assert.deepEqual(await chunks.states([book]), ['missing']);
+    const rejection = await catalog.requestChunk(book, false);
+    await pool.query("UPDATE reader_pdf_chunk_status SET state='unsupported' WHERE job_id=$1", [rejection.ticket.id]);
+    assert.deepEqual(await chunks.states([book]), ['missing']);
+    const retry = await catalog.requestChunk(book, false);
+    assert.equal(await catalog.settleChunk(retry.ticket, 'unsupported'), true);
+    assert.deepEqual(await chunks.states([book]), ['unsupported']);
+    assert.deepEqual(await catalog.requestChunk(book, false), { state: 'unsupported' });
+    await pool.query("DELETE FROM reader_pdf_chunk_status WHERE job_id=$1", [retry.ticket.id]);
     await assert.rejects(save(start, 'insert-before', 20), { code: 'chunk-pending' });
     assert.deepEqual(events, []);
     for (let i = 0; i < 500 && !scheduler.status().types[0].completedTotal; i++) await delay(10);

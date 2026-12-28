@@ -134,15 +134,19 @@ export default defineTask<ChunkJob, Extraction>({
         doc = pdf.FPDF_LoadCustomDocument(access, '');
         if (reader.failed()) throw new Error('Could not read PDF source');
         if (!doc || pdf.FPDF_GetSecurityHandlerRevision(doc) >= 0 ||
-            pdf.FPDF_GetSignatureCount(doc) !== 0 || pdf.FPDF_GetFormType(doc) !== 0) return 'unsupported';
+            pdf.FPDF_GetSignatureCount(doc) !== 0) return 'unsupported';
+        const form = pdf.FPDF_GetFormType(doc);
+        // PDFium reports FPDF_FORMTYPE_ACRO_FORM even for /Fields [].
+        if (form !== 0 && (form !== 1 || stat.size > PDF_PAGE_EDIT_MAX_BYTES)) return 'unsupported';
         const count = pdf.FPDF_GetPageCount(doc);
         if (!Number.isSafeInteger(count) || count < 1) return 'unsupported';
         // Splitting can strip the original document's permissions dictionary.
-        // Preflight once against the same parser used for queued write-back.
-        if (!job.missing && stat.size <= PDF_PAGE_EDIT_MAX_BYTES) {
-          const { loadEditablePdf } = await import('../pdf-page-edit/editPdfOperations.js');
+        // Check forms even when repairing an existing plan without an inspection job.
+        if (form === 1 || (!job.missing && stat.size <= PDF_PAGE_EDIT_MAX_BYTES)) {
+          const { loadEditablePdf, hasEmptyAcroForm } = await import('../pdf-page-edit/editPdfOperations.js');
           const editable = await loadEditablePdf(await handle.readFile());
-          if ('error' in editable || editable.getPageCount() !== count) return 'unsupported';
+          if ('error' in editable || editable.getPageCount() !== count ||
+              (form === 1 && !hasEmptyAcroForm(editable))) return 'unsupported';
         }
         if (!job.missing || job.pageCount !== count) return { count };
         for (const range of job.missing) {

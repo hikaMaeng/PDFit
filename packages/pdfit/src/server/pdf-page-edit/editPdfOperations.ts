@@ -123,6 +123,24 @@ function cleanObjects(pdf: PDFDocument, deleted: ReadonlySet<PDFRef>) {
   }
 }
 
+// Some PDF writers leave default fonts and appearance settings in an empty form.
+// A widget can be present on a page even if the field tree does not list it.
+export function hasEmptyAcroForm(pdf: PDFDocument): boolean {
+  try {
+    const form = pdf.catalog.lookup(name('AcroForm'), PDFDict);
+    if (form.lookup(name('Fields'), PDFArray).size() !== 0 ||
+        form.has(name('XFA')) || form.has(name('SigFlags')) || form.has(name('CO'))) return false;
+    return pdf.getPages().every(page => {
+      const annotations = page.node.lookupMaybe(name('Annots'), PDFArray);
+      return !annotations?.asArray().some(ref =>
+        pdf.context.lookup(ref, PDFDict).lookup(name('Subtype'), PDFName) === name('Widget'));
+    });
+  } catch {
+    // Malformed or unresolved form and annotation references are not safe to split.
+    return false;
+  }
+}
+
 export async function loadEditablePdf(source: Uint8Array): Promise<PDFDocument | { error: PdfPageEditErrorCode }> {
   let pdf: PDFDocument;
   try {

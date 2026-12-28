@@ -20,6 +20,8 @@ export const pdfChunkStatusSchema = `
 `;
 
 const snapshot = 'jsonb_build_array(b.folder,b.filename,b.size,b.modified_at,extract(epoch from b.registered_at))';
+// Recheck old rejections on demand without invalidating ready files or in-flight jobs.
+const unsupportedSnapshot = `${snapshot} || '["empty-acroform-v1"]'::jsonb`;
 export type ChunkTicket = { book: PageEditBook; id: string };
 type RequestResult = { state: PdfChunkState; ticket?: ChunkTicket; changed?: boolean };
 
@@ -137,7 +139,7 @@ export class ChunkCatalog {
       FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS q(folder,filename,ord)
       LEFT JOIN books b ON b.folder=q.folder AND b.filename=q.filename AND b.available AND b.size>0
       LEFT JOIN reader_pdf_chunk_status s ON s.folder=b.folder AND s.filename=b.filename
-        AND s.development=$3 AND s.source=${snapshot}
+        AND s.development=$3 AND s.source=CASE WHEN s.state='unsupported' THEN ${unsupportedSnapshot} ELSE ${snapshot} END
       LEFT JOIN reader_pdf_chunks c ON c.folder=s.folder AND c.filename=s.filename AND c.development=$3
       LEFT JOIN reader_page_counts n ON n.folder=s.folder AND n.filename=s.filename
       LEFT JOIN pdf_page_edit_pending p ON p.folder=b.folder AND p.filename=b.filename
@@ -203,7 +205,8 @@ export class ChunkCatalog {
   async settleChunk({ book, id }: ChunkTicket, state: 'ready' | 'failed' | 'unsupported',
     physicalRevision?: string, pages?: number): Promise<boolean> {
     const result = await this.pool.query(`UPDATE reader_pdf_chunk_status s
-      SET state=$5,physical_revision=$6,pages=$7 FROM books b
+      SET state=$5,physical_revision=$6,pages=$7,
+        source=CASE WHEN $5='unsupported' THEN ${unsupportedSnapshot} ELSE s.source END FROM books b
       WHERE b.folder=$1 AND b.filename=$2 AND b.available AND s.folder=b.folder AND s.filename=b.filename
         AND s.development=$3 AND s.job_id=$4 AND s.source=${snapshot} AND s.state='pending'`,
       [...key(book), !pdfitBackgroundTasksEnabled(), id, state, physicalRevision, pages]);
