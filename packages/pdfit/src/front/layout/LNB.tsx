@@ -75,6 +75,7 @@ import { UNTAGGED_CHANGED_EVENT, UNTAGGED_PATH } from '../model/untagged.js';
 import { FAVORITES_PATH } from '../model/favorites.js';
 import { RECENT_BOOKS_CHANGED_EVENT, RECENT_BOOKS_PATH } from '../model/recentBooks.js';
 import { favoritesModel } from '../model/favoritesModel.js';
+import { chunkStatusModel } from '../model/chunkStatusModel.js';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import { TAG_INDEX_PATH } from '../model/tagIndex.js';
 import { TAG_SUMMARY_OPTIMISTIC_EVENT, type TagSummaryOptimisticDetail } from '../model/tagSummaryEvents.js';
@@ -518,10 +519,13 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       folderLibraryModel.invalidateFiles();
     };
     const disconnectSync = backgroundSyncModel.subscribe(revalidateFolders);
+    window.addEventListener('focus', chunkStatusModel.refresh);
 
     const connect = () => {
       source = new EventSource('/api/events');
+      if (retryTimer) source.onopen = () => chunkStatusModel.refresh();
       source.onmessage = (event) => {
+        if (event.data === 'chunks-changed') chunkStatusModel.refresh();
         if (event.data === 'folders-changed') {
           void loadFolders();
           folderChangesPending = true;
@@ -557,6 +561,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     return () => {
       source?.close();
       disconnectSync();
+      window.removeEventListener('focus', chunkStatusModel.refresh);
       if (retryTimer) {
         clearTimeout(retryTimer);
       }

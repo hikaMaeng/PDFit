@@ -4,6 +4,8 @@ import express from 'express';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { test } from 'node:test';
 import { parseTranslationChange } from '../dist/common/protocol/page-translation/index.js';
+import { pageOcrModel } from '../dist/front/model/pageOcr.js';
+import { runAssistantPagePanel } from '../dist/front/viewer/assistantPageControls.js';
 import { pageTranslationModel as model } from '../dist/front/model/page-translation/index.js';
 import { createPageTranslationRouter } from '../dist/server/page-translation/router.js';
 import { createPageTranslationService } from '../dist/server/page-translation/service.js';
@@ -48,6 +50,51 @@ async function until(expectation) {
   for (let attempt = 0; attempt < 100 && !expectation(); attempt++) await nextTurn();
   assert.ok(expectation(), 'The translation model did not settle.');
 }
+
+test('the translation tab shares the OCR page, follows the viewer and retains manual drafts', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    pageOcrModel.close();
+    model.dispose(book.folder, book.filename);
+    globalThis.fetch = originalFetch;
+  });
+  globalThis.fetch = async url => {
+    const endpoint = new URL(url, 'http://pdfit.test');
+    if (endpoint.pathname === '/api/page-translation') return Response.json({ languages: defaultLanguages, translation: null });
+    return new Response(null, { status: 204 });
+  };
+  pageOcrModel.open(book.folder, book.filename, 1, 3, revision);
+  pageOcrModel.move(1);
+  pageOcrModel.selectTab('translation');
+  const second = model.target.page;
+  assert.equal(second.target.page, 2);
+  await until(() => second.loaded);
+  second.setMode('manual');
+  second.setDraft('Keep this draft');
+  pageOcrModel.move(1);
+  assert.equal(model.target.page.target.page, 3);
+  pageOcrModel.move(1);
+  assert.equal(pageOcrModel.target.page, 3);
+  pageOcrModel.followViewerPage(book, 2);
+  assert.equal(model.target.page, second);
+  assert.equal(pageOcrModel.target.page, 2);
+  pageOcrModel.selectTab('ocr');
+  assert.equal(model.target, null);
+  pageOcrModel.followViewerPage(book, 1);
+  assert.equal(pageOcrModel.target.page, 2, 'translation does not change the OCR follow setting');
+  pageOcrModel.selectTab('translation');
+  await until(() => !second.getRefreshing());
+  assert.equal(model.target.page.getDraft(), 'Keep this draft');
+  assert.equal(model.target.page.mode, 'manual');
+  pageOcrModel.updateDocument(book, 'edited', { operation: 'delete', page: 1, pageCount: 2 });
+  assert.equal(pageOcrModel.target.page, 1);
+  assert.equal(pageOcrModel.target.pageCount, 2);
+  assert.equal(model.target.page.target.page, 1);
+  await runAssistantPagePanel({ ...book, revision: 'edited' }, 'translation', 'close');
+  assert.equal(pageOcrModel.target, null);
+  assert.equal(model.target, null);
+  assert.equal(pageOcrModel.tab, 'ocr');
+});
 
 test('page translation revalidates scoped changes and preserves drafts and streaming output', async (t) => {
   const originalFetch = globalThis.fetch;

@@ -15,13 +15,13 @@ is preparing. **Prepare script** appears beside it until the script arrives.
 **Read aloud** can join a pending script request. Each `page-speech-progress-box`
 accepts clicks in all three audio states. Editing locks the buttons. [Browser scenario](testing.md#page-text-popup)
 
-The Free [translation popup](api.md#page-translation-local-runtime) exposes the
-**Translation** dialog, **Source language** and **Target language** comboboxes,
+The [Translation tab](api.md#page-translation-local-runtime) in the Free OCR dialog exposes
+the **Source language** and **Target language** comboboxes,
 **OCR** and **Manual input** radios, and the **Original text** textarea when
 manual input is selected. **Run OCR** appears beside the source choices when
 the page lacks saved OCR text. **Translate** runs the selected source. **Edit**,
 **Done**, and **Cancel** control the **Translation result** textarea.
-`page-translation-open` identifies the toolbar button and `page-translation-result`
+`page-translation-panel` identifies the tab content and `page-translation-result`
 identifies the rendered Markdown.
 [Browser scenario](testing.md#page-translation)
 
@@ -66,8 +66,8 @@ The shared [sidebar](../src/front/layout/LNB.tsx) consumes the server’s folder
   viewer state into `useState`.
 * Consumer: the integrated app `client/viewer` entry. Invariants: the viewer keeps
   `/viewer/:folder/:filename`, existing viewer-state payloads, semantic toolbar
-  roles, and a WebGPU requirement for document rendering. The **Deskew** toolbar
-  button exposes its current state through `aria-pressed`.
+  roles, and a WebGPU requirement for document rendering. The **Image** dialog contains
+  the **Deskew** switch and the **Background color** group of 20 swatches.
 * Consumer: the PDF.js and GPU local viewer toolbars. [Document scan](api.md#document-scan) uses one server job per book and shares the runtime's OCR capacity. Browser locators use the named `Scan status` button and dialog, `Scan start page` spinbutton, scan progress bar, and in-flight summary button. The summary opens the named `Pages in progress` dialog, whose list items show only in-flight page numbers. In `Scan status`, each page button's accessible name includes its number and known status. The title bar has a single named `Close` button.
 * Both engines expose **Clips** in the **PDF annotation tools** complementary
   landmark. The control's `aria-pressed` reports capture mode and `aria-expanded`

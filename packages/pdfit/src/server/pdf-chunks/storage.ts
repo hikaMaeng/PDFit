@@ -139,15 +139,6 @@ type DiskManifest = {
   files: { fileKey: string; identity: string }[];
 };
 
-export function markUnsupported(source: ChunkSource) {
-  return publishJson(path.join(directory(source), 'unsupported.json'), source.identity);
-}
-
-export async function unsupported(source: ChunkSource) {
-  await createLibraryPathCheck(source.cacheRoot)(directory(source), true);
-  return await metadata<string>(path.join(directory(source), 'unsupported.json')) === source.identity;
-}
-
 export async function composeManifest(source: ChunkSource, plan: StoredChunk[]): Promise<DiskManifest> {
   await checkDirectory(source.cacheRoot, directory(source));
   const pages: Pages = [];

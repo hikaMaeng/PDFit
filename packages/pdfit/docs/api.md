@@ -343,7 +343,7 @@ rendering the page or calling a vision model.
 `POST /api/ocr/page` `{ folder, filename, pageIndex }` (0-based) returns
 `{ text, source, cached, pageIndex, pageCount, durationMs }`. `source: 'blank'` records an empty page or a vision result with no readable page text. Its `text` field is empty. `source: 'none'` means vision was required and no model was configured. Errors: `400` invalid
 body or page out of range, `404` file not found, `502` task or model failure.
-With `refreshEmpty: true`, **Run OCR** in the translation popup reuses nonblank
+With `refreshEmpty: true`, **Run OCR** in the Translation tab reuses nonblank
 saved text and confirmed blank pages. It reruns recognition for other empty results.
 Free stores page metadata in PostgreSQL. File-backed adapters cache results in `<ocrCacheRoot>/<sha1(folder NUL filename)>.v2-<mtimeMs-size>.p<index>.json`
 

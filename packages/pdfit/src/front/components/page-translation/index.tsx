@@ -1,27 +1,19 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useEffect, useId, useMemo, useSyncExternalStore } from 'react';
-import { Box, Button, CircularProgress, FormControlLabel, IconButton, Radio, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, FormControlLabel, Radio, Typography } from '@mui/material';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
-import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
-import NavigateNextIcon from '@mui/icons-material/NavigateNext';
-import TranslateIcon from '@mui/icons-material/Translate';
 import { TRANSLATION_LANGUAGE_NAMES, TRANSLATION_RESULT_LIMIT, TRANSLATION_TEXT_LIMIT, isTranslationLanguage,
   type TranslationError, type TranslationLanguages } from '../../../common/protocol/page-translation/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 import { pageTranslationModel } from '../../model/page-translation/index.js';
 import type { TranslationPageModel } from '../../model/page-translation/page.js';
 import { BookCommentMarkdown } from '../book-comments/BookCommentMarkdown.js';
-import { ToolbarButton } from '../ViewerToolbar/index.js';
-import { ViewerPopupFrame } from '../viewer-popup/ViewerPopupFrame.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
-import { RSC } from '../resource.js';
 import { TRANSLATION as R } from './resource.js';
 
 type Target = NonNullable<typeof pageTranslationModel.target>;
 type BookLanguages = Target['session']['languages'];
-const defaultRect = () => ({ x: 24, y: 84, width: 680, height: 550 });
 const languages = Object.keys(TRANSLATION_LANGUAGE_NAMES).filter(isTranslationLanguage);
 const errorMessages = {
   ocr_required: R.VIEWER_TRANSLATION_OCR_ALERT, model_missing: R.VIEWER_TRANSLATION_MODEL_ALERT,
@@ -29,31 +21,15 @@ const errorMessages = {
   page_changed: R.VIEWER_TRANSLATION_CHANGED_ALERT, failed: R.VIEWER_TRANSLATION_FAILED_ALERT,
 } satisfies Record<TranslationError, R>;
 
-export function PageTranslationButton({ onOpen, disabled }: { onOpen: () => void; disabled: boolean }) {
-  const { t } = usePdfitI18n();
-  return <ToolbarButton icon={<TranslateIcon />} caption={t(R.VIEWER_TRANSLATION_CAPTION_TEXT)} label={t(R.VIEWER_TRANSLATION_TITLE_TEXT)}
-    data-testid="page-translation-open" aria-haspopup="dialog" onClick={onOpen} disabled={disabled} />;
+// See apps/pdfit/docs/usage.md#page-translation.
+export function PageTranslationPanel({ bookKey }: { bookKey: string }) {
+  useSyncExternalStore(pageTranslationModel.subscribe, pageTranslationModel.getVersion, pageTranslationModel.getVersion);
+  const { target } = pageTranslationModel;
+  return target && <TranslationContent bookKey={bookKey} target={target} />;
 }
 
-// See apps/pdfit/docs/usage.md#page-translation.
-export const PageTranslationDialog = memo(function PageTranslationDialog({ folder, filename, pageCount, revision, onPage }: {
-  folder: string; filename: string; pageCount: number; revision?: string | null; onPage: (page: number) => void;
-}) {
-  useSyncExternalStore(pageTranslationModel.subscribe, pageTranslationModel.getVersion, pageTranslationModel.getVersion);
-  useEffect(() => {
-    pageTranslationModel.updateDocument({ folder, filename }, revision, undefined, pageCount || undefined);
-  }, [folder, filename, pageCount, revision]);
-  const { target } = pageTranslationModel;
-  if (!target || target.session.book.folder !== folder || target.session.book.filename !== filename) return null;
-  const bookKey = viewerPopupBookKey({ folder, filename });
-  return <TranslationPopup key={bookKey} bookKey={bookKey} target={target} onPage={onPage} />;
-});
-
-function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target: Target; onPage: (page: number) => void }) {
-  const { t, language } = usePdfitI18n();
+function TranslationContent({ bookKey, target }: { bookKey: string; target: Target }) {
   const { session, page } = target;
-  const number = page.target.page;
-  const rtl = language === 'ar';
   useEffect(() => {
     let refreshTimer: number | undefined;
     const refresh = () => {
@@ -74,40 +50,13 @@ function TranslationPopup({ bookKey, target, onPage }: { bookKey: string; target
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [page, session]);
-  const close = () => {
-    pageTranslationModel.close();
-    document.querySelector<HTMLButtonElement>('[data-testid="page-translation-open"]')?.focus();
-  };
+  return <TranslationBody key={page.target.page} bookKey={bookKey} page={page} preferences={session.languages} />;
+}
 
-  return <ViewerPopupFrame kind="translation" bookKey={bookKey} testId="page-translation-dialog"
-    ariaLabel={t(R.VIEWER_TRANSLATION_TITLE_TEXT)} moveLabel={t(R.VIEWER_TRANSLATION_MOVE_LABEL)}
-    defaultRect={defaultRect} minWidth={435} minHeight={280} onClose={close}
-    headerSx={{ flexWrap: 'wrap', gap: .5 }} actionsSx={{ whiteSpace: 'nowrap' }}
-    heading={<>
-      <Typography component="h2" variant="subtitle2" fontWeight={700} dir="auto" noWrap sx={{ minWidth: 0, maxWidth: '34%' }}>
-        {t(R.VIEWER_TRANSLATION_TITLE_TEXT)}
-      </Typography>
-      <LanguageSelectors model={session.languages} />
-    </>}
-    actions={<>
-      <Typography variant="body2" component="span" color="text.secondary" aria-live="polite" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-        {t(RSC.VIEWER_OCR_PAGE_TEXT, { page: number })}
-      </Typography>
-      <Button size="small" aria-label={t(RSC.VIEWER_OCR_GO_TO_PAGE_BUTTON, { page: number })} onClick={() => onPage(number)} sx={{ minWidth: 0 }}>
-        {t('move')}
-      </Button>
-      <Box dir={rtl ? 'rtl' : 'ltr'} sx={{ display: 'flex' }}>
-        <IconButton size="small" aria-label={t('previousPage')} disabled={number <= 1} onClick={() => pageTranslationModel.move(-1)}>
-          {rtl ? <NavigateNextIcon /> : <NavigateBeforeIcon />}
-        </IconButton>
-        <IconButton size="small" aria-label={t('nextPage')} disabled={number >= session.pageCount} onClick={() => pageTranslationModel.move(1)}>
-          {rtl ? <NavigateBeforeIcon /> : <NavigateNextIcon />}
-        </IconButton>
-      </Box>
-      <TranslationRefresh page={page} />
-    </>}>
-    <TranslationBody key={number} bookKey={bookKey} page={page} preferences={session.languages} />
-  </ViewerPopupFrame>;
+export function PageTranslationRefresh() {
+  useSyncExternalStore(pageTranslationModel.subscribe, pageTranslationModel.getVersion, pageTranslationModel.getVersion);
+  const { target } = pageTranslationModel;
+  return target && <TranslationRefresh page={target.page} />;
 }
 
 function TranslationRefresh({ page }: { page: TranslationPageModel }) {
@@ -166,7 +115,8 @@ const TranslationBody = memo(function TranslationBody({ bookKey, page, preferenc
   const ocrReady = page.ocr === 'ready';
   const scanBusy = page.ocr === 'checking' || page.ocr === 'scanning';
   const error = page.error === 'ocr_required' && page.mode === 'manual' ? null : page.error;
-  return <Box dir={language === 'ar' ? 'rtl' : 'ltr'} sx={{ flex: 1, minHeight: 0, p: 2, overflow: 'auto', overscrollBehavior: 'contain' }}>
+  return <Box dir={language === 'ar' ? 'rtl' : 'ltr'} data-testid="page-translation-panel">
+    <Box sx={{ mb: 1.25 }}><LanguageSelectors model={preferences} /></Box>
     <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
         <Box role="radiogroup" aria-label={t(R.VIEWER_TRANSLATION_INPUT_LABEL)} sx={{

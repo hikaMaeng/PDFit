@@ -2,8 +2,8 @@ import { currentDraft, type NumberDraft } from './numberInput.js';
 import { PageSlider } from './PageSlider.js';
 import type { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
-import { memo, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Box, ButtonBase, IconButton, Popover, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, type IconButtonProps } from '@mui/material';
+import { memo, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Box, IconButton, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, type IconButtonProps } from '@mui/material';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import ZoomInIcon from '@mui/icons-material/ZoomIn';
@@ -15,9 +15,6 @@ import AutoStoriesIcon from '@mui/icons-material/AutoStories';
 import FitScreenIcon from '@mui/icons-material/FitScreen';
 import HeightIcon from '@mui/icons-material/Height';
 import TuneIcon from '@mui/icons-material/Tune';
-import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
-import CheckIcon from '@mui/icons-material/Check';
-import StraightenIcon from '@mui/icons-material/Straighten';
 import TocIcon from '@mui/icons-material/Toc';
 import SearchIcon from '@mui/icons-material/Search';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
@@ -26,14 +23,11 @@ import TextSnippetOutlinedIcon from '@mui/icons-material/TextSnippetOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import { DEFAULT_COLOR_ADJUSTMENTS, sameColorAdjustments, type PdfGpuColorAdjustments, type PdfGpuColorAdjustmentState } from '@pdfgpu/core';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { backgroundKeys, deskewKeys, toolbarLabels as labels } from './resource.js';
-import { viewerBackgroundPalette, viewerBackgroundPreference } from '../../model/viewerBackgroundPreference.js';
-import { ImageAdjustmentPopover } from './ImageAdjustmentPopover.js';
+import { toolbarLabels as labels } from './resource.js';
+import { ImageAdjustmentPopover, type ViewerDeskewControl } from './ImageAdjustmentPopover.js';
 import { ScanControls } from './ScanControls.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { COMMENT } from '../book-comments/resource.js';
-import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
-import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { ViewerIndexBookContext } from '../book-index/context.js';
 import type { AssistantPanelRegistrar } from '../../assistantHost.js';
 import type { SearchTab } from '../book-search/resource.js';
@@ -50,7 +44,6 @@ import { BOOK_SEARCH } from '../book-search/resource.js';
 
 type PageLayout = 'single' | 'double';
 export type RenderViewerDocumentActions = (page?: number, pageCount?: number) => ReactNode;
-type ViewerDeskewControl = { enabled: boolean; disabled?: boolean; onToggle: () => void };
 
 type Props = {
   pageLayout: PageLayout;
@@ -63,6 +56,7 @@ type Props = {
   showBackgroundControl?: boolean;
   deskew?: ViewerDeskewControl;
   documentActions?: ReactNode;
+  onDownload?: () => void;
   gestureControl?: ReactNode;
   pageOcrAction?: ReactNode;
   scanBook?: OcrScanBook;
@@ -122,17 +116,19 @@ export function ViewerToolbarFrame({ children }: { children: ReactNode }) {
 }
 
 // see apps/pdfit/docs/usage.md#viewer-toolbar
-export function ViewerDocumentActions({ onDownload, comments }: {
-  onDownload: () => void;
-  comments?: { buttonId: string; panelId: string; open: boolean; onToggle: () => void };
+export function ViewerDownloadButton({ onDownload }: { onDownload: () => void }) {
+  const { t } = usePdfitI18n();
+  return <ToolbarButton icon={<FileDownloadOutlinedIcon />} caption={labels.download} label={t('exportDocument')}
+    data-testid="document-export-open" aria-haspopup="dialog" onClick={onDownload} />;
+}
+
+export function ViewerCommentsButton({ buttonId, panelId, open, onToggle }: {
+  buttonId: string; panelId: string; open: boolean; onToggle: () => void;
 }) {
   const { t } = usePdfitI18n();
-  return <>
-    <ToolbarButton icon={<FileDownloadOutlinedIcon />} caption={labels.download} label={t('exportDocument')} data-testid="document-export-open" aria-haspopup="dialog" onClick={onDownload} />
-    {comments && <ToolbarButton id={comments.buttonId} icon={<ChatBubbleOutlineIcon />} caption={labels.comments} label={t(COMMENT.BUTTON)}
-      data-testid="viewer-comments-toggle" aria-haspopup="dialog" aria-expanded={comments.open}
-      aria-controls={comments.open ? comments.panelId : undefined} color={comments.open ? 'primary' : 'default'} onClick={comments.onToggle} />}
-  </>;
+  return <ToolbarButton id={buttonId} icon={<ChatBubbleOutlineIcon />} caption={labels.comments} label={t(COMMENT.BUTTON)}
+    data-testid="viewer-comments-toggle" aria-haspopup="dialog" aria-expanded={open}
+    aria-controls={open ? panelId : undefined} color={open ? 'primary' : 'default'} onClick={onToggle} />;
 }
 
 export function PageOcrToolbarButton({ onOpen, disabled }: { onOpen: () => void; disabled: boolean }) {
@@ -141,53 +137,18 @@ export function PageOcrToolbarButton({ onOpen, disabled }: { onOpen: () => void;
     data-testid="page-ocr-open" aria-haspopup="dialog" onClick={onOpen} disabled={disabled} />;
 }
 
-function ImageAdjustmentControl({ colors, onChange }: { colors: PdfGpuColorAdjustmentState; onChange: Props['onColorAdjustmentsChange'] }) {
+const ImageControls = memo(function ImageControls({ colorAdjustments: colors, onColorAdjustmentsChange: onChange,
+  showBackgroundControl, deskew, pageCount }: Pick<Props,
+  'colorAdjustments' | 'onColorAdjustmentsChange' | 'showBackgroundControl' | 'deskew' | 'pageCount'>) {
   const { t } = usePdfitI18n();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const active = !sameColorAdjustments(colors, DEFAULT_COLOR_ADJUSTMENTS);
+  const active = deskew?.enabled || !sameColorAdjustments(colors, DEFAULT_COLOR_ADJUSTMENTS);
   return <>
     <ToolbarButton icon={<TuneIcon />} caption={labels.image} label={t('imageAdjustments')} color={active ? 'primary' : 'default'} aria-haspopup="dialog" aria-expanded={anchor !== null} onClick={(event) => setAnchor(event.currentTarget)} />
-    <ImageAdjustmentPopover anchor={anchor} colors={colors} onChange={onChange} onClose={() => setAnchor(null)} />
+    <ImageAdjustmentPopover anchor={anchor} colors={colors} onChange={onChange} onClose={() => setAnchor(null)}
+      showBackgroundControl={showBackgroundControl} deskew={deskew} pageCount={pageCount} />
   </>;
-}
-
-function ViewerBackgroundControl() {
-  const { t } = usePdfitI18n();
-  const { subscribe, getColor } = viewerBackgroundPreference;
-  const selected = useSyncExternalStore(subscribe, getColor, getColor);
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const { paperRef, titleBarProps } = useViewerPopupOffset(anchor !== null);
-  const label = t(backgroundKeys.button);
-  const dialogId = useId();
-  const titleId = useId();
-  return <>
-    <ToolbarButton icon={<PaletteOutlinedIcon />} caption={labels.background} label={label} aria-haspopup="dialog"
-      aria-expanded={anchor !== null} aria-controls={anchor ? dialogId : undefined} onClick={(event) => setAnchor(event.currentTarget)} />
-    <Popover open={anchor !== null} anchorEl={anchor} onClose={() => setAnchor(null)} marginThreshold={12}
-      anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-      slotProps={{ paper: { ref: paperRef, id: dialogId, role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, sx: { mt: 0.5, p: 1.5 } } }}>
-      <Typography id={titleId} component="h2" variant="subtitle2" {...titleBarProps}
-        sx={{ ...viewerPopupTitleBarSx, mx: -1.5, mt: -1.5, px: 1.5, pt: 1.5, pb: 1 }}>{label}</Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 0.5 }}>
-        {viewerBackgroundPalette.map(([name, color]) => {
-          const colorLabel = t(backgroundKeys.colors[name]);
-          return <Tooltip key={name} title={colorLabel} arrow>
-            <ButtonBase aria-label={colorLabel} aria-pressed={selected === color} onClick={() => {
-              viewerBackgroundPreference.select(color);
-              setAnchor(null);
-            }} sx={{
-              width: 40, height: 40, border: '1px solid', borderColor: 'divider', borderRadius: 1,
-              backgroundColor: color, color: (theme) => theme.palette.getContrastText(color),
-              '&.Mui-focusVisible, &:hover': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 1 },
-            }}>
-              {selected === color && <CheckIcon fontSize="small" />}
-            </ButtonBase>
-          </Tooltip>;
-        })}
-      </Box>
-    </Popover>
-  </>;
-}
+});
 
 function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, registerAssistantPanel }: {
   book: IndexBook & { pageRevision?: string | null }; bookKey: string; pageCount: number; onSubmitPage: Props['onSubmitPage']; registerAssistantPanel?: AssistantPanelRegistrar;
@@ -368,19 +329,6 @@ const ZoomControls = memo(function ZoomControls(props: Pick<Props,
   </>;
 });
 
-const ImageControls = memo(function ImageControls(props: Pick<Props,
-  'colorAdjustments' | 'onColorAdjustmentsChange' | 'showBackgroundControl' | 'deskew' | 'pageCount'>) {
-  const { t } = usePdfitI18n();
-  return <>
-    <ImageAdjustmentControl colors={props.colorAdjustments} onChange={props.onColorAdjustmentsChange} />
-    {props.showBackgroundControl && <ViewerBackgroundControl />}
-    {props.deskew && <ToolbarButton icon={<StraightenIcon />} caption={labels.deskew} label={t(deskewKeys.toggle)}
-      aria-pressed={props.deskew.enabled} disabled={props.pageCount === 0 || props.deskew.disabled}
-      color={props.deskew.enabled ? 'primary' : 'default'} onClick={props.deskew.onToggle}
-      sx={{ ...buttonStyle, '&[aria-pressed="true"]': { bgcolor: 'action.selected' } }} />}
-  </>;
-});
-
 const BookControls = memo(function BookControls(props: Pick<Props,
   'pageCount' | 'scanBook' | 'outlineId' | 'onOpenOutline' | 'outlineDisabled' | 'onNavigateToPage' |
   'outlinePanel' | 'outlineOpen' | 'onSubmitPage' | 'registerAssistantPanel'>) {
@@ -462,6 +410,7 @@ export function ViewerToolbar(props: Props) {
         onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} registerAssistantPanel={props.registerAssistantPanel}
         onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen}
         onSubmitPage={props.onSubmitPage} />
+      {props.onDownload && <ViewerDownloadButton onDownload={props.onDownload} />}
       {props.gestureControl}
     </Box>
     <PageNavigation onPrevious={props.onPrevious} previousDisabled={props.previousDisabled} pageInput={props.pageInput}

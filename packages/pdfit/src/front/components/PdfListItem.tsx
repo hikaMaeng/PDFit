@@ -13,6 +13,7 @@ import BookCoverReplaceButton from './BookCoverReplaceButton.js';
 import { BookAutoTagButton, BookManageTagsButton } from './BookTagButtons.js';
 import BookThumbnail, { hasLocalServerCover } from './BookThumbnail.js';
 import FavoriteToggle, { FavoriteButton } from './FavoriteToggle.js';
+import BookChunkAction from './BookChunkAction.js';
 import type { LibraryBookProps } from './LibraryBookItem.js';
 import { PDF_LIST_GRID_SX } from './PdfListHeader.js';
 import TagChip from './TagChip.js';
@@ -105,9 +106,11 @@ export default function PdfListItem(props: LibraryBookProps) {
       {props.size === undefined ? '—' : formatBytes(props.size)}
     </Box>
     <Box role="group" aria-label={t('fileActions')} sx={{
-      gridArea: 'actions', display: 'flex', justifyContent: 'flex-end', alignItems: 'center',
+      gridArea: 'actions', display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center',
       '& .MuiIconButton-root': { width: 36, height: 36, p: 0 },
     }}>
+      {!readOnlySource && hasLocalServerCover(props) && !pending &&
+        <BookChunkAction folder={folder} filename={filename} modifiedAt={props.modifiedAt} size={props.size} />}
       {showComments && <BookCommentButton book={book} disabled={pending} />}
       {readOnlySource ? readOnlySource.clipButton : <BookClipButton book={props} disabled={pending} />}
       {readOnlySource?.coverButton ?? (canReplaceCover && <BookCoverReplaceButton folder={folder} filename={filename} />)}

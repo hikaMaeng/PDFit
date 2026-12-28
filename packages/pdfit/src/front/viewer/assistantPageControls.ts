@@ -36,7 +36,7 @@ export async function runAssistantPagePanel(book: Book, panel: string, operation
   if (panel === 'translation') {
     const target = pageTranslationModel.target;
     if (!target || !target.session.matches(book)) { if (operation === 'refresh') throw new Error('The translation panel is not open.'); return { open: false }; }
-    if (operation === 'close') pageTranslationModel.close();
+    if (operation === 'close') pageOcrModel.close();
     if (operation === 'refresh') pageTranslationModel.refresh(book);
     return { open: Boolean(pageTranslationModel.target), page: target.page.target.page, refreshing: target.page.getRefreshing(), resultSaving: target.page.resultSaving };
   }
@@ -84,6 +84,7 @@ export async function runAssistantPageAction(book: Book, action: string, args: R
     else if (operation === 'stop') { if (!ensureOcr(book)) throw new Error('The document is not being read aloud.'); pageOcrModel.stopSpeech(); }
     else if (operation === 'play' || operation === 'seek') {
       if (!ensureOcr(book)) pageOcrModel.open(book.folder, book.filename, page, pageCount, book.revision);
+      if (pageOcrModel.tab === 'translation') throw new Error('Select OCR or summary for speech.');
       await waitForSpeechSource(book);
       if (!ensureOcr(book)) throw new Error('The reader changed while loading speech.');
       if (pageOcrModel.tab === 'summary' && !pageSummaryModel.playable || pageOcrModel.tab === 'ocr' && pageOcrModel.state.status !== 'ready') throw new Error('The selected page is not ready for speech.');

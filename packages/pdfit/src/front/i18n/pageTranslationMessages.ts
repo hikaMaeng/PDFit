@@ -2,10 +2,8 @@ import { TRANSLATION as R } from '../components/page-translation/resource.js';
 
 export const pageTranslationMessages = {
   [R.VIEWER_TRANSLATION_TITLE_TEXT]: ['Translation', '번역', '翻译', 'Traducción', 'अनुवाद', 'الترجمة', 'Traduction', 'Tradução', 'Перевод', 'Terjemahan', 'অনুবাদ', '翻訳'],
-  [R.VIEWER_TRANSLATION_CAPTION_TEXT]: ['Translate', 'Translate', 'Translate', 'Translate', 'Translate', 'Translate', 'Translate', 'Translate', 'Translate', 'Translate', 'Translate', 'Translate'],
   [R.VIEWER_TRANSLATION_SOURCE_LABEL]: ['Source language', '출발 언어', '源语言', 'Idioma de origen', 'स्रोत भाषा', 'لغة المصدر', 'Langue source', 'Idioma de origem', 'Язык оригинала', 'Bahasa sumber', 'উৎস ভাষা', '原文の言語'],
   [R.VIEWER_TRANSLATION_TARGET_LABEL]: ['Target language', '도착 언어', '目标语言', 'Idioma de destino', 'लक्ष्य भाषा', 'اللغة الهدف', 'Langue cible', 'Idioma de destino', 'Язык перевода', 'Bahasa sasaran', 'লক্ষ্য ভাষা', '翻訳先の言語'],
-  [R.VIEWER_TRANSLATION_MOVE_LABEL]: ['Move translation window', '번역 창 이동', '移动翻译窗口', 'Mover ventana de traducción', 'अनुवाद विंडो खिसकाएँ', 'تحريك نافذة الترجمة', 'Déplacer la fenêtre de traduction', 'Mover janela de tradução', 'Переместить окно перевода', 'Alihkan tetingkap terjemahan', 'অনুবাদ উইন্ডো সরান', '翻訳ウィンドウを移動'],
   [R.VIEWER_TRANSLATION_INPUT_LABEL]: ['Translation source', '번역 원문 선택', '选择翻译原文', 'Origen del texto', 'अनुवाद का स्रोत', 'مصدر النص', 'Source du texte', 'Origem do texto', 'Источник текста', 'Sumber teks', 'অনুবাদের উৎস', '翻訳する原文'],
   [R.VIEWER_TRANSLATION_OCR_TEXT]: ['OCR', 'OCR', 'OCR', 'OCR', 'OCR', 'OCR', 'OCR', 'OCR', 'OCR', 'OCR', 'OCR', 'OCR'],
   [R.VIEWER_TRANSLATION_SCAN_BUTTON]: ['Run OCR', 'OCR하기', '开始识别', 'Ejecutar OCR', 'OCR चलाएँ', 'تشغيل OCR', 'Lancer l’OCR', 'Executar OCR', 'Распознать текст', 'Jalankan OCR', 'OCR চালান', 'OCRを実行'],

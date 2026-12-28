@@ -1,9 +1,7 @@
 export enum TRANSLATION {
   VIEWER_TRANSLATION_TITLE_TEXT = 'viewer.translation.title.text',
-  VIEWER_TRANSLATION_CAPTION_TEXT = 'viewer.translation.caption.text',
   VIEWER_TRANSLATION_SOURCE_LABEL = 'viewer.translation.source.label',
   VIEWER_TRANSLATION_TARGET_LABEL = 'viewer.translation.target.label',
-  VIEWER_TRANSLATION_MOVE_LABEL = 'viewer.translation.move.label',
   VIEWER_TRANSLATION_INPUT_LABEL = 'viewer.translation.input.label',
   VIEWER_TRANSLATION_OCR_TEXT = 'viewer.translation.ocr.text',
   VIEWER_TRANSLATION_SCAN_BUTTON = 'viewer.translation.scan.button',

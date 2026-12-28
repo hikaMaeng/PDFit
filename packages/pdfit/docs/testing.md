@@ -29,7 +29,7 @@ checks the unified layout, status colors, line editing and cache reuse after res
 
 Run the [Free browser scenario](../../../apps/pdfit/tests/plans/viewer-page-translation-20261202.md)
 against its isolated runtime.
-Use the named **Translation** dialog, language comboboxes, source radios, and
+Open **OCR** and select **Translation**. Use the language comboboxes, source radios, and
 page controls. Check `page-translation-result` while the fixture holds the
 first stream open and after opening the book in a fresh browser context. Use
 **Edit**, **Done**, and **Cancel** with the **Translation result** textarea to

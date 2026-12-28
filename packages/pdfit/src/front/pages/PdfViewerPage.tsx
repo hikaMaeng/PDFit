@@ -22,8 +22,7 @@ import { ViewerPanel } from '../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../components/viewer-popup/ViewerPanelSlot.js';
 import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import PageOcrDialog from '../components/PageOcrDialog.js';
-import { PageTranslationButton, PageTranslationDialog } from '../components/page-translation/index.js';
-import { PageOcrToolbarButton, ViewerDocumentActions, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
+import { PageOcrToolbarButton, ViewerCommentsButton, ViewerDownloadButton, ViewerToolbarFrame, type RenderViewerDocumentActions } from '../components/ViewerToolbar/index.js';
 import ViewerDocumentHeader from '../components/ViewerToolbar/ViewerDocumentHeader.js';
 import { ViewerIndexBookContext } from '../components/book-index/context.js';
 import { pageTranslationModel } from '../model/page-translation/index.js';
@@ -147,7 +146,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const initialPage = navigationModel.getRequestedPage() ?? initialPageFromUrl;
   const onPageEditSaved = useCallback<OnPageEditSaved>((page, revision, change) => {
     navigationModel.requestPage(page);
-    pageTranslationModel.updateDocument({ folder: folderName, filename: fileName }, revision, change);
+    pageOcrModel.updateDocument({ folder: folderName, filename: fileName }, revision, change);
   }, [fileName, folderName, navigationModel]);
   const pageEdit = useMemo(() => pageEditor && revision ? { model: pageEditor, onSaved: onPageEditSaved } : undefined,
     [onPageEditSaved, pageEditor, revision]);
@@ -236,7 +235,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       pageEditor.accept(update.previousRevision, update.revision, () => {
         const page = latestViewerStateRef.current?.page ?? initialPageFromUrl ?? 1;
         navigationModel.requestPage(mapEditedPage(page, update.change) ?? Math.min(page, update.change.pageCount));
-        pageTranslationModel.updateDocument(book, update.revision, update.change);
+        pageOcrModel.updateDocument(book, update.revision, update.change);
       });
     });
     events.addEventListener('open', () => {
@@ -460,14 +459,14 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   useEffect(() => () => {
     const { target } = pageOcrModel;
     if (target?.folder === folderName && target.filename === fileName) pageOcrModel.close();
-  }, [fileName, folderName, localOcr, revision]);
+  }, [fileName, folderName, localOcr]);
   useEffect(() => {
     if (!localOcr || !pageTranslationEnabled) return;
     return () => pageTranslationModel.dispose(folderName, fileName);
   }, [fileName, folderName, localOcr, pageTranslationEnabled]);
   useEffect(() => {
-    if (localOcr && pageTranslationEnabled) pageTranslationModel.updateDocument({ folder: folderName, filename: fileName }, revision);
-  }, [fileName, folderName, localOcr, pageTranslationEnabled, revision]);
+    if (localOcr) pageOcrModel.updateDocument({ folder: folderName, filename: fileName }, revision);
+  }, [fileName, folderName, localOcr, revision]);
 
   const scanBook = useMemo(() => localOcr ? { folder: folderName, filename: fileName, revision: revision ?? undefined } : undefined,
     [fileName, folderName, localOcr, revision]);
@@ -483,8 +482,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const onViewerPageChange = useCallback((page: number) => {
     viewerBookCommentsModel.setViewerPage(page);
     if (localOcr) pageOcrModel.followViewerPage({ folder: folderName, filename: fileName }, page);
-    if (localOcr && pageTranslationEnabled) pageTranslationModel.followViewerPage({ folder: folderName, filename: fileName }, page);
-  }, [fileName, folderName, localOcr, pageTranslationEnabled]);
+  }, [fileName, folderName, localOcr]);
   const robo = bookBotEnabled && localOcr && stateLoaded
     ? getRobo(commentsBook, stateLoadFailed || savedState?.roboMinimized === true) : null;
   const bookSearch = useMemo(() => contentSearch && scanBook ? { book: scanBook } : null, [contentSearch, scanBook]);
@@ -510,9 +508,11 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       return () => { if (assistantPort.current === port) assistantPort.current = null; };
     },
     openPanel(panel: string, page: number, pageCount: number) {
-      if (panel === 'ocr' && localOcr) { pageOcrModel.open(folderName, fileName, page, pageCount, revision); return true; }
-      if (panel === 'summary' && localOcr) { pageOcrModel.open(folderName, fileName, page, pageCount, revision); pageOcrModel.selectTab('summary'); return true; }
-      if (panel === 'translation' && localOcr && pageTranslationEnabled) { pageTranslationModel.open(commentsBook, page, pageCount, revision); return true; }
+      if (localOcr && (panel === 'ocr' || panel === 'summary' || (panel === 'translation' && pageTranslationEnabled))) {
+        pageOcrModel.open(folderName, fileName, page, pageCount, revision);
+        pageOcrModel.selectTab(panel);
+        return pageOcrModel.tab === panel;
+      }
       if (panel === 'comments' && !sample) { viewerBookCommentsModel.open(commentsBook, page, undefined, revision); commentsPanel.open(); return true; }
       if (panel === 'export') { exportPanel.open(); return true; }
       if (panel === 'metadata' && bookMetadataEnabled && driveFileId && !sample) { metadataPanel.open(); return true; }
@@ -577,27 +577,22 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const floatingPanel = useCallback((onPage: (page: number) => void, pageCount: number, currentPage: number) => <>
     {commentsLayer}
     {robo && pageCount > 0 && currentPage > 0 && <NeuronRobo model={robo} book={commentsBook} page={currentPage} />}
-    {localOcr && <PageOcrDialog folder={folderName} filename={fileName} viewerPage={currentPage} onPage={onPage} />}
-    {localOcr && pageTranslationEnabled && <PageTranslationDialog folder={folderName} filename={fileName} pageCount={pageCount} revision={revision} onPage={onPage} />}
-  </>, [robo, commentsBook, commentsLayer, fileName, folderName, localOcr, pageTranslationEnabled, revision]);
-  const ocrButtons = useCallback<PageCommands>((page, pageCount) => <>
-    {pageTranslationEnabled && <PageTranslationButton disabled={pageCount === 0}
-      onOpen={() => pageTranslationModel.open({ folder: folderName, filename: fileName }, page(), pageCount, revision)} />}
-    <PageOcrToolbarButton disabled={pageCount === 0} onOpen={() => pageOcrModel.open(folderName, fileName, page(), pageCount, revision)} />
-  </>, [folderName, fileName, pageTranslationEnabled, revision]);
+    {localOcr && <PageOcrDialog folder={folderName} filename={fileName} viewerPage={currentPage}
+      translationEnabled={pageTranslationEnabled} onPage={onPage} />}
+  </>, [robo, commentsBook, commentsLayer, fileName, folderName, localOcr, pageTranslationEnabled]);
+  const ocrButtons = useCallback<PageCommands>((page, pageCount) =>
+    <PageOcrToolbarButton disabled={pageCount === 0} onOpen={() => pageOcrModel.open(folderName, fileName, page(), pageCount, revision)} />,
+  [folderName, fileName, revision]);
   const documentButtons = useCallback<PageCommands>((page) => <>
-    <ViewerPanelSlot panel={commentsPanel}>{open =>
-      <ViewerDocumentActions onDownload={exportPanel.open}
-        comments={!sample && !pendingUpload && stateLoaded ? {
-          buttonId: commentsButtonId, panelId: commentsPanelId, open, onToggle: () => {
-            if (open) { closeComments(); return; }
-            viewerBookCommentsModel.open(commentsBook, page(), undefined, revision);
-            commentsPanel.open();
-          },
-        } : undefined} />
-    }</ViewerPanelSlot>
+    {!sample && !pendingUpload && stateLoaded && <ViewerPanelSlot panel={commentsPanel}>{open =>
+      <ViewerCommentsButton buttonId={commentsButtonId} panelId={commentsPanelId} open={open} onToggle={() => {
+        if (open) { closeComments(); return; }
+        viewerBookCommentsModel.open(commentsBook, page(), undefined, revision);
+        commentsPanel.open();
+      }} />
+    }</ViewerPanelSlot>}
     {AssistantExtension && !pendingUpload && <Box ref={setAssistantLauncher} sx={{ display: 'contents' }} data-testid="viewer-assistant-launcher" />}
-  </>, [closeComments, commentsBook, commentsPanel, commentsButtonId, commentsPanelId, exportPanel,
+  </>, [closeComments, commentsBook, commentsPanel, commentsButtonId, commentsPanelId,
     pendingUpload, revision, sample, stateLoaded, AssistantExtension]);
   const documentActions = usePageCommands(documentButtons);
   const pageOcrAction = usePageCommands(ocrButtons);
@@ -648,7 +643,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
           {loadSource && <ViewerLoadSourceIcon model={loadSource} />}
       </ViewerDocumentHeader>
 
-      {!fullscreen && (pendingUpload || !stateLoaded) && <ViewerToolbarFrame>{documentActions()}{localOcr && pageOcrAction()}</ViewerToolbarFrame>}
+      {!fullscreen && (pendingUpload || !stateLoaded) && <ViewerToolbarFrame><ViewerDownloadButton onDownload={exportPanel.open} />{documentActions()}{localOcr && pageOcrAction()}</ViewerToolbarFrame>}
 
       <ViewerPanelSlot panel={exportPanel}>{open =>
         <DocumentExportDialog open={open} folder={folderName} filename={fileName} driveFileId={driveFileId}
@@ -711,6 +706,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             outlineStorage={outlineStorage}
             comicBook={comicBook}
             outlineLookup={sample ? undefined : outlineLookup}
+            onDownload={exportPanel.open}
             documentActions={documentActions}
             pageOcrAction={localOcr ? pageOcrAction : undefined}
             onPageChange={onViewerPageChange}
