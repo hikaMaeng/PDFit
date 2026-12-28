@@ -7,6 +7,7 @@ PDFit 서재 화면의 봇이다. 화면에서는 **사서**로 표시한다. �
 | API | `/api/librarian` |
 | 저장 테이블 | `pdfit_librarian_sessions`, `pdfit_librarian_turns`, `pdfit_librarian_assets`. 처음 쓸 때 만든다 |
 | 화면 | 서재의 오른쪽 아래 버튼(`library-bot-toggle`). 앱이 넘긴 팝업 틀에 그린다 |
+| 답변 링크 | 다크 모드에서 새 링크는 밝은 파란색, 방문한 링크는 연보라색으로 표시한다. 두 색 모두 밑줄을 유지한다 |
 | 모델 | 계정의 기본 LLM. 앱이 `complete` 함수로 넘긴다 |
 
 ## 구성

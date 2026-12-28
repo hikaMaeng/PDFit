@@ -104,7 +104,17 @@ function Reply({ turn, t }: { turn: LibrarianTurn; t: LibrarianText }) {
         <Typography variant="body2">{step.label} · {t.status[step.status]}</Typography>{step.message && <Typography variant="caption">{step.message}</Typography>}
       </Box>)}</Stack>
     </Box>}
-    {turn.answer && <Box data-testid="librarian-answer" sx={{ fontSize: '0.9rem', overflowWrap: 'anywhere', '& pre': { overflow: 'auto', bgcolor: 'action.hover', p: 1 }, '& table': { borderCollapse: 'collapse', width: '100%', fontSize: '0.85rem' }, '& td, & th': { p: 0.5, border: '1px solid', borderColor: 'divider' }, '& p': { mt: 0, mb: 1 } }}>
+    {turn.answer && <Box data-testid="librarian-answer" sx={(theme) => ({
+      fontSize: '0.9rem', overflowWrap: 'anywhere',
+      '& a[href]': theme.palette.mode === 'dark' ? {
+        color: '#8ab4f8', textUnderlineOffset: '0.15em',
+        '&:visited': { color: '#c4a7ff' },
+      } : {},
+      '& pre': { overflow: 'auto', bgcolor: 'action.hover', p: 1 },
+      '& table': { borderCollapse: 'collapse', width: '100%', fontSize: '0.85rem' },
+      '& td, & th': { p: 0.5, border: '1px solid', borderColor: 'divider' },
+      '& p': { mt: 0, mb: 1 },
+    })}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null, a: ({ href, children }) => {
         // A cited page opens beside the library, so the conversation stays on screen.
         if (internalHref(href) || href && /^https?:\/\//i.test(href)) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
