@@ -4,7 +4,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { compactBot2Context, isBot2Id, isRecord, parseBot2Context, parseBot2ReceiptRequest, parseBot2Start, summarizeBot2Outline,
   type Bot2Context, type Bot2ReceiptRequest, type Bot2Session, type Bot2Step } from '../common/protocol/bot2/index.js';
 import { Bot2Conflict, Bot2Store } from './store.js';
-import { actionInvocation, bot2Tools, invokeBot2Tool, modelData, sanitizeData, type Bot2Invocation } from './tools.js';
+import { actionInvocation, pageSearchHits, bot2Tools, invokeBot2Tool, modelData, sanitizeData, type Bot2Invocation } from './tools.js';
 import { reconcileJob, reconcileRetry, recordAttempt, trackPendingJob, unfinished } from './reconcile.js';
 import { directOperation, directOperationAnswer } from './directOperations.js';
 import { modelFailure, modelFailureAnswer } from './failure.js';
@@ -30,19 +30,32 @@ function receiptData(command: { action: string; args: Record<string, unknown> },
     const { entries, ...metadata } = data;
     return { ...metadata, total: metadata.total ?? entries.length, entriesPreview: entries.slice(0, 12) };
   }
-  return data;
+  return pageSearchHits(command, data);
 }
 const displayQuestion = (question: string) => question || '첨부 이미지';
+
+// After an interruption keep the settled history and the original user input.
+// Never replay an unfinished tool batch or expose orphaned tool results.
+function reusable(previous: Run | null) {
+  const prior = previous?.state;
+  return prior && prior.messages[0]?.content === system && prior.messages[prior.historyCount + 1]?.role === 'user';
+}
 
 function newState(input: NonNullable<ReturnType<typeof parseBot2Start>>, session: Bot2Session | null, owner: string, previous: Run | null): RunState {
   const context = asContext(input.context);
   const history: Bot2ModelMessage[] = [];
   let historyBlocks: number[] = [];
   const prior = previous?.state;
-  const reuse = prior?.turn.status === 'complete' && prior.messages[0]?.content === system && prior.messages.at(-1)?.role === 'assistant' && !prior.messages.at(-1)?.tool_calls?.length;
+  const reuse = reusable(previous);
   if (reuse && prior) {
-    history.push(...prior.messages.slice(1));
-    historyBlocks = [...(prior.historyBlocks ?? Array.from({ length: Math.floor(prior.historyCount / 2) }, () => 2)), prior.messages.length - 1 - prior.historyCount];
+    const last = prior.messages.at(-1);
+    if (prior.turn.status === 'complete' && last?.role === 'assistant' && !last.tool_calls?.length) {
+      history.push(...prior.messages.slice(1));
+    } else {
+      history.push(...prior.messages.slice(1, prior.historyCount + 2),
+        { role: 'assistant', content: `(Previous turn ${prior.turn.status}) ${prior.turn.answer}` });
+    }
+    historyBlocks = [...(prior.historyBlocks ?? Array.from({ length: Math.floor(prior.historyCount / 2) }, () => 2)), history.length - prior.historyCount];
   } else {
     for (const turn of session?.turns.slice(-12) ?? []) {
       history.push({ role: 'user', content: turn.question });
@@ -74,7 +87,15 @@ function newState(input: NonNullable<ReturnType<typeof parseBot2Start>>, session
 
 function modelMessages(state: RunState, tools: Bot2ModelTool[], contextTokens?: number): Bot2ModelMessage[] {
   const limit = Math.max(12_000, Math.min(180_000, (contextTokens ?? 32_768) * 2));
-  const copy = state.messages.map(message => ({ ...message }));
+  // PostgreSQL jsonb may reorder keys between a tool call and the browser receipt.
+  // Use a fixed wire order for both the request and its local fingerprint.
+  const copy = state.messages.map(({ role, content, tool_call_id, tool_calls }): Bot2ModelMessage => ({
+    role, content: Array.isArray(content) ? content.map(part =>
+      part.type === 'text' ? { type: part.type, text: part.text } : { type: part.type, image_url: part.image_url }) : content,
+    ...(tool_call_id !== undefined && { tool_call_id }),
+    ...(tool_calls && { tool_calls: tool_calls.map(({ id, type, function: fn }) =>
+      ({ id, type, function: { name: fn.name, arguments: fn.arguments } })) }),
+  }));
   const images = copy.filter(message => Array.isArray(message.content));
   let removeImages = Math.max(0, images.reduce((count, message) => count + (Array.isArray(message.content) ? message.content.filter(part => part.type === 'image_url').length : 0), 0) - 4);
   for (const image of images) if (removeImages > 0 && Array.isArray(image.content)) {
@@ -366,7 +387,6 @@ export function createBot2Router(options: Bot2RouterOptions) {
             sharedPrefixCharacters = JSON.stringify(tools).length;
             for (let i = 0; i < fingerprints.length && state.lastModelInput.messages[i]?.hash === fingerprints[i].hash; i++) sharedPrefixCharacters += fingerprints[i].length;
           }
-          state.lastModelInput = { toolset, messages: fingerprints };
           const started = Date.now();
           activity('queued');
           await saveOrStop(run, 'processing');
@@ -374,6 +394,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
           const completion = await options.complete(messages, tools, signal, next => activity(next), state.modelRouting,
             delta => { worker.partial = (worker.partial ?? '') + delta; });
           signal.throwIfAborted();
+          state.lastModelInput = { toolset, messages: fingerprints };
           state.modelRouting = completion.routing;
           (state.turn.rounds ??= []).push({ number: state.modelRounds, elapsedMs: Date.now() - started,
             inputCharacters: JSON.stringify(tools).length + fingerprints.reduce((sum, item) => sum + item.length, 0),

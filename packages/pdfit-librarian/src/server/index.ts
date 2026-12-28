@@ -3,7 +3,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { isLibrarianId, isRecord, parseLibrarianContext, parseLibrarianReceiptRequest, parseLibrarianStart,
   type LibrarianContext, type LibrarianReceiptRequest, type LibrarianSession, type LibrarianStep } from '../common/protocol/librarian/index.js';
 import { LibrarianConflict, LibrarianStore } from './store.js';
-import { actionInvocation, librarianTools, invokeLibrarianTool, modelData, sanitizeData, type LibrarianInvocation, toolLabel } from './tools.js';
+import { actionInvocation, pageSearchHits, librarianTools, invokeLibrarianTool, modelData, sanitizeData, type LibrarianInvocation, toolLabel } from './tools.js';
 import { attemptKey, guardChange, reconcileJob, reconcileRetry, recordAttempt, searchingInCircles, trackPendingJob, unfinished } from './reconcile.js';
 import { modelFailure, modelFailureAnswer } from './failure.js';
 import type { ShelfSummary } from './catalog.js';
@@ -43,11 +43,12 @@ const MAX_ACTIONS = 100;
 const toolReply = (id: string, data: unknown): LibrarianModelMessage => ({ role: 'tool', tool_call_id: id, content: modelData(data) });
 const displayQuestion = (question: string) => question || '첨부 이미지';
 
-/** Whether the previous turn's messages can be continued unchanged, which keeps the model's prompt cache. */
-const reusable = (previous: Run | null) => {
+// After an interruption keep the settled history and the original user input.
+// Never replay an unfinished tool batch or expose orphaned tool results.
+function reusable(previous: Run | null) {
   const prior = previous?.state;
-  return prior?.turn.status === 'complete' && prior.messages[0]?.content === system && prior.messages.at(-1)?.role === 'assistant' && !prior.messages.at(-1)?.tool_calls?.length;
-};
+  return prior && prior.messages[0]?.content === system && prior.messages[prior.historyCount + 1]?.role === 'user';
+}
 
 function newState(input: NonNullable<ReturnType<typeof parseLibrarianStart>>, session: LibrarianSession | null, owner: string, previous: Run | null, summary?: ShelfSummary): RunState {
   const context = sanitizeData(input.context) as LibrarianContext;
@@ -56,8 +57,14 @@ function newState(input: NonNullable<ReturnType<typeof parseLibrarianStart>>, se
   const prior = previous?.state;
   const reuse = reusable(previous);
   if (reuse && prior) {
-    history.push(...prior.messages.slice(1));
-    historyBlocks = [...(prior.historyBlocks ?? Array.from({ length: Math.floor(prior.historyCount / 2) }, () => 2)), prior.messages.length - 1 - prior.historyCount];
+    const last = prior.messages.at(-1);
+    if (prior.turn.status === 'complete' && last?.role === 'assistant' && !last.tool_calls?.length) {
+      history.push(...prior.messages.slice(1));
+    } else {
+      history.push(...prior.messages.slice(1, prior.historyCount + 2),
+        { role: 'assistant', content: `(Previous turn ${prior.turn.status}) ${prior.turn.answer}` });
+    }
+    historyBlocks = [...(prior.historyBlocks ?? Array.from({ length: Math.floor(prior.historyCount / 2) }, () => 2)), history.length - prior.historyCount];
   } else {
     for (const turn of session?.turns.slice(-12) ?? []) {
       history.push({ role: 'user', content: turn.question });
@@ -83,13 +90,22 @@ function newState(input: NonNullable<ReturnType<typeof parseLibrarianStart>>, se
     messages: [{ role: 'system', content: system }, ...history, user],
     calls: [], owner, receiptDigests: {}, modelRounds: 0, historyCount: history.length, historyBlocks,
     ...(reuse && prior?.lastModelInput && { lastModelInput: prior.lastModelInput }), ...(prior?.modelRouting && { modelRouting: prior.modelRouting }),
+    ...(prior?.evidenceRouting && { evidenceRouting: prior.evidenceRouting }),
     pendingJobs: [], attemptKeys: {}, recoveredSteps: [], declinedActions: [], unknownWrites: [], changedBooks: [],
   };
 }
 
 function modelMessages(state: RunState, tools: LibrarianModelTool[], contextTokens?: number): LibrarianModelMessage[] {
   const limit = Math.max(12_000, Math.min(180_000, (contextTokens ?? 32_768) * 2));
-  const copy = state.messages.map(message => ({ ...message }));
+  // PostgreSQL jsonb may reorder keys between a tool call and the browser receipt.
+  // Use a fixed wire order for both the request and its local fingerprint.
+  const copy = state.messages.map(({ role, content, tool_call_id, tool_calls }): LibrarianModelMessage => ({
+    role, content: Array.isArray(content) ? content.map(part =>
+      part.type === 'text' ? { type: part.type, text: part.text } : { type: part.type, image_url: part.image_url }) : content,
+    ...(tool_call_id !== undefined && { tool_call_id }),
+    ...(tool_calls && { tool_calls: tool_calls.map(({ id, type, function: fn }) =>
+      ({ id, type, function: { name: fn.name, arguments: fn.arguments } })) }),
+  }));
   const images = copy.filter(message => Array.isArray(message.content));
   let removeImages = Math.max(0, images.reduce((count, message) => count + (Array.isArray(message.content) ? message.content.filter(part => part.type === 'image_url').length : 0), 0) - 4);
   for (const image of images) if (removeImages > 0 && Array.isArray(image.content)) {
@@ -162,7 +178,7 @@ export function acceptReceipt(run: Run, input: LibrarianReceiptRequest) {
     reconcileRetry(state, step.id);
   }
   state.context = sanitizeData(input.context) as LibrarianContext;
-  state.messages.push(toolReply(toolCallId, { status, data, message }));
+  state.messages.push(toolReply(toolCallId, { status, data: pageSearchHits(command, data), message }));
   state.pending = undefined;
 }
 
@@ -266,7 +282,6 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
             sharedPrefixCharacters = JSON.stringify(tools).length;
             for (let i = 0; i < fingerprints.length && state.lastModelInput.messages[i]?.hash === fingerprints[i].hash; i++) sharedPrefixCharacters += fingerprints[i].length;
           }
-          state.lastModelInput = { toolset, messages: fingerprints };
           const started = Date.now();
           activity('queued');
           await saveOrStop(run, 'processing');
@@ -274,6 +289,7 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
           const completion = await options.complete(messages, tools, signal, next => activity(next), state.modelRouting,
             delta => { worker.partial = (worker.partial ?? '') + delta; });
           signal.throwIfAborted();
+          state.lastModelInput = { toolset, messages: fingerprints };
           state.modelRouting = completion.routing;
           recordRound(completion, Date.now() - started, JSON.stringify(tools).length + fingerprints.reduce((sum, item) => sum + item.length, 0), { sharedPrefixCharacters, toolset });
           delete worker.partial;
@@ -318,7 +334,12 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
           } else if (name === 'discover_actions' && searchingInCircles(state.turn.steps)) {
             invocation = { status: 'done', result: { message: 'No further PDFit action answers this. Stop searching, answer from what you have, and say what PDFit cannot tell.' } };
           } else {
-            invocation = await invokeLibrarianTool(name, args, options, signal);
+            // The evidence extractor has a different system prompt. Keep its relay
+            // session across books without replacing the main conversation's session.
+            const services = name === 'book_evidence' ? { ...options,
+              complete: (messages, tools, abort) => options.complete(messages, tools, abort, undefined, state.evidenceRouting),
+            } satisfies LibrarianRouterOptions : options;
+            invocation = await invokeLibrarianTool(name, args, services, signal);
           }
         } catch (error) {
           signal.throwIfAborted();
@@ -352,6 +373,7 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
         if (invocation.status === 'done') reconcileRetry(state, log.id);
         if (invocation.artifact) state.turn.artifacts.push(invocation.artifact);
         if (invocation.completion) {
+          if (name === 'book_evidence') state.evidenceRouting = invocation.completion.routing;
           state.modelRounds++;
           recordRound(invocation.completion, Date.now() - started, invocation.inputCharacters ?? 0, { toolset: name });
         }

@@ -109,6 +109,9 @@ test('a pending model round releases the HTTP response and a later poll claims e
         assert.equal(messages.at(-1).tool_call_id, 'state-call');
         assert.deepEqual(messages.slice(0, prompts[0].length), prompts[0]);
       }
+      if (rounds === 7) return { content: '', routing, toolCalls: [
+        { id: 'pending', type: 'function', function: { name: 'pdfit_viewer__state', arguments: '{}' } },
+      ] };
       if (rounds === 4) return { content: '', routing, toolCalls: [{ id: 'align-call', type: 'function', function: { name: 'pdfit_outline__align', arguments: '{}' } }] };
       if (rounds === 5) {
         assert.equal(messages.at(-1).tool_call_id, 'align-call');
@@ -172,7 +175,7 @@ test('a pending model round releases the HTTP response and a later poll claims e
     await post('/turns', { sessionId: initial.step.session.id, turnId: followupId, question: 'Thanks', context });
     for (let attempt = 0; attempt < 100 && rounds < 3; attempt++) await delay(20);
     assert.equal(rounds, 3);
-    assert.deepEqual(prompts[2].slice(0, prompts[1].length), prompts[1], 'completed conversation retains the actual prior model prefix');
+    assert.equal(JSON.stringify(prompts[2].slice(0, prompts[1].length)), JSON.stringify(prompts[1]), 'completed conversation retains the actual prior model prefix');
     for (let attempt = 0; attempt < 100; attempt++) {
       const result = await post(`/turns/${followupId}/next`, { tabId, consumerId });
       if (result.step.session.turns.at(-1).status !== 'running') break;
@@ -260,6 +263,23 @@ test('a pending model round releases the HTTP response and a later poll claims e
     const handoff = prompts.at(-1).at(-1);
     assert.equal(handoff.tool_call_id, 'direct-align');
     assert.deepEqual(JSON.parse(handoff.content).data.unresolvedEntries[0].candidates, [9]);
+    const sessionId = initial.step.session.id;
+    const interrupted = randomUUID();
+    await post('/turns', { sessionId, turnId: interrupted, question: 'Check', context });
+    for (let i = 0; i < 100 && rounds < 7; i++) await delay(20);
+    assert.equal((await post(`/turns/${interrupted}/cancel`, { tabId, sessionId })).status, 200);
+    const after = randomUUID();
+    await post('/turns', { sessionId, turnId: after, question: 'Continue', context });
+    let resumed;
+    for (let i = 0; i < 100; i++) {
+      resumed = (await post(`/turns/${after}/next`, { tabId, consumerId })).step.session.turns.at(-1);
+      if (resumed.status !== 'running') break;
+      await delay(20);
+    }
+    assert.equal(resumed.status, 'complete');
+    assert.equal(rounds, 8);
+    assert.equal(JSON.stringify(prompts[7].slice(0, prompts[6].length)), JSON.stringify(prompts[6]));
+    assert.match(prompts[7].at(-2).content, /cancelled/);
   } finally {
     gate.resolve();
     if (server) await new Promise(resolve => server.close(resolve));

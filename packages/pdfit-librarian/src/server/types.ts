@@ -48,6 +48,7 @@ export type RunState = {
   receiptDigests?: Record<string, string>;
   lastModelInput?: { toolset: string; messages: { hash: string; length: number }[] };
   modelRouting?: LibrarianModelRouting;
+  evidenceRouting?: LibrarianModelRouting;
   modelRounds: number;
   historyCount: number;
   historyBlocks?: number[];

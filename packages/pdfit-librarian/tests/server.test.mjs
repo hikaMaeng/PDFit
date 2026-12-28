@@ -109,3 +109,25 @@ test('searching for a tool over and over is cut off', () => {
 test('credentials never reach the model', () => {
   assert.deepEqual(sanitizeData({ apiKey: 'x', headers: {}, url: 'http://a:b@host/?token=1', name: 'ok' }), { url: 'http://[redacted]@host/?token=[redacted]', name: 'ok' });
 });
+
+test('content search pages keep citations, distinguish the server limit and leave other tools intact', async () => {
+  const { pageSearchHits } = await import('../dist/server/tools.js');
+  const data = { hits: Array.from({ length: 100 }, (_, i) => ({ page: i + 1, link: '/viewer/' + i, snippet: 'text'.repeat(80) })), hasMore: true };
+  for (const action of ['library.find_content', 'library.book_content']) {
+    const first = pageSearchHits({ action, args: {} }, data);
+    assert.equal(first.nextOffset, 10);
+    assert.ok(JSON.stringify(first).length < JSON.stringify(data).length / 8);
+    const all = [];
+    for (let offset = 0; offset !== undefined;) {
+      const page = pageSearchHits({ action, args: { offset, limit: 9 } }, data);
+      all.push(...page.hits);
+      offset = page.nextOffset;
+      if (offset === undefined) assert.match(page.guidance, /Narrow/);
+    }
+    assert.deepEqual(all, data.hits);
+    const last = pageSearchHits({ action, args: { offset: 90 } }, { ...data, hasMore: false });
+    assert.equal(last.hasMore, false);
+    assert.equal(last.nextOffset, undefined);
+  }
+  assert.equal(pageSearchHits({ action: 'other', args: {} }, data), data);
+});

@@ -94,6 +94,15 @@ export function sanitizeData(value: unknown, depth = 0): unknown {
 }
 
 // Bound large input materials separately from model output. The model can request a narrower range.
+export function pageSearchHits({ action, args }: Pick<LibrarianCommand, 'action' | 'args'>, data: unknown) {
+  if ((action !== 'library.find_content' && action !== 'library.book_content') || !isRecord(data) || !Array.isArray(data.hits)) return data;
+  const offset = Number(args.offset ?? 0);
+  const hits = data.hits.slice(offset, offset + Number(args.limit ?? 10));
+  const next = offset + hits.length;
+  return { ...data, hits, offset, available: data.hits.length, hasMore: next < data.hits.length || !!data.hasMore,
+    ...(next < data.hits.length ? { nextOffset: next } : data.hasMore ? { guidance: 'Narrow the query for hits beyond this search window.' } : {}) };
+}
+
 export function modelData(value: unknown): string {
   const safe = JSON.stringify(sanitizeData(value));
   if (safe.length <= 120_000) return safe;

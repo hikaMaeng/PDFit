@@ -21,10 +21,24 @@ test('a librarian turn waits for the browser, records a refusal once and finishe
     { content: '', toolCalls: [call('two', 'pdfit_library__bulk_change', bulk)] },
     { content: '삭제하지 않았습니다.', toolCalls: [] },
     { content: '두 번째 답변', toolCalls: [] },
+    { content: '', toolCalls: [call('pending', 'pdfit_library__list_folders', {})] },
+    { content: '', toolCalls: ['a', 'b'].map(id => call(id, 'book_evidence', { folder: 'F', filename: id + '.pdf', question: 'test' })) },
+    { content: 'done', toolCalls: [] },
   ];
+  const main = { endpointKey: 'model', relaySession: 'main' };
+  const evidence = { endpointKey: 'model', relaySession: 'extract' };
+  const extractions = [];
   const librarian = createLibrarianRouter({ pool,
-    catalog: { summary: async () => ({ books: 2, untagged: 0, tags: 0, folders: [{ name: 'F', books: 2 }], tagFolders: [] }) },
-    complete: async messages => { inputs.push(structuredClone(messages)); return script.shift(); } });
+    catalog: { pages: async () => [{ page: 1, text: 'sample text' }], summary: async () => ({ books: 2, untagged: 0, tags: 0, folders: [{ name: 'F', books: 2 }], tagFolders: [] }) },
+    complete: async (messages, tools, signal, progress, routing) => {
+      if (!tools.length) {
+        extractions.push(routing);
+        return { content: '{"evidence":[]}', toolCalls: [], routing: evidence };
+      }
+      assert.deepEqual(routing, inputs.length ? main : undefined);
+      inputs.push(structuredClone(messages));
+      return { ...script.shift(), routing: main };
+    } });
   const app = express();
   app.use(express.json());
   app.use(librarian.router);
@@ -72,9 +86,24 @@ test('a librarian turn waits for the browser, records a refusal once and finishe
     const second = randomUUID();
     await send('/turns', { sessionId: step.session.id, turnId: second, question: '알겠어', context });
     for (let attempt = 0; attempt < 100 && inputs.length < 4; attempt++) await delay(20);
-    assert.deepEqual(inputs[3].slice(0, inputs[2].length), inputs[2]);
+    assert.equal(JSON.stringify(inputs[3].slice(0, inputs[2].length)), JSON.stringify(inputs[2]));
+    assert.equal(JSON.stringify(inputs[2].slice(0, inputs[1].length)), JSON.stringify(inputs[1]));
     assert.doesNotMatch(inputs[3].at(-1).content, /Library summary/);
     for (let attempt = 0; attempt < 100 && librarian.hasActiveRuns(); attempt++) await delay(20);
+    const sessionId = step.session.id;
+    const interrupted = randomUUID();
+    await send('/turns', { sessionId, turnId: interrupted, question: 'list', context });
+    for (let i = 0; i < 100 && inputs.length < 5; i++) await delay(20);
+    assert.equal((await send(`/turns/${interrupted}/cancel`, { tabId, sessionId })).status, 200);
+    await send('/turns', { sessionId, turnId: randomUUID(), question: 'compare', context });
+    for (let i = 0; i < 100 && librarian.hasActiveRuns(); i++) await delay(20);
+    assert.equal(inputs.length, 7);
+    assert.equal(JSON.stringify(inputs[5].slice(0, inputs[4].length)), JSON.stringify(inputs[4]));
+    assert.match(inputs[5].at(-2).content, /cancelled/);
+    assert.deepEqual(extractions, [undefined, evidence]);
+    const final = (await send(`/sessions/${sessionId}`)).data.session.turns.at(-1);
+    assert.equal(final.status, 'complete');
+    assert.deepEqual(final.rounds.map(r => r.number), [1, 2, 3, 4]);
     const tables = await admin.query('SELECT table_name FROM information_schema.tables WHERE table_schema=$1 ORDER BY 1', [schema]);
     assert.deepEqual(tables.rows.map(row => row.table_name), ['pdfit_librarian_assets', 'pdfit_librarian_sessions', 'pdfit_librarian_turns']);
   } finally {
