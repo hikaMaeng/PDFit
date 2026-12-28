@@ -21,9 +21,12 @@ PDFGPU가 페이지 좌표 변환과 가시 페이지 정보를 제공한다. PD
 
 공개 주소는 `https://pdfit.neurondev.net/stickers/catalog.json`이다. 운영 서버는 `PDFIT_ACCOUNT_DATA/public-stickers/`에서 목록과 `public-<SHA256>.png`만 제공한다. 개인 폴더는 이 경로 밖에 있다.
 
+GF에서 폴더를 처음 만들거나 복원할 때는 웹 서비스 계정 `PDFitHttp`에 `public-stickers/` 읽기 권한과 `sticker-cache/` 수정 권한을 준다. 하위 폴더와 파일도 같은 권한을 상속해야 한다. 공개 목록이 404를 반환하면 파일의 읽기 권한을 확인한다. 목록이 열려도 썸네일이 비면 캐시에 파일을 쓸 수 있는지 살핀다.
+
 1. 저장소 밖의 원본 폴더에 PNG와 UTF-8로 쓴 `tags.json`을 둔다. 파일 이름과 태그를 아래처럼 짝짓는다.
 2. PDFit 패키지를 빌드한 개발 PC에서 아래 명령을 실행한다. 공개용 PNG를 만든 뒤 마지막에 목록을 교체한다.
 3. GF의 `PDFIT_ACCOUNT_DATA/public-stickers/`로 새 PNG를 먼저 복사한다. 목록을 임시 이름으로 복사한 뒤 `catalog.json`과 교체한다. 예전에 배포한 PNG는 남겨 둔다.
+4. 로그인하지 않은 Chrome에서 [공개 목록](https://pdfit.neurondev.net/stickers/catalog.json)을 열고 새 ID에 해당하는 `/stickers/<id>.png`를 확인한다. 60초 뒤 뷰어에서 스티커 창을 다시 열면 새 그림이 보인다.
 
 ```json
 { "star.png": ["중요", "별"], "check.png": ["완료", "체크"] }
