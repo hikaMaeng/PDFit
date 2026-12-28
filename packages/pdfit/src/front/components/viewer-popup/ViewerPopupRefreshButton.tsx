@@ -14,7 +14,9 @@ export function ViewerPopupRefreshButton({ onRefresh, disabled, busy, size = 'sm
   const [pending, setPending] = useState(false);
   const refreshing = busy || pending;
   return <IconButton type="button" size={size} aria-label={label} title={label} aria-busy={refreshing || undefined}
-    disabled={disabled || refreshing} onClick={() => {
+    disabled={disabled} aria-disabled={refreshing || undefined} onClick={() => {
+      // Keep focus in the popup while refreshing so Escape still reaches its title bar.
+      if (refreshing) return;
       const result = onRefresh();
       if (!result) return;
       setPending(true);
