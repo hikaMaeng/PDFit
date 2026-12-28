@@ -1,5 +1,6 @@
 import { pipeline } from 'node:stream/promises';
 import type { Router, Request, Response } from 'express';
+import { PDF_CHUNK_STATUS_LIMIT, PDF_CHUNK_STATUS_ROUTE } from '../../common/protocol/pdfChunks.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { matchesReadTag } from '../routes/cachedPdf.js';
 import { LibraryFileOperationError } from '../services/libraryFileOperations.js';
@@ -26,6 +27,24 @@ function positive(value: unknown) {
 }
 
 export function mountChunkRoutes(router: Router, service: ChunkService) {
+  router.post(PDF_CHUNK_STATUS_ROUTE, async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'private, no-store');
+    const books = req.body?.books;
+    if (!Array.isArray(books) || books.length > PDF_CHUNK_STATUS_LIMIT ||
+        books.some(book => !book || typeof book !== 'object' || !validBook(book))) {
+      res.status(400).json({ code: 'invalid' });
+      return;
+    }
+    try { res.json({ states: await service.states(books) }); }
+    catch (error) { failure(res, error); }
+  });
+  router.post('/:name/files/:filename/chunks', async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'private, no-store');
+    const book = { folder: req.params.name, filename: req.params.filename };
+    if (!validBook(book)) { res.status(400).json({ code: 'invalid' }); return; }
+    try { res.json({ state: await service.request(book) }); }
+    catch (error) { failure(res, error); }
+  });
   router.get('/:name/files/:filename/chunks/:part', async (req: Request, res: Response) => {
     const book = { folder: req.params.name, filename: req.params.filename };
     const revision = req.query.pageEditRevision;

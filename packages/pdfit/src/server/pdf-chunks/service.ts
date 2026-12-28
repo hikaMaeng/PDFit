@@ -1,27 +1,25 @@
-import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { findPdfChunk } from '../../common/protocol/pdfChunks.js';
 import { PDF_PAGE_EDIT_MAX_BYTES } from '../../common/protocol/pdf-page-edit/index.js';
 import { localPdfRevision, openLocalPdfVersion } from '../pdf-page-edit/localFile.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { PageEditBook } from '../pdf-page-edit/journal.js';
 import type { ReaderCatalog } from '../postgres/readerCatalog.js';
-import type { StoredChunk } from '../postgres/pdfChunks.js';
+import type { StoredChunk, ChunkTicket } from '../postgres/pdfChunks.js';
 import type { LibraryFileOperations } from '../services/libraryFileOperations.js';
 import type { FilesystemService } from '../services/types.js';
 import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import { checkDirectory, checksum, chunkIdentity, chunkMeta, chunkPath, composeManifest, directory, ensureCache,
-  markUnsupported, openChunk, publishManifest, readManifest, unsupported, validBook,
+  openChunk, publishManifest, readManifest, validBook,
   type ChunkJob, type ChunkSource } from './storage.js';
 import type { Extraction } from './extract.worker.js';
 
 export const PDF_CHUNK_TASK = 'pdf-chunk';
 export class ChunkUnsupported extends Error {}
 
-type Catalog = Pick<ReaderCatalog, 'book' | 'pageCount' | 'chunkPlan' | 'ensureChunkPlan'>;
+type Catalog = Pick<ReaderCatalog, 'book' | 'pageCount' | 'chunkPlan' | 'ensureChunkPlan' |
+  'chunkStates' | 'requestChunk' | 'pendingChunks' | 'currentChunkTicket' | 'settleChunk'>;
 type Work = { source: ChunkSource; plan?: StoredChunk[]; pageCount?: number };
-const sameBook = (source: ChunkSource) => checksum(JSON.stringify(
-  [source.folder, source.filename, source.logicalRevision, source.identity]));
+type Submission = { ticket: ChunkTicket; work?: Work; obsolete?: boolean };
 
 export function createChunkService(options: {
   cacheRoot: string;
@@ -29,11 +27,11 @@ export function createChunkService(options: {
   catalog: Catalog;
   fileOperations?: Pick<LibraryFileOperations, 'readablePath'>;
   scheduler: TaskSchedulerPort;
+  changed?: () => void;
 }) {
   const { catalog, filesystem, scheduler, cacheRoot } = options;
-  const markers = path.join(cacheRoot, '.pending');
+  const submitted = new Set<string>();
   let closed = false;
-  let creating: Promise<void> | undefined;
   const publications = new Map<string, Promise<void>>();
 
   async function resolve(book: PageEditBook, revision?: string): Promise<ChunkSource> {
@@ -89,7 +87,6 @@ export function createChunkService(options: {
     return { source, plan, pageCount };
   }
 
-  const marker = (source: ChunkSource) => path.join(markers, sameBook(source) + '.json');
   async function publish(source: ChunkSource, disk: Awaited<ReturnType<typeof composeManifest>>) {
     const key = directory(source);
     const previous = publications.get(key) ?? Promise.resolve();
@@ -106,58 +103,71 @@ export function createChunkService(options: {
     finally { if (publications.get(key) === pending) publications.delete(key); }
   }
 
-  function submit(work: Work) {
-    if (closed || work.source.pending) return;
-    const key = sameBook(work.source) + (work.plan ? '/extract' : '/inspect');
-    const status = scheduler.submit(PDF_CHUNK_TASK, { key, payload: work, priority: -20 });
-    if (status === 'unknown-type' || status === 'full') throw new Error('PDF chunk queue unavailable');
+  async function settle(ticket: ChunkTicket, state: 'ready' | 'failed' | 'unsupported', work?: Work) {
+    if (await catalog.settleChunk(ticket, state, work?.source.physicalRevision, work?.pageCount)) {
+      options.changed?.();
+    }
   }
 
-  async function enqueue(work: Work) {
-    const { source } = work;
-    if (closed || source.pending) return;
-    await (creating ??= ensureCache(cacheRoot).finally(() => { creating = undefined; }));
-    await checkDirectory(cacheRoot, markers, true);
-    await writeFile(marker(source), JSON.stringify({ folder: source.folder, filename: source.filename }),
-      { flag: 'wx', mode: 0o600 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
-    submit(work);
+  // A single durable ticket spans inspection and extraction. These two task
+  // keys differ because the scheduler calls onSettled before releasing its slot.
+  async function submit(ticket: ChunkTicket, work?: Work) {
+    if (closed || (!work && submitted.has(ticket.id))) return true;
+    submitted.add(ticket.id);
+    const key = ticket.id + (work ? '/extract' : '/start');
+    const status = scheduler.submit(PDF_CHUNK_TASK, { key, payload: { ticket, work }, priority: -20 });
+    if (status === 'unknown-type' || status === 'full') {
+      submitted.delete(ticket.id);
+      await settle(ticket, 'failed');
+      return false;
+    }
+    return true;
   }
 
-  function defer(job: Promise<void>) {
+  async function request({ folder, filename }: PageEditBook, repair = false) {
+    const book = { folder, filename };
+    if (!validBook(book)) throw new PdfPageEditError('missing');
+    const result = await catalog.requestChunk(book, repair);
+    if (result.changed) options.changed?.();
+    if (result.ticket && !await submit(result.ticket)) return 'failed' as const;
+    return result.state;
+  }
+
+  async function resume(migrate: boolean) {
+    if (closed) return;
+    const tickets = await catalog.pendingChunks(migrate);
+    for (const ticket of tickets) {
+      if (closed) return;
+      if (validBook(ticket.book)) await submit(ticket);
+    }
+  }
+
+  function defer(job: Promise<unknown>) {
     void job.catch(error => {
       if (!closed) console.warn('[pdf-chunks] Scheduling deferred', error.name);
     });
   }
 
-  scheduler.register<Work, Extraction>({
+  scheduler.register<Submission, Extraction>({
     type: PDF_CHUNK_TASK,
     exclusiveGroup: PDF_CHUNK_TASK,
     script: new URL('./extract.worker.js', import.meta.url),
     timeoutMs: 300_000,
     preservePending: true,
     async plan() {
-      if (closed || !scheduler.status().periodic) return [];
-      // Replay only jobs explicitly requested by upload, edit or a cache miss.
-      try { await checkDirectory(cacheRoot, markers); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
-      for (const name of await readdir(markers)) {
-        if (closed || !/^[0-9a-f]{64}\.json$/.test(name)) continue;
-        const file = path.join(markers, name);
-        try {
-          await checkDirectory(cacheRoot, file);
-          const book = JSON.parse(await readFile(file, 'utf8'));
-          if (!validBook(book)) continue;
-          const source = await resolve(book);
-          if (marker(source) !== file) await unlink(file);
-          else submit(await lookup(source));
-        } catch (error) {
-          if (error instanceof PdfPageEditError && error.code === 'missing') await unlink(file).catch(() => undefined);
-        }
-      }
+      await resume(false);
       return [];
     },
-    async prepare({ payload: { source, plan, pageCount } }): Promise<ChunkJob> {
+    async prepare({ payload }): Promise<ChunkJob> {
+      const source = payload.work?.source ?? await resolve(payload.ticket.book);
+      if (!await catalog.currentChunkTicket(payload.ticket, source.stamp)) {
+        payload.obsolete = true;
+        throw new PdfPageEditError('conflict');
+      }
+      const { plan, pageCount } = payload.work ??= await lookup(source);
+      if (source.pending) throw new PdfPageEditError('conflict');
       await verify(source);
+      await ensureCache(cacheRoot);
       await checkDirectory(cacheRoot, directory(source), true);
       if (!plan) return { source };
       const missing: StoredChunk[] = [];
@@ -166,27 +176,57 @@ export function createChunkService(options: {
       }
       return { source, missing, pageCount };
     },
-    async onSettled({ payload: { source, plan } }, result) {
-      if (closed || !result.ok || result.result === 'conflict') return;
-      await verify(source);
-      if (result.result === 'unsupported') {
-        await markUnsupported(source);
-      } else if (typeof result.result === 'object') {
-        if (plan) throw new PdfPageEditError('conflict');
-        await catalog.ensureChunkPlan(source, source.stamp, source.physicalRevision, result.result.count);
-        const next = await lookup(source);
-        if (!next.plan) throw new PdfPageEditError('conflict');
-        submit(next);
-        return;
-      } else if (plan) {
-        const disk = await composeManifest(source, plan);
-        await publish(source, disk);
+    async onSettled({ payload: { ticket, work, obsolete } }, result) {
+      let continued = false;
+      try {
+        if (closed || obsolete) return;
+        if (!work || !result.ok || result.result === 'conflict') return await settle(ticket, 'failed');
+        const { source, plan } = work;
+        if (!await catalog.currentChunkTicket(ticket, source.stamp)) return;
+        await verify(source);
+        if (result.result === 'unsupported') {
+          await settle(ticket, 'unsupported', work);
+        } else if (typeof result.result === 'object') {
+          if (plan) throw new PdfPageEditError('conflict');
+          await catalog.ensureChunkPlan(source, source.stamp, source.physicalRevision, result.result.count);
+          const next = await lookup(source);
+          if (!next.plan) throw new PdfPageEditError('conflict');
+          continued = await submit(ticket, next);
+        } else if (plan) {
+          const disk = await composeManifest(source, plan);
+          await publish(source, disk);
+          await settle(ticket, 'ready', work);
+        }
+      } catch (error) {
+        await settle(ticket, 'failed');
+        throw error;
+      } finally {
+        if (!continued) submitted.delete(ticket.id);
       }
-      await unlink(marker(source)).catch(() => undefined);
     },
   });
 
+  // Restore previously requested jobs even when development disables the
+  // periodic scan. The library status endpoint only calls chunkStates.
+  defer(resume(true));
+
   async function ready(book: PageEditBook, revision: string, all: boolean, generation?: string) {
+    // Decide whether to use chunks in PostgreSQL, before opening a NAS file.
+    // A download with a generation already refers to an actual published file.
+    if (!generation) {
+      const [state] = await catalog.chunkStates([book]);
+      if (state !== 'ready') {
+        const current = await catalog.book(book);
+        if (!current) throw new PdfPageEditError('missing');
+        if (current.revision !== revision && current.alias !== revision) throw new PdfPageEditError('conflict');
+        // During write-back the edited chunks are the only up-to-date copy.
+        if (!current.physicalRevision) {
+          if (state === 'unsupported') throw new ChunkUnsupported();
+          if (state !== 'pending') defer(request(book));
+          return;
+        }
+      }
+    }
     const source = await resolve(book, revision);
     const work = await lookup(source);
     // A completed write-back moves the map to a different physical stamp.
@@ -218,16 +258,15 @@ export function createChunkService(options: {
       if (manifest) return { source, plan, manifest: { ...manifest, revision } };
     }
     if (source.pending) throw new PdfPageEditError('conflict');
-    if (await unsupported(source)) throw new ChunkUnsupported();
-    defer(enqueue(work));
+    defer(request(source, true));
   }
 
   return {
-    enqueue(book: PageEditBook) {
-      defer(resolve(book).then(lookup).then(enqueue));
-    },
+    states: (books: PageEditBook[]) => catalog.chunkStates(books),
+    request: (book: PageEditBook) => request(book),
+    enqueue(book: PageEditBook) { defer(request(book, true)); },
     async open(book: PageEditBook, revision: string, _page: number) {
-      const readyBook = await ready(book, revision, true);
+      const readyBook = await ready(book, revision, false);
       if (!readyBook) return;
       await verify(readyBook.source);
       return readyBook.manifest;
@@ -235,13 +274,13 @@ export function createChunkService(options: {
     async chunk(book: PageEditBook, revision: string, generation: string, id: number) {
       const readyBook = await ready(book, revision, false, generation);
       if (!readyBook) return;
-      const { source, plan, manifest } = readyBook;
+      const { source, plan } = readyBook;
       const target = plan[id - 1];
       if (!target || target.id !== id) throw new PdfPageEditError('missing');
       const chunk = await openChunk(source, target);
       if (!chunk) {
         if (source.pending) throw new PdfPageEditError('conflict');
-        defer(enqueue({ source, plan, pageCount: manifest.pageCount }));
+        defer(request(source, true));
         return;
       }
       try { await verify(source); }
@@ -261,13 +300,13 @@ export function createChunkService(options: {
       const meta = await chunkMeta(source, chunk);
       if (!meta) {
         if (source.pending) throw new PdfPageEditError('conflict');
-        defer(enqueue({ source, plan, pageCount: manifest.pageCount }));
+        defer(request(source, true));
         return;
       }
       await verify(source);
       return { source, chunk, path: chunkPath(source, chunk.fileKey), pages: meta.pages, pageCount: manifest.pageCount };
     },
-    close() { closed = true; },
+    close() { closed = true; submitted.clear(); },
   };
 }
 export type ChunkService = ReturnType<typeof createChunkService>;

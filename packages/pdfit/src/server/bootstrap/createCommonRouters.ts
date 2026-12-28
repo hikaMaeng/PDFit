@@ -204,6 +204,7 @@ export function createPdfitCommonRouterAssembly(options: {
   const journal = options.metadataStore.pageEditJournal;
   const pageEdits = journal && createPageEditCoordinator(filesystem, journal, () => ocr, (event) => {
     watcher.bus.emit('page-edited', event);
+    watcher.bus.emit('change', 'chunks-changed');
     watcher.bus.emit('change', 'folders-changed');
     watcher.bus.emit('change', 'bookmarks-changed');
   }, pdfCache?.invalidate, catalog);
@@ -341,7 +342,8 @@ export function createPdfitCommonRouterAssembly(options: {
   const chunks = tasks && options.pdfCacheRoot && catalog && pageEdits
     ? createChunkService({ cacheRoot: path.join(pdfitBackgroundTasksEnabled() ? filesystem.booksRoot :
         path.dirname(path.dirname(options.pdfCacheRoot)), '__chunk'),
-      filesystem, catalog, fileOperations, scheduler: tasks }) : undefined;
+      filesystem, catalog, fileOperations, scheduler: tasks,
+      changed: () => watcher.bus.emit('change', 'chunks-changed') }) : undefined;
   if (chunks && tasks && pageEdits) {
     pageEdits.bindWriteback(tasks, (book, action) => {
       const commit = () => watcher.mutateFiles(action);

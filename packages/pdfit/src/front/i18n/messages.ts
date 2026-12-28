@@ -96,6 +96,35 @@ const rows = {
   'viewer.pdf.chunk.pending.status': ['Waiting', '대기 중', '等待中', 'En espera', 'प्रतीक्षा में', 'قيد الانتظار', 'En attente', 'A aguardar', 'Ожидание', 'Menunggu', 'অপেক্ষায়', '待機中'],
   'viewer.pdf.chunk.received.status': ['Received', '수신 완료', '已接收', 'Recibido', 'प्राप्त हुआ', 'تم الاستلام', 'Reçu', 'Recebido', 'Получено', 'Diterima', 'পাওয়া গেছে', '受信済み'],
   'viewer.pdf.chunk.failed.status': ['Download failed', '수신 실패', '下载失败', 'Error de descarga', 'डाउनलोड विफल', 'فشل التنزيل', 'Échec du téléchargement', 'Falha no download', 'Ошибка загрузки', 'Muat turun gagal', 'ডাউনলোড ব্যর্থ', 'ダウンロード失敗'],
+  'library.chunk.start.button': [
+    'Start PDF chunking', '청킹 시작', '开始 PDF 分块', 'Dividir PDF en bloques', 'PDF को भागों में बाँटें', 'بدء تجزئة PDF',
+    'Découper le PDF', 'Dividir PDF em partes', 'Разбить PDF на части', 'Pecahkan PDF', 'PDF ভাগ করুন', 'PDF の分割を開始',
+  ],
+  'library.chunk.pending.status': [
+    'PDF chunking queued or in progress', '청킹 대기 또는 진행 중', 'PDF 分块排队中或进行中', 'División en cola o en curso',
+    'PDF विभाजन कतार में है या चल रहा है', 'تجزئة PDF في الانتظار أو قيد التنفيذ', 'Découpage en attente ou en cours',
+    'Divisão na fila ou em andamento', 'Разбиение в очереди или выполняется', 'Pecahan PDF menunggu atau sedang diproses',
+    'PDF ভাগ করার কাজ অপেক্ষমাণ বা চলছে', 'PDF の分割待ちまたは処理中',
+  ],
+  'library.chunk.ready.status': [
+    'PDF chunking complete', '청킹 완료', 'PDF 分块完成', 'PDF dividido en bloques', 'PDF विभाजन पूरा हुआ', 'اكتملت تجزئة PDF',
+    'Découpage terminé', 'PDF dividido em partes', 'PDF разбит на части', 'Pecahan PDF selesai', 'PDF ভাগ করা শেষ', 'PDF の分割完了',
+  ],
+  'library.chunk.retry.button': [
+    'Chunking failed. Retry', '청킹 실패. 다시 시도', '分块失败，重试', 'Error al dividir. Reintentar', 'विभाजन विफल। फिर कोशिश करें',
+    'فشلت التجزئة. أعد المحاولة', 'Découpage échoué. Réessayer', 'Falha na divisão. Tentar novamente',
+    'Не удалось разбить PDF. Повторить', 'Pecahan gagal. Cuba lagi', 'ভাগ করা যায়নি। আবার চেষ্টা করুন', '分割に失敗しました。再試行',
+  ],
+  'library.chunk.unsupported.status': [
+    'This PDF cannot be chunked', '청킹을 지원하지 않는 PDF', '此 PDF 不支持分块', 'Este PDF no se puede dividir',
+    'इस PDF को बाँटा नहीं जा सकता', 'لا يمكن تجزئة ملف PDF هذا', 'Ce PDF ne peut pas être découpé', 'Este PDF não pode ser dividido',
+    'Этот PDF нельзя разбить на части', 'PDF ini tidak boleh dipecahkan', 'এই PDF ভাগ করা যাবে না', 'この PDF は分割できません',
+  ],
+  'library.chunk.refresh.button': [
+    'Retry chunk status check', '청킹 상태 다시 확인', '重新检查分块状态', 'Volver a consultar el estado de división',
+    'विभाजन की स्थिति फिर जाँचें', 'إعادة التحقق من حالة التجزئة', 'Revérifier l’état du découpage', 'Verificar novamente o estado da divisão',
+    'Проверить состояние разбиения ещё раз', 'Semak semula status pecahan', 'ভাগ করার অবস্থা আবার দেখুন', '分割状況を再確認',
+  ],
   'viewer.pdf.chunks.status': [
     'PDF chunks received: {loaded} of {total}', 'PDF 청크 {total}개 중 {loaded}개 수신', '已接收 {loaded}/{total} 个 PDF 分块',
     'Fragmentos de PDF recibidos: {loaded} de {total}', 'PDF के {total} में से {loaded} भाग मिले', 'تم استلام {loaded} من {total} من أجزاء PDF',

@@ -1,15 +1,32 @@
 import { randomBytes } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { PDF_CHUNK_SIZE, findPdfChunk, type PdfChunkRange } from '../../common/protocol/pdfChunks.js';
+import { PDF_CHUNK_SIZE, findPdfChunk, type PdfChunkRange, type PdfChunkState } from '../../common/protocol/pdfChunks.js';
 import { isPdfPageInsertion, type PdfPageEditChange, type PdfPageEditOperation } from '../../common/protocol/pdf-page-edit/index.js';
 import type { PageEditBook, PageEditSource } from '../pdf-page-edit/journal.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 import { updatePdfPageEdit } from './pdfPageEdit.js';
 
+// A range plan exists before any bytes are written. Only publish success
+// after all files are verified. The saved source does not follow FK renames.
+export const pdfChunkStatusSchema = `
+  CREATE TABLE IF NOT EXISTS reader_pdf_chunk_status (
+    folder text NOT NULL, filename text NOT NULL, development boolean NOT NULL,
+    source jsonb NOT NULL, state text NOT NULL CHECK (state IN ('pending','ready','failed','unsupported')),
+    job_id uuid NOT NULL DEFAULT gen_random_uuid(), physical_revision text, pages integer,
+    PRIMARY KEY(folder,filename,development),
+    FOREIGN KEY(folder,filename) REFERENCES books(folder,filename) ON UPDATE CASCADE ON DELETE CASCADE
+  );
+`;
+
+const snapshot = 'jsonb_build_array(b.folder,b.filename,b.size,b.modified_at,extract(epoch from b.registered_at))';
+export type ChunkTicket = { book: PageEditBook; id: string };
+type RequestResult = { state: PdfChunkState; ticket?: ChunkTicket; changed?: boolean };
+
 // One ordered map per physical copy. A reader can never see half of a remap.
 // Development and the owner use different volumes but share the book catalog.
 export const pdfChunkSchema = `
+  ${pdfChunkStatusSchema}
   CREATE TABLE IF NOT EXISTS reader_pdf_chunks (
     folder text NOT NULL, filename text NOT NULL, development boolean NOT NULL,
     stamp text NOT NULL, physical_revision text NOT NULL, ranges jsonb NOT NULL,
@@ -40,6 +57,15 @@ const key = ({ folder, filename }: PageEditBook) => [folder, filename];
 const fail = (): never => { throw new PdfPageEditError('conflict'); };
 const stampOf = (source: PageEditSource) => Date.parse(source.modifiedAt) + '-' + source.size;
 const newKey = () => randomBytes(16).toString('hex');
+
+async function editedStatus(client: PoolClient, book: PageEditBook, physicalRevision: string, count: number) {
+  await client.query(`DELETE FROM reader_pdf_chunk_status WHERE folder=$1 AND filename=$2 AND development`, key(book));
+  await client.query(`INSERT INTO reader_pdf_chunk_status(folder,filename,development,source,state,physical_revision,pages)
+    SELECT b.folder,b.filename,false,${snapshot},'ready',$3,$4 FROM books b WHERE b.folder=$1 AND b.filename=$2
+    ON CONFLICT(folder,filename,development) DO UPDATE SET source=excluded.source,state='ready',
+      job_id=excluded.job_id,physical_revision=excluded.physical_revision,pages=excluded.pages`,
+    [...key(book), physicalRevision, count]);
+}
 
 function initialRanges(count: number) {
   if (!Number.isSafeInteger(count) || count < 1 || count > 2147483647) fail();
@@ -95,6 +121,93 @@ export class ChunkCatalog {
       await client.query('ROLLBACK');
       throw error;
     } finally { client.release(); }
+  }
+
+  // One indexed batch, in caller order including duplicates. This path never
+  // inspects a file, writes a row, schedules a task or expands the ranges JSON.
+  async chunkStates(books: PageEditBook[], db: Pick<Pool, 'query'> = this.pool): Promise<PdfChunkState[]> {
+    if (!books.length) return [];
+    const { rows } = await db.query<{ state: PdfChunkState }>(`
+      SELECT CASE
+        WHEN s.state IS NULL OR p.folder IS NOT NULL OR ($3 AND w.folder IS NOT NULL) THEN 'missing'
+        WHEN s.state='ready' AND (c.physical_revision IS DISTINCT FROM s.physical_revision
+          OR c.stamp IS DISTINCT FROM n.stamp OR n.pages IS DISTINCT FROM s.pages OR s.pages IS NULL)
+          THEN 'missing'
+        ELSE s.state END AS state
+      FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS q(folder,filename,ord)
+      LEFT JOIN books b ON b.folder=q.folder AND b.filename=q.filename AND b.available AND b.size>0
+      LEFT JOIN reader_pdf_chunk_status s ON s.folder=b.folder AND s.filename=b.filename
+        AND s.development=$3 AND s.source=${snapshot}
+      LEFT JOIN reader_pdf_chunks c ON c.folder=s.folder AND c.filename=s.filename AND c.development=$3
+      LEFT JOIN reader_page_counts n ON n.folder=s.folder AND n.filename=s.filename
+      LEFT JOIN pdf_page_edit_pending p ON p.folder=b.folder AND p.filename=b.filename
+      LEFT JOIN pdf_chunk_writeback w ON w.folder=b.folder AND w.filename=b.filename
+      ORDER BY q.ord`, [books.map(b => b.folder), books.map(b => b.filename), !pdfitBackgroundTasksEnabled()]);
+    return rows.map(row => row.state);
+  }
+
+  async requestChunk(book: PageEditBook, repair: boolean): Promise<RequestResult> {
+    return this.transaction(async client => {
+      const args = [...key(book), !pdfitBackgroundTasksEnabled()];
+      const locked = await client.query(`SELECT 1 FROM books WHERE folder=$1 AND filename=$2
+        AND available AND size>0 AND modified_at<>'' FOR UPDATE`, key(book));
+      if (!locked.rowCount) throw new PdfPageEditError('missing');
+      const [state] = await this.chunkStates([book], client);
+      if (!repair && (state === 'ready' || state === 'unsupported')) return { state };
+      if (await this.hasWriteback(book, client)) return { state };
+      if (state === 'pending') {
+        const { rows: [row] } = await client.query(`SELECT job_id FROM reader_pdf_chunk_status
+          WHERE folder=$1 AND filename=$2 AND development=$3`, args);
+        return { state, ticket: { book, id: row.job_id } };
+      }
+      const { rows: [row] } = await client.query(`INSERT INTO reader_pdf_chunk_status
+          (folder,filename,development,source,state)
+        SELECT b.folder,b.filename,$3,${snapshot},'pending' FROM books b WHERE b.folder=$1 AND b.filename=$2
+        ON CONFLICT(folder,filename,development) DO UPDATE SET source=excluded.source,
+          state='pending',job_id=excluded.job_id,physical_revision=NULL,pages=NULL RETURNING job_id`, args);
+      return { state: 'pending', ticket: { book, id: row.job_id }, changed: true };
+    });
+  }
+
+  // Upgrade only previously planned books. A prior plan is not proof that
+  // extraction ever finished. New status rows also serve as the restart queue.
+  async pendingChunks(migrate: boolean): Promise<ChunkTicket[]> {
+    const development = !pdfitBackgroundTasksEnabled();
+    if (migrate) await this.pool.query(`INSERT INTO reader_pdf_chunk_status(folder,filename,development,source,state)
+      SELECT b.folder,b.filename,$1,${snapshot},'pending'
+      FROM reader_pdf_chunks c JOIN books b USING(folder,filename)
+      WHERE c.development=$1 AND b.available AND b.size>0
+        AND NOT EXISTS (SELECT FROM pdf_chunk_writeback w WHERE w.folder=b.folder AND w.filename=b.filename)
+        AND NOT EXISTS (SELECT FROM reader_pdf_chunk_status s WHERE s.folder=b.folder AND s.filename=b.filename AND s.development=$1)
+      ON CONFLICT DO NOTHING`, [development]);
+    const { rows } = await this.pool.query(`SELECT s.folder,s.filename,s.job_id FROM reader_pdf_chunk_status s
+      JOIN books b USING(folder,filename) WHERE b.available AND s.development=$1 AND s.state='pending'
+        AND s.source=${snapshot}
+        AND NOT EXISTS (SELECT FROM pdf_chunk_writeback w WHERE w.folder=b.folder AND w.filename=b.filename)`,
+      [development]);
+    return rows.map(({ folder, filename, job_id }) => ({ book: { folder, filename }, id: job_id }));
+  }
+
+  // A queued path can now belong to a replacement book. Require the original
+  // request and the current catalog row to agree before touching the cache.
+  async currentChunkTicket({ book, id }: ChunkTicket, stamp: string): Promise<boolean> {
+    const [time, size] = stamp.split('-');
+    const result = await this.pool.query(`SELECT 1 FROM reader_pdf_chunk_status s
+      JOIN books b USING(folder,filename) WHERE b.folder=$1 AND b.filename=$2
+        AND b.available AND s.development=$3 AND s.job_id=$4 AND s.state='pending'
+        AND s.source=${snapshot} AND b.size=$5 AND b.modified_at=$6`,
+      [...key(book), !pdfitBackgroundTasksEnabled(), id, size, new Date(Number(time)).toISOString()]);
+    return result.rowCount === 1;
+  }
+
+  async settleChunk({ book, id }: ChunkTicket, state: 'ready' | 'failed' | 'unsupported',
+    physicalRevision?: string, pages?: number): Promise<boolean> {
+    const result = await this.pool.query(`UPDATE reader_pdf_chunk_status s
+      SET state=$5,physical_revision=$6,pages=$7 FROM books b
+      WHERE b.folder=$1 AND b.filename=$2 AND b.available AND s.folder=b.folder AND s.filename=b.filename
+        AND s.development=$3 AND s.job_id=$4 AND s.source=${snapshot} AND s.state='pending'`,
+      [...key(book), !pdfitBackgroundTasksEnabled(), id, state, physicalRevision, pages]);
+    return result.rowCount === 1;
   }
 
   async chunkPlan(book: PageEditBook, stamp: string, physicalRevision: string): Promise<StoredChunk[] | undefined> {
@@ -163,6 +276,7 @@ export class ChunkCatalog {
         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(folder,filename) DO UPDATE SET
           revision=excluded.revision,operations=w.operations || excluded.operations,digest=NULL`,
         [...ref, revision, physical.revision, JSON.stringify([operation]), identity]);
+      await editedStatus(client, book, physical.revision, change.pageCount);
       return revision;
     });
   }
@@ -194,6 +308,7 @@ export class ChunkCatalog {
         [...ref, published.size, published.modifiedAt]);
       await client.query('UPDATE pdf_page_edit_versions SET revision=$3 WHERE folder=$1 AND filename=$2',
         [...ref, published.revision]);
+      await editedStatus(client, job, published.revision, job.pageCount);
     });
   }
 }
