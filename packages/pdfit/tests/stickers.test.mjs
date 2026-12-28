@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { validStickerGeometry, parseTags } from '../dist/common/protocol/stickers/index.js';
+import { placeSticker, transformSticker } from '../dist/front/annotation/sticker.js';
+import { sortedStickers } from '../dist/front/model/stickers.js';
+import { decodePng, readCatalog, stickerImage, uploadSticker } from '../dist/server/api/annotations/files.js';
+import { createPostgresMetadataStore } from '../dist/server/postgres/index.js';
+import { updatePdfPageEdit } from '../dist/server/postgres/pdfPageEdit.js';
+import { schemaPool } from './fixtures/schemaPool.mjs';
+
+const documentId = '/api/folders/Study/files/demo.pdf';
+const sticker = { id: 'private-' + 'a'.repeat(64), width: 224, height: 112, tags: ['b'] };
+const projection = { pageIndex: 1, left: -100, top: -200, scaleX: 2, scaleY: 2 };
+const viewport = { x: 20, y: 70, width: 800, height: 700 };
+const placed = () => placeSticker(documentId, 'sticker-' + randomUUID(), sticker, viewport,
+  [{ projection, rect: { x: -80, y: -130, width: 1200, height: 1600 } }]);
+
+test('zoomed page uses viewport center, rotation preserves size, resize fixes the opposite corner', () => {
+  const item = placed();
+  assert.deepEqual(item.geometry, { x: 222, y: 261, width: 56, height: 28, angle: 0, stickerId: sticker.id });
+  const rotated = transformSticker(item, 'rotate', { x: 250, y: 200 }, { x: 300, y: 275 });
+  assert.equal(rotated.geometry.angle, 90);
+  const sized = transformSticker(rotated, 'se', { x: 236, y: 303 }, { x: 208, y: 359 });
+  assert.deepEqual(sized.geometry, { ...item.geometry, angle: 90, x: 180, y: 275, width: 112, height: 56 });
+  assert.equal(transformSticker(sized, 'move', { x: 0, y: 0 }, { x: 6, y: 8 }).geometry.x, 186);
+  assert.equal(placeSticker(documentId, 'id', sticker, viewport, []), null);
+  assert.equal(validStickerGeometry(item.geometry), true);
+  for (const patch of [{ angle: Infinity }, { stickerId: '../secret' }, { width: 0 }, { url: 'x' }])
+    assert.equal(validStickerGeometry({ ...item.geometry, ...patch }), false);
+});
+
+test('tag sort compares all tags consistently and places untagged stickers last', () => {
+  assert.deepEqual(parseTags([' 리뷰 ', '리뷰', '체크']), ['리뷰', '체크']);
+  assert.equal(parseTags(['a,b']), null);
+  const items = [sticker, { ...sticker, tags: [] }, { ...sticker, tags: ['z', 'a'] }];
+  assert.deepEqual(sortedStickers(items, 'en').map(row => row.tags), [['a', 'z'], ['b'], []]);
+  assert.deepEqual(items[2].tags, ['z', 'a']);
+});
+
+test('only verified PNGs enter the catalog, alpha survives and private assets stay in the account', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pdfit-sticker-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const roots = { source: path.join(root, 'source'), personal: path.join(root, 'account', 'stickers'), cache: path.join(root, 'cache') };
+  const bytes = await sharp({ create: { width: 180, height: 90, channels: 4, background: '#cc448844' } }).png().toBuffer();
+  await assert.rejects(decodePng(await sharp(bytes).jpeg().toBuffer()));
+  await assert.rejects(decodePng(bytes.subarray(0, 32)));
+  const id = await uploadSticker({ stickerRoots: roots, stickers: { register: async () => {} } }, bytes);
+  assert.equal((await sharp(await readFile(path.join(roots.personal, id + '.png'))).metadata()).hasAlpha, true);
+  assert.equal((await sharp(await stickerImage(roots, id, true)).metadata()).width, 144);
+  assert.equal(await stickerImage({ ...roots, personal: path.join(root, 'other') }, id, false), null);
+  assert.equal(await stickerImage(roots, '../catalog.json', false), null);
+  await mkdir(roots.source);
+  const key = 'public-' + createHash('sha256').update(bytes).digest('hex');
+  const item = { id: key, width: 180, height: 90, tags: ['test'] };
+  const bundle = stickers => Buffer.from(JSON.stringify({ stickers, version: 1 }));
+  assert.throws(() => readCatalog(bundle([sticker])));
+  assert.throws(() => readCatalog(bundle([item, item])));
+  await writeFile(path.join(roots.source, 'catalog.json'), bundle([item]));
+  await writeFile(path.join(roots.source, key + '.png'), bytes);
+  const saved = await stickerImage(roots, key, false);
+  await rm(roots.source, { recursive: true });
+  assert.deepEqual(await stickerImage(roots, key, false), saved);
+});
+
+test('PostgreSQL groups placements by sticker and remaps pages without copying pixels', { skip: !process.env.PDFIT_TEST_DATABASE_URL }, async t => {
+  const pool = await schemaPool(t);
+  const store = await createPostgresMetadataStore(pool);
+  const book = { folder: 'Study', filename: 'demo.pdf', size: 100, modified_at: new Date().toISOString() };
+  await store.syncBooks([book]);
+  await store.stickers.register(sticker);
+  await store.stickers.tag(sticker.id, ['review']);
+  const first = await store.createAnnotation(placed());
+  const second = await store.createAnnotation(placed());
+  await store.createAnnotation({ ...placed(), pageIndex: 3 });
+  assert.equal(await store.annotationDocumentId(first.id), documentId);
+  assert.deepEqual((await store.stickers.list([]))[0].tags, ['review']);
+  assert.deepEqual(await store.stickers.counts([documentId]), [{ documentId, count: 3 }]);
+  assert.deepEqual(await store.stickers.pages(documentId), [{ ...sticker, tags: ['review'], pages: [2, 4], count: 3 }]);
+  await store.updateAnnotation(first.id, { ...first, geometry: { ...first.geometry, angle: 37 } });
+  await store.deleteAnnotation(second.id);
+  const client = await pool.connect();
+  try {
+    for (const change of [
+      { page: 2, operation: 'right', pageCount: 4, rotationBasis: { width: 600, height: 800 } },
+      { page: 1, operation: 'insert-before', pageCount: 5 },
+      { page: 5, operation: 'delete', pageCount: 4 },
+    ]) {
+      await client.query('BEGIN');
+      await updatePdfPageEdit(client, book, { size: book.size, modifiedAt: book.modified_at }, change);
+      await client.query('COMMIT');
+    }
+  } finally { client.release(); }
+  const [item] = await store.listAnnotations(documentId);
+  assert.equal(item.geometry.angle, 127);
+  assert.equal(item.geometry.width, 56);
+  assert.equal(item.geometry.x, 497);
+  assert.deepEqual((await store.stickers.pages(documentId))[0].pages, [3]);
+  await store.relocateBook('Study', 'demo.pdf', 'Moved', { name: 'updated.pdf', size: book.size, modifiedAt: book.modified_at });
+  const moved = '/api/folders/Moved/files/updated.pdf';
+  assert.deepEqual((await store.stickers.pages(moved))[0].pages, [3]);
+  await store.purgeFile('Moved', 'updated.pdf');
+  assert.deepEqual(await store.stickers.counts([moved]), []);
+  assert.deepEqual(await store.stickers.counts([documentId]), []);
+});

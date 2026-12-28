@@ -75,6 +75,11 @@ async function rotatePageOverlays(client: PoolClient, book: BookRecord, document
     if ('start' in geometry) return validPoint(geometry.start) && validPoint(geometry.end)
       ? { start: point(geometry.start), end: point(geometry.end) } : geometry;
     if (!validPoint(geometry) || !Number.isFinite(geometry.width) || !Number.isFinite(geometry.height)) return geometry;
+    if ('stickerId' in geometry) {
+      const center = point({ x: geometry.x + geometry.width / 2, y: geometry.y + geometry.height / 2 });
+      return { ...geometry, angle: (geometry.angle + (clockwise ? 90 : -90)) % 360,
+        x: center.x - geometry.width / 2, y: center.y - geometry.height / 2 };
+    }
     const corner = point(clockwise ? { x: geometry.x, y: geometry.y + geometry.height }
       : { x: geometry.x + geometry.width, y: geometry.y });
     return { ...geometry, ...corner, width: geometry.height, height: geometry.width };
@@ -86,6 +91,13 @@ async function rotatePageOverlays(client: PoolClient, book: BookRecord, document
     width = height, height = width
     WHERE (folder, filename, page_index) = ($1, $2, $3) AND NOT page_deleted`,
   [book.folder, book.filename, pageIndex, clockwise, width, height]);
+  const stickers = await client.query<{ id: string; geometry: Annotation['geometry'] }>(
+    'SELECT id, geometry FROM sticker_placements WHERE document_id=$1 AND page_index=$2 FOR UPDATE', [documentId, pageIndex]);
+  if (stickers.rows.length) {
+    await client.query(`UPDATE sticker_placements s SET geometry = moved.geometry
+      FROM jsonb_to_recordset($1::jsonb) AS moved(id text, geometry jsonb) WHERE s.id = moved.id`,
+    [JSON.stringify(stickers.rows.map(({ id, geometry }) => ({ id, geometry: rotate(geometry) })))]);
+  }
   const annotations = await client.query<{ id: string; geometry: Annotation['geometry'] }>(
     'SELECT id, geometry FROM annotations WHERE document_id = $1 AND page_index = $2 FOR UPDATE', [documentId, pageIndex]);
   if (annotations.rows.length) {
@@ -123,6 +135,7 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
   `, [...key, size, modified_at, shift, firstShifted, deleted, previous.size, previous.modifiedAt]);
 
   if (reset !== null) {
+    await client.query('DELETE FROM sticker_placements WHERE document_id = $1 AND page_index = $2', [documentId, reset]);
     await client.query('DELETE FROM annotations WHERE document_id = $1 AND page_index = $2', [documentId, reset]);
     await client.query(`
       WITH removed AS (
@@ -186,6 +199,8 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
   `, [...key, size, modified_at]);
 
   if (reordering) {
+    await client.query('UPDATE sticker_placements SET page_index = page_index + $3 WHERE document_id = $1 AND page_index >= $2',
+      [documentId, firstShifted - 1, shift]);
     await client.query('UPDATE annotations SET page_index = page_index + $3 WHERE document_id = $1 AND page_index >= $2',
       [documentId, firstShifted - 1, shift]);
     await client.query(`UPDATE bookmarks SET page_index = page_index + $4 WHERE (folder, filename) = ($1, $2)

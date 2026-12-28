@@ -6,6 +6,13 @@ export function canEditAnnotation(tool: AnnotationTool, type: AnnotationType) {
 
 export class ViewerToolModel {
   private tool: AnnotationTool = 'select';
+  private picker = false;
+  isStickerPickerOpen = () => this.picker;
+  closeStickerPicker = () => {
+    if (!this.picker) return;
+    this.picker = false;
+    this.listeners.forEach(listener => listener());
+  };
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
@@ -18,6 +25,12 @@ export class ViewerToolModel {
   };
 
   toggleTool(next: AnnotationTool) {
+    if (next === 'sticker') {
+      this.picker = true;
+      if (this.tool === next) this.listeners.forEach(listener => listener());
+      else this.activate(next);
+      return;
+    }
     this.activate(next === this.tool ? 'select' : next);
   }
 
@@ -28,6 +41,7 @@ export class ViewerToolModel {
   activate(tool: AnnotationTool) {
     if (tool === this.tool) return;
     this.tool = tool;
+    if (tool !== 'sticker') this.picker = false;
     this.version += 1;
     this.listeners.forEach((listener) => listener());
   }

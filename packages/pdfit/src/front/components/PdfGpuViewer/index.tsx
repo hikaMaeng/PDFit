@@ -1127,7 +1127,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
                   },
                 }} />
                 {!openingLocked && controller && viewportRef.current && <ViewerLayers controller={controller} viewport={viewportRef.current} pageText={pageText}
-                  annotations={annotation.annotations} documentId={documentId} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId}
+                  toolModel={annotation.toolModel} annotations={annotation.annotations} documentId={documentId} tool={annotation.tool} style={annotation.style} selectedId={annotation.selectedId}
                   onSelect={annotation.setSelectedId} onCommit={annotation.commit} bookmarks={bookmarks} recentId={bookmark.recentId} clipTools={clips.tools} />}
                 {!openingLocked && !uiHidden && pageEdit && controller && viewportRef.current &&
                   <PageEditLayer controller={controller} viewport={viewportRef.current} painted={opening?.paintedPages} {...pageEdit} />}

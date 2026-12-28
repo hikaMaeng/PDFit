@@ -1,5 +1,5 @@
-export type AnnotationType = 'highlight' | 'text' | 'ink' | 'rectangle' | 'circle' | 'line' | 'arrow';
-export type AnnotationTool = 'bookmark' | 'select' | 'highlight' | 'text' | 'pen' | 'rectangle' | 'circle' | 'line' | 'arrow';
+export type AnnotationType = 'highlight' | 'sticker' | 'text' | 'ink' | 'rectangle' | 'circle' | 'line' | 'arrow';
+export type AnnotationTool = 'bookmark' | 'select' | 'highlight' | 'sticker' | 'text' | 'pen' | 'rectangle' | 'circle' | 'line' | 'arrow';
 
 export type AnnotationPoint = {
   x: number;
@@ -36,6 +36,7 @@ export type HighlightAnnotation = AnnotationBase<'highlight', AnnotationRect>;
 export type LineAnnotation = AnnotationBase<'line', { start: AnnotationPoint; end: AnnotationPoint }>;
 export type ArrowAnnotation = AnnotationBase<'arrow', { start: AnnotationPoint; end: AnnotationPoint }>;
 export type InkAnnotation = AnnotationBase<'ink', { points: AnnotationPoint[] }>;
+export type StickerAnnotation = AnnotationBase<'sticker', AnnotationRect & { stickerId: string; angle: number }>;
 export type TextAnnotation = AnnotationBase<'text', AnnotationRect & { text: string; fontSize: number }>;
 
 /** Persisted, page-coordinate annotation record shared by the browser and server. */
@@ -46,6 +47,7 @@ export type Annotation =
   | LineAnnotation
   | ArrowAnnotation
   | InkAnnotation
+  | StickerAnnotation
   | TextAnnotation;
 
 export type CreateAnnotationRequest = Omit<Annotation, 'createdAt' | 'updatedAt'> & {

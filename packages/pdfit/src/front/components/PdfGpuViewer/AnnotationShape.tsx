@@ -1,4 +1,6 @@
 import { canEditAnnotation } from '../../viewer/toolModel.js';
+import { stickerRotation } from '../../annotation/sticker.js';
+import { stickerUrl } from '../../api/stickers.js';
 import { alpha } from '@mui/material/styles';
 import type { Annotation, AnnotationTool } from '../../../common/protocol/annotations/index.js';
 import type { AnnotationPageProjection } from '../../annotation/coordinates.js';
@@ -40,6 +42,11 @@ export function AnnotationShape({ annotation, projection, tool }: Props) {
       <line data-testid={`annotation-${annotation.type}`} {...path} fill="none" markerEnd={annotation.type === 'arrow' ? 'url(#annotation-arrow)' : undefined} {...common} />
       {editable && <line {...path} {...hitStroke} />}
     </>;
+  }
+  if (annotation.type === 'sticker') {
+    const rect = pageRectToLayerRect(projection, annotation.geometry);
+    return <image {...common} {...rect} data-testid="annotation-sticker" href={stickerUrl(annotation.geometry.stickerId)}
+      transform={stickerRotation(annotation.geometry.angle, rect)} />;
   }
   if (annotation.type === 'text') {
     const rect = pageRectToLayerRect(projection, annotation.geometry);

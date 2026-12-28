@@ -214,6 +214,11 @@ const app = createPdfitServer({
       next();
     });
     server.get('/health', (_req, res) => { res.json({ ok: true, service: 'pdfit' }); });
+    server.get(/^\/stickers\/(catalog\.json|public-[a-f0-9]{64}\.png)$/, (req, res) => {
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.sendFile(req.params[0], { root: path.join(config.state, 'public-stickers'), maxAge: 60000 },
+        error => { if (error && !res.headersSent) res.sendStatus(404); });
+    });
     server.use(traceReader);
     auth.mount(server);
     server.use(STUDY_EDUCATION_MODEL_PATH, createComicAiRelayRouter(process.env.PDFIT_COMICAI_API_TOKEN, (req, res, next) => {

@@ -30,6 +30,7 @@ import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import RedoIcon from '@mui/icons-material/Redo';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import SyncIcon from '@mui/icons-material/Sync';
+import StickyNote2OutlinedIcon from '@mui/icons-material/StickyNote2Outlined';
 import TextFieldsIcon from '@mui/icons-material/TextFields';
 import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
@@ -47,6 +48,7 @@ const TOOLS: ReadonlyArray<{ value: AnnotationTool; label: PdfitMessageKey; capt
   { value: 'bookmark', label: RSC.clips, icon: AttachFileIcon },
   { value: 'highlight', label: RSC.highlighter, icon: BorderColorIcon },
   { value: 'text', label: RSC.addText, caption: RSC.textCaption, icon: TextFieldsIcon },
+  { value: 'sticker', label: RSC.sticker, icon: StickyNote2OutlinedIcon },
   { value: 'pen', label: RSC.freehand, caption: RSC.penCaption, icon: DrawIcon },
   { value: 'rectangle', label: RSC.rectangle, icon: CropSquareIcon },
   { value: 'circle', label: RSC.circle, icon: RadioButtonUncheckedIcon },
@@ -129,7 +131,7 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
   const clipPanelOpen = useSyncExternalStore(toolModel.subscribe, toolModel.isClipPanelOpen, toolModel.isClipPanelOpen);
   const { tool, clipPanelId, style, saveState, canUndo, canRedo, canRetry, onToolChange, onStyleChange, onUndo, onRedo, onRetry, canvasMove } = props;
   const [styleAnchor, setStyleAnchor] = useState<HTMLElement | null>(null);
-  const showStyle = tool !== 'select' && tool !== 'bookmark' && tool !== 'text';
+  const showStyle = tool !== 'select' && tool !== 'bookmark' && tool !== 'text' && tool !== 'sticker';
   const canFill = tool === 'rectangle' || tool === 'circle';
   useEffect(() => setStyleAnchor(null), [tool]);
   const stylePopup = useViewerPopupOffset(Boolean(styleAnchor));
@@ -216,7 +218,8 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
             key={value}
             value={value}
             selected={tool === value}
-            disabled={props.pageSurfaceLocked && value !== 'bookmark'}
+            disabled={(props.pageSurfaceLocked && value !== 'bookmark') || (value === 'sticker' && saveState === 'loading')}
+            aria-haspopup={value === 'sticker' ? 'dialog' : undefined}
             aria-label={t(label)}
             aria-expanded={value === 'bookmark' ? clipPanelOpen : undefined}
             aria-controls={value === 'bookmark' && clipPanelOpen ? clipPanelId : undefined}

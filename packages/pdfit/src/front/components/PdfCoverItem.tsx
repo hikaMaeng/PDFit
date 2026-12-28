@@ -13,6 +13,7 @@ import { bookMetadataApi } from '../api/bookMetadata.js';
 import { viewerStateApi } from '../api/viewerState.js';
 import FavoriteToggle, { FavoriteButton } from './FavoriteToggle.js';
 import BookChunkAction from './BookChunkAction.js';
+import { BookStickerButton } from './stickers/BookStickerButton.js';
 import BookClipButton from './clips/BookClipButton.js';
 import BookCommentButton from './book-comments/BookCommentButton.js';
 import BookFileActions from './book-file-actions/BookFileActions.js';
@@ -137,6 +138,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
             </Box>
           </ThemeProvider>}
           <Typography component="a" href={viewerHref} {...viewerTarget} draggable={false} onClick={followViewerLink} title={props.filename} translate="no" sx={{ minWidth: 0, flex: 1, color: '#fff', fontWeight: 700, fontSize: 'inherit', lineHeight: 'inherit', textDecoration: 'none', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere', pointerEvents: 'auto' }}>{props.filename}</Typography>
+          {!readOnlySource && <BookStickerButton book={props} disabled={pending} />}
           {readOnlySource ? readOnlySource.clipButton : <BookClipButton book={props} disabled={pending} />}
         </Box>
       </Box>

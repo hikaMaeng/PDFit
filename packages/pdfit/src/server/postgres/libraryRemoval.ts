@@ -9,11 +9,13 @@ export async function purgeLibraryRecords(client: PoolClient, folder: string, fi
   const args = filename === undefined ? [folder] : [folder, filename];
   if (filename !== undefined) await client.query('SELECT lock_book_clip_count($1, $2)', args);
   const prefix = '/api/folders/' + encodeURIComponent(folder);
-  if (filename === undefined) {
-    await client.query('DELETE FROM annotations WHERE starts_with(document_id,$1) OR starts_with(document_id,$2)',
-      [prefix + '/files/', prefix + '%2F']);
-  } else {
-    await client.query('DELETE FROM annotations WHERE document_id=$1', [prefix + '/files/' + encodeURIComponent(filename)]);
+  for (const table of ['annotations', 'sticker_placements']) {
+    if (filename === undefined) {
+      await client.query(`DELETE FROM ${table} WHERE starts_with(document_id,$1) OR starts_with(document_id,$2)`,
+        [prefix + '/files/', prefix + '%2F']);
+    } else {
+      await client.query(`DELETE FROM ${table} WHERE document_id=$1`, [prefix + '/files/' + encodeURIComponent(filename)]);
+    }
   }
   await client.query(`DELETE FROM books WHERE ${predicate}`, args);
   await client.query(`

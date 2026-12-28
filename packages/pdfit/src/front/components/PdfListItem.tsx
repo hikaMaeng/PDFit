@@ -8,6 +8,7 @@ import { DRAG_TYPE } from '../layout/LNB.js';
 import { isPendingUploadDriveFileId, openViewer, viewerUrl } from '../viewer/openViewer.js';
 import BookCommentButton from './book-comments/BookCommentButton.js';
 import BookFileActions, { BookFileButtons, BookRenameButton } from './book-file-actions/BookFileActions.js';
+import { BookStickerButton } from './stickers/BookStickerButton.js';
 import BookClipButton from './clips/BookClipButton.js';
 import BookCoverReplaceButton from './BookCoverReplaceButton.js';
 import { BookAutoTagButton, BookManageTagsButton } from './BookTagButtons.js';
@@ -112,6 +113,7 @@ export default function PdfListItem(props: LibraryBookProps) {
       {!readOnlySource && hasLocalServerCover(props) && !pending &&
         <BookChunkAction folder={folder} filename={filename} modifiedAt={props.modifiedAt} size={props.size} />}
       {showComments && <BookCommentButton book={book} disabled={pending} />}
+      {!readOnlySource && <BookStickerButton book={props} disabled={pending} />}
       {readOnlySource ? readOnlySource.clipButton : <BookClipButton book={props} disabled={pending} />}
       {readOnlySource?.coverButton ?? (canReplaceCover && <BookCoverReplaceButton folder={folder} filename={filename} />)}
       {hasFileActions && (shareInMenu

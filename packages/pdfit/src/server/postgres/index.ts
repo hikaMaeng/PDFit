@@ -1,3 +1,5 @@
+import { postgresStickers, stickerSchema } from './stickers.js';
+import { validStickerGeometry } from '../../common/protocol/stickers/index.js';
 import { changeBookTags } from './bookTags.js';
 import { bookmarkSchema } from './bookmarkSchema.js';
 import { inTransaction } from './transaction.js';
@@ -90,7 +92,13 @@ export class PostgresMetadataStore implements MetadataStore {
   readonly readerCatalog: ReaderCatalog;
   readonly pageEditJournal: NonNullable<MetadataStore['pageEditJournal']>;
 
-  constructor(private readonly db: Pool, private readonly bookmarkAssetRoot: string) {
+  readonly stickers: MetadataStore['stickers'];
+  constructor(private readonly db: Pool, private readonly bookmarkAssetRoot: string,
+    readonly stickerRoots: MetadataStore['stickerRoots'] = {
+      personal: path.resolve(bookmarkAssetRoot, '../stickers'), cache: path.resolve(bookmarkAssetRoot, '../sticker-cache'),
+      source: path.resolve(bookmarkAssetRoot, '../public-stickers'),
+    }) {
+    this.stickers = postgresStickers(db);
     this.readerCatalog = new ReaderCatalog(db);
     this.registrationScans = createRegistrationScanStore(db);
     this.bookstoreLinks = createPostgresBookstoreLinks(db);
@@ -745,6 +753,7 @@ export class PostgresMetadataStore implements MetadataStore {
       await client.query(`UPDATE ${table} SET folder=$3, filename=$4 WHERE (folder,filename)=($1,$2) AND source=''`, keys);
     }
     const fileUrl = (folder: string, name: string) => `/api/folders/${encodeURIComponent(folder)}/files/${encodeURIComponent(name)}`;
+    await client.query('UPDATE sticker_placements SET document_id = $2 WHERE document_id = $1', [fileUrl(fromFolder, filename), fileUrl(toFolder, file.name)]);
     await client.query('UPDATE annotations SET document_id = $2 WHERE document_id = $1', [fileUrl(fromFolder, filename), fileUrl(toFolder, file.name)]);
     let row = moved.rows[0];
     if (!row) {
@@ -905,19 +914,24 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async listAnnotations(documentId: string): Promise<Annotation[]> {
-    const result = await this.db.query('SELECT id, document_id, page_index, type, geometry, style, created_at, updated_at FROM annotations WHERE document_id = $1 ORDER BY page_index, created_at', [documentId]);
+    const result = await this.db.query(`SELECT id::text, document_id, page_index, type, geometry, style, created_at, updated_at FROM annotations WHERE document_id = $1
+      UNION ALL SELECT id, document_id, page_index, type, geometry, style, created_at, updated_at FROM sticker_placements WHERE document_id = $1
+      ORDER BY page_index, created_at`, [documentId]);
     return result.rows.map((row) => this.annotationFromRow(row));
   }
 
   async annotationDocumentId(id: string): Promise<string | null> {
-    if (!UUID_PATTERN.test(id)) return null;
-    const { rows } = await this.db.query<{ document_id: string }>('SELECT document_id FROM annotations WHERE id = $1', [id]);
+    const table = id.startsWith('sticker-') ? 'sticker_placements' : 'annotations';
+    if (table === 'annotations' && !UUID_PATTERN.test(id)) return null;
+    const { rows } = await this.db.query<{ document_id: string }>(`SELECT document_id FROM ${table} WHERE id = $1`, [id]);
     return rows[0]?.document_id ?? null;
   }
 
   async createAnnotation(annotation: CreateAnnotationRequest): Promise<Annotation> {
+    const table = annotation.type === 'sticker' ? 'sticker_placements' : 'annotations';
+    if (annotation.type === 'sticker' && !validStickerGeometry(annotation.geometry)) throw new Error('Invalid sticker');
     const result = await this.db.query(`
-      INSERT INTO annotations (id, document_id, page_index, type, geometry, style)
+      INSERT INTO ${table} AS annotations (id, document_id, page_index, type, geometry, style)
       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
       ON CONFLICT (id) DO UPDATE SET geometry = EXCLUDED.geometry, style = EXCLUDED.style, updated_at = NOW()
       WHERE (annotations.document_id, annotations.page_index, annotations.type) = (EXCLUDED.document_id, EXCLUDED.page_index, EXCLUDED.type)
@@ -928,16 +942,18 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async updateAnnotation(id: string, update: UpdateAnnotationRequest, expectedUpdatedAt?: string): Promise<Annotation | null> {
+    const sticker = id.startsWith('sticker-');
+    if (sticker && !validStickerGeometry(update.geometry)) return null;
     const result = await this.db.query(`
-      UPDATE annotations SET geometry = $2::jsonb, style = $3::jsonb, updated_at = NOW()
-      WHERE id = $1 AND ($4::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $4::timestamptz)
+      UPDATE ${sticker ? 'sticker_placements' : 'annotations'} SET geometry = $2::jsonb, style = $3::jsonb, updated_at = NOW()
+      WHERE id = $1 ${sticker ? "AND sticker_id = ($2::jsonb->>'stickerId')" : ''} AND ($4::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $4::timestamptz)
       RETURNING id, document_id, page_index, type, geometry, style, created_at, updated_at
     `, [id, JSON.stringify(update.geometry), JSON.stringify(update.style), expectedUpdatedAt ?? null]);
     return result.rows[0] ? this.annotationFromRow(result.rows[0]) : null;
   }
 
   async deleteAnnotation(id: string, expectedUpdatedAt?: string): Promise<boolean> {
-    const result = await this.db.query(`DELETE FROM annotations WHERE id = $1
+    const result = await this.db.query(`DELETE FROM ${id.startsWith('sticker-') ? 'sticker_placements' : 'annotations'} WHERE id = $1
       AND ($2::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $2::timestamptz)`, [id, expectedUpdatedAt ?? null]);
     return result.rowCount === 1;
   }
@@ -1072,6 +1088,7 @@ export class PostgresMetadataStore implements MetadataStore {
       ALTER TABLE bookmarks ADD COLUMN IF NOT EXISTS ocr_updated_at TIMESTAMPTZ;
       CREATE INDEX IF NOT EXISTS idx_bookmarks_ocr_pending ON bookmarks (created_at) WHERE ocr_status = 'pending';
       ${bookClipCountsSchema}
+      ${stickerSchema}
       CREATE TABLE IF NOT EXISTS annotations (
         id UUID PRIMARY KEY,
         document_id TEXT NOT NULL,

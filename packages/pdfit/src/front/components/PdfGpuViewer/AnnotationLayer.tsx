@@ -1,9 +1,12 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useSyncExternalStore, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { PdfGpuViewerController } from '@pdfgpu/core';
 import type { Annotation, AnnotationPoint, AnnotationStyle, AnnotationTool } from '../../../common/protocol/annotations/index.js';
 import { annotationFromGesture, createTextAnnotation, DEFAULT_TEXT_SIZE, resizeAnnotation, translateAnnotation } from '../../annotation/model.js';
 import { annotationPageTransform, layerPointToPagePoint, projectAnnotationPages, type AnnotationPageProjection } from '../../annotation/coordinates.js';
-import { canEditAnnotation } from '../../viewer/toolModel.js';
+import { placeSticker, transformSticker } from '../../annotation/sticker.js';
+import { createBrowserUuid } from '../../browserUuid.js';
+import { StickerPicker } from '../stickers/StickerPicker.js';
+import { canEditAnnotation, type ViewerToolModel } from '../../viewer/toolModel.js';
 import { AnnotationShape } from './AnnotationShape.js';
 import { AnnotationSelection } from './AnnotationSelection.js';
 import { AnnotationToolbar } from './AnnotationToolbar.js';
@@ -17,6 +20,7 @@ type Props = {
   viewportElement: HTMLElement | null;
   documentId: string;
   tool: AnnotationTool;
+  toolModel: ViewerToolModel;
   style: AnnotationStyle;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -29,7 +33,7 @@ type Gesture = {
   hit: Hit;
   pointerId: number;
   points: AnnotationPoint[];
-  mode: { type: 'draw' } | { type: 'edit'; annotation: Annotation; handle: 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'start' | 'end' };
+  mode: { type: 'draw' } | { type: 'edit'; annotation: Annotation; handle: 'move' | 'rotate' | 'nw' | 'ne' | 'sw' | 'se' | 'start' | 'end' };
 };
 const NO_ANNOTATIONS: readonly Annotation[] = [];
 const TOOL_HINTS: Partial<Record<AnnotationTool, string>> = {
@@ -59,7 +63,8 @@ function localProjection(projection: AnnotationPageProjection): AnnotationPagePr
 }
 
 /** The gesture owns a single draft. Persisted annotations change only on commit. */
-export function AnnotationLayer({ controller, annotations, visiblePages, viewportElement, documentId, tool, style, selectedId, onSelect, onCommit, pageProjections, pageShellSelector = '[data-pdfgpu-page-shell="true"]' }: Props) {
+export function AnnotationLayer({ controller, annotations, visiblePages, viewportElement, documentId, tool, toolModel, style, selectedId, onSelect, onCommit, pageProjections, pageShellSelector = '[data-pdfgpu-page-shell="true"]' }: Props) {
+  const picker = useSyncExternalStore(toolModel.subscribe, toolModel.isStickerPickerOpen);
   const { ui } = usePdfitI18n();
   const svgRef = useRef<SVGSVGElement>(null);
   const inkRef = useRef<SVGPolylineElement | null>(null);
@@ -138,10 +143,11 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     if (tool === 'text') svgRef.current?.querySelector('textarea')?.blur();
     if (annotation && canEditAnnotation(tool, annotation.type) && hit?.pageIndex === annotation.pageIndex) {
       onSelect(annotation.id);
-      startGesture(event, hit, { type: 'edit', annotation, handle: (handle?.dataset.resizeHandle as 'nw' | 'ne' | 'sw' | 'se' | 'start' | 'end') ?? 'move' });
+      startGesture(event, hit, { type: 'edit', annotation, handle: (handle?.dataset.resizeHandle as 'rotate' | 'nw' | 'ne' | 'sw' | 'se' | 'start' | 'end') ?? 'move' });
       return;
     }
     onSelect(null);
+    if (tool === 'sticker') { toolModel.activate('select'); return; }
     if (!hit) return;
     if (tool === 'text') {
       event.preventDefault();
@@ -169,7 +175,9 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     }
   }, [appendInkPoint]);
 
-  const editAnnotation = (mode: Extract<Gesture['mode'], { type: 'edit' }>, start: AnnotationPoint, end: AnnotationPoint) => mode.handle === 'move'
+  const editAnnotation = (mode: Extract<Gesture['mode'], { type: 'edit' }>, start: AnnotationPoint, end: AnnotationPoint) => mode.annotation.type === 'sticker'
+    ? transformSticker(mode.annotation, mode.handle, start, end)
+    : mode.handle === 'move' || mode.handle === 'rotate'
     ? translateAnnotation(mode.annotation, { x: end.x - start.x, y: end.y - start.y })
     : resizeAnnotation(mode.annotation, mode.handle, end);
 
@@ -230,7 +238,7 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     cancelGesture();
     onCommit(annotations.filter((annotation) => annotation.id !== selectedId));
     onSelect(null);
-  }, [annotations, byPage.ids, cancelGesture, onCommit, onSelect, selectedId, tool]);
+  }, [annotations, byPage.ids, cancelGesture, onCommit, onSelect, selectedId, tool, toolModel]);
 
   useEffect(() => {
     const current = selectedId ? byPage.ids.get(selectedId) : null;
@@ -238,7 +246,8 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     const handleKey = (event: KeyboardEvent) => {
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (event.key === 'Escape') { cancelGesture(); onSelect(null); }
+      if (toolModel.isStickerPickerOpen() || event.defaultPrevented) return;
+      if (event.key === 'Escape') { cancelGesture(); onSelect(null); if (tool === 'sticker') toolModel.activate('select'); }
       if ((event.key === 'Delete' || event.key === 'Backspace') && current && canEditAnnotation(tool, current.type)) {
         event.preventDefault();
         deleteSelected();
@@ -246,7 +255,7 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [byPage.ids, cancelGesture, deleteSelected, onSelect, selectedId, tool]);
+  }, [byPage.ids, cancelGesture, deleteSelected, onSelect, selectedId, tool, toolModel]);
 
   const editText = (target: Element | null) => {
     if (tool !== 'text' || target?.closest('[data-resize-handle]')) return;
@@ -291,6 +300,20 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
   const cursor = tool === 'text' ? 'text' : tool === 'bookmark' || tool === 'select' ? 'default' : 'crosshair';
   const toolHint = TOOL_HINTS[tool] ? ui(TOOL_HINTS[tool]) : null;
   return <>
+    {picker && <StickerPicker onClose={toolModel.closeStickerPicker} onPick={item => {
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (!rect || !viewportElement) return false;
+      const pages = Array.from(viewportElement.querySelectorAll<HTMLElement>(pageShellSelector)).flatMap(shell => {
+        const projection = projections.get(Number(shell.dataset.pageIndex));
+        return projection ? [{ projection, rect: (controller ? shell : shell.querySelector('canvas') ?? shell).getBoundingClientRect() }] : [];
+      });
+      const placed = placeSticker(documentId, 'sticker-' + createBrowserUuid(), item, rect, pages);
+      if (!placed) return false;
+      onCommit([...annotations, placed]);
+      onSelect(placed.id);
+      toolModel.closeStickerPicker();
+      return true;
+    }} />}
     <svg ref={svgRef} data-testid="annotation-layer" data-active-tool={tool} aria-label="PDF annotations"
       onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp}
       onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture}

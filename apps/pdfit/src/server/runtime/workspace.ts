@@ -67,7 +67,11 @@ export async function createAccountWorkspace(
   const memoryCache = new WorkspaceMemoryCache();
   const bookmarkRoot = path.join(scope.assetsRoot, 'bookmarks');
   const pool = scope.pool;
-  const metadataStore = new PostgresMetadataStore(readerPool(pool), bookmarkRoot);
+  const metadataStore = new PostgresMetadataStore(readerPool(pool), bookmarkRoot, {
+    personal: path.join(scope.accountRoot, 'stickers'),
+    cache: path.resolve(scope.accountRoot, '../../sticker-cache'),
+    source: path.resolve(scope.accountRoot, '../../public-stickers'),
+  });
   const settings = new PostgresSettingsStore(pool);
   await settings.loadConcurrency();
   const embeddings = new EmbeddingStore(pool, { hideUnavailableBooks: true });

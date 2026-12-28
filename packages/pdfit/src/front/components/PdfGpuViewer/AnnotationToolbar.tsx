@@ -37,7 +37,7 @@ export function AnnotationToolbar({ annotation, projection, viewportHeight, onFo
   const geometry = annotationBounds(annotation);
   const fontSize = annotation.type === 'text' ? annotation.geometry.fontSize : null;
   const canFill = type === 'text' || type === 'circle' || type === 'rectangle';
-  const width = type === 'text' ? 188 : canFill ? 106 : 76;
+  const width = type === 'sticker' ? 36 : type === 'text' ? 188 : canFill ? 106 : 76;
   const background = palette?.kind === 'background';
   const fill = type === 'text' && style.fillOpacity === undefined ? null : style.fillColor;
   const fillOpacity = style.fillOpacity ?? (type === 'text' ? 1 : style.opacity);
@@ -57,7 +57,9 @@ export function AnnotationToolbar({ annotation, projection, viewportHeight, onFo
   };
 
   const x = (geometry.x + geometry.width) * projection.scaleX;
-  const y = (geometry.y + geometry.height) * projection.scaleY;
+  const radians = annotation.type === 'sticker' ? annotation.geometry.angle * Math.PI / 180 : 0;
+  const bottomOffset = (Math.abs(geometry.width * Math.sin(radians)) + Math.abs(geometry.height * Math.cos(radians))) / 2;
+  const y = (geometry.y + geometry.height / 2 + bottomOffset) * projection.scaleY;
   const { a, b, c, d } = projection.rotation ?? { a: 1, b: 0, c: 0, d: 1 };
   const right = projection.left + a * x + c * y;
   const bottom = projection.top + b * x + d * y;
@@ -86,12 +88,12 @@ export function AnnotationToolbar({ annotation, projection, viewportHeight, onFo
       <IconButton sx={iconSx} aria-label={largerLabel} title={largerLabel}
         onClick={() => onFormat({}, fontSize + 1)}><ChevronRightIcon /></IconButton>
     </>}
-    <IconButton sx={iconSx} aria-label={colorLabel} title={colorLabel} aria-haspopup="dialog"
+    {type !== 'sticker' && <IconButton sx={iconSx} aria-label={colorLabel} title={colorLabel} aria-haspopup="dialog"
       aria-expanded={palette?.kind === 'color'} aria-controls={palette?.kind === 'color' ? paletteId : undefined}
       onClick={(event) => open('color', event)}>
       {type === 'text' ? <FormatColorTextIcon sx={{ color: style.color, borderRadius: 0.5, background: CHECKERBOARD }} />
         : <BorderColorOutlinedIcon sx={{ color: style.color }} />}
-    </IconButton>
+    </IconButton>}
     {canFill && <IconButton sx={iconSx} aria-label={backgroundLabel} title={backgroundLabel} aria-haspopup="dialog"
       aria-expanded={background} aria-controls={background ? paletteId : undefined} onClick={(event) => open('background', event)}>
       <Box component="span" sx={{ width: 17, height: 17, borderRadius: 0.5, border: '1px solid', borderColor: 'text.secondary', background: CHECKERBOARD }}>

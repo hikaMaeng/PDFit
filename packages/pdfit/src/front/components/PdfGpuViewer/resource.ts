@@ -1,6 +1,7 @@
 import type { PdfitMessageKey } from '../../i18n/messages.js';
 
 export const RSC = {
+  sticker: 'viewer.sticker.button',
   loading: 'loading',
   chunks: 'viewer.pdf.chunks.status',
   pending: 'viewer.pdf.chunk.pending.status',

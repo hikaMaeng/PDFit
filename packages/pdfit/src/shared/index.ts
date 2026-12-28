@@ -1,3 +1,4 @@
+import type { Sticker, StickerCount, StickerPages } from '../common/protocol/stickers/index.js';
 export interface ViewerStateRecord {
   page: number;
   scale: number;
@@ -203,6 +204,14 @@ export interface MetadataStore {
   getBookmark?(id: string): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord | null>;
   listBookmarksWithOcrStatus?(status: import('../common/protocol/bookmarks/index.js').BookmarkOcr['status'], limit: number): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord[]>;
   setBookmarkOcr?(id: string, ocr: Omit<import('../common/protocol/bookmarks/index.js').BookmarkOcr, 'updatedAt'>, imageUrl?: string): Promise<boolean>;
+  stickers: {
+    list(defaults: Sticker[]): Promise<Sticker[]>;
+    register(sticker: Sticker): Promise<void>;
+    tag(id: string, tags: string[]): Promise<void>;
+    counts(ids: string[]): Promise<StickerCount[]>;
+    pages(document: string): Promise<StickerPages[]>;
+  };
+  stickerRoots: { personal: string; cache: string; source: string };
   listAnnotations(documentId: string): Promise<import('../common/protocol/annotations/index.js').Annotation[]>;
   annotationDocumentId?(id: string): Promise<string | null>;
   createAnnotation(annotation: import('../common/protocol/annotations/index.js').CreateAnnotationRequest): Promise<import('../common/protocol/annotations/index.js').Annotation>;

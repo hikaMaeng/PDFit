@@ -5,6 +5,7 @@ import type { AnnotationPageProjection } from '../../annotation/coordinates.js';
 import { AnnotationLayer } from '../PdfGpuViewer/AnnotationLayer.js';
 
 type Props = {
+  toolModel: import('../../viewer/toolModel.js').ViewerToolModel;
   surfaceRef: RefObject<HTMLDivElement>;
   viewportRef: RefObject<HTMLDivElement>;
   pages: readonly (PDFPageProxy | null)[];
@@ -81,5 +82,5 @@ export function LegacyAnnotationLayer(props: Props) {
     return result;
   }, [layoutVersion, pages, surfaceRef, visiblePages]);
 
-  return <AnnotationLayer controller={null} pageProjections={projections} pageShellSelector={PAGE_SHELL_SELECTOR} annotations={props.annotations} visiblePages={visiblePages} viewportElement={surfaceRef.current} documentId={props.documentId} tool={props.tool} style={props.style} selectedId={props.selectedId} onSelect={props.onSelect} onCommit={props.onCommit} />;
+  return <AnnotationLayer toolModel={props.toolModel} controller={null} pageProjections={projections} pageShellSelector={PAGE_SHELL_SELECTOR} annotations={props.annotations} visiblePages={visiblePages} viewportElement={surfaceRef.current} documentId={props.documentId} tool={props.tool} style={props.style} selectedId={props.selectedId} onSelect={props.onSelect} onCommit={props.onCommit} />;
 }
