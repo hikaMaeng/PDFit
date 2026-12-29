@@ -12,13 +12,14 @@ import { MediaInputsSettings } from './MediaInputsSettings.js';
 import { RSC } from './resource.js';
 
 interface PdfitSettingsPageProps {
+  onSelectTab?: (tab: string) => void;
   accountSettings?: { email?: string; label: string; content: ReactNode };
   aiSettings?: ReactNode;
   mcpSettings?: { label: string; content: ReactNode };
   educationSettings?: ReactNode;
 }
 
-export function PdfitSettingsPage({ accountSettings, aiSettings, mcpSettings, educationSettings }: PdfitSettingsPageProps) {
+export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, mcpSettings, educationSettings }: PdfitSettingsPageProps) {
   const { t } = usePdfitI18n();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
@@ -33,7 +34,10 @@ export function PdfitSettingsPage({ accountSettings, aiSettings, mcpSettings, ed
       </Typography>}
     </Box>
     <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
-      <Tabs variant="scrollable" scrollButtons="auto" value={tab} onChange={(_event, value: string) => setParams({ tab: value }, { replace: true })} aria-label={t('settings')}>
+      <Tabs variant="scrollable" scrollButtons="auto" value={tab} onChange={(_event, value: string) => {
+        onSelectTab?.(value);
+        setParams({ tab: value }, { replace: true });
+      }} aria-label={t('settings')}>
         {accountSettings && <Tab value="account" id="settings-tab-account" aria-controls="settings-panel-account"
           icon={<PersonOutlineIcon fontSize="small" />} iconPosition="start" label={accountSettings.label} />}
         {aiSettings && <Tab value="ai" id="settings-tab-ai" aria-controls="settings-panel-ai"

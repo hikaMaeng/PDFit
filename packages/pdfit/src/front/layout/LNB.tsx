@@ -42,6 +42,7 @@ import TagGlyph from '../components/TagGlyph.js';
 import { LibraryCommentsButton, LibraryCommentsPopup } from '../components/book-comments/LibraryCommentsButton.js';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import { RSC as CalendarRsc } from '../pages/calendar/resource.js';
+import { calendar } from '../model/calendar/index.js';
 import { CALENDAR_PAGE } from '../../common/protocol/calendar/index.js';
 import LanguageIcon from '@mui/icons-material/Language';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -56,7 +57,7 @@ import { tagsApi, type TagSummary } from '../api/tags';
 import type { TagFolder, TagFolderDirection } from '../../common/protocol/tagFolders/index.js';
 import { tagFoldersModel, type TagDragPayload } from '../model/tagFoldersModel.js';
 import { folderLibraryModel } from '../model/folderLibraryModel';
-import { listAllBookmarks } from '../api/bookmarks';
+import { listBookmarkIds } from '../api/bookmarks';
 import { refreshCoverOverrides } from '../api/covers';
 import { subscribeBookmarkChanges, type BookmarkChangeTarget } from '../model/bookmarkEvents.js';
 import { bookClipCountModel } from '../model/bookClipCountModel.js';
@@ -241,7 +242,10 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const location = useLocation();
   const activeTag = tagNameFromPath(location.pathname);
   const { appName, appVersion, extraSidebarItems, extraSidebarFooter, beforeFolders, extraFolderSections, navigationGuard, contentSearch, recentBooks, ShareDialog } = usePdfitFrontConfig();
-  const go = (path: string) => navigate(navigationGuard?.(path) ?? path);
+  // Sidebar destinations are absolute. Keep row handlers stable across unrelated route changes.
+  const route = useRef(navigate);
+  React.useLayoutEffect(() => { route.current = navigate; }, [navigate]);
+  const go = useCallback((path: string) => route.current(navigationGuard?.(path) ?? path), [navigationGuard]);
   const sidebarLabel = (item: { path: string; label: string; localizedLabels?: Partial<Record<PdfitLanguage, string>> }) => item.path === '/settings'
     ? t('settings')
     : item.localizedLabels?.[language] ?? item.label;
@@ -321,7 +325,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   }, []);
 
   // 태그 폴더는 모델이 들고 있다. 한 번 읽고 나서는 모델 변경(생성·삭제·이동·서버 이벤트)을 구독한다.
-  useSyncExternalStore(tagFoldersModel.subscribe, tagFoldersModel.getVersion, tagFoldersModel.getVersion);
+  const tagVersion = useSyncExternalStore(tagFoldersModel.subscribe, tagFoldersModel.getVersion, tagFoldersModel.getVersion);
   const tagFolders = tagFoldersModel.list();
   const tagFoldersAvailable = tagFoldersModel.isAvailable();
   const tagDrag = useLibraryPointerDrag();
@@ -395,9 +399,9 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     const changes = new Map<string, boolean>();
     bookmarkLoadChanges.current = changes;
     try {
-      const rows = await listAllBookmarks();
+      const rows = await listBookmarkIds();
       if (bookmarkLoadChanges.current !== changes) return;
-      const ids = new Set(rows.map((bookmark) => bookmark.id));
+      const ids = new Set(rows);
       for (const [id, present] of changes) {
         if (present) ids.add(id);
         else ids.delete(id);
@@ -1076,6 +1080,104 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     );
   };
 
+  // Drag and menu state have their own subscriptions on each row.
+  const rootTagRows = useMemo(() => rootTags.map((tag) => renderTagRow(tag)),
+    [rootTags, activeTag, tagFoldersAvailable, ShareDialog, language, t, theme, colorMode, go, onMobileClose, dialogs, tagDrop, tagFolderDrop]);
+  const tagFolderRows = useMemo(() => tagFolders.map(renderTagFolder),
+    [tagVersion, tagFolders, tagFolderMembers, activeTag, ShareDialog, language, t, theme, colorMode, go, onMobileClose, dialogs,
+      tagDrop, tagFolderDrop, collapsedTagFolders]);
+  const selectedFolder = location.pathname.startsWith('/folder/') ? location.pathname : null;
+  const folderRows = useMemo(() => orderedFolders.map((folder) => {
+    const folderPath = `/folder/${encodeURIComponent(folder.name)}`;
+    const selected = selectedFolder === folderPath;
+    const parent = localFolderParent(folder);
+    const label = parent ? libraryFolderLabel(folder.name) : folder.name;
+
+    return (
+      <SidebarDropTarget key={folder.name} target={folderDrop} name={folder.name}>{dragOver => (
+      <ListItem
+        ref={folder.name === folderToReveal.current ? createdFolderRow : undefined}
+        data-testid="lnb-folder-row"
+        data-depth={parent ? 1 : 0}
+        disablePadding
+        secondaryAction={
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+            <Tooltip title={t('renameFolder')} placement="right" arrow>
+              <IconButton
+                size="small"
+                data-testid="lnb-folder-rename"
+                aria-label={`${label} ${t('renameFolder')}`}
+                onClick={(event) => openRenameFolder(folder, event)}
+                sx={{ p: 0.5, color: sidebarTextSecondary, opacity: 0.8, '&:hover': { opacity: 1, color: sidebarTextPrimary, bgcolor: sidebarHover } }}
+              >
+                <EditOutlinedIcon sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Tooltip>
+            {!folder.isRoot && <Tooltip title={t(deletingFolders.has(folder.name) ? 'deleting' : 'deleteFolder')} placement="right" arrow>
+              <IconButton
+                size="small"
+                data-testid="lnb-folder-delete"
+                aria-label={`${label} ${t(deletingFolders.has(folder.name) ? 'deleting' : 'deleteFolder')}`}
+                aria-busy={deletingFolders.has(folder.name)}
+                aria-disabled={deletingFolders.has(folder.name)}
+                onClick={(event) => {
+                  if (deletingFolders.has(folder.name)) event.stopPropagation();
+                  else void handleDeleteFolder(folder.name, event);
+                }}
+                sx={{ p: 0.5, color: sidebarTextSecondary, opacity: 0.8, '&:hover': { opacity: 1, color: 'error.main', bgcolor: sidebarHover } }}
+              >
+                {deletingFolders.has(folder.name) ? <CircularProgress size={16} color="inherit" /> : <DeleteIcon sx={{ fontSize: 16 }} />}
+              </IconButton>
+            </Tooltip>}
+            {folder.isRoot && <Box aria-hidden="true" sx={{ width: 24, height: 24 }} />}
+          </Box>
+        }
+        sx={{ pr: 7 }}
+        onDragOver={(event) => {
+          if (!isBookDrag(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          folderDrop.set(folder.name);
+        }}
+        onDragLeave={event => {
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+          folderDrop.leave(folder.name);
+        }}
+        onDrop={(event) => { if (isBookDrag(event)) void handleDropOnFolder(folder.name, event); }}
+      >
+        <ListItemButton
+          selected={selected}
+          aria-current={selected ? 'page' : undefined}
+          onClick={() => { go(folderPath); onMobileClose(); }}
+          sx={{
+            ...(parent ? subfolderRowSx : folderRowSx),
+            outline: dragOver ? '2px solid' : 'none',
+            outlineColor: sidebarAccent,
+            backgroundColor: dragOver ? 'action.selected' : undefined,
+          }}
+        >
+          <ListItemText
+            primary={
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <Typography noWrap variant="body2" translate="no" sx={{ fontSize: '0.8rem', flex: 1 }}>
+                    {label}
+                </Typography>
+                <Typography
+                  variant="caption"
+                  sx={{ color: selected ? sidebarTextPrimary : sidebarTextDisabled, fontSize: '0.68rem', flexShrink: 0, minWidth: 32, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
+                >
+                  {t('pdfCount', { count: folder.pdfCount })}
+                </Typography>
+              </Box>
+            }
+            disableTypography
+          />
+        </ListItemButton>
+      </ListItem>
+      )}</SidebarDropTarget>
+    );
+  }), [orderedFolders, selectedFolder, deletingFolders, colorMode, theme, t, go, onMobileClose, dialogs, folderDrop, loadFolders]);
+
   return (
     <>
       <Drawer
@@ -1138,7 +1240,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               launcher={commentsLauncher} onMobileClose={onMobileClose} />
             <Tooltip title={t(CalendarRsc.CALENDAR_TITLE_TEXT)} placement="bottom" arrow>
               <IconButton size="small" aria-label={t(CalendarRsc.CALENDAR_TITLE_TEXT)}
-                onClick={() => { go(CALENDAR_PAGE); onMobileClose(); }}
+                onClick={() => { if (!isActive(CALENDAR_PAGE)) calendar.enter(); go(CALENDAR_PAGE); onMobileClose(); }}
                 sx={{ color: isActive(CALENDAR_PAGE) ? sidebarAccent : sidebarTextSecondary,
                   '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}>
                 <CalendarMonthOutlinedIcon fontSize="small" />
@@ -1302,7 +1404,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               </List>
               {tagFoldersAvailable && tagFolders.length > 0 && (
                 <List dense disablePadding data-testid="lnb-tag-folders">
-                  {tagFolders.map(renderTagFolder)}
+                  {tagFolderRows}
                 </List>
               )}
               {tags.length === 0 ? (
@@ -1311,7 +1413,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                 </Typography>
               ) : (
                 <List dense disablePadding sx={{ pb: 1 }}>
-                  {rootTags.map((tag) => renderTagRow(tag))}
+                  {rootTagRows}
                 </List>
               )}
               </>} />
@@ -1376,96 +1478,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                 </Typography>
               ) : (
                 <List dense disablePadding>
-                  {orderedFolders.map((folder) => {
-                    const folderPath = `/folder/${encodeURIComponent(folder.name)}`;
-                    const selected = location.pathname === folderPath;
-                    const parent = localFolderParent(folder);
-                    const label = parent ? libraryFolderLabel(folder.name) : folder.name;
-
-                    return (
-                      <SidebarDropTarget key={folder.name} target={folderDrop} name={folder.name}>{dragOver => (
-                      <ListItem
-                        ref={folder.name === folderToReveal.current ? createdFolderRow : undefined}
-                        data-testid="lnb-folder-row"
-                        data-depth={parent ? 1 : 0}
-                        disablePadding
-                        secondaryAction={
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
-                            <Tooltip title={t('renameFolder')} placement="right" arrow>
-                              <IconButton
-                                size="small"
-                                data-testid="lnb-folder-rename"
-                                aria-label={`${label} ${t('renameFolder')}`}
-                                onClick={(event) => openRenameFolder(folder, event)}
-                                sx={{ p: 0.5, color: sidebarTextSecondary, opacity: 0.8, '&:hover': { opacity: 1, color: sidebarTextPrimary, bgcolor: sidebarHover } }}
-                              >
-                                <EditOutlinedIcon sx={{ fontSize: 16 }} />
-                              </IconButton>
-                            </Tooltip>
-                            {!folder.isRoot && <Tooltip title={t(deletingFolders.has(folder.name) ? 'deleting' : 'deleteFolder')} placement="right" arrow>
-                              <IconButton
-                                size="small"
-                                data-testid="lnb-folder-delete"
-                                aria-label={`${label} ${t(deletingFolders.has(folder.name) ? 'deleting' : 'deleteFolder')}`}
-                                aria-busy={deletingFolders.has(folder.name)}
-                                aria-disabled={deletingFolders.has(folder.name)}
-                                onClick={(event) => {
-                                  if (deletingFolders.has(folder.name)) event.stopPropagation();
-                                  else void handleDeleteFolder(folder.name, event);
-                                }}
-                                sx={{ p: 0.5, color: sidebarTextSecondary, opacity: 0.8, '&:hover': { opacity: 1, color: 'error.main', bgcolor: sidebarHover } }}
-                              >
-                                {deletingFolders.has(folder.name) ? <CircularProgress size={16} color="inherit" /> : <DeleteIcon sx={{ fontSize: 16 }} />}
-                              </IconButton>
-                            </Tooltip>}
-                            {folder.isRoot && <Box aria-hidden="true" sx={{ width: 24, height: 24 }} />}
-                          </Box>
-                        }
-                        sx={{ pr: 7 }}
-                        onDragOver={(event) => {
-                          if (!isBookDrag(event)) return;
-                          event.preventDefault();
-                          event.dataTransfer.dropEffect = 'move';
-                          folderDrop.set(folder.name);
-                        }}
-                        onDragLeave={event => {
-                          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-                          folderDrop.leave(folder.name);
-                        }}
-                        onDrop={(event) => { if (isBookDrag(event)) void handleDropOnFolder(folder.name, event); }}
-                      >
-                        <ListItemButton
-                          selected={selected}
-                          aria-current={selected ? 'page' : undefined}
-                          onClick={() => { go(folderPath); onMobileClose(); }}
-                          sx={{
-                            ...(parent ? subfolderRowSx : folderRowSx),
-                            outline: dragOver ? '2px solid' : 'none',
-                            outlineColor: sidebarAccent,
-                            backgroundColor: dragOver ? 'action.selected' : undefined,
-                          }}
-                        >
-                          <ListItemText
-                            primary={
-                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                                <Typography noWrap variant="body2" translate="no" sx={{ fontSize: '0.8rem', flex: 1 }}>
-                                    {label}
-                                </Typography>
-                                <Typography
-                                  variant="caption"
-                                  sx={{ color: selected ? sidebarTextPrimary : sidebarTextDisabled, fontSize: '0.68rem', flexShrink: 0, minWidth: 32, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
-                                >
-                                  {t('pdfCount', { count: folder.pdfCount })}
-                                </Typography>
-                              </Box>
-                            }
-                            disableTypography
-                          />
-                        </ListItemButton>
-                      </ListItem>
-                      )}</SidebarDropTarget>
-                    );
-                  })}
+                  {folderRows}
                 </List>
               )}
               </>} />

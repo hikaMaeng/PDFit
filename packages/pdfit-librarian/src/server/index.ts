@@ -439,8 +439,8 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
   }
 
   router.get('/sessions', route(async (_req, res) => {
-    const running = await store.running();
-    res.json({ sessions: await store.list(), ...(running && { running }) });
+    const [sessions, running] = await Promise.all([store.list(), store.running()]);
+    res.json({ sessions, ...(running && { running }) });
   }));
   router.get('/sessions/:id', route(async (req, res) => {
     if (!isLibrarianId(req.params.id)) { res.sendStatus(400); return; }

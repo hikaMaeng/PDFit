@@ -20,10 +20,10 @@ export class DefaultModelsModel extends SettingsModel {
   pending = false;
   error = false;
 
-  async load() {
+  async load(read = readDefaultAiModels) {
     this.pending = true;
     this.emit();
-    try { this.defaults = await readDefaultAiModels(); this.error = false; }
+    try { this.defaults = await read(); this.error = false; }
     catch { this.error = true; }
     finally { this.pending = false; this.emit(); }
   }

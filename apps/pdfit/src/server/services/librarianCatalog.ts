@@ -107,9 +107,11 @@ export function createLibrarianCatalog(pool: Pool, listTagFolders: () => Promise
       if (query.without === 'ocr') where.push(`NOT EXISTS (SELECT 1 FROM book_page_ocr_search s WHERE ${CURRENT('s')})`);
       const filter = `FROM ${BOOK_FROM} WHERE ${where.join(' AND ')}`;
       const order = query.sort === 'recent' ? 'b.registered_at DESC NULLS LAST, b.folder, b.filename' : 'b.filename, b.folder';
-      const total = await pool.query<{ total: string }>(`SELECT count(*) AS total ${filter}`, values);
-      const rows = await pool.query<BookRow>(`SELECT ${BOOK_COLUMNS} ${filter} ORDER BY ${order}
-        OFFSET ${value(query.offset ?? 0)} LIMIT ${value(query.limit ?? 50)}`, values);
+      const [total, rows] = await Promise.all([
+        pool.query<{ total: string }>(`SELECT count(*) AS total ${filter}`, [...values]),
+        pool.query<BookRow>(`SELECT ${BOOK_COLUMNS} ${filter} ORDER BY ${order}
+          OFFSET ${value(query.offset ?? 0)} LIMIT ${value(query.limit ?? 50)}`, values),
+      ]);
       return { total: Number(total.rows[0].total), books: rows.rows.map(shelfBook) };
     },
 
@@ -130,38 +132,40 @@ export function createLibrarianCatalog(pool: Pool, listTagFolders: () => Promise
       for (const query of queries) {
         const needle = searchText(query);
         if (!needle) continue;
-        const titles = await pool.query<{ folder: string; filename: string }>(`SELECT folder, filename FROM books
-          WHERE available AND position($1 in lower(normalize(filename, NFC))) > 0 ORDER BY filename LIMIT 30`, [needle]);
+        // Bound concurrency to one search term and keep the source ranking deterministic.
+        const tsquery = prefixQuery(query, '&');
+        const [titles, tags, outlines, pages] = await Promise.all([
+          pool.query<{ folder: string; filename: string }>(`SELECT folder, filename FROM books
+            WHERE available AND position($1 in lower(normalize(filename, NFC))) > 0 ORDER BY filename LIMIT 30`, [needle]),
+          pool.query<{ folder: string; filename: string; name: string }>(`SELECT b.folder, b.filename, t.name
+            FROM tags t JOIN book_tags bt ON bt.tag_id = t.id JOIN books b ON ${SAME_BOOK('bt')}
+            WHERE b.available AND position($1 in lower(normalize(t.name, NFC))) > 0 ORDER BY b.filename LIMIT 60`, [needle]),
+          pool.query<{ folder: string; filename: string; page: number | null; title: string }>(`
+            SELECT folder, filename, page, title FROM (
+              SELECT b.folder, b.filename, s.page, s.title, row_number() OVER (PARTITION BY b.folder, b.filename ORDER BY s.page) AS place
+              FROM book_outline_search s JOIN book_outlines o USING (folder, filename) JOIN books b ON ${SAME_BOOK('s')}
+              WHERE b.available AND o.source_size = b.size AND o.source_modified_at = b.modified_at AND ${REAL_OUTLINE}
+                AND position($1 in lower(normalize(s.title, NFC))) > 0
+            ) found WHERE place <= 3 LIMIT 90`, [needle]),
+          tsquery ? pool.query<{ folder: string; filename: string; page: number; text: string }>(`
+            WITH found AS (
+              SELECT folder, filename, page_index, body, rank FROM (
+                SELECT s.folder, s.filename, s.page_index, s.body, ts_rank(s.terms, q, 32) AS rank,
+                  row_number() OVER (PARTITION BY s.folder, s.filename ORDER BY ts_rank(s.terms, q, 32) DESC, s.page_index) AS place
+                FROM book_page_ocr_search s JOIN books b ON ${CURRENT('s')}, to_tsquery('pg_catalog.simple', $1) q
+                WHERE b.available AND s.terms @@ q
+              ) ranked WHERE place <= 3 ORDER BY rank DESC LIMIT 90
+            )
+            SELECT folder, filename, page_index + 1 AS page,
+              left(ts_headline('pg_catalog.simple', normalize(body, NFC), to_tsquery('pg_catalog.simple', $1),
+                'StartSel="", StopSel="", MaxFragments=1, MinWords=8, MaxWords=24'), 300) AS text
+            FROM found ORDER BY rank DESC`, [tsquery]) : undefined,
+        ]);
         hits.push(...titles.rows.map(row => ({ ...row, source: 'title' as const, query, text: row.filename })));
-        const tags = await pool.query<{ folder: string; filename: string; name: string }>(`SELECT b.folder, b.filename, t.name
-          FROM tags t JOIN book_tags bt ON bt.tag_id = t.id JOIN books b ON ${SAME_BOOK('bt')}
-          WHERE b.available AND position($1 in lower(normalize(t.name, NFC))) > 0 ORDER BY b.filename LIMIT 60`, [needle]);
         hits.push(...tags.rows.map(row => ({ folder: row.folder, filename: row.filename, source: 'tag' as const, query, text: row.name })));
-        const outlines = await pool.query<{ folder: string; filename: string; page: number | null; title: string }>(`
-          SELECT folder, filename, page, title FROM (
-            SELECT b.folder, b.filename, s.page, s.title, row_number() OVER (PARTITION BY b.folder, b.filename ORDER BY s.page) AS place
-            FROM book_outline_search s JOIN book_outlines o USING (folder, filename) JOIN books b ON ${SAME_BOOK('s')}
-            WHERE b.available AND o.source_size = b.size AND o.source_modified_at = b.modified_at AND ${REAL_OUTLINE}
-              AND position($1 in lower(normalize(s.title, NFC))) > 0
-          ) found WHERE place <= 3 LIMIT 90`, [needle]);
         hits.push(...outlines.rows.map(row => ({ folder: row.folder, filename: row.filename, source: 'outline' as const, query,
           ...(row.page && { page: row.page }), text: row.title })));
-        const tsquery = prefixQuery(query, '&');
-        if (!tsquery) continue;
-        const pages = await pool.query<{ folder: string; filename: string; page: number; text: string }>(`
-          WITH found AS (
-            SELECT folder, filename, page_index, body, rank FROM (
-              SELECT s.folder, s.filename, s.page_index, s.body, ts_rank(s.terms, q, 32) AS rank,
-                row_number() OVER (PARTITION BY s.folder, s.filename ORDER BY ts_rank(s.terms, q, 32) DESC, s.page_index) AS place
-              FROM book_page_ocr_search s JOIN books b ON ${CURRENT('s')}, to_tsquery('pg_catalog.simple', $1) q
-              WHERE b.available AND s.terms @@ q
-            ) ranked WHERE place <= 3 ORDER BY rank DESC LIMIT 90
-          )
-          SELECT folder, filename, page_index + 1 AS page,
-            left(ts_headline('pg_catalog.simple', normalize(body, NFC), to_tsquery('pg_catalog.simple', $1),
-              'StartSel="", StopSel="", MaxFragments=1, MinWords=8, MaxWords=24'), 300) AS text
-          FROM found ORDER BY rank DESC`, [tsquery]);
-        hits.push(...pages.rows.map(row => ({ ...row, source: 'page' as const, query })));
+        if (pages) hits.push(...pages.rows.map(row => ({ ...row, source: 'page' as const, query })));
       }
       return hits;
     },

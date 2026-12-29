@@ -56,6 +56,7 @@ test('cancelled deletion retains metadata, confirmed deletion collects clips and
   const { operation } = await ops.enqueue(book, null);
   assert.deepEqual(await store.listBooksByFolder(book.folder), []);
   assert.deepEqual(await store.listBookTags(...key), []);
+  assert.deepEqual(await store.listBookmarkIds(), []);
   assert.deepEqual(await store.listAllBookmarks(), []);
   await store.syncBooks([{ ...book, ...stamp }]);
   assert.deepEqual(await store.listBooksByFolder(book.folder), []);
@@ -63,6 +64,7 @@ test('cancelled deletion retains metadata, confirmed deletion collects clips and
   assert.deepEqual(await store.listBookTags(...key), ['saved']);
   assert.equal(await store.getProgress(...key), 7);
   assert.equal((await store.listFavoriteKeys()).length, 1);
+  assert.deepEqual(await store.listBookmarkIds(), (await store.listAllBookmarks()).map(row => row.id));
   assert.equal((await store.listAllBookmarks()).length, 1);
   assert.equal((await store.listAnnotations(doc)).length, 1);
   const second = await ops.enqueue(book, null);

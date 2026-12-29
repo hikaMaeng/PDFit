@@ -525,7 +525,8 @@ export function createBot2Router(options: Bot2RouterOptions) {
     const { folder, filename, driveFileId } = req.query;
     const book = typeof folder === 'string' && typeof filename === 'string' && filename
       ? { folder, filename, ...(typeof driveFileId === 'string' && { driveFileId }) } : undefined;
-    res.json({ sessions: await store.list(), ...(book && { latest: await store.latestFor(book) }) });
+    const [sessions, latest] = await Promise.all([store.list(), book ? store.latestFor(book) : undefined]);
+    res.json({ sessions, ...(book && { latest }) });
   }));
   router.get('/sessions/:id', route(async (req, res) => {
     if (!isBot2Id(req.params.id)) { res.sendStatus(400); return; }

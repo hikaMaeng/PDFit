@@ -40,24 +40,26 @@ export class CalendarStore {
     const history = mergeHistory(sessions.rows);
     const books = [...history, ...plans.rows].map(row => row.book);
     const driveIds = [...new Set(books.filter(b => b.source.startsWith('drive:')).map(b => b.source.slice(6)))];
-    if (driveIds.length) {
-      const mounts = await this.pool.query<{ id: string; mount_id: string }>(`
-        SELECT DISTINCT ON (id) id,mount_id FROM free_drive_entries
-        WHERE kind='pdf' AND id=ANY($1::text[]) ORDER BY id,mount_id`, [driveIds]);
-      const ids = new Map(mounts.rows.map(row => ['drive:' + row.id, row.mount_id]));
-      for (const item of books) item.mountId = ids.get(item.source);
-    }
-    if (history.length) {
-      // Use the creation day, not the all-time counter or a clip's last edit.
-      const period = `created_at >= ($1::date::timestamp AT TIME ZONE $2)
+    // Use the creation day, not the all-time counter or a clip's last edit.
+    const period = `created_at >= ($1::date::timestamp AT TIME ZONE $2)
         AND created_at < (($1::date + interval '1 month') AT TIME ZONE $2)`;
-      const clips = await this.pool.query<ReadingBook & { date: string; count: number }>(`
+    const [mounts, clips] = await Promise.all([
+      driveIds.length ? this.pool.query<{ id: string; mount_id: string }>(`
+        SELECT DISTINCT ON (id) id,mount_id FROM free_drive_entries
+        WHERE kind='pdf' AND id=ANY($1::text[]) ORDER BY id,mount_id`, [driveIds]) : undefined,
+      history.length ? this.pool.query<ReadingBook & { date: string; count: number }>(`
         SELECT (created_at AT TIME ZONE $2)::date::text AS date, folder, filename, '' AS source, count(*)::int
         FROM bookmarks WHERE ${period} GROUP BY 1,2,3
         ${driveIds.length ? `UNION ALL
           SELECT (created_at AT TIME ZONE $2)::date::text, '', '', 'drive:' || filename, count(*)::int
           FROM free_drive_book_clips WHERE ${period} AND filename=ANY($3::text[]) GROUP BY 1,4` : ''}`,
-      driveIds.length ? [first, zone, driveIds] : [first, zone]);
+      driveIds.length ? [first, zone, driveIds] : [first, zone]) : undefined,
+    ]);
+    if (mounts) {
+      const ids = new Map(mounts.rows.map(row => ['drive:' + row.id, row.mount_id]));
+      for (const item of books) item.mountId = ids.get(item.source);
+    }
+    if (clips) {
       const counts = new Map(clips.rows.map(row => [row.date + bookKey(row), row.count]));
       for (const day of history) day.clips = counts.get(day.date + bookKey(day.book)) ?? 0;
     }

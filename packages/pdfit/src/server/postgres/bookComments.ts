@@ -40,7 +40,7 @@ export const bookCommentsSchema = `
   END $$;
 `;
 
-type CommentRow = { folder?: string; filename?: string; id: string; body: string; created_at: Date; updated_at: Date; images: BookCommentImage[] | null; reference_pages: number[] | null; quiz: BookCommentQuiz | null; source: string | null };
+type CommentRow = { discussion?: BookComment['discussion']; folder?: string; filename?: string; id: string; body: string; created_at: Date; updated_at: Date; images: BookCommentImage[] | null; reference_pages: number[] | null; quiz: BookCommentQuiz | null; source: string | null };
 const commentColumns = `id, body, created_at, updated_at, reference_pages, quiz, source,
   (SELECT jsonb_agg(jsonb_build_object('id', image->>'id', 'name', image->>'name') ORDER BY position)
    FROM jsonb_array_elements(images) WITH ORDINALITY AS attachment(image, position)) AS images`;
@@ -53,7 +53,7 @@ function serializeImages(images: WriteBookCommentImage[] | undefined): string | 
 
 function fromRow(row?: CommentRow | null): BookComment | null {
   if (!row?.id) return null;
-  return { id: row.id, body: row.body, createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
+  return { ...(row.discussion && { discussion: row.discussion }), id: row.id, body: row.body, createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
     ...(row.folder && row.filename ? { referenceBook: { folder: row.folder, filename: row.filename } } : {}),
     ...(row.images?.length ? { images: row.images } : {}),
     ...(row.reference_pages ? { referencePages: row.reference_pages } : {}),
@@ -67,11 +67,16 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
   const commentsTable = library ? 'library_comments' : source === 'local' ? 'book_comments' : 'free_drive_book_comments';
   const columns = (library ? 'folder, filename, ' : '') + commentColumns;
   const scope = library ? "$1::text = '' AND $2::text = ''" : '(folder, filename) = ($1, $2)';
+  // The owner list needs a badge, not the reply bodies. Both lookups use comment_id indexes.
+  const discussion = `json_build_object(
+    'visibility', COALESCE((SELECT visibility FROM ${commentsTable}_posts WHERE comment_id=item.id), 'off'),
+    'count', (SELECT count(*) FROM ${commentsTable}_replies WHERE comment_id=item.id)
+  ) AS discussion`;
   const byId = `${scope} AND id = $3`;
   return {
     async readBookComment({ folder, filename }, id) {
-      const { rows: [row] } = await db.query<CommentRow>(`SELECT ${columns}
-        FROM ${commentsTable} WHERE ${byId}`, [folder, filename, id]);
+      const { rows: [row] } = await db.query<CommentRow>(`SELECT ${columns}, ${discussion}
+        FROM ${commentsTable} item WHERE ${byId}`, [folder, filename, id]);
       return fromRow(row);
     },
     async listBookCommentCounts(books) {
@@ -100,7 +105,7 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
         ), position AS (
           SELECT total, LEAST(GREATEST(1, (total - 1) / $4::int + 1), $3::bigint)::int AS page FROM tally
         )
-        SELECT position.*, item.* FROM position
+        SELECT position.*, item.*, ${discussion} FROM position
         LEFT JOIN LATERAL (
           SELECT ${columns} FROM ${commentsTable} WHERE ${filter}
           ORDER BY created_at DESC, id DESC

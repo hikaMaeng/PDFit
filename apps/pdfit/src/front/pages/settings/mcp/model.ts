@@ -9,6 +9,12 @@ export type McpService = {
 const path = '/api/settings/mcp';
 type Dialog = { kind: 'edit'; service?: McpService } | { kind: 'delete'; service: McpService };
 
+export async function readMcpServices(): Promise<McpService[]> {
+  const response = await fetch(path, { cache: 'no-store' });
+  if (!response.ok) throw new Error();
+  return response.json();
+}
+
 class McpSettings extends SettingsModel {
   services: McpService[] | null = null;
   busy = false;
@@ -21,7 +27,7 @@ class McpSettings extends SettingsModel {
     this.emit();
   }
 
-  async load() {
+  async load(read = readMcpServices) {
     if (this.busy) return;
     this.busy = true;
     this.dialog = undefined;
@@ -29,9 +35,7 @@ class McpSettings extends SettingsModel {
     this.error = undefined;
     this.emit();
     try {
-      const response = await fetch(path, { cache: 'no-store' });
-      if (!response.ok) throw new Error();
-      this.services = await response.json();
+      this.services = await read();
     } catch { this.error = RSC.SETTINGS_MCP_FAILED_ALERT; }
     finally { this.busy = false; this.emit(); }
   }

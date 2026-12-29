@@ -77,7 +77,7 @@ const CommentRow = memo(function CommentRow({ book, model, entry, disabled, date
       </Stack>
     </Stack>
     <BookCommentContent book={book} comment={entry} model={model} />
-    <ThreadPanel book={book} id={entry.id} />
+    <ThreadPanel book={book} id={entry.id} summary={entry.discussion} />
   </Box>;
 });
 

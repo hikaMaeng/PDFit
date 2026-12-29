@@ -58,6 +58,10 @@ export function createBookmarksRouter(storeResolver: MetadataStoreResolver, ocr?
       ? { ...bookmark, ocr: { ...bookmark.ocr, modelPhase: phase } }
       : bookmark;
   };
+  router.get('/ids', asyncRoute(async (req, res) => {
+    const store = await resolveMetadataStore(storeResolver, req);
+    res.json(store.listBookmarkIds ? await store.listBookmarkIds() : (await store.listAllBookmarks()).map(row => row.id));
+  }));
   router.get('/', asyncRoute(async (req, res) => res.json((await (await resolveMetadataStore(storeResolver, req)).listAllBookmarks()).map(withModelPhase))));
   router.get('/:folder/:filename', asyncRoute(async (req, res) => res.json((await (await resolveMetadataStore(storeResolver, req)).listBookmarks(req.params.folder, req.params.filename, typeof req.query.driveFileId === 'string' ? req.query.driveFileId : undefined)).map(withModelPhase))));
   // Reads the clip's text again, for example after an AI server was configured.

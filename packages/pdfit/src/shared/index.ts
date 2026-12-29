@@ -196,6 +196,7 @@ export interface MetadataStore {
   purgeFile(folder: string, filename: string): Promise<void>;
   purgeFolder(folder: string): Promise<void>;
   purgeOrphanTags(): Promise<void>;
+  listBookmarkIds?(): Promise<string[]>;
   listAllBookmarks(): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord[]>;
   listBookmarks(folder: string, filename: string, driveFileId?: string): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord[]>;
   createBookmark(folder: string, filename: string, bookmark: import('../common/protocol/bookmarks/index.js').CreateBookmarkRequest, driveFileId?: string): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord>;

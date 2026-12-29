@@ -38,6 +38,7 @@
 * [`/api/covers`](../../../packages/pdfit/docs/api.md#real-book-cover-endpoints-local-runtime) lists cover overrides. `GET /candidates?q=` finds covers and `GET /preview?url=` returns the preview. `PUT` applies a search result, `PUT /image` applies a pasted or uploaded image, and `DELETE` restores the first page.
 * `POST /api/ocr/page` — text of one page: PDF text layer, else the Settings vision model on a rendering; cached per file state
 * `GET /api/ocr/scan`, `POST /api/ocr/scan`, `POST /api/ocr/scan/cancel`, `GET /api/ocr/scan/pages` — [local document scan](../../../packages/pdfit/docs/api.md#document-scan)
+* `GET /api/bookmarks/ids` returns the IDs visible in the library. The sidebar uses them to count clips and reconcile changes during the request. Only the clip list requests comments and OCR text.
 * `POST /api/bookmarks/:id/ocr` — read a clip's text again; clips are read automatically after they are saved (contract in `packages/pdfit/docs/api.md`, "OCR")
 * `/api/settings/ai-servers` — AI server CRUD. `ocrConcurrency` is an optional positive PostgreSQL integer on create or update. List responses include the configured value. Existing entries and creates that omit it use 1.
 * `GET /api/settings/gestures` returns the current account’s `{ rules }`. A null value means no saved rules. `PUT` saves the full list, including an empty list. With `If-None-Match: *` the server returns 412 if another device has already saved rules.
@@ -53,7 +54,11 @@ Append `pdfitTiming=1` to the query string of a Free viewer URL in the active Ch
 
 The viewer reads saved OCR after the visible page settles for 220 ms. When the OCR panel reads a saved page, it also looks ahead by one page. It keeps up to three results in memory, keyed by folder, file, PDF revision and page. Opening a page always rechecks the server. OCR change events discard the affected page. Explicit refresh bypasses previews. Without a preview, the viewer sends the request immediately. It shows the checking message only if the first lookup is still pending after 80 ms. A response within that interval opens the panel with the result.
 
-After the page count becomes available, the viewer checks stored outlines once. Only opening the panel can initiate the fallback to the PDF or bookstore. A stored empty list still means the reader deleted the outline. The viewer prepares up to 150 rows before opening and builds longer lists on demand. The index button starts a read on pointer entry or focus and keeps the saved list visible during refresh.
+After the page count becomes available, the viewer checks stored outlines once. Only opening the panel can initiate the fallback to the PDF or bookstore. A stored empty list still means the reader deleted the outline. The viewer prepares up to 150 rows before opening and builds longer lists on demand. Opening the index starts one read before the popup renders. The previous list stays visible during refresh.
+
+Clicking the calendar or selecting the AI or MCP tab starts its GETs before the route renders. Each screen consumes its own request once. Direct links and refresh actions still request current data. The viewer bot receives the history and latest conversation ID in one response. Only the selected conversation requires a second request.
+
+The owner comment list includes `discussion` with visibility and reply count. Expanding a thread loads its replies. Shared links still check access before returning content.
 
 The diagnostic GET sends `X-Pdfit-Measure: 1`. The server sends durations on successful responses only. `app` includes `auth`, `scope` and `route`. `pg` is the sum of the individual metadata pool calls `q1`, `q2` and so on, including pool waits. These calls take place inside the route. Avoid counting them twice. Authentication uses its own database connection.
 

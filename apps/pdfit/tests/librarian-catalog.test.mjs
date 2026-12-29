@@ -9,6 +9,18 @@ import { EmbeddingStore } from '@pdfit/pdfit/server';
 import { createPostgresMetadataStore } from '@pdfit/pdfit/server/postgres';
 import { createLibrarianCatalog } from '../dist/server/services/librarianCatalog.js';
 
+test('librarian overlaps independent sources for one term at a time', async () => {
+  const reads = [];
+  const catalog = createLibrarianCatalog({ query: () => new Promise(resolve => reads.push(resolve)) }, async () => []);
+  const result = catalog.topicHits(['alpha', 'beta']);
+  assert.equal(reads.length, 4);
+  for (const resolve of reads.splice(0).reverse()) resolve({ rows: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads.length, 4);
+  for (const resolve of reads) resolve({ rows: [] });
+  assert.deepEqual(await result, []);
+});
+
 const connectionString = process.env.FREE_DRIVE_TEST_DATABASE_URL;
 
 test('the librarian reads the shelf, and tag folders keep the order the user gave', { skip: !connectionString }, async () => {

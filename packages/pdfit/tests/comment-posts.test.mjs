@@ -47,6 +47,8 @@ test('library, book and Drive posts enforce the same reply, revocation and attac
       const owner = { board, id, viaLink:false, audience:'owner' };
       const settings = () => readThread(pool,owner).then(result=>result.data);
       const set = (visibility,policy) => configurePost(pool,board,id,visibility,policy);
+      const summary = async () => parseBookComment((await store.listBookComments(key, 1)).comments[0]).discussion;
+      assert.deepEqual(await summary(), { visibility: 'off', count: 0 });
       assert.equal((await settings()).postId,null);
       assert.equal(await set('public','anyone'),true);
       const postId = (await settings()).postId;
@@ -60,6 +62,8 @@ test('library, book and Drive posts enforce the same reply, revocation and attac
       assert.equal((await readThread(pool,guest,imageId)).image.bytes.toString(),'image');
       assert.equal(await addReply(pool,guest,'  '),400);
       assert.equal(await addReply(pool,guest,'hello'),201);
+      assert.deepEqual(await summary(), { visibility: 'public', count: 1 });
+      assert.deepEqual((await store.readBookComment(key, id)).discussion, await summary());
       assert.equal((await settings()).replies[0].author,'guest');
       await set('private','anyone');
       assert.equal((await settings()).postId,postId);

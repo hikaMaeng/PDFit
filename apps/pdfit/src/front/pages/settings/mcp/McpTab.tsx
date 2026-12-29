@@ -89,10 +89,10 @@ const ServiceDialog = memo(function ServiceDialog() {
   </Dialog>;
 });
 
-export default function McpTab() {
+export default function McpTab({ onEntry }: { onEntry: () => Promise<McpService[]> }) {
   const { language, t } = usePdfitI18n();
   useSyncExternalStore(mcp.subscribe, mcp.getVersion);
-  useEffect(() => { void mcp.load(); }, []);
+  useEffect(() => { void mcp.load(onEntry); }, [onEntry]);
   return <Stack spacing={2}>
     <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1}>
       <Typography variant="subtitle1" fontWeight={600}>{mcpText(language, RSC.SETTINGS_MCP_TAB_TEXT)}</Typography>

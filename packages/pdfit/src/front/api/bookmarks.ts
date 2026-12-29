@@ -7,6 +7,12 @@ import type { CommentBook } from '../../common/protocol/book-comments/index.js';
 
 const path = (folder: string, filename: string, driveFileId?: string | null) => `/api/bookmarks/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}${driveFileId ? `?driveFileId=${encodeURIComponent(driveFileId)}` : ''}`;
 
+export async function listBookmarkIds(): Promise<string[]> {
+  const response = await fetch('/api/bookmarks/ids', { cache: 'no-store' });
+  if (!response.ok) throw new Error(uiText("북마크를 불러오지 못했습니다."));
+  return response.json() as Promise<string[]>;
+}
+
 export async function listAllBookmarks({ force = false }: { force?: boolean } = {}): Promise<BookmarkRecord[]> {
   const response = await fetch('/api/bookmarks', { cache: force ? 'no-store' : undefined });
   if (!response.ok) throw new Error(uiText("북마크를 불러오지 못했습니다."));

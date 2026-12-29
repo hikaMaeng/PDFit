@@ -34,7 +34,9 @@ import { DefaultModelsModel } from './aiModelSettingsModel';
 import { ServerDialog } from './server/ServerDialog';
 import { ServerEditor, modelRoles } from './server/editor';
 
-export default function AIServersTab() {
+export default function AIServersTab({ serversOnEntry, defaultsOnEntry }: {
+  serversOnEntry: typeof listAiServers; defaultsOnEntry: typeof import('../../api/settings').readDefaultAiModels;
+}) {
   const { t } = usePdfitI18n();
   const defaults = useMemo(() => new DefaultModelsModel(), []);
   const [servers, setServers] = useState<AiServer[]>([]);
@@ -43,9 +45,9 @@ export default function AIServersTab() {
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [mutationError, setMutationError] = useState(false);
 
-  async function load() {
+  async function load(read = listAiServers) {
     try {
-      setServers(await listAiServers());
+      setServers(await read());
     } catch {
       setMutationError(true);
     } finally {
@@ -54,8 +56,9 @@ export default function AIServersTab() {
   }
 
   useEffect(() => {
-    void load();
-  }, []);
+    void load(serversOnEntry);
+    void defaults.load(defaultsOnEntry);
+  }, [defaults, serversOnEntry, defaultsOnEntry]);
 
   function openEditor(server?: AiServer) {
     setEditor(new ServerEditor(server, defaults, saved => {

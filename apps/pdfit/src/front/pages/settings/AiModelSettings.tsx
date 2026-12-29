@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Box, Button, MenuItem, Stack, TextField } from '@mui/material';
 import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { type DefaultAiModelRole, AI_MODEL_MAX_TIMEOUT_MINUTES, DEFAULT_AI_MODEL_ROLES, isAiModelConcurrency, isAiModelTimeoutMinutes, MAX_AI_MODEL_CONCURRENCY } from '@pdfit/pdfit/common/protocol/ai-model';
@@ -36,7 +36,6 @@ export function DefaultModelSelects({ servers, model }: { servers: AiServer[]; m
   const settings = useSyncExternalStore(model.subscribe, () => model.defaults);
   const pending = useSyncExternalStore(model.subscribe, () => model.pending);
   const error = useSyncExternalStore(model.subscribe, () => model.error);
-  useEffect(() => { void model.load(); }, [model]);
   return <Stack spacing={1.5} sx={{ mb: 2 }}>
     <Box sx={{ overflowX: 'auto', pt: 1, pb: 0.5 }}>
       <Stack spacing={1.75} sx={{ minWidth: 545 }}>

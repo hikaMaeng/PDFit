@@ -126,33 +126,54 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
   const log = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const followEnd = useRef(true);
-  const reloadHistory = useCallback(async () => {
-    const value = await request('/sessions');
+  const acceptHistory = useCallback((value: unknown) => {
     const list = isRecord(value) ? value.sessions : value;
     if (!Array.isArray(list) || !list.every(sessionSummary)) throw new Error('Invalid Bot2 session history.');
     model.acceptHistory(list);
   }, [model]);
 
+  const reloadHistory = async () => acceptHistory(await request('/sessions'));
+  const readHistory = useCallback(async (source: Bot2Host, opening: boolean) => {
+    const snapshot = source.snapshot();
+    const book = parseBot2Context(snapshot instanceof Promise ? await snapshot : snapshot)?.book;
+    const key = book ? JSON.stringify([book.folder, book.filename, book.driveFileId ?? '']) : '';
+    const resume = resumedBook.current !== key;
+    if (!opening && !resume) return;
+    const path = resume && book ? `/sessions?${new URLSearchParams({ folder: book.folder, filename: book.filename, ...(book.driveFileId && { driveFileId: book.driveFileId }) })}` : '/sessions';
+    const history = request(path);
+    void history.catch(() => {}); // A different book may supersede this request.
+    return { book, key, resume, history };
+  }, []);
+  const opening = useRef<{ host: Bot2Host; read: ReturnType<typeof readHistory> }>();
+  const toggle = () => {
+    if (!open && !busy) {
+      const read = readHistory(host, true);
+      void read.catch(() => {}); // The panel may close before its effect subscribes.
+      opening.current = { host, read };
+    }
+    setOpen(!open);
+  };
+
   useEffect(() => {
-    if (open) void reloadHistory().catch(reason => setError(String(reason instanceof Error ? reason.message : reason)));
-  }, [open, reloadHistory]);
-  // Opening the panel (or switching books) continues that book's latest conversation.
-  useEffect(() => {
+    const entry = opening.current;
+    opening.current = undefined;
     if (!open || busy) return;
     let current = true;
     void (async () => {
-      const book = parseBot2Context(await currentHost.current.snapshot())?.book;
-      const key = book ? JSON.stringify([book.folder, book.filename, book.driveFileId ?? '']) : '';
-      if (!current || resumedBook.current === key) return;
+      const result = await (entry?.host === host ? entry.read : readHistory(host, !!entry));
+      if (!current || !result) return;
+      const { book, key, resume, history } = result;
       if (shownBook.current !== key) {
         const first = shownBook.current === undefined;
         shownBook.current = key;
         setBook(book);
         if (!first) { model.accept(null); setError(''); setConnection(undefined); }
       }
-      if (!book) { resumedBook.current = key; return; }
-      const value = await request(`/sessions?${new URLSearchParams({ folder: book.folder, filename: book.filename, ...(book.driveFileId && { driveFileId: book.driveFileId }) })}`);
+      const value = await history;
       if (!current) return;
+      acceptHistory(value);
+      if (!resume) return;
+      if (!book) { resumedBook.current = key; return; }
       if (!isRecord(value) || !isBot2Id(value.latest)) { resumedBook.current = key; return; }
       const latest = parseSession(await request(`/sessions/${value.latest}`));
       if (!current || shownBook.current !== key || active.current) return;
@@ -160,7 +181,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
       if (!model.selection.value) model.accept(latest);
     })().catch(reason => { if (current) setError(reason instanceof Error ? reason.message : String(reason)); });
     return () => { current = false; };
-  }, [open, busy, host, model]);
+  }, [open, busy, host, model, acceptHistory, readHistory]);
   // Follow actual changes in transcript height without subscribing the panel
   // to streamed text. Leave a reader who scrolled up at their chosen position.
   useLayoutEffect(() => { followEnd.current = true; }, [session?.id, pendingQuestion]);
@@ -381,7 +402,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
   const close = () => { setOpen(false); launcherRef.current?.focus(); };
   const toolbar = surface === 'viewer' && launcher !== null;
   const launcherButton = <Tooltip title={t.name}><IconButton ref={launcherRef} data-testid={surface === 'viewer' ? 'viewer-bot-toggle' : 'library-bot-toggle'} aria-haspopup="dialog" aria-label={t.name}
-      aria-controls={open ? panelId : undefined} aria-expanded={open} color={open ? 'primary' : 'default'} onClick={() => setOpen(value => !value)}
+      aria-controls={open ? panelId : undefined} aria-expanded={open} color={open ? 'primary' : 'default'} onClick={toggle}
       sx={toolbar ? { flexDirection: 'column', borderRadius: 1, gap: 0.25, px: 0.8, py: 0.4 } : { position: 'fixed', right: 18, bottom: 78, zIndex: 30, width: 46, height: 46, color: 'primary.main', bgcolor: 'background.paper', border: '1px solid', borderColor: 'primary.main', boxShadow: 3 }}>
       <SmartToyOutlinedIcon fontSize={surface === 'viewer' ? 'small' : 'medium'} />{surface === 'viewer' && <Typography fontSize="0.625rem" lineHeight={1}>{t.name}</Typography>}
     </IconButton></Tooltip>;

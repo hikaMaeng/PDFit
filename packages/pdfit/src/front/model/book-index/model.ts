@@ -100,7 +100,7 @@ export class BookIndexModel {
       const result = await loadBookIndex(this.book);
       if (this.reloadNeeded) return;
       if (result.status === 'unsupported') this.error = 'unsupported';
-      else this.stored = result.stored;
+      else if (this.stored?.revision !== result.stored?.revision) this.stored = result.stored;
     } catch {
       if (!this.reloadNeeded) this.error = 'load';
     } finally {

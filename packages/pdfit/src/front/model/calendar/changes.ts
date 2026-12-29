@@ -16,13 +16,13 @@ export function watchCalendarChanges(first: () => string, refresh: () => void) {
   });
 }
 
-export function observeCalendar(calendar: { first: string; refresh: () => Promise<void> }) {
+export function observeCalendar(calendar: { first: string; refresh: () => Promise<void>; onMount?: () => Promise<void> }) {
   let timer: number | undefined;
   let generation = 0;
-  const refresh = async () => {
+  const refresh = async (initial = false) => {
     if (document.hidden) return;
     const request = ++generation;
-    await calendar.refresh();
+    await (initial && calendar.onMount ? calendar.onMount() : calendar.refresh());
     // Other devices have no local message channel. Check only after a quiet, visible interval.
     if (generation === request && !document.hidden) timer = window.setTimeout(refresh, 30000);
   };
@@ -35,7 +35,7 @@ export function observeCalendar(calendar: { first: string; refresh: () => Promis
   const unsubscribe = watchCalendarChanges(() => calendar.first, schedule);
   window.addEventListener('focus', schedule);
   document.addEventListener('visibilitychange', schedule);
-  void refresh();
+  void refresh(true);
   return () => {
     generation++;
     window.clearTimeout(timer);

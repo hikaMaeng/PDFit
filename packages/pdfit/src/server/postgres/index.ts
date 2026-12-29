@@ -789,6 +789,12 @@ export class PostgresMetadataStore implements MetadataStore {
     return result.rows.map((row) => this.bookmarkFromRow(row));
   }
 
+  async listBookmarkIds(): Promise<string[]> {
+    const { rows } = await this.db.query<{ id: string }>(`SELECT id FROM bookmarks
+      WHERE NOT EXISTS (SELECT FROM books b WHERE (b.folder,b.filename)=(bookmarks.folder,bookmarks.filename) AND NOT b.available)`);
+    return rows.map(row => row.id);
+  }
+
   async listAllBookmarks(): Promise<BookmarkRecord[]> {
     const result = await this.db.query('SELECT id, folder, filename, page_index, page_deleted, x, y, width, height, border_color, fill_color, fill_opacity, comment, image_mime_type, image_path, created_at, updated_at, ocr_status, ocr_text, ocr_source, ocr_error, ocr_updated_at FROM bookmarks WHERE NOT EXISTS (SELECT FROM books b WHERE (b.folder,b.filename)=(bookmarks.folder,bookmarks.filename) AND NOT b.available) ORDER BY created_at DESC');
     return result.rows.map((row) => this.bookmarkFromRow(row));

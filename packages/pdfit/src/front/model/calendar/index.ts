@@ -30,6 +30,18 @@ export class CalendarModel extends Emitter {
 
   failed = false;
   private pending?: AbortController;
+  private entrance?: { first: string; request: Promise<void> };
+
+  // The click starts the GET. The lazy route takes that exact request, even if it has already finished.
+  enter() {
+    this.entrance = { first: this.first, request: this.refresh() };
+  }
+
+  onMount = () => {
+    const entrance = this.entrance;
+    this.entrance = undefined;
+    return entrance?.first === this.first ? entrance.request : this.refresh();
+  };
 
   get first() { return this.selected.slice(0, 8) + '01'; }
 
@@ -89,6 +101,7 @@ export class CalendarModel extends Emitter {
   }
 
   refresh = async () => {
+    this.entrance = undefined;
     this.pending?.abort();
     const { signal } = this.pending = new AbortController();
     let data: CalendarMonth;

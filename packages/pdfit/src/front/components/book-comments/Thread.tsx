@@ -4,7 +4,7 @@ import { createPdfitBaseTheme } from '../../../client/shared/theme.js';
 import type { PostAppearance } from '../../model/postAppearance.js';
 import { PostHeader } from './PostHeader.js';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
-import { LIBRARY_COMMENTS_PATH, bookCommentsPath, type BookCommentQuiz, type CommentBook } from '../../../common/protocol/book-comments/index.js';
+import { LIBRARY_COMMENTS_PATH, bookCommentsPath, type BookCommentQuiz, type CommentBook, type CommentDiscussionSummary } from '../../../common/protocol/book-comments/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { BookCommentMarkdown } from './BookCommentMarkdown.js';
 import { CommentQuiz } from './CommentQuiz.js';
@@ -20,9 +20,9 @@ type Thread = {
   body?: string; referencePages?: number[]; quiz?: BookCommentQuiz; images?: string[]; updatedAt?: string;
 };
 
-export function ThreadPanel({ book, id }: { book: CommentBook; id: string }) {
+export function ThreadPanel({ book, id, summary }: { book: CommentBook; id: string; summary?: CommentDiscussionSummary }) {
   const url = book.freeDrive ? bookCommentsPath(true) + '/thread' : LIBRARY_COMMENTS_PATH + (book.library ? '/thread' : '/book-thread');
-  return <Discussion url={url + '/' + id} owner />;
+  return <Discussion url={url + '/' + id} owner summary={summary} />;
 }
 
 export function CommentPost({ id, appearance }: { id: string; appearance: PostAppearance }) {
@@ -42,7 +42,7 @@ export function CommentPost({ id, appearance }: { id: string; appearance: PostAp
   </ThemeProvider>;
 }
 
-function Discussion({ url, owner = false }: { url: string; owner?: boolean }) {
+function Discussion({ url, owner = false, summary }: { url: string; owner?: boolean; summary?: CommentDiscussionSummary }) {
   const { t, language } = usePdfitI18n();
   const [open, setOpen] = useState(!owner);
   const [data, setData] = useState<Thread>();
@@ -75,17 +75,20 @@ function Discussion({ url, owner = false }: { url: string; owner?: boolean }) {
     }
   }
 
+  const needsThread = open || !summary;
   useEffect(() => {
+    if (!needsThread) return;
     const controller = new AbortController();
     void request('GET', undefined, '', controller.signal);
     return () => controller.abort();
-  }, [url]);
+  }, [url, needsThread]);
 
+  const badge = data ? { visibility: data.visibility, count: data.replies.length } : summary;
   const shared = data?.postId ? window.location.origin + '/post/' + data.postId : undefined;
-  return <Stack spacing={1.5} mt={1} aria-busy={busy}>
+  return <Stack spacing={1.5} mt={1} aria-busy={needsThread && busy}>
     {owner && <Button size="small" sx={{ alignSelf: 'start' }} startIcon={<ForumOutlinedIcon />} aria-expanded={open}
       onClick={() => setOpen(!open)}>
-      {t(R.THREAD)} {data && <> · {t(access[data.visibility])} · {data.replies.length}</>}
+      {t(R.THREAD)} {badge && <> · {t(access[badge.visibility])} · {badge.count}</>}
     </Button>}
     {error && <Alert severity="error" action={<Button onClick={() => void request()}>{t('retry')}</Button>}>
       {t(!owner && !data ? R.MISSING : data ? R.SAVE_ERROR : R.LOAD_ERROR)}

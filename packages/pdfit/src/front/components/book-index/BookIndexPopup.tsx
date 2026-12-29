@@ -49,9 +49,6 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
   const refreshing = pending === 'load' && model.hasSnapshot;
   const showList = editing || (mode === 'view' && (available || refreshing));
 
-  useEffect(() => {
-    void model.load();
-  }, [model]);
   useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [mode, entry?.previous]);
 
   const beginImport = () => {
@@ -92,15 +89,18 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
       }}>
       {showList && entries.length > 0 && <Box component="nav" dir="ltr" aria-label={t(RSC.VIEWER_INDEX_SECTIONS_LABEL)}
         sx={{ display: 'flex', flexWrap: 'wrap', flexShrink: 0, columnGap: '1px', rowGap: 0.25,
-          px: 1.5, py: 0.5, borderBottom: 1, borderColor: 'divider' }}>
+          px: 1.5, py: 0.5, borderBottom: 1, borderColor: 'divider',
+          '& button': { width: 18, height: 18, p: 0, border: '1px solid', borderRadius: 1,
+            background: 'transparent', color: 'primary.main', fontSize: '8px', lineHeight: 1, cursor: 'pointer',
+            '&:hover:enabled': { bgcolor: 'action.hover' },
+            '&:disabled': { color: 'action.disabled', borderColor: 'action.disabledBackground', cursor: 'default' } } }}>
         {[...indexJumpLabels].map((label) => {
           const targetId = `${sectionId}-${label}`;
           const enabled = grouped.groups.has(label);
-          return <Button key={label} size="small" variant="outlined" disabled={!enabled}
-            aria-controls={enabled ? targetId : undefined} onClick={() => jumpToSection(targetId)}
-            sx={{ fontSize: '8px', lineHeight: 1, textTransform: 'none', minWidth: 0, width: 18, height: 18, p: 0 }}>
+          return <button type="button" key={label} disabled={!enabled}
+            aria-controls={enabled ? targetId : undefined} onClick={() => jumpToSection(targetId)}>
             {label}
-          </Button>;
+          </button>;
         })}
       </Box>}
       {pending === 'save' && <LinearProgress aria-label={t('save')} />}

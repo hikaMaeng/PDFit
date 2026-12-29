@@ -5,12 +5,23 @@ import AccountTab from './settings/AccountTab';
 import McpTab from './settings/mcp/McpTab';
 import { mcpText, RSC as Mcp } from './settings/mcp/resource';
 import AIServersTab from './settings/AIServersTab';
+import { useMemo } from 'react';
+import { entryRead } from './settings/entryReads';
+import { listAiServers, readDefaultAiModels } from '../api/settings';
+import { readMcpServices } from './settings/mcp/model';
 
 export default function SettingsPage() {
   const { language } = usePdfitI18n();
-  return <PdfitSettingsPage
+  const reads = useMemo(() => ({
+    servers: entryRead(listAiServers), defaults: entryRead(readDefaultAiModels), mcp: entryRead(readMcpServices),
+  }), []);
+  return <PdfitSettingsPage onSelectTab={tab => {
+    reads.servers.select(tab === 'ai');
+    reads.defaults.select(tab === 'ai');
+    reads.mcp.select(tab === 'mcp');
+  }}
     accountSettings={{ email: activeSession().email, label: accountText(language, RSC.ACCOUNT_SETTINGS_TAB), content: <AccountTab /> }}
-    aiSettings={<AIServersTab />}
-    mcpSettings={{ label: mcpText(language, Mcp.SETTINGS_MCP_TAB_TEXT), content: <McpTab /> }}
+    aiSettings={<AIServersTab serversOnEntry={reads.servers.take} defaultsOnEntry={reads.defaults.take} />}
+    mcpSettings={{ label: mcpText(language, Mcp.SETTINGS_MCP_TAB_TEXT), content: <McpTab onEntry={reads.mcp.take} /> }}
     educationSettings={<StudyEducationSettings />} />;
 }

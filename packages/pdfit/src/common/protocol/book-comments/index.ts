@@ -11,7 +11,13 @@ export interface CommentBook {
   freeDrive?: boolean;
 }
 
+export interface CommentDiscussionSummary {
+  visibility: 'off' | 'private' | 'public';
+  count: number;
+}
+
 export interface BookComment {
+  discussion?: CommentDiscussionSummary;
   referenceBook?: CommentBook;
   id: string;
   body: string;
@@ -171,6 +177,13 @@ export function parseBookComment(value: unknown): BookComment | null {
     typeof value.createdAt !== 'string' || typeof value.updatedAt !== 'string' ||
     !Number.isFinite(Date.parse(value.createdAt)) || !Number.isFinite(Date.parse(value.updatedAt))) return null;
   const comment: BookComment = { id: value.id, body: value.body, createdAt: value.createdAt, updatedAt: value.updatedAt };
+  if ('discussion' in value && value.discussion !== undefined) {
+    const summary = value.discussion;
+    if (!summary || typeof summary !== 'object' || !('visibility' in summary) || !('count' in summary) ||
+        (summary.visibility !== 'off' && summary.visibility !== 'public' && summary.visibility !== 'private') ||
+        typeof summary.count !== 'number' || !Number.isSafeInteger(summary.count) || summary.count < 0) return null;
+    comment.discussion = { visibility: summary.visibility, count: summary.count };
+  }
   if ('referenceBook' in value && value.referenceBook) {
     const reference = parseCommentBook(value.referenceBook);
     if (!reference) return null;

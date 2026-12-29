@@ -6,6 +6,26 @@ import { notifyWindowSyncMessage } from '../dist/front/model/windowSync.js';
 import { LibraryDropTarget, preserveLibrarySnapshot } from '../dist/front/model/libraryControls.js';
 
 const book = { folder: 'test', filename: 'sample.pdf', source: '' };
+test('calendar takes exactly one click read, including responses completed before mount', async t => {
+  const model = new CalendarModel();
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ history: [], plans: [] }));
+  model.enter();
+  assert.equal(fetch.mock.callCount(), 1);
+  await model.onMount();
+  assert.equal(model.loaded, true);
+  assert.equal(fetch.mock.callCount(), 1);
+  model.enter();
+  await new Promise(resolve => setImmediate(resolve));
+  await model.onMount();
+  assert.equal(fetch.mock.callCount(), 2);
+  await model.onMount();
+  assert.equal(fetch.mock.callCount(), 3);
+  model.enter();
+  model.shift(1);
+  assert.equal(fetch.mock.calls[3].arguments[1].signal.aborted, true);
+  assert.equal(fetch.mock.callCount(), 5);
+});
+
 const reading = date => ({ date, book, pages: [1], elapsed: 1000, visits: [{ opened: null, elapsed: 1000 }], clips: 0 });
 
 test('calendar keeps the frame, selected details and unrelated days stable on a background refresh', async t => {

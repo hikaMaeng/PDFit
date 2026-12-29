@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { BookIndexModel } from '../dist/front/model/book-index/model.js';
+import { randomUUID } from 'node:crypto';
 import { parseBookIndexWriteRequest } from '../dist/common/protocol/book-index/index.js';
 import { parseIndexPages, parseOcrIndex } from '../dist/front/model/book-index/parseOcrIndex.js';
+
+test('an overlapping index load shares the read and a later read checks the revision', async t => {
+  const model = new BookIndexModel({ folder: 'test', filename: 'book.pdf' });
+  let stored = { index: { firstPdfPage: 1, entries: [{ term: 'alpha', pages: [1] }] }, revision: randomUUID() };
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ stored }));
+  await Promise.all([model.load(), model.load()]);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(model.error, null);
+  const first = model.savedIndex;
+  await model.load();
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(model.savedIndex, first);
+  stored = { ...stored, revision: randomUUID() };
+  await model.load();
+  assert.notEqual(model.savedIndex, first);
+  stored = null;
+  await model.load();
+  assert.equal(model.hasSnapshot, false);
+});
 
 test('OCR normalization preserves terms with digits and merges repeated print references', () => {
   const index = parseOcrIndex([

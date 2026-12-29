@@ -508,9 +508,8 @@ export class PostgresSettingsStore {
       requestQueue: this.queues.embedding, timeoutMs: aiModelTimeoutMs(timeoutMinutes.embedding) };
   }
 
-  async resolveLlm(servers?: AiServer[]): Promise<ResolvedLlm | null> {
-    const settings = await this.defaultModels();
-    servers ??= await this.listAiServers();
+  async resolveLlm(provided?: AiServer[]): Promise<ResolvedLlm | null> {
+    const [settings, servers] = await Promise.all([this.defaultModels(), provided ?? this.listAiServers()]);
     const server = settings.llmExplicit ? servers.find((candidate) => candidate.id === settings.llm?.serverId)
       : servers.find((candidate) => candidate.llmCandidates.length > 0);
     const model = settings.llmExplicit ? server?.llmCandidates.find((candidate) => candidate.id === settings.llm?.modelId)

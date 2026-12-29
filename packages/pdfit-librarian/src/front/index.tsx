@@ -142,8 +142,17 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
   const content = useRef<HTMLDivElement>(null);
   const followEnd = useRef(true);
   const snapshot = async () => parseLibrarianContext(await tabHost.snapshot());
-  const reloadHistory = useCallback(async () => {
-    const value = await request('/sessions');
+  const opening = useRef<Promise<unknown>>();
+  const toggle = () => {
+    if (!open) {
+      opening.current = request('/sessions');
+      void opening.current.catch(() => {});
+    }
+    setOpen(!open);
+  };
+  const reloadHistory = useCallback(async (read = request('/sessions'), current: () => boolean = () => true) => {
+    const value = await read;
+    if (!current()) return;
     const list = isRecord(value) ? value.sessions : value;
     if (!Array.isArray(list) || !list.every(sessionSummary)) throw new Error('Invalid Librarian session history.');
     model.acceptHistory(list);
@@ -156,7 +165,9 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
     if (!open) return;
     let current = true;
     void (async () => {
-      const running = await reloadHistory();
+      const read = opening.current;
+      opening.current = undefined;
+      const running = await reloadHistory(read, () => current);
       if (!current || resumed.current) return;
       resumed.current = true;
       if (!running || active.current) return;
@@ -390,7 +401,7 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
   const close = () => { setOpen(false); launcherRef.current?.focus(); };
   return <>
     <Tooltip title={t.name}><IconButton ref={launcherRef} data-testid="library-bot-toggle" aria-haspopup="dialog" aria-label={t.name}
-        aria-controls={open ? panelId : undefined} aria-expanded={open} onClick={() => setOpen(value => !value)}
+        aria-controls={open ? panelId : undefined} aria-expanded={open} onClick={toggle}
         sx={{ position: 'fixed', right: 18, bottom: 78, zIndex: 30, width: 46, height: 46, color: 'primary.main', bgcolor: 'background.paper', border: '1px solid', borderColor: 'primary.main', boxShadow: 3 }}>
       <LocalLibraryOutlinedIcon />
     </IconButton></Tooltip>
