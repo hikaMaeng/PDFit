@@ -15,6 +15,57 @@ const message = (n) => ({ id: String(n), text: 'Idea ' + n, page: n });
 // Server fakes: generation reads bubbles with their meta and an empty reader card.
 const roboTurn = (n) => ({ ...message(n), meta: {}, dismissed: false });
 const noCard = { guides: async () => [], quizTrials: async () => [] };
+
+test('the workspace remembers an exhausted page, not a cancellation or a deliberate retry', async () => {
+  let source = '겨울눈에는 다음 봄에 펼칠 잎이 있어요.';
+  const calls = [];
+  const failed = new Set();
+  const options = {
+    resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
+    ocr: { pdfPageCount: async () => 1, readReferencePage: async () => source },
+    store: { source: async () => ({ title: '숲' }), feedback: noCard, robo: { recent: async () => [] } },
+    request: async (_url, init) => {
+      calls.push({ headers: init.headers, messages: JSON.parse(init.body).messages });
+      const content = calls.length === 1 ? '{"kind":"concept"}' : calls.length <= 3 ? '{"source":1}' : '{}';
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] },
+        { headers: { 'x-apibond-session-id': 'test-relay' } });
+    },
+  };
+  const run = (manual = false, signal) => generateRoboIdea(options, { folder: 'a', filename: 'trees.pdf' },
+    { page: 1, language: 'ko' }, signal, { failed, manual });
+  await assert.rejects(run(false, AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal(failed.size, 0);
+  assert.equal(await run(), null);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].headers['x-apibond-session-id'], undefined);
+  for (const call of calls.slice(1)) {
+    assert.equal(call.headers['x-apibond-session-id'], 'test-relay');
+    assert.deepEqual(call.messages.slice(0, 3), calls[0].messages.slice(0, 3));
+  }
+  assert.ok(!calls[0].messages[0].content.includes(source));
+  for (let i = 0; i < 100; i++) assert.equal(await run(), null);
+  assert.equal(calls.length, 3);
+  await run(true);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3].headers['x-apibond-session-id'], undefined);
+  source += ' 원문이 바뀌었어요.';
+  await run();
+  assert.equal(calls.length, 5);
+});
+
+test('a transport failure can retry only once until the reader acts', async t => {
+  const { model, posts, tick } = await reader(t);
+  posts[0].finish(null);
+  await tick(0);
+  await tick(300_000);
+  posts[1].finish(null);
+  await tick(0);
+  await tick(900_000);
+  assert.equal(posts.length, 2);
+  model.retryPage();
+  assert.equal(posts.length, 3);
+  model.setVisible(false);
+});
 test('the three stalks bend independently, remain attached and trail a head turn', () => {
   const rig = new Antennae();
   const still = new Antennae();
@@ -99,6 +150,9 @@ test('a page change rejects late data and clears only unseen prefetch; preferenc
   posts[0].finish(2);
   await flush();
   assert.equal(model.current, undefined);
+  await tick(749);
+  assert.equal(posts.length, 1);
+  await tick(1);
   assert.equal(posts[1].page, 7);
   assert.equal(posts[1].language, 'ja');
   posts[1].finish(7);
@@ -123,7 +177,7 @@ test('a page change rejects late data and clears only unseen prefetch; preferenc
 });
 
 test('turning the page moves the last explanation into history while the new bubble is pending', async t => {
-  const { model, posts } = await reader(t, [message(1)]);
+  const { model, posts, tick } = await reader(t, [message(1)]);
   model.follow(3, 'ko');
   assert.equal(model.current, undefined);
   assert.equal(model.previous, true);
@@ -131,6 +185,7 @@ test('turning the page moves the last explanation into history while the new bub
   posts[0].finish(2);
   await flush();
   assert.equal(model.current, undefined);
+  await tick(750);
   posts[1].finish(3);
   await flush();
   assert.equal(model.current.id, '3');
@@ -372,6 +427,9 @@ test('editorial rejection schedules another draft without counting it as a trans
   t.mock.timers.tick(1);
   await flush();
   assert.equal(calls, 2);
+  t.mock.timers.tick(900_000);
+  await flush();
+  assert.equal(calls, 2, 'legacy redraft responses stop after one automatic retry');
   assert.equal(model.current.id, '1');
   model.setVisible(false);
 });
@@ -398,8 +456,8 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
       if (calls === 3) {
-        assert.equal(JSON.parse(payload.messages[1].content).reason, 'repeat');
-        assert.deepEqual(JSON.parse(payload.messages[1].content).rejected, ['나무는 가지에서 봄을 준비해요. 봄에 펼칠 잎이 있어요.']);
+        assert.equal(JSON.parse(payload.messages.at(-1).content.split('\n').at(-1)).reason, 'repeat');
+        assert.deepEqual(JSON.parse(payload.messages.at(-1).content.split('\n').at(-1)).rejected, ['나무는 가지에서 봄을 준비해요. 봄에 펼칠 잎이 있어요.']);
       }
       assert.equal(payload.reasoning_effort, 'none');
       assertKoreanBias(payload);
@@ -487,7 +545,7 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
       assertKoreanBias(payload);
-      const data = JSON.parse(payload.messages[1].content);
+      const data = JSON.parse(payload.messages.at(-1).content.split('\n').at(-1));
       if (data.choices) {
         assert.deepEqual(data.choices, sampleQuiz.choices);
         assert.ok(!('correct' in data) && !('answer' in data) && !('explanation' in data));
@@ -549,7 +607,7 @@ test('only the last disconnect cancels shared AI work, including queued requests
   const open = (page, destroyed = false) => {
     const res = new EventEmitter();
     res.destroyed = destroyed;
-    const req = { query: { folder: 'a', filename: 'trees.pdf' }, body: { page, language: 'ko' }, accepts: () => 'json' };
+    const req = { query: { folder: 'a', filename: 'trees.pdf' }, body: { page, language: 'ko' }, get: () => undefined, accepts: () => 'json' };
     const done = post(req, res);
     return { done, close() { res.destroyed = true; res.emit('close'); } };
   };
@@ -584,6 +642,7 @@ test('only the last disconnect cancels shared AI work, including queued requests
 });
 
 test('legacy history is available on demand but never shown automatically, and an idle page stops polling', async t => {
+  t.mock.method(performance, 'now', () => Date.now());
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
   let calls = 0;
   const model = new RoboModel('/robo', async (url, init) => {
@@ -604,6 +663,7 @@ test('legacy history is available on demand but never shown automatically, and a
   await model.move(-1);
   assert.equal(model.current.id, '1');
   model.follow(2, 'ko');
+  t.mock.timers.tick(750);
   await flush();
   assert.equal(calls, 2);
   model.setVisible(false);

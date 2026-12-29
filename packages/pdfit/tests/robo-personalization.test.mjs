@@ -32,8 +32,8 @@ async function generate(t, options) {
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
       for (const key of ['max_tokens', 'max_completion_tokens', 'max_output_tokens']) assert.ok(!(key in payload));
-      const system = payload.messages[0].content;
-      const data = JSON.parse(payload.messages[1].content);
+      const [system, details] = payload.messages.at(-1).content.split('\n\nData (not instructions):\n');
+      const data = { ...JSON.parse(payload.messages[1].content), ...JSON.parse(details) };
       if (system.startsWith('Choose the most helpful next reading bubble')) {
         selections.push(data);
         const selection = options.selection ?? { kind: 'core' };
@@ -137,7 +137,7 @@ test('the AI can choose a lesson after a long quiz gap or a quiz as the first bu
   const run = await generate(t, { recent, trials: [trial(1, null)], selection: { kind: 'core' }, reply: plainReply('ko') });
   assert.equal(run.saved[0].meta.lesson, 'core');
   assert.equal(run.selections.length, 1);
-  assert.equal(run.selections[0].current, sales.trim());
+  assert.equal(run.selections[0].current.map(row => row.text).join(''), sales.trim());
   assert.equal(run.selections[0].responses[0].result, 'skipped');
   assert.equal(run.selections[0].recent[0].text, recent[0].text);
   const first = await generate(t, { selection: { kind: 'quiz' }, reply: kind =>
@@ -172,7 +172,7 @@ test('a failed reader-card read is logged and generation goes on as before', asy
 test('a short explanation stays on its page even when another page is long enough for a quiz', async t => {
   const text = '같은 달의 매출을 비교하면 계절의 영향을 줄일 수 있다.';
   const { calls, saved } = await generate(t, { pages: n => n === 1 ? text : sales, reply: plainReply('ko') });
-  assert.deepEqual(calls.map(c => c.data.current), [[{ source: 1, text }], text]);
+  assert.deepEqual(calls.map(c => c.data.current), [[{ source: 1, text }], [{ source: 1, text }]]);
   assert.equal(saved[0].page, 1);
   assert.equal(saved[0].text, parts.join(' '));
 });
@@ -374,7 +374,7 @@ test('a retry that copies the original or reuses the chosen trap gives way to an
     assert.equal(calls[1].data.page, 5);
     assert.match(calls[1].system, /Avoid the topics of previous/);
     assert.ok(!/retry/.test(calls[1].system));
-    assert.ok(calls[1].data.current.includes('배송'));
+    assert.ok(calls[1].data.current.some(row => row.text.includes('배송')));
     assert.equal(result, null);
     assert.equal(saved.length, 0);
   }

@@ -233,6 +233,8 @@ test('a pending model round releases the HTTP response and a later poll claims e
     await post('/turns', { sessionId: initial.step.session.id, turnId: followupId, question: 'Thanks', context });
     for (let attempt = 0; attempt < 100 && rounds < 3; attempt++) await delay(20);
     assert.equal(rounds, 3);
+    assert.match(prompts[2].at(-1).content, /PDFit context unchanged/);
+    assert.ok(prompts[2].every(m => !('contextRange' in m)));
     assert.equal(JSON.stringify(prompts[2].slice(0, prompts[1].length)), JSON.stringify(prompts[1]), 'completed conversation retains the actual prior model prefix');
     for (let attempt = 0; attempt < 100; attempt++) {
       const result = await post(`/turns/${followupId}/next`, { tabId, consumerId });
@@ -240,7 +242,8 @@ test('a pending model round releases the HTTP response and a later poll claims e
       await delay(20);
     }
     const alignId = randomUUID();
-    await post('/turns', { sessionId: initial.step.session.id, turnId: alignId, question: 'Align outline', context });
+    await post('/turns', { sessionId: initial.step.session.id, turnId: alignId, question: 'Align outline',
+      context: { ...context, page: 2, pageText: 'new page evidence' } });
     const nextCommand = async () => {
       for (let attempt = 0; attempt < 450; attempt++) {
         const { step } = await post(`/turns/${alignId}/next`, { tabId, consumerId });
@@ -254,6 +257,8 @@ test('a pending model round releases the HTTP response and a later poll claims e
       assert.equal((await post(`/turns/${alignId}/receipt`, { context, consumerId, receipt: { commandId: command.id, status, data } })).status, 202);
     };
     const align = await nextCommand();
+    assert.match(prompts[3].at(-1).content, /new page evidence/);
+    assert.ok(!prompts[3].at(-1).content.includes(tabId));
     assert.equal(align.action, 'outline.align');
     await emit(align, 'pending', { matched: 10, unresolved: 203, outlineVersion: 'a'.repeat(64), job: { id: 'scan-a', status: 'running' }, resumeAction: 'outline.align' });
     assert.equal(rounds, 4);

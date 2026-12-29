@@ -38,7 +38,6 @@ export function lessonPrompt(kind: RoboLesson, input: RoboInput) {
   return [
     ko ? '현재 쪽을 함께 읽는 학습 도우미야. 자연스러운 한국어 해요체로 설명해. 인사, 감탄, 질문, 공부하라는 조언, 제목, 마크다운은 빼.'
       : 'Teach this page in language ' + input.language + '. Use natural, direct prose without greetings, questions, titles or markdown.',
-    rules[kind][ko ? 0 : 1],
     ...(ko ? [
       '작은 말풍선 하나에 들어갈 글이야. 각 항목은 짧은 한 문장으로 써. 첫 항목도 제목이나 명사구가 아니라 “요.”로 끝나는 완전한 문장이어야 해. 앞뒤에 요약이나 맺음말을 추가하지 마. “본문에서는” 같은 소개 없이 대상부터 바로 말해.',
       '길이와 어투 예시: “마감일이 지나면 신청서를 고칠 수 없어요. 이미 심사에 들어갔기 때문이에요.” 예시 소재는 쓰지 마.',
@@ -56,6 +55,7 @@ export function lessonPrompt(kind: RoboLesson, input: RoboInput) {
         '. Each field: ' + ['one very short sentence', 'one sentence', 'one or two detailed sentences'][(input.length ?? 2) - 1] + '.',
       'Select one numbered passage from current as source. Return only JSON in this format. Return {} when there is no supported lesson.',
     ]),
+    rules[kind][ko ? 0 : 1],
     JSON.stringify({ source: 1, ...(kind === 'concept' && { term: '...' }), ...format, used: [] }),
   ].join('\n');
 }
@@ -75,7 +75,7 @@ function json(raw: string) {
 }
 
 // Keep OCR punctuation and spacing as stored. The writer selects a passage, never retypes it.
-function passages(current: string, language: string) {
+export function passages(current: string, language: string) {
   const rows: { source: number; text: string }[] = [];
   for (const { segment } of new Intl.Segmenter(language, { granularity: 'sentence' }).segment(current)) {
     const last = rows.at(-1);

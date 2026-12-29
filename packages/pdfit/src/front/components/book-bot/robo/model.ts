@@ -55,6 +55,9 @@ export class RoboModel extends Emitter {
   private generation?: AbortController;
   private input?: RoboInput;
   private retryAt = 0;
+  private settleAt = 0;
+  private retried = false;
+  private manual = false;
   private paused = false;
   private depth: 1 | 2 | 3 = 2;
   private length: 1 | 2 | 3 = 2;
@@ -62,14 +65,16 @@ export class RoboModel extends Emitter {
   retryPage() {
     if (this.current || !this.waitingToRetry) return;
     this.retryAt = 0;
-    this.refresh();
+    this.refresh(true);
   }
   preference(key: 'depth' | 'length') { return this[key]; }
   configure(key: 'depth' | 'length', value: 1 | 2 | 3) {
     this[key] = value;
     this.refresh();
   }
-  private refresh() {
+  private refresh(manual = false) {
+    this.manual = manual;
+    this.retried = false;
     this.paused = false;
     clearTimeout(this.retry);
     this.generation?.abort();
@@ -305,7 +310,11 @@ export class RoboModel extends Emitter {
       clearTimeout(this.timer);
     }
     this.input = { page, language };
-    if (changed) this.refresh();
+    if (changed) {
+      // Abort obsolete work now, but only send the last page of a rapid scroll.
+      this.settleAt = this.visible ? performance.now() + 750 : 0;
+      this.refresh();
+    }
     else void this.generate();
   }
 
@@ -512,7 +521,7 @@ export class RoboModel extends Emitter {
     if (this.generation || !this.visible || !this.input || this.paused ||
         (this.loaded && this.messages.length - 1 > this.shown)) return;
     clearTimeout(this.retry);
-    const wait = this.retryAt - performance.now();
+    const wait = Math.max(this.retryAt, this.settleAt) - performance.now();
     if (wait > 0) {
       this.retry = setTimeout(() => void this.generate(), wait);
       return;
@@ -539,8 +548,11 @@ export class RoboModel extends Emitter {
       }
       const input: RoboInput = { ...this.input,
         ...(this.depth !== 2 && { depth: this.depth }), ...(this.length !== 2 && { length: this.length }) };
+      const manual = this.manual;
+      this.manual = false;
       const response = await this.request(this.url, {
-        signal, method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(input),
+        signal, method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
+          ...(manual && { 'X-PDFit-Robo-Retry': 'manual' }) }, body: JSON.stringify(input),
       });
       let result: unknown;
       if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
@@ -549,22 +561,31 @@ export class RoboModel extends Emitter {
       if (signal.aborted) return;
       if (isRoboRedraft(result)) {
         if ('idle' in result && result.idle) this.paused = true;
-        else this.retryAt = performance.now() + 15_000;
+        else this.retryOnce(15_000);
         return;
       }
       const message = parseRoboMessage(result);
       if (!message) throw new Error('No idea available');
       if (message.lesson && message.page !== this.input.page) { this.paused = true; return; }
+      this.retried = false;
       this.messages.push(message);
       if (!this.current || (!this.panel && message.lesson && this.current.page !== message.page && !this.current.quiz))
         this.show(this.messages.length - 1);
       else if (this.cursor === this.messages.length - 2) this.schedule();
     } catch {
-      if (!signal.aborted) this.retryAt = performance.now() + RETRY;
+      if (!signal.aborted) this.retryOnce(RETRY);
     } finally {
       if (!signal.aborted && !this.current && this.waitingToRetry) this.emit();
       this.generation = undefined;
       void this.generate();
+    }
+  }
+
+  private retryOnce(delay: number) {
+    if (this.retried) this.paused = true;
+    else {
+      this.retried = true;
+      this.retryAt = performance.now() + delay;
     }
   }
 }

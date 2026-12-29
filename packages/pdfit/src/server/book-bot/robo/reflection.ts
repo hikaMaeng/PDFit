@@ -5,6 +5,7 @@ import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../..
 import { bookBotKoreanLogitBias } from '../koreanLogitBias.js';
 import type { BookBotModelConfig, RoboReflectionBatch, RoboSignal } from '../types.js';
 import type { RoboOptions } from './idea.js';
+import { roboRelay } from './prefix.js';
 import { parseGuideOps, reflectionCorrection, reflectionInput, reflectionPrompt, validateGuideOps } from './reflectionPrompt.js';
 
 /** Reactions other than `seen` that start a reflection. A reader note starts one alone. */
@@ -71,11 +72,12 @@ export function createRoboReflection(options: RoboServerOptions) {
       { role: 'user', content: JSON.stringify(reflectionInput(batch, language)) },
     ];
     // No output limit of any kind: the reply is read to its end.
+    const relay = roboRelay(model);
     const complete = () => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
       model: model.model, ...chatPreferences(model.preferences), temperature: model.preferences?.temperature ?? .2,
       ...(logitBias && { logit_bias: logitBias }), messages,
     }, {
-      headers: model.headers, request: options.request, signal, priority: AI_MODEL_PRIORITY.background,
+      ...relay, request: options.request, signal, priority: AI_MODEL_PRIORITY.background,
       requestQueue: model.requestQueue, concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
     });
     const first = await complete();

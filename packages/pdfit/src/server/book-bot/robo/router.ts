@@ -32,6 +32,8 @@ export function createRoboRouter(options: RoboServerOptions, reflection = create
 
 export function registerRobo(router: Router, options: RoboOptions) {
   const store = options.store.robo;
+  // One bounded set per workspace, shared by tabs including older readers.
+  const failed = new Set<string>();
   router.get(ROBO_MESSAGES, async (req, res, next) => {
     const book = parseBookBotBook(req.query);
     const { before } = req.query;
@@ -57,7 +59,9 @@ export function registerRobo(router: Router, options: RoboOptions) {
     let pending = running.get(key);
     if (!pending) {
       const controller = new AbortController();
-      const result = generateRoboIdea(options, book, input, controller.signal).finally(() => {
+      const result = generateRoboIdea(options, book, input, controller.signal, {
+        failed, manual: req.get('X-PDFit-Robo-Retry') === 'manual',
+      }).finally(() => {
         // A quick restore may already have started a new generation for this page.
         if (running.get(key)?.controller === controller) running.delete(key);
       });

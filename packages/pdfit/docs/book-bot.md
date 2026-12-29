@@ -10,21 +10,21 @@ Robo starts open the first time you read a book. Each time you minimize or resto
 
 The three antennae bend independently. Their tips trail the head when it turns. They move faster during speech and slow down when Robo dozes.
 
-While the robot and tab are visible, it keeps one bubble ready ahead of the reader. It asks for the next one, for the page then on screen, when that bubble appears. Turning a page cancels that request and drops the unseen bubble from the local queue. Minimizing Robo stops new requests and retries, cancels the active request and pauses the display clock. If several viewers share a request, the server cancels queued or active model work when the last viewer disconnects. Restoring Robo resumes the display clock and uses the current page for the next request. Switching tabs pauses new requests and the clock but lets an active request finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
+While the robot and tab are visible, it keeps one bubble ready ahead of the reader. It asks for the next one, for the page then on screen, when that bubble appears. Turning a page cancels that request and drops the unseen bubble from the local queue. Robo waits 750 ms after the last page change before asking again. Minimizing Robo stops new requests and retries, cancels the active request and pauses the display clock. If several viewers share a request, the server cancels queued or active model work when the last viewer disconnects. Restoring Robo resumes the display clock and uses the current page for the next request. Switching tabs pauses new requests and the clock but lets an active request finish. The configured chat server receives book excerpts, recent ideas and relevant notes. Usage depends on model speed and how long the viewer stays open.
 
-Each bubble shows the PDF page where the request began. On the same page, automatic changes wait for 60 seconds of visible time. A direct request replaces the displayed bubble when ready. The arrows revisit messages already shown. Only a successful move restarts the minute. Earlier remarks and lessons from another page remain available with the back arrow. The viewer fetches older entries in batches of 64. On failure the last bubble stays visible and the viewer retries after five minutes.
+Each bubble shows the PDF page where the request began. On the same page, automatic changes wait for 60 seconds of visible time. A direct request replaces the displayed bubble when ready. The arrows revisit messages already shown. Only a successful move restarts the minute. Earlier remarks and lessons from another page remain available with the back arrow. The viewer fetches older entries in batches of 64. On a network error the last bubble stays visible. The viewer retries once after five minutes.
 
 The [companion route](../src/server/book-bot/robo/router.ts) runs in the account workspace and shares its model queue at background priority. Its history lives in `book_robo_messages`. The [reader model](../src/front/components/book-bot/robo/model.ts) owns the display queue for the open book.
 
 ### Lessons and quizzes
 
-Choose **Study this page** or the heading on a bubble to request the key point, a concept in plain words, a comparison, a condition, a worked example, a sequence of steps or a quiz. In the reader card, choose the types to show automatically and the level and length of explanations. These settings belong to the book in this tab. You can still request a type you turned off. The level here affects explanations only.
+Robo chooses a lesson or quiz for the current page. Set the level and length of explanations in the reader card. These settings belong to the book in this tab.
 
 The [quiz plan](../src/server/book-bot/robo/quizPlan.ts) sets the depth, the way of asking, the spacing and any missed question to ask again from the reader's first answers in this book. A quiz offers three choices. Click one to see the correct answer and a brief explanation of your choice. Earlier quizzes use one shared explanation. Click **Try again** to solve it again. Choosing an answer or restarting gives you another minute.
 
 The database keeps the question, options, answer key and explanation together. The first choice of each attempt goes to the reaction log. The selection on screen stays in the open viewer. Leaving the message and coming back starts a fresh attempt. Existing messages keep their original text.
 
-A separate model request checks each quiz against the passage without seeing the answer index or draft explanation. The reviewer explains each option in the order displayed. If the reviewer rejects the options or picks a different answer, Robo can offer a lesson on an automatic turn. An explicit quiz request only returns a quiz. Robo stays quiet on contents and reference pages.
+A separate model request checks each quiz against the passage without seeing the answer index or draft explanation. The reviewer explains each option in the order displayed. If the reviewer rejects the options or picks a different answer, Robo can offer a lesson on an automatic turn. Robo stays quiet on contents and reference pages.
 
 ### Reactions and the reader card
 
@@ -40,11 +40,13 @@ The comment shows a robot icon. The bubble gets a saved mark next to its page nu
 
 ### How Robo chooses a lesson
 
-The [lesson planner](../src/server/book-bot/robo/lesson.ts) starts with the key point and a difficult concept. It then looks for comparisons, conditions, examples and sequences. Text cues affect their order. Automatic turns skip lesson types already in the recent history for this page. A quiz can come between lessons.
+The [selector](../src/server/book-bot/robo/selection.ts) considers the page, recent bubbles and quiz responses. It can suggest one alternative if the first choice fails review.
 
-The writer gets the current page and up to 14 recent lessons or dismissed messages from that page. A direct request can revisit the topic, so only dismissals carry over. It selects a numbered passage and writes separate sentences. The server takes the original text from that passage. The server checks the passage and the format. A second model request checks the facts, wording, examples and instructions. Only guide IDs that both calls confirm count toward the results on the reader card. Reviews can still miss mistakes.
+[Model requests](../src/server/book-bot/robo/prefix.ts) for one bubble share a relay session when the server returns one. The same system message, OCR passages and fixed acknowledgement precede each task. A quiz about a different passage uses that passage instead. The task and its private inputs come last. A separate reflection uses its own relay for corrections.
 
-After two unsuccessful drafts, Robo waits for a new page, a settings change or a direct request. A transport error triggers a five-minute wait. Earlier remarks remain in the history.
+The writer gets the current page and up to 14 recent lessons or dismissed messages from that page. It selects a numbered passage and writes separate sentences. The server takes the original text from that passage. The server checks the passage and the format. A second model request checks the facts, wording, examples and instructions. Only guide IDs that both calls confirm count toward the results on the reader card. Reviews can still miss mistakes.
+
+Robo tries each lesson at most twice. If no candidate passes, the viewer pauses. The server remembers up to 256 failed input hashes per account workspace until eviction or restart. Reloading an older viewer with the same page, history, model and preferences skips inference. Changing the source text, settings or feedback changes the hash. **Retry** explicitly requests another attempt. An interrupted request leaves no failure record.
 
 ## Korean token bias
 

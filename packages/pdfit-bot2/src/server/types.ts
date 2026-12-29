@@ -11,6 +11,8 @@ export type Bot2ModelToolCall = {
 export type Bot2ModelMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | null | { type: 'text'; text: string }[] | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[];
+  /** Internal offsets of the app-generated context, never sent to the model. */
+  contextRange?: [number, number];
   tool_calls?: Bot2ModelToolCall[];
   tool_call_id?: string;
 };
