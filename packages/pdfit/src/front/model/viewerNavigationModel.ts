@@ -1,4 +1,4 @@
-class ViewerNavigationModel {
+export class ViewerNavigationModel {
   private requestedPage: number | null = null;
   private version = 0;
   private readonly listeners = new Set<() => void>();
@@ -10,21 +10,10 @@ class ViewerNavigationModel {
     return () => this.listeners.delete(listener);
   };
 
-  requestPage(page: number | null | undefined) {
-    if (page == null || this.requestedPage === page) return;
+  requestPage = (page: number | null | undefined) => {
+    if (page == null) return;
     this.requestedPage = page;
     this.version += 1;
     this.listeners.forEach((listener) => listener());
-  }
-}
-
-const models = new Map<string, ViewerNavigationModel>();
-
-export function getViewerNavigationModel(key: string) {
-  let model = models.get(key);
-  if (!model) {
-    model = new ViewerNavigationModel();
-    models.set(key, model);
-  }
-  return model;
+  };
 }

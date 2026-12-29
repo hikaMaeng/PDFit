@@ -11,7 +11,7 @@ import TagChip from './TagChip.js';
 import { formatDocumentOpenedDate, getDocumentOpenedAt, subscribeDocumentOpenHistory } from '../model/documentOpenHistory.js';
 import { bookMetadataApi } from '../api/bookMetadata.js';
 import { LibraryRefreshEvent } from '../model/libraryRefresh.js';
-import { viewerStateApi } from '../api/viewerState.js';
+import { drivePosition, viewerStateApi } from '../api/viewerState.js';
 import FavoriteToggle, { FavoriteButton } from './FavoriteToggle.js';
 import { BookStickerButton } from './stickers/BookStickerButton.js';
 import BookClipButton from './clips/BookClipButton.js';
@@ -65,16 +65,25 @@ export default function PdfCoverItem(props: LibraryBookProps) {
   const book = readOnlySource?.commentBook ?? { folder: props.folder, filename: props.filename, driveFileId: props.driveFileId };
   const favorite = readOnlySource?.favorite;
 
-  // The last page is the page the viewer saved in its viewer state (the same value that reopening
-  // the book restores). It is read only once the overlay is first shown, so a grid of cards does
-  // not issue one request per card. The separate reading-progress record is never written by the
-  // viewer, so it is not used here.
+  // Query only open cards, including a pinned card when returning from the reader.
+  const showingInfo = infoPinned || infoHovered;
+  const drive = readOnlySource?.commentBook;
   useEffect(() => {
-    if (!infoRequested || pending || readOnlySource) return;
-    let cancelled = false;
-    viewerStateApi.get(props.folder, props.filename, props.driveFileId).then((state) => { if (!cancelled) setLastPage(typeof state?.page === 'number' ? state.page : null); }).catch(() => { if (!cancelled) setLastPage(null); });
-    return () => { cancelled = true; };
-  }, [infoRequested, infoRevision, openedAt, pending, props.driveFileId, props.filename, props.folder, readOnlySource]);
+    if (!infoRequested || !showingInfo || pending || (readOnlySource && !drive?.freeDrive)) return;
+    let version = 0;
+    const refresh = () => {
+      const request = ++version;
+      const result = drive?.freeDrive && drive.driveFileId
+        ? drivePosition(drive.folder, drive.driveFileId).read()
+        : viewerStateApi.get(props.folder, props.filename, props.driveFileId);
+      void result.then(state => {
+        if (request === version) setLastPage(state?.page ?? null);
+      }).catch(() => { if (request === version) setLastPage(null); });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => { version++; window.removeEventListener('focus', refresh); };
+  }, [infoRequested, infoRevision, showingInfo, drive, pending, props.driveFileId, props.filename, props.folder, readOnlySource]);
 
   useEffect(() => {
     if (!infoRequested || pending || readOnlySource) return;
@@ -87,7 +96,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
     return () => window.removeEventListener('folders-changed', refresh);
   }, [infoRequested, infoPinned, infoHovered, pending, readOnlySource]);
 
-  const lastPageLabel = lastPage !== null && (lastPage > 1 || openedAt) ? String(lastPage) : '—';
+  const lastPageLabel = lastPage !== null ? String(lastPage) : '—';
   const infoLabel = infoPinned ? t('hideCoverInfo') : t('showCoverInfo');
   const requestInfo = () => setInfoRequested(true);
   const dragPayload = { folder: props.folder, filename: props.filename, driveFileId: props.driveFileId };
@@ -135,8 +144,8 @@ export default function PdfCoverItem(props: LibraryBookProps) {
             {props.onEditMetadata ? <span><Button size="small" data-testid="pdf-cover-document-info" disabled={pending} onMouseEnter={() => { if (props.driveFileId && !pending) bookMetadataApi.prefetch(props.driveFileId); }} onFocus={() => { if (props.driveFileId && !pending) bookMetadataApi.prefetch(props.driveFileId); }} onClick={() => props.onEditMetadata?.(props.folder, props.filename)} sx={{ minWidth: 0, p: 0, fontSize: '.75rem', color: 'primary.light', textDecoration: 'underline', textUnderlineOffset: '3px' }}>{t('documentInfo')}</Button></span> : null}
             {!readOnlySource && <>
               <Typography component="time" data-testid="pdf-cover-opened-at" dateTime={openedAt ?? undefined} variant="caption" sx={OVERLAY_TEXT_SX}>{t('openedAt')}: {openedLabel}</Typography>
-              <Typography data-testid="pdf-cover-last-page" variant="caption" sx={OVERLAY_TEXT_SX}>{t('lastPage')}: {lastPageLabel}</Typography>
             </>}
+            {(!readOnlySource || drive?.freeDrive) && <Typography data-testid="pdf-cover-last-page" variant="caption" sx={OVERLAY_TEXT_SX}>{t('lastPage')}: {lastPageLabel}</Typography>}
             <Typography data-testid="pdf-cover-file-size" variant="caption" sx={OVERLAY_TEXT_SX}>{formatBytes(props.size)}</Typography>
             {!readOnlySource && hasLocalServerCover(props) && <BookstoreLinks book={book} active={infoPinned || infoHovered} />}
           </Box>
