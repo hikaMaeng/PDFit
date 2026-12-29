@@ -1,6 +1,7 @@
 import { uiText } from '../i18n/uiText.js';
 import type { Annotation, CreateAnnotationRequest, UpdateAnnotationRequest } from '../../common/protocol/annotations/index.js';
 import { pageRevisionHeaders } from './pageRevision.js';
+import { createBrowserUuid } from '../browserUuid.js';
 
 const collectionPath = (documentId: string) => `/api/annotations?documentId=${encodeURIComponent(documentId)}`;
 
@@ -11,7 +12,7 @@ export async function listAnnotations(documentId: string, signal?: AbortSignal):
 }
 
 export async function createAnnotation(annotation: Annotation, revision?: string): Promise<Annotation> {
-  const request: CreateAnnotationRequest = { ...annotation, operationId: crypto.randomUUID() };
+  const request: CreateAnnotationRequest = { ...annotation, operationId: createBrowserUuid() };
   const response = await fetch('/api/annotations', { method: 'POST', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) }, body: JSON.stringify(request) });
   if (!response.ok) throw new Error(uiText("주석을 저장하지 못했습니다."));
   return response.json() as Promise<Annotation>;
