@@ -38,6 +38,7 @@ export interface Bot2RouterOptions {
 }
 
 export type RunState = {
+  unverified?: { id: string; folder: string | null; filename: string | null; body: string; consumer?: string };
   turn: Bot2Turn;
   context: Bot2Context;
   messages: Bot2ModelMessage[];

@@ -121,6 +121,8 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
   const firstShifted = operation === 'insert-before' ? page : page + 1;
   const deleted = deleting ? page : null;
   const reset = deleting || operation === 'replace' ? page - 1 : null;
+  // Revoke remote scans in the same transaction as the page remap.
+  await client.query('DELETE FROM reader_ocr_runs WHERE folder=$1 AND filename=$2', key);
   await remapPageTranslations(client, book, reset === null ? null : page, firstShifted, shift);
   // Carry forward the outline that matched the original file.
   await client.query(`

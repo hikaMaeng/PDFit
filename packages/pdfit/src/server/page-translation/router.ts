@@ -81,7 +81,7 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
         input: current.translation?.input ?? null,
         markdown: edit.markdown,
       };
-      if (!await store.save(page, result)) throw new PdfPageEditError('missing');
+      if (!await store.save(page, result, current.translation ?? null)) return null;
       changed({ ...page, kind: 'result', revision, origin: parseTranslationOrigin(req.get(PAGE_TRANSLATION_ORIGIN_HEADER)) });
       return result;
     };

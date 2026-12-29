@@ -193,11 +193,22 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
   let stopped = false;
   function stop() {
     stopped = true;
+    clearInterval(recovery);
     for (const worker of active.values()) worker.controller.abort();
   }
   const outstanding = new Map<string, number>();
   const launching = new Set<string>();
-  const expire = () => store.expire(owner, id => active.has(id) || launching.has(id), [...active.keys(), ...launching]);
+  let recovering = false;
+  async function recover() {
+    if (stopped || recovering) return;
+    recovering = true;
+    try { await store.expire(owner); }
+    catch (error) { console.warn('[librarian] Recovery failed', error instanceof Error ? error.name : 'unknown'); }
+    finally { recovering = false; }
+  }
+  const recovery = setInterval(recover, 15_000);
+  recovery.unref();
+  void recover();
 
   function hasActiveRuns() {
     const now = Date.now();
@@ -245,6 +256,19 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
     const id = state.turn.id;
     const worker: Worker = { controller };
     active.set(id, worker);
+    // Keep the lease alive even when the model has not sent its first token.
+    const lease = run.lease!;
+    let renewing = false;
+    const heartbeat = setInterval(async () => {
+      if (renewing || signal.aborted) return;
+      renewing = true;
+      try {
+        if (!await store.renewProcessing(id, lease)) controller.abort();
+      } catch (error) {
+        console.warn('[librarian] Lease renewal failed', id, error instanceof Error ? error.name : 'unknown');
+      } finally { renewing = false; }
+    }, 20_000);
+    heartbeat.unref();
     outstanding.delete(id);
     function activity(phase: NonNullable<RunState['turn']['activity']>['phase'], label?: string) {
       worker.activity = state.turn.activity = { phase, startedAt: Date.now(), ...(label && { label }) };
@@ -405,6 +429,7 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
       if (!current) throw error;
       return responseStep(current);
     } finally {
+      clearInterval(heartbeat);
       if (active.get(id) === worker) active.delete(id);
     }
   }
@@ -414,13 +439,11 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
   }
 
   router.get('/sessions', route(async (_req, res) => {
-    await expire();
     const running = await store.running();
     res.json({ sessions: await store.list(), ...(running && { running }) });
   }));
   router.get('/sessions/:id', route(async (req, res) => {
     if (!isLibrarianId(req.params.id)) { res.sendStatus(400); return; }
-    await expire();
     const session = await store.session(req.params.id);
     if (!session) { res.sendStatus(404); return; }
     res.json({ session });
@@ -428,7 +451,6 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
   router.post('/turns', route(async (req, res) => {
     const input = parseLibrarianStart(req.body);
     if (!input) { res.sendStatus(400); return; }
-    await expire();
     const existing = await store.run(input.turnId);
     if (existing) {
       if (existing.state.context.tabId !== input.context.tabId || existing.state.turn.question !== displayQuestion(input.question) || (input.sessionId && existing.sessionId !== input.sessionId)) throw new LibrarianConflict('Turn ID conflict.');
@@ -455,7 +477,6 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
     if (!isLibrarianId(req.params.id) || !isLibrarianId(tabId) || consumerId !== undefined && !isLibrarianId(consumerId)) { res.sendStatus(400); return; }
     const context = req.body?.context === undefined ? undefined : parseLibrarianContext(req.body.context);
     if (req.body?.context !== undefined && (!context || context.tabId !== tabId)) { res.sendStatus(400); return; }
-    await expire();
     const existing = await store.view(req.params.id);
     if (!existing) throw new LibrarianConflict('Turn not found.', 404);
     const ownsTab = existing.state.context.tabId === tabId;
@@ -485,7 +506,6 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
     const input = parseLibrarianReceiptRequest(req.body);
     const consumerId = req.body?.consumerId;
     if (!isLibrarianId(req.params.id) || !input || consumerId !== undefined && !isLibrarianId(consumerId)) { res.sendStatus(400); return; }
-    await expire();
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     launching.add(req.params.id);
     try {

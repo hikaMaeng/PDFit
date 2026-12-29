@@ -73,7 +73,7 @@ export function createPageTranslationService(store: PageTranslationStore, ocr: O
         if (before === fingerprint(result)) return true;
         if (before !== snapshot.previous || (snapshot.ocrRevision !== undefined &&
           (await cached(page))?.revision !== snapshot.ocrRevision)) return false;
-        return store.save(page, result);
+        return store.save(page, result, current.translation ?? null, snapshot.ocrRevision);
       };
       return ocr.withPageEdit ? ocr.withPageEdit(save) : save();
     },

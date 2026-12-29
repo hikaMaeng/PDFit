@@ -33,20 +33,28 @@ export function createRegistrationScanStore(db: Pool): RegistrationScanStore {
     async next() {
       const { rows: [row] } = await db.query(`
         SELECT id, folder, filename, size, modified_at, next_page
-        FROM book_registration_scans ORDER BY id LIMIT 1
+        FROM book_registration_scans WHERE retry_after IS NULL OR retry_after <= clock_timestamp() ORDER BY id LIMIT 1
       `);
       return row && {
         id: row.id, folder: row.folder, filename: row.filename, nextPage: row.next_page,
         stamp: thumbnailSourceStamp(Date.parse(row.modified_at), Number(row.size)),
       };
     },
-    async claim({ id, folder, filename }, page) {
-      // Advance before OCR, including for pages that will fail or have no text.
+    async claim({ id, folder, filename }, page, token) {
+      // Advance once the page attempt settles, including unreadable pages.
       const result = await db.query(`
-        UPDATE book_registration_scans SET next_page = next_page + 1
-        WHERE id = $1 AND folder = $2 AND filename = $3 AND next_page = $4
-      `, [id, folder, filename, page]);
+        UPDATE book_registration_scans SET next_page=next_page+1, last_failure=NULL, retry_after=NULL
+        WHERE id=$1 AND folder=$2 AND filename=$3 AND next_page=$4
+          AND ($5::uuid IS NULL OR EXISTS (
+            SELECT 1 FROM reader_ocr_runs WHERE folder=$2 AND filename=$3 AND token=$5
+              AND NOT cancel_requested AND expires_at>clock_timestamp() FOR SHARE
+          ))
+      `, [id, folder, filename, page, token ?? null]);
       return result.rowCount === 1;
+    },
+    async defer({ id, folder, filename }, reason) {
+      await db.query(`UPDATE book_registration_scans SET retry_after=clock_timestamp()+interval '1 minute', last_failure=$4
+        WHERE id=$1 AND folder=$2 AND filename=$3`, [id, folder, filename, reason]);
     },
     async finish({ id, folder, filename }) {
       await db.query('DELETE FROM book_registration_scans WHERE id = $1 AND folder = $2 AND filename = $3',

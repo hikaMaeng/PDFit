@@ -255,11 +255,22 @@ export function createBot2Router(options: Bot2RouterOptions) {
   let stopped = false;
   function stop() {
     stopped = true;
+    clearInterval(recovery);
     for (const worker of active.values()) worker.controller.abort();
   }
   const outstanding = new Map<string, number>();
   const launching = new Set<string>();
-  const expire = () => store.expire(owner, id => active.has(id) || launching.has(id), [...active.keys(), ...launching]);
+  let recovering = false;
+  async function recover() {
+    if (stopped || recovering) return;
+    recovering = true;
+    try { await store.expire(owner); }
+    catch (error) { console.warn('[bot2] Recovery failed', error instanceof Error ? error.name : 'unknown'); }
+    finally { recovering = false; }
+  }
+  const recovery = setInterval(recover, 15_000);
+  recovery.unref();
+  void recover();
 
   function hasActiveRuns() {
     const now = Date.now();
@@ -511,7 +522,6 @@ export function createBot2Router(options: Bot2RouterOptions) {
   }
 
   router.get('/sessions', route(async (req, res) => {
-    await expire();
     const { folder, filename, driveFileId } = req.query;
     const book = typeof folder === 'string' && typeof filename === 'string' && filename
       ? { folder, filename, ...(typeof driveFileId === 'string' && { driveFileId }) } : undefined;
@@ -519,7 +529,6 @@ export function createBot2Router(options: Bot2RouterOptions) {
   }));
   router.get('/sessions/:id', route(async (req, res) => {
     if (!isBot2Id(req.params.id)) { res.sendStatus(400); return; }
-    await expire();
     const session = await store.session(req.params.id);
     if (!session) { res.sendStatus(404); return; }
     res.json({ session });
@@ -527,7 +536,6 @@ export function createBot2Router(options: Bot2RouterOptions) {
   router.post('/turns', route(async (req, res) => {
     const input = parseBot2Start(req.body);
     if (!input) { res.sendStatus(400); return; }
-    await expire();
     const existing = await store.run(input.turnId);
     if (existing) {
       if (!sameTab(existing.state.context, input.context) || existing.state.turn.question !== displayQuestion(input.question) || (input.sessionId && existing.sessionId !== input.sessionId)) throw new Bot2Conflict('Turn ID conflict.');
@@ -550,7 +558,6 @@ export function createBot2Router(options: Bot2RouterOptions) {
     if (!isBot2Id(req.params.id) || !isBot2Id(tabId) || consumerId !== undefined && !isBot2Id(consumerId)) { res.sendStatus(400); return; }
     const context = req.body?.context === undefined ? undefined : parseBot2Context(req.body.context);
     if (req.body?.context !== undefined && (!context || context.tabId !== tabId)) { res.sendStatus(400); return; }
-    await expire();
     const existing = await store.view(req.params.id);
     if (!existing) throw new Bot2Conflict('Turn not found.', 404);
     const ownsTab = existing.state.context.tabId === tabId;
@@ -582,7 +589,6 @@ export function createBot2Router(options: Bot2RouterOptions) {
     const input = parseBot2ReceiptRequest(req.body);
     const consumerId = req.body?.consumerId;
     if (!isBot2Id(req.params.id) || !input || consumerId !== undefined && !isBot2Id(consumerId)) { res.sendStatus(400); return; }
-    await expire();
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     launching.add(req.params.id);
     try {

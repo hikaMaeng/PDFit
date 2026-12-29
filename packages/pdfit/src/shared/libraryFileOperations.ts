@@ -19,6 +19,7 @@ export type LibraryFileOperationResult =
   | { status: 'source-changed'; size: number; modifiedAt: string };
 
 export interface LibraryFileOperationStore {
+  claim?(id: string): Promise<(() => Promise<void>) | null>;
   list(): Promise<LibraryFileOperation[]>;
   findForRead?(ref: LibraryFileRef): Promise<LibraryFileOperation | undefined>;
   findDestination(ref: LibraryFileRef): Promise<LibraryFileOperation | undefined>;

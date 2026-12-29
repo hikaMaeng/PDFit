@@ -13,15 +13,45 @@ export class Bot2Conflict extends Error {
   constructor(message: string, readonly status = 409) { super(message); }
 }
 
-function interruption(row: Row, owner?: string): Bot2Interruption {
+function interruption(row: Row): Bot2Interruption {
   const { pending, modelRounds, turn } = row.state;
   if (row.phase === 'waiting') return { reason: pending?.delivered === false ? 'browser_unclaimed'
     : pending?.started === false ? 'browser_unstarted' : 'browser_result' };
-  return { reason: owner && row.state.owner === owner ? 'worker_lost' : 'worker_expired',
+  return { reason: 'worker_expired',
     ...(modelRounds > (turn.rounds?.length ?? 0) && { round: modelRounds }) };
 }
 
+// A browser write and its receipt are separate commits. Remember only the
+// evidence needed to check the write, never a command that could be reissued.
+function rememberWrite(state: RunState) {
+  const pending = state.pending;
+  if (!pending?.delivered || pending.started === false || pending.command.action !== 'comments.create') return;
+  const { command } = pending;
+  const book = state.context.book;
+  if (!book) return;
+  const folder = String(command.args.folder ?? book.folder);
+  const filename = String(command.args.filename ?? book.filename);
+  state.unverified = { id: command.id, folder, filename, body: String(command.args.body ?? '').trim(), consumer: pending.consumerId };
+}
+
+async function reconcileComment(client: Pick<PoolClient, 'query'>, state: Pick<RunState, 'turn' | 'unverified'>) {
+  const proof = state.unverified;
+  const step = proof && state.turn.steps.find(s => s.id === proof.id && s.status === 'unknown');
+  if (!proof || !step) return false;
+  const found = await client.query(`SELECT 1 FROM book_comments WHERE id=$1
+    AND folder IS NOT DISTINCT FROM $2 AND filename IS NOT DISTINCT FROM $3 AND body=$4`,
+    [proof.id, proof.folder, proof.filename, proof.body]);
+  if (!found.rowCount) return false;
+  step.status = 'done';
+  step.message = '명령 ID와 저장된 코멘트를 대조해 반영을 확인했습니다.';
+  state.turn.answer = (state.turn.status === 'cancelled' ? '요청을 취소했습니다. ' : '후속 처리가 중단됐습니다. ') +
+    '코멘트는 이미 저장됐습니다. 다시 작성할 필요가 없습니다.';
+  delete state.unverified;
+  return true;
+}
+
 function markInterrupted(state: RunState, status: 'incomplete' | 'cancelled') {
+  rememberWrite(state);
   state.turn.status = status;
   delete state.turn.activity;
   if (!state.turn.answer && status === 'cancelled') state.turn.answer = '작업을 취소했습니다. 저장된 작업 결과를 확인해 주세요.';
@@ -84,22 +114,25 @@ export class Bot2Store {
     } finally { client.release(); }
   }
 
-  async expire(owner?: string, isLive?: (id: string) => boolean, knownLive: string[] = []): Promise<void> {
+  private async closeExpired(client: PoolClient, row: Row, actor?: string) {
+    const turn = row.state.turn;
+    turn.interruption = interruption(row);
+    markInterrupted(row.state, 'incomplete');
+    await reconcileComment(client, row.state);
+    console.warn('[bot2] Lease expired', turn.id, row.phase, row.state.owner, actor, row.expires_at, row.state.pending?.command.id);
+    delete row.state.pending;
+    removeImageInputs(row.state);
+    await client.query(`UPDATE pdfit_bot2_turns SET phase='finished',lease=NULL,state=$2 WHERE id=$1`, [turn.id, JSON.stringify(row.state)]);
+    await client.query(`UPDATE pdfit_bot2_sessions SET updated_at=now() WHERE id=$1`, [row.session_id]);
+  }
+
+  // Only the database clock can revoke a lease. A GET never runs recovery.
+  async expire(actor?: string): Promise<void> {
     await this.transaction(async client => {
       const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns
-        WHERE phase <> 'finished' AND (expires_at <= now() OR
-          (phase='processing' AND state->>'owner'=$1 AND $2 AND NOT(id=ANY($3::uuid[]))))
-        FOR UPDATE SKIP LOCKED`, [owner ?? null, !!isLive, knownLive]);
+        WHERE phase <> 'finished' AND expires_at <= clock_timestamp() FOR UPDATE SKIP LOCKED`);
       for (const row of rows) {
-        if (owner && row.state.owner === owner && row.phase === 'processing' && isLive?.(row.state.turn.id)) continue;
-        const turn = row.state.turn;
-        turn.interruption = interruption(row, owner);
-        console.warn('[bot2] Interrupted', turn.id, turn.interruption.reason, row.phase, turn.interruption.round ?? '-', turn.steps.at(-1)?.action ?? '-');
-        markInterrupted(row.state, 'incomplete');
-        row.state.pending = undefined;
-        removeImageInputs(row.state);
-        await client.query(`UPDATE pdfit_bot2_turns SET phase='finished',lease=NULL,state=$2 WHERE id=$1`, [row.state.turn.id, JSON.stringify(row.state)]);
-        await client.query(`UPDATE pdfit_bot2_sessions SET updated_at=now() WHERE id=$1`, [row.session_id]);
+        await this.closeExpired(client, row, actor);
       }
     });
   }
@@ -148,13 +181,15 @@ export class Bot2Store {
     const { rows: sessions } = await this.pool.query<{ id: string; title: string; updated_at: Date }>(
       `SELECT id,title,updated_at FROM pdfit_bot2_sessions WHERE id=$1`, [id]);
     if (!sessions[0]) return null;
-    const { rows } = await this.pool.query<{ turn: RunState['turn']; attempts: number }>(
-      `SELECT state->'turn' AS turn, state->'modelRounds' AS attempts FROM pdfit_bot2_turns WHERE session_id=$1 ORDER BY created_at,id`, [id]);
+    const { rows } = await this.pool.query<{ unverified?: RunState['unverified']; turn: RunState['turn']; attempts: number }>(
+      `SELECT state->'unverified' AS unverified, state->'turn' AS turn, state->'modelRounds' AS attempts FROM pdfit_bot2_turns WHERE session_id=$1 ORDER BY created_at,id`, [id]);
     // Enrich old interruptions on read without rewriting history or guessing the cause.
     for (const { turn, attempts } of rows) if (turn.status === 'incomplete' && turn.answer === legacyAnswer) {
       turn.answer = '';
       turn.interruption = { reason: 'legacy', ...(attempts > (turn.rounds?.length ?? 0) && { round: attempts }) };
     }
+    // A commit may have reached PostgreSQL after expiry without any receipt.
+    for (const row of rows) if (row.unverified) await reconcileComment(this.pool, row);
     return { id, title: sessions[0].title, updatedAt: sessions[0].updated_at.toISOString(), turns: rows.map(row => row.turn) };
   }
 
@@ -209,6 +244,14 @@ export class Bot2Store {
       const run = runFrom(rows[0]);
       if (evidence) {
         if (run.state.context.tabId !== evidence.tabId) throw new Bot2Conflict('This command belongs to another tab.');
+        // A late acknowledgement may establish a fact but cannot restart a terminal run.
+        const proof = run.state.unverified;
+        if (run.phase === 'finished' && proof?.id === evidence.commandId && proof.consumer === evidence.consumerId &&
+            await reconcileComment(client, run.state)) {
+          (run.state.receiptDigests ??= {})[evidence.commandId] = evidence.digest;
+          await client.query('UPDATE pdfit_bot2_turns SET state=$2 WHERE id=$1', [id, JSON.stringify(run.state)]);
+          return { ...run, replayed: true };
+        }
         const previous = run.state.receiptDigests?.[evidence.commandId];
         if (previous) {
           if (previous !== evidence.digest) throw new Bot2Conflict('This command already has a different receipt.');
@@ -217,7 +260,12 @@ export class Bot2Store {
       }
       if (run.phase !== 'waiting' || !run.state.pending || run.state.pending.delivered === false || run.state.pending.started === false ||
           run.state.pending.consumerId && run.state.pending.consumerId !== evidence?.consumerId) throw new Bot2Conflict('The command is no longer waiting for this receipt.');
-      if (rows[0].expired) throw new Bot2Conflict('The command expired.');
+      if (rows[0].expired) {
+        // The same transition applies whether the timer or receipt gets the row first.
+        if (!evidence || evidence.commandId !== run.state.pending.command.id) throw new Bot2Conflict('The command expired.');
+        await this.closeExpired(client, rows[0], evidence.owner);
+        return { ...run, phase: 'finished', lease: null, replayed: true };
+      }
       update(run);
       if (evidence) {
         (run.state.receiptDigests ??= {})[evidence.commandId] = evidence.digest;
@@ -272,14 +320,14 @@ export class Bot2Store {
   // A previous worker must never renew the next round or a browser command.
   async renewProcessing(id: string, lease: string) {
     const result = await this.pool.query(`UPDATE pdfit_bot2_turns SET expires_at=${deadline}
-      WHERE id=$1 AND phase='processing' AND lease=$2`, [id, lease]);
+      WHERE id=$1 AND phase='processing' AND lease=$2 AND expires_at>clock_timestamp()`, [id, lease]);
     return result.rowCount === 1;
   }
 
   async heartbeat(id: string, tabId: string, commandId: string) {
     await this.ready;
     const result = await this.pool.query(`UPDATE pdfit_bot2_turns SET expires_at=${deadline}
-      WHERE id=$1 AND phase='waiting' AND expires_at>now() AND state->'context'->>'tabId'=$2
+      WHERE id=$1 AND phase='waiting' AND expires_at>clock_timestamp() AND state->'context'->>'tabId'=$2
       AND state->'pending'->'command'->>'id'=$3 AND state->'pending'->>'delivered'='true'`, [id, tabId, commandId]);
     return result.rowCount === 1;
   }
@@ -288,7 +336,7 @@ export class Bot2Store {
     return this.transaction(async client => {
       if (phase === 'finished') removeImageInputs(run.state);
       const result = await client.query<{ expires_at: Date }>(`UPDATE pdfit_bot2_turns SET phase=$3,lease=$4,state=$5,expires_at=${deadline}
-        WHERE id=$1 AND phase='processing' AND lease=$2 RETURNING expires_at`,
+        WHERE id=$1 AND phase='processing' AND lease=$2 AND expires_at>clock_timestamp() RETURNING expires_at`,
         [run.state.turn.id, run.lease, phase, phase === 'processing' ? run.lease : null, JSON.stringify(run.state)]);
       if (!result.rowCount) return false;
       for (const asset of assets) {
@@ -312,6 +360,7 @@ export class Bot2Store {
       if (sessionId ? run.sessionId !== sessionId : run.state.context.tabId !== tabId) throw new Bot2Conflict('The session or tab does not match this turn.');
       if (run.phase === 'finished') return run;
       markInterrupted(run.state, 'cancelled');
+      await reconcileComment(client, run.state);
       run.state.pending = undefined;
       removeImageInputs(run.state);
       await client.query(`UPDATE pdfit_bot2_turns SET phase='finished',lease=NULL,state=$2 WHERE id=$1`, [id, JSON.stringify(run.state)]);

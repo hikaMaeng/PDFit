@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -20,6 +21,9 @@ export function speechAudioProfile({ baseUrl, model, voice, headers, cacheKey }:
 }
 
 export function createPageSpeechAudioCache(root: string, catalog?: import('../postgres/readerCatalog.js').ReaderCatalog) {
+  // A model profile identifies the bytes. Presence also depends on the storage location.
+  const location = createHash('sha256').update(JSON.stringify([hostname(), path.resolve(root)])).digest('hex');
+  const storageProfile = (profile: string) => location + ':' + profile;
   function file(id: string, profile: string) {
     return path.join(root, id, `${profile}.mp3`);
   }
@@ -28,8 +32,9 @@ export function createPageSpeechAudioCache(root: string, catalog?: import('../po
     return null;
   }
   return {
+    storageProfile,
     async ready(ids: string[], profile: string) {
-      if (catalog) return catalog.ready(ids, profile);
+      if (catalog) return catalog.ready(ids, storageProfile(profile));
       const cached = await Promise.all(ids.map(async (id) => {
         const stat = await fs.stat(file(id, profile)).catch(missing);
         return stat?.isFile() && stat.size > 0 && stat.size <= PAGE_SPEECH_MAX_AUDIO_BYTES;
@@ -39,7 +44,7 @@ export function createPageSpeechAudioCache(root: string, catalog?: import('../po
     async read(id: string, profile: string) {
       const data = await fs.readFile(file(id, profile)).catch(missing);
       const valid = !!data?.length && data.length <= PAGE_SPEECH_MAX_AUDIO_BYTES;
-      if (catalog) await catalog.audio(id, profile, valid);
+      if (catalog) await catalog.audio(id, storageProfile(profile), valid);
       return valid ? data : null;
     },
     async write(id: string, profile: string, data: Buffer) {
@@ -49,7 +54,7 @@ export function createPageSpeechAudioCache(root: string, catalog?: import('../po
       try {
         await fs.writeFile(temp, data);
         await fs.rename(temp, target);
-        await catalog?.audio(id, profile, true);
+        await catalog?.audio(id, storageProfile(profile), true);
       } finally {
         await fs.rm(temp, { force: true });
       }

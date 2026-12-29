@@ -39,6 +39,7 @@ export interface LibrarianRouterOptions {
 }
 
 export type RunState = {
+  unverified?: { id: string; folder: string | null; filename: string | null; body: string; consumer?: string };
   turn: LibrarianTurn;
   context: LibrarianContext;
   messages: LibrarianModelMessage[];

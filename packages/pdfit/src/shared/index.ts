@@ -47,7 +47,8 @@ export interface RegistrationScan {
 
 export interface RegistrationScanStore {
   next(): Promise<RegistrationScan | undefined>;
-  claim(scan: RegistrationScan, page: number): Promise<boolean>;
+  claim(scan: RegistrationScan, page: number, token?: string): Promise<boolean>;
+  defer?(scan: RegistrationScan, reason: string): Promise<void>;
   finish(scan: RegistrationScan): Promise<void>;
 }
 
@@ -93,7 +94,7 @@ export interface PageTranslationStore {
   get(page: TranslationPage): Promise<TranslationPageResponse | null>;
   setLanguage(book: TranslationBook, change: TranslationLanguageChange): Promise<TranslationLanguages | null>;
   setLanguages?(book: TranslationBook, languages: TranslationLanguages, previous?: TranslationLanguages): Promise<TranslationLanguages | null>;
-  save(page: TranslationPage, translation: SavedTranslation): Promise<boolean>;
+  save(page: TranslationPage, translation: SavedTranslation, expected: SavedTranslation | null, ocrRevision?: string): Promise<boolean>;
 }
 
 export interface BookTagChange {
@@ -203,7 +204,7 @@ export interface MetadataStore {
   /** Clip OCR (local runtime). Optional: a store without them keeps clips without text. */
   getBookmark?(id: string): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord | null>;
   listBookmarksWithOcrStatus?(status: import('../common/protocol/bookmarks/index.js').BookmarkOcr['status'], limit: number): Promise<import('../common/protocol/bookmarks/index.js').BookmarkRecord[]>;
-  setBookmarkOcr?(id: string, ocr: Omit<import('../common/protocol/bookmarks/index.js').BookmarkOcr, 'updatedAt'>, imageUrl?: string): Promise<boolean>;
+  setBookmarkOcr?(id: string, ocr: Omit<import('../common/protocol/bookmarks/index.js').BookmarkOcr, 'updatedAt'>, imageUrl?: string, attempt?: string | null): Promise<boolean>;
   stickers: {
     list(defaults: Sticker[]): Promise<Sticker[]>;
     register(sticker: Sticker): Promise<void>;

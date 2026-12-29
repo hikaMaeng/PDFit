@@ -61,7 +61,6 @@ test('Bot2 persists one run per conversation, records a receipt once, and isolat
     await peer.expire('new-router', () => false);
     assert.equal((await a.run(orphanId)).phase, 'processing', 'a different server cannot decide that the owner died');
     const age = async id => pools[0].query("UPDATE pdfit_bot2_turns SET expires_at=now()-interval '1 second' WHERE id=$1", [id]);
-    await age(orphanId);
     assert.equal(await a.renewProcessing(orphanId, randomUUID()), false);
     assert.equal(await a.renewProcessing(orphanId, orphan.lease), true);
     await peer.expire('new-router', () => false);
@@ -71,6 +70,8 @@ test('Bot2 persists one run per conversation, records a receipt once, and isolat
     orphan.state.turn.steps.push({ id: randomUUID(), action: 'ocr.read_pages', label: '여러 쪽 OCR 조회', status: 'done' });
     await a.save(orphan, 'processing');
     await age(orphanId);
+    assert.equal(await a.renewProcessing(orphanId, orphan.lease), false);
+    assert.equal(await a.save(orphan, 'finished'), false);
     await peer.expire('new-router', () => false);
     const stopped = (await a.session(orphan.sessionId)).turns[0];
     assert.equal(stopped.status, 'incomplete');
@@ -327,3 +328,63 @@ test('a pending model round releases the HTTP response and a later poll claims e
     await admin.end();
   }
 });
+
+test('bot2 leases expire by DB time and late comment evidence never restarts a run',
+  { skip: !process.env.PDFIT_TEST_DATABASE_URL }, async t => {
+    const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
+    const schema = 'lease_' + randomUUID().replaceAll('-', '');
+    const admin = new pg.Pool({ connectionString });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const pool = new pg.Pool({ connectionString, options: '-c search_path=' + schema });
+    t.after(async () => {
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    });
+    await pool.query('CREATE TABLE book_comments(id uuid PRIMARY KEY,folder text,filename text,body text)');
+    const a = new Bot2Store(pool);
+    await a.list();
+    const b = new Bot2Store(pool);
+    const book = { folder: 'Books', filename: 'example.pdf' };
+    const tabId = randomUUID(), consumerId = randomUUID();
+    async function start() {
+      const id = randomUUID();
+      return a.start({ turnId: id }, {
+        context: { tabId, book }, owner: 'A', messages: [], modelRounds: 1, pendingImages: [],
+        turn: { id, question: 'comment', answer: '', status: 'running', steps: [] },
+      });
+    }
+    const age = id => pool.query("UPDATE pdfit_bot2_turns SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [id]);
+    const first = await start(), id = first.state.turn.id;
+    await b.expire('B');
+    assert.equal((await b.run(id)).phase, 'processing');
+    assert.equal(await a.renewProcessing(id, first.lease), true);
+    await age(id);
+    assert.equal(await a.renewProcessing(id, first.lease), false);
+    assert.equal(await a.save(first, 'finished'), false);
+    assert.equal((await b.session(first.sessionId)).turns[0].status, 'running');
+    await a.expire('A');
+    assert.equal((await b.run(id)).state.turn.status, 'incomplete');
+
+    for (const order of ['receipt-first', 'timer-first', 'cancel-first']) {
+      const run = await start(), turnId = run.state.turn.id, commandId = randomUUID();
+      const command = { id: commandId, action: 'comments.create', kind: 'change', args: { body: 'test', referenceBook: book } };
+      run.state.turn.steps.push({ id: commandId, action: command.action, status: 'running' });
+      run.state.pending = { command, delivered: false };
+      assert.equal(await a.save(run, 'waiting'), true);
+      await b.claimCommand(turnId, tabId, undefined, consumerId);
+      await b.beginCommand(turnId, tabId, commandId, consumerId);
+      if (order === 'cancel-first') await b.cancel(turnId, tabId);
+      else await age(turnId);
+      if (order === 'timer-first') await b.expire('B');
+      await pool.query('INSERT INTO book_comments VALUES($1,$2,$3,$4)', [commandId, book.folder, book.filename, 'test']);
+      const result = await a.acceptReceipt(turnId, () => assert.fail('late action replayed'),
+        { consumerId, tabId, commandId, digest: 'test', owner: 'A' });
+      assert.equal(result.replayed, true);
+      assert.equal(result.phase, 'finished');
+      const { turn } = (await b.run(turnId)).state;
+      assert.equal(turn.status, order === 'cancel-first' ? 'cancelled' : 'incomplete');
+      assert.equal(turn.steps[0].status, 'done');
+      assert.match(turn.answer, /이미 저장/);
+    }
+  });

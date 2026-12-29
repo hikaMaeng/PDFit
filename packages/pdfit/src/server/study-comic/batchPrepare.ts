@@ -133,11 +133,10 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
       confirmedDone: covered.size, earlierSavedInRange, covered, sortedCovered };
   }
 
-  function precheckTextLayer({ folder, filename }: Book, key: string, scanId: string, total: number, covered: Set<number>) {
+  function precheckTextLayer({ folder, filename }: Book, key: string, job: OcrScanJob, total: number, covered: Set<number>) {
     if (lookaheadRunning || !ocr.loadPageTextLayer) return;
-    const job = ocr.scan?.get(folder, filename);
     const queue = job?.scanQueue;
-    if (job?.id !== scanId || job.status !== 'running' || queue?.nextPage == null ||
+    if (job.status !== 'running' || queue?.nextPage == null ||
         !Number.isSafeInteger(queue.nextPage) || !Array.isArray(job.activePages) || !Array.isArray(queue.retryPages)) return;
     const vision = job.activePages.filter(page => job.modelPages?.[page] === 'running').length;
     if (vision < 2 || vision * 2 < job.activePages.length) return;
@@ -169,7 +168,7 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
           // The normal scanner owns retries and the final coverage check.
         } finally {
           lookaheadRunning = false;
-          console.log('[study-batch] text-layer precheck', JSON.stringify({ jobId: scanId, page, outcome, elapsedMs: Math.round(performance.now() - started) }));
+          console.log('[study-batch] text-layer precheck', JSON.stringify({ jobId: job.id, page, outcome, elapsedMs: Math.round(performance.now() - started) }));
         }
       })();
       break;
@@ -178,12 +177,12 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
 
   async function prepareOcr({ folder, filename }: Book): Promise<Preparation> {
     const scan = ocr.scan;
-    const job = scan?.get(folder, filename) ?? null;
+    const job = await scan?.get(folder, filename) ?? null;
     const key = JSON.stringify([folder, filename]);
     const active = job && isOcrScanActive(job);
     if (active && activeProgress?.key === key && activeProgress.id === job.id &&
         (job.pageCount === null || activeProgress.total === job.pageCount)) {
-      precheckTextLayer({ folder, filename }, key, job.id, activeProgress.total, activeProgress.covered);
+      precheckTextLayer({ folder, filename }, key, job, activeProgress.total, activeProgress.covered);
       return { state: 'waiting', done: scanDone(job, activeProgress), total: activeProgress.total };
     }
     if (active && job.pageCount === null) return { state: 'waiting' };
@@ -195,7 +194,7 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
     const progress = { done: covered.size, total };
     if (active) {
       const scanProgress = trackScan(key, job, total, covered);
-      precheckTextLayer({ folder, filename }, key, job.id, total, covered);
+      precheckTextLayer({ folder, filename }, key, job, total, covered);
       return { state: 'waiting', done: scanDone(job, scanProgress), total };
     }
     if (activeProgress?.key === key) activeProgress = null;
@@ -218,7 +217,7 @@ export function createBatchPrepare(ocr: OcrService, metadata: MetadataStore) {
         return { state: 'failed', ...progress, detail: `ocr-${reason}:page=${job.failedPage ?? (failedPage <= last ? failedPage : firstMissing)}` };
       }
     }
-    trackScan(key, scan.start(folder, filename, firstMissing), total, covered);
+    trackScan(key, await scan.start(folder, filename, firstMissing), total, covered);
     reportedOcrFailures.delete(key);
     return { state: 'waiting', ...progress };
   }

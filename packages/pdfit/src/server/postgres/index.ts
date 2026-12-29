@@ -29,6 +29,7 @@ import { bookClipCountFromRow, bookClipCountsSchema } from './bookClipCounts.js'
 import { listFavoriteBooks, listFavoriteKeys, setFavorite } from './favorites.js';
 import { bookCommentsSchema, createPostgresBookComments } from './bookComments.js';
 import { bookstoreLinksSchema, createPostgresBookstoreLinks } from './bookstoreLinks.js';
+import { ocrRunSchema } from './ocrRuns.js';
 import { createRegistrationScanStore, registrationScanSchema } from './registrationScans.js';
 import { createPostgresPageTranslation, pageTranslationSchema } from './pageTranslation.js';
 import { bookIndexSchema, createPostgresBookIndex } from './bookIndex.js';
@@ -903,9 +904,19 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   /** Writes the OCR state only; it does not touch updated_at, which tracks user edits. */
-  async setBookmarkOcr(id: string, ocr: Omit<BookmarkOcr, 'updatedAt'>, imageUrl?: string): Promise<boolean> {
+  async setBookmarkOcr(id: string, ocr: Omit<BookmarkOcr, 'updatedAt'>, imageUrl?: string, attempt?: string | null): Promise<boolean> {
     if (!UUID_PATTERN.test(id) || !BOOKMARK_OCR_STATUSES.has(ocr.status)) return false;
-    const result = await this.db.query('UPDATE bookmarks SET ocr_status = $2, ocr_text = $3, ocr_source = $4, ocr_error = $5, ocr_updated_at = NOW() WHERE id = $1 AND ($6::text IS NULL OR image_path = $6)', [id, ocr.status, ocr.text, ocr.source, ocr.error, imageUrl?.replace('/api/bookmark-assets/', '') ?? null]);
+    // The monotonic millisecond stamp is the attempt ID carried by the worker.
+    // A late failure cannot clear the last usable text or finish a newer retry.
+    const result = await this.db.query(`UPDATE bookmarks SET ocr_status=$2,
+      ocr_text=CASE WHEN $2='done' THEN $3 ELSE COALESCE(ocr_text,$3) END,
+      ocr_source=CASE WHEN $2='done' THEN $4 ELSE COALESCE(ocr_source,$4) END,
+      ocr_error=$5, ocr_updated_at=GREATEST(date_trunc('milliseconds',clock_timestamp()),
+        date_trunc('milliseconds',ocr_updated_at)+interval '1 millisecond')
+      WHERE id=$1 AND NOT page_deleted AND ($6::text IS NULL OR image_path=$6)
+        AND (NOT $7::boolean OR (ocr_status='pending' AND date_trunc('milliseconds',ocr_updated_at) IS NOT DISTINCT FROM $8::timestamptz))`,
+      [id, ocr.status, ocr.text, ocr.source, ocr.error, imageUrl?.replace('/api/bookmark-assets/', '') ?? null,
+        attempt !== undefined, attempt ?? null]);
     return (result.rowCount ?? 0) > 0;
   }
 
@@ -1116,6 +1127,7 @@ export class PostgresMetadataStore implements MetadataStore {
       ${bookCommentsSchema}
       ${bookstoreLinksSchema}
       ${registrationScanSchema}
+      ${ocrRunSchema}
       ${pageTranslationSchema}
       ${bookIndexSchema}
       ${bookBotSchema}

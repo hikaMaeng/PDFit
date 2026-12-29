@@ -18,11 +18,11 @@ export function createRegistrationScans(store: RegistrationScanStore, scan: OcrS
       const { folder, filename, nextPage, stamp } = book;
       current = { folder, filename };
       let claimFailed = false;
-      await scan.runRegistration(folder, filename, nextPage, {
+      const result = await scan.runRegistration(folder, filename, nextPage, {
         stamp,
-        async claim(page) {
+        async claim(page, token) {
           try {
-            return await store.claim(book, page);
+            return await store.claim(book, page, token);
           } catch (error) {
             claimFailed = true;
             throw error;
@@ -31,7 +31,14 @@ export function createRegistrationScans(store: RegistrationScanStore, scan: OcrS
       });
       // A DB failure leaves the unclaimed page for the next scheduler plan.
       if (claimFailed) throw new Error('Could not advance registration scan.');
-      await store.finish(book);
+      if (result?.status === 'completed' || result?.failure === 'source-changed') {
+        await store.finish(book);
+      } else {
+        const reason = result?.failure ?? result?.status ?? 'busy';
+        log(`Registration scan ${book.id} deferred at page ${result?.failedPage ?? nextPage} (${reason}).`);
+        if (!store.defer) return;
+        await store.defer(book, reason);
+      }
       current = undefined;
       requested = true;
     } while (requested && !stopped);

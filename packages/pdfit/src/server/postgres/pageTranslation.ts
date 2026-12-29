@@ -1,3 +1,5 @@
+import { pageRevision } from '../ocr/pageRevision.js';
+import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import type { Pool, PoolClient } from 'pg';
 import { DEFAULT_TRANSLATION_LANGUAGES, type SavedTranslation, type TranslationBook, type TranslationLanguages } from '../../common/protocol/page-translation/index.js';
 import type { PageTranslationStore } from '../../shared/index.js';
@@ -58,13 +60,39 @@ export function createPostgresPageTranslation(db: Pool): PageTranslationStore {
       `, [folder, filename, source, target, previous?.source ?? null, previous?.target ?? null]);
       return row ?? null;
     },
-    async save({ folder, filename, page }, translation) {
-      const result = await db.query(`
-        INSERT INTO book_page_translations (folder, filename, page, translation)
-        SELECT folder, filename, $3, $4 FROM books WHERE (folder, filename) = ($1, $2)
-        ON CONFLICT (folder, filename, page) DO UPDATE SET translation = EXCLUDED.translation
-      `, [folder, filename, page, JSON.stringify(translation)]);
-      return result.rowCount === 1;
+    async save({ folder, filename, page }, translation, expected = null, ocrRevision) {
+      const client = await db.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows: [book] } = await client.query(
+          'SELECT size,modified_at FROM books WHERE folder=$1 AND filename=$2 AND available FOR SHARE', [folder, filename]);
+        if (!book) { await client.query('ROLLBACK'); return false; }
+        if (ocrRevision !== undefined) {
+          const stamp = thumbnailSourceStamp(Date.parse(book.modified_at), Number(book.size));
+          await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(['reader-page', folder, filename, page - 1])]);
+          const { rows: [row] } = await client.query(`SELECT payload FROM reader_ocr_pages
+            WHERE folder=$1 AND filename=$2 AND page_index=$3 AND stamp=$4 FOR SHARE`, [folder, filename, page - 1, stamp]);
+          let record = row?.payload;
+          if (!record) {
+            const { rows: [indexed] } = await client.query(`SELECT COALESCE(embedding_body,body) AS text FROM book_page_ocr_search
+              WHERE folder=$1 AND filename=$2 AND page_index=$3 AND source_size=$4 AND source_modified_at=$5`,
+              [folder, filename, page - 1, book.size, book.modified_at]);
+            if (indexed) record = { text: indexed.text, source: 'ocr-search-index', pageIndex: page - 1 };
+          }
+          if (!record || pageRevision(record, stamp) !== ocrRevision) { await client.query('ROLLBACK'); return false; }
+        }
+        const args = [folder, filename, page, JSON.stringify(translation)];
+        const result = expected === null
+          ? await client.query(`INSERT INTO book_page_translations (folder,filename,page,translation)
+              VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, args)
+          : await client.query(`UPDATE book_page_translations SET translation=$4
+              WHERE folder=$1 AND filename=$2 AND page=$3 AND translation=$5::jsonb`, [...args, JSON.stringify(expected)]);
+        await client.query('COMMIT');
+        return result.rowCount === 1;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally { client.release(); }
     },
   };
 }

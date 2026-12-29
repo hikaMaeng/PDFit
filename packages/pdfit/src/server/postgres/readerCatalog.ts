@@ -1,3 +1,4 @@
+import { OcrRuns } from './ocrRuns.js';
 import { pdfSourceSchema } from './pdfSources.js';
 import { ChunkCatalog, pdfChunkSchema } from './pdfChunks.js';
 import { CalendarStore, calendarSchema } from '../calendar/store.js';
@@ -56,7 +57,8 @@ const conflict = () => Object.assign(new Error('The document changed.'), { statu
 
 export class ReaderCatalog extends ChunkCatalog {
   readonly calendar: CalendarStore;
-  constructor(pool: Pool) { super(pool); this.calendar = new CalendarStore(pool); }
+  readonly scans: OcrRuns;
+  constructor(pool: Pool) { super(pool); this.calendar = new CalendarStore(pool); this.scans = new OcrRuns(pool); }
 
   async book({ folder, filename }: PageEditBook) {
     const { rows: [row] } = await this.pool.query(`
@@ -148,7 +150,7 @@ export class ReaderCatalog extends ChunkCatalog {
     }));
   }
 
-  async write(book: PageEditBook, stamp: string, index: number, record: CachedPageOcrRecord | null, importing = false) {
+  async write(book: PageEditBook & { scanToken?: string }, stamp: string, index: number, record: CachedPageOcrRecord | null, importing = false, expected?: CachedPageOcrRecord | null) {
     const { folder, filename } = book;
     const client = await this.pool.connect();
     try {
@@ -163,6 +165,20 @@ export class ReaderCatalog extends ChunkCatalog {
         if (!importing) throw conflict();
         await client.query('ROLLBACK');
         return;
+      }
+      if (book.scanToken) {
+        const held = await client.query(`SELECT 1 FROM reader_ocr_runs WHERE folder=$1 AND filename=$2 AND token=$3
+          AND NOT cancel_requested AND expires_at>clock_timestamp() FOR SHARE`, [folder, filename, book.scanToken]);
+        if (!held.rowCount) throw conflict();
+      }
+      // The edit, its dependent speech/summary and the index commit together.
+      // Take the page lock even when the first writer has no row to lock yet.
+      if (expected !== undefined) {
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(['reader-page', folder, filename, index])]);
+        const check = await client.query(`SELECT payload IS NOT DISTINCT FROM $5::jsonb AS matches
+          FROM reader_ocr_pages WHERE folder=$1 AND filename=$2 AND page_index=$3 AND stamp=$4 FOR UPDATE`,
+          [folder, filename, index, stamp, expected]);
+        if (!(check.rows[0]?.matches ?? (expected === null))) throw conflict();
       }
       if (record?.pageCount) await this.saveCount(book, stamp, record.pageCount, client);
       if (record) record = { ...record, text: record.text.replaceAll('\u0000', '') };

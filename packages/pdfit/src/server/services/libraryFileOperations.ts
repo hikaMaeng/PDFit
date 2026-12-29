@@ -82,6 +82,8 @@ export function createLibraryFileOperations(
 
   scheduler.register<LibraryFileOperation, LibraryFileOperationResult>({
     type: LIBRARY_FILE_OPERATION_TASK,
+    exclusiveGroup: LIBRARY_FILE_OPERATION_TASK,
+    claim: store.claim && (task => store.claim!(task.payload.id)),
     script: new URL('./libraryFileOperation.worker.js', import.meta.url),
     async plan() { return (await store.list()).map(plannedTask); },
     async prepare({ payload }) {

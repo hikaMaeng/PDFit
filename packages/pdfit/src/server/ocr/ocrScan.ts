@@ -9,6 +9,7 @@ export interface OcrDocument {
   filename: string;
   sourcePath: string;
   cacheStamp: string;
+  scanToken?: string;
   stamp: string;
 }
 
@@ -40,11 +41,12 @@ interface PageRetry extends PageAttempt {
 
 interface Registration {
   stamp: string;
-  claim(page: number): Promise<boolean>;
+  claim(page: number, token?: string): Promise<boolean>;
 }
 
 interface ScanState {
   registration?: Registration;
+  token?: string;
   settled: Promise<void>;
   resolve: () => void;
   key: string;
@@ -64,7 +66,7 @@ interface ScanState {
   invalidated?: true;
 }
 
-export type OcrScanService = ReturnType<typeof createOcrScan>;
+export type OcrScanService = ReturnType<typeof createOcrScan> | ReturnType<typeof coordinateScans>;
 export type OcrScanTrace = (phase: string, details?: Record<string, unknown>) => void;
 
 const RECENT_JOB_LIMIT = 100;
@@ -215,12 +217,6 @@ export function createOcrScan(options: ScanOptions) {
       phaseStarted = now;
     };
     try {
-      if (state.registration) {
-        trace('claim-page');
-        if (!await state.registration.claim(page)) throw new OcrScanError('source-changed', 'Registration changed.');
-        if (job.status !== 'running') return;
-        trace('index-lookup');
-      }
       const indexed = await options.listIndexedPages(document, page - 1);
       if (job.status !== 'running') return;
       if (indexed.length) {
@@ -241,6 +237,13 @@ export function createOcrScan(options: ScanOptions) {
       const retryScheduled = recordFailure(state, page, phase, Math.round(performance.now() - phaseStarted), error, attempt);
       outcome = retryScheduled ? 'retry-queued' : 'failed';
     } finally {
+      // Advance the durable cursor only after this attempt settled. Individual
+      // unreadable pages are best-effort, but a cancelled or fatal attempt is not consumed.
+      if (state.registration && job.status === 'running') {
+        try {
+          if (!await state.registration.claim(page, state.token)) throw new Error('Registration no longer owns this page.');
+        } catch (error) { recordFailure(state, page, 'claim-page', 0, error); }
+      }
       delete job.modelPages[page];
       job.activePages.splice(job.activePages.indexOf(page), 1);
       if (attempt > 1) state.activeRetries -= 1;
@@ -313,7 +316,7 @@ export function createOcrScan(options: ScanOptions) {
       if (state.registration && job.startPage > job.pageCount) return;
       if (job.startPage > job.pageCount) throw new Error(`Start page is outside 1..${job.pageCount}.`);
       if (job.endPage !== undefined && (job.endPage < job.startPage || job.endPage > job.pageCount)) throw new Error('Invalid end page.');
-      state.document = document;
+      state.document = { ...document, ...(state.token && { scanToken: state.token }) };
       log('job.ready', state, { pageCount: job.pageCount });
       scheduleNext(state);
     } catch (error) {
@@ -334,7 +337,7 @@ export function createOcrScan(options: ScanOptions) {
   }
 
   let stopped = false;
-  function start(folder: string, filename: string, startPage: number, endPage?: number, id?: string, registration?: Registration): OcrScanJob {
+  function start(folder: string, filename: string, startPage: number, endPage?: number, id?: string, registration?: Registration, token?: string): OcrScanJob {
     const key = bookKey(folder, filename);
     if (stopped) throw new Error('Workspace closed');
     const existing = running.get(key);
@@ -347,7 +350,7 @@ export function createOcrScan(options: ScanOptions) {
     };
     let resolve!: () => void;
     const settled = new Promise<void>(done => { resolve = done; });
-    const state: ScanState = { registration, settled, resolve, key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [],
+    const state: ScanState = { registration, token, settled, resolve, key, folder, filename, job, document: null, preparing: true, nextPage: startPage, retries: [],
       activeRetries: 0, lastWasRetry: false, startedAt: performance.now(), pageWork: new AbortController() };
     recent.delete(key);
     running.set(key, state);
@@ -377,14 +380,20 @@ export function createOcrScan(options: ScanOptions) {
       stopDispatch(state);
       finishIfIdle(state);
     },
-    start: (folder: string, filename: string, startPage: number, endPage?: number, id?: string) =>
-      start(folder, filename, startPage, endPage, id),
+    start,
+    async waitForJob(folder: string, filename: string, id: string) {
+      const state = running.get(bookKey(folder, filename));
+      if (!state || state.job.id !== id) return get(folder, filename);
+      await state.settled;
+      return snapshot(state.job);
+    },
     async runRegistration(folder: string, filename: string, startPage: number, registration: Registration) {
       const key = bookKey(folder, filename);
       // A manual range already in flight may cover only part of the book.
       while (running.has(key)) await running.get(key)!.settled;
       start(folder, filename, startPage, undefined, undefined, registration);
       await running.get(key)?.settled;
+      return get(folder, filename);
     },
     cancel(folder: string, filename: string, id: string): OcrScanJob | null {
       const state = running.get(bookKey(folder, filename));
@@ -398,6 +407,53 @@ export function createOcrScan(options: ScanOptions) {
     },
     async listPages(folder: string, filename: string): Promise<number[]> {
       return options.listIndexedPages(await options.resolveDocument(folder, filename));
+    },
+  };
+}
+
+// All entry points (reader, registration and study batch) use the same claim.
+// Keep the synchronous dispatcher private to this process, including its timers.
+export function coordinateScans(local: ReturnType<typeof createOcrScan>, ledger: import('../postgres/ocrRuns.js').OcrRuns,
+  log: (message: string) => void) {
+  async function begin(folder: string, filename: string, startPage: number, endPage?: number, id?: string, registration?: Registration) {
+    const { job, token } = await ledger.acquire(folder, filename, startPage, endPage, id);
+    if (!token) return { job, completion: null };
+    const current = local.get(folder, filename);
+    if (current && ['running','stopping','cancelling'].includes(current.status)) local.invalidate(folder, filename);
+    const started = local.start(folder, filename, startPage, endPage, job.id, registration, token);
+    let publishing: Promise<void> | undefined;
+    const timer = setInterval(() => {
+      const progress = local.get(folder, filename);
+      if (publishing || progress?.id !== job.id) return;
+      publishing = ledger.publish(folder, filename, token, progress, false).then(confirmed => {
+        if (!confirmed || confirmed.status === 'cancelling') local.cancel(folder, filename, job.id);
+      }).catch(() => {
+        log('Could not verify scan ownership ' + job.id);
+        local.cancel(folder, filename, job.id);
+      }).finally(() => { publishing = undefined; });
+    }, 2000);
+    timer.unref();
+    const completion = local.waitForJob(folder, filename, job.id).then(async result => {
+      clearInterval(timer);
+      await publishing;
+      if (!result || result.id !== job.id) return null;
+      return ledger.publish(folder, filename, token, result, true);
+    }).catch(() => { log('Could not record scan completion ' + job.id); return null; });
+    return { job: started, completion };
+  }
+  return {
+    invalidate: local.invalidate, listPages: local.listPages, stop: local.stop,
+    get: (folder: string, filename: string) => ledger.get(folder, filename),
+    async start(folder: string, filename: string, startPage: number, endPage?: number, id?: string) {
+      return (await begin(folder, filename, startPage, endPage, id)).job;
+    },
+    async runRegistration(folder: string, filename: string, startPage: number, registration: Registration) {
+      return (await begin(folder, filename, startPage, undefined, undefined, registration)).completion;
+    },
+    async cancel(folder: string, filename: string, id: string) {
+      const job = await ledger.cancel(folder, filename, id);
+      if (job?.id === id && job.status === 'cancelling') local.cancel(folder, filename, id);
+      return job;
     },
   };
 }

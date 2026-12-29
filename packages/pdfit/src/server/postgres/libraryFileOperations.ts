@@ -65,6 +65,24 @@ export function createPostgresLibraryFileOperations(db: Pool, projection: Projec
   }
 
   return {
+    // Hold a session lock across the filesystem operation and its DB settlement.
+    // A queued copy that outlived the original must also prove the row still exists.
+    async claim(id) {
+      const client = await db.connect();
+      const key = 'library-file:' + id;
+      try {
+        const { rows: [lock] } = await client.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS held', [key]);
+        if (!lock.held) { client.release(); return null; }
+        const release = async () => {
+          try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [key]); }
+          catch { client.release(true); return; }
+          client.release();
+        };
+        if ((await client.query('SELECT 1 FROM library_file_operations WHERE id=$1', [id])).rowCount) return release;
+        await release();
+        return null;
+      } catch (error) { client.release(true); throw error; }
+    },
     list: () => list(db),
     async findDestination({ folder, filename }) {
       const { rows: [row] } = await db.query(`

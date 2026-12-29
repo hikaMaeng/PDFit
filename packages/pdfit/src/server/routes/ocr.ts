@@ -33,10 +33,11 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
   const scan = ocr.scan;
   // see packages/pdfit/docs/api.md#document-scan
   if (scan) {
-    router.get('/scan', (req, res) => {
+    router.get('/scan', async (req, res, next) => {
       const book = scanBook(req.query);
       if (!book) { res.status(400).json({ error: 'A PDF folder and filename are required.' }); return; }
-      res.set('Cache-Control', 'no-store').json({ job: scan.get(book.folder, book.filename) });
+      try { res.set('Cache-Control', 'no-store').json({ job: await scan.get(book.folder, book.filename) }); }
+      catch (error) { next(error); }
     });
     router.get('/scan/pages', async (req, res) => {
       const book = scanBook(req.query);
@@ -62,11 +63,12 @@ export function createOcrRouter(ocr: OcrService, edits?: PageEditCoordinator): R
         res.status(202).json({ job });
       } catch (error) { if (!sendPageRevisionError(res, error)) next(error); }
     });
-    router.post('/scan/cancel', (req, res) => {
+    router.post('/scan/cancel', async (req, res, next) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const book = scanBook(body);
       if (!book || typeof body.id !== 'string') { res.status(400).json({ error: 'A PDF folder, filename and scan ID are required.' }); return; }
-      res.json({ job: scan.cancel(book.folder, book.filename, body.id) });
+      try { res.json({ job: await scan.cancel(book.folder, book.filename, body.id) }); }
+      catch (error) { next(error); }
     });
   }
   // see packages/pdfit/docs/api.md#ocr-local-runtime

@@ -25,6 +25,8 @@ export interface PeriodicTaskDefinition<Payload = unknown, Result = unknown> {
   /** For task types that schedule their own bounded continuations from durable state. */
   preservePending?: boolean;
   plan(): Promise<PlannedTask<Payload>[]>;
+  /** Null means another scheduler owns this work. Release even when the account closes. */
+  claim?(task: TaskEnvelope<Payload>): Promise<(() => Promise<void>) | null>;
   /**
    * Runs on the main thread just before a task is handed to a worker and returns the
    * payload the worker receives. Use it for inputs that must be fresh at run time,
@@ -236,6 +238,7 @@ export class TaskScheduler {
         this.register<Payload, Result>({
           ...definition,
           type: prefix + definition.type,
+          claim: definition.claim ? (task) => definition.claim!(original(task)) : undefined,
           prepare: definition.prepare ? (task) => definition.prepare!(original(task)) : undefined,
           onSettled: definition.onSettled ? (task, outcome) => definition.onSettled!(original(task), outcome) : undefined,
         });
@@ -360,9 +363,22 @@ export class TaskScheduler {
       this.running.set(identity, envelope);
       const group = this.types.get(envelope.type)?.definition.exclusiveGroup;
       if (group) this.activeGroups.set(group, identity);
-      void this.dispatch(envelope).then((outcome) => this.settled(identity, envelope, outcome));
+      void this.execute(identity, envelope);
     }
     this.notifyIdle();
+  }
+
+  private async execute(identity: string, envelope: TaskEnvelope) {
+    const claim = this.types.get(envelope.type)?.definition.claim;
+    let release: (() => Promise<void>) | null = null;
+    if (claim) {
+      this.preparing++;
+      try { release = await claim(envelope); }
+      catch (error) { this.log('claim ' + envelope.type + ' failed: ' + String(error)); }
+      finally { this.preparing--; }
+      if (!release) return this.settled(identity, envelope);
+    }
+    await this.settled(identity, envelope, await this.dispatch(envelope), release);
   }
 
   private async dispatch(envelope: TaskEnvelope): Promise<TaskOutcome> {
@@ -387,9 +403,10 @@ export class TaskScheduler {
     }
   }
 
-  private async settled(identity: string, envelope: TaskEnvelope, outcome: TaskOutcome): Promise<void> {
+  private async settled(identity: string, envelope: TaskEnvelope, outcome?: TaskOutcome,
+    release?: (() => Promise<void>) | null): Promise<void> {
     const state = this.types.get(envelope.type);
-    if (state) {
+    if (state && outcome) {
       if (outcome.ok) {
         state.completedSincePlan += 1;
         state.completedTotal += 1;
@@ -404,6 +421,10 @@ export class TaskScheduler {
       } catch (error) {
         this.log(`onSettled ${envelope.type}:${envelope.key} failed: ${error instanceof Error ? error.message : String(error)}`);
       }
+    }
+    if (release) {
+      try { await release(); }
+      catch (error) { this.log('release ' + envelope.type + ' failed: ' + String(error)); }
     }
     this.running.delete(identity);
     for (const [group, owner] of this.activeGroups) if (owner === identity) this.activeGroups.delete(group);
