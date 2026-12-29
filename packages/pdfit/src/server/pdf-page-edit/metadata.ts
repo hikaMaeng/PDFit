@@ -55,6 +55,9 @@ export function pageRevisionMetadata(store: MetadataStore, edits: PageEditCoordi
       return write(bookFromDocumentId(await store.annotationDocumentId?.(id)), () => store.updateAnnotation(id, geometry));
     },
     setProgress: (folder, filename, page, id) => write({ folder, filename }, () => store.setProgress(folder, filename, page, id)),
+    getFavoritePages: (folder, filename) => read({ folder, filename }, () => store.getFavoritePages(folder, filename)),
+    setFavoritePage: (folder, filename, page, favorite) =>
+      write({ folder, filename }, () => store.setFavoritePage(folder, filename, page, favorite)),
     setViewerState: (folder, filename, state, id) => write({ folder, filename }, () => store.setViewerState(folder, filename, state, id)),
     getProgress: (folder, filename, id) => read({ folder, filename }, () => store.getProgress(folder, filename, id)),
     getViewerState: (folder, filename, id) => read({ folder, filename }, () => store.getViewerState(folder, filename, id)),

@@ -7,6 +7,7 @@ import { realCoverMessages } from './realCoverMessages.js';
 import { bookBotMessages } from './bookBotMessages.js';
 import { bookIndexMessages } from './bookIndexMessages.js';
 import { outlineMessages } from './outlineMessages.js';
+import { RSC as Favorite } from '../components/page-favorites/resource.js';
 import { pageEditMessages } from './pageEditMessages.js';
 import { pageTranslationMessages } from './pageTranslationMessages.js';
 import { aiServerMessages } from './aiServerMessages.js';
@@ -49,6 +50,11 @@ const rows = {
   ...bookIndexMessages,
   ...outlineMessages,
   ...pageEditMessages,
+  [Favorite.VIEWER_FAVORITE_ADD_BUTTON]: ['Add page {page} to favorites', '{page}페이지 즐겨찾기 추가', '收藏第 {page} 页', 'Añadir la página {page} a favoritos', 'पृष्ठ {page} को पसंदीदा में जोड़ें', 'إضافة الصفحة {page} إلى المفضلة', 'Ajouter la page {page} aux favoris', 'Adicionar a página {page} aos favoritos', 'Добавить страницу {page} в избранное', 'Tambah halaman {page} ke kegemaran', '{page} পৃষ্ঠা পছন্দে যোগ করুন', '{page}ページをお気に入りに追加'],
+  [Favorite.VIEWER_FAVORITE_REMOVE_BUTTON]: ['Remove page {page} from favorites', '{page}페이지 즐겨찾기 해제', '取消收藏第 {page} 页', 'Quitar la página {page} de favoritos', 'पृष्ठ {page} को पसंदीदा से हटाएँ', 'إزالة الصفحة {page} من المفضلة', 'Retirer la page {page} des favoris', 'Remover a página {page} dos favoritos', 'Убрать страницу {page} из избранного', 'Alih keluar halaman {page} daripada kegemaran', '{page} পৃষ্ঠা পছন্দ থেকে সরান', '{page}ページをお気に入りから削除'],
+  [Favorite.VIEWER_FAVORITE_PREVIOUS_BUTTON]: ['Previous favorite page', '이전 즐겨찾기 페이지', '上一个收藏页', 'Página favorita anterior', 'पिछला पसंदीदा पृष्ठ', 'الصفحة المفضلة السابقة', 'Page favorite précédente', 'Página favorita anterior', 'Предыдущая избранная страница', 'Halaman kegemaran sebelumnya', 'আগের পছন্দের পৃষ্ঠা', '前のお気に入りページ'],
+  [Favorite.VIEWER_FAVORITE_NEXT_BUTTON]: ['Next favorite page', '다음 즐겨찾기 페이지', '下一个收藏页', 'Página favorita siguiente', 'अगला पसंदीदा पृष्ठ', 'الصفحة المفضلة التالية', 'Page favorite suivante', 'Próxima página favorita', 'Следующая избранная страница', 'Halaman kegemaran seterusnya', 'পরের পছন্দের পৃষ্ঠা', '次のお気に入りページ'],
+  [Favorite.VIEWER_FAVORITE_FAILED_ALERT]: ['Could not sync favorite pages.', '페이지 즐겨찾기를 동기화하지 못했습니다.', '无法同步收藏页。', 'No se pudieron sincronizar las páginas favoritas.', 'पसंदीदा पृष्ठ सिंक नहीं हो सके।', 'تعذرت مزامنة الصفحات المفضلة.', 'Impossible de synchroniser les pages favorites.', 'Não foi possível sincronizar as páginas favoritas.', 'Не удалось синхронизировать избранные страницы.', 'Gagal menyegerakkan halaman kegemaran.', 'পছন্দের পৃষ্ঠাগুলি সিঙ্ক করা যায়নি।', 'お気に入りのページを同期できませんでした。'],
   ...pageTranslationMessages,
   ...pageSpeechMessages,
   ...pageSummaryMessages,

@@ -7,6 +7,7 @@ import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
 import { foldersApi } from '../api/folders';
 import { useViewerState } from '../hooks/useViewerState';
 import { RSC } from './resource.js';
+import { PageFavoritesProvider } from '../components/page-favorites/index.js';
 import PdfGpuViewer from '../components/PdfGpuViewer';
 import type { ViewerStatePayload } from '../api/viewerState';
 import { ViewerSessionModel } from '../viewer/sessionModel';
@@ -686,6 +687,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
           {t('retry')}
         </Button>}>{t(RSC.VIEWER_PDF_OPEN_UNAVAILABLE_ALERT)}</Alert>
       ) : stateLoaded && (!pageEditor || revision !== undefined) ? (
+        <PageFavoritesProvider folder={folderName} filename={fileName} revision={revision}>
         <ViewerIndexBookContext.Provider value={sample ? null : indexBook}>
           <PdfGpuViewer
             readingBook={{ folder: folderName, filename: fileName,
@@ -723,6 +725,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             commentBook={!sample && !pendingUpload ? commentsBook : undefined}
           />
         </ViewerIndexBookContext.Provider>
+        </PageFavoritesProvider>
       ) : (
         <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <CircularProgress size={28} />

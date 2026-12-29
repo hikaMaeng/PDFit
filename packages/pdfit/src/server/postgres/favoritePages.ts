@@ -1,0 +1,3 @@
+export const favoritePagesSchema = `
+  ALTER TABLE viewer_state ADD COLUMN IF NOT EXISTS favorite_pages INTEGER[] NOT NULL DEFAULT '{}';
+`;
