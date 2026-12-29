@@ -7,6 +7,13 @@ import { FREE_DRIVE_PATH, freeDriveBookPath, type DriveBookChange, type DriveBoo
 import { DriveRouteError } from './drive.js';
 import { distinctTagColor } from '../../shared/tagColor.js';
 
+export const drivePositionSchema = `
+  ALTER TABLE free_drive_book_details ADD COLUMN IF NOT EXISTS last_page integer;
+  ALTER TABLE free_drive_book_details ADD COLUMN IF NOT EXISTS last_page_at timestamptz;
+  CREATE INDEX IF NOT EXISTS free_drive_positions ON free_drive_book_details(filename,last_page_at DESC)
+    WHERE last_page IS NOT NULL;
+`;
+
 export const driveBookDetailsSchema = `
   CREATE TABLE IF NOT EXISTS free_drive_book_details (
     folder text NOT NULL, filename text NOT NULL,
@@ -15,6 +22,7 @@ export const driveBookDetailsSchema = `
     PRIMARY KEY(folder,filename),
     FOREIGN KEY(owner,account_id) REFERENCES free_drive_accounts(owner,id) ON DELETE CASCADE
   );
+  ${drivePositionSchema}
   CREATE INDEX IF NOT EXISTS free_drive_book_details_account ON free_drive_book_details(owner,account_id);
   CREATE TABLE IF NOT EXISTS free_drive_book_tags (
     folder text NOT NULL, filename text NOT NULL, tag_id bigint NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
@@ -135,6 +143,25 @@ export function createDriveBookDetails(pool: Pool) {
         INSERT INTO free_drive_book_details(folder,filename,owner,account_id)
         SELECT $1,$2,owner,id FROM free_drive_accounts WHERE (owner,id)=($3,$4)
         ON CONFLICT(folder,filename) DO NOTHING`, [key.folder, key.filename, key.owner, key.accountId]);
+    },
+    // Mount IDs and account row IDs are browser-specific. Only the verified Google
+    // subject and file ID are stable across mounts in this PDFit account database.
+    async position(key: DriveBookKey) {
+      const { rows } = await pool.query<{ page: number }>(`
+        SELECT d.last_page AS page FROM free_drive_book_details d
+        JOIN free_drive_accounts a ON (a.owner,a.id)=(d.owner,d.account_id)
+        JOIN free_drive_accounts current_account ON current_account.subject=a.subject
+        WHERE (current_account.owner,current_account.id)=($1,$2) AND d.filename=$3 AND d.last_page IS NOT NULL
+        ORDER BY d.last_page_at DESC LIMIT 1`, [key.owner, key.accountId, key.filename]);
+      return rows[0] ?? null;
+    },
+    async savePosition(key: DriveBookKey, page: number) {
+      const result = await pool.query(`
+        INSERT INTO free_drive_book_details(folder,filename,owner,account_id,last_page,last_page_at)
+        SELECT $1,$2,owner,id,$5,clock_timestamp() FROM free_drive_accounts WHERE (owner,id)=($3,$4)
+        ON CONFLICT(folder,filename) DO UPDATE SET last_page=EXCLUDED.last_page,last_page_at=clock_timestamp()`,
+        [key.folder, key.filename, key.owner, key.accountId, page]);
+      if (!result.rowCount) throw new DriveRouteError(404);
     },
     async read(key: DriveBookKey): Promise<DriveBookDetails> {
       const { rows: [row] } = await pool.query<DriveBookDetails>(`

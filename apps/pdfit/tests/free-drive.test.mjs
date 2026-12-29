@@ -140,6 +140,33 @@ test('Free mounts several folders and accounts with browser isolation and ranged
   assert.deepEqual((await (await call('')).json()).mounts.map(({ name }) => name), ['Second folder']);
 });
 
+test('Drive resumes by Google subject and file across authorized browser mounts', { skip: !database }, async (t) => {
+  const fixture = await startFreeDriveFixture(database);
+  t.after(() => fixture.close());
+  async function device() {
+    const secret = randomBytes(32).toString('base64url');
+    const mount = await fixture.seedLegacyMount(secret);
+    const url = 'http://127.0.0.1:' + fixture.port + '/api/drive/mounts/' + mount;
+    const headers = { Cookie: 'pdfit_drive_browser=' + secret, 'Content-Type': 'application/json' };
+    assert.equal((await fetch(url + '/folders', { headers })).status, 200);
+    const position = url + '/books/pdfOne/position';
+    return {
+      position,
+      get: (target = position) => fetch(target, { headers }),
+      save: page => fetch(position, { headers, method: 'PUT', body: JSON.stringify({ page }) }),
+    };
+  }
+  const a = await device();
+  const b = await device();
+  assert.equal(await (await a.get()).json(), null);
+  assert.equal((await a.save(17)).status, 204);
+  assert.equal((await b.get(a.position)).status, 404);
+  assert.deepEqual(await (await b.get()).json(), { page: 17 });
+  assert.equal((await b.save(1)).status, 204);
+  assert.equal((await b.save(1.5)).status, 400);
+  assert.deepEqual(await (await a.get()).json(), { page: 1 });
+});
+
 test('Drive covers and PDFit metadata persist without writes to Google Drive', { skip: !database }, async (t) => {
   const fixture = await startFreeDriveFixture(database);
   t.after(() => fixture.close());

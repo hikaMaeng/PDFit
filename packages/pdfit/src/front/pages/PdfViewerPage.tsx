@@ -14,7 +14,7 @@ import { listBookmarks, updateBookmark } from '../api/bookmarks';
 import { BookmarkModel } from '../model/bookmarkModel';
 import { DEFAULT_COLOR_ADJUSTMENTS, type PdfGpuCaptureResult } from '@pdfgpu/core';
 import type { UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
-import { getViewerNavigationModel } from '../model/viewerNavigationModel.js';
+import { ViewerNavigationModel } from '../model/viewerNavigationModel.js';
 import { publishBookmarkChange, subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
 import { createBookmarkOptimistically, deleteBookmarkOptimistically, updateBookmarkOptimistically } from '../model/optimisticBookmarks.js';
 import { isPendingUploadDriveFileId, isViewerCommand, openViewer, registerViewerWindow, VIEWER_REOPENED, viewerDocumentKey } from '../viewer/openViewer.js';
@@ -139,8 +139,10 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     // service app instead.
     window.location.assign(sample ? '/samples' : `/folder/${encodeURIComponent(folderName)}`);
   }, [folderName, sample]);
-  const navigationModel = getViewerNavigationModel(viewerDocumentKey(folderName, fileName, requestedDriveFileId, sample));
-  useSyncExternalStore(navigationModel.subscribe, navigationModel.getSnapshot, navigationModel.getSnapshot);
+  const navigationModel = useMemo(() => new ViewerNavigationModel(), []);
+  const pageRequest = useSyncExternalStore(navigationModel.subscribe, navigationModel.getSnapshot, navigationModel.getSnapshot);
+  const { savedState, stateLoaded, stateLoadFailed, reportState, navigate } = useViewerState(
+    folderName, fileName, driveFileId, revision, navigationModel.requestPage, !pendingUpload);
   const initialPage = navigationModel.getRequestedPage() ?? initialPageFromUrl;
   const onPageEditSaved = useCallback<OnPageEditSaved>((page, revision, change) => {
     navigationModel.requestPage(page);
@@ -166,6 +168,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       if (command.folder !== folderName || command.filename !== fileName
         || (command.driveFileId ?? null) !== requestedDriveFileId || Boolean(command.sample) !== sample) return;
       if (!sample) recordDocumentOpened({ folder: folderName, filename: fileName, driveFileId: command.driveFileId ?? driveFileId });
+      if (command.page != null) navigate(command.page);
       navigationModel.requestPage(command.page);
       window.focus();
       window.dispatchEvent(new Event(VIEWER_REOPENED));
@@ -176,19 +179,11 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       window.removeEventListener('message', onCommand);
       unregister();
     };
-  }, [driveFileId, fileName, folderName, navigationModel, requestedDriveFileId, sample]);
+  }, [driveFileId, fileName, folderName, navigate, navigationModel, requestedDriveFileId, sample]);
 
-  const { savedState, stateLoaded, stateLoadFailed, reportState } = useViewerState(folderName, fileName, driveFileId, revision);
   const fitRestoredTabletSpread = isTabletTouch && savedState?.viewMode === 'double';
   const initialViewerScale = !fitRestoredTabletSpread && savedState?.fitMode === 'none' ? savedState.scale : undefined;
   const initialViewerFitMode = fitRestoredTabletSpread ? 'height' : 'none';
-  // A received same-window page command has the same precedence as `?page=`:
-  // restoring the saved scroll position afterwards would move away from it.
-  // Absolute offsets belong to a particular layout. Restoring a spread at
-  // another zoom can otherwise turn the saved 20/21 pair into 36/37.
-  const initialScrollTop = initialPage == null && savedState?.viewMode === 'scroll' &&
-    initialViewerScale != null ? savedState.scrollTop : undefined;
-
   const exportPanel = useMemo(() => new ViewerPanel(), [documentUrl]);
   const metadataPanel = useMemo(() => new ViewerPanel(), [documentUrl]);
   const [sampleLibraryState, setSampleLibraryState] = useState<'checking' | 'available' | 'adding' | 'added' | 'error'>(sample ? 'checking' : 'available');
@@ -408,7 +403,8 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     (state: Omit<ViewerStatePayload, 'uiHidden'>, immediate?: boolean) => {
       const next = { ...state, uiHidden: false };
       latestViewerStateRef.current = next;
-      return reportState(next, immediate);
+      // Pixel offsets vary by viewport. Scrolling within a page must not re-save a stale page.
+      return reportState({ ...next, scrollTop: 0 }, immediate);
     },
     [reportState],
   );
@@ -703,7 +699,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             initialViewMode={savedState?.viewMode}
             colorAdjustments={colorAdjustments}
             onColorAdjustmentsChange={sessionModel.setColorAdjustments}
-            initialScrollTop={initialScrollTop}
+            pageRequest={pageRequest}
             onStateChange={handleStateChange}
             uiHidden={fullscreen}
             bookmarks={bookmarks}

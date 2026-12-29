@@ -1,3 +1,4 @@
+import { FREE_DRIVE_PATH, freeDriveBookPath } from '../../common/protocol/free-drive/index.js';
 import { pageRevisionHeaders } from './pageRevision.js';
 
 export interface ViewerStatePayload {
@@ -12,7 +13,6 @@ export interface ViewerStatePayload {
 }
 export type ViewerStateReporter = (state: Omit<ViewerStatePayload, 'uiHidden'>, immediate?: boolean) => void | Promise<void>;
 
-const pendingViewerState = new Map<string, ReturnType<typeof setTimeout>>();
 const savingViewerState = new Map<string, Promise<void>>();
 const savingRobo = new Map<string, Promise<void>>();
 const stateUrl = (folder: string, filename: string, driveFileId?: string | null, suffix = '') => {
@@ -20,14 +20,44 @@ const stateUrl = (folder: string, filename: string, driveFileId?: string | null,
   return driveFileId ? `${path}?driveFileId=${encodeURIComponent(driveFileId)}` : path;
 };
 
+async function readPosition<T>(url: string): Promise<T | null> {
+  const pending = savingViewerState.get(url);
+  if (pending) await pending.catch(() => {});
+  const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`Viewer state load failed: HTTP ${res.status}`);
+  return (await res.json()) ?? null;
+}
+
+function savePosition(url: string, state: { page: number }, revision?: string | null) {
+  const write = async () => {
+    const response = await fetch(url, {
+      method: 'PUT', keepalive: true, signal: AbortSignal.timeout(15_000),
+      headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) },
+      body: JSON.stringify(state),
+    });
+    if (!response.ok) throw new Error(`Viewer state save failed: HTTP ${response.status}`);
+  };
+  const previous = savingViewerState.get(url);
+  const saving = previous ? previous.then(write, write) : write();
+  savingViewerState.set(url, saving);
+  return saving.finally(() => {
+    if (savingViewerState.get(url) === saving) savingViewerState.delete(url);
+  });
+}
+
+export function drivePosition(mountId: string, fileId: string) {
+  const url = FREE_DRIVE_PATH + freeDriveBookPath(mountId, fileId) + '/position';
+  return {
+    read: () => readPosition<{ page: number }>(url),
+    save: ({ page }: { page: number }) => savePosition(url, { page }),
+  };
+}
+
 export const viewerStateApi = {
   get: async (folder: string, filename: string, driveFileId?: string | null): Promise<ViewerStatePayload | null> => {
     const pending = savingRobo.get(stateUrl(folder, filename, driveFileId, '/robo'));
     if (pending) await pending.catch(() => {});
-    const res = await fetch(stateUrl(folder, filename, driveFileId), { cache: 'no-store' });
-    if (!res.ok) throw new Error(`Viewer state load failed: HTTP ${res.status}`);
-    const data = await res.json();
-    return data ?? null;
+    return readPosition<ViewerStatePayload>(stateUrl(folder, filename, driveFileId));
   },
 
   saveRobo: (folder: string, filename: string, minimized: boolean, driveFileId?: string | null) => {
@@ -47,33 +77,6 @@ export const viewerStateApi = {
     });
   },
 
-  save: (folder: string, filename: string, state: ViewerStatePayload, driveFileId?: string | null, immediate = false, revision?: string | null): void | Promise<void> => {
-    const key = driveFileId ?? `${folder}\0${filename}`;
-    const pending = pendingViewerState.get(key);
-    if (pending) clearTimeout(pending);
-    pendingViewerState.delete(key);
-
-    const send = () => {
-      const write = async () => {
-        const response = await fetch(stateUrl(folder, filename, driveFileId), {
-          keepalive: immediate,
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) },
-          body: JSON.stringify(state),
-        });
-        if (!response.ok) throw new Error(`Viewer state save failed: HTTP ${response.status}`);
-      };
-      const previous = savingViewerState.get(key);
-      const saving = previous ? previous.catch(() => {}).then(write) : write();
-      savingViewerState.set(key, saving);
-      return saving.finally(() => {
-        if (savingViewerState.get(key) === saving) savingViewerState.delete(key);
-      });
-    };
-    if (immediate) return send();
-    pendingViewerState.set(key, setTimeout(() => {
-      pendingViewerState.delete(key);
-      void send().catch(() => {});
-    }, 750));
-  },
+  save: (folder: string, filename: string, state: ViewerStatePayload, driveFileId?: string | null, revision?: string | null) =>
+    savePosition(stateUrl(folder, filename, driveFileId), state, revision),
 };

@@ -1,66 +1,63 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { viewerStateApi, ViewerStatePayload } from '../api/viewerState';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { viewerStateApi, type ViewerStatePayload } from '../api/viewerState.js';
+import { ReadingPosition, type Position, type PositionStore } from '../model/readingPosition.js';
+import { VIEWER_REOPENED } from '../viewer/openViewer.js';
 
-const DEBOUNCE_MS = 800;
-
-/**
- * 책별 뷰어 전체 상태를 서버와 동기화하는 훅.
- * - 마운트 시 서버에서 저장된 상태 로드 (없으면 null)
- * - reportState() 호출 시 디바운스 후 서버에 저장
- *   (DEBOUNCE_MS 내 마지막 값만 전송, 이전 전송값과 동일하면 스킵)
- * - 즉시 저장은 대기 중인 상태를 대체하고 저장 결과를 반환
- */
-export function useViewerState(folder: string, filename: string, driveFileId?: string | null, revision?: string | null) {
-  const key = JSON.stringify([folder, filename, driveFileId]);
-  const [loaded, setLoaded] = useState<{ key: string; state: ViewerStatePayload | null; failed: boolean }>();
-  const stateLoaded = loaded?.key === key;
-  const savedState = stateLoaded ? loaded.state : null;
-
-  const lastSentRef = useRef<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // 저장된 상태 로드
+export function useReadingPosition<T extends Position>(store: PositionStore<T>, move: (page: number) => void, enabled = true) {
+  const { read } = store;
+  const [loaded, setLoaded] = useState<{ read: PositionStore<T>['read']; state: T | null; failed: boolean }>();
   useEffect(() => {
-    if (!folder || !filename) return;
+    if (!enabled) return;
     let active = true;
-    lastSentRef.current = null;
-    viewerStateApi.get(folder, filename, driveFileId).then((state) => {
-      if (active) setLoaded({ key, state, failed: false });
+    read().then(state => {
+      if (active) setLoaded({ read, state, failed: false });
     }).catch(() => {
-      if (active) setLoaded({ key, state: null, failed: true });
+      if (active) setLoaded({ read, state: null, failed: true });
     });
     return () => { active = false; };
-  }, [driveFileId, folder, filename, key]);
+  }, [read, enabled]);
 
-  // 언마운트 시 타이머 정리
+  const stateLoaded = enabled && loaded?.read === read;
+  const savedState = stateLoaded ? loaded.state : null;
+  const stateLoadFailed = stateLoaded && loaded.failed;
+  const position = useMemo(() => new ReadingPosition(store, savedState, stateLoadFailed),
+    [store, savedState, stateLoadFailed]);
+
   useEffect(() => {
+    if (!stateLoaded) return;
+    const hide = () => { position.cancelRead(); position.backgroundFlush(); };
+    const resume = () => { if (!document.hidden) void position.resume(move); };
+    const visibility = () => document.hidden ? hide() : resume();
+    const show = (event: PageTransitionEvent) => { if (event.persisted) resume(); };
+    window.addEventListener('focus', resume);
+    window.addEventListener(VIEWER_REOPENED, resume);
+    window.addEventListener('pageshow', show);
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('online', resume);
+    document.addEventListener('visibilitychange', visibility);
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener(VIEWER_REOPENED, resume);
+      window.removeEventListener('pageshow', show);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('online', resume);
+      document.removeEventListener('visibilitychange', visibility);
+      hide();
     };
-  }, [driveFileId, folder, filename, revision]);
+  }, [position, stateLoaded, move]);
 
-  const reportState = useCallback(
-    (state: ViewerStatePayload, immediate = false) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = null;
-      if (immediate) {
-        const key = JSON.stringify(state);
-        lastSentRef.current = key;
-        return Promise.resolve(viewerStateApi.save(folder, filename, state, driveFileId, true, revision)).catch((error) => {
-          if (lastSentRef.current === key) lastSentRef.current = null;
-          throw error;
-        });
-      }
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        const key = JSON.stringify(state);
-        if (lastSentRef.current === key) return; // 이전 전송값과 동일하면 스킵
-        lastSentRef.current = key;
-        viewerStateApi.save(folder, filename, state, driveFileId, false, revision);
-      }, DEBOUNCE_MS);
-    },
-    [driveFileId, folder, filename, revision],
-  );
+  const reportState = useCallback((state: T, immediate?: boolean) => {
+    if (!document.hidden || immediate) return position.report(state, immediate);
+  }, [position]);
+  return { savedState, stateLoaded, stateLoadFailed, reportState, navigate: position.navigate };
+}
 
-  return { savedState, stateLoaded, stateLoadFailed: stateLoaded && loaded.failed, reportState };
+export function useViewerState(folder: string, filename: string, driveFileId: string | null | undefined,
+  revision: string | null | undefined, move: (page: number) => void, enabled: boolean) {
+  const read = useCallback(() => viewerStateApi.get(folder, filename, driveFileId), [driveFileId, folder, filename]);
+  const store = useMemo(() => ({
+    read,
+    save: (state: ViewerStatePayload) => viewerStateApi.save(folder, filename, state, driveFileId, revision),
+  }), [driveFileId, folder, filename, read, revision]);
+  return useReadingPosition(store, move, enabled && !!folder && !!filename);
 }
