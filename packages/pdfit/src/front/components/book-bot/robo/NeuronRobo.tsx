@@ -145,6 +145,8 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
       <Remove sx={{ fontSize: 16 }}/>
     </IconButton>
     <Box ref={bubble} data-testid="robo-bubble" hidden={!message && !undo && !showStatus} sx={theme => ({
+      // Keep the current message and its measured position while the page is being edited.
+      'body:has(svg[data-active-tool="sticker"]) &': { visibility: 'hidden' },
       position: 'absolute', width: quiz ? 'min(308px, calc(100vw - 16px))' : 'min(288px, calc(100vw - 16px))', boxSizing: 'border-box',
       borderRadius: '18px', bgcolor: 'background.paper', color: 'text.primary', px: '15px', pt: '12px', pb: '6px',
       filter: 'drop-shadow(0 4px 14px #061d3933)', border: '1px solid', borderColor: 'divider',

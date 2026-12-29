@@ -2,6 +2,7 @@ import { parseTags, maxPngBytes, type Sticker, type StickerPages } from '../../c
 import { stickersApi } from '../api/stickers.js';
 import { subscribeWindowSyncMessage } from './windowSync.js';
 import { accountScopedName } from './browserAccount.js';
+import type { AnnotationRect } from '../../common/protocol/annotations/index.js';
 
 export function sortedStickers<T extends Sticker>(items: T[], language: string) {
   const compare = new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare;
@@ -36,8 +37,25 @@ export class StickerPickerModel extends Observable {
   busy = false;
   offline = false;
   failed = false;
+  collapsed = false;
 
   constructor(private readonly api = stickersApi) { super(); }
+
+  setCollapsed(collapsed: boolean) {
+    if (this.editor || this.collapsed === collapsed) return;
+    this.collapsed = collapsed;
+    this.changed();
+  }
+
+  picked(bounds: AnnotationRect | null, popup?: AnnotationRect) {
+    // Include the rotation grip above the image and the delete toolbar below it.
+    const covered = bounds && popup && bounds.x - 6 < popup.x + popup.width && bounds.x + bounds.width + 6 > popup.x
+      && bounds.y - 34 < popup.y + popup.height && bounds.y + bounds.height + 44 > popup.y;
+    if (this.failed === !bounds && !covered) return;
+    this.failed = !bounds;
+    if (covered) this.collapsed = true;
+    this.changed();
+  }
 
   select(tag: string | null) {
     this.filter = tag;

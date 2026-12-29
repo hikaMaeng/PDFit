@@ -1,9 +1,14 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { Alert, Box, Button, ButtonBase, Chip, IconButton, Link, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import type { Sticker } from '../../../common/protocol/stickers/index.js';
+import type { AnnotationRect } from '../../../common/protocol/annotations/index.js';
+import { useViewerPopupLayer } from '../../hooks/useViewerPopupLayer.js';
 import { stickerUrl } from '../../api/stickers.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { sortedStickers, stickerTags, StickerPickerModel } from '../../model/stickers.js';
@@ -11,7 +16,7 @@ import { ViewerPopupFrame } from '../viewer-popup/ViewerPopupFrame.js';
 import { StickerEditPage } from './StickerEditPage.js';
 import { RSC } from './resource.js';
 
-type Props = { bookKey: string; onPick(item: Sticker): boolean; onClose(): void };
+type Props = { bookKey: string; onPick(item: Sticker): AnnotationRect | null; onClose(): void };
 
 // Page projections change during every gesture. Only the handlers need the latest projection.
 export function StickerPicker(props: Props) {
@@ -29,19 +34,27 @@ const StickerPopup = memo(function StickerPopup({ bookKey, onPick, onClose }: Pr
   useSyncExternalStore(model.subscribe, model.snapshot);
   useEffect(() => { void model.refresh(); }, [model]);
   const { t, language } = usePdfitI18n();
-  const { busy, editor, failed, offline, filter, items } = model;
+  const { busy, collapsed, editor, failed, offline, filter, items } = model;
+  const { zIndex } = useViewerPopupLayer(collapsed);
   const tags = useMemo(() => stickerTags(items, language), [items, language]);
   const shown = useMemo(() => sortedStickers(model.visible(), language), [items, filter, language, model]);
   const title = editor ? editor.remove ? RSC.delete : editor.item ? RSC.manage : RSC.add : RSC.title;
-  return <ViewerPopupFrame kind="stickers" bookKey={bookKey} testId="sticker-picker"
+  return <>
+    {collapsed && createPortal(<Button variant="contained" startIcon={<ExpandMoreIcon />}
+      title={t(RSC.expand)} aria-expanded={false} onClick={() => model.setCollapsed(false)}
+      sx={{ position: 'fixed', top: 8, right: 48, zIndex }}>{t(RSC.title)}</Button>, document.body)}
+    <ViewerPopupFrame kind="stickers" bookKey={bookKey} testId="sticker-picker" open={!collapsed}
     title={t(title)} onClose={onClose} closeDisabled={busy} autoFocus={!editor}
     onEscape={() => {
       if (busy) return;
       if (editor) model.back();
       else onClose();
     }}
-    actions={!editor && <Button size="small" startIcon={<AddIcon />} disabled={busy}
-      onClick={() => model.edit()}>{t(RSC.add)}</Button>}>
+    actions={!editor && <>
+      <Button size="small" startIcon={<AddIcon />} disabled={busy} onClick={() => model.edit()}>{t(RSC.add)}</Button>
+      <IconButton size="small" title={t(RSC.collapse)} aria-label={t(RSC.collapse)}
+        onClick={() => model.setCollapsed(true)}><ExpandLessIcon /></IconButton>
+    </>}>
     <Box key={editor ? 'editor' : 'list'} sx={{ overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, flex: 1, p: 1.5, pb: 3 }}>
       {offline && !editor && <Alert severity="warning">{t(RSC.offline)}</Alert>}
       {failed && <Alert severity="error" action={!editor && <Button onClick={() => void model.refresh()}>{t(RSC.retry)}</Button>}>{t(RSC.error)}</Alert>}
@@ -65,10 +78,8 @@ const StickerPopup = memo(function StickerPopup({ bookKey, onPick, onClose }: Pr
               <ButtonBase disabled={busy} title={group} aria-label={group + number + ' · ' + label}
                 sx={{ width: '100%', height: 88, borderRadius: 2, '&:hover, &:focus-visible': { bgcolor: 'action.hover' } }}
                 onClick={event => {
-                  if (!event.currentTarget.querySelector('img')?.naturalWidth || !onPick(item)) {
-                    model.failed = true;
-                    model.changed();
-                  }
+                  const popup = event.currentTarget.closest('[role="dialog"]')?.getBoundingClientRect();
+                  model.picked(event.currentTarget.querySelector('img')?.naturalWidth ? onPick(item) : null, popup);
                 }}>
                 <img src={stickerUrl(item.id, true)} alt="" loading="lazy" draggable={false} width={72} height={72} style={{ objectFit: 'contain' }} />
               </ButtonBase>
@@ -90,5 +101,6 @@ const StickerPopup = memo(function StickerPopup({ bookKey, onPick, onClose }: Pr
         </Typography>
       </>}
     </Box>
-  </ViewerPopupFrame>;
+  </ViewerPopupFrame>
+  </>;
 });
