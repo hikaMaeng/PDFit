@@ -1,5 +1,5 @@
 import { DismissibleAlert } from './DismissibleAlert.js';
-import React, { memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import React, { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Box, Button, CircularProgress, Divider, IconButton, Tab, Tabs, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -31,10 +31,24 @@ const PageOcrDialog = memo(function PageOcrDialog({ folder, filename, viewerPage
   const { target } = pageOcrModel;
   if (!target || target.folder !== folder || target.filename !== filename) return null;
   const bookKey = viewerPopupBookKey({ folder, filename });
-  return <PageOcrPopup key={bookKey} bookKey={bookKey} page={target.page} pageCount={target.pageCount}
-    viewerPage={viewerPage} translationEnabled={translationEnabled} onPage={onPage} />;
+  return <PageOcrOpening key={bookKey} checking={pageOcrModel.tab === 'ocr' && pageOcrModel.state.status === 'checking'}>
+    <PageOcrPopup bookKey={bookKey} page={target.page} pageCount={target.pageCount}
+      viewerPage={viewerPage} translationEnabled={translationEnabled} onPage={onPage} />
+  </PageOcrOpening>;
 });
 export default PageOcrDialog;
+
+// Skip a transient first mount. Refreshing or moving within an open popup must keep focus and geometry.
+function PageOcrOpening({ checking, children }: { checking: boolean; children: React.ReactElement }) {
+  const [shown, setShown] = useState(!checking);
+  useLayoutEffect(() => {
+    if (shown) return;
+    if (!checking) { setShown(true); return; }
+    const timer = window.setTimeout(() => setShown(true), 80);
+    return () => window.clearTimeout(timer);
+  }, [checking, shown]);
+  return shown || !checking ? children : null;
+}
 
 const defaultRect = () => ({ x: 24, y: 84, width: 680, height: 550 });
 const minWidth = 340;

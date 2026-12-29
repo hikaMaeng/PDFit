@@ -110,7 +110,9 @@ export function startAccountScope(session: FreeSession, root: HTMLElement): void
     const headers = new Headers(request.headers);
     headers.set(ACCOUNT_HEADER, session.accountId);
     const received = measure?.begin(request, headers);
-    const remember = await cache?.hint(request, headers).catch(() => undefined);
+    // Yield only for a real validator. Otherwise React can flush the popup before the GET starts.
+    const hint = cache?.hint(request, headers);
+    const remember = hint ? await hint.catch(() => undefined) : undefined;
     const response = await send(request, { headers, signal: AbortSignal.any([abort.signal, request.signal]) });
     received?.(response);
     remember?.(response);

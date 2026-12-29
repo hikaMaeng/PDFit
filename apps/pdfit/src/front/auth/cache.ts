@@ -58,36 +58,39 @@ export function startReadCache(account: string) {
     return {};
   };
   let closed = false;
+  async function validator(request: Request, headers: Headers) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(request.url));
+    const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    const tag = read('sessionStorage')[id] ?? read('localStorage')[id];
+    if (typeof tag === 'string' && validTag.test(tag)) headers.set('X-Pdfit-Validator', tag);
+    return (response: Response) => {
+      if (closed) return;
+      const next = response.headers.get('ETag');
+      const size = Number(response.headers.get('Content-Length'));
+      const type = response.headers.get('Content-Type') ?? '';
+      const limitBytes = type.startsWith('application/pdf') ? 192 * 1024 * 1024
+        : type.startsWith('image/') ? 1024 * 1024 : 256 * 1024;
+      if (response.status !== 200 || !(size > 0 && size <= limitBytes) || !next || !validTag.test(next) ||
+          !response.headers.get('Cache-Control')?.includes('must-revalidate')) return;
+      for (const tier of tiers) {
+        try {
+          const data = read(tier);
+          if (data[id] === next) continue;
+          delete data[id];
+          data[id] = next;
+          const limit = tier === 'sessionStorage' ? 32 : 128;
+          const keep = Object.entries(data).slice(-limit);
+          window[tier].setItem(key, JSON.stringify(Object.fromEntries(keep)));
+        } catch { /* A missing hint only costs a cache lookup. */ }
+      }
+    };
+  }
   return {
-    async hint(request: Request, headers: Headers) {
+    hint(request: Request, headers: Headers) {
       if (closed || request.method !== 'GET' || request.cache === 'no-store' || request.cache === 'reload' ||
           !navigator.serviceWorker.controller || headers.has('Range') || headers.has('If-None-Match') ||
           !/^\/api\/(?:folders|viewer-state|outlines|tags|favorites|tag-folders|covers|book-sharing|drive\/mounts)(?:\/|$)/.test(new URL(request.url).pathname)) return;
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(request.url));
-      const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-      const tag = read('sessionStorage')[id] ?? read('localStorage')[id];
-      if (typeof tag === 'string' && validTag.test(tag)) headers.set('X-Pdfit-Validator', tag);
-      return (response: Response) => {
-        if (closed) return;
-        const next = response.headers.get('ETag');
-        const size = Number(response.headers.get('Content-Length'));
-        const type = response.headers.get('Content-Type') ?? '';
-        const limitBytes = type.startsWith('application/pdf') ? 192 * 1024 * 1024
-          : type.startsWith('image/') ? 1024 * 1024 : 256 * 1024;
-        if (response.status !== 200 || !(size > 0 && size <= limitBytes) || !next || !validTag.test(next) ||
-            !response.headers.get('Cache-Control')?.includes('must-revalidate')) return;
-        for (const tier of tiers) {
-          try {
-            const data = read(tier);
-            if (data[id] === next) continue;
-            delete data[id];
-            data[id] = next;
-            const limit = tier === 'sessionStorage' ? 32 : 128;
-            const keep = Object.entries(data).slice(-limit);
-            window[tier].setItem(key, JSON.stringify(Object.fromEntries(keep)));
-          } catch { /* A missing hint only costs a cache lookup. */ }
-        }
-      };
+      return validator(request, headers);
     },
     close() {
       closed = true;

@@ -53,7 +53,7 @@ export function readerTiming() {
         const resource = run.url && start ? (performance.getEntriesByName(run.url, 'resource') as PerformanceResourceTiming[])
           .filter(r => r.startTime >= start - 1).at(-1) : undefined;
         const server = Object.fromEntries((resource?.serverTiming ?? []).map(item => [item.name, item.duration]));
-        const points = { dispatch: run.dispatch, fetch: start, request: resource?.requestStart,
+        const points = { dispatch: run.dispatch, fetch: start, nativeFetch: resource?.startTime, request: resource?.requestStart,
           first: resource?.responseStart, end: resource?.responseEnd, headers: received, json: decoded,
           dom, frame, paint };
         const offsets = Object.fromEntries(Object.entries(points).map(([k, v]) => [k, v ? round(v - run.click) : null]));

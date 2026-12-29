@@ -2,7 +2,7 @@ import { DismissibleAlert } from '../DismissibleAlert.js';
 import { type ReactElement, memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Alert, AlertTitle, Box, Button, IconButton, LinearProgress,
-  List, ListItem, ListItemButton, ListItemText, TextField, Tooltip, Typography,
+  List, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -53,6 +53,17 @@ const OutlineRows = memo(function OutlineRows({ render, children }: {
   return render ? children() : null;
 }, (previous, next) => !next.open || (previous.render && previous.inputs.every((value, i) => Object.is(value, next.inputs[i]))));
 
+// Share the theme rules across all rows instead of constructing four MUI buttons per entry.
+const outlineActions = {
+  '& .outline-action': {
+    display: 'inline-flex', flexShrink: 0, alignItems: 'center', justifyContent: 'center',
+    p: '5px', border: 0, borderRadius: '50%', bgcolor: 'transparent', color: 'action.active', cursor: 'pointer',
+    '&[data-comic-status="published"]': { color: 'success.main' },
+    '&:enabled:not([aria-disabled]):hover': { bgcolor: 'action.hover' },
+    '&:disabled, &[aria-disabled]': { color: 'action.disabled', cursor: 'not-allowed' },
+  },
+} as const;
+
 const OutlineComicButton = memo(function OutlineComicButton({ comic, book, comicQuery, section, disabled }: {
   comic: ReturnType<typeof getStudyComicModel>;
   book: Props['comicBook'];
@@ -72,21 +83,20 @@ const OutlineComicButton = memo(function OutlineComicButton({ comic, book, comic
   if (blockers.length) return <Tooltip describeChild title={<Box sx={{ display: 'grid', gap: 0.5 }}>
     {blockers.map(reason => <span key={reason}>{t(comicKeys[reason])}</span>)}
   </Box>}>
-    <IconButton type="button" size="small" aria-label={label} aria-disabled
-      data-comic-status={state} disableRipple sx={{ color: 'text.disabled', cursor: 'not-allowed' }}>
-      <BlockOutlinedIcon sx={{ fontSize: 18 }} />
-    </IconButton>
+    <button className="outline-action" type="button" aria-label={label} aria-disabled data-comic-status={state}>
+      <BlockOutlinedIcon style={{ fontSize: 18 }} />
+    </button>
   </Tooltip>;
   const Icon = state === 'published' ? AutoStoriesIcon : AutoStoriesOutlinedIcon;
-  return <IconButton type="button" size="small" aria-label={label} title={label}
-    color={state === 'published' ? 'success' : 'default'} disabled={disabled}
+  return <button className="outline-action" type="button" aria-label={label} title={label} disabled={disabled}
     data-comic-status={state} onClick={() => { if (book) comic.show(book, section, language); }}>
-    <Icon sx={{ fontSize: 18 }} />
-  </IconButton>;
+    <Icon style={{ fontSize: 18 }} />
+  </button>;
 });
 
 const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, readOutline, storage, comicBook, pageCount, currentPage, onSelectPage, onClose }: Props) {
   const { t, language } = usePdfitI18n();
+  const theme = useTheme();
   const editorId = useId();
   const importId = useId();
   const logId = useId();
@@ -175,14 +185,14 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     <OutlineComicButton comic={comic} book={comicBook} comicQuery={comicQuery} section={section} disabled={disabled} />;
   const manualComicButton = (section: ComicSection, disabled: boolean) => {
     const label = t(comicKeys.manual, { title: section.title });
-    return <IconButton type="button" size="small" aria-label={label} title={label} disabled={disabled}
+    return <button className="outline-action" type="button" aria-label={label} title={label} disabled={disabled}
       onClick={() => { if (comicBook) comic.show(comicBook, section, language, true); }}>
-      <EditOutlinedIcon sx={{ fontSize: 16 }} />
-    </IconButton>;
+      <EditOutlinedIcon style={{ fontSize: 16 }} />
+    </button>;
   };
 
   return <>{keepOutline && <ViewerPopupFrame key={bookKey} kind="outline" bookKey={bookKey} id={id} testId="pdf-outline-dialog"
-    position="absolute" title={t('tableOfContents')} moveLabel={t(RSC.VIEWER_OUTLINE_MOVE_LABEL)}
+    position="absolute" sx={outlineActions} title={t('tableOfContents')} moveLabel={t(RSC.VIEWER_OUTLINE_MOVE_LABEL)}
     defaultRect={defaultOutlineRect} minWidth={300} minHeight={260} open={open} focusKey={model}
     actions={<ViewerPopupRefreshButton onRefresh={model.load} busy={busy} disabled={mode !== 'view'} />}
     closeDisabled={changing} onClose={close}
@@ -281,45 +291,45 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
             </Box>
           </Box>
         )}
-        <OutlineRows open={open} render={open || result.entries.length <= 150} inputs={[result, currentKey, comicSections, setPageLabel, changing, busy, language, t,
-          onSelectPage, model, currentPage, pageCount, comicBook, comicQuery, comic]}>{() => <List dense aria-label={t('tableOfContents')} data-testid="pdf-outline-list" data-source={result.source ?? ''} sx={{ py: 0.5 }}>
+        <OutlineRows open={open} render={open || result.entries.length <= 150} inputs={[theme, result, currentKey, comicSections, setPageLabel, changing, busy, language, t,
+          onSelectPage, model, currentPage, pageCount, comicBook, comicQuery, comic]}>{() => <List dense aria-label={t('tableOfContents')} data-testid="pdf-outline-list" data-source={result.source ?? ''} sx={{
+            py: 0.5,
+            '& > li': { display: 'flex', alignItems: 'center', paddingInlineEnd: setPageLabel ? 1 : 0,
+              contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 34px' },
+            '& .outline-entry': {
+              display: 'flex', alignItems: 'center', flex: 1, minWidth: 0, border: 0, color: 'inherit',
+              bgcolor: 'transparent', cursor: 'pointer', textAlign: 'start', typography: 'body2',
+              paddingInlineEnd: setPageLabel ? 0.5 : 2, py: 1,
+              '&:enabled:hover': { bgcolor: 'action.hover' },
+              '&[aria-current]': { bgcolor: 'action.selected' },
+              '&:disabled': { cursor: 'default' },
+              '&:disabled:not([data-page=""])': { opacity: 0.38 },
+              '& > span:first-child': { flex: 1, overflowWrap: 'anywhere' },
+              '&[data-depth="0"] > span:first-child': { fontWeight: 600 },
+              '& > span:last-child': { typography: 'caption', color: 'text.secondary', marginInlineStart: 2,
+                flexShrink: 0, fontVariantNumeric: 'tabular-nums' },
+            },
+          }}>
           {result.entries.map((entry) => {
-            const current = entry.key === currentKey;
             const { page } = entry;
             const section = comicSections.get(entry.key);
-            return <ListItem key={entry.key} disablePadding sx={{ paddingInlineEnd: setPageLabel ? 1 : 0, contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 34px' }}>
-              <ListItemButton
-                component="button"
-                type="button"
-                data-testid="pdf-outline-entry"
-                data-page={page ?? ''}
-                data-depth={entry.depth}
-                  disabled={page === null || changing}
-                selected={current}
-                aria-current={current ? 'location' : undefined}
+            return <li key={entry.key}>
+              <button className="outline-entry" type="button" data-testid="pdf-outline-entry"
+                data-page={page ?? ''} data-depth={entry.depth} disabled={page === null || changing}
+                aria-current={entry.key === currentKey ? 'location' : undefined}
                 onClick={() => { if (page !== null) onSelectPage(page); }}
-                sx={{
-                  minWidth: 0, textAlign: 'start', paddingInlineStart: (theme) => theme.spacing(2 + Math.min(entry.depth, 8) * 2),
-                  paddingInlineEnd: setPageLabel ? 0.5 : 2, py: 0.5,
-                  ...(page === null && { '&.Mui-disabled': { opacity: 1 } }),
-                }}
-              >
-                <ListItemText
-                  primary={entry.title || '—'}
-                  primaryTypographyProps={{ variant: 'body2', fontWeight: entry.depth === 0 ? 600 : 400, sx: { overflowWrap: 'anywhere' } }}
-                />
-                <Typography variant="caption" color="text.secondary" sx={{ marginInlineStart: (theme) => theme.spacing(2), flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                  {page ?? t('tocNoPage')}
-                </Typography>
-              </ListItemButton>
+                style={{ paddingInlineStart: theme.spacing(2 + Math.min(entry.depth, 8) * 2) }}>
+                <span>{entry.title || '—'}</span>
+                <span>{page ?? t('tocNoPage')}</span>
+              </button>
               {setPageLabel && (
-                <IconButton type="button" size="small" aria-label={setPageLabel} title={setPageLabel} disabled={busy}
+                <button className="outline-action" type="button" aria-label={setPageLabel} title={setPageLabel} disabled={busy}
                   onClick={() => void model.setEntryPage(entry.key, currentPage, pageCount)}>
-                  <SaveOutlinedIcon sx={{ fontSize: 16 }} />
-                </IconButton>
+                  <SaveOutlinedIcon style={{ fontSize: 16 }} />
+                </button>
               )}
               {section && <>{manualComicButton(section, busy)}{comicButton(section, busy)}</>}
-            </ListItem>;
+            </li>;
           })}
         </List>}</OutlineRows></>
       )}
