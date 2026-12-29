@@ -265,7 +265,7 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
         await reliableRequest(`/turns/${id}/begin`, post({ tabId: run.context.tabId, consumerId, commandId: command.id }, controller.signal), controller.signal);
         if (refused) return refused;
         model.working.set(command.label);
-        const before = await snapshot();
+        const before = await snapshot().catch(() => null);
         if (!before || before.tabId !== run.context.tabId) return failed(t.documentChanged);
         try { return await executeBrowserAction(command, before, executionHost, controller.signal, approved); }
         catch (reason) { return { ...failed(reason), status: command.kind === 'change' || command.kind === 'job' ? 'unknown' : 'failed' }; }
@@ -296,9 +296,10 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
         try { receipt = await runCommand(command); }
         finally { window.clearInterval(heartbeat); }
         if (controller.signal.aborted) break;
-        model.working.set(t.checking);
-        run.context = await snapshot() ?? run.context;
         run.unsubmitted = { receipt, context: run.context };
+        model.working.set(t.checking);
+        const after = await snapshot().catch(() => null);
+        if (after && after.tabId === run.context.tabId) run.unsubmitted.context = run.context = after;
         step = await sendReceipt();
       }
       if (controller.signal.aborted) return;
@@ -354,7 +355,8 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
     const turnId = runningId;
     void (async () => {
       try {
-        const context = await snapshot();
+        const previous = recoverable.current?.id === turnId ? recoverable.current : undefined;
+        const context = previous?.unsubmitted?.context ?? await snapshot();
         if (!context) return;
         let cursor: string | undefined;
         while (!controller.signal.aborted) {
@@ -366,7 +368,6 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
             setConnection(step.connection);
             if (step.session.turns.find(turn => turn.id === turnId)?.status !== 'running') return;
             if (step.connection === 'owner' && !active.current) {
-              const previous = recoverable.current?.id === turnId ? recoverable.current : undefined;
               const run: ActiveRun = previous ? { ...previous, controller: new AbortController() } : { id: turnId, sessionId: session.id, context,
                 controller: new AbortController(), consumerId: uuid(), attachments: [], uploads: [] };
               await driveRun(run, step);

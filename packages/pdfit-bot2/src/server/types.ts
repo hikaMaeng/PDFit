@@ -24,7 +24,7 @@ export type Bot2ModelTool = {
 
 export type Bot2ModelRouting = { endpointKey: string; relaySession: string };
 export type Bot2Completion = { content: string; toolCalls: Bot2ModelToolCall[];
-  routing?: Bot2ModelRouting; metrics?: Partial<Pick<Bot2ModelRound, 'queueMs' | 'firstTokenMs' | 'promptTokens' | 'cachedTokens' | 'completionTokens' | 'backend' | 'model' | 'affinity'>> };
+  routing?: Bot2ModelRouting; metrics?: Partial<Pick<Bot2ModelRound, 'queueMs' | 'firstTokenMs' | 'promptTokens' | 'cachedTokens' | 'completionTokens' | 'backend' | 'model' | 'affinity' | 'relayRef'>> };
 export type Bot2Media = { bytes: Buffer; mimeType: string };
 
 export interface Bot2RouterOptions {
@@ -32,7 +32,7 @@ export interface Bot2RouterOptions {
     sourceRevision?: string) => Promise<{ pages: Array<{ text: string } | null>; sourceRevision: string }>;
   pool: Pool;
   viewerSignal?: (request: import('express').Request) => AbortSignal | undefined;
-  complete: (messages: Bot2ModelMessage[], tools: Bot2ModelTool[], signal: AbortSignal, progress?: (activity: Bot2Activity['phase']) => void, routing?: Bot2ModelRouting, stream?: (delta: string) => void) => Promise<Bot2Completion>;
+  complete: (messages: Bot2ModelMessage[], tools: Bot2ModelTool[], signal: AbortSignal, progress?: (activity: Bot2Activity['phase']) => void, routing?: Bot2ModelRouting, stream?: (delta: string) => void, sessionId?: string) => Promise<Bot2Completion>;
   generateImage?: (prompt: string, signal: AbortSignal) => Promise<Bot2Media>;
   synthesizeAudio?: (text: string, signal: AbortSignal) => Promise<Bot2Media>;
   searchBook?: (book: NonNullable<Bot2Context['book']>, query: string, signal: AbortSignal) => Promise<unknown>;
@@ -59,10 +59,15 @@ export type RunState = {
   historyCount: number;
   historyBlocks?: number[];
   pendingImages: { mimeType: string; imageBase64: string; page: number | undefined; description?: string }[];
-  pendingJobs: { stepId: string; kind: 'ocr' | 'study' | 'clip' | 'education' | 'batch'; id: string; book?: Bot2Context['book'];
-    targetId?: string; desiredStatus?: 'running' | 'paused'; issuedAt: number }[];
+  pendingJobs: { stepId: string; kind: 'ocr' | 'study' | 'clip' | 'education' | 'batch' | 'bookstore' | 'drive'; id: string; book?: Bot2Context['book'];
+    targetId?: string; desiredStatus?: 'running' | 'paused' | 'cancelled'; accounts?: string[]; issuedAt: number }[];
   attemptKeys: Record<string, string>;
   recoveredSteps: string[];
+  batchStart?: number;
+  rejectedTargets?: Record<string, string>;
+  outlineRepairs?: { stepIds: string[]; keys: string[] };
+  documentChanged?: boolean;
+  declinedActions?: string[];
 };
 
 export type Run = {

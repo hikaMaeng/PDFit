@@ -31,7 +31,7 @@ const Reply = memo(function Reply({ row, t }: { row: ReplyModel; t: LibrarianTex
     {turn.steps.length > 0 && <Box component="details" open={turn.status === 'running' || turn.status === 'incomplete'} sx={{ color: 'text.secondary', fontSize: 13 }}>
       <summary>{t.actions(turn.steps.length)} · {t.status[turn.status]}</summary>
       <Stack component="ul" spacing={0.5} sx={{ pl: 2.5, mb: 0.5 }}>{turn.steps.map(step => <Box component="li" key={step.id}>
-        <Typography variant="body2">{step.label} · {t.status[step.status]}</Typography>{step.message && <Typography variant="caption">{step.message}</Typography>}
+        <Typography variant="body2">{step.label} · {step.recovered ? t.resolution[step.recovered] : step.partial ? t.partial : t.status[step.status]}</Typography>{!step.recovered && step.message && <Typography variant="caption">{step.message}</Typography>}
       </Box>)}</Stack>
     </Box>}
     {turn.answer && <Box data-testid="librarian-answer" sx={(theme) => ({
@@ -68,6 +68,9 @@ const Reply = memo(function Reply({ row, t }: { row: ReplyModel; t: LibrarianTex
       </Box>}
       {canCopyAnswer && <CopyButton text={turn.answer} label={t.copyAnswer} t={t} />}
     </Box>}
-    {turn.status !== 'complete' && turn.status !== 'running' && <Alert severity={turn.status === 'failed' ? 'error' : 'warning'}>{t.status[turn.status]}</Alert>}
+    {turn.status !== 'complete' && turn.status !== 'running' && <Alert severity={turn.status === 'failed' ? 'error' : 'warning'}>{t.status[turn.status]}
+      {turn.steps.filter(step => !step.recovered && ['failed', 'pending', 'unknown'].includes(step.status)).map(step =>
+        <div key={step.id}>{[step.label, t.status[step.status], step.message].filter(Boolean).join(' · ')}</div>)}
+    </Alert>}
   </Stack>;
 });

@@ -12,9 +12,26 @@ function sameBook(left: LibrarianBook | undefined, right: LibrarianBook | undefi
   return left?.folder === right?.folder && left?.filename === right?.filename && left?.driveFileId === right?.driveFileId;
 }
 
+function accountIds(data: unknown) {
+  return isRecord(data) && Array.isArray(data.accounts)
+    ? data.accounts.flatMap(row => isRecord(row) && typeof row.id === 'string' ? [row.id] : []) : [];
+}
+
 export function trackPendingJob(state: RunState, command: LibrarianCommand, data: unknown, issuedAt: number) {
   const job = isRecord(data) && isRecord(data.job) ? data.job : data;
   const id = isRecord(job) && typeof job.id === 'string' ? job.id : undefined;
+  const stepId = command.id;
+  if (command.action === 'bookstore.find') state.pendingJobs.push({ stepId, kind: 'bookstore', id: stepId, book: targetBook(command), issuedAt });
+  if (command.action === 'drive.connect') state.pendingJobs.push({ stepId, kind: 'drive', id: stepId, accounts: accountIds(data), issuedAt });
+  if (command.action === 'ocr.cancel_scan' && typeof command.args.id === 'string') {
+    state.pendingJobs.push({ stepId, kind: 'ocr', id: command.args.id, desiredStatus: 'cancelled', book: targetBook(command), issuedAt });
+  }
+  if (command.action === 'study.cancel_job' && typeof command.args.id === 'string') {
+    state.pendingJobs.push({ stepId, kind: 'study', id: command.args.id, desiredStatus: 'cancelled', issuedAt });
+  }
+  if (command.action === 'study.education_cancel' && typeof command.args.jobId === 'string' && typeof command.args.id === 'string') {
+    state.pendingJobs.push({ stepId, kind: 'education', id: command.args.jobId, targetId: command.args.id, desiredStatus: 'cancelled', issuedAt });
+  }
   if (command.action === 'ocr.scan_document' && id) state.pendingJobs.push({ stepId: command.id, kind: 'ocr', id, book: targetBook(command), issuedAt });
   if (command.action === 'study.retry_job' && id) state.pendingJobs.push({ stepId: command.id, kind: 'study', id, issuedAt });
   if (command.action === 'clips.retry_ocr' && typeof command.args.id === 'string') state.pendingJobs.push({ stepId: command.id, kind: 'clip', id: command.args.id, issuedAt });
@@ -31,15 +48,23 @@ export function trackPendingJob(state: RunState, command: LibrarianCommand, data
 export function reconcileJob(state: RunState, command: LibrarianCommand, data: unknown) {
   for (const item of state.pendingJobs) {
     let final: 'done' | 'failed' | undefined;
-    if (item.kind === 'ocr' && command.action === 'ocr.status' && sameBook(targetBook(command), item.book) && isRecord(data) && isRecord(data.job) && data.job.id === item.id) {
-      if (data.job.status === 'completed') final = 'done';
-      if (data.job.status === 'failed' || data.job.status === 'cancelled') final = 'failed';
+    const terminal = (status: unknown, success: string) => {
+      if (status === 'cancelled') return item.desiredStatus === 'cancelled' ? 'done' : 'failed';
+      if (status === success) return item.desiredStatus === 'cancelled' ? 'failed' : 'done';
+      return status === 'failed' ? 'failed' : undefined;
+    };
+    if (item.kind === 'bookstore' && command.action === 'bookstore.read' && sameBook(targetBook(command), item.book)
+        && isRecord(data) && data.polling === false) {
+      final = data.error || data.status === 'failed' ? 'failed' : 'done';
+    } else if (item.kind === 'drive' && command.action === 'drive.connection_state' && isRecord(data) && data.waiting === false && !data.busy) {
+      final = !data.error && accountIds(data).some(id => !item.accounts?.includes(id)) ? 'done' : 'failed';
+    } else if (item.kind === 'ocr' && command.action === 'ocr.status' && sameBook(targetBook(command), item.book) && isRecord(data) && isRecord(data.job) && data.job.id === item.id) {
+      final = terminal(data.job.status, 'completed');
     } else if (item.kind === 'study' && command.action === 'study.jobs') {
       const jobs = Array.isArray(data) ? data : [];
       const job = jobs.find(row => isRecord(row) && row.id === item.id);
       if (isRecord(job)) {
-        if (job.phase === 'done' && job.running === false) final = 'done';
-        if (job.phase === 'failed' || job.phase === 'cancelled') final = 'failed';
+        if (job.phase !== 'done' || job.running === false) final = terminal(job.phase, 'done');
       }
     } else if (item.kind === 'clip' && command.action === 'clips.list') {
       const clips = Array.isArray(data) ? data : isRecord(data) && Array.isArray(data.bookmarks) ? data.bookmarks : [];
@@ -51,8 +76,7 @@ export function reconcileJob(state: RunState, command: LibrarianCommand, data: u
     } else if (item.kind === 'education' && command.action === 'study.education_generation' && command.args.id === item.targetId) {
       const generation = isRecord(data) && isRecord(data.generation) ? data.generation : data;
       if (isRecord(generation) && generation.id === item.id) {
-        if (generation.status === 'succeeded') final = 'done';
-        if (generation.status === 'failed' || generation.status === 'cancelled') final = 'failed';
+        final = terminal(generation.status, 'succeeded');
       }
     } else if (item.kind === 'batch' && command.action === 'study.batch_status' && isRecord(data) && isRecord(data.batch) && data.batch.id === item.id) {
       const status = data.batch.status;
@@ -63,6 +87,7 @@ export function reconcileJob(state: RunState, command: LibrarianCommand, data: u
     const step = state.turn.steps.find(step => step.id === item.stepId && step.status === 'pending');
     if (step) {
       step.status = final;
+      if (final === 'done') reconcileRetry(state, step.id);
       step.message = `Job ${item.id} confirmed ${final} by a status check.`;
     }
   }
@@ -85,6 +110,7 @@ export function reconcileRetry(state: RunState, successfulStepId: string) {
   if (!key) return;
   for (const step of state.turn.steps) {
     if (step.status === 'failed' && state.attemptKeys[step.id] === key && !state.recoveredSteps.includes(step.id)) {
+      step.recovered = 'retry';
       state.recoveredSteps.push(step.id);
       step.message = `${step.message ?? 'The attempt failed.'} A subsequent identical operation succeeded.`;
     }

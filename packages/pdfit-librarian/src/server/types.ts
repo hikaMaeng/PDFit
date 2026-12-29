@@ -55,10 +55,13 @@ export type RunState = {
   modelRounds: number;
   historyCount: number;
   historyBlocks?: number[];
-  pendingJobs: { stepId: string; kind: 'ocr' | 'study' | 'clip' | 'education' | 'batch'; id: string; book?: LibrarianBook;
-    targetId?: string; desiredStatus?: 'running' | 'paused'; issuedAt: number }[];
+  pendingJobs: { stepId: string; kind: 'ocr' | 'study' | 'clip' | 'education' | 'batch' | 'bookstore' | 'drive'; id: string; book?: LibrarianBook;
+    targetId?: string; desiredStatus?: 'running' | 'paused' | 'cancelled'; accounts?: string[]; issuedAt: number }[];
   attemptKeys: Record<string, string>;
   recoveredSteps: string[];
+  batchStart?: number;
+  rejectedTargets?: Record<string, string>;
+  blockedBooks?: Record<string, string>;
   /** Turn-scoped guards: actions the user refused, writes whose result is unknown, books changed one at a time. */
   declinedActions: string[];
   unknownWrites: string[];

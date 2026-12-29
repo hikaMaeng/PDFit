@@ -66,8 +66,8 @@ export function actionInvocation(name: string, args: Record<string, unknown>) {
 export function librarianTools(options: LibrarianRouterOptions): LibrarianModelTool[] {
   return [
     ...readTools, ...artifactTools, ...(options.catalog ? shelfTools : []),
-    ...(options.searchWeb ? [tool('search_web', 'Search DuckDuckGo for general knowledge and current facts. Copy a short public phrase verbatim from the latest question. Returns titles, URLs and snippets.',
-      object({ query: { ...text, maxLength: 256 } }))] : []),
+    ...(options.searchWeb ? [tool('search_web', 'Search DuckDuckGo for general knowledge and current facts. Use short public keywords from the latest question in the ORIGINAL language. Never translate. Returns titles, URLs and snippets.',
+      object({ query: { ...text, maxLength: 256, description: 'Space-separated keywords copied from the question. Keep Korean queries in Korean. Omit particles and punctuation.' } }))] : []),
     ...(options.generateImage ? [tool('generate_image', 'Create a visual explanation or learning image. The image is attached to this conversation.',
       object({ title: text, prompt: text }))] : []),
     ...(options.synthesizeAudio ? [tool('speak', 'Create spoken audio from supplied text and attach it to this conversation.', object({ title: text, text }))] : []),
@@ -107,7 +107,7 @@ export function pageSearchHits({ action, args }: Pick<LibrarianCommand, 'action'
 
 export function modelData(value: unknown): string {
   const safe = JSON.stringify(sanitizeData(value));
-  if (safe.length <= 120_000) return safe;
+  if (safe.length <= 120_000 || (isRecord(value) && isRecord(value.data) && Array.isArray(value.data.pages))) return safe;
   return JSON.stringify({ status: 'partial', message: 'Result is too large to include in full. Request a narrower range.', preview: safe.slice(0, 100_000) });
 }
 
@@ -135,6 +135,10 @@ export type LibrarianInvocation = { result: unknown; status: 'done' | 'failed' |
   /** A model call made inside the tool, counted and measured like any other round. */
   completion?: LibrarianCompletion; inputCharacters?: number } | { command: LibrarianCommand };
 const okay = (result: unknown): LibrarianInvocation => ({ result, status: 'done' });
+export function webForbidden(question: string) {
+  return /(?:웹|인터넷|외부|온라인|덕덕고|duckduckgo)\s*(?:검색|자료|도구|접속|조회|사용)?(?:은|을|를|도|에)?\s*(?:금지|불가|없이|빼고|제외|하지\s*(?:마|말|않)|쓰지\s*(?:마|말|않)|사용하지|검색하지|찾지\s*(?:마|말))|(?:이\s*책|책|서재|본문|문서)(?:\s*안)?(?:에서|으로)?만\s*(?:찾|검색|참고|답|설명|알려|사용)|\b(?:no|without|avoid|skip|do not|don't|never)\s+(?:use\s+|search\s+|browse\s+|the\s+)*(?:web|online|internet|duckduckgo|external search)\b/i.test(question);
+}
+
 const failed = (message: string): LibrarianInvocation => ({ result: { status: 'failed', message }, status: 'failed' });
 const nonempty = (value: unknown, max = 64_000): value is string => typeof value === 'string' && !!value.trim() && value.length <= max;
 const words = (value: unknown, max: number): value is string[] => Array.isArray(value) && value.length <= max && value.every(item => nonempty(item, 200));
@@ -186,13 +190,18 @@ async function shelfTool(name: string, args: Record<string, unknown>, options: L
     return card ? okay({ status: 'done', ...card }) : failed('The book was not found on the local shelf.');
   }
   if (name === 'research_topic') {
-    return words(args.queries, 6) && args.queries.length ? okay(await researchTopic(args.queries, options, signal)) : failed('Give one to six search words.');
+    if (!words(args.queries, 6) || !args.queries.length) return failed('Give one to six search words.');
+    const result = await researchTopic(args.queries, options, signal);
+    return result.meaningSearch !== 'done' && !result.totalCandidates
+      ? { status: 'failed', result: { ...result, status: 'failed', message: '의미 검색을 끝내지 못해 서재에 근거가 없는지 확인할 수 없습니다.' } }
+      : okay(result.meaningSearch === 'done' ? result : { ...result, partial: true,
+        message: '의미 검색이 끝나지 않아 다른 검색에서 찾은 후보만 표시합니다.' });
   }
   if (name === 'book_evidence') {
     const book = bookOf(args);
     if (!book || !nonempty(args.question, 2000) || args.terms !== undefined && !words(args.terms, 8)) return failed('Give the book, the question and search terms.');
     const read = await bookEvidence(book, args.question, (args.terms as string[] | undefined) ?? [], options, signal);
-    return { status: 'done', result: read.result, ...(read.completion && { completion: read.completion, inputCharacters: read.inputCharacters }) };
+    return { status: isRecord(read.result) && read.result.status === 'failed' ? 'failed' : 'done', result: read.result, ...(read.completion && { completion: read.completion, inputCharacters: read.inputCharacters }) };
   }
   return undefined;
 }
@@ -208,15 +217,18 @@ export async function invokeLibrarianTool(name: string, args: Record<string, unk
   const shelf = await shelfTool(name, args, options, signal);
   if (shelf) return shelf;
   if (name === 'search_web' && options.searchWeb) {
-    if (Object.keys(args).length !== 1 || !nonempty(args.query, 256)) return failed('Supply a short public search query.');
+    if (!question.trim() || question === '첨부 이미지' || webForbidden(question)) return failed('이 질문에서는 웹 검색을 사용하지 않습니다.');
+    if (Object.keys(args).length !== 1 || !nonempty(args.query, 256)) return failed('공개 검색어 하나를 256자 이내로 입력해 주세요.');
     // Models often paraphrase or add English keywords. Never forward terms from the book or history.
     const input = question.toLowerCase();
     const phrase = args.query.trim();
     const query = input.includes(phrase.toLowerCase()) ? phrase : phrase.split(/\s+/)
       .filter(word => word.length >= 2 && input.includes(word.toLowerCase())).join(' ');
-    if (!query) return failed('Copy a short public phrase exactly from the latest question. Do not add terms from context.');
+    if (!query) return { status: 'failed', result: { status: 'failed', code: 'query_mismatch',
+      message: '검색어가 이번 질문에 없어 전송하지 않았습니다. 질문에서 공개 핵심어를 원래 언어 그대로 골라 search_web을 다시 호출하세요.' } };
+    signal.throwIfAborted();
     const result = await options.searchWeb(query, signal);
-    if (isRecord(result) && result.status === 'unavailable') return failed('DuckDuckGo is unavailable. Do not claim web verification.');
+    if (isRecord(result) && result.status === 'unavailable') return failed('DuckDuckGo에서 결과를 받지 못했습니다. 웹에서 확인했다고 답하지 마세요.');
     return okay(result);
   }
   if (name === 'create_quiz') return quiz(args);

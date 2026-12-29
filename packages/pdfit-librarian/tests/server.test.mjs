@@ -1,7 +1,8 @@
+import { corrected, priorChange, rejected, requiresNewDecision, verifiedAnswer, webSettled, blockedBook, reconcileBulk } from '../dist/server/execution.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { invokeLibrarianTool, librarianTools, sanitizeData } from '../dist/server/tools.js';
-import { guardChange, attemptKey, searchingInCircles, unfinished } from '../dist/server/reconcile.js';
+import { trackPendingJob, reconcileJob, recordAttempt, guardChange, attemptKey, searchingInCircles, unfinished } from '../dist/server/reconcile.js';
 import { acceptReceipt } from '../dist/server/index.js';
 
 const signal = new AbortController().signal;
@@ -137,4 +138,87 @@ test('a comment is a direct library tool even without a book', async () => {
   const { command } = await invoke('pdfit_comments__create', { body: 'summary' });
   assert.equal(command.action, 'comments.create');
   assert.equal(command.kind, 'change');
+});
+
+test('only a successful matching correction clears a rejected input', () => {
+  const run = state();
+  Object.assign(run.turn, { question: '플로매칭 웹 검색', artifacts: [] });
+  const step = { id: 'a', action: 'search_web', status: 'failed', message: '검색어 불일치' };
+  run.turn.steps.push(step);
+  rejected(run, step, { query: 'flow matching' });
+  corrected(run, 'search_book', { query: '플로매칭' });
+  assert.equal(verifiedAnswer(run, '책에서만 확인했습니다.').status, 'incomplete');
+  corrected(run, 'search_web', { query: '플로매칭' });
+  assert.equal(verifiedAnswer(run, '결과').status, 'complete');
+  run.turn.question = '플로매칭을 설명해 줘. 필요하다면 책 본문 외에도 웹검색등으로 추가 자료를 모아';
+  run.turn.steps.push({ ...step, id: 'b', recovered: false });
+  const answer = verifiedAnswer(run, '설명');
+  assert.equal(answer.status, 'complete');
+  assert.match(answer.answer, /보조 웹 검색/);
+  assert.equal(webSettled(run), true);
+  run.turn.steps = [{ action: 'search_web', status: 'done' }];
+  assert.equal(webSettled(run), true);
+  run.turn.question = '웹 검색을 두 번 해 줘';
+  assert.equal(webSettled(run), false);
+});
+
+test('a failed prerequisite and an existing write receipt both prevent a second dispatch', () => {
+  const run = { ...state(), batchStart: 0, attemptKeys: {} };
+  const change = { id: 'one', action: 'comments.create', kind: 'change', args: { body: 'text' } };
+  run.turn.steps.push({ action: 'ocr.read', status: 'failed' });
+  assert.equal(requiresNewDecision(run, change), true);
+  run.turn.steps.push({ ...change, status: 'unknown' });
+  recordAttempt(run, change.id, change.action, change.args);
+  assert.equal(priorChange(run, { ...change, id: 'two' }).status, 'unknown');
+  run.turn.steps[1].status = 'done';
+  assert.equal(priorChange(run, { ...change, id: 'three' }).status, 'done');
+  assert.equal(priorChange(run, { ...change, args: { body: 'other' } }), undefined);
+});
+
+test('empty answers and unverified comment saves are incomplete', () => {
+  const run = state();
+  Object.assign(run.turn, { question: '코멘트로 저장해 줘', artifacts: [] });
+  assert.equal(verifiedAnswer(run, '  ').status, 'incomplete');
+  assert.equal(verifiedAnswer(run, '저장했습니다.').status, 'incomplete');
+  run.turn.steps.push({ action: 'comments.create', status: 'done' });
+  assert.equal(verifiedAnswer(run, '저장했습니다.').status, 'complete');
+});
+
+test('a bookstore poll and a cancellation can only settle the matching book and job', () => {
+  const run = { ...state(), pendingJobs: [], attemptKeys: {} };
+  const target = { folder: 'A', filename: 'a.pdf' };
+  run.turn.steps.push({ id: 'lookup', status: 'pending' }, { id: 'cancel', status: 'pending' });
+  trackPendingJob(run, { id: 'lookup', action: 'bookstore.find', args: target }, {}, 0);
+  trackPendingJob(run, { id: 'cancel', action: 'ocr.cancel_scan', args: { ...target, id: 'scan' } }, {}, 0);
+  reconcileJob(run, { action: 'bookstore.read', args: { ...target, folder: 'B' } }, { polling: false });
+  reconcileJob(run, { action: 'ocr.status', args: target }, { job: { id: 'other', status: 'cancelled' } });
+  assert.equal(run.pendingJobs.length, 2);
+  reconcileJob(run, { action: 'bookstore.read', args: target }, { polling: false });
+  reconcileJob(run, { action: 'ocr.status', args: target }, { job: { id: 'scan', status: 'cancelled' } });
+  assert.equal(unfinished(run), false);
+});
+
+test('a policy block stays open until an approved bulk change covers that operation and book', () => {
+  const run = state();
+  const change = command('library.favorite_set', { ...book, enabled: true });
+  run.turn.steps.push({ ...change, status: 'failed' });
+  blockedBook(run, change);
+  reconcileBulk(run, command('library.bulk_change', { operation: 'favorite', books: [other] }));
+  reconcileBulk(run, command('library.bulk_change', { operation: 'unfavorite', books: [book] }));
+  assert.equal(unfinished(run), true);
+  reconcileBulk(run, command('library.bulk_change', { operation: 'favorite', books: [book] }));
+  assert.equal(unfinished(run), false);
+});
+
+test('a library action cannot rely on an implicit current book or page', async () => {
+  for (const name of ['pdfit_library__open_book', 'pdfit_ocr__read', 'pdfit_tags__add']) {
+    assert.equal((await invoke(name, {})).status, 'failed');
+  }
+  assert.equal((await invoke('pdfit_ocr__read', book)).status, 'failed');
+  assert.equal((await invoke('pdfit_ocr__read', { ...book, page: 1 })).command.action, 'ocr.read');
+});
+
+test('malformed evidence is distinguishable from an empty evidence list', async () => {
+  const result = await invoke('book_evidence', { ...book, question: '무슨 책?' }, { catalog, complete: async () => ({ content: 'not-json', toolCalls: [] }) });
+  assert.equal(result.status, 'failed');
 });

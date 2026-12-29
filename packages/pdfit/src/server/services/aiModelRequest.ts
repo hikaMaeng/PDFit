@@ -9,7 +9,8 @@ export { AiModelRequestError } from './aiModelFailure.js';
 
 export const AI_MODEL_REQUEST_TIMEOUT_MS = aiModelTimeoutMs();
 export { AI_MODEL_PRIORITY } from './aiModelQueue.js';
-const MAX_TOOL_CALL_LENGTH = 32 * 1024;
+// A PDF edit can include a million characters, each escaped as six JSON characters.
+const MAX_TOOL_CALL_LENGTH = 6 * 1024 * 1024;
 const MAX_TOOL_CALLS = 16;
 const outputTokenPolicy = createRequire(import.meta.url)('./llm-output-token-parameters.json') as typeof OutputTokenParameterPolicy;
 const outputTokenKeys = new Set(outputTokenPolicy.names.map((key) => key.replaceAll('_', '')));
@@ -128,6 +129,7 @@ async function readAiCompletion(endpoint: string, payload: object, {
   };
   let finishReason: string | null = null;
   const calls = new Map<number, AiChatToolCall>();
+  let argumentSize = 0;
   const invalidToolCall = () => new Error('AI model returned an invalid tool call');
   const keepToolCalls = (value: unknown, streaming: boolean) => {
     if (!allowToolCalls || value == null) return;
@@ -142,6 +144,8 @@ async function readAiCompletion(endpoint: string, payload: object, {
       }
       call.id += item.id ?? '';
       call.function.name += item.function?.name ?? '';
+      argumentSize += item.function?.arguments?.length ?? 0;
+      if (argumentSize > MAX_TOOL_CALL_LENGTH * 2) throw invalidToolCall();
       call.function.arguments += item.function?.arguments ?? '';
       if (call.id.length > 256 || call.function.name.length > 128 || call.function.arguments.length > MAX_TOOL_CALL_LENGTH) {
         throw invalidToolCall();

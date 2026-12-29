@@ -11,6 +11,8 @@ const ko = {
   actions: (count: number) => `작업 ${count}개`, seconds: (count: number) => `${count}초`,
   rounds: (count: number, seconds: string) => `모델 호출 ${count}회 · ${seconds}초`, remove: (name: string) => `${name} 빼기`,
   correct: '정답', correctAnswer: (answer: string) => `오답 · 정답은 ${answer}`, retryQuiz: '다시 풀기', relationships: '도해 관계', download: '내려받기',
+  partial: '일부 결과',
+  resolution: { retry: '재시도로 해결', declined: '승인 거절', optional: '보조 검색 생략', duplicate: '재실행 생략' },
   status: { running: '작업 중', complete: '완료', failed: '실패', cancelled: '중단', incomplete: '미완료', done: '완료', pending: '진행 중', unknown: '결과 확인 불가' },
 };
 
@@ -29,6 +31,8 @@ const en: LibrarianText = {
   actions: count => `${count} actions`, seconds: count => `${count}s`,
   rounds: (count, seconds) => `${count} model calls · ${seconds}s`, remove: name => `Remove ${name}`,
   correct: 'Correct', correctAnswer: answer => `Correct answer: ${answer}`, retryQuiz: 'Try again', relationships: 'Diagram relationships', download: 'Download',
+  partial: 'Partial results',
+  resolution: { retry: 'Resolved on retry', declined: 'Declined', optional: 'Optional search skipped', duplicate: 'Repeat skipped' },
   status: { running: 'Working', complete: 'Complete', failed: 'Failed', cancelled: 'Cancelled', incomplete: 'Incomplete', done: 'Done', pending: 'Pending', unknown: 'Result unknown' },
 };
 

@@ -31,7 +31,7 @@ const Reply = memo(function Reply({ row, t, onPage }: { row: ReplyModel; t: BotT
     {turn.steps.length > 0 && <Box component="details" open={turn.status === 'running' || turn.status === 'incomplete'} sx={{ color: 'text.secondary', fontSize: 13 }}>
       <summary>{t.actions(turn.steps.length)} · {t.status[turn.status]}</summary>
       <Stack component="ul" spacing={0.5} sx={{ pl: 2.5, mb: 0.5 }}>{turn.steps.map(step => <Box component="li" key={step.id}>
-        <Typography variant="body2">{step.label} · {t.status[step.status]}</Typography>{step.message && <Typography variant="caption">{step.message}</Typography>}
+        <Typography variant="body2">{step.label} · {step.recovered ? t.resolution[step.recovered] : step.partial ? t.partial : t.status[step.status]}</Typography>{!step.recovered && step.message && <Typography variant="caption">{step.message}</Typography>}
       </Box>)}</Stack>
     </Box>}
     {turn.answer && <Box sx={{ fontSize: '0.9rem', overflowWrap: 'anywhere', '& pre': { overflow: 'auto', bgcolor: 'action.hover', p: 1 }, '& table': { borderCollapse: 'collapse', width: '100%', fontSize: '0.85rem' }, '& td, & th': { p: 0.5, border: '1px solid', borderColor: 'divider' }, '& p': { mt: 0, mb: 1 } }}>
@@ -55,7 +55,8 @@ const Reply = memo(function Reply({ row, t, onPage }: { row: ReplyModel; t: BotT
           {round.backend ? ` · ${round.backend}` : ''}
           {round.model ? ` · ${round.model}` : ''}
           {round.affinity !== undefined ? ` · 릴레이 세션 ${round.affinity ? '지정' : '미지정'}` : ''}
-          {round.sharedPrefixCharacters !== undefined ? ` · 동일 입력 접두사 ${round.sharedPrefixCharacters.toLocaleString()}자(로컬 비교)` : ''}
+          {round.relayRef ? ` · 세션 지문 ${round.relayRef}` : ''}
+        {round.sharedPrefixCharacters !== undefined ? ` · 동일 입력 접두사 ${round.sharedPrefixCharacters.toLocaleString()}자(로컬 비교)` : ''}
         </Typography>)}
       </Box>}
       {canCopyAnswer && <CopyButton text={turn.answer} label={t.copyAnswer} t={t} />}

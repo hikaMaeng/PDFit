@@ -317,6 +317,8 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
     const data = await host.execute(command.action, a);
     if (data === false || record(data)?.ok === false || record(data)?.status === 'failed') throw new ActionFailure('The library screen did not complete the operation.');
     if (data === undefined) throw new ActionFailure('The library screen does not support this action.');
+    if (command.action === 'drive.connection_state') return { data, status: 200, receiptStatus: 'done' };
+    if (command.action === 'drive.connect' && record(data)?.status === 'done') return { data, status: 200, receiptStatus: 'done' };
     return {data,status:200,...(record(data)?.status==='pending'&&{receiptStatus:'pending' as const})};
   }
 

@@ -16,7 +16,7 @@ export type LibrarianCommand = {
 /** `declined` marks a change the user refused, so that it is not attempted again. */
 export type LibrarianReceipt = { commandId: string; status: LibrarianReceiptStatus; data?: unknown; message?: string; declined?: boolean };
 export type LibrarianArtifact = { id: string; kind: 'quiz' | 'diagram' | 'image' | 'audio'; title: string; data: unknown };
-export type LibrarianStepLog = { id: string; action: string; label: string; status: 'running' | LibrarianReceiptStatus; message?: string };
+export type LibrarianStepLog = { id: string; action: string; label: string; status: 'running' | LibrarianReceiptStatus; message?: string; partial?: boolean; recovered?: 'retry' | 'optional' | 'declined' | 'duplicate' };
 export type LibrarianModelRound = { number: number; elapsedMs: number; queueMs?: number; firstTokenMs?: number;
   promptTokens?: number; cachedTokens?: number; completionTokens?: number; backend?: string; model?: string;
   toolset?: string; affinity?: boolean; inputCharacters: number; sharedPrefixCharacters?: number; toolCalls: number };
@@ -110,6 +110,8 @@ export function parseLibrarianSession(value: unknown): LibrarianSession | null {
     for (const step of turn.steps) {
       if (!isRecord(step) || !text(step.id, 256) || !text(step.action, 256) || !text(step.label, 500) ||
           !['running', 'done', 'failed', 'pending', 'unknown'].includes(step.status as string) ||
+          (step.partial !== undefined && typeof step.partial !== 'boolean') ||
+          (step.recovered !== undefined && !['retry', 'optional', 'declined', 'duplicate'].includes(step.recovered as string)) ||
           (step.message !== undefined && !text(step.message, 8000))) return null;
     }
     for (const artifact of turn.artifacts) {

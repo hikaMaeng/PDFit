@@ -29,6 +29,8 @@ const ko = {
   actions: (count: number) => `작업 ${count}개`, seconds: (count: number) => `${count}초`, goToPage: (page: number) => `${page}쪽으로 이동`,
   rounds: (count: number, seconds: string) => `모델 호출 ${count}회 · ${seconds}초`, remove: (name: string) => `${name} 빼기`,
   correct: '정답', correctAnswer: (answer: string) => `오답 · 정답은 ${answer}`, retryQuiz: '다시 풀기', relationships: '도해 관계', download: '내려받기',
+  partial: '일부 결과',
+  resolution: { retry: '재시도로 해결', declined: '승인 거절', optional: '보조 검색 생략', duplicate: '재실행 생략' },
   status: { running: '작업 중', complete: '완료', failed: '실패', cancelled: '중단', incomplete: '미완료', done: '완료', pending: '진행 중', unknown: '결과 확인 불가' },
 };
 
@@ -62,6 +64,8 @@ const en: BotText = {
   actions: count => `${count} actions`, seconds: count => `${count}s`, goToPage: page => `Go to page ${page}`,
   rounds: (count, seconds) => `${count} model calls · ${seconds}s`, remove: name => `Remove ${name}`,
   correct: 'Correct', correctAnswer: answer => `Correct answer: ${answer}`, retryQuiz: 'Try again', relationships: 'Diagram relationships', download: 'Download',
+  partial: 'Partial results',
+  resolution: { retry: 'Resolved on retry', declined: 'Declined', optional: 'Optional search skipped', duplicate: 'Repeat skipped' },
   status: { running: 'Working', complete: 'Complete', failed: 'Failed', cancelled: 'Cancelled', incomplete: 'Incomplete', done: 'Done', pending: 'Pending', unknown: 'Result unknown' },
 };
 
@@ -74,12 +78,16 @@ export function failureDetails(turn: Bot2Turn, t: BotText): string[] {
   const lines: string[] = [];
   if (interruption?.round) lines.push(t.missingRound(interruption.round));
   if (interruption) lines.push(t.interruption[interruption.reason]);
-  const lastDone = [...steps].reverse().find(step => step.status === 'done');
-  if (lastDone) lines.push(t.lastDone(lastDone.label));
-  const check = steps.find(step => step.status === 'unknown' || step.status === 'pending')
-    ?? steps.find(step => step.status === 'done' && actionFor(step.action)?.kind !== 'read');
+  const unresolved = steps.filter(step => !step.recovered && ['unknown', 'pending', 'failed'].includes(step.status));
+  for (const step of unresolved) lines.push([step.label, t.status[step.status], step.message].filter(Boolean).join(' · '));
+  const check = steps.find(step => {
+    const kind = actionFor(step.action)?.kind;
+    return (kind === 'change' || kind === 'job') && (step.status === 'unknown' || step.status === 'pending' || interruption && step.status === 'done');
+  });
   if (check) lines.push(t.checkBeforeRetry(check.label));
   else if (interruption) {
+    const lastDone = [...steps].reverse().find(step => step.status === 'done');
+    if (lastDone) lines.push(t.lastDone(lastDone.label));
     if (/코멘트|댓글|\bcomments?\b/i.test(turn.question) && steps.every(step => actionFor(step.action)?.kind === 'read')) lines.push(t.noComment);
     lines.push(t.retry);
   }

@@ -453,6 +453,8 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     const data = await host.execute(command.action, args);
     if (data === false || record(data)?.ok === false || record(data)?.status === 'failed') throw new ActionFailure('The active PDFit surface did not complete the operation.');
     if (data === undefined) throw new ActionFailure('The active PDFit surface does not support this action.');
+    if (command.action === 'drive.connection_state') return { data, status: 200, receiptStatus: 'done' };
+    if (command.action === 'drive.connect' && record(data)?.status === 'done') return { data, status: 200, receiptStatus: 'done' };
     return {data,status:200,...(record(data)?.status==='pending'&&{receiptStatus:'pending' as const})};
   }
 

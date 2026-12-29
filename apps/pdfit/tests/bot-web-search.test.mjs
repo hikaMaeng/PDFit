@@ -57,3 +57,16 @@ test('an empty search differs from blocked, oversized or unexpected DuckDuckGo r
     assert.deepEqual(await run(response), { status: 'unavailable', matches: [] });
   }
 });
+
+test('an explicit ban or a translated query cannot send text to either web search', async () => {
+  const calls = [];
+  const options = { searchWeb: async query => { calls.push(query); return { status: 'ok' }; } };
+  for (const invoke of [
+    (args, q) => invokeLibrarianTool('search_web', args, options, signal, q),
+    (args, q) => invokeBot2Tool('search_web', args, context, options, signal, q),
+  ]) {
+    assert.equal((await invoke({ query: '플로매칭' }, '플로매칭을 설명해 줘. 웹 검색 금지.')).status, 'failed');
+    assert.equal((await invoke({ query: 'flow matching' }, '플로매칭을 검색해 줘')).result.code, 'query_mismatch');
+  }
+  assert.deepEqual(calls, []);
+});

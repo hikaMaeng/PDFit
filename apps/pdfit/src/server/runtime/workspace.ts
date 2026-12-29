@@ -14,6 +14,7 @@ import {
 import { createBot2Router } from '@pdfit/bot2/server';
 import { createLibrarianRouter, type LibrarianRouterOptions } from '@pdfit/librarian/server';
 import { createLibrarianCatalog } from '../services/librarianCatalog.js';
+import { relayReference, viewerModelHeaders } from '../services/viewerModelHeaders.js';
 import { createBot2Media } from '../services/bot2Media.js';
 import { PostgresMetadataStore, createStudyComicStore, createStudyEducationStore } from '@pdfit/pdfit/server/postgres';
 import { createMcpRouter } from '../routes/mcp.js';
@@ -184,7 +185,8 @@ export async function createAccountWorkspace(
   });
   const unsupportedUsage = new Set<string>();
   // Both bots call the account's default model the same way; each keeps its own conversation state.
-  const botComplete: LibrarianRouterOptions['complete'] = async (messages, tools, signal, progress, routing, stream) => {
+  const botComplete = async (...args: [...Parameters<LibrarianRouterOptions['complete']>, viewerSessionId?: string]) => {
+    const [messages, tools, signal, progress, routing, stream, viewerSessionId] = args;
     const model = await resolveChat();
     if (!model) throw new Error('Select a default LLM in PDFit AI settings');
     const started = Date.now();
@@ -195,7 +197,7 @@ export async function createAccountWorkspace(
     const firstToken = () => { firstTokenMs ??= Date.now() - started; };
     const key = `${model.baseUrl}\n${model.model}`;
     const endpointKey = createHash('sha256').update(key).digest('hex');
-    const headers = { ...model.headers };
+    const headers = viewerSessionId ? viewerModelHeaders(model.headers ?? {}, viewerSessionId, endpointKey) : { ...model.headers };
     const configuredSession = Object.keys(headers).some(name => /^(x-apibond-session-id|x-session-id)$/i.test(name));
     let relaySession = !configuredSession && routing?.endpointKey === endpointKey ? routing.relaySession : undefined;
     if (relaySession) headers['x-apibond-session-id'] = relaySession;
@@ -219,7 +221,8 @@ export async function createAccountWorkspace(
       completion = await invoke(false);
     }
     return { ...completion, ...(relaySession && { routing: { endpointKey, relaySession } }),
-      metrics: { ...usage, model: model.model, queueMs, firstTokenMs, backend, affinity } };
+      metrics: { ...usage, model: model.model, queueMs, firstTokenMs, backend, affinity,
+        ...(viewerSessionId && { relayRef: relayReference(headers, relaySession) }) } };
   };
   const botServices = {
     ...createBot2Media(settings, modelRequest),

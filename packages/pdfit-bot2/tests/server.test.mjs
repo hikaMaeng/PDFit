@@ -1,3 +1,4 @@
+import { corrected, priorChange, rejected, requiresNewDecision, verifiedAnswer, webSettled, reconcileOutline } from '../dist/server/execution.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bot2Tools, invokeBot2Tool, sanitizeData } from '../dist/server/tools.js';
@@ -231,4 +232,108 @@ test('content search pages keep citations, distinguish the server limit and leav
     assert.equal(last.nextOffset, undefined);
   }
   assert.equal(pageSearchHits({ action: 'other', args: {} }, data), data);
+});
+
+test('only a successful matching correction clears a rejected input', () => {
+  const run = state();
+  Object.assign(run.turn, { question: '플로매칭 웹 검색', artifacts: [] });
+  const step = { id: 'a', action: 'search_web', status: 'failed', message: '검색어 불일치' };
+  run.turn.steps.push(step);
+  rejected(run, step, { query: 'flow matching' });
+  corrected(run, 'search_book', { query: '플로매칭' });
+  assert.equal(verifiedAnswer(run, '책에서만 확인했습니다.').status, 'incomplete');
+  corrected(run, 'search_web', { query: '플로매칭' });
+  assert.equal(verifiedAnswer(run, '결과').status, 'complete');
+  run.turn.question = '플로매칭을 설명해 줘. 필요하다면 책 본문 외에도 웹검색등으로 추가 자료를 모아';
+  run.turn.steps.push({ ...step, id: 'b', recovered: false });
+  const answer = verifiedAnswer(run, '설명');
+  assert.equal(answer.status, 'complete');
+  assert.match(answer.answer, /보조 웹 검색/);
+  assert.equal(webSettled(run), true);
+  run.turn.steps = [{ action: 'search_web', status: 'done' }];
+  assert.equal(webSettled(run), true);
+  run.turn.question = '웹 검색을 두 번 해 줘';
+  assert.equal(webSettled(run), false);
+});
+
+test('a failed prerequisite and an existing write receipt both prevent a second dispatch', () => {
+  const run = { ...state(), batchStart: 0, attemptKeys: {} };
+  const change = { id: 'one', action: 'comments.create', kind: 'change', args: { body: 'text' } };
+  run.turn.steps.push({ action: 'ocr.read', status: 'failed' });
+  assert.equal(requiresNewDecision(run, change), true);
+  run.turn.steps.push({ ...change, status: 'unknown' });
+  recordAttempt(run, change.id, change.action, change.args);
+  assert.equal(priorChange(run, { ...change, id: 'two' }).status, 'unknown');
+  run.turn.steps[1].status = 'done';
+  assert.equal(priorChange(run, { ...change, id: 'three' }).status, 'done');
+  assert.equal(priorChange(run, { ...change, args: { body: 'other' } }), undefined);
+});
+
+test('empty answers and unverified comment saves are incomplete', () => {
+  const run = state();
+  Object.assign(run.turn, { question: '코멘트로 저장해 줘', artifacts: [] });
+  assert.equal(verifiedAnswer(run, '  ').status, 'incomplete');
+  assert.equal(verifiedAnswer(run, '저장했습니다.').status, 'incomplete');
+  run.turn.steps.push({ action: 'comments.create', status: 'done' });
+  assert.equal(verifiedAnswer(run, '저장했습니다.').status, 'complete');
+});
+
+test('a bookstore poll and a cancellation can only settle the matching book and job', () => {
+  const run = { ...state(), pendingJobs: [], attemptKeys: {} };
+  const target = { folder: 'A', filename: 'a.pdf' };
+  run.turn.steps.push({ id: 'lookup', status: 'pending' }, { id: 'cancel', status: 'pending' });
+  trackPendingJob(run, { id: 'lookup', action: 'bookstore.find', args: target }, {}, 0);
+  trackPendingJob(run, { id: 'cancel', action: 'ocr.cancel_scan', args: { ...target, id: 'scan' } }, {}, 0);
+  reconcileJob(run, { action: 'bookstore.read', args: { ...target, folder: 'B' } }, { polling: false });
+  reconcileJob(run, { action: 'ocr.status', args: target }, { job: { id: 'other', status: 'cancelled' } });
+  assert.equal(run.pendingJobs.length, 2);
+  reconcileJob(run, { action: 'bookstore.read', args: target }, { polling: false });
+  reconcileJob(run, { action: 'ocr.status', args: target }, { job: { id: 'scan', status: 'cancelled' } });
+  assert.equal(unfinished(run), false);
+});
+
+test('direct routing distinguishes consent, interpretation, speech and tail ranges', async () => {
+  for (const question of ['목차를 페이지에 연결해도 될지 알려줘', '목차를 페이지에 연결해 달라는 게 아니야', '현재 페이지에서 저자가 한 주장을 알려줘']) {
+    assert.equal(directOperation(question, context), undefined);
+    const result = await invokeBot2Tool('pdfit_outline__align', {}, context, {}, new AbortController().signal, question);
+    assert.equal(result.status, 'failed');
+  }
+  assert.deepEqual(directOperation('현재 페이지를 읽어줘', context).actions, [{ action: 'viewer.speech_control', args: { operation: 'play' } }]);
+  assert.equal(directOperation('목차에서 마지막 3개 항목을 보여줘', context).lastCount, 3);
+  for (const access of ['sample', 'free-drive']) {
+    const names = bot2Tools({}, { ...context, viewer: { access } }).map(tool => tool.function.name);
+    for (const name of ['pdfit_outline__align', 'pdfit_viewer__speech_control', 'pdfit_viewer__robo']) assert.ok(!names.includes(name));
+  }
+});
+
+test('incomplete alignment requires every unresolved key and an actual destination', () => {
+  const run = state();
+  const first = { id: 'align', action: 'outline.align', status: 'failed' };
+  run.turn.steps.push(first);
+  reconcileOutline(run, first, 'failed', { unresolved: 2, unresolvedEntries: [{ key: 'a' }, { key: 'b' }] });
+  const set = (key, page) => reconcileOutline(run, { action: 'viewer.outline_set_page', args: { key, page } }, 'done');
+  set('a', 5); set('b', null); set('c', 7);
+  assert.equal(unfinished(run), true);
+  set('b', 8);
+  assert.equal(unfinished(run), false);
+});
+
+test('a web failure never suggests retrying completed book search', async () => {
+  const { failureDetails, botText } = await import('../dist/front/messages.js');
+  const steps = [{ action: 'search_book', label: 'search_book', status: 'done' }, { action: 'search_web', label: 'DuckDuckGo', status: 'failed', message: '통신 오류' }];
+  assert.deepEqual(failureDetails({ steps }, botText('ko')), ['DuckDuckGo · 실패 · 통신 오류']);
+});
+
+test('a library still indexing can return partial evidence, never a verified absence', async () => {
+  const search = result => invokeBot2Tool('search_book', { query: '플로매칭' }, context,
+    { searchBook: async () => result }, new AbortController().signal);
+  for (const status of ['unconfigured', 'unavailable', 'indexing']) {
+    assert.equal((await search({ status, hits: [] })).status, 'failed');
+  }
+  const hits = [{ page: 12, text: '플로매칭' }];
+  const result = await search({ status: 'indexing', hits });
+  assert.equal(result.status, 'done');
+  assert.equal(result.result.partial, true);
+  assert.deepEqual(result.result.hits, hits);
+  assert.equal((await search({ status: 'ready', hits: [] })).status, 'done');
 });

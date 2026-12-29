@@ -121,6 +121,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
   const shownBook = useRef<string>();
   // Set only after the lookup finished, so an interrupted one runs again.
   const resumedBook = useRef<string>();
+  const selectionVersion = useRef(0);
   const currentHost = useRef(host);
   currentHost.current = host;
   const onPage = useCallback((page: number) => { void currentHost.current.execute('viewer.navigate', { page }).catch(() => undefined); }, []);
@@ -160,6 +161,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
   };
 
   useEffect(() => {
+    const version = selectionVersion.current;
     const entry = opening.current;
     opening.current = undefined;
     if (!open || busy) return;
@@ -177,11 +179,11 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
       const value = await history;
       if (!current) return;
       acceptHistory(value);
-      if (!resume) return;
+      if (!resume || version !== selectionVersion.current) return;
       if (!book) { resumedBook.current = key; return; }
       if (!isRecord(value) || !isBot2Id(value.latest)) { resumedBook.current = key; return; }
       const latest = parseSession(await request(`/sessions/${value.latest}`));
-      if (!current || shownBook.current !== key || active.current) return;
+      if (!current || version !== selectionVersion.current || shownBook.current !== key || active.current) return;
       resumedBook.current = key;
       if (!model.selection.value) model.accept(latest);
     })().catch(reason => { if (current) setError(reason instanceof Error ? reason.message : String(reason)); });
@@ -220,6 +222,8 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
   }, [surface, model]);
 
   const chooseSession = async (id: string) => {
+    selectionVersion.current++;
+    resumedBook.current = shownBook.current;
     setConnection(undefined);
     if (!id) { model.accept(null); setError(''); return; }
     setLoading(true); setError('');
@@ -268,7 +272,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
         executed.add(command.id);
         await reliableRequest(`/turns/${id}/begin`, post({ tabId: run.context.tabId, consumerId, commandId: command.id }, controller.signal), controller.signal);
         model.working.set(command.label);
-        const before = parseBot2Context(await currentHost.current.snapshot());
+        const before = await Promise.resolve().then(() => currentHost.current.snapshot()).then(parseBot2Context).catch(() => null);
         let receipt: Bot2Receipt;
         const contextChanged = !before || before.tabId !== run.context.tabId || before.surface !== run.context.surface || JSON.stringify(before.book) !== JSON.stringify(run.context.book) ||
           before.revision !== run.context.revision;
@@ -313,14 +317,15 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
         if (controller.signal.aborted) break;
         if (command.action === 'viewer.outline') receipt.data = summarizeBot2Outline(receipt.data, Number(command.args.offset ?? 0), Number(command.args.limit ?? 25));
         if (command.action === 'viewer.state' && isRecord(receipt.data)) receipt.data = { ...receipt.data, outline: summarizeBot2Outline(receipt.data.outline) };
-        const currentAfter = parseBot2Context(await currentHost.current.snapshot()) ?? before ?? run.context;
-        const sameDocument = currentAfter.tabId === run.context.tabId && currentAfter.surface === run.context.surface &&
-          JSON.stringify(currentAfter.book) === JSON.stringify(run.context.book);
-        const expectedRevision = currentAfter.revision === run.context.revision || command.action === 'viewer.edit_pdf' && receipt.status === 'done';
-        const after = sameDocument && !contextChanged && expectedRevision ? currentAfter : run.context;
-        model.working.set(t.checking);
-        run.context = compactBot2Context(after);
         run.unsubmitted = { receipt, context: run.context };
+        model.working.set(t.checking);
+        const currentAfter = await Promise.resolve().then(() => currentHost.current.snapshot()).then(parseBot2Context).catch(() => null);
+        if (currentAfter && currentAfter.tabId === run.context.tabId && currentAfter.surface === run.context.surface) {
+          run.unsubmitted.context = compactBot2Context(currentAfter);
+          if (!contextChanged && JSON.stringify(currentAfter.book) === JSON.stringify(run.context.book)) run.context = run.unsubmitted.context;
+        } else if (currentAfter) {
+          run.unsubmitted.receipt = { commandId: command.id, status: 'unknown', message: t.documentChanged };
+        }
         step = await sendReceipt();
       }
       if (controller.signal.aborted) return;
@@ -380,7 +385,8 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
     const turnId = runningId;
     void (async () => {
       try {
-        const context = parseBot2Context(await currentHost.current.snapshot());
+        const previous = recoverable.current?.id === turnId ? recoverable.current : undefined;
+        const context = previous?.unsubmitted?.context ?? parseBot2Context(await currentHost.current.snapshot());
         if (!context) return;
         let cursor: string | undefined;
         while (!controller.signal.aborted) {
@@ -392,7 +398,6 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
             setConnection(step.connection);
             if (step.session.turns.find(turn => turn.id === turnId)?.status !== 'running') return;
             if (step.connection === 'owner' && !active.current) {
-              const previous = recoverable.current?.id === turnId ? recoverable.current : undefined;
               const run: ActiveRun = previous ? { ...previous, controller: new AbortController() } : { id: turnId, sessionId: session.id, context: compactBot2Context(context),
                 controller: new AbortController(), consumerId: uuid(), attachments: [], uploads: [] };
               await driveRun(run, step);
@@ -437,7 +442,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
     {open && <Frame kind="bot" book={book} id={panelId} testId="bot2-panel" title={t.name} icon={<SmartToyOutlinedIcon color="primary" fontSize="small" />} onClose={close}
       actions={<>
         <SessionPicker model={model} t={t} disabled={busy || loading} chooseSession={chooseSession} />
-        <Tooltip title={t.newConversation}><span><IconButton size="small" disabled={busy || loading} onClick={() => { model.accept(null); setError(''); }} aria-label={t.newConversation}><AddIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title={t.newConversation}><span><IconButton size="small" disabled={busy || loading} onClick={() => { void chooseSession(''); }} aria-label={t.newConversation}><AddIcon fontSize="small" /></IconButton></span></Tooltip>
       </>}>
       <Box ref={log} role="log" aria-label={t.name} onScroll={event => { const { scrollTop, clientHeight, scrollHeight } = event.currentTarget; followEnd.current = scrollHeight - scrollTop - clientHeight < 48; }}
         sx={{ flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain', p: 1.5 }}>

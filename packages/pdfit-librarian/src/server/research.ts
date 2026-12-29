@@ -18,10 +18,16 @@ function meaningHits(value: unknown, query: string): TopicHit[] {
 export async function researchTopic(queries: string[], options: LibrarianRouterOptions, signal: AbortSignal) {
   const catalog = options.catalog!;
   const found = await catalog.topicHits(queries);
-  let meaning: 'done' | 'unavailable' = options.searchLibrary ? 'done' : 'unavailable';
+  let meaning: 'done' | 'unavailable' | 'unconfigured' | 'indexing' = options.searchLibrary ? 'done' : 'unavailable';
   if (options.searchLibrary) for (const query of queries) {
     signal.throwIfAborted();
-    try { found.push(...meaningHits(await options.searchLibrary(query, signal), query)); }
+    try {
+      const result = await options.searchLibrary(query, signal);
+      if (isRecord(result) && (result.status === 'unavailable' || result.status === 'unconfigured' || result.status === 'indexing')) {
+        meaning = result.status;
+      }
+      found.push(...meaningHits(result, query));
+    }
     catch { signal.throwIfAborted(); meaning = 'unavailable'; }
   }
   const books = new Map<string, TopicHit[]>();
@@ -49,12 +55,14 @@ Copy quotes character by character from the page text, one or two sentences each
 
 const squash = (value: string) => value.normalize('NFC').replace(/\s+/g, '').toLowerCase();
 
-function parseEvidence(content: string): { page: number; quote: string; claim: string }[] {
+function parseEvidence(content: string): { page: number; quote: string; claim: string }[] | undefined {
   const start = content.indexOf('{'), end = content.lastIndexOf('}');
-  if (start < 0 || end <= start) return [];
+  if (start < 0 || end <= start) return;
   let value: unknown;
-  try { value = JSON.parse(content.slice(start, end + 1)); } catch { return []; }
-  const rows = isRecord(value) && Array.isArray(value.evidence) ? value.evidence : [];
+  try { value = JSON.parse(content.slice(start, end + 1)); } catch { return; }
+  if (!isRecord(value) || !Array.isArray(value.evidence)) return;
+  const rows = value.evidence;
+  if (rows.some(row => !isRecord(row) || !Number.isInteger(row.page) || typeof row.quote !== 'string' || typeof row.claim !== 'string')) return;
   return rows.flatMap(row => isRecord(row) && Number.isInteger(row.page) && typeof row.quote === 'string' && typeof row.claim === 'string'
     ? [{ page: Number(row.page), quote: row.quote.slice(0, 600), claim: row.claim.slice(0, 400) }] : []).slice(0, 6);
 }
@@ -66,15 +74,17 @@ function parseEvidence(content: string): { page: number; quote: string; claim: s
 export async function bookEvidence(book: LibrarianBook, question: string, terms: string[], options: LibrarianRouterOptions,
   signal: AbortSignal): Promise<{ result: unknown; completion?: LibrarianCompletion; inputCharacters: number }> {
   let named: number[] = [];
+  let meaningSearch = options.searchBook ? 'done' : 'unavailable';
   if (options.searchBook) {
     try {
       const found = await options.searchBook(book, question, signal);
+      if (isRecord(found) && ['unavailable', 'unconfigured', 'indexing'].includes(String(found.status))) meaningSearch = String(found.status);
       const hits = isRecord(found) && Array.isArray(found.hits) ? found.hits : [];
       named = hits.flatMap(hit => isRecord(hit) && Number.isInteger(hit.page) && Number(hit.page) > 0 ? [Number(hit.page)] : []).slice(0, 5);
-    } catch { signal.throwIfAborted(); }
+    } catch { signal.throwIfAborted(); meaningSearch = 'unavailable'; }
   }
   const pages = await options.catalog!.pages(book, { terms, pages: named }, PAGE_LIMIT);
-  if (!pages.length) return { inputCharacters: 0, result: { status: 'done', book, readPages: [], evidence: [],
+  if (!pages.length) return { inputCharacters: 0, result: { status: meaningSearch === 'done' ? 'done' : 'failed', meaningSearch, book, readPages: [], evidence: [],
     message: 'No saved OCR page of this book matched. It was not read; say so.' } };
   const material = pages.map(page => `[PDF p. ${page.page}]\n${page.text.slice(0, PAGE_CHARS)}`).join('\n\n');
   const content = `Question: ${question}\n\nBook: ${book.filename}\n\nPages:\n${material}`;
@@ -82,8 +92,11 @@ export async function bookEvidence(book: LibrarianBook, question: string, terms:
   signal.throwIfAborted();
   const texts = new Map(pages.map(page => [page.page, squash(page.text)]));
   const proposed = parseEvidence(completion.content);
+  if (!proposed) return { completion, inputCharacters: EXTRACTOR.length + content.length,
+    result: { status: 'failed', message: '근거 추출 응답을 해석하지 못했습니다. 근거가 없다는 뜻은 아닙니다.' } };
   const evidence = proposed.filter(item => squash(item.quote).length >= 8 && texts.get(item.page)?.includes(squash(item.quote)))
     .map(item => ({ ...item, link: bookPageLink(book, item.page) }));
-  return { completion, inputCharacters: EXTRACTOR.length + content.length, result: { status: 'done', book,
+  return { completion, inputCharacters: EXTRACTOR.length + content.length, result: { status: 'done', book, meaningSearch,
+    ...(meaningSearch !== 'done' && { partial: true, message: '의미 검색이 끝나지 않아 저장된 본문에서만 근거를 확인했습니다.' }),
     readPages: pages.map(page => page.page), evidence, rejectedQuotes: proposed.length - evidence.length } };
 }
