@@ -34,7 +34,7 @@ export function createChunkService(options: {
   let closed = false;
   const publications = new Map<string, Promise<void>>();
 
-  async function resolve(book: PageEditBook, revision?: string): Promise<ChunkSource> {
+  async function resolve(book: PageEditBook, revision?: string, inspectLegacy = false): Promise<ChunkSource> {
     if (!validBook(book)) throw new PdfPageEditError('missing');
     const current = await catalog.book(book);
     if (!current) throw new PdfPageEditError('missing');
@@ -52,20 +52,30 @@ export function createChunkService(options: {
     }
     const sourcePath = await options.fileOperations?.readablePath(book, 16_000) ??
       filesystem.getFilePath(book.folder, book.filename);
-    const { handle, stat } = await openLocalPdfVersion(filesystem.volume, sourcePath,
-      current.physicalRevision ?? current.revision, filesystem.checkLocalPath, 16_000);
+    // Only a queued inspection may use the catalog stamp for a pre-chunk edit.
+    // The worker still opens the exact file and checks its identity after reading.
+    const open = (expected: string) => openLocalPdfVersion(filesystem.volume, sourcePath,
+      expected, filesystem.checkLocalPath, 16_000);
+    let legacyEdit = false;
+    const { handle, stat } = await open(current.physicalRevision ?? current.revision).catch(error => {
+      if (!inspectLegacy || !current.legacyStampRevision ||
+          !(error instanceof PdfPageEditError) || error.code !== 'conflict') throw error;
+      legacyEdit = true;
+      return open(current.legacyStampRevision);
+    });
     await handle.close();
     return {
       folder: book.folder, filename: book.filename, sourcePath, booksRoot: filesystem.booksRoot,
       rootFolderName: filesystem.rootFolderName, physicalRevision: localPdfRevision(stat),
       generation: '', cacheRoot, identity: chunkIdentity(stat), stamp: current.stamp, revision: current.revision,
       pending: Boolean(current.physicalRevision), logicalRevision: current.alias ?? current.revision,
+      legacyEdit,
       sizeBytes: Number(stat.size),
     };
   }
 
   async function verify(source: ChunkSource) {
-    const next = await resolve(source, source.revision);
+    const next = await resolve(source, source.revision, source.legacyEdit);
     if (source.pending && !next.pending && source.generation) {
       await lookup(next);
       if (next.generation === source.generation) return;
@@ -159,7 +169,7 @@ export function createChunkService(options: {
       return [];
     },
     async prepare({ payload }): Promise<ChunkJob> {
-      const source = payload.work?.source ?? await resolve(payload.ticket.book);
+      const source = payload.work?.source ?? await resolve(payload.ticket.book, undefined, true);
       if (!await catalog.currentChunkTicket(payload.ticket, source.stamp)) {
         payload.obsolete = true;
         throw new PdfPageEditError('conflict');
@@ -188,8 +198,9 @@ export function createChunkService(options: {
           await settle(ticket, 'unsupported', work);
         } else if (typeof result.result === 'object') {
           if (plan) throw new PdfPageEditError('conflict');
-          await catalog.ensureChunkPlan(source, source.stamp, source.physicalRevision, result.result.count);
-          const next = await lookup(source);
+          await catalog.ensureChunkPlan(source, source.stamp, source.physicalRevision, result.result.count,
+            source.legacyEdit ? { revision: source.revision, jobId: ticket.id } : undefined);
+          const next = await lookup(source.legacyEdit ? await resolve(source, source.revision) : source);
           if (!next.plan) throw new PdfPageEditError('conflict');
           continued = await submit(ticket, next);
         } else if (plan) {

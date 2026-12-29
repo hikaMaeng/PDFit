@@ -15,6 +15,69 @@ import { createFilesystemService } from '../dist/server/services/filesystem.js';
 import { TaskScheduler } from '../dist/server/tasks/taskScheduler.js';
 
 const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
+test('retry pins a pre-chunk edit from another host only after checking the original page count',
+  { skip: !connectionString, timeout: 60_000 }, async t => {
+    const before = process.env.PDFIT_BACKGROUND_TASKS;
+    process.env.PDFIT_BACKGROUND_TASKS = 'on';
+    const schema = 'retry_' + randomUUID().replaceAll('-', '');
+    const admin = new pg.Pool({ connectionString });
+    await admin.query('CREATE SCHEMA ' + schema);
+    const pool = new pg.Pool({ connectionString, options: '-c search_path=' + schema });
+    const root = await mkdtemp(path.join(tmpdir(), 'pdfit-retry-'));
+    const scheduler = new TaskScheduler({ intervalMs: 90_000, periodic: false, concurrency: 1 });
+    let chunks;
+    t.after(async () => {
+      chunks?.close();
+      await scheduler.stop();
+      await pool.end();
+      await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
+      await admin.end();
+      await rm(root, { recursive: true, force: true });
+      if (before === undefined) delete process.env.PDFIT_BACKGROUND_TASKS;
+      else process.env.PDFIT_BACKGROUND_TASKS = before;
+    });
+    const store = await createPostgresMetadataStore(pool, path.join(root, 'assets'));
+    const catalog = store.readerCatalog;
+    const book = { folder: 'Library', filename: 'retry.pdf' };
+    const filesystem = createFilesystemService(root, book.folder, undefined, true);
+    const source = path.join(root, book.filename);
+    const doc = await PDFDocument.create();
+    for (let i = 0; i < 21; i++) doc.addPage();
+    const bytes = Buffer.from(await doc.save());
+    await writeFile(source, bytes);
+    const initial = await stat(source, { bigint: true });
+    const physical = localPdfRevision(initial);
+    const previous = 'a'.repeat(64);
+    await store.syncBooks([{ ...book, size: bytes.length,
+      modified_at: new Date(Math.round(Number(initial.mtimeNs) / 1e6)).toISOString() }]);
+    await pool.query('INSERT INTO pdf_page_edit_versions VALUES($1,$2,$3)', [book.folder, book.filename, previous]);
+    const { stamp } = await catalog.book(book);
+    await catalog.saveCount(book, stamp, 22);
+    chunks = createChunkService({ catalog, filesystem, scheduler, cacheRoot: path.join(root, '__chunk') });
+    const run = async state => {
+      assert.equal(await chunks.request(book), 'pending');
+      await scheduler.whenIdle();
+      assert.deepEqual(await chunks.states([book]), [state]);
+    };
+    await run('failed');
+    assert.equal((await catalog.book(book)).revision, previous);
+    assert.equal(await catalog.chunkPlan(book, stamp, physical), undefined);
+    assert.equal(await catalog.pageCount({ ...book, stamp }), 22);
+    await catalog.saveCount(book, stamp, 21);
+    const stale = { revision: previous, jobId: randomUUID() };
+    await assert.rejects(catalog.ensureChunkPlan(book, stamp, physical, 21, stale), { code: 'conflict' });
+    await run('ready');
+    const current = await catalog.book(book);
+    assert.equal(current.revision, physical);
+    assert.equal(current.alias, previous);
+    assert.equal(current.legacyStampRevision, undefined);
+    assert.equal((await chunks.open(book, previous, 21)).pageCount, 21);
+    assert.equal((await chunks.open(book, physical, 1)).chunks.length, 2);
+    assert.deepEqual(await readFile(source), bytes);
+    await pool.query('UPDATE pdf_page_edit_versions SET revision=$1', ['b'.repeat(64)]);
+    await assert.rejects(chunks.open(book, previous, 1), { code: 'conflict' });
+  });
+
 test('chunk editing moves the PG map before publication and preserves the reader revision after write-back',
   { skip: !connectionString, timeout: 60_000 }, async t => {
     const before = process.env.PDFIT_BACKGROUND_TASKS;

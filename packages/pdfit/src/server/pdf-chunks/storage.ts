@@ -21,6 +21,7 @@ export interface ChunkSource extends PageEditBook {
   revision: string;
   pending: boolean;
   logicalRevision: string;
+  legacyEdit?: boolean;
   sizeBytes: number;
 }
 

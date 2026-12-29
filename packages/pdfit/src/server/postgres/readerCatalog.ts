@@ -59,7 +59,7 @@ export class ReaderCatalog extends ChunkCatalog {
   async book({ folder, filename }: PageEditBook) {
     const { rows: [row] } = await this.pool.query(`
       SELECT b.size, b.modified_at, b.registered_at, e.revision, p.folder IS NOT NULL AS pending,
-        w.physical_revision, w.source_identity, c.alias
+        w.physical_revision, w.source_identity, c.alias, c.folder IS NULL AS unplanned
       FROM books b LEFT JOIN pdf_page_edit_versions e USING(folder,filename)
       LEFT JOIN pdf_page_edit_pending p USING(folder,filename)
       LEFT JOIN pdf_chunk_writeback w USING(folder,filename)
@@ -76,6 +76,9 @@ export class ReaderCatalog extends ChunkCatalog {
     const revision = String((pdfitBackgroundTasksEnabled() ? row.revision : null) ?? catalogRevision(size, modified));
     const tag = catalogRevision(size, modified) + '-' + (row.registered_at ? Date.parse(row.registered_at) : 0) + '-' + revision;
     return { sizeBytes: size, revision, stamp, tag,
+      // Pre-chunk edits may carry a file identity from a different host.
+      ...(pdfitBackgroundTasksEnabled() && row.unplanned && row.revision && !row.physical_revision
+        ? { legacyStampRevision: catalogRevision(size, modified) } : {}),
       ...(row.physical_revision ? { physicalRevision: String(row.physical_revision), sourceIdentity: row.source_identity as string | undefined } : {}),
       ...(pdfitBackgroundTasksEnabled() && row.alias ? { alias: String(row.alias) } : {}) };
   }
