@@ -8,6 +8,71 @@ import { Bot2Store } from '../dist/server/store.js';
 import { createBot2Router } from '../dist/server/index.js';
 import { PostgresMetadataStore } from '../../pdfit/dist/server/postgres/index.js';
 
+test('a viewer can finish a saved OCR round without a browser poll, then still requires the tab for edits',
+  { skip: !process.env.PDFIT_TEST_DATABASE_URL }, async () => {
+    const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
+    const schema = 'ocr_' + randomUUID().replaceAll('-', '');
+    const admin = new pg.Pool({ connectionString });
+    const pool = new pg.Pool({ connectionString, options: '-c search_path=' + schema });
+    let server, service;
+    try {
+      await admin.query('CREATE SCHEMA ' + schema);
+      const book = { folder: 'fixture', filename: 'manual.pdf' };
+      const context = { tabId: randomUUID(), surface: 'viewer', book, revision: 'one', viewer: { access: 'local' }, page: 16, pageCount: 100 };
+      const results = [];
+      const store = new Bot2Store(pool);
+      await store.list();
+      service = createBot2Router({ pool, async readSavedPages(_book, _revision, indices) {
+        return { sourceRevision: 'stable', pages: indices.map(i => ({ text: 'page ' + (i + 1) })) };
+      }, async complete(messages) {
+        const last = messages.at(-1);
+        if (last.role === 'tool') {
+          results.push(JSON.parse(last.content));
+          return { content: 'Read 9 to 13.', toolCalls: [] };
+        }
+        const write = last.content.startsWith('Align');
+        return { content: '', toolCalls: [{ id: 'tool', type: 'function', function: write
+          ? { name: 'pdfit_outline__align', arguments: '{}' }
+          : { name: 'pdfit_ocr__read_pages', arguments: '{"from":9,"to":13}' } }] };
+      } });
+      const app = express();
+      app.use(express.json(), service.router);
+      server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+      async function run(question) {
+        const turnId = randomUUID();
+        const response = await fetch('http://127.0.0.1:' + server.address().port + '/turns', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ context, turnId, question }),
+        });
+        const body = await response.text();
+        assert.equal(response.status, 202, body.slice(0, 450));
+        for (let i = 0; i < 150; i++) {
+          const row = await store.run(turnId);
+          if (row.phase !== 'processing') return row;
+          await delay(20);
+        }
+        assert.fail('model never advanced');
+      }
+      const finished = await run('Read 9 to 13.');
+      assert.equal(finished.phase, 'finished');
+      assert.equal(finished.state.turn.status, 'complete');
+      assert.equal(finished.state.turn.answer, 'Read 9 to 13.');
+      assert.equal(finished.state.turn.steps[0].action, 'ocr.read_pages');
+      assert.equal(finished.state.turn.steps[0].status, 'done');
+      assert.deepEqual(results[0].data.pages.map(p => p.page), [9, 10, 11, 12, 13]);
+      const waiting = await run('Align these entries');
+      assert.equal(waiting.phase, 'waiting');
+      assert.equal(waiting.state.pending.command.action, 'outline.align');
+      assert.equal(waiting.state.pending.delivered, false);
+    } finally {
+      service?.stop();
+      server?.close();
+      server?.closeAllConnections();
+      await pool.end();
+      await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
+      await admin.end();
+    }
+  });
+
 test('Bot2 persists one run per conversation, records a receipt once, and isolates account data', { skip: !process.env.PDFIT_TEST_DATABASE_URL }, async () => {
   const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
   const suffix = randomUUID().replaceAll('-', '');

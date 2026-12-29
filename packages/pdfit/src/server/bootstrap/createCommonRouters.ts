@@ -84,6 +84,8 @@ export interface PdfitCommonRouterAssembly {
   stopScans(): void;
   watcher: ReturnType<typeof createWatcher>;
   fileOperations?: LibraryFileOperations;
+  readSavedPages?: (book: { folder: string; filename: string }, revision: string, indices: number[],
+    sourceRevision?: string) => Promise<{ pages: Array<{ text: string } | null>; sourceRevision: string }>;
   readyForFileChange?: (book: { folder: string; filename: string }) => Promise<void>;
   /** Present when `backgroundTasks` was configured. */
   tasks?: TaskSchedulerPort;
@@ -373,6 +375,8 @@ export function createPdfitCommonRouterAssembly(options: {
     watcher,
     roboReflection,
     fileOperations,
+    readSavedPages: ocr?.getCachedPages && pageEdits ? (book, revision, indices, sourceRevision) =>
+      pageEdits.write(book, revision, () => ocr.getCachedPages!(book.folder, book.filename, indices, sourceRevision)) : undefined,
     readyForFileChange: pageEdits?.originalReady,
     tasks,
     registrationScans: ocr?.registrations,

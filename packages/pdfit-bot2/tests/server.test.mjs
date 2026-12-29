@@ -4,9 +4,39 @@ import { bot2Tools, invokeBot2Tool, sanitizeData } from '../dist/server/tools.js
 import { trackPendingJob, reconcileJob, recordAttempt, reconcileRetry, unfinished } from '../dist/server/reconcile.js';
 import { directOperation, directOperationAnswer } from '../dist/server/directOperations.js';
 import { citationMarkdown, pageFromHref, internalHref } from '../dist/front/links.js';
+import { savedOcrRead } from '../dist/server/savedOcr.js';
 import { modelFailure, modelFailureAnswer } from '../dist/server/failure.js';
 
 const context = { tabId: 'tab', surface: 'viewer', book: { folder: 'folder', filename: 'book.pdf' }, revision: 'one' };
+test('saved OCR is revision-bound, cancellable and never takes over writes or a different book', async () => {
+  const local = { ...context, viewer: { access: 'local' }, page: 16, pageCount: 19 };
+  const command = { kind: 'read', action: 'ocr.read_pages', args: { from: 9, to: 13 } };
+  const controller = new AbortController();
+  const calls = [];
+  const read = async (book, revision, indices, source) => {
+    calls.push({ book, revision, indices, source });
+    return { pages: indices.map(i => i === 9 ? null : { text: String(i + 1) }), sourceRevision: 'snapshot' };
+  };
+  const get = (cmd = command, ctx = local, reader = read) => savedOcrRead(cmd, ctx, reader, controller.signal);
+  for (const changed of [{ revision: undefined }, { viewer: { access: 'sample' } }, { viewer: { access: 'free-drive' } },
+    { book: { ...local.book, driveFileId: 'remote' } }]) assert.equal(get(command, { ...local, ...changed }), undefined);
+  for (const changed of [{ kind: 'change' }, { action: 'viewer.outline_import' }, { action: 'ocr.scan_page' },
+    { args: { ...command.args, folder: 'folder', filename: 'other.pdf' } }]) assert.equal(get({ ...command, ...changed }), undefined);
+  assert.equal(savedOcrRead(command, local, undefined, controller.signal), undefined);
+  const result = await get()();
+  assert.deepEqual(result.missing, [10]);
+  assert.deepEqual(result.pages.map(p => p.page), [9, 11, 12, 13]);
+  assert.deepEqual(calls, [
+    { book: local.book, revision: 'one', indices: [8, 9, 10, 11], source: undefined },
+    { book: local.book, revision: 'one', indices: [12], source: 'snapshot' },
+  ]);
+  assert.equal((await get({ ...command, action: 'ocr.read', args: {} })()).text, '16');
+  await assert.rejects(get(command, local, async () => { throw new Error('stale revision'); }), /stale revision/);
+  controller.abort();
+  await assert.rejects(get(), { name: 'AbortError' });
+  assert.equal(calls.length, 3);
+});
+
 const options = { pool: undefined, complete: async () => ({ content: '', toolCalls: [] }) };
 const signal = new AbortController().signal;
 const invoke = (name, args, extra = {}, target = context) => invokeBot2Tool(name, args, target, { ...options, ...extra }, signal);
