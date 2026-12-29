@@ -277,7 +277,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
   const owner = randomUUID();
   // Keyed by turn ID while this process runs it; removed when processRun returns.
   // `partial` is the answer text of the current model round only (never persisted).
-  type Worker = { controller: AbortController; activity?: RunState['turn']['activity']; partial?: string };
+  type Worker = { controller: AbortController; cancelling?: Promise<Run>; activity?: RunState['turn']['activity']; partial?: string };
   const active = new Map<string, Worker>();
   // Keep the originating viewer through browser commands, including the gap between model rounds.
   const detach = new Map<string, () => void>();
@@ -525,6 +525,8 @@ export function createBot2Router(options: Bot2RouterOptions) {
         await saveOrStop(run, 'processing', media);
       }
     } catch (error) {
+      // A viewer cancellation owns the terminal write. Do not race it with an 'incomplete' save.
+      if (worker.cancelling) return responseStep(await worker.cancelling);
       if (!(error instanceof Bot2Conflict)) {
         state.turn.status = signal.aborted || state.turn.steps.length ? 'incomplete' : 'failed';
         const unconfigured = error instanceof Error && error.message === BOT2_NO_MODEL;
@@ -563,8 +565,13 @@ export function createBot2Router(options: Bot2RouterOptions) {
       const cancel = () => {
         detach.get(id)?.();
         outstanding.delete(id);
-        active.get(id)?.controller.abort();
-        void store.cancel(id, tabId).catch(() => console.warn('[bot2] Could not record viewer cancellation', id));
+        const worker = active.get(id);
+        const cancelling = store.cancel(id, tabId);
+        if (worker) {
+          worker.cancelling = cancelling;
+          worker.controller.abort();
+        }
+        void cancelling.catch(() => console.warn('[bot2] Could not record viewer cancellation', id));
       };
       if (viewer.aborted) { cancel(); return; }
       viewer.addEventListener('abort', cancel, { once: true });

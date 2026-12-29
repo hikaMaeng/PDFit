@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { mountViewerAi, scopeViewerAi } from '../dist/front/viewer/aiLifetime.js';
 import { VIEWER_AI_CLOSE, VIEWER_AI_HEADER, ROBO_REACTIONS } from '../dist/common/protocol/viewerAi.js';
 import { createViewerAiRouter, onViewerClose, viewerAiSignal, viewerRequestSignal } from '../dist/server/services/viewerAi.js';
+import { createOcrRouter } from '../dist/server/routes/ocr.js';
+import { EventEmitter } from 'node:events';
 import { AiModelQueue } from '../dist/server/services/aiModelQueue.js';
 
 const ai = [
@@ -102,4 +104,28 @@ test('one close frees queued and running calls and cancels detached jobs even af
   assert.equal(queue.waiting, 0);
   await Promise.all([first, second].map(work => assert.rejects(work, { name: 'AbortError' })));
   assert.ok(queue.idle);
+});
+
+test('page OCR can cache the result after disconnect, including a narration lookahead', async () => {
+  for (const forSpeech of [false, true]) {
+    const gate = Promise.withResolvers();
+    let cached = false;
+    const router = createOcrRouter({
+      async recognizePage(_folder, _name, _index, _progress, _write, _refresh, signal) {
+        await gate.promise;
+        signal?.throwIfAborted();
+        cached = true;
+        return { text: 'retained' };
+      },
+    });
+    const route = router.stack.find(item => item.route?.path === '/page' && item.route.methods.post);
+    const req = { body: { folder: 'a', filename: 'book.pdf', pageIndex: 1, forSpeech }, accepts: () => 'json' };
+    const res = new EventEmitter();
+    const done = route.route.stack[0].handle(req, res);
+    res.destroyed = true;
+    res.emit('close');
+    gate.resolve();
+    await done;
+    assert.ok(cached);
+  }
 });
