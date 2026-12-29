@@ -60,6 +60,10 @@ Clicking the calendar or selecting the AI or MCP tab starts its GETs before the 
 
 The owner comment list includes `discussion` with visibility and reply count. Expanding a thread loads its replies. Shared links still check access before returning content.
 
+`GET /api/drive/published-comments?page=1&order=latest` returns `{page,total,items}` for the signed-in account. The Drive path lets the server check the browser's scoped cookie. Without the cookie, results include only local books and library comments. Both `latest` and `oldest` sort by publication time with a post ID tie-breaker. For older posts with a null `publishedAt`, the server uses `createdAt`. A page holds ten items. An out-of-range page falls back to the last page.
+
+`DELETE /api/drive/published-comments/:postId` revokes the current link and deletes its replies and views in one transaction. To unpublish from the thread settings, include the current `postId` with `visibility: "off"`. A stale link cannot revoke a newer publication. The shared page sends `POST /api/posts/:postId` with `{"view":true}` once after rendering the post. The server rechecks access before incrementing the counter.
+
 The diagnostic GET sends `X-Pdfit-Measure: 1`. The server sends durations on successful responses only. `app` includes `auth`, `scope` and `route`. `pg` is the sum of the individual metadata pool calls `q1`, `q2` and so on, including pool waits. These calls take place inside the route. Avoid counting them twice. Authentication uses its own database connection.
 
 ## Reader metadata

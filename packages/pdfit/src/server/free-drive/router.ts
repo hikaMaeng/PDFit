@@ -19,6 +19,7 @@ import { createFreeDriveClient, DriveRouteError, parseFolderReference, type Inde
 import { createDriveBookDetails } from './bookDetails.js';
 import { createPostgresBookComments } from '../postgres/bookComments.js';
 import { createThreadRouter } from '../routes/commentPosts.js';
+import { listPublications, removePublication } from '../postgres/commentPosts.js';
 import { createBookCommentsRouter } from '../routes/bookComments.js';
 import { validBookmarkRequest, validBookmarkUpdate } from '../api/bookmarks/index.js';
 import { createDriveCovers, type FreeDriveCoverOptions } from './covers.js';
@@ -193,6 +194,19 @@ export async function createPdfitFreeDriveRouter(
       coverRouter(req, res, next);
     });
   }
+
+  // Include local posts even without a Drive session. Only this path receives the scoped cookie.
+  router.get('/published-comments', handler(async (req, res, owner) => {
+    const { page = '1', order = 'latest' } = req.query;
+    if (typeof page !== 'string' || !/^[1-9]\d{0,8}$/.test(page) || (order !== 'latest' && order !== 'oldest')) {
+      res.sendStatus(400);
+      return;
+    }
+    res.json(await listPublications(pool, owner, Number(page), order));
+  }));
+  router.delete('/published-comments/:id', handler(async (req, res, owner) => {
+    res.status(await removePublication(pool, owner, req.params.id) ? 204 : 404).end();
+  }));
 
   router.use('/book-comments/thread', createThreadRouter(pool, 'drive', async (req, id) => {
     const secret = browserSecret(req);

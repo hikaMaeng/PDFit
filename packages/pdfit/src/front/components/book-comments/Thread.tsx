@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Container, CssBaseline, Divider, Link, MenuItem, Stack, TextField, ThemeProvider, Typography, createTheme } from '@mui/material';
 import { createPdfitBaseTheme } from '../../../client/shared/theme.js';
 import type { PostAppearance } from '../../model/postAppearance.js';
 import { PostHeader } from './PostHeader.js';
+import { UnpublishDialog } from './UnpublishDialog.js';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import { LIBRARY_COMMENTS_PATH, bookCommentsPath, type BookCommentQuiz, type CommentBook, type CommentDiscussionSummary } from '../../../common/protocol/book-comments/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -49,7 +50,15 @@ function Discussion({ url, owner = false, summary }: { url: string; owner?: bool
   const [busy, setBusy] = useState(true);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(false);
+  const [revocation, setRevocation] = useState<{ postId: string; policy: FormDataEntryValue | null }>();
   const login = '/login?returnTo=' + encodeURIComponent(window.location.pathname);
+  const viewed = useRef<string>();
+  useEffect(() => {
+    if (owner || !data?.postId || url !== '/api/posts/' + data.postId || viewed.current === url) return;
+    viewed.current = url;
+    void fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ view: true }), keepalive: true }).catch(() => {});
+  }, [owner, data?.postId, url]);
 
   async function request(method = 'GET', value?: unknown, suffix = '', signal?: AbortSignal) {
     setBusy(true);
@@ -99,7 +108,11 @@ function Discussion({ url, owner = false, summary }: { url: string; owner?: bool
         onSubmit={event => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
-          void request('PUT', { visibility: form.get('visibility'), policy: form.get('policy') });
+          if (data.postId && form.get('visibility') === 'off') {
+            setRevocation({ postId: data.postId, policy: form.get('policy') });
+            return;
+          }
+          void request('PUT', { visibility: form.get('visibility'), policy: form.get('policy'), postId: data.postId });
         }}>
         <Stack direction="row" flexWrap="wrap" gap={1.5} mt={1}>
           <TextField select size="small" sx={{ flex: '1 1 165px' }} name="visibility" defaultValue={data.visibility} label={t(R.ACCESS)} disabled={busy}>
@@ -128,6 +141,10 @@ function Discussion({ url, owner = false, summary }: { url: string; owner?: bool
         {data.images?.map(image => <Box component="img" key={image} src={url + '/' + image}
           alt="" loading="lazy" sx={{ maxWidth: '100%', display: 'block', my: 2 }} />)}
       </Box>}
+      {owner && revocation && <UnpublishDialog onCancel={() => setRevocation(undefined)} onConfirm={() => {
+        setRevocation(undefined);
+        void request('PUT', { ...revocation, visibility: 'off' });
+      }} />}
       {(data.policy !== 'none' || data.replies.length > 0) && <>
         <Divider />
         <Stack direction="row" alignItems="center" justifyContent="space-between">

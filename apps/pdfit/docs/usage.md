@@ -252,6 +252,10 @@ Tell the librarian or the viewer bot “Summarize this and save it as a comment.
 
 Open **Share & replies** on a saved comment. Select the access level and reply policy, then save. **Public** lets anyone with the link read the post. **Private** requires a PDFit account on this server. **Copy link** copies an address such as `https://pdfit.neurondev.net/post/<uuid>`. Edits, attachments, quotes and page references are visible there. Check the body for private links before publishing. Publication does not grant access to the PDF. Switching to **Unpublished** revokes the link. Publishing again creates a new address.
 
+In **Library comments**, select **Published comments** to see your library and book posts together. The list includes Drive books connected in this browser. Choose **Latest** or **Oldest first** and use the page numbers to browse ten posts at a time. Each title comes from the first line of the comment or, for an image alone, the attachment name. Select the title to open the post. A key marks private posts. Older posts without a publication date show **Written** and sort by the original comment date.
+
+Each successful page load counts as one view, including your own visits. Refreshing replies leaves the count unchanged. Refresh the list to see the latest counts. **Unpublish** or switching a published comment to **Unpublished** removes its link, replies and view count. The original comment and attachments stay in the library or book.
+
 On the shared page, the address below the PDFit logo shows only `…/<uuid>`. Select **Copy link** beside it to copy the full URL. If the browser blocks clipboard access, copy the URL from the prompt.
 
 The three buttons at the top right let you follow your system theme or choose light or dark mode. Shared pages follow the system by default. Your browser remembers a manual choice across posts. Select **Use system theme** to resume automatic changes. The library and viewer keep their own settings.

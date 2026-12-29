@@ -1,6 +1,8 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
-import { memo, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, TextField, Typography } from '@mui/material';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { publishedComments } from '../../model/publishedComments.js';
+import { PublishedCommentsPanel, PublicationRefresh } from './PublishedComments.js';
 import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import CloseIcon from '@mui/icons-material/Close';
@@ -235,14 +237,27 @@ export const FloatingBookComments = memo(function FloatingBookComments({ id, boo
   const { t } = usePdfitI18n();
   const library = book.library === true;
   const model = library ? libraryCommentsModel : viewerBookCommentsModel;
+  const [published, showPublished] = useState(false);
+  const reading = useSyncExternalStore(model.subscribe, () => model.mode === 'read');
   const saving = useSyncExternalStore(model.subscribe, () => model.saving, () => model.saving);
   return <ViewerPopupFrame kind="comments" book={library ? undefined : book} id={id} position={library ? 'fixed' : 'absolute'}
     title={t(library ? COMMENT.LIBRARY : COMMENT.BUTTON)} moveLabel={t(COMMENT.MOVE)}
-    icon={library && <ForumOutlinedIcon color="primary" fontSize="small" />}
+    ariaLabel={library ? t(COMMENT.LIBRARY) : undefined}
+    heading={library && <Tabs value={published ? 1 : 0} aria-label={t(COMMENT.BUTTON)}
+      onChange={(_, value) => {
+        if (value === 1) void publishedComments.load(1);
+        else model.retry();
+        showPublished(value === 1);
+      }}
+      sx={{ minWidth: 0, minHeight: 34, '& .MuiTab-root': { minWidth: 0, minHeight: 34, py: .5, px: .75,
+        fontWeight: 600, textTransform: 'none', flexShrink: 1, lineHeight: 1.3 } }}>
+      <Tab icon={<ForumOutlinedIcon sx={{ fontSize: 17 }} />} iconPosition="start" label={t(COMMENT.LIBRARY)} />
+      <Tab disabled={!reading || saving} label={t(COMMENT.PUBLISHED)} />
+    </Tabs>}
     testId={library ? 'library-comments-panel' : undefined}
     headerTestId={library ? 'library-comments-drag-handle' : 'viewer-comments-drag-handle'}
     defaultRect={library ? undefined : floatingCommentsRect} closeDisabled={saving} onClose={onClose}
-    actions={<>{!library && <CommentFilters model={model} />}<CommentRefresh model={model} /></>}>
-    <BookCommentsBoard book={book} model={model} floating />
+    actions={published ? <PublicationRefresh /> : <>{!library && <CommentFilters model={model} />}<CommentRefresh model={model} /></>}>
+    {published ? <PublishedCommentsPanel /> : <BookCommentsBoard book={book} model={model} floating />}
   </ViewerPopupFrame>;
 });

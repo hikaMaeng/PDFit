@@ -2,6 +2,21 @@ import { FREE_DRIVE_PATH } from '../free-drive/index.js';
 
 export const LIBRARY_COMMENTS_PATH = '/api/library-comments';
 export const LIBRARY_BOARD: CommentBook = { folder: '', filename: '', library: true };
+// The browser's Drive cookie is scoped to /api/drive. This list also includes local posts.
+export const PUBLISHED_COMMENTS_PATH = FREE_DRIVE_PATH + '/published-comments';
+export const PUBLISHED_PAGE_SIZE = 10;
+export type PublicationOrder = 'latest' | 'oldest';
+export interface PublishedComment {
+  postId: string;
+  book: CommentBook | null;
+  title: string;
+  visibility: 'private' | 'public';
+  replies: number;
+  views: number;
+  publishedAt: string | null;
+  createdAt: string;
+}
+export interface PublishedPage { items: PublishedComment[]; total: number; page: number }
 
 export interface CommentBook {
   library?: boolean;

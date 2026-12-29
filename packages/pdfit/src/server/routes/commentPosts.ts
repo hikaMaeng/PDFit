@@ -2,13 +2,18 @@ import { Router, type Request, type Response } from 'express';
 import type { Pool } from 'pg';
 import { BOOK_COMMENT_ID } from '../../common/protocol/book-comments/index.js';
 import { createPostgresBookComments } from '../postgres/bookComments.js';
-import { addReply, configurePost, deleteReply, readThread, validSettings,
+import { addReply, configurePost, deleteReply, readThread, recordPostView, validSettings,
   type Board, type ThreadTarget } from '../postgres/commentPosts.js';
 import { createBookCommentsRouter } from './bookComments.js';
 
 export async function serveCommentPost(db: Pool, target: ThreadTarget, image: string | undefined, req: Request, res: Response) {
   if (!target.viaLink || (image && !BOOK_COMMENT_ID.test(image))) return false;
   if (req.method === 'POST') {
+    if (req.body?.view === true && !image) {
+      if (!await recordPostView(db, target)) return false;
+      res.status(204).end();
+      return true;
+    }
     const status = await addReply(db, target, req.body?.body);
     if (status === 404) return false;
     res.status(status).end();
@@ -30,9 +35,13 @@ export function createThreadRouter(db: Pool, board: Board, authorize?: (req: Req
       if (!BOOK_COMMENT_ID.test(id) || (authorize && !await authorize(req, id))) { res.sendStatus(404); return; }
       const target: ThreadTarget = { board, id, viaLink: false, audience: 'owner' };
       if (req.method === 'PUT') {
-        const { visibility, policy } = req.body ?? {};
-        if (!validSettings(visibility, policy)) { res.sendStatus(400); return; }
-        if (!await configurePost(db, board, id, visibility, policy)) { res.sendStatus(404); return; }
+        const { visibility, policy, postId = null } = req.body ?? {};
+        if (!validSettings(visibility, policy) ||
+            (postId !== null && (typeof postId !== 'string' || !BOOK_COMMENT_ID.test(postId)))) {
+          res.sendStatus(400);
+          return;
+        }
+        if (!await configurePost(db, board, id, visibility, policy, postId)) { res.sendStatus(404); return; }
       } else if (req.method === 'POST') {
         const status = await addReply(db, target, req.body?.body);
         if (status !== 201) { res.status(status).end(); return; }
