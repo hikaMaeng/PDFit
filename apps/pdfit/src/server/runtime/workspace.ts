@@ -229,7 +229,7 @@ export async function createAccountWorkspace(
     resolveExternalTools: mcp.botTools,
     contextTokens: async () => (await resolveChat())?.contextTokens ?? undefined,
   };
-  const bot2 = createBot2Router({ pool, viewerSignal: viewerAiSignal, complete: botComplete, ...botServices });
+  const bot2 = createBot2Router({ pool, viewerSignal: viewerAiSignal, complete: botComplete, readSavedPages: assembly.readSavedPages, ...botServices });
   const librarian = createLibrarianRouter({ pool, complete: botComplete, ...botServices,
     catalog: createLibrarianCatalog(pool, () => metadataStore.listTagFolders()) });
   const router = Router();

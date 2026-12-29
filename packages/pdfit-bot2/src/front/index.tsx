@@ -1,3 +1,4 @@
+import { pollAttempt } from './pollAttempt.js';
 import { Attachments } from './attachments/Attachments.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Paper, Portal, Select, Tooltip, Typography } from '@mui/material';
@@ -43,7 +44,10 @@ function waitForProgress(signal: AbortSignal, ms = 500) {
 
 async function reliableRequest(path: string, init: RequestInit, signal: AbortSignal): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
-    try { return await request(path, init); }
+    try {
+      if (path.endsWith('/next')) return await pollAttempt(signal, next => request(path, { ...init, signal: next }));
+      return await request(path, init);
+    }
     catch (error) {
       signal.throwIfAborted();
       const transient = error instanceof TypeError || error instanceof Bot2RequestError && [408, 429, 502, 503, 504].includes(error.status);

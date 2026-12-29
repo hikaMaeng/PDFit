@@ -28,6 +28,8 @@ export type Bot2Completion = { content: string; toolCalls: Bot2ModelToolCall[];
 export type Bot2Media = { bytes: Buffer; mimeType: string };
 
 export interface Bot2RouterOptions {
+  readSavedPages?: (book: { folder: string; filename: string }, revision: string, indices: number[],
+    sourceRevision?: string) => Promise<{ pages: Array<{ text: string } | null>; sourceRevision: string }>;
   pool: Pool;
   viewerSignal?: (request: import('express').Request) => AbortSignal | undefined;
   complete: (messages: Bot2ModelMessage[], tools: Bot2ModelTool[], signal: AbortSignal, progress?: (activity: Bot2Activity['phase']) => void, routing?: Bot2ModelRouting, stream?: (delta: string) => void) => Promise<Bot2Completion>;

@@ -1,9 +1,22 @@
 import test from 'node:test';
+import { pollAttempt } from '../dist/front/pollAttempt.js';
 import { clipboardImages, readImage } from '../dist/front/attachments/clipboard.js';
 import { Conversation } from '../dist/front/model/Conversation.js';
 import { parseBot2Session } from '../dist/common/protocol/bot2/index.js';
 import assert from 'node:assert/strict';
 import { compactBot2Context, summarizeBot2Outline, parseBot2Start, parseBot2ReceiptRequest, parseBot2Step } from '../dist/common/protocol/bot2/index.js';
+
+test('an unresponsive progress poll can be retried without aborting the turn or swallowing cancellation', async () => {
+  const turn = new AbortController();
+  const hung = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  await assert.rejects(pollAttempt(turn.signal, hung, 5), TypeError);
+  assert.equal(turn.signal.aborted, false);
+  assert.equal(await pollAttempt(turn.signal, async () => 'reconnected'), 'reconnected');
+  const pending = pollAttempt(turn.signal, hung);
+  turn.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  await assert.rejects(pollAttempt(turn.signal, hung), { name: 'AbortError' });
+});
 
 const tabId = 'a0000000-0000-4000-8000-000000000001';
 const turnId = 'a0000000-0000-4000-8000-000000000002';
