@@ -1,7 +1,7 @@
 import { Emitter } from '../../../model/page-translation/Emitter.js';
 import { readServerSentData } from '../../../../common/protocol/server-sent-data.js';
 import {
-  ROBO_MESSAGES, ROBO_KINDS, type RoboKind, isRoboId, isRoboRedraft, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
+  ROBO_MESSAGES, isRoboId, isRoboRedraft, parseRoboHistory, parseRoboMessage, type RoboMessage, type RoboInput,
 } from '../../../../common/protocol/book-bot/robo.js';
 import {
   ROBO_EVENTS, ROBO_EVENT_BATCH, ROBO_GUIDE_LIMIT, ROBO_GUIDE_TARGETS, ROBO_NOTE_LIMIT, ROBO_REASONS, parseRoboGuideInput,
@@ -56,29 +56,21 @@ export class RoboModel extends Emitter {
   private input?: RoboInput;
   private retryAt = 0;
   private paused = false;
-  private manual?: RoboKind;
-  private unavailable = false;
-  private readonly disabled = new Set<RoboKind>();
   private depth: 1 | 2 | 3 = 2;
   private length: 1 | 2 | 3 = 2;
-  get requested() { return this.manual; }
-  get requestFailed() { return this.unavailable; }
-  enabled(kind: RoboKind) { return !this.disabled.has(kind); }
+  get waitingToRetry() { return this.paused || this.retryAt > 0; }
+  retryPage() {
+    if (this.current || !this.waitingToRetry) return;
+    this.retryAt = 0;
+    this.refresh();
+  }
   preference(key: 'depth' | 'length') { return this[key]; }
   configure(key: 'depth' | 'length', value: 1 | 2 | 3) {
     this[key] = value;
     this.refresh();
   }
-  toggleKind(kind: RoboKind) {
-    if (!this.disabled.delete(kind)) this.disabled.add(kind);
-    this.refresh();
-  }
-  ask(kind: RoboKind) { this.refresh(kind); }
-
-  private refresh(kind?: RoboKind) {
-    this.manual = kind;
-    this.unavailable = this.paused = false;
-    if (kind) this.retryAt = 0;
+  private refresh() {
+    this.paused = false;
     clearTimeout(this.retry);
     this.generation?.abort();
     // Discard only the unseen prefetch. It never acquires a watch or a reader event.
@@ -131,7 +123,7 @@ export class RoboModel extends Emitter {
     this.folded = visibility?.minimized ?? false;
     const [path, query = ''] = url.split('?');
     this.route = to => `${path.slice(0, path.length - ROBO_MESSAGES.length)}${to}?${query}`;
-    this.card = new RoboCardModel(this.route, (input, init) => this.request(input, init), () => this.refresh(this.manual));
+    this.card = new RoboCardModel(this.route, (input, init) => this.request(input, init), () => this.refresh());
   }
 
   get current() { return this.messages[this.cursor]; }
@@ -305,6 +297,13 @@ export class RoboModel extends Emitter {
 
   follow(page: number, language: string) {
     const changed = this.input && (page !== this.input.page || language !== this.input.language);
+    // Keep an open quiz, a feedback draft or a deliberate history visit intact.
+    if (changed && this.visible && this.current?.lesson && this.cursor === this.shown && !this.panel && !this.loadingOlder) {
+      this.gaze(false);
+      this.watch = undefined;
+      this.cursor = -1;
+      clearTimeout(this.timer);
+    }
     this.input = { page, language };
     if (changed) this.refresh();
     else void this.generate();
@@ -511,7 +510,6 @@ export class RoboModel extends Emitter {
   private async generate() {
     // One unseen bubble is enough: a longer queue would be written before the reader's latest reactions count.
     if (this.generation || !this.visible || !this.input || this.paused ||
-        (!this.manual && this.disabled.size === ROBO_KINDS.length) ||
         (this.loaded && this.messages.length - 1 > this.shown)) return;
     clearTimeout(this.retry);
     const wait = this.retryAt - performance.now();
@@ -521,7 +519,10 @@ export class RoboModel extends Emitter {
     }
     const controller = new AbortController();
     const { signal } = controller;
-    const manual = this.manual;
+    if (this.retryAt) {
+      this.retryAt = 0;
+      if (!this.current) this.emit();
+    }
     this.generation = controller;
     try {
       if (!this.loaded) {
@@ -536,8 +537,7 @@ export class RoboModel extends Emitter {
         else if (latest) this.emit();
         if (!this.visible || signal.aborted) return;
       }
-      const input: RoboInput = { ...this.input, ...(manual && { request: manual }),
-        ...(this.disabled.size && { disabled: [...this.disabled] }),
+      const input: RoboInput = { ...this.input,
         ...(this.depth !== 2 && { depth: this.depth }), ...(this.length !== 2 && { length: this.length }) };
       const response = await this.request(this.url, {
         signal, method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(input),
@@ -548,29 +548,21 @@ export class RoboModel extends Emitter {
       } else if (response.ok) result = await response.json();
       if (signal.aborted) return;
       if (isRoboRedraft(result)) {
-        if (manual || ('idle' in result && result.idle)) {
-          this.paused = true;
-          this.unavailable = !!manual;
-        } else this.retryAt = performance.now() + 15_000;
+        if ('idle' in result && result.idle) this.paused = true;
+        else this.retryAt = performance.now() + 15_000;
         return;
       }
       const message = parseRoboMessage(result);
       if (!message) throw new Error('No idea available');
       if (message.lesson && message.page !== this.input.page) { this.paused = true; return; }
       this.messages.push(message);
-      if (manual || !this.current || (!this.panel && message.lesson && this.current.page !== message.page && !this.current.quiz))
+      if (!this.current || (!this.panel && message.lesson && this.current.page !== message.page && !this.current.quiz))
         this.show(this.messages.length - 1);
       else if (this.cursor === this.messages.length - 2) this.schedule();
     } catch {
-      if (!signal.aborted) {
-        this.retryAt = performance.now() + RETRY;
-        this.unavailable = !!manual;
-      }
+      if (!signal.aborted) this.retryAt = performance.now() + RETRY;
     } finally {
-      if (!signal.aborted && manual) {
-        this.manual = undefined;
-        this.emit();
-      }
+      if (!signal.aborted && !this.current && this.waitingToRetry) this.emit();
       this.generation = undefined;
       void this.generate();
     }

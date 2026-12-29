@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LESSON_REVIEW as REVIEW, lessonOrder } from '../dist/server/book-bot/robo/lesson.js';
+import { LESSON_REVIEW as REVIEW } from '../dist/server/book-bot/robo/lesson.js';
 import { generateRoboIdea } from '../dist/server/book-bot/robo/idea.js';
-import { nextTurn, quizDraft, quizPrompt, quizReview } from '../dist/server/book-bot/robo/quiz.js';
+import { quizDraft, quizPrompt, quizReview } from '../dist/server/book-bot/robo/quiz.js';
 import { quizPlan } from '../dist/server/book-bot/robo/quizPlan.js';
 import { cluePassage, rankIdeas } from '../dist/server/book-bot/robo/voice.js';
 
@@ -18,7 +18,7 @@ const guide = (id, scope, when, by, text = '지시 ' + id) => ({ id: String(id),
 async function generate(t, options) {
   const { language = 'ko', page = 1, recent = [], guides = [], trials = [], pages = () => sales, count = 3, reply } = options;
   t.mock.method(Math, 'random', () => .5);
-  const calls = [], saved = [];
+  const calls = [], saved = [], selections = [];
   const result = await generateRoboIdea({
     resolveModel: async () => ({ model: 'test', baseUrl: 'http://example.test/v1' }),
     ocr: { pdfPageCount: async () => count, readReferencePage: async (_f, _n, i) => pages(i + 1) },
@@ -34,17 +34,22 @@ async function generate(t, options) {
       for (const key of ['max_tokens', 'max_completion_tokens', 'max_output_tokens']) assert.ok(!(key in payload));
       const system = payload.messages[0].content;
       const data = JSON.parse(payload.messages[1].content);
+      if (system.startsWith('Choose the most helpful next reading bubble')) {
+        selections.push(data);
+        const selection = options.selection ?? { kind: 'core' };
+        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(selection) } }] });
+      }
       const kind = system.startsWith('Create one quick reading quiz') ? 'quiz' : system.startsWith('Solve the quiz') ? 'quizReview'
         : system.startsWith(REVIEW) ? 'review' : 'line';
       calls.push({ kind, system, data, body: init.body });
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(reply(kind, data, system, calls.length)) } }] });
     },
   }, { folder: 'a', filename: 'sales.pdf' }, { page, language, ...options.input });
-  return { calls, saved, result };
+  return { calls, saved, result, selections };
 }
 
 test('the quiz level follows first answers and explicit reasons, one step per quiz', () => {
-  assert.deepEqual(quizPlan([], []), { level: 1, form: 'case', interval: 4, retry: null });
+  assert.deepEqual(quizPlan([], []), { level: 1, form: 'case', retry: null });
   const level = (...trials) => quizPlan(trials.map((row, i) => ({ ...row, id: String(i + 1) })), []).level;
   const right = trial(0, 1), wrong = trial(0, 0), skipped = trial(0, null);
   assert.equal(level(right), 1);
@@ -71,24 +76,15 @@ test('the quiz level follows first answers and explicit reasons, one step per qu
   assert.equal(level(trial(0, 1, { level: 3 }), trial(0, 0, { level: 3 })), 2);
 });
 
-test('unanswered quizzes change the form and widen the interval until one is answered', () => {
+test('unanswered quizzes change the form without scheduling the next quiz', () => {
   const plan = (...firsts) => quizPlan(firsts.map((first, i) => trial(i + 1, first)), []);
   assert.equal(plan(null).form, 'case');
   assert.equal(plan(null, null).form, 'spot');
   assert.equal(plan(null, 1, null).form, 'case');
   assert.equal(plan(null, null, null).form, 'spot');
-  assert.deepEqual([plan(null, null, null, null).form, plan(null, null, null, null).interval], ['predict', 8]);
+  assert.equal(plan(null, null, null, null).form, 'predict');
   assert.equal(plan(null, null, null, null, null, null).form, 'case');
-  assert.equal(plan(null, null, null).interval, 4);
-  assert.equal(plan(null, null, null, null, 0).interval, 4);
-  assert.equal(plan(1, null, null, null, null).interval, 8);
   assert.equal(plan(null, null, null, null).level, 1);
-
-  const history = [idea(9), idea(8), idea(7), idea(6), asked(5), idea(4)];
-  assert.equal(nextTurn(history, true), 'quiz');
-  assert.equal(nextTurn(history, true, 8), 'lesson');
-  assert.equal(nextTurn([idea(13), idea(12), idea(11), idea(10), ...history], true, 8), 'quiz');
-  assert.equal(nextTurn([asked(10), ...history], true, 8), 'lesson');
 });
 
 test('a quiz missed on its first answer is asked again once, after six more bubbles', () => {
@@ -134,7 +130,27 @@ test('the whole page goes to both stages, with no personal data or quiz guides',
     }
     assert.deepEqual(saved, [{ page: 1, text: [plainReply(language)('line').principle, plainReply(language)('line').reason].join(' '), meta: { lesson: 'core', clue: sales.trim() } }]);
   }
-  assert.deepEqual(lessonOrder({ page: 1 }, [{ page: 1, meta: { lesson: 'core' } }], sales).slice(0, 2), ['concept', 'compare']);
+});
+
+test('the AI can choose a lesson after a long quiz gap or a quiz as the first bubble', async t => {
+  const recent = [idea(7), idea(6), idea(5), idea(4), idea(3)];
+  const run = await generate(t, { recent, trials: [trial(1, null)], selection: { kind: 'core' }, reply: plainReply('ko') });
+  assert.equal(run.saved[0].meta.lesson, 'core');
+  assert.equal(run.selections.length, 1);
+  assert.equal(run.selections[0].current, sales.trim());
+  assert.equal(run.selections[0].responses[0].result, 'skipped');
+  assert.equal(run.selections[0].recent[0].text, recent[0].text);
+  const first = await generate(t, { selection: { kind: 'quiz' }, reply: kind =>
+    kind === 'quiz' ? quizReply : { pick: 1, feedback: [quizFeedback[1], quizFeedback[0], quizFeedback[2]] } });
+  assert.ok(first.saved[0].quiz);
+});
+
+test('invalid or empty AI choices cannot trigger a default category', async t => {
+  for (const selection of [{}, { kind: 'unknown', alternative: 'core' }, ['quiz']]) {
+    const run = await generate(t, { selection, reply: () => assert.fail('unexpected writer') });
+    assert.equal(run.selections.length, 'kind' in selection || Array.isArray(selection) ? 2 : 1);
+    assert.equal(run.saved.length, 0);
+  }
 });
 
 test('a failed reader-card read is logged and generation goes on as before', async t => {
@@ -162,7 +178,7 @@ test('a short explanation stays on its page even when another page is long enoug
 });
 
 test('a failed quiz cannot leak its notes or other pages into a line or its review', async t => {
-  const { calls, saved } = await generate(t, { recent: [idea(1)], reply: kind =>
+  const { calls, saved } = await generate(t, { selection: { kind: 'quiz', alternative: 'core' }, recent: [idea(1)], reply: kind =>
     kind === 'quiz' ? {} : plainReply('ko', 'idea')(kind) });
   assert.deepEqual(calls.map(c => c.kind), ['quiz', 'line', 'review']);
   assert.equal(calls[0].data.comments[0], '의견');
@@ -185,9 +201,26 @@ test('invalid evidence, generic old replies and reviewer rewrites never reach st
   assert.equal(saved.length, 0);
 });
 
+test('a Korean comparison criterion cannot run into the following sentence', async t => {
+  const { calls, saved } = await generate(t, { selection: { kind: 'compare' }, reply: () =>
+    ({ source: 1, criterion: '같은 달의 매출을 비교하느냐', difference: parts[1] }) });
+  assert.deepEqual(calls.map(call => call.kind), ['line', 'line']);
+  assert.match(calls[1].data.reason, /해요체/);
+  assert.equal(saved.length, 0);
+});
+
+test('a Korean condition needs a finished sentence before the consequence', async t => {
+  const { calls, saved } = await generate(t, { selection: { kind: 'condition' }, reply: (kind, data) =>
+    kind === 'review' ? { accept: true } : {
+      source: 1, condition: data.reason ? '환불하려면 영수증이 필요해요' : '영수증이 필요한 상황', result: '영수증이 없으면 환불받지 못해요.',
+    } });
+  assert.deepEqual(calls.map(call => call.kind), ['line', 'line', 'review']);
+  assert.equal(saved[0].text, '환불하려면 영수증이 필요해요. 영수증이 없으면 환불받지 못해요.');
+});
+
 test('concept names come from the selected passage and appear in the definition', async t => {
   for (const term of [undefined, '할인율', '영수증']) {
-    const { saved, calls } = await generate(t, { input: { request: 'concept' }, reply: () =>
+    const { saved, calls } = await generate(t, { selection: { kind: 'concept' }, reply: () =>
       ({ source: 1, term, meaning: parts[0], application: parts[1] }) });
     assert.equal(saved.length, 0);
     assert.ok(calls.every(c => c.kind === 'line'));
@@ -209,7 +242,7 @@ const cards = [
 test('only applicable, independently verified guides count, including after redraft', async t => {
   const guides = [...cards, guide(42, 'book', 'concept', 'reader'), guide(43, 'reader', 'example', 'reader')];
   let reviews = 0;
-  const { calls, saved } = await generate(t, { input: { request: 'concept' }, guides,
+  const { calls, saved } = await generate(t, { selection: { kind: 'concept' }, guides,
     reply: kind => kind === 'line' ? { source: 1, term: '같은 달', ...lessonFields('concept', parts), used: ['c42', 'c9', 'c43', 'c999'] }
       : reviews++ ? { accept: true, used: ['c42', 'c12', 'c43'] } : { accept: false, reason: 'style' } });
   assert.deepEqual(calls.map(call => call.kind), ['line', 'review', 'line', 'review']);
@@ -221,15 +254,15 @@ test('only applicable, independently verified guides count, including after redr
   assert.deepEqual(saved[0].meta, { lesson: 'concept', clue: sales.trim(), used: ['42'] });
 });
 
-test('all six lesson types preserve complete parts and a manual quiz never becomes a lesson', async t => {
+test('all six lesson types preserve complete parts and a quiz without an AI alternative never becomes a lesson', async t => {
   for (const request of ['core', 'concept', 'condition', 'compare', 'example', 'steps']) {
     const list = ['example','steps'].includes(request) ? [request === 'steps' ? parts[0] : '예를 들어 같은 달의 매출을 비교해요.', parts[1], '다른 달의 영향도 확인해요.'] : parts;
-    const { saved } = await generate(t, { input: { request }, reply: kind =>
+    const { saved } = await generate(t, { selection: { kind: request }, reply: kind =>
       kind === 'line' ? { source: 1, term: '같은 달', ...lessonFields(request, list) } : { accept: true } });
     assert.equal(saved[0].meta.lesson, request);
     assert.equal(saved[0].text, request === 'steps' ? list.map((v,i) => (i+1)+'. '+v).join('\n') : list.join(' '));
   }
-  const run = await generate(t, { input: { request: 'quiz' }, reply: () => ({}) });
+  const run = await generate(t, { selection: { kind: 'quiz' }, reply: () => ({}) });
   assert.deepEqual(run.calls.map(c => c.kind), ['quiz']);
   assert.equal(run.saved.length, 0);
 });
@@ -252,7 +285,7 @@ const quizReply = { question: '행사 효과를 보려면 작년의 어느 기�
 const quizFeedback = ['다음 달에는 계절이 바뀔 수 있어.', sampleQuiz.explanation, '연간 매출에는 행사가 없던 달도 섞여.'];
 
 test('a quiz carries its level, form, followed guide and the condition each trap misses', async t => {
-  const run = (extra, guides = cards) => generate(t, { recent: [idea(1)], guides,
+  const run = (extra, guides = cards) => generate(t, { selection: { kind: 'quiz' }, recent: [idea(1)], guides,
     reply: kind => kind === 'quiz' ? { ...quizReply, ...extra } : { pick: 2, feedback: quizFeedback } });
   const { calls, saved } = await run({ missed: ['계절이 바뀌어', ' 행사 없는 달이 섞여 '], used: ['c9', 'c3'] });
   assert.deepEqual(calls.map(call => call.kind), ['quiz', 'quizReview']);
@@ -285,7 +318,7 @@ test('a spot quiz asks for the misreading and the reviewer is told so', async t 
     explanation: '달이 다르면 계절 차이가 매출에 섞여 버려.' };
   const feedback = ['이 말은 맞아, 같은 달이라야 계절 영향이 줄거든.', '달이 다르면 계절 차이가 매출에 섞여 버려.', '이것도 맞아, 환불에는 영수증이 꼭 있어야 해.'];
   const recent = [idea(10), idea(9), idea(8), idea(7), asked(6), idea(5), idea(4), asked(3)];
-  const { calls, saved } = await generate(t, { recent, trials: [trial(3, null), trial(6, null)],
+  const { calls, saved } = await generate(t, { selection: { kind: 'quiz' }, recent, trials: [trial(3, null), trial(6, null)],
     reply: kind => kind === 'quiz' ? spot : { pick: 2, feedback } });
   const [writer, reviewer] = calls;
   assert.match(writer.system, /level=1, form=spot이야/);
@@ -312,7 +345,7 @@ const again = { clue: '같은 달', question: '가게가 올해 행사를 7월�
 const againFeedback = ['6월은 행사 달이 아니라서 계절이 달라.', '평균에는 행사가 없던 달도 섞여 버려.', '같은 7월끼리 봐야 행사 효과만 남아.'];
 
 test('a missed quiz is asked again from its own page and saved there with a link to the original', async t => {
-  const { calls, saved } = await generate(t, { page: 5, count: 6, recent: sinceMissed, trials: [missedQuiz],
+  const { calls, saved } = await generate(t, { selection: { kind: 'quiz' }, page: 5, count: 6, recent: sinceMissed, trials: [missedQuiz],
     pages: n => n === 2 ? origin : elsewhere, reply: kind => kind === 'quiz' ? again : { pick: 3, feedback: againFeedback } });
   assert.deepEqual(calls.map(call => call.kind), ['quiz', 'quizReview']);
   const [writer, reviewer] = calls;
@@ -332,11 +365,11 @@ test('a missed quiz is asked again from its own page and saved there with a link
     meta: { level: 1, form: 'case', clue: '같은 달', retryOf: '10', missed: ['행사 달이 같아야 해', '행사 없는 달이 섞여', null] } }]);
 });
 
-test('a retry that copies the original or reuses the chosen trap gives way to an ordinary quiz, then an observation', async t => {
+test('a retry that copies the original or reuses the chosen trap gives way to an ordinary quiz, then stops without an AI alternative', async t => {
   for (const copy of [{ ...again, question: quizReply.question }, { ...again, traps: ['다음 달', '작년 한 해 평균'] }]) {
-    const { calls, saved, result } = await generate(t, { page: 5, count: 6, recent: sinceMissed, trials: [missedQuiz],
+    const { calls, saved, result } = await generate(t, { selection: { kind: 'quiz' }, page: 5, count: 6, recent: sinceMissed, trials: [missedQuiz],
       pages: n => n === 2 ? origin : elsewhere, reply: (_kind, _data, _system, n) => n === 1 ? copy : {} });
-    assert.deepEqual(calls.map(call => call.kind), ['quiz', 'quiz', 'line', 'line']);
+    assert.deepEqual(calls.map(call => call.kind), ['quiz', 'quiz']);
     assert.ok('retry' in calls[0].data && !('retry' in calls[1].data));
     assert.equal(calls[1].data.page, 5);
     assert.match(calls[1].system, /Avoid the topics of previous/);
@@ -357,12 +390,12 @@ test('a retry whose page or clue is gone becomes an ordinary quiz on the page be
   const gone = [n => n === 2 ? null : elsewhere, n => n === 2 ? '목차\n' + '1장 .... 3\n'.repeat(20) : elsewhere,
     n => n === 2 ? '행사 일정은 해마다 달라지고 매출 비교는 따로 하지 않는다. '.repeat(5) : elsewhere];
   for (const pages of gone) {
-    const { calls } = await generate(t, { page: 5, count: 6, recent: sinceMissed, trials: [missedQuiz], pages, reply: () => ({}) });
+    const { calls } = await generate(t, { selection: { kind: 'quiz' }, page: 5, count: 6, recent: sinceMissed, trials: [missedQuiz], pages, reply: () => ({}) });
     assert.equal(calls[0].kind, 'quiz');
     assert.ok(!('retry' in calls[0].data) && calls[0].data.page === 5);
     assert.ok(!/retry/.test(calls[0].system));
   }
-  const beyond = await generate(t, { page: 1, count: 1, recent: sinceMissed, trials: [missedQuiz], reply: () => ({}) });
+  const beyond = await generate(t, { selection: { kind: 'quiz' }, page: 1, count: 1, recent: sinceMissed, trials: [missedQuiz], reply: () => ({}) });
   assert.ok(!('retry' in beyond.calls[0].data));
   assert.equal(cluePassage('가지의 겨울 눈이 봄을 준비한다. 다음 문장이다.', '가지의 겨울눈', 'ko').focus, '가지의 겨울 눈이 봄을 준비한다.');
   assert.equal(cluePassage('x'.repeat(4000) + '. 같은 달에 연다.', '같은 달', 'ko').current.length, 2600);

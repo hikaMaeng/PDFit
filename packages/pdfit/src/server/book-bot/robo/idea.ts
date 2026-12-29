@@ -5,7 +5,8 @@ import { AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiCompletion } from '../..
 import type { RoboGuide } from '../../../common/protocol/book-bot/roboFeedback.js';
 import { cluePassage, readingFocus } from './voice.js';
 import { draftLesson, guidesFor } from './lesson.js';
-import { nextTurn, quizDraft, quizPrompt, quizReview, reviewedQuiz } from './quiz.js';
+import { chooseKinds } from './selection.js';
+import { quizDraft, quizPrompt, quizReview, reviewedQuiz } from './quiz.js';
 import { quizPlan } from './quizPlan.js';
 import { bookBotKoreanLogitBias } from '../koreanLogitBias.js';
 import type { OcrService } from '../../ocr/ocrService.js';
@@ -58,37 +59,6 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
   const section = outline.filter(row => row.page && row.page <= page).at(-1);
   const text = current?.trim() ?? '';
   if (navigationPage(text) || !/\p{L}/u.test(text)) return null;
-  const sparse = sparsePage(text);
-  const automatic = !input.request && !input.disabled?.includes('quiz');
-  const quizDue = !sparse && (input.request === 'quiz' || (automatic &&
-    (nextTurn(recent, true, plan.interval) === 'quiz' || input.disabled?.length === 6)));
-  if (input.request === 'quiz' && !quizDue) return null;
-  const [clips, comments] = quizDue ? await Promise.all([store.clips(book), store.comments(book)]) : [[], []];
-  const samePage = recent.filter(row => row.page === page);
-  const previous = [...new Set([...recent.slice(0, 6), ...samePage, ...recent].map(row => row.text))].slice(0, 14);
-  const passage = readingFocus(text, language, previous, samePage.length);
-  const context = {
-    book: source.title, page, sparse, ...passage, section: section?.title.slice(0, 100),
-    chapters: outline.filter((_, i) => i % Math.ceil(outline.length / 12) === 0).map(row => row.title.slice(0, 60)),
-    clips: clips.sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))
-      .map(c => ({ page: c.page, text: [c.comment, c.ocr, c.imageDescription].filter(Boolean).join(' ').slice(0, 240) }))
-      .filter(c => c.text).slice(0, 4),
-    comments: comments.filter(c => c.source !== 'robo').slice(-4).map(c => c.body.slice(0, 200)),
-    previous,
-  };
-  // A missed quiz is asked again from its own page. If that page or its clue is gone, an ordinary quiz takes the turn.
-  let again: { trial: RoboQuizTrial; context: typeof context & { retry: { question: string; choice: string } } } | null = null;
-  const missed = quizDue && automatic ? plan.retry : null;
-  if (missed && missed.first !== null && missed.page <= count) {
-    const origin = missed.page === page ? text : (await read(missed.page))?.trim() ?? '';
-    const found = sparsePage(origin) ? null : cluePassage(origin, missed.clue ?? '', language);
-    if (found) again = { trial: missed, context: {
-      ...context, page: missed.page, sparse: false, ...found,
-      section: outline.filter(row => row.page && row.page <= missed.page).at(-1)?.title.slice(0, 100),
-      // The topic rule does not apply to a retry, so neither the writer nor the reviewer gets earlier bubbles.
-      previous: [], retry: { question: missed.text, choice: missed.choices[missed.first] },
-    } };
-  }
   signal?.throwIfAborted();
   const logitBias = await bookBotKoreanLogitBias(model.model, language);
   const complete = (system: string, data: object, temperature: number) => streamAiCompletion(chatCompletionsUrl(model.baseUrl), {
@@ -101,7 +71,44 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
     headers: model.headers, request, signal, priority: AI_MODEL_PRIORITY.background, requestQueue: model.requestQueue,
     concurrency: model.ocrConcurrency, timeoutMs: model.timeoutMs,
   });
-  if (quizDue) {
+  const kinds = await chooseKinds(input, text, recent, trials, plan.retry, complete, signal);
+  const samePage = recent.filter(row => row.page === page);
+  for (const kind of kinds) {
+    signal?.throwIfAborted();
+    if (kind !== 'quiz') {
+      const previous = samePage.filter(row => row.dismissed || row.meta?.lesson).slice(0, 14).map(row => row.text);
+      const lesson = await draftLesson(input, text, previous, kind, guides, complete, signal);
+      signal?.throwIfAborted();
+      if (lesson) return robo.save(book, page, lesson);
+      continue;
+    }
+    const sparse = sparsePage(text);
+    const [clips, comments] = await Promise.all([store.clips(book), store.comments(book)]);
+    signal?.throwIfAborted();
+    const previous = [...new Set([...recent.slice(0, 6), ...samePage, ...recent].map(row => row.text))].slice(0, 14);
+    const passage = readingFocus(text, language, previous, samePage.length);
+    const context = {
+      book: source.title, page, sparse, ...passage, section: section?.title.slice(0, 100),
+      chapters: outline.filter((_, i) => i % Math.ceil(outline.length / 12) === 0).map(row => row.title.slice(0, 60)),
+      clips: clips.sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))
+        .map(c => ({ page: c.page, text: [c.comment, c.ocr, c.imageDescription].filter(Boolean).join(' ').slice(0, 240) }))
+        .filter(c => c.text).slice(0, 4),
+      comments: comments.filter(c => c.source !== 'robo').slice(-4).map(c => c.body.slice(0, 200)),
+      previous,
+    };
+    // A missed quiz is asked again from its own page. If that page or its clue is gone, an ordinary quiz takes the turn.
+    let again: { trial: RoboQuizTrial; context: typeof context & { retry: { question: string; choice: string } } } | null = null;
+    const missed = plan.retry;
+    if (missed && missed.first !== null && missed.page <= count) {
+      const origin = missed.page === page ? text : (await read(missed.page))?.trim() ?? '';
+      const found = sparsePage(origin) ? null : cluePassage(origin, missed.clue ?? '', language);
+      if (found) again = { trial: missed, context: {
+        ...context, page: missed.page, sparse: false, ...found,
+        section: outline.filter(row => row.page && row.page <= missed.page).at(-1)?.title.slice(0, 100),
+        // The topic rule does not apply to a retry, so neither the writer nor the reviewer gets earlier bubbles.
+        previous: [], retry: { question: missed.text, choice: missed.choices[missed.first] },
+      } };
+    }
     const sent = guidesFor(guides, 'quiz');
     const ids = sent.map(guide => guide.id);
     for (const retry of again ? [again, null] : [null]) {
@@ -130,12 +137,6 @@ export async function generateRoboIdea(options: RoboOptions, book: BookBotBook, 
         if (verified) return robo.save(book, quizInput.page, { text, quiz: verified, meta: { ...meta, ...usedGuides(meta.used) } });
       }
     }
-    if (input.request === 'quiz') return null;
   }
-  // Old remarks should not dictate the style or stop the first explanation of a page.
-  // A direct request may revisit a topic. Always respect explicit dismissals.
-  const priorLessons = samePage.filter(row => row.dismissed || (!input.request && row.meta?.lesson)).slice(0, 14);
-  const lesson = await draftLesson(input, text, priorLessons.map(row => row.text), recent, guides, complete, signal);
-  signal?.throwIfAborted();
-  return lesson ? robo.save(book, page, lesson) : null;
+  return null;
 }

@@ -7,7 +7,6 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { getRobo, RoboModel, runAssistantRoboAction } from '../dist/front/components/book-bot/robo/model.js';
 import { pose, tricks } from '../dist/front/components/book-bot/robo/pose.js';
 import { Antennae } from '../dist/front/components/book-bot/robo/antennae.js';
-import { nextTurn } from '../dist/server/book-bot/robo/quiz.js';
 import { generateRoboIdea, sparsePage } from '../dist/server/book-bot/robo/idea.js';
 import { rankIdeas, oneIdea, readingFocus } from '../dist/server/book-bot/robo/voice.js';
 import { parseRoboHistory, parseRoboInput } from '../dist/common/protocol/book-bot/robo.js';
@@ -92,7 +91,7 @@ test('a folded book opens silently and rapid reader and assistant toggles save i
   await flush();
 });
 
-test('a page change rejects late data and clears only unseen prefetch; manual requests override disabled kinds', async t => {
+test('a page change rejects late data and clears only unseen prefetch; preferences never specify a category', async t => {
   const { model, posts, tick } = await reader(t);
   model.follow(3, 'ko');
   model.follow(7, 'ja');
@@ -106,23 +105,53 @@ test('a page change rejects late data and clears only unseen prefetch; manual re
   await flush();
   posts[2].finish(8);
   await flush();
-  model.toggleKind('example');
+  model.configure('length', 1);
   await tick(60_001);
   assert.equal(model.current.page, 7);
-  assert.deepEqual(posts[3].disabled, ['example']);
-  model.ask('example');
+  assert.equal(posts[3].length, 1);
   model.configure('depth', 3);
-  model.ask('example');
   posts[3].finish(9);
   await flush();
-  assert.equal(posts[4].request, 'example');
   assert.equal(posts[4].depth, 3);
+  assert.ok(posts.every(post => !('request' in post || 'disabled' in post)));
   posts[4].finish(10);
   await flush();
+  await tick(60_001);
   assert.equal(model.current.page, 10);
-  assert.equal(model.requested, undefined);
   await model.move(-1);
   assert.equal(model.current.page, 7);
+});
+
+test('turning the page moves the last explanation into history while the new bubble is pending', async t => {
+  const { model, posts } = await reader(t, [message(1)]);
+  model.follow(3, 'ko');
+  assert.equal(model.current, undefined);
+  assert.equal(model.previous, true);
+  assert.ok(posts[0].signal.aborted);
+  posts[0].finish(2);
+  await flush();
+  assert.equal(model.current, undefined);
+  posts[1].finish(3);
+  await flush();
+  assert.equal(model.current.id, '3');
+  await model.move(-1);
+  assert.equal(model.current.id, '1');
+});
+
+test('retrying an empty bubble asks once and clears the waiting state without choosing a kind', async t => {
+  const { model, posts } = await reader(t);
+  assert.equal(model.waitingToRetry, false);
+  posts[0].finish(null);
+  await flush();
+  assert.equal(model.waitingToRetry, true);
+  model.retryPage();
+  model.retryPage();
+  assert.equal(model.waitingToRetry, false);
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].request, undefined);
+  posts[1].finish(2);
+  await flush();
+  assert.equal(model.current.page, 2);
 });
 
 test('only successful navigation resets exposure and queued messages stay private until shown', async t => {
@@ -354,8 +383,8 @@ function assertKoreanBias(payload) {
 
 test('Qwen can redraft once after rejection but a lost connection never starts a second request', async () => {
   const draft = line => JSON.stringify({ source: 1, principle: line, reason: '봄에 펼칠 잎이 있어요.', term: '겨울눈', meaning: line, application: '봄에 펼칠 잎이 있어요.' });
-  const replies = [draft('나무는 가지에서 봄을 준비해.'), '{"accept":false,"reason":"repeat"}',
-    draft('겨울눈 속에 다음 계절이 이미 들어 있네.'), '{"accept":true}'];
+  const replies = ['{"kind":"core"}', draft('나무는 가지에서 봄을 준비해요.'), '{"accept":false,"reason":"repeat"}',
+    draft('겨울눈 속에 다음 계절이 이미 들어 있어요.'), '{"accept":true}'];
   const saved = [];
   let calls = 0;
   const options = {
@@ -368,9 +397,9 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
     },
     request: async (_url, init) => {
       const payload = JSON.parse(init.body);
-      if (calls === 2) {
+      if (calls === 3) {
         assert.equal(JSON.parse(payload.messages[1].content).reason, 'repeat');
-        assert.deepEqual(JSON.parse(payload.messages[1].content).rejected, ['나무는 가지에서 봄을 준비해. 봄에 펼칠 잎이 있어요.']);
+        assert.deepEqual(JSON.parse(payload.messages[1].content).rejected, ['나무는 가지에서 봄을 준비해요. 봄에 펼칠 잎이 있어요.']);
       }
       assert.equal(payload.reasoning_effort, 'none');
       assertKoreanBias(payload);
@@ -381,10 +410,10 @@ test('Qwen can redraft once after rejection but a lost connection never starts a
   };
   const run = () => generateRoboIdea(options, { folder: 'a', filename: 'trees.pdf' }, { page: 1, language: 'ko' });
   await run();
-  assert.deepEqual(saved, ['겨울눈 속에 다음 계절이 이미 들어 있네. 봄에 펼칠 잎이 있어요.']);
-  assert.equal(calls, 4);
-  await assert.rejects(run);
+  assert.deepEqual(saved, ['겨울눈 속에 다음 계절이 이미 들어 있어요. 봄에 펼칠 잎이 있어요.']);
   assert.equal(calls, 5);
+  await assert.rejects(run);
+  assert.equal(calls, 6);
 });
 
 
@@ -463,7 +492,7 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
         assert.deepEqual(data.choices, sampleQuiz.choices);
         assert.ok(!('correct' in data) && !('answer' in data) && !('explanation' in data));
       }
-      const out = data.choices ? { pick, feedback } : prompt;
+      const out = data.recent ? { kind: 'quiz' } : data.choices ? { pick, feedback } : prompt;
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(out) } }] });
     },
   }, { folder: 'a', filename: 'sales.pdf' }, { page: 1, language: 'ko' });
@@ -479,17 +508,9 @@ test('quiz generation checks a blinded answer and stores only an agreed three-ch
   assert.equal(saved.length, 1);
 });
 
-test('automatic quizzes keep their spacing without open questions', () => {
-  const turns = [], history = [];
-  for (let i = 1; i <= 11; i++) {
-    const turn = nextTurn(history, true);
-    turns.push(turn);
-    history.unshift({ ...message(i), quiz: turn === 'quiz' ? sampleQuiz : undefined });
-  }
-  assert.deepEqual(turns, ['lesson','quiz','lesson','lesson','lesson','lesson','quiz','lesson','lesson','lesson','lesson']);
-  assert.equal(nextTurn([message(1)], false), 'lesson');
+test('clients cannot prescribe or exclude categories', () => {
   assert.ok(sparsePage('참고문헌\n' + 'Title, Press, 2023\n'.repeat(13)));
-  for (const bad of [{ request: 'line' }, { depth: 4 }, { disabled: ['all'] }, { length: '1' }])
+  for (const bad of [{ request: 'quiz' }, { disabled: ['core'] }, { request: 'line' }, { depth: 4 }, { disabled: ['all'] }, { length: '1' }])
     assert.equal(parseRoboInput({ page: 1, language: 'ko', ...bad }), null);
 });
 
@@ -578,6 +599,7 @@ test('legacy history is available on demand but never shown automatically, and a
   await flush();
   assert.equal(calls, 1);
   assert.equal(model.current, undefined);
+  assert.equal(model.waitingToRetry, true);
   assert.equal(model.previous, true);
   await model.move(-1);
   assert.equal(model.current.id, '1');

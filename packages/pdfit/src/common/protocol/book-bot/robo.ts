@@ -10,7 +10,7 @@ export const ROBO_KINDS = [...ROBO_LESSONS, 'quiz'] as const;
 export type RoboKind = (typeof ROBO_KINDS)[number];
 export const isRoboLesson = (value: unknown): value is RoboLesson => ROBO_LESSONS.includes(value as RoboLesson);
 export type RoboInput = {
-  page: number; language: string; request?: RoboKind; disabled?: RoboKind[];
+  page: number; language: string;
   depth?: 1 | 2 | 3; length?: 1 | 2 | 3;
 };
 export type RoboQuiz = { choices: string[]; correct: number; explanation: string; feedback?: string[] };
@@ -45,12 +45,10 @@ export function parseRoboInput(value: unknown): RoboInput | null {
   const { page, language } = value as Record<string, unknown>;
   if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 ||
       typeof language !== 'string' || !/^[a-z]{2}$/.test(language)) return null;
-  const { request, disabled, depth, length } = value as RoboInput;
-  if ((request !== undefined && !ROBO_KINDS.includes(request)) ||
-      (disabled !== undefined && (!Array.isArray(disabled) || disabled.length > ROBO_KINDS.length ||
-        disabled.some(kind => !ROBO_KINDS.includes(kind)))) ||
+  const { depth, length } = value as RoboInput;
+  if ('request' in value || 'disabled' in value ||
       [depth, length].some(n => n !== undefined && ![1, 2, 3].includes(n))) return null;
-  return { page, language, ...(request && { request }), ...(disabled && { disabled: [...new Set(disabled)].sort() }),
+  return { page, language,
     ...(depth && { depth }), ...(length && { length }) };
 }
 

@@ -1,13 +1,8 @@
-import { parseRoboQuiz, type RoboMessage, type RoboQuiz } from '../../../common/protocol/book-bot/robo.js';
+import { parseRoboQuiz, type RoboQuiz } from '../../../common/protocol/book-bot/robo.js';
 import type { RoboQuizForm } from '../../../common/protocol/book-bot/roboFeedback.js';
 import { assertBookBotAnswerText } from '../answerText.js';
 import type { RoboMeta } from '../types.js';
 import { compact, keptGuides, rankIdeas, readable, type Evidence } from './voice.js';
-
-/** `interval` comes from quizPlan: a quiz is due when none of the latest `interval` bubbles is one. */
-export function nextTurn(history: RoboMessage[], hasPassage: boolean, interval = 4): 'lesson' | 'quiz' {
-  return history.length && hasPassage && !history.slice(0, interval).some(item => item.quiz) ? 'quiz' : 'lesson';
-}
 
 /** `retry` and `guided` say whether the request carries `retry` and `guides`. Their rules are left out otherwise. */
 export type QuizBrief = { level: 1 | 2 | 3; form: RoboQuizForm; retry?: boolean; guided?: boolean };

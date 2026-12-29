@@ -353,7 +353,7 @@ test('a rated lesson teaches that kind in this book and only a verified use earn
   assert.equal(g.when, 'concept');
   assert.deepEqual(await feedback.guides(bookB), []);
   const used = ['c' + g.id];
-  const next = await draftLesson({ page: 3, language: 'ko', request: 'concept' }, '계절의 영향은 같은 달끼리 비교하면 줄어든다.', [], [], guides,
+  const next = await draftLesson({ page: 3, language: 'ko' }, '계절의 영향은 같은 달끼리 비교하면 줄어든다.', [], 'concept', guides,
     async (_, data) => {
       assert.equal(data.guides[0].id, used[0]);
       return JSON.stringify(data.draft ? { accept: true, used } :

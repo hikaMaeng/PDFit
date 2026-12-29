@@ -1,7 +1,7 @@
 import type { RoboQuizForm } from '../../../common/protocol/book-bot/roboFeedback.js';
 import type { RoboQuizTrial, RoboTurn } from '../types.js';
 
-export type QuizPlan = { level: 1 | 2 | 3; form: RoboQuizForm; interval: number; retry: RoboQuizTrial | null };
+export type QuizPlan = { level: 1 | 2 | 3; form: RoboQuizForm; retry: RoboQuizTrial | null };
 
 const forms: RoboQuizForm[] = ['case', 'spot', 'predict'];
 /** Bubbles that must follow a missed quiz before it is asked again. */
@@ -17,17 +17,15 @@ export const RETRY_GAP = 6;
  * - An unanswered quiz without a reason neither moves the level nor breaks the run of correct answers.
  * - The run restarts after every step, including one the 1..3 bound absorbed.
  * Form: two unanswered quizzes in a row move to the next form and restart that count. Any answer restarts it.
- * Interval: 8 while the last four quizzes were all left unanswered, else 4.
  * Retry: the oldest quiz missed on its first answer that has a clue, is not `retired`,
  * has RETRY_GAP newer bubbles and was not rated `wrong` or `offtopic`.
  */
 export function quizPlan(trials: RoboQuizTrial[], recent: RoboTurn[]): QuizPlan {
   let level = trials.find(trial => !trial.retryOf)?.level ?? 1;
   let form = trials[0]?.form ?? 'case';
-  let streak = 0, skips = 0, idle = 0;
+  let streak = 0, skips = 0;
   for (const trial of trials) {
     const skipped = trial.first === null;
-    idle = skipped ? idle + 1 : 0;
     if (!skipped) skips = 0;
     else if (++skips === 2) {
       form = forms[(forms.indexOf(form) + 1) % forms.length];
@@ -44,5 +42,5 @@ export function quizPlan(trials: RoboQuizTrial[], recent: RoboTurn[]): QuizPlan 
     trial.choices[trial.first] && !trial.retired &&
     !trial.reasons.some(reason => reason === 'wrong' || reason === 'offtopic') &&
     recent.filter(turn => BigInt(turn.id) > BigInt(trial.id)).length >= RETRY_GAP) ?? null;
-  return { level, form, interval: idle >= 4 ? 8 : 4, retry };
+  return { level, form, retry };
 }
