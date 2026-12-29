@@ -29,6 +29,8 @@ export function useReadingPosition<T extends Position>(store: PositionStore<T>, 
     const resume = () => { if (!document.hidden) void position.resume(move); };
     const visibility = () => document.hidden ? hide() : resume();
     const show = (event: PageTransitionEvent) => { if (event.persisted) resume(); };
+    // Two devices can both remain visible without a focus or visibility transition.
+    const timer = window.setInterval(resume, 10_000);
     window.addEventListener('focus', resume);
     window.addEventListener(VIEWER_REOPENED, resume);
     window.addEventListener('pageshow', show);
@@ -36,6 +38,7 @@ export function useReadingPosition<T extends Position>(store: PositionStore<T>, 
     window.addEventListener('online', resume);
     document.addEventListener('visibilitychange', visibility);
     return () => {
+      window.clearInterval(timer);
       window.removeEventListener('focus', resume);
       window.removeEventListener(VIEWER_REOPENED, resume);
       window.removeEventListener('pageshow', show);

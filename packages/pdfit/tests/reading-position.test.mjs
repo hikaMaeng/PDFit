@@ -99,3 +99,22 @@ test('reopening waits for pending writes to that book only, retaining the revisi
   assert.equal(calls[2].url, '/api/viewer-state/A%2FB/same.pdf');
   assert.equal(calls[2].init.cache, 'no-store');
 });
+
+test('a visible reader checks again after failure without overlapping slow requests', async () => {
+  let calls = 0;
+  const blocked = Promise.withResolvers();
+  const p = new ReadingPosition({
+    read: () => ++calls === 1 ? blocked.promise : Promise.resolve({ page: 3 }),
+    save: async () => {},
+  }, { page: 2 }, false);
+  p.report({ page: 2 });
+  const moved = [];
+  const check = () => p.resume(page => moved.push(page));
+  const first = check();
+  await check();
+  assert.equal(calls, 1);
+  blocked.reject(Error('network'));
+  await first;
+  await check();
+  assert.deepEqual(moved, [3]);
+});

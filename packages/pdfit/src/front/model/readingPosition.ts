@@ -12,6 +12,7 @@ export class ReadingPosition<T extends Position> {
   private current?: T;
   private generation = 0;
   private target?: number;
+  private refreshing = false;
 
   constructor(private readonly store: PositionStore<T>, private initial: T | null,
     private failed: boolean) {}
@@ -54,7 +55,8 @@ export class ReadingPosition<T extends Position> {
   backgroundFlush = () => { void this.flush().catch(() => {}); };
 
   async resume(move: (page: number) => void) {
-    if (!this.current || this.target !== undefined) return;
+    if (this.refreshing || !this.current || this.target !== undefined) return;
+    this.refreshing = true;
     const generation = ++this.generation;
     try {
       if (this.pending) await this.flush();
@@ -66,7 +68,8 @@ export class ReadingPosition<T extends Position> {
       this.current = undefined;
       this.initial = saved;
       move(saved.page);
-    } catch { /* Keep the visible page and retry on the next activation. */ }
+    } catch { /* Keep the visible page until the next successful read. */ }
+    finally { this.refreshing = false; }
   }
 
   cancelRead = () => { this.generation++; };
