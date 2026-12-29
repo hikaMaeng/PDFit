@@ -5,7 +5,7 @@ export interface PositionStore<T extends Position> {
   save(state: T): Promise<void>;
 }
 
-/** One instance per open document. Only a newly painted position can schedule a write. */
+/** One instance per open document. Only a change reported by the viewer can schedule a write. */
 export class ReadingPosition<T extends Position> {
   private timer?: ReturnType<typeof setTimeout>;
   private pending?: T;
@@ -34,7 +34,7 @@ export class ReadingPosition<T extends Position> {
     if (!immediate && !previous && this.initial?.page === state.page) return;
     this.pending = state;
     if (immediate) return this.flush();
-    // A tab may be discarded without pagehide. Start a keepalive write on the paint itself.
+    // A tab may be discarded without pagehide. Send a keepalive write on the page change.
     if (previous?.page !== state.page) return this.backgroundFlush();
     // Coalesce layout changes on the same page.
     this.timer ??= setTimeout(this.backgroundFlush, 350);

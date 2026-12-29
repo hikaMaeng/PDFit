@@ -530,7 +530,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     let last: Omit<ViewerStatePayload, 'uiHidden'> | undefined;
     const report = () => {
       const snapshot = controller.getState();
-      if (!snapshot.activePage || !opening.isPainted(snapshot.activePage - 1)) return;
+      // Wait for the opening frame, then follow the active page shown in the toolbar.
+      // The next frame may arrive after the user closes the tab.
+      if (!snapshot.activePage || (!last && !opening.isPainted(snapshot.activePage - 1))) return;
       const paused = fullscreenFit.current;
       const fitMode = snapshot.fitMode === 'none' && paused?.controller === controller && paused.zoom === snapshot.zoom
         ? paused.mode : snapshot.fitMode;

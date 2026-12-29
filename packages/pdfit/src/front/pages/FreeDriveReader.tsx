@@ -36,7 +36,7 @@ export default function FreeDriveReader() {
   const [request, setRequest] = useState<{ store: typeof store; page: number; version: number }>();
   const move = useCallback((page: number) => setRequest(last => ({ store, page, version: (last?.version ?? 0) + 1 })), [store]);
   const { savedState, stateLoaded, reportState } = useReadingPosition(store, move, !!url);
-  const reportPage = useCallback((page: number) => reportState({ page }), [reportState]);
+  const reportPage = useCallback(({ page }: { page: number }) => reportState({ page }), [reportState]);
   const model = useMemo(() => new ViewerSessionModel(), [url]);
   const clipModel = useMemo(() => new BookmarkModel(), [url]);
   const clips = useMemo(() => freeDriveClips(mountId, fileId), [mountId, fileId]);
@@ -152,7 +152,7 @@ export default function FreeDriveReader() {
       <PdfGpuViewer key={url} url={url} external readOnly uiHidden={fullscreen} colorAdjustments={colorAdjustments}
         progressHost={progressHost}
         initialPage={request?.store === store ? request.page : savedState?.page}
-        pageRequest={request?.version} onPageChange={reportPage}
+        pageRequest={request?.version} onStateChange={reportPage}
         assistantViewer={assistantViewer}
         readingBook={{ folder, filename: name, source: 'drive:' + fileId }}
         commentBook={commentBook} bookmarks={clipModel.getAll()} openClipsOnMount={search.get('clips') === '1'}
