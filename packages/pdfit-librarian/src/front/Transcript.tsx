@@ -3,6 +3,7 @@ import { Alert, Box, Paper, Stack, Typography } from '@mui/material';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Artifact } from './artifacts.js';
+import { CopyButton } from './CopyButton.js';
 import { type LibrarianText } from './messages.js';
 import { internalHref } from './links.js';
 import type { ReplyModel, TranscriptModel } from './model/Conversation.js';
@@ -18,8 +19,13 @@ export const Transcript = memo(function Transcript({ model, t }: {
 const Reply = memo(function Reply({ row, t }: { row: ReplyModel; t: LibrarianText; }) {
   useSyncExternalStore(row.subscribe, row.getVersion, row.getVersion);
   const turn = row.value;
+  const question = turn.question === '첨부 이미지' ? t.imageAttachment : turn.question;
+  const canCopyAnswer = (turn.status === 'complete' || turn.status === 'incomplete') && !!turn.answer.trim();
   return <Stack spacing={1.25}>
-    <Paper elevation={0} sx={{ p: 1.5, bgcolor: 'action.selected', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}><Typography variant="body2" fontWeight={500}>{turn.question === '첨부 이미지' ? t.imageAttachment : turn.question}</Typography></Paper>
+    <Paper elevation={0} sx={{ display: 'flex', alignItems: 'flex-end', gap: 0.5, pl: 1.5, pr: 0.75, py: 1, bgcolor: 'action.selected' }}>
+      <Typography variant="body2" fontWeight={500} sx={{ flex: 1, minWidth: 0, py: 0.5, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{question}</Typography>
+      <CopyButton text={question} label={t.copyQuestion} t={t} />
+    </Paper>
     {turn.steps.length > 0 && <Box component="details" open={turn.status === 'running' || turn.status === 'incomplete'} sx={{ color: 'text.secondary', fontSize: 13 }}>
       <summary>{t.actions(turn.steps.length)} · {t.status[turn.status]}</summary>
       <Stack component="ul" spacing={0.5} sx={{ pl: 2.5, mb: 0.5 }}>{turn.steps.map(step => <Box component="li" key={step.id}>
@@ -44,18 +50,21 @@ const Reply = memo(function Reply({ row, t }: { row: ReplyModel; t: LibrarianTex
       } }}>{turn.answer}</ReactMarkdown>
     </Box>}
     {turn.artifacts.map(artifact => <Artifact key={artifact.id} artifact={artifact} />)}
-    {!!turn.rounds?.length && <Box component="details" sx={{ fontSize: 12, color: 'text.secondary' }}>
-      <summary>{t.rounds(turn.rounds.length, (turn.rounds.reduce((sum, round) => sum + round.elapsedMs, 0) / 1000).toFixed(1))}</summary>
-      {turn.rounds.map(round => <Typography key={round.number} variant="caption" component="div" sx={{ overflowWrap: 'anywhere' }}>
-        #{round.number} · {(round.elapsedMs / 1000).toFixed(1)}초{round.queueMs !== undefined ? ` · 대기 ${(round.queueMs / 1000).toFixed(1)}초` : ''}
-        {round.firstTokenMs !== undefined ? ` · 첫 토큰 ${(round.firstTokenMs / 1000).toFixed(1)}초` : ''}
-        {round.promptTokens !== undefined ? ` · 입력 ${round.promptTokens.toLocaleString()} 토큰` : ''}
-        {round.cachedTokens !== undefined ? ` · 캐시 적중 ${round.cachedTokens.toLocaleString()}${round.promptTokens ? ` (${(100 * round.cachedTokens / round.promptTokens).toFixed(1)}%)` : ''}` : ' · 캐시 사용량 미보고'}
-        {round.backend ? ` · ${round.backend}` : ''}
-        {round.model ? ` · ${round.model}` : ''}
-        {round.affinity !== undefined ? ` · 릴레이 세션 ${round.affinity ? '지정' : '미지정'}` : ''}
-        {round.sharedPrefixCharacters !== undefined ? ` · 동일 입력 접두사 ${round.sharedPrefixCharacters.toLocaleString()}자(로컬 비교)` : ''}
-      </Typography>)}
+    {(!!turn.rounds?.length || canCopyAnswer) && <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
+      {!!turn.rounds?.length && <Box component="details" sx={{ minWidth: 0, fontSize: 12, color: 'text.secondary', '& summary': { lineHeight: '26px' } }}>
+        <summary>{t.rounds(turn.rounds.length, (turn.rounds.reduce((sum, round) => sum + round.elapsedMs, 0) / 1000).toFixed(1))}</summary>
+        {turn.rounds.map(round => <Typography key={round.number} variant="caption" component="div" sx={{ overflowWrap: 'anywhere' }}>
+          #{round.number} · {(round.elapsedMs / 1000).toFixed(1)}초{round.queueMs !== undefined ? ` · 대기 ${(round.queueMs / 1000).toFixed(1)}초` : ''}
+          {round.firstTokenMs !== undefined ? ` · 첫 토큰 ${(round.firstTokenMs / 1000).toFixed(1)}초` : ''}
+          {round.promptTokens !== undefined ? ` · 입력 ${round.promptTokens.toLocaleString()} 토큰` : ''}
+          {round.cachedTokens !== undefined ? ` · 캐시 적중 ${round.cachedTokens.toLocaleString()}${round.promptTokens ? ` (${(100 * round.cachedTokens / round.promptTokens).toFixed(1)}%)` : ''}` : ' · 캐시 사용량 미보고'}
+          {round.backend ? ` · ${round.backend}` : ''}
+          {round.model ? ` · ${round.model}` : ''}
+          {round.affinity !== undefined ? ` · 릴레이 세션 ${round.affinity ? '지정' : '미지정'}` : ''}
+          {round.sharedPrefixCharacters !== undefined ? ` · 동일 입력 접두사 ${round.sharedPrefixCharacters.toLocaleString()}자(로컬 비교)` : ''}
+        </Typography>)}
+      </Box>}
+      {canCopyAnswer && <CopyButton text={turn.answer} label={t.copyAnswer} t={t} />}
     </Box>}
     {turn.status !== 'complete' && turn.status !== 'running' && <Alert severity={turn.status === 'failed' ? 'error' : 'warning'}>{t.status[turn.status]}</Alert>}
   </Stack>;

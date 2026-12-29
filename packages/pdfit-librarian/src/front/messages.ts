@@ -1,4 +1,5 @@
 const ko = {
+  copyQuestion: '질문 복사', copyAnswer: '답변 복사', copied: '복사했습니다', copyFailed: '클립보드에 복사하지 못했습니다',
   name: '사서', history: '사서 대화 기록', newConversation: '새 대화', close: '사서 닫기', question: '사서에게 부탁하기', send: '질문 보내기', cancel: '실행 중단',
   empty: '서재 정리를 맡기거나 여러 책에 걸친 주제를 물어보세요.', attachImages: '이미지 첨부', attachPdfs: '서재에 등록할 PDF 첨부',
   imageAttachment: '첨부 이미지', imageLimit: '이미지는 3개까지 첨부할 수 있습니다.', imageType: 'PNG, JPEG, WebP 이미지를 3MB 이하로 첨부해 주세요.',
@@ -16,6 +17,7 @@ const ko = {
 export type LibrarianText = typeof ko;
 
 const en: LibrarianText = {
+  copyQuestion: 'Copy question', copyAnswer: 'Copy answer', copied: 'Copied', copyFailed: 'Could not copy to the clipboard',
   name: 'Librarian', history: 'Librarian conversation history', newConversation: 'New conversation', close: 'Close the librarian', question: 'Ask the librarian', send: 'Send question', cancel: 'Stop',
   empty: 'Ask the librarian to organize your shelf, or about a topic across your books.', attachImages: 'Attach images', attachPdfs: 'Attach PDFs for library upload',
   imageAttachment: 'Image attachment', imageLimit: 'Attach up to 3 images.', imageType: 'Attach PNG, JPEG or WebP images of at most 3 MB.',

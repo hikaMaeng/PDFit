@@ -2,6 +2,7 @@ import type { Bot2Turn } from '../common/protocol/bot2/index.js';
 import { actionFor } from '../common/actions.js';
 
 const ko = {
+  copyQuestion: '질문 복사', copyAnswer: '답변 복사', copied: '복사했습니다', copyFailed: '클립보드에 복사하지 못했습니다',
   interruption: {
     worker_expired: '서버가 90초 동안 작업 상태를 갱신하지 않아 처리를 종료했습니다.',
     worker_lost: '서버에서 이 요청을 처리하던 작업이 종료됐습니다.',
@@ -34,6 +35,7 @@ const ko = {
 export type BotText = typeof ko;
 
 const en: BotText = {
+  copyQuestion: 'Copy question', copyAnswer: 'Copy answer', copied: 'Copied', copyFailed: 'Could not copy to the clipboard',
   interruption: {
     worker_expired: 'The server stopped processing after 90 seconds without a progress update.',
     worker_lost: 'The server task handling this request stopped.',
