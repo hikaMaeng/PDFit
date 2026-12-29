@@ -27,6 +27,24 @@ test('Bot2 persists one run per conversation, records a receipt once, and isolat
     const state = { turn: { id: turnId, question: input.question, answer: '', status: 'running', steps: [], artifacts: [] },
       context, messages: [], calls: [], modelRounds: 0, historyCount: 0, pendingImages: [], pendingJobs: [], attemptKeys: {}, recoveredSteps: [] };
     const run = await a.start(input, state);
+    {
+      const id = randomUUID();
+      const images = [{ name: 'shot.png', mimeType: 'image/png', base64: 'AQID' }];
+      const uploads = [{ name: 'reader.pdf', size: 123 }];
+      const attached = await a.start({ turnId: id, images, uploads }, {
+        context: { tabId: randomUUID() }, messages: [], modelRounds: 0, pendingImages: [],
+        turn: { id, question: 'attachment', answer: '', status: 'running', steps: [], artifacts: [] },
+      });
+      const before = (await a.session(attached.sessionId)).turns[0];
+      attached.state.turn.status = 'complete';
+      assert.equal(await a.save(attached, 'finished'), true);
+      const saved = (await a.session(attached.sessionId)).turns[0];
+      assert.deepEqual(saved.images, before.images);
+      assert.deepEqual(saved.uploads, uploads);
+      assert.deepEqual(saved.images, [{ name: 'shot.png', id: saved.images[0].id }]);
+      assert.deepEqual(await a.asset(saved.images[0].id), { mimeType: 'image/png', bytes: Buffer.from([1, 2, 3]) });
+      assert.equal(await b.asset(saved.images[0].id), null);
+    }
     const commandId = randomUUID();
     state.turn.steps.push({ id: commandId, action: 'viewer.outline', label: 'Outline', status: 'running' });
     state.pending = { command: { id: commandId, action: 'viewer.outline', kind: 'read', label: 'Outline', args: {} }, toolCallId: 'call', issuedAt: Date.now(), delivered: false };

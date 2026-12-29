@@ -1,3 +1,4 @@
+import { Attachments } from './attachments/Attachments.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Paper, Select, Stack, Tooltip, Typography } from '@mui/material';
 import LocalLibraryOutlinedIcon from '@mui/icons-material/LocalLibraryOutlined';
@@ -322,7 +323,7 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
     const text = model.question.value.trim();
     const images = model.images.value;
     const pdfs = model.pdfs.value;
-    if ((!text && !images.length) || busy || loading || active.current || runningId) return;
+    if ((!text && !images.length) || busy || loading || model.readingFiles.value || active.current || runningId) return;
     setBusy(true); setError(''); setPendingQuestion(text || t.imageAttachment); model.working.set(t.reading);
     const controller = new AbortController();
     const id = uuid();
@@ -416,7 +417,12 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
           {loading && <CircularProgress size={22} />}
           {!session && !pendingQuestion && !loading && <Typography variant="body2" color="text.secondary">{t.empty}</Typography>}
           {session && <Transcript key={session.id} model={session.transcript} t={t} />}
-          {pendingQuestion && <Paper elevation={0} sx={{ p: 1.5, mt: 1, bgcolor: 'action.selected' }}><Typography variant="body2">{pendingQuestion}</Typography></Paper>}
+          {pendingQuestion && <Box sx={{ mt: 1 }}>
+            <Attachments t={t} images={model.images.value} uploads={model.pdfs.value} />
+            <Paper elevation={0} sx={{ p: 1.5, mt: 1, bgcolor: 'action.selected', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+              <Typography variant="body2">{pendingQuestion}</Typography>
+            </Paper>
+          </Box>}
           {approval && <Paper variant="outlined" role="group" aria-label={t.approval} data-testid="librarian-approval" sx={{ mt: 2, p: 1.5, borderColor: 'warning.main' }}>
             <Typography variant="caption" color="text.secondary">{t.approval}</Typography>
             <Typography variant="body2" fontWeight={600}>{approval.title}</Typography>

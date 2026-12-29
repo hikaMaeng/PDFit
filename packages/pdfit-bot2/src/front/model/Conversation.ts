@@ -51,6 +51,19 @@ export class Conversation {
   readonly question = new SliceModel('');
   readonly images = new SliceModel<Bot2Image[]>([]);
   readonly pdfs = new SliceModel<File[]>([]);
+  readonly readingFiles = new SliceModel(false);
+  private fileQueue = Promise.resolve();
+
+  // Keep paste order even if a later file is smaller and finishes first.
+  enqueueFiles(read: () => Promise<void>, setError: (message: string) => void) {
+    this.readingFiles.set(true);
+    const queued = this.fileQueue.then(read).catch(reason => {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }).finally(() => {
+      if (this.fileQueue === queued) this.readingFiles.set(false);
+    });
+    this.fileQueue = queued;
+  }
 
   acceptHistory(items: Bot2SessionSummary[]) {
     update(this.history, items);

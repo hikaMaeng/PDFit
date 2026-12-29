@@ -131,6 +131,23 @@ test('librarian leases expire by DB time and late comment evidence never restart
     await pool.query('CREATE TABLE library_comments(id uuid PRIMARY KEY,folder text,filename text,body text)');
     const a = new LibrarianStore(pool);
     await a.list();
+    {
+      const id = randomUUID();
+      const images = [{ name: 'shot.png', mimeType: 'image/png', base64: 'AQID' }];
+      const uploads = [{ name: 'reader.pdf', size: 123 }];
+      const attached = await a.start({ turnId: id, images, uploads }, {
+        context: { tabId: randomUUID() }, messages: [], modelRounds: 0, pendingImages: [],
+        turn: { id, question: 'attachment', answer: '', status: 'running', steps: [], artifacts: [] },
+      });
+      const before = (await a.session(attached.sessionId)).turns[0];
+      attached.state.turn.status = 'complete';
+      assert.equal(await a.save(attached, 'finished'), true);
+      const saved = (await a.session(attached.sessionId)).turns[0];
+      assert.deepEqual(saved.images, before.images);
+      assert.deepEqual(saved.uploads, uploads);
+      assert.deepEqual(saved.images, [{ name: 'shot.png', id: saved.images[0].id }]);
+      assert.deepEqual(await a.asset(saved.images[0].id), { mimeType: 'image/png', bytes: Buffer.from([1, 2, 3]) });
+    }
     const b = new LibrarianStore(pool);
     const book = { folder: 'Books', filename: 'example.pdf' };
     const tabId = randomUUID(), consumerId = randomUUID();

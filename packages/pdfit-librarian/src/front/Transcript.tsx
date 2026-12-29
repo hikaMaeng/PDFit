@@ -1,3 +1,4 @@
+import { Attachments } from './attachments/Attachments.js';
 import { memo, useSyncExternalStore } from 'react';
 import { Alert, Box, Paper, Stack, Typography } from '@mui/material';
 import ReactMarkdown from 'react-markdown';
@@ -22,6 +23,7 @@ const Reply = memo(function Reply({ row, t }: { row: ReplyModel; t: LibrarianTex
   const question = turn.question === '첨부 이미지' ? t.imageAttachment : turn.question;
   const canCopyAnswer = (turn.status === 'complete' || turn.status === 'incomplete') && !!turn.answer.trim();
   return <Stack spacing={1.25}>
+    <Attachments t={t} images={turn.images} uploads={turn.uploads} />
     <Paper elevation={0} sx={{ display: 'flex', alignItems: 'flex-end', gap: 0.5, pl: 1.5, pr: 0.75, py: 1, bgcolor: 'action.selected' }}>
       <Typography variant="body2" fontWeight={500} sx={{ flex: 1, minWidth: 0, py: 0.5, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{question}</Typography>
       <CopyButton text={question} label={t.copyQuestion} t={t} />

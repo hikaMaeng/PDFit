@@ -1,3 +1,4 @@
+import { Attachments } from './attachments/Attachments.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Paper, Portal, Select, Tooltip, Typography } from '@mui/material';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
@@ -322,7 +323,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
     const text = (prompt ?? model.question.value).trim();
     const images = model.images.value;
     const pdfs = model.pdfs.value;
-    if ((!text && !images.length) || busy || loading || active.current || runningId) return;
+    if ((!text && !images.length) || busy || loading || model.readingFiles.value || active.current || runningId) return;
     setBusy(true); setError(''); setPendingQuestion(text || t.imageAttachment); model.working.set(t.reading);
     const controller = new AbortController();
     const id = uuid();
@@ -419,7 +420,12 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
           {loading && <CircularProgress size={22} />}
           {!session && !pendingQuestion && !loading && <Typography variant="body2" color="text.secondary">{t.empty}</Typography>}
           {session && <Transcript key={session.id} model={session.transcript} t={t} onPage={onPage} />}
-          {pendingQuestion && <Paper elevation={0} sx={{ p: 1.5, mt: 1, bgcolor: 'action.selected' }}><Typography variant="body2">{pendingQuestion}</Typography></Paper>}
+          {pendingQuestion && <Box sx={{ mt: 1 }}>
+            <Attachments t={t} images={model.images.value} uploads={model.pdfs.value} />
+            <Paper elevation={0} sx={{ p: 1.5, mt: 1, bgcolor: 'action.selected', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+              <Typography variant="body2">{pendingQuestion}</Typography>
+            </Paper>
+          </Box>}
           <WorkingStatus model={model} running={!!runningId} observer={connection === 'observer'} t={t} />
           {runningId && !busy && connection === 'observer' && <Alert severity="info" sx={{ mt: 1 }}>{t.observerNotice}</Alert>}
           {!runningId && !busy && session?.rewrite !== undefined && <Button size="small" onClick={() => model.question.set(session.rewrite!)}>{t.rewrite}</Button>}

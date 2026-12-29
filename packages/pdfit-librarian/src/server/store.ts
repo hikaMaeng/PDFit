@@ -187,10 +187,18 @@ export class LibrarianStore {
       const active = await client.query(`SELECT id FROM pdfit_librarian_turns WHERE session_id=$1 AND phase <> 'finished'`, [sessionId]);
       if (active.rowCount) throw new LibrarianConflict('A turn is already running in this session.');
       const lease = randomUUID();
+      // Persist only reader attachments, never tool screenshots or model history.
+      const images = (input.images ?? []).map(image => ({ id: randomUUID(), image }));
+      if (images.length) state.turn.images = images.map(({ id, image }) => ({ id, name: image.name }));
+      if (input.uploads?.length) state.turn.uploads = input.uploads;
       const inserted = await client.query<{ expires_at: Date }>(`INSERT INTO pdfit_librarian_turns(id,session_id,phase,lease,state,expires_at)
         VALUES($1,$2,'processing',$3,$4,${deadline}) ON CONFLICT DO NOTHING RETURNING expires_at`,
         [input.turnId, sessionId, lease, JSON.stringify(state)]);
       if (!inserted.rowCount) throw new LibrarianConflict('This turn has already been submitted.');
+      for (const { id, image } of images) {
+        await client.query('INSERT INTO pdfit_librarian_assets(id,turn_id,mime_type,bytes) VALUES($1,$2,$3,$4)',
+          [id, input.turnId, image.mimeType, Buffer.from(image.base64, 'base64')]);
+      }
       await client.query(`UPDATE pdfit_librarian_sessions SET updated_at=now() WHERE id=$1`, [sessionId]);
       return { sessionId, lease, phase: 'processing', state, expiresAt: inserted.rows[0].expires_at };
     });

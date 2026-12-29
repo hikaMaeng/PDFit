@@ -24,6 +24,8 @@ export type LibrarianActivity = { phase: 'queued' | 'generating' | 'tool' | 'bro
 export type LibrarianTurn = {
   id: string;
   question: string;
+  images?: { id: string; name: string }[];
+  uploads?: LibrarianUpload[];
   answer: string;
   status: 'running' | 'complete' | 'failed' | 'cancelled' | 'incomplete';
   steps: LibrarianStepLog[];
@@ -52,6 +54,11 @@ export function parseLibrarianContext(value: unknown): LibrarianContext | null {
   return { tabId, surface: 'library', ...(location !== undefined && { location }) };
 }
 
+function validUploads(uploads: unknown): uploads is LibrarianUpload[] {
+  return Array.isArray(uploads) && uploads.length <= 3 && uploads.every(file => isRecord(file) &&
+    text(file.name, 500) && /\.pdf$/i.test(file.name) && !/[/\\]/.test(file.name) && positive(file.size));
+}
+
 export function parseLibrarianStart(value: unknown): LibrarianStart | null {
   if (!isRecord(value) || !isLibrarianId(value.turnId) || value.sessionId !== undefined && !isLibrarianId(value.sessionId) ||
       !text(value.question, 32000)) return null;
@@ -62,8 +69,7 @@ export function parseLibrarianStart(value: unknown): LibrarianStart | null {
     !/^[A-Za-z0-9+/]+={0,2}$/.test(image.base64)))) return null;
   if (!value.question.trim() && !images?.length) return null;
   const uploads = value.uploads;
-  if (uploads !== undefined && (!Array.isArray(uploads) || uploads.length > 3 || uploads.some(file => !isRecord(file) ||
-      !text(file.name, 500) || !/\.pdf$/i.test(file.name) || /[/\\]/.test(file.name) || !positive(file.size)))) return null;
+  if (uploads !== undefined && !validUploads(uploads)) return null;
   const context = parseLibrarianContext(value.context);
   return context ? { turnId: value.turnId, question: value.question.trim(), context, ...(value.sessionId && { sessionId: value.sessionId }),
     ...(images?.length && { images: (images as LibrarianImage[]).map(({ name, mimeType, base64 }) => ({ name, mimeType, base64 })) }),
@@ -92,6 +98,9 @@ export function parseLibrarianSession(value: unknown): LibrarianSession | null {
     if (!isRecord(turn) || !isLibrarianId(turn.id) || typeof turn.question !== 'string' || typeof turn.answer !== 'string' ||
         !['running', 'complete', 'failed', 'cancelled', 'incomplete'].includes(turn.status as string) ||
         !Array.isArray(turn.steps) || !Array.isArray(turn.artifacts)) return null;
+    if (turn.images !== undefined && (!Array.isArray(turn.images) || turn.images.length > 3 ||
+        turn.images.some(image => !isRecord(image) || !isLibrarianId(image.id) || !text(image.name, 200)))) return null;
+    if (turn.uploads !== undefined && !validUploads(turn.uploads)) return null;
     if (turn.activity !== undefined && (!isRecord(turn.activity) || !['queued', 'generating', 'tool', 'browser', 'waiting_job'].includes(String(turn.activity.phase)) ||
         !nonnegative(turn.activity.startedAt) || turn.activity.label !== undefined && !text(turn.activity.label, 500))) return null;
     if (turn.rounds !== undefined && (!Array.isArray(turn.rounds) || !turn.rounds.every(round => isRecord(round) && positive(round.number) && nonnegative(round.elapsedMs) &&

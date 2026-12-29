@@ -39,6 +39,8 @@ export type Bot2Turn = {
   interruption?: Bot2Interruption;
   id: string;
   question: string;
+  images?: { id: string; name: string }[];
+  uploads?: Bot2Upload[];
   answer: string;
   status: 'running' | 'complete' | 'failed' | 'cancelled' | 'incomplete';
   steps: Bot2StepLog[];
@@ -90,6 +92,11 @@ export function parseBot2Context(value: unknown): Bot2Context | null {
     ...(outline !== undefined && { outline }), ...(location !== undefined && { location }), ...(pageText !== undefined && { pageText }) };
 }
 
+function validUploads(uploads: unknown): uploads is Bot2Upload[] {
+  return Array.isArray(uploads) && uploads.length <= 3 && uploads.every(file => isRecord(file) &&
+    text(file.name, 500) && /\.pdf$/i.test(file.name) && !/[/\\]/.test(file.name) && positive(file.size));
+}
+
 export function parseBot2Start(value: unknown): Bot2Start | null {
   if (!isRecord(value) || !isBot2Id(value.turnId) || value.sessionId !== undefined && !isBot2Id(value.sessionId) ||
       !text(value.question, 32000)) return null;
@@ -100,8 +107,7 @@ export function parseBot2Start(value: unknown): Bot2Start | null {
     !/^[A-Za-z0-9+/]+={0,2}$/.test(image.base64)))) return null;
   if (!value.question.trim() && !images?.length) return null;
   const uploads = value.uploads;
-  if (uploads !== undefined && (!Array.isArray(uploads) || uploads.length > 3 || uploads.some(file => !isRecord(file) ||
-      !text(file.name, 500) || !/\.pdf$/i.test(file.name) || /[/\\]/.test(file.name) || !positive(file.size)))) return null;
+  if (uploads !== undefined && !validUploads(uploads)) return null;
   const context = parseBot2Context(value.context);
   return context ? { turnId: value.turnId, question: value.question.trim(), context, ...(value.sessionId && { sessionId: value.sessionId }),
     ...(images?.length && { images: (images as Bot2Image[]).map(({ name, mimeType, base64 }) => ({ name, mimeType, base64 })) }),
@@ -129,6 +135,9 @@ export function parseBot2Session(value: unknown): Bot2Session | null {
     if (!isRecord(turn) || !isBot2Id(turn.id) || typeof turn.question !== 'string' || typeof turn.answer !== 'string' ||
         !['running', 'complete', 'failed', 'cancelled', 'incomplete'].includes(turn.status as string) ||
         !Array.isArray(turn.steps) || !Array.isArray(turn.artifacts)) return null;
+    if (turn.images !== undefined && (!Array.isArray(turn.images) || turn.images.length > 3 ||
+        turn.images.some(image => !isRecord(image) || !isBot2Id(image.id) || !text(image.name, 200)))) return null;
+    if (turn.uploads !== undefined && !validUploads(turn.uploads)) return null;
     const interruption = turn.interruption;
     if (interruption !== undefined && (!isRecord(interruption) || turn.status !== 'incomplete' ||
         !interruptionReasons.some(reason => reason === interruption.reason) ||

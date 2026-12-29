@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { clipboardImages, readImage } from '../dist/front/attachments/clipboard.js';
+import { Conversation } from '../dist/front/model/Conversation.js';
+import { parseBot2Session } from '../dist/common/protocol/bot2/index.js';
 import assert from 'node:assert/strict';
 import { compactBot2Context, summarizeBot2Outline, parseBot2Start, parseBot2ReceiptRequest, parseBot2Step } from '../dist/common/protocol/bot2/index.js';
 
@@ -77,4 +80,42 @@ test('interruption details explain the missing round without recommending a dupl
   assert.equal(parseBot2Step({ session }), null);
   turn.interruption = { reason: 'bad' };
   assert.equal(parseBot2Step({ session }), null);
+});
+
+test('clipboard supports item-only images, keeps file order and ignores text and duplicate item lists', async () => {
+  const file = new File(['png'], 'screen.png', { type: 'image/png' });
+  const next = new File(['jpg'], 'second.jpg', { type: 'image/jpeg' });
+  const text = { kind: 'string', type: 'text/plain' };
+  const item = { kind: 'file', type: file.type, getAsFile: () => file };
+  assert.deepEqual(clipboardImages({ files: [], items: [text] }), []);
+  assert.deepEqual(clipboardImages({ files: [], items: [text, item] }), [file]);
+  assert.deepEqual(clipboardImages({ files: [file, next], items: [item] }), [file, next]);
+  await assert.rejects(readImage(new File(['x'], 'x.svg', { type: 'image/svg+xml' }), true, 'unsupported'), /unsupported/);
+  const model = new Conversation();
+  const events = [];
+  const done = new Promise(resolve => model.readingFiles.subscribe(() => {
+    if (!model.readingFiles.value) resolve();
+  }));
+  model.enqueueFiles(async () => { await Promise.resolve(); events.push(1); }, assert.fail);
+  model.enqueueFiles(async () => { throw new Error('bad'); }, message => events.push(message));
+  model.enqueueFiles(async () => { events.push(2); }, assert.fail);
+  assert.ok(model.readingFiles.value);
+  await done;
+  assert.deepEqual(events, [1, 'bad', 2]);
+});
+
+test('saved attachments accept only local asset IDs and PDF metadata, including legacy turns without attachments', () => {
+  const turn = { id: turnId, status: 'complete', question: 'look', answer: 'yes', steps: [], artifacts: [] };
+  const session = { id: tabId, title: 'test', updatedAt: '', turns: [turn] };
+  assert.ok(parseBot2Session(session));
+  turn.images = [{ id: tabId, name: 'a.png' }];
+  turn.uploads = [{ name: 'a.pdf', size: 1234 }];
+  const model = new Conversation();
+  model.accept(parseBot2Session(session));
+  assert.deepEqual(model.selection.value.transcript.rows.value[0].value.images, turn.images);
+  turn.uploads[0].name = '../bad.pdf';
+  assert.equal(parseBot2Session(session), null);
+  turn.uploads = [];
+  turn.images[0].id = 'https://example.org/foreign.png';
+  assert.equal(parseBot2Session(session), null);
 });
