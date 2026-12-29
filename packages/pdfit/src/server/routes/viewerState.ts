@@ -25,6 +25,29 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
     }
   });
 
+  router.get('/:folder/:filename/favorite-pages', async (req, res) => {
+    try {
+      const store = await resolveMetadataStore(metadataStoreResolver, req);
+      res.json(await store.getFavoritePages(req.params.folder, sanitizeName(req.params.filename)));
+    } catch (error) {
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
+    }
+  });
+
+  router.put('/:folder/:filename/favorite-pages', async (req, res) => {
+    const { page, favorite } = req.body ?? {};
+    if (!Number.isInteger(page) || page < 1 || page > 2147483647 || typeof favorite !== 'boolean') {
+      res.status(400).json({ error: 'Invalid favorite page.' });
+      return;
+    }
+    try {
+      const store = await resolveMetadataStore(metadataStoreResolver, req);
+      res.json(await store.setFavoritePage(req.params.folder, sanitizeName(req.params.filename), page, favorite));
+    } catch (error) {
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
+    }
+  });
+
   router.put('/:folder/:filename/robo', async (req: Request, res: Response) => {
     const minimized = req.body?.minimized;
     if (typeof minimized !== 'boolean') {

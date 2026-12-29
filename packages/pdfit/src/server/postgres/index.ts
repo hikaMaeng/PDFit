@@ -3,6 +3,7 @@ import { bookWrite, checkBookWrite, forgetBookstoreCache, retirePath, retirement
 import { postgresStickers, stickerSchema } from './stickers.js';
 import { validStickerGeometry } from '../../common/protocol/stickers/index.js';
 import { changeBookTags } from './bookTags.js';
+import { favoritePagesSchema } from './favoritePages.js';
 import { bookmarkSchema } from './bookmarkSchema.js';
 import { inTransaction } from './transaction.js';
 import { purgeLibraryRecords } from './libraryRemoval.js';
@@ -616,6 +617,28 @@ export class PostgresMetadataStore implements MetadataStore {
     };
   }
 
+  async getFavoritePages(folder: string, filename: string): Promise<number[]> {
+    const { rows } = await this.db.query<{ favorite_pages: number[] }>(
+      'SELECT favorite_pages FROM viewer_state WHERE folder = $1 AND filename = $2', [folder, filename]);
+    return rows[0]?.favorite_pages ?? [];
+  }
+
+  // Change only the requested page, even if another tab has saved a different set.
+  async setFavoritePage(folder: string, filename: string, page: number, favorite: boolean): Promise<number[]> {
+    return bookWrite(this.db, folder, filename, async client => {
+      const { rows } = await client.query<{ favorite_pages: number[] }>(`
+        INSERT INTO viewer_state (folder, filename, favorite_pages)
+        VALUES ($1, $2, CASE WHEN $4 THEN ARRAY[$3::int] ELSE '{}'::int[] END)
+        ON CONFLICT (folder, filename) DO UPDATE SET favorite_pages = CASE
+          WHEN NOT $4 THEN array_remove(viewer_state.favorite_pages, $3::int)
+          WHEN $3 = ANY(viewer_state.favorite_pages) THEN viewer_state.favorite_pages
+          ELSE array_append(viewer_state.favorite_pages, $3::int) END
+        RETURNING favorite_pages
+      `, [folder, filename, page, favorite]);
+      return rows[0].favorite_pages;
+    });
+  }
+
   // A delayed page save and a Robo toggle can arrive in either order.
   async setRoboMinimized(folder: string, filename: string, minimized: boolean): Promise<void> {
     await bookWrite(this.db, folder, filename, client => client.query(`
@@ -1108,6 +1131,7 @@ export class PostgresMetadataStore implements MetadataStore {
       );
       ALTER TABLE viewer_state ALTER COLUMN scale SET DEFAULT 1;
       ALTER TABLE viewer_state ADD COLUMN IF NOT EXISTS robo_minimized BOOLEAN NOT NULL DEFAULT FALSE;
+      ${favoritePagesSchema}
       ${bookmarkSchema}
       CREATE INDEX IF NOT EXISTS bookmarks_calendar_date ON bookmarks(created_at);
       CREATE INDEX IF NOT EXISTS idx_bookmarks_book_page ON bookmarks (folder, filename, page_index);

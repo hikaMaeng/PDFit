@@ -9,6 +9,8 @@ import { BookCommentPages, emptyBookCommentPages } from '../../model/bookComment
 import { getOcrScanModel } from '../../model/ocrScanModel.js';
 import { pageStatusKeys, scanPageColor, scanPageStatuses } from '../ViewerToolbar/scanPageAppearance.js';
 import { pageScrollbarStatus } from './pageScrollbarStatus.js';
+import { useFavoritePages } from '../page-favorites/index.js';
+import { RSC as Favorite } from '../page-favorites/resource.js';
 import { RSC } from './resource.js';
 
 export const PAGE_SCROLLBAR_WIDTH = 8;
@@ -82,6 +84,7 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
   revision?: string;
   scanBook?: OcrScanBook;
 }) {
+  const favorites = useFavoritePages();
   const { t, language } = usePdfitI18n();
   const theme = useTheme();
   const number = useMemo(() => new Intl.NumberFormat(language, { useGrouping: false }), [language]);
@@ -122,6 +125,7 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
 
   function describe(page: number) {
     return [t(RSC.scrollbarPage, { page: number.format(page), total: number.format(pageCount) }),
+      favorites?.pages.includes(page) && t(Favorite.PAGE_LABEL),
       clipPages.has(page) && t(RSC.clips), commentPages.has(page) && t(RSC.scrollbarComments),
       annotationPages.has(page) && t(RSC.scrollbarAnnotations), describeStatus(page)]
       .filter(Boolean).join(' · ');
@@ -197,6 +201,9 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
       <PageLane name="comment" segments={commentRuns} pageCount={pageCount} />
       <PageLane name="annotation" segments={annotationRuns} pageCount={pageCount} />
       {scanBook && <PageLane name="scan" segments={scanRuns} pageCount={pageCount} />}
+      {favorites?.pages.map(page => page <= pageCount && <span key={page} data-favorite-page={page}
+        style={{ position: 'absolute', left: 0, right: 0, top: boundedCenter(page, pageCount, 1),
+          height: 2, transform: 'translateY(-50%)', backgroundColor: theme.palette.warning.main }} />)}
       <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: scanBook ? '2px' : 0,
         top: boundedCenter(currentPage, pageCount, THUMB_HEIGHT / 2), height: `${THUMB_HEIGHT}px`,
         transform: 'translateY(-50%)', border: `1px solid ${alpha(theme.palette.text.primary, 0.82)}`,

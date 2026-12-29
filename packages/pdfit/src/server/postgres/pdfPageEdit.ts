@@ -209,6 +209,12 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
       [documentId, firstShifted - 1, shift]);
     await client.query(`UPDATE bookmarks SET page_index = page_index + $4 WHERE (folder, filename) = ($1, $2)
       AND page_index >= $3 AND NOT page_deleted`, [...key, firstShifted - 1, shift]);
+    // Favorites may shift even when the last read page is before the edit.
+    await client.query(`UPDATE viewer_state SET favorite_pages = ARRAY(
+      SELECT CASE WHEN p >= $3::int THEN p + $4::int ELSE p END
+      FROM unnest(favorite_pages) AS p WHERE p IS DISTINCT FROM $5::int
+    ) WHERE (folder, filename) = ($1, $2) AND cardinality(favorite_pages) > 0`,
+    [...key, firstShifted, shift, deleted]);
     for (const table of ['reading_progress', 'viewer_state']) {
       await client.query(`UPDATE ${table} SET page = CASE WHEN page = $5::int THEN LEAST(page, $6::int)
         ELSE page + $4::int END ${table === 'viewer_state' ? ', scroll_top = 0' : ''}

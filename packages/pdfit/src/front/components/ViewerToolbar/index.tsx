@@ -1,4 +1,6 @@
 import { currentDraft, type NumberDraft } from './numberInput.js';
+import { FavoriteStep, useFavoritePages } from '../page-favorites/index.js';
+import { favoriteStops } from './pageSliderScale.js';
 import { PageSlider } from './PageSlider.js';
 import type { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
@@ -292,7 +294,7 @@ function PageField({ pageInput, pageInputDisabled, onSubmitPage }: Pick<Props,
       field.clear();
     }}
     onBlur={event => { if (field.editing) onSubmitPage(event.target.value); field.clear(); }}
-    inputProps={{ style: { textAlign: 'center', width: 40, padding: '2px 4px', fontSize: '0.8rem' }, 'aria-label': t('pageNumber') }}
+    inputProps={{ style: { textAlign: 'center', width: 36, padding: '2px', fontSize: '0.8rem' }, 'aria-label': t('pageNumber') }}
     sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1 } }}
   />;
 }
@@ -373,7 +375,7 @@ const PageStepButton = memo(function PageStepButton({ direction, disabled, onCli
   const back = direction === 'previous';
   const label = back ? t('previousPage') : t('nextPage');
   const button = <IconButton size="small" aria-label={label} onClick={onClick} disabled={disabled}
-    sx={{ width: 32, height: 24, p: 0, borderRadius: 1 }}>
+    sx={{ width: 24, height: 24, p: 0, borderRadius: 1 }}>
     {back ? <NavigateBeforeIcon fontSize="small" /> : <NavigateNextIcon fontSize="small" />}
   </IconButton>;
   return <Tooltip title={label + (back ? ' (←/PageUp)' : ' (→/PageDown)')} describeChild arrow>
@@ -384,9 +386,12 @@ const PageStepButton = memo(function PageStepButton({ direction, disabled, onCli
 const PageNavigation = memo(function PageNavigation(props: Pick<Props,
   'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onSubmitPage' |
   'currentPage' | 'coverAloneSelected' | 'onNavigateToPage' | 'pageCount' | 'onNext' | 'nextDisabled'>) {
-  return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, flexBasis: '100%', minWidth: 0, height: 24 }}>
-    <PageSlider currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
+  const favorites = useFavoritePages();
+  const { previous, next, marks } = favoriteStops(favorites?.pages ?? [], props.currentPage, props.pageCount, props.coverAloneSelected);
+  return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, gap: 0, flexBasis: '100%', minWidth: 0, height: 24 }}>
+    <PageSlider marks={marks} currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
       disabled={props.pageInputDisabled} navigate={props.onNavigateToPage} />
+    {favorites && <FavoriteStep back target={previous} navigate={props.onNavigateToPage} />}
     <PageStepButton direction="previous" onClick={props.onPrevious} disabled={!props.pageCount || props.previousDisabled} />
     <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>
       <PageField pageInput={props.pageInput ?? String(props.currentPage)} pageInputDisabled={props.pageInputDisabled}
@@ -394,6 +399,7 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
       <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>/ {props.pageCount || '–'}</Typography>
     </Box>
     <PageStepButton direction="next" onClick={props.onNext} disabled={props.nextDisabled} />
+    {favorites && <FavoriteStep target={next} navigate={props.onNavigateToPage} />}
   </Box>;
 });
 

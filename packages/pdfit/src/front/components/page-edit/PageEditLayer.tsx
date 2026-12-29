@@ -9,6 +9,7 @@ import type { PdfGpuViewerController, PdfGpuViewerState } from '@pdfgpu/core';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { useViewerSnapshot } from '../PdfGpuViewer/viewportUpdates.js';
 import type { OnPageEditSaved, PageEditModel } from './model.js';
+import { FavoriteToggle } from '../page-favorites/index.js';
 import { RSC } from './resource.js';
 
 const actions = [
@@ -48,10 +49,10 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
         const group = groups.current.get(pageIndex);
         if (!group) continue;
         const page = pages[i];
-        const groupHeight = actions.length * BUTTON_SIZE;
+        const top = Math.max(view.top, page?.top ?? 0);
         const bottom = Math.min(page?.bottom ?? 0, view.top + viewport.clientHeight);
         if (!page || page.right <= view.left || page.left >= view.right ||
-          bottom - Math.max(view.top, page.top) < groupHeight) {
+          bottom - top < BUTTON_SIZE) {
           group.style.visibility = 'hidden';
           continue;
         }
@@ -60,7 +61,12 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
         const rightEdge = Math.min(view.left + viewport.clientWidth, next?.left ?? Infinity);
         const left = Math.max(0, Math.min(page.right + GAP, rightEdge - BUTTON_SIZE - GAP) - view.left);
         group.style.visibility = 'visible';
-        group.style.transform = `translate(${left}px, ${bottom - view.top - groupHeight}px)`;
+        group.style.height = `${bottom - top}px`;
+        group.style.transform = `translate(${left}px, ${top - view.top}px)`;
+        const editsFit = bottom - top >= actions.length * BUTTON_SIZE;
+        const beside = editsFit && bottom - top < (actions.length + 1) * BUTTON_SIZE + GAP;
+        group.style.setProperty('--star-offset', beside ? `-${BUTTON_SIZE + GAP}px` : '0px');
+        group.style.setProperty('--show-edits', editsFit ? 'grid' : 'none');
       }
     };
     project();
@@ -71,15 +77,20 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
   return <Box sx={{ position: 'absolute', inset: 0, zIndex: 4, pointerEvents: 'none', overflow: 'hidden' }}>
     {visiblePages.map((pageIndex) => {
       const page = pageIndex + 1;
-      return <Box key={pageIndex} role="group" aria-label={t(RSC.VIEWER_PAGE_EDIT_GROUP_LABEL, { page })}
+      return <Box key={pageIndex}
         ref={(element: HTMLElement | null) => {
           if (element) groups.current.set(pageIndex, element);
           else groups.current.delete(pageIndex);
         }}
         onPointerDown={(event) => event.stopPropagation()} onTouchStart={(event) => event.stopPropagation()}
         onTouchEnd={(event) => event.stopPropagation()}
-        sx={{ position: 'absolute', top: 0, left: 0, display: 'grid', visibility: 'hidden', pointerEvents: 'auto',
-          touchAction: 'manipulation', opacity: 0.42, transition: 'opacity 120ms', bgcolor: 'background.paper', borderRadius: 1,
+        sx={{ position: 'absolute', top: 0, left: 0, visibility: 'hidden', touchAction: 'manipulation' }}>
+        <Box sx={{ display: 'flex', transform: 'translateX(var(--star-offset))' }}>
+          <FavoriteToggle page={page} disabled={saving} size={BUTTON_SIZE} />
+        </Box>
+        <Box role="group" aria-label={t(RSC.VIEWER_PAGE_EDIT_GROUP_LABEL, { page })}
+          sx={{ position: 'absolute', bottom: 0, left: 0, display: 'var(--show-edits)', pointerEvents: 'auto',
+          opacity: 0.42, transition: 'opacity 120ms', bgcolor: 'background.paper', borderRadius: 1,
           boxShadow: 1, '&:focus-within': { opacity: 1 }, '@media (hover: hover)': { '&:hover': { opacity: 1 } },
           '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>
         {actions.map(({ operation, label, icon: Icon }) => <Tooltip key={operation} title={t(label)} placement="right" disableTouchListener>
@@ -95,6 +106,7 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
           </IconButton>
           </span>
         </Tooltip>)}
+        </Box>
       </Box>;
     })}
   </Box>;
