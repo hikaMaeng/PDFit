@@ -25,7 +25,7 @@ test('two devices resume forward and backward without sending an idle page on cl
   await a.resume(page => { moved.push(page); a.report({ page }); });
   await a.flush();
   assert.deepEqual(moved, [13, 1]);
-  assert.deepEqual(writes, [13, 1]);
+  assert.deepEqual(writes, [7, 13, 1]);
 });
 
 test('a late resume cannot override a local turn, an explicit link or a hidden reader', async () => {
@@ -53,21 +53,25 @@ test('failed load does not reset the book and failed writes can be retried', asy
   p.report({ page: 1, scale: 1.5 });
   await p.flush();
   assert.deepEqual(writes, []);
-  p.report({ page: 6 });
-  await assert.rejects(p.flush(), /offline/);
+  await assert.rejects(p.report({ page: 6 }, true), /offline/);
   await p.flush();
   assert.deepEqual(writes, [6, 6]);
 });
 
-test('continuous movement does not postpone the save indefinitely', t => {
+test('page changes start writes before tab disposal, layout changes coalesce', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const writes = [];
   const p = new ReadingPosition({ read: async () => null, save: async state => writes.push(state.page) }, null, false);
   p.report({ page: 1 });
+  assert.deepEqual(writes, [1]);
+  p.report({ page: 1, scale: 1.1 });
   t.mock.timers.tick(300);
-  p.report({ page: 2 });
+  p.report({ page: 1, scale: 1.2 });
+  assert.deepEqual(writes, [1]);
   t.mock.timers.tick(50);
-  assert.deepEqual(writes, [2]);
+  assert.deepEqual(writes, [1, 1]);
+  p.report({ page: 2 });
+  assert.deepEqual(writes, [1, 1, 2]);
 });
 
 test('repeated requests to the same numbered page are distinct navigations', () => {

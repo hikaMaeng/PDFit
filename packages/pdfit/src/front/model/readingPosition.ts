@@ -34,7 +34,9 @@ export class ReadingPosition<T extends Position> {
     if (!immediate && !previous && this.initial?.page === state.page) return;
     this.pending = state;
     if (immediate) return this.flush();
-    // Bound the delay even during continuous scrolling.
+    // A tab may be discarded without pagehide. Start a keepalive write on the paint itself.
+    if (previous?.page !== state.page) return this.backgroundFlush();
+    // Coalesce layout changes on the same page.
     this.timer ??= setTimeout(this.backgroundFlush, 350);
   };
 
