@@ -21,3 +21,15 @@
 `npm run verify:repo`와 빌드가 통과했다. 수정 후 `npm run test:librarian` 28건과 `npm run test:bot2` 36건이 통과했다. `npm run test:release` 단위 시험 807건 통과, 69건 건너뜀, PostgreSQL 시험 151건 통과, 실패 0건이다. `packages/pdfit/tests/comment-posts.test.mjs`에서 서재와 책, Drive의 접근 권한, 첨부, 댓글 쓰기와 삭제, 링크 폐기와 재게시를 대조했다.
 
 Drive 실계정과 GF에만 있는 클립 파일은 Chrome에서 검증하지 않았다. 번역 검사에서 기존 `DriveLibrary.tsx:66`의 Google Drive 라벨 한 건이 걸렸다. 코멘트 화면은 12개 언어로 작성했다.
+
+## GF 운영 배포
+
+2026년 12월 29일 GF에 `0.7.6`의 `e6ab1b3b`를 설치했다. 후보 `20261229T040217Z-e6ab1b3be398`를 미리 준비하는 데 104.82초가 걸렸다. 배포를 시작하고 21.23초 뒤 외부 HTTPS가 응답했다. 배포 명령은 23.90초에 끝났다. `-CheckOnly`로 설치본의 리비전, Windows 예약 작업, PostgreSQL과 외부 HTTPS 상태를 확인했다. GF는 Windows에서 실행하며 배포에 Docker를 쓰지 않았다.
+
+[운영 서재](https://pdfit.neurondev.net/recent-books)에서 Google Chrome 확장에 연결한 Browser Use로 두 프로필을 비교했다. 화면 기록은 로컬 `test/20261229/comment-posts/gf-chrome.txt`에 있다.
+
+- 책과 페이지를 비운 시험 글을 저장했다. 전체 공개와 누구나 댓글을 선택하고 비회원으로 게시물에 댓글을 썼다. 원문에서 새로고침하자 같은 댓글 한 건이 보였다.
+- 프라이빗으로 바꾸고 비회원이 같은 주소를 다시 열자 로그인 화면으로 이동했다. 시험 글과 댓글을 지운 뒤 서재 목록이 비었고 이전 주소에는 ‘게시물을 열 수 없습니다.’가 표시됐다.
+- NAS의 `핸즈온 LLM.pdf`를 열었다. 새 코멘트에 현재 쪽인 208쪽이 들어갔다. 다른 책 25쪽의 기존 클립을 선택하자 첨부 해제와 저장 버튼이 나타났다. 초안을 취소하고 빈 목록을 확인했다.
+
+시험 탭 두 개를 닫았다. 운영 화면에서는 오류가 없었다. 두 봇의 요약 작성은 개발 서버에서 시험했으며 운영에서 다시 호출하지 않았다.
