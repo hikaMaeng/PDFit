@@ -25,6 +25,7 @@ import { PostgresSettingsStore } from '../services/settingsStore.js';
 import { comicAiRequest } from '../services/comicAiRequest.js';
 import { createComicAiText } from '../services/comicAiText.js';
 import { createComicAiImageHandler } from '../services/comicAiImage.js';
+import { accountDeletion } from '../accounts/deletion.js';
 import type { AccountScope } from '../accounts/index.js';
 import { BOOK_SHARING_PATH } from '@pdfit/pdfit/common/protocol/book-sharing';
 import { createBookShareRouter } from '../book-sharing/router.js';
@@ -280,5 +281,9 @@ export async function createAccountWorkspace(
     return installationOwner && (queuedWork || scheduler.status().types.some(type =>
       type.type.startsWith('study-batch-') && (type.running > 0 || type.pending > 0)));
   };
-  return { router, comicAiModelRouter: comicText.router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache, hasActiveBatch };
+  const deletion = accountDeletion<{ accountId: string }>();
+  deletion.register('bot', async () => { bot2.stop(); return {}; });
+  deletion.register('librarian', async () => { librarian.stop(); return {}; });
+  deletion.register('ocr', async () => { assembly.stopScans(); return {}; });
+  return { router, deletion, comicAiModelRouter: comicText.router, assembly, metadataStore, scheduler, scope, booksRoot, memoryCache, hasActiveBatch };
 }

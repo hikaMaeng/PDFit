@@ -82,6 +82,7 @@ export interface PdfitCommonRouterAssembly {
   routers: PdfitServerRouterMount[];
   filesystem: ReturnType<typeof createFilesystemService>;
   closePdfCache(): Promise<void>;
+  stopScans(): void;
   watcher: ReturnType<typeof createWatcher>;
   fileOperations?: LibraryFileOperations;
   readyForFileChange?: (book: { folder: string; filename: string }) => Promise<void>;
@@ -376,6 +377,10 @@ export function createPdfitCommonRouterAssembly(options: {
     readyForFileChange: pageEdits?.originalReady,
     tasks,
     registrationScans: ocr?.registrations,
+    stopScans() {
+      ocr?.registrations?.stop();
+      ocr?.scan?.stop();
+    },
     closePdfCache: async () => { chunks?.close(); await pdfCache?.close(); },
     routers: [
       ...(bookstoreLinks ? [{ path: BOOKSTORE_LINKS_PATH, router: bookstoreLinks.router }] : []),

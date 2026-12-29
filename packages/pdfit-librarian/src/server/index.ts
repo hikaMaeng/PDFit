@@ -190,6 +190,11 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
   // `partial` is the answer text of the current model round only (never persisted).
   type Worker = { controller: AbortController; activity?: RunState['turn']['activity']; partial?: string };
   const active = new Map<string, Worker>();
+  let stopped = false;
+  function stop() {
+    stopped = true;
+    for (const worker of active.values()) worker.controller.abort();
+  }
   const outstanding = new Map<string, number>();
   const launching = new Set<string>();
   const expire = () => store.expire(owner, id => active.has(id) || launching.has(id), [...active.keys(), ...launching]);
@@ -233,6 +238,7 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
   }
 
   async function processRun(run: Run): Promise<LibrarianStep> {
+    if (stopped) throw new Error('Workspace closed');
     const { state } = run;
     const controller = new AbortController();
     const { signal } = controller;
@@ -514,5 +520,5 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
     if (!asset) { res.sendStatus(404); return; }
     res.type(asset.mimeType).set('Cache-Control', 'private, no-store').set('X-Content-Type-Options', 'nosniff').send(asset.bytes);
   }));
-  return { router, hasActiveRuns };
+  return { router, stop, hasActiveRuns };
 }

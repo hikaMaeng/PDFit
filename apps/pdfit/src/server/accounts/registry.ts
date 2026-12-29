@@ -172,6 +172,14 @@ export function createAccountScopeRegistry(options: AccountScopeRegistryOptions)
     return result.rows[0] ? mountGrant(result.rows[0]) : null;
   }
 
+  async function retire(accountId: string) {
+    const slot = scopes.get(accountId);
+    if (!slot) return;
+    scopes.delete(accountId);
+    const scope = await slot.pending.catch(() => null);
+    if (scope) await scope.pool.end();
+  }
+
   function reserve(accountId: string): ActiveScope {
     const cached = scopes.get(accountId);
     if (cached) {
@@ -230,5 +238,5 @@ export function createAccountScopeRegistry(options: AccountScopeRegistryOptions)
     scopes.clear();
   }
 
-  return { acquire, close, get, getMount, isReady, listAccountsForMount, listReady, prepareStorage };
+  return { acquire, close, retire, get, getMount, isReady, listAccountsForMount, listReady, prepareStorage };
 }

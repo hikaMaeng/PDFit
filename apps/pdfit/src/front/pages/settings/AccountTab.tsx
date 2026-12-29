@@ -6,7 +6,7 @@ import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { AuthRequestError, changePassword, deleteAccount, signOut } from '../../auth/api';
 import { accountAction } from '../../auth/model';
 import { accountErrorKey, accountText, RSC } from '../../auth/resource';
-import { activeSession, leaveAccount, notifySessionChanged } from '../../auth/scope';
+import { activeSession, finishAccountDeletion, leaveAccount, notifySessionChanged } from '../../auth/scope';
 
 async function withActiveSession(action: () => Promise<void>): Promise<void> {
   try {
@@ -46,7 +46,7 @@ export default function AccountTab() {
     const password = String(new FormData(event.currentTarget).get('password'));
     void accountAction.run(() => withActiveSession(async () => {
       await deleteAccount(accountId, password);
-      signedOut();
+      await finishAccountDeletion(accountId);
     }));
   };
   const onSignOut = () => void accountAction.run(() => withActiveSession(async () => {

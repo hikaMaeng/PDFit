@@ -174,6 +174,7 @@ export function createPdfitServer(options: PdfitServerOptions): Express {
 
 export { createPdfitCommonRouterAssembly, createPdfitMetadataRouterMounts } from './createCommonRouters.js';
 export type { MetadataStoreResolver } from '../routes/metadataStoreResolver.js';
+export { revokeFreeDriveGrants } from '../free-drive/deletion.js';
 export { createFreeDriveStore } from '../free-drive/store.js';
 export { createPdfitFreeDriveRouter } from '../free-drive/router.js';
 export { parsePdfitByteRange } from '../routes/byteRange.js';

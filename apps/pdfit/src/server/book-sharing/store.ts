@@ -144,7 +144,13 @@ export function createBookShareStore(control: Pool, live?: { resolve: ResolveSha
 
     async send(sender: string, recipient: string, materials: ShareMaterial[], publish: (file: ShareMaterial) => Promise<void>) {
       const count = await transaction(control, async client => {
-        if (!await recipientExists(recipient, client)) throw new BookSharingError(404, 'RECIPIENT_UNAVAILABLE');
+        // Account deletion takes the corresponding exclusive lock before
+        // removing grants. Check both registrations after acquiring the locks.
+        await client.query(`SELECT pg_advisory_xact_lock_shared(hashtext('pdfit share participant'), hashtext(account_id))
+          FROM pdfit_account_databases WHERE account_id IN ($1,$2) ORDER BY account_id`, [sender, recipient]);
+        if (!await recipientExists(sender, client) || !await recipientExists(recipient, client)) {
+          throw new BookSharingError(404, 'RECIPIENT_UNAVAILABLE');
+        }
         // A consistent digest order gives overlapping tag snapshots the same lock order.
         for (const book of materials.sort((a, b) => a.digest.localeCompare(b.digest))) {
           const { rows: [object] } = await client.query<{ id: string }>(`

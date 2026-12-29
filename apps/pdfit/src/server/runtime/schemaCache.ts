@@ -1,6 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import type { Pool } from 'pg';
+import path from 'node:path';
+import type { AccountCleanup } from '../accounts/deletion.js';
+
+export function schemaReceipt(runtimeFile: string, accountId: string) {
+  return path.join(path.dirname(runtimeFile), 'schema-' + createHash('sha256').update(accountId).digest('hex'));
+}
+
+export function registerSchemaCleanup(deletion: AccountCleanup, runtimeFile: string) {
+  deletion.register('schema-cache', async ({ accountId }) => {
+    await rm(schemaReceipt(runtimeFile, accountId), { force: true });
+    return {};
+  });
+}
 
 export async function nativeSchemaDigest() {
   if (process.env.PDFIT_FORCE_SCHEMA === '1') return;

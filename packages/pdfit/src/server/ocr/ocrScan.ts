@@ -333,8 +333,10 @@ export function createOcrScan(options: ScanOptions) {
     return job ? snapshot(job, state) : null;
   }
 
+  let stopped = false;
   function start(folder: string, filename: string, startPage: number, endPage?: number, id?: string, registration?: Registration): OcrScanJob {
     const key = bookKey(folder, filename);
+    if (stopped) throw new Error('Workspace closed');
     const existing = running.get(key);
     if (existing) return snapshot(existing.job, existing);
     const previous = recent.get(key);
@@ -356,6 +358,14 @@ export function createOcrScan(options: ScanOptions) {
 
   return {
     get,
+    stop() {
+      stopped = true;
+      for (const state of running.values()) {
+        state.job.status = 'cancelling';
+        stopDispatch(state);
+        finishIfIdle(state);
+      }
+    },
     invalidate(folder: string, filename: string) {
       const key = bookKey(folder, filename);
       recent.delete(key);

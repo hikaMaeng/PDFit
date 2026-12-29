@@ -22,6 +22,27 @@ export function clearOtherReadCaches(account?: string) {
   } catch { /* Restricted browsing context. */ }
 }
 
+// Only a confirmed deletion clears durable preferences and cover thumbnails.
+// A normal sign-out keeps these for the next session.
+export async function clearDeletedAccountData(account: string) {
+  const suffix = '.account.' + encodeURIComponent(account);
+  const owned = (key: string) => key === prefix + account || (key.startsWith('pdfit') && key.endsWith(suffix));
+  for (const tier of tiers) {
+    try {
+      const storage = window[tier];
+      for (let i = storage.length - 1; i >= 0; i--) {
+        const key = storage.key(i);
+        if (key && owned(key)) storage.removeItem(key);
+      }
+    } catch { /* Each browser storage area can be disabled independently. */ }
+  }
+  try {
+    const storage = window.caches;
+    const keys = await storage.keys();
+    await Promise.allSettled(keys.filter(owned).map(key => storage.delete(key)));
+  } catch { /* Cache Storage may be unavailable. */ }
+}
+
 export function startReadCache(account: string) {
   clearOtherReadCaches(account);
   try {

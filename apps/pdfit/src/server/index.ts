@@ -11,6 +11,7 @@ import { Pool } from 'pg';
 import { createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment, STUDY_EDUCATION_MODEL_PATH } from '@pdfit/pdfit/server';
 import { createFreeAuth } from './auth/index.js';
 import { readSettingsGrants, relayTarget } from './accounts/settings.js';
+import { accountDeletion } from './accounts/deletion.js';
 import { createAccountScopeRegistry } from './accounts/index.js';
 import { accountMaintenance } from './runtime/maintenanceClient.js';
 import { createAccountWorkspace } from './runtime/workspace.js';
@@ -70,23 +71,41 @@ function trackWorkspaceRequest(accountId: string, mounted: MountedWorkspace, res
   return true;
 }
 
-async function removeWorkspace(accountId: string) {
+async function removeWorkspace(accountId: string, deleting = false) {
   const entry = workspaces.get(accountId);
   if (!entry) return;
   workspaces.delete(accountId);
   const mounted = await entry.catch(() => null);
   if (!mounted) return;
   hardClose(accountId, undefined, true);
-  mounted.workspace.assembly.roboReflection?.stop();
   try {
-    await mounted.workspace.scheduler.stop();
-    await mounted.workspace.assembly.closePdfCache();
+    mounted.workspace.assembly.roboReflection?.stop();
+    if (deleting) await mounted.workspace.deletion.run({ accountId });
   } finally {
-    mounted.workspace.memoryCache.dispose();
-    mounted.release();
+    try {
+      await mounted.workspace.scheduler.stop();
+    } finally {
+      try { await mounted.workspace.assembly.closePdfCache(); }
+      finally {
+        mounted.workspace.memoryCache.dispose();
+        mounted.release();
+      }
+    }
   }
 }
 
+const runtimeDeletion = accountDeletion<{ accountId: string }>();
+runtimeDeletion.register('workspace', async ({ accountId }) => {
+  // Queue behind pending mounts. Any later acquire must pass isReady again.
+  const operation = workspaceMutation.then(async () => {
+    const mounted = workspaces.has(accountId);
+    try { await removeWorkspace(accountId, true); }
+    finally { await registry.retire(accountId); }
+    return { workspaces: Number(mounted) };
+  });
+  workspaceMutation = operation.catch(() => {});
+  return operation;
+});
 const grants = await readSettingsGrants(config.state);
 const options = {
   importBrowserSettings: (id: string) => grants.some(grant => grant.accountId === id),
@@ -101,11 +120,16 @@ const options = {
   },
   ...(!config.remoteDatabase && {
     async beginAccountDeletion(id: string) {
-      await accountMaintenance(config, secrets.secret, 'begin-deletion', id);
-      bookSharing.store.invalidate();
+      try {
+        await accountMaintenance(config, secrets.secret, 'begin-deletion', id);
+      } catch (error) {
+        // The access cutoff may have committed even when a later participant failed.
+        if (!await registry.isReady(id)) await runtimeDeletion.run({ accountId: id });
+        throw error;
+      }
+      await runtimeDeletion.run({ accountId: id });
     },
     deleteAccount: async (id: string) => {
-      await removeWorkspace(id);
       await accountMaintenance(config, secrets.secret, 'delete', id);
     },
   }),
@@ -118,6 +142,11 @@ const sharingRoot = path.join(config.state, 'shared-pdfs');
 const bookSharing = { root: sharingRoot, store: createBookShareStore(control, {
   resolve: createShareSourceResolver(registry.acquire, config.booksRootName),
 }) };
+
+runtimeDeletion.register('sharing-cache', async () => {
+  bookSharing.store.invalidate();
+  return {};
+});
 
 function workspaceFor(accountId: string): Promise<MountedWorkspace> {
   const operation = workspaceMutation.then(async () => {

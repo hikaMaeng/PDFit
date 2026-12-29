@@ -19,6 +19,8 @@ interface AccountDatabaseProvisionerOptions {
   allowTenantSchemaCreate?: boolean;
   allowTenantTempTables?: boolean;
   grantLegacyBookRoot?: boolean;
+  beforeIdentityRemoval?: (context: { accountId: string; control: PoolClient }) => Promise<void>;
+  beforeDatabaseRemoval?: (context: { accountId: string; tenant: PoolClient }) => Promise<void>;
 }
 
 interface DatabaseRegistration {
@@ -300,10 +302,26 @@ export function createAccountDatabaseProvisioner(options: AccountDatabaseProvisi
     return Boolean(installed);
   }
 
+  async function cleanBeforeIdentityRemoval(client: PoolClient, accountId: string) {
+    if (!options.beforeIdentityRemoval) return;
+    await client.query('BEGIN');
+    try {
+      await options.beforeIdentityRemoval({ accountId, control: client });
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  }
+
   async function beginDeletion(accountId: string): Promise<void> {
     await changeDeletionState(accountId, async (client, identity, state) => {
-      if (state === 'deleting') return;
-      if (state !== 'ready' || !await verifyDeletionTarget(client, identity)) {
+      const installed = await verifyDeletionTarget(client, identity);
+      if (state === 'deleting') {
+        await cleanBeforeIdentityRemoval(client, accountId);
+        return;
+      }
+      if (state !== 'ready' || !installed) {
         throw new Error('Account must be ready before deletion starts');
       }
       const database = escapeIdentifier(identity.database);
@@ -320,6 +338,7 @@ export function createAccountDatabaseProvisioner(options: AccountDatabaseProvisi
         await client.query('ROLLBACK');
         throw error;
       }
+      await cleanBeforeIdentityRemoval(client, accountId);
     });
   }
 
@@ -327,7 +346,34 @@ export function createAccountDatabaseProvisioner(options: AccountDatabaseProvisi
     await changeDeletionState(accountId, async (client, identity, state) => {
       if (state !== 'deleting') throw new Error('Account deletion must be started before data removal');
       if (await verifyDeletionTarget(client, identity)) {
-        await client.query('DROP DATABASE ' + escapeIdentifier(identity.database) + ' WITH (FORCE)');
+        const database = escapeIdentifier(identity.database);
+        if (options.beforeDatabaseRemoval) {
+          // Only the maintenance superuser can open a connection at limit 0.
+          // Disable new connections again before handing the session to features.
+          await client.query('ALTER DATABASE ' + database + ' CONNECTION LIMIT 0 ALLOW_CONNECTIONS true');
+          const tenant = connectAdmin(identity.database);
+          let session: PoolClient | undefined;
+          try {
+            try {
+              session = await tenant.connect();
+            } finally {
+              await client.query('ALTER DATABASE ' + database + ' ALLOW_CONNECTIONS false');
+            }
+            const result = await session.query('SELECT current_database() AS name');
+            if (result.rows[0].name !== identity.database) throw new Error('Wrong account cleanup database');
+            const stopped = await client.query<{ ok: boolean }>(`SELECT pg_terminate_backend(pid, 5000) AS ok
+              FROM pg_stat_activity WHERE datname=$1 AND usename=$2`, [identity.database, identity.role]);
+            if (stopped.rows.some(row => !row.ok)) throw new Error('Account connections are still active');
+            await session.query('SET search_path = pg_catalog');
+            await session.query('SET ROLE ' + escapeIdentifier(identity.role));
+            await session.query('SET default_transaction_read_only = on');
+            await options.beforeDatabaseRemoval({ accountId, tenant: session });
+          } finally {
+            session?.release(true);
+            await tenant.end();
+          }
+        }
+        await client.query('DROP DATABASE ' + database + ' WITH (FORCE)');
       }
       await beforeComplete?.();
       await client.query('BEGIN');

@@ -4,6 +4,7 @@ import { pdfitBackgroundTasksEnabled } from '../tasks/backgroundTasks.js';
 
 /** One book at a time per workspace. Only the database holds the backlog. */
 export function createRegistrationScans(store: RegistrationScanStore, scan: OcrScanService, log: (message: string) => void) {
+  let stopped = false;
   let active = false;
   let requested = false;
   let current: { folder: string; filename: string } | undefined;
@@ -12,6 +13,7 @@ export function createRegistrationScans(store: RegistrationScanStore, scan: OcrS
     do {
       requested = false;
       const book = await store.next();
+      if (stopped) return;
       if (!book) continue;
       const { folder, filename, nextPage, stamp } = book;
       current = { folder, filename };
@@ -32,12 +34,12 @@ export function createRegistrationScans(store: RegistrationScanStore, scan: OcrS
       await store.finish(book);
       current = undefined;
       requested = true;
-    } while (requested);
+    } while (requested && !stopped);
   }
 
   function wake() {
     // The backlog belongs to the process that plans. A second drain would claim its pages.
-    if (!pdfitBackgroundTasksEnabled()) return;
+    if (stopped || !pdfitBackgroundTasksEnabled()) return;
     requested = true;
     if (active) return;
     active = true;
@@ -48,5 +50,5 @@ export function createRegistrationScans(store: RegistrationScanStore, scan: OcrS
     });
   }
 
-  return { wake, active: () => active, current: () => current };
+  return { wake, stop() { stopped = true; }, active: () => active, current: () => current };
 }

@@ -5,12 +5,17 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import express from 'express';
+import type { PoolClient } from 'pg';
+import { revokeFreeDriveGrants } from '@pdfit/pdfit/server';
+import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN } from '@pdfit/pdfit/common/protocol/free-drive';
+import { accountDeletion } from '../accounts/deletion.js';
+import { registerSharingCleanup } from '../book-sharing/deletion.js';
 import { escapeIdentifier, escapeLiteral, Pool } from 'pg';
 import { bootstrapFreeAuthAccount, completeFreeAuthDeletion, migrateFreeAuth, type FreeAuthOptions } from '../auth/index.js';
 import { createAccountDatabaseProvisioner, createAccountScopeRegistry } from '../accounts/index.js';
 import { databaseIdentity } from '../accounts/identity.js';
 import { createSharedFolderJournal, initializeSharedFileProjection } from '../shared-folders/index.js';
-import { catalogKey, nativeSchemaDigest, upgradeBatch, upgradeIfChanged } from './schemaCache.js';
+import { catalogKey, nativeSchemaDigest, registerSchemaCleanup, schemaReceipt, upgradeBatch, upgradeIfChanged } from './schemaCache.js';
 import { initializeAccountSchema } from './accountSchema.js';
 import { ACCOUNT_DATABASE, AUTH_ROLE, JOURNAL_ROLE, accountRuntimeConfig, readRuntimeSecrets } from './config.js';
 import { ensureBookRootLayout } from './bookRootLayout.js';
@@ -85,7 +90,15 @@ export async function createMaintenance() {
     await initializeAccountSchema(pool, assetsRoot);
     await initializeSharedFileProjection(pool);
   };
+  const beforeIdentity = accountDeletion<{ accountId: string; control: PoolClient }>();
+  registerSharingCleanup(beforeIdentity, path.join(config.state, 'shared-pdfs'));
+  const beforeDatabase = accountDeletion<{ accountId: string; tenant: PoolClient }>();
+  beforeDatabase.register('free-drive', ({ tenant }) => revokeFreeDriveGrants(tenant,
+    process.env.PDFIT_FREE_DRIVE_BRIDGE_ORIGIN || DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN));
+  const beforeComplete = accountDeletion<{ accountId: string }>();
+  registerSchemaCleanup(beforeComplete, config.runtimeFile);
   const provisioner = createAccountDatabaseProvisioner({
+    beforeIdentityRemoval: beforeIdentity.run, beforeDatabaseRemoval: beforeDatabase.run,
     admin: control, secret: secrets.secret, connectAdmin: adminPool,
     controlRole: AUTH_ROLE, protectedDatabases: [config.legacyDatabase], allowTenantSchemaCreate: true, allowTenantTempTables: true,
     grantLegacyBookRoot: false,
@@ -113,13 +126,19 @@ export async function createMaintenance() {
   await control.query('GRANT SELECT ON ' + controlTables.map(escapeIdentifier).join(', ') + ' TO ' + AUTH_ROLE);
 
   async function deleteAccount(accountId: string) {
+    const identity = await control.query('SELECT FROM pdfit_auth_user WHERE id=$1', [accountId]);
+    if (identity.rowCount) throw new Error('Account identity removal has not finished.');
     await provisioner.deleteAccount(accountId, async () => {
+      await beforeComplete.run({ accountId });
       const storage = await safeStorage.prepareStorage(accountId);
       const expected = path.relative(config.accountsRoot, storage.accountRoot);
       if (!/^pdfit_a_[0-9a-f]{40}$/.test(expected)) throw new Error('Deletion escaped account storage.');
       const generated = path.dirname(storage.assetsRoot);
       if (path.relative(generated, path.join(config.generatedRoot ?? path.join(config.booksRoot, '.pdfit-data'), expected))) {
         throw new Error('Deletion escaped generated assets.');
+      }
+      if (!path.relative(generated, storage.booksRoot) || !path.relative(storage.accountRoot, storage.booksRoot)) {
+        throw new Error('Account storage overlaps the original PDF directory.');
       }
       await rm(generated, { recursive: true, force: true });
       await rm(storage.accountRoot, { recursive: true, force: true });
@@ -132,8 +151,14 @@ export async function createMaintenance() {
     );
     for (const { account_id, state } of accounts.rows) {
       if (state !== 'deleting') continue;
-      await completeFreeAuthDeletion(authOptions, account_id);
-      await deleteAccount(account_id);
+      try {
+        await provisioner.beginDeletion(account_id);
+        await completeFreeAuthDeletion(authOptions, account_id);
+        await deleteAccount(account_id);
+      } catch {
+        // A disconnected bridge or a locked file must not block unrelated users.
+        console.error('[maintenance] Account still deleting. Cleanup will retry at startup.');
+      }
     }
     const digest = await nativeSchemaDigest();
     let migrated = 0;
@@ -150,8 +175,7 @@ export async function createMaintenance() {
           migrated++;
         };
         if (!digest) return await upgrade();
-        const id = createHash('sha256').update(account_id).digest('hex');
-        const file = path.join(path.dirname(config.runtimeFile), 'schema-' + id);
+        const file = schemaReceipt(config.runtimeFile, account_id);
         await upgradeIfChanged(file, () => catalogKey(db, [digest, account_id, database_name, runtime_role, assets]), upgrade);
       } finally {
         await db.end();

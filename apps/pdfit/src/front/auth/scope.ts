@@ -1,6 +1,6 @@
 import { getSession, type FreeSession } from './api';
 import { readerTiming } from './readerTiming';
-import { startReadCache } from './cache';
+import { clearDeletedAccountData, startReadCache } from './cache';
 import { loginPath } from './path';
 
 const SESSION_CHANGED_KEY = 'pdfit.free.session.changed';
@@ -19,6 +19,16 @@ export function notifySessionChanged(): void {
   try {
     window.localStorage.setItem(SESSION_CHANGED_KEY, String(Date.now()) + Math.random());
   } catch { /* Visible pages also verify the session on focus and periodically. */ }
+}
+
+export async function finishAccountDeletion(accountId: string): Promise<void> {
+  stopRequests?.();
+  try {
+    window.localStorage.setItem(SESSION_CHANGED_KEY, 'deleted:' + accountId);
+    window.localStorage.removeItem(SESSION_CHANGED_KEY);
+  } catch { /* Other tabs also recheck on focus. */ }
+  await clearDeletedAccountData(accountId);
+  window.location.replace(loginPath());
 }
 
 export function leaveAccount(): void {
@@ -74,7 +84,10 @@ export function startAccountScope(session: FreeSession, root: HTMLElement): void
     if (!document.hidden) verify();
   };
   const onStorage = (event: StorageEvent) => {
-    if (event.key === SESSION_CHANGED_KEY || event.key === null) hideUntilChecked();
+    if (event.key === SESSION_CHANGED_KEY && event.newValue === 'deleted:' + session.accountId) {
+      stopRequests?.();
+      void clearDeletedAccountData(session.accountId).finally(() => window.location.replace(loginPath()));
+    } else if (event.key === SESSION_CHANGED_KEY || event.key === null) hideUntilChecked();
   };
   const onPageShow = (event: PageTransitionEvent) => {
     if (event.persisted) hideUntilChecked();
