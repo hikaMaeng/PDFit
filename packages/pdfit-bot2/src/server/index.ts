@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { compactBot2Context, isBot2Id, isRecord, parseBot2Context, parseBot2ReceiptRequest, parseBot2Start, summarizeBot2Outline,
   type Bot2Context, type Bot2ReceiptRequest, type Bot2Session, type Bot2Step } from '../common/protocol/bot2/index.js';
+import { savedOcrRead } from './savedOcr.js';
 import { Bot2Conflict, Bot2Store } from './store.js';
 import { actionInvocation, pageSearchHits, bot2Tools, invokeBot2Tool, modelData, sanitizeData, type Bot2Invocation } from './tools.js';
 import { reconcileJob, reconcileRetry, recordAttempt, trackPendingJob, unfinished } from './reconcile.js';
@@ -499,7 +500,29 @@ export function createBot2Router(options: Bot2RouterOptions) {
         }
         signal.throwIfAborted();
         if ('command' in invocation) {
-          return await issue(invocation.command, call.id);
+          const { command } = invocation;
+          const read = savedOcrRead(command, state.context, options.readSavedPages, signal);
+          if (!read) return await issue(command, call.id);
+          // Keep the processing lease, even when the reader has left the tab.
+          log.action = command.action;
+          log.label = command.label;
+          activity('tool', command.label);
+          state.turn.steps.push(log);
+          recordAttempt(state, log.id, command.action, command.args);
+          await saveOrStop(run, 'processing');
+          try {
+            const data = await read();
+            log.status = 'done';
+            reconcileRetry(state, log.id);
+            state.messages.push(toolReply(call.id, { status: 'done', data }));
+          } catch {
+            signal.throwIfAborted();
+            log.status = 'failed';
+            log.message = '현재 문서 버전의 저장 OCR을 읽지 못했습니다. 문서와 페이지 범위를 확인해 주세요.';
+            state.messages.push(toolReply(call.id, { status: 'failed', message: log.message }));
+          }
+          await saveOrStop(run, 'processing');
+          continue;
         }
         if (uiAction) {
           state.turn.steps.push(log);
