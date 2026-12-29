@@ -1,10 +1,12 @@
 import { parseBookstoreLinks, type BookstoreLinksResponse, type UpdateBookstoreLinksRequest } from '../../../common/protocol/bookstore-links/index.js';
+import { sameSnapshot } from '../../model/sameSnapshot.js';
+import { scheduleVisiblePoll } from '../../model/visiblePoll.js';
 
 interface Lookup {
   data?: BookstoreLinksResponse | null;
   listeners: Set<() => void>;
   controller: AbortController;
-  timer?: ReturnType<typeof setTimeout>;
+  cancelPoll?: () => void;
 }
 
 const lookups = new Map<string, Lookup>();
@@ -12,6 +14,8 @@ const completed = new Map<string, BookstoreLinksResponse>();
 
 function publish(url: string, data: BookstoreLinksResponse) {
   const lookup = lookups.get(url);
+  const previous = completed.get(url) ?? lookup?.data;
+  if (previous && sameSnapshot(previous, data)) data = previous;
   if (data.matches.yes24 !== undefined && data.matches.kyobo !== undefined) {
     completed.set(url, data);
     if (completed.size > 256) {
@@ -23,9 +27,10 @@ function publish(url: string, data: BookstoreLinksResponse) {
   }
   if (!lookup) return;
   lookup.data = data;
-  for (const listener of lookup.listeners) listener();
+  if (previous !== data) for (const listener of lookup.listeners) listener();
+  lookup.cancelPoll?.();
   if (data.polling && !completed.has(url)) {
-    lookup.timer = setTimeout(() => { void read(url, lookup, 'GET'); }, 2_000);
+    lookup.cancelPoll = scheduleVisiblePoll(() => { void read(url, lookup, 'GET'); }, 2_000);
   }
 }
 
@@ -60,7 +65,7 @@ export const bookstoreLinksModel = {
       current.listeners.delete(listener);
       if (current.listeners.size > 0) return;
       current.controller.abort();
-      clearTimeout(current.timer);
+      current.cancelPoll?.();
       lookups.delete(url);
     };
   },
@@ -76,7 +81,7 @@ export const bookstoreLinksModel = {
       // A GET started before the save can still carry the old values.
       lookup.controller.abort();
       lookup.controller = new AbortController();
-      clearTimeout(lookup.timer);
+      lookup.cancelPoll?.();
     }
     publish(url, data);
   },

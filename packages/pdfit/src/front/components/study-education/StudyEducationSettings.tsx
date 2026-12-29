@@ -1,3 +1,4 @@
+import { scheduleVisiblePoll } from '../../model/visiblePoll.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useSyncExternalStore } from 'react';
 import {
@@ -27,9 +28,16 @@ export function StudyEducationSettings() {
   useEffect(() => { void model.load(); }, []);
   useEffect(() => {
     if (!generating) return;
-    void model.pollGeneration();
-    const timer = setInterval(model.pollGeneration, 1500);
-    return () => clearInterval(timer);
+    let active = true;
+    let cancel: (() => void) | undefined;
+    const check = async () => {
+      await model.pollGeneration();
+      if (active && model.generating && selected === model.selected && generation?.id === model.generation?.id) {
+        cancel = scheduleVisiblePoll(check, 1500);
+      }
+    };
+    cancel = scheduleVisiblePoll(check, 0);
+    return () => { active = false; cancel?.(); };
   }, [generating, selected, generation?.id]);
 
   return <Stack spacing={2} data-testid="study-education-settings" sx={{ maxWidth: 1100 }}>
@@ -37,23 +45,7 @@ export function StudyEducationSettings() {
     {error && !setNameForm && removing !== 'set' &&
       <DismissibleAlert severity="error" action={<Button disabled={busy} onClick={model.load}>{t(k.retry)}</Button>}>{t(errors[error])}</DismissibleAlert>}
     {loaded && <>
-      <Stack component="form" spacing={0.5} onSubmit={event => { event.preventDefault(); void model.saveComicAiUrl(); }}>
-        <Stack direction="row" alignItems="center" gap={1}>
-          <TextField type="url" size="small" fullWidth label={t(k.comicAiUrl)} value={model.comicAiUrl}
-            onChange={event => model.setComicAiUrl(event.target.value)}
-            inputProps={{
-              maxLength: STUDY_COMICAI_URL_LIMIT, title: t(k.comicAiHelp),
-              'aria-describedby': model.comicAiUrlValid ? undefined : id + '-url-error',
-            }}
-            disabled={busy} error={!model.comicAiUrlValid} />
-          <Button type="submit" variant="outlined" aria-label={t(k.comicAiSave)}
-            disabled={busy || !model.comicAiUrlChanged || !model.comicAiUrlValid}
-            sx={{ flexShrink: 0 }}>{t('save')}</Button>
-        </Stack>
-        {!model.comicAiUrlValid && <DismissibleAlert id={id + '-url-error'} severity="error">
-          {t(k.comicAiInvalid)}
-        </DismissibleAlert>}
-      </Stack>
+      <ComicAiAddress />
       <Card variant="outlined">
         <Stack direction="row" alignItems="center" gap={1} sx={{ px: 1, borderBottom: 1, borderColor: 'divider' }}>
           {sets.length > 0 && <Tabs value={sets.some(set => set.id === selected) ? selected : false}
@@ -110,7 +102,32 @@ export function StudyEducationSettings() {
   </Stack>;
 }
 
+function ComicAiAddress() {
+  const { t } = usePdfitI18n();
+  const id = useId();
+  useSyncExternalStore(model.urlEdit.subscribe, model.urlEdit.getVersion, model.urlEdit.getVersion);
+  const { busy } = model;
+  return <Stack component="form" spacing={0.5} onSubmit={event => { event.preventDefault(); void model.saveComicAiUrl(); }}>
+    <Stack direction="row" alignItems="center" gap={1}>
+      <TextField type="url" size="small" fullWidth label={t(k.comicAiUrl)} value={model.comicAiUrl}
+        onChange={event => model.setComicAiUrl(event.target.value)}
+        inputProps={{
+          maxLength: STUDY_COMICAI_URL_LIMIT, title: t(k.comicAiHelp),
+          'aria-describedby': model.comicAiUrlValid ? undefined : id + '-url-error',
+        }}
+        disabled={busy} error={!model.comicAiUrlValid} />
+      <Button type="submit" variant="outlined" aria-label={t(k.comicAiSave)}
+        disabled={busy || !model.comicAiUrlChanged || !model.comicAiUrlValid}
+        sx={{ flexShrink: 0 }}>{t('save')}</Button>
+    </Stack>
+    {!model.comicAiUrlValid && <DismissibleAlert id={id + '-url-error'} severity="error">
+      {t(k.comicAiInvalid)}
+    </DismissibleAlert>}
+  </Stack>;
+}
+
 function SetNameDialog() {
+  useSyncExternalStore(model.nameEdit.subscribe, model.nameEdit.getVersion, model.nameEdit.getVersion);
   const { t } = usePdfitI18n();
   const id = useId();
   const { busy, error, setNameForm } = model;

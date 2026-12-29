@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { conversationFor } from '../dist/front/model/Conversation.js';
+import { elapsedClock } from '../dist/front/elapsed.js';
 import { actionCatalog, actionFor, validateActionArgs } from '../dist/common/actions.js';
 import { approvalFor, executeBrowserAction, needsApproval } from '../dist/front/actions.js';
 
@@ -207,4 +209,91 @@ test('save a library summary with or without a book and never publish it', async
     assert.equal(validateActionArgs(actionFor('comments.create'), { body: 'x', quiz: {} }), false);
     assert.equal(validateActionArgs(actionFor('comments.create'), { body: 'x', visibility: 'public' }), false);
   });
+});
+
+test('draft, progress, clock and identical responses leave completed replies untouched', t => {
+  const owner = {};
+  const model = conversationFor(owner);
+  assert.equal(conversationFor(owner), model);
+  assert.notEqual(conversationFor({}), model);
+  const turns = Array.from({ length: 20 }, (_, i) => ({
+    id: String(i), status: 'complete', question: 'q', answer: 'a', steps: [], artifacts: [],
+  }));
+  const running = { ...turns[0], id: 'run', status: 'running', activity: { phase: 'generating', startedAt: 1000 } };
+  const session = { id: 'first', title: 'conversation', updatedAt: '1', turns: [...turns, running] };
+  model.accept(session);
+  const selection = model.selection.value;
+  const { rows } = selection.transcript;
+  const initial = rows.value.slice();
+  let rowUpdates = 0;
+  const unsubscribe = initial.map(row => row.subscribe(() => { rowUpdates++; }));
+  for (let i = 1; i <= 10; i++) model.question.set('a'.repeat(i));
+  assert.equal(model.question.getVersion(), 10);
+  for (let i = 0; i < 3; i++) model.accept(structuredClone(session));
+  assert.equal(model.activity.getVersion(), 1);
+  const changed = structuredClone(session);
+  changed.turns.at(-1).activity.startedAt = 2000;
+  model.accept(changed);
+  model.working.set('running');
+  assert.equal(model.activity.getVersion(), 2);
+  assert.equal(rowUpdates, 0);
+  assert.equal(rows.getVersion(), 1);
+  assert.equal(model.selection.value, selection);
+  const next = structuredClone(changed);
+  next.turns.at(-1).answer = 'partial';
+  model.accept(next);
+  assert.equal(rowUpdates, 1);
+  assert.equal(rows.getVersion(), 1);
+  assert.equal(model.selection.value, selection);
+  assert.equal(initial.at(-1).value.answer, 'partial');
+  assert.ok(initial.slice(0, 20).every(row => row.getVersion() === 0));
+  const previous = initial.at(-1).value;
+  model.accept({ ...next, turns: next.turns.slice().reverse() });
+  assert.equal(rows.value[0].value, previous);
+  assert.equal(rows.getVersion(), 2);
+  for (const off of unsubscribe) off();
+});
+
+test('session switch isolates identical turn ids and keeps corrections and incomplete retries visible', () => {
+  const model = conversationFor({});
+  const item = { id: 'a', question: 'original', answer: 'first', status: 'complete',
+    steps: [], artifacts: [{ id: 'quiz', kind: 'quiz', title: 'quiz', data: { choices: ['a'] } }] };
+  const session = { id: 'one', title: 'title', turns: [item], updatedAt: '1' };
+  model.accept(session);
+  const old = model.selection.value.transcript.rows.value[0];
+  const correction = structuredClone(session);
+  correction.turns[0].artifacts[0].data.choices[0] = 'b';
+  model.accept(correction);
+  assert.equal(old.value.artifacts[0].data.choices[0], 'b');
+  model.accept({ ...session, id: 'two', turns: [{ ...item, status: 'incomplete' }] });
+  const current = model.selection.value.transcript.rows.value[0];
+  assert.notEqual(current, old);
+  assert.equal(model.selection.value.rewrite, 'original');
+  model.accept(null);
+  assert.equal(model.selection.value, null);
+  assert.equal(model.activity.value, undefined);
+});
+
+test('visible elapsed clock stops on hide, catches up on return and stops on unsubscribe', t => {
+  const previous = globalThis.document;
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  globalThis.document = page;
+  t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const clock = elapsedClock(1000);
+  const ticks = [];
+  const off = clock.subscribe(() => ticks.push(clock.seconds()));
+  for (let i = 0; i < 5; i++) t.mock.timers.tick(1000);
+  assert.deepEqual(ticks, [0, 1, 2, 3, 4, 5]);
+  page.hidden = true;
+  page.dispatchEvent(new Event('visibilitychange'));
+  t.mock.timers.tick(2000);
+  assert.equal(ticks.at(-1), 5);
+  page.hidden = false;
+  page.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(ticks.at(-1), 7);
+  off();
+  t.mock.timers.tick(5000);
+  page.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(ticks.at(-1), 7);
 });

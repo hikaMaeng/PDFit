@@ -27,7 +27,7 @@ const issues = {
 
 export function EpisodeGenerationStatus() {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  useSyncExternalStore(model.generationProgress.subscribe, model.generationProgress.getVersion, model.generationProgress.getVersion);
   const { busy, generation, generating, generationAction } = model;
   const submitting = generationAction === 'start' || generationAction === 'retry';
   if (!generation && !submitting) return null;

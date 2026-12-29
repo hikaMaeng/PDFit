@@ -168,6 +168,7 @@ export class BookStickers extends Observable {
   show = async () => {
     this.open = true;
     this.failed = false;
+    knownCounts.delete(this.id);
     const version = ++this.versionRequested;
     this.changed();
     try {
@@ -181,6 +182,8 @@ export class BookStickers extends Observable {
 }
 
 // Batch only mounted books. Late count responses cannot replace a newer popup or viewer update.
+// Reuse counts across virtual list windows until a focus or annotation event invalidates them.
+const knownCounts = new Map<string, number>();
 const visible = new Set<BookStickers>();
 const queued = new Set<BookStickers>();
 let unsubscribe: (() => void) | undefined;
@@ -188,13 +191,18 @@ async function flush() {
   const batch = [...queued];
   queued.clear();
   while (batch.length) {
-    const rows = batch.splice(0, 500).filter(book => visible.has(book)).map(book => ({ book, version: ++book.versionRequested }));
+    const rows = batch.splice(0, 500).filter(book => visible.has(book) && !book.open).map(book => ({ book, version: ++book.versionRequested }));
     if (!rows.length) continue;
     try {
       const counts = new Map((await stickersApi.counts(rows.map(row => row.book.id))).map(row => [row.documentId, row.count]));
       for (const { book, version } of rows) {
         if (version !== book.versionRequested) continue;
-        book.count = counts.get(book.id) ?? 0;
+        if (!visible.has(book)) continue;
+        const count = counts.get(book.id) ?? 0;
+        knownCounts.set(book.id, count);
+        if (knownCounts.size > 500) knownCounts.delete(knownCounts.keys().next().value!);
+        if (book.count === count) continue;
+        book.count = count;
         book.changed();
       }
     } catch { /* Keep the last count. The dialog can retry independently. */ }
@@ -205,19 +213,26 @@ function schedule(book: BookStickers) {
   if (!queued.size) queueMicrotask(flush);
   queued.add(book);
 }
-const refresh = () => visible.forEach(schedule);
+const refresh = () => {
+  knownCounts.clear();
+  visible.forEach(schedule);
+};
 export function watchStickers(book: BookStickers) {
   if (!visible.size) {
     window.addEventListener('focus', refresh);
     unsubscribe = subscribeWindowSyncMessage<{ documentId: string; scope: string }>('document-annotations.changed', change => {
-      if (change.scope === accountScopedName('')) visible.forEach(item => { if (item.id === change.documentId) schedule(item); });
+      if (change.scope !== accountScopedName('')) return;
+      knownCounts.delete(change.documentId);
+      visible.forEach(item => { if (item.id === change.documentId) schedule(item); });
     });
   }
   visible.add(book);
-  schedule(book);
+  const cached = knownCounts.get(book.id);
+  if (cached === undefined) schedule(book);
+  else if (cached !== book.count) { book.count = cached; book.changed(); }
   return () => {
     visible.delete(book);
     queued.delete(book);
-    if (!visible.size) { window.removeEventListener('focus', refresh); unsubscribe?.(); }
+    if (!visible.size) { knownCounts.clear(); window.removeEventListener('focus', refresh); unsubscribe?.(); }
   };
 }

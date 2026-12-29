@@ -5,6 +5,7 @@ import { VIEWER_REOPENED } from '../../viewer/openViewer.js';
 import { spreadRowPages } from '../../viewer/spreadPairing.js';
 import { pageSpeechModel } from '../pageSpeech.js';
 import type { ViewerOpeningModel } from '../viewerOpening.js';
+import { changedCalendar } from './changes.js';
 import { ReadingClock } from './clock.js';
 
 export function createReadingClock(book: ReadingBook) {
@@ -13,7 +14,7 @@ export function createReadingClock(book: ReadingBook) {
     void fetch(CALENDAR + calendarRoutes.report.path, {
       method: calendarRoutes.report.method, headers: { 'Content-Type': 'application/json' },
       body, keepalive: body.length < 50000,
-    }).catch(() => { /* The next cumulative report includes this interval. */ });
+    }).then(response => { if (response.ok) changedCalendar(report.date); }).catch(() => { /* The next cumulative report includes this interval. */ });
   });
 }
 

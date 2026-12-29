@@ -1,6 +1,9 @@
-import { CALENDAR, calendarRoutes as routes, isPlan, pageNumber, parseBooks, parseCalendar, validDate,
+import { bookKey, CALENDAR, calendarRoutes as routes, isPlan, pageNumber, parseBooks, parseCalendar, validDate,
   type CalendarMonth, type PlanInput, type ReadingBook, type ReadingPlan, type VisitBoundary } from '../../../common/protocol/calendar/index.js';
-import { assignmentDate } from '../../../common/protocol/calendar/schedule.js';
+import { changedCalendar } from './changes.js';
+import { sameSnapshot } from '../sameSnapshot.js';
+import { dayInfo, type CalendarDay } from './day.js';
+import { assignmentDate, dateAfter } from '../../../common/protocol/calendar/schedule.js';
 import { Emitter } from './Emitter.js';
 import { localDate } from './clock.js';
 
@@ -13,20 +16,33 @@ async function request(route: { method: string; path: string }, body?: unknown, 
   return response.status === 204 ? undefined : await response.json() as unknown;
 }
 
-class CalendarModel extends Emitter {
+export class CalendarModel extends Emitter {
   selected = localDate();
   today = this.selected;
-  data?: CalendarMonth;
+  private data?: CalendarMonth;
+  private readonly days = new Map<string, CalendarDay>();
+  private summary = { dates: 0, books: 0, elapsed: 0 };
+  readonly getSummary = () => this.summary;
+  readonly getSelected = () => this.days.get(this.selected);
+  readonly getFrame = () => this.first + ':' + !!this.data + ':' + this.failed;
+  getDay(date: string) { return this.days.get(date); }
+  get loaded() { return !!this.data; }
+
   failed = false;
   private pending?: AbortController;
 
   get first() { return this.selected.slice(0, 8) + '01'; }
 
   select(date: string) {
-    if (!validDate(date)) return;
+    if (!validDate(date) || date === this.selected) return;
     const change = this.first !== date.slice(0, 8) + '01';
     this.selected = date;
-    if (change) { this.data = undefined; void this.refresh(); }
+    if (change) {
+      this.data = undefined;
+      this.days.clear();
+      this.failed = false;
+      void this.refresh();
+    }
     this.emit();
   }
 
@@ -36,21 +52,54 @@ class CalendarModel extends Emitter {
     this.select(date.toISOString().slice(0, 10));
   }
 
-  refresh = async () => {
-    this.today = localDate();
-    this.pending?.abort();
-    const { signal } = this.pending = new AbortController();
-    try {
-      const query = new URLSearchParams({ first: this.first, zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-      const data = parseCalendar(await request(routes.month, undefined, '?' + query, signal));
-      if (signal.aborted) return;
+  private accept(data: CalendarMonth | undefined, today: string, failed: boolean) {
+    if (this.today === today && this.failed === failed && sameSnapshot(this.data, data)) return;
+    const previousToday = this.today;
+    this.today = today;
+    this.failed = failed;
+    if (data) {
+      const grouped = new Map<string, CalendarMonth['history']>();
+      const books = new Set<string>();
+      let elapsed = 0;
+      for (const row of data.history) {
+        const group = grouped.get(row.date);
+        if (group) group.push(row);
+        else grouped.set(row.date, [row]);
+        books.add(bookKey(row.book));
+        elapsed += row.elapsed;
+      }
+      const totals = { dates: grouped.size, books: books.size, elapsed };
+      if (!sameSnapshot(this.summary, totals)) this.summary = totals;
+      const plansChanged = !sameSnapshot(this.data?.plans, data.plans);
+      const first = this.first;
+      const month = new Date(first);
+      const length = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0)).getUTCDate();
+      for (let i = 0; i < length; i++) {
+        const date = dateAfter(first, i);
+        const before = this.days.get(date);
+        const history = grouped.get(date) ?? [];
+        if (before && !plansChanged && (date <= previousToday) === (date <= today)
+          && sameSnapshot(before.history, history)) continue;
+        const next = dayInfo(date, { history, plans: data.plans }, today);
+        if (!sameSnapshot(before, next)) this.days.set(date, next);
+      }
       this.data = data;
-      this.failed = false;
-    } catch {
-      if (signal.aborted) return;
-      this.failed = true;
     }
     this.emit();
+  }
+
+  refresh = async () => {
+    this.pending?.abort();
+    const { signal } = this.pending = new AbortController();
+    let data: CalendarMonth;
+    try {
+      const query = new URLSearchParams({ first: this.first, zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      data = parseCalendar(await request(routes.month, undefined, '?' + query, signal));
+    } catch {
+      if (!signal.aborted) this.accept(this.data, localDate(), true);
+      return;
+    }
+    if (!signal.aborted) this.accept(data, localDate(), false);
   };
 }
 
@@ -67,6 +116,7 @@ class VisitEditor extends Emitter {
     this.emit();
     try {
       await request(routes.merge, { date, boundary, undo });
+      changedCalendar(date);
     } catch {
       this.failed = boundary.current;
     } finally {
@@ -168,6 +218,7 @@ class PlanEditor extends Emitter {
     try {
       if (remove && this.id) await request({ ...routes.remove, path: routes.remove.path.replace(':id', this.id) });
       else if (draft) await request(routes.save, draft.plan);
+      changedCalendar();
       this.saving = false;
       this.close();
       const first = calendar.first;

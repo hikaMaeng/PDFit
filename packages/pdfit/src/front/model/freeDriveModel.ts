@@ -1,8 +1,9 @@
 
 import {
   FREE_DRIVE_PATH, freeDriveBookPath, freeDriveMountedFolders, parseDriveBookDetails, parseDriveFolderPage, parseDrivePairing, parseDriveState, uuidPattern,
-  type DriveBookChange, type DriveEntry, type DriveFolderPage, type DriveLibraryState,
+  type DriveBookChange, type DriveEntry, type DriveFolderPage, type DriveLibraryState, type DriveMount,
 } from '../../common/protocol/free-drive/index.js';
+import { sameSnapshot } from './sameSnapshot.js';
 import { accountScopedName } from './browserAccount.js';
 import { publishTagChange } from './tagDetailsEvents.js';
 
@@ -38,7 +39,39 @@ export async function changeFreeDriveBook(mountId: string, fileId: string, chang
   return details;
 }
 
+function stableRows<T extends { id: string }>(before: T[] | undefined, next: T[]): T[] {
+  if (!before) return next;
+  const previous = new Map(before.map(row => [row.id, row]));
+  const rows = next.map(row => {
+    const old = previous.get(row.id);
+    return old && sameSnapshot(old, row) ? old : row;
+  });
+  return rows.length === before.length && rows.every((row, i) => row === before[i]) ? before : rows;
+}
+
+const emptyMounts: readonly DriveMount[] = [];
+
 class DriveLibraryModel {
+  private readonly byAccount = new Map<string, DriveMount[]>();
+  mountsFor(accountId: string): readonly DriveMount[] {
+    return this.byAccount.get(accountId) ?? emptyMounts;
+  }
+
+  private updateState(next: DriveLibraryState) {
+    const accounts = stableRows(this.state?.accounts, next.accounts);
+    const mounts = stableRows(this.state?.mounts, next.mounts);
+    if (accounts === this.state?.accounts && mounts === this.state.mounts) return;
+    const groups = new Map<string, DriveMount[]>();
+    for (const mount of mounts) {
+      const group = groups.get(mount.accountId);
+      if (group) group.push(mount);
+      else groups.set(mount.accountId, [mount]);
+    }
+    for (const id of this.byAccount.keys()) if (!groups.has(id)) this.byAccount.delete(id);
+    for (const [id, rows] of groups) this.byAccount.set(id, stableRows(this.byAccount.get(id), rows));
+    this.state = { accounts, mounts };
+  }
+
   readonly events = listeners();
   state: DriveLibraryState | null = null;
   authorizationUrl = '';
@@ -52,13 +85,19 @@ class DriveLibraryModel {
 
   load() {
     if (!this.loading) {
+      let changed = false;
       this.loading = request('').then(async (response) => {
-        this.state = parseDriveState(await response.json());
+        const previous = this.state;
+        this.updateState(parseDriveState(await response.json()));
+        changed = previous !== this.state || this.error !== null;
+        this.error = null;
       }).catch((error: unknown) => {
-        this.error = typeof error === 'number' ? error : 503;
+        const status = typeof error === 'number' ? error : 503;
+        changed = this.error !== status;
+        this.error = status;
       }).finally(() => {
         this.loading = null;
-        this.events.changed();
+        if (changed) this.events.changed();
       });
     }
     return this.loading;
@@ -190,7 +229,14 @@ class DriveFolderModel {
       if (append && this.page?.nextPageToken) url.searchParams.set('pageToken', this.page.nextPageToken);
       const page = parseDriveFolderPage(await (await request(url.pathname + url.search, { method })).json());
       if (append && this.page) page.entries.unshift(...this.page.entries);
-      this.page = page;
+      if (this.page) {
+        const before = new Map(this.page.entries.map(entry => [driveEntryKey(entry, ''), entry]));
+        page.entries = page.entries.map(entry => {
+          const old = before.get(driveEntryKey(entry, ''));
+          return old && sameSnapshot(old, entry) ? old : entry;
+        });
+      }
+      if (!sameSnapshot(this.page, page)) this.page = page;
       if (page.catalogChanged) void freeDriveLibrary.reload();
     } catch (error) {
       this.error = typeof error === 'number' ? error : 503;

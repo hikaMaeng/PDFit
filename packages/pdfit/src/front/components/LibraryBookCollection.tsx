@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Box, List, useTheme } from '@mui/material';
 
 const LIST_CHUNK_SIZE = 16;
@@ -8,7 +8,7 @@ const WINDOWING_THRESHOLD = 48;
 
 type WatchChunk = (element: HTMLElement, update: (visible: boolean) => void) => () => void;
 
-function BookChunk({ index, view, virtual, pinned, estimatedHeight, gap, watch, onFocus, onBlur, children }: {
+const BookChunk = memo(function BookChunk({ index, view, virtual, pinned, estimatedHeight, gap, watch, onFocus, onBlur, children }: {
   index: number;
   view: 'list' | 'covers';
   virtual: boolean;
@@ -16,8 +16,8 @@ function BookChunk({ index, view, virtual, pinned, estimatedHeight, gap, watch, 
   estimatedHeight: number;
   gap: number;
   watch: WatchChunk;
-  onFocus: () => void;
-  onBlur: () => void;
+  onFocus: (index: number) => void;
+  onBlur: (index: number) => void;
   children: () => ReactNode;
 }) {
   const element = useRef<HTMLDivElement>(null);
@@ -44,15 +44,15 @@ function BookChunk({ index, view, virtual, pinned, estimatedHeight, gap, watch, 
   }, [show]);
 
   return <div ref={element} role="presentation" data-library-chunk={index}
-    onFocusCapture={virtual ? onFocus : undefined} onBlurCapture={!virtual ? undefined : (event) => {
-      if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) onBlur();
+    onFocusCapture={virtual ? () => onFocus(index) : undefined} onBlurCapture={!virtual ? undefined : (event) => {
+      if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) onBlur(index);
     }}>
     {show ? view === 'list'
       ? <List ref={content as React.Ref<HTMLUListElement>} role="presentation" disablePadding>{rows}</List>
       : <Box ref={content} role="presentation" sx={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${COVER_MIN_WIDTH}px), 1fr))`, gap: `${gap}px` }}>{rows}</Box>
       : <div aria-hidden style={{ height: measuredHeight.current || estimatedHeight }} />}
   </div>;
-}
+});
 
 export function libraryRowKeys<T>(items: T[], identityOf: (item: T) => string): string[] {
   const counts = new Map<string, number>();
@@ -76,6 +76,7 @@ export default function LibraryBookCollection<T>({ view, listTestId, resetKey, i
   const root = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [focusedChunk, setFocusedChunk] = useState<number | null>(null);
+  const clearFocus = useCallback((index: number) => setFocusedChunk(current => current === index ? null : current), []);
   const [dragChunks, setDragChunks] = useState<ReadonlySet<number> | null>(null);
   const observerRef = useRef<IntersectionObserver>();
   const watched = useRef(new Map<HTMLElement, (visible: boolean) => void>());
@@ -152,7 +153,7 @@ export default function LibraryBookCollection<T>({ view, listTestId, resetKey, i
       return <BookChunk key={`${resetKey}\u0000${view}\u0000${virtual ? chunkSize : "all"}\u0000${index}`} index={index} view={view} virtual={virtual}
         pinned={dragChunks?.has(index) === true || (focusedChunk !== null && Math.abs(focusedChunk - index) <= 1)}
         gap={gap} estimatedHeight={rows * singleHeight + (view === 'covers' ? (rows - 1) * gap : 0)}
-        watch={watch} onFocus={() => setFocusedChunk(index)} onBlur={() => setFocusedChunk((current) => current === index ? null : current)}>
+        watch={watch} onFocus={setFocusedChunk} onBlur={clearFocus}>
         {renderRows}
       </BookChunk>;
     })}

@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { CalendarModel } from '../dist/front/model/calendar/index.js';
+import { changedCalendar, observeCalendar, watchCalendarChanges } from '../dist/front/model/calendar/changes.js';
+import { notifyWindowSyncMessage } from '../dist/front/model/windowSync.js';
+import { LibraryDropTarget, preserveLibrarySnapshot } from '../dist/front/model/libraryControls.js';
+
+const book = { folder: 'test', filename: 'sample.pdf', source: '' };
+const reading = date => ({ date, book, pages: [1], elapsed: 1000, visits: [{ opened: null, elapsed: 1000 }], clips: 0 });
+
+test('calendar keeps the frame, selected details and unrelated days stable on a background refresh', async t => {
+  t.mock.method(Date, 'now', () => new Date(2026, 2, 1, 12).getTime());
+  const model = new CalendarModel();
+  const first = model.first;
+  const second = '2026-03-02';
+  const data = { history: [reading(first), reading(second)], plans: [] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(data));
+  await model.refresh();
+  const frame = model.getFrame();
+  const summary = model.getSummary();
+  const day = model.getDay(first);
+  const other = model.getDay(second);
+  assert.ok(day && other);
+  assert.deepEqual(summary, { dates: 2, books: 1, elapsed: 2000 });
+  let updates = 0;
+  model.subscribe(() => updates++);
+  model.select(first);
+  model.select('invalid');
+  await model.refresh();
+  assert.equal(updates, 0);
+  model.select(second);
+  assert.equal(updates, 1);
+  assert.equal(model.getSelected(), other);
+  data.history[0].clips++;
+  await model.refresh();
+  assert.equal(updates, 2);
+  assert.notEqual(model.getDay(first), day);
+  assert.equal(model.getSelected(), other);
+  assert.equal(model.getSummary(), summary);
+  assert.equal(model.getFrame(), frame);
+  data.history[1].elapsed++;
+  await model.refresh();
+  assert.notEqual(model.getSelected(), other);
+  assert.equal(model.getSummary().elapsed, 2001);
+});
+
+test('midnight updates goal completion, repeated failures are silent and recovery retains good rows', async t => {
+  let day = 1;
+  t.mock.method(Date, 'now', () => new Date(2026, 2, day, 12).getTime());
+  const model = new CalendarModel();
+  const tomorrow = '2026-03-02';
+  const plan = { id: '12345678-1234-1234-1234-123456789abc', start: tomorrow, book, daily: 1, total: 1, weekdays: [1] };
+  let fail = false;
+  t.mock.method(globalThis, 'fetch', async () => fail ? new Response(null, { status: 500 }) : Response.json({ history: [], plans: [plan] }));
+  await model.refresh();
+  const first = model.getDay(model.first);
+  assert.equal(model.getDay(tomorrow).plans[0].complete, undefined);
+  fail = true;
+  day++;
+  await model.refresh();
+  assert.equal(model.today, tomorrow);
+  assert.equal(model.failed, true);
+  assert.equal(model.getDay(tomorrow).plans[0].complete, false);
+  const version = model.getVersion();
+  const row = model.getDay(tomorrow);
+  await model.refresh();
+  assert.equal(model.getVersion(), version);
+  fail = false;
+  await model.refresh();
+  assert.equal(model.failed, false);
+  assert.equal(model.getDay(tomorrow), row);
+  assert.equal(model.getDay(model.first), first);
+});
+
+test('aborted calendar responses cannot overwrite a newer month', async t => {
+  const model = new CalendarModel();
+  const jobs = [];
+  t.mock.method(globalThis, 'fetch', (_, { signal }) => new Promise(resolve => jobs.push({ resolve, signal })));
+  const pending = model.refresh();
+  const oldMonth = model.first;
+  model.shift(1);
+  assert.equal(jobs[0].signal.aborted, true);
+  const loaded = new Promise(resolve => model.subscribe(resolve));
+  jobs[1].resolve(Response.json({ history: [reading(model.first)], plans: [] }));
+  await loaded;
+  jobs[0].resolve(Response.json({ history: [], plans: [] }));
+  await pending;
+  assert.equal(model.getSelected().history.length, 1);
+  assert.equal(model.getDay(oldMonth), undefined);
+});
+
+test('calendar coalesces relevant changes and suspends fallback checks while hidden or unmounted', async t => {
+  const channel = globalThis.BroadcastChannel;
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  globalThis.document = new EventTarget();
+  globalThis.window = new EventTarget();
+  globalThis.BroadcastChannel = undefined;
+  t.after(() => {
+    globalThis.BroadcastChannel = channel;
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  });
+  let updates = 0;
+  const detach = watchCalendarChanges(() => '2026-03-01', () => updates++);
+  const send = date => notifyWindowSyncMessage('calendar-changed', { sender: 'other', date });
+  changedCalendar('2026-03-01');
+  send('2026-02-28');
+  assert.equal(updates, 0);
+  send('2026-03-11');
+  send(undefined);
+  assert.equal(updates, 2);
+  detach();
+  send('2026-03-11');
+  assert.equal(updates, 2);
+
+  const timers = new Map();
+  let nextId = 0;
+  window.setTimeout = (run, delay) => {
+    timers.set(++nextId, { run, delay });
+    return nextId;
+  };
+  window.clearTimeout = id => timers.delete(id);
+  let reads = 0;
+  const stop = observeCalendar({ first: '2026-03-01', refresh: async () => { reads++; } });
+  await Promise.resolve();
+  assert.equal(reads, 1);
+  assert.deepEqual([...timers.values()].map(t => t.delay), [30000]);
+  window.dispatchEvent(new Event('focus'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  send('2026-03-11');
+  assert.deepEqual([...timers.values()].map(t => t.delay), [100]);
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  send('2026-03-12');
+  assert.equal(timers.size, 0);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  const timer = timers.get(nextId);
+  timers.delete(nextId);
+  const pending = timer.run();
+  stop();
+  await pending;
+  window.dispatchEvent(new Event('focus'));
+  send('2026-03-12');
+  assert.equal(reads, 2);
+  assert.equal(timers.size, 0);
+});
+
+test('sidebar notifies only changed drop targets, even with late leave events', () => {
+  const target = new LibraryDropTarget();
+  const updates = [];
+  const detach = ['A', 'B', 'C'].map(name => target.subscribe(name, () => updates.push([name, target.isOver(name)])));
+  target.set('A');
+  target.set('A');
+  target.set('B');
+  target.leave('A');
+  assert.equal(target.isOver('B'), true);
+  target.leave('B');
+  detach.forEach(stop => stop());
+  target.set('C');
+  assert.deepEqual(updates, [['A', true], ['A', false], ['B', true], ['B', false]]);
+});
+
+test('library snapshots preserve equal book and tag data and refresh changed values and handlers', () => {
+  const rows = [{ ...book, tags: ['a'] }];
+  const tags = { a: '#abcdef' };
+  assert.equal(preserveLibrarySnapshot(rows, structuredClone(rows)), rows);
+  assert.equal(preserveLibrarySnapshot(tags, structuredClone(tags)), tags);
+  const changed = [{ ...book, tags: ['b'] }];
+  assert.equal(preserveLibrarySnapshot(rows, changed), changed);
+  const next = [{ ...book, remove: () => {} }];
+  assert.equal(preserveLibrarySnapshot([{ ...book, remove: () => {} }], next), next);
+});

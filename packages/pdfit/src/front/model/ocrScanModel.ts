@@ -1,4 +1,5 @@
 import { isOcrScanActive, type OcrScanJob, type OcrScanPages, type SpeechPageProgress } from '../../common/protocol/ocr/scan.js';
+import { scheduleVisiblePoll } from './visiblePoll.js';
 import { changeOcrScan, getOcrScan, listOcrScanPages, type OcrScanBook } from '../api/ocr.js';
 
 const ACTIVE_POLL_MS = 750;
@@ -35,7 +36,7 @@ class OcrScanModel {
   private speech = new Map<number, SpeechPageProgress>();
   private pageJobKey = 'null';
   private readonly listeners = new Set<() => void>();
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private cancelPoll?: () => void;
   private pagesTimer: ReturnType<typeof setTimeout> | undefined;
   private requestVersion = 0;
   private refreshingJob = false;
@@ -89,7 +90,7 @@ class OcrScanModel {
     return () => {
       this.listeners.delete(listener);
       if (!this.listeners.size) {
-        clearTimeout(this.timer);
+        this.cancelPoll?.();
         clearTimeout(this.pagesTimer);
         this.pagesTimer = undefined;
         this.pagesChanged = false;
@@ -115,9 +116,9 @@ class OcrScanModel {
   }
 
   private schedule() {
-    clearTimeout(this.timer);
+    this.cancelPoll?.();
     if (this.listeners.size) {
-      this.timer = setTimeout(() => void this.refresh(), isOcrScanActive(this.job) ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+      this.cancelPoll = scheduleVisiblePoll(() => void this.refresh(), isOcrScanActive(this.job) ? ACTIVE_POLL_MS : IDLE_POLL_MS);
     }
   }
 
@@ -163,7 +164,7 @@ class OcrScanModel {
 
   refresh = async () => {
     if (this.pending || this.refreshingJob) return;
-    clearTimeout(this.timer);
+    this.cancelPoll?.();
     if ((this.pagesViewers > 0 || isOcrScanActive(this.job)) && !this.pagesPending
       && Date.now() - this.lastPagesRequest >= IDLE_POLL_MS) void this.refreshPages();
     this.refreshingJob = true;
@@ -257,7 +258,7 @@ class OcrScanModel {
 
   async change(change: { startPage: number } | { id: string }) {
     if (this.pending) return;
-    clearTimeout(this.timer);
+    this.cancelPoll?.();
     this.requestVersion += 1;
     this.refreshingJob = false;
     this.changePending = 'id' in change ? 'cancel' : 'start';

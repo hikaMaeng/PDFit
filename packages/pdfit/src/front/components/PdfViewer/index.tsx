@@ -172,9 +172,7 @@ export default function PdfViewer({
   const [pages, setPages] = useState<(PDFPageProxy | null)[]>([]);
   const [totalPages, setTotalPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageInput, setPageInput] = useState('1');
   const [scale, setScale] = useState(initialScale ?? DEFAULT_VIEWER_ZOOM);
-  const [zoomInput, setZoomInput] = useState(String(Math.round((initialScale ?? DEFAULT_VIEWER_ZOOM) * 100)));
   const [fitMode, setFitMode] = useState<FitMode>(initialFitMode ?? 'none');
   const [pageLayout, setPageLayout] = useState<PageLayout>(initialViewMode === 'double' ? 'double' : 'single');
   const [continuousScroll, setContinuousScroll] = useState(initialViewMode === 'scroll');
@@ -236,7 +234,6 @@ export default function PdfViewer({
   useEffect(() => { viewModeRef.current = viewMode; }, [viewMode]);
   useEffect(() => { pageLayoutRef.current = pageLayout; }, [pageLayout]);
   useEffect(() => { spreadCoverRef.current = spreadCover; }, [spreadCover]);
-  useEffect(() => { setZoomInput(String(Math.round(scale * 100))); }, [scale]);
   useEffect(() => {
     interactionRef.current = reduceViewerInteraction(interactionRef.current, {
       type: 'setPageCount',
@@ -333,7 +330,6 @@ export default function PdfViewer({
     setWaitingForPdf(false);
     setPages([]);
     setCurrentPage(1);
-    setPageInput('1');
     currentPageRef.current = 1;
     interactionRef.current = reduceViewerInteraction(interactionRef.current, { type: 'setPage', page: 1 }).state;
     initialPageAppliedRef.current = false;
@@ -415,7 +411,6 @@ export default function PdfViewer({
           { type: 'setPage', page: firstPageNumber },
         ).state;
         setCurrentPage(firstPageNumber);
-        setPageInput(String(firstPageNumber));
         initialPageAppliedRef.current = initialPageRef.current != null;
         setLoadProgress(100);
         setWaitingForPdf(false);
@@ -534,7 +529,6 @@ export default function PdfViewer({
     interactionRef.current = reduceViewerInteraction(interactionRef.current, { type: 'setPage', page: target }).state;
     currentPageRef.current = target;
     setCurrentPage(target);
-    setPageInput(String(target));
     if (m === 'scroll') {
       pageRefs.current[target - 1]?.scrollIntoView(scroll);
     }
@@ -640,7 +634,6 @@ export default function PdfViewer({
         currentPageRef.current = found;
         interactionRef.current = reduceViewerInteraction(interactionRef.current, { type: 'setPage', page: found }).state;
         setCurrentPage(found);
-        setPageInput(String(found));
       }
     };
 
@@ -743,12 +736,9 @@ export default function PdfViewer({
     setFitMode('none');
     setScale((s) => [...ZOOM_LEVELS].reverse().find((z) => z < s) ?? s);
   };
-  const submitZoom = () => {
+  const submitZoom = (zoomInput: string) => {
     const percentage = Number.parseFloat(zoomInput.replace('%', '').trim());
-    if (!Number.isFinite(percentage)) {
-      setZoomInput(String(Math.round(scale * 100)));
-      return;
-    }
+    if (!Number.isFinite(percentage)) return;
     setFitMode('none');
     setScale(Math.min(800, Math.max(25, percentage)) / 100);
   };
@@ -905,7 +895,7 @@ export default function PdfViewer({
           pageLayout={pageLayout}
           coverAloneSelected={pageLayout === 'double' && !continuousScroll ? spreadCover === 'alone' : undefined}
           continuousScroll={continuousScroll}
-          zoomInput={zoomInput}
+          zoomInput={String(Math.round(scale * 100))}
           zoomOutDisabled={scale <= ZOOM_LEVELS[0]}
           zoomInDisabled={scale >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1]}
           colorAdjustments={colorAdjustments}
@@ -916,7 +906,6 @@ export default function PdfViewer({
           outlineDisabled={!docReady}
           outlineId={outlineId}
           currentPage={currentPage}
-          pageInput={pageInput}
           pageCount={totalPages}
           previousDisabled={isPrevDisabled}
           nextDisabled={isNextDisabled}
@@ -927,13 +916,11 @@ export default function PdfViewer({
           onFitHeight={() => setFitMode('height')}
           onZoomOut={zoomOut}
           onZoomIn={zoomIn}
-          onZoomInputChange={setZoomInput}
           onSubmitZoom={submitZoom}
           onColorAdjustmentsChange={onColorAdjustmentsChange}
           onOpenOutline={() => setOutlineOpen(true)}
           onPrevious={prevPage}
           onNext={nextPage}
-          onPageInputChange={setPageInput}
           onNavigateToPage={selectScanPage}
           onSubmitPage={(value) => {
             const page = Number.parseInt(value, 10);

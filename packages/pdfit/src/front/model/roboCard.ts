@@ -1,3 +1,5 @@
+import { scheduleVisiblePoll } from './visiblePoll.js';
+import { sameSnapshot } from './sameSnapshot.js';
 import { Emitter } from './page-translation/Emitter.js';
 import {
   ROBO_CARD, ROBO_REFLECT, parseRoboCard, parseRoboGuideInput, type RoboCard, type RoboGuideInput,
@@ -11,7 +13,7 @@ const json = { 'Content-Type': 'application/json' };
 
 /**
  * What the robot keeps about the reader of one book. Owned by that book's RoboModel and lives as long as it does.
- * `data` is the last card the server returned: replaced by every load, never edited here.
+ * `data` is the last card the server returned: replaced when its contents change, never edited here.
  */
 export class RoboCardModel extends Emitter {
   private data?: RoboCard;
@@ -22,17 +24,20 @@ export class RoboCardModel extends Emitter {
   private asking = false;
   private failure?: RoboCardFailure;
   // Re-reads the card while the server reports a running reflection. Bounded by POLLS; cleared by close and by each load.
-  private poll?: ReturnType<typeof setTimeout>;
+  private cancelPoll?: () => void;
   private polls = 0;
 
   constructor(private readonly route: (path: string) => string, private readonly request: typeof fetch,
     private readonly guidesChanged?: () => void) { super(); }
 
   private accept(card: RoboCard) {
+    if (sameSnapshot(this.data, card)) return false;
+    if (this.data && sameSnapshot(this.data.guides, card.guides)) card.guides = this.data.guides;
     const signature = (data: RoboCard) => JSON.stringify(data.guides.map(g => [g.id, g.by, g.scope, g.when, g.do]));
     const changed = this.data && signature(this.data) !== signature(card);
     this.data = card;
     if (changed) this.guidesChanged?.();
+    return true;
   }
 
   get card() { return this.data; }
@@ -45,6 +50,7 @@ export class RoboCardModel extends Emitter {
 
   open() {
     this.shown = true;
+    this.polls = 0;
     this.failure = undefined;
     return this.load();
   }
@@ -52,35 +58,37 @@ export class RoboCardModel extends Emitter {
   close() {
     if (!this.shown) return;
     this.shown = false;
-    clearTimeout(this.poll);
+    this.cancelPoll?.();
     this.emit();
   }
 
-  load = async (): Promise<boolean> => {
-    clearTimeout(this.poll);
+  load = () => this.read(false);
+
+  private async read(background: boolean): Promise<boolean> {
+    this.cancelPoll?.();
     const turn = ++this.turn;
-    this.loads++;
-    this.emit();
+    let changed = false;
+    if (!background) { this.loads++; this.emit(); }
     try {
       const response = await this.request(this.route(ROBO_CARD), { signal: AbortSignal.timeout(15_000) });
       const card = response.ok ? parseRoboCard(await response.json()) : null;
       if (!card) throw new Error('Missing reader card');
       if (turn !== this.turn) return true;
-      this.accept(card);
-      if (this.failure === 'load') this.failure = undefined;
+      changed = this.accept(card);
+      if (this.failure === 'load') { this.failure = undefined; changed = true; }
       if (card.reflecting && this.shown && this.polls < POLLS) {
         this.polls++;
-        this.poll = setTimeout(() => void this.load(), POLL);
+        this.cancelPoll = scheduleVisiblePoll(() => void this.read(true), POLL);
       } else this.polls = 0;
       return true;
     } catch {
-      if (turn === this.turn) this.failure = 'load';
+      if (turn === this.turn && this.failure !== 'load') { this.failure = 'load'; changed = true; }
       return false;
     } finally {
-      this.loads--;
-      this.emit();
+      if (!background) this.loads--;
+      if (!background || changed) this.emit();
     }
-  };
+  }
 
   add(input: RoboGuideInput) { return this.write('POST', ROBO_CARD, input); }
   /** The scope of a line stays as it was written. */

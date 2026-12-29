@@ -2,7 +2,7 @@ import { ROBO_KINDS } from '../../../../common/protocol/book-bot/robo.js';
 import { Alert, Box, Button, Chip, CircularProgress, IconButton, TextField, Typography } from '@mui/material';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import EditOutlined from '@mui/icons-material/EditOutlined';
-import { useId, useState, useSyncExternalStore } from 'react';
+import { memo, useId, useState, useSyncExternalStore } from 'react';
 import {
   ROBO_GUIDE_LIMIT, ROBO_GUIDE_TARGETS, type RoboGuide, type RoboGuideInput, type RoboGuideScope,
 } from '../../../../common/protocol/book-bot/roboFeedback.js';
@@ -17,9 +17,10 @@ import { ROBO, ROBO_DEPTH, ROBO_LENGTH, ROBO_AUTHOR, ROBO_FAILURE, ROBO_FORM, RO
 const SCOPES: readonly RoboGuideScope[] = ['book', 'reader'];
 const blank: RoboGuideInput = { do: '', when: 'all', scope: 'book' };
 
-function GuideForm({ card, guide, onDone }: { card: RoboCardModel; guide?: RoboGuide; onDone?: () => void }) {
+const GuideForm = memo(function GuideForm({ card, guide, onDone }: { card: RoboCardModel; guide?: RoboGuide; onDone?: () => void }) {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(card.subscribe, card.getVersion, card.getVersion);
+  const saving = () => card.saving;
+  useSyncExternalStore(card.subscribe, saving, saving);
   const [draft, setDraft] = useState<RoboGuideInput>(guide ? { do: guide.do, when: guide.when, scope: guide.scope } : blank);
   const ready = !!draft.do.trim() && !card.saving;
   const select = { size: 'small', select: true, sx: { minWidth: 104, flex: 1 }, SelectProps: { native: true } } as const;
@@ -51,11 +52,14 @@ function GuideForm({ card, guide, onDone }: { card: RoboCardModel; guide?: RoboG
       <Button type="submit" size="small" variant="contained" disabled={!ready}>{t(guide ? ROBO.save : ROBO.add)}</Button>
     </Box>
   </Box>;
-}
+});
 
-function GuideList({ card, scope }: { card: RoboCardModel; scope: RoboGuideScope }) {
+const GuideList = memo(function GuideList({ card, scope }: { card: RoboCardModel; scope: RoboGuideScope }) {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(card.subscribe, card.getVersion, card.getVersion);
+  const saving = () => card.saving;
+  useSyncExternalStore(card.subscribe, saving, saving);
+  const rows = () => card.card?.guides;
+  useSyncExternalStore(card.subscribe, rows, rows);
   const titleId = useId();
   // The line being edited; a view choice that ends with this popup.
   const [editing, setEditing] = useState<string>();
@@ -86,11 +90,13 @@ function GuideList({ card, scope }: { card: RoboCardModel; scope: RoboGuideScope
       </Box>)}
     </Box>
   </Box>;
-}
+});
 
-function StudySettings({ model }: { model: RoboModel }) {
+const StudySettings = memo(function StudySettings({ model }: { model: RoboModel }) {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  const preferences = () => [model.preference('depth'), model.preference('length'),
+    ...ROBO_KINDS.map(kind => model.enabled(kind))].join(':');
+  useSyncExternalStore(model.subscribe, preferences, preferences);
   return <Box component="section" sx={{ display: 'grid', gap: 1 }}>
     <Typography variant="subtitle2">{t(ROBO.auto)}</Typography>
     <Box sx={{ display: 'flex', gap: .5, flexWrap: 'wrap' }}>
@@ -106,13 +112,14 @@ function StudySettings({ model }: { model: RoboModel }) {
       </TextField>)}
     </Box>
   </Box>;
-}
+});
 
 /** The reader card: what the robot has taken from the reader's reactions, and the lines the reader wrote. */
-export function RoboCardPopup({ book, model, openerId }: { book: CommentBook; model: RoboModel; openerId: string }) {
+export const RoboCardPopup = memo(function RoboCardPopup({ book, model, openerId }: { book: CommentBook; model: RoboModel; openerId: string }) {
   const { t, language } = usePdfitI18n();
   const card = model.card;
-  useSyncExternalStore(card.subscribe, card.getVersion, card.getVersion);
+  const visible = () => card.opened ? card.getVersion() : null;
+  useSyncExternalStore(card.subscribe, visible, visible);
   if (!card.opened) return null;
   const data = card.card;
   const busy = card.reflecting;
@@ -144,4 +151,4 @@ export function RoboCardPopup({ book, model, openerId }: { book: CommentBook; mo
       </>}
     </Box>
   </ViewerPopupFrame>;
-}
+});

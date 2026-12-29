@@ -1,3 +1,4 @@
+import { scheduleVisiblePoll } from '../../model/visiblePoll.js';
 import { STUDY_COMIC_PATH, type ComicJob, type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 
@@ -34,12 +35,12 @@ export class StudyComicQueue extends Emitter {
 
   watch = () => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    let cancelPoll: (() => void) | undefined;
     let polling = false;
     const refresh = async () => {
       if (polling || controller.signal.aborted) return;
       polling = true;
-      clearTimeout(timer);
+      cancelPoll?.();
       const version = this.#version;
       try {
         const tracked = [...this.#jobs];
@@ -73,7 +74,7 @@ export class StudyComicQueue extends Emitter {
       } catch { /* Keep the previous queue visible while disconnected. */ }
       finally {
         polling = false;
-        if (!controller.signal.aborted) timer = setTimeout(refresh, 1000);
+        if (!controller.signal.aborted) cancelPoll = scheduleVisiblePoll(refresh, 1000);
       }
     };
     this.#refresh = () => void refresh();
@@ -81,7 +82,7 @@ export class StudyComicQueue extends Emitter {
     return () => {
       this.#refresh = undefined;
       controller.abort();
-      clearTimeout(timer);
+      cancelPoll?.();
     };
   };
 

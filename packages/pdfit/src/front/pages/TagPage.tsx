@@ -28,6 +28,7 @@ import { favoritesModel } from '../model/favoritesModel';
 import { FAVORITE_COLOR } from '../components/FavoriteToggle';
 import LibraryBookItem from '../components/LibraryBookItem.js';
 import FreeDriveBookItem from '../components/FreeDriveBookItem.js';
+import { preserveLibrarySnapshot } from '../model/libraryControls.js';
 import LibraryBookCollection, { libraryRowKeys } from '../components/LibraryBookCollection.js';
 import PdfListHeader from '../components/PdfListHeader';
 import LibraryFixedControls from '../components/LibraryFixedControls';
@@ -53,12 +54,6 @@ interface TagDialogState {
   file: string;
   driveFileId?: string;
   currentTags: string[];
-}
-
-function preserveEntries<T>(current: Record<string, T>, next: Record<string, T>) {
-  const names = Object.keys(next);
-  return names.length === Object.keys(current).length && names.every(name =>
-    Object.prototype.hasOwnProperty.call(current, name) && current[name] === next[name]) ? current : next;
 }
 
 const bookIdentity = (book: Pick<BookRef, 'folder' | 'filename' | 'driveFileId' | 'freeDrive'>) =>
@@ -159,13 +154,12 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
         const summary = summaries.find((item) => item.name === tagName);
         setTagColor(summary?.color ?? '#22c55e');
         setTagIcon(summary?.icon);
-        setTagColors(Object.fromEntries(summaries.map((item) => [item.name, item.color])));
-        setTagIcons(Object.fromEntries(summaries.map((item) => [item.name, item.icon])));
+        setTagColors(current => preserveLibrarySnapshot(current, Object.fromEntries(summaries.map((item) => [item.name, item.color]))));
+        setTagIcons(current => preserveLibrarySnapshot(current, Object.fromEntries(summaries.map((item) => [item.name, item.icon]))));
       }
-      setBooks(data);
-      setBookTags(Object.fromEntries(data.map((book) => [
-        bookIdentity(book), book.tags,
-      ])));
+      setBooks(current => preserveLibrarySnapshot(current, data));
+      const tags = Object.fromEntries(data.map(book => [bookIdentity(book), book.tags]));
+      setBookTags(current => preserveLibrarySnapshot(current, tags));
     } catch (e) {
       if (request === booksRequest.current) setError(e instanceof Error ? e.message : ui("로드 실패"));
     } finally {
@@ -265,8 +259,8 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
       const current = ++request;
       void tagsApi.listSummary().then((items) => {
         if (!active || current !== request) return;
-        setTagColors(Object.fromEntries(items.map((item) => [item.name, item.color])));
-        setTagIcons(Object.fromEntries(items.map((item) => [item.name, item.icon])));
+        setTagColors(current => preserveLibrarySnapshot(current, Object.fromEntries(items.map((item) => [item.name, item.color]))));
+        setTagIcons(current => preserveLibrarySnapshot(current, Object.fromEntries(items.map((item) => [item.name, item.icon]))));
         const summary = items.find((item) => item.name === tagName);
         if (summary) { setTagColor(summary.color); setTagIcon(summary.icon); }
       }).catch(() => undefined);
@@ -347,8 +341,8 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
       if (request !== tagRequest.current) return;
       setTagDialog({ folder, file: filename, driveFileId, currentTags });
       setAllTags(globalTags);
-      setTagColors(prev => preserveEntries(prev, Object.fromEntries(summaries.map(item => [item.name, item.color]))));
-      setTagIcons(prev => preserveEntries(prev, Object.fromEntries(summaries.map(item => [item.name, item.icon]))));
+      setTagColors(prev => preserveLibrarySnapshot(prev, Object.fromEntries(summaries.map(item => [item.name, item.color]))));
+      setTagIcons(prev => preserveLibrarySnapshot(prev, Object.fromEntries(summaries.map(item => [item.name, item.icon]))));
       setBookTags(prev => {
         const old = prev[key] ?? [];
         return old.length === currentTags.length && old.every((tag, i) => tag === currentTags[i])

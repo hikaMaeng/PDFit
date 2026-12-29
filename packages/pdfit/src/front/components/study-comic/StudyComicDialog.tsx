@@ -44,22 +44,14 @@ export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey,
   const paired = pairedBeats(published?.panels ?? []);
   const progress = status?.progress;
   const busy = processing || Boolean(progress);
-  const valid = editor && parseComicStoryboard(editor, section, editor.characters, true);
   const dialogTitle = model.picker ? t(k.createWith) : placement ? t(k.letteringPage, { page: placement.page }) : editor ? t(k.storyboard) : published?.title ?? t(k.open);
-  const job = status?.job;
-  const resumable = job?.resumable;
-  const task = model.pipeline?.tasks.find(row => row.status === 'running') ?? model.pipeline?.tasks.find(row => row.status === 'queued');
-  const progressLabel = task ? (task.stage === 'image' ? t(task.kind === 'production' ? k.panelImage : k.imagePage, { page: task.page })
-    : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage])) : t(k.loading);
   const openSource = model.sourceVerified && !status?.stale && !busy ? (page: number) => { model.close(); onPage(page); } : undefined;
 
   return <StudyComicPopup kind="study-comic" bookKey={bookKey} title={dialogTitle} onClose={model.close}
     subtitle={`${section.title} · ${t(k.range, { first: section.first, last: section.last })}`}>
     <Box sx={{ p: editor ? 2 : 0, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain',
       containerType: 'size' }}>
-      {progress && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{progressLabel}</Typography>}
-      {!model.picker && job?.production && (progress || model.stagesOpen || !published?.production) &&
-        <Box sx={{ px: 2, py: 0.75 }}><ProductionDetails details={job.production} /></Box>}
+      <ComicProgress model={model} />
       {(!progress && processing || editorLoading || editorSaving) && <Typography role="status" sx={{ px: 2, py: 1.25 }}>
         {model.waitingForSource ? t(k.waitingForSource) : model.readingSourcePage === null ? t(k.loading)
           : t(k.readingSourcePage, { page: model.readingSourcePage })}
@@ -78,9 +70,7 @@ export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey,
       {status?.stale && <DismissibleAlert severity="warning" sx={{ m: 1 }}>{t(k.changed)}</DismissibleAlert>}
       {!model.picker && status?.stale === null && <DismissibleAlert severity="warning" sx={{ m: 1 }}>{t(k.sourceUnchecked)}</DismissibleAlert>}
       {confirmDelete && <Alert severity="warning" sx={{ m: 1 }}>{t(k.confirmDelete)}</Alert>}
-      {model.picker ? <EducationSetPicker picker={model.picker} disabled={busy} select={value => model.selectSet(value)} setSummary={model.setBookSummary} retry={model.chooseEducationSet}/>
-      : placement ? <BalloonPlacementEditor model={model} /> : model.stagesOpen ? <PipelineEditor model={model} disabled={busy} />
-      : editor ? <StoryboardEditor model={model} storyboard={editor} section={section} />
+      {model.picker || placement || model.stagesOpen || editor ? <ComicEditor model={model} busy={busy} />
       : record && published && assembled ? <ProductionReader story={published}
         image={page => model.assembledPage(page, record.imageRevision ?? record.revision)} onPage={openSource} />
       : record && published ? (
@@ -107,6 +97,54 @@ export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey,
         </Box>
       ) : !busy && record && !error && <Typography sx={{ px: 2, py: 1.5 }}>{t(k.draftOnly)}</Typography>}
     </Box>
+    <ComicActions model={model} busy={busy} />
+  </StudyComicPopup>;
+});
+
+type ComicControlProps = { model: StudyComicModel; busy: boolean };
+
+function ComicEditor({ model, busy }: ComicControlProps) {
+  useSyncExternalStore(model.draftChanges.subscribe, model.draftChanges.getVersion, model.draftChanges.getVersion);
+  const { section, editor, placement } = model;
+  return model.picker ? <EducationSetPicker picker={model.picker} disabled={busy} select={value => model.selectSet(value)} setSummary={model.setBookSummary} retry={model.chooseEducationSet}/>
+      : placement ? <BalloonPlacementEditor model={model} /> : model.stagesOpen ? <PipelineEditor model={model} disabled={busy} />
+      : editor && section ? <StoryboardEditor model={model} storyboard={editor} section={section} /> : null;
+}
+
+function ComicProgress({ model }: { model: StudyComicModel }) {
+  const { t } = usePdfitI18n();
+  const production = () => model.status?.job?.production;
+  useSyncExternalStore(model.progressChanges.subscribe, production, production);
+  useSyncExternalStore(model.stageChanges.subscribe, model.stageChanges.getVersion, model.stageChanges.getVersion);
+  const { status } = model;
+  const published = status?.record?.published;
+  const progress = status?.progress;
+  const job = status?.job;
+  const task = model.pipeline?.tasks.find(row => row.status === 'running') ?? model.pipeline?.tasks.find(row => row.status === 'queued');
+  const progressLabel = task ? (task.stage === 'image' ? t(task.kind === 'production' ? k.panelImage : k.imagePage, { page: task.page })
+    : task.stage === 'lettering' ? t(k.letteringPage, { page: task.page }) : t(comicStageKeys[task.stage])) : t(k.loading);
+  return <>
+      {progress && <Typography role="status" sx={{ px: 2, py: 1.25 }}>{progressLabel}</Typography>}
+      {!model.picker && job?.production && (progress || model.stagesOpen || !published?.production) &&
+        <Box sx={{ px: 2, py: 0.75 }}><ProductionDetails details={job.production} /></Box>}
+  </>;
+}
+
+function ComicActions({ model, busy }: ComicControlProps) {
+  const { t } = usePdfitI18n();
+  const kind = () => model.pipeline?.kind;
+  useSyncExternalStore(model.stageChanges.subscribe, kind, kind);
+  useSyncExternalStore(model.draftChanges.subscribe, model.draftChanges.getVersion, model.draftChanges.getVersion);
+  const { section, status, error, processing, editor, confirmDelete, placement, editorLoading, editorSaving } = model;
+  if (!section) return null;
+  const record = status?.record;
+  const published = record?.published;
+  const assembled = Boolean(published?.assembledPages?.length);
+  const progress = status?.progress;
+  const valid = editor && parseComicStoryboard(editor, section, editor.characters, true);
+  const job = status?.job;
+  const resumable = job?.resumable;
+  return (
     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, p: 1, paddingInlineEnd: 3, justifyContent: 'flex-end',
       borderTop: 1, borderColor: 'divider' }}>
       {model.picker ? <>
@@ -120,7 +158,7 @@ export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey,
         <Button variant="contained" disabled={editorSaving || !parseComicBalloonRects(placement.balloons, placement.panel.dialogue.length)}
           onClick={() => void model.savePlacement()}>{t('save')}</Button>
       </> : model.stagesOpen ? <>
-        {job && <Button onClick={() => studyComicQueue.review(job)}>{t(k.queue)}</Button>}
+        {job && <Button onClick={() => { if (model.status?.job) studyComicQueue.review(model.status.job); }}>{t(k.queue)}</Button>}
         {model.pipeline?.kind !== 'production' && <Button onClick={() => void model.edit()} disabled={editorLoading}>{t(k.storyboard)}</Button>}
         <Button onClick={model.toggleStages}>{t(k.back)}</Button>
         {resumable && !model.stageEditor && <Button disabled={busy} onClick={() => void model.run('resume')}>{t(k.resume)}</Button>}
@@ -148,5 +186,5 @@ export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey,
           <Button variant="contained" onClick={model.chooseEducationSet}>{t(k.createWith)}</Button>}
       </>}
     </Stack>
-  </StudyComicPopup>;
-});
+  );
+}

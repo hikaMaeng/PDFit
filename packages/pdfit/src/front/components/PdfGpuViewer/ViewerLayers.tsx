@@ -1,4 +1,4 @@
-import { memo, type ComponentProps } from 'react';
+import { memo, useMemo, type ComponentProps } from 'react';
 import type { PdfGpuViewerController, PdfGpuViewerState } from '@pdfgpu/core';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
 import { projectAnnotationPages, type AnnotationPageProjection } from '../../annotation/coordinates.js';
@@ -37,7 +37,8 @@ const ProjectedAnnotations = memo(function ProjectedAnnotations({ controller, vi
   viewport: HTMLDivElement;
   visiblePages: readonly number[];
 }) {
-  const active = props.annotations.length > 0 || (props.tool !== 'select' && props.tool !== 'bookmark');
+  const annotated = useMemo(() => new Set(props.annotations.map(item => item.pageIndex)), [props.annotations]);
+  const active = (props.tool !== 'select' && props.tool !== 'bookmark') || visiblePages.some(page => annotated.has(page));
   useViewportVersion(controller, active);
   const project = active ? projectAnnotationPages(controller, visiblePages) : EMPTY_PROJECTIONS;
   return <AnnotationLayer {...props} controller={controller} viewportElement={viewport} visiblePages={visiblePages} pageProjections={project} />;

@@ -8,7 +8,7 @@ import { educationKeys as k } from './resource.js';
 
 export function EducationSetEditor() {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  useSyncExternalStore(model.characterEdit.subscribe, model.characterEdit.getVersion, model.characterEdit.getVersion);
   const { draft, activeCharacter, busy, generating } = model;
   if (!draft) return null;
   const { settings, references } = draft;

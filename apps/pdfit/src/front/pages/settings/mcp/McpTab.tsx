@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { memo, useEffect, useSyncExternalStore } from 'react';
 import {
   Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
   FormControlLabel, LinearProgress, Paper, Stack, Switch, TextField, Typography,
@@ -9,23 +9,22 @@ import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { mcp, type McpService } from './model';
 import { RSC, mcpText } from './resource';
 
-function ServicePanel({ service }: { service: McpService }) {
-  useSyncExternalStore(mcp.subscribe, mcp.getVersion);
+const ServicePanel = memo(function ServicePanel({ service }: { service: McpService }) {
   const { t, language } = usePdfitI18n();
   const { name, url, enabled, selected, tools } = service;
   return <Paper variant="outlined" sx={{ p: 2, overflowWrap: 'anywhere' }}>
     <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
-      <Switch checked={enabled} disabled={mcp.busy} inputProps={{ 'aria-label': name }}
+      <Switch checked={enabled} inputProps={{ 'aria-label': name }}
         onChange={(_, checked) => void mcp.change('PATCH', service, { enabled: checked, selected })} />
       <Box sx={{ flex: '1 1 220px', minWidth: 0 }}>
         <Typography fontWeight={600}>{name}</Typography>
         <Typography dir="ltr" variant="body2" color="text.secondary">{url}</Typography>
       </Box>
       <Stack direction="row" flexWrap="wrap">
-        <Button size="small" disabled={mcp.busy} startIcon={<RefreshIcon />}
+        <Button size="small" startIcon={<RefreshIcon />}
           onClick={() => void mcp.change('PUT', service, { name, url })}>{mcpText(language, RSC.SETTINGS_MCP_REFRESH_BUTTON)}</Button>
-        <Button size="small" disabled={mcp.busy} onClick={() => mcp.open({ kind: 'edit', service })}>{t('edit')}</Button>
-        <Button size="small" disabled={mcp.busy} color="error" onClick={() => mcp.open({ kind: 'delete', service })}>{t('delete')}</Button>
+        <Button size="small" onClick={() => mcp.open({ kind: 'edit', service })}>{t('edit')}</Button>
+        <Button size="small" color="error" onClick={() => mcp.open({ kind: 'delete', service })}>{t('delete')}</Button>
       </Stack>
     </Stack>
     <Divider sx={{ my: 1.5 }} />
@@ -34,7 +33,7 @@ function ServicePanel({ service }: { service: McpService }) {
     </Typography>
     <Stack sx={{ maxHeight: 420, overflowY: 'auto' }}>
       {tools.map(tool => <FormControlLabel key={tool.name} sx={{ m: 0, py: 0.5, alignItems: 'flex-start' }}
-        disabled={mcp.busy || !enabled} control={<Checkbox size="small" checked={selected.includes(tool.name)}
+        disabled={!enabled} control={<Checkbox size="small" checked={selected.includes(tool.name)}
           onChange={(_, checked) => void mcp.change('PATCH', service, { enabled,
             selected: checked ? [...selected, tool.name] : selected.filter(item => item !== tool.name) })} />}
         label={<Box component="span" sx={{ display: 'block', pt: 0.75 }}>
@@ -43,10 +42,10 @@ function ServicePanel({ service }: { service: McpService }) {
         </Box>} />)}
     </Stack>
   </Paper>;
-}
+});
 
-function ServiceDialog() {
-  useSyncExternalStore(mcp.subscribe, mcp.getVersion);
+const ServiceDialog = memo(function ServiceDialog() {
+  useSyncExternalStore(mcp.subscribe, () => mcp.dialog ? mcp.getVersion() : null);
   const { language, t } = usePdfitI18n();
   if (!mcp.dialog) return null;
   const { service, kind } = mcp.dialog;
@@ -88,7 +87,7 @@ function ServiceDialog() {
       </DialogActions>
     </form>
   </Dialog>;
-}
+});
 
 export default function McpTab() {
   const { language, t } = usePdfitI18n();
@@ -105,7 +104,10 @@ export default function McpTab() {
     {mcp.error && !mcp.dialog && <DismissibleAlert severity="error"
       action={<Button onClick={() => void mcp.load()}>{t('retry')}</Button>}>{mcpText(language, mcp.error)}</DismissibleAlert>}
     {mcp.services?.length === 0 && <Typography color="text.secondary">{mcpText(language, RSC.SETTINGS_MCP_EMPTY_MESSAGE)}</Typography>}
-    {mcp.services?.map(service => <ServicePanel key={service.id} service={service} />)}
+    {!!mcp.services?.length && <Stack component="fieldset" spacing={2} disabled={mcp.busy}
+      sx={{ border: 0, p: 0, minWidth: 0, '&:disabled': { opacity: 0.65 } }}>
+      {mcp.services.map(service => <ServicePanel key={service.id} service={service} />)}
+    </Stack>}
     <ServiceDialog />
   </Stack>;
 }

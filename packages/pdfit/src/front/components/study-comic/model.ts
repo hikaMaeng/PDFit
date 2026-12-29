@@ -4,6 +4,8 @@ import { comicFigureLabels, MAX_COMIC_PANELS, parseComicBalloonRects, STUDY_COMI
   type ComicTailEdit, type ComicTailSide, type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { isComicInternalBalloonPanel, parseComicBalloonEdit, readComicBalloonPanel,
   type ComicBalloonEditLine } from '../../../common/protocol/study-comic/balloonEdit.js';
+import { sameSnapshot } from '../../model/sameSnapshot.js';
+import { scheduleVisiblePoll } from '../../model/visiblePoll.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 import type { BookMetadataRecord } from '../../api/bookMetadata.js';
 import { recognizePageText } from '../../api/ocr.js';
@@ -73,13 +75,22 @@ function productionCutEdit(draft: ProductionCutDraft, original: ComicPanel): str
   };
 }
 
+class ComicSignal extends Emitter {
+  changed() { this.emit(); }
+}
+
 export class StudyComicModel extends Emitter {
+  readonly draftChanges = new ComicSignal();
+  readonly stageChanges = new ComicSignal();
+  readonly progressChanges = new ComicSignal();
   constructor(private readonly getMetadata: (id: string) => Promise<Pick<BookMetadataRecord, 'driveFileId' | 'summary'> | null> =
     async id => (await import('../../api/bookMetadata.js')).bookMetadataApi.get(id)) { super(); }
   readonly outline = new StudyComicOutlineStatus();
   #serial = 0;
   #readVersion = 0;
-  #poll?: ReturnType<typeof setTimeout>;
+  #cancelPoll?: () => void;
+  #stageRequest = 0;
+  #stagesLoaded = false;
   #book: ComicBook | null = null;
   #driveFileId?: string;
   #sourceRevision?: string;
@@ -150,7 +161,7 @@ export class StudyComicModel extends Emitter {
 
   close = () => {
     this.#serial += 1;
-    clearTimeout(this.#poll);
+    this.#cancelPoll?.();
     this.#cancelSourceRetry?.();
     this.#admissionCheck?.abort();
     this.#sourceOcr?.abort();
@@ -173,6 +184,7 @@ export class StudyComicModel extends Emitter {
     this.redrawIndex = 1;
     this.stagesOpen = false;
     this.stagesLoading = false;
+    this.#stagesLoaded = false;
     this.pipeline = null;
     this.stageEditor = null;
     this.processing = false;
@@ -181,6 +193,7 @@ export class StudyComicModel extends Emitter {
   };
 
   async #load(serial: number, initial = false) {
+    let changedView = false;
     const version = ++this.#readVersion;
     const current = () => serial === this.#serial && version === this.#readVersion;
     try {
@@ -188,7 +201,7 @@ export class StudyComicModel extends Emitter {
       if (!current()) return;
       if (!response.ok) {
         const error = await readError(response);
-        if (current()) this.error = error;
+        if (current() && this.error !== error) { this.error = error; changedView = true; }
         return;
       }
       const saved = await response.json() as ComicSaved;
@@ -197,10 +210,29 @@ export class StudyComicModel extends Emitter {
         this.#monitorProduction(saved.job);
         return;
       }
-      const changed = saved.record?.revision !== this.status?.record?.revision;
-      if (this.status?.job?.id !== saved.job?.id) this.pipeline = null;
-      this.status = { ...saved, section: this.section, stale: changed || !this.status ? false : this.status.stale };
+      const previous = this.status;
+      const changed = saved.record?.revision !== previous?.record?.revision;
+      if (previous?.job?.id !== saved.job?.id) {
+        this.#stageRequest++;
+        this.stagesLoading = false;
+        this.#stagesLoaded = false;
+        this.pipeline = null;
+      }
+      // Keep the published reader stable when only task counters change.
+      if (previous && sameSnapshot(previous.record, saved.record)) saved.record = previous.record;
+      if (previous?.job?.production && saved.job && sameSnapshot(previous.job.production, saved.job.production)) {
+        saved.job.production = previous.job.production;
+      }
+      const next = { ...saved, section: this.section, stale: changed || !previous ? false : previous.stale };
+      changedView = this.error !== saved.error || !previous || previous.record !== saved.record
+        || !!previous.progress !== !!saved.progress || previous.job?.id !== saved.job?.id
+        || previous.job?.phase !== saved.job?.phase || previous.job?.kind !== saved.job?.kind
+        || previous.job?.hasCheckpoints !== saved.job?.hasCheckpoints || previous.job?.resumable !== saved.job?.resumable;
       this.error = saved.error;
+      if (changedView || !sameSnapshot(previous, next)) {
+        this.status = next;
+        if (!changedView) this.progressChanges.changed();
+      }
       if (changed) this.sourceVerified = false;
       if (saved.record && !saved.progress && !this.sourceVerified) {
         void this.#checkSource(serial, saved.record.revision);
@@ -213,13 +245,14 @@ export class StudyComicModel extends Emitter {
         else await this.chooseEducationSet();
       }
     } catch {
-      if (current()) this.error = 'failed';
+      if (current() && this.error !== 'failed') { this.error = 'failed'; changedView = true; }
     } finally {
       if (current()) {
-        clearTimeout(this.#poll);
-        if (this.status?.progress && this.open) this.#poll = setTimeout(() => void this.#load(serial), 1500);
+        this.#cancelPoll?.();
+        if (this.status?.progress && this.open) this.#cancelPoll = scheduleVisiblePoll(() => void this.#load(serial), 1500);
+        const wasProcessing = this.processing;
         this.processing = false;
-        this.emit();
+        if (changedView || wasProcessing || initial) this.emit();
       }
     }
   }
@@ -263,7 +296,7 @@ export class StudyComicModel extends Emitter {
     if (!this.picker || this.processing) return;
     this.picker.summary = Array.from(text).slice(0, 24_000).join('');
     this.picker.summaryEdited = true;
-    this.emit();
+    this.draftChanges.changed();
   };
   get canCreateProduction() {
     const picker = this.picker;
@@ -273,7 +306,7 @@ export class StudyComicModel extends Emitter {
   selectSet(id: string) {
     if (!this.picker?.sets.some(set => set.id === id && set.episodeCount > 0)) return;
     this.picker.selected = id;
-    this.emit();
+    this.draftChanges.changed();
   }
   closePicker = () => {
     this.#cancelSourceRetry?.();
@@ -353,19 +386,19 @@ export class StudyComicModel extends Emitter {
     this.#editorRevision = null;
   }
   closeEditor = () => { this.#resetEditor(); this.placement = null; this.emit(); };
-  updateTitle = (title: string) => { if (this.editor) { this.editor.title = title; this.emit(); } };
+  updateTitle = (title: string) => { if (this.editor && this.editor.title !== title) { this.editor.title = title; this.draftChanges.changed(); } };
   updatePanel(index: number, change: Partial<ComicPanel>) {
     const panel = this.editor?.panels[index];
-    if (!panel) return;
+    if (!panel || Object.entries(change).every(([key, value]) => sameSnapshot(panel[key as keyof ComicPanel], value))) return;
     Object.assign(panel, change);
-    this.emit();
+    this.draftChanges.changed();
   }
   addPanel = (file?: File) => {
     if (!this.editor || !this.section || this.editor.panels.length >= MAX_COMIC_PANELS) return;
     if (file && !this.#validFile(file)) return;
     this.editor.panels.push({ scene: '', lesson: '', page: this.section.first, cast: [], dialogue: [] });
     this.editorPages.push({ from: null, src: file ? URL.createObjectURL(file) : null, file, clearInk: true, balloons: null });
-    this.emit();
+    this.draftChanges.changed();
   };
   removePanel(index: number) {
     if (!this.editor) return;
@@ -373,7 +406,7 @@ export class StudyComicModel extends Emitter {
     if (page?.file && page.src) URL.revokeObjectURL(page.src);
     this.editor.panels.splice(index, 1);
     this.editorPages.splice(index, 1);
-    this.emit();
+    this.draftChanges.changed();
   }
   #validFile(file: File) {
     if (file.size > 0 && file.size <= STUDY_COMIC_IMAGE_BYTES) return true;
@@ -391,11 +424,11 @@ export class StudyComicModel extends Emitter {
   }
   candidateLoaded(index: number, attempt: string) {
     const candidate = this.editorPages[index]?.candidate;
-    if (candidate?.attempt === attempt && !candidate.loaded) { candidate.loaded = true; this.emit(); }
+    if (candidate?.attempt === attempt && !candidate.loaded) { candidate.loaded = true; this.draftChanges.changed(); }
   }
   chooseCandidate(index: number, use: boolean) {
     const candidate = this.editorPages[index]?.candidate;
-    if (candidate?.loaded) { candidate.use = use; this.emit(); }
+    if (candidate?.loaded) { candidate.use = use; this.draftChanges.changed(); }
   }
   async saveEditor(render = false) {
     if (!this.editor || this.editorSaving) return;
@@ -413,7 +446,7 @@ export class StudyComicModel extends Emitter {
       const response = await fetch(this.#url('/editor'), { method: 'POST', body });
       if (serial !== this.#serial) return;
       if (!response.ok) { this.error = await readError(response); return; }
-      clearTimeout(this.#poll);
+      this.#cancelPoll?.();
       this.closeEditor();
       await this.#load(serial);
       if (serial === this.#serial && this.#book && this.status?.record) this.outline.update(this.#book, Boolean(this.status.record.published));
@@ -436,18 +469,31 @@ export class StudyComicModel extends Emitter {
   async #loadStages() {
     if (this.stagesLoading) return;
     const serial = this.#serial;
-    const jobId = this.status?.job?.id;
+    const request = ++this.#stageRequest;
+    const current = () => serial === this.#serial && request === this.#stageRequest;
+    const first = !this.#stagesLoaded;
     this.stagesLoading = true;
-    this.emit();
+    if (first) this.stageChanges.changed();
+    let changed = false;
     try {
       const response = await fetch(this.#url('/pipeline'));
       if (!response.ok) throw new Error(await readError(response));
       const pipeline = await response.json() as ComicPipeline | null;
-      if (serial === this.#serial && jobId === this.status?.job?.id) this.pipeline = pipeline;
+      if (current() && !sameSnapshot(this.pipeline, pipeline)) {
+        this.pipeline = pipeline;
+        changed = true;
+      }
     } catch {
-      if (serial === this.#serial) this.error = 'failed';
+      if (current() && this.error !== 'failed') {
+        this.error = 'failed';
+        this.emit();
+      }
     } finally {
-      if (serial === this.#serial) { this.stagesLoading = false; this.emit(); }
+      if (current()) {
+        this.stagesLoading = false;
+        this.#stagesLoaded = true;
+        if (changed || first) this.stageChanges.changed();
+      }
     }
   }
 
@@ -477,7 +523,7 @@ export class StudyComicModel extends Emitter {
     const story = pipeline?.artifacts.storyboard as ComicStoryboard | undefined;
     if (!pipeline || !story || this.stageEditor?.stage !== 'review') return;
     this.stageEditor.value = productionReviewDraft(story, pipeline, panel);
-    this.emit();
+    this.draftChanges.changed();
   }
 
   balloonEdit(draft: Extract<ProductionReviewDraft, { lines: ComicBalloonEditLine[] }>) {
@@ -497,11 +543,11 @@ export class StudyComicModel extends Emitter {
 
   updateStageValue(path: Array<string | number>, value: unknown) {
     if (!this.stageEditor) return;
-    if (path.length === 0) { this.stageEditor.value = value; this.emit(); return; }
+    if (path.length === 0) { this.stageEditor.value = value; this.draftChanges.changed(); return; }
     let parent = this.stageEditor.value as Record<string | number, unknown>;
     for (const key of path.slice(0, -1)) parent = parent[key] as typeof parent;
     parent[path[path.length - 1]!] = value;
-    this.emit();
+    this.draftChanges.changed();
   }
 
   closeStageEditor = () => { this.stageEditor = null; this.emit(); };
@@ -535,11 +581,11 @@ export class StudyComicModel extends Emitter {
     this.emit();
   }
   closePlacement = () => { this.placement = null; this.emit(); };
-  selectBalloonLine(line: number) { if (this.placement) { this.placement.line = line; this.emit(); } }
+  selectBalloonLine(line: number) { if (this.placement) { this.placement.line = line; this.draftChanges.changed(); } }
   updateBalloon(rect: ComicBalloon | null, line = this.placement?.line) {
-    if (this.placement && line !== undefined) { this.placement.balloons[line] = rect; this.emit(); }
+    if (this.placement && line !== undefined) { this.placement.balloons[line] = rect; this.draftChanges.changed(); }
   }
-  setClearInk(value: boolean) { if (this.placement) { this.placement.clearInk = value; this.emit(); } }
+  setClearInk(value: boolean) { if (this.placement) { this.placement.clearInk = value; this.draftChanges.changed(); } }
   async savePlacement() {
     const placement = this.placement;
     if (!placement || this.editorSaving) return;
@@ -562,7 +608,7 @@ export class StudyComicModel extends Emitter {
       });
       if (serial !== this.#serial) return;
       if (!response.ok) { this.error = await readError(response); return; }
-      clearTimeout(this.#poll);
+      this.#cancelPoll?.();
       this.closePlacement();
       await this.#load(serial);
       if (serial === this.#serial && this.#book && this.status?.record) this.outline.update(this.#book, Boolean(this.status.record.published));

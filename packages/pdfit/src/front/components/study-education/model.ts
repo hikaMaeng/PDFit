@@ -3,6 +3,7 @@ import {
   emptyEducationSet, parseEducationSetName, validEpisodeDraft, validSetDraft,
   type ComicAiSet, type EducationSet, type EducationSetSnapshot, type EpisodeDraft, type EpisodeGeneration, type PreparedEpisode, type SetCharacter,
 } from '../../../common/protocol/study-comic/education.js';
+import { sameSnapshot } from '../../model/sameSnapshot.js';
 import { createBrowserUuid } from '../../browserUuid.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 
@@ -27,7 +28,19 @@ async function read<T>(url: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? undefined as T : response.json();
 }
 
+class EditSignal extends Emitter {
+  changed() { this.emit(); }
+}
+
 export class StudyEducationModel extends Emitter {
+  // The parent owns selection and request transitions. Typing only wakes the
+  // relevant editor, while generation ticks update the status strip alone.
+  readonly urlEdit = new EditSignal();
+  readonly nameEdit = new EditSignal();
+  readonly characterEdit = new EditSignal();
+  readonly episodeEdit = new EditSignal();
+  readonly countEdit = new EditSignal();
+  readonly generationProgress = new EditSignal();
   loaded = false;
   busy = false;
   error: EducationError | null = null;
@@ -97,7 +110,11 @@ export class StudyEducationModel extends Emitter {
     }
   });
 
-  setComicAiUrl(url: string) { this.comicAiUrl = url; this.emit(); }
+  setComicAiUrl(url: string) {
+    if (url === this.comicAiUrl) return;
+    this.comicAiUrl = url;
+    this.urlEdit.changed();
+  }
   saveComicAiUrl = () => this.#run(async () => {
     const url = parseStudyComicAiUrl(this.comicAiUrl);
     if (url === null || url === this.savedComicAiUrl) return;
@@ -134,9 +151,9 @@ export class StudyEducationModel extends Emitter {
     this.emit();
   }
   changeSetName(name: string) {
-    if (!this.setNameForm) return;
+    if (!this.setNameForm || this.setNameForm.name === name) return;
     this.setNameForm.name = name;
-    this.emit();
+    this.nameEdit.changed();
   }
   closeSetName = () => { this.setNameForm = null; this.error = null; this.emit(); };
   saveSetName = () => this.#run(async () => {
@@ -157,11 +174,11 @@ export class StudyEducationModel extends Emitter {
     this.setNameForm = null;
   });
   editBackground(text: string) {
-    if (!this.draft) return;
+    if (!this.draft || this.draft.settings.background === text) return;
     this.draft.settings.background = text;
     this.#touch();
   }
-  #touch() { this.#dirty = true; this.emit(); }
+  #touch() { this.#dirty = true; this.characterEdit.changed(); }
   saveSet = () => this.#run(async () => {
     if (!this.draft || !this.canSaveSet) return;
     const input = structuredClone(this.draft);
@@ -177,7 +194,11 @@ export class StudyEducationModel extends Emitter {
     this.#revision = revision;
     this.#dirty = false;
   });
-  chooseCharacter(id: string) { this.character = id; this.emit(); }
+  chooseCharacter(id: string) {
+    if (id === this.character) return;
+    this.character = id;
+    this.characterEdit.changed();
+  }
   addCharacter() {
     if (!this.draft) return;
     const id = createBrowserUuid();
@@ -186,7 +207,7 @@ export class StudyEducationModel extends Emitter {
     this.chooseCharacter(id);
   }
   editCharacter(field: 'name' | 'persona' | 'appearance', text: string) {
-    if (!this.activeCharacter) return;
+    if (!this.activeCharacter || this.activeCharacter[field] === text) return;
     this.activeCharacter[field] = text;
     this.#touch();
   }
@@ -215,16 +236,17 @@ export class StudyEducationModel extends Emitter {
     if (!this.readyForEpisodes) return;
     const { id, ...draft } = saved ? structuredClone(saved) : { id: undefined, ...emptyEpisode() };
     this.episode = { id, draft, hooks: draft.adaptationHooks.join('\n') };
-    this.emit();
+    this.episodeEdit.changed();
   }
-  closeEpisode = () => { this.episode = null; this.removing = null; this.emit(); };
+  closeEpisode = () => { this.episode = null; this.removing = null; this.episodeEdit.changed(); };
   editEpisode(field: 'title' | 'premise' | 'conflict' | 'turningPoint' | 'resolution' | 'hooks', text: string) {
     if (!this.episode) return;
+    if ((field === 'hooks' ? this.episode.hooks : this.episode.draft[field]) === text) return;
     if (field === 'hooks') {
       this.episode.hooks = text;
       this.episode.draft.adaptationHooks = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     } else this.episode.draft[field] = text;
-    this.emit();
+    this.episodeEdit.changed();
   }
   toggleCast(id: string) {
     if (!this.episode) return;
@@ -232,7 +254,7 @@ export class StudyEducationModel extends Emitter {
     const index = cast.indexOf(id);
     if (index >= 0) cast.splice(index, 1);
     else cast.push(id);
-    this.emit();
+    this.episodeEdit.changed();
   }
   async #refreshEpisodes() {
     const id = this.selected;
@@ -250,7 +272,13 @@ export class StudyEducationModel extends Emitter {
     this.closeEpisode();
     await this.#refreshEpisodes();
   });
-  confirmRemoval(value: StudyEducationModel['removing']) { this.removing = value; this.emit(); }
+  confirmRemoval(value: StudyEducationModel['removing']) {
+    if (this.removing === value) return;
+    const setChanged = value === 'set' || this.removing === 'set';
+    this.removing = value;
+    if (setChanged) this.emit();
+    else this.episodeEdit.changed();
+  }
   deleteConfirmed = () => this.#run(async () => {
     if (!this.selected || !this.removing) return;
     if (this.removing === 'episode' && this.episode?.id) {
@@ -267,7 +295,11 @@ export class StudyEducationModel extends Emitter {
     }
   });
 
-  setGenerationCount(value: string) { this.generationCount = value; this.emit(); }
+  setGenerationCount(value: string) {
+    if (value === this.generationCount) return;
+    this.generationCount = value;
+    this.countEdit.changed();
+  }
   generate = (language: string) => this.#run(async () => {
     if (!this.selected || !this.readyForEpisodes || !this.savedComicAiUrl || !this.countIsValid || this.generating) return;
     const count = Number(this.generationCount);
@@ -300,13 +332,15 @@ export class StudyEducationModel extends Emitter {
     const selected = this.selected;
     this.#polling = true;
     let changed = false;
+    let progressOnly = false;
     try {
       const next = await read<EpisodeGeneration>(this.#setPath() + '/generation');
       if (this.generation !== generation || this.busy || this.selected !== selected) return;
       if (!isRunning(next)) await this.#refreshEpisodes();
       if (this.generation === generation) {
         const recovered = this.error === 'comicaiConnection' || this.error === 'comicai';
-        changed = recovered || JSON.stringify(generation) !== JSON.stringify(next);
+        changed = recovered || !sameSnapshot(generation, next);
+        progressOnly = !recovered && isRunning(next) && generation.id === next.id;
         if (changed) this.generation = next;
         if (recovered) this.error = null;
       }
@@ -322,7 +356,8 @@ export class StudyEducationModel extends Emitter {
       }
     } finally {
       this.#polling = false;
-      if (changed) this.emit();
+      if (changed && progressOnly) this.generationProgress.changed();
+      else if (changed) this.emit();
     }
   };
 }

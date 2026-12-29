@@ -17,7 +17,7 @@ import LocalOfferIcon from '@mui/icons-material/LocalOffer';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { FolderRows, FolderListHeader, FolderSearch, FolderUploadProgress } from '../components/FolderControls.js';
-import { folderResults, LibraryControl, UploadProgress } from '../model/libraryControls.js';
+import { folderResults, LibraryControl, preserveLibrarySnapshot, UploadProgress } from '../model/libraryControls.js';
 import { foldersApi, FolderInfo, type PdfInfo } from '../api/folders';
 import { prepareDroppedPdfFile } from '../upload/pdfFile';
 import { tagsApi } from '../api/tags';
@@ -119,8 +119,8 @@ function FolderPage({ folderName: requestedFolderName }: {
             const current = ++request;
             void tagsApi.listSummary().then((items) => {
                 if (!active || current !== request) return;
-                setTagColors(Object.fromEntries(items.map((item) => [item.name, item.color])));
-                setTagIcons(Object.fromEntries(items.map((item) => [item.name, item.icon])));
+                setTagColors(current => preserveLibrarySnapshot(current, Object.fromEntries(items.map((item) => [item.name, item.color]))));
+                setTagIcons(current => preserveLibrarySnapshot(current, Object.fromEntries(items.map((item) => [item.name, item.icon]))));
             }).catch(() => undefined);
         };
         loadTagDetails();

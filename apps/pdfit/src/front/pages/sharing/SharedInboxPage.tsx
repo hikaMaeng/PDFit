@@ -2,9 +2,9 @@ import { useCallback } from 'react';
 import { Alert, Button, CircularProgress, Stack, Typography } from '@mui/material';
 import { Link, useParams } from 'react-router-dom';
 import { LibrarySelectionPage, LibraryFolderTitle, usePdfitI18n } from '@pdfit/pdfit/client/service';
-import { SHARED_INBOX_PATH, parseInbox } from '@pdfit/pdfit/common/protocol/book-sharing';
-import { invalidateInbox, refreshInbox, useSharedInbox } from './inbox';
-import { changeShare, readShare } from './api';
+import { SHARED_INBOX_PATH } from '@pdfit/pdfit/common/protocol/book-sharing';
+import { invalidateInbox, readInbox, refreshInbox, useSharedInbox } from './inbox';
+import { changeShare } from './api';
 import { SHARING } from './resource';
 import { senderPath } from './paths';
 
@@ -17,7 +17,7 @@ export default function SharedInboxPage() {
   const empty = korean ? '받은 책이 없습니다.' : 'No shared books.';
   const group = senders.find(({ id }) => id === senderId);
   const load = useCallback(async () => {
-    const { incoming } = await readShare('/library', parseInbox);
+    const incoming = await readInbox();
     return incoming.filter(book => book.from === senderId).map(book => ({
       ...book, filename: book.name,
       removeFromSelection: async () => {

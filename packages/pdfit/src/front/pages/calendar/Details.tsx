@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type MouseEvent } from 'react';
+import { memo, useSyncExternalStore, type MouseEvent } from 'react';
 import { Box, Button, Divider, IconButton, LinearProgress, Stack, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import AccessTime from '@mui/icons-material/AccessTime';
@@ -12,6 +12,7 @@ import BookThumbnail from '../../components/BookThumbnail.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { accountScopedResourceUrl } from '../../model/browserAccount.js';
 import { editor, visitEditor } from '../../model/calendar/index.js';
+import { sameSnapshot } from '../../model/sameSnapshot.js';
 import { readingBookLink } from '../../model/calendar/bookLink.js';
 import { pageRanges, readingMinutes, type CalendarDay } from '../../model/calendar/day.js';
 import { openViewer } from '../../viewer/openViewer.js';
@@ -19,7 +20,7 @@ import { RSC } from './resource.js';
 
 type Goal = CalendarDay['plans'][number];
 
-function Cover({ book }: { book: ReadingBook }) {
+const Cover = memo(function Cover({ book }: { book: ReadingBook }) {
   const { folder, filename, source, mountId } = book;
   const driveFileId = source.startsWith('drive:') ? source.slice(6) : undefined;
   const thumbnailUrl = !source ? foldersApi.localThumbnailUrl(folder, filename)
@@ -30,7 +31,7 @@ function Cover({ book }: { book: ReadingBook }) {
     <BookThumbnail compact pending={false} book={{ folder, filename, driveFileId, thumbnailUrl,
       url: foldersApi.fileUrl(folder, filename, driveFileId), serverCover: true, previewDisabled: !thumbnailUrl }} />
   </Box>;
-}
+}, (before, after) => sameSnapshot(before.book, after.book));
 
 /** The cover and the title open the book the way its library card does. */
 function bookAnchor(book: ReadingBook) {
@@ -79,7 +80,7 @@ function VisitTimes({ read }: { read?: ReadingDay }) {
   </Stack>;
 }
 
-function BookRow({ book, read, goal }: { book: ReadingBook; read?: ReadingDay; goal?: Goal }) {
+const BookRow = memo(function BookRow({ book, read, goal }: { book: ReadingBook; read?: ReadingDay; goal?: Goal }) {
   const { t } = usePdfitI18n();
   const pages = read ? t(RSC.CALENDAR_PAGES_TEXT, { n: pageRanges(read.pages) }) : '—';
   const range = goal && t(RSC.CALENDAR_PAGES_TEXT, { n: goal.first === goal.last ? goal.first : goal.first + '–' + goal.last });
@@ -109,7 +110,7 @@ function BookRow({ book, read, goal }: { book: ReadingBook; read?: ReadingDay; g
       </Stack>}
     </Stack>
   </Box>;
-}
+}, (before, after) => sameSnapshot(before, after));
 
 export function Details({ day }: { day: CalendarDay }) {
   const { language, t } = usePdfitI18n();

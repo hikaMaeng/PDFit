@@ -78,13 +78,11 @@ type Props = {
   onFitHeight: () => void;
   onZoomOut: () => void;
   onZoomIn: () => void;
-  onZoomInputChange?: (value: string) => void;
   onSubmitZoom: (value: string) => void;
   onColorAdjustmentsChange: (adjustments: PdfGpuColorAdjustments) => void;
   onOpenOutline: () => void;
   onPrevious: () => void;
   onNext: () => void;
-  onPageInputChange?: (value: string) => void;
   onSubmitPage: (value: string, explicit?: boolean) => void;
   onNavigateToPage: (page: number) => void;
 };
@@ -244,24 +242,23 @@ function BookSearchControl({ search, pageCount, navigate, openOutline, registerA
   </>;
 }
 
-// The older reader controls its input values. The GPU reader only provides
-// committed values, keeping keystrokes and unsubmitted edits local to each field.
-function useInputDraft(value: string, controlled?: (text: string) => void) {
+// Only committed values leave the input field.
+function useInputDraft(value: string) {
   const [draft, setDraft] = useState<NumberDraft | null>(null);
   const active = currentDraft(value, draft);
   if (active !== draft) setDraft(active);
   return {
     value: active?.text ?? value,
-    editing: !!controlled || active !== null,
-    change: controlled ?? ((text: string) => setDraft({ base: value, text })),
+    editing: active !== null,
+    change: (text: string) => setDraft({ base: value, text }),
     clear: () => setDraft(null),
   };
 }
 
-function ZoomField({ zoomInput, onZoomInputChange, onSubmitZoom }: Pick<Props,
-  'zoomInput' | 'onZoomInputChange' | 'onSubmitZoom'>) {
+function ZoomField({ zoomInput, onSubmitZoom }: Pick<Props,
+  'zoomInput' | 'onSubmitZoom'>) {
   const { t } = usePdfitI18n();
-  const field = useInputDraft(zoomInput, onZoomInputChange);
+  const field = useInputDraft(zoomInput);
   return <TextField
     size="small" value={field.value}
     onChange={event => field.change(event.target.value.replace(/[^0-9.]/g, ''))}
@@ -271,10 +268,10 @@ function ZoomField({ zoomInput, onZoomInputChange, onSubmitZoom }: Pick<Props,
   />;
 }
 
-function PageField({ pageInput, pageInputDisabled, onPageInputChange, onSubmitPage }: Pick<Props,
-  'pageInputDisabled' | 'onPageInputChange' | 'onSubmitPage'> & { pageInput: string }) {
+function PageField({ pageInput, pageInputDisabled, onSubmitPage }: Pick<Props,
+  'pageInputDisabled' | 'onSubmitPage'> & { pageInput: string }) {
   const { t } = usePdfitI18n();
-  const field = useInputDraft(pageInput, onPageInputChange);
+  const field = useInputDraft(pageInput);
   return <TextField size="small" value={field.value} disabled={pageInputDisabled}
     onChange={event => field.change(event.target.value)}
     onKeyDown={event => {
@@ -317,14 +314,14 @@ const LayoutControls = memo(function LayoutControls(props: Pick<Props,
 });
 
 const ZoomControls = memo(function ZoomControls(props: Pick<Props,
-  'onZoomOut' | 'zoomOutDisabled' | 'zoomInput' | 'onZoomInputChange' | 'onSubmitZoom' | 'onZoomIn' |
+  'onZoomOut' | 'zoomOutDisabled' | 'zoomInput' | 'onSubmitZoom' | 'onZoomIn' |
   'zoomInDisabled'>) {
   const { t } = usePdfitI18n();
   return <>
     <Box sx={dividedGroupStyle}>
       <ToolbarButton icon={<ZoomOutIcon />} caption={labels.zoomOut} label={t('zoomOut')} onClick={props.onZoomOut} disabled={props.zoomOutDisabled} />
       <Box sx={groupStyle}>
-        <ZoomField zoomInput={props.zoomInput} onZoomInputChange={props.onZoomInputChange} onSubmitZoom={props.onSubmitZoom} />
+        <ZoomField zoomInput={props.zoomInput} onSubmitZoom={props.onSubmitZoom} />
         <Typography variant="caption" color="text.secondary">%</Typography>
       </Box>
       <ToolbarButton icon={<ZoomInIcon />} caption={labels.zoomIn} label={t('zoomIn')} onClick={props.onZoomIn} disabled={props.zoomInDisabled} />
@@ -373,7 +370,7 @@ const PageStepButton = memo(function PageStepButton({ direction, disabled, onCli
 });
 
 const PageNavigation = memo(function PageNavigation(props: Pick<Props,
-  'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onPageInputChange' | 'onSubmitPage' |
+  'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onSubmitPage' |
   'currentPage' | 'coverAloneSelected' | 'onNavigateToPage' | 'pageCount' | 'onNext' | 'nextDisabled'>) {
   return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, flexBasis: '100%', minWidth: 0, height: 24 }}>
     <PageSlider currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
@@ -381,7 +378,7 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
     <PageStepButton direction="previous" onClick={props.onPrevious} disabled={!props.pageCount || props.previousDisabled} />
     <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>
       <PageField pageInput={props.pageInput ?? String(props.currentPage)} pageInputDisabled={props.pageInputDisabled}
-        onPageInputChange={props.onPageInputChange} onSubmitPage={props.onSubmitPage} />
+        onSubmitPage={props.onSubmitPage} />
       <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>/ {props.pageCount || '–'}</Typography>
     </Box>
     <PageStepButton direction="next" onClick={props.onNext} disabled={props.nextDisabled} />
@@ -396,7 +393,7 @@ export function ViewerToolbar(props: Props) {
       continuousScroll={props.continuousScroll} onToggleContinuousScroll={props.onToggleContinuousScroll}
       onFitWidth={props.onFitWidth} onFitHeight={props.onFitHeight} />
     <ZoomControls onZoomOut={props.onZoomOut} zoomOutDisabled={props.zoomOutDisabled} zoomInput={props.zoomInput}
-      onZoomInputChange={props.onZoomInputChange} onSubmitZoom={props.onSubmitZoom} onZoomIn={props.onZoomIn}
+      onSubmitZoom={props.onSubmitZoom} onZoomIn={props.onZoomIn}
       zoomInDisabled={props.zoomInDisabled} />
     <Box sx={{ ...dividedGroupStyle, maxWidth: '100%', flexWrap: 'wrap' }}>
       <ImageControls colorAdjustments={props.colorAdjustments} onColorAdjustmentsChange={props.onColorAdjustmentsChange}
@@ -418,7 +415,7 @@ export function ViewerToolbar(props: Props) {
     </Box>
     <PageNavigation onPrevious={props.onPrevious} previousDisabled={props.previousDisabled} pageInput={props.pageInput}
       currentPage={props.currentPage} coverAloneSelected={props.coverAloneSelected} onNavigateToPage={props.onNavigateToPage}
-      pageInputDisabled={props.pageInputDisabled} onPageInputChange={props.onPageInputChange}
+      pageInputDisabled={props.pageInputDisabled}
       onSubmitPage={props.onSubmitPage} pageCount={props.pageCount} onNext={props.onNext}
       nextDisabled={props.nextDisabled} />
   </ViewerToolbarFrame>;

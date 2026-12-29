@@ -1,6 +1,6 @@
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { COMIC_LLM_STAGES, COMIC_PRODUCTION_STAGES, type ComicStoryboard, type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { COMIC_BALLOON_PURPOSES } from '../../../common/protocol/study-comic/balloonEdit.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -21,6 +21,7 @@ type Path = Array<string | number>;
 export function PipelineEditor({ model, disabled }: { model: StudyComicModel; disabled: boolean }) {
   const { t } = usePdfitI18n();
   const [preview, selectPreview] = useState<{ task: ComicTask; stage: string } | null>(null);
+  useSyncExternalStore(model.stageChanges.subscribe, model.stageChanges.getVersion, model.stageChanges.getVersion);
   const { pipeline, stageEditor: editing, section } = model;
   if (model.stagesLoading && !pipeline) return <Typography role="status" sx={{ p: 1.5 }}>{t(k.loading)}</Typography>;
   if (!pipeline?.tasks.length || !section) return <Typography sx={{ p: 1.5 }}>{t(k.stagesEmpty)}</Typography>;

@@ -26,11 +26,18 @@ export function animateNeuron(svg: SVGSVGElement) {
     duration = action === 'nap' ? 4.8 : 3.3;
     elapsed = 0;
   }
+  let running = false;
+  let disposed = false;
+  let visible = typeof IntersectionObserver === 'undefined';
   function draw(timestamp: number) {
+    if (!running) return;
     frame = requestAnimationFrame(draw);
     if (timestamp - last < 30) return;
     const dt = last ? Math.min(.5, (timestamp - last) / 1000) : 0;
     last = timestamp;
+    paint(dt);
+  }
+  function paint(dt: number) {
     time += dt;
     elapsed += dt;
     if (elapsed >= duration) {
@@ -79,14 +86,45 @@ export function animateNeuron(svg: SVGSVGElement) {
     alpha('sleep', p.sleep);
     set('sleep', `translate(92 ${30 - fraction * 32})`);
   }
-  frame = requestAnimationFrame(draw);
-  window.addEventListener('pointermove', look, { capture: true, passive: true });
+  function sync() {
+    const active = !disposed && visible && !document.hidden && !reduced.matches;
+    if (running === active) return;
+    running = active;
+    last = 0;
+    if (active) {
+      frame = requestAnimationFrame(draw);
+      window.addEventListener('pointermove', look, { capture: true, passive: true });
+    } else {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', look, true);
+    }
+  }
+  function motionChanged() {
+    sync();
+    if (reduced.matches) {
+      action = 'idle';
+      duration = 3;
+      x = y = aimX = aimY = elapsed = time = 0;
+      paint(0);
+    }
+  }
+  const observer = visible ? null : new IntersectionObserver(entries => {
+    visible = entries[entries.length - 1]?.isIntersecting ?? false;
+    sync();
+  });
+  observer?.observe(svg);
+  document.addEventListener('visibilitychange', sync);
+  reduced.addEventListener('change', motionChanged);
+  sync();
   return {
     play,
     speak() { action = 'talk'; elapsed = 0; duration = 9; },
     dispose() {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('pointermove', look, true);
+      disposed = true;
+      sync();
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', sync);
+      reduced.removeEventListener('change', motionChanged);
     },
   };
 }

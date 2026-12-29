@@ -33,7 +33,7 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
   painted?: readonly number[];
 }) {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  const saving = useSyncExternalStore(model.subscribe, model.getSaving, model.getSaving);
   const { visiblePages: visible, pageCount, ready } = useViewerSnapshot(controller, EMPTY_PAGES, selectPages);
   const visiblePages = useMemo(() => painted ? visible.filter(index => painted.includes(index)) : visible, [painted, visible]);
   const groups = useRef(new Map<number, HTMLElement>());
@@ -84,7 +84,7 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
           '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>
         {actions.map(({ operation, label, icon: Icon }) => <Tooltip key={operation} title={t(label)} placement="right" disableTouchListener>
           <span style={{ display: 'flex' }}>
-          <IconButton aria-label={t(label)} size="small" disabled={model.saving || (operation === 'delete' && pageCount <= 1)}
+          <IconButton aria-label={t(label)} size="small" disabled={saving || (operation === 'delete' && pageCount <= 1)}
             aria-haspopup={operation === 'left' || operation === 'right' ? undefined : 'dialog'}
             onClick={() => {
               if (operation === 'left' || operation === 'right') void model.save({ page, pageCount, operation }, onSaved);

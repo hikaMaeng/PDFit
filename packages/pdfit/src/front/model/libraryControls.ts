@@ -1,3 +1,4 @@
+import { sameSnapshot } from './sameSnapshot.js';
 import type { PdfInfo } from '../api/folders.js';
 
 // Ephemeral controls belong to one mounted library surface. Consumers can
@@ -50,4 +51,39 @@ export function folderResults(query: LibraryControl<string>, files: PdfInfo[], t
 export class UploadProgress {
   readonly percent = new LibraryControl(0);
   readonly phase = new LibraryControl<'uploading' | 'indexing' | 'refreshing'>('uploading');
+}
+
+// A dragged item can hover one target per kind. A late dragleave must not clear its successor.
+export class LibraryDropTarget {
+  private current: string | null = null;
+  private readonly listeners = new Map<string, Set<() => void>>();
+
+  isOver = (key: string) => this.current === key;
+
+  subscribe(key: string, notify: () => void) {
+    const group = this.listeners.get(key) ?? new Set<() => void>();
+    this.listeners.set(key, group);
+    group.add(notify);
+    return () => {
+      group.delete(notify);
+      if (!group.size && this.listeners.get(key) === group) this.listeners.delete(key);
+    };
+  }
+
+  set(key: string | null) {
+    const before = this.current;
+    if (before === key) return;
+    this.current = key;
+    if (before !== null) this.listeners.get(before)?.forEach(notify => notify());
+    if (key !== null) this.listeners.get(key)?.forEach(notify => notify());
+  }
+
+  leave(key: string) {
+    if (this.isOver(key)) this.set(null);
+  }
+}
+
+// Refreshes can return JSON-equivalent rows and maps. Keep their reference across unchanged responses.
+export function preserveLibrarySnapshot<T>(current: T, next: T): T {
+  return sameSnapshot(current, next) ? current : next;
 }

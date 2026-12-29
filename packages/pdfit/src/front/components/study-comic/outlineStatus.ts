@@ -1,3 +1,4 @@
+import { scheduleVisiblePoll } from '../../model/visiblePoll.js';
 import { STUDY_COMIC_OUTLINE_PATH, type ComicBook, type ComicOutlineStatus } from '../../../common/protocol/study-comic/index.js';
 import { Emitter } from '../../model/page-translation/Emitter.js';
 
@@ -52,7 +53,7 @@ export class StudyComicOutlineStatus extends Emitter {
   watch(book: Omit<ComicBook, 'key'>) {
     const query = bookQuery(book);
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    let cancelPoll: (() => void) | undefined;
     if (this.#bookKey !== query) {
       this.#bookKey = query;
       this.#snapshot = null;
@@ -83,14 +84,14 @@ export class StudyComicOutlineStatus extends Emitter {
           this.emit();
         }
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), REFRESH_MS);
+        if (!controller.signal.aborted) cancelPoll = scheduleVisiblePoll(() => void refresh(), REFRESH_MS);
       }
     };
 
     void refresh();
     return () => {
       controller.abort();
-      clearTimeout(timer);
+      cancelPoll?.();
     };
   }
 }

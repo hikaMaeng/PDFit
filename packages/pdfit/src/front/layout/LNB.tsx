@@ -1,16 +1,13 @@
+import { SidebarDropTarget, TagFolderDropTarget } from './SidebarDropTarget.js';
 import { accountScopedName } from '../model/browserAccount.js';
-import { LibraryControl } from '../model/libraryControls.js';
+import { SidebarDialogs, SidebarDialogControls, type DeleteTarget } from './SidebarDialogs.js';
+import { LibraryControl, LibraryDropTarget } from '../model/libraryControls.js';
 import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Box,
-  Button,
   CircularProgress,
   Collapse,
   collapseClasses,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Drawer,
   IconButton,
   List,
@@ -18,8 +15,6 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
-  Menu,
-  MenuItem,
   TextField,
   Tooltip,
   Typography,
@@ -43,10 +38,7 @@ import FolderOffOutlinedIcon from '@mui/icons-material/FolderOffOutlined';
 import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import TagIcon from '../components/HashTagIcon.js';
-import TagEditDialog from '../components/TagEditDialog.js';
-import TagFolderEditDialog from '../components/TagFolderEditDialog.js';
 import TagGlyph from '../components/TagGlyph.js';
-import TagNoticeSnackbar from '../components/TagNoticeSnackbar.js';
 import { LibraryCommentsButton, LibraryCommentsPopup } from '../components/book-comments/LibraryCommentsButton.js';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import { RSC as CalendarRsc } from '../pages/calendar/resource.js';
@@ -58,11 +50,10 @@ import ClearIcon from '@mui/icons-material/Clear';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { usePdfitFrontConfig } from '../context';
 import { foldersApi, type FolderInfo } from '../api/folders';
-import NameDialog from '../components/NameDialog.js';
 import { isFolderOrChild, libraryFolderLabel, parentLibraryFolder } from '../../common/protocol/library-folder/index.js';
 import { libraryFoldersModel, localFolderParent } from '../model/libraryFoldersModel.js';
 import { tagsApi, type TagSummary } from '../api/tags';
-import { normalizeTagFolderName, TAG_FOLDER_NAME_MAX, type TagFolder, type TagFolderDirection } from '../../common/protocol/tagFolders/index.js';
+import type { TagFolder, TagFolderDirection } from '../../common/protocol/tagFolders/index.js';
 import { tagFoldersModel, type TagDragPayload } from '../model/tagFoldersModel.js';
 import { folderLibraryModel } from '../model/folderLibraryModel';
 import { listAllBookmarks } from '../api/bookmarks';
@@ -83,7 +74,6 @@ import { TAG_SUMMARY_OPTIMISTIC_EVENT, type TagSummaryOptimisticDetail } from '.
 import { subscribeTagDetailsChanges, tagNameFromPath, tagPath } from '../model/tagDetailsEvents.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { RSC } from './resource.js';
-import SidebarPreferencesDialog from './SidebarPreferencesDialog.js';
 import SidebarFolderSection from './SidebarFolderSection.js';
 import { pdfitAppearancePreferenceModel } from '../model/appearancePreference.js';
 import { backgroundSyncModel } from '../model/backgroundSyncModel.js';
@@ -126,8 +116,6 @@ function writeCollapsedTagFolders(ids: Set<string>): void {
   try { localStorage.setItem(accountScopedName(COLLAPSED_TAG_FOLDERS_KEY), JSON.stringify({ ids: [...ids] })); } catch { /* 저장소를 못 써도 이번 화면에서는 동작한다 */ }
 }
 
-const noopSubscribe = (_listener: () => void) => () => undefined;
-const zeroVersion = () => 0;
 
 function SidebarSearch({ query, contentSearch, onSubmit, sidebarDivider, sidebarHover, sidebarTextSecondary, selectedAccent }: {
   query: string | null;
@@ -254,19 +242,12 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const activeTag = tagNameFromPath(location.pathname);
   const { appName, appVersion, extraSidebarItems, extraSidebarFooter, beforeFolders, extraFolderSections, navigationGuard, contentSearch, recentBooks, ShareDialog } = usePdfitFrontConfig();
   const go = (path: string) => navigate(navigationGuard?.(path) ?? path);
-  const { languagePreference } = usePdfitFrontConfig();
   const sidebarLabel = (item: { path: string; label: string; localizedLabels?: Partial<Record<PdfitLanguage, string>> }) => item.path === '/settings'
     ? t('settings')
     : item.localizedLabels?.[language] ?? item.label;
   const commentsPanelId = useId();
   const commentsLauncher = useRef<HTMLButtonElement>(null);
-  const [preferencesOpen, setPreferencesOpen] = useState(false);
-  useSyncExternalStore(
-    languagePreference?.model.subscribe ?? noopSubscribe,
-    languagePreference?.model.getVersion ?? zeroVersion,
-    languagePreference?.model.getVersion ?? zeroVersion,
-  );
-  const selectedLanguage = languagePreference?.model.language;
+  const dialogs = useMemo(() => new SidebarDialogControls(), []);
   useSyncExternalStore(pdfitAppearancePreferenceModel.subscribe, pdfitAppearancePreferenceModel.getVersion, pdfitAppearancePreferenceModel.getVersion);
   const colorMode = pdfitAppearancePreferenceModel.mode;
   const theme = useTheme();
@@ -322,8 +303,6 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const createdFolderRow = useRef<HTMLLIElement | null>(null);
   const [tags, setTags] = useState<TagSummary[]>([]);
   const tagsRequest = useRef(0);
-  const [shareTag, setShareTag] = useState<string | null>(null);
-  const [editTag, setEditTag] = useState<(TagSummary & { id: string }) | null>(null);
   const [untaggedCount, setUntaggedCount] = useState(0);
   const [bookmarkCount, setBookmarkCount] = useState(0);
   const bookmarkIds = useRef<Set<string>>();
@@ -347,29 +326,22 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const tagFoldersAvailable = tagFoldersModel.isAvailable();
   const tagDrag = useLibraryPointerDrag();
   const collapsedTagFolders = useMemo(() => new LibraryControl(readCollapsedTagFolders()), []);
-  const [dragOverTagFolder, setDragOverTagFolder] = useState<string | null>(null);
+  const tagFolderDrop = useMemo(() => new LibraryDropTarget(), []);
   const tagFolderMenuId = useId();
-  const [tagFolderMenu, setTagFolderMenu] = useState<{ anchor: HTMLElement; tag: string } | null>(null);
-  const [sidebarError, setSidebarError] = useState<string | null>(null);
   /** Folders whose deletion is still waiting for the server; a sleeping disk can take a minute. */
   const [deletingFolders, setDeletingFolders] = useState<ReadonlySet<string>>(new Set());
-  const [tagFolderDialogOpen, setTagFolderDialogOpen] = useState(false);
-  const [editTagFolder, setEditTagFolder] = useState<TagFolder | null>(null);
   const foldersSection = useMemo(() => new LibraryControl(true), []);
   const tagsSection = useMemo(() => new LibraryControl(true), []);
-  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
-  const [dragOverTag, setDragOverTag] = useState<string | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [renameTarget, setRenameTarget] = useState<FolderInfo | null>(null);
+  const folderDrop = useMemo(() => new LibraryDropTarget(), []);
+  const tagDrop = useMemo(() => new LibraryDropTarget(), []);
   const [refreshing, setRefreshing] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState<{ kind: 'folder' | 'tag' | 'all_tags' | 'tag_folder'; name: string; count?: number } | null>(null);
 
   const revealCreatedFolder = useCallback(() => {
     const row = createdFolderRow.current;
-    if (dialogOpen || (isMobile && !mobileOpen) || !folderToReveal.current || !row?.closest('.' + collapseClasses.entered)) return;
+    if (dialogs.createFolder.read() || (isMobile && !mobileOpen) || !folderToReveal.current || !row?.closest('.' + collapseClasses.entered)) return;
     row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     folderToReveal.current = null;
-  }, [dialogOpen, isMobile, mobileOpen]);
+  }, [dialogs, isMobile, mobileOpen]);
 
   useEffect(() => {
     revealCreatedFolder();
@@ -441,14 +413,14 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    setSidebarError(null);
+    dialogs.error.set(null);
     try {
       await foldersApi.refresh();
       folderLibraryModel.invalidateFiles();
       folderLibraryModel.invalidateTags();
       await Promise.all([loadFolders(), loadTags(), loadBookmarkCount(), favoritesModel.load(), tagFoldersModel.load()]);
     } catch (caught) {
-      setSidebarError(caught instanceof Error ? caught.message : ui("새로고침에 실패했습니다."));
+      dialogs.error.set(caught instanceof Error ? caught.message : ui("새로고침에 실패했습니다."));
     } finally {
       setRefreshing(false);
     }
@@ -602,16 +574,15 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   const handleDeleteFolder = async (folderName: string, event: React.MouseEvent) => {
     event.stopPropagation();
-    setConfirmDelete({ kind: 'folder', name: folderName });
+    dialogs.remove.set({ kind: 'folder', name: folderName });
   };
 
   const openRenameFolder = (folder: FolderInfo, event: React.MouseEvent) => {
     event.stopPropagation();
-    setRenameTarget(folder);
+    dialogs.rename.set(folder);
   };
 
-  const handleRenameFolder = async (newName: string) => {
-    if (!renameTarget) return;
+  const handleRenameFolder = async (renameTarget: FolderInfo, newName: string) => {
     const parent = localFolderParent(renameTarget);
     const destination = parent ? `${parent}/${newName}` : newName;
     if (folders.some((folder) => folder.name === destination)) throw new Error(ui('이미 사용 중인 폴더 이름입니다.'));
@@ -626,11 +597,9 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     }
   };
 
-  const confirmDeleteItem = async () => {
-    if (!confirmDelete) return;
-    const target = confirmDelete;
-    setConfirmDelete(null);
-    setSidebarError(null);
+  const confirmDeleteItem = async (target: DeleteTarget) => {
+    dialogs.remove.set(null);
+    dialogs.error.set(null);
 
     try {
       if (target.kind === 'folder') {
@@ -677,7 +646,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
         onMobileClose();
       }
     } catch (caught) {
-      setSidebarError(caught instanceof Error ? caught.message : ui("요청에 실패했습니다."));
+      dialogs.error.set(caught instanceof Error ? caught.message : ui("요청에 실패했습니다."));
       await Promise.allSettled([loadFolders(), loadTags(), tagFoldersModel.load()]);
     }
   };
@@ -692,7 +661,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   const handleDropOnFolder = async (targetFolder: string, event: React.DragEvent) => {
     event.preventDefault();
-    setDragOverFolder(null);
+    folderDrop.set(null);
     const payload = parsePayload(event);
     if (!payload || payload.folder === targetFolder) {
       return;
@@ -710,13 +679,13 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   const handleDropOnTag = async (tag: string, event: React.DragEvent) => {
     event.preventDefault();
-    setDragOverTag(null);
+    tagDrop.set(null);
     const payload = parsePayload(event);
     if (!payload) {
       return;
     }
 
-    setSidebarError(null);
+    dialogs.error.set(null);
     try {
       const currentTags = await tagsApi.listForBook(payload.folder, payload.filename, payload.driveFileId);
       if (currentTags.includes(tag)) {
@@ -732,13 +701,13 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       );
       await loadTags();
     } catch {
-      setSidebarError(ui('요청에 실패했습니다.'));
+      dialogs.error.set(ui('요청에 실패했습니다.'));
     }
   };
 
   const handleDeleteTag = async (tag: TagSummary, event: React.MouseEvent) => {
     event.stopPropagation();
-    setConfirmDelete({ kind: 'tag', name: tag.name, count: tag.bookCount });
+    dialogs.remove.set({ kind: 'tag', name: tag.name, count: tag.bookCount });
   };
 
   const isBookDrag = (event: React.DragEvent) => Array.from(event.dataTransfer.types).includes(DRAG_TYPE);
@@ -755,16 +724,16 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     const start = (event: DragEvent) => {
       const types = event.dataTransfer?.types;
       if (types?.includes(DRAG_TYPE)) {
-        setDragDrawerOpen(true);
+        if (isMobile) setDragDrawerOpen(true);
         tagsSection.set(true);
       }
     };
     const finish = () => {
       cancelFolderHover();
       setDragDrawerOpen(false);
-      setDragOverTag(null);
-      setDragOverTagFolder(null);
-      setDragOverFolder(null);
+      tagDrop.set(null);
+      tagFolderDrop.set(null);
+      folderDrop.set(null);
     };
     window.addEventListener('dragstart', start);
     window.addEventListener('dragend', finish);
@@ -775,7 +744,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       window.removeEventListener('dragend', finish);
       window.removeEventListener('drop', finish);
     };
-  }, []);
+  }, [isMobile, tagDrop, tagFolderDrop, folderDrop, tagsSection]);
 
   const expandTagFolderOnHover = (id: string) => {
     if (folderHover.current?.id === id) return;
@@ -812,18 +781,18 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   };
 
   const moveTagFolder = (id: string, direction: TagFolderDirection) => {
-    setSidebarError(null);
-    void tagFoldersModel.move(id, direction).catch(() => setSidebarError(t(RSC.SIDEBAR_TAGFOLDER_REORDERFAILED_ALERT)));
+    dialogs.error.set(null);
+    void tagFoldersModel.move(id, direction).catch(() => dialogs.error.set(t(RSC.SIDEBAR_TAGFOLDER_REORDERFAILED_ALERT)));
   };
 
   const addTagToFolder = (folderName: string, tag: string) => {
-    setSidebarError(null);
-    void tagFoldersModel.addTag(folderName, tag).catch(() => setSidebarError(t(RSC.SIDEBAR_TAGFOLDER_ASSIGNFAILED_ALERT)));
+    dialogs.error.set(null);
+    void tagFoldersModel.addTag(folderName, tag).catch(() => dialogs.error.set(t(RSC.SIDEBAR_TAGFOLDER_ASSIGNFAILED_ALERT)));
   };
 
   const handleDropOnTagFolder = (folderName: string, event: React.DragEvent) => {
     event.preventDefault();
-    setDragOverTagFolder(null);
+    tagFolderDrop.set(null);
     try {
       const payload = JSON.parse(event.dataTransfer.getData(tagFoldersModel.dragType)) as TagDragPayload;
       if (typeof payload?.tag === 'string') addTagToFolder(folderName, payload.tag);
@@ -834,7 +803,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
 
   // Only a tag of the same folder is reordered; any other drop bubbles to the folder, which adds it.
   const handleDropOnFolderTag = (folderName: string, target: string, event: React.DragEvent) => {
-    setDragOverTag(null);
+    tagDrop.set(null);
     let payload: TagDragPayload;
     try {
       payload = JSON.parse(event.dataTransfer.getData(tagFoldersModel.dragType)) as TagDragPayload;
@@ -844,25 +813,24 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     if (payload?.fromFolder !== folderName || typeof payload.tag !== 'string') return;
     event.preventDefault();
     event.stopPropagation();
-    setDragOverTagFolder(null);
-    setSidebarError(null);
-    void tagFoldersModel.reorder(folderName, payload.tag, target).catch(() => setSidebarError(t(RSC.SIDEBAR_TAGFOLDER_REORDERFAILED_ALERT)));
+    tagFolderDrop.set(null);
+    dialogs.error.set(null);
+    void tagFoldersModel.reorder(folderName, payload.tag, target).catch(() => dialogs.error.set(t(RSC.SIDEBAR_TAGFOLDER_REORDERFAILED_ALERT)));
   };
 
   const renderTagRow = (tag: TagSummary, folderName?: string) => {
     const editId = tag.id;
     const path = tagPath(tag.name);
     const rowKey = `${folderName ?? ''}\u0000${tag.name}`;
-    const dragOver = dragOverTag === rowKey;
     const dragPayload: TagDragPayload = { tag: tag.name, ...(folderName !== undefined ? { fromFolder: folderName } : {}) };
-    const menuOpen = tagFolderMenu?.tag === tag.name && folderName === undefined;
     const tagButtonSx = {
       p: 0.25, color: sidebarTextSecondary, opacity: 0.8,
       '&:focus-visible, &:hover': { opacity: 1, color: sidebarTextPrimary, bgcolor: sidebarHover },
     };
     return (
+      <SidebarDropTarget key={rowKey} target={tagDrop} name={rowKey}
+        menu={folderName === undefined ? dialogs.tagFolderMenu : undefined} tag={tag.name}>{(dragOver, menuOpen) => (
       <ListItem
-        key={rowKey}
         data-testid={folderName === undefined ? 'lnb-tag-row' : 'lnb-folder-tag-row'}
         draggable={tagFoldersAvailable}
         onDragStart={(event) => {
@@ -870,7 +838,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           event.dataTransfer.setData(tagFoldersModel.dragType, JSON.stringify(dragPayload));
           event.dataTransfer.effectAllowed = 'copyMove';
         }}
-        onDragEnd={() => { setDragOverTagFolder(null); setDragOverTag(null); }}
+        onDragEnd={() => { tagFolderDrop.set(null); tagDrop.set(null); }}
         sx={{ px: 1, columnGap: 0.5, userSelect: 'none' }}
         disablePadding
         onDragOver={(event) => {
@@ -878,11 +846,11 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           if (!isBookDrag(event) && !(folderName !== undefined && isTagDrag(event))) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = 'copy';
-          setDragOverTag(rowKey);
+          tagDrop.set(rowKey);
         }}
         onDragLeave={(event) => {
           if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-          setDragOverTag((current) => current === rowKey ? null : current);
+          tagDrop.leave(rowKey);
         }}
         onDrop={(event) => {
           if (isBookDrag(event)) void handleDropOnTag(tag.name, event);
@@ -954,7 +922,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 aria-controls={menuOpen ? tagFolderMenuId : undefined}
-                onClick={(event) => setTagFolderMenu({ anchor: event.currentTarget, tag: tag.name })}
+                onClick={(event) => dialogs.tagFolderMenu.set({ anchor: event.currentTarget, tag: tag.name })}
                 sx={tagButtonSx}
               >
                 <FolderOutlinedIcon sx={{ fontSize: 14 }} />
@@ -964,7 +932,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           {ShareDialog && tag.bookCount > 0 && (
             <Tooltip title={language === 'ko' ? '공유' : 'Share'} placement="right" arrow>
               <IconButton size="small" aria-label={language === 'ko' ? `${tag.name} 공유` : `Share ${tag.name}`}
-                aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); setShareTag(tag.name); }}
+                aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); dialogs.shareTag.set(tag.name); }}
                 sx={tagButtonSx}>
                 <ShareOutlinedIcon sx={{ fontSize: 14 }} />
               </IconButton>
@@ -973,7 +941,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           {editId && (
             <Tooltip title={t(RSC.SIDEBAR_TAG_EDIT_BUTTON, { name: tag.name })} slotProps={{ tooltip: { translate: 'no' } }} placement="right" arrow>
               <IconButton size="small" aria-label={t(RSC.SIDEBAR_TAG_EDIT_BUTTON, { name: tag.name })}
-                aria-haspopup="dialog" onClick={() => setEditTag({ ...tag, id: editId })}
+                aria-haspopup="dialog" onClick={() => dialogs.editTag.set({ ...tag, id: editId })}
                 sx={tagButtonSx}>
                 <EditOutlinedIcon sx={{ fontSize: 14 }} />
               </IconButton>
@@ -991,6 +959,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           </Tooltip>
         </Box>
       </ListItem>
+      )}</SidebarDropTarget>
     );
   };
 
@@ -1002,33 +971,23 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       '&[aria-disabled="true"]': { opacity: 0.3, cursor: 'default' },
       '@media (hover: none)': { width: 30, height: 32 },
     } as const;
-    const dragOver = dragOverTagFolder === folder.name;
     const members = tagFolderMembers.get(folder.id) ?? [];
     return (
       <TagFolderDisclosure key={folder.id} control={collapsedTagFolders} folder={folder}>{open => (
-      <Box
-        component="li"
-        data-testid="lnb-tag-folder"
+      <TagFolderDropTarget target={tagFolderDrop} name={folder.name} accent={sidebarAccent}
         onDragOver={(event) => {
           if (!open && members.length > 0 && isBookDrag(event)) expandTagFolderOnHover(folder.id);
           if (!isTagDrag(event)) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = 'copy';
-          setDragOverTagFolder(folder.name);
+          tagFolderDrop.set(folder.name);
         }}
         onDragLeave={(event) => {
           if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
           cancelFolderHover(folder.id);
-          setDragOverTagFolder((current) => current === folder.name ? null : current);
+          tagFolderDrop.leave(folder.name);
         }}
         onDrop={(event) => { if (isTagDrag(event)) handleDropOnTagFolder(folder.name, event); }}
-        sx={{
-          borderRadius: 1,
-          outline: dragOver ? '2px solid' : 'none',
-          outlineColor: sidebarAccent,
-          outlineOffset: -2,
-          backgroundColor: dragOver ? 'action.selected' : undefined,
-        }}
       >
         <ListItem
           component="div"
@@ -1073,7 +1032,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           <Box sx={tagActionsSx}>
             <Tooltip title={editLabel} arrow>
               <IconButton size="small" aria-label={editLabel} aria-haspopup="dialog"
-                onClick={() => setEditTagFolder(folder)} sx={actionSx}>
+                onClick={() => dialogs.editTagFolder.set(folder)} sx={actionSx}>
                 <EditOutlinedIcon sx={{ fontSize: 15 }} />
               </IconButton>
             </Tooltip>
@@ -1097,7 +1056,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                 size="small"
                 data-testid="lnb-tag-folder-delete"
                 aria-label={`${folder.name} ${t('deleteTagFolder')}`}
-                onClick={(event) => { event.stopPropagation(); setConfirmDelete({ kind: 'tag_folder', name: folder.name }); }}
+                onClick={(event) => { event.stopPropagation(); dialogs.remove.set({ kind: 'tag_folder', name: folder.name }); }}
                 sx={{ ...actionSx, '&:focus-visible, &:hover': { color: 'error.main', bgcolor: sidebarHover } }}
               >
                 <DeleteIcon sx={{ fontSize: 14 }} />
@@ -1112,7 +1071,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               : members.map((tag) => renderTagRow(tag, folder.name))}
           </List>
         )}
-      </Box>
+      </TagFolderDropTarget>
       )}</TagFolderDisclosure>
     );
   };
@@ -1186,7 +1145,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
               </IconButton>
             </Tooltip>
             <Tooltip title={t('language')} placement="bottom" arrow>
-              <IconButton data-testid="lnb-preferences" size="small" aria-label={t('language')} aria-haspopup="dialog" onClick={() => setPreferencesOpen(true)} sx={{ color: sidebarTextSecondary, '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}>
+              <IconButton data-testid="lnb-preferences" size="small" aria-label={t('language')} aria-haspopup="dialog" onClick={() => dialogs.preferences.set(true)} sx={{ color: sidebarTextSecondary, '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}>
                 <LanguageIcon fontSize="small" />
               </IconButton>
             </Tooltip>
@@ -1267,7 +1226,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                     size="small"
                     aria-label={t('createTagFolder')}
                     aria-haspopup="dialog"
-                    onClick={(event) => { event.stopPropagation(); setTagFolderDialogOpen(true); }}
+                    onClick={(event) => { event.stopPropagation(); dialogs.createTagFolder.set(true); }}
                     sx={{ ml: 'auto', mr: 0.5, p: 0.25, color: sidebarTextSecondary, '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}
                   >
                     <CreateNewFolderOutlinedIcon sx={{ fontSize: 18 }} />
@@ -1382,7 +1341,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                   <IconButton
                     size="small"
                     data-testid="create-folder-button"
-                    onClick={() => setDialogOpen(true)}
+                    onClick={() => dialogs.createFolder.set(true)}
                     sx={{ p: 0.25, color: sidebarTextSecondary, '&:hover': { color: sidebarTextPrimary, bgcolor: sidebarHover } }}
                   >
                     <CreateNewFolderIcon sx={{ fontSize: 16 }} />
@@ -1420,13 +1379,12 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                   {orderedFolders.map((folder) => {
                     const folderPath = `/folder/${encodeURIComponent(folder.name)}`;
                     const selected = location.pathname === folderPath;
-                    const dragOver = dragOverFolder === folder.name;
                     const parent = localFolderParent(folder);
                     const label = parent ? libraryFolderLabel(folder.name) : folder.name;
 
                     return (
+                      <SidebarDropTarget key={folder.name} target={folderDrop} name={folder.name}>{dragOver => (
                       <ListItem
-                        key={folder.name}
                         ref={folder.name === folderToReveal.current ? createdFolderRow : undefined}
                         data-testid="lnb-folder-row"
                         data-depth={parent ? 1 : 0}
@@ -1468,9 +1426,12 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                           if (!isBookDrag(event)) return;
                           event.preventDefault();
                           event.dataTransfer.dropEffect = 'move';
-                          setDragOverFolder(folder.name);
+                          folderDrop.set(folder.name);
                         }}
-                        onDragLeave={() => setDragOverFolder(null)}
+                        onDragLeave={event => {
+                          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                          folderDrop.leave(folder.name);
+                        }}
                         onDrop={(event) => { if (isBookDrag(event)) void handleDropOnFolder(folder.name, event); }}
                       >
                         <ListItemButton
@@ -1502,6 +1463,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
                           />
                         </ListItemButton>
                       </ListItem>
+                      )}</SidebarDropTarget>
                     );
                   })}
                 </List>
@@ -1551,80 +1513,9 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       </Drawer>
       <LibraryCommentsPopup panelId={commentsPanelId} launcher={commentsLauncher} />
 
-      {editTag && <TagEditDialog tag={editTag} onClose={() => setEditTag(null)}
-        onShare={ShareDialog && editTag.bookCount > 0 ? () => { setShareTag(editTag.name); setEditTag(null); } : undefined} />}
-      {shareTag && ShareDialog && <ShareDialog source={{ kind: 'tag', tag: shareTag }} onClose={() => setShareTag(null)} />}
-      {editTagFolder && <TagFolderEditDialog folder={editTagFolder} defaultColor={sidebarAccent} onClose={() => setEditTagFolder(null)} />}
-
-      <Menu
-        anchorEl={tagFolderMenu?.anchor}
-        open={tagFolderMenu !== null}
-        onClose={() => setTagFolderMenu(null)}
-        MenuListProps={{ id: tagFolderMenuId, 'aria-label': t(RSC.SIDEBAR_TAGFOLDER_MOVE_BUTTON) }}
-        PaperProps={{ sx: { maxHeight: 320, maxWidth: 'min(320px, calc(100vw - 32px))' } }}
-      >
-        {tagFolders.length === 0
-          ? <MenuItem disabled>{t(RSC.SIDEBAR_TAGFOLDER_NOFOLDERS_MESSAGE)}</MenuItem>
-          : tagFolders.map((folder) => (
-            <MenuItem
-              key={folder.name}
-              onClick={() => {
-                if (!tagFolderMenu) return;
-                setTagFolderMenu(null);
-                addTagToFolder(folder.name, tagFolderMenu.tag);
-              }}
-            >
-              <Typography noWrap variant="body2" translate="no">{folder.name}</Typography>
-            </MenuItem>
-          ))}
-      </Menu>
-      <TagNoticeSnackbar
-        notice={sidebarError ? { severity: 'error', message: sidebarError } : null}
-        onClose={() => setSidebarError(null)}
-      />
-
-      <SidebarPreferencesDialog
-        open={preferencesOpen}
-        onClose={() => setPreferencesOpen(false)}
-        t={t}
-        colorMode={colorMode}
-        onColorModeChange={(value) => pdfitAppearancePreferenceModel.setMode(value)}
-        language={languagePreference && selectedLanguage ? {
-          value: selectedLanguage,
-          labels: languagePreference.labels(selectedLanguage),
-          onChange: (value) => languagePreference.model.setLanguage(value),
-        } : undefined}
-      />
-
-      {dialogOpen && <NameDialog title={t('createFolder')} label={t('folderName')} submitLabel={t('create')}
-        pendingLabel={t('creating')} fallbackError={ui('요청에 실패했습니다.')}
-        onSubmit={handleCreate} onClose={() => setDialogOpen(false)} />}
-      {tagFolderDialogOpen && <NameDialog title={t('createTagFolder')} label={t('tagFolderName')} submitLabel={t('create')}
-        pendingLabel={t('creating')} fallbackError={ui('요청에 실패했습니다.')} normalize={normalizeTagFolderName} maxLength={TAG_FOLDER_NAME_MAX}
-        testId="create-tag-folder-dialog" inputTestId="create-tag-folder-input" submitTestId="create-tag-folder-save"
-        onSubmit={handleCreateTagFolder} onClose={() => setTagFolderDialogOpen(false)} />}
-      {renameTarget && <NameDialog key={renameTarget.name} title={t('renameFolder')} label={t('folderName')} submitLabel={t('save')}
-        pendingLabel={t('renaming')} fallbackError={ui('폴더 이름을 변경하지 못했습니다.')} initialValue={localFolderParent(renameTarget) ? libraryFolderLabel(renameTarget.name) : renameTarget.name}
-        inputTestId="rename-folder-input" submitTestId="rename-folder-save"
-        onSubmit={handleRenameFolder} onClose={() => setRenameTarget(null)} />}
-      <Dialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>{t('deleteConfirmation')}</DialogTitle>
-        <DialogContent>
-          <Typography translate="no" sx={{ whiteSpace: confirmDelete?.kind === 'all_tags' ? 'pre-line' : 'normal' }}>
-            {confirmDelete?.kind === 'folder'
-              ? t('deleteFolderQuestion', { name: confirmDelete.name })
-              : confirmDelete?.kind === 'tag_folder'
-                ? t('deleteTagFolderQuestion', { name: confirmDelete.name })
-              : confirmDelete?.kind === 'all_tags'
-                ? t('deleteAllTagsQuestion', { count: confirmDelete.count ?? 0 })
-                : t('deleteTagQuestion', { name: confirmDelete?.name ?? '', count: confirmDelete?.count ?? 0 })}
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button color="error" onClick={() => setConfirmDelete(null)}>{t('cancel')}</Button>
-          <Button color="error" variant="contained" sx={{ bgcolor: "error.dark", "&:hover": { bgcolor: "error.main" } }} onClick={() => void confirmDeleteItem()}>{t('delete')}</Button>
-        </DialogActions>
-      </Dialog>
+      <SidebarDialogs controls={dialogs} tagFolderMenuId={tagFolderMenuId} sidebarAccent={sidebarAccent}
+        onCreate={handleCreate} onCreateTagFolder={handleCreateTagFolder} onRename={handleRenameFolder}
+        onDelete={confirmDeleteItem} onAssign={addTagToFolder} onReveal={revealCreatedFolder} />
     </>
   );
 });

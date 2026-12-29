@@ -59,6 +59,7 @@ export class PageEditModel {
   };
 
   getVersion = () => this.version;
+  getSaving = () => this.saving;
 
   getDocumentRevision = () => this.revision;
   getDocumentAlias = () => this.alias;

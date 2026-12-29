@@ -12,23 +12,14 @@ import { studyEducationModel as model } from './model.js';
 import { educationKeys as k } from './resource.js';
 
 export function EpisodeLibrary() {
-  const { t, language } = usePdfitI18n();
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
-  const { busy, generating, episodes, episode, readyForEpisodes } = model;
+  const { t } = usePdfitI18n();
+  const { busy, generating, episodes, readyForEpisodes } = model;
   return <>
     <Stack spacing={1.5}>
       <Typography variant="body2" color="text.secondary">{t(k.episodesHelp)}</Typography>
       {!readyForEpisodes && <Alert severity="info">{t(k.episodesNeedCharacters)}</Alert>}
       {!model.savedComicAiUrl && <Alert severity="info">{t(comic.comicai)}</Alert>}
-      <Stack component="form" direction="row" alignItems="center" flexWrap="wrap" gap={1}
-        onSubmit={event => { event.preventDefault(); void model.generate(language); }}>
-        <TextField size="small" type="number" label={t(k.generateCount)} value={model.generationCount}
-          inputProps={{ min: 1, step: 1 }} disabled={busy || generating || !readyForEpisodes} sx={{ width: 155 }}
-          onChange={event => model.setGenerationCount(event.target.value)} />
-        <Button type="submit" variant="contained"
-          disabled={busy || generating || !readyForEpisodes || !model.countIsValid || !model.savedComicAiUrl}>{t(k.generate)}</Button>
-        <Button onClick={() => model.openEpisode()} disabled={busy || !readyForEpisodes}>{t(k.addEpisode)}</Button>
-      </Stack>
+      <GenerationControls />
       <EpisodeGenerationStatus />
       {episodes.length > 0 ? <List dense aria-label={t(k.episodes)} disablePadding>
         {episodes.map(saved => <ListItemButton key={saved.id} disabled={busy} onClick={() => model.openEpisode(saved)}>
@@ -42,13 +33,28 @@ export function EpisodeLibrary() {
       </List> : readyForEpisodes && !generating && !model.generationAction &&
         <Typography variant="body2" role="status">{t(k.noEpisodes)}</Typography>}
     </Stack>
-    {episode && <EpisodeEditor />}
+    <EpisodeEditor />
   </>;
+}
+
+function GenerationControls() {
+  const { t, language } = usePdfitI18n();
+  useSyncExternalStore(model.countEdit.subscribe, model.countEdit.getVersion, model.countEdit.getVersion);
+  const { busy, generating, readyForEpisodes } = model;
+  return <Stack component="form" direction="row" alignItems="center" flexWrap="wrap" gap={1}
+    onSubmit={event => { event.preventDefault(); void model.generate(language); }}>
+    <TextField size="small" type="number" label={t(k.generateCount)} value={model.generationCount}
+      inputProps={{ min: 1, step: 1 }} disabled={busy || generating || !readyForEpisodes} sx={{ width: 155 }}
+      onChange={event => model.setGenerationCount(event.target.value)} />
+    <Button type="submit" variant="contained"
+      disabled={busy || generating || !readyForEpisodes || !model.countIsValid || !model.savedComicAiUrl}>{t(k.generate)}</Button>
+    <Button onClick={() => model.openEpisode()} disabled={busy || !readyForEpisodes}>{t(k.addEpisode)}</Button>
+  </Stack>;
 }
 
 function EpisodeEditor() {
   const { t } = usePdfitI18n();
-  useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
+  useSyncExternalStore(model.episodeEdit.subscribe, model.episodeEdit.getVersion, model.episodeEdit.getVersion);
   const { savedCharacters, busy, removing, episode } = model;
   if (!episode) return null;
   const { outline } = episode.draft;

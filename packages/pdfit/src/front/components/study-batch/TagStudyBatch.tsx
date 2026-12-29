@@ -1,3 +1,4 @@
+import { scheduleVisiblePoll } from '../../model/visiblePoll.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -122,7 +123,7 @@ export default function TagStudyBatch({ tag, books, reloadBooks }: {
   useEffect(() => {
     if (!open && batchAvailable !== undefined) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelPoll: (() => void) | undefined;
     const load = async () => {
       const current = revision.current;
       let scheduleNext = true;
@@ -140,11 +141,11 @@ export default function TagStudyBatch({ tag, books, reloadBooks }: {
         if (controller.signal.aborted || current !== revision.current) return;
         setReadError(true);
       } finally {
-        if (scheduleNext && open && !controller.signal.aborted) timer = setTimeout(load, POLL_INTERVAL_MS);
+        if (scheduleNext && open && !controller.signal.aborted) cancelPoll = scheduleVisiblePoll(load, POLL_INTERVAL_MS);
       }
     };
     void load();
-    return () => { controller.abort(); clearTimeout(timer); };
+    return () => { controller.abort(); cancelPoll?.(); };
   }, [open, refresh]);
 
   const submit = async (command: BatchCommand) => {

@@ -1,10 +1,10 @@
 import { libraryViewPreference } from '../model/libraryViewPreference.js';
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, MenuItem, TextField, ToggleButton, Typography } from '@mui/material';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
-import { freeDriveMountedFolders, type DriveBookCollection } from '../../common/protocol/free-drive/index.js';
+import { freeDriveMountedFolders, type DriveEntry, type DriveBookCollection } from '../../common/protocol/free-drive/index.js';
 import { compareUnicode } from '../../shared/unicodeOrder.js';
 import LibraryBookCollection from '../components/LibraryBookCollection.js';
 import FreeDriveBookItem from '../components/FreeDriveBookItem.js';
@@ -15,8 +15,27 @@ import { tagsApi, type TagSummary } from '../api/tags.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { subscribeTagChanges, subscribeTagDetailsChanges } from '../model/tagDetailsEvents.js';
 import { driveEntryKey, freeDriveFolderHref, freeDriveFolderModel } from '../model/freeDriveModel.js';
+import { sameSnapshot } from '../model/sameSnapshot.js';
 
 const noTags: string[] = [];
+
+const DriveBookRow = memo(function DriveBookRow({ file, model, title, mountId, folderId, view, tagColors, tagIcons }: {
+  file: DriveEntry;
+  model: ReturnType<typeof freeDriveFolderModel>;
+  title: string;
+  mountId: string;
+  folderId?: string | null;
+  view: 'list' | 'covers';
+  tagColors: Record<string, string>;
+  tagIcons: Record<string, TagSummary['icon']>;
+}) {
+  const sourceMount = file.mountId ?? mountId;
+  return <FreeDriveBookItem view={view} folder={file.parentName ?? title} filename={file.name}
+    size={file.size} modifiedAt={file.modifiedAt} tags={file.details?.tags ?? noTags} tagColors={tagColors} tagIcons={tagIcons}
+    book={{ mountId: sourceMount, fileId: file.id, folderId: file.parentId ?? folderId ?? undefined,
+      favorite: file.details?.favorite ?? false, clipCount: file.details?.clipCount ?? 0 }}
+    change={(input) => model.changeBook(sourceMount, file.id, input)} />;
+});
 
 export default function FreeDriveFolder({ mountId = '', folderId, collection, mountName, renderError }: {
   mountId?: string;
@@ -32,7 +51,7 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
   const [tagSummary, setTagSummary] = useState<TagSummary[]>([]);
   useEffect(() => {
     let active = true;
-    const readTags = () => { void tagsApi.listSummary().then((tags) => { if (active) setTagSummary(tags); }).catch(() => {}); };
+    const readTags = () => { void tagsApi.listSummary().then((tags) => { if (active) setTagSummary(before => sameSnapshot(before, tags) ? before : tags); }).catch(() => {}); };
     const refresh = () => { void model.load(); readTags(); };
     refresh();
     window.addEventListener('focus', refresh);
@@ -58,7 +77,7 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
     };
   }, [mountId, page]);
   const terms = search.normalize('NFC').trim().toLocaleLowerCase().split(/\s+/);
-  const tags = [...new Set(files.flatMap((file) => file.details?.tags ?? []))].sort(compareUnicode);
+  const tags = useMemo(() => [...new Set(files.flatMap(file => file.details?.tags ?? []))].sort(compareUnicode), [files]);
   const selectedTag = tags.includes(tag) ? tag : '';
   const visible = files.filter(({ name, details }) => terms.every((term) => name.normalize('NFC').toLocaleLowerCase().includes(term))
     && (!onlyFavorites || details?.favorite) && (!selectedTag || details?.tags.includes(selectedTag)));
@@ -106,13 +125,8 @@ export default function FreeDriveFolder({ mountId = '', folderId, collection, mo
       <DescriptionOutlinedIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />
       <Typography color="text.secondary">{t(files.length > 0 ? 'noPdfSearchResults' : 'noPdfs')}</Typography>
     </Box>}
-    <LibraryBookCollection view={view} resetKey={path} items={visible} renderItem={(file) => {
-      const sourceMount = file.mountId ?? mountId;
-      return <FreeDriveBookItem key={driveEntryKey(file, mountId)} view={view} folder={file.parentName ?? title} filename={file.name}
-        size={file.size} modifiedAt={file.modifiedAt} tags={file.details?.tags ?? noTags} tagColors={tagColors} tagIcons={tagIcons}
-        book={{ mountId: sourceMount, fileId: file.id, folderId: file.parentId ?? folderId ?? undefined,
-          favorite: file.details?.favorite ?? false, clipCount: file.details?.clipCount ?? 0 }}
-        change={(input) => model.changeBook(sourceMount, file.id, input)} />;
-    }} />
+    <LibraryBookCollection view={view} resetKey={path} items={visible} renderItem={file =>
+      <DriveBookRow key={driveEntryKey(file, mountId)} file={file} model={model} title={title} view={view}
+        mountId={mountId} folderId={folderId} tagColors={tagColors} tagIcons={tagIcons} />} />
   </Box>;
 }

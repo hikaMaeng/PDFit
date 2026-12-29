@@ -1,0 +1,62 @@
+import { memo, useSyncExternalStore } from 'react';
+import { Alert, Box, Paper, Stack, Typography } from '@mui/material';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { Artifact } from './artifacts.js';
+import { type LibrarianText } from './messages.js';
+import { internalHref } from './links.js';
+import type { ReplyModel, TranscriptModel } from './model/Conversation.js';
+
+export const Transcript = memo(function Transcript({ model, t }: {
+  model: TranscriptModel; t: LibrarianText;
+}) {
+  useSyncExternalStore(model.rows.subscribe, model.rows.getVersion, model.rows.getVersion);
+  return <Stack spacing={2}>{model.rows.value.map(row =>
+    <Reply key={row.value.id} row={row} t={t} />)}</Stack>;
+});
+
+const Reply = memo(function Reply({ row, t }: { row: ReplyModel; t: LibrarianText; }) {
+  useSyncExternalStore(row.subscribe, row.getVersion, row.getVersion);
+  const turn = row.value;
+  return <Stack spacing={1.25}>
+    <Paper elevation={0} sx={{ p: 1.5, bgcolor: 'action.selected', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}><Typography variant="body2" fontWeight={500}>{turn.question === '첨부 이미지' ? t.imageAttachment : turn.question}</Typography></Paper>
+    {turn.steps.length > 0 && <Box component="details" open={turn.status === 'running' || turn.status === 'incomplete'} sx={{ color: 'text.secondary', fontSize: 13 }}>
+      <summary>{t.actions(turn.steps.length)} · {t.status[turn.status]}</summary>
+      <Stack component="ul" spacing={0.5} sx={{ pl: 2.5, mb: 0.5 }}>{turn.steps.map(step => <Box component="li" key={step.id}>
+        <Typography variant="body2">{step.label} · {t.status[step.status]}</Typography>{step.message && <Typography variant="caption">{step.message}</Typography>}
+      </Box>)}</Stack>
+    </Box>}
+    {turn.answer && <Box data-testid="librarian-answer" sx={(theme) => ({
+      fontSize: '0.9rem', overflowWrap: 'anywhere',
+      '& a[href]': theme.palette.mode === 'dark' ? {
+        color: '#8ab4f8', textUnderlineOffset: '0.15em',
+        '&:visited': { color: '#c4a7ff' },
+      } : {},
+      '& pre': { overflow: 'auto', bgcolor: 'action.hover', p: 1 },
+      '& table': { borderCollapse: 'collapse', width: '100%', fontSize: '0.85rem' },
+      '& td, & th': { p: 0.5, border: '1px solid', borderColor: 'divider' },
+      '& p': { mt: 0, mb: 1 },
+    })}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null, a: ({ href, children }) => {
+        // A cited page opens beside the library, so the conversation stays on screen.
+        if (internalHref(href) || href && /^https?:\/\//i.test(href)) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+        return <span>{children}</span>;
+      } }}>{turn.answer}</ReactMarkdown>
+    </Box>}
+    {turn.artifacts.map(artifact => <Artifact key={artifact.id} artifact={artifact} />)}
+    {!!turn.rounds?.length && <Box component="details" sx={{ fontSize: 12, color: 'text.secondary' }}>
+      <summary>{t.rounds(turn.rounds.length, (turn.rounds.reduce((sum, round) => sum + round.elapsedMs, 0) / 1000).toFixed(1))}</summary>
+      {turn.rounds.map(round => <Typography key={round.number} variant="caption" component="div" sx={{ overflowWrap: 'anywhere' }}>
+        #{round.number} · {(round.elapsedMs / 1000).toFixed(1)}초{round.queueMs !== undefined ? ` · 대기 ${(round.queueMs / 1000).toFixed(1)}초` : ''}
+        {round.firstTokenMs !== undefined ? ` · 첫 토큰 ${(round.firstTokenMs / 1000).toFixed(1)}초` : ''}
+        {round.promptTokens !== undefined ? ` · 입력 ${round.promptTokens.toLocaleString()} 토큰` : ''}
+        {round.cachedTokens !== undefined ? ` · 캐시 적중 ${round.cachedTokens.toLocaleString()}${round.promptTokens ? ` (${(100 * round.cachedTokens / round.promptTokens).toFixed(1)}%)` : ''}` : ' · 캐시 사용량 미보고'}
+        {round.backend ? ` · ${round.backend}` : ''}
+        {round.model ? ` · ${round.model}` : ''}
+        {round.affinity !== undefined ? ` · 릴레이 세션 ${round.affinity ? '지정' : '미지정'}` : ''}
+        {round.sharedPrefixCharacters !== undefined ? ` · 동일 입력 접두사 ${round.sharedPrefixCharacters.toLocaleString()}자(로컬 비교)` : ''}
+      </Typography>)}
+    </Box>}
+    {turn.status !== 'complete' && turn.status !== 'running' && <Alert severity={turn.status === 'failed' ? 'error' : 'warning'}>{t.status[turn.status]}</Alert>}
+  </Stack>;
+});

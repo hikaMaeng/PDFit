@@ -1,5 +1,5 @@
 
-import { Fragment, useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, List,
   ListItem, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography,
@@ -20,6 +20,12 @@ import FreeDriveFolder from '@pdfit/pdfit/front/pages/FreeDriveFolder';
 import { driveText } from './resource';
 
 const drivePath = '/drive';
+
+function useDriveSnapshot<T>(read: () => T) {
+  const result = useSyncExternalStore(freeDriveLibrary.events.subscribe, read);
+  useEffect(() => freeDriveLibrary.initialize(), []);
+  return result;
+}
 
 function useLibrary() {
   const { events } = freeDriveLibrary;
@@ -60,7 +66,7 @@ interface DriveSidebarStyles {
 }
 
 export function DriveSidebarSections(styles: DriveSidebarStyles) {
-  const { state } = useLibrary();
+  const state = useDriveSnapshot(() => freeDriveLibrary.state);
   const { language } = usePdfitI18n();
   if (!state?.accounts.length) {
     return <SidebarFolderSection label="Google Drive" icon={<AddToDriveIcon sx={{ fontSize: 18, color: 'primary.main' }} />}
@@ -69,12 +75,12 @@ export function DriveSidebarSections(styles: DriveSidebarStyles) {
       </DriveSectionAction>} />;
   }
   return state.accounts.map((account) => <DriveAccountSection key={account.id} account={account}
-    mounts={state.mounts.filter((mount) => mount.accountId === account.id)} {...styles} />);
+    mounts={freeDriveLibrary.mountsFor(account.id)} {...styles} />);
 }
 
-function DriveAccountSection({ account, mounts, onNavigate, folderSx, subfolderSx }: DriveSidebarStyles & {
+const DriveAccountSection = memo(function DriveAccountSection({ account, mounts, onNavigate, folderSx, subfolderSx }: DriveSidebarStyles & {
   account: DriveAccount;
-  mounts: DriveMount[];
+  mounts: readonly DriveMount[];
 }) {
   const { language } = usePdfitI18n();
   const { pathname, search } = useLocation();
@@ -129,7 +135,7 @@ function DriveAccountSection({ account, mounts, onNavigate, folderSx, subfolderS
     })}
     </List>
   </SidebarFolderSection>;
-}
+});
 
 function DriveSidebarRow({ name, href, sx, current, activeRoute, onNavigate, children, indentChildren = false }: {
   name: string;
@@ -164,14 +170,13 @@ function DriveSidebarRow({ name, href, sx, current, activeRoute, onNavigate, chi
 function DriveFolderPicker({ accountId }: { accountId: string }) {
   const { language, t } = usePdfitI18n();
   const listing = useFolder('/accounts/' + accountId + '/folders');
-  const { busy } = useLibrary();
   return <Stack spacing={1} sx={{ alignItems: 'flex-start', mt: 1 }}>
     <DriveError status={listing.error} />
     {listing.loading && <Typography role="status">{t('loading')}</Typography>}
     {listing.page?.entries.length === 0 && <Typography>{driveText(language, 'empty')}</Typography>}
     {Boolean(listing.page?.entries.length) && <List dense disablePadding sx={{ width: '100%', maxHeight: '18rem', overflowY: 'auto' }}>
       {listing.page?.entries.map((folder) => <ListItem key={folder.id} disablePadding secondaryAction={
-        <Button size="small" disabled={busy} onClick={() => void freeDriveLibrary.attach(accountId, folder.id)}>
+        <Button size="small" onClick={() => void freeDriveLibrary.attach(accountId, folder.id)}>
           {driveText(language, 'addFolder')}
         </Button>
       } sx={{ pr: 21 }}>
@@ -183,12 +188,11 @@ function DriveFolderPicker({ accountId }: { accountId: string }) {
   </Stack>;
 }
 
-function AccountFolders({ account, onDisconnect, focusFolderEntry }: {
-  account: DriveAccount; onDisconnect: () => void; focusFolderEntry: boolean;
+const AccountFolders = memo(function AccountFolders({ account, mounts, onDisconnect, focusFolderEntry }: {
+  account: DriveAccount; mounts: readonly DriveMount[]; onDisconnect: (account: DriveAccount) => void; focusFolderEntry: boolean;
 }) {
   const { language } = usePdfitI18n();
   const label = (key: Parameters<typeof driveText>[1]) => driveText(language, key);
-  const { busy, state } = useLibrary();
   const [browsing, setBrowsing] = useState(false);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -196,29 +200,28 @@ function AccountFolders({ account, onDisconnect, focusFolderEntry }: {
     const value = new FormData(form).get('folder');
     if (typeof value === 'string' && value.trim()) void freeDriveLibrary.attach(account.id, value.trim(), () => form.reset());
   };
-  const mounts = state?.mounts.filter((mount) => mount.accountId === account.id);
   return <Box component="section" aria-label={account.email} sx={{ borderTop: 1, borderColor: 'divider', py: 2 }}>
     <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
       <Typography component="h2" variant="subtitle1" sx={{ flexGrow: 1, overflowWrap: 'anywhere' }}>{account.email}</Typography>
-      <Button size="small" color="error" disabled={busy} onClick={onDisconnect}>{label('disconnect')}</Button>
+      <Button size="small" color="error" onClick={() => onDisconnect(account)}>{label('disconnect')}</Button>
     </Stack>
     <Stack component="form" onSubmit={submit} gap={1} direction={{ xs: 'column', sm: 'row' }} sx={{ mt: 1 }}>
       <TextField key={String(focusFolderEntry)} autoFocus={focusFolderEntry} id={'drive-reference-' + account.id}
         name="folder" label={label('folderLink')} required fullWidth size="small" />
-      <Button type="submit" variant="outlined" disabled={busy} sx={{ flexShrink: 0 }}>{label('addFolder')}</Button>
+      <Button type="submit" variant="outlined" sx={{ flexShrink: 0 }}>{label('addFolder')}</Button>
     </Stack>
     <Button size="small" sx={{ mt: 1 }} aria-expanded={browsing} onClick={() => setBrowsing(!browsing)}>{label('browse')}</Button>
     {browsing && <DriveFolderPicker accountId={account.id} />}
     {Boolean(mounts?.length) && <List dense disablePadding sx={{ mt: 1 }}>
       {mounts?.map((mount) => <ListItem key={mount.id} disableGutters secondaryAction={
-        <Button size="small" disabled={busy} onClick={() => void freeDriveLibrary.remove('mounts', mount.id)}>{label('detach')}</Button>
+        <Button size="small" onClick={() => void freeDriveLibrary.remove('mounts', mount.id)}>{label('detach')}</Button>
       } sx={{ pr: 21 }}>
         <ListItemIcon sx={{ minWidth: 32 }}><CloudOutlinedIcon /></ListItemIcon>
         <ListItemText primary={<Link to={folderPath(mount.id)}>{mount.name}</Link>} />
       </ListItem>)}
     </List>}
   </Box>;
-}
+});
 
 export function DriveLibrary() {
   const { language, t } = usePdfitI18n();
@@ -256,8 +259,10 @@ export function DriveLibrary() {
     </>}
     <DriveError status={error} />
     {state === null && error === null && <Typography role="status">{t('loading')}</Typography>}
-    {orderedAccounts.map((account) => <AccountFolders key={account.id} account={account} onDisconnect={() => setDisconnect(account)}
-      focusFolderEntry={account === requestedAccount && search.get('add') === 'folder'} />)}
+    {orderedAccounts.length > 0 && <Stack component="fieldset" disabled={busy} sx={{ border: 0, p: 0, minWidth: 0 }}>
+      {orderedAccounts.map(account => <AccountFolders key={account.id} account={account} mounts={model.mountsFor(account.id)}
+        onDisconnect={setDisconnect} focusFolderEntry={account === requestedAccount && search.get('add') === 'folder'} />)}
+    </Stack>}
     <Dialog open={disconnect !== null} onClose={() => setDisconnect(null)} aria-labelledby="drive-disconnect-title">
       <DialogTitle id="drive-disconnect-title">{label('disconnect')}</DialogTitle>
       <DialogContent>
@@ -286,10 +291,9 @@ export function DriveMountedFolder() {
   const [search] = useSearchParams();
   const folderId = search.get('folder');
   const { language } = usePdfitI18n();
-  const { state } = useLibrary();
-  const mount = state?.mounts.find((item) => item.id === mountId);
+  const name = useDriveSnapshot(() => freeDriveLibrary.state?.mounts.find(item => item.id === mountId)?.name);
   return <FreeDriveFolder key={JSON.stringify([mountId, folderId])} mountId={mountId} folderId={folderId}
-    mountName={mount?.name ?? 'Google Drive'} renderError={(status) => <>
+    mountName={name ?? 'Google Drive'} renderError={(status) => <>
       <DriveError status={status} />
       {(status === 409 || status === 401) && <Button component={Link} to={drivePath}>{driveText(language, 'connect')}</Button>}
     </>} />;

@@ -1,20 +1,15 @@
-import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from 'react';
-import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Paper, Portal, Select, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Paper, Portal, Select, Tooltip, Typography } from '@mui/material';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
-import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined';
-import CloseIcon from '@mui/icons-material/Close';
-import AddIcon from '@mui/icons-material/Add';
-import SendRoundedIcon from '@mui/icons-material/SendRounded';
-import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
-import AttachFileIcon from '@mui/icons-material/AttachFile';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { BOT2_PATH, compactBot2Context, isBot2Id, isRecord, parseBot2Context, parseBot2Session, parseBot2Step, summarizeBot2Outline, type Bot2Context, type Bot2Receipt, type Bot2Session,
-  type Bot2SessionSummary, type Bot2Step, type Bot2Turn, type Bot2Surface, type Bot2Image, type Bot2Book } from '../common/protocol/bot2/index.js';
+  type Bot2SessionSummary, type Bot2Step, type Bot2Surface, type Bot2Image, type Bot2Book } from '../common/protocol/bot2/index.js';
 import { executeBrowserAction, readPageText } from './actions.js';
-import { Artifact } from './artifacts.js';
-import { botText, failureDetails, type BotText } from './messages.js';
-import { citationMarkdown, internalHref, pageFromHref } from './links.js';
+import { botText, type BotText } from './messages.js';
+import { Composer } from './Composer.js';
+import { Transcript } from './Transcript.js';
+import { WorkingStatus } from './WorkingStatus.js';
+import { conversationFor, type Conversation } from './model/Conversation.js';
+import AddIcon from '@mui/icons-material/Add';
 
 export type Bot2Host = {
   snapshot(): Bot2Context | Promise<Bot2Context>;
@@ -82,67 +77,37 @@ function uuid() {
   return `${raw.slice(0, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}-${raw.slice(16, 20)}-${raw.slice(20)}`;
 }
 
-function Reply({ turn, host, t }: { turn: Bot2Turn; host: Bot2Host; t: BotText }) {
-  return <Stack spacing={1.25}>
-    <Paper elevation={0} sx={{ p: 1.5, bgcolor: 'action.selected', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}><Typography variant="body2" fontWeight={500}>{turn.question === '첨부 이미지' ? t.imageAttachment : turn.question}</Typography></Paper>
-    {turn.steps.length > 0 && <Box component="details" open={turn.status === 'running' || turn.status === 'incomplete'} sx={{ color: 'text.secondary', fontSize: 13 }}>
-      <summary>{t.actions(turn.steps.length)} · {t.status[turn.status]}</summary>
-      <Stack component="ul" spacing={0.5} sx={{ pl: 2.5, mb: 0.5 }}>{turn.steps.map(step => <Box component="li" key={step.id}>
-        <Typography variant="body2">{step.label} · {t.status[step.status]}</Typography>{step.message && <Typography variant="caption">{step.message}</Typography>}
-      </Box>)}</Stack>
-    </Box>}
-    {turn.answer && <Box sx={{ fontSize: '0.9rem', overflowWrap: 'anywhere', '& pre': { overflow: 'auto', bgcolor: 'action.hover', p: 1 }, '& table': { borderCollapse: 'collapse', width: '100%', fontSize: '0.85rem' }, '& td, & th': { p: 0.5, border: '1px solid', borderColor: 'divider' }, '& p': { mt: 0, mb: 1 } }}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null, a: ({ href, children }) => {
-        const page = pageFromHref(href);
-        if (page) return <Button size="small" sx={{ textTransform: 'none', p: 0, minWidth: 0, verticalAlign: 'baseline' }} title={t.goToPage(page)} onClick={() => void host.execute('viewer.navigate', { page }).catch(() => undefined)}>{children}</Button>;
-        if (internalHref(href)) return <a href={href}>{children}</a>;
-        return href && /^https?:\/\//i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>;
-      } }}>{citationMarkdown(turn.answer)}</ReactMarkdown>
-    </Box>}
-    {turn.artifacts.map(artifact => <Artifact key={artifact.id} artifact={artifact} />)}
-    {turn.executionMode === 'direct' && <Typography variant="caption" color="text.secondary">{t.direct}</Typography>}
-    {!!turn.rounds?.length && <Box component="details" sx={{ fontSize: 12, color: 'text.secondary' }}>
-      <summary>{t.rounds(turn.rounds.length, (turn.rounds.reduce((sum, round) => sum + round.elapsedMs, 0) / 1000).toFixed(1))}</summary>
-      {turn.rounds.map(round => <Typography key={round.number} variant="caption" component="div" sx={{ overflowWrap: 'anywhere' }}>
-        #{round.number} · {(round.elapsedMs / 1000).toFixed(1)}초{round.queueMs !== undefined ? ` · 대기 ${(round.queueMs / 1000).toFixed(1)}초` : ''}
-        {round.firstTokenMs !== undefined ? ` · 첫 토큰 ${(round.firstTokenMs / 1000).toFixed(1)}초` : ''}
-        {round.promptTokens !== undefined ? ` · 입력 ${round.promptTokens.toLocaleString()} 토큰` : ''}
-        {round.cachedTokens !== undefined ? ` · 캐시 적중 ${round.cachedTokens.toLocaleString()}${round.promptTokens ? ` (${(100 * round.cachedTokens / round.promptTokens).toFixed(1)}%)` : ''}` : ' · 캐시 사용량 미보고'}
-        {round.backend ? ` · ${round.backend}` : ''}
-        {round.model ? ` · ${round.model}` : ''}
-        {round.affinity !== undefined ? ` · 릴레이 세션 ${round.affinity ? '지정' : '미지정'}` : ''}
-        {round.sharedPrefixCharacters !== undefined ? ` · 동일 입력 접두사 ${round.sharedPrefixCharacters.toLocaleString()}자(로컬 비교)` : ''}
-      </Typography>)}
-    </Box>}
-    {turn.status !== 'complete' && turn.status !== 'running' && <Alert severity={turn.status === 'failed' ? 'error' : 'warning'} sx={{ overflowWrap: 'anywhere' }}>
-      <Typography variant="body2" fontWeight={600}>{t.status[turn.status]}</Typography>
-      {turn.status !== 'cancelled' && <>
-        {failureDetails(turn, t).map(line => <Typography key={line} variant="body2">{line}</Typography>)}
-        <Typography variant="caption">{t.reference(turn.id.slice(0, 8))}</Typography>
-      </>}
-    </Alert>}
-  </Stack>;
-}
-
 /** The app's standard popup: title bar that raises and moves it, resize corner, close, Escape. */
 export type Bot2Frame = ComponentType<{ kind: 'bot'; book?: Bot2Book; id: string; testId: string; title: string; icon: ReactNode;
   actions: ReactNode; onClose: () => void; children: ReactNode }>;
 
+function SessionPicker({ model, t, disabled, chooseSession }: {
+  model: Conversation; t: BotText; disabled: boolean; chooseSession: (id: string) => Promise<void>;
+}) {
+  useSyncExternalStore(model.history.subscribe, model.history.getVersion, model.history.getVersion);
+  useSyncExternalStore(model.selection.subscribe, model.selection.getVersion, model.selection.getVersion);
+  const sessions = model.history.value;
+  const session = model.selection.value;
+  return (
+    <Select value={session?.id ?? ''} displayEmpty size="small" inputProps={{ 'aria-label': t.history }} disabled={disabled}
+      onChange={event => void chooseSession(event.target.value)} sx={{ flex: 1, minWidth: 0, '.MuiSelect-select': { py: 0.5, fontSize: 13 } }}>
+      <MenuItem value="">{t.newConversation}</MenuItem>{session && !sessions.some(item => item.id === session.id) && <MenuItem value={session.id}>{session.title}</MenuItem>}
+      {sessions.map(item => <MenuItem key={item.id} value={item.id}>{item.title}</MenuItem>)}
+    </Select>
+  );
+}
+
 export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Host; surface: Bot2Surface; launcher?: Element | null; Frame: Bot2Frame }) {
   const [open, setOpen] = useState(false);
-  const [sessions, setSessions] = useState<Bot2SessionSummary[]>([]);
-  const [session, setSession] = useState<Bot2Session | null>(null);
-  const [question, setQuestion] = useState('');
-  const [pdfs, setPdfs] = useState<File[]>([]);
-  const [images, setImages] = useState<Bot2Image[]>([]);
+  const model = useMemo(() => conversationFor(host), []);
+  useSyncExternalStore(model.selection.subscribe, model.selection.getVersion, model.selection.getVersion);
+  const session = model.selection.value;
+  const runningId = session?.runningId;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [working, setWorking] = useState<string>();
   const [pendingQuestion, setPendingQuestion] = useState<string>();
   const [connection, setConnection] = useState<'owner' | 'observer'>();
-  const runningTurn = session?.turns.find(turn => turn.status === 'running');
-  const [elapsed, setElapsed] = useState(Date.now());
   const panelId = useId();
   const t = botText();
   const [book, setBook] = useState<Bot2Book>();
@@ -153,50 +118,20 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
   const resumedBook = useRef<string>();
   const currentHost = useRef(host);
   currentHost.current = host;
+  const onPage = useCallback((page: number) => { void currentHost.current.execute('viewer.navigate', { page }).catch(() => undefined); }, []);
   type ActiveRun = { id: string; controller: AbortController; sessionId?: string; context: Bot2Context; consumerId: string;
     attachments: Bot2Image[]; uploads: File[]; unsubmitted?: { receipt: Bot2Receipt; context: Bot2Context } };
   const active = useRef<ActiveRun | null>(null);
   const recoverable = useRef<ActiveRun | null>(null);
   const log = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const followEnd = useRef(true);
-  const upload = useRef<HTMLInputElement>(null);
-  const pdfUpload = useRef<HTMLInputElement>(null);
-  const attach = async (files: FileList | File[] | null) => {
-    if (!files || busy) return;
-    try {
-      const batch = Array.from(files).slice(0, Math.max(0, 3 - images.length));
-      if (batch.length !== files.length) throw new Error(t.imageLimit);
-      const loaded = await Promise.all(batch.map(file => new Promise<Bot2Image>((resolve, reject) => {
-        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 3_000_000) return reject(new Error(t.imageType));
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('The image could not be read.'));
-        reader.onload = () => typeof reader.result === 'string' && reader.result.includes(',')
-          ? resolve({ name: file.name.slice(0, 200), mimeType: file.type as Bot2Image['mimeType'], base64: reader.result.split(',', 2)[1] })
-          : reject(new Error('Invalid image.'));
-        reader.readAsDataURL(file);
-      })));
-      setImages(previous => [...previous, ...loaded].slice(0, 3));
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { if (upload.current) upload.current.value = ''; }
-  };
-  const attachPdfs = async (files: FileList | null) => {
-    if (!files || busy) return;
-    try {
-      const selected = Array.from(files);
-      if (pdfs.length + selected.length > 3) throw new Error('Attach up to 3 PDF files.');
-      for (const file of selected) {
-        if (!/\.pdf$/i.test(file.name) || file.size < 5 || await file.slice(0, 5).text() !== '%PDF-') throw new Error('Invalid PDF attachment.');
-      }
-      setPdfs(previous => [...previous, ...selected]);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { if (pdfUpload.current) pdfUpload.current.value = ''; }
-  };
   const reloadHistory = useCallback(async () => {
     const value = await request('/sessions');
     const list = isRecord(value) ? value.sessions : value;
     if (!Array.isArray(list) || !list.every(sessionSummary)) throw new Error('Invalid Bot2 session history.');
-    setSessions(list);
-  }, []);
+    model.acceptHistory(list);
+  }, [model]);
 
   useEffect(() => {
     if (open) void reloadHistory().catch(reason => setError(String(reason instanceof Error ? reason.message : reason)));
@@ -213,7 +148,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
         const first = shownBook.current === undefined;
         shownBook.current = key;
         setBook(book);
-        if (!first) { setSession(null); setError(''); setConnection(undefined); }
+        if (!first) { model.accept(null); setError(''); setConnection(undefined); }
       }
       if (!book) { resumedBook.current = key; return; }
       const value = await request(`/sessions?${new URLSearchParams({ folder: book.folder, filename: book.filename, ...(book.driveFileId && { driveFileId: book.driveFileId }) })}`);
@@ -222,25 +157,29 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
       const latest = parseSession(await request(`/sessions/${value.latest}`));
       if (!current || shownBook.current !== key || active.current) return;
       resumedBook.current = key;
-      setSession(previous => previous ?? latest);
+      if (!model.selection.value) model.accept(latest);
     })().catch(reason => { if (current) setError(reason instanceof Error ? reason.message : String(reason)); });
     return () => { current = false; };
-  }, [open, busy, host]);
-  useEffect(() => { followEnd.current = true; }, [session?.id, pendingQuestion]);
-  // Follow a streaming reply only while the reader is already at the end.
-  useEffect(() => { if (followEnd.current && log.current) log.current.scrollTop = log.current.scrollHeight; }, [session, pendingQuestion, working, open]);
+  }, [open, busy, host, model]);
+  // Follow actual changes in transcript height without subscribing the panel
+  // to streamed text. Leave a reader who scrolled up at their chosen position.
+  useLayoutEffect(() => { followEnd.current = true; }, [session?.id, pendingQuestion]);
+  useLayoutEffect(() => {
+    const element = log.current;
+    if (!open || !element || !content.current) return;
+    const follow = () => { if (followEnd.current) element.scrollTop = element.scrollHeight; };
+    follow();
+    const observer = new ResizeObserver(follow);
+    observer.observe(content.current);
+    return () => observer.disconnect();
+  }, [open, session?.id, pendingQuestion]);
   useEffect(() => () => { active.current?.controller.abort(); }, []);
-  useEffect(() => {
-    if (!runningTurn && !busy) return;
-    const timer = window.setInterval(() => setElapsed(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [runningTurn?.id, busy]);
 
   const chooseSession = async (id: string) => {
     setConnection(undefined);
-    if (!id) { setSession(null); setError(''); return; }
+    if (!id) { model.accept(null); setError(''); return; }
     setLoading(true); setError('');
-    try { setSession(parseSession(await request(`/sessions/${encodeURIComponent(id)}`))); }
+    try { model.accept(parseSession(await request(`/sessions/${encodeURIComponent(id)}`))); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setLoading(false); }
   };
@@ -264,23 +203,27 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
       if (run.unsubmitted) step = await sendReceipt();
       while (!controller.signal.aborted) {
         run.sessionId = step.session.id;
-        setSession(step.session);
+        model.accept(step.session);
         if (step.connection === 'observer') { setConnection('observer'); break; }
         const command = step.command;
         if (!command) {
           const turn = step.session.turns.find(item => item.id === id);
           if (!turn || turn.status !== 'running') break;
-          setWorking(turn.activity?.label ?? (turn.activity?.phase === 'queued' ? t.queued : turn.activity?.phase === 'generating' ? t.generating : turn.steps.find(item => item.status === 'running')?.label ?? t.working));
-          await waitForProgress(controller.signal, turn.activity?.phase === 'browser' ? 150 : turn.activity?.phase === 'generating' ? 300 : 600);
-          const live = parseBot2Context(await currentHost.current.snapshot());
-          const result = await reliableRequest(`/turns/${id}/next`, post({ tabId: run.context.tabId, consumerId, context: live && compactBot2Context(live), cursor: step.cursor }, controller.signal), controller.signal);
-          if (result) step = parseStep(result);
+          model.working.set(turn.activity?.label ?? (turn.activity?.phase === 'queued' ? t.queued : turn.activity?.phase === 'generating' ? t.generating : turn.steps.find(item => item.status === 'running')?.label ?? t.working));
+          // 204 means the server cursor is unchanged. Keep polling for work
+          // without replaying the last response or touching any UI subscription.
+          while (!controller.signal.aborted) {
+            await waitForProgress(controller.signal, turn.activity?.phase === 'browser' ? 150 : turn.activity?.phase === 'generating' ? 300 : 600);
+            const live = parseBot2Context(await currentHost.current.snapshot());
+            const result = await reliableRequest(`/turns/${id}/next`, post({ tabId: run.context.tabId, consumerId, context: live && compactBot2Context(live), cursor: step.cursor }, controller.signal), controller.signal);
+            if (result) { step = parseStep(result); break; }
+          }
           continue;
         }
         if (executed.has(command.id)) throw new Error(t.alreadyExecuted);
         executed.add(command.id);
         await reliableRequest(`/turns/${id}/begin`, post({ tabId: run.context.tabId, consumerId, commandId: command.id }, controller.signal), controller.signal);
-        setWorking(command.label);
+        model.working.set(command.label);
         const before = parseBot2Context(await currentHost.current.snapshot());
         let receipt: Bot2Receipt;
         const contextChanged = !before || before.tabId !== run.context.tabId || before.surface !== run.context.surface || JSON.stringify(before.book) !== JSON.stringify(run.context.book) ||
@@ -331,7 +274,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
           JSON.stringify(currentAfter.book) === JSON.stringify(run.context.book);
         const expectedRevision = currentAfter.revision === run.context.revision || command.action === 'viewer.edit_pdf' && receipt.status === 'done';
         const after = sameDocument && !contextChanged && expectedRevision ? currentAfter : run.context;
-        setWorking(t.checking);
+        model.working.set(t.checking);
         run.context = compactBot2Context(after);
         run.unsubmitted = { receipt, context: run.context };
         step = await sendReceipt();
@@ -343,21 +286,23 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
       if (!controller.signal.aborted) {
         setError(reason instanceof Error ? reason.message : String(reason));
         if (run.sessionId) {
-          try { setSession(parseSession(await request(`/sessions/${encodeURIComponent(run.sessionId)}`))); } catch { /* Retain the last verified transcript. */ }
+          try { model.accept(parseSession(await request(`/sessions/${encodeURIComponent(run.sessionId)}`))); } catch { /* Retain the last verified transcript. */ }
         }
       }
     } finally {
       if (!controller.signal.aborted) {
         if (active.current === run) active.current = null;
-        setBusy(false); setWorking(undefined); setPendingQuestion(undefined);
+        setBusy(false); model.working.set(undefined); setPendingQuestion(undefined);
       }
     }
   };
 
   const submit = async (prompt?: string) => {
-    const text = (prompt ?? question).trim();
-    if ((!text && !images.length) || busy || loading || active.current || runningTurn) return;
-    setBusy(true); setError(''); setPendingQuestion(text || t.imageAttachment); setWorking(t.reading);
+    const text = (prompt ?? model.question.value).trim();
+    const images = model.images.value;
+    const pdfs = model.pdfs.value;
+    if ((!text && !images.length) || busy || loading || active.current || runningId) return;
+    setBusy(true); setError(''); setPendingQuestion(text || t.imageAttachment); model.working.set(t.reading);
     const controller = new AbortController();
     const id = uuid();
     let run: ActiveRun | undefined;
@@ -369,23 +314,23 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
       const pageText = await readPageText(context, controller.signal);
       const step = parseStep(await reliableRequest('/turns', post({ sessionId: session?.id, turnId: id, question: text, context: { ...run.context, ...(pageText && { pageText }) }, images: run.attachments,
         uploads: run.uploads.map(file => ({ name: file.name, size: file.size })) }, controller.signal), controller.signal));
-      if (prompt === undefined) setQuestion('');
-      setImages([]); setPdfs([]); setPendingQuestion(undefined);
+      if (prompt === undefined) model.question.set('');
+      model.images.set([]); model.pdfs.set([]); setPendingQuestion(undefined);
       await driveRun(run, step);
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       if (!controller.signal.aborted && active.current === run) active.current = null;
-      if (!controller.signal.aborted) { setBusy(false); setWorking(undefined); setPendingQuestion(undefined); }
+      if (!controller.signal.aborted) { setBusy(false); model.working.set(undefined); setPendingQuestion(undefined); }
     }
   };
 
   // Opening a saved conversation observes the actual server state. If the original
   // document is still this tab, safely reconnect the browser execution instead.
   useEffect(() => {
-    if (!open || busy || loading || !runningTurn || !session) return;
+    if (!open || busy || loading || !runningId || !session) return;
     const controller = new AbortController();
-    const turnId = runningTurn.id;
+    const turnId = runningId;
     void (async () => {
       try {
         const context = parseBot2Context(await currentHost.current.snapshot());
@@ -395,7 +340,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
           const result = await reliableRequest(`/turns/${turnId}/next`, post({ tabId: context.tabId, context: compactBot2Context(context), claim: false, cursor }, controller.signal), controller.signal);
           if (result) {
             const step = parseStep(result);
-            setSession(step.session);
+            model.accept(step.session);
             cursor = step.cursor;
             setConnection(step.connection);
             if (step.session.turns.find(turn => turn.id === turnId)?.status !== 'running') return;
@@ -413,24 +358,24 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
     })();
     return () => controller.abort();
     // The running turn ID and open state define the lifetime of the observer.
-  }, [open, busy, loading, runningTurn?.id, session?.id]);
+  }, [open, busy, loading, runningId, session?.id]);
 
   const cancel = async () => {
     const run = active.current;
-    if (!run && !runningTurn) return;
+    if (!run && !runningId) return;
     run?.controller.abort();
     setBusy(true);
-    setWorking(t.cancelling);
+    model.working.set(t.cancelling);
     try {
       const context = run?.context ?? parseBot2Context(await currentHost.current.snapshot());
       if (!context) throw new Error('The PDFit context is unavailable.');
-      const turnId = run?.id ?? runningTurn!.id;
+      const turnId = run?.id ?? runningId!;
       const sessionId = run?.sessionId ?? session?.id;
       const result = await request(`/turns/${turnId}/cancel`, post({ tabId: context.tabId, sessionId, context }));
-      if (result) setSession(parseStep(result).session);
+      if (result) model.accept(parseStep(result).session);
       else if (sessionId) await chooseSession(sessionId);
     } catch (reason) { setError(`${t.cancelUnknown} ${reason instanceof Error ? reason.message : String(reason)}`); }
-    finally { setWorking(undefined); setBusy(false); setPendingQuestion(undefined); active.current = null; recoverable.current = null; }
+    finally { model.working.set(undefined); setBusy(false); setPendingQuestion(undefined); active.current = null; recoverable.current = null; }
   };
 
   const close = () => { setOpen(false); launcherRef.current?.focus(); };
@@ -444,51 +389,24 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
     {launcher ? <Portal container={launcher}>{launcherButton}</Portal> : launcherButton}
     {open && <Frame kind="bot" book={book} id={panelId} testId="bot2-panel" title={t.name} icon={<SmartToyOutlinedIcon color="primary" fontSize="small" />} onClose={close}
       actions={<>
-        <Select value={session?.id ?? ''} displayEmpty size="small" inputProps={{ 'aria-label': t.history }} disabled={busy || loading}
-          onChange={event => void chooseSession(event.target.value)} sx={{ flex: 1, minWidth: 0, '.MuiSelect-select': { py: 0.5, fontSize: 13 } }}>
-          <MenuItem value="">{t.newConversation}</MenuItem>{session && !sessions.some(item => item.id === session.id) && <MenuItem value={session.id}>{session.title}</MenuItem>}
-          {sessions.map(item => <MenuItem key={item.id} value={item.id}>{item.title}</MenuItem>)}
-        </Select>
-        <Tooltip title={t.newConversation}><span><IconButton size="small" disabled={busy || loading} onClick={() => { setSession(null); setError(''); }} aria-label={t.newConversation}><AddIcon fontSize="small" /></IconButton></span></Tooltip>
+        <SessionPicker model={model} t={t} disabled={busy || loading} chooseSession={chooseSession} />
+        <Tooltip title={t.newConversation}><span><IconButton size="small" disabled={busy || loading} onClick={() => { model.accept(null); setError(''); }} aria-label={t.newConversation}><AddIcon fontSize="small" /></IconButton></span></Tooltip>
       </>}>
       <Box ref={log} role="log" aria-label={t.name} onScroll={event => { const { scrollTop, clientHeight, scrollHeight } = event.currentTarget; followEnd.current = scrollHeight - scrollTop - clientHeight < 48; }}
         sx={{ flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain', p: 1.5 }}>
-        {loading && <CircularProgress size={22} />}
-        {!session && !pendingQuestion && !loading && <Typography variant="body2" color="text.secondary">{t.empty}</Typography>}
-        <Stack spacing={2}>{session?.turns.map(turn => <Reply key={turn.id} turn={turn} host={host} t={t} />)}</Stack>
-        {pendingQuestion && <Paper elevation={0} sx={{ p: 1.5, mt: 1, bgcolor: 'action.selected' }}><Typography variant="body2">{pendingQuestion}</Typography></Paper>}
-        {(working || runningTurn) && <Stack role="status" direction="row" spacing={1} alignItems="center" sx={{ mt: 2 }}><CircularProgress size={16} /><Typography variant="caption">{working ?? runningTurn?.activity?.label ?? (connection === 'observer' ? t.observing : t.checkingServer)}{runningTurn?.activity && ` · ${t.seconds(Math.max(0, Math.floor((elapsed - runningTurn.activity.startedAt) / 1000)))}`}</Typography></Stack>}
-        {runningTurn?.status === 'running' && !busy && connection === 'observer' && <Alert severity="info" sx={{ mt: 1 }}>{t.observerNotice}</Alert>}
-        {!runningTurn && !busy && session?.turns.at(-1)?.status === 'incomplete' && <Button size="small" onClick={() => setQuestion(session.turns.at(-1)!.question)}>{t.rewrite}</Button>}
-        {error && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setError('')}>{error}</Alert>}
+        <Box ref={content}>
+          {loading && <CircularProgress size={22} />}
+          {!session && !pendingQuestion && !loading && <Typography variant="body2" color="text.secondary">{t.empty}</Typography>}
+          {session && <Transcript key={session.id} model={session.transcript} t={t} onPage={onPage} />}
+          {pendingQuestion && <Paper elevation={0} sx={{ p: 1.5, mt: 1, bgcolor: 'action.selected' }}><Typography variant="body2">{pendingQuestion}</Typography></Paper>}
+          <WorkingStatus model={model} running={!!runningId} observer={connection === 'observer'} t={t} />
+          {runningId && !busy && connection === 'observer' && <Alert severity="info" sx={{ mt: 1 }}>{t.observerNotice}</Alert>}
+          {!runningId && !busy && session?.rewrite !== undefined && <Button size="small" onClick={() => model.question.set(session.rewrite!)}>{t.rewrite}</Button>}
+          {error && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setError('')}>{error}</Alert>}
+        </Box>
       </Box>
-      <Box component="form" onSubmit={event => { event.preventDefault(); void submit(); }} sx={{ p: 1, pr: 3, borderTop: '1px solid', borderColor: 'divider' }}>
-        {images.length > 0 && <Stack direction="row" spacing={1} sx={{ mb: 1, overflowX: 'auto' }}>{images.map((image, index) => <Box key={index} sx={{ position: 'relative', width: 62, minWidth: 62 }}>
-          <Box component="img" src={`data:${image.mimeType};base64,${image.base64}`} alt={image.name} sx={{ width: '100%', height: 62, objectFit: 'cover', borderRadius: 1 }} />
-          <IconButton disabled={busy} size="small" aria-label={t.remove(image.name)} sx={{ position: 'absolute', right: 0, top: 0, bgcolor: 'background.paper', p: 0 }} onClick={() => setImages(previous => previous.filter((_, i) => i !== index))}><CloseIcon fontSize="small" /></IconButton>
-        </Box>)}</Stack>}
-        {pdfs.length > 0 && <Stack direction="row" spacing={0.5} sx={{ mb: 1, overflowX: 'auto' }}>{pdfs.map((file, index) => <Paper key={index} variant="outlined" sx={{ px: 1, display: 'flex', alignItems: 'center' }}>
-          <Typography variant="caption" noWrap sx={{ maxWidth: 160 }}>{file.name}</Typography>
-          <IconButton size="small" disabled={busy} aria-label={t.remove(file.name)} onClick={() => setPdfs(previous => previous.filter((_, i) => i !== index))}><CloseIcon fontSize="small" /></IconButton>
-        </Paper>)}</Stack>}
-        <Stack direction="row" spacing={0.5} alignItems="flex-end">
-          <input type="file" ref={upload} accept="image/png,image/jpeg,image/webp" multiple hidden onChange={event => void attach(event.target.files)} />
-          <Tooltip title={t.attachImages}><span><IconButton aria-label={t.attachImages} color="primary" disabled={busy || images.length >= 3} onClick={() => upload.current?.click()}><AttachFileIcon fontSize="small" /></IconButton></span></Tooltip>
-          <input type="file" ref={pdfUpload} accept="application/pdf,.pdf" multiple hidden onChange={event => void attachPdfs(event.target.files)} />
-          <Tooltip title={t.attachPdfs}><span><Button size="small" disabled={busy || pdfs.length >= 3} onClick={() => pdfUpload.current?.click()} sx={{ minWidth: 38, px: 0.5 }}>PDF</Button></span></Tooltip>
-          {surface === 'viewer' && <Tooltip title={t.ideas}><span><IconButton type="button" aria-label={t.ideas} disabled={busy || !!runningTurn || loading} onClick={() => void submit(t.ideaPrompt)}><LightbulbOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>}
-          <TextField autoFocus inputProps={{ maxLength: 32000, 'aria-label': t.question, dir: 'auto' }} data-testid="bot2-question" size="small" multiline maxRows={5} fullWidth placeholder={t.question} value={question} disabled={busy || !!runningTurn}
-            onChange={event => setQuestion(event.target.value)}
-            onPaste={event => {
-              const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
-              if (!files.length) return;
-              if (!event.clipboardData.getData('text/plain')) event.preventDefault();
-              void attach(files);
-            }}
-            onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void submit(); } }} />
-          {busy || runningTurn ? <IconButton aria-label={t.cancel} color="error" onClick={() => void cancel()}><StopCircleOutlinedIcon /></IconButton> : <IconButton aria-label={t.send} type="submit" color="primary" disabled={(!question.trim() && !images.length) || loading}><SendRoundedIcon /></IconButton>}
-        </Stack>
-      </Box>
+      <Composer model={model} t={t} busy={busy} running={!!runningId} loading={loading} setError={setError}
+        submit={submit} cancel={cancel} viewer={surface === 'viewer'} />
     </Frame>}
   </>;
 }
