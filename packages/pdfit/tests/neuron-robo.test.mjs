@@ -176,21 +176,59 @@ test('a page change rejects late data and clears only unseen prefetch; preferenc
   assert.equal(model.current.page, 7);
 });
 
-test('turning the page moves the last explanation into history while the new bubble is pending', async t => {
+test('turning pages retains the displayed explanation until a fresh response replaces it', async t => {
   const { model, posts, tick } = await reader(t, [message(1)]);
+  const first = model.current;
+  const updates = [];
+  model.subscribe(() => updates.push([model.current?.id, model.generating]));
   model.follow(3, 'ko');
-  assert.equal(model.current, undefined);
-  assert.equal(model.previous, true);
+  assert.equal(model.current, first);
+  assert.equal(model.previous, false);
+  assert.equal(model.generating, false);
   assert.ok(posts[0].signal.aborted);
   posts[0].finish(2);
   await flush();
-  assert.equal(model.current, undefined);
+  assert.equal(model.current, first);
   await tick(750);
+  assert.deepEqual(updates.at(-1), ['1', true]);
   posts[1].finish(3);
   await flush();
   assert.equal(model.current.id, '3');
+  assert.ok(updates.every(([id]) => id === '1' || id === '3'));
+  posts[2].finish(null);
+  await flush();
+  assert.deepEqual(updates.at(-1), ['3', false]);
   await model.move(-1);
   assert.equal(model.current.id, '1');
+});
+
+test('a saved explanation on another page bypasses the first-message hint even during history lookup', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const model = new RoboModel('/robo', async (_url, init) => init.body
+    ? Response.json({ redraft: true, idle: true })
+    : Response.json({ messages: [{ ...message(5), lesson: 'core' }], more: false }));
+  const hints = [];
+  model.subscribe(() => hints.push(model.waitingForFirstMessage));
+  model.follow(9, 'ko');
+  model.setVisible(true);
+  assert.equal(model.waitingForFirstMessage, false);
+  await flush();
+  assert.equal(model.current.page, 5);
+  assert.equal(model.generating, false);
+  assert.equal(hints.includes(true), false);
+});
+
+test('dismissing the only message never restarts the first-message hint', async t => {
+  const { model, posts, tick } = await reader(t);
+  assert.equal(model.waitingForFirstMessage, true);
+  assert.equal(model.generating, true);
+  posts[0].finish(2);
+  await flush();
+  model.dismiss();
+  await tick(10_001);
+  assert.equal(model.current, undefined);
+  assert.equal(model.waitingForFirstMessage, false);
+  assert.equal(model.generating, true);
 });
 
 test('retrying an empty bubble asks once and clears the waiting state without choosing a kind', async t => {
@@ -641,7 +679,7 @@ test('only the last disconnect cancels shared AI work, including queued requests
   assert.ok(queue.idle);
 });
 
-test('legacy history is available on demand but never shown automatically, and an idle page stops polling', async t => {
+test('legacy history stays visible and an idle page stops polling', async t => {
   t.mock.method(performance, 'now', () => Date.now());
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
   let calls = 0;
@@ -657,10 +695,8 @@ test('legacy history is available on demand but never shown automatically, and a
   t.mock.timers.tick(600_000);
   await flush();
   assert.equal(calls, 1);
-  assert.equal(model.current, undefined);
   assert.equal(model.waitingToRetry, true);
-  assert.equal(model.previous, true);
-  await model.move(-1);
+  assert.equal(model.previous, false);
   assert.equal(model.current.id, '1');
   model.follow(2, 'ko');
   t.mock.timers.tick(750);
