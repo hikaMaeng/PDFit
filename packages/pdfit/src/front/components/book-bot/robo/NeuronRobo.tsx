@@ -35,6 +35,7 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
   const selected = model.selection;
   const feedback = model.feedback;
   const undo = model.canUndo;
+  const showStatus = !message && !undo && (model.waitingForFirstMessage || model.waitingToRetry);
   const cardButtonId = useId();
   const small = model.minimized;
   const [trick, play] = useState(0);
@@ -102,8 +103,12 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
 
   return <><Box ref={root} data-testid="neuron-robo" sx={{ position: 'fixed', zIndex: 20,
     width: 'clamp(72px, 11vmin, 108px)', aspectRatio: '130 / 189', userSelect: 'none' }}>
-    <Box component="button" type="button" aria-label={t(ROBO.move)} title={t(ROBO.move)}
+    <Box component="button" type="button" aria-label={t(ROBO.move)} title={t(ROBO.move)} aria-busy={model.generating}
       sx={{ display: 'block', width: '100%', height: '100%', border: 0, p: 0, background: 'none',
+        '@media (prefers-reduced-motion: no-preference)': {
+          '@keyframes roboSignal': { '0%, 60%, 100%': { opacity: .18 }, '25%': { opacity: 1 } },
+          '& [data-robo-light]': { animation: 'roboSignal 1.2s ease-in-out infinite' },
+        },
         cursor: 'grab', '&:active': { cursor: 'grabbing' }, touchAction: 'none', filter: 'drop-shadow(0 3px 3px #061b3329)' }}
       onPointerDown={e => {
         if (e.button !== 0 || !e.isPrimary) return;
@@ -132,14 +137,14 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
         position.current = { x: rect.x + delta[e.key][0], y: rect.y + delta[e.key][1] };
         place(position.current);
       }}>
-      <Neuron speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
+      <Neuron generating={model.generating} speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
     </Box>
     <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => { play(0); model.setMinimized(true); }}
       sx={{ ...tool, position: 'absolute', top: 0, right: -hideOffset, bgcolor: 'background.paper', color: 'text.secondary',
         boxShadow: '0 1px 5px #08295240', '&:hover': { bgcolor: 'background.default' }, width: 22, height: 22 }}>
       <Remove sx={{ fontSize: 16 }}/>
     </IconButton>
-    <Box ref={bubble} data-testid="robo-bubble" sx={theme => ({
+    <Box ref={bubble} data-testid="robo-bubble" hidden={!message && !undo && !showStatus} sx={theme => ({
       position: 'absolute', width: quiz ? 'min(308px, calc(100vw - 16px))' : 'min(288px, calc(100vw - 16px))', boxSizing: 'border-box',
       borderRadius: '18px', bgcolor: 'background.paper', color: 'text.primary', px: '15px', pt: '12px', pb: '6px',
       filter: 'drop-shadow(0 4px 14px #061d3933)', border: '1px solid', borderColor: 'divider',
@@ -148,15 +153,12 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
       '&[data-side=above]:after': { bottom: -7, borderRight: 'inherit', borderBottom: 'inherit' },
       '&[data-side=below]:after': { top: -7, borderLeft: 'inherit', borderTop: 'inherit' },
     })}>
-      {!message && !undo && <Box sx={{ display: 'flex', alignItems: 'center', gap: .5, pb: '6px' }}>
+      {showStatus && <Box sx={{ display: 'flex', alignItems: 'center', gap: .5, pb: '6px' }}>
         <Box role="status" sx={{ flex: 1, fontSize: 14, lineHeight: 1.55, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
           {t(model.waitingToRetry ? ROBO.unavailable : ROBO.reading)}
         </Box>
         {model.waitingToRetry && <IconButton sx={tool} aria-label={t(ROBO.retryPage)} title={t(ROBO.retryPage)}
           onClick={() => model.retryPage()}><Refresh sx={{ fontSize: 17 }}/></IconButton>}
-        {model.previous && <IconButton sx={tool} aria-label={t(ROBO.previous)} title={t(ROBO.previous)} onClick={() => void model.move(-1)}>
-          <ChevronLeft fontSize="small"/>
-        </IconButton>}
         <IconButton sx={tool} id={cardButtonId} aria-label={t(ROBO.card)} title={t(ROBO.card)} aria-haspopup="dialog"
           data-testid="robo-card-open" onClick={() => void model.openCard()}>
           <TipsAndUpdatesOutlined sx={{ fontSize: 16 }}/>

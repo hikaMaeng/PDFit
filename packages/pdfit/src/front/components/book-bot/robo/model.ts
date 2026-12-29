@@ -50,6 +50,7 @@ export class RoboModel extends Emitter {
   private more = false;
   private loadingOlder = false;
   private loaded = false;
+  private hasShownMessage = false;
   private tabVisible = false;
   private folded: boolean;
   private generation?: AbortController;
@@ -62,6 +63,8 @@ export class RoboModel extends Emitter {
   private depth: 1 | 2 | 3 = 2;
   private length: 1 | 2 | 3 = 2;
   get waitingToRetry() { return this.paused || this.retryAt > 0; }
+  get waitingForFirstMessage() { return this.loaded && !this.hasShownMessage && !this.waitingToRetry; }
+  get generating() { return this.loaded && !!this.generation && !this.generation.signal.aborted; }
   retryPage() {
     if (this.current || !this.waitingToRetry) return;
     this.retryAt = 0;
@@ -297,18 +300,11 @@ export class RoboModel extends Emitter {
     }
   }
 
-  get previous() { return (this.cursor < 0 && this.shown >= 0) || this.cursor > 0 || (this.cursor === 0 && this.more && !this.loadingOlder); }
+  get previous() { return this.cursor > 0 || (this.cursor === 0 && this.more && !this.loadingOlder); }
   get next() { return this.cursor >= 0 && this.cursor < this.shown; }
 
   follow(page: number, language: string) {
     const changed = this.input && (page !== this.input.page || language !== this.input.language);
-    // Keep an open quiz, a feedback draft or a deliberate history visit intact.
-    if (changed && this.visible && this.current?.lesson && this.cursor === this.shown && !this.panel && !this.loadingOlder) {
-      this.gaze(false);
-      this.watch = undefined;
-      this.cursor = -1;
-      clearTimeout(this.timer);
-    }
     this.input = { page, language };
     if (changed) {
       // Abort obsolete work now, but only send the last page of a rapid scroll.
@@ -364,6 +360,7 @@ export class RoboModel extends Emitter {
 
   private show(index: number) {
     this.gaze(false);
+    this.hasShownMessage = true;
     this.cursor = index;
     this.shown = Math.max(this.shown, index);
     this.selected = this.panel = undefined;
@@ -485,11 +482,6 @@ export class RoboModel extends Emitter {
 
   async move(direction: -1 | 1) {
     if (direction === 1 ? !this.next : !this.previous) return;
-    if (direction === -1 && this.cursor < 0) {
-      this.show(this.shown);
-      this.record(this.current.id, { type: 'revisited', detail: {} });
-      return;
-    }
     if (direction === -1 && this.cursor === 0) {
       this.loadingOlder = true;
       this.emit();
@@ -528,11 +520,9 @@ export class RoboModel extends Emitter {
     }
     const controller = new AbortController();
     const { signal } = controller;
-    if (this.retryAt) {
-      this.retryAt = 0;
-      if (!this.current) this.emit();
-    }
+    this.retryAt = 0;
     this.generation = controller;
+    this.emit();
     try {
       if (!this.loaded) {
         const history = await this.history();
@@ -541,9 +531,8 @@ export class RoboModel extends Emitter {
         this.messages = history.messages;
         this.more = history.more;
         this.shown = this.messages.length - 1;
-        const latest = this.messages[this.shown];
-        if (latest && (latest.quiz || (latest.lesson && latest.page === this.input.page))) this.show(this.shown);
-        else if (latest) this.emit();
+        if (this.shown >= 0) this.show(this.shown);
+        else this.emit();
         if (!this.visible || signal.aborted) return;
       }
       const input: RoboInput = { ...this.input,
@@ -569,14 +558,16 @@ export class RoboModel extends Emitter {
       if (message.lesson && message.page !== this.input.page) { this.paused = true; return; }
       this.retried = false;
       this.messages.push(message);
-      if (!this.current || (!this.panel && message.lesson && this.current.page !== message.page && !this.current.quiz))
+      // Replace a previous page only when the reader is still on the latest bubble.
+      if (!this.current || (this.cursor === this.shown && !this.loadingOlder && !this.panel && !this.current.quiz &&
+          message.page === this.input.page && this.current.page !== message.page))
         this.show(this.messages.length - 1);
       else if (this.cursor === this.messages.length - 2) this.schedule();
     } catch {
       if (!signal.aborted) this.retryOnce(RETRY);
     } finally {
-      if (!signal.aborted && !this.current && this.waitingToRetry) this.emit();
       this.generation = undefined;
+      this.emit();
       void this.generate();
     }
   }
