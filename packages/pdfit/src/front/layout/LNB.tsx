@@ -376,7 +376,11 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     const request = ++tagsRequest.current;
     await Promise.allSettled([
       tagsApi.listSummary().then((data) => {
-        if (request === tagsRequest.current) setTags((current) => sameSnapshot(current, data) ? current : data);
+        if (request !== tagsRequest.current) return;
+        // A large tag tree must yield to clicks and to the folder membership response.
+        React.startTransition(() => {
+          setTags(current => sameSnapshot(current, data) ? current : data);
+        });
       }),
       tagsApi.countUntaggedBooks().then((count) => {
         if (request === tagsRequest.current) setUntaggedCount(count);
