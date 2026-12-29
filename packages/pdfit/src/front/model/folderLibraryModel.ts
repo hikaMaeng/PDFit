@@ -1,4 +1,5 @@
 import { uiText } from '../i18n/uiText.js';
+import { isPendingUploadDriveFileId } from '../viewer/openViewer.js';
 import type { PdfInfo } from '../api/folders.js';
 import { foldersApi } from '../api/folders.js';
 import { tagsApi } from '../api/tags.js';
@@ -9,9 +10,9 @@ import { isFolderOrChild } from '../../common/protocol/library-folder/index.js';
 export interface FolderLibraryState {
   files: PdfInfo[];
   fileTags: Record<string, string[]>;
-  isRootFolder: boolean;
   loading: boolean;
   error: string | null;
+  tagError: string | null;
   filesLoaded: boolean;
   tagsLoaded: boolean;
 }
@@ -43,9 +44,9 @@ class FolderModel {
   readonly state: FolderLibraryState = {
     files: [],
     fileTags: {},
-    isRootFolder: false,
     loading: false,
     error: null,
+    tagError: null,
     filesLoaded: false,
     tagsLoaded: false,
   };
@@ -78,8 +79,11 @@ class FolderModel {
 
   async refresh(): Promise<void> {
     this.invalidateFiles();
-    if (this.filesRequest) await this.filesRequest;
-    await this.ensure();
+    // A previous request may still be draining. Only the current revision can finish the refresh.
+    while (this.listeners.size && (!this.state.filesLoaded || (!this.state.error && !this.state.tagsLoaded))) {
+      await this.ensure();
+      await this.tagsRequest;
+    }
   }
 
   invalidateFiles(): void {
@@ -95,6 +99,12 @@ class FolderModel {
     if (!this.state.tagsLoaded && !this.tagsRequest) return;
     this.tagRevision += 1;
     this.state.tagsLoaded = false;
+    this.emit();
+  }
+
+  dismissError(): void {
+    this.state.error = null;
+    this.state.tagError = null;
     this.emit();
   }
 
@@ -159,8 +169,9 @@ class FolderModel {
   removeTag(filename: string, tag: string, driveFileId?: string): void {
     const identity = fileIdentity(filename, driveFileId);
     const current = this.state.fileTags[identity] ?? [];
-    if (!current.includes(tag)) return;
+    // A confirmed removal can arrive while a refresh still contains the old tag.
     if (this.tagsRequest) this.tagRevision += 1;
+    if (!current.includes(tag)) return;
     this.state.fileTags = { ...this.state.fileTags, [identity]: current.filter((item) => item !== tag) };
     this.emit();
   }
@@ -174,9 +185,12 @@ class FolderModel {
       this.emit();
     }
     try {
-      const files = await foldersApi.listFiles(this.folderName);
+      const saved = await foldersApi.listFiles(this.folderName);
       if (revision !== this.fileRevision) return;
       const previous = this.state.files;
+      // The server cannot list uploads that are still queued or in transit.
+      const pending = previous.filter(file => isPendingUploadDriveFileId(file.driveFileId));
+      const files = pending.length ? [...saved, ...pending] : saved;
       if (files.length !== previous.length || files.some((file, index) => !samePdf(previous[index], file))) {
         const byId = new Map(previous.map((file) => [fileIdentity(file.name, file.driveFileId), file]));
         this.state.files = files.map((file) => {
@@ -206,10 +220,7 @@ class FolderModel {
   private async loadTags(): Promise<void> {
     const revision = this.tagRevision;
     try {
-      const [tagMap, isRootFolder] = await Promise.all([
-        tagsApi.listForFolder(this.folderName),
-        foldersApi.isRoot(this.folderName),
-      ]);
+      const tagMap = await tagsApi.listForFolder(this.folderName);
       if (revision !== this.tagRevision) return;
       const previous = this.state.fileTags;
       const keys = Object.keys(tagMap);
@@ -219,12 +230,15 @@ class FolderModel {
           sameTags(previous[key], tagMap[key]) ? previous[key] : tagMap[key],
         ]));
       }
-      this.state.isRootFolder = isRootFolder;
       this.state.tagsLoaded = true;
+      this.state.tagError = null;
       this.emit();
-    } catch {
-      // Keep the current map and retry on the next explicit invalidation.
-      if (revision === this.tagRevision) this.state.tagsLoaded = true;
+    } catch (error) {
+      if (revision !== this.tagRevision) return;
+      // Keep the previous map until the next explicit refresh.
+      this.state.tagsLoaded = true;
+      this.state.tagError = error instanceof Error ? error.message : uiText("로드 실패");
+      this.emit();
     } finally {
       this.tagsRequest = null;
       if (revision !== this.tagRevision) this.emit();
@@ -257,6 +271,10 @@ class FolderLibraryModel {
       this.folders.set(folderName, model);
     }
     return model;
+  }
+
+  async refresh(): Promise<void> {
+    await Promise.all(Array.from(this.folders.values(), model => model.refresh()));
   }
 
   invalidateFiles(folderNames?: Iterable<string>): void {

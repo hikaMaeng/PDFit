@@ -10,6 +10,7 @@ import { RSC } from './resource.js';
 import TagChip from './TagChip.js';
 import { formatDocumentOpenedDate, getDocumentOpenedAt, subscribeDocumentOpenHistory } from '../model/documentOpenHistory.js';
 import { bookMetadataApi } from '../api/bookMetadata.js';
+import { LibraryRefreshEvent } from '../model/libraryRefresh.js';
 import { viewerStateApi } from '../api/viewerState.js';
 import FavoriteToggle, { FavoriteButton } from './FavoriteToggle.js';
 import { BookStickerButton } from './stickers/BookStickerButton.js';
@@ -42,6 +43,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
   const [infoPinned, setInfoPinned] = useState(false);
   const [infoHovered, setInfoHovered] = useState(false);
   const [infoRequested, setInfoRequested] = useState(false);
+  const [infoRevision, setInfoRevision] = useState(0);
   const [lastPage, setLastPage] = useState<number | null>(null);
   const openedAt = useSyncExternalStore(subscribeDocumentOpenHistory, () => getDocumentOpenedAt({ folder: props.folder, filename: props.filename, driveFileId: props.driveFileId }), () => null);
   const openedLabel = formatDocumentOpenedDate(openedAt, language);
@@ -72,7 +74,18 @@ export default function PdfCoverItem(props: LibraryBookProps) {
     let cancelled = false;
     viewerStateApi.get(props.folder, props.filename, props.driveFileId).then((state) => { if (!cancelled) setLastPage(typeof state?.page === 'number' ? state.page : null); }).catch(() => { if (!cancelled) setLastPage(null); });
     return () => { cancelled = true; };
-  }, [infoRequested, openedAt, pending, props.driveFileId, props.filename, props.folder, readOnlySource]);
+  }, [infoRequested, infoRevision, openedAt, pending, props.driveFileId, props.filename, props.folder, readOnlySource]);
+
+  useEffect(() => {
+    if (!infoRequested || pending || readOnlySource) return;
+    const refresh = (event: Event) => {
+      if (!(event instanceof LibraryRefreshEvent)) return;
+      if (infoPinned || infoHovered) setInfoRevision(value => value + 1);
+      else { setInfoRequested(false); setLastPage(null); }
+    };
+    window.addEventListener('folders-changed', refresh);
+    return () => window.removeEventListener('folders-changed', refresh);
+  }, [infoRequested, infoPinned, infoHovered, pending, readOnlySource]);
 
   const lastPageLabel = lastPage !== null && (lastPage > 1 || openedAt) ? String(lastPage) : '—';
   const infoLabel = infoPinned ? t('hideCoverInfo') : t('showCoverInfo');

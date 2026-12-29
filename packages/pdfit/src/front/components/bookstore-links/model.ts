@@ -52,6 +52,15 @@ async function read(url: string, lookup: Lookup, method: 'POST' | 'GET'): Promis
 
 export const bookstoreLinksModel = {
   get: (url: string) => completed.get(url) ?? lookups.get(url)?.data,
+  refreshVisible() {
+    // Only recheck resolved links. Pending lookups already poll, and a GET starts no searches.
+    for (const [url, lookup] of lookups) {
+      if (!completed.has(url) || !lookup.data) continue;
+      lookup.controller.abort();
+      lookup.controller = new AbortController();
+      void read(url, lookup, 'GET');
+    }
+  },
   subscribe(url: string, listener: () => void) {
     let lookup = lookups.get(url);
     if (!lookup) {

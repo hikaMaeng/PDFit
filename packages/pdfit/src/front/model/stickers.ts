@@ -213,13 +213,13 @@ function schedule(book: BookStickers) {
   if (!queued.size) queueMicrotask(flush);
   queued.add(book);
 }
-const refresh = () => {
+export const refreshStickerCounts = () => {
   knownCounts.clear();
   visible.forEach(schedule);
 };
 export function watchStickers(book: BookStickers) {
   if (!visible.size) {
-    window.addEventListener('focus', refresh);
+    window.addEventListener('focus', refreshStickerCounts);
     unsubscribe = subscribeWindowSyncMessage<{ documentId: string; scope: string }>('document-annotations.changed', change => {
       if (change.scope !== accountScopedName('')) return;
       knownCounts.delete(change.documentId);
@@ -233,6 +233,6 @@ export function watchStickers(book: BookStickers) {
   return () => {
     visible.delete(book);
     queued.delete(book);
-    if (!visible.size) { knownCounts.clear(); window.removeEventListener('focus', refresh); unsubscribe?.(); }
+    if (!visible.size) { knownCounts.clear(); window.removeEventListener('focus', refreshStickerCounts); unsubscribe?.(); }
   };
 }

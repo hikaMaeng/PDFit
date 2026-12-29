@@ -60,6 +60,9 @@ async function loadBatch() {
 }
 
 export const bookCommentCountModel = {
+  refreshLibrary() {
+    for (const entry of entries.values()) if (!entry.book.freeDrive) enqueue(entry);
+  },
   invalidate(book: CommentBook) {
     const entry = entries.get(bookKey(book));
     if (entry) enqueue(entry);

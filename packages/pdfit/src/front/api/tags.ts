@@ -128,15 +128,6 @@ export const tagsApi = {
     return result;
   },
 
-  clearFolderTags: async (folder: string) => {
-    const result = await request<{ ok: boolean; removed: number }>(
-      `/tags/folder/${encodeURIComponent(folder)}`,
-      { method: 'DELETE' },
-    );
-    publishTagChange({ folder });
-    return result;
-  },
-
   /** PDF에서 태그 제거 */
   removeTag: async (folder: string, filename: string, tag: string, driveFileId?: string | null) => {
     const result = await request<{ ok: boolean }>(

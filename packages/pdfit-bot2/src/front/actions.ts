@@ -465,7 +465,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'library.list_folders': return get('/api/folders');
     case 'library.list_books': return get(`/api/folders/${encode(a.folder)}/files`);
     case 'library.recent': return get('/api/folders/recent-books');
-    case 'library.refresh': return mutation(send('/api/folders/refresh', 'POST'), events);
+    case 'library.refresh': return mutation(send('/api/folders/refresh', 'POST'), context.surface === 'library' ? ['library-refreshed'] : events);
     case 'library.create_folder': return mutation(send('/api/folders', 'POST', { name: a.name, parent: a.parent }), events);
     case 'library.rename_folder': return mutation(send(`/api/folders/${encode(a.folder)}`, 'PATCH', { newName: a.newName }), events);
     case 'library.folder_color': return mutation(send(`/api/folders/${encode(a.folder)}/color`, 'PATCH', { color: a.color }), events);
@@ -507,7 +507,6 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'tags.remove': return mutation(send(`${tagPath()}/${encode(a.tag)}` + query({ driveFileId: book().driveFileId }), 'DELETE'), ['tags-changed']);
     case 'tags.delete': return mutation(send(`/api/tags/${encode(a.tag)}`, 'DELETE'), ['tags-changed']);
     case 'tags.delete_all': return mutation(send('/api/tags','DELETE'),['tags-changed']);
-    case 'tags.clear_folder': return mutation(send(`/api/tags/folder/${encode(a.folder)}`,'DELETE'),['tags-changed']);
     case 'tags.color': return mutation(send(`/api/tags/${encode(a.tag)}/color`, 'PATCH', { color: a.color }), ['tags-changed']);
     case 'tags.details': return mutation(send(`/api/tags/${encode(a.id)}/details`,'PATCH',{ previousName:a.previousName,name:a.name,color:a.color,icon:a.icon }),['tags-changed']);
     case 'tags.auto': return mutation(send(`${tagPath()}/auto`, 'POST', { driveFileId: book().driveFileId }), ['tags-changed']);
@@ -949,7 +948,7 @@ const confirmationActions = new Set([
   'library.delete_folder', 'library.delete_book', 'tags.delete', 'tag_folders.remove', 'ocr.delete', 'outline.delete', 'index.reset',
   'calendar.delete_plan', 'sharing.send_book', 'sharing.send_tag', 'sharing.revoke', 'sharing.dismiss', 'drive.remove_mount',
   'study.comic_delete', 'study.education_delete', 'study.episode_delete', 'drive.remove_account', 'settings.server_delete',
-  'tags.delete_all','tags.clear_folder','speech.script_reset','drive.clip_delete','drive.comment_delete','settings.model_candidate_delete','settings.mcp_delete','settings.mcp_create','study.education_reference_remove',
+  'tags.delete_all','speech.script_reset','drive.clip_delete','drive.comment_delete','settings.model_candidate_delete','settings.mcp_delete','settings.mcp_create','study.education_reference_remove',
 ]);
 
 async function confirmAction(command: Bot2Command, context: Bot2Context, signal: AbortSignal): Promise<boolean> {

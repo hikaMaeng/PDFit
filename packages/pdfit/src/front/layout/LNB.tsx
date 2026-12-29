@@ -58,6 +58,7 @@ import type { TagFolder, TagFolderDirection } from '../../common/protocol/tagFol
 import { tagFoldersModel, type TagDragPayload } from '../model/tagFoldersModel.js';
 import { folderLibraryModel } from '../model/folderLibraryModel';
 import { listBookmarkIds } from '../api/bookmarks';
+import { LibraryRefreshEvent, refreshLibrary, reloadLibrary } from '../model/libraryRefresh.js';
 import { refreshCoverOverrides } from '../api/covers';
 import { subscribeBookmarkChanges, type BookmarkChangeTarget } from '../model/bookmarkEvents.js';
 import { bookClipCountModel } from '../model/bookClipCountModel.js';
@@ -422,10 +423,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     setRefreshing(true);
     dialogs.error.set(null);
     try {
-      await foldersApi.refresh();
-      folderLibraryModel.invalidateFiles();
-      folderLibraryModel.invalidateTags();
-      await Promise.all([loadFolders(), loadTags(), loadBookmarkCount(), favoritesModel.load(), tagFoldersModel.load()]);
+      await refreshLibrary();
     } catch (caught) {
       dialogs.error.set(caught instanceof Error ? caught.message : ui("새로고침에 실패했습니다."));
     } finally {
@@ -448,7 +446,12 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   }, [loadBookmarkCount, loadFolders, loadTags]);
 
   useEffect(() => {
-    const onFolderChange = () => void loadFolders();
+    const onFolderChange = (event: Event) => {
+      if (event instanceof LibraryRefreshEvent) event.reads.push(loadFolders(), loadTags(), loadBookmarkCount());
+      else void loadFolders();
+    };
+    const onAssistantRefresh = () => void reloadLibrary();
+    window.addEventListener('library-refreshed', onAssistantRefresh);
     const onTagChange = () => void loadTags();
     const onOptimisticTagChange = (event: Event) => {
       const { name, delta } = (event as CustomEvent<TagSummaryOptimisticDetail>).detail;
@@ -479,6 +482,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
     const disconnectBookCommentCounts = bookCommentCountModel.connect();
 
     return () => {
+      window.removeEventListener('library-refreshed', onAssistantRefresh);
       window.removeEventListener('folders-changed', onFolderChange);
       window.removeEventListener('tags-changed', onTagChange);
       window.removeEventListener('book-tags-changed', onBookTagsChange);
@@ -487,7 +491,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
       disconnectBookClipCounts();
       disconnectBookCommentCounts();
     };
-  }, [loadFolders, loadTags, watchBookmarkCount]);
+  }, [loadFolders, loadTags, loadBookmarkCount, watchBookmarkCount]);
 
   useEffect(() => {
     let source: EventSource | null = null;

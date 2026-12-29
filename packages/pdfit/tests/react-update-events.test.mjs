@@ -51,6 +51,14 @@ test('bookstore polling preserves an unchanged snapshot and continues to complet
   assert.equal(changes, 2);
   t.mock.timers.tick(10000);
   assert.equal(reads, 3);
+  bookstoreLinksModel.refreshVisible();
+  await flush();
+  assert.equal(reads, 4);
+  assert.equal(changes, 2);
+  stop();
+  bookstoreLinksModel.refreshVisible();
+  await flush();
+  assert.equal(reads, 4);
 });
 
 test('OCR skips hidden polling, catches up once, and cancels after last unsubscribe', async t => {

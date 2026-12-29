@@ -20,8 +20,6 @@ export interface TagMutationLocks {
   autoTagSlotsFull: boolean;
   autoTagPhase: (bookKey: string) => AiModelProgress | undefined;
   setAutoTagPhase: (bookKey: string, phase: AiModelProgress) => void;
-  /** 진행 중인 작업이 하나라도 있는지(폴더 단위 작업이 기다려야 하는 경우에만 쓴다). */
-  anyBusy: boolean;
   /** 잠금을 얻으면 true. 같은 책이 이미 작업 중이거나 AI 상한에 걸리면 false. */
   begin: (scope: TagMutationScope, bookKey: string) => boolean;
   end: (scope: TagMutationScope, bookKey: string) => void;
@@ -76,5 +74,5 @@ export function useTagMutationLocks(): TagMutationLocks {
     heldRef.current.set(key, phase);
     publish();
   }, [publish]);
-  return { isBookBusy, isAutoTagging, autoTagPhase, setAutoTagPhase, autoTagSlotsFull, anyBusy: held.size > 0, begin, end };
+  return { isBookBusy, isAutoTagging, autoTagPhase, setAutoTagPhase, autoTagSlotsFull, begin, end };
 }

@@ -174,7 +174,6 @@ export interface MetadataStore {
   addTag(folder: string, filename: string, tag: string, driveFileId?: string): Promise<void>;
   addTags?(relations: Array<{ folder: string; filename: string; tag: string; driveFileId?: string }>): Promise<void>;
   removeTag(folder: string, filename: string, tag: string, driveFileId?: string): Promise<void>;
-  removeFolderTags?(folder: string): Promise<number>;
   deleteTag(tag: string): Promise<void>;
   deleteAllTags(): Promise<void>;
   updateTagColor(tag: string, color: string): Promise<void>;

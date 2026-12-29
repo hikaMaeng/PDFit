@@ -200,27 +200,6 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
     }
   });
 
-  router.delete('/folder/:folder', async (req: Request, res: Response) => {
-    try {
-      const metadataStore = await resolveMetadataStore(metadataStoreResolver, req);
-      let removed = 0;
-      if (metadataStore.removeFolderTags) {
-        removed = await metadataStore.removeFolderTags(req.params.folder);
-      } else {
-        const folderTags = await metadataStore.listFolderTags(req.params.folder);
-        for (const [filename, tags] of Object.entries(folderTags)) {
-          for (const tag of tags) {
-            await metadataStore.removeTag(req.params.folder, filename, tag);
-            removed += 1;
-          }
-        }
-      }
-      res.json({ ok: true, removed });
-    } catch (error) {
-      res.status(500).json({ error: String(error) });
-    }
-  });
-
   router.get('/book/:folder/:filename', async (req: Request, res: Response) => {
     try {
       const metadataStore = await resolveMetadataStore(metadataStoreResolver, req);

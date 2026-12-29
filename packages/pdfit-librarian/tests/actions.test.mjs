@@ -297,3 +297,8 @@ test('visible elapsed clock stops on hide, catches up on return and stops on uns
   page.dispatchEvent(new Event('visibilitychange'));
   assert.equal(ticks.at(-1), 7);
 });
+
+test('the tag catalog keeps book edits and folder reads without folder-wide removal', () => {
+  assert.equal(actionFor('tags.clear_folder'), undefined);
+  for (const id of ['tags.folder', 'tags.remove', 'tags.auto_folder', 'tags.delete_all']) assert.ok(actionFor(id));
+});

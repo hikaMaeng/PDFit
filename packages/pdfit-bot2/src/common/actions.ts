@@ -106,7 +106,6 @@ export const actionCatalog: ActionSpec[] = [
   action('tags.remove', '책 태그 제거', 'Remove one tag from a specific book.', 'change', { ...book, tag: name }, ['tag']),
   action('tags.delete', '태그 삭제', 'Delete a tag and all its links, when explicitly requested.', 'change', { tag: name }, ['tag']),
   action('tags.delete_all', '모든 태그 삭제', 'Delete all library tags and their assignments, subject to confirmation.', 'change'),
-  action('tags.clear_folder', '폴더 전체 태그 해제', 'Remove all tag associations within the specified library folder, subject to confirmation.', 'change', { folder:name }, ['folder']),
   action('tags.color', '태그 색상 변경', 'Set a tag display color.', 'change', { tag: name, color }, ['tag', 'color']),
   action('tags.details', '태그 이름·아이콘 편집', 'Change the selected tag name, color or icon using its current tag ID and previous name.', 'change', { id, previousName:name, name:nonempty(200), color, icon:nonempty(100) }, ['id','previousName']),
   action('tags.auto', 'AI 도서 분류', 'Have the configured classification model update a book tags.', 'change', book),

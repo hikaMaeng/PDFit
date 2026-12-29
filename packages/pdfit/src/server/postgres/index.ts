@@ -554,11 +554,6 @@ export class PostgresMetadataStore implements MetadataStore {
     return this.changeBookTags(folder, filename, { addedTags: [], removedTags: [tag] });
   }
 
-  async removeFolderTags(folder: string): Promise<number> {
-    const result = await this.db.query('DELETE FROM book_tags WHERE folder = $1', [folder]);
-    return result.rowCount ?? 0;
-  }
-
   async deleteTag(tag: string): Promise<void> {
     await this.db.query('DELETE FROM tags WHERE name = $1', [tag]);
   }

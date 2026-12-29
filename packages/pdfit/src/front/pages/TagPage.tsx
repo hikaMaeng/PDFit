@@ -22,6 +22,7 @@ import ScheduleIcon from '@mui/icons-material/Schedule';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
 import DeleteIcon from '@mui/icons-material/Delete';
 import { tagsApi, BookRef } from '../api/tags';
+import { LibraryRefreshEvent, refreshLibrary } from '../model/libraryRefresh.js';
 import { foldersApi, FolderInfo } from '../api/folders';
 import { favoritesApi } from '../api/favorites';
 import { favoritesModel } from '../model/favoritesModel';
@@ -170,8 +171,8 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   const refreshBooks = async () => {
     setRefreshing(true);
     try {
-      if (recent) await foldersApi.refresh();
-      await loadBooks(true);
+      if (recent) await refreshLibrary();
+      else await loadBooks(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : ui("새로고침에 실패했습니다."));
     } finally {
@@ -223,8 +224,10 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
   }, [favorites, loadBooks]);
 
   useEffect(() => {
-    if (!recent && !loadSelection) return;
-    const reload = () => void loadBooks(true);
+    const reload = (event: Event) => {
+      if (event instanceof LibraryRefreshEvent) event.reads.push(loadBooks(true));
+      else if (recent || loadSelection) void loadBooks(true);
+    };
     if (loadSelection) window.addEventListener('focus', reload);
     window.addEventListener('folders-changed', reload);
     window.addEventListener(RECENT_BOOKS_CHANGED_EVENT, reload);
