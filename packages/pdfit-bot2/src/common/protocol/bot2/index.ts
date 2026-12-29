@@ -25,6 +25,7 @@ export type Bot2Command = {
   args: Record<string, unknown>;
   kind: Bot2ActionKind;
   label: string;
+  diagram?: Bot2Artifact;
 };
 export type Bot2Receipt = { commandId: string; status: Bot2ReceiptStatus; data?: unknown; message?: string };
 export type Bot2Artifact = { id: string; kind: 'quiz' | 'diagram' | 'image' | 'audio'; title: string; data: unknown };

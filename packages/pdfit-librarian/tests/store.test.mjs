@@ -163,6 +163,15 @@ test('librarian leases expire by DB time and late comment evidence never restart
       });
     }
     const age = id => pool.query("UPDATE pdfit_librarian_turns SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [id]);
+    const interrupted = await start();
+    interrupted.state.messages.push({ role: 'user', content: 'test' });
+    interrupted.state.sent = { count: 1, hash: 'fixture' };
+    assert.equal(await a.save(interrupted, 'processing'), true);
+    await a.cancel(interrupted.state.turn.id, tabId, undefined, '받은 부분');
+    await b.cancel(interrupted.state.turn.id, tabId, undefined, 'duplicate');
+    assert.deepEqual((await b.run(interrupted.state.turn.id)).state.messages, [
+      { role: 'user', content: 'test' }, { role: 'assistant', content: '받은 부분' },
+    ]);
     const first = await start(), id = first.state.turn.id;
     await b.expire('B');
     assert.equal((await b.run(id)).phase, 'processing');

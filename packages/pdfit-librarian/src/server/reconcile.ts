@@ -80,8 +80,9 @@ export function reconcileJob(state: RunState, command: LibrarianCommand, data: u
       }
     } else if (item.kind === 'batch' && command.action === 'study.batch_status' && isRecord(data) && isRecord(data.batch) && data.batch.id === item.id) {
       const status = data.batch.status;
-      if (status === 'done' || status === item.desiredStatus) final = 'done';
-      if (status === 'attention' && !item.desiredStatus) final = 'failed';
+      if (item.desiredStatus && status === item.desiredStatus) final = 'done';
+      if (status === 'done') final = item.desiredStatus === 'paused' ? 'failed' : 'done';
+      if (status === 'attention' || status === 'failed' || status === 'cancelled') final = 'failed';
     }
     if (!final) continue;
     const step = state.turn.steps.find(step => step.id === item.stepId && step.status === 'pending');

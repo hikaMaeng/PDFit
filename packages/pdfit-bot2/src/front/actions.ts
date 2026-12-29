@@ -1,3 +1,4 @@
+import { diagramImage } from './commentDiagram.js';
 import { actionFor, validateActionArgs, validateActionContext } from '../common/actions.js';
 import { BOT2_PAGE_TEXT_LIMIT, type Bot2Command, type Bot2Context, type Bot2Receipt } from '../common/protocol/bot2/index.js';
 import { savedPages } from '../common/savedPages.js';
@@ -20,6 +21,22 @@ class ActionFailure extends Error {
 function record(value: unknown): JsonRecord | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : undefined;
 }
+export function cancellationResult(result: ApiResult, id: unknown, source: 'ocr' | 'study' | 'education'): ApiResult {
+  const job = record(source === 'ocr' ? record(result.data)?.job : result.data);
+  if (!job || typeof id !== 'string' || job.id !== id) {
+    return { ...result, receiptStatus: 'unknown', message: '응답에서 취소 대상의 작업 번호를 확인할 수 없습니다.' };
+  }
+  const status = source === 'study' ? job.phase : job.status;
+  if (status === 'cancelled') return { ...result, receiptStatus: 'done' };
+  if (['done', 'completed', 'succeeded', 'failed'].includes(String(status))) {
+    return { ...result, receiptStatus: 'failed', message: '이미 종료된 작업이라 취소하지 못했습니다.' };
+  }
+  if (job.running === true || ['queued', 'pending', 'running', 'processing', 'cancelling', 'stopping'].includes(String(status))) {
+    return { ...result, receiptStatus: 'pending', message: '작업이 아직 종료되지 않았습니다. 같은 작업 번호의 상태를 확인하세요.' };
+  }
+  return { ...result, receiptStatus: 'unknown', message: '작업이 취소됐는지 확인할 수 없습니다.' };
+}
+
 const encode = (segment: unknown) => {
   const value = String(segment ?? '');
   if (!value || value === '.' || value === '..' || value.includes('\0')) throw new ActionFailure('Invalid target identifier.');
@@ -172,7 +189,9 @@ async function previewImage(path: string, signal: AbortSignal, page: unknown): P
 
 async function readerImage(host: Host, index: unknown): Promise<{file:File; base64:string; mimeType:string}> {
   if (!Number.isInteger(index) || Number(index) < 1 || Number(index) > 3) throw new ActionFailure('A reader image attachment index is required.');
-  const result = await host.execute('host.image_attachment', { attachment:index });
+  const result = await host.execute('host.image_attachment', { attachment:index }).catch(() => {
+    throw new ActionFailure('독자가 올린 이미지를 찾지 못했습니다. 다이어그램은 diagramId로 지정하세요.');
+  });
   if (result instanceof File) {
     const bytes = new Uint8Array(await result.arrayBuffer());
     let binary = '';
@@ -186,8 +205,12 @@ async function readerImage(host: Host, index: unknown): Promise<{file:File; base
   return {file:new File([bytes],filename,{type:value.mimeType}),base64:value.imageBase64,mimeType:value.mimeType};
 }
 
-async function commentImages(args:JsonRecord, host:Host, existing?: JsonRecord): Promise<unknown[]|undefined> {
-  if (args.attachments === undefined && args.retainedImageIds === undefined) return undefined;
+async function commentImages(command: Bot2Command, host:Host, existing?: JsonRecord): Promise<unknown[]|undefined> {
+  const { args, diagram } = command;
+  if ((diagram || args.diagramId || command.action === 'comments.attach_diagram') && (!diagram || diagram.id !== args.diagramId)) {
+    throw new ActionFailure('첨부할 다이어그램을 찾지 못했습니다.');
+  }
+  if (!diagram && args.attachments === undefined && args.retainedImageIds === undefined) return undefined;
   const images = Array.isArray(existing?.images) ? existing.images : [];
   const ids = Array.isArray(args.retainedImageIds) ? args.retainedImageIds : images.map(image=>record(image)?.id);
   if (ids.some(id=>!images.some(image=>record(image)?.id===id))) throw new ActionFailure('A retained comment image no longer exists.');
@@ -196,6 +219,10 @@ async function commentImages(args:JsonRecord, host:Host, existing?: JsonRecord):
     const image=await readerImage(host,index);
     if(image.file.size>3*1024*1024) throw new ActionFailure('A comment image exceeds the 3 MB limit.');
     payload.push({id:crypto.randomUUID(),name:image.file.name.slice(0,200),mimeType:image.mimeType,base64:image.base64});
+  }
+  if (diagram && !ids.includes(diagram.id)) {
+    try { payload.push(diagramImage(diagram)); }
+    catch { throw new ActionFailure('다이어그램을 이미지로 만들지 못했습니다. 관계 수나 글자 수를 줄여 주세요.'); }
   }
   if(payload.length>4) throw new ActionFailure('An existing comment supports at most four images.');
   return payload;
@@ -451,7 +478,10 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     }
     const args = command.action === 'library.open_book' ? { ...a, ...targetBook(a, context, true) } : command.action === 'cover.upload' ? { ...a, ...book() } : a;
     const data = await host.execute(command.action, args);
-    if (data === false || record(data)?.ok === false || record(data)?.status === 'failed') throw new ActionFailure('The active PDFit surface did not complete the operation.');
+    if (command.action === 'viewer.outline' && record(data)?.status === 'failed') {
+      throw new ActionFailure('이 책의 목차를 불러오지 못했습니다. 목차 패널에서 상태를 확인해 주세요.');
+    }
+    if (data === false || record(data)?.ok === false || record(data)?.status === 'failed') throw new ActionFailure('현재 화면에서 작업을 끝내지 못했습니다. 대상과 화면 상태를 확인해 주세요.');
     if (data === undefined) throw new ActionFailure('The active PDFit surface does not support this action.');
     if (command.action === 'drive.connection_state') return { data, status: 200, receiptStatus: 'done' };
     if (command.action === 'drive.connect' && record(data)?.status === 'done') return { data, status: 200, receiptStatus: 'done' };
@@ -558,8 +588,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'ocr.scan_document': return send('/api/ocr/scan', 'POST', { ...book(), startPage: a.startPage }, await revision());
     case 'ocr.cancel_scan': {
       const result=await send('/api/ocr/scan/cancel','POST',{...book(),id:a.id},await revision());
-      const status=record(record(result.data)?.job)?.status;
-      return {...result,receiptStatus:['running','cancelling','stopping'].includes(String(status))?'pending':'done'};
+      return cancellationResult(result, a.id, 'ocr');
     }
     case 'ocr.edit': return contentMutation(send('/api/ocr/page', 'PUT', { ...ocrPage(), revision: a.revision, text: a.text }, await revision()), 'page-ocr');
     case 'ocr.blank': return contentMutation(send('/api/ocr/page', 'PUT', { ...ocrPage(), revision: a.revision, source: 'blank' }, await revision()), 'page-ocr');
@@ -590,13 +619,16 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     }
     case 'index.reset': return contentMutation(send(path('/api/book-index'), 'PUT', { index: { firstPdfPage: 1, entries: [] }, expectedRevision: a.expectedRevision }, await revision()), 'index');
     case 'comments.list': return get('/api/book-comments' + bookQuery({ id: a.id, page: a.listPage, referencePage: a.referencePage }));
-    case 'comments.create': return contentMutation(send('/api/book-comments' + bookQuery({ id: command.id }), 'POST', { body: a.body, referencePages: a.referencePages,quiz: a.quiz,images:await commentImages(a,host) }, await revision()), 'comments');
+    case 'comments.create': return contentMutation(send('/api/book-comments' + bookQuery({ id: command.id }), 'POST', { body: a.body, referencePages: a.referencePages,quiz: a.quiz,images:await commentImages(command,host) }, await revision()), 'comments');
+    case 'comments.attach_diagram':
     case 'comments.edit': {
       const target='/api/book-comments'+bookQuery({id:a.id});
       const previous=record((await get(target)).data)?.comments;
       const existing=Array.isArray(previous)?record(previous.find(item=>record(item)?.id===a.id)):undefined;
       if(!existing) throw new ActionFailure('The comment no longer exists.');
-      return contentMutation(send(target,'PATCH',{body:a.body,referencePages:a.referencePages,quiz:a.removeQuiz?null:a.quiz,images:await commentImages(a,host,existing)},await revision()),'comments');
+      const attach = command.action === 'comments.attach_diagram';
+      if (attach && (!existing.updatedAt || typeof existing.body !== 'string')) throw new ActionFailure('코멘트 원본을 확인하지 못했습니다.');
+      return contentMutation(send(target,'PATCH',{body:attach ? existing.body : a.body,expectedUpdatedAt:existing.updatedAt,referencePages:a.referencePages,quiz:a.removeQuiz?null:a.quiz,images:await commentImages(command,host,existing)},await revision()),'comments');
     }
     case 'comments.delete': return contentMutation(send('/api/book-comments' + bookQuery({ id: a.id }), 'DELETE', undefined, await revision()), 'comments');
     case 'clips.list': return get(path('/api/bookmarks'));
@@ -706,7 +738,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
         existing=Array.isArray(comments)?record(comments.find(comment=>record(comment)?.id===a.id)):undefined;
         if(!existing)throw new ActionFailure('The Drive comment no longer exists.');
       }
-      const result=await send(target,editing?'PATCH':'POST',{body:a.body,referencePages:a.referencePages,quiz:a.removeQuiz?null:a.quiz,images:await commentImages(a,host,existing)});
+      const result=await send(target,editing?'PATCH':'POST',{body:a.body,expectedUpdatedAt:existing?.updatedAt,referencePages:a.referencePages,quiz:a.removeQuiz?null:a.quiz,images:await commentImages(command,host,existing)});
       await host.execute('host.invalidate',{book:{folder:a.mountId,filename:a.filename,driveFileId:a.fileId,freeDrive:true},kind:'comments'}).catch(()=>undefined);
       return result;
     }
@@ -839,7 +871,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'study.jobs': return get('/api/study-comics/jobs' + query({ ids: Array.isArray(a.ids) ? a.ids.join(',') : undefined, active: a.active ? '1' : undefined }));
     case 'study.cancel_job': {
       const result=await send(`/api/study-comics/jobs/${encode(a.id)}`,'DELETE');
-      return {...result,receiptStatus:record(result.data)?.running?'pending':'done'};
+      return cancellationResult(result, a.id, 'study');
     }
     case 'study.retry_job': return send(`/api/study-comics/tasks/${encode(a.id)}/retry`, 'POST');
     case 'study.education_sets': return get('/api/study-education/library/sets');
@@ -913,7 +945,7 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     case 'study.education_generate': return send(`/api/study-education/library/sets/${encode(a.id)}/generate`, 'POST', { language: a.language, count: a.count, key: command.id });
     case 'study.education_cancel': {
       const result=await send(`/api/study-education/library/sets/${encode(a.id)}/generation/cancel`,'POST',{id:a.jobId});
-      return {...result,receiptStatus:['queued','running'].includes(String(record(result.data)?.status))?'pending':'done'};
+      return cancellationResult(result, a.jobId, 'education');
     }
     case 'study.education_retry': return send(`/api/study-education/library/sets/${encode(a.id)}/generation/retry`, 'POST', { id: a.jobId });
     case 'study.batch_status': return get('/api/study-comics/batch');
@@ -927,7 +959,10 @@ async function runAction(command: Bot2Command, context: Bot2Context, host: Host,
     }
     case 'study.batch_control': {
       const result=await send('/api/study-comics/batch','POST',{action:a.action,id:a.id});
-      return {...result,receiptStatus:a.action==='pause'&&record(record(result.data)?.batch)?.status==='paused'?'done':'pending'};
+      const batch = record(record(result.data)?.batch);
+      if (!batch || batch.id !== a.id) return { ...result, receiptStatus: 'unknown', message: '응답의 일괄 작업 번호를 확인해 주세요.' };
+      const reached = a.action === 'pause' ? batch.status === 'paused' : a.action === 'resume' && batch.status === 'running';
+      return { ...result, receiptStatus: reached ? 'done' : 'pending' };
     }
     case 'study.batch_retry_section': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retrySection', refreshSource: a.refreshSource || undefined });
     case 'study.batch_retry_preparation': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retryPreparation' });
@@ -1008,7 +1043,8 @@ export async function executeBrowserAction(command: Bot2Command, context: Bot2Co
     return {
       commandId: command.id,
       status: mayHaveChanged ? 'unknown' : 'failed',
-      message: error instanceof ApiFailure || error instanceof ActionFailure ? error.message : signal.aborted ? 'The action was interrupted.' : 'The PDFit request did not complete.',
+      message: error instanceof ApiFailure || error instanceof ActionFailure ? error.message : signal.aborted ? '작업이 중단됐습니다.'
+        : mayHaveChanged ? '요청이 끝나기 전에 응답이 끊겼습니다. 중복 실행을 피하려면 저장 상태를 먼저 확인해 주세요.' : '요청 결과를 받지 못했습니다. 화면 상태와 연결을 확인해 주세요.',
     };
   }
 }

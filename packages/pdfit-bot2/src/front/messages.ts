@@ -13,7 +13,9 @@ const ko = {
   },
   missingRound: (n: number) => `${n}번째 모델 호출의 응답을 저장하지 못했습니다.`,
   lastDone: (label: string) => `마지막 완료 작업은 ‘${label}’입니다.`,
-  noComment: '이 요청에는 코멘트 작성 기록이 없습니다.',
+  noComment: '이 요청에는 코멘트 저장 기록이 없습니다.',
+  edited: '코멘트 편집은 완료됐습니다. 본문을 다시 저장할 필요가 없습니다.',
+  noProof: '요청을 마쳤다는 근거가 부족합니다. 위 답변과 작업 내역을 확인해 주세요.',
   checkBeforeRetry: (label: string) => `‘${label}’ 결과를 먼저 확인하고, 빠진 작업만 다시 요청해 주세요.`,
   retry: '마지막 질문을 다시 보낼 수 있습니다.',
   reference: (id: string) => `요청 번호 ${id}`,
@@ -48,7 +50,9 @@ const en: BotText = {
   },
   missingRound: n => `No response was saved for model call #${n}.`,
   lastDone: label => `Last completed action: ${label}.`,
-  noComment: 'No comment creation was recorded for this request.',
+  noComment: 'No comment save was recorded for this request.',
+  edited: 'The comment was edited. Do not save the same text again.',
+  noProof: 'Completion could not be verified. Check the reply and action details above.',
   checkBeforeRetry: label => `Check the result of “${label}” first and request only the missing work.`,
   retry: 'You can resend the last question.',
   reference: id => `Request ID ${id}`,
@@ -90,6 +94,11 @@ export function failureDetails(turn: Bot2Turn, t: BotText): string[] {
     if (lastDone) lines.push(t.lastDone(lastDone.label));
     if (/코멘트|댓글|\bcomments?\b/i.test(turn.question) && steps.every(step => actionFor(step.action)?.kind === 'read')) lines.push(t.noComment);
     lines.push(t.retry);
+  }
+  if (!lines.length && turn.status === 'incomplete') {
+    const edited = steps.some(step => step.status === 'done' && /^(comments.edit|drive.comment_edit)$/.test(step.action));
+    lines.push(edited ? t.edited : /코멘트|댓글|comments?/i.test(turn.question) &&
+      !steps.some(step => step.status === 'done' && step.action.includes('comment')) ? t.noComment : t.noProof);
   }
   return lines;
 }

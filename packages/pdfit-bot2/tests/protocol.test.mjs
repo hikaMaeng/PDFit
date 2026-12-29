@@ -80,7 +80,7 @@ test('interruption details explain the missing round without recommending a dupl
   const summary = failureDetails(turn, ko).join(' ');
   assert.match(summary, /5번째 모델 호출/);
   assert.match(summary, /여러 쪽 OCR 조회/);
-  assert.match(summary, /코멘트 작성 기록이 없습니다/);
+  assert.match(summary, /코멘트 저장 기록이 없습니다/);
   assert.match(failureDetails(turn, botText('en')).join(' '), /model call #5/);
   turn.steps.push({ id: 'change', action: 'comments.create', label: '코멘트 작성', status: 'unknown' });
   for (const status of ['unknown', 'done', 'pending']) {

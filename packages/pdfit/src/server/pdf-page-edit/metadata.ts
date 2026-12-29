@@ -83,7 +83,7 @@ export function pageRevisionMetadata(store: MetadataStore, edits: PageEditCoordi
       listBookCommentPages: (book) => read(book, () => comments.listBookCommentPages!(book)),
     }),
     createBookComment: (book, input) => write(book, () => comments.createBookComment(book, input)),
-    updateBookComment: (book, input) => write(book, () => comments.updateBookComment(book, input)),
+    updateBookComment: (book, input, expectedUpdatedAt) => write(book, () => comments.updateBookComment(book, input, expectedUpdatedAt)),
   };
   return new Proxy(store, {
     get(target, key: keyof MetadataStore) {

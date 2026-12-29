@@ -23,6 +23,8 @@ const object = (properties: Record<string, Schema>, required: string[] = Object.
   type: 'object', properties, required, additionalProperties: false,
 });
 const id = nonempty(256);
+export const commentIdPattern = '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$';
+const commentId = { ...id, pattern: commentIdPattern, description: 'Full UUID from comments.list. Omit id when listing comments. Never shorten it.' };
 const name = nonempty(500);
 const filename = { ...name, pattern: '^[^/\\\\]+\\.pdf$' };
 const color = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' };
@@ -175,10 +177,11 @@ export const actionCatalog: ActionSpec[] = [
   action('index.read', '색인 읽기', 'Read the subject index and its revision.', 'read', book),
   action('index.save', '색인 저장', 'Save index entries atomically with expected revision. Null expected revision means no stored index.', 'change', { ...book, firstPdfPage: page, entries: array(indexEntry, 5000), expectedRevision: nullable(id) }, ['firstPdfPage', 'entries', 'expectedRevision']),
   action('index.reset', '색인 초기화', 'Clear a book index with its expected revision.', 'change', { ...book, expectedRevision: nullable(id) }, ['expectedRevision']),
-  action('comments.list', '코멘트 목록', 'Read book comments by list-page, optionally filtered by referenced PDF page.', 'read', { ...book, listPage: page, referencePage: page, id }),
-  action('comments.create', '코멘트 작성', 'Create a book comment with optional physical-page references and reader-provided image attachment indices. To save a multiple-choice quiz, pass quiz: body is then the question, choices are 2-6 distinct options, correct is the 0-based answer, explanation and per-choice feedback are optional. One comment holds one question.', 'change', { ...book, body: string(10000), referencePages: array(page, 100), quiz: commentQuiz, attachments:array(integer(1,3),3) }, ['body']),
-  action('comments.edit', '코멘트 편집', 'Replace the text and optional page references of a selected comment, preserving existing images unless retainedImageIds is supplied. Add images by reader attachment index. quiz replaces the stored quiz, removeQuiz deletes it, omitting both keeps it.', 'change', { ...book, id, body: string(10000), referencePages: array(page, 100), quiz: commentQuiz, removeQuiz: boolean, retainedImageIds:array(id,20), attachments:array(integer(1,3),3) }, ['id', 'body']),
-  action('comments.delete', '코멘트 삭제', 'Delete the specified comment from this book.', 'change', { ...book, id }, ['id']),
+  action('comments.list', '코멘트 목록', 'Read book comments by list-page, optionally filtered by referenced PDF page.', 'read', { ...book, listPage: page, referencePage: page, id: commentId }),
+  action('comments.attach_diagram', '코멘트에 다이어그램 추가', 'Append a diagram to an existing comment without replacing text or images. Use the comment id from comments.list and diagramId from create_diagram or latest.', 'change', { id: commentId, diagramId: id }, ['id'], ['viewer']),
+  action('comments.create', '코멘트 작성', 'Create a book comment with optional physical-page references and reader-provided image attachment indices. To save a multiple-choice quiz, pass quiz: body is then the question, choices are 2-6 distinct options, correct is the 0-based answer, explanation and per-choice feedback are optional. One comment holds one question.', 'change', { ...book, body: string(10000), referencePages: array(page, 100), quiz: commentQuiz, diagramId:{...id,description:'create_diagram artifactId or latest. attachments are ONLY user uploads.'},attachments:array(integer(1,3),3) }, ['body']),
+  action('comments.edit', '코멘트 편집', 'Replace the text and optional page references of a selected comment, preserving existing images unless retainedImageIds is supplied. Add images by reader attachment index. quiz replaces the stored quiz, removeQuiz deletes it, omitting both keeps it.', 'change', { ...book, id: commentId, body: string(10000), referencePages: array(page, 100), quiz: commentQuiz, removeQuiz: boolean, retainedImageIds:array(id,20), diagramId:{...id,description:'create_diagram artifactId or latest. attachments are ONLY user uploads.'},attachments:array(integer(1,3),3) }, ['id', 'body']),
+  action('comments.delete', '코멘트 삭제', 'Delete the specified comment from this book.', 'change', { ...book, id: commentId }, ['id']),
   action('clips.list', '책 클립 목록', 'Read saved clips, their OCR, and notes.', 'read', book),
   action('clips.all', '모든 서재 클립', 'Read all saved local library clips and their book associations.', 'read'),
   action('clips.edit', '클립 편집', 'Update the specified clip comment or style.', 'change', { id, comment: nullable(string(10000)), borderColor: color, fillColor: nullable(color), fillOpacity: number(0, 1) }, ['id']),
@@ -238,8 +241,8 @@ export const actionCatalog: ActionSpec[] = [
   action('drive.clip_edit', '외부 책 클립 편집', 'Save color or comment changes to a particular Drive clip.', 'change', { ...driveBook,id,comment:nullable(string(10000)),borderColor:color,fillColor:nullable(color),fillOpacity:number(0,1) }, ['mountId','fileId','id']),
   action('drive.clip_delete', '외부 책 클립 삭제', 'Delete a specified Drive-book clip by ID.', 'change', { ...driveBook,id }, ['mountId','fileId','id']),
   action('drive.comments', '외부 책 코멘트 목록', 'Read comments of a mounted Drive book.', 'read', { ...driveBook,filename, listPage:page,referencePage:page,id }, ['mountId','fileId','filename']),
-  action('drive.comment_create', '외부 책 코멘트 작성', 'Create a comment with optional attached reader images for a mounted Drive book.', 'change', { ...driveBook,filename,body:string(10000),referencePages:array(page,100),quiz:commentQuiz,attachments:array(integer(1,3),3) }, ['mountId','fileId','filename','body']),
-  action('drive.comment_edit', '외부 책 코멘트 편집', 'Edit a Drive-book comment, retaining images unless retainedImageIds is specified.', 'change', { ...driveBook,filename,id,body:string(10000),referencePages:array(page,100),quiz:commentQuiz,removeQuiz:boolean,retainedImageIds:array(id,20),attachments:array(integer(1,3),3) }, ['mountId','fileId','filename','id','body']),
+  action('drive.comment_create', '외부 책 코멘트 작성', 'Create a comment with optional attached reader images for a mounted Drive book.', 'change', { ...driveBook,filename,body:string(10000),referencePages:array(page,100),quiz:commentQuiz,diagramId:{...id,description:'create_diagram artifactId or latest. attachments are ONLY user uploads.'},attachments:array(integer(1,3),3) }, ['mountId','fileId','filename','body']),
+  action('drive.comment_edit', '외부 책 코멘트 편집', 'Edit a Drive-book comment, retaining images unless retainedImageIds is specified.', 'change', { ...driveBook,filename,id,body:string(10000),referencePages:array(page,100),quiz:commentQuiz,removeQuiz:boolean,retainedImageIds:array(id,20),diagramId:{...id,description:'create_diagram artifactId or latest. attachments are ONLY user uploads.'},attachments:array(integer(1,3),3) }, ['mountId','fileId','filename','id','body']),
   action('drive.comment_delete', '외부 책 코멘트 삭제', 'Delete a specified Drive-book comment.', 'change', { ...driveBook,filename,id }, ['mountId','fileId','filename','id']),
   action('settings.model_defaults', 'AI 기본 모델 조회', 'Read the account default AI role selections without authentication data.', 'read'),
   action('settings.model_list', 'AI 모델 목록', 'List configured server display names and candidates; excludes auth headers and credentials.', 'read'),
@@ -336,7 +339,7 @@ export function validateActionArgs(spec: ActionSpec, args: unknown): boolean {
 }
 
 const localViewerOnly = new Set([
-  'outline.align','viewer.outline_import','viewer.outline_set_page','viewer.index_import','viewer.index_filter',
+  'comments.attach_diagram','outline.align','viewer.outline_import','viewer.outline_set_page','viewer.index_import','viewer.index_filter',
   'viewer.ocr_control','viewer.speech_control','viewer.robo','viewer.outline_stop','viewer.comic_open','viewer.comments_control','viewer.edit_pdf','viewer.annotation_style','viewer.annotation_select','viewer.annotation_sync',
   'viewer.undo','viewer.redo','annotations.list','annotations.create','annotations.edit','annotations.delete',
 ]);

@@ -11,8 +11,6 @@ export type Bot2ModelToolCall = {
 export type Bot2ModelMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | null | { type: 'text'; text: string }[] | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[];
-  /** Internal offsets of the app-generated context, never sent to the model. */
-  contextRange?: [number, number];
   tool_calls?: Bot2ModelToolCall[];
   tool_call_id?: string;
 };
@@ -43,7 +41,10 @@ export interface Bot2RouterOptions {
 }
 
 export type RunState = {
-  unverified?: { id: string; folder: string | null; filename: string | null; body: string; consumer?: string };
+  previousDiagram?: Bot2Turn['artifacts'][number];
+  diagramSaved?: boolean;
+  commentWrites?: Record<string, string>;
+  unverified?: { id: string; folder: string | null; filename: string | null; body: string; diagramId?: string; consumer?: string };
   turn: Bot2Turn;
   context: Bot2Context;
   messages: Bot2ModelMessage[];
@@ -57,7 +58,12 @@ export type RunState = {
   deferredOutline?: { toolCallId: string; stepId: string; jobId: string; args: Record<string, unknown>; nextCheckAt: number; mode: 'status' | 'align'; previousResult: unknown };
   modelRounds: number;
   historyCount: number;
-  historyBlocks?: number[];
+  parentTurn?: string;
+  screenHash?: string;
+  /** Digest of the immutable part of messages, persisted before each model request. */
+  sent?: { count: number; hash: string };
+  /** Full receipts for new tool results that needed paging on first transmission. */
+  fullResults?: Record<number, string>;
   pendingImages: { mimeType: string; imageBase64: string; page: number | undefined; description?: string }[];
   pendingJobs: { stepId: string; kind: 'ocr' | 'study' | 'clip' | 'education' | 'batch' | 'bookstore' | 'drive'; id: string; book?: Bot2Context['book'];
     targetId?: string; desiredStatus?: 'running' | 'paused' | 'cancelled'; accounts?: string[]; issuedAt: number }[];

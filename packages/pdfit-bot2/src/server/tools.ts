@@ -1,6 +1,6 @@
 import { requestsOutlineChange } from './directOperations.js';
 import { randomUUID } from 'node:crypto';
-import { actionCatalog, actionFor, isActionAvailable, validateActionArgs, validateActionContext } from '../common/actions.js';
+import { commentIdPattern, actionCatalog, actionFor, isActionAvailable, validateActionArgs, validateActionContext } from '../common/actions.js';
 import { BOT2_PATH, isRecord, type Bot2Artifact, type Bot2Command, type Bot2Context } from '../common/protocol/bot2/index.js';
 import type { Bot2Media, Bot2ModelTool, Bot2RouterOptions } from './types.js';
 
@@ -21,7 +21,7 @@ const artifactTools = [
   tool('create_quiz', 'Show an interactive multiple-choice quiz in this chat only; it is not saved to the book. To put a quiz in book comments use comments.create with quiz.', object({ title: text,
     questions: { type: 'array', minItems: 1, maxItems: 30, items: object({ question: text,
       choices: { type: 'array', minItems: 2, maxItems: 8, items: text }, correctIndex: integer, explanation: text }) } })),
-  tool('create_diagram', 'Create an editable node-and-edge concept diagram. Every edge must refer to an existing node ID.', object({ title: text,
+  tool('create_diagram', 'Create a node-and-edge diagram. To save it on a comment, pass its artifactId as diagramId, never an attachment number. Every edge must refer to an existing node ID.', object({ title: text,
     nodes: { type: 'array', minItems: 1, maxItems: 40, items: object({ id: text, label: text }) },
     edges: { type: 'array', maxItems: 100, items: object({ from: text, to: text, label: text }, ['from', 'to']) } })),
 ];
@@ -31,7 +31,7 @@ const artifactTools = [
 const commonDirect = ['library.search', 'library.list_folders', 'library.list_books', 'library.open_book', 'library.book_content',
   'library.find_content', 'ocr.read', 'ocr.read_pages', 'ocr.status', 'ocr.coverage', 'comments.list'];
 const viewerDirect = ['viewer.state', 'viewer.outline', 'outline.align', 'viewer.navigate', 'viewer.highlight_text', 'viewer.speech_control', 'translation.generate', 'viewer.open', 'viewer.configure',
-  'viewer.read_image', 'ocr.scan_page', 'ocr.scan_document', 'ocr.text_layer', 'comments.create', 'viewer.robo',
+  'viewer.read_image', 'ocr.scan_page', 'ocr.scan_document', 'ocr.text_layer', 'comments.create', 'comments.attach_diagram', 'viewer.robo',
   'calendar.month', 'calendar.books', 'calendar.count', 'calendar.plan', 'calendar.delete_plan'];
 const libraryDirect = ['library.navigate', 'library.recent', 'settings.model_defaults'];
 const directName = (id: string) => `pdfit_${id.replaceAll('.', '__')}`;
@@ -164,7 +164,7 @@ function diagram(args: Record<string, unknown>): Bot2Invocation {
   if (!args.edges.every(edge => isRecord(edge) && typeof edge.from === 'string' && ids.has(edge.from) && typeof edge.to === 'string' && ids.has(edge.to) &&
     (edge.label === undefined || nonempty(edge.label, 300)))) return failed('Invalid diagram edge.');
   const artifact: Bot2Artifact = { id: randomUUID(), kind: 'diagram', title: args.title, data: { nodes: args.nodes, edges: args.edges } };
-  return { result: { status: 'done', artifactId: artifact.id }, status: 'done', artifact };
+  return { result: { status: 'done', artifactId: artifact.id, guidance: 'For a comment use diagramId: latest. Never use attachments for this diagram.' }, status: 'done', artifact };
 }
 
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -179,6 +179,10 @@ export async function invokeBot2Tool(name: string, args: Record<string, unknown>
     if (action.id === 'outline.align' && question && !requestsOutlineChange(question.trim()) &&
         !/^(?:please\s+)?(?:align|link|match|connect)\s+(?:(?:the|these|all|my|this)\s+)*(?:(?:table\s+of\s+)?contents|outline(?:\s+entries)?|entries)(?:\s+(?:to|with)\s+(?:(?:the|actual|pdf)\s+)*pages)?[.!]*$/i.test(question.trim())) {
       return failed('목차 전체를 연결하라는 명확한 요청이 있어야 저장할 수 있습니다.');
+    }
+    if (action.id.startsWith('comments.') && action.args.id !== undefined &&
+        (typeof action.args.id !== 'string' || !new RegExp(commentIdPattern).test(action.args.id))) {
+      return failed('코멘트 ID는 전체 UUID가 필요합니다. comments.list에서 id를 빼고 조회한 다음 반환된 전체 ID를 사용하세요.');
     }
     const spec = actionFor(action.id);
     if (!spec || !validateActionArgs(spec, action.args) || !validateActionContext(spec, action.args, context)) {
@@ -198,7 +202,7 @@ export async function invokeBot2Tool(name: string, args: Record<string, unknown>
       message: '검색어가 이번 질문에 없어 전송하지 않았습니다. 질문에서 공개 핵심어를 원래 언어 그대로 골라 search_web을 다시 호출하세요.' } };
     signal.throwIfAborted();
     const result = await options.searchWeb(query, signal);
-    if (isRecord(result) && result.status === 'unavailable') return failed('DuckDuckGo에서 결과를 받지 못했습니다. 웹에서 확인했다고 답하지 마세요.');
+    if (!isRecord(result) || ['unavailable', 'failed', 'error'].includes(String(result.status))) return failed('DuckDuckGo에서 결과를 받지 못했습니다. 웹에서 확인했다고 답하지 마세요.');
     return okay(result);
   }
   if (name === 'create_quiz') return quiz(args);

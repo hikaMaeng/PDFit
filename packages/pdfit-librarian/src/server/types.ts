@@ -11,8 +11,6 @@ export type LibrarianModelToolCall = {
 export type LibrarianModelMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | null | { type: 'text'; text: string }[] | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[];
-  /** Internal offsets of the app-generated context, never sent to the model. */
-  contextRange?: [number, number];
   tool_calls?: LibrarianModelToolCall[];
   tool_call_id?: string;
 };
@@ -29,7 +27,7 @@ export type LibrarianMedia = { bytes: Buffer; mimeType: string };
 
 export interface LibrarianRouterOptions {
   pool: Pool;
-  complete: (messages: LibrarianModelMessage[], tools: LibrarianModelTool[], signal: AbortSignal, progress?: (activity: LibrarianActivity['phase']) => void, routing?: LibrarianModelRouting, stream?: (delta: string) => void) => Promise<LibrarianCompletion>;
+  complete: (messages: LibrarianModelMessage[], tools: LibrarianModelTool[], signal: AbortSignal, progress?: (activity: LibrarianActivity['phase']) => void, routing?: LibrarianModelRouting, stream?: (delta: string) => void, sessionId?: string) => Promise<LibrarianCompletion>;
   catalog?: LibrarianCatalog;
   generateImage?: (prompt: string, signal: AbortSignal) => Promise<LibrarianMedia>;
   synthesizeAudio?: (text: string, signal: AbortSignal) => Promise<LibrarianMedia>;
@@ -54,7 +52,12 @@ export type RunState = {
   evidenceRouting?: LibrarianModelRouting;
   modelRounds: number;
   historyCount: number;
-  historyBlocks?: number[];
+  parentTurn?: string;
+  screenHash?: string;
+  /** Digest of the immutable part of messages, persisted before each model request. */
+  sent?: { count: number; hash: string };
+  /** Full receipts for new tool results that needed paging on first transmission. */
+  fullResults?: Record<number, string>;
   pendingJobs: { stepId: string; kind: 'ocr' | 'study' | 'clip' | 'education' | 'batch' | 'bookstore' | 'drive'; id: string; book?: LibrarianBook;
     targetId?: string; desiredStatus?: 'running' | 'paused' | 'cancelled'; accounts?: string[]; issuedAt: number }[];
   attemptKeys: Record<string, string>;

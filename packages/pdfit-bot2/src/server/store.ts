@@ -31,7 +31,7 @@ function rememberWrite(state: RunState) {
   if (!book) return;
   const folder = String(command.args.folder ?? book.folder);
   const filename = String(command.args.filename ?? book.filename);
-  state.unverified = { id: command.id, folder, filename, body: String(command.args.body ?? '').trim(), consumer: pending.consumerId };
+  state.unverified = { id: command.id, folder, filename, body: String(command.args.body ?? '').trim(), diagramId: command.diagram?.id, consumer: pending.consumerId };
 }
 
 async function reconcileComment(client: Pick<PoolClient, 'query'>, state: Pick<RunState, 'turn' | 'unverified'>) {
@@ -39,8 +39,9 @@ async function reconcileComment(client: Pick<PoolClient, 'query'>, state: Pick<R
   const step = proof && state.turn.steps.find(s => s.id === proof.id && s.status === 'unknown');
   if (!proof || !step) return false;
   const found = await client.query(`SELECT 1 FROM book_comments WHERE id=$1
-    AND folder IS NOT DISTINCT FROM $2 AND filename IS NOT DISTINCT FROM $3 AND body=$4`,
-    [proof.id, proof.folder, proof.filename, proof.body]);
+    AND folder IS NOT DISTINCT FROM $2 AND filename IS NOT DISTINCT FROM $3 AND body=$4
+    AND ($5::text IS NULL OR images @> jsonb_build_array(jsonb_build_object('id', $5::text)))`,
+    [proof.id, proof.folder, proof.filename, proof.body, proof.diagramId ?? null]);
   if (!found.rowCount) return false;
   step.status = 'done';
   step.message = '명령 ID와 저장된 코멘트를 대조해 반영을 확인했습니다.';
@@ -64,10 +65,7 @@ function markInterrupted(state: RunState, status: 'incomplete' | 'cancelled') {
   });
 }
 
-function removeImageInputs(state: RunState) {
-  for (const message of state.messages) if (Array.isArray(message.content)) {
-    message.content = message.content.map(part => part.type === 'image_url' ? { type: 'text', text: '[Image attachment processed]' } : part);
-  }
+function finishInputs(state: RunState) {
   state.pendingImages = [];
 }
 
@@ -121,7 +119,7 @@ export class Bot2Store {
     await reconcileComment(client, row.state);
     console.warn('[bot2] Lease expired', turn.id, row.phase, row.state.owner, actor, row.expires_at, row.state.pending?.command.id);
     delete row.state.pending;
-    removeImageInputs(row.state);
+    finishInputs(row.state);
     await client.query(`UPDATE pdfit_bot2_turns SET phase='finished',lease=NULL,state=$2 WHERE id=$1`, [turn.id, JSON.stringify(row.state)]);
     await client.query(`UPDATE pdfit_bot2_sessions SET updated_at=now() WHERE id=$1`, [row.session_id]);
   }
@@ -226,8 +224,12 @@ export class Bot2Store {
       if (!locked.rowCount) throw new Bot2Conflict('Session not found.', 404);
       const active = await client.query(`SELECT id FROM pdfit_bot2_turns WHERE session_id=$1 AND phase <> 'finished'`, [sessionId]);
       if (active.rowCount) throw new Bot2Conflict('A turn is already running in this session.');
+      if (state.parentTurn !== undefined) {
+        const last = await client.query(`SELECT id FROM pdfit_bot2_turns WHERE session_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, [sessionId]);
+        if ((last.rows[0]?.id ?? '') !== state.parentTurn) throw new Bot2Conflict('Conversation changed. Refresh before sending.');
+      }
       const lease = randomUUID();
-      // Persist only reader attachments, never tool screenshots or model history.
+      // Only reader attachments appear in the public asset list.
       const images = (input.images ?? []).map(image => ({ id: randomUUID(), image }));
       if (images.length) state.turn.images = images.map(({ id, image }) => ({ id, name: image.name }));
       if (input.uploads?.length) state.turn.uploads = input.uploads;
@@ -342,7 +344,7 @@ export class Bot2Store {
 
   async save(run: Run, phase: Run['phase'], assets: (Bot2Media & { id: string })[] = []): Promise<boolean> {
     return this.transaction(async client => {
-      if (phase === 'finished') removeImageInputs(run.state);
+      if (phase === 'finished') finishInputs(run.state);
       const result = await client.query<{ expires_at: Date }>(`UPDATE pdfit_bot2_turns SET phase=$3,lease=$4,state=$5,expires_at=${deadline}
         WHERE id=$1 AND phase='processing' AND lease=$2 AND expires_at>clock_timestamp() RETURNING expires_at`,
         [run.state.turn.id, run.lease, phase, phase === 'processing' ? run.lease : null, JSON.stringify(run.state)]);
@@ -358,7 +360,7 @@ export class Bot2Store {
     });
   }
 
-  async cancel(id: string, tabId?: string, sessionId?: string): Promise<Run> {
+  async cancel(id: string, tabId?: string, sessionId?: string, partial?: string): Promise<Run> {
     return this.transaction(async client => {
       const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
       if (!rows[0]) throw new Bot2Conflict('Turn not found.', 404);
@@ -367,10 +369,13 @@ export class Bot2Store {
       // Only the originating tab can submit a command receipt. Cancellation never replays it.
       if (sessionId ? run.sessionId !== sessionId : run.state.context.tabId !== tabId) throw new Bot2Conflict('The session or tab does not match this turn.');
       if (run.phase === 'finished') return run;
+      if (partial && run.phase === 'processing' && run.state.sent?.count === run.state.messages.length) {
+        run.state.messages.push({ role: 'assistant', content: partial });
+      }
       markInterrupted(run.state, 'cancelled');
       await reconcileComment(client, run.state);
       run.state.pending = undefined;
-      removeImageInputs(run.state);
+      finishInputs(run.state);
       await client.query(`UPDATE pdfit_bot2_turns SET phase='finished',lease=NULL,state=$2 WHERE id=$1`, [id, JSON.stringify(run.state)]);
       await client.query(`UPDATE pdfit_bot2_sessions SET updated_at=now() WHERE id=$1`, [run.sessionId]);
       return { ...run, phase: 'finished', lease: null };

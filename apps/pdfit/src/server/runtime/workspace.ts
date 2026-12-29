@@ -185,7 +185,7 @@ export async function createAccountWorkspace(
   });
   const unsupportedUsage = new Set<string>();
   // Both bots call the account's default model the same way; each keeps its own conversation state.
-  const botComplete = async (...args: [...Parameters<LibrarianRouterOptions['complete']>, viewerSessionId?: string]) => {
+  const botComplete = async (...args: Parameters<LibrarianRouterOptions['complete']>) => {
     const [messages, tools, signal, progress, routing, stream, viewerSessionId] = args;
     const model = await resolveChat();
     if (!model) throw new Error('Select a default LLM in PDFit AI settings');

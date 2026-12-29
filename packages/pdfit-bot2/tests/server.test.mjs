@@ -337,3 +337,83 @@ test('a library still indexing can return partial evidence, never a verified abs
   assert.deepEqual(result.result.hits, hits);
   assert.equal((await search({ status: 'ready', hits: [] })).status, 'done');
 });
+
+test('eight turns append to the exact input across failures, cancellation, images and JSONB reordering', async () => {
+  const { newState, modelMessages } = await import('../dist/server/index.js');
+  const reorder = value => JSON.parse(JSON.stringify(value, (_, item) =>
+    item && !Array.isArray(item) && typeof item === 'object' ? Object.fromEntries(Object.entries(item).reverse()) : item));
+  let run = null, sent = [];
+  for (let i = 0; i < 8; i++) {
+    let current = newState({ turnId: String(i), sessionId: 'one', question: 'Q' + i,
+      context: { tabId: 'test', surface: 'viewer' }, ...(i === 1 && { images: [{name:'sample',mimeType:'image/png',base64:'YQ=='}] }) }, null, 'test', run);
+    const send = () => {
+      current = reorder(current);
+      const input = modelMessages(current, [], 100000);
+      assert.equal(JSON.stringify(input.slice(0, sent.length)), JSON.stringify(sent));
+      sent = input;
+    };
+    send();
+    if (i && i % 2 === 0) assert.equal(sent.at(-2).content, 'raw');
+    for (let j = 0; j < 4; j++) {
+      const calls = Array.from({ length: j ? 1 : 2 }, (_, k) => ({ id: [i,j,k].join('-'), type: 'function', function:{ name:'read', arguments:'{}' } }));
+      current.messages.push({ role: 'assistant', content: 'work', tool_calls: calls },
+        ...calls.map(call => ({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ status: j === 2 ? 'unknown' : 'done', data: 'x'.repeat(1200) }) })));
+      send();
+    }
+    if (i % 2) current.messages.push({role:'assistant',content:'raw'});
+    else current.messages.push({role:'assistant',content:null,tool_calls:['one','two'].map(id => ({id,type:'function',function:{name:'act',arguments:'{}'}}))},
+      { role:'tool',tool_call_id:'one',content:'ok' });
+    current.turn.status = i % 2 ? 'incomplete' : 'cancelled';
+    current.turn.answer = 'display only';
+    run = { state: current };
+  }
+  assert.ok(sent.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url')));
+  assert.equal(sent.filter(m => m.tool_call_id === 'two' && JSON.parse(m.content).status === 'unknown').length, 4);
+  const corrupt = structuredClone(run.state);
+  corrupt.messages.splice(3,1);
+  assert.throws(() => modelMessages(corrupt,[],100000), /prefix mismatch/);
+  assert.throws(() => modelMessages(run.state,[],6000), /exceed/);
+});
+
+test('diagram edit requires the matching saved image, accepts correction and never repeats a create', async () => {
+  const { newState, acceptReceipt } = await import('../dist/server/index.js');
+  const { bindComment, commentKey } = await import('../dist/server/commentDiagram.js');
+  const first = newState({ turnId: 'one', context, question: '다이어그램을 코멘트로 만들어줘' }, null, 'owner', null);
+  const command = { kind: 'change', action: 'comments.create', args: { body: 'A', attachments: [1] }, id: 'c' };
+  assert.ok(bindComment(first, command));
+  first.turn.artifacts.push({ kind: 'diagram', id: 'd' });
+  assert.equal(bindComment(first, command), undefined);
+  assert.deepEqual(command.args, { body: 'A', diagramId: 'd' });
+  first.commentWrites = { [commentKey(first, command)]: 'c' };
+  first.turn.steps.push({ id: 'c', action: command.action, status: 'done' });
+  assert.equal(priorChange(first, { ...command, args: { body: ' A ', ...context.book } }).previousCommandId, 'c');
+  for (const imageId of ['other', 'd']) {
+    const state = newState({ turnId: 'two', context, question: '마지막 코멘트에 다이어그램을 추가해' }, null, 'owner', { state: first });
+    assert.ok(bindComment(state, command));
+    const edit = { kind: 'change', action: 'comments.attach_diagram', args: { id: 'c' }, id: 'e' };
+    assert.equal(bindComment(state, edit), undefined);
+    assert.equal(edit.diagram.id, 'd');
+    state.pending = { command: edit, toolCallId: 't' };
+    state.turn.steps.push({ id: 'e', action: edit.action, status: 'running' });
+    acceptReceipt({ state }, { context, receipt: { commandId: 'e', status: 'done', data: { id: 'c', images: [{ id: imageId }] } } });
+    assert.equal(verifiedAnswer(state, '코멘트에 추가했습니다.').status, imageId === 'd' ? 'complete' : 'incomplete');
+  }
+});
+
+test('comment edits and deletes are confirmed by their own receipts', () => {
+  for (const action of ['comments.edit', 'drive.comment_edit', 'comments.delete', 'drive.comment_delete']) {
+    const verb = action.endsWith('edit') ? '수정' : '삭제';
+    const turn = { question: '코멘트를 ' + verb + '해', steps: [{ action, status: 'done' }], artifacts: [] };
+    assert.equal(verifiedAnswer({ turn, recoveredSteps: [] }, '코멘트를 ' + verb + '했습니다.').status, 'complete');
+  }
+});
+
+test('a literal diagram does not start an unrelated document search', async () => {
+  const { suppliedDiagram } = await import('../dist/server/commentDiagram.js');
+  const question = '입력과 출력 이라는 본문에 입력 → 출력 두 노드의 다이어그램을 코멘트로 만들어줘';
+  assert.equal(suppliedDiagram(question), true);
+  for (const evidence of ['책에서 찾아', '목차를 참고해서', '출처를 인용해서', '설명도 넣어']) {
+    assert.equal(suppliedDiagram(evidence + ' ' + question), false);
+  }
+  assert.equal(suppliedDiagram('다이어그램도 포함해서 코멘트로 만들어줘'), false);
+});

@@ -395,7 +395,7 @@ test('a pending model round releases the HTTP response and a later poll claims e
     assert.equal(rounds, 6, 'unresolved outline entries are handed to the language model');
     assert.equal(partialTurn.executionMode, undefined);
     const handoff = prompts.at(-1).at(-1);
-    assert.equal(handoff.tool_call_id, 'direct-align');
+    assert.match(handoff.tool_call_id, /^direct-/);
     assert.deepEqual(JSON.parse(handoff.content).data.unresolvedEntries[0].candidates, [9]);
     const sessionId = initial.step.session.id;
     const interrupted = randomUUID();
@@ -448,7 +448,7 @@ test('bot2 leases expire by DB time and late comment evidence never restarts a r
       await admin.query(`DROP SCHEMA ${schema} CASCADE`);
       await admin.end();
     });
-    await pool.query('CREATE TABLE book_comments(id uuid PRIMARY KEY,folder text,filename text,body text)');
+    await pool.query('CREATE TABLE book_comments(id uuid PRIMARY KEY,folder text,filename text,body text,images jsonb)');
     const a = new Bot2Store(pool);
     await a.list();
     const b = new Bot2Store(pool);
@@ -462,6 +462,15 @@ test('bot2 leases expire by DB time and late comment evidence never restarts a r
       });
     }
     const age = id => pool.query("UPDATE pdfit_bot2_turns SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [id]);
+    const interrupted = await start();
+    interrupted.state.messages.push({ role: 'user', content: 'test' });
+    interrupted.state.sent = { count: 1, hash: 'fixture' };
+    assert.equal(await a.save(interrupted, 'processing'), true);
+    await a.cancel(interrupted.state.turn.id, tabId, undefined, '받은 부분');
+    await b.cancel(interrupted.state.turn.id, tabId, undefined, 'duplicate');
+    assert.deepEqual((await b.run(interrupted.state.turn.id)).state.messages, [
+      { role: 'user', content: 'test' }, { role: 'assistant', content: '받은 부분' },
+    ]);
     const first = await start(), id = first.state.turn.id;
     await b.expire('B');
     assert.equal((await b.run(id)).phase, 'processing');
@@ -473,9 +482,10 @@ test('bot2 leases expire by DB time and late comment evidence never restarts a r
     await a.expire('A');
     assert.equal((await b.run(id)).state.turn.status, 'incomplete');
 
-    for (const order of ['receipt-first', 'timer-first', 'cancel-first']) {
+    for (const order of ['receipt-first', 'timer-first', 'cancel-first', 'diagram', 'missing-diagram']) {
       const run = await start(), turnId = run.state.turn.id, commandId = randomUUID();
       const command = { id: commandId, action: 'comments.create', kind: 'change', args: { body: 'test', referenceBook: book } };
+      if (order.endsWith('diagram')) command.diagram = { id: randomUUID() };
       run.state.turn.steps.push({ id: commandId, action: command.action, status: 'running' });
       run.state.pending = { command, delivered: false };
       assert.equal(await a.save(run, 'waiting'), true);
@@ -484,14 +494,15 @@ test('bot2 leases expire by DB time and late comment evidence never restarts a r
       if (order === 'cancel-first') await b.cancel(turnId, tabId);
       else await age(turnId);
       if (order === 'timer-first') await b.expire('B');
-      await pool.query('INSERT INTO book_comments VALUES($1,$2,$3,$4)', [commandId, book.folder, book.filename, 'test']);
+      await pool.query('INSERT INTO book_comments VALUES($1,$2,$3,$4,$5)',
+        [commandId, book.folder, book.filename, 'test', JSON.stringify(order === 'diagram' ? [command.diagram] : [])]);
       const result = await a.acceptReceipt(turnId, () => assert.fail('late action replayed'),
         { consumerId, tabId, commandId, digest: 'test', owner: 'A' });
       assert.equal(result.replayed, true);
       assert.equal(result.phase, 'finished');
       const { turn } = (await b.run(turnId)).state;
       assert.equal(turn.status, order === 'cancel-first' ? 'cancelled' : 'incomplete');
-      assert.equal(turn.steps[0].status, 'done');
-      assert.match(turn.answer, /이미 저장/);
+      assert.equal(turn.steps[0].status, order === 'missing-diagram' ? 'unknown' : 'done');
+      if (order !== 'missing-diagram') assert.match(turn.answer, /이미 저장/);
     }
   });

@@ -20,6 +20,8 @@ const object = (properties: Record<string, Schema>, required: string[] = Object.
   type: 'object', properties, required, additionalProperties: false,
 });
 const id = nonempty(256);
+export const commentIdPattern = '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$';
+const commentId = { ...id, pattern: commentIdPattern, description: 'Full UUID from comments.list. Omit id when listing comments. Never shorten it.' };
 const name = nonempty(500);
 const filename = { ...name, pattern: '^[^/\\\\]+\\.pdf$' };
 const color = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' };
@@ -110,7 +112,7 @@ export const actionCatalog: ActionSpec[] = [
   action('outline.stored', '저장 목차 읽기', 'Read a stored outline separately from viewer.outline. Missing, deleted, and unlinked entries differ.', 'read', book, ['folder', 'filename']),
   action('comments.create', '서재 코멘트 작성', 'Save a summary or text as one private library comment. Optional local referenceBook and 1-based referencePages. No book is required. Does not publish.', 'change',
     { body: nonempty(10000), referenceBook: object({ folder: name, filename }), referencePages: array(page, 100) }, ['body']),
-  action('comments.list', '코멘트 목록', 'Read book comments by list-page, optionally filtered by referenced PDF page.', 'read', { ...book, listPage: page, referencePage: page, id }, ['folder', 'filename']),
+  action('comments.list', '코멘트 목록', 'Read book comments by list-page, optionally filtered by referenced PDF page.', 'read', { ...book, listPage: page, referencePage: page, id: commentId }, ['folder', 'filename']),
   action('clips.list', '책 클립 목록', 'Read saved clips, their OCR, and notes.', 'read', book, ['folder', 'filename']),
   action('clips.all', '모든 서재 클립', 'Read all saved local library clips and their book associations.', 'read'),
   action('clips.edit', '클립 편집', 'Update the specified clip comment or style.', 'change', { id, comment: nullable(string(10000)), borderColor: color, fillColor: nullable(color), fillOpacity: number(0, 1) }, ['id']),

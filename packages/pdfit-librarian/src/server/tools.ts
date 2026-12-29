@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { actionCatalog, actionFor, validateActionArgs } from '../common/actions.js';
+import { commentIdPattern, actionCatalog, actionFor, validateActionArgs } from '../common/actions.js';
 import { LIBRARIAN_PATH, isRecord, type LibrarianArtifact, type LibrarianBook, type LibrarianCommand } from '../common/protocol/librarian/index.js';
 import type { ShelfQuery } from './catalog.js';
 import { bookEvidence, researchTopic } from './research.js';
@@ -210,6 +210,10 @@ export async function invokeLibrarianTool(name: string, args: Record<string, unk
   if (name === 'discover_actions') return okay(discover(args));
   const action = actionInvocation(name, args);
   if (action) {
+    if (action.id.startsWith('comments.') && action.args.id !== undefined &&
+        (typeof action.args.id !== 'string' || !new RegExp(commentIdPattern).test(action.args.id))) {
+      return failed('코멘트 ID는 전체 UUID가 필요합니다. comments.list에서 id를 빼고 조회한 다음 반환된 전체 ID를 사용하세요.');
+    }
     const spec = actionFor(action.id);
     if (!spec || !validateActionArgs(spec, action.args)) return failed('Unknown action or invalid arguments. Discover the action schema first.');
     return { command: { id: randomUUID(), action: spec.id, kind: spec.kind, label: spec.label, args: action.args } };
@@ -228,7 +232,7 @@ export async function invokeLibrarianTool(name: string, args: Record<string, unk
       message: '검색어가 이번 질문에 없어 전송하지 않았습니다. 질문에서 공개 핵심어를 원래 언어 그대로 골라 search_web을 다시 호출하세요.' } };
     signal.throwIfAborted();
     const result = await options.searchWeb(query, signal);
-    if (isRecord(result) && result.status === 'unavailable') return failed('DuckDuckGo에서 결과를 받지 못했습니다. 웹에서 확인했다고 답하지 마세요.');
+    if (!isRecord(result) || ['unavailable', 'failed', 'error'].includes(String(result.status))) return failed('DuckDuckGo에서 결과를 받지 못했습니다. 웹에서 확인했다고 답하지 마세요.');
     return okay(result);
   }
   if (name === 'create_quiz') return quiz(args);

@@ -23,6 +23,22 @@ const READ_PAGES_CHARS = 80_000;
 function record(value: unknown): JsonRecord | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : undefined;
 }
+export function cancellationResult(result: ApiResult, id: unknown, source: 'ocr' | 'study' | 'education'): ApiResult {
+  const job = record(source === 'ocr' ? record(result.data)?.job : result.data);
+  if (!job || typeof id !== 'string' || job.id !== id) {
+    return { ...result, receiptStatus: 'unknown', message: '응답에서 취소 대상의 작업 번호를 확인할 수 없습니다.' };
+  }
+  const status = source === 'study' ? job.phase : job.status;
+  if (status === 'cancelled') return { ...result, receiptStatus: 'done' };
+  if (['done', 'completed', 'succeeded', 'failed'].includes(String(status))) {
+    return { ...result, receiptStatus: 'failed', message: '이미 종료된 작업이라 취소하지 못했습니다.' };
+  }
+  if (job.running === true || ['queued', 'pending', 'running', 'processing', 'cancelling', 'stopping'].includes(String(status))) {
+    return { ...result, receiptStatus: 'pending', message: '작업이 아직 종료되지 않았습니다. 같은 작업 번호의 상태를 확인하세요.' };
+  }
+  return { ...result, receiptStatus: 'unknown', message: '작업이 취소됐는지 확인할 수 없습니다.' };
+}
+
 const encode = (segment: unknown) => {
   const value = String(segment ?? '');
   if (!value || value === '.' || value === '..' || value.includes('\0')) throw new ActionFailure('Invalid target identifier.');
@@ -315,7 +331,7 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
   }
   if (['library.navigate','library.preferences','library.upload_pdf','cover.upload','settings.media','settings.account_open','drive.connect','drive.cancel_connect','drive.connection_state','drive.open_book'].includes(command.action)) {
     const data = await host.execute(command.action, a);
-    if (data === false || record(data)?.ok === false || record(data)?.status === 'failed') throw new ActionFailure('The library screen did not complete the operation.');
+    if (data === false || record(data)?.ok === false || record(data)?.status === 'failed') throw new ActionFailure('현재 화면에서 작업을 끝내지 못했습니다. 대상과 화면 상태를 확인해 주세요.');
     if (data === undefined) throw new ActionFailure('The library screen does not support this action.');
     if (command.action === 'drive.connection_state') return { data, status: 200, receiptStatus: 'done' };
     if (command.action === 'drive.connect' && record(data)?.status === 'done') return { data, status: 200, receiptStatus: 'done' };
@@ -450,8 +466,7 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
     case 'ocr.scan_document': return send('/api/ocr/scan', 'POST', { ...book(), startPage: a.startPage }, await revision());
     case 'ocr.cancel_scan': {
       const result=await send('/api/ocr/scan/cancel','POST',{...book(),id:a.id},await revision());
-      const status=record(record(result.data)?.job)?.status;
-      return {...result,receiptStatus:['running','cancelling','stopping'].includes(String(status))?'pending':'done'};
+      return cancellationResult(result, a.id, 'ocr');
     }
     case 'outline.stored': return get(path('/api/outlines')).then(result => {
       const entries = record(result.data)?.entries;
@@ -607,7 +622,7 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
     case 'study.jobs': return get('/api/study-comics/jobs' + query({ ids: Array.isArray(a.ids) ? a.ids.join(',') : undefined, active: a.active ? '1' : undefined }));
     case 'study.cancel_job': {
       const result=await send(`/api/study-comics/jobs/${encode(a.id)}`,'DELETE');
-      return {...result,receiptStatus:record(result.data)?.running?'pending':'done'};
+      return cancellationResult(result, a.id, 'study');
     }
     case 'study.retry_job': return send(`/api/study-comics/tasks/${encode(a.id)}/retry`, 'POST');
     case 'study.education_sets': return get('/api/study-education/library/sets');
@@ -681,7 +696,7 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
     case 'study.education_generate': return send(`/api/study-education/library/sets/${encode(a.id)}/generate`, 'POST', { language: a.language, count: a.count, key: command.id });
     case 'study.education_cancel': {
       const result=await send(`/api/study-education/library/sets/${encode(a.id)}/generation/cancel`,'POST',{id:a.jobId});
-      return {...result,receiptStatus:['queued','running'].includes(String(record(result.data)?.status))?'pending':'done'};
+      return cancellationResult(result, a.jobId, 'education');
     }
     case 'study.education_retry': return send(`/api/study-education/library/sets/${encode(a.id)}/generation/retry`, 'POST', { id: a.jobId });
     case 'study.batch_status': return get('/api/study-comics/batch');
@@ -695,7 +710,10 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
     }
     case 'study.batch_control': {
       const result=await send('/api/study-comics/batch','POST',{action:a.action,id:a.id});
-      return {...result,receiptStatus:a.action==='pause'&&record(record(result.data)?.batch)?.status==='paused'?'done':'pending'};
+      const batch = record(record(result.data)?.batch);
+      if (!batch || batch.id !== a.id) return { ...result, receiptStatus: 'unknown', message: '응답의 일괄 작업 번호를 확인해 주세요.' };
+      const reached = a.action === 'pause' ? batch.status === 'paused' : a.action === 'resume' && batch.status === 'running';
+      return { ...result, receiptStatus: reached ? 'done' : 'pending' };
     }
     case 'study.batch_retry_section': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retrySection', refreshSource: a.refreshSource || undefined });
     case 'study.batch_retry_preparation': return send('/api/study-comics/batch', 'POST', { ...a, action: 'retryPreparation' });
@@ -790,7 +808,8 @@ export async function executeBrowserAction(command: LibrarianCommand, context: L
     return {
       commandId: command.id,
       status: mayHaveChanged ? 'unknown' : 'failed',
-      message: error instanceof ApiFailure || error instanceof ActionFailure ? error.message : signal.aborted ? 'The action was interrupted.' : 'The PDFit request did not complete.',
+      message: error instanceof ApiFailure || error instanceof ActionFailure ? error.message : signal.aborted ? '작업이 중단됐습니다.'
+        : mayHaveChanged ? '요청이 끝나기 전에 응답이 끊겼습니다. 중복 실행을 피하려면 저장 상태를 먼저 확인해 주세요.' : '요청 결과를 받지 못했습니다. 화면 상태와 연결을 확인해 주세요.',
     };
   }
 }

@@ -177,8 +177,13 @@ export function createBookCommentsRouter(
           }
           const input = { ...(library && { referenceBook }), id: id.toLowerCase(), body, images, referencePages,
             ...(quiz !== undefined ? { quiz } : {}), ...(roboId !== undefined ? { roboId } : {}) };
-          const saved = req.method === 'POST' ? await store.createBookComment(book, input) : await store.updateBookComment(book, input);
-          if (!saved) { res.status(404).end(); return; }
+          const expected = req.method === 'PATCH' ? req.body?.expectedUpdatedAt : undefined;
+          if (expected !== undefined && (typeof expected !== 'string' || !Number.isFinite(Date.parse(expected)))) {
+            res.status(400).end(); return;
+          }
+          const saved = req.method === 'POST' ? await store.createBookComment(book, input)
+            : await store.updateBookComment(book, input, expected);
+          if (!saved) { res.status(expected ? 409 : 404).end(); return; }
           res.status(req.method === 'POST' ? 201 : 200).json(saved satisfies BookComment);
           return;
         }

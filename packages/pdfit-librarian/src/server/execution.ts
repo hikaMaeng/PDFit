@@ -1,4 +1,4 @@
-import { actionFor } from '../common/actions.js';
+import { actionFor, commentIdPattern } from '../common/actions.js';
 import { isRecord, type LibrarianCommand } from '../common/protocol/librarian/index.js';
 import { attemptKey, unfinished } from './reconcile.js';
 import type { RunState } from './types.js';
@@ -19,11 +19,19 @@ export function rejected(state: RunState, step: Step, args: Record<string, unkno
   (state.rejectedTargets ??= {})[step.id] = target(step.action, args);
 }
 
-export function corrected(state: RunState, action: string, args: Record<string, unknown>) {
+export function corrected(state: RunState, action: string, args: Record<string, unknown>, data?: unknown) {
   if (!state.rejectedTargets) return;
-  const key = target(action, args);
+  const keys = new Set([target(action, args)]);
+  // An abbreviated ID rejected before dispatch is resolved only by evidence
+  // for the same book and comment. Never use a prefix to select a write target.
+  if (action.startsWith('comments.') && isRecord(data)) {
+    const rows = action === 'comments.list' && Array.isArray(data.comments) ? data.comments : [data];
+    const ids = rows.flatMap(row => isRecord(row) && typeof row.id === 'string' &&
+      new RegExp(commentIdPattern).test(row.id) ? [row.id.slice(0, 8)] : []);
+    for (const id of ids) if (ids.indexOf(id) === ids.lastIndexOf(id)) keys.add(target(action, { ...args, id }));
+  }
   for (const step of state.turn.steps) {
-    if (step.status === 'failed' && state.rejectedTargets[step.id] === key) settle(state, step);
+    if (step.status === 'failed' && keys.has(state.rejectedTargets[step.id])) settle(state, step);
   }
 }
 
@@ -81,7 +89,7 @@ export function verifiedAnswer(state: RunState, content: string) {
 
   const confirmed = steps.filter(step => step.status === 'done' && ['change', 'viewer', 'job'].includes(actionFor(step.action)?.kind ?? ''));
   const comment = /코멘트|댓글|\bcomments?\b/i;
-  const commentRequest = comment.test(question) && /(?:저장|작성|등록|남겨|만들|추가)\s*(?:해|하라|하세요|줘|주세요|주세)|\b(?:save|create|post|add)\b/i.test(question);
+  const commentRequest = comment.test(question) && /(?:저장|작성|등록|남겨|만들어?|추가|수정|편집|붙여)\s*(?:해|하라|하세요|줘|주세요|주세)|\b(?:save|create|post|add)\b/i.test(question);
   const claimsChange = /(?:저장|추가|작성|삭제|등록|수정|변경|이동|연결|적용)(?:을|를)?\s*(?:했(?:습니다|어요)|하였습니다|됐습니다|되었습니다|완료)|\b(?:I(?:'ve| have)?|successfully)\s+(?:saved|created|deleted|updated|moved|added)\b/i.test(content);
   const savedComment = confirmed.some(step => /^(?:comments\.create|drive\.comment_create)$/.test(step.action));
   const unconfirmed = steps.some(step => !step.recovered && step.status !== 'done' && actionFor(step.action)?.kind === 'change');

@@ -222,3 +222,40 @@ test('malformed evidence is distinguishable from an empty evidence list', async 
   const result = await invoke('book_evidence', { ...book, question: '무슨 책?' }, { catalog, complete: async () => ({ content: 'not-json', toolCalls: [] }) });
   assert.equal(result.status, 'failed');
 });
+
+test('eight turns append to the exact input across failures, cancellation, images and JSONB reordering', async () => {
+  const { newState, modelMessages } = await import('../dist/server/index.js');
+  const reorder = value => JSON.parse(JSON.stringify(value, (_, item) =>
+    item && !Array.isArray(item) && typeof item === 'object' ? Object.fromEntries(Object.entries(item).reverse()) : item));
+  let run = null, sent = [];
+  for (let i = 0; i < 8; i++) {
+    let current = newState({ turnId: String(i), sessionId: 'one', question: 'Q' + i,
+      context: { tabId: 'test', surface: 'library' }, ...(i === 1 && { images: [{name:'sample',mimeType:'image/png',base64:'YQ=='}] }) }, null, 'test', run);
+    const send = () => {
+      current = reorder(current);
+      const input = modelMessages(current, [], 100000);
+      assert.equal(JSON.stringify(input.slice(0, sent.length)), JSON.stringify(sent));
+      sent = input;
+    };
+    send();
+    if (i && i % 2 === 0) assert.equal(sent.at(-2).content, 'raw');
+    for (let j = 0; j < 4; j++) {
+      const calls = Array.from({ length: j ? 1 : 2 }, (_, k) => ({ id: [i,j,k].join('-'), type: 'function', function:{ name:'read', arguments:'{}' } }));
+      current.messages.push({ role: 'assistant', content: 'work', tool_calls: calls },
+        ...calls.map(call => ({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ status: j === 2 ? 'unknown' : 'done', data: 'x'.repeat(1200) }) })));
+      send();
+    }
+    if (i % 2) current.messages.push({role:'assistant',content:'raw'});
+    else current.messages.push({role:'assistant',content:null,tool_calls:['one','two'].map(id => ({id,type:'function',function:{name:'act',arguments:'{}'}}))},
+      { role:'tool',tool_call_id:'one',content:'ok' });
+    current.turn.status = i % 2 ? 'incomplete' : 'cancelled';
+    current.turn.answer = 'display only';
+    run = { state: current };
+  }
+  assert.ok(sent.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url')));
+  assert.equal(sent.filter(m => m.tool_call_id === 'two' && JSON.parse(m.content).status === 'unknown').length, 4);
+  const corrupt = structuredClone(run.state);
+  corrupt.messages.splice(3,1);
+  assert.throws(() => modelMessages(corrupt,[],100000), /prefix mismatch/);
+  assert.throws(() => modelMessages(run.state,[],6000), /exceed/);
+});
