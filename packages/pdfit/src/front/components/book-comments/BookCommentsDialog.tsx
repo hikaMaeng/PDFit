@@ -4,6 +4,7 @@ import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogCont
 import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import CloseIcon from '@mui/icons-material/Close';
+import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import { CommentAssets } from './CommentAssets.js';
 import { ThreadPanel } from './Thread.js';
@@ -15,7 +16,7 @@ import {
 } from '../../../common/protocol/book-comments/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { BookCommentMarkdown } from './BookCommentMarkdown.js';
-import { bookCommentsModel, viewerBookCommentsModel } from './model.js';
+import { bookCommentsModel, libraryCommentsModel, viewerBookCommentsModel } from './model.js';
 import { COMMENT } from './resource.js';
 import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
 import { ViewerPopupFrame } from '../viewer-popup/ViewerPopupFrame.js';
@@ -232,12 +233,16 @@ const floatingCommentsRect = ({ width }: { width: number }) => ({ x: width - 480
 
 export const FloatingBookComments = memo(function FloatingBookComments({ id, book, onClose }: BoardProps & { id: string }) {
   const { t } = usePdfitI18n();
-  const model = viewerBookCommentsModel;
+  const library = book.library === true;
+  const model = library ? libraryCommentsModel : viewerBookCommentsModel;
   const saving = useSyncExternalStore(model.subscribe, () => model.saving, () => model.saving);
-  return <ViewerPopupFrame kind="comments" book={book} id={id} position="absolute" title={t(COMMENT.BUTTON)}
-    moveLabel={t(COMMENT.MOVE)} headerTestId="viewer-comments-drag-handle"
-    defaultRect={floatingCommentsRect} minWidth={320} minHeight={300} closeDisabled={saving} onClose={onClose}
-    actions={<><CommentFilters model={model} /><CommentRefresh model={model} /></>}>
+  return <ViewerPopupFrame kind="comments" book={library ? undefined : book} id={id} position={library ? 'fixed' : 'absolute'}
+    title={t(library ? COMMENT.LIBRARY : COMMENT.BUTTON)} moveLabel={t(COMMENT.MOVE)}
+    icon={library && <ForumOutlinedIcon color="primary" fontSize="small" />}
+    testId={library ? 'library-comments-panel' : undefined}
+    headerTestId={library ? 'library-comments-drag-handle' : 'viewer-comments-drag-handle'}
+    defaultRect={library ? undefined : floatingCommentsRect} closeDisabled={saving} onClose={onClose}
+    actions={<>{!library && <CommentFilters model={model} />}<CommentRefresh model={model} /></>}>
     <BookCommentsBoard book={book} model={model} floating />
   </ViewerPopupFrame>;
 });

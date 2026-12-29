@@ -47,7 +47,7 @@ import TagEditDialog from '../components/TagEditDialog.js';
 import TagFolderEditDialog from '../components/TagFolderEditDialog.js';
 import TagGlyph from '../components/TagGlyph.js';
 import TagNoticeSnackbar from '../components/TagNoticeSnackbar.js';
-import { LibraryCommentsButton } from '../components/book-comments/LibraryCommentsButton.js';
+import { LibraryCommentsButton, LibraryCommentsPopup } from '../components/book-comments/LibraryCommentsButton.js';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import { RSC as CalendarRsc } from '../pages/calendar/resource.js';
 import { CALENDAR_PAGE } from '../../common/protocol/calendar/index.js';
@@ -258,6 +258,8 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
   const sidebarLabel = (item: { path: string; label: string; localizedLabels?: Partial<Record<PdfitLanguage, string>> }) => item.path === '/settings'
     ? t('settings')
     : item.localizedLabels?.[language] ?? item.label;
+  const commentsPanelId = useId();
+  const commentsLauncher = useRef<HTMLButtonElement>(null);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   useSyncExternalStore(
     languagePreference?.model.subscribe ?? noopSubscribe,
@@ -1173,7 +1175,8 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           </Box>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center' }}>
-            <LibraryCommentsButton color={sidebarTextSecondary} />
+            <LibraryCommentsButton color={sidebarTextSecondary} panelId={commentsPanelId}
+              launcher={commentsLauncher} onMobileClose={onMobileClose} />
             <Tooltip title={t(CalendarRsc.CALENDAR_TITLE_TEXT)} placement="bottom" arrow>
               <IconButton size="small" aria-label={t(CalendarRsc.CALENDAR_TITLE_TEXT)}
                 onClick={() => { go(CALENDAR_PAGE); onMobileClose(); }}
@@ -1546,6 +1549,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           </Box>
         )}
       </Drawer>
+      <LibraryCommentsPopup panelId={commentsPanelId} launcher={commentsLauncher} />
 
       {editTag && <TagEditDialog tag={editTag} onClose={() => setEditTag(null)}
         onShare={ShareDialog && editTag.bookCount > 0 ? () => { setShareTag(editTag.name); setEditTag(null); } : undefined} />}

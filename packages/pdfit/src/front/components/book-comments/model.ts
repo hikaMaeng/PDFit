@@ -136,12 +136,14 @@ class BookCommentsModel {
   }
 
   close() {
+    const wasLibrary = this.library;
     this.unsubscribeChanges?.();
     this.unsubscribeChanges = undefined;
     this.readRequest?.abort();
     this.book = null;
     this.page = null;
     this.draftImages = [];
+    if (wasLibrary) this.emit();
   }
 
   async load(page: number) {
@@ -352,4 +354,6 @@ class BookCommentsModel {
 }
 
 export const bookCommentsModel = new BookCommentsModel();
+// The modeless library panel can stay open while a book card uses its own editor.
+export const libraryCommentsModel = new BookCommentsModel();
 export const viewerBookCommentsModel = new BookCommentsModel();

@@ -242,7 +242,9 @@ The toolbar below the document title uses small English captions under its icons
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
-For a note that belongs to your library, open **Library comments** to the left of the study calendar. Choose **New comment**. You can leave the book and pages blank or select **Link a book** and enter page numbers separated by commas. Removing a book keeps its library comments and clears the book field.
+For a note that belongs to your library, open **Library comments** to the left of the study calendar. Drag the title bar to move the window or the lower-right corner to resize it. PDFit remembers the position and size. You can browse the library, open the librarian or check a book card while the window stays open. Press Escape inside the window to close it.
+
+Choose **New comment**. You can leave the book and pages blank or select **Link a book** and enter page numbers separated by commas. Removing a book keeps its library comments and clears the book field.
 
 Tell the librarian or the viewer bot “Summarize this and save it as a comment.” The librarian saves a library comment. The viewer bot writes to the open book. Both leave the comment unpublished.
 
