@@ -58,6 +58,7 @@ import { usePdfBookmarks, waitForCaptureDetail } from './usePdfBookmarks.js';
 import { AnnotationControls } from './AnnotationControls.js';
 import { canvasDragHandlers, CanvasMoveSurface, PositionedCanvas } from './CanvasMoveSurface.js';
 import { useCanvasMove } from './useCanvasMove.js';
+import { bindCanvasTouch } from './canvasTouch.js';
 import { usePdfPan } from './usePdfPan.js';
 import { ViewerLayers } from './ViewerLayers.js';
 import { ReaderToolbar } from './ReaderToolbar.js';
@@ -382,7 +383,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   }), [withDisplayController]);
   // A height-fitted page can still be wider than the viewport.
   const touchAction = clipArmed || (state.scrollMode === 'page' && state.fitMode === 'page') ? 'none'
-    : state.scrollMode === 'page' && state.fitMode === 'height' ? 'pan-x' : 'auto';
+    : state.scrollMode === 'page' && state.fitMode === 'height' ? 'pan-x' : annotation.tool === 'select' ? 'pan-x pan-y' : 'auto';
   const pageSwipe = usePageSwipe(
     viewportRef,
     !openingLocked && state.scrollMode === 'page' && annotation.tool === 'select',
@@ -966,6 +967,11 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     annotation.selectTool(tool);
   }, [canvasMove.model, annotation.selectTool]);
   const canvasDisabled = openingLocked || state.loadPhase !== 'ready';
+  useLayoutEffect(() => {
+    const frame = canvasMove.frameRef.current;
+    if (!frame || !controller || canvasDisabled || annotation.tool !== 'select') return;
+    return bindCanvasTouch(frame, controller, canvasMove, setDisplayZoom, pageSwipe.touchCancel);
+  }, [annotation.tool, canvasDisabled, canvasMove, controller, pageSwipe.touchCancel, setDisplayZoom]);
   const paletteCanvas = useMemo(() => ({
     enabled: canvasMove.enabled,
     disabled: canvasDisabled,

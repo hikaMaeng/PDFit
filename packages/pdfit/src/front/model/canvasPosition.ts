@@ -59,7 +59,11 @@ export class CanvasMoveModel {
     // Use the same origin throughout the drag so reversing consumes the margin first.
     const dx = drag.offset.x + x - drag.start.x;
     const dy = drag.offset.y + y - drag.start.y;
-    const consumed = drag.pan?.(dx, dy);
+    this.panTo(dx, dy, maxX, maxY, drag.pan);
+  }
+
+  panTo(dx: number, dy: number, maxX: number, maxY: number, pan?: CanvasPan) {
+    const consumed = pan?.(dx, dy);
     this.position.moveTo(
       Math.max(-maxX, Math.min(maxX, dx - (consumed?.x ?? 0))),
       Math.max(-maxY, Math.min(maxY, dy - (consumed?.y ?? 0))),
