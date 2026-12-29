@@ -10,6 +10,8 @@ import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import ViewerDocumentHeader from '../components/ViewerToolbar/ViewerDocumentHeader.js';
 import { freeDriveFolderHref } from '../model/freeDriveModel.js';
 import { ViewerSessionModel } from '../viewer/sessionModel.js';
+import { drivePosition } from '../api/viewerState.js';
+import { useReadingPosition } from '../hooks/useViewerState.js';
 import { freeDriveClips } from '../api/freeDriveClips.js';
 import type { UpdateBookmarkRequest } from '../../common/protocol/bookmarks/index.js';
 import BookCommentButton from '../components/book-comments/BookCommentButton.js';
@@ -30,6 +32,11 @@ export default function FreeDriveReader() {
   const validMount = uuidPattern.test(mountId);
   const returnPath = validMount ? freeDriveFolderHref(mountId, parent && driveIdPattern.test(parent) ? parent : null) : '/drive';
   const url = validMount && driveIdPattern.test(fileId) ? accountScopedResourceUrl(FREE_DRIVE_PATH + '/mounts/' + mountId + '/pdf/' + fileId) : '';
+  const store = useMemo(() => drivePosition(mountId, fileId), [mountId, fileId]);
+  const [request, setRequest] = useState<{ store: typeof store; page: number; version: number }>();
+  const move = useCallback((page: number) => setRequest(last => ({ store, page, version: (last?.version ?? 0) + 1 })), [store]);
+  const { savedState, stateLoaded, reportState } = useReadingPosition(store, move, !!url);
+  const reportPage = useCallback(({ page }: { page: number }) => reportState({ page }), [reportState]);
   const model = useMemo(() => new ViewerSessionModel(), [url]);
   const clipModel = useMemo(() => new BookmarkModel(), [url]);
   const clips = useMemo(() => freeDriveClips(mountId, fileId), [mountId, fileId]);
@@ -140,10 +147,12 @@ export default function FreeDriveReader() {
     <ViewerDocumentHeader folder={folder} filename={name} onBack={() => window.location.assign(returnPath)}
       progressRef={setProgressHost}
       fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((current) => !current)} />
-    {url && <>
+    {url && stateLoaded && <>
       {clipsFailed && <Alert severity="error">{t('clipLoadFailed')}</Alert>}
       <PdfGpuViewer key={url} url={url} external readOnly uiHidden={fullscreen} colorAdjustments={colorAdjustments}
         progressHost={progressHost}
+        initialPage={request?.store === store ? request.page : savedState?.page}
+        pageRequest={request?.version} onStateChange={reportPage}
         assistantViewer={assistantViewer}
         readingBook={{ folder, filename: name, source: 'drive:' + fileId }}
         commentBook={commentBook} bookmarks={clipModel.getAll()} openClipsOnMount={search.get('clips') === '1'}

@@ -256,6 +256,15 @@ export async function createPdfitFreeDriveRouter(
     res.type('jpeg').set('X-Content-Type-Options', 'nosniff').send(result.jpeg);
   }));
 
+  router.get(FREE_DRIVE_BOOK_ROUTE + '/position', handler(async (req, res, owner) => {
+    res.json(await details.position(await bookKey(req, owner)));
+  }));
+  router.put(FREE_DRIVE_BOOK_ROUTE + '/position', handler(async (req, res, owner) => {
+    const page = req.body?.page;
+    if (!Number.isInteger(page) || page < 1 || page > 2147483647) throw new DriveRouteError(400);
+    await details.savePosition(await bookKey(req, owner), page);
+    res.sendStatus(204);
+  }));
   router.get(FREE_DRIVE_BOOK_ROUTE + '/clips', handler(async (req, res, owner) => {
     res.json(await details.clips(await bookKey(req, owner)));
   }));

@@ -120,7 +120,7 @@ type Props = {
   initialViewMode?: 'scroll' | 'single' | 'double';
   colorAdjustments: PdfGpuColorAdjustmentState;
   onColorAdjustmentsChange: (adjustments: PdfGpuColorAdjustments) => void;
-  initialScrollTop?: number;
+  pageRequest?: number;
   onStateChange?: ViewerStateReporter;
   onPageChange?: (page: number) => void;
   uiHidden?: boolean;
@@ -199,7 +199,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   initialViewMode,
   colorAdjustments,
   onColorAdjustmentsChange,
-  initialScrollTop,
+  pageRequest,
   onStateChange,
   onPageChange,
   uiHidden = false,
@@ -279,7 +279,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const initialViewAppliedRef = useRef<{
     controller: PdfGpuViewerController;
     page: number | null | undefined;
-    scrollTop: number | undefined;
+    request: number | undefined;
   } | null>(null);
 
   const state = useViewerSnapshot(controller, EMPTY_CONTROLS, selectControls);
@@ -332,8 +332,8 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     else live.zoomOut();
   }), [changeDisplayScale]);
   const fitDisplay = useCallback((mode: 'width' | 'height' | 'page') => changeDisplayScale(live => live.setFitMode(mode)), [changeDisplayScale]);
-  const latestOpeningInput = useRef({ initialPage, initialScrollTop, onRevisionConflict });
-  latestOpeningInput.current = { initialPage, initialScrollTop, onRevisionConflict };
+  const latestOpeningInput = useRef({ initialPage, pageRequest, onRevisionConflict });
+  latestOpeningInput.current = { initialPage, pageRequest, onRevisionConflict };
   const activePage = state.activePage;
   const visiblePage = activePage && opening.isPainted(activePage - 1) ? activePage : undefined;
   const currentPage = openingLocked ? openingPage : activePage ?? 1;
@@ -493,7 +493,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         stopFrames = live.subscribePresentedFrame(frame => opening.presented(frame.paintedPageIndices));
         const input = latestOpeningInput.current;
         if (opening.page !== (input.initialPage ?? 1)) {
-          initialViewAppliedRef.current = { controller: live, page: input.initialPage, scrollTop: input.initialScrollTop };
+          initialViewAppliedRef.current = { controller: live, page: input.initialPage, request: input.pageRequest };
         }
         opening.showChunks();
         await live.load(url, { initialPage: opening.page });
@@ -530,7 +530,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     let last: Omit<ViewerStatePayload, 'uiHidden'> | undefined;
     const report = () => {
       const snapshot = controller.getState();
-      if (!snapshot.activePage || !opening.isPainted(snapshot.activePage - 1)) return;
+      // Wait for the opening frame, then follow the active page shown in the toolbar.
+      // The next frame may arrive after the user closes the tab.
+      if (!snapshot.activePage || (!last && !opening.isPainted(snapshot.activePage - 1))) return;
       const paused = fullscreenFit.current;
       const fitMode = snapshot.fitMode === 'none' && paused?.controller === controller && paused.zoom === snapshot.zoom
         ? paused.mode : snapshot.fitMode;
@@ -586,13 +588,10 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   useLayoutEffect(() => {
     if (openingLocked || !controller || (state.loadPhase !== 'rendering' && state.loadPhase !== 'ready')) return;
     const applied = initialViewAppliedRef.current;
-    if (applied?.controller === controller && applied.page === initialPage && applied.scrollTop === initialScrollTop) return;
-    initialViewAppliedRef.current = { controller, page: initialPage, scrollTop: initialScrollTop };
+    if (applied?.controller === controller && applied.page === initialPage && applied.request === pageRequest) return;
+    initialViewAppliedRef.current = { controller, page: initialPage, request: pageRequest };
     if (initialPage != null) goToPage(initialPage);
-    if (initialScrollTop && initialScrollTop > 0 && viewportRef.current) {
-      viewportRef.current.scrollTop = initialScrollTop;
-    }
-  }, [controller, goToPage, initialPage, initialScrollTop, openingLocked, state.loadPhase]);
+  }, [controller, goToPage, initialPage, pageRequest, openingLocked, state.loadPhase]);
 
   const changePageLayout = useCallback((next: 'single' | 'double') => withDisplayController(live => {
     const current = live.getState();
