@@ -272,6 +272,10 @@ Each step grows by one percentage point up to 15. Reverse the wheel to slow down
 
 To move the PDF once, hold **Shift** and drag with the left mouse button. Release the mouse button to finish. The PDF stays where you dropped it. The selected tool and the **Move canvas** button stay unchanged throughout the drag.
 
+On a touch screen, use **Select** or **Move canvas** and place two fingers on the PDF. Spread them to zoom in or pinch to zoom out. Slide both fingers together to move the page. You can do both at once. The text between your fingers follows their midpoint until you reach the edge of the canvas.
+
+Lift both fingers before starting a new swipe. In **Select**, you can still scroll or turn pages with one finger and press and hold to select text. Finish an annotation or clip and return to **Select** before using two fingers.
+
 For repeated moves, select **Move canvas** (the four-way arrow) on the left toolbar. The three buttons beside it reset the position or put the current page or spread against the left or right edge. Turn off **Move canvas** to select text or annotate in the new position.
 
 Select **Clips** to open the document's clip list and enable area selection. Drag a rectangle within one page to save a clip. The button turns off when you release a valid selection, and the list stays open. Press the lit **Clips** button again to cancel before selecting, or use **Close** in the list header to dismiss the list.

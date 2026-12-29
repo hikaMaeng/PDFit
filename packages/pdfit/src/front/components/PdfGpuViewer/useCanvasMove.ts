@@ -54,6 +54,11 @@ export function useCanvasMove(
     if (row) return scroll.begin(row);
   }, [measure, scroll]);
 
+  const beginTouchPan = useCallback((origin: { e: number; f: number }) => {
+    const row = measure();
+    if (row) return scroll.pinch(row, origin);
+  }, [measure, scroll]);
+
   useEffect(() => {
     if (!controller) return;
     let layout = '';
@@ -86,7 +91,8 @@ export function useCanvasMove(
     model.position.moveTo(frameEdge - edge + viewport.scrollLeft, model.position.y);
   }, [measure, model, scroll]);
 
-  return useMemo(() => ({ model, enabled, frameRef, reset, align, beginPan }), [model, enabled, reset, align, beginPan]);
+  return useMemo(() => ({ model, enabled, frameRef, reset, align, beginPan, beginTouchPan }),
+    [model, enabled, reset, align, beginPan, beginTouchPan]);
 }
 
 type CanvasBounds = { viewport: HTMLElement; left: number; right: number; top: number; bottom: number };
@@ -105,6 +111,19 @@ export class CanvasScroll {
   reflow(row: CanvasBounds, position: CanvasMoveModel['position']) {
     const consumed = this.begin(row)(position.x, position.y);
     position.moveTo(position.x - consumed.x, position.y - consumed.y);
+  }
+
+  // setZoom updates the page transforms immediately, but the DOM shells
+  // still have the previous dimensions until the next PDFGPU frame.
+  pinch({ viewport, left, right, top, bottom }: CanvasBounds, origin: { e: number; f: number }) {
+    const x = viewport.scrollLeft + origin.e;
+    const y = viewport.scrollTop + origin.f;
+    return (transform: { e: number; f: number }, scale: number) => {
+      const dx = viewport.scrollLeft + transform.e - x * scale;
+      const dy = viewport.scrollTop + transform.f - y * scale;
+      return this.begin({ viewport, left: left * scale + dx, right: right * scale + dx,
+        top: top * scale + dy, bottom: bottom * scale + dy });
+    };
   }
 
   begin({ viewport, left, right, top, bottom }: CanvasBounds): CanvasPan {
