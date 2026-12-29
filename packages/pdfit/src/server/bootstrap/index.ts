@@ -185,3 +185,6 @@ export { createThumbnailStore, isThumbnailStamp, thumbnailFileName, thumbnailSou
 export type { ThumbnailStore } from '../thumbnails/thumbnailStore.js';
 export { AUTOMATIC_TAG_MAX, AUTOMATIC_TAG_MIN, AUTOMATIC_TAG_SYSTEM_PROMPT, BOOKSTORE_TAG_TAXONOMY, bookTitleFromFilename, createLocalTitleTagSuggestionProvider, createOpenAiCompatibleTagSuggestionProvider, createTagSuggestionProviderFromEnvironment, createYes24PublicBookLookup, createYes24PublicPageTagSuggestionProvider, createYes24TagSuggestionProvider, normalizeSuggestedTags, scoreBookTitleMatch, selectAutomaticTags } from '../services/tagSuggestion.js';
 export type { BookTagSuggestionProvider, BookTagSuggestionRequest, OpenAiCompatibleTagSuggestionConfig, TagSuggestionEnvironment, TagSuggestionRuntimeOptions, Yes24PublicBook } from '../services/tagSuggestion.js';
+
+export { createLibraryCommentsRouter, serveCommentPost } from '../routes/commentPosts.js';
+export { postBoard } from '../postgres/commentPosts.js';

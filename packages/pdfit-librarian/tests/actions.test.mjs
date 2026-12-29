@@ -195,3 +195,16 @@ test('a reader tab the browser blocks is answered with a link to click', async (
   assert.equal(result.data.opened, false);
   assert.equal(result.data.link, '[Book (2).pdf](/viewer/AI/Book%20%282%29.pdf)');
 });
+
+test('save a library summary with or without a book and never publish it', async () => {
+  await withLibrary({}, async ({ writes, events }) => {
+    for (const args of [{ body: 'summary' }, { body: 'linked', referenceBook: three[0], referencePages: [7] }]) {
+      const action = command('comments.create', args);
+      assert.equal((await executeBrowserAction(action, context, host, signal)).status, 'done');
+      assert.deepEqual(writes.at(-1), { method: 'POST', path: '/api/library-comments?id=' + action.id, body: args });
+    }
+    assert.ok(events.includes('library-comments-changed'));
+    assert.equal(validateActionArgs(actionFor('comments.create'), { body: 'x', quiz: {} }), false);
+    assert.equal(validateActionArgs(actionFor('comments.create'), { body: 'x', visibility: 'public' }), false);
+  });
+});

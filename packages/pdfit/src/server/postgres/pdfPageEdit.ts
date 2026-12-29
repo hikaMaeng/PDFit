@@ -27,11 +27,13 @@ function moveIndexedPages(current: BookIndexPageMap, change: PdfPageEditChange, 
 
 async function moveStoredLinks(client: PoolClient, book: BookRecord, change: PdfPageEditChange, viewerHost?: string) {
   const path = `/viewer/${encodeURIComponent(book.folder)}/${encodeURIComponent(book.filename)}`;
-  const comments = await client.query<{ id: string; body: string }>(
-    'SELECT id, body FROM book_comments WHERE strpos(body, $1) > 0 ORDER BY id FOR UPDATE', [path]);
-  for (const { id, body } of comments.rows) {
-    const updated = await moveMarkdownPageLinks(body, book, change, viewerHost);
-    if (updated !== body) await client.query('UPDATE book_comments SET body = $2 WHERE id = $1', [id, updated]);
+  for (const table of ['book_comments', 'library_comments']) {
+    const comments = await client.query<{ id: string; body: string }>(
+      `SELECT id, body FROM ${table} WHERE strpos(body, $1) > 0 ORDER BY id FOR UPDATE`, [path]);
+    for (const { id, body } of comments.rows) {
+      const updated = await moveMarkdownPageLinks(body, book, change, viewerHost);
+      if (updated !== body) await client.query(`UPDATE ${table} SET body = $2 WHERE id = $1`, [id, updated]);
+    }
   }
 }
 
@@ -211,8 +213,8 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
         WHERE (folder, filename) = ($1, $2) AND (page >= $3::int OR page = $5::int)`,
       [...key, firstShifted, shift, deleted, pageCount]);
     }
-    await client.query(`
-      UPDATE book_comments c SET reference_pages = ARRAY(
+    for (const table of ['book_comments', 'library_comments']) await client.query(`
+      UPDATE ${table} c SET reference_pages = ARRAY(
         SELECT CASE WHEN ref >= $3::int THEN ref + $4::int ELSE ref END
         FROM unnest(c.reference_pages) AS ref WHERE ref IS DISTINCT FROM $5::int
       )

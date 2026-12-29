@@ -72,6 +72,9 @@ class BookCommentsModel {
   loading = false;
   saving = false;
   error: 'load' | 'save' | null = null;
+  get library() { return this.book?.library === true; }
+  draftBook: CommentBook | null = null;
+  setDraftBook(book: CommentBook | null) { this.draftBook = book; this.emit(true); }
   draftImages: DraftImage[] = [];
   draftReferencePages = '';
   imageError = false;
@@ -97,10 +100,15 @@ class BookCommentsModel {
     this.unsubscribeChanges?.();
     this.changeOrigin = createBrowserUuid();
     this.book = book;
-    this.unsubscribeChanges = subscribeBookContentChanges(book, (kind) => {
-      if (kind !== 'comments') return;
+    const refresh = () => {
       if (this.mode === 'read') void this.load(this.requestedPage);
       else this.refreshOnRead = true;
+    };
+    if (book.library) {
+      window.addEventListener('library-comments-changed', refresh);
+      this.unsubscribeChanges = () => window.removeEventListener('library-comments-changed', refresh);
+    } else this.unsubscribeChanges = subscribeBookContentChanges(book, (kind) => {
+      if (kind === 'comments') refresh();
     }, this.changeOrigin);
     this.revision = this.nextRevision = revision;
     this.page = null;
@@ -150,7 +158,7 @@ class BookCommentsModel {
       if (this.targetId) query.set('id', this.targetId);
       if (this.filter === 'current' && this.viewerPage !== undefined) query.set('referencePage', String(this.viewerPage));
       const book = this.book;
-      const revision = this.nextRevision ?? (book.driveFileId ? undefined :
+      const revision = this.nextRevision ?? (book.library || book.driveFileId ? undefined :
         await localPageRevision(book.folder, book.filename, request.signal));
       const response = await fetch(`${bookCommentUrl(book)}&${query}`, { signal: request.signal });
       const result = response.ok ? parseBookCommentPage(await response.json()) : null;
@@ -202,6 +210,7 @@ class BookCommentsModel {
     this.imageError = false;
     this.referencePagesError = false;
     const comment = mode === 'edit' ? this.page?.comments.find(({ id }) => id === commentId) : undefined;
+    this.draftBook = comment?.referenceBook ?? null;
     this.draftImages = comment?.images?.slice() ?? [];
     this.draftQuiz = comment?.quiz ? toDraftQuiz(comment.quiz) : null;
     this.quizError = false;
@@ -321,9 +330,9 @@ class BookCommentsModel {
       const images = mode === 'delete' ? undefined : await Promise.all(this.draftImages.map(encodeImage));
       const response = await fetch(`${bookCommentUrl(book)}&id=${encodeURIComponent(id)}`, mode === 'delete'
         ? { method: 'DELETE' }
-        : { method: mode === 'create' ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) }, body: JSON.stringify({ body: body ?? '', images, referencePages, quiz }) });
+        : { method: mode === 'create' ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json', ...pageRevisionHeaders(revision) }, body: JSON.stringify({ body: body ?? '', images, referencePages, quiz, ...(book.library && { referenceBook: this.draftBook }) }) });
       if (!response.ok || (mode !== 'delete' && !parseBookComment(await response.json()))) throw new Error('Unable to save book comment.');
-      publishBookCommentChange(book, mode !== 'edit', origin);
+      if (!book.library) publishBookCommentChange(book, mode !== 'edit', origin);
       if (this.changeOrigin !== origin || this.book !== book) return;
       this.mode = 'read';
       this.selectedId = null;

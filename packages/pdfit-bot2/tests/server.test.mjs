@@ -173,6 +173,7 @@ test('reader-only controls are offered in the local reader and refused elsewhere
   const spec = actionFor;
   const local = { surface: 'viewer', viewer: { access: 'local' } };
   const drive = { surface: 'viewer', viewer: { access: 'free-drive' } };
+  assert.ok(bot2Tools({}, drive).some(tool => tool.function.name === 'pdfit_drive__comment_create'));
   for (const id of ['viewer.robo', 'viewer.comments_control', 'viewer.comic_open', 'viewer.outline_stop']) {
     assert.ok(isActionAvailable(spec(id), local), id);
     assert.equal(isActionAvailable(spec(id), drive), false, id);

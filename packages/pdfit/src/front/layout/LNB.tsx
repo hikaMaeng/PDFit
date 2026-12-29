@@ -47,6 +47,7 @@ import TagEditDialog from '../components/TagEditDialog.js';
 import TagFolderEditDialog from '../components/TagFolderEditDialog.js';
 import TagGlyph from '../components/TagGlyph.js';
 import TagNoticeSnackbar from '../components/TagNoticeSnackbar.js';
+import { LibraryCommentsButton } from '../components/book-comments/LibraryCommentsButton.js';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import { RSC as CalendarRsc } from '../pages/calendar/resource.js';
 import { CALENDAR_PAGE } from '../../common/protocol/calendar/index.js';
@@ -1172,6 +1173,7 @@ const LNB = memo(function LNB({ mobileOpen, onMobileClose }: LNBProps) {
           </Box>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center' }}>
+            <LibraryCommentsButton color={sidebarTextSecondary} />
             <Tooltip title={t(CalendarRsc.CALENDAR_TITLE_TEXT)} placement="bottom" arrow>
               <IconButton size="small" aria-label={t(CalendarRsc.CALENDAR_TITLE_TEXT)}
                 onClick={() => { go(CALENDAR_PAGE); onMobileClose(); }}

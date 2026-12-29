@@ -131,3 +131,10 @@ test('content search pages keep citations, distinguish the server limit and leav
   }
   assert.equal(pageSearchHits({ action: 'other', args: {} }, data), data);
 });
+
+test('a comment is a direct library tool even without a book', async () => {
+  assert.ok(librarianTools({complete}).some(tool => tool.function.name === 'pdfit_comments__create'));
+  const { command } = await invoke('pdfit_comments__create', { body: 'summary' });
+  assert.equal(command.action, 'comments.create');
+  assert.equal(command.kind, 'change');
+});

@@ -43,7 +43,9 @@ export function actionInvocation(name: string, args: Record<string, unknown>) {
 }
 
 export function bot2Tools(options: Bot2RouterOptions, context?: Bot2Context): Bot2ModelTool[] {
-  const direct = context ? [...commonDirect, ...(context.surface === 'viewer' ? viewerDirect : libraryDirect)]
+  const viewerTools = context?.viewer?.access === 'free-drive'
+    ? viewerDirect.map(id => id === 'comments.create' ? 'drive.comment_create' : id) : viewerDirect;
+  const direct = context ? [...commonDirect, ...(context.surface === 'viewer' ? viewerTools : libraryDirect)]
     .flatMap(id => {
       const spec = actionFor(id);
       if (!spec || spec.surfaces && !spec.surfaces.includes(context.surface)) return [];

@@ -2,7 +2,7 @@ import { Router, type Request } from 'express';
 import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import sharp from 'sharp';
 import {
-  BOOK_COMMENT_COUNTS_LIMIT, BOOK_COMMENT_COUNTS_PATH, BOOK_COMMENT_ID, BOOK_COMMENT_LIMIT,
+  LIBRARY_BOARD, BOOK_COMMENT_COUNTS_LIMIT, BOOK_COMMENT_COUNTS_PATH, BOOK_COMMENT_ID, BOOK_COMMENT_LIMIT,
   BOOK_COMMENT_IMAGE_BYTES, BOOK_COMMENT_IMAGE_LIMIT, BOOK_COMMENT_IMAGE_PATH, BOOK_COMMENT_PAGES_PATH,
   bookCommentPageCount,
   isBookCommentImageType, isBookCommentReferencePage, parseBookCommentImage, parseBookCommentQuiz, parseBookCommentReferencePages, parseCommentBook,
@@ -67,9 +67,11 @@ async function parseImages(value: unknown, creating: boolean): Promise<WriteBook
 export function createBookCommentsRouter(
   resolver: MetadataStoreResolver<Pick<MetadataStore, 'bookComments'>>,
   resolveBooks: (req: Request, books: CommentBook[]) => Array<CommentBook | null> | Promise<Array<CommentBook | null>> = (_req, books) => books,
+  library = false,
 ): Router {
   const router = Router();
   async function resolveBook(req: Request) {
+    if (library) return LIBRARY_BOARD;
     const book = parseCommentBook(req.query);
     return book && (await resolveBooks(req, [book]))[0];
   }
@@ -168,7 +170,12 @@ export function createBookCommentsRouter(
           const quiz = quizInput === undefined || quizInput === null ? quizInput : parseBookCommentQuiz(quizInput);
           // A quiz needs its question, which is the body.
           if ((quizInput && (!quiz || !body.trim())) || (roboId !== undefined && !isRoboId(roboId))) { res.status(400).end(); return; }
-          const input = { id: id.toLowerCase(), body, images, referencePages,
+          const ref = library ? req.body?.referenceBook : undefined;
+          const referenceBook = ref == null ? ref : parseCommentBook(ref);
+          if (library && (roboId !== undefined || (ref != null && (!referenceBook || referenceBook.driveFileId || referenceBook.freeDrive)))) {
+            res.status(400).end(); return;
+          }
+          const input = { ...(library && { referenceBook }), id: id.toLowerCase(), body, images, referencePages,
             ...(quiz !== undefined ? { quiz } : {}), ...(roboId !== undefined ? { roboId } : {}) };
           const saved = req.method === 'POST' ? await store.createBookComment(book, input) : await store.updateBookComment(book, input);
           if (!saved) { res.status(404).end(); return; }

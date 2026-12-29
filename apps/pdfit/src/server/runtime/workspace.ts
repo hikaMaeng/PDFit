@@ -7,7 +7,7 @@ import { statfs } from 'node:fs/promises';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { aiModelTimeoutMs, chatPreferences, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
-  createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
+  createLibraryCommentsRouter, createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
   createPdfPreviewRenderer, EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
   AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiChatCompletion, searchPublicWeb,
 } from '@pdfit/pdfit/server';
@@ -234,6 +234,7 @@ export async function createAccountWorkspace(
   const librarian = createLibrarianRouter({ pool, complete: botComplete, ...botServices,
     catalog: createLibrarianCatalog(pool, () => metadataStore.listTagFolders()) });
   const router = Router();
+  router.use('/api/library-comments', createLibraryCommentsRouter(pool));
   router.use('/api/bot2', bot2.router);
   router.use('/api/librarian', librarian.router);
   if (sharing) {

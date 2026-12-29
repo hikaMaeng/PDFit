@@ -18,6 +18,7 @@ import { createFreeDriveStore, type Grant, type MountedFolder } from './store.js
 import { createFreeDriveClient, DriveRouteError, parseFolderReference, type IndexedDriveEntry } from './drive.js';
 import { createDriveBookDetails } from './bookDetails.js';
 import { createPostgresBookComments } from '../postgres/bookComments.js';
+import { createThreadRouter } from '../routes/commentPosts.js';
 import { createBookCommentsRouter } from '../routes/bookComments.js';
 import { validBookmarkRequest, validBookmarkUpdate } from '../api/bookmarks/index.js';
 import { createDriveCovers, type FreeDriveCoverOptions } from './covers.js';
@@ -193,6 +194,13 @@ export async function createPdfitFreeDriveRouter(
     });
   }
 
+  router.use('/book-comments/thread', createThreadRouter(pool, 'drive', async (req, id) => {
+    const secret = browserSecret(req);
+    if (!secret) return false;
+    const result = await pool.query(`SELECT 1 FROM free_drive_book_comments c
+      JOIN free_drive_book_details d USING (folder,filename) WHERE c.id=$1 AND d.owner=$2`, [id, ownerDigest(secret)]);
+    return result.rowCount === 1;
+  }));
   router.use('/book-comments', createBookCommentsRouter({ bookComments: createPostgresBookComments(pool, 'free-drive') },
     async (req, books) => {
       const secret = browserSecret(req);

@@ -16,6 +16,11 @@ export async function bootFreeApp(variant: 'service' | 'viewer', load: (session:
   root.render(<p role="status">{t(RSC.ACCOUNT_ENTRY_LOADING)}</p>);
 
   try {
+    if (variant === 'service' && /^\/post\/[0-9a-f-]{36}$/.test(window.location.pathname)) {
+      const { CommentPost } = await import('@pdfit/pdfit/front');
+      root.render(<CommentPost id={window.location.pathname.slice(6)} />);
+      return;
+    }
     const session = await getSession();
     if (!session) {
       clearOtherReadCaches();
@@ -35,7 +40,7 @@ export async function bootFreeApp(variant: 'service' | 'viewer', load: (session:
 
     if (variant === 'service' && window.location.pathname === '/login') {
       const destination = safeReturnPath(query.get('returnTo'), session.accountId);
-      if (destination.match(/^\/viewer(?:[/?#]|$)/)) {
+      if (destination.match(/^\/(?:post|viewer)(?:[/?#]|$)/)) {
         window.location.replace(destination);
         return;
       }

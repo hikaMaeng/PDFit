@@ -172,3 +172,5 @@ export function createPdfitFrontApp(extension: PdfitFrontExtension = {}) {
     );
   };
 }
+
+export { CommentPost } from './components/book-comments/Thread.js';

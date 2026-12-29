@@ -1,3 +1,4 @@
+import { localCommentSchema } from './commentPosts.js';
 import type { Pool } from 'pg';
 import {
   BOOK_COMMENT_PAGE_SIZE, type BookComment, type BookCommentImage, type BookCommentImageType,
@@ -19,6 +20,7 @@ export const bookCommentsSchema = `
   ALTER TABLE book_comments ADD COLUMN IF NOT EXISTS reference_pages INTEGER[];
   ALTER TABLE book_comments ADD COLUMN IF NOT EXISTS quiz JSONB;
   ALTER TABLE book_comments ADD COLUMN IF NOT EXISTS source TEXT;
+  ${localCommentSchema}
 
   DO $$
   BEGIN
@@ -38,7 +40,7 @@ export const bookCommentsSchema = `
   END $$;
 `;
 
-type CommentRow = { id: string; body: string; created_at: Date; updated_at: Date; images: BookCommentImage[] | null; reference_pages: number[] | null; quiz: BookCommentQuiz | null; source: string | null };
+type CommentRow = { folder?: string; filename?: string; id: string; body: string; created_at: Date; updated_at: Date; images: BookCommentImage[] | null; reference_pages: number[] | null; quiz: BookCommentQuiz | null; source: string | null };
 const commentColumns = `id, body, created_at, updated_at, reference_pages, quiz, source,
   (SELECT jsonb_agg(jsonb_build_object('id', image->>'id', 'name', image->>'name') ORDER BY position)
    FROM jsonb_array_elements(images) WITH ORDINALITY AS attachment(image, position)) AS images`;
@@ -52,19 +54,24 @@ function serializeImages(images: WriteBookCommentImage[] | undefined): string | 
 function fromRow(row?: CommentRow | null): BookComment | null {
   if (!row?.id) return null;
   return { id: row.id, body: row.body, createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
+    ...(row.folder && row.filename ? { referenceBook: { folder: row.folder, filename: row.filename } } : {}),
     ...(row.images?.length ? { images: row.images } : {}),
     ...(row.reference_pages ? { referencePages: row.reference_pages } : {}),
     ...(row.quiz ? { quiz: row.quiz } : {}),
     ...(row.source === 'robo' ? { source: 'robo' as const } : {}) };
 }
 
-export function createPostgresBookComments(db: Pool, source: 'local' | 'free-drive' = 'local'): BookCommentStore {
+export function createPostgresBookComments(db: Pool, source: 'local' | 'free-drive' | 'library' = 'local'): BookCommentStore {
   const booksTable = source === 'local' ? 'books' : 'free_drive_book_details';
-  const commentsTable = source === 'local' ? 'book_comments' : 'free_drive_book_comments';
+  const library = source === 'library';
+  const commentsTable = library ? 'library_comments' : source === 'local' ? 'book_comments' : 'free_drive_book_comments';
+  const columns = (library ? 'folder, filename, ' : '') + commentColumns;
+  const scope = library ? "$1::text = '' AND $2::text = ''" : '(folder, filename) = ($1, $2)';
+  const byId = `${scope} AND id = $3`;
   return {
     async readBookComment({ folder, filename }, id) {
-      const { rows: [row] } = await db.query<CommentRow>(`SELECT ${commentColumns}
-        FROM ${commentsTable} WHERE (folder, filename, id) = ($1, $2, $3)`, [folder, filename, id]);
+      const { rows: [row] } = await db.query<CommentRow>(`SELECT ${columns}
+        FROM ${commentsTable} WHERE ${byId}`, [folder, filename, id]);
       return fromRow(row);
     },
     async listBookCommentCounts(books) {
@@ -86,16 +93,16 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
       return rows.map(({ page }) => page);
     },
     async listBookComments({ folder, filename }, page, referencePage) {
-      const scope = '(folder, filename) = ($1, $2) AND ($5::int IS NULL OR reference_pages @> ARRAY[$5::int])';
+      const filter = `${scope} AND ($5::int IS NULL OR reference_pages @> ARRAY[$5::int])`;
       const result = await db.query<CommentRow & { total: number; page: number }>(`
         WITH tally AS (
-          SELECT COUNT(*)::int AS total FROM ${commentsTable} WHERE ${scope}
+          SELECT COUNT(*)::int AS total FROM ${commentsTable} WHERE ${filter}
         ), position AS (
           SELECT total, LEAST(GREATEST(1, (total - 1) / $4::int + 1), $3::bigint)::int AS page FROM tally
         )
         SELECT position.*, item.* FROM position
         LEFT JOIN LATERAL (
-          SELECT ${commentColumns} FROM ${commentsTable} WHERE ${scope}
+          SELECT ${columns} FROM ${commentsTable} WHERE ${filter}
           ORDER BY created_at DESC, id DESC
           OFFSET ((position.page - 1)::bigint * $4::int) LIMIT $4::int
         ) item ON true
@@ -105,15 +112,17 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
       const comments = result.rows.map(fromRow).filter((comment) => comment !== null);
       return { page: row.page, total: row.total, comments };
     },
-    async createBookComment({ folder, filename }, { id, body, images, referencePages, quiz, roboId }) {
+    async createBookComment({ folder, filename }, { id, body, images, referencePages, quiz, roboId, referenceBook }) {
       const insert = `
         INSERT INTO ${commentsTable} AS current (id, folder, filename, body, images, reference_pages, quiz, source)
         SELECT $3, folder, filename, $4, COALESCE($5::jsonb, '[]'::jsonb), $6::int[], $7::jsonb, $8
-        FROM ${booksTable} WHERE (folder, filename) = ($1, $2)
+        ${library ? `FROM (VALUES ($1::text, $2::text)) AS ref(folder, filename)
+          WHERE $1 IS NULL OR EXISTS (SELECT 1 FROM books WHERE folder=$1 AND filename=$2 AND available)`
+          : `FROM ${booksTable} WHERE (folder, filename) = ($1, $2)`}
         ON CONFLICT (id) DO UPDATE SET body = current.body
-          WHERE (current.folder, current.filename) = (EXCLUDED.folder, EXCLUDED.filename)
-        RETURNING ${commentColumns}`;
-      const values = [folder, filename, id, body, serializeImages(images), referencePages ?? null,
+          WHERE (current.folder, current.filename) IS NOT DISTINCT FROM (EXCLUDED.folder, EXCLUDED.filename)
+        RETURNING ${columns}`;
+      const values = [library ? referenceBook?.folder ?? null : folder, library ? referenceBook?.filename ?? null : filename, id, body, serializeImages(images), referencePages ?? null,
         quiz ? JSON.stringify(quiz) : null, roboId ? 'robo' : null];
       // Robot history belongs to local books. The mark stays when the comment is later deleted.
       // The 'commented' reaction is written with the mark; its key makes a repeated request count once.
@@ -131,9 +140,11 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
       `, [...values, roboId]) : await db.query<CommentRow>(insert, values);
       return fromRow(result.rows[0]);
     },
-    async updateBookComment({ folder, filename }, { id, body, images, referencePages, quiz }, expectedUpdatedAt) {
+    async updateBookComment({ folder, filename }, { id, body, images, referencePages, quiz, referenceBook }, expectedUpdatedAt) {
       const result = await db.query<CommentRow>(`
         UPDATE ${commentsTable} SET body = $4, updated_at = NOW(),
+          ${library ? `folder = CASE WHEN $10 THEN $11::text ELSE folder END,
+          filename = CASE WHEN $10 THEN $12::text ELSE filename END,` : ''}
           reference_pages = COALESCE($6::int[], reference_pages),
           quiz = CASE WHEN $8::boolean THEN $9::jsonb ELSE quiz END,
           images = CASE WHEN $5::jsonb IS NULL THEN images ELSE COALESCE((
@@ -142,7 +153,8 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
             LEFT JOIN jsonb_array_elements(images) AS stored(image)
               ON NOT (incoming.image ? 'base64') AND stored.image->>'id' = incoming.image->>'id'
           ), '[]'::jsonb) END
-        WHERE (folder, filename, id) = ($1, $2, $3)
+        WHERE ${byId}
+          ${library ? `AND ($11::text IS NULL OR EXISTS (SELECT 1 FROM books WHERE folder=$11 AND filename=$12 AND available))` : ''}
           -- A kept quiz must not lose its question.
           AND ($8::boolean OR quiz IS NULL OR length(btrim($4)) > 0)
           AND ($7::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $7::timestamptz)
@@ -153,13 +165,14 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
               WHERE stored.image->>'id' = incoming.image->>'id'
             )
           )
-        RETURNING ${commentColumns}
+        RETURNING ${columns}
       `, [folder, filename, id, body, serializeImages(images), referencePages ?? null, expectedUpdatedAt ?? null,
-        quiz !== undefined, quiz ? JSON.stringify(quiz) : null]);
+        quiz !== undefined, quiz ? JSON.stringify(quiz) : null,
+        ...(library ? [referenceBook !== undefined, referenceBook?.folder ?? null, referenceBook?.filename ?? null] : [])]);
       return fromRow(result.rows[0]);
     },
     async deleteBookComment({ folder, filename }, id, expectedUpdatedAt) {
-      const result = await db.query(`DELETE FROM ${commentsTable} WHERE (folder, filename, id) = ($1, $2, $3)
+      const result = await db.query(`DELETE FROM ${commentsTable} WHERE ${byId}
         AND ($4::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $4::timestamptz)`, [folder, filename, id, expectedUpdatedAt ?? null]);
       return result.rowCount === 1;
     },
@@ -167,7 +180,7 @@ export function createPostgresBookComments(db: Pool, source: 'local' | 'free-dri
       const { rows: [image] } = await db.query<{ mimeType: BookCommentImageType; base64: string }>(`
         SELECT image->>'mimeType' AS "mimeType", image->>'base64' AS base64
         FROM ${commentsTable} CROSS JOIN LATERAL jsonb_array_elements(images) AS attachment(image)
-        WHERE (folder, filename, id) = ($1, $2, $3) AND image->>'id' = $4
+        WHERE ${byId} AND image->>'id' = $4
       `, [folder, filename, id, imageId]);
       return image ? { mimeType: image.mimeType, data: Buffer.from(image.base64, 'base64') } : null;
     },

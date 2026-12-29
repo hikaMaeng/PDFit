@@ -44,7 +44,7 @@ const shelfTools = [
 
 // The tools and their order stay the same across turns so that the provider's shared tool/system prefix survives.
 // Page reading stays behind discover_actions: with it at hand the model taught single books itself.
-const direct = ['library.search', 'library.find_content', 'library.list_folders', 'library.list_books', 'library.recent',
+const direct = ['comments.create', 'library.search', 'library.find_content', 'library.list_folders', 'library.list_books', 'library.recent',
   'library.open_book', 'library.navigate', 'library.bulk_change', 'library.create_folder', 'library.move_book', 'library.rename_book', 'library.delete_book',
   'ocr.coverage', 'tags.list', 'tags.index', 'tags.books', 'tags.add', 'tags.remove', 'tag_folders.list', 'tag_folders.add_tag',
   'tag_folders.remove_tag', 'tag_folders.move_tag', 'tag_folders.order', 'drive.mounts', 'drive.books', 'calendar.month', 'settings.model_defaults'];

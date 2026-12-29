@@ -460,6 +460,9 @@ async function runAction(command: LibrarianCommand, host: Host, signal: AbortSig
       if (error instanceof ApiFailure && error.status === 404) return { status: 200, data: { status: 'missing', entries: null } };
       throw error;
     });
+    case 'comments.create': return mutation(send('/api/library-comments' + query({ id: command.id }), 'POST', {
+      body: a.body, referenceBook: a.referenceBook, referencePages: a.referencePages,
+    }), ['library-comments-changed']);
     case 'comments.list': return get('/api/book-comments' + bookQuery({ id: a.id, page: a.listPage, referencePage: a.referencePage }));
     case 'clips.list': return get(path('/api/bookmarks'));
     case 'clips.all': return get('/api/bookmarks');

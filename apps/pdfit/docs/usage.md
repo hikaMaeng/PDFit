@@ -242,6 +242,16 @@ The toolbar below the document title uses small English captions under its icons
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
+For a note that belongs to your library, open **Library comments** to the left of the study calendar. Choose **New comment**. You can leave the book and pages blank or select **Link a book** and enter page numbers separated by commas. Removing a book keeps its library comments and clears the book field.
+
+Tell the librarian or the viewer bot “Summarize this and save it as a comment.” The librarian saves a library comment. The viewer bot writes to the open book. Both leave the comment unpublished.
+
+**Clip** and **Book thumbnail** attach copies from the local library. They count toward the four images per comment, up to 3 MB each. **Quote a comment** inserts a copy of the text as a Markdown quote. For an image-only comment it copies the first image. Later changes to the source do not change these copies.
+
+Open **Share & replies** on a saved comment. Select the access level and reply policy, then save. **Public** lets anyone with the link read the post. **Private** requires a PDFit account on this server. **Copy link** copies an address such as `https://pdfit.neurondev.net/post/<uuid>`. Edits, attachments, quotes and page references are visible there. Check the body for private links before publishing. Publication does not grant access to the PDF. Switching to **Unpublished** revokes the link. Publishing again creates a new address.
+
+Choose **No replies**, **Anyone** or **Signed-in users only**. Private posts always require sign-in. The author can read and delete replies from the original comment. Turning replies off hides earlier replies on the post and keeps them for the author. A reply holds up to 2,000 characters. Each comment accepts up to 15 replies per minute and holds up to 500 replies.
+
 Open **Search** to the left of **Contents** and enter a term. Use the tabs to search this book's contents, indexed pages, clips, or comments. Select a result to jump to its page or open the matching clip or comment. [Search scopes and indexing](../../../packages/pdfit/docs/content-search.md#search-in-the-viewer)
 
 The annotation tool palette and clip list float above the full-width PDF. Use the chevron at the top of the palette to collapse or expand the tools. The browser remembers both panel positions.

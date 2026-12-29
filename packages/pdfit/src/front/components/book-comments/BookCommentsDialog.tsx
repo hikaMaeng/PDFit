@@ -5,6 +5,8 @@ import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import CloseIcon from '@mui/icons-material/Close';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
+import { CommentAssets } from './CommentAssets.js';
+import { ThreadPanel } from './Thread.js';
 import { CommentQuiz } from './CommentQuiz.js';
 import { CommentQuizEditor } from './CommentQuizEditor.js';
 import {
@@ -26,6 +28,9 @@ type BoardProps = { book: CommentBook; onClose: () => void };
 function BookCommentContent({ book, comment, model }: { book: CommentBook; comment: BookComment; model: BoardModel }) {
   const { t } = usePdfitI18n();
   return <>
+    {comment.referenceBook && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+      {comment.referenceBook.folder} / {comment.referenceBook.filename}
+    </Typography>}
     {Boolean(comment.referencePages?.length) && <Typography variant="body2" color="text.secondary" sx={{ mb: .5, overflowWrap: 'anywhere' }}>
       {t(COMMENT.REFERENCE_PAGES)} · {comment.referencePages?.join(', ')}
     </Typography>}
@@ -71,6 +76,7 @@ const CommentRow = memo(function CommentRow({ book, model, entry, disabled, date
       </Stack>
     </Stack>
     <BookCommentContent book={book} comment={entry} model={model} />
+    <ThreadPanel book={book} id={entry.id} />
   </Box>;
 });
 
@@ -78,6 +84,7 @@ const CommentEditor = memo(function CommentEditor({ model, formId, comment }: {
   model: typeof bookCommentsModel; formId: string; comment?: BookComment;
 }) {
   const { t } = usePdfitI18n();
+  const bodyInput = useRef<HTMLTextAreaElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   useSyncExternalStore(model.subscribe, model.getVersion, model.getVersion);
   const { mode, saving, draftImages, draftReferencePages, imageError, referencePagesError, draftQuiz } = model;
@@ -88,7 +95,7 @@ const CommentEditor = memo(function CommentEditor({ model, formId, comment }: {
     const pages = form.get('referencePages');
     if (typeof body === 'string' && typeof pages === 'string') void model.save(body, pages);
   }}>
-    <TextField autoFocus fullWidth multiline required={!!draftQuiz || !draftImages.length} minRows={draftQuiz ? 2 : 5} maxRows={12} name="body"
+    <TextField inputRef={bodyInput} autoFocus fullWidth multiline required={!!draftQuiz || !draftImages.length} minRows={draftQuiz ? 2 : 5} maxRows={12} name="body"
       label={t(draftQuiz ? COMMENT.QUIZ_QUESTION : COMMENT.BODY)} defaultValue={mode === 'edit' ? comment?.body : ''}
       inputProps={{ maxLength: BOOK_COMMENT_LIMIT, readOnly: saving }} />
     <CommentQuizEditor model={model} />
@@ -98,6 +105,7 @@ const CommentEditor = memo(function CommentEditor({ model, formId, comment }: {
         {t(COMMENT.REFERENCE_PAGES_ERROR)}
       </DismissibleAlert> : t(COMMENT.REFERENCE_PAGES_HINT)}
       inputProps={{ readOnly: saving, dir: 'ltr' }} sx={{ mt: 2 }} />
+    <CommentAssets model={model} bodyInput={bodyInput} />
     <Button startIcon={<AttachFileIcon />} disabled={saving || draftImages.length >= BOOK_COMMENT_IMAGE_LIMIT}
       onClick={() => imageInput.current?.click()} sx={{ mt: 1 }}>{t(COMMENT.ATTACH_IMAGES)}</Button>
     <input ref={imageInput} type="file" hidden multiple aria-label={t(COMMENT.ATTACH_IMAGES)}
@@ -154,8 +162,8 @@ function BookCommentsBoard({ book, model, floating }: { book: CommentBook; model
   const composing = mode === 'create' || mode === 'edit';
   const reading = mode === 'read';
   const dateFormat = useMemo(() => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }), [language]);
-  const { folder, filename, freeDrive, driveFileId } = book;
-  const listBook = useMemo(() => ({ folder, filename, freeDrive, driveFileId }), [folder, filename, freeDrive, driveFileId]);
+  const { folder, filename, freeDrive, driveFileId, library } = book;
+  const listBook = useMemo(() => ({ folder, filename, freeDrive, driveFileId, library }), [folder, filename, freeDrive, driveFileId, library]);
 
   useLayoutEffect(() => { if (content.current) content.current.scrollTop = 0; }, [mode, visiblePage]);
 
@@ -167,7 +175,7 @@ function BookCommentsBoard({ book, model, floating }: { book: CommentBook; model
       {loading && <Box role="status" aria-label={t('loading')} sx={{ display: 'grid', placeItems: 'center', py: 4 }}><CircularProgress size={24} /></Box>}
       {composing && <CommentEditor model={model} formId={formId} comment={comment} />}
       {!error && visiblePage?.total === 0 && reading &&
-        <Typography color="text.secondary">{t(filter === 'current' ? COMMENT.CURRENT_PAGE_EMPTY : COMMENT.EMPTY)}</Typography>}
+        <Typography color="text.secondary">{t(filter === 'current' ? COMMENT.CURRENT_PAGE_EMPTY : library ? COMMENT.LIBRARY_EMPTY : COMMENT.EMPTY)}</Typography>}
       {reading && visiblePage && visiblePage.total > 0 &&
         <CommentList book={listBook} comments={visiblePage.comments} model={model} disabled={Boolean(error)} dateFormat={dateFormat} />}
       {mode === 'delete' && comment && <ViewerPopupText kind="comments" bookKey={viewerPopupBookKey(book)} sx={{ mb: 2 }}>
@@ -212,7 +220,7 @@ export default function BookCommentsDialog({ book, onClose }: BoardProps) {
     } }}>
     <DialogTitle id={`${titleId}-heading`} sx={{ display: 'flex', direction: 'ltr', alignItems: 'center', gap: .5,
       pl: { xs: 2, sm: 3 }, paddingRight: VIEWER_POPUP_CLOSE_INSET, py: { xs: 1.5, sm: 2 } }}>
-      <Typography noWrap dir="auto" component="span" variant="h6" id={titleId} sx={{ flex: 1, minWidth: 0 }}>{t(COMMENT.BUTTON)}</Typography>
+      <Typography noWrap dir="auto" component="span" variant="h6" id={titleId} sx={{ flex: 1, minWidth: 0 }}>{t(book.library ? COMMENT.LIBRARY : COMMENT.BUTTON)}</Typography>
       <CommentRefresh model={model} size="medium" />
       <ViewerPopupCloseButton size="medium" onClose={onClose} disabled={saving} />
     </DialogTitle>

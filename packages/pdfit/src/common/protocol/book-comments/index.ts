@@ -1,6 +1,10 @@
 import { FREE_DRIVE_PATH } from '../free-drive/index.js';
 
+export const LIBRARY_COMMENTS_PATH = '/api/library-comments';
+export const LIBRARY_BOARD: CommentBook = { folder: '', filename: '', library: true };
+
 export interface CommentBook {
+  library?: boolean;
   folder: string;
   filename: string;
   driveFileId?: string;
@@ -8,6 +12,7 @@ export interface CommentBook {
 }
 
 export interface BookComment {
+  referenceBook?: CommentBook;
   id: string;
   body: string;
   createdAt: string;
@@ -85,6 +90,7 @@ export const BOOK_COMMENT_PAGE_SIZE = 5;
 export const BOOK_COMMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface WriteBookComment {
+  referenceBook?: CommentBook | null;
   id: string;
   body: string;
   images?: WriteBookCommentImage[];
@@ -113,6 +119,7 @@ function bookQuery(book: CommentBook): URLSearchParams {
 }
 
 export function bookCommentUrl(book: CommentBook): string {
+  if (book.library) return LIBRARY_COMMENTS_PATH + '?board=library';
   return `${bookCommentsPath(book.freeDrive)}?${bookQuery(book)}`;
 }
 
@@ -124,6 +131,7 @@ export function bookCommentImageUrl(book: CommentBook, id: string, imageId: stri
   const query = bookQuery(book);
   query.set('id', id);
   query.set('imageId', imageId);
+  if (book.library) return `${LIBRARY_COMMENTS_PATH}${BOOK_COMMENT_IMAGE_PATH}?${query}`;
   return `${bookCommentsPath(book.freeDrive)}${BOOK_COMMENT_IMAGE_PATH}?${query}`;
 }
 
@@ -163,6 +171,11 @@ export function parseBookComment(value: unknown): BookComment | null {
     typeof value.createdAt !== 'string' || typeof value.updatedAt !== 'string' ||
     !Number.isFinite(Date.parse(value.createdAt)) || !Number.isFinite(Date.parse(value.updatedAt))) return null;
   const comment: BookComment = { id: value.id, body: value.body, createdAt: value.createdAt, updatedAt: value.updatedAt };
+  if ('referenceBook' in value && value.referenceBook) {
+    const reference = parseCommentBook(value.referenceBook);
+    if (!reference) return null;
+    comment.referenceBook = reference;
+  }
   if ('referencePages' in value && value.referencePages !== undefined) {
     const pages = parseBookCommentReferencePages(value.referencePages);
     if (!pages) return null;

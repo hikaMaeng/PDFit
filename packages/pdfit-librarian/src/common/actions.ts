@@ -44,8 +44,6 @@ const modelCandidate = { anyOf: [
 const gestureCondition = object({ target: choices('leftFingers','rightFingers','leftHand','rightHand','head','mouth','leftEye','rightEye','handPose'), action: choices('extend','fold','showPalm','showBack','nod','shake','tiltLeft','tiltRight','mouthOpen','mouthClosed','smile','pucker','blink','lookLeft','lookRight','lookUp','lookDown','Pointing_Up','Victory','Closed_Fist','Open_Palm','Thumb_Up','Thumb_Down','ILoveYou'), finger: choices('thumb','index','middle','ring','pinky') }, ['target','action']);
 const gestureRule = object({ id, name: string(512), conditions: array(gestureCondition,128), command: choices('none','nextPage','previousPage','firstPage','lastPage','zoomIn','zoomOut','fitWidth','fitHeight'), trigger: choices('once','repeat'), intervalMs: integer(1,1000000), mix: boolean }, ['id','name','conditions','command','trigger','mix']);
 const driveBook = { mountId: id, fileId: id };
-// The comment body is the question. `correct` is the 0-based index of the right choice.
-const commentQuiz = object({ choices: { ...array(nonempty(200), 6), minItems: 2 }, correct: integer(0, 5), explanation: string(1000), feedback: array(string(1000), 6) }, ['choices', 'correct']);
 
 export const actionCatalog: ActionSpec[] = [
   action('library.bulk_change', '여러 권 일괄 변경', 'Change several books at once: add or remove one tag, move, delete, or set favorite. The user sees the whole list and approves it once. List every book with its exact folder and filename; give toFolder per book when destinations differ. Use this for any change of two or more books, and to undo a bulk change with the returned undo list.', 'change', { operation: choices('add_tag', 'remove_tag', 'move', 'delete', 'favorite', 'unfavorite'), books: { ...array(object({ folder: name, filename, driveFileId: id, toFolder: name }, ['folder', 'filename']), 100), minItems: 1 }, tag: name, toFolder: name }, ['operation', 'books']),
@@ -111,6 +109,8 @@ export const actionCatalog: ActionSpec[] = [
   action('ocr.scan_document', '문서 스캔 시작', 'Start the background OCR scan from the requested physical page.', 'job', { ...book, startPage: page }, ['startPage']),
   action('ocr.cancel_scan', '문서 스캔 취소', 'Cancel a particular OCR scan job by ID.', 'change', { ...book, id }, ['id']),
   action('outline.stored', '저장 목차 읽기', 'Read a stored outline separately from viewer.outline. Missing, deleted, and unlinked entries differ.', 'read', book),
+  action('comments.create', '서재 코멘트 작성', 'Save a summary or text as one private library comment. Optional local referenceBook and 1-based referencePages. No book is required. Does not publish.', 'change',
+    { body: nonempty(10000), referenceBook: object({ folder: name, filename }), referencePages: array(page, 100) }, ['body']),
   action('comments.list', '코멘트 목록', 'Read book comments by list-page, optionally filtered by referenced PDF page.', 'read', { ...book, listPage: page, referencePage: page, id }),
   action('clips.list', '책 클립 목록', 'Read saved clips, their OCR, and notes.', 'read', book),
   action('clips.all', '모든 서재 클립', 'Read all saved local library clips and their book associations.', 'read'),

@@ -1,3 +1,4 @@
+import { driveCommentSchema } from '../postgres/commentPosts.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import sharp from 'sharp';
@@ -41,6 +42,7 @@ export const driveBookDetailsSchema = `
   );
   ALTER TABLE free_drive_book_comments ADD COLUMN IF NOT EXISTS quiz jsonb;
   ALTER TABLE free_drive_book_comments ADD COLUMN IF NOT EXISTS source text;
+  ${driveCommentSchema}
   CREATE INDEX IF NOT EXISTS free_drive_comment_pages ON free_drive_book_comments(folder,filename,created_at DESC,id DESC);
   CREATE TABLE IF NOT EXISTS free_drive_book_clips (
     folder text NOT NULL, filename text NOT NULL, id uuid NOT NULL,

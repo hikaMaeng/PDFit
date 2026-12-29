@@ -8,7 +8,7 @@ import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment, STUDY_EDUCATION_MODEL_PATH } from '@pdfit/pdfit/server';
+import { postBoard, serveCommentPost, createPdfitServer, createPdfitTaskScheduler, readPdfitTaskSchedulerEnvironment, STUDY_EDUCATION_MODEL_PATH } from '@pdfit/pdfit/server';
 import { createFreeAuth } from './auth/index.js';
 import { readSettingsGrants, relayTarget } from './accounts/settings.js';
 import { accountDeletion } from './accounts/deletion.js';
@@ -274,6 +274,33 @@ const app = createPdfitServer({
         if (trackWorkspaceRequest(accountId, mounted, res, null)) mounted.workspace.comicAiModelRouter(req, res, next);
       })().catch(next);
     }));
+    server.get(/^\/post\/[0-9a-f-]{36}$/, (_req, res, next) => {
+      res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; object-src 'none'" });
+      res.sendFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../index.html'), error => { if (error) next(error); });
+    });
+    server.all('/api/posts/:id/:image?', express.json({ limit: '16kb' }), (req, res, next) => {
+      res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+        'Cross-Origin-Resource-Policy': 'same-origin' });
+      const { id, image } = req.params;
+      const board = postBoard(id);
+      if (!board || !/^[0-9a-f-]+$/.test(id)) { res.sendStatus(404); return; }
+      if (!safeMethod(req.method) && (req.method !== 'POST' || image || !req.is('application/json') ||
+          req.get('origin') !== browsers.get(req.headers.host!))) { res.sendStatus(403); return; }
+      void (async () => {
+        const owners = await control.query<{ account_id: string }>(
+          "SELECT account_id FROM pdfit_account_databases WHERE state='ready' AND left(md5(database_name),8)=$1", [id.slice(0, 8)]);
+        const session = await auth.readSession(req, res);
+        for (const { account_id } of owners.rows) {
+          const lease = await registry.acquire(account_id);
+          try {
+            const audience = !session ? 'guest' : session.accountId === account_id ? 'owner' : 'member';
+            if (await serveCommentPost(lease.scope.pool, { board, id, audience, viaLink: true }, image, req, res)) return;
+          } finally { lease.release(); }
+        }
+        res.sendStatus(404);
+      })().catch(next);
+    });
     server.use(express.json({ limit: '20mb' }));
     server.use((req, res, next) => {
       if (safeMethod(req.method) && (req.path === '/' || req.path === '/login' || req.path === '/pdfit-cache.js' || req.path === '/index.html' ||
