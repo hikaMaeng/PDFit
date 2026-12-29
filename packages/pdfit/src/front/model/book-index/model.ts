@@ -55,6 +55,7 @@ export class BookIndexModel {
     for (const listener of this.listeners) listener();
   }
 
+  get hasSnapshot() { return this.stored !== null; }
   get savedIndex(): BookIndex { return this.stored?.index ?? EMPTY_BOOK_INDEX; }
 
   get canReset() {

@@ -28,11 +28,13 @@ test('reader timing is per request, opt-in, success-only and excludes payloads',
     await result.text();
     return result.headers.get('Server-Timing');
   };
-  const [ocr, index, normal, denied, unrelated] = await Promise.all([
+  const [ocr, index, normal, denied, unrelated, outline, lookup] = await Promise.all([
     get('/api/ocr/page?count=4'), get('/api/book-index/Folder/book?count=2'),
     get('/api/ocr/page', false), get('/api/ocr/page?reject=1'), get('/api/ocr/page/speech/script/status'),
+    get('/api/outlines/A/book.pdf?count=2'), get('/api/outlines/A/book.pdf/yes24'),
   ]);
-  for (const [header, n] of [[ocr, 4], [index, 2]]) {
+  assert.equal(lookup, null);
+  for (const [header, n] of [[ocr, 4], [index, 2], [outline, 2]]) {
     assert.match(header, /^app;dur=/);
     assert.equal(header.split(', ').length, n + 5);
     assert.equal(header.includes('private'), false);

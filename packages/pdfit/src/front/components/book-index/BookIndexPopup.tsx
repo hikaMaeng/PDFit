@@ -46,7 +46,8 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
   const entries = editing ? model.draft : savedIndex.entries;
   const prepared = useMemo(() => prepareBookIndexEntries(entries, language), [entries, language]);
   const grouped = useMemo(() => groupBookIndexEntries(prepared, filter), [prepared, filter]);
-  const showList = editing || (mode === 'view' && available);
+  const refreshing = pending === 'load' && model.hasSnapshot;
+  const showList = editing || (mode === 'view' && (available || refreshing));
 
   useEffect(() => {
     void model.load();
@@ -103,12 +104,12 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
         })}
       </Box>}
       {pending === 'save' && <LinearProgress aria-label={t('save')} />}
-      <Box ref={body} aria-busy={pending !== null} sx={{ p: 1.5, flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain' }}>
+      <Box ref={body} data-index-loaded={model.hasSnapshot} aria-busy={pending !== null} sx={{ p: 1.5, flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain' }}>
         {error && error !== 'offset' && <DismissibleAlert severity="error" sx={{ mb: 1 }}
           action={error === 'load' ? <Button color="inherit" onClick={() => void model.load()}>{t('retry')}</Button> : undefined}>
           {t(resetting && error === 'save' ? RSC.VIEWER_INDEX_RESET_ALERT : messages[error], { count: BOOK_INDEX_MAX_ENTRIES })}
         </DismissibleAlert>}
-        {pending === 'load' && <Box role="status" aria-label={t('loading')} sx={{ display: 'grid', placeItems: 'center', py: 4 }}><CircularProgress size={24} /></Box>}
+        {pending === 'load' && !refreshing && <Box role="status" aria-label={t('loading')} sx={{ display: 'grid', placeItems: 'center', py: 4 }}><CircularProgress size={24} /></Box>}
         {resetting && <Alert severity="warning">{t(RSC.VIEWER_INDEX_RESET_MESSAGE)}</Alert>}
         {importing && <TextField fullWidth multiline autoFocus minRows={6} maxRows={15} value={rawText}
           label={t(RSC.VIEWER_INDEX_OCR_LABEL)} helperText={t(RSC.VIEWER_INDEX_OCR_MESSAGE)} onChange={(event) => model.setRawText(event.target.value)}

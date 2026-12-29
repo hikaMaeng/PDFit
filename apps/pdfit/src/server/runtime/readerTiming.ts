@@ -14,7 +14,7 @@ export function readerMark(stage: 'session' | 'workspace') {
 // authenticated, explicitly measured reads receive the timing header.
 export const traceReader: RequestHandler = (req, res, next) => {
   if (req.method !== 'GET' || req.get('X-Pdfit-Measure') !== '1' ||
-      !/^\/api\/(ocr\/page\/?$|book-index\/)/.test(req.path)) return next();
+      !/^\/api\/(ocr\/page\/?$|book-index\/|outlines\/[^/]+\/[^/]+\/?$)/.test(req.path)) return next();
   const trace: Trace = { start: performance.now(), queries: [] };
   const write = res.writeHead.bind(res);
   res.writeHead = ((status: number, ...args: unknown[]) => {

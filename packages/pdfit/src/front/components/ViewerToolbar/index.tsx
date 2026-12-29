@@ -158,6 +158,9 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, registerAssi
   const trigger = useRef<HTMLButtonElement | null>(null);
   const id = useId();
   const model = getBookIndexModel(book, book.pageRevision);
+  const prepareIndex = () => {
+    if (!open && pageCount && !model.hasSnapshot && !model.error) void model.load();
+  };
   useEffect(() => {
     const show = () => { if (!pageCount) return false; setOpen(true); return true; };
     const state = () => ({ open, mode: model.mode, pending: model.pending, error: model.error, entries: model.savedIndex.entries.length });
@@ -179,7 +182,7 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, registerAssi
   };
   return <>
     <ToolbarButton icon={<FormatListBulletedIcon />} caption={labels.index} label={t(IndexRsc.VIEWER_INDEX_OPEN_BUTTON)}
-      data-testid="viewer-index-open" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
+      data-testid="viewer-index-open" onPointerEnter={prepareIndex} onFocus={prepareIndex} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
       disabled={!pageCount} color={open ? 'primary' : 'default'} onClick={(event) => {
         trigger.current = event.currentTarget;
         if (open) close(); else setOpen(true);

@@ -206,6 +206,10 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     const refresh = () => {
       void pageEditor.refresh(controller.signal);
       refreshPageOcr(book);
+      const page = latestViewerStateRef.current?.page;
+      if (page && !document.hidden && !pageOcrModel.target) {
+        pageOcrModel.preview.schedule({ ...book, page, revision: pageEditor.getDocumentRevision() });
+      }
     };
     let connected = false;
     events.addEventListener('page-ocr.changed', (message: MessageEvent<string>) => {
@@ -458,6 +462,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const localOcr = !driveFileId && !sample && !pendingUpload;
   useEffect(() => () => {
     const { target } = pageOcrModel;
+    pageOcrModel.preview.forget({ folder: folderName, filename: fileName });
     if (target?.folder === folderName && target.filename === fileName) pageOcrModel.close();
   }, [fileName, folderName, localOcr]);
   useEffect(() => {
@@ -481,8 +486,11 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   }, [commentsButtonId, commentsPanel]);
   const onViewerPageChange = useCallback((page: number) => {
     viewerBookCommentsModel.setViewerPage(page);
-    if (localOcr) pageOcrModel.followViewerPage({ folder: folderName, filename: fileName }, page);
-  }, [fileName, folderName, localOcr]);
+    if (!localOcr) return;
+    const book = { folder: folderName, filename: fileName };
+    pageOcrModel.followViewerPage(book, page);
+    if (!pageOcrModel.target && !document.hidden) pageOcrModel.preview.schedule({ ...book, page, revision });
+  }, [fileName, folderName, localOcr, revision]);
   const robo = bookBotEnabled && localOcr && stateLoaded
     ? getRobo(commentsBook, stateLoadFailed || savedState?.roboMinimized === true) : null;
   const bookSearch = useMemo(() => contentSearch && scanBook ? { book: scanBook } : null, [contentSearch, scanBook]);

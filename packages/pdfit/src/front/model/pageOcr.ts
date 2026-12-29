@@ -9,6 +9,7 @@ import { refreshExistingOcrScan } from './ocrScanModel.js';
 import { pageTranslationModel } from './page-translation/index.js';
 import { pageSummaryModel, type PreparedSummary } from './pageSummary.js';
 import { pageSpeechModel } from './pageSpeech.js';
+import { PageOcrPreview } from './pageOcrPreview.js';
 import { pageSpeechScriptModel } from './pageSpeechScript.js';
 
 type PageTab = 'ocr' | 'summary' | 'translation';
@@ -37,6 +38,7 @@ class PageOcrModel {
   autoFollow = false;
   continuingSpeech = false;
   private deferredViewerPage: number | undefined;
+  readonly preview = new PageOcrPreview();
   private lookup: AbortController | undefined;
   private changedRevision: string | null | undefined;
   private speechRun: SpeechRun | undefined;
@@ -60,6 +62,8 @@ class PageOcrModel {
     }
     this.state = state;
     const target = this.target;
+    if (target && (state.status === 'editing' || state.status === 'pending' || state.status === 'marking-blank' ||
+      (state.status === 'ready' && state.deleting))) this.preview.forget(target, target.page);
     const summary = this.tab === 'summary';
     pageSummaryModel.show(summary && target ? {
       folder: target.folder, filename: target.filename, pageIndex: target.page - 1, fileRevision: target.revision,
@@ -89,7 +93,7 @@ class PageOcrModel {
     }
     this.close();
     this.target = { folder, filename, page, pageCount, revision };
-    this.loadPage(false);
+    this.loadPage(false, true);
   }
 
   updateDocument(book: Pick<Target, 'folder' | 'filename'>, revision?: string | null, change?: PdfPageEditChange) {
@@ -218,10 +222,11 @@ class PageOcrModel {
   private showPage(target: Target, page: number) {
     target.page = page;
     this.changedRevision = undefined;
-    this.loadPage(false);
+    this.loadPage(false, true);
   }
 
   invalidate(change: PageOcrChange) {
+    this.preview.forget(change, change.pageIndex + 1);
     const { target } = this;
     if (!target || target.folder !== change.folder || target.filename !== change.filename) return;
     const page = change.pageIndex + 1;
@@ -383,7 +388,7 @@ class PageOcrModel {
     if (read) this.readAloud();
   }
 
-  private loadPage(background: boolean) {
+  private loadPage(background: boolean, showPreview = false) {
     if (this.tab !== 'ocr') {
       if (this.tab === 'translation' && this.target) {
         const { folder, filename, page, pageCount, revision } = this.target;
@@ -405,7 +410,10 @@ class PageOcrModel {
     this.lookup = controller;
     const changed = this.changedRevision;
     this.changedRevision = undefined;
-    if (!background) this.publish({ status: 'checking' });
+    // Always revalidate, even for a warm page. Explicit refresh and speech never use a preview.
+    const preview = showPreview && !this.continuingSpeech && this.preview.read(this.target);
+    this.preview.forget(this.target, page);
+    if (!background) this.publish(preview ? { status: 'ready', result: preview } : { status: 'checking' });
     return getCachedPageText(folder, filename, page - 1, controller.signal, revision).then(
       (result) => {
         if (controller.signal.aborted) return;
@@ -415,6 +423,10 @@ class PageOcrModel {
           return;
         }
         this.changedRevision = undefined;
+        this.preview.remember({ folder, filename, page, revision }, result);
+        if (result && this.target && page < this.target.pageCount && !this.continuingSpeech && typeof document !== 'undefined' && !document.hidden) {
+          this.preview.schedule({ folder, filename, page: page + 1, revision });
+        }
         const state = this.state;
         if (!this.continuingSpeech && result && state.status === 'ready' && state.result.revision === result.revision
           && state.result.source === result.source && state.result.text === result.text) return;
@@ -601,6 +613,7 @@ export function handlePageOcrChange(change: PageOcrChange) {
 }
 
 export function refreshPageOcr(book: { folder: string; filename: string }) {
+  pageOcrModel.preview.forget(book);
   const target = pageOcrModel.target;
   if (target?.folder === book.folder && target.filename === book.filename) pageOcrModel.refresh();
   refreshExistingOcrScan(book);

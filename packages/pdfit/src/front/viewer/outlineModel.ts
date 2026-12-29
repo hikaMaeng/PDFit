@@ -1,6 +1,6 @@
 import { Emitter } from '../model/page-translation/Emitter.js';
 import { BOOK_OUTLINE_MAX_ENTRIES, parseBookOutlineEntries, type BookOutlineEntry } from '../../common/protocol/outlines/index.js';
-import { hasOutlineDestination, loadOutlineWithStorage, tryReadPdfOutline, type OutlineReader, type PdfOutlineStorage, type ViewerOutlineResult } from './storedOutline.js';
+import { hasOutlineDestination, loadOutlineWithStorage, storedOutline, tryReadPdfOutline, type OutlineReader, type PdfOutlineStorage, type ViewerOutlineResult } from './storedOutline.js';
 import type { OutlinePreview, OutlineReadObserver, OutlineStage, OutlineStageUpdate } from '../../common/outlines/outlineProgress.js';
 import { MAX_OUTLINE_TEXT_LENGTH, outlineTextEntries, parseOutlineText, type OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 
@@ -89,9 +89,29 @@ export class OutlineModel {
     }
   }
 
+  private preparing?: ReturnType<PdfOutlineStorage['load']>;
+
+  // A speculative miss must not start PDF extraction, a bookstore lookup or a write.
+  async prepareStored() {
+    if (!this.storage || this.preparing || !this.needsLoad || this.pending || this.mode !== 'view') return;
+    const request = this.preparing = this.storage.load();
+    try {
+      const entries = await request;
+      if (this.preparing !== request || !Array.isArray(entries)) return;
+      this.needsLoad = false;
+      this.result = storedOutline(entries);
+      this.canSave = true;
+      this.progress.update({ stage: 'storage', status: 'done' });
+      this.emit();
+    } catch { /* A real open retries the storage read. */ }
+    finally { if (this.preparing === request) this.preparing = undefined; }
+  }
+
   load = () => this.generate('load', async () => {
     this.needsLoad = false;
-    const { result, canSave } = await loadOutlineWithStorage(this.readPdf, this.storage, this.observer);
+    const request = this.preparing;
+    this.preparing = undefined;
+    const { result, canSave } = await loadOutlineWithStorage(this.readPdf, this.storage, this.observer, request);
     if (!this.needsLoad) {
       this.result = result;
       this.canSave = canSave;
@@ -99,6 +119,7 @@ export class OutlineModel {
   });
 
   invalidate = () => {
+    this.preparing = undefined;
     if (this.needsLoad) return;
     this.needsLoad = true;
     if (this.mode !== 'view' && !this.pending) this.error = 'conflict';

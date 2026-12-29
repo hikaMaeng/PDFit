@@ -1154,7 +1154,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
         <ViewerPanelSlot panel={outlinePanel}>{open =>
           <PdfOutlineDialog id={outlineId} bookKey={url} open={open} readOutline={readOutline}
             storage={outlineStorage} comicBook={comicBook} pageCount={pageCount}
-            currentPage={open ? currentPage : 1} onSelectPage={goToPage} onClose={outlinePanel.close} />
+            currentPage={currentPage} onSelectPage={goToPage} onClose={outlinePanel.close} />
         }</ViewerPanelSlot>
       </Box>
       {(bookmark.captureBusy || bookmark.captureNotice) && <Box role={bookmark.captureNotice?.error ? undefined : 'status'} sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: 20, px: 1.5, py: 0.75, borderRadius: 1, bgcolor: bookmark.captureNotice?.error ? 'rgba(127,29,29,.95)' : bookmark.captureNotice ? 'rgba(20,83,45,.95)' : 'rgba(30,30,30,.9)', color: 'grey.100', fontSize: 12 }}>

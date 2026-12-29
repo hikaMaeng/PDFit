@@ -47,9 +47,11 @@ type Props = {
 
 // Preserve the mounted list and scroll position without rebuilding hidden rows.
 // Always use the latest page, callbacks and outline when the dialog reopens.
-const OutlineRows = memo(function OutlineRows({ open, children }: { open: boolean; children: () => ReactElement }) {
-  return open ? children() : null;
-}, (_, next) => !next.open);
+const OutlineRows = memo(function OutlineRows({ render, children }: {
+  open: boolean; render: boolean; inputs: readonly unknown[]; children: () => ReactElement;
+}) {
+  return render ? children() : null;
+}, (previous, next) => !next.open || (previous.render && previous.inputs.every((value, i) => Object.is(value, next.inputs[i]))));
 
 const OutlineComicButton = memo(function OutlineComicButton({ comic, book, comicQuery, section, disabled }: {
   comic: ReturnType<typeof getStudyComicModel>;
@@ -112,10 +114,10 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     return comic.outline.watch({ folder: comicFolder, filename: comicFilename });
   }, [open, hasComicSections, comic, comicFolder, comicFilename]);
   const chapterStarts = useMemo(() => {
-    if (!open || result?.status !== 'ok' || (mode !== 'view' && mode !== 'review')) return [];
+    if (result?.status !== 'ok' || (mode !== 'view' && mode !== 'review')) return [];
     return result.entries.filter((entry): entry is BookOutlineEntry & { page: number } => entry.page !== null)
       .sort((left, right) => left.page - right.page);
-  }, [mode, open, result]);
+  }, [mode, result]);
   const changing = pending === 'change';
   const busy = pending !== null || (mode === 'view' && model.needsLoad);
   const logAvailable = hasProgress;
@@ -137,6 +139,11 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
 
   useEffect(() => { setLogOpen(false); }, [open, model]);
   useEffect(() => storage?.subscribeChanges?.(model.invalidate), [storage, model]);
+  useEffect(() => {
+    if (open || !pageCount || !storage || !model.needsLoad || pending || mode !== 'view') return;
+    const timer = setTimeout(() => { if (!document.hidden) void model.prepareStored(); }, 350);
+    return () => clearTimeout(timer);
+  }, [open, !!pageCount, storage, model, pending, mode, model.needsLoad]);
   useEffect(() => {
     if (open && model.needsLoad && !pending && mode === 'view') void model.load();
   }, [open, model, pending, mode, model.needsLoad]);
@@ -274,7 +281,8 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
             </Box>
           </Box>
         )}
-        <OutlineRows open={open}>{() => <List dense aria-label={t('tableOfContents')} data-testid="pdf-outline-list" data-source={result.source ?? ''} sx={{ py: 0.5 }}>
+        <OutlineRows open={open} render={open || result.entries.length <= 150} inputs={[result, currentKey, comicSections, setPageLabel, changing, busy, language, t,
+          onSelectPage, model, currentPage, pageCount, comicBook, comicQuery, comic]}>{() => <List dense aria-label={t('tableOfContents')} data-testid="pdf-outline-list" data-source={result.source ?? ''} sx={{ py: 0.5 }}>
           {result.entries.map((entry) => {
             const current = entry.key === currentKey;
             const { page } = entry;

@@ -1,5 +1,6 @@
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Box, Paper, Portal, Typography, type SxProps, type Theme } from '@mui/material';
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Box, Paper, Typography, type SxProps, type Theme } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { useViewerPopupGeometry, ViewerPopupLayer, viewerPopupBookKey } from '../../hooks/useViewerPopupGeometry.js';
 import type { PopupBounds, PopupRect, ViewerPopupKind } from '../../model/viewerPopupGeometry.js';
@@ -63,15 +64,14 @@ export function ViewerPopupFrame({ kind, book, bookKey, id, testId, position = '
   defaultRect = sidePanel, minWidth = 320, minHeight = 300, open = true, focusKey, autoFocus = true,
   closeDisabled, onClose, onEscape, children }: ViewerPopupFrameProps) {
   const titleId = useId();
-  // A portaled title bar mounts after the first effects, so focus follows the node itself.
-  const [header, setHeader] = useState<HTMLElement | null>(null);
+  const header = useRef<HTMLElement>(null);
   const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
     kind, bookKey: bookKey ?? (book ? viewerPopupBookKey(book) : 'library'), defaultRect, minWidth, minHeight, open,
   });
   useEffect(() => {
     // A field that focused itself on opening keeps the focus.
-    if (autoFocus && open && header && !popupRef.current?.contains(document.activeElement)) header.focus({ preventScroll: true });
-  }, [header, open, focusKey]);
+    if (autoFocus && open && !popupRef.current?.contains(document.activeElement)) header.current?.focus({ preventScroll: true });
+  }, [autoFocus, open, focusKey, position]);
   const panel = component === 'aside';
   const close = <ViewerPopupCloseButton onClose={onClose} disabled={closeDisabled} />;
   const popup = <ViewerPopupLayer id={layerId}><Paper ref={popupRef} component={component} id={id} data-testid={testId}
@@ -88,7 +88,7 @@ export function ViewerPopupFrame({ kind, book, bookKey, id, testId, position = '
     sx={[{ position, left: rect.x, top: rect.y, width: rect.width, height: rect.height, boxSizing: 'border-box',
       display: open ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden', borderRadius: 2, border: 1, borderColor: 'divider',
       bgcolor: 'background.paper', backgroundImage: 'none' }, ...list(sx)]}>
-    <Box component="header" ref={setHeader} data-testid={headerTestId} {...viewerPopupTitleBarProps(moveHandleProps, moveLabel)} dir="ltr"
+    <Box component="header" ref={header} data-testid={headerTestId} {...viewerPopupTitleBarProps(moveHandleProps, moveLabel)} dir="ltr"
       sx={[{ ...viewerPopupTitleBarSx, display: 'flex', flexShrink: 0, alignItems: 'center', gap: .75, pl: 1,
         paddingRight: VIEWER_POPUP_CLOSE_INSET, py: .75, borderBottom: 1, borderColor: 'divider' }, ...list(headerSx)]}>
       <DragIndicatorIcon fontSize="small" color="action" />
@@ -108,5 +108,5 @@ export function ViewerPopupFrame({ kind, book, bookKey, id, testId, position = '
     {children}
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper></ViewerPopupLayer>;
-  return position === 'fixed' ? <Portal>{popup}</Portal> : popup;
+  return position === 'fixed' ? (typeof document === 'undefined' ? null : createPortal(popup, document.body)) : popup;
 }

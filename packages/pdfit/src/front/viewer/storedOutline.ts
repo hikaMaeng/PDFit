@@ -17,7 +17,7 @@ export type ViewerOutlineResult = PdfOutlineResult | { status: 'deleted' };
 
 const OUTLINE_READ_TIMEOUT_MS = 30_000;
 
-function storedOutline(entries: BookOutlineEntry[]): ViewerOutlineResult {
+export function storedOutline(entries: BookOutlineEntry[]): ViewerOutlineResult {
   return entries.length ? { status: 'ok', entries, source: 'stored' } : { status: 'deleted' };
 }
 
@@ -65,10 +65,11 @@ export function hasOutlineDestination(entries: BookOutlineEntry[]): boolean {
   return entries.some(({ page }) => page !== null);
 }
 
-export async function loadOutlineWithStorage(readFromPdf: OutlineReader, storage?: PdfOutlineStorage | null, observer?: OutlineReadObserver):
+export async function loadOutlineWithStorage(readFromPdf: OutlineReader, storage?: PdfOutlineStorage | null, observer?: OutlineReadObserver,
+  prepared?: ReturnType<PdfOutlineStorage['load']>):
 Promise<{ result: ViewerOutlineResult; canSave: boolean }> {
   if (storage) observer?.stage({ stage: 'storage', status: 'running' });
-  const stored = await storage?.load().catch(() => 'failed' as const);
+  const stored = await (prepared ?? storage?.load())?.catch(() => 'failed' as const);
   if (storage) observer?.stage({
     stage: 'storage', status: Array.isArray(stored) ? 'done' : stored === 'failed' ? 'failed' : 'empty',
   });
