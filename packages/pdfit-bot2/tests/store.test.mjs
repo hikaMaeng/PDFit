@@ -57,8 +57,44 @@ test('Bot2 persists one run per conversation, records a receipt once, and isolat
     const orphanId = randomUUID();
     const orphan = await a.start({ ...input, turnId: orphanId }, { ...state, owner: 'old-router', pending: undefined,
       turn: { id: orphanId, question: 'interrupted', answer: '', status: 'running', steps: [], artifacts: [] } });
-    await a.expire('new-router');
-    assert.equal((await a.session(orphan.sessionId)).turns[0].status, 'incomplete', 'a processing lease from a dead router cannot block the next question');
+    const peer = new Bot2Store(pools[0]);
+    await peer.expire('new-router', () => false);
+    assert.equal((await a.run(orphanId)).phase, 'processing', 'a different server cannot decide that the owner died');
+    const age = async id => pools[0].query("UPDATE pdfit_bot2_turns SET expires_at=now()-interval '1 second' WHERE id=$1", [id]);
+    await age(orphanId);
+    assert.equal(await a.renewProcessing(orphanId, randomUUID()), false);
+    assert.equal(await a.renewProcessing(orphanId, orphan.lease), true);
+    await peer.expire('new-router', () => false);
+    assert.equal((await a.run(orphanId)).phase, 'processing');
+    orphan.state.modelRounds = 5;
+    orphan.state.turn.rounds = Array.from({ length: 4 }, (_, i) => ({ number: i + 1, elapsedMs: 1000, inputCharacters: 20, toolCalls: 1 }));
+    orphan.state.turn.steps.push({ id: randomUUID(), action: 'ocr.read_pages', label: '여러 쪽 OCR 조회', status: 'done' });
+    await a.save(orphan, 'processing');
+    await age(orphanId);
+    await peer.expire('new-router', () => false);
+    const stopped = (await a.session(orphan.sessionId)).turns[0];
+    assert.equal(stopped.status, 'incomplete');
+    assert.deepEqual(stopped.interruption, { reason: 'worker_expired', round: 5 });
+    assert.equal(stopped.steps[0].status, 'done');
+    assert.equal(await a.renewProcessing(orphanId, orphan.lease), false);
+    assert.equal(await a.save(orphan, 'finished'), false);
+    const legacy = '실행 연결이 끊겼습니다. 완료된 작업과 결과가 확인되지 않은 작업을 확인한 뒤 다시 요청할 수 있습니다.';
+    await pools[0].query("UPDATE pdfit_bot2_turns SET state=jsonb_set(state #- '{turn,interruption}', '{turn,answer}', to_jsonb($2::text)) WHERE id=$1", [orphanId, legacy]);
+    assert.deepEqual((await a.session(orphan.sessionId)).turns[0].interruption, { reason: 'legacy', round: 5 });
+    assert.equal((await a.run(orphanId)).state.turn.answer, legacy);
+
+    for (const [delivered, started, reason] of [[false, false, 'browser_unclaimed'], [true, false, 'browser_unstarted'], [true, true, 'browser_result']]) {
+      const id = randomUUID();
+      const pending = { ...state.pending, delivered, started };
+      const waiting = await a.start({ ...input, turnId: id }, { ...state, owner: 'old-router', pending, turn: { ...state.turn, id } });
+      await a.save(waiting, 'waiting');
+      assert.equal(await a.renewProcessing(id, waiting.lease), false);
+      await age(id);
+      await peer.expire('new-router', () => false);
+      const turn = (await a.session(waiting.sessionId)).turns[0];
+      assert.equal(turn.interruption.reason, reason);
+      assert.equal(turn.steps[0].status, started ? 'unknown' : 'failed');
+    }
     const metadata = new PostgresMetadataStore(pools[0], '.');
     await metadata.ensureSchema();
     await metadata.syncBooks([{ folder: 'fixture', filename: 'book.pdf', size: 100, modified_at: '2026-12-23T00:00:00.000Z' }]);
@@ -135,6 +171,9 @@ test('a pending model round releases the HTTP response and a later poll claims e
     assert.equal((await post(`/turns/${turnId}/next`, { tabId, consumerId })).step.command, undefined);
     const otherTab = await post(`/turns/${turnId}/next`, { tabId: randomUUID(), consumerId: randomUUID() });
     assert.equal(otherTab.step.connection, 'observer');
+    const peer = new Bot2Store(pool);
+    await peer.expire('other-server', () => false);
+    assert.equal((await peer.run(turnId)).phase, 'processing');
     gate.resolve();
     let command;
     for (let attempt = 0; attempt < 100 && !command; attempt++) {

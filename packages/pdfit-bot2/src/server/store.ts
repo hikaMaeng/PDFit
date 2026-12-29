@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { Bot2Context, Bot2Session, Bot2Start } from '../common/protocol/bot2/index.js';
+import type { Bot2Context, Bot2Interruption, Bot2Session, Bot2Start } from '../common/protocol/bot2/index.js';
 import type { Bot2Media, Run, RunState, RunView } from './types.js';
 
-export const RUN_TTL_MS = 60 * 60 * 1000;
-const COMMAND_TTL_MS = 90_000;
+const deadline = "clock_timestamp() + interval '90 seconds'";
+const legacyAnswer = '실행 연결이 끊겼습니다. 완료된 작업과 결과가 확인되지 않은 작업을 확인한 뒤 다시 요청할 수 있습니다.';
 
 type Row = { session_id: string; phase: Run['phase']; lease: string | null; state: RunState; expires_at: Date };
 const runFrom = (row: Row): Run => ({ sessionId: row.session_id, phase: row.phase, lease: row.lease, state: row.state, expiresAt: row.expires_at });
@@ -13,14 +13,23 @@ export class Bot2Conflict extends Error {
   constructor(message: string, readonly status = 409) { super(message); }
 }
 
+function interruption(row: Row, owner?: string): Bot2Interruption {
+  const { pending, modelRounds, turn } = row.state;
+  if (row.phase === 'waiting') return { reason: pending?.delivered === false ? 'browser_unclaimed'
+    : pending?.started === false ? 'browser_unstarted' : 'browser_result' };
+  return { reason: owner && row.state.owner === owner ? 'worker_lost' : 'worker_expired',
+    ...(modelRounds > (turn.rounds?.length ?? 0) && { round: modelRounds }) };
+}
+
 function markInterrupted(state: RunState, status: 'incomplete' | 'cancelled') {
   state.turn.status = status;
   delete state.turn.activity;
-  if (!state.turn.answer) state.turn.answer = status === 'cancelled' ? '작업을 취소했습니다. 저장된 작업 결과를 확인해 주세요.' : '실행 연결이 끊겼습니다. 완료된 작업과 결과가 확인되지 않은 작업을 확인한 뒤 다시 요청할 수 있습니다.';
+  if (!state.turn.answer && status === 'cancelled') state.turn.answer = '작업을 취소했습니다. 저장된 작업 결과를 확인해 주세요.';
+  const unstarted = state.pending?.delivered === false || state.pending?.started === false;
   state.turn.steps.forEach(step => {
     if (step.status === 'running') {
-      step.status = 'unknown';
-      step.message = 'Execution was interrupted; check the current state before retrying.';
+      step.status = unstarted && state.pending?.command.id === step.id ? 'failed' : 'unknown';
+      step.message = step.status === 'failed' ? '브라우저에서 실행을 시작하지 않았습니다.' : '실행 결과를 받지 못했습니다. 다시 요청하기 전에 실제 반영 여부를 확인해 주세요.';
     }
   });
 }
@@ -78,10 +87,14 @@ export class Bot2Store {
   async expire(owner?: string, isLive?: (id: string) => boolean, knownLive: string[] = []): Promise<void> {
     await this.transaction(async client => {
       const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns
-        WHERE phase <> 'finished' AND (expires_at <= now() OR ($1::text IS NOT NULL AND
-          (state->>'owner' IS NULL OR (phase='processing' AND (state->>'owner' <> $1 OR ($2 AND NOT(id=ANY($3::uuid[])))))))) FOR UPDATE SKIP LOCKED`, [owner ?? null, !!isLive, knownLive]);
+        WHERE phase <> 'finished' AND (expires_at <= now() OR
+          (phase='processing' AND state->>'owner'=$1 AND $2 AND NOT(id=ANY($3::uuid[]))))
+        FOR UPDATE SKIP LOCKED`, [owner ?? null, !!isLive, knownLive]);
       for (const row of rows) {
         if (owner && row.state.owner === owner && row.phase === 'processing' && isLive?.(row.state.turn.id)) continue;
+        const turn = row.state.turn;
+        turn.interruption = interruption(row, owner);
+        console.warn('[bot2] Interrupted', turn.id, turn.interruption.reason, row.phase, turn.interruption.round ?? '-', turn.steps.at(-1)?.action ?? '-');
         markInterrupted(row.state, 'incomplete');
         row.state.pending = undefined;
         removeImageInputs(row.state);
@@ -135,8 +148,13 @@ export class Bot2Store {
     const { rows: sessions } = await this.pool.query<{ id: string; title: string; updated_at: Date }>(
       `SELECT id,title,updated_at FROM pdfit_bot2_sessions WHERE id=$1`, [id]);
     if (!sessions[0]) return null;
-    const { rows } = await this.pool.query<{ turn: RunState['turn'] }>(
-      `SELECT state->'turn' AS turn FROM pdfit_bot2_turns WHERE session_id=$1 ORDER BY created_at,id`, [id]);
+    const { rows } = await this.pool.query<{ turn: RunState['turn']; attempts: number }>(
+      `SELECT state->'turn' AS turn, state->'modelRounds' AS attempts FROM pdfit_bot2_turns WHERE session_id=$1 ORDER BY created_at,id`, [id]);
+    // Enrich old interruptions on read without rewriting history or guessing the cause.
+    for (const { turn, attempts } of rows) if (turn.status === 'incomplete' && turn.answer === legacyAnswer) {
+      turn.answer = '';
+      turn.interruption = { reason: 'legacy', ...(attempts > (turn.rounds?.length ?? 0) && { round: attempts }) };
+    }
     return { id, title: sessions[0].title, updatedAt: sessions[0].updated_at.toISOString(), turns: rows.map(row => row.turn) };
   }
 
@@ -174,19 +192,19 @@ export class Bot2Store {
       const active = await client.query(`SELECT id FROM pdfit_bot2_turns WHERE session_id=$1 AND phase <> 'finished'`, [sessionId]);
       if (active.rowCount) throw new Bot2Conflict('A turn is already running in this session.');
       const lease = randomUUID();
-      const expiresAt = new Date(Date.now() + RUN_TTL_MS);
-      const inserted = await client.query(`INSERT INTO pdfit_bot2_turns(id,session_id,phase,lease,state,expires_at)
-        VALUES($1,$2,'processing',$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
-        [input.turnId, sessionId, lease, JSON.stringify(state), expiresAt]);
+      const inserted = await client.query<{ expires_at: Date }>(`INSERT INTO pdfit_bot2_turns(id,session_id,phase,lease,state,expires_at)
+        VALUES($1,$2,'processing',$3,$4,${deadline}) ON CONFLICT DO NOTHING RETURNING expires_at`,
+        [input.turnId, sessionId, lease, JSON.stringify(state)]);
       if (!inserted.rowCount) throw new Bot2Conflict('This turn has already been submitted.');
       await client.query(`UPDATE pdfit_bot2_sessions SET updated_at=now() WHERE id=$1`, [sessionId]);
-      return { sessionId, lease, phase: 'processing', state, expiresAt };
+      return { sessionId, lease, phase: 'processing', state, expiresAt: inserted.rows[0].expires_at };
     });
   }
 
   async acceptReceipt(id: string, update: (run: Run) => void, evidence?: { commandId: string; tabId: string; digest: string; owner: string; consumerId?: string }): Promise<Run> {
     return this.transaction(async client => {
-      const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
+      const { rows } = await client.query<Row & { expired: boolean }>(`SELECT session_id,phase,lease,state,expires_at,
+        expires_at <= clock_timestamp() AS expired FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
       if (!rows[0]) throw new Bot2Conflict('Turn not found.', 404);
       const run = runFrom(rows[0]);
       if (evidence) {
@@ -199,7 +217,7 @@ export class Bot2Store {
       }
       if (run.phase !== 'waiting' || !run.state.pending || run.state.pending.delivered === false || run.state.pending.started === false ||
           run.state.pending.consumerId && run.state.pending.consumerId !== evidence?.consumerId) throw new Bot2Conflict('The command is no longer waiting for this receipt.');
-      if (run.expiresAt.getTime() <= Date.now()) throw new Bot2Conflict('The command expired.');
+      if (rows[0].expired) throw new Bot2Conflict('The command expired.');
       update(run);
       if (evidence) {
         (run.state.receiptDigests ??= {})[evidence.commandId] = evidence.digest;
@@ -207,9 +225,10 @@ export class Bot2Store {
       }
       run.phase = 'processing';
       run.lease = randomUUID();
-      run.expiresAt = new Date(Date.now() + RUN_TTL_MS);
-      await client.query(`UPDATE pdfit_bot2_turns SET phase=$2,lease=$3,state=$4,expires_at=$5 WHERE id=$1`,
-        [id, run.phase, run.lease, JSON.stringify(run.state), run.expiresAt]);
+      const renewed = await client.query<{ expires_at: Date }>(`UPDATE pdfit_bot2_turns SET phase=$2,lease=$3,state=$4,expires_at=${deadline}
+        WHERE id=$1 RETURNING expires_at`,
+        [id, run.phase, run.lease, JSON.stringify(run.state)]);
+      run.expiresAt = renewed.rows[0].expires_at;
       await client.query(`UPDATE pdfit_bot2_sessions SET updated_at=now() WHERE id=$1`, [run.sessionId]);
       return run;
     });
@@ -217,39 +236,49 @@ export class Bot2Store {
 
   async claimCommand(id: string, tabId: string, verify?: (run: Run) => boolean, consumerId?: string): Promise<{ run: Run; command?: NonNullable<RunState['pending']>['command'] }> {
     return this.transaction(async client => {
-      const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
+      const { rows } = await client.query<Row & { expired: boolean }>(`SELECT session_id,phase,lease,state,expires_at,
+        expires_at <= clock_timestamp() AS expired FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
       if (!rows[0]) throw new Bot2Conflict('Turn not found.', 404);
       const run = runFrom(rows[0]);
       if (run.state.context.tabId !== tabId) throw new Bot2Conflict('This turn belongs to another tab.');
       const pending = run.state.pending;
       if (run.phase !== 'waiting' || !pending || pending.delivered !== false && !(consumerId && pending.started === false)) return { run };
       if (verify && !verify(run)) throw new Bot2Conflict('The original document or its revision changed.');
-      if (run.expiresAt.getTime() <= Date.now()) throw new Bot2Conflict('The command expired.');
+      if (rows[0].expired) throw new Bot2Conflict('The command expired.');
       // Delivery and execution are distinct. A lost poll can recover an unstarted command,
       // but after the browser acknowledges execution no other consumer can receive it.
       pending.delivered = true;
       if (consumerId) { pending.consumerId = consumerId; pending.started = false; }
-      run.expiresAt = new Date(Date.now() + COMMAND_TTL_MS);
-      await client.query('UPDATE pdfit_bot2_turns SET state=$2,expires_at=$3 WHERE id=$1', [id, JSON.stringify(run.state), run.expiresAt]);
+      const renewed = await client.query<{ expires_at: Date }>(`UPDATE pdfit_bot2_turns SET state=$2,expires_at=${deadline}
+        WHERE id=$1 RETURNING expires_at`, [id, JSON.stringify(run.state)]);
+      run.expiresAt = renewed.rows[0].expires_at;
       return { run, command: pending.command };
     });
   }
 
   async beginCommand(id: string, tabId: string, commandId: string, consumerId: string) {
     return this.transaction(async client => {
-      const { rows } = await client.query<Row>(`SELECT session_id,phase,lease,state,expires_at FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
+      const { rows } = await client.query<Row & { expired: boolean }>(`SELECT session_id,phase,lease,state,expires_at,
+        expires_at <= clock_timestamp() AS expired FROM pdfit_bot2_turns WHERE id=$1 FOR UPDATE`, [id]);
       const run = rows[0] && runFrom(rows[0]);
       const pending = run?.state.pending;
-      if (!run || run.phase !== 'waiting' || run.expiresAt.getTime() <= Date.now() || run.state.context.tabId !== tabId ||
+      if (!run || run.phase !== 'waiting' || rows[0].expired || run.state.context.tabId !== tabId ||
           !pending?.delivered || pending.command.id !== commandId || pending.consumerId !== consumerId) throw new Bot2Conflict('This command is no longer assigned to this browser execution.');
       pending.started = true;
-      await client.query(`UPDATE pdfit_bot2_turns SET state=$2,expires_at=now()+interval '90 seconds' WHERE id=$1`, [id, JSON.stringify(run.state)]);
+      await client.query(`UPDATE pdfit_bot2_turns SET state=$2,expires_at=${deadline} WHERE id=$1`, [id, JSON.stringify(run.state)]);
     });
+  }
+
+  // A previous worker must never renew the next round or a browser command.
+  async renewProcessing(id: string, lease: string) {
+    const result = await this.pool.query(`UPDATE pdfit_bot2_turns SET expires_at=${deadline}
+      WHERE id=$1 AND phase='processing' AND lease=$2`, [id, lease]);
+    return result.rowCount === 1;
   }
 
   async heartbeat(id: string, tabId: string, commandId: string) {
     await this.ready;
-    const result = await this.pool.query(`UPDATE pdfit_bot2_turns SET expires_at=now()+interval '90 seconds'
+    const result = await this.pool.query(`UPDATE pdfit_bot2_turns SET expires_at=${deadline}
       WHERE id=$1 AND phase='waiting' AND expires_at>now() AND state->'context'->>'tabId'=$2
       AND state->'pending'->'command'->>'id'=$3 AND state->'pending'->>'delivered'='true'`, [id, tabId, commandId]);
     return result.rowCount === 1;
@@ -257,11 +286,10 @@ export class Bot2Store {
 
   async save(run: Run, phase: Run['phase'], assets: (Bot2Media & { id: string })[] = []): Promise<boolean> {
     return this.transaction(async client => {
-      const expiresAt = new Date(Date.now() + (phase === 'waiting' ? COMMAND_TTL_MS : RUN_TTL_MS));
       if (phase === 'finished') removeImageInputs(run.state);
-      const result = await client.query(`UPDATE pdfit_bot2_turns SET phase=$3,lease=$4,state=$5,expires_at=$6
-        WHERE id=$1 AND phase='processing' AND lease=$2`,
-        [run.state.turn.id, run.lease, phase, phase === 'processing' ? run.lease : null, JSON.stringify(run.state), expiresAt]);
+      const result = await client.query<{ expires_at: Date }>(`UPDATE pdfit_bot2_turns SET phase=$3,lease=$4,state=$5,expires_at=${deadline}
+        WHERE id=$1 AND phase='processing' AND lease=$2 RETURNING expires_at`,
+        [run.state.turn.id, run.lease, phase, phase === 'processing' ? run.lease : null, JSON.stringify(run.state)]);
       if (!result.rowCount) return false;
       for (const asset of assets) {
         await client.query(`INSERT INTO pdfit_bot2_assets(id,turn_id,mime_type,bytes) VALUES($1,$2,$3,$4)`,
@@ -269,7 +297,7 @@ export class Bot2Store {
       }
       await client.query(`UPDATE pdfit_bot2_sessions SET updated_at=now() WHERE id=$1`, [run.sessionId]);
       run.phase = phase;
-      run.expiresAt = expiresAt;
+      run.expiresAt = result.rows[0].expires_at;
       return true;
     });
   }

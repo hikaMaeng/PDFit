@@ -295,7 +295,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
   async function saveOrStop(run: Run, phase: Run['phase'], assets: Parameters<Bot2Store['save']>[2] = []) {
     if (phase === 'finished') delete run.state.turn.activity;
     if (!await store.save(run, phase, assets)) throw new Bot2Conflict('Turn processing was cancelled or replaced.');
-    if (phase === 'waiting') outstanding.set(run.state.turn.id, run.expiresAt.getTime());
+    if (phase === 'waiting') outstanding.set(run.state.turn.id, Date.now() + 90_000);
     if (phase === 'finished') outstanding.delete(run.state.turn.id);
   }
 
@@ -307,6 +307,19 @@ export function createBot2Router(options: Bot2RouterOptions) {
     const id = state.turn.id;
     const worker: Worker = { controller };
     active.set(id, worker);
+    // Keep the lease alive even when the model has not sent its first token.
+    const lease = run.lease!;
+    let renewing = false;
+    const heartbeat = setInterval(async () => {
+      if (renewing || signal.aborted) return;
+      renewing = true;
+      try {
+        if (!await store.renewProcessing(id, lease)) controller.abort();
+      } catch (error) {
+        console.warn('[bot2] Lease renewal failed', id, error instanceof Error ? error.name : 'unknown');
+      } finally { renewing = false; }
+    }, 20_000);
+    heartbeat.unref();
     outstanding.delete(id);
     function activity(phase: NonNullable<RunState['turn']['activity']>['phase'], label?: string) {
       worker.activity = state.turn.activity = { phase, startedAt: Date.now(), ...(label && { label }) };
@@ -468,7 +481,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
         const unconfigured = error instanceof Error && error.message === BOT2_NO_MODEL;
         const failure = signal.aborted ? undefined : modelFailure(error);
         // The turn keeps only what the reader is told, so the cause has to reach the server log here.
-        if (!signal.aborted && !unconfigured) console.error('[bot2] Turn failed:', error instanceof Error ? error.name : 'unknown',
+        if (!signal.aborted && !unconfigured) console.error('[bot2] Turn failed:', id, state.modelRounds, error instanceof Error ? error.name : 'unknown',
           failure?.failureKind ?? '', failure?.code ?? '', failure?.httpStatus ?? '');
         const interrupted = '(응답이 중간에 끊겼습니다. The reply was interrupted.)';
         state.turn.answer ||= signal.aborted ? '요청이 중단됐습니다. 다시 시도하기 전에 기록된 상태를 확인해 주세요. (The request was interrupted.)'
@@ -488,6 +501,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
       if (!current) throw error;
       return responseStep(current);
     } finally {
+      clearInterval(heartbeat);
       if (active.get(id) === worker) active.delete(id);
     }
   }
@@ -545,7 +559,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
       (existing.state.pending?.delivered === false || consumerId && existing.state.pending?.started === false);
     const { run, command } = canClaim ? await store.claimCommand(req.params.id, tabId, current => !context ||
       sameTab(current.state.context, context) && sameBook(current.state.context, context) && current.state.context.revision === context.revision, consumerId) : { run: existing, command: undefined };
-    if (command) outstanding.set(req.params.id, run.expiresAt.getTime());
+    if (command) outstanding.set(req.params.id, Date.now() + 90_000);
     const connection = ownsTab && matchesDocument() ? 'owner' : 'observer';
     if (!command && req.body?.cursor === cursorFor(run, connection)) { res.sendStatus(204); return; }
     res.json(await responseStep(run, command, tabId, matchesDocument()));

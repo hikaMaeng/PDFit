@@ -13,7 +13,7 @@ import { BOT2_PATH, compactBot2Context, isBot2Id, isRecord, parseBot2Context, pa
   type Bot2SessionSummary, type Bot2Step, type Bot2Turn, type Bot2Surface, type Bot2Image, type Bot2Book } from '../common/protocol/bot2/index.js';
 import { executeBrowserAction, readPageText } from './actions.js';
 import { Artifact } from './artifacts.js';
-import { botText, type BotText } from './messages.js';
+import { botText, failureDetails, type BotText } from './messages.js';
 import { citationMarkdown, internalHref, pageFromHref } from './links.js';
 
 export type Bot2Host = {
@@ -114,7 +114,13 @@ function Reply({ turn, host, t }: { turn: Bot2Turn; host: Bot2Host; t: BotText }
         {round.sharedPrefixCharacters !== undefined ? ` · 동일 입력 접두사 ${round.sharedPrefixCharacters.toLocaleString()}자(로컬 비교)` : ''}
       </Typography>)}
     </Box>}
-    {turn.status !== 'complete' && turn.status !== 'running' && <Alert severity={turn.status === 'failed' ? 'error' : 'warning'}>{t.status[turn.status]}</Alert>}
+    {turn.status !== 'complete' && turn.status !== 'running' && <Alert severity={turn.status === 'failed' ? 'error' : 'warning'} sx={{ overflowWrap: 'anywhere' }}>
+      <Typography variant="body2" fontWeight={600}>{t.status[turn.status]}</Typography>
+      {turn.status !== 'cancelled' && <>
+        {failureDetails(turn, t).map(line => <Typography key={line} variant="body2">{line}</Typography>)}
+        <Typography variant="caption">{t.reference(turn.id.slice(0, 8))}</Typography>
+      </>}
+    </Alert>}
   </Stack>;
 }
 

@@ -33,7 +33,10 @@ export type Bot2ModelRound = { number: number; elapsedMs: number; queueMs?: numb
   promptTokens?: number; cachedTokens?: number; completionTokens?: number; backend?: string; model?: string;
   toolset?: string; affinity?: boolean; inputCharacters: number; sharedPrefixCharacters?: number; toolCalls: number };
 export type Bot2Activity = { phase: 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string };
+const interruptionReasons = ['worker_expired', 'worker_lost', 'browser_unclaimed', 'browser_unstarted', 'browser_result', 'legacy'] as const;
+export type Bot2Interruption = { reason: typeof interruptionReasons[number]; round?: number };
 export type Bot2Turn = {
+  interruption?: Bot2Interruption;
   id: string;
   question: string;
   answer: string;
@@ -126,6 +129,10 @@ export function parseBot2Session(value: unknown): Bot2Session | null {
     if (!isRecord(turn) || !isBot2Id(turn.id) || typeof turn.question !== 'string' || typeof turn.answer !== 'string' ||
         !['running', 'complete', 'failed', 'cancelled', 'incomplete'].includes(turn.status as string) ||
         !Array.isArray(turn.steps) || !Array.isArray(turn.artifacts)) return null;
+    const interruption = turn.interruption;
+    if (interruption !== undefined && (!isRecord(interruption) || turn.status !== 'incomplete' ||
+        !interruptionReasons.some(reason => reason === interruption.reason) ||
+        interruption.round !== undefined && !positive(interruption.round))) return null;
     if (turn.activity !== undefined && (!isRecord(turn.activity) || !['queued', 'generating', 'tool', 'browser', 'waiting_job'].includes(String(turn.activity.phase)) ||
         !nonnegative(turn.activity.startedAt) || turn.activity.label !== undefined && !text(turn.activity.label, 500))) return null;
     if (turn.rounds !== undefined && (!Array.isArray(turn.rounds) || !turn.rounds.every(round => isRecord(round) && positive(round.number) && nonnegative(round.elapsedMs) &&

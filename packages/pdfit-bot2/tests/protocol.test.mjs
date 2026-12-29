@@ -52,3 +52,29 @@ test('a Bot2 step requires valid independent session and command identities', ()
   assert.deepEqual(parseBot2Step({ session, command }), { session, command });
   assert.equal(parseBot2Step({ session, command: { ...command, kind: 'execute-code' } }), null);
 });
+
+test('interruption details explain the missing round without recommending a duplicate write', async () => {
+  const { failureDetails, botText } = await import('../dist/front/messages.js');
+  const turn = { id: turnId, question: '정리해서 코멘트로 만들어줘', answer: '', status: 'incomplete', artifacts: [],
+    steps: [{ id: commandId, action: 'ocr.read_pages', label: '여러 쪽 OCR 조회', status: 'done' }],
+    interruption: { reason: 'legacy', round: 5 } };
+  const session = { id: sessionId, title: 'test', turns: [turn], updatedAt: new Date().toISOString() };
+  assert.ok(parseBot2Step({ session }));
+  const ko = botText('ko');
+  const summary = failureDetails(turn, ko).join(' ');
+  assert.match(summary, /5번째 모델 호출/);
+  assert.match(summary, /여러 쪽 OCR 조회/);
+  assert.match(summary, /코멘트 작성 기록이 없습니다/);
+  assert.match(failureDetails(turn, botText('en')).join(' '), /model call #5/);
+  turn.steps.push({ id: 'change', action: 'comments.create', label: '코멘트 작성', status: 'unknown' });
+  for (const status of ['unknown', 'done', 'pending']) {
+    turn.steps[1].status = status;
+    const advice = failureDetails(turn, ko);
+    assert.ok(!advice.includes(ko.retry) && !advice.includes(ko.noComment));
+    assert.ok(advice.includes(ko.checkBeforeRetry('코멘트 작성')));
+  }
+  turn.interruption.round = -1;
+  assert.equal(parseBot2Step({ session }), null);
+  turn.interruption = { reason: 'bad' };
+  assert.equal(parseBot2Step({ session }), null);
+});

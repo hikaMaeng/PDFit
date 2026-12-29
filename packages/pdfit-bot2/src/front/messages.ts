@@ -1,4 +1,21 @@
+import type { Bot2Turn } from '../common/protocol/bot2/index.js';
+import { actionFor } from '../common/actions.js';
+
 const ko = {
+  interruption: {
+    worker_expired: '서버가 90초 동안 작업 상태를 갱신하지 않아 처리를 종료했습니다.',
+    worker_lost: '서버에서 이 요청을 처리하던 작업이 종료됐습니다.',
+    browser_unclaimed: '90초 안에 뷰어가 작업을 받지 못했습니다.',
+    browser_unstarted: '뷰어가 작업을 받았지만 90초 안에 실행하지 않았습니다.',
+    browser_result: '뷰어의 실행 결과나 진행 신호가 90초 동안 도착하지 않았습니다.',
+    legacy: '서버가 처리를 중단했습니다. 당시 기록에는 중단 사유가 없습니다.',
+  },
+  missingRound: (n: number) => `${n}번째 모델 호출의 응답을 저장하지 못했습니다.`,
+  lastDone: (label: string) => `마지막 완료 작업은 ‘${label}’입니다.`,
+  noComment: '이 요청에는 코멘트 작성 기록이 없습니다.',
+  checkBeforeRetry: (label: string) => `‘${label}’ 결과를 먼저 확인하고, 빠진 작업만 다시 요청해 주세요.`,
+  retry: '마지막 질문을 다시 보낼 수 있습니다.',
+  reference: (id: string) => `요청 번호 ${id}`,
   name: 'bot', history: '봇 대화 기록', newConversation: '새 대화', close: '봇 닫기', question: '봇에게 질문', send: '질문 보내기', cancel: '실행 중단',
   empty: '읽고 있는 책에 대해 묻거나 PDFit 작업을 부탁해 보세요.', attachImages: '이미지 첨부', attachPdfs: '서재에 등록할 PDF 첨부',
   ideas: '지금 쪽에서 아이디어 얻기', ideaPrompt: '지금 보고 있는 쪽을 읽고, 생각을 넓힐 수 있는 아이디어를 쪽 번호와 함께 제안해 주세요.',
@@ -17,6 +34,20 @@ const ko = {
 export type BotText = typeof ko;
 
 const en: BotText = {
+  interruption: {
+    worker_expired: 'The server stopped processing after 90 seconds without a progress update.',
+    worker_lost: 'The server task handling this request stopped.',
+    browser_unclaimed: 'The viewer did not collect the action within 90 seconds.',
+    browser_unstarted: 'The viewer received the action but did not start it within 90 seconds.',
+    browser_result: 'No result or progress update arrived from the viewer for 90 seconds.',
+    legacy: 'Processing stopped. The original record does not specify why.',
+  },
+  missingRound: n => `No response was saved for model call #${n}.`,
+  lastDone: label => `Last completed action: ${label}.`,
+  noComment: 'No comment creation was recorded for this request.',
+  checkBeforeRetry: label => `Check the result of “${label}” first and request only the missing work.`,
+  retry: 'You can resend the last question.',
+  reference: id => `Request ID ${id}`,
   name: 'Bot', history: 'Bot conversation history', newConversation: 'New conversation', close: 'Close Bot', question: 'Ask Bot', send: 'Send question', cancel: 'Stop',
   empty: 'Ask about your reading or ask Bot to operate PDFit.', attachImages: 'Attach images', attachPdfs: 'Attach PDFs for library upload',
   ideas: 'Ideas from this page', ideaPrompt: 'Read the page I am viewing and suggest ideas worth exploring, citing page numbers.',
@@ -35,3 +66,20 @@ const en: BotText = {
 // The app writes the reader's language preference to <html lang>.
 export const botText = (language = typeof document === 'undefined' ? 'en' : document.documentElement.lang || navigator.language): BotText =>
   language.toLowerCase().startsWith('ko') ? ko : en;
+
+export function failureDetails(turn: Bot2Turn, t: BotText): string[] {
+  const { interruption, steps } = turn;
+  const lines: string[] = [];
+  if (interruption?.round) lines.push(t.missingRound(interruption.round));
+  if (interruption) lines.push(t.interruption[interruption.reason]);
+  const lastDone = [...steps].reverse().find(step => step.status === 'done');
+  if (lastDone) lines.push(t.lastDone(lastDone.label));
+  const check = steps.find(step => step.status === 'unknown' || step.status === 'pending')
+    ?? steps.find(step => step.status === 'done' && actionFor(step.action)?.kind !== 'read');
+  if (check) lines.push(t.checkBeforeRetry(check.label));
+  else if (interruption) {
+    if (/코멘트|댓글|\bcomments?\b/i.test(turn.question) && steps.every(step => actionFor(step.action)?.kind === 'read')) lines.push(t.noComment);
+    lines.push(t.retry);
+  }
+  return lines;
+}
