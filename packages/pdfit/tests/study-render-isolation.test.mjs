@@ -140,6 +140,88 @@ test('hidden pages stop scheduled reads and deliver a single overdue read on ret
   assert.equal(calls, 1);
 });
 
+test('neuron observes gestures passively and follows one contact until the last finger lifts', t => {
+  const page = new EventTarget();
+  const win = new EventTarget();
+  const listen = t.mock.method(win, 'addEventListener');
+  let draw, gaze, reads = 0, now = 0;
+  install(t, {
+    document: page, window: win, matchMedia: () => new EventTarget(),
+    requestAnimationFrame(cb) { draw = cb; return 1; },
+    cancelAnimationFrame() { draw = undefined; },
+  });
+  const names = 'shadow body tilt head mask gaze eyeL eyeR left right leftFoot rightFoot mouth tongue voice star hearts sleep ' +
+    'edge0 edge1 edge2 stem0 stem1 stem2 ring0 ring1 ring2';
+  const robot = animateNeuron({
+    dataset: {},
+    querySelectorAll: () => names.split(' ').map(joint => ({
+      dataset: { joint },
+      setAttribute(_, value) {
+        if (joint === 'gaze') gaze = value.slice(10, -1).split(' ').map(Number);
+      },
+    })),
+    getBoundingClientRect() { reads++; return { left: 50, top: 60, width: 100, height: 100 }; },
+  });
+  for (const { arguments: [, , options] } of listen.mock.calls) {
+    assert.equal(options.capture, true);
+    assert.equal(options.passive, true);
+  }
+  const frame = () => draw(now += 100);
+  const send = (type, props) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), props);
+    assert.equal(win.dispatchEvent(event), true);
+    assert.equal(event.cancelBubble, false);
+  };
+  const left = { identifier: 0, clientX: 0, clientY: 100 };
+  const right = { identifier: 1, clientX: 200, clientY: 100 };
+  const primary = { pointerType: 'touch', isPrimary: true, ...left };
+  frame();
+  send('pointerdown', primary);
+  send('touchstart', { touches: [left] });
+  assert.equal(reads, 0);
+  frame();
+  assert.equal(reads, 1);
+  assert.ok(gaze[0] < -2);
+  send('touchstart', { touches: [right, left] });
+  send('pointercancel', primary);
+  send('pointermove', { pointerType: 'mouse', ...right });
+  frame();
+  assert.ok(gaze[0] < -3);
+  send('touchmove', { touches: [right, { ...left, clientY: 0 }] });
+  frame();
+  assert.ok(gaze[1] < -1);
+  send('touchend', { touches: [right] });
+  frame();
+  assert.ok(gaze[0] > 1);
+  send('touchend', { touches: [] });
+  frame();
+  assert.ok(Math.abs(gaze[0]) < 1);
+  send('touchstart', { touches: [left] });
+  frame();
+  send('touchcancel', { touches: [] });
+  frame();
+  frame();
+  assert.ok(Math.abs(gaze[0]) < 1);
+  send('pointerdown', primary);
+  frame();
+  assert.ok(gaze[0] < -2);
+  send('pointerup', primary);
+  send('pointermove', { pointerType: 'mouse', ...right });
+  frame();
+  assert.ok(gaze[0] > 1);
+  send('touchstart', { touches: [left] });
+  page.hidden = true;
+  page.dispatchEvent(new Event('visibilitychange'));
+  page.hidden = false;
+  page.dispatchEvent(new Event('visibilitychange'));
+  send('pointermove', { pointerType: 'pen', ...left });
+  frame();
+  frame();
+  assert.ok(gaze[0] < -2);
+  robot.dispose();
+  assert.equal(draw, undefined);
+});
+
 test('neuron requests frames only when visible and motion is enabled', t => {
   const page = new EventTarget();
   const media = Object.assign(new EventTarget(), { matches: true });

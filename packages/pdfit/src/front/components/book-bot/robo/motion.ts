@@ -9,14 +9,35 @@ export function animateNeuron(svg: SVGSVGElement) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const antennae = new Antennae();
   let x = 0, y = 0, aimX = 0, aimY = 0;
-  const look = (e: PointerEvent) => {
-    const box = svg.getBoundingClientRect();
-    const dx = e.clientX - box.left - box.width / 2;
-    const dy = e.clientY - box.top - box.height * .4;
-    const distance = Math.hypot(dx, dy, 64);
-    aimX = dx / distance;
-    aimY = dy / distance;
-  };
+  let finger: number | undefined;
+  let pending: { clientX: number; clientY: number } | undefined;
+  function release() {
+    finger = pending = undefined;
+    aimX = aimY = 0;
+  }
+  function pointer(e: PointerEvent) {
+    if (finger !== undefined) return;
+    if (e.pointerType !== 'touch') {
+      if (e.type === 'pointermove') pending = e;
+    } else if (e.isPrimary) {
+      // Pointer-only devices. When Touch Events are available they take over at touchstart.
+      if (e.type === 'pointerup' || e.type === 'pointercancel') release();
+      else pending = e;
+    }
+  }
+  function touch({ touches }: TouchEvent) {
+    // Native scrolling can cancel the pointer stream while the finger is still down.
+    if (!touches.length) return release();
+    let target = touches[0];
+    for (let i = 1; i < touches.length; i++) {
+      if (touches[i].identifier === finger) target = touches[i];
+    }
+    finger = target.identifier;
+    pending = target;
+  }
+  const pointerEvents = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const;
+  const touchEvents = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const;
+  const passive = { capture: true, passive: true };
   const bag: Action[] = [];
   let frame = 0, last = 0, elapsed = 0, time = 0;
   let action: Action = 'idle', duration = 3;
@@ -38,6 +59,16 @@ export function animateNeuron(svg: SVGSVGElement) {
     paint(dt);
   }
   function paint(dt: number) {
+    // Read layout at most once per frame, outside the viewer's gesture handlers.
+    if (pending) {
+      const box = svg.getBoundingClientRect();
+      const dx = pending.clientX - box.left - box.width / 2;
+      const dy = pending.clientY - box.top - box.height * .4;
+      const distance = Math.hypot(dx, dy, 64);
+      aimX = dx / distance;
+      aimY = dy / distance;
+      pending = undefined;
+    }
     time += dt;
     elapsed += dt;
     if (elapsed >= duration) {
@@ -93,10 +124,13 @@ export function animateNeuron(svg: SVGSVGElement) {
     last = 0;
     if (active) {
       frame = requestAnimationFrame(draw);
-      window.addEventListener('pointermove', look, { capture: true, passive: true });
+      for (const type of pointerEvents) window.addEventListener(type, pointer, passive);
+      for (const type of touchEvents) window.addEventListener(type, touch, passive);
     } else {
       cancelAnimationFrame(frame);
-      window.removeEventListener('pointermove', look, true);
+      for (const type of pointerEvents) window.removeEventListener(type, pointer, true);
+      for (const type of touchEvents) window.removeEventListener(type, touch, true);
+      release();
     }
   }
   function motionChanged() {

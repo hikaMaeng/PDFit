@@ -4,7 +4,9 @@ The reading companion in the Free viewer. The [viewer page](../src/front/pages/P
 
 ## Neuron Robo
 
-In a Free library PDF, drag the blue robot by its body or focus it and press the arrow keys. The minus button folds it into a small face in the lower right. Click the face to return to the previous position. The eyes and head follow the pointer. The robot talks when a message appears and cycles through ten gestures between messages. Click the robot to see a gesture immediately. The reduced motion setting makes body movements smaller.
+In a Free library PDF, drag the blue robot by its body or focus it and press the arrow keys. The minus button folds it into a small face in the lower right. Click the face to return to the previous position. The robot talks when a message appears and cycles through ten gestures between messages. Click the robot to see a gesture immediately.
+
+Robo's eyes and head follow the mouse or pen. On a touchscreen, Robo looks at your finger as soon as it touches the screen, even if you hold still. During a pinch, Robo follows the first finger until you lift it, then follows the remaining finger. When you lift the last finger, Robo looks straight ahead again. Turning on reduced motion stops tracking.
 
 Robo starts open the first time you read a book. Each time you minimize or restore it, PDFit saves your choice for that book in your account. Reopening a book with Robo minimized shows only the small face. Robo waits for you to restore it before asking for a message.
 
