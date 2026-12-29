@@ -1,14 +1,15 @@
 import { useEffect, useId, useMemo, useSyncExternalStore } from 'react';
-import { Alert, Badge, Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Typography } from '@mui/material';
-import StickyNote2OutlinedIcon from '@mui/icons-material/StickyNote2Outlined';
+import { Alert, Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Typography } from '@mui/material';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { stickerUrl } from '../../api/stickers.js';
 import { BookStickers, sortedStickers, watchStickers } from '../../model/stickers.js';
 import { openViewer, type OpenViewerRequest } from '../../viewer/openViewer.js';
+import { bookCountButtonSx } from '../bookCountButton.js';
 import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
 import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
 import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
 import { RSC } from './resource.js';
+import { bookStickerGraphic } from './bookStickerGraphic.js';
 
 export function BookStickerButton({ book, disabled }: { book: OpenViewerRequest & { url: string }; disabled: boolean }) {
   const model = useMemo(() => new BookStickers(book.url), [book.url]);
@@ -20,10 +21,8 @@ export function BookStickerButton({ book, disabled }: { book: OpenViewerRequest 
   const label = model.count === undefined ? t(RSC.title) : t(RSC.count, { count: model.count });
   return <>
     <IconButton size="small" title={label} aria-label={label} aria-haspopup="dialog" disabled={disabled}
-      data-testid="book-stickers" onClick={model.show} sx={{ color: '#67d4c2', flexShrink: 0, pointerEvents: 'auto' }}>
-      <Badge color="primary" showZero badgeContent={model.count} sx={{ '& .MuiBadge-badge': { fontSize: 10, height: 15, minWidth: 15, px: .4 } }}>
-        <StickyNote2OutlinedIcon />
-      </Badge>
+      data-testid="book-stickers" onClick={model.show} sx={bookCountButtonSx}>
+      <img src={bookStickerGraphic(model.count)} alt="" width={28} height={27} draggable={false} />
     </IconButton>
     {model.open && <Dialog open fullWidth maxWidth="sm" onClose={model.close} aria-labelledby={title} PaperProps={{ ref: paperRef }}>
       <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: 1 }}>

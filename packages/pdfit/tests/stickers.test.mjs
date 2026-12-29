@@ -7,6 +7,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { validStickerGeometry, parseTags } from '../dist/common/protocol/stickers/index.js';
 import { placeSticker, transformSticker } from '../dist/front/annotation/sticker.js';
+import { bookStickerGraphic } from '../dist/front/components/stickers/bookStickerGraphic.js';
 import { sortedStickers, stickerTags, StickerPickerModel } from '../dist/front/model/stickers.js';
 import { decodePng, readCatalog, stickerImage, uploadSticker } from '../dist/server/api/annotations/files.js';
 import { createPostgresMetadataStore } from '../dist/server/postgres/index.js';
@@ -19,6 +20,21 @@ const projection = { pageIndex: 1, left: -100, top: -200, scaleX: 2, scaleY: 2 }
 const viewport = { x: 20, y: 70, width: 800, height: 700 };
 const placed = () => placeSticker(documentId, 'sticker-' + randomUUID(), sticker, viewport,
   [{ projection, rect: { x: -80, y: -130, width: 1200, height: 1600 } }]);
+
+test('book sticker badges match the clip digits and position, with no count while loading', async () => {
+  const graphic = count => readFile(new URL(bookStickerGraphic(count)), 'utf8');
+  assert.doesNotMatch(await graphic(undefined), /<rect/);
+  for (let count = 0; count <= 10; count++) {
+    const suffix = count === 10 ? '9-plus' : count;
+    const clip = await readFile(new URL(`../dist/front/components/clips/assets/book-clip-${suffix}.svg`, import.meta.url), 'utf8');
+    const svg = await graphic(count);
+    const badge = image => image.slice(image.indexOf('<rect')).replace(/#[0-9a-f]{6}/gi, '#').trim();
+    assert.match(svg, /viewBox="0 0 28 27"/);
+    assert.match(svg, /<rect/);
+    assert.equal(badge(svg), badge(clip));
+  }
+  assert.equal(bookStickerGraphic(100), bookStickerGraphic(10));
+});
 
 test('zoomed page uses viewport center, rotation preserves size, resize fixes the opposite corner', () => {
   const item = placed();

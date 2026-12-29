@@ -4,6 +4,7 @@ import AttachFileIcon from '@mui/icons-material/AttachFile';
 import type { BookClipCount } from '../../../common/protocol/bookmarks/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { bookClipCountModel } from '../../model/bookClipCountModel.js';
+import { bookCountButtonSx } from '../bookCountButton.js';
 import type { ClipBook } from './useClipCollection.js';
 
 const BookClipsDialog = lazy(() => import('./BookClipsDialog.js'));
@@ -37,7 +38,7 @@ export default function BookClipButton({ book, disabled }: { book: ClipBook & Pa
   return <>
     <IconButton data-testid="pdf-cover-clips" data-clip-graphic={count === undefined ? undefined : count > 9 ? '9+' : count}
       aria-label={label} aria-description={countLabel} aria-haspopup="dialog" title={countLabel ?? label} disabled={disabled} size="small"
-      onClick={() => setOpen(true)} sx={{ flexShrink: 0, p: .25, color: '#ffd353', pointerEvents: 'auto', '&:hover, &.Mui-focusVisible': { bgcolor: 'rgba(255,255,255,.18)' } }}>
+      onClick={() => setOpen(true)} sx={{ ...bookCountButtonSx, color: '#ffd353' }}>
       {count === undefined
         ? <AttachFileIcon sx={{ width: 28, height: 27 }} />
         : <img src={graphics[Math.min(count, 10)]} alt="" width={28} height={27} draggable={false} />}
