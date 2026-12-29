@@ -53,7 +53,7 @@ const directId = (name: string) => name.startsWith('pdfit_') ? name.slice(6).rep
 /** What the step list calls a tool the server runs itself; browser actions carry their own label. */
 const toolLabels: Record<string, string> = {
   discover_actions: '기능 찾기', create_quiz: '퀴즈 만들기', create_diagram: '개념도 만들기', generate_image: '그림 만들기', speak: '음성 만들기',
-  search_web: '웹 검색', shelf_status: '서가 현황', select_books: '책 고르기', book_card: '책 정보', research_topic: '주제 조사', book_evidence: '책에서 근거 찾기',
+  search_web: 'DuckDuckGo', shelf_status: '서가 현황', select_books: '책 고르기', book_card: '책 정보', research_topic: '주제 조사', book_evidence: '책에서 근거 찾기',
 };
 export const toolLabel = (name: string) => toolLabels[name] ?? name;
 
@@ -66,6 +66,8 @@ export function actionInvocation(name: string, args: Record<string, unknown>) {
 export function librarianTools(options: LibrarianRouterOptions): LibrarianModelTool[] {
   return [
     ...readTools, ...artifactTools, ...(options.catalog ? shelfTools : []),
+    ...(options.searchWeb ? [tool('search_web', 'Search DuckDuckGo for general knowledge and current facts. Copy a short public phrase verbatim from the latest question. Returns titles, URLs and snippets.',
+      object({ query: { ...text, maxLength: 256 } }))] : []),
     ...(options.generateImage ? [tool('generate_image', 'Create a visual explanation or learning image. The image is attached to this conversation.',
       object({ title: text, prompt: text }))] : []),
     ...(options.synthesizeAudio ? [tool('speak', 'Create spoken audio from supplied text and attach it to this conversation.', object({ title: text, text }))] : []),
@@ -195,7 +197,7 @@ async function shelfTool(name: string, args: Record<string, unknown>, options: L
   return undefined;
 }
 
-export async function invokeLibrarianTool(name: string, args: Record<string, unknown>, options: LibrarianRouterOptions, signal: AbortSignal): Promise<LibrarianInvocation> {
+export async function invokeLibrarianTool(name: string, args: Record<string, unknown>, options: LibrarianRouterOptions, signal: AbortSignal, question = ''): Promise<LibrarianInvocation> {
   if (name === 'discover_actions') return okay(discover(args));
   const action = actionInvocation(name, args);
   if (action) {
@@ -205,6 +207,18 @@ export async function invokeLibrarianTool(name: string, args: Record<string, unk
   }
   const shelf = await shelfTool(name, args, options, signal);
   if (shelf) return shelf;
+  if (name === 'search_web' && options.searchWeb) {
+    if (Object.keys(args).length !== 1 || !nonempty(args.query, 256)) return failed('Supply a short public search query.');
+    // Models often paraphrase or add English keywords. Never forward terms from the book or history.
+    const input = question.toLowerCase();
+    const phrase = args.query.trim();
+    const query = input.includes(phrase.toLowerCase()) ? phrase : phrase.split(/\s+/)
+      .filter(word => word.length >= 2 && input.includes(word.toLowerCase())).join(' ');
+    if (!query) return failed('Copy a short public phrase exactly from the latest question. Do not add terms from context.');
+    const result = await options.searchWeb(query, signal);
+    if (isRecord(result) && result.status === 'unavailable') return failed('DuckDuckGo is unavailable. Do not claim web verification.');
+    return okay(result);
+  }
   if (name === 'create_quiz') return quiz(args);
   if (name === 'create_diagram') return diagram(args);
   if (name === 'generate_image' || name === 'speak') {

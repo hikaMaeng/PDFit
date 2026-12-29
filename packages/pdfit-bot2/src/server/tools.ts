@@ -56,6 +56,8 @@ export function bot2Tools(options: Bot2RouterOptions, context?: Bot2Context): Bo
     ...(options.searchBook ? [tool('search_book', 'Search the current or specified book by meaning, including stored page and note evidence.',
       object({ query: text, folder: text, filename: text, driveFileId: text }, ['query']))] : []),
     ...(options.searchLibrary ? [tool('search_library', 'Search semantic OCR across the accessible library.', object({ query: text }))] : []),
+    ...(options.searchWeb ? [tool('search_web', 'Search DuckDuckGo for general knowledge and current facts. Copy a short public phrase verbatim from the latest question. Returns titles, URLs and snippets.',
+      object({ query: { ...text, maxLength: 256 } }))] : []),
     ...(options.generateImage ? [tool('generate_image', 'Create a visual explanation or learning image. The image is attached to this conversation.',
       object({ title: text, prompt: text }))] : []),
     ...(options.synthesizeAudio ? [tool('speak', 'Create spoken audio from supplied text and attach it to this conversation.', object({ title: text, text }))] : []),
@@ -149,7 +151,7 @@ function diagram(args: Record<string, unknown>): Bot2Invocation {
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const audioTypes = new Set(['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/aac', 'audio/flac']);
 
-export async function invokeBot2Tool(name: string, args: Record<string, unknown>, context: Bot2Context, options: Bot2RouterOptions, signal: AbortSignal): Promise<Bot2Invocation> {
+export async function invokeBot2Tool(name: string, args: Record<string, unknown>, context: Bot2Context, options: Bot2RouterOptions, signal: AbortSignal, question = ''): Promise<Bot2Invocation> {
   if (name === 'discover_actions') {
     return okay(discover(args, context));
   }
@@ -160,6 +162,18 @@ export async function invokeBot2Tool(name: string, args: Record<string, unknown>
       return failed('Unknown action, unsupported surface, or invalid arguments. Discover the action schema first.');
     }
     return { command: { id: randomUUID(), action: spec.id, kind: spec.kind, label: spec.label, args: action.args } };
+  }
+  if (name === 'search_web' && options.searchWeb) {
+    if (Object.keys(args).length !== 1 || !nonempty(args.query, 256)) return failed('Supply a short public search query.');
+    // Models often paraphrase or add English keywords. Never forward terms from the book or history.
+    const input = question.toLowerCase();
+    const phrase = args.query.trim();
+    const query = input.includes(phrase.toLowerCase()) ? phrase : phrase.split(/\s+/)
+      .filter(word => word.length >= 2 && input.includes(word.toLowerCase())).join(' ');
+    if (!query) return failed('Copy a short public phrase exactly from the latest question. Do not add terms from context.');
+    const result = await options.searchWeb(query, signal);
+    if (isRecord(result) && result.status === 'unavailable') return failed('DuckDuckGo is unavailable. Do not claim web verification.');
+    return okay(result);
   }
   if (name === 'create_quiz') return quiz(args);
   if (name === 'create_diagram') return diagram(args);
