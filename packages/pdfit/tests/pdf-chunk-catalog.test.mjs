@@ -43,7 +43,7 @@ test('page edit journal moves the resume page and the last chunk in the same com
   await pool.query('INSERT INTO viewer_state(folder,filename,page,scroll_top) VALUES ($1,$2,20,350)',
     [book.folder, book.filename]);
   const favoriteKey = [book.folder, book.filename];
-  await store.setFavoritePage(...favoriteKey, 20, true);
+  await store.setFavoritePage(...favoriteKey, 20, true, 'blue');
   await store.setFavoritePage(...favoriteKey, 35, true);
   for (const [n, operation, pageCount, resume] of [[1, 'insert-before', 401, 21], [2, 'delete', 400, 20]]) {
     const entry = { book, previous, change: { page: 20, operation, pageCount }, staged: randomUUID(), digest: 'a'.repeat(64) };
@@ -68,8 +68,9 @@ test('page edit journal moves the resume page and the last chunk in the same com
     const position = await store.getViewerState(book.folder, book.filename);
     assert.equal(position.page, resume);
     assert.equal(position.scrollTop, 0);
-    assert.deepEqual(await store.getFavoritePages(...favoriteKey), n === 1 ? [21, 36] : [20, 35]);
-    if (n === 1) await store.setFavoritePage(...favoriteKey, 20, true); // deleted in the next edit
+    assert.deepEqual(await store.getFavoritePages(...favoriteKey), n === 1
+      ? { pages: [21, 36], colors: { 21: 'blue' } } : { pages: [20, 35], colors: { 20: 'blue' } });
+    if (n === 1) await store.setFavoritePage(...favoriteKey, 20, true, 'red'); // deleted in the next edit
     previous = published;
   }
 

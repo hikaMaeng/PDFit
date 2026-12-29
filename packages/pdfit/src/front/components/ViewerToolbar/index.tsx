@@ -387,7 +387,7 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
   'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onSubmitPage' |
   'currentPage' | 'coverAloneSelected' | 'onNavigateToPage' | 'pageCount' | 'onNext' | 'nextDisabled'>) {
   const favorites = useFavoritePages();
-  const { previous, next, marks } = favoriteStops(favorites?.pages ?? [], props.currentPage, props.pageCount, props.coverAloneSelected);
+  const { previous, next, marks } = favoriteStops(favorites?.pages ?? [], props.currentPage, props.pageCount, props.coverAloneSelected, favorites?.colors);
   return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, gap: 0, flexBasis: '100%', minWidth: 0, height: 24 }}>
     <PageSlider marks={marks} currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
       disabled={props.pageInputDisabled} navigate={props.onNavigateToPage} />

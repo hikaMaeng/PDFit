@@ -9,6 +9,7 @@ import { BookCommentPages, emptyBookCommentPages } from '../../model/bookComment
 import { getOcrScanModel } from '../../model/ocrScanModel.js';
 import { pageStatusKeys, scanPageColor, scanPageStatuses } from '../ViewerToolbar/scanPageAppearance.js';
 import { pageScrollbarStatus } from './pageScrollbarStatus.js';
+import { favoriteInk } from '../../../common/protocol/favoritePages.js';
 import { useFavoritePages } from '../page-favorites/index.js';
 import { RSC as Favorite } from '../page-favorites/resource.js';
 import { RSC } from './resource.js';
@@ -203,7 +204,7 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
       {scanBook && <PageLane name="scan" segments={scanRuns} pageCount={pageCount} />}
       {favorites?.pages.map(page => page <= pageCount && <span key={page} data-favorite-page={page}
         style={{ position: 'absolute', left: 0, right: 0, top: boundedCenter(page, pageCount, 1),
-          height: 2, transform: 'translateY(-50%)', backgroundColor: theme.palette.warning.main }} />)}
+          height: 2, transform: 'translateY(-50%)', backgroundColor: favoriteInk(favorites.colors[page]) }} />)}
       <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: scanBook ? '2px' : 0,
         top: boundedCenter(currentPage, pageCount, THUMB_HEIGHT / 2), height: `${THUMB_HEIGHT}px`,
         transform: 'translateY(-50%)', border: `1px solid ${alpha(theme.palette.text.primary, 0.82)}`,

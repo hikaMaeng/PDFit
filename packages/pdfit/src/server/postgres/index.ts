@@ -3,6 +3,7 @@ import { bookWrite, checkBookWrite, forgetBookstoreCache, retirePath, retirement
 import { postgresStickers, stickerSchema } from './stickers.js';
 import { validStickerGeometry } from '../../common/protocol/stickers/index.js';
 import { changeBookTags } from './bookTags.js';
+import type { FavoriteColor, FavoritePagesState } from '../../common/protocol/favoritePages.js';
 import { favoritePagesSchema } from './favoritePages.js';
 import { bookmarkSchema } from './bookmarkSchema.js';
 import { inTransaction } from './transaction.js';
@@ -617,25 +618,29 @@ export class PostgresMetadataStore implements MetadataStore {
     };
   }
 
-  async getFavoritePages(folder: string, filename: string): Promise<number[]> {
-    const { rows } = await this.db.query<{ favorite_pages: number[] }>(
-      'SELECT favorite_pages FROM viewer_state WHERE folder = $1 AND filename = $2', [folder, filename]);
-    return rows[0]?.favorite_pages ?? [];
+  async getFavoritePages(folder: string, filename: string): Promise<FavoritePagesState> {
+    const { rows } = await this.db.query<FavoritePagesState>(`
+      SELECT favorite_pages AS pages, favorite_page_colors AS colors FROM viewer_state
+      WHERE folder = $1 AND filename = $2`, [folder, filename]);
+    return rows[0] ?? { pages: [], colors: {} };
   }
 
   // Change only the requested page, even if another tab has saved a different set.
-  async setFavoritePage(folder: string, filename: string, page: number, favorite: boolean): Promise<number[]> {
+  async setFavoritePage(folder: string, filename: string, page: number, favorite: boolean, color?: FavoriteColor): Promise<FavoritePagesState> {
     return bookWrite(this.db, folder, filename, async client => {
-      const { rows } = await client.query<{ favorite_pages: number[] }>(`
-        INSERT INTO viewer_state (folder, filename, favorite_pages)
-        VALUES ($1, $2, CASE WHEN $4 THEN ARRAY[$3::int] ELSE '{}'::int[] END)
+      const { rows } = await client.query<FavoritePagesState>(`
+        INSERT INTO viewer_state (folder, filename, favorite_pages, favorite_page_colors)
+        VALUES ($1, $2, CASE WHEN $4 THEN ARRAY[$3::int] ELSE '{}'::int[] END,
+          CASE WHEN $4 AND $5::text IS NOT NULL THEN jsonb_build_object($3::int::text, $5::text) ELSE '{}'::jsonb END)
         ON CONFLICT (folder, filename) DO UPDATE SET favorite_pages = CASE
           WHEN NOT $4 THEN array_remove(viewer_state.favorite_pages, $3::int)
           WHEN $3 = ANY(viewer_state.favorite_pages) THEN viewer_state.favorite_pages
-          ELSE array_append(viewer_state.favorite_pages, $3::int) END
-        RETURNING favorite_pages
-      `, [folder, filename, page, favorite]);
-      return rows[0].favorite_pages;
+          ELSE array_append(viewer_state.favorite_pages, $3::int) END,
+          favorite_page_colors = CASE WHEN $4 THEN viewer_state.favorite_page_colors || EXCLUDED.favorite_page_colors
+            ELSE viewer_state.favorite_page_colors - $3::int::text END
+        RETURNING favorite_pages AS pages, favorite_page_colors AS colors
+      `, [folder, filename, page, favorite, color ?? null]);
+      return rows[0];
     });
   }
 

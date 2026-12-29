@@ -64,7 +64,9 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
         group.style.height = `${bottom - top}px`;
         group.style.transform = `translate(${left}px, ${top - view.top}px)`;
         const editsFit = bottom - top >= actions.length * BUTTON_SIZE;
-        const beside = editsFit && bottom - top < (actions.length + 1) * BUTTON_SIZE + GAP;
+        const beside = editsFit && bottom - top < (actions.length + 2) * BUTTON_SIZE + GAP;
+        group.style.setProperty('--palette-top', bottom - top < 2 * BUTTON_SIZE ? '0px' : `${BUTTON_SIZE}px`);
+        group.style.setProperty('--palette-left', bottom - top < 2 * BUTTON_SIZE ? `-${BUTTON_SIZE}px` : '0px');
         group.style.setProperty('--star-offset', beside ? `-${BUTTON_SIZE + GAP}px` : '0px');
         group.style.setProperty('--show-edits', editsFit ? 'grid' : 'none');
       }

@@ -1,4 +1,11 @@
 export enum RSC {
+  VIEWER_FAVORITE_COLOR_BUTTON = 'viewer.favorite.color.button',
+  VIEWER_FAVORITE_ORANGE_BUTTON = 'viewer.favorite.orange.button',
+  VIEWER_FAVORITE_RED_BUTTON = 'viewer.favorite.red.button',
+  VIEWER_FAVORITE_GREEN_BUTTON = 'viewer.favorite.green.button',
+  VIEWER_FAVORITE_BLUE_BUTTON = 'viewer.favorite.blue.button',
+  VIEWER_FAVORITE_VIOLET_BUTTON = 'viewer.favorite.violet.button',
+  VIEWER_FAVORITE_PINK_BUTTON = 'viewer.favorite.pink.button',
   VIEWER_FAVORITE_ADD_BUTTON = 'viewer.favorite.add.button',
   VIEWER_FAVORITE_REMOVE_BUTTON = 'viewer.favorite.remove.button',
   VIEWER_FAVORITE_PREVIOUS_BUTTON = 'viewer.favorite.previous.button',

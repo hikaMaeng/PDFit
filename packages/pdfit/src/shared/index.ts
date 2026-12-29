@@ -1,3 +1,4 @@
+import type { FavoriteColor, FavoritePagesState } from '../common/protocol/favoritePages.js';
 import type { Sticker, StickerCount, StickerPages } from '../common/protocol/stickers/index.js';
 export interface ViewerStateRecord {
   page: number;
@@ -180,8 +181,8 @@ export interface MetadataStore {
   updateTagDetails?(id: string, patch: TagDetailsPatch): Promise<TagDetailsUpdateResult>;
   getViewerState(folder: string, filename: string, driveFileId?: string): Promise<ViewerStateRecord | null>;
   setViewerState(folder: string, filename: string, state: ViewerStateRecord, driveFileId?: string): Promise<void>;
-  getFavoritePages(folder: string, filename: string): Promise<number[]>;
-  setFavoritePage(folder: string, filename: string, page: number, favorite: boolean): Promise<number[]>;
+  getFavoritePages(folder: string, filename: string): Promise<FavoritePagesState>;
+  setFavoritePage(folder: string, filename: string, page: number, favorite: boolean, color?: FavoriteColor): Promise<FavoritePagesState>;
   setRoboMinimized(folder: string, filename: string, minimized: boolean, driveFileId?: string): Promise<void>;
   /**
    * Stored table of contents (`/api/outlines`). Optional: a store without them answers 501 and the

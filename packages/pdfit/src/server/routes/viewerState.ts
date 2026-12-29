@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { isFavoriteColor } from '../../common/protocol/favoritePages.js';
 import { sendPageRevisionError } from '../pdf-page-edit/metadata.js';
 import { sanitizeName } from '../services/filesystem.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
@@ -28,21 +29,25 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
   router.get('/:folder/:filename/favorite-pages', async (req, res) => {
     try {
       const store = await resolveMetadataStore(metadataStoreResolver, req);
-      res.json(await store.getFavoritePages(req.params.folder, sanitizeName(req.params.filename)));
+      const state = await store.getFavoritePages(req.params.folder, sanitizeName(req.params.filename));
+      // Older viewers expect a plain array of page numbers.
+      res.json(req.query.colors === '1' ? state : state.pages);
     } catch (error) {
       if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
     }
   });
 
   router.put('/:folder/:filename/favorite-pages', async (req, res) => {
-    const { page, favorite } = req.body ?? {};
-    if (!Number.isInteger(page) || page < 1 || page > 2147483647 || typeof favorite !== 'boolean') {
+    const { page, favorite, color } = req.body ?? {};
+    if (!Number.isInteger(page) || page < 1 || page > 2147483647 || typeof favorite !== 'boolean' ||
+      (color !== undefined && !isFavoriteColor(color))) {
       res.status(400).json({ error: 'Invalid favorite page.' });
       return;
     }
     try {
       const store = await resolveMetadataStore(metadataStoreResolver, req);
-      res.json(await store.setFavoritePage(req.params.folder, sanitizeName(req.params.filename), page, favorite));
+      const state = await store.setFavoritePage(req.params.folder, sanitizeName(req.params.filename), page, favorite, color);
+      res.json(req.query.colors === '1' ? state : state.pages);
     } catch (error) {
       if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
     }

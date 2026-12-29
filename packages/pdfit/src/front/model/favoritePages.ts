@@ -1,3 +1,4 @@
+import type { FavoriteColor, FavoritePagesState } from '../../common/protocol/favoritePages.js';
 import { pageRevisionHeaders } from '../api/pageRevision.js';
 import { Emitter } from './Emitter.js';
 
@@ -5,13 +6,14 @@ export class FavoritePages extends Emitter {
   private readonly url: string;
   private request = 0;
   pages: readonly number[] = [];
+  colors: FavoritePagesState['colors'] = {};
   loaded = false;
   saving = false;
   failed = false;
 
   constructor(folder: string, filename: string, private readonly revision: string) {
     super();
-    this.url = `/api/viewer-state/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}/favorite-pages`;
+    this.url = `/api/viewer-state/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}/favorite-pages?colors=1`;
   }
 
   refresh = () => this.sync();
@@ -21,7 +23,12 @@ export class FavoritePages extends Emitter {
     return this.sync({ page, favorite: !this.pages.includes(page) });
   }
 
-  private async sync(change?: { page: number; favorite: boolean }) {
+  setColor(page: number, color: FavoriteColor) {
+    if (!this.loaded || !Number.isInteger(page) || page < 1) return;
+    return this.sync({ page, favorite: true, color });
+  }
+
+  private async sync(change?: { page: number; favorite: boolean; color?: FavoriteColor }) {
     if (this.saving) return;
     const request = ++this.request;
     if (change) {
@@ -38,9 +45,11 @@ export class FavoritePages extends Emitter {
         },
       });
       if (!response.ok) throw new Error(String(response.status));
-      const pages: number[] = await response.json();
+      const state: FavoritePagesState | number[] = await response.json();
       if (request !== this.request) return;
+      const { pages, colors } = Array.isArray(state) ? { pages: state, colors: {} } : state;
       this.pages = pages.sort((a, b) => a - b);
+      this.colors = colors;
       this.loaded = true;
       this.failed = false;
     } catch {

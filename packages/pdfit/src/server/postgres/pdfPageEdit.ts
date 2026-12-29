@@ -213,7 +213,11 @@ export async function updatePdfPageEdit(client: PoolClient, book: BookRecord, pr
     await client.query(`UPDATE viewer_state SET favorite_pages = ARRAY(
       SELECT CASE WHEN p >= $3::int THEN p + $4::int ELSE p END
       FROM unnest(favorite_pages) AS p WHERE p IS DISTINCT FROM $5::int
-    ) WHERE (folder, filename) = ($1, $2) AND cardinality(favorite_pages) > 0`,
+    ), favorite_page_colors = COALESCE((
+      SELECT jsonb_object_agg(CASE WHEN p >= $3::int THEN p + $4::int ELSE p END, favorite_page_colors -> p::text)
+      FROM unnest(favorite_pages) AS p WHERE p IS DISTINCT FROM $5::int AND favorite_page_colors ? p::text
+    ), '{}'::jsonb)
+    WHERE (folder, filename) = ($1, $2) AND cardinality(favorite_pages) > 0`,
     [...key, firstShifted, shift, deleted]);
     for (const table of ['reading_progress', 'viewer_state']) {
       await client.query(`UPDATE ${table} SET page = CASE WHEN page = $5::int THEN LEAST(page, $6::int)
