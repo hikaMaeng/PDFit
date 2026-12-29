@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { validStickerGeometry, parseTags } from '../dist/common/protocol/stickers/index.js';
-import { placeSticker, transformSticker } from '../dist/front/annotation/sticker.js';
+import { limitStickerMove, placeSticker, transformSticker } from '../dist/front/annotation/sticker.js';
 import { bookStickerGraphic } from '../dist/front/components/stickers/bookStickerGraphic.js';
+import { createAnnotation } from '../dist/front/api/annotations.js';
 import { sortedStickers, stickerTags, StickerPickerModel } from '../dist/front/model/stickers.js';
 import { decodePng, readCatalog, stickerImage, uploadSticker } from '../dist/server/api/annotations/files.js';
 import { createPostgresMetadataStore } from '../dist/server/postgres/index.js';
@@ -19,7 +20,7 @@ const sticker = { id: 'private-' + 'a'.repeat(64), width: 224, height: 112, tags
 const projection = { pageIndex: 1, left: -100, top: -200, scaleX: 2, scaleY: 2 };
 const viewport = { x: 20, y: 70, width: 800, height: 700 };
 const placed = () => placeSticker(documentId, 'sticker-' + randomUUID(), sticker, viewport,
-  [{ projection, rect: { x: -80, y: -130, width: 1200, height: 1600 } }]);
+  [{ projection, rect: { x: -80, y: -130, width: 1200, height: 1600 } }]).annotation;
 
 test('book sticker badges match the clip digits and position, with no count while loading', async () => {
   const graphic = count => readFile(new URL(bookStickerGraphic(count)), 'utf8');
@@ -48,6 +49,60 @@ test('zoomed page uses viewport center, rotation preserves size, resize fixes th
   assert.equal(validStickerGeometry(item.geometry), true);
   for (const patch of [{ angle: Infinity }, { stickerId: '../secret' }, { width: 0 }, { url: 'x' }])
     assert.equal(validStickerGeometry({ ...item.geometry, ...patch }), false);
+});
+
+test('sticker create works on LAN HTTP without crypto.randomUUID', async t => {
+  const item = placed();
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  t.after(() => Object.defineProperty(globalThis, 'crypto', descriptor));
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {
+    getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+  } });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(item));
+  await createAnnotation(item);
+  const [path, options] = fetch.mock.calls[0].arguments;
+  assert.equal(path, '/api/annotations');
+  const { operationId, ...sent } = JSON.parse(options.body);
+  assert.match(operationId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.deepEqual(sent, item);
+});
+
+test('picker folds only when it covers the new sticker or its controls, without losing the filter', () => {
+  const model = new StickerPickerModel();
+  model.select('b');
+  const { bounds } = placeSticker(documentId, 'id', sticker, viewport, [{ projection, rect: viewport }]);
+  assert.deepEqual(bounds, { x: 364, y: 392, width: 112, height: 56 });
+  model.picked(null, viewport);
+  assert.equal(model.failed, true);
+  assert.equal(model.collapsed, false);
+  model.picked(bounds, { ...viewport, x: 500 });
+  assert.equal(model.failed, false);
+  assert.equal(model.collapsed, false);
+  for (const popup of [viewport, { ...viewport, y: 460 }, { ...viewport, height: 300 }]) {
+    model.picked(bounds, popup);
+    assert.equal(model.collapsed, true);
+    model.setCollapsed(false);
+    assert.equal(model.filter, 'b');
+  }
+});
+
+test('a quarter-turned page fits a wide sticker by its screen height', () => {
+  const rotated = { ...projection, rotation: { a: 0, b: 1, c: -1, d: 0 } };
+  const strip = { ...viewport, height: 80 };
+  const { bounds, annotation } = placeSticker(documentId, 'id', sticker, viewport, [{ projection: rotated, rect: strip }]);
+  assert.equal(bounds.height, 52);
+  assert.equal(bounds.width, 26);
+  assert.ok(bounds.y + bounds.height <= strip.y + strip.height);
+  assert.equal(annotation.geometry.width, 2 * annotation.geometry.height);
+});
+
+test('a sticker grabbed in the margin keeps the pointer offset and its center on the original page', () => {
+  const center = { x: 10, y: 90 }, start = { x: -20, y: 102 };
+  const limit = end => limitStickerMove(center, start, end, { x: 200, y: 0 }, { x: 0, y: 100 });
+  assert.deepEqual(limit(start), start);
+  assert.deepEqual(limit({ x: 5, y: 85 }), { x: 5, y: 85 });
+  assert.deepEqual(limit({ x: -120, y: 190 }), { x: -30, y: 112 });
+  assert.deepEqual(limit({ x: 450, y: -120 }), { x: 170, y: 12 });
 });
 
 test('tag sort compares all tags consistently and places untagged stickers last', () => {

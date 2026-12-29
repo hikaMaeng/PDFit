@@ -3,7 +3,7 @@ import type { PdfGpuViewerController } from '@pdfgpu/core';
 import type { Annotation, AnnotationPoint, AnnotationStyle, AnnotationTool } from '../../../common/protocol/annotations/index.js';
 import { annotationFromGesture, createTextAnnotation, DEFAULT_TEXT_SIZE, resizeAnnotation, translateAnnotation } from '../../annotation/model.js';
 import { annotationPageTransform, layerPointToPagePoint, projectAnnotationPages, type AnnotationPageProjection } from '../../annotation/coordinates.js';
-import { placeSticker, transformSticker } from '../../annotation/sticker.js';
+import { limitStickerMove, placeSticker, transformSticker } from '../../annotation/sticker.js';
 import { createBrowserUuid } from '../../browserUuid.js';
 import { StickerPicker } from '../stickers/StickerPicker.js';
 import { canEditAnnotation, type ViewerToolModel } from '../../viewer/toolModel.js';
@@ -110,19 +110,31 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     setTextDraft((current) => current && !visiblePages.includes(current.pageIndex) ? null : current);
   }, [cancelGesture, visiblePages]);
 
-  const eventPoint = (event: ReactPointerEvent<SVGSVGElement>, hit?: Hit): Hit | null => {
+  const pageRect = (shell: HTMLElement) => (controller ? shell : shell.querySelector('canvas') ?? shell).getBoundingClientRect();
+  const eventPoint = (event: ReactPointerEvent<SVGSVGElement>, current?: Gesture, stickerPage?: number): Hit | null => {
     const svgRect = svgRef.current?.getBoundingClientRect();
     if (!svgRect || !viewportElement) return null;
     const contains = (shell: HTMLElement) => {
       const rect = shell.getBoundingClientRect();
       return event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
     };
-    const shell = hit?.shell ?? Array.from(viewportElement.querySelectorAll<HTMLElement>(pageShellSelector)).find(contains);
-    if (!shell?.isConnected || (hit && !contains(shell))) return null;
-    const pageIndex = hit?.pageIndex ?? Number(shell.dataset.pageIndex);
+    // Sticker handles can sit in the gutter or over a neighboring page.
+    const shell = current?.hit.shell ?? Array.from(viewportElement.querySelectorAll<HTMLElement>(pageShellSelector))
+      .find(node => stickerPage === undefined ? contains(node) : Number(node.dataset.pageIndex) === stickerPage);
+    if (!shell?.isConnected || (current && tool !== 'sticker' && !contains(shell))) return null;
+    const pageIndex = current?.hit.pageIndex ?? Number(shell.dataset.pageIndex);
     const projection = projections.get(pageIndex);
     if (!projection) return null;
-    return { pageIndex, shell, point: layerPointToPagePoint(projection, { x: event.clientX - svgRect.left, y: event.clientY - svgRect.top }) };
+    const toPage = (x: number, y: number) => layerPointToPagePoint(projection, { x: x - svgRect.left, y: y - svgRect.top });
+    let point = toPage(event.clientX, event.clientY);
+    const mode = current?.mode;
+    if (current && mode?.type === 'edit' && mode.annotation.type === 'sticker' && mode.handle === 'move') {
+      const { x, y, width, height } = mode.annotation.geometry;
+      const rect = pageRect(shell);
+      point = limitStickerMove({ x: x + width / 2, y: y + height / 2 }, current.hit.point, point,
+        toPage(rect.left, rect.top), toPage(rect.right, rect.bottom));
+    }
+    return { pageIndex, shell, point };
   };
 
   const startGesture = (event: ReactPointerEvent<SVGSVGElement>, hit: Hit, mode: Gesture['mode']) => {
@@ -136,9 +148,9 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     if (!event.isPrimary || event.button !== 0 || gesture.current) return;
     const target = event.target as Element;
     if (tool === 'bookmark' || tool === 'select' || target.closest('textarea')) return;
-    const hit = eventPoint(event);
     const handle = target.closest<SVGElement>('[data-annotation-id]');
     const annotation = byPage.ids.get(handle?.dataset.annotationId ?? '');
+    const hit = eventPoint(event, undefined, tool === 'sticker' && annotation?.type === 'sticker' ? annotation.pageIndex : undefined);
     if (tool === 'text') svgRef.current?.querySelector('textarea')?.blur();
     if (annotation && canEditAnnotation(tool, annotation.type) && hit?.pageIndex === annotation.pageIndex) {
       if (tool === 'sticker') svgRef.current?.focus({ preventScroll: true });
@@ -184,7 +196,7 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     const current = gesture.current;
     if (!current || current.pointerId !== event.pointerId) return;
-    const hit = eventPoint(event, current.hit);
+    const hit = eventPoint(event, current);
     if (!hit) return;
     if (current.mode.type === 'draw' && tool === 'pen') {
       const last = current.points.at(-1);
@@ -215,7 +227,7 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
   const handlePointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
     const current = gesture.current;
     if (!current || current.pointerId !== event.pointerId) return;
-    const hit = eventPoint(event, current.hit);
+    const hit = eventPoint(event, current);
     if (current.mode.type === 'edit') {
       const updated = lastPoint.current && editAnnotation(current.mode, current.hit.point, hit?.point ?? lastPoint.current);
       if (updated) onCommit(annotations.map((item) => item.id === updated.id ? updated : item));
@@ -303,17 +315,17 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     {tool === 'sticker' && <StickerPicker key={documentId} bookKey={documentId}
       onClose={() => { onSelect(null); toolModel.closeStickerPicker(); }} onPick={item => {
       const rect = svgRef.current?.getBoundingClientRect();
-      if (!rect || !viewportElement) return false;
+      if (!rect || !viewportElement) return null;
       const pages = Array.from(viewportElement.querySelectorAll<HTMLElement>(pageShellSelector)).flatMap(shell => {
         const projection = projections.get(Number(shell.dataset.pageIndex));
-        return projection ? [{ projection, rect: (controller ? shell : shell.querySelector('canvas') ?? shell).getBoundingClientRect() }] : [];
+        return projection ? [{ projection, rect: pageRect(shell) }] : [];
       });
       const placed = placeSticker(documentId, 'sticker-' + createBrowserUuid(), item, rect, pages);
-      if (!placed) return false;
-      onCommit([...annotations, placed]);
-      onSelect(placed.id);
+      if (!placed) return null;
+      onCommit([...annotations, placed.annotation]);
+      onSelect(placed.annotation.id);
       svgRef.current?.focus({ preventScroll: true });
-      return true;
+      return placed.bounds;
     }} />}
     <svg ref={svgRef} tabIndex={tool === 'sticker' ? -1 : undefined} data-testid="annotation-layer" data-active-tool={tool} aria-label="PDF annotations"
       onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp}

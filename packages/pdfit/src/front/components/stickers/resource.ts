@@ -6,6 +6,8 @@ export const RSC = {
   remove: 'viewer.sticker.remove.message',
   delete: 'delete',
   title: 'viewer.sticker.button',
+  collapse: 'collapseAnnotationPalette',
+  expand: 'expandAnnotationPalette',
   count: 'library.sticker.count.label',
   empty: 'library.sticker.empty.message',
   error: 'viewer.sticker.error.alert',
