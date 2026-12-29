@@ -35,3 +35,11 @@ A deployment request covers the specified changes once. After that deployment, l
 5. Only when the user explicitly requests production deployment, deploy the pushed revision promptly. Reuse verified build and test results and a matching candidate where available. Prepare a candidate only if needed for that request. A preparation-only request ends before activation. Use the production deployment skill and command defined in `AGENTS.local.md` for this checkout. The GF script requires `-Deploy` for activation and rejects commands without a mode. Use `npm run deploy:standalone` when a standalone Docker deployment is explicitly required. Wait for deployment completion, verify the service health and published endpoint, and run the required Chrome acceptance tests.
 
 Run independent checks in parallel. Report the pushed commit and branch, the temporary resources removed, the development-server results, and whether the revision was deployed. Record zero when none qualify. If a required step fails, resolve it or report the specific blocker and leave the feature open.
+
+## 뒷정리 중 직접 삭제가 실패하면 휴지통으로 이동
+
+정리 대상인 임시 파일이나 폴더를 직접 삭제할 수 없으면 반드시 운영체제의 휴지통으로 옮긴다. 직접 삭제만 차단된 경우에도 추가 승인 없이 휴지통으로 옮긴다. 강제 삭제는 시도하지 않는다.
+
+1. 삭제 시도 후 남은 항목의 절대 경로와 사용 여부를 다시 확인한다. 이번 작업에서 만들었고 아무도 사용하지 않는 항목만 옮긴다. 임시 작업 트리는 위 4단계의 조건을 확인하고, Git 등록이 해제된 뒤 남은 파일과 폴더에 이 규칙을 적용한다.
+2. 원래 경로에서 항목이 사라졌는지, 휴지통에서 원래 위치로 복원할 수 있는지 확인한다. 휴지통은 비우지 않는다.
+3. 휴지통을 쓸 수 없거나 이동에 실패하거나 복원 가능 여부가 불분명하면 남은 항목을 보존한다. 이 경우 정리를 미완료로 기록하고 대상 경로와 사유를 보고한다.
