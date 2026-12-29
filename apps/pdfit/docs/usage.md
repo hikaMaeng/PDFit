@@ -250,6 +250,10 @@ Tell the librarian or the viewer bot “Summarize this and save it as a comment.
 
 Open **Share & replies** on a saved comment. Select the access level and reply policy, then save. **Public** lets anyone with the link read the post. **Private** requires a PDFit account on this server. **Copy link** copies an address such as `https://pdfit.neurondev.net/post/<uuid>`. Edits, attachments, quotes and page references are visible there. Check the body for private links before publishing. Publication does not grant access to the PDF. Switching to **Unpublished** revokes the link. Publishing again creates a new address.
 
+On the shared page, the address below the PDFit logo shows only `…/<uuid>`. Select **Copy link** beside it to copy the full URL. If the browser blocks clipboard access, copy the URL from the prompt.
+
+The three buttons at the top right let you follow your system theme or choose light or dark mode. Shared pages follow the system by default. Your browser remembers a manual choice across posts. Select **Use system theme** to resume automatic changes. The library and viewer keep their own settings.
+
 Choose **No replies**, **Anyone** or **Signed-in users only**. Private posts always require sign-in. The author can read and delete replies from the original comment. Turning replies off hides earlier replies on the post and keeps them for the author. A reply holds up to 2,000 characters. Each comment accepts up to 15 replies per minute and holds up to 500 replies.
 
 Open **Search** to the left of **Contents** and enter a term. Use the tabs to search this book's contents, indexed pages, clips, or comments. Select a result to jump to its page or open the matching clip or comment. [Search scopes and indexing](../../../packages/pdfit/docs/content-search.md#search-in-the-viewer)

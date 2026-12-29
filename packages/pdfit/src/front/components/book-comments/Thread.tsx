@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Alert, Box, Button, Container, CssBaseline, Divider, Link, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Alert, Box, Button, Container, CssBaseline, Divider, Link, MenuItem, Stack, TextField, ThemeProvider, Typography, createTheme } from '@mui/material';
+import { createPdfitBaseTheme } from '../../../client/shared/theme.js';
+import type { PostAppearance } from '../../model/postAppearance.js';
+import { PostHeader } from './PostHeader.js';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import { LIBRARY_COMMENTS_PATH, bookCommentsPath, type BookCommentQuiz, type CommentBook } from '../../../common/protocol/book-comments/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -22,12 +25,21 @@ export function ThreadPanel({ book, id }: { book: CommentBook; id: string }) {
   return <Discussion url={url + '/' + id} owner />;
 }
 
-export function CommentPost({ id }: { id: string }) {
-  return <Container maxWidth="sm" component="main" sx={{ py: 5, overflowWrap: 'anywhere' }}>
+export function CommentPost({ id, appearance }: { id: string; appearance: PostAppearance }) {
+  useSyncExternalStore(appearance.subscribe, appearance.snapshot);
+  const mode = appearance.mode();
+  const theme = useMemo(() => createTheme(createPdfitBaseTheme(mode)), [mode]);
+  useLayoutEffect(() => {
+    document.documentElement.style.colorScheme = mode;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.palette.background.default);
+  }, [mode, theme]);
+  return <ThemeProvider theme={theme}>
     <CssBaseline />
-    <Typography component="h1" variant="h5" color="primary" fontWeight={800} mb={3}>PDFit</Typography>
-    <Discussion url={'/api/posts/' + id} />
-  </Container>;
+    <Container maxWidth="sm" component="main" sx={{ pt: { xs: 1, sm: 2 }, pb: 5, overflowWrap: 'anywhere' }}>
+      <PostHeader appearance={appearance} id={id} />
+      <Discussion url={'/api/posts/' + id} />
+    </Container>
+  </ThemeProvider>;
 }
 
 function Discussion({ url, owner = false }: { url: string; owner?: boolean }) {

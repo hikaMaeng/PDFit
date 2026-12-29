@@ -48,6 +48,10 @@
       "types": "./dist/front/model/freeDriveModel.d.ts",
       "default": "./dist/front/model/freeDriveModel.js"
     },
+    "./front/model/postAppearance": {
+      "types": "./dist/front/model/postAppearance.d.ts",
+      "default": "./dist/front/model/postAppearance.js"
+    },
     "./front/model/languagePreference": {
       "types": "./dist/front/model/languagePreference.d.ts",
       "default": "./dist/front/model/languagePreference.js"

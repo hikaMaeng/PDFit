@@ -225,6 +225,7 @@ const browsers = new Map([config.baseURL, ...config.trustedOrigins].map((value) 
   const url = new URL(value);
   return [url.host, url.origin];
 }));
+const publicBrand = new Set(['/favicon.ico', '/brand/pdfit-favicon.png', '/brand/pdfit-logo-light.png', '/brand/pdfit-logo-dark.png']);
 const publicAssets = /^\/(?:assets|viewer\/assets)\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$/;
 const isApi = (pathname: string) => /^\/api(?:\/|$)/i.test(pathname);
 const safeMethod = (method: string) => method === 'GET' || method === 'HEAD';
@@ -304,7 +305,7 @@ const app = createPdfitServer({
     server.use(express.json({ limit: '20mb' }));
     server.use((req, res, next) => {
       if (safeMethod(req.method) && (req.path === '/' || req.path === '/login' || req.path === '/pdfit-cache.js' || req.path === '/index.html' ||
-          (req.path === '/favicon.ico' || req.path === '/brand/pdfit-favicon.png') || publicAssets.test(req.path))) {
+          publicBrand.has(req.path) || publicAssets.test(req.path))) {
         if (!publicAssets.test(req.path)) res.set('Cache-Control', 'no-store');
         next();
         return;

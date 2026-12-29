@@ -1,4 +1,8 @@
 export const COMMENT = {
+  THEME: 'comments.theme.label',
+  SYSTEM: 'comments.theme.system.button',
+  LIGHT: 'lightMode',
+  DARK: 'darkMode',
   COPY: 'comments.copy.button',
   ASSET_ERROR: 'comments.asset.alert',
   LIBRARY: 'comments.library.text',

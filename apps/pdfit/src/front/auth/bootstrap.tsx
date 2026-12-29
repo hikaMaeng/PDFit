@@ -1,3 +1,4 @@
+import { createPostAppearance } from '@pdfit/pdfit/front/model/postAppearance';
 import type { ComponentType } from 'react';
 import ReactDOM from 'react-dom/client';
 import { pdfitLanguagePreferenceModel } from '@pdfit/pdfit/front/model/languagePreference';
@@ -17,8 +18,10 @@ export async function bootFreeApp(variant: 'service' | 'viewer', load: (session:
 
   try {
     if (variant === 'service' && /^\/post\/[0-9a-f-]{36}$/.test(window.location.pathname)) {
+      const appearance = createPostAppearance(window);
+      document.documentElement.style.colorScheme = appearance.mode();
       const { CommentPost } = await import('@pdfit/pdfit/front');
-      root.render(<CommentPost id={window.location.pathname.slice(6)} />);
+      root.render(<CommentPost appearance={appearance} id={window.location.pathname.slice(6)} />);
       return;
     }
     const session = await getSession();
