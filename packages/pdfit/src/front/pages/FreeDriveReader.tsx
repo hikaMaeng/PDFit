@@ -1,6 +1,6 @@
 
 import { subscribeBookContentChanges } from '../model/bookContentEvents.js';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Box } from '@mui/material';
 import type { PdfGpuCaptureResult } from '@pdfgpu/core';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -19,6 +19,7 @@ import { createBrowserUuid } from '../browserUuid.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { usePdfitFrontConfig } from '../context.js';
 import { assistantTabId, invalidateAssistantContent, uploadAssistantCover, runAssistantPreferenceAction, openAssistantDriveBook, type AssistantHost, type AssistantPanelControls } from '../assistantHost.js';
+import { mountViewerAi } from '../viewer/aiLifetime.js';
 import { openViewer } from '../viewer/openViewer.js';
 
 export default function FreeDriveReader() {
@@ -30,6 +31,7 @@ export default function FreeDriveReader() {
   const validMount = uuidPattern.test(mountId);
   const returnPath = validMount ? freeDriveFolderHref(mountId, parent && driveIdPattern.test(parent) ? parent : null) : '/drive';
   const url = validMount && driveIdPattern.test(fileId) ? accountScopedResourceUrl(FREE_DRIVE_PATH + '/mounts/' + mountId + '/pdf/' + fileId) : '';
+  useLayoutEffect(() => mountViewerAi(), [url]);
   const model = useMemo(() => new ViewerSessionModel(), [url]);
   const clipModel = useMemo(() => new BookmarkModel(), [url]);
   const clips = useMemo(() => freeDriveClips(mountId, fileId), [mountId, fileId]);

@@ -357,6 +357,12 @@ Use the small and large **F** buttons at the top right of the text area to decre
 
 While a PDF stays open, reopening **Contents** returns to where you last scrolled in its list.
 
+## Closing a viewer
+
+Closing the tab, returning to the library or opening a different document in the same viewer cancels that viewer's pending AI requests. These include Bot2, Neuron Robo, translations, summaries, narration, semantic searches, automatic tags and comic generation. PDFit asks ComicAI to cancel submitted jobs and pauses a study batch started or resumed from the viewer. A shared generation continues while another viewer still needs it.
+
+Page, document and clip OCR continue, including OCR already requested for the next page of narration. Switching tabs or closing a popup keeps the viewer open. Closing a viewer preserves saved results and reading progress.
+
 ## Bot2
 
 Choose **Bot2** to chat about the current book or to ask for work in the library. See [Bot2](../../../packages/pdfit-bot2/README.md). The blue robot in the viewer is [Neuron Robo](../../../packages/pdfit/docs/book-bot.md).

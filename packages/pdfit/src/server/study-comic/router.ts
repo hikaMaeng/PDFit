@@ -1,3 +1,4 @@
+import { viewerAiSignal } from '../services/viewerAi.js';
 import { Router, type RequestHandler } from 'express';
 import { parseTranslationBook } from '../../common/protocol/page-translation/index.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
@@ -39,8 +40,9 @@ function parseBook(value: Record<string, unknown>): ComicBook | null {
 
 export function createStudyComicRouter(options: StudyComicOptions, source: ReturnType<typeof createComicSource>) {
   const { store, education } = options;
-  const comicai = createComicAiJobs(store, education, options.comicAiToken, options.request, options.resolveComicAiText,
-    options.hasDefaultImage, { followManualBatchRetry: true });
+  const jobs = (viewer?: AbortSignal) => createComicAiJobs(store, education, options.comicAiToken, options.request, options.resolveComicAiText,
+    options.hasDefaultImage, { followManualBatchRetry: true, viewer });
+  const comicai = jobs();
   const serialize = (stored: ComicRecord | null) => stored && {
     revision: stored.revision, imageRevision: stored.imageRevision, draft: stored.draft, published: stored.published,
   };
@@ -150,6 +152,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
     };
 
   router.post('/tasks/:id/retry', async (req, res, next) => {
+    const comicai = jobs(viewerAiSignal(req));
     try {
       const url = await comicai.requireUrl();
       const task = parseComicAiTask(req.params.id);
@@ -173,6 +176,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   }));
 
   router.post('/pipeline/rework', handle(async (book, req, res) => {
+    const comicai = jobs(viewerAiSignal(req));
     const { from, stage, page, value, revision } = req.body ?? {};
     const panelStage = stage === 'image' || stage === 'lettering';
     const invalidPanelValue = value !== undefined && (stage === 'lettering' ||
@@ -232,6 +236,7 @@ export function createStudyComicRouter(options: StudyComicOptions, source: Retur
   }));
 
   router.post('/', handle(async (book, req, res) => {
+    const comicai = jobs(viewerAiSignal(req));
     const { mode, revision, storyboard, language, setId, bookSummary, summaryOrigin } = req.body ?? {};
     if (!['initial', 'rewrite', 'render', 'save', 'resume'].includes(mode) || typeof language !== 'string' ||
         !LANGUAGES.has(language) || (revision !== null && (typeof revision !== 'string' || !STUDY_ID.test(revision)))) {

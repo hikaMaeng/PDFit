@@ -195,7 +195,25 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
     observer.observe(content.current);
     return () => observer.disconnect();
   }, [open, session?.id, pendingQuestion]);
-  useEffect(() => () => { active.current?.controller.abort(); }, []);
+  const preparing = useRef<AbortController>();
+  useEffect(() => {
+    const stop = () => {
+      preparing.current?.abort();
+      active.current?.controller.abort();
+      active.current = recoverable.current = null;
+    };
+    const hide = () => {
+      stop();
+      setBusy(false);
+      setPendingQuestion(undefined);
+      model.working.set(undefined);
+    };
+    if (surface === 'viewer') window.addEventListener('pagehide', hide);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      stop();
+    };
+  }, [surface, model]);
 
   const chooseSession = async (id: string) => {
     setConnection(undefined);
@@ -328,8 +346,10 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
     const controller = new AbortController();
     const id = uuid();
     let run: ActiveRun | undefined;
+    preparing.current = controller;
     try {
       const context = parseBot2Context(await currentHost.current.snapshot());
+      controller.signal.throwIfAborted();
       if (!context) throw new Error('The PDFit context is unavailable.');
       run = { id, controller, sessionId: session?.id, context: compactBot2Context(context), consumerId: uuid(), attachments: images, uploads: pdfs };
       active.current = run;
@@ -342,6 +362,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
+      if (preparing.current === controller) preparing.current = undefined;
       if (!controller.signal.aborted && active.current === run) active.current = null;
       if (!controller.signal.aborted) { setBusy(false); model.working.set(undefined); setPendingQuestion(undefined); }
     }

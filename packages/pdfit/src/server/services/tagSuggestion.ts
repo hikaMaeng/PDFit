@@ -20,6 +20,7 @@ export interface BookTagSuggestionRequest {
   };
   availableTags: string[];
   currentTags: string[];
+  signal?: AbortSignal;
   onModelProgress?: (phase: AiModelProgress) => void;
 }
 
@@ -290,7 +291,7 @@ export function createOpenAiCompatibleTagSuggestionProvider(
   request: typeof fetch = fetch,
 ): BookTagSuggestionProvider {
   const endpoint = chatCompletionsUrl(config.baseUrl);
-  return async ({ title, bookstoreMetadata, availableTags, currentTags, onModelProgress }) => {
+  return async ({ title, bookstoreMetadata, availableTags, currentTags, onModelProgress, signal }) => {
     const content = await streamAiCompletion(endpoint, {
       model: config.model,
       temperature: 0.1,
@@ -304,7 +305,7 @@ export function createOpenAiCompatibleTagSuggestionProvider(
       request,
       headers: config.headers,
       timeoutMs: config.timeoutMs,
-      requestQueue: config.requestQueue, concurrency: config.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground, onProgress: onModelProgress,
+      signal, requestQueue: config.requestQueue, concurrency: config.ocrConcurrency, priority: AI_MODEL_PRIORITY.foreground, onProgress: onModelProgress,
     });
     if (!content) throw new Error('AI server returned an empty tag response.');
     return parseTagResponse(content);
@@ -590,6 +591,7 @@ export function createTagSuggestionProviderFromEnvironment(
   };
 
   return async (input) => {
+    input.signal?.throwIfAborted();
     const classifier = await resolveClassifier();
     // In the zero-configuration runtime, deterministic high-signal title rules
     // avoid making every bulk item wait for a public bookstore page request.
@@ -606,6 +608,7 @@ export function createTagSuggestionProviderFromEnvironment(
     } else {
       let book: Yes24PublicBook | null = null;
       try { book = await publicLookup(input.title); } catch { /* no exact-title match or the page is unavailable */ }
+      input.signal?.throwIfAborted();
       if (book) {
         const enriched: BookTagSuggestionRequest = {
           ...input,
@@ -626,6 +629,7 @@ export function createTagSuggestionProviderFromEnvironment(
         // The same bookstore description and table of contents the AI would have read.
         // The deterministic classifier reads them too, so a failed AI call falls back to
         // a category plus the subjects the text actually names, not to a lone category.
+        input.signal?.throwIfAborted();
         const local = await localClassifier(enriched);
         if (local.length > 0) return local;
       }

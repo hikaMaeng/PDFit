@@ -326,6 +326,12 @@ export class RoboModel extends Emitter {
     this.emit();
   }
 
+  leaveViewer() {
+    this.setVisible(false);
+    this.generation?.abort();
+    this.card.close();
+  }
+
   setVisible(visible: boolean) {
     if (visible === this.tabVisible) return;
     this.tabVisible = visible;

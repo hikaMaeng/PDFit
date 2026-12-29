@@ -29,6 +29,7 @@ export type Bot2Media = { bytes: Buffer; mimeType: string };
 
 export interface Bot2RouterOptions {
   pool: Pool;
+  viewerSignal?: (request: import('express').Request) => AbortSignal | undefined;
   complete: (messages: Bot2ModelMessage[], tools: Bot2ModelTool[], signal: AbortSignal, progress?: (activity: Bot2Activity['phase']) => void, routing?: Bot2ModelRouting, stream?: (delta: string) => void) => Promise<Bot2Completion>;
   generateImage?: (prompt: string, signal: AbortSignal) => Promise<Bot2Media>;
   synthesizeAudio?: (text: string, signal: AbortSignal) => Promise<Bot2Media>;

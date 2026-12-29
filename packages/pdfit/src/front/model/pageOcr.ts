@@ -205,7 +205,7 @@ class PageOcrModel {
     this.publish(this.state);
   };
 
-  resetSpeechForScriptEdit = () => {
+  resetSpeech = () => {
     this.cancelSpeechLookahead();
     this.continuingSpeech = false;
     pageSpeechModel.reset();
@@ -270,7 +270,7 @@ class PageOcrModel {
 
   generateSpeechScript = () => {
     if (this.tab !== 'ocr' || pageSpeechModel.getAwaitingScript()) return;
-    if (pageSpeechModel.state.status === 'failed') this.resetSpeechForScriptEdit();
+    if (pageSpeechModel.state.status === 'failed') this.resetSpeech();
     return pageSpeechScriptModel.generate();
   };
 
@@ -461,7 +461,7 @@ class PageOcrModel {
   confirmDelete = () => {
     const state = this.state;
     if (state.status !== 'ready' || !state.result.revision || state.deleting) return;
-    this.resetSpeechForScriptEdit();
+    this.resetSpeech();
     this.publish({ ...state, deletePrompt: true, deleteError: false });
   };
 

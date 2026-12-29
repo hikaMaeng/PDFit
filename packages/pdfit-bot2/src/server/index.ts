@@ -279,10 +279,13 @@ export function createBot2Router(options: Bot2RouterOptions) {
   // `partial` is the answer text of the current model round only (never persisted).
   type Worker = { controller: AbortController; activity?: RunState['turn']['activity']; partial?: string };
   const active = new Map<string, Worker>();
+  // Keep the originating viewer through browser commands, including the gap between model rounds.
+  const detach = new Map<string, () => void>();
   let stopped = false;
   function stop() {
     stopped = true;
     clearInterval(recovery);
+    for (const remove of detach.values()) remove();
     for (const worker of active.values()) worker.controller.abort();
   }
   const outstanding = new Map<string, number>();
@@ -293,7 +296,12 @@ export function createBot2Router(options: Bot2RouterOptions) {
     recovering = true;
     try { await store.expire(owner); }
     catch (error) { console.warn('[bot2] Recovery failed', error instanceof Error ? error.name : 'unknown'); }
-    finally { recovering = false; }
+    finally {
+      recovering = false;
+      for (const id of detach.keys()) {
+        if (!active.has(id) && !launching.has(id) && (outstanding.get(id) ?? 0) <= Date.now()) detach.get(id)?.();
+      }
+    }
   }
   const recovery = setInterval(recover, 15_000);
   recovery.unref();
@@ -334,7 +342,10 @@ export function createBot2Router(options: Bot2RouterOptions) {
     if (phase === 'finished') delete run.state.turn.activity;
     if (!await store.save(run, phase, assets)) throw new Bot2Conflict('Turn processing was cancelled or replaced.');
     if (phase === 'waiting') outstanding.set(run.state.turn.id, Date.now() + 90_000);
-    if (phase === 'finished') outstanding.delete(run.state.turn.id);
+    if (phase === 'finished') {
+      outstanding.delete(run.state.turn.id);
+      detach.get(run.state.turn.id)?.();
+    }
   }
 
   async function processRun(run: Run): Promise<Bot2Step> {
@@ -544,8 +555,27 @@ export function createBot2Router(options: Bot2RouterOptions) {
     }
   }
 
-  function launch(run: Run) {
-    void processRun(run).catch(error => console.error('[bot2] Background turn failed:', error instanceof Error ? error.name : 'unknown'));
+  function launch(run: Run, req: Request) {
+    const { id } = run.state.turn;
+    const { tabId, surface } = run.state.context;
+    const viewer = surface === 'viewer' && options.viewerSignal?.(req);
+    if (viewer && !detach.has(id)) {
+      const cancel = () => {
+        detach.get(id)?.();
+        outstanding.delete(id);
+        active.get(id)?.controller.abort();
+        void store.cancel(id, tabId).catch(() => console.warn('[bot2] Could not record viewer cancellation', id));
+      };
+      if (viewer.aborted) { cancel(); return; }
+      viewer.addEventListener('abort', cancel, { once: true });
+      detach.set(id, () => {
+        viewer.removeEventListener('abort', cancel);
+        detach.delete(id);
+      });
+    }
+    void processRun(run).finally(() => {
+      if (!active.has(id) && !outstanding.has(id)) detach.get(id)?.();
+    }).catch(error => console.error('[bot2] Background turn failed:', error instanceof Error ? error.name : 'unknown'));
   }
 
   router.get('/sessions', route(async (req, res) => {
@@ -576,7 +606,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
     launching.add(input.turnId);
     try {
       const run = await store.start(input, newState(input, session, owner, previous));
-      launch(run);
+      launch(run, req);
       res.status(202).json(await responseStep(run, undefined, input.context.tabId));
     } finally { launching.delete(input.turnId); }
   }));
@@ -622,7 +652,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
     try {
       const run = await store.acceptReceipt(req.params.id, current => acceptReceipt(current, input),
         { commandId: input.receipt.commandId, tabId: input.context.tabId, digest, owner, consumerId });
-      if (!run.replayed) launch(run);
+      if (!run.replayed) launch(run, req);
       res.status(202).json(await responseStep(run, undefined, input.context.tabId));
     } finally { launching.delete(req.params.id); }
   }));
@@ -633,6 +663,7 @@ export function createBot2Router(options: Bot2RouterOptions) {
     if (!isBot2Id(req.params.id) || tabId !== undefined && !isBot2Id(tabId) || sessionId !== undefined && !isBot2Id(sessionId) ||
       !isBot2Id(tabId) && !isBot2Id(sessionId)) { res.sendStatus(400); return; }
     const run = await store.cancel(req.params.id, tabId, sessionId);
+    detach.get(req.params.id)?.();
     active.get(req.params.id)?.controller.abort();
     outstanding.delete(req.params.id);
     res.json(await responseStep(run));

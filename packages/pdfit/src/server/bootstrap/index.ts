@@ -11,6 +11,8 @@ import {
   type PdfitServerRouterMount,
 } from './createCommonRouters.js';
 
+export { createViewerAiRouter, viewerAiSignal } from '../services/viewerAi.js';
+
 export interface PdfitServerOptions {
   metadataStore?: MetadataStore;
   booksRoot?: string;

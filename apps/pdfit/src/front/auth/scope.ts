@@ -1,3 +1,4 @@
+import { scopeViewerAi } from '@pdfit/pdfit/front/viewer/aiLifetime';
 import { getSession, type FreeSession } from './api';
 import { readerTiming } from './readerTiming';
 import { clearDeletedAccountData, startReadCache } from './cache';
@@ -105,15 +106,17 @@ export function startAccountScope(session: FreeSession, root: HTMLElement): void
   }, 30_000);
 
   window.fetch = async (input, init) => {
-    if (!scopedApiUrl(input)) return send(input, init);
+    const url = scopedApiUrl(input);
+    if (!url) return send(input, init);
     const request = new Request(input, init);
     const headers = new Headers(request.headers);
     headers.set(ACCOUNT_HEADER, session.accountId);
+    const viewer = scopeViewerAi(request.method, url.pathname, headers);
     const received = measure?.begin(request, headers);
     // Yield only for a real validator. Otherwise React can flush the popup before the GET starts.
     const hint = cache?.hint(request, headers);
     const remember = hint ? await hint.catch(() => undefined) : undefined;
-    const response = await send(request, { headers, signal: AbortSignal.any([abort.signal, request.signal]) });
+    const response = await send(request, { headers, signal: AbortSignal.any(viewer ? [abort.signal, request.signal, viewer] : [abort.signal, request.signal]) });
     received?.(response);
     remember?.(response);
     if (await scopeWasRejected(response)) leaveAccount();

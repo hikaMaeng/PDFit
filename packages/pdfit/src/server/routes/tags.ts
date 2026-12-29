@@ -1,3 +1,4 @@
+import { viewerAiSignal } from '../services/viewerAi.js';
 import { Router, type Request, type Response } from 'express';
 import { resolveMetadataStore, type MetadataStoreResolver } from './metadataStoreResolver.js';
 import { AUTOMATIC_TAG_MAX, AUTOMATIC_TAG_MIN, bookTitleFromFilename, normalizeSuggestedTags, selectAutomaticTags, type BookTagSuggestionProvider } from '../services/tagSuggestion.js';
@@ -242,6 +243,7 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
       return;
     }
 
+    const signal = viewerAiSignal(req);
     const progress = createAiProgressResponse(req, res);
     let usage: Awaited<ReturnType<AutomaticTagUsage>> | undefined;
     const successful: AutomaticTagDocument[] = [];
@@ -259,7 +261,8 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
       const documentTag = documentTagFromTitle(title);
       const suggestedTags = documentTag
         ? [documentTag]
-        : selectAutomaticTags(normalizeSuggestedTags(await suggestBookTags({ title, availableTags, currentTags, onModelProgress: progress.report }), AUTOMATIC_TAG_MAX * 2, true), { availableTags, title });
+        : selectAutomaticTags(normalizeSuggestedTags(await suggestBookTags({ title, availableTags, currentTags, signal, onModelProgress: progress.report }), AUTOMATIC_TAG_MAX * 2, true), { availableTags, title });
+      signal?.throwIfAborted();
       assertAutomaticTagQuality(suggestedTags, title, documentTag ? 1 : AUTOMATIC_TAG_MIN);
       const selectedTag = suggestedTags[0];
       const addedTags = suggestedTags.filter((tag) => !currentTags.includes(tag));
@@ -301,6 +304,7 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
       parsed.push({ filename: candidate.filename, ...(candidate.driveFileId ? { driveFileId: candidate.driveFileId } : {}) });
     }
 
+    const signal = viewerAiSignal(req);
     const progress = createAiProgressResponse(req, res);
     let usage: Awaited<ReturnType<AutomaticTagUsage>> | undefined;
     const successful: AutomaticTagDocument[] = [];
@@ -324,7 +328,7 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
       };
       let cursor = 0;
       const worker = async () => {
-        while (cursor < parsed.length) {
+        while (!signal?.aborted && cursor < parsed.length) {
           const item = cursor++;
           const book = parsed[item];
           const title = bookTitleFromFilename(book.filename);
@@ -335,8 +339,9 @@ export function createTagsRouter(metadataStoreResolver: MetadataStoreResolver, s
             const suggestedTags = documentTag
               ? [documentTag]
               : selectAutomaticTags(normalizeSuggestedTags(await suggestBookTags({
-                title, availableTags, currentTags, onModelProgress: progress.report && ((phase) => progress.report?.(phase, item)),
+                title, availableTags, currentTags, signal, onModelProgress: progress.report && ((phase) => progress.report?.(phase, item)),
               }), AUTOMATIC_TAG_MAX * 2, true), { availableTags, title });
+            signal?.throwIfAborted();
             assertAutomaticTagQuality(suggestedTags, title, documentTag ? 1 : AUTOMATIC_TAG_MIN);
             const selectedTag = suggestedTags[0];
             const addedTags = suggestedTags.filter((tag) => !currentTags.includes(tag));

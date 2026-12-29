@@ -1,3 +1,4 @@
+import { viewerRequestSignal } from '../services/viewerAi.js';
 import { Router } from 'express';
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
 import { PDF_PAGE_REVISION_HEADER } from '../../common/protocol/pdf-page-edit/index.js';
@@ -110,7 +111,7 @@ export function createPageTranslationRouter(store: PageTranslationStore, ocr: Oc
     const controller = new AbortController();
     const abort = () => controller.abort();
     res.once('close', abort);
-    const signal = controller.signal;
+    const signal = viewerRequestSignal(req, controller.signal);
     const revision = req.get(PDF_PAGE_REVISION_HEADER);
     const write = <T>(work: () => Promise<T>) => edits ? edits.write(translation, revision, work) : work();
     try {

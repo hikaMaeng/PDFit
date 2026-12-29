@@ -1,3 +1,4 @@
+import { onViewerClose, viewerAiSignal } from '../services/viewerAi.js';
 import { Router } from 'express';
 import type { Pool, PoolClient } from 'pg';
 import type { StudyBatch } from '../../common/protocol/study-comic/index.js';
@@ -112,6 +113,7 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
   // The batch belongs to the process that plans. Another process stores commands and leaves the work to it.
   const background = pdfitBackgroundTasksEnabled();
   const track = (batch: StudyBatch | null) => options.onBatchActivity?.(background && batch?.status === 'running');
+  let owner: { id: string; signal: AbortSignal; detach: () => void } | undefined;
   const deps = {
     prepare: createBatchPrepare(ocr, metadata), comics: createBatchComics(options, source, ocr, metadata),
     async inspect(folder: string, filename: string) {
@@ -185,7 +187,8 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
         const hasComic = needs(snapshot, 'comic');
         const before = JSON.stringify(book);
         const start = Date.now();
-        const next = await advance(snapshot, pick, deps);
+        const next = await advance(snapshot, pick, owner?.id === snapshot.id && lane === 'comic'
+          ? { ...deps, comics: createBatchComics(options, source, ocr, metadata, owner.signal) } : deps);
         const changed = before !== JSON.stringify(book);
         if (!changed) {
           delay = next;
@@ -226,6 +229,22 @@ export function createStudyBatchRouter(options: StudyComicOptions, source: Retur
       const available = await sets();
       const batch = await submitStudyBatch(options.store.batchPool, metadata, available, input);
       track(batch);
+      if (['start', 'resume', 'retry', 'pause'].includes(input.action)) {
+        owner?.detach();
+        owner = undefined;
+        const signal = viewerAiSignal(req);
+        const id = batch.id;
+        if (signal && batch.status === 'running') {
+          const detach = onViewerClose(signal, async () => {
+            const paused = await storage.update(current => {
+              if (current?.id === id && current.status === 'running') controlBatch(current, 'pause');
+              return current;
+            });
+            track(paused);
+          });
+          owner = { id, signal, detach };
+        }
+      }
       if (input.action === 'retryPreparation') {
         if (wake('prepare') === 'running') handoffWhileRunning.add('prepare');
       } else for (const lane of lanes) if (needs(batch, lane)) wake(lane);

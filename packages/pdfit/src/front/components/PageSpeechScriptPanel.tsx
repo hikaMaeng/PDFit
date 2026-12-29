@@ -37,11 +37,11 @@ export const PageSpeechScriptPanel = memo(function PageSpeechScriptPanel() {
         {t(RSC.VIEWER_OCR_SPEECH_SCRIPT)}
       </Typography>
       <IconButton size="small" aria-label={editLabel} title={editLabel} disabled={!lines || locked} onClick={() => {
-        pageOcrModel.resetSpeechForScriptEdit();
+        pageOcrModel.resetSpeech();
         script.beginEdit();
       }}><EditOutlinedIcon fontSize="small" /></IconButton>
       <IconButton size="small" aria-label={deleteLabel} title={deleteLabel} disabled={!lines || locked} onClick={() => {
-        pageOcrModel.resetSpeechForScriptEdit();
+        pageOcrModel.resetSpeech();
         script.confirmDelete();
       }}><DeleteOutlineIcon fontSize="small" /></IconButton>
     </Box>
@@ -142,7 +142,7 @@ const SpeechLine = memo(function SpeechLine(props: LineProps & { sentence: strin
         sx={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{sentence}</Box>
       <IconButton size="small" aria-label={clearLabel} title={clearLabel} disabled={!cached || locked} onClick={() => {
         if (!id) return;
-        pageOcrModel.resetSpeechForScriptEdit();
+        pageOcrModel.resetSpeech();
         void script.clearAudio(id);
       }}><DeleteOutlineIcon fontSize="inherit" /></IconButton>
     </Box>

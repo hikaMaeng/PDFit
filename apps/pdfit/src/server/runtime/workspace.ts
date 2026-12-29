@@ -7,7 +7,7 @@ import { statfs } from 'node:fs/promises';
 import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/common/protocol/free-drive';
 import { aiModelTimeoutMs, chatPreferences, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
-  createLibraryCommentsRouter, createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
+  createViewerAiRouter, viewerAiSignal, createLibraryCommentsRouter, createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
   EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
   AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiChatCompletion, searchPublicWeb,
 } from '@pdfit/pdfit/server';
@@ -223,16 +223,17 @@ export async function createAccountWorkspace(
   };
   const botServices = {
     ...createBot2Media(settings, modelRequest),
-    searchBook: (book: { folder: string; filename: string; driveFileId?: string }, query: string) => embedding.searchBook(book, query),
-    searchLibrary: (query: string) => embedding.searchLibraryOcr(query),
+    searchBook: (book: { folder: string; filename: string; driveFileId?: string }, query: string, signal: AbortSignal) => embedding.searchBook(book, query, undefined, signal),
+    searchLibrary: (query: string, signal: AbortSignal) => embedding.searchLibraryOcr(query, undefined, signal),
     searchWeb: (query: string, signal: AbortSignal) => searchPublicWeb(query, signal),
     resolveExternalTools: mcp.botTools,
     contextTokens: async () => (await resolveChat())?.contextTokens ?? undefined,
   };
-  const bot2 = createBot2Router({ pool, complete: botComplete, ...botServices });
+  const bot2 = createBot2Router({ pool, viewerSignal: viewerAiSignal, complete: botComplete, ...botServices });
   const librarian = createLibrarianRouter({ pool, complete: botComplete, ...botServices,
     catalog: createLibrarianCatalog(pool, () => metadataStore.listTagFolders()) });
   const router = Router();
+  router.use(createViewerAiRouter());
   router.use('/api/library-comments', createLibraryCommentsRouter(pool));
   router.use('/api/bot2', bot2.router);
   router.use('/api/librarian', librarian.router);

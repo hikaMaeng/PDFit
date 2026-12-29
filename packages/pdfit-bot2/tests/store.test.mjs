@@ -146,7 +146,13 @@ test('a pending model round releases the HTTP response and a later poll claims e
     const app = express();
     app.use(express.json());
     const routing = { endpointKey: 'fixture-endpoint', relaySession: 'apibond-test-session' };
-    app.use('/api/bot2', createBot2Router({ pool, async complete(messages, tools, _signal, _progress, previousRouting) {
+    const viewer = new AbortController();
+    const started = Promise.withResolvers();
+    app.use('/api/bot2', createBot2Router({ pool, viewerSignal: () => viewer.signal, async complete(messages, tools, _signal, _progress, previousRouting) {
+      if (rounds === 8) {
+        started.resolve(_signal);
+        return new Promise((_, reject) => _signal.addEventListener('abort', () => reject(_signal.reason), { once: true }));
+      }
       prompts.push(structuredClone(messages));
       toolsets.push(structuredClone(tools));
       if (++rounds === 1) {
@@ -343,6 +349,19 @@ test('a pending model round releases the HTTP response and a later poll claims e
     assert.equal(rounds, 8);
     assert.equal(JSON.stringify(prompts[7].slice(0, prompts[6].length)), JSON.stringify(prompts[6]));
     assert.match(prompts[7].at(-2).content, /cancelled/);
+    const closing = randomUUID();
+    assert.equal((await post('/turns', { sessionId, turnId: closing, question: 'Explain this page', context })).status, 202);
+    const signal = await started.promise;
+    assert.equal(signal.aborted, false);
+    viewer.abort();
+    assert.equal(signal.aborted, true);
+    let final;
+    for (let i = 0; i < 100; i++) {
+      final = (await post('/turns/' + closing + '/next', { tabId, consumerId })).step.session.turns.at(-1);
+      if (final.status !== 'running') break;
+      await delay(20);
+    }
+    assert.equal(final.status, 'cancelled');
   } finally {
     gate.resolve();
     if (server) await new Promise(resolve => server.close(resolve));

@@ -72,6 +72,10 @@
       "types": "./dist/front/pages/FreeDriveFolder.d.ts",
       "default": "./dist/front/pages/FreeDriveFolder.js"
     },
+    "./front/viewer/aiLifetime": {
+      "types": "./dist/front/viewer/aiLifetime.d.ts",
+      "default": "./dist/front/viewer/aiLifetime.js"
+    },
     "./front/viewer/openViewer": {
       "types": "./dist/front/viewer/openViewer.d.ts",
       "default": "./dist/front/viewer/openViewer.js"

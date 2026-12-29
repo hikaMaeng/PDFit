@@ -1,3 +1,4 @@
+import { viewerRequestSignal } from '../services/viewerAi.js';
 import { Router, type Request, type Response } from 'express';
 import type { AiModelProgress } from '../../common/protocol/ai-model/index.js';
 import { SEMANTIC_BOOK_SEARCH_PATH, isSemanticScope, type ModelChoice, type SemanticScope, type SemanticSearchResult } from '../../common/protocol/embedding-search/index.js';
@@ -186,12 +187,12 @@ export class EmbeddingService {
       skippedPeriods: this.skippedPeriods };
   }
 
-  searchBook(book: { folder: string; filename: string }, q: string, onProgress?: (phase: AiModelProgress) => void) {
-    return this.search(q, { book, limit: 12, onProgress });
+  searchBook(book: { folder: string; filename: string }, q: string, onProgress?: (phase: AiModelProgress) => void, signal?: AbortSignal) {
+    return this.search(q, { signal, book, limit: 12, onProgress });
   }
 
-  searchLibraryOcr(q: string, onProgress?: (phase: AiModelProgress) => void) {
-    return this.search(q, { scope: 'page-ocr', limit: 12, truncateQuery: true, onProgress });
+  searchLibraryOcr(q: string, onProgress?: (phase: AiModelProgress) => void, signal?: AbortSignal) {
+    return this.search(q, { signal, scope: 'page-ocr', limit: 12, truncateQuery: true, onProgress });
   }
 
   private async search(q: string, options: { limit: number; scope?: SemanticScope; book?: { folder: string; filename: string };
@@ -246,7 +247,7 @@ export class EmbeddingService {
       res.once('close', () => controller.abort());
       res.set('Cache-Control', 'no-store');
       try {
-        const result = await this.search(q, { limit, scope, book: book ?? undefined, signal: controller.signal });
+        const result = await this.search(q, { limit, scope, book: book ?? undefined, signal: viewerRequestSignal(req, controller.signal) });
         if (!controller.signal.aborted) res.json(result);
       } catch {
         if (!controller.signal.aborted) res.sendStatus(400);

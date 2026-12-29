@@ -1,3 +1,4 @@
+import { onViewerClose } from '../services/viewerAi.js';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -182,7 +183,7 @@ const sectionWork = new WeakMap<object, KeyedWork>();
 
 export function createComicAiJobs(store: StudyComicStore, education: StudyEducationStore,
   token: string | undefined, request?: typeof fetch, resolveText?: ResolveComicAiText, hasDefaultImage?: () => Promise<boolean | ComicAiTextSelection>,
-  options?: { followManualBatchRetry: boolean }) {
+  options?: { followManualBatchRetry: boolean; viewer?: AbortSignal }) {
   const links = store.comicAiLinks;
   const owner = store.batchPool ?? store;
   const work = sectionWork.get(owner) ?? new KeyedWork();
@@ -284,7 +285,9 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const input = { ...body, ...await imageRouting() };
       const payload = { ...input, ...(kind === 'production' ? { pdfitText: await textSelection() } : {}) };
       const key = idempotencyKey([book.folder, book.filename, book.key, revision, sourceHash, prior?.id, payload]);
+      options?.viewer?.throwIfAborted();
       const id = await remote.start(payload, key);
+      onViewerClose(options?.viewer, () => remote.cancel(id));
       if (id === refresh?.parentId) throw new ComicFailure('changed');
       return store.jobs.guard(book, async connection => {
         const latest = await links.latest(book, connection);
@@ -380,7 +383,9 @@ export function createComicAiJobs(store: StudyComicStore, education: StudyEducat
       const input = { ...retry, ...await imageRouting() };
       if (incompleteArt) delete input.panel;
       const payload = { ...input, ...(link.kind === 'production' ? { pdfitText: await textSelection() } : {}) };
+      options?.viewer?.throwIfAborted();
       const id = await client(url).retry(link.id, payload, idempotencyKey([link.id, payload]));
+      onViewerClose(options?.viewer, () => client(url).cancel(id));
       const result = await store.jobs.guard(link, async connection => {
         const latest = await links.latest(link, connection);
         if (latest?.id !== link.id || latest.imported !== link.imported ||

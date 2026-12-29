@@ -1,3 +1,4 @@
+import { viewerAiSignal } from '../../services/viewerAi.js';
 import { Router } from 'express';
 import { openEventStream } from '../../services/eventStream.js';
 import { parseBookBotBook } from '../../../common/protocol/book-bot/index.js';
@@ -53,6 +54,8 @@ export function registerRobo(router: Router, options: RoboOptions) {
   router.post(ROBO_MESSAGES, async (req, res) => {
     const book = parseBookBotBook(req.query);
     if (res.destroyed) return;
+    const viewer = viewerAiSignal(req);
+    if (viewer?.aborted) { res.end(); return; }
     const input = parseRoboInput(req.body);
     if (!book || book.driveFileId || !input) { res.sendStatus(400); return; }
     const key = JSON.stringify([book.folder, book.filename, input]);
@@ -70,25 +73,35 @@ export function registerRobo(router: Router, options: RoboOptions) {
     }
     const job = pending;
     job.readers++;
+    let disconnected = false;
     const disconnect = () => {
+      if (disconnected) return;
+      disconnected = true;
       if (--job.readers || running.get(key) !== job) return;
       running.delete(key);
       job.controller.abort();
       console.info('[book-bot] Robo generation cancelled: last reader disconnected');
     };
     res.once('close', disconnect);
+    const leave = () => {
+      disconnect();
+      if (!res.destroyed && !res.writableEnded) res.end();
+    };
+    viewer?.addEventListener('abort', leave, { once: true });
     const stream = req.accepts(['json', 'text/event-stream']) === 'text/event-stream'
       ? openEventStream<RoboMessage | typeof ROBO_REDRAFT>(res, 'text/event-stream') : null;
     try {
       const message = await job.result ?? { ...ROBO_REDRAFT, idle: true };
+      if (disconnected) return;
       if (stream) stream.write(message);
       else if (!res.destroyed) res.json(message);
     } catch (error) {
-      if (job.controller.signal.aborted) return;
+      if (disconnected || job.controller.signal.aborted) return;
       console.warn('[book-bot] Robo generation unavailable:', error instanceof Error ? error.name : 'unknown');
       if (!stream && !res.destroyed) res.status(503).end();
     } finally {
       res.off('close', disconnect);
+      viewer?.removeEventListener('abort', leave);
       stream?.close();
     }
   });
@@ -118,7 +131,7 @@ export function registerRoboFeedback(router: Router, options: RoboServerOptions,
       await options.store.feedback.record(book, input.events);
       res.sendStatus(204);
       // The reflection never delays this response.
-      reflection.notify(book, input.language);
+      reflection.notify(book, input.language, viewerAiSignal(req));
     } catch (error) { next(error); }
   });
 
@@ -167,7 +180,7 @@ export function registerRoboFeedback(router: Router, options: RoboServerOptions,
     const input = parseRoboReflectRequest(req.body);
     if (!book || !input) { res.sendStatus(400); return; }
     try {
-      await reflection.reflectNow(book, input.language);
+      await reflection.reflectNow(book, input.language, viewerAiSignal(req));
     } catch (error) {
       console.warn('[book-bot] Robo reflection unavailable:', error instanceof Error ? error.name : 'unknown');
       res.sendStatus(503);

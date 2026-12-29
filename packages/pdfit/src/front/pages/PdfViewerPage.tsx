@@ -17,6 +17,7 @@ import type { UpdateBookmarkRequest } from '../../common/protocol/bookmarks/inde
 import { getViewerNavigationModel } from '../model/viewerNavigationModel.js';
 import { publishBookmarkChange, subscribeBookmarkChanges } from '../model/bookmarkEvents.js';
 import { createBookmarkOptimistically, deleteBookmarkOptimistically, updateBookmarkOptimistically } from '../model/optimisticBookmarks.js';
+import { mountViewerAi } from '../viewer/aiLifetime.js';
 import { isPendingUploadDriveFileId, isViewerCommand, openViewer, registerViewerWindow, VIEWER_REOPENED, viewerDocumentKey } from '../viewer/openViewer.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n';
 import { ViewerPanel } from '../model/viewerPanel.js';
@@ -491,6 +492,12 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   }, [fileName, folderName, localOcr, revision]);
   const robo = bookBotEnabled && localOcr && stateLoaded
     ? getRobo(commentsBook, stateLoadFailed || savedState?.roboMinimized === true) : null;
+  const activeRobo = useRef(robo);
+  React.useLayoutEffect(() => { activeRobo.current = robo; }, [robo]);
+  React.useLayoutEffect(() => mountViewerAi(() => {
+    activeRobo.current?.leaveViewer();
+    if (localOcr && pageOcrModel.target) pageOcrModel.resetSpeech();
+  }), [localOcr]);
   const bookSearch = useMemo(() => contentSearch && scanBook ? { book: scanBook } : null, [contentSearch, scanBook]);
   const assistantPort = useRef<AssistantHost | null>(null);
   const assistantViewer = useMemo(() => AssistantExtension && !pendingUpload ? {

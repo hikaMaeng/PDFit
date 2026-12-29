@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { viewerRequestSignal } from '../services/viewerAi.js';
 import { Router, type Request, type Response } from 'express';
 import { AI_MODEL_EVENT_STREAM } from '../../common/protocol/ai-model/index.js';
 import { parseOcrPage } from '../../common/protocol/ocr/index.js';
@@ -88,6 +89,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
     const input = parseOcrPage(req.body);
     if (!input) { res.status(400).json({ code: 'invalid' }); return; }
     const client = new AbortController();
+    const clientSignal = viewerRequestSignal(req, client.signal);
     const disconnect = () => client.abort();
     res.once('close', disconnect);
     let stream: ReturnType<typeof openEventStream<PageSpeechEvent>> | undefined;
@@ -105,15 +107,15 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       if (action === 'edit' && (!saved || typeof req.body.text !== 'string' || req.body.text.includes('\0'))) {
         throw new PageSpeechFailure(400, 'invalid');
       }
-      client.signal.throwIfAborted();
+      clientSignal.throwIfAborted();
       if (action === 'generate') stream = openEventStream<PageSpeechEvent>(res, AI_MODEL_EVENT_STREAM);
-      const lines = action === 'generate' ? await generateSummary(source.pages, options, client.signal) : summarySentences(req.body.text);
+      const lines = action === 'generate' ? await generateSummary(source.pages, options, clientSignal) : summarySentences(req.body.text);
       // No PDF lock during inference. Revalidate all OCR revisions inside the serialized write.
-      const result = await withSource(req, input, () => ocr.saveSummary(input, context, expected, lines, client.signal));
+      const result = await withSource(req, input, () => ocr.saveSummary(input, context, expected, lines, clientSignal));
       if (stream) stream.write({ type: 'done' });
       else res.json({ missing, context, summary: await withAudioStatus(result) });
     } catch (error) {
-      if (client.signal.aborted) return;
+      if (clientSignal.aborted) { if (!stream && !res.destroyed) res.end(); return; }
       const changed = error instanceof PdfPageEditError || [404, 409].includes((error as { status?: number }).status ?? 0);
       const failure = error instanceof PageSpeechFailure ? error : changed ? new PageSpeechFailure(409, 'changed')
         : error instanceof AiModelRequestError ? new PageSpeechFailure(502,
@@ -148,6 +150,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
     if (!input || (scriptOnly && input.fromLine)) { fail(400, 'invalid'); return; }
     const { folder, filename, pageIndex, revision } = input;
     const client = new AbortController();
+    const clientSignal = viewerRequestSignal(req, client.signal);
     const disconnect = () => client.abort();
     res.once('close', disconnect);
     let failure: PageSpeechError = 'extraction_failed';
@@ -162,11 +165,11 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       }
       const speech = scriptOnly ? null : await options.resolveSpeech();
       if (!scriptOnly && !speech) { fail(503, 'tts_missing'); return; }
-      client.signal.throwIfAborted();
+      clientSignal.throwIfAborted();
       if (!scriptOnly || req.get('Accept') === AI_MODEL_EVENT_STREAM) {
         stream = openEventStream<PageSpeechEvent>(res, AI_MODEL_EVENT_STREAM);
       }
-      const script = await withAudioStatus(saved ?? await plan(input, page!.text, client.signal), scriptOnly ? undefined : speech);
+      const script = await withAudioStatus(saved ?? await plan(input, page!.text, clientSignal), scriptOnly ? undefined : speech);
       if (!saved && (await read())?.revision !== revision) { fail(409, 'changed'); return; }
       if (!stream) { res.json(script); return; }
       if (!speech) {
@@ -181,7 +184,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       const cache = audioCache && ids ? {
         read: (index: number) => audioCache.read(ids[index], profile),
         write: (index: number, data: Buffer) => withSource(req, input, () => ocr.withPageEdit(async () => {
-          client.signal.throwIfAborted();
+          clientSignal.throwIfAborted();
           const current = saved ? await readSummary(input) : await ocr.getPageSpeechScript(folder, filename, pageIndex, revision);
           if (current?.lineIds?.includes(ids[index])) await audioCache.write(ids[index], profile, data);
         })),
@@ -193,7 +196,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       if (input.details && !saved) output.write({ type: 'script', script });
       if (!script.sentences.length) { fail(422, 'no_text'); return; }
       const ready = new Set(script.audioReady);
-      await streamPageSpeech(script.sentences, speech, options.request ?? fetch, client.signal, async (chunk, signal) => {
+      await streamPageSpeech(script.sentences, speech, options.request ?? fetch, clientSignal, async (chunk, signal) => {
         for (let offset = 0; offset < chunk.length; offset += 32_768) {
           signal.throwIfAborted();
           if (!output.write({ type: 'audio', data: chunk.subarray(offset, offset + 32_768).toString('base64') })) {
@@ -205,7 +208,7 @@ export function createPageSpeechRouter(ocr: Pick<OcrService, 'getCachedPage' | '
       input.fromLine && ids ? { index: startIndex, audio: opening ?? null, cached: (index) => ready.has(ids[index]) } : undefined, isSummary);
       output.write({ type: 'done' });
     } catch (error) {
-      if (client.signal.aborted) return;
+      if (clientSignal.aborted) { if (!stream && !res.destroyed) res.end(); return; }
       if (error instanceof PageSpeechFailure) { fail(error.status, error.code); return; }
       if (error instanceof PdfPageEditError || [404, 409].includes((error as { status?: number }).status ?? 0)) {
         fail(409, 'changed');

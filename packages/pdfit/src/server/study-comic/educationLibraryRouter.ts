@@ -1,3 +1,4 @@
+import { onViewerClose, viewerAiSignal } from '../services/viewerAi.js';
 import { Router, raw, type RequestHandler } from 'express';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
@@ -167,10 +168,13 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
       const { url, api } = await remote();
       const pdfitText = await textSelection();
       const usedOutlineIds = episodes.flatMap(episode => episode.outline ? [episode.outline.id] : []);
+      const viewer = viewerAiSignal(req);
+      viewer?.throwIfAborted();
       const id = await call(() => api.generateEpisodes({
         count, language, library: { set: { ...set, references: [] }, episodes }, pdfitText,
         ...(usedOutlineIds.length > 0 && { usedOutlineIds }),
       }, pdfitText ? createHash('sha256').update(JSON.stringify([key, pdfitText])).digest('hex') : key));
+      onViewerClose(viewer, () => api.cancel(id));
       return { id, url, setId, status: 'queued', requested: count, progress: { phase: 'preparing' } };
     });
     res.status(202).json(summary(result));
@@ -229,7 +233,10 @@ export function createEducationLibraryRouter(store: StudyEducationStore, token?:
       }
       const pdfitText = await textSelection();
       const key = createHash('sha256').update(stored.id + ':episode_drafts' + (pdfitText ? JSON.stringify(pdfitText) : '')).digest('hex');
+      const viewer = viewerAiSignal(req);
+      viewer?.throwIfAborted();
       const id = await call(() => api.retry(stored.id, { pdfitText }, key));
+      onViewerClose(viewer, () => api.cancel(id));
       return { ...stored, id, status: 'queued', count: undefined, progress: { phase: 'preparing' }, issue: null };
     });
     res.status(action === 'retry' ? 202 : 200).json(summary(result));

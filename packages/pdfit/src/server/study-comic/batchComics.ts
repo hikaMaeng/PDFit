@@ -42,10 +42,10 @@ function failureDetail(raw: ComicAiJob, job: ComicJob) {
 }
 
 export function createBatchComics(options: StudyComicOptions, source: ReturnType<typeof createComicSource>,
-  ocr: OcrService, metadata: MetadataStore) {
+  ocr: OcrService, metadata: MetadataStore, viewer?: AbortSignal) {
   const { store, education } = options;
   const comicai = createComicAiJobs(store, education, options.comicAiToken, options.request,
-    options.resolveComicAiText, options.hasDefaultImage);
+    options.resolveComicAiText, options.hasDefaultImage, { followManualBatchRetry: false, viewer });
   const checking = new Set<string>();
 
   async function plan(book: Book) {

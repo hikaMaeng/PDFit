@@ -64,8 +64,7 @@ export function createRoboReflection(options: RoboServerOptions) {
     }
   }
 
-  async function ask(model: BookBotModelConfig, batch: RoboReflectionBatch, language: string) {
-    const signal = controller.signal;
+  async function ask(model: BookBotModelConfig, batch: RoboReflectionBatch, language: string, signal: AbortSignal) {
     const logitBias = await bookBotKoreanLogitBias(model.model, language);
     const messages = [
       { role: 'system', content: reflectionPrompt(language) },
@@ -91,15 +90,17 @@ export function createRoboReflection(options: RoboServerOptions) {
     return second;
   }
 
-  async function run(language: string) {
+  async function run(language: string, signal: AbortSignal) {
     const model = await options.resolveModel();
     if (!model) throw new RoboReflectionUnavailable();
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     const feedback = options.store.feedback;
     const batch = await feedback.claim(language);
     if (!batch) return 'idle' as const;
     try {
-      const ops = await ask(model, batch, language);
+      signal.throwIfAborted();
+      const ops = await ask(model, batch, language, signal);
+      signal.throwIfAborted();
       const { changes, dropped } = validateGuideOps(ops, batch);
       const applied = await feedback.apply(batch, changes);
       // Counts only: reader text stays out of the log.
@@ -113,42 +114,44 @@ export function createRoboReflection(options: RoboServerOptions) {
     }
   }
 
-  function start(language: string) {
-    running ??= run(language).then(result => { retryAt = 0; return result; }, error => {
-      retryAt = Date.now() + BACKOFF_MS;
+  function start(language: string, viewer?: AbortSignal) {
+    const signal = viewer ? AbortSignal.any([controller.signal, viewer]) : controller.signal;
+    running ??= run(language, signal).then(result => { retryAt = 0; return result; }, error => {
+      if (!signal.aborted) retryAt = Date.now() + BACKOFF_MS;
       throw error;
     }).finally(() => { running = null; });
     // Reactions that arrived during the run found it busy. Every applied run uses up events, so this ends.
-    void running.then(result => { if (result === 'applied') wake(language); }, () => undefined);
+    void running.then(result => { if (result === 'applied') wake(language, viewer); }, () => undefined);
     return running;
   }
 
-  function wake(language: string, before?: () => Promise<void>) {
+  function wake(language: string, viewer?: AbortSignal, before?: () => Promise<void>) {
     void (async () => {
+      if (viewer?.aborted) return;
       await before?.();
       if (running || controller.signal.aborted || Date.now() < retryAt) return;
       const status = await options.store.feedback.status();
       if (status.reflecting || !status.pending || (status.pending < ROBO_REFLECT_AFTER && !status.urgent)) return;
-      await start(language);
-    })().catch(error => console.warn('[book-bot] Robo reflection failed:', error instanceof Error ? error.name : 'unknown'));
+      if (!viewer?.aborted) await start(language, viewer);
+    })().catch(error => { if (!viewer?.aborted) console.warn('[book-bot] Robo reflection failed:', error instanceof Error ? error.name : 'unknown'); });
   }
 
   return {
     active: () => running !== null,
     /** Called after new events were stored. Returns at once; the work happens in the background. */
-    notify(book: BookBotBook, language: string) { wake(language, () => collect(book, false)); },
+    notify(book: BookBotBook, language: string, viewer?: AbortSignal) { wake(language, viewer, () => collect(book, false)); },
     /**
      * The reader asked for it: runs below the threshold too and ignores the backoff. Resolves when the run is over,
      * or at once when a run is already active here or elsewhere. Rejects when the model cannot be used.
      */
-    async reflectNow(book: BookBotBook, language: string) {
+    async reflectNow(book: BookBotBook, language: string, viewer?: AbortSignal) {
       if (running) return;
       await collect(book, true);
       if (running) return;
       if (!await options.resolveModel()) throw new RoboReflectionUnavailable();
       const status = await options.store.feedback.status();
       if (status.reflecting || !status.pending) return;
-      await start(language);
+      if (!viewer?.aborted) await start(language, viewer);
     },
     /** For the workspace teardown: aborts the model request, which releases the claim. */
     stop() {
