@@ -22,6 +22,7 @@ type Goal = CalendarDay['plans'][number];
 
 const Cover = memo(function Cover({ book }: { book: ReadingBook }) {
   const { folder, filename, source, mountId } = book;
+  if (source.startsWith('deleted:')) return null;
   const driveFileId = source.startsWith('drive:') ? source.slice(6) : undefined;
   const thumbnailUrl = !source ? foldersApi.localThumbnailUrl(folder, filename)
     : mountId && driveFileId && driveIdPattern.test(driveFileId)
@@ -35,6 +36,7 @@ const Cover = memo(function Cover({ book }: { book: ReadingBook }) {
 
 /** The cover and the title open the book the way its library card does. */
 function bookAnchor(book: ReadingBook) {
+  if (book.source.startsWith('deleted:')) return { 'aria-disabled': true };
   const { href, request } = readingBookLink(book);
   if (!request) return { href, target: '_blank', rel: 'noopener' };
   return { href, onClick: (event: MouseEvent) => {

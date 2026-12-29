@@ -38,7 +38,7 @@ export async function setFavorite(db: Pool, folder: string, filename: string, fa
   // `books`에 있는 책만 켠다. 이미 켜져 있으면 처음 표시한 시각을 그대로 둔다.
   const result = await db.query(`
       INSERT INTO book_favorites (folder, filename)
-      SELECT folder, filename FROM books WHERE folder = $1 AND filename = $2
+      SELECT folder, filename FROM books WHERE folder = $1 AND filename = $2 AND available FOR SHARE
       ON CONFLICT (folder, filename) DO NOTHING
     `, [folder, filename]);
   if ((result.rowCount ?? 0) > 0) return true;

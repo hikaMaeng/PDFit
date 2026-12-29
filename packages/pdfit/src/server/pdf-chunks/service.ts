@@ -19,7 +19,7 @@ export const PDF_CHUNK_TASK = 'pdf-chunk';
 export class ChunkUnsupported extends Error {}
 
 type Catalog = Pick<ReaderCatalog, 'book' | 'pageCount' | 'chunkPlan' | 'ensureChunkPlan' |
-  'chunkStates' | 'requestChunk' | 'pendingChunks' | 'currentChunkTicket' | 'settleChunk'>;
+  'chunkStates' | 'requestChunk' | 'pendingChunks' | 'currentChunkTicket' | 'settleChunk'> & Partial<Pick<ReaderCatalog, 'flushRetired'>>;
 type Work = { source: ChunkSource; plan?: StoredChunk[]; pageCount?: number };
 type Submission = { ticket: ChunkTicket; work?: Work; obsolete?: boolean };
 
@@ -33,6 +33,7 @@ export function createChunkService(options: {
   const { catalog, filesystem, scheduler, cacheRoot } = options;
   const submitted = new Map<string, ChunkPreparation>();
   let closed = false;
+  const working = new Map<string, PageEditBook>();
   const publications = new Map<string, Promise<void>>();
 
   async function resolve(book: PageEditBook, revision?: string): Promise<ChunkSource> {
@@ -114,6 +115,7 @@ export function createChunkService(options: {
   function finish(ticket: ChunkTicket, outcome: Parameters<ChunkPreparation['finish']>[0]) {
     submitted.get(ticket.id)?.finish(outcome);
     submitted.delete(ticket.id);
+    working.delete(ticket.id);
   }
 
   // A durable ticket spans inspection and extraction. The scheduler releases
@@ -124,6 +126,7 @@ export function createChunkService(options: {
     if (active && !work) return active;
     const job = active ?? new ChunkPreparation();
     submitted.set(ticket.id, job);
+    working.set(ticket.id, ticket.book);
     const key = ticket.id + (work ? '/extract' : '/start');
     const status = scheduler.submit(PDF_CHUNK_TASK, { key, payload: { ticket, work }, priority: -20 });
     if (status === 'unknown-type' || status === 'full') {
@@ -145,6 +148,8 @@ export function createChunkService(options: {
 
   async function resume(migrate: boolean) {
     if (closed) return;
+    await catalog.flushRetired?.({cacheRoot, rootFolderName: filesystem.rootFolderName},
+      ref => Array.from(working.values()).some(book => book.filename === ref.filename && book.folder === ref.folder));
     const tickets = await catalog.pendingChunks(migrate);
     for (const ticket of tickets) {
       if (closed) return;
@@ -261,6 +266,7 @@ export function createChunkService(options: {
   }
 
   return {
+    async reconcile() { await resume(false); },
     enqueue(book: PageEditBook) { defer(request(book, true)); },
     async open(book: PageEditBook, revision: string, progress: (value: ChunkProgress) => void, signal: AbortSignal) {
       const [state] = await catalog.chunkStates([book]);

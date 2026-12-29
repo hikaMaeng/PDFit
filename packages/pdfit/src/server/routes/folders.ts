@@ -198,6 +198,7 @@ export function createFoldersRouter(
       });
       throw error;
     }
+    void chunks?.reconcile().catch(error => console.warn('[folders] Cleanup deferred', error.name));
     pdfCache?.relocate(filesystem.getFilePath(folder, filename), filesystem.getFilePath(destination, newName));
     await covers?.move({ folder, filename }, { folder: destination, filename: newName }).then((changed) => {
       if (changed) notifyChange?.('covers-changed');
@@ -353,6 +354,7 @@ export function createFoldersRouter(
           if (moved.length) notifyChange?.('covers-changed');
         }
       }));
+      void chunks?.reconcile().catch(error => console.warn('[folders] Cleanup deferred', error.name));
       for (const name of [...diskSnapshot().names]) {
         if (!isFolderOrChild(name, folder)) continue;
         setDiskFolder(name, false);
@@ -380,6 +382,7 @@ export function createFoldersRouter(
         for (const name of [...diskSnapshot().names]) if (isFolderOrChild(name, folder)) setDiskFolder(name, false);
         setDiskFolder(folder, false);
         await metadataMutation?.purgeFolder(folder);
+        void chunks?.reconcile().catch(error => console.warn('[folders] Cleanup deferred', error.name));
         try {
           for (const record of records) await covers?.remove(record.folder, record.filename);
         } finally {
@@ -720,6 +723,7 @@ export function createFoldersRouter(
           await filesystem.deleteFile(folder, filename);
           await pdfCache?.invalidate(filesystem.getFilePath(folder, filename));
           await metadataMutation?.purgeFile(folder, filename);
+          void chunks?.reconcile().catch(error => console.warn('[folders] Cleanup deferred', error.name));
           if (await covers?.remove(folder, filename).catch(() => false)) notifyChange?.('covers-changed');
         });
       }

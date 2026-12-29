@@ -1,3 +1,4 @@
+import { forgetBookstoreCache } from './retirement.js';
 import { inTransaction } from './transaction.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
@@ -134,6 +135,7 @@ export function createPostgresLibraryFileOperations(db: Pool, projection: Projec
       const source = operation.source;
       if (outcome.status === 'applied') {
         if (!operation.destination) await projection.purge(client, source);
+        else await forgetBookstoreCache(client, [source.filename]);
         return;
       }
       if (operation.destination) {

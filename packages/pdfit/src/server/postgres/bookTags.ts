@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { distinctTagColor, type BookTagChange } from '../../shared/index.js';
-import { inTransaction } from './transaction.js';
+import { bookWrite } from './retirement.js';
 
 async function addTag(client: PoolClient, folder: string, filename: string, tag: string): Promise<void> {
   const colors = await client.query('SELECT color FROM tags');
@@ -26,7 +26,7 @@ async function removeTag(client: PoolClient, folder: string, filename: string, t
 // Classification happens without a connection. A manual edit made in the
 // meantime takes precedence over a suggestion based on an older tag set.
 export function changeBookTags(db: Pool, folder: string, filename: string, change: BookTagChange) {
-  return inTransaction(db, async client => {
+  return bookWrite(db, folder, filename, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 422))', [JSON.stringify([folder, filename])]);
     if (change.expected) {
       const { rows } = await client.query<{ name: string }>(`

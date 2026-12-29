@@ -1,3 +1,5 @@
+export { cleanLibrary, cleanOrphanChunks } from '../library-cleanup/maintenance.js';
+import { bookWrite, checkBookWrite, forgetBookstoreCache, retirePath, retirementSchema } from './retirement.js';
 import { postgresStickers, stickerSchema } from './stickers.js';
 import { validStickerGeometry } from '../../common/protocol/stickers/index.js';
 import { changeBookTags } from './bookTags.js';
@@ -135,12 +137,12 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   async setProgress(folder: string, filename: string, page: number): Promise<void> {
-    await this.db.query(`
+    await bookWrite(this.db, folder, filename, client => client.query(`
       INSERT INTO reading_progress (folder, filename, page, updated_at)
       VALUES ($1, $2, $3, EXTRACT(EPOCH FROM NOW())::BIGINT)
       ON CONFLICT (folder, filename)
       DO UPDATE SET page = EXCLUDED.page, updated_at = EXCLUDED.updated_at
-    `, [folder, filename, page]);
+    `, [folder, filename, page]));
   }
 
   async listTags(): Promise<string[]> {
@@ -621,15 +623,15 @@ export class PostgresMetadataStore implements MetadataStore {
 
   // A delayed page save and a Robo toggle can arrive in either order.
   async setRoboMinimized(folder: string, filename: string, minimized: boolean): Promise<void> {
-    await this.db.query(`
+    await bookWrite(this.db, folder, filename, client => client.query(`
       INSERT INTO viewer_state (folder, filename, robo_minimized)
       VALUES ($1, $2, $3)
       ON CONFLICT (folder, filename) DO UPDATE SET robo_minimized = EXCLUDED.robo_minimized
-    `, [folder, filename, minimized]);
+    `, [folder, filename, minimized]));
   }
 
   async setViewerState(folder: string, filename: string, state: ViewerStateRecord): Promise<void> {
-    await this.db.query(`
+    await bookWrite(this.db, folder, filename, client => client.query(`
       INSERT INTO viewer_state (
         folder, filename, page, scale, fit_mode, view_mode, inverted, ui_hidden, scroll_top, updated_at
       )
@@ -654,7 +656,7 @@ export class PostgresMetadataStore implements MetadataStore {
       state.inverted,
       state.uiHidden,
       state.scrollTop,
-    ]);
+    ]));
   }
 
   /**
@@ -694,7 +696,7 @@ export class PostgresMetadataStore implements MetadataStore {
   }
 
   private async writeBookOutline(folder: string, filename: string, entries: BookOutlineEntry[], onlyIfMissing: boolean, manuallyEdited: boolean): Promise<boolean> {
-    const result = await this.db.query(`
+    const result = await bookWrite(this.db, folder, filename, client => client.query(`
       INSERT INTO book_outlines AS o (folder, filename, entries, source_size, source_modified_at, updated_at, is_manually_edited)
       SELECT $1::text, $2::text, $3::jsonb, b.size, b.modified_at, NOW(), $5::boolean
       FROM (SELECT 1) AS one
@@ -707,7 +709,7 @@ export class PostgresMetadataStore implements MetadataStore {
         (o.source_size, o.source_modified_at)
           IS DISTINCT FROM (EXCLUDED.source_size, EXCLUDED.source_modified_at)
         OR (${LEGACY_PLACEHOLDER_OUTLINE})
-    `, [folder, filename, JSON.stringify(entries), onlyIfMissing, manuallyEdited]);
+    `, [folder, filename, JSON.stringify(entries), onlyIfMissing, manuallyEdited]));
     return result.rowCount === 1;
   }
 
@@ -742,6 +744,8 @@ export class PostgresMetadataStore implements MetadataStore {
     // Match the lock order used by the clip-count triggers.
     await client.query('SELECT lock_book_clip_count($1, $2)', keys.slice(0, 2));
     await client.query('SELECT lock_book_clip_count($1, $2)', keys.slice(2));
+    if (fromFolder === toFolder && filename === file.name) return file;
+    await retirePath(client, fromFolder, filename, { folder: toFolder, filename: file.name });
     const moved = await client.query(`
       UPDATE books SET folder = $3, filename = $4, title_choseong = $5, size = $6, modified_at = $7,
         clip_count_revision = nextval('book_clip_count_revisions')
@@ -756,6 +760,14 @@ export class PostgresMetadataStore implements MetadataStore {
     const fileUrl = (folder: string, name: string) => `/api/folders/${encodeURIComponent(folder)}/files/${encodeURIComponent(name)}`;
     await client.query('UPDATE sticker_placements SET document_id = $2 WHERE document_id = $1', [fileUrl(fromFolder, filename), fileUrl(toFolder, file.name)]);
     await client.query('UPDATE annotations SET document_id = $2 WHERE document_id = $1', [fileUrl(fromFolder, filename), fileUrl(toFolder, file.name)]);
+    // The path participates in the manifest generation. Revalidate on the
+    // owning volume, with a fresh ticket that no old worker can settle.
+    await client.query(`UPDATE reader_pdf_chunk_status s SET source=jsonb_build_array(
+      b.folder,b.filename,b.size,b.modified_at,extract(epoch from b.registered_at)),
+      job_id=gen_random_uuid(),state=CASE WHEN s.state='failed' THEN 'failed' ELSE 'pending' END,
+      pages=NULL,physical_revision=NULL
+      FROM books b WHERE s.folder=$1 AND s.filename=$2 AND b.folder=s.folder AND b.filename=s.filename`, keys.slice(2));
+    if (filename !== file.name) await forgetBookstoreCache(client, [filename]);
     let row = moved.rows[0];
     if (!row) {
       await client.query(`
@@ -809,6 +821,7 @@ export class PostgresMetadataStore implements MetadataStore {
     const image = await sharp(input).jpeg({ quality: 90 }).toBuffer();
     const record = await inTransaction(this.db, async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
+      await checkBookWrite(client, folder, filename);
       const deleted = await client.query('SELECT 1 FROM deleted_bookmark_operations WHERE id = $1', [id]);
       if (deleted.rowCount) throw Object.assign(new Error('This clip was deleted.'), { status: 409 });
       const existing = await client.query('SELECT * FROM bookmarks WHERE id = $1 FOR UPDATE', [id]);
@@ -947,13 +960,17 @@ export class PostgresMetadataStore implements MetadataStore {
   async createAnnotation(annotation: CreateAnnotationRequest): Promise<Annotation> {
     const table = annotation.type === 'sticker' ? 'sticker_placements' : 'annotations';
     if (annotation.type === 'sticker' && !validStickerGeometry(annotation.geometry)) throw new Error('Invalid sticker');
-    const result = await this.db.query(`
+    const match = /^\/api\/folders\/([^/]+)\/files\/([^/?]+)$/.exec(annotation.documentId);
+    const result = await inTransaction(this.db, async client => {
+      if (match) await checkBookWrite(client, decodeURIComponent(match[1]), decodeURIComponent(match[2]));
+      return client.query(`
       INSERT INTO ${table} AS annotations (id, document_id, page_index, type, geometry, style)
       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
       ON CONFLICT (id) DO UPDATE SET geometry = EXCLUDED.geometry, style = EXCLUDED.style, updated_at = NOW()
       WHERE (annotations.document_id, annotations.page_index, annotations.type) = (EXCLUDED.document_id, EXCLUDED.page_index, EXCLUDED.type)
       RETURNING id, document_id, page_index, type, geometry, style, created_at, updated_at
     `, [annotation.id, annotation.documentId, annotation.pageIndex, annotation.type, JSON.stringify(annotation.geometry), JSON.stringify(annotation.style)]);
+    });
     if (!result.rows[0]) throw Object.assign(new Error('Annotation ID already used.'), { status: 409 });
     return this.annotationFromRow(result.rows[0]);
   }
@@ -985,6 +1002,7 @@ export class PostgresMetadataStore implements MetadataStore {
   async ensureSchema(): Promise<void> {
     await this.db.query(`
       CREATE EXTENSION IF NOT EXISTS pgcrypto;
+      ${retirementSchema}
       CREATE TABLE IF NOT EXISTS reading_progress (
         folder TEXT NOT NULL,
         filename TEXT NOT NULL,
@@ -1077,7 +1095,8 @@ export class PostgresMetadataStore implements MetadataStore {
         END IF;
       END $$;
       INSERT INTO books (folder, filename)
-      SELECT folder, filename FROM book_tags
+      SELECT folder, filename FROM book_tags bt
+      WHERE NOT EXISTS (SELECT FROM library_retired_paths r WHERE (r.folder,r.filename)=(bt.folder,bt.filename))
       ON CONFLICT (folder, filename) DO NOTHING;
       CREATE TABLE IF NOT EXISTS viewer_state (
         folder TEXT NOT NULL,

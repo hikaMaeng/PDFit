@@ -20,3 +20,4 @@
 | 개발 서버와 두 단계 작업 | [docs/15-development-server.md](15-development-server.md) |
 | 본체 봇(사서) 설계 | [docs/16-library-agent-design.md](16-library-agent-design.md) |
 | PDF 청크 열람과 편집 | [docs/17-pdf-chunk-streaming-plan.md](17-pdf-chunk-streaming-plan.md) |
+| 책 삭제와 이름 변경 뒤 서재 정리 | [docs/18-library-cleanup.md](18-library-cleanup.md) |

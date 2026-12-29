@@ -250,6 +250,13 @@ test('tag snapshots grant individual immutable PDFs, and matching uploads retain
     // External changes cannot publish bytes or revoke an immutable grant.
     assert.equal((await liveStore.find(other, live.id)).digest, updated.digest);
     assert.deepEqual(await readFile(sharedPdfPath(shared, updated.digest)), input);
+    // A pending disk deletion must not revoke an immutable grant. If the
+    // worker rejects it, keep the original source id and the recipient copy.
+    const sourceRef = {folder:'nested',filename:'renamed.pdf'};
+    const {operation:deleting} = await senderStore.libraryFileOperations.enqueue(sourceRef,null);
+    assert.equal((await liveStore.find(other,live.id)).versionId,live.versionId);
+    await senderStore.libraryFileOperations.finish(deleting,{status:'source-changed',size:input.length,modifiedAt:'0'});
+    assert.equal((await liveStore.find(other,live.id)).versionId,live.versionId);
     await a.query("UPDATE books SET available = false WHERE (folder,filename) = ('nested','renamed.pdf')");
     await writeFile(moved, input);
     await a.query("UPDATE books SET available = true WHERE (folder,filename) = ('nested','renamed.pdf')");

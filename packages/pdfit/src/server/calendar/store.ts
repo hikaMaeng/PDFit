@@ -26,7 +26,7 @@ export const calendarSchema = `
 const book = "json_build_object('folder',folder,'filename',filename,'source',source) AS book";
 
 export class CalendarStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pool, private readonly localCatalog = false) {}
 
   async month(first: string, zone: string): Promise<CalendarMonth> {
     const [sessions, plans] = await Promise.all([
@@ -71,7 +71,7 @@ export class CalendarStore {
       SELECT folder, filename, '' AS source FROM books WHERE available AND size>0
         AND strpos(lower(folder || '/' || filename), lower($1))>0
       UNION ALL
-      (SELECT DISTINCT ON (source) folder, filename, source FROM reading_sessions WHERE source<>''
+      (SELECT DISTINCT ON (source) folder, filename, source FROM reading_sessions WHERE source<>'' AND source NOT LIKE 'deleted:%'
         AND strpos(lower(folder || '/' || filename), lower($1))>0 ORDER BY source, day DESC)
       ORDER BY filename,folder LIMIT 100`, [query]);
     return result.rows;
@@ -86,7 +86,8 @@ export class CalendarStore {
   async report({ date, session, book, total, elapsed, pages, opened, span }: ReadingReport) {
     // A retry or a slow keepalive can arrive after a newer cumulative snapshot.
     await this.pool.query(`INSERT INTO reading_sessions AS s(day,session_id,folder,filename,source,total,elapsed,pages,opened,span_ms)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10
+      ${this.localCatalog ? "WHERE $5<>'' OR EXISTS(SELECT FROM books WHERE folder=$3 AND filename=$4 AND available FOR SHARE)" : ''}
       ON CONFLICT(day,session_id) DO UPDATE SET elapsed=greatest(s.elapsed,excluded.elapsed),
         span_ms=greatest(s.span_ms,excluded.span_ms,excluded.elapsed,s.elapsed),
         opened=coalesce(s.opened,excluded.opened),
@@ -110,11 +111,15 @@ export class CalendarStore {
 
   async save({ book, start, weekdays, daily, total }: PlanInput, end: string, id?: string) {
     const values = [book.folder, book.filename, book.source, start, end, weekdays, daily, total];
+    // The PDF may have been renamed or removed since the router counted its pages.
+    const available = this.localCatalog && !book.source
+      ? 'EXISTS (SELECT FROM books WHERE folder=$1 AND filename=$2 AND available FOR SHARE)'
+      : 'true';
     const result = id
       ? await this.pool.query(`UPDATE reading_plans SET folder=$1,filename=$2,source=$3,start_day=$4,
-          end_day=$5,weekdays=$6,daily=$7,total=$8 WHERE id=$9`, [...values, id])
+          end_day=$5,weekdays=$6,daily=$7,total=$8 WHERE id=$9 AND ${available}`, [...values, id])
       : await this.pool.query(`INSERT INTO reading_plans(folder,filename,source,start_day,end_day,weekdays,daily,total)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, values);
+          SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE ${available}`, values);
     return result.rowCount === 1;
   }
 

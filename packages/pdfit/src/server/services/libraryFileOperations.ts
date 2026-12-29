@@ -68,6 +68,7 @@ export function createLibraryFileOperations(
   cache?: PdfFileCache,
   onPhysicalSourceChange?: () => void,
   deferPathChecks = false,
+  afterSettlement?: () => Promise<void>,
 ) {
   const cacheKey = ({ folder, filename }: LibraryFileRef) => filesystem.getFilePath(folder, filename);
   const checkLocalPath = filesystem.checkLocalPath;
@@ -116,6 +117,7 @@ export function createLibraryFileOperations(
           else await cache?.invalidate(cacheKey(payload.destination));
         }
       });
+      await afterSettlement?.().catch(error => console.warn('[library-file-operation] Cleanup deferred', error.name));
       if (covers) watcher.bus.emit('change', 'covers-changed');
       if (outcome.result.status !== 'applied') {
         console.warn(`[library-file-operation] ${payload.id}: synchronized the original path (${outcome.result.status})`);

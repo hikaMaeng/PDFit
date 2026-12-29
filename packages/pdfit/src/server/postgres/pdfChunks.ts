@@ -187,6 +187,7 @@ export class ChunkCatalog {
     const { rows } = await this.pool.query(`SELECT s.folder,s.filename,s.job_id FROM reader_pdf_chunk_status s
       JOIN books b USING(folder,filename) WHERE b.available AND s.development=$1 AND s.state='pending'
         AND s.source=${snapshot}
+        AND NOT EXISTS (SELECT FROM library_file_operations o WHERE o.destination_folder=b.folder AND o.destination_filename=b.filename)
         AND NOT EXISTS (SELECT FROM pdf_chunk_writeback w WHERE w.folder=b.folder AND w.filename=b.filename)`,
       [development]);
     return rows.map(({ folder, filename, job_id }) => ({ book: { folder, filename }, id: job_id }));

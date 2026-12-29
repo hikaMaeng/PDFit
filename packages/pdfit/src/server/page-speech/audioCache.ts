@@ -1,3 +1,4 @@
+import { createLibraryPathCheck } from '../services/filesystem.js';
 import { hostname } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -61,7 +62,17 @@ export function createPageSpeechAudioCache(root: string, catalog?: import('../po
     },
     async clean() {
       await catalog?.cleanAudio(async id => {
-        if (/^[\da-f-]{36}$/i.test(id)) await fs.rm(path.join(root, id), { recursive: true, force: true });
+        if (!/^[\da-f-]{36}$/i.test(id)) return;
+        const directory = path.join(root, id);
+        const check = createLibraryPathCheck(root);
+        await check(directory, true);
+        for (const entry of await fs.readdir(directory, {withFileTypes:true}).catch(missing) ?? []) {
+          if (!entry.isFile() || !/^[a-f0-9]{64}\.mp3$/i.test(entry.name)) continue;
+          const target = path.join(directory,entry.name);
+          await check(target,true);
+          await fs.unlink(target).catch(missing);
+        }
+        await fs.rmdir(directory).catch(error => { if (error.code !== 'ENOTEMPTY') missing(error); });
       });
     },
     async remove(ids: string[]) {

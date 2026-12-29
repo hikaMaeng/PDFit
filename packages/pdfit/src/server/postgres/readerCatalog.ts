@@ -1,3 +1,5 @@
+import { flushRetiredChunks } from '../library-cleanup/queue.js';
+import type { CacheLocation } from '../library-cleanup/chunks.js';
 import { OcrRuns } from './ocrRuns.js';
 import { pdfSourceSchema } from './pdfSources.js';
 import { ChunkCatalog, pdfChunkSchema } from './pdfChunks.js';
@@ -58,7 +60,11 @@ const conflict = () => Object.assign(new Error('The document changed.'), { statu
 export class ReaderCatalog extends ChunkCatalog {
   readonly calendar: CalendarStore;
   readonly scans: OcrRuns;
-  constructor(pool: Pool) { super(pool); this.calendar = new CalendarStore(pool); this.scans = new OcrRuns(pool); }
+  constructor(pool: Pool) { super(pool); this.calendar = new CalendarStore(pool, true); this.scans = new OcrRuns(pool); }
+
+  flushRetired(cache: CacheLocation, busy: (book: PageEditBook) => boolean) {
+    return flushRetiredChunks(this.pool, cache, busy);
+  }
 
   async book({ folder, filename }: PageEditBook) {
     const { rows: [row] } = await this.pool.query(`
@@ -281,7 +287,8 @@ export class ReaderCatalog extends ChunkCatalog {
     const { rows } = await this.pool.query<{ line_id: string }>('SELECT line_id FROM reader_audio_gc LIMIT 100');
     for (const { line_id } of rows) {
       await remove(line_id);
-      await this.pool.query('DELETE FROM reader_audio_gc WHERE line_id=$1', [line_id]);
+      await this.pool.query(`WITH obsolete AS (DELETE FROM reader_audio WHERE line_id=$1)
+        DELETE FROM reader_audio_gc WHERE line_id=$1`, [line_id]);
     }
   }
 }

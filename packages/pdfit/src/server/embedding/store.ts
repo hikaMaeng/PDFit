@@ -5,6 +5,15 @@ import type { EmbeddingEndpoint } from './client.js';
 import { CHUNK_VERSION, SOURCE_WINDOW, type Chunk } from './chunks.worker.js';
 import { embeddingSchema, lookupSource } from './schema.js';
 
+// A temporarily unavailable book or clip awaiting OCR still owns its key.
+const missingSource = `CASE s.scope
+  WHEN 'page-ocr' THEN NOT EXISTS (SELECT FROM book_page_ocr_search p
+    WHERE (p.folder,p.filename,p.page_index)=(s.refid::jsonb->>0,s.refid::jsonb->>1,(s.refid::jsonb->>2)::int))
+  WHEN 'clip-ocr' THEN NOT EXISTS (SELECT FROM bookmarks WHERE id=s.refid::uuid)
+  WHEN 'clip-memo' THEN NOT EXISTS (SELECT FROM bookmarks WHERE id=s.refid::uuid)
+  WHEN 'book-comment' THEN NOT EXISTS (SELECT FROM book_comments WHERE id=s.refid::uuid)
+  ELSE false END`;
+
 const PAGE = 100;
 const MAX_PENDING = 2000;
 const REF_TABLES = { 'page-ocr': 'book_page_ocr_search', 'clip-ocr': 'bookmarks', 'clip-memo': 'bookmarks', 'book-comment': 'book_comments' };
@@ -327,6 +336,31 @@ export class EmbeddingStore {
       permanent, sources ?? null, active.generation]);
   }
 
+  async collectUnreferenced(apply: boolean) {
+    const counts = { sources: 0, work: 0, vectors: 0 };
+    let cursor = '0';
+    for (;;) {
+      const rows = await this.transaction(async client => {
+        const { rows } = await client.query(`SELECT s.id FROM embedding_sources s
+          WHERE s.id > $1 AND ${missingSource} ORDER BY s.id LIMIT ${PAGE} ${apply ? 'FOR UPDATE' : ''}`, [cursor]);
+        if (!rows.length) return rows;
+        const ids = rows.map(row => row.id);
+        const { rows: chunks } = await client.query(`SELECT p.table_name,array_agg(c.id) AS keys FROM embedding_chunks c
+          JOIN embedding_profiles p USING(profile) WHERE c.source=ANY($1) GROUP BY p.table_name`, [ids]);
+        for (const chunk of chunks) {
+          counts.vectors += chunk.keys.length;
+          if (apply) await client.query(`DELETE FROM ${quoteTable(chunk.table_name)} WHERE id=ANY($1)`, [chunk.keys]);
+        }
+        counts.work += (await client.query(`${apply ? 'DELETE' : 'SELECT'} FROM embedding_work WHERE source=ANY($1)`, [ids])).rowCount ?? 0;
+        if (apply) await client.query('DELETE FROM embedding_sources WHERE id=ANY($1)', [ids]);
+        return rows;
+      });
+      if (!rows.length) return counts;
+      cursor = rows[rows.length - 1].id;
+      counts.sources += rows.length;
+    }
+  }
+
   async cleanup(): Promise<boolean> {
     return this.transaction(async (client) => {
       const { rows: [source] } = await client.query<{ id: string; revision: string }>(`
@@ -340,7 +374,14 @@ export class EmbeddingStore {
         await client.query(`DELETE FROM ${quoteTable(table_name)} WHERE id = ANY($1::uuid[])`, [ids]);
         await client.query('DELETE FROM embedding_chunks WHERE id = ANY($1::uuid[])', [ids]);
       }
-      if (rows.reduce((n, row) => n + row.ids.length, 0) < PAGE) await client.query('UPDATE embedding_sources SET clean = true WHERE id = $1', [source.id]);
+      if (rows.reduce((n, row) => n + row.ids.length, 0) < PAGE) {
+        const obsolete = await client.query(`SELECT FROM embedding_sources s WHERE id=$1 AND ${missingSource}
+          AND NOT EXISTS (SELECT FROM embedding_chunks WHERE source=s.id)`, [source.id]);
+        if (obsolete.rowCount) {
+          await client.query('DELETE FROM embedding_work WHERE source=$1', [source.id]);
+          await client.query('DELETE FROM embedding_sources WHERE id=$1', [source.id]);
+        } else await client.query('UPDATE embedding_sources SET clean = true WHERE id = $1', [source.id]);
+      }
       return true;
     });
   }

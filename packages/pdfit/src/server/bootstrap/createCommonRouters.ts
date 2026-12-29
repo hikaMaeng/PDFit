@@ -262,7 +262,10 @@ export function createPdfitCommonRouterAssembly(options: {
     const store = options.metadataStore;
     if (store.libraryFileOperations) {
       fileOperations = createLibraryFileOperations(store.libraryFileOperations, filesystem, watcher, scheduler,
-        covers, pdfCache, options.onPhysicalSourceChange, !!catalog);
+        covers, pdfCache, options.onPhysicalSourceChange, !!catalog, async () => {
+          await chunks?.reconcile();
+          if (pdfitBackgroundTasksEnabled()) await speechAudio?.clean?.();
+        });
     }
     const sourceStamps = async (sourcePath: string) => {
       const stat = await filesystem.volume.run(async () => {

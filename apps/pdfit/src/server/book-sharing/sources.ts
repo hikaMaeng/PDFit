@@ -45,7 +45,9 @@ export function createShareSourceResolver(
         FROM books b
         LEFT JOIN book_sharing_sources s USING (folder, filename)
         LEFT JOIN book_sharing_copies c USING (folder, filename)
-        WHERE b.available AND CASE WHEN $1::uuid IS NULL
+        WHERE (b.available OR EXISTS (SELECT FROM library_file_operations o
+          WHERE o.source_folder=b.folder AND o.source_filename=b.filename AND o.destination_folder IS NULL))
+        AND CASE WHEN $1::uuid IS NULL
           THEN b.filename = $2 AND b.size = $3 ELSE s.id = $1 END
         ORDER BY b.folder, b.filename
         LIMIT 2

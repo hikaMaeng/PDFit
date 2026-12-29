@@ -27,7 +27,7 @@ export interface ChunkSource extends PageEditBook {
 }
 
 type Pages = PdfChunkManifest['pages'];
-interface ChunkMeta {
+export interface ChunkMeta {
   fileKey: string;
   identity: string;
   hash: string;
@@ -96,7 +96,7 @@ async function publishJson(file: string, value: unknown) {
   }
 }
 
-async function metadata<T>(file: string): Promise<T | undefined> {
+export async function metadata<T>(file: string): Promise<T | undefined> {
   try {
     if (!(await lstat(file)).isFile()) return;
     const { value, hash } = JSON.parse(await readFile(file, 'utf8'));
@@ -134,7 +134,7 @@ export async function chunkMeta(source: ChunkSource, chunk: StoredChunk) {
 }
 
 const manifestFile = (source: ChunkSource) => path.join(directory(source), 'manifest.json');
-type DiskManifest = {
+export type DiskManifest = {
   manifest: PdfChunkManifest;
   physicalRevision: string;
   identity: string;
@@ -159,7 +159,7 @@ export async function composeManifest(source: ChunkSource, plan: StoredChunk[]):
 }
 
 // Retain only descriptors in use. Refcounts go away on close, including aborted HTTP streams.
-const active = new Map<string, number>();
+export const active = new Map<string, number>();
 
 export async function publishManifest(source: ChunkSource, disk: DiskManifest, verify: () => Promise<void>) {
   const previous = await metadata<DiskManifest>(manifestFile(source));

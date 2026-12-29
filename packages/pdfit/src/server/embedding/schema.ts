@@ -85,7 +85,7 @@ export const embeddingSchema = `
   CREATE INDEX IF NOT EXISTS embedding_chunks_source ON embedding_chunks(source, revision);
 
   CREATE OR REPLACE FUNCTION pdfit_embedding_mark(category TEXT, key TEXT) RETURNS void LANGUAGE SQL AS $$
-    INSERT INTO embedding_sources(scope, refid) SELECT category, key WHERE EXISTS (SELECT 1 FROM embedding_profiles)
+    INSERT INTO embedding_sources(scope, refid, clean) SELECT category, key, false WHERE EXISTS (SELECT 1 FROM embedding_profiles)
     ON CONFLICT (scope, refid) DO UPDATE SET revision = gen_random_uuid(), dirty = true, clean = false
   $$;
   CREATE OR REPLACE FUNCTION pdfit_embedding_page() RETURNS trigger LANGUAGE plpgsql AS $$

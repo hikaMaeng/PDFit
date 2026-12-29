@@ -46,7 +46,10 @@ export async function initializeBookSharingAccount(pool: Pool) {
     );
     CREATE OR REPLACE FUNCTION forget_unavailable_book_sharing_source() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
-      DELETE FROM book_sharing_sources WHERE (folder, filename) = (NEW.folder, NEW.filename);
+      -- Pending deletes can roll back. The foreign key retires this source on confirmation.
+      DELETE FROM book_sharing_sources WHERE (folder, filename) = (NEW.folder, NEW.filename)
+        AND NOT EXISTS (SELECT FROM library_file_operations o WHERE o.source_folder=NEW.folder
+          AND o.source_filename=NEW.filename AND o.destination_folder IS NULL);
       RETURN NEW;
     END;
     $$;

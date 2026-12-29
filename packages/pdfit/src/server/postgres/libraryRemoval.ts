@@ -1,3 +1,4 @@
+import { retirePath, forgetBookstoreCache } from './retirement.js';
 import type { PoolClient } from 'pg';
 
 // Dependent tables with ON DELETE CASCADE follow books. Calendar history and
@@ -7,7 +8,14 @@ export async function purgeLibraryRecords(client: PoolClient, folder: string, fi
     ? "(folder = $1 OR starts_with(folder, $1 || '/'))"
     : '(folder, filename) = ($1, $2)';
   const args = filename === undefined ? [folder] : [folder, filename];
-  if (filename !== undefined) await client.query('SELECT lock_book_clip_count($1, $2)', args);
+  const books = filename === undefined
+    ? (await client.query(`SELECT folder,filename FROM books WHERE ${predicate} ORDER BY folder,filename`, args)).rows
+    : [{ folder, filename }];
+  for (const ref of books) {
+    await client.query('SELECT lock_book_clip_count($1, $2)', [ref.folder,ref.filename]);
+    await client.query('SELECT FROM books WHERE folder=$1 AND filename=$2 FOR UPDATE', [ref.folder,ref.filename]);
+    await retirePath(client, ref.folder, ref.filename);
+  }
   const prefix = '/api/folders/' + encodeURIComponent(folder);
   for (const table of ['annotations', 'sticker_placements']) {
     if (filename === undefined) {
@@ -18,6 +26,7 @@ export async function purgeLibraryRecords(client: PoolClient, folder: string, fi
     }
   }
   await client.query(`DELETE FROM books WHERE ${predicate}`, args);
+  await forgetBookstoreCache(client, books.map(book => book.filename));
   await client.query(`
     WITH removed AS (DELETE FROM bookmarks WHERE ${predicate} RETURNING id, image_path),
     receipts AS (INSERT INTO deleted_bookmark_operations(id) SELECT id FROM removed ON CONFLICT DO NOTHING)
