@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { configurePdfitBrowserAccount } from '../dist/front/model/browserAccount.js';
 import { openViewer, registerViewerWindow } from '../dist/front/viewer/openViewer.js';
-import { DocumentLoadSource } from '../dist/front/viewer/documentLoadSource.js';
 
 test('launch, reuse and stale-window recovery leave document requests to the viewer', async t => {
   const saved = new Map();
@@ -40,64 +39,4 @@ test('launch, reuse and stale-window recovery leave document requests to the vie
   timeout();
   assert.equal(navigated, true);
   assert.equal(sends.mock.callCount(), 0);
-});
-
-test('the request starts before GPU initialization and is consumed once with progress', async t => {
-  const model = new DocumentLoadSource();
-  const { signal } = new AbortController();
-  const network = t.mock.method(globalThis, 'fetch', async () =>
-    new Response('pdf', { headers: { 'Content-Length': '3', 'X-Pdfit-Cache': 'miss' } }));
-  const engine = { async open(bytes) { return new TextDecoder().decode(bytes); } };
-  model.start('/pdf', signal);
-  model.start('/pdf', signal);
-  assert.equal(network.mock.callCount(), 1);
-  await new Promise(setImmediate);
-  assert.equal(model.getDownloadProgress(), 34);
-  model.observeOpen(engine, '/pdf', signal);
-  const progress = [];
-  assert.equal(await engine.open('/pdf', p => progress.push(p.loadedBytes)), 'pdf');
-  assert.deepEqual(progress, [3]);
-  assert.equal(model.getDownloadProgress(), 0);
-  assert.equal(network.mock.callCount(), 1);
-  assert.equal(model.getSource(), 'miss');
-});
-
-test('the viewer shows real bytes before the engine attaches and hands off a partial stream', async t => {
-  const model = new DocumentLoadSource();
-  const { signal } = new AbortController();
-  let stream;
-  const body = new ReadableStream({ start(controller) { stream = controller; } });
-  t.mock.method(globalThis, 'fetch', async () => new Response(body, { headers: { 'Content-Length': '4' } }));
-  const first = new Promise(resolve => {
-    const stop = model.subscribe(() => { stop(); resolve(model.getDownloadProgress()); });
-  });
-  model.start('/pdf', signal);
-  assert.equal(model.getDownloadProgress(), 0);
-  stream.enqueue(new Uint8Array([1, 2]));
-  assert.equal(await first, 17);
-  const engine = { async open(bytes) { return Array.from(new Uint8Array(bytes)); } };
-  model.observeOpen(engine, '/pdf', signal);
-  const progress = [];
-  const opened = engine.open('/pdf', p => progress.push(p.loadedBytes));
-  assert.deepEqual(progress, [2]);
-  stream.enqueue(new Uint8Array([3, 4]));
-  stream.close();
-  assert.deepEqual(await opened, [1, 2, 3, 4]);
-  assert.deepEqual(progress, [2, 4]);
-});
-
-test('a failed or abandoned early request cannot supply a later revision', async t => {
-  const model = new DocumentLoadSource();
-  const old = new AbortController(), current = new AbortController();
-  const engine = { async open() { assert.fail('stale bytes reached the renderer'); } };
-  const network = t.mock.method(globalThis, 'fetch', async url =>
-    url === '/old' ? new Response('old') : new Response(null, { status: 409 }));
-  model.start('/old', old.signal);
-  model.start('/new', current.signal);
-  old.abort();
-  await new Promise(setImmediate);
-  model.observeOpen(engine, '/new', current.signal);
-  await assert.rejects(engine.open('/new'), { status: 409 });
-  assert.equal(network.mock.callCount(), 2);
-  assert.equal(model.pdfSource('/new'), '/new');
 });

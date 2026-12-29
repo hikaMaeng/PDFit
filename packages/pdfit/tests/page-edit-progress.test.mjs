@@ -3,7 +3,6 @@ import test from 'node:test';
 import { PDFDocument } from 'pdf-lib';
 import { PDF_PAGE_EDIT_STAGES, PDF_PAGE_EDIT_STREAM } from '../dist/common/protocol/pdf-page-edit/index.js';
 import { PageEditModel } from '../dist/front/components/page-edit/model.js';
-import { ViewerOpeningModel } from '../dist/front/model/viewerOpening.js';
 import { editPdfPage, PdfPageEditError } from '../dist/server/pdf-page-edit/editPdfPage.js';
 import { mountPdfPageEdit } from '../dist/server/pdf-page-edit/router.js';
 
@@ -74,27 +73,14 @@ test('a streamed error or truncated save clears progress and preserves the draft
   }
 });
 
-test('chunk preparation blocks saving without losing the draft, then an edit opens the new revision', async t => {
-  const replies = [Response.json({ code: 'chunk-pending' }, { status: 423 }),
-    stream('{"code":"chunk-pending"}\n'), stream('{"revision":"B"}\n')];
-  const model = await editor(t, () => replies.shift());
-  const oldOpening = new ViewerOpeningModel('/book?pageEditRevision=A', model.getDocumentRevision());
-  oldOpening.fallback(2);
+test('one edit publishes its new revision and moves directly to the inserted page', async t => {
+  const model = await editor(t, () => stream('{"revision":"B"}\n'));
   model.open(2, 3, 'insert-after');
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await model.save(model.draft, assert.fail);
-    assert.equal(model.error, 'chunk-pending');
-    assert.equal(model.getDocumentRevision(), 'A');
-    assert.equal(model.draft.page, 2);
-  }
   let saved;
   await model.save(model.draft, (...args) => { saved = args; });
   assert.deepEqual(saved, [3, 'B', { operation: 'insert-after', page: 2, pageCount: 4 }]);
   assert.equal(model.getDocumentRevision(), 'B');
-  const newOpening = new ViewerOpeningModel('/book?pageEditRevision=B', model.getDocumentRevision());
   assert.equal(model.error, null);
-  assert.equal(newOpening.useOriginal, false);
-  assert.equal(oldOpening.useOriginal, true);
 });
 
 test('publication during entry does not apply a delayed page edit twice or discard an equivalent draft', async t => {

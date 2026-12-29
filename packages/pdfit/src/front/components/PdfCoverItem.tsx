@@ -12,7 +12,6 @@ import { formatDocumentOpenedDate, getDocumentOpenedAt, subscribeDocumentOpenHis
 import { bookMetadataApi } from '../api/bookMetadata.js';
 import { viewerStateApi } from '../api/viewerState.js';
 import FavoriteToggle, { FavoriteButton } from './FavoriteToggle.js';
-import BookChunkAction from './BookChunkAction.js';
 import { BookStickerButton } from './stickers/BookStickerButton.js';
 import BookClipButton from './clips/BookClipButton.js';
 import BookCommentButton from './book-comments/BookCommentButton.js';
@@ -61,7 +60,6 @@ export default function PdfCoverItem(props: LibraryBookProps) {
   const canReplaceCover = hasLocalServerCover(props) && !pending && Boolean(props.onManageTags);
   const hasFileActions = !props.hideFileActions && Boolean(props.onMove || props.onDelete);
   const showComments = hasFileActions || Boolean(props.onManageTags);
-  const showChunk = !readOnlySource && hasLocalServerCover(props) && !pending;
   const book = readOnlySource?.commentBook ?? { folder: props.folder, filename: props.filename, driveFileId: props.driveFileId };
   const favorite = readOnlySource?.favorite;
 
@@ -112,7 +110,7 @@ export default function PdfCoverItem(props: LibraryBookProps) {
             data-cover-info
             data-testid="pdf-cover-info-overlay"
             onClick={(event) => { if (event.target === event.currentTarget) open(); }}
-            sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: .75, p: 1, pt: 4.5, pb: showChunk ? 5.5 : 1, bgcolor: 'rgba(0,0,0,.72)', pointerEvents: 'auto', cursor: pending ? 'wait' : 'pointer', transition: 'opacity 140ms ease' }}
+            sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: .75, p: 1, pt: 4.5, bgcolor: 'rgba(0,0,0,.72)', pointerEvents: 'auto', cursor: pending ? 'wait' : 'pointer', transition: 'opacity 140ms ease' }}
           >
             {pending ? <Typography role="status" variant="caption" sx={{ alignSelf: 'flex-start', px: .75, py: .25, border: '1px solid', borderColor: 'warning.main', borderRadius: 99, color: 'warning.light', fontWeight: 650 }}>{t('uploadPending')}</Typography> : null}
             <Box data-testid="pdf-cover-tags" sx={{ display: 'flex', flexWrap: 'wrap', gap: .5 }}>
@@ -131,12 +129,6 @@ export default function PdfCoverItem(props: LibraryBookProps) {
           </Box>
         </ThemeProvider>
         <Box data-testid="pdf-cover-title-row" sx={{ position: 'relative', flexShrink: 0, minHeight: TITLE_BAND_MIN_HEIGHT, display: 'flex', alignItems: 'center', gap: .5, px: 1, py: '6px', fontSize: '.85rem', lineHeight: 1.35, bgcolor: 'rgba(0,0,0,.62)', color: '#fff', pointerEvents: 'none' }}>
-          {showChunk && <ThemeProvider theme={OVERLAY_THEME}>
-            <Box sx={{ position: 'absolute', left: 8, bottom: 'calc(100% + 8px)', pointerEvents: 'auto',
-              borderRadius: 1, bgcolor: 'rgba(0,0,0,.72)', '& > *': { width: 32, height: 32 } }}>
-              <BookChunkAction folder={props.folder} filename={props.filename} modifiedAt={props.modifiedAt} size={props.size} />
-            </Box>
-          </ThemeProvider>}
           <Typography component="a" href={viewerHref} {...viewerTarget} draggable={false} onClick={followViewerLink} title={props.filename} translate="no" sx={{ minWidth: 0, flex: 1, color: '#fff', fontWeight: 700, fontSize: 'inherit', lineHeight: 'inherit', textDecoration: 'none', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere', pointerEvents: 'auto' }}>{props.filename}</Typography>
           {!readOnlySource && <BookStickerButton book={props} disabled={pending} />}
           {readOnlySource ? readOnlySource.clipButton : <BookClipButton book={props} disabled={pending} />}

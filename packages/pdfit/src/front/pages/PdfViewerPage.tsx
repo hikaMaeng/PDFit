@@ -6,6 +6,7 @@ import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
 import { foldersApi } from '../api/folders';
 import { useViewerState } from '../hooks/useViewerState';
+import { RSC } from './resource.js';
 import PdfGpuViewer from '../components/PdfGpuViewer';
 import type { ViewerStatePayload } from '../api/viewerState';
 import { ViewerSessionModel } from '../viewer/sessionModel';
@@ -53,8 +54,6 @@ import { PageEditDialog } from '../components/page-edit/PageEditDialog.js';
 import { PageEditModel, type OnPageEditSaved } from '../components/page-edit/model.js';
 import { mapEditedPage, parsePdfPageEditEvent } from '../../common/protocol/pdf-page-edit/index.js';
 import { createBrowserUuid } from '../browserUuid.js';
-import { DocumentLoadSource } from '../viewer/documentLoadSource.js';
-import { ViewerLoadSourceIcon } from './ViewerLoadSourceIcon.js';
 
 // The active page affects click targets, not the appearance of the buttons.
 // Read the latest committed value only when a command is invoked.
@@ -133,7 +132,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     return () => controller.abort();
   }, [pageEditor]);
   const pdfUrl = revision ? `${documentUrl}?pageEditRevision=${encodeURIComponent(revision)}` : documentUrl;
-  const loadSource = useMemo(() => canEditPage ? new DocumentLoadSource() : undefined, [canEditPage, pdfUrl]);
   const returnToFolder = useCallback(() => {
     // The dedicated viewer is mounted under BrowserRouter basename="/viewer".
     // Leaving through navigate() would keep that basename and reinterpret the
@@ -575,7 +573,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   const commentsLayer = useMemo(() => <ViewerPanelSlot panel={commentsPanel}>{open =>
     open && <FloatingBookComments id={commentsPanelId} book={commentsBook} onClose={closeComments} />
   }</ViewerPanelSlot>, [commentsPanel, commentsPanelId, commentsBook, closeComments]);
-  const onPreviewConflict = useCallback(async () => {
+  const onRevisionConflict = useCallback(async () => {
     await pageEditor?.refresh();
     return pageEditor?.getDocumentRevision();
   }, [pageEditor]);
@@ -648,7 +646,6 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             >
               {ui("파일 정보")}</Button>
           ) : null}
-          {loadSource && <ViewerLoadSourceIcon model={loadSource} />}
       </ViewerDocumentHeader>
 
       {!fullscreen && (pendingUpload || !stateLoaded) && <ViewerToolbarFrame><ViewerDownloadButton onDownload={exportPanel.open} />{documentActions()}{localOcr && pageOcrAction()}</ViewerToolbarFrame>}
@@ -684,16 +681,19 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
         <Box sx={{ flex: 1, display: 'grid', placeItems: 'center', p: 3 }}>
           <Alert severity="info">{t('pdfStillUploading')}</Alert>
         </Box>
+      ) : pageEditor && revision === null ? (
+        <Alert severity="error" action={<Button color="inherit" onClick={() => void pageEditor.refresh()}>
+          {t('retry')}
+        </Button>}>{t(RSC.VIEWER_PDF_OPEN_UNAVAILABLE_ALERT)}</Alert>
       ) : stateLoaded && (!pageEditor || revision !== undefined) ? (
         <ViewerIndexBookContext.Provider value={sample ? null : indexBook}>
           <PdfGpuViewer
             readingBook={{ folder: folderName, filename: fileName,
               source: sample ? 'sample:' + driveFileId : driveFileId ? 'drive:' + driveFileId : '' }}
             url={pdfUrl}
-            loadSource={loadSource}
+            external={sample || !!driveFileId}
             progressHost={progressHost}
-            previewRevision={revision && !sample && !driveFileId ? revision : undefined}
-            onPreviewConflict={onPreviewConflict}
+            onRevisionConflict={onRevisionConflict}
             documentId={documentUrl}
             pageEdit={pageEdit}
             assistantViewer={assistantViewer}

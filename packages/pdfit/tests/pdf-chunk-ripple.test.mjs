@@ -5,7 +5,6 @@ import { RippleDownloads, rippleOrder } from '../dist/front/viewer/chunks/ripple
 import { ChunkWorkers } from '../dist/front/viewer/chunks/workers.js';
 import { fetchChunk, fetchChunkManifest, rippleLimit } from '../dist/front/viewer/chunks/http.js';
 import { ChunkPdfProvider } from '../dist/front/viewer/chunks/index.js';
-import { DocumentLoadSource } from '../dist/front/viewer/documentLoadSource.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const url = '/api/folders/books/files/test.pdf?pageEditRevision=r1';
@@ -24,10 +23,9 @@ const response = (id, overrides = {}) => new Response(data(id), {
 
 function harness(t, {count = 20, limit = 6} = {}) {
   const pending = new Map(), calls = [], failures = [], loaded = [];
-  const source = new DocumentLoadSource();
   const {chunks} = book(count * 20);
   const loader = new RippleDownloads({
-    chunks, progress: source.beginChunks(chunks), limit, received: id => loaded.push(id), failed: error => failures.push(error),
+    chunks, limit, received: id => loaded.push(id), failed: error => failures.push(error),
     download(id, signal, urgent) {
       assert.equal(pending.has(id), false, 'duplicate fetch');
       const next = Promise.withResolvers();
@@ -44,30 +42,8 @@ function harness(t, {count = 20, limit = 6} = {}) {
     }
     await tick();
   };
-  return {loader, calls, pending, failures, loaded, complete, source};
+  return {loader, calls, pending, failures, loaded, complete};
 }
-
-test('header blocks show out-of-order downloads, background failure and retry at their actual positions', async t => {
-  const {loader, pending, complete, source} = harness(t, { count: 5 });
-  const states = () => source.chunkBlocks.map(block => block.state);
-  loader.observe(45, [], true);
-  assert.deepEqual(states(), ['pending','pending','loading','pending','pending']);
-  await complete(3);
-  loader.firstPaint();
-  assert.deepEqual(states(), ['pending','loading','received','loading','pending']);
-  const version = source.getChunkVersion();
-  pending.get(2).reject({status:503});
-  pending.delete(2);
-  await tick();
-  assert.ok(source.getChunkVersion() > version);
-  assert.deepEqual(states(), ['pending','failed','received','loading','pending']);
-  loader.observe(21, [], true);
-  assert.equal(states()[1], 'loading');
-  await complete(2,4);
-  assert.deepEqual(source.getChunkProgress(), {loaded:3, total:5});
-  await complete(...pending.keys());
-  assert.deepEqual(states(), Array(5).fill('received'));
-});
 
 test('ripple keeps expanding to both edges without gaps', () => {
   const { chunks } = book(235);
@@ -154,16 +130,16 @@ test('HTTP/1.1 limits full waves to four while preserving the foreground lane', 
   assert.deepEqual([...pending.keys()], [10,11,18,19]);
 });
 
-test('a missing chunk after a successful manifest wakes waiters and returns to the original file', async t => {
+test('a missing chunk aborts outstanding waiters without switching sources', async t => {
   const {loader, pending, complete, failures} = harness(t);
   loader.observe(1, [], true);
   await complete(1);
   loader.firstPaint();
   const waiter = loader.wait(3);
-  pending.get(2).reject({ status: 202 });
+  pending.get(2).reject({ status: 404 });
   await assert.rejects(waiter, { name:'AbortError' });
   await tick();
-  assert.deepEqual(failures, [{ status:202 }]);
+  assert.deepEqual(failures, [{ status:404 }]);
 });
 
 test('one or two core budgets retain the active spread during warm-up', async () => {
@@ -236,14 +212,14 @@ test('HTTP/1.1 leaves slots for SSE and the current page, checks revision and ge
   Object.defineProperty(reply, 'url', { value: expected });
   t.mock.method(performance, 'getEntriesByName', key => key === expected ? [{nextHopProtocol:'http/1.1'}] : []);
   const sent = t.mock.method(globalThis, 'fetch', async () => reply);
-  const result = await fetchChunkManifest(url, signal, 35);
+  const result = await fetchChunkManifest(url, signal, assert.fail);
   assert.equal(rippleLimit(result), 4);
-  assert.match(sent.mock.calls[0].arguments[0], /chunks\/manifest\?pageEditRevision=r1&page=35/);
+  assert.match(sent.mock.calls[0].arguments[0], /chunks\/manifest\?pageEditRevision=r1/);
   reply = new Response(null, {status:202});
-  assert.equal(await fetchChunkManifest(url, signal), undefined);
+  await assert.rejects(fetchChunkManifest(url, signal, assert.fail), { status: 202 });
   for (const invalid of [{id:2, start:20, end:40}, {id:2, start:22, end:40}, {id:5, start:21, end:40}]) {
     reply = Response.json({ ...manifest, chunks:[manifest.chunks[0], invalid, manifest.chunks[2]] });
-    assert.equal(await fetchChunkManifest(url, signal), undefined);
+    await assert.rejects(fetchChunkManifest(url, signal, assert.fail), { status: 422 });
   }
   reply = Response.json({ ...manifest, revision: 'r2' });
   await assert.rejects(fetchChunkManifest(url, signal), {status:409});
@@ -258,7 +234,7 @@ test('HTTP/1.1 leaves slots for SSE and the current page, checks revision and ge
 test('provider maps edited chunk ranges to local coordinates while publishing the full layout', async t => {
   const manifest = book(43);
   manifest.chunks = [{id:1,start:1,end:16}, {id:2,start:17,end:39}, {id:3,start:40,end:43}];
-  const requests = [], opened = [], renders = [], errors = [], progress = [];
+  const requests = [], opened = [], renders = [], errors = [];
   t.mock.method(globalThis, 'fetch', async (target, init) => {
     const id = Number(target.match(/chunks\/(\d+)\?/)[1]);
     requests.push([id, init.priority]);
@@ -277,13 +253,8 @@ test('provider maps edited chunk ranges to local coordinates while publishing th
     },
     renderPreview: render, renderTile: render, renderRegion: render, dispose() {},
   });
-  const source = new DocumentLoadSource();
-  source.subscribe(() => {
-    const {loaded,total} = source.getChunkProgress();
-    if (loaded !== progress.at(-1)?.[0]) progress.push([loaded,total]);
-  });
   const provider = new ChunkPdfProvider({url, manifest, initialPage: 43, onError: e => errors.push(e),
-    onConflict: assert.fail, onProgress: source.beginChunks(manifest.chunks)}, create);
+    onConflict: assert.fail}, create);
   t.after(() => provider.dispose());
   let frame;
   provider.attach({
@@ -298,12 +269,10 @@ test('provider maps edited chunk ranges to local coordinates while publishing th
   assert.equal((await provider.renderRegion({pageIndex:40})).pageIndex, 40);
   assert.deepEqual(renders, [3,2,1]);
   assert.deepEqual(requests, [[3,'high']]);
-  assert.deepEqual(source.chunkBlocks[2], {id:3,start:40,end:43,state:'received'});
   frame({paintedPageIndices:[42]});
   await provider.textPage(0);
   await tick();
   assert.deepEqual(requests, [[3,'high'],[1,'low'],[2,'low']]);
-  assert.deepEqual(progress, [[0,3],[1,3],[2,3],[3,3]]);
   assert.deepEqual(opened, [3,2]);
   assert.equal(provider.canPrefetchPage(0), true);
   await provider.renderPreview({pageIndex: 0});
@@ -315,7 +284,7 @@ test('provider maps edited chunk ranges to local coordinates while publishing th
   assert.deepEqual(errors, []);
 });
 
-test('failed speculative previews trigger fallback only when entering the failed page', async t => {
+test('failed speculative previews fail the viewer only when entering the failed page', async t => {
   const errors = [];
   t.mock.method(globalThis, 'fetch', async () => response(1));
   const create = async () => ({

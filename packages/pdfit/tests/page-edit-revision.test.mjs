@@ -26,7 +26,7 @@ test('CIFS remount keeps the file revision and accepts old edit records', linux,
   assert.notEqual(localPdfRevision({ ...after, dev: 0x801n }), localPdfRevision({ ...after, dev: 0x802n }));
 });
 
-test('save publishes the viewer revision and rejects a second save from the same tab snapshot', async t => {
+test('a catalog revision still identifies the correct file and rejects changed bytes', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'pdfit-revision-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const file = path.join(root, 'book.pdf');
@@ -38,15 +38,8 @@ test('save publishes the viewer revision and rejects a second save from the same
   assert.equal(String(await readLocalPdf(volume, file, version)), 'original');
   const prior = process.platform === 'linux' && s.dev < 256n ? legacy(s, 144n) : version;
   assert.equal(String(await readLocalPdf(volume, file, prior)), 'original');
-  const events = [];
-  const journal = { pending: async () => null, begin() {}, complete() {}, cleanAssets() {} };
-  const edits = createPageEditCoordinator({ volume, getFilePath: () => file }, journal, () => undefined, e => events.push(e));
-  const change = { operation: 'delete', page: 122, pageCount: 122 };
-  const revision = await edits.save(book, prior, Buffer.from('edited'), change);
-  assert.deepEqual(events, [{ ...book, previousRevision: prior, revision, change }]);
-  assert.equal(String(await readLocalPdf(volume, file, revision)), 'edited');
-  await assert.rejects(edits.save(book, prior, Buffer.from('stale'), change), { code: 'conflict' });
-  assert.equal(String(await readFile(file)), 'edited');
+  await writeFile(file, 'replacement');
+  await assert.rejects(readLocalPdf(volume, file, prior), { code: 'conflict' });
 });
 
 test('recovery discards an unpublished edit from a previous mount', linux, async t => {

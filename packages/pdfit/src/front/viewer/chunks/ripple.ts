@@ -8,9 +8,6 @@ export function* rippleOrder(center: number, count: number) {
   }
 }
 
-export type ChunkState = 'pending' | 'loading' | 'received' | 'failed';
-export type ChunkUpdate = (id: number, state: Exclude<ChunkState, 'pending'>) => void;
-
 interface Options {
   chunks: readonly PdfChunkRange[];
   limit: number;
@@ -18,7 +15,6 @@ interface Options {
   received(id: number, data: Blob): void;
   moved?(center: number): void;
   failed(error: unknown): void;
-  progress?: ChunkUpdate;
 }
 
 type Waiter = (blob?: Blob) => void;
@@ -104,7 +100,6 @@ export class RippleDownloads {
   private start(id: number, reserved: boolean, urgent: boolean) {
     const wave = this.wave!;
     this.running.add(id);
-    this.options.progress?.(id, 'loading');
     if (reserved) this.foreground = true;
     else this.background++;
     const { signal } = this.abort;
@@ -113,14 +108,12 @@ export class RippleDownloads {
       this.blobs.set(id, blob);
       this.options.received(id, blob);
       this.waiting.get(id)?.forEach(resolve => resolve(blob));
-      this.options.progress?.(id, 'received');
     }, error => {
       if (signal.aborted) return;
-      this.options.progress?.(id, 'failed');
       const status = (error as { status?: number })?.status;
       // A background miss can be retried on demand. Access or revision loss is
       // terminal even when discovered by a request from an older wave.
-      if (this.isVisible(id) || status === 202 || status === 401 || status === 403 || status === 404 || status === 409) {
+      if (this.isVisible(id) || status === 401 || status === 403 || status === 404 || status === 409) {
         this.dispose();
         this.options.failed(error);
       }

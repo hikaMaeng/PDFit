@@ -30,12 +30,12 @@ export const PageEditLayer = memo(function PageEditLayer({ controller, viewport,
   viewport: HTMLDivElement;
   model: PageEditModel;
   onSaved: OnPageEditSaved;
-  painted?: readonly number[];
+  painted: readonly number[];
 }) {
   const { t } = usePdfitI18n();
   const saving = useSyncExternalStore(model.subscribe, model.getSaving, model.getSaving);
   const { visiblePages: visible, pageCount, ready } = useViewerSnapshot(controller, EMPTY_PAGES, selectPages);
-  const visiblePages = useMemo(() => painted ? visible.filter(index => painted.includes(index)) : visible, [painted, visible]);
+  const visiblePages = useMemo(() => visible.filter(index => painted.includes(index)), [painted, visible]);
   const groups = useRef(new Map<number, HTMLElement>());
 
   useLayoutEffect(() => {

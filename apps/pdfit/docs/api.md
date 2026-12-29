@@ -167,10 +167,10 @@ ComicAI는 컷의 `seed`를 `0`~`4294967295` 정수로 보낼 수 있다. PDFit�
 
 말풍선을 여백으로 옮길 때는 같은 `stage`와 `page`에 `value: { marginPanel }`을 보낸다. `marginPanel`은 전체 만화에서 1부터 세는 컷 번호다. ComicAI는 선택한 컷이 속한 쪽을 펼치고 저장한 그림과 대사로 새 합성을 검수한다. 변경한 판형이 검수를 통과하기 전에는 기존 발행본을 제공한다.
 
-## Startup page preview
+## Opening a book
 
-When the library opens a new viewer window for a local book, it sends an account-scoped `HEAD /api/folders/:name/files/:filename` with `X-Pdfit-Open: 1`. On a Windows UNC library, this starts the file checks and opens and closes the original while the window loads. It sends no PDF bytes and does not fill the PDF cache. A regular HEAD can still use the catalog alone. Reusing an active window skips the hint.
+The viewer reads the revision from the page-edit endpoint, then requests `GET /api/folders/:name/files/:filename/chunks/manifest?pageEditRevision=…`. A published book returns JSON. A book that needs preparation returns one `application/x-ndjson` stream. The server sends progress records, then the manifest or a terminal error with `status` and `code`. Blank lines keep the connection alive.
 
-The viewer starts the revision-bound download alongside the preview and WebGPU initialization. It reads the response once and displays progress as bytes arrive. When the renderer attaches, it receives the current byte count and subsequent updates. Initialization failure or closing the viewer cancels the download. On UNC paths the server allows 16 seconds per guarded path check or open for the hint, the preview and the revision-bound PDF. The default for other operations remains 8 seconds. A timeout still triggers the 15-second cooldown.
+The stages are `queued`, `inspecting`, `splitting` and `publishing`. The last two include `completed` and `total` (chunks), `pages` (book length), and the inclusive one-based `start` and `end` pages. Readers joining a job receive its current stage. Closing a tab detaches that reader.
 
-`POST /api/folders/:name/files/:filename/preview` accepts the one-based `page` and the current `revision` from the page-edit metadata endpoint. The account-scoped response is a JPEG with the revision, page number, page count, and dimensions under the `X-Pdfit-Preview-*` headers. This endpoint serves one read-only image. The full PDF still opens with its revision-bound file URL. [Folder route](../../../packages/pdfit/src/server/routes/folders.ts)
+Once the manifest passes validation, the viewer requests `GET /api/folders/:name/files/:filename/chunks/:id?pageEditRevision=…&generation=…`. The viewer checks the generation and chunk ID before rendering. A conflict triggers a revision check. A missing revision, an unsupported PDF or a failed job prevents opening. Document export and outline extraction may still request the original. [Chunk routes](../../../packages/pdfit/src/server/pdf-chunks/router.ts)

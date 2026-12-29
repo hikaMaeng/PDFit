@@ -61,8 +61,8 @@ export class PageTextSource {
   private readonly documents: PageTextDocuments;
   private ocr?: SelectionOcr;
 
-  constructor(source: ConstructorParameters<typeof PageTextDocuments>[0], private readonly provider: PdfRasterProvider) {
-    this.documents = new PageTextDocuments(source);
+  constructor(private readonly provider: PdfRasterProvider & ConstructorParameters<typeof PageTextDocuments>[0]) {
+    this.documents = new PageTextDocuments(provider);
   }
 
   read = async (pageIndex: number, signal: AbortSignal): Promise<SelectablePageText> => {

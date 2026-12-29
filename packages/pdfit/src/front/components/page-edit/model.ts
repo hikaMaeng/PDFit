@@ -94,7 +94,7 @@ export class PageEditModel {
         if (typeof result.revision === 'string' && result.revision) return result;
       }
     } catch {
-      // Let the viewer try its original URL when the edit endpoint is unavailable.
+      // A missing revision blocks the viewer until refresh succeeds.
     }
   }
 

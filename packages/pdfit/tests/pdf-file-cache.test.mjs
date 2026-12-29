@@ -42,7 +42,7 @@ async function fixture(t, { cached = {}, queued = false, unc = false, catalog } 
   const router = createFoldersRouter(filesystem, watcher.refresh, undefined, undefined, undefined, undefined,
     { relocateBook: (_folder, _filename, _destination, saved) => saved, mutateFiles: watcher.mutateFiles },
     undefined, undefined, undefined, undefined, operations, undefined, undefined, cache,
-    undefined, undefined, undefined, undefined, catalog);
+    undefined, undefined, undefined, catalog);
   const server = express().use(express.json()).use('/api/folders', router).listen(0, '127.0.0.1');
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
@@ -67,7 +67,7 @@ async function fixture(t, { cached = {}, queued = false, unc = false, catalog } 
   return { request, waitForTier, file, library, disk, cache, endpoint, filesystem, watcher };
 }
 
-test('only explicit UNC preparation reaches disk on HEAD and never fills the file cache', async t => {
+test('UNC metadata HEAD never opens a PDF, even with the former startup hint', async t => {
   let revision;
   const catalog = { async book() { return { sizeBytes: 4, revision, fileRevision: revision, tag: 'current' }; } };
   const f = await fixture(t, { unc: true, queued: true, catalog });
@@ -83,32 +83,16 @@ test('only explicit UNC preparation reaches disk on HEAD and never fills the fil
   assert.equal(plain.response.status, 200);
   assert.equal(run.mock.callCount(), 0);
   const hint = { method: 'HEAD', headers: { 'X-Pdfit-Open': '1' } };
-  // Hold the path check inside openLocalPdfVersion for the observed cold-open
-  // interval. The old 8 s timeout would leave the guard offline for another 15 s.
-  const check = f.filesystem.checkLocalPath;
-  let delayed = false;
-  t.mock.method(f.filesystem, 'checkLocalPath', async (...args) => {
-    if (!delayed) {
-      delayed = true;
-      await new Promise(setImmediate);
-      t.mock.timers.tick(11_370);
-    }
-    await check(...args);
-  });
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   const prepared = await f.request('one.pdf', hint);
-  t.mock.timers.reset();
-  assert.equal(delayed, true);
-  assert.equal(f.filesystem.volume.isOffline(), false);
   assert.equal(prepared.response.status, 200);
   assert.equal(prepared.body.length, 0);
-  assert.deepEqual(run.mock.calls.map(call => call.arguments[1]), [16_000, 16_000]);
+  assert.equal(run.mock.callCount(), 0);
   assert.equal(lookup.mock.callCount(), 0);
   assert.equal(schedule.mock.callCount(), 0);
   await fs.writeFile(source, 'replacement');
   assert.equal((await f.request('one.pdf?pageEditRevision=' + revision)).response.status, 409);
-  assert.deepEqual(run.mock.calls.slice(2).map(call => call.arguments[1]), [16_000, 16_000]);
-  assert.equal((await f.request('one.pdf', hint)).response.status, 404);
+  assert.deepEqual(run.mock.calls.map(call => call.arguments[1]), [16_000, 16_000]);
+  assert.equal((await f.request('one.pdf', hint)).response.status, 200);
 });
 
 test('PDF HTTP responses and file versions agree across cache tiers', async (t) => {

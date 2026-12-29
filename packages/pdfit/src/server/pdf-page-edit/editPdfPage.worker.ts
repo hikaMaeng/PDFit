@@ -10,7 +10,7 @@ export interface EditedChunk {
   pages: PdfChunkManifest['pages'];
   hash: string;
 }
-export type PdfPageEditResult = Result & { chunks?: EditedChunk[] };
+export type PdfPageEditResult = Extract<Result, { error: unknown }> | (Extract<Result, { bytes: Uint8Array }> & { chunks: EditedChunk[] });
 
 // This extra copy is only needed on the insertion which crosses 40 pages.
 async function split(bytes: Uint8Array, count: number) {
@@ -52,13 +52,13 @@ async function editedChunks(bytes: Uint8Array, count: number) {
 
 if (!parentPort) throw new Error('PDF page editing requires a worker.');
 const port = parentPort;
-port.on('message', async ({ source, input, chunk }: { source: Uint8Array; input: PdfPageEditInput; chunk: boolean }) => {
+port.on('message', async ({ source, input }: { source: Uint8Array; input: PdfPageEditInput }) => {
   const result = await editPdfOperations(source, [input]);
-  if (chunk && 'bytes' in result) {
+  if ('bytes' in result) {
     const chunks = await editedChunks(result.bytes, result.change.pageCount);
     if (!chunks) return port.postMessage({ error: 'unsupported' });
     return port.postMessage({ change: result.change, bytes: chunks[0].bytes, chunks },
       chunks.map(part => part.bytes.buffer as ArrayBuffer));
   }
-  port.postMessage(result, 'bytes' in result ? [result.bytes.buffer as ArrayBuffer] : []);
+  port.postMessage(result);
 });

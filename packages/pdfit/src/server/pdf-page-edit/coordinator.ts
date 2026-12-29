@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -12,13 +12,12 @@ import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import { PdfPageEditError } from './editPdfPage.js';
 import type { PageEditBook, PageEditJournal, PageEditJournalEntry, PageEditSource } from './journal.js';
 import { chunkIdentity } from '../pdf-chunks/storage.js';
-import { checkViewerRevision } from './source.js';
 import { editChunk } from '../pdf-chunks/edit.js';
 import { createWritebackQueue } from '../pdf-chunks/writeback.js';
 import type { ChunkService } from '../pdf-chunks/service.js';
 import type { TaskSchedulerPort } from '../tasks/taskScheduler.js';
 import type { PdfPageEditInput } from './editPdfPage.worker.js';
-import { localPdfRevision, localPdfStat, matchesFileRevision, readLocalPdf, replaceLocalPdf } from './localFile.js';
+import { localPdfRevision, localPdfStat, matchesFileRevision, readLocalPdf } from './localFile.js';
 
 function sourceOf(stat: BigIntStats): PageEditSource {
   const size = Number(stat.size);
@@ -116,7 +115,6 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
       return serial(book, async () => {
         await metadataReady(book);
         const target = await chunks.editTarget(book, revision, input.page);
-        if (!target) throw new PdfPageEditError('chunk-pending');
         const { files, change } = await editChunk(target, input, progress);
         const service = ocr();
         const commit = async () => {
@@ -172,35 +170,6 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
         if ((revision && current !== revision && revision !== row?.alias) ||
           (!revision && await journal.requiresRevision(book))) throw new PdfPageEditError('conflict');
         return work();
-      });
-    },
-    async save(book: PageEditBook, revision: string, bytes: Uint8Array, change: PdfPageEditChange, viewerHost?: string,
-      progress?: PdfPageEditProgress, physicalRevision = revision) {
-      if (!pdfitBackgroundTasksEnabled()) throw new PdfPageEditError('unsupported');
-      return serial(book, async () => {
-        await recover(book);
-        if (catalog) {
-          const row = await catalog.book(book);
-          if (!row) throw new PdfPageEditError('missing');
-          if (row.physicalRevision) throw new PdfPageEditError('busy');
-          checkViewerRevision(row, revision);
-        }
-        await invalidatePdf?.(file(book));
-        return replaceLocalPdf(volume, file(book), physicalRevision, bytes, async (original, staged, publish) => {
-          const service = ocr();
-          const commit = async () => {
-            const entry = { book, previous: sourceOf(original), viewerRevision: revision,
-              nextRevision: catalog ? randomBytes(32).toString('hex') : undefined, change, staged, digest: digest(bytes), viewerHost };
-            await journal.begin(entry);
-            // A rename can succeed before the follow-up stat fails. See docs/api.md#document-scan.
-            service?.scan?.invalidate(book.folder, book.filename);
-            const current = sourceOf(await publish());
-            progress?.('updating');
-            await finish(entry, current, service);
-            return entry.nextRevision ?? current.revision;
-          };
-          return service ? service.withPageEdit(commit) : commit();
-        }, checkLocalPath);
       });
     },
   };

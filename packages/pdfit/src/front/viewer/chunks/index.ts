@@ -2,7 +2,7 @@ import type { PdfDocumentEngine, PdfGpuViewerController, PdfRasterProvider, PdfR
 import { findPdfChunk, type PdfChunkManifest } from '../../../common/protocol/pdfChunks.js';
 import { spreadRowPages } from '../spreadPairing.js';
 import { chunkError, fetchChunk, rippleLimit } from './http.js';
-import { RippleDownloads, type ChunkUpdate } from './ripple.js';
+import { RippleDownloads } from './ripple.js';
 import { ChunkWorkers, chunkWorkerLimit } from './workers.js';
 
 export { fetchChunkManifest } from './http.js';
@@ -16,7 +16,7 @@ interface Options {
   initialPage?: number | null;
   onConflict(): void;
   onError(error: unknown): void;
-  onProgress?: ChunkUpdate;
+  blobs?: readonly Blob[];
 }
 
 /** Remote chunk transport, local PDFium rendering. The webapi scheduler gives
@@ -37,7 +37,8 @@ export class ChunkPdfProvider implements PdfRasterProvider {
     this.downloads = new RippleDownloads({
       chunks: manifest.chunks,
       limit: rippleLimit(manifest),
-      download: (id, signal, urgent) => fetchChunk(url, manifest, id, signal, urgent),
+      download: (id, signal, urgent) => options.blobs
+        ? Promise.resolve(options.blobs[id - 1]) : fetchChunk(url, manifest, id, signal, urgent),
       received: (id, blob) => {
         this.workers.prepare(id, blob);
         this.ready.forEach(listener => listener());
@@ -49,7 +50,6 @@ export class ChunkPdfProvider implements PdfRasterProvider {
         }
       },
       failed: error => this.fail(error),
-      progress: options.onProgress,
     });
     this.workers = new ChunkWorkers(manifest, () => this.downloads.center, id => this.downloads.isVisible(id), createEngine);
     const initial = this.page(options.initialPage);
@@ -90,7 +90,7 @@ export class ChunkPdfProvider implements PdfRasterProvider {
       if (!state.pageCount || !state.activePage) return;
       this.visiblePages = state.visiblePages;
       // PDFGPU keeps failed preview keys for the lifetime of the document.
-      // Only leave chunk mode if the user actually reaches that preview.
+      // Report the error only if the user actually reaches that preview.
       if (this.failedPreviews.size) {
         for (const index of this.visiblePages) {
           const failure = this.failedPreviews.get(index);

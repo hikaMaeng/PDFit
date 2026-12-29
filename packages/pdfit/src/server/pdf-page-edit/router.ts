@@ -10,7 +10,7 @@ const imageUpload = multer({
 }).single('image');
 
 const errorStatuses: Record<PdfPageEditErrorCode, number> = {
-  conflict: 409, invalid: 400, image: 422, 'too-large': 413, unsupported: 422, busy: 429, missing: 404, 'last-page': 422, 'chunk-pending': 423,
+  conflict: 409, invalid: 400, image: 422, 'too-large': 413, unsupported: 422, busy: 429, missing: 404, 'last-page': 422,
 };
 
 export function mountPdfPageEdit(

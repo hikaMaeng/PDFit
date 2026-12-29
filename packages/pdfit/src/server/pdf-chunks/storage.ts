@@ -36,7 +36,7 @@ interface ChunkMeta {
   pages: Pages;
 }
 
-export interface ChunkJob { source: ChunkSource; missing?: StoredChunk[]; pageCount?: number }
+export interface ChunkJob { completed?: Int32Array; source: ChunkSource; missing?: StoredChunk[]; pageCount?: number }
 export const checksum = (data: string) => createHash('sha256').update(data).digest('hex');
 export { chunkIdentity };
 
@@ -183,7 +183,7 @@ export async function publishManifest(source: ChunkSource, disk: DiskManifest, v
   }
 }
 
-export async function readManifest(source: ChunkSource, plan: StoredChunk[], pageCount: number, checkFiles: boolean) {
+export async function readManifest(source: ChunkSource, plan: StoredChunk[], pageCount: number) {
   try {
     await checkDirectory(source.cacheRoot, directory(source));
     const disk = await metadata<DiskManifest>(manifestFile(source));
@@ -197,16 +197,6 @@ export async function readManifest(source: ChunkSource, plan: StoredChunk[], pag
           const range = manifest.chunks[index];
           return files[index].fileKey !== fileKey || id !== range.id || start !== range.start || end !== range.end;
         })) return;
-    if (checkFiles) {
-      // Bound metadata I/O even for very long books. Individual downloads re-check the open descriptor.
-      for (let i = 0; i < files.length; i += 12) {
-        const valid = await Promise.all(files.slice(i, i + 12).map(async ({ fileKey, identity }) => {
-          const stat = await lstat(chunkPath(source, fileKey), { bigint: true });
-          return stat.isFile() && chunkIdentity(stat) === identity;
-        }));
-        if (!valid.every(Boolean)) return;
-      }
-    }
     return manifest;
   } catch (error) {
     if (!(error instanceof TypeError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;

@@ -58,9 +58,11 @@ test('one logical revision survives chunk retry and host changes but rejects dif
     await catalog.saveCount(book, stamp, 22);
     chunks = createChunkService({ catalog, filesystem, scheduler, cacheRoot: path.join(root, '__chunk') });
     const run = async state => {
-      assert.equal(await chunks.request(book), 'pending');
+      const opening = chunks.open(book, previous, () => {}, new AbortController().signal);
+      if (state === 'failed') await assert.rejects(opening);
+      else await opening;
       await scheduler.whenIdle();
-      assert.deepEqual(await chunks.states([book]), [state]);
+      assert.deepEqual(await catalog.chunkStates([book]), [state]);
     };
     async function original() {
       const opened = await openReaderPdf(filesystem, source, await catalog.book(book), previous);
@@ -79,15 +81,15 @@ test('one logical revision survives chunk retry and host changes but rejects dif
     assert.equal(current.revision, previous);
     assert.equal(current.digest, createHash('sha256').update(bytes).digest('hex'));
     assert.equal(current.alias, undefined);
-    assert.equal((await chunks.open(book, previous, 21)).pageCount, 21);
-    await assert.rejects(chunks.open(book, physical, 1), { code: 'conflict' });
+    assert.equal((await chunks.open(book, previous, assert.fail, new AbortController().signal)).pageCount, 21);
+    await assert.rejects(chunks.open(book, physical, assert.fail, new AbortController().signal), { code: 'conflict' });
     // An existing range map alone must not bypass the first content inspection.
     await pool.query('DELETE FROM reader_pdf_sources');
-    assert.equal(await chunks.open(book, previous, 1), undefined);
+    assert.equal((await chunks.open(book, previous, () => {}, new AbortController().signal)).pageCount, 21);
     for (let i = 0; i < 250 && !(await catalog.book(book)).digest; i++) await delay(10);
     await scheduler.whenIdle();
     assert.equal((await catalog.book(book)).digest, current.digest);
-    assert.equal((await chunks.open(book, previous, 1)).pageCount, 21);
+    assert.equal((await chunks.open(book, previous, assert.fail, new AbortController().signal)).pageCount, 21);
     const move = async data => {
       await writeFile(source + '.copy', data);
       await utimes(source + '.copy', modified, modified);
@@ -96,34 +98,23 @@ test('one logical revision survives chunk retry and host changes but rejects dif
     await move(bytes);
     assert.notEqual(localPdfRevision(await stat(source, { bigint: true })), physical);
     assert.deepEqual(await original(), bytes);
-    assert.equal(await chunks.open(book, previous, 1), undefined);
+    assert.equal((await chunks.open(book, previous, () => {}, new AbortController().signal)).pageCount, 21);
     for (let i = 0; i < 250 && (await catalog.book(book)).verifiedIdentity === current.verifiedIdentity; i++) await delay(10);
     await scheduler.whenIdle();
-    assert.equal((await chunks.open(book, previous, 1)).chunks.length, 2);
+    assert.equal((await chunks.open(book, previous, assert.fail, new AbortController().signal)).chunks.length, 2);
     assert.equal((await catalog.book(book)).revision, previous);
     const changed = Buffer.from(bytes);
     changed[7] = changed[7] === 55 ? 54 : 55;
     assert.equal((await PDFDocument.load(changed)).getPageCount(), 21);
     await move(changed);
     await assert.rejects(original(), { code: 'conflict' });
-    await assert.rejects(chunks.open(book, previous, 1), { code: 'conflict' });
+    await assert.rejects(chunks.open(book, previous, assert.fail, new AbortController().signal), { code: 'conflict' });
     assert.equal((await catalog.book(book)).digest, current.digest);
 
     await move(bytes);
-    const events = [];
-    const edits = createPageEditCoordinator(filesystem, store.pageEditJournal, () => undefined,
-      event => events.push(event), undefined, catalog);
-    const pinned = localPdfRevision(await stat(source, { bigint: true }));
-    doc.removePage(0);
-    const edited = Buffer.from(await doc.save());
-    const change = { operation: 'delete', page: 1, pageCount: 20 };
-    const revision = await edits.save(book, previous, edited, change, undefined, undefined, pinned);
-    assert.notEqual(revision, localPdfRevision(await stat(source, { bigint: true })));
-    assert.equal((await catalog.book(book)).revision, revision);
-    assert.equal(events[0].revision, revision);
-    await assert.rejects(original(), { code: 'conflict' });
-    const opened = await openReaderPdf(filesystem, source, await catalog.book(book), revision);
-    try { assert.deepEqual(await opened.handle.readFile(), edited); } finally { await opened.handle.close(); }
+    const restored = await chunks.open(book, previous, () => {}, new AbortController().signal);
+    assert.equal(restored.pageCount, 21);
+    assert.deepEqual(await original(), bytes);
   });
 
 test('chunk editing moves the PG map before publication and preserves the reader revision after write-back',
@@ -170,28 +161,28 @@ test('chunk editing moves the PG map before publication and preserves the reader
     const save = (revision, operation, page) => coordinator.saveChunk(chunks, book, revision, { page, operation });
     const failures = () => scheduler.status().types.flatMap(type => type.recentFailures);
     const start = (await catalog.book(book)).revision;
-    assert.deepEqual(await chunks.states([book]), ['missing']);
+    assert.deepEqual(await catalog.chunkStates([book]), ['missing']);
     const rejection = await catalog.requestChunk(book, false);
     await pool.query("UPDATE reader_pdf_chunk_status SET state='unsupported' WHERE job_id=$1", [rejection.ticket.id]);
-    assert.deepEqual(await chunks.states([book]), ['missing']);
+    assert.deepEqual(await catalog.chunkStates([book]), ['missing']);
     const retry = await catalog.requestChunk(book, false);
     assert.equal(await catalog.settleChunk(retry.ticket, 'unsupported'), true);
-    assert.deepEqual(await chunks.states([book]), ['unsupported']);
+    assert.deepEqual(await catalog.chunkStates([book]), ['unsupported']);
     assert.deepEqual(await catalog.requestChunk(book, false), { state: 'unsupported' });
     await pool.query("DELETE FROM reader_pdf_chunk_status WHERE job_id=$1", [retry.ticket.id]);
-    await assert.rejects(save(start, 'insert-before', 20), { code: 'chunk-pending' });
+    await assert.rejects(save(start, 'insert-before', 20), { code: 'conflict' });
     assert.deepEqual(events, []);
-    for (let i = 0; i < 500 && !scheduler.status().types[0].completedTotal; i++) await delay(10);
+    assert.deepEqual(await catalog.chunkStates([book]), ['missing']);
+    const first = await chunks.open(book, start, () => {}, new AbortController().signal);
     await scheduler.whenIdle();
     assert.deepEqual(failures(), []);
-    const first = await chunks.open(book, start, 20);
     assert.equal(first.pageCount, 41);
-    assert.deepEqual(await chunks.states([book, { ...book, filename: 'absent.pdf' }, book]),
+    assert.deepEqual(await catalog.chunkStates([book, { ...book, filename: 'absent.pdf' }, book]),
       ['ready', 'missing', 'ready']);
-    assert.equal(await chunks.request(book), 'ready');
+    assert.equal((await chunks.open(book, start, assert.fail, new AbortController().signal)).pageCount, 41);
     // A pre-upgrade mapping is an inventory, never evidence of a complete set.
     await pool.query('DELETE FROM reader_pdf_chunk_status');
-    assert.deepEqual(await chunks.states([book]), ['missing']);
+    assert.deepEqual(await catalog.chunkStates([book]), ['missing']);
     const [legacy] = await catalog.pendingChunks(true);
     assert.deepEqual(legacy.book, book);
     const stamp = (await catalog.book(book)).stamp;
@@ -202,19 +193,19 @@ test('chunk editing moves the PG map before publication and preserves the reader
     assert.equal(await catalog.currentChunkTicket(legacy, stamp), false);
     assert.equal(await catalog.settleChunk(legacy, 'failed'), false);
     assert.equal(await catalog.currentChunkTicket(replacementJob.ticket, stamp), true);
-    assert.deepEqual(await chunks.states([book]), ['pending']);
+    assert.deepEqual(await catalog.chunkStates([book]), ['pending']);
     assert.equal(await catalog.settleChunk(replacementJob.ticket, 'failed'), true);
-    assert.deepEqual(await chunks.states([book]), ['failed']);
-    assert.equal(await chunks.request(book), 'pending');
+    assert.deepEqual(await catalog.chunkStates([book]), ['failed']);
+    await chunks.open(book, start, () => {}, new AbortController().signal);
     await scheduler.whenIdle();
-    assert.deepEqual(await chunks.states([book]), ['ready']);
+    assert.deepEqual(await catalog.chunkStates([book]), ['ready']);
     assert.equal(await catalog.settleChunk(legacy, 'failed'), false);
     // An FK cascade alone cannot move a cache directory.
     await pool.query("UPDATE books SET filename='moved.pdf' WHERE filename='lifecycle.pdf'");
-    assert.deepEqual(await chunks.states([{ ...book, filename: 'moved.pdf' }]), ['missing']);
+    assert.deepEqual(await catalog.chunkStates([{ ...book, filename: 'moved.pdf' }]), ['missing']);
     await pool.query("UPDATE books SET filename='lifecycle.pdf' WHERE filename='moved.pdf'");
     await pool.query("UPDATE books SET size=size+1 WHERE filename='lifecycle.pdf'");
-    assert.deepEqual(await chunks.states([book]), ['missing']);
+    assert.deepEqual(await catalog.chunkStates([book]), ['missing']);
     await pool.query("UPDATE books SET size=size-1 WHERE filename='lifecycle.pdf'");
     await pool.query(`INSERT INTO book_page_ocr_search(folder,filename,page_index,source_size,source_modified_at,body)
       SELECT folder,filename,3,size,modified_at,'stay searchable' FROM books WHERE folder=$1 AND filename=$2`,
@@ -223,7 +214,7 @@ test('chunk editing moves the PG map before publication and preserves the reader
     const duringRename = [];
     catalog.finishWriteback = async (job, physical) => {
       // The file now has a new inode but the transaction still points at the old base.
-      const snapshot = await chunks.open(book, job.revision, 1);
+      const snapshot = await chunks.open(book, job.revision, assert.fail, new AbortController().signal);
       const live = await chunks.chunk(book, job.revision, snapshot.generation, 1);
       await live.handle.close();
       duringRename.push(snapshot.pageCount);
@@ -245,8 +236,8 @@ test('chunk editing moves the PG map before publication and preserves the reader
         assert.equal(current.physicalRevision, localPdfRevision(await stat(source, { bigint: true })));
         assert.equal(await catalog.pageCount({ ...book, stamp: current.stamp }), count);
         assert.equal(await catalog.hasWriteback(book), true);
-        assert.deepEqual(await chunks.states([book]), ['ready']);
-        const live = await chunks.open(book, revision, Math.min(page, count));
+        assert.deepEqual(await catalog.chunkStates([book]), ['ready']);
+        const live = await chunks.open(book, revision, assert.fail, new AbortController().signal);
         assert.deepEqual(ranges(live), expected);
         assert.equal(live.pages.length, count);
         assert.deepEqual(await readFile(source), oldBytes);
@@ -255,14 +246,14 @@ test('chunk editing moves the PG map before publication and preserves the reader
       await scheduler.whenIdle();
       assert.deepEqual(failures(), []);
       assert.equal(await catalog.hasWriteback(book), false);
-      assert.deepEqual(await chunks.states([book]), ['ready']);
+      assert.deepEqual(await catalog.chunkStates([book]), ['ready']);
       const published = await catalog.book(book);
       assert.equal(published.alias, undefined);
       assert.equal(published.revision, revision);
       assert.equal(published.digest, createHash('sha256').update(await readFile(source)).digest('hex'));
       assert.equal(await catalog.pageCount({ ...book, stamp: published.stamp }), count);
-      const alias = await chunks.open(book, revision, 1);
-      const fresh = await chunks.open(book, published.revision, 1);
+      const alias = await chunks.open(book, revision, assert.fail, new AbortController().signal);
+      const fresh = await chunks.open(book, published.revision, assert.fail, new AbortController().signal);
       assert.equal(alias.generation, fresh.generation);
       assert.deepEqual(ranges(alias), expected);
       const pdf = await PDFDocument.load(await readFile(source));
@@ -306,7 +297,7 @@ test('chunk editing moves the PG map before publication and preserves the reader
     const replayed = await PDFDocument.load(await readFile(source));
     assert.equal(replayed.getPageCount(), 41);
     assert.equal(replayed.getPage(2).getRotation().angle, 90);
-    assert.equal((await chunks.open(book, latest, 3)).pageCount, 41);
+    assert.equal((await chunks.open(book, latest, assert.fail, new AbortController().signal)).pageCount, 41);
 
     // Hold the publisher and substitute an unrelated external file.
     // The edited chunks must remain available, the replacement must survive.
@@ -320,7 +311,7 @@ test('chunk editing moves the PG map before publication and preserves the reader
     await setImmediate();
     await scheduler.whenIdle();
     assert.deepEqual(await readFile(source), other);
-    assert.equal((await chunks.open(book, held, 6)).pageCount, 41);
+    assert.equal((await chunks.open(book, held, assert.fail, new AbortController().signal)).pageCount, 41);
     assert.equal((await catalog.queuedEdit(book)).revision, held);
     await assert.rejects(save(held, 'delete', 7), {code: 'conflict'});
   });

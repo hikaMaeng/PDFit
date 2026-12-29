@@ -7,7 +7,7 @@ export type PdfPageEditStage = typeof PDF_PAGE_EDIT_STAGES[number];
 export type PdfPageEditProgress = (stage: PdfPageEditStage) => void;
 
 export type PdfPageEditOperation = 'left' | 'right' | 'replace' | 'delete' | 'insert-before' | 'insert-after';
-export type PdfPageEditErrorCode = 'conflict' | 'invalid' | 'image' | 'too-large' | 'unsupported' | 'busy' | 'missing' | 'last-page' | 'chunk-pending';
+export type PdfPageEditErrorCode = 'conflict' | 'invalid' | 'image' | 'too-large' | 'unsupported' | 'busy' | 'missing' | 'last-page';
 
 export interface PdfPageEditChange {
   page: number;

@@ -277,6 +277,8 @@ export class ChunkCatalog {
       const { rows: [old] } = await client.query(`SELECT b.size,b.modified_at,e.revision, c.ranges,c.alias
         FROM books b JOIN reader_pdf_chunks c USING(folder,filename)
         LEFT JOIN pdf_page_edit_versions e USING(folder,filename)
+        JOIN reader_pdf_chunk_status s ON s.folder=b.folder AND s.filename=b.filename
+          AND NOT s.development AND s.state='ready' AND s.physical_revision=c.physical_revision AND s.source=${snapshot}
         WHERE b.folder=$1 AND b.filename=$2 AND NOT c.development AND c.physical_revision=$3 AND c.stamp=$4
           AND b.available AND NOT EXISTS(SELECT 1 FROM pdf_page_edit_pending p WHERE p.folder=$1 AND p.filename=$2)
         FOR UPDATE OF b,c`, [...ref, physical.revision, stampOf(physical)]);

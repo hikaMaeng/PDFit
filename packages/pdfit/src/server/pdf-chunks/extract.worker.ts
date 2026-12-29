@@ -157,6 +157,7 @@ export default defineTask<ChunkJob, Extraction>({
           const result = await split(pdf, doc, source, range, unchanged);
           if (reader.failed()) throw new Error('Could not read PDF source');
           if (result !== 'ready') return result;
+          if (job.completed) Atomics.add(job.completed, 0, 1);
         }
         return 'ready';
       } finally {

@@ -7,43 +7,6 @@ import test from 'node:test';
 import pg from 'pg';
 import { findPdfChunk } from '../dist/common/protocol/pdfChunks.js';
 import { createPostgresMetadataStore } from '../dist/server/postgres/index.js';
-import { DocumentLoadSource } from '../dist/front/viewer/documentLoadSource.js';
-import { pdfitMessage } from '../dist/front/i18n/messages.js';
-
-test('only the active book owns the chunk indicator and its localized count', () => {
-  const source = new DocumentLoadSource();
-  let changes = 0;
-  const unsubscribe = source.subscribe(() => changes++);
-  const ranges = Array.from({length: 20}, (_, i) => ({id:i+1, start:i*20+1, end:i*20+20}));
-  const update = source.beginChunks(ranges);
-  update(5, 'loading');
-  update(5, 'received');
-  const snapshot = source.getChunkProgress();
-  update(5, 'received');
-  assert.equal(source.getChunkProgress(), snapshot);
-  assert.equal(changes, 3);
-  assert.deepEqual(source.chunkBlocks[4], {id:5, start:81, end:100, state:'received'});
-  assert.equal(source.chunkBlocks[0].state, 'pending');
-  for (const language of ['en','ko','zh','es','hi','ar','fr','pt','ru','ms','bn','ja']) {
-    const label = pdfitMessage(language, 'viewer.pdf.chunks.status', snapshot);
-    assert.match(label, /1/);
-    assert.match(label, /20/);
-    assert.doesNotMatch(label, /[{}]/);
-  }
-  const next = source.beginChunks(ranges.slice(0, 3));
-  update(2, 'received');
-  assert.equal(source.getChunkProgress().loaded, 0);
-  source.clear();
-  next(1, 'received');
-  assert.equal(changes, 5);
-  assert.equal(source.chunkBlocks.length, 0);
-  assert.equal(source.getChunkProgress(), undefined);
-  assert.equal(source.getSource(), null);
-  unsubscribe();
-  source.beginChunks(ranges);
-  assert.equal(changes, 5);
-});
-
 const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
 test('page edit journal moves the resume page and the last chunk in the same commit', { skip: !connectionString }, async t => {
   const schema = 'chunks_' + randomUUID().replaceAll('-', '');
@@ -109,6 +72,10 @@ test('page edit journal moves the resume page and the last chunk in the same com
   const nextOp = { operation: 'insert-before', page: 21 };
   const commit = fileKey => catalog.commitChunkEdit(book, previous, previous.revision, before[1].fileKey,
     {...nextOp, pageCount: 401}, [{fileKey, length: 21}], nextOp);
+  // Legacy journal recovery changes the physical file. Editing requires a verified new publication.
+  await assert.rejects(commit('a'.repeat(32)), {code:'conflict'});
+  const repaired = await catalog.requestChunk(book, true);
+  assert.equal(await catalog.settleChunk(repaired.ticket, 'ready', previous.revision, 400), true);
   // A database error cannot move a bookmark without publishing its matching range.
   await pool.query('ALTER TABLE pdf_chunk_writeback ADD CONSTRAINT test_failure CHECK(false)');
   await assert.rejects(commit('f'.repeat(32)), {code:'23514'});

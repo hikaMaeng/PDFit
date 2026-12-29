@@ -10,7 +10,6 @@ import type { AssistantPanelRegistrar } from '../../assistantHost.js';
 type Props = {
   controller: PdfGpuViewerController | null;
   startup: boolean;
-  previewReady: boolean;
   page: number;
   pageCount: number;
   zoom: number;
@@ -38,7 +37,7 @@ type Props = {
   registerAssistantPanel?: AssistantPanelRegistrar;
 };
 
-export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, previewReady, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
+export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, page, pageCount, zoom, deskew, viewMode, scrollMode, spreadPairing, colorAdjustments,
   onColorAdjustmentsChange, outlinePanel, outlineId, onOpenOutline, documentActions, onDownload, gestureControl, pageOcrAction, scanBook, goToPage, setZoom, stepZoom, fit,
   changePageLayout, selectSpreadCover, toggleContinuousScroll, registerAssistantPanel }: Props) {
   const zoomValue = String(Math.round(zoom * 100));
@@ -79,7 +78,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ controller, startup, 
     onDownload={onDownload}
     documentActions={documentActions?.(page, pageCount)}
     gestureControl={gestureControl}
-    pageOcrAction={pageOcrAction?.(page, startup && !previewReady ? 0 : pageCount)}
+    pageOcrAction={pageOcrAction?.(page, pageCount)}
     scanBook={scanBook}
     outlinePanel={outlinePanel}
     outlineDisabled={!pageCount}

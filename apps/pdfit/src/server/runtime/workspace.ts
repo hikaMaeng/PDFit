@@ -8,7 +8,7 @@ import { DEFAULT_FREE_DRIVE_BRIDGE_ORIGIN, FREE_DRIVE_PATH } from '@pdfit/pdfit/
 import { aiModelTimeoutMs, chatPreferences, DEFAULT_TTS_VOICE } from '@pdfit/pdfit/common/protocol/ai-model';
 import {
   createLibraryCommentsRouter, createPdfitCommonRouterAssembly, createPdfitFreeDriveRouter, createTagSuggestionProviderFromEnvironment,
-  createPdfPreviewRenderer, EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
+  EmbeddingClient, EmbeddingService, EmbeddingStore, WorkspaceMemoryCache, type TaskScheduler,
   AI_MODEL_PRIORITY, chatCompletionsUrl, streamAiChatCompletion, searchPublicWeb,
 } from '@pdfit/pdfit/server';
 import { createBot2Router } from '@pdfit/bot2/server';
@@ -51,7 +51,6 @@ function allowedMcpOrigins(): Set<string> {
   return origins;
 }
 
-const pagePreview = createPdfPreviewRenderer();
 
 const routingHeader = /^(?:host|forwarded|x-forwarded-.*|x-original-url|x-rewrite-url|proxy-.*|connection|upgrade|transfer-encoding|content-length)$/i;
 
@@ -149,7 +148,7 @@ export async function createAccountWorkspace(
     handleUpload: sharing ? filesystem => createSharedBookUpload(scope, filesystem, metadataStore, sharing.store) : undefined,
     metadataStore, readerCatalog: metadataStore.readerCatalog, booksRoot, booksRootName, maxUploadBytes: maximumUpload,
     bookmarkAssetRoot: bookmarkRoot, legacyBookmarkAssets: false, watcherEnabled: false, strictLocalPaths: true,
-    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache, pagePreview,
+    pdfCacheRoot: path.join(scope.cacheRoot, 'pdf-files'), suggestBookTags, memoryCache,
     autoTagConcurrency: () => settings.queues.llm.limit,
     backgroundTasks: {
       scheduler, autoStart: false, thumbnailRoot: path.join(scope.assetsRoot, 'thumbnails'),
@@ -239,10 +238,7 @@ export async function createAccountWorkspace(
   router.use('/api/librarian', librarian.router);
   if (sharing) {
     const copies = createInboxCopies(scope, assembly, metadataStore, sharing.store, sharing.root);
-    router.use((req, _res, next) => {
-      // The account-scoped status query never opens a copy or starts a job.
-      // Keep reconciliation (including revoked file deletion) off this read path.
-      if (req.method === 'POST' && /^\/api\/folders\/chunk-status\/?$/i.test(req.path)) return next();
+    router.use((_req, _res, next) => {
       void copies.check().then(() => next(), next);
     });
     const file = '/api/folders/:folder/files/:filename';

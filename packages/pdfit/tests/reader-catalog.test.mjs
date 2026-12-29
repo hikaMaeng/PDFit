@@ -57,7 +57,7 @@ test('an offline library supports metadata, OCR edits, remapping and deletion', 
     ...filesystem, listFolders: offline, listChildFolderNames: offline, volume: { run: offline },
   }, offline, undefined, () => store.listFolderBookCounts(), () => store.listFolderColors(),
   undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-  edits, { trackRead: offline }, undefined, undefined, undefined, undefined, catalog));
+  edits, { trackRead: offline }, undefined, undefined, undefined, catalog));
   const server = app.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');

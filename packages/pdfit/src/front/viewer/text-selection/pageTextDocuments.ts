@@ -8,22 +8,19 @@ interface TextChunkSource {
 // PageTextModel reads one page at a time. Keep both sides of a boundary spread
 // open, and release the older PDF.js worker when a third chunk is requested.
 export class PageTextDocuments {
-  private readonly tasks = new Map<string | Blob, PDFDocumentLoadingTask>();
+  private readonly tasks = new Map<Blob, PDFDocumentLoadingTask>();
   private closed = false;
 
-  constructor(private readonly source: string | Blob | TextChunkSource) {}
+  constructor(private readonly source: TextChunkSource) {}
 
   async locate(pageIndex: number, signal: AbortSignal) {
     this.check(signal);
-    if (typeof this.source === 'object' && 'textPage' in this.source) {
-      const local = await this.source.textPage(pageIndex, signal);
-      this.check(signal);
-      return { source: local.blob, number: local.pageIndex + 1 };
-    }
-    return { source: this.source, number: pageIndex + 1 };
+    const local = await this.source.textPage(pageIndex, signal);
+    this.check(signal);
+    return { source: local.blob, number: local.pageIndex + 1 };
   }
 
-  async page(api: Parameters<typeof openPdfReader>[0], location: { source: string | Blob; number: number }, signal: AbortSignal) {
+  async page(api: Parameters<typeof openPdfReader>[0], location: { source: Blob; number: number }, signal: AbortSignal) {
     this.check(signal);
     const { source, number } = location;
     const task = this.tasks.get(source) ?? openPdfReader(api, source);

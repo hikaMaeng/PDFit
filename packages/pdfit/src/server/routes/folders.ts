@@ -13,9 +13,8 @@ import type { FilesystemService } from '../services/types.js';
 import type { WatcherController } from '../services/watcher.js';
 import type { BookRecord, MetadataStore } from '../../shared/index.js';
 import type { CoverOverride, CoverOverrideStore } from '../covers/coverOverrideStore.js';
-import { editPdfPage, PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
+import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import { checkViewerRevision, openReaderPdf } from '../pdf-page-edit/source.js';
-import { localPdfRevision, readOpenedPdf } from '../pdf-page-edit/localFile.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
 import type { PdfFileCache } from '../services/pdfFileCache.js';
@@ -23,7 +22,6 @@ import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import type { ThumbnailValidators } from '../thumbnails/validators.js';
 import { catalogCover } from '../covers/coverOverrideStore.js';
 import { matchesReadTag, serveCachedPdf } from './cachedPdf.js';
-import type { PdfPreviewRenderer } from '../pdf-preview/service.js';
 import { parsePdfitByteRange } from './byteRange.js';
 import { mountChunkRoutes } from '../pdf-chunks/router.js';
 import type { ChunkService } from '../pdf-chunks/service.js';
@@ -108,7 +106,6 @@ export function createFoldersRouter(
   pageEdits?: PageEditCoordinator,
   pdfCache?: PdfFileCache,
   memoryCache?: WorkspaceMemoryCache,
-  preview?: PdfPreviewRenderer,
   handleUpload?: HandleLibraryUpload,
   validators?: ThumbnailValidators,
   catalog?: import('../postgres/readerCatalog.js').ReaderCatalog,
@@ -574,85 +571,19 @@ export function createFoldersRouter(
     }
   });
 
-  if (pageEdits) mountPdfPageEdit(router, '/:name/files/:filename/page-edit', (req) => {
+  if (pageEdits && chunks) mountPdfPageEdit(router, '/:name/files/:filename/page-edit', (req) => {
     const folder = req.params.name;
     const filename = req.params.filename;
     if (!isLibraryFolderPath(folder) ||
       filename !== sanitizeName(filename) || !/\.pdf$/i.test(filename) || /[\\\u0000]/.test(folder + filename)) {
       throw new PdfPageEditError('invalid');
     }
-    const source = filesystem.getFilePath(folder, filename);
-    const { volume } = filesystem;
-    let physicalRevision: string;
     return {
       version: () => pageEdits.describe({ folder, filename }),
-      save: (revision, input, progress) => chunks
-        ? withPaths([{ folder, filename }], () => mutateFiles(() =>
-          pageEdits.saveChunk(chunks, { folder, filename }, revision, input, req.get('host'), progress)))
-        : editPdfPage(
-          async () => {
-            const current = await readerSource(folder, filename, revision);
-            const opened = await openReaderPdf(filesystem, source, current, revision);
-            physicalRevision = localPdfRevision(opened.stat);
-            return readOpenedPdf(volume, opened);
-          }, input,
-          (bytes, change) => withPaths([{ folder, filename }], () => mutateFiles(() =>
-            pageEdits.save({ folder, filename }, revision, bytes, change, req.get('host'), progress, physicalRevision))),
-          progress,
-        ),
+      save: (revision, input, progress) => withPaths([{ folder, filename }], () => mutateFiles(() =>
+        pageEdits.saveChunk(chunks, { folder, filename }, revision, input, req.get('host'), progress))),
     };
   }, (res, error) => fail(res, error, 500));
-
-  if (preview && pageEdits) router.post('/:name/files/:filename/preview', async (req: Request, res: Response) => {
-    const folder = req.params.name;
-    const filename = req.params.filename;
-    const { page, revision } = req.body ?? {};
-    if (filename !== sanitizeName(filename) || !/\.pdf$/i.test(filename) ||
-        !Number.isSafeInteger(page) || page < 1 || typeof revision !== 'string' || !/^[\w-]{1,200}$/.test(revision)) {
-      res.status(400).json({ code: 'invalid' });
-      return;
-    }
-    const abort = new AbortController();
-    const onClose = () => abort.abort();
-    res.once('close', onClose);
-    const key = filesystem.getFilePath(folder, filename);
-    const read = pdfCache?.trackRead(key);
-    try {
-      const image = await preview(async () => {
-        await pageEdits.originalReady({ folder, filename });
-        const source = await fileOperations?.readablePath({ folder, filename }, uncOpenMs) ?? key;
-        const current = await readerSource(folder, filename, revision);
-        const { handle, stat } = await openReaderPdf(filesystem, source, current, revision, uncOpenMs);
-        return { handle, size: Number(stat.size), page };
-      }, abort.signal);
-      if (abort.signal.aborted) return;
-      if (read && !read.isCurrent()) { res.status(409).json({ code: 'conflict' }); return; }
-      if (!image) { res.set('Retry-After', '1').status(503).json({ code: 'preview-unavailable' }); return; }
-      if (catalog) {
-        const current = (await readerSource(folder, filename, revision))!;
-        await catalog.saveCount({ folder, filename }, current.stamp, image.pageCount);
-      }
-      res.set({
-        'Cache-Control': 'private, no-store',
-        'X-Pdfit-Preview-Revision': revision,
-        'X-Pdfit-Preview-Page': String(image.page),
-        'X-Pdfit-Preview-Page-Count': String(image.pageCount),
-        'X-Pdfit-Preview-Width': String(image.width),
-        'X-Pdfit-Preview-Height': String(image.height),
-        'X-Pdfit-Preview-Width-Points': String(image.widthPoints),
-        'X-Pdfit-Preview-Height-Points': String(image.heightPoints),
-      }).type('image/jpeg').send(Buffer.from(image.jpeg.buffer, image.jpeg.byteOffset, image.jpeg.byteLength));
-    } catch (error) {
-      if (res.destroyed || res.headersSent) return;
-      if (error instanceof PdfPageEditError) res.status(error.code === 'conflict' ? 409 : 404).json({ code: error.code });
-      else {
-        fail(res, error, 503);
-      }
-    } finally {
-      res.off('close', onClose);
-      read?.close();
-    }
-  });
 
   router.get('/:name/files/:filename', async (req: Request, res: Response) => {
     const folder = req.params.name;
@@ -669,13 +600,12 @@ export function createFoldersRouter(
       const revision = typeof req.query.pageEditRevision === 'string' ? req.query.pageEditRevision : undefined;
       try {
         const current = await readerSource(folder, filename, revision);
-        const prepare = req.method === 'HEAD' && req.get('X-Pdfit-Open') === '1' && !!uncOpenMs;
-        const timeoutMs = prepare || revision !== undefined ? uncOpenMs : undefined;
+        const timeoutMs = revision !== undefined ? uncOpenMs : undefined;
         const tag = current ? 'W/"' + createHash('sha256').update(current.tag).digest('base64url') + '"' : undefined;
         if (tag && current && !req.get('If-Match') && !req.get('If-Unmodified-Since')) {
           res.set({ ETag: tag, 'Cache-Control': 'private, no-cache', 'Accept-Ranges': 'bytes' });
           if (matchesReadTag(req, tag)) { res.status(304).end(); return; }
-          if (req.method === 'HEAD' && !prepare && !req.get('Range') && req.query.download !== '1') {
+          if (req.method === 'HEAD' && !req.get('Range') && req.query.download !== '1') {
             res.type('application/pdf').set('Content-Length', String(current.sizeBytes)).end();
             return;
           }

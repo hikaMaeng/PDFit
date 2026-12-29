@@ -36,5 +36,5 @@ for (const mode of ['off', 'on']) test(`with background tasks ${mode}, an edited
   const untouched = () => assert.fail('a refused edit touched the library or the journal');
   const edits = createPageEditCoordinator({ volume: { run: untouched }, getFilePath: untouched }, { pending: untouched, begin: untouched },
     () => undefined, untouched, untouched, catalog);
-  await assert.rejects(edits.save(book, 'stored', Buffer.from('x'), { operation: 'delete', page: 1, pageCount: 1 }), { code: 'unsupported' });
+  await assert.rejects(edits.saveChunk({ editTarget: untouched }, book, 'stored', { operation: 'delete', page: 1, pageCount: 1 }), { code: 'unsupported' });
 });

@@ -75,7 +75,7 @@ export async function editChunk(target: Target, input: PdfPageEditInput, progres
   await reserveDisk(source.cacheRoot);
   const local = { ...input, page: page - chunk.start + 1 };
   return editPdfPage(() => read(target), local, async (_, change, chunks) => {
-    if (!chunks?.length || change.pageCount !== pages.length + delta ||
+    if (!chunks.length || change.pageCount !== pages.length + delta ||
         chunks.reduce((total, part) => total + part.pages.length, 0) !== change.pageCount) {
       throw new PdfPageEditError('conflict');
     }
@@ -83,5 +83,5 @@ export async function editChunk(target: Target, input: PdfPageEditInput, progres
     const files = [];
     for (const part of chunks) files.push(await publish(source, part));
     return { change: { ...change, page, pageCount: pageCount + delta }, files };
-  }, progress, 'chunk');
+  }, progress);
 }

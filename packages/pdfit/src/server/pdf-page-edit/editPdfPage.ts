@@ -31,7 +31,7 @@ function acquire() {
   return worker;
 }
 
-async function rewrite(worker: Worker, source: Uint8Array, input: PdfPageEditInput, chunk: boolean) {
+async function rewrite(worker: Worker, source: Uint8Array, input: PdfPageEditInput) {
   const size = source.byteLength;
   try {
     const result = await new Promise<PdfPageEditResult>((resolve, reject) => {
@@ -44,7 +44,7 @@ async function rewrite(worker: Worker, source: Uint8Array, input: PdfPageEditInp
       function fail(error: Error) { cleanup(); reject(error); }
       function exit(code: number) { fail(new Error(`PDF page edit worker exited (${code}).`)); }
       worker.once('message', finish).once('error', fail).once('exit', exit);
-      try { worker.postMessage({ source, input, chunk }, [source.buffer as ArrayBuffer]); }
+      try { worker.postMessage({ source, input }, [source.buffer as ArrayBuffer]); }
       catch (error) { cleanup(); reject(error); }
     });
     // Bound retained parser caches and release large inputs promptly.
@@ -62,8 +62,8 @@ async function rewrite(worker: Worker, source: Uint8Array, input: PdfPageEditInp
 }
 
 export async function editPdfPage<T>(read: () => Promise<Uint8Array>, input: PdfPageEditInput,
-  save: (bytes: Uint8Array, change: PdfPageEditChange, chunks?: EditedChunk[]) => Promise<T>,
-  progress?: PdfPageEditProgress, mode: 'document' | 'chunk' = 'document'): Promise<T> {
+  save: (bytes: Uint8Array, change: PdfPageEditChange, chunks: EditedChunk[]) => Promise<T>,
+  progress?: PdfPageEditProgress): Promise<T> {
   // A rewrite can hold the source and output in memory at the same time.
   if (running) throw new PdfPageEditError('busy');
   running = true;
@@ -77,7 +77,7 @@ export async function editPdfPage<T>(read: () => Promise<Uint8Array>, input: Pdf
     progress?.('editing');
     if (warm !== worker) throw new Error('PDF page edit worker stopped during startup.');
     worker.ref();
-    const result = await rewrite(worker, source, input, mode === 'chunk');
+    const result = await rewrite(worker, source, input);
     if ('error' in result) throw new PdfPageEditError(result.error);
     progress?.('writing');
     return await save(result.bytes, result.change, result.chunks);

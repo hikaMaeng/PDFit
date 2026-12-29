@@ -4,7 +4,7 @@ import { ViewerOpeningModel } from '../dist/front/model/viewerOpening.js';
 import { PageTextDocuments } from '../dist/front/viewer/text-selection/pageTextDocuments.js';
 
 test('layout navigation precedes painting and each side of a spread becomes readable independently', () => {
-  const model = new ViewerOpeningModel('/book?pageEditRevision=r', 'r');
+  const model = new ViewerOpeningModel();
   model.navigate(21);
   model.showChunks();
   assert.equal(model.locked, false);
@@ -22,33 +22,6 @@ test('layout navigation precedes painting and each side of a spread becomes read
   model.presented([146]);
   assert.equal(model.isPainted(20), false);
   stop();
-});
-
-test('a missing chunk retains the current destination and cannot restart the same revision repeatedly', async t => {
-  const model = new ViewerOpeningModel('/book?pageEditRevision=r', 'r');
-  model.navigate(3);
-  model.showChunks();
-  model.fallback(82);
-  model.fallback(1);
-  assert.equal(model.locked, true);
-  assert.equal(model.page, 82);
-  assert.equal(model.useOriginal, true);
-  model.presented([0]);
-  assert.equal(model.isPainted(0), false);
-  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
-  await model.start(model.page, () => assert.fail('unexpected conflict'));
-  model.complete();
-  assert.equal(model.page, 82);
-  assert.equal(model.isPainted(81), true);
-  assert.equal(new ViewerOpeningModel('/book?pageEditRevision=s', 's').useOriginal, false);
-});
-
-test('an account mismatch in the original preview path is distinct from a stale revision', async t => {
-  const model = new ViewerOpeningModel('/book?pageEditRevision=r', 'r');
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'ACCOUNT_MISMATCH' }, { status: 409 }));
-  let conflict;
-  await model.start(1, code => { conflict = code; });
-  assert.equal(conflict, 'ACCOUNT_MISMATCH');
 });
 
 test('selectable text shares received Blobs, uses local page numbers and retains two PDF.js documents', async () => {
@@ -85,7 +58,7 @@ test('selectable text shares received Blobs, uses local page numbers and retains
   await assert.rejects(read(0), { name: 'AbortError' });
 });
 
-test('late text requests are discarded after a jump or close, and original URLs retain global indexing', async () => {
+test('late text requests are discarded after a jump or close', async () => {
   const ready = Promise.withResolvers();
   const source = new PageTextDocuments({ textPage: () => ready.promise });
   const jump = new AbortController();
@@ -97,7 +70,5 @@ test('late text requests are discarded after a jump or close, and original URLs 
   const late = source.locate(23, signal);
   source.dispose();
   await assert.rejects(late, { name: 'AbortError' });
-  const legacy = new PageTextDocuments('/pdf');
-  assert.deepEqual(await legacy.locate(23, signal), { source: '/pdf', number: 24 });
-  legacy.dispose();
+
 });

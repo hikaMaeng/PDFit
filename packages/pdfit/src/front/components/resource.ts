@@ -1,10 +1,4 @@
 export enum RSC {
-  CHUNK_START = 'library.chunk.start.button',
-  CHUNK_PENDING = 'library.chunk.pending.status',
-  CHUNK_READY = 'library.chunk.ready.status',
-  CHUNK_RETRY = 'library.chunk.retry.button',
-  CHUNK_UNSUPPORTED = 'library.chunk.unsupported.status',
-  CHUNK_REFRESH = 'library.chunk.refresh.button',
   LIBRARY_BOOK_DRAG_LABEL = 'library.book.drag.label',
   TAGFOLDER_EDITOR_TITLE_TEXT = 'tagFolder.editor.title.text',
   TAGFOLDER_EDITOR_COLOR_LABEL = 'tagFolder.editor.color.label',

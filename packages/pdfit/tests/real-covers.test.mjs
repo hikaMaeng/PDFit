@@ -195,7 +195,7 @@ test('a warm thumbnail skips the cover store until a cover change', async t => {
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     { find: async () => thumb, resolve: async () => ({ state: 'queued' }) },
     { get: async () => { hits++; return override; } },
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, validators);
+    undefined, undefined, undefined, undefined, undefined, undefined, validators);
   app.use('/api/folders', router);
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -238,7 +238,7 @@ test('a cover whose image is missing on this disk falls back to the rendered pag
   const app = express();
   app.use('/api/folders', createFoldersRouter(createFilesystemService(root, 'Library'),
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-    thumbnails, store, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    thumbnails, store, undefined, undefined, undefined, undefined, undefined, undefined,
     validators, { cover: async () => record }));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');

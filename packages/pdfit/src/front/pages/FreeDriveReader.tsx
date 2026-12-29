@@ -142,7 +142,7 @@ export default function FreeDriveReader() {
       fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((current) => !current)} />
     {url && <>
       {clipsFailed && <Alert severity="error">{t('clipLoadFailed')}</Alert>}
-      <PdfGpuViewer key={url} url={url} readOnly uiHidden={fullscreen} colorAdjustments={colorAdjustments}
+      <PdfGpuViewer key={url} url={url} external readOnly uiHidden={fullscreen} colorAdjustments={colorAdjustments}
         progressHost={progressHost}
         assistantViewer={assistantViewer}
         readingBook={{ folder, filename: name, source: 'drive:' + fileId }}
