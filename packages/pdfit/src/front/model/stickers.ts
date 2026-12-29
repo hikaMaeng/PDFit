@@ -24,38 +24,132 @@ class Observable {
   }
 }
 
+export function stickerTags(items: Sticker[], language: string) {
+  return [...new Set(items.flatMap(item => item.tags ?? []))]
+    .sort(new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare);
+}
+
 export class StickerPickerModel extends Observable {
   items: Sticker[] = [];
-  editing: Sticker | null = null;
+  filter: string | null = null;
+  editor: StickerEditor | null = null;
   busy = false;
   offline = false;
   failed = false;
-  async refresh(change?: File | { id: string; input: string }) {
+
+  constructor(private readonly api = stickersApi) { super(); }
+
+  select(tag: string | null) {
+    this.filter = tag;
+    this.changed();
+  }
+
+  visible() {
+    const tag = this.filter;
+    return tag === null ? this.items : this.items.filter(item => item.tags?.includes(tag));
+  }
+
+  edit(item?: Sticker, remove = false) {
+    if (this.busy || (remove && !item?.id.startsWith('private-'))) return;
+    this.editor = new StickerEditor(() => this.changed(), item, remove);
+    this.failed = false;
+    this.changed();
+  }
+
+  back() {
+    if (this.busy) return;
+    this.editor = null;
+    this.failed = false;
+    this.changed();
+  }
+
+  async refresh() {
     if (this.busy) return;
     this.busy = true;
     this.failed = false;
     this.changed();
     try {
-      let uploaded: string | undefined;
-      if (change && 'input' in change) {
-        const tags = parseTags(change.input.split(',').map(value => value.trim()).filter(Boolean));
-        if (!tags) throw new Error('Invalid tags');
-        await stickersApi.tag(change.id, tags);
-      } else if (change) {
-        if (change.size > maxPngBytes) throw new Error('File too large');
-        uploaded = await stickersApi.upload(change);
-      }
-      const result = await stickersApi.list();
+      const result = await this.api.list();
       this.items = result.stickers;
       this.offline = result.offline;
-      this.editing = this.items.find(item => item.id === uploaded) ?? null;
+      if (!this.visible().length) this.filter = null;
     } catch { this.failed = true; }
     finally { this.busy = false; this.changed(); }
   }
-  edit(item: Sticker | null) {
-    this.editing = item;
+
+  async save() {
+    const editor = this.editor;
+    if (!editor || this.busy || editor.reading || editor.error === 'tags') return;
+    if (editor.draft.trim() && !editor.addTag(editor.draft)) return;
+    this.busy = true;
     this.failed = false;
     this.changed();
+    try {
+      if (editor.item) {
+        if (editor.remove) await this.api.remove(editor.item.id);
+        else await this.api.tag(editor.item.id, editor.tags);
+      } else {
+        if (!editor.image) return;
+        await this.api.upload(editor.image, editor.tags);
+      }
+      this.editor = null;
+      if (this.filter && !editor.remove && !editor.tags.includes(this.filter)) this.filter = null;
+    } catch { this.failed = true; }
+    finally { this.busy = false; this.changed(); }
+    if (!this.editor) await this.refresh();
+  }
+}
+
+export class StickerEditor {
+  tags: string[];
+  draft = '';
+  image?: Blob;
+  reading = false;
+  error: 'tags' | 'png' | 'paste' | null = null;
+  private sequence = 0;
+  constructor(private readonly changed: () => void, readonly item?: Sticker, readonly remove = false) {
+    this.tags = [...(item?.tags ?? [])];
+  }
+  setDraft = (text: string) => {
+    this.draft = text;
+    if (this.error === 'tags') this.error = null;
+    this.changed();
+  };
+  addTag = (tag: string) => {
+    const next = parseTags([...new Set([...this.tags, tag.trim().normalize()])]);
+    if (next) { this.tags = next; this.draft = ''; }
+    this.error = next ? null : 'tags';
+    this.changed();
+    return !!next;
+  };
+  removeTag(tag: string) {
+    this.tags = this.tags.filter(value => value !== tag);
+    if (this.error === 'tags') this.error = null;
+    this.changed();
+  }
+  async choose(file?: Blob) {
+    const version = ++this.sequence;
+    this.reading = true;
+    this.error = null;
+    this.image = undefined;
+    this.changed();
+    try {
+      if (!file) {
+        const source = (await navigator.clipboard.read()).find(item => item.types.includes('image/png'));
+        file = await source?.getType('image/png');
+      }
+      if (!file || (file.type && file.type !== 'image/png') || file.size > maxPngBytes) throw Error();
+      const header = new DataView(await file.slice(0, 24).arrayBuffer());
+      if (header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a ||
+        header.getUint32(16) > 4096 || header.getUint32(20) > 4096) throw Error();
+      // Preview and upload the same PNG bytes, with no canvas or background flattening.
+      const bitmap = await createImageBitmap(file);
+      bitmap.close();
+      if (version === this.sequence) this.image = file;
+    } catch { if (version === this.sequence) this.error = file ? 'png' : 'paste'; }
+    finally {
+      if (version === this.sequence) { this.reading = false; this.changed(); }
+    }
   }
 }
 

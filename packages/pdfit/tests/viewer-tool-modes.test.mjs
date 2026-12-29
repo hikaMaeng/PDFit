@@ -4,7 +4,18 @@ import { ViewerToolModel, canEditAnnotation } from '../dist/front/viewer/toolMod
 import { annotationFromGesture, resizeAnnotation } from '../dist/front/annotation/model.js';
 
 const types = { highlight: 'highlight', text: 'text', pen: 'ink', rectangle: 'rectangle',
-  circle: 'circle', line: 'line', arrow: 'arrow' };
+  circle: 'circle', line: 'line', arrow: 'arrow', sticker: 'sticker' };
+
+test('closing the sticker popup ends editing and never deactivates another tool', () => {
+  const model = new ViewerToolModel();
+  model.toggleTool('sticker');
+  assert.equal(canEditAnnotation(model.getTool(), 'sticker'), true);
+  model.closeStickerPicker();
+  assert.equal(canEditAnnotation(model.getTool(), 'sticker'), false);
+  model.toggleTool('text');
+  model.closeStickerPicker();
+  assert.equal(model.getTool(), 'text');
+});
 
 test('an annotation responds only to its own tool, including pen strokes', () => {
   for (const tool of ['select', 'bookmark', ...Object.keys(types)]) {

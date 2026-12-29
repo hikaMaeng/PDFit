@@ -4,6 +4,7 @@ export const isStickerId = (id: unknown): id is string => typeof id === 'string'
 export type StickerList = { stickers: Sticker[]; offline: boolean };
 export const stickerPath = '/stickers';
 export const stickerApi = '/api/annotations' + stickerPath;
+export const stickerTagsHeader = 'X-PDFit-Sticker-Tags';
 export const maxPngBytes = 5 * 1024 * 1024;
 export type Sticker = { id: string; width: number; height: number; tags: string[] | null };
 export type StickerPages = Sticker & { pages: number[]; count: number };

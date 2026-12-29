@@ -7,6 +7,7 @@ export const stickerSchema = `
     id text PRIMARY KEY, width integer NOT NULL, height integer NOT NULL,
     default_tags text[]
   );
+  ALTER TABLE sticker_assets ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false;
   CREATE TABLE IF NOT EXISTS sticker_tags (
     sticker_id text PRIMARY KEY, tags text[] NOT NULL
   );
@@ -23,16 +24,32 @@ export function postgresStickers(db: Pool) {
   return {
     async list(defaults: Sticker[]): Promise<Sticker[]> {
       const result = await db.query<Sticker>(`SELECT id, width, height, tags FROM (
-        SELECT id, width, height FROM sticker_assets WHERE id LIKE 'private-%'
+        SELECT id, width, height FROM sticker_assets WHERE id LIKE 'private-%' AND NOT removed
         UNION ALL SELECT id, width, height FROM jsonb_to_recordset($1::jsonb) AS d(id text,width int,height int)
       ) a LEFT JOIN sticker_tags t ON t.sticker_id=a.id ORDER BY id`, [JSON.stringify(defaults)]);
       const tags = new Map(defaults.map(item => [item.id, item.tags]));
       return result.rows.map(row => ({ ...row, tags: row.tags ?? tags.get(row.id) ?? [] }));
     },
     async register({ id, width, height, tags }: Sticker) {
+      if (id.startsWith('private-')) {
+        // Upload and tag assignment are one statement. Re-importing without tags preserves the prior selection.
+        await db.query(`WITH asset AS (
+          INSERT INTO sticker_assets(id,width,height,default_tags) VALUES ($1,$2,$3,'{}')
+          ON CONFLICT (id) DO UPDATE SET removed=false RETURNING id
+        ) INSERT INTO sticker_tags(sticker_id,tags)
+          SELECT id,$4::text[] FROM asset WHERE cardinality($4::text[]) > 0
+          ON CONFLICT (sticker_id) DO UPDATE SET tags=excluded.tags`, [id, width, height, tags]);
+        return;
+      }
       await db.query(`INSERT INTO sticker_assets(id,width,height,default_tags) VALUES ($1,$2,$3,$4)
         ON CONFLICT (id) DO UPDATE SET default_tags=excluded.default_tags
         WHERE sticker_assets.default_tags IS DISTINCT FROM excluded.default_tags`, [id, width, height, tags]);
+    },
+    // Keep the asset for pages that reference it, including undo in an open reader.
+    async remove(id: string) {
+      if (!id.startsWith('private-')) return false;
+      const result = await db.query('UPDATE sticker_assets SET removed=true WHERE id=$1', [id]);
+      return result.rowCount === 1;
     },
     async tag(id: string, tags: string[]) {
       await db.query(`INSERT INTO sticker_tags(sticker_id,tags) VALUES ($1,$2)

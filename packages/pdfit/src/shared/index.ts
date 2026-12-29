@@ -207,6 +207,7 @@ export interface MetadataStore {
   stickers: {
     list(defaults: Sticker[]): Promise<Sticker[]>;
     register(sticker: Sticker): Promise<void>;
+    remove(id: string): Promise<boolean>;
     tag(id: string, tags: string[]): Promise<void>;
     counts(ids: string[]): Promise<StickerCount[]>;
     pages(document: string): Promise<StickerPages[]>;

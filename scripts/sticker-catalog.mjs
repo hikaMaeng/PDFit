@@ -7,6 +7,9 @@ import { decodePng, readCatalog } from '../packages/pdfit/dist/server/api/annota
 const [, , input, output] = process.argv;
 if (!input || !output) throw new Error('Usage: node scripts/sticker-catalog.mjs <source directory> <public directory>');
 const files = JSON.parse(await readFile(path.join(input, 'tags.json'), 'utf8'));
+const credits = await readFile(path.join(input, 'credits.json'), 'utf8').then(JSON.parse, error => {
+  if (error.code !== 'ENOENT') throw error;
+});
 const stickers = [];
 await mkdir(output, { recursive: true });
 for (const [name, tags] of Object.entries(files)) {
@@ -14,14 +17,16 @@ for (const [name, tags] of Object.entries(files)) {
   const { png, width, height } = await decodePng(await readFile(path.join(input, name)));
   const id = 'public-' + createHash('sha256').update(png).digest('hex');
   if (png.length > 5 * 1024 * 1024) throw new Error('Re-encoded PNG exceeds 5 MiB');
-  stickers.push({ id, width, height, tags });
+  const credit = credits?.files?.[name];
+  if (credit && !Object.hasOwn(credits.sources, credit)) throw new Error('Unknown credit for ' + name);
+  stickers.push({ id, width, height, tags, credit });
   const file = path.join(output, id + '.png');
   try { await writeFile(file, png, { flag: 'wx' }); }
   catch (error) {
     if (error.code !== 'EEXIST' || !(await readFile(file)).equals(png)) throw error;
   }
 }
-const manifest = Buffer.from(JSON.stringify({ version: 1, stickers }, null, 2) + '\n');
+const manifest = Buffer.from(JSON.stringify({ version: 1, credits: credits?.sources, stickers }, null, 2) + '\n');
 if (manifest.length > 1024 * 1024) throw new Error('Catalog exceeds 1 MiB');
 readCatalog(manifest);
 const temporary = path.join(output, randomUUID() + '.tmp');

@@ -1,5 +1,5 @@
 import { raw, Router, type Request, type Response, type RequestHandler } from 'express';
-import { isStickerId, maxPngBytes, parseTags, type StickerList } from '../../../common/protocol/stickers/index.js';
+import { isStickerId, maxPngBytes, parseTags, stickerTagsHeader, type StickerList } from '../../../common/protocol/stickers/index.js';
 import { resolveMetadataStore, type MetadataStoreResolver } from '../../routes/metadataStoreResolver.js';
 import { loadCatalog, prepareSticker, stickerImage, uploadSticker } from './files.js';
 
@@ -28,12 +28,22 @@ export function stickerRouter(resolver: MetadataStoreResolver) {
   }));
   router.post('/', raw({ type: 'image/png', limit: maxPngBytes, inflate: false }), handle(async (req, res) => {
     if (!Buffer.isBuffer(req.body)) return res.sendStatus(415);
+    let tags: string[] | null;
+    try { tags = parseTags(JSON.parse(decodeURIComponent(req.get(stickerTagsHeader) ?? '[]'))); }
+    catch { return res.sendStatus(400); }
+    if (!tags) return res.sendStatus(400);
     const store = await resolve(req);
-    try { res.status(201).json(await uploadSticker(store, req.body)); }
+    try { res.status(201).json(await uploadSticker(store, req.body, tags)); }
     catch (err) {
       if (err instanceof Error && 'code' in err) throw err;
       res.sendStatus(422);
     }
+  }));
+  router.delete('/:id', handle(async (req, res) => {
+    const id = req.params.id;
+    if (!isStickerId(id)) return res.sendStatus(400);
+    if (!id.startsWith('private-')) return res.sendStatus(403);
+    res.sendStatus(await (await resolve(req)).stickers.remove(id) ? 204 : 404);
   }));
   router.put('/:id', handle(async (req, res) => {
     const tags = parseTags(req.body?.tags);

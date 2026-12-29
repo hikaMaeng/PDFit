@@ -7,7 +7,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { validStickerGeometry, parseTags } from '../dist/common/protocol/stickers/index.js';
 import { placeSticker, transformSticker } from '../dist/front/annotation/sticker.js';
-import { sortedStickers } from '../dist/front/model/stickers.js';
+import { sortedStickers, stickerTags, StickerPickerModel } from '../dist/front/model/stickers.js';
 import { decodePng, readCatalog, stickerImage, uploadSticker } from '../dist/server/api/annotations/files.js';
 import { createPostgresMetadataStore } from '../dist/server/postgres/index.js';
 import { updatePdfPageEdit } from '../dist/server/postgres/pdfPageEdit.js';
@@ -42,6 +42,48 @@ test('tag sort compares all tags consistently and places untagged stickers last'
   assert.deepEqual(items[2].tags, ['z', 'a']);
 });
 
+test('one filter spans all tags and editor changes are staged until save', async () => {
+  const shared = { ...sticker, id: 'public-' + 'b'.repeat(64), tags: ['b', 'c'] };
+  const items = [sticker, shared, { ...sticker, tags: Array.from({ length: 20 }, (_, i) => 'tag' + i) }];
+  const writes = [];
+  const model = new StickerPickerModel({
+    list: async () => ({ stickers: items, offline: false }),
+    tag: async (...args) => writes.push(args),
+    remove: async id => writes.push(id),
+    upload: async (...args) => writes.push(args),
+  });
+  await model.refresh();
+  assert.equal(model.visible().length, 3);
+  assert.equal(stickerTags(items, 'en').length, 22);
+  model.select('tag19');
+  assert.deepEqual(model.visible(), [items[2]]);
+  model.select('c');
+  assert.deepEqual(model.visible(), [shared]);
+  model.edit(shared, true);
+  assert.equal(model.editor, null);
+  model.edit(shared);
+  model.editor.removeTag('b');
+  model.editor.addTag('a');
+  model.editor.setDraft('new');
+  await model.save();
+  assert.deepEqual(writes, [[shared.id, ['c', 'a', 'new']]]);
+  assert.deepEqual(shared.tags, ['b', 'c']);
+  model.edit();
+  assert.equal(model.editor.addTag('a,b'), false);
+  model.editor.addTag('b');
+  const blob = new Blob(['png']);
+  model.editor.image = blob;
+  await model.save();
+  assert.deepEqual(writes[1], [blob, ['b']]);
+  assert.equal(model.filter, null);
+  model.edit(sticker, true);
+  model.back();
+  assert.equal(writes.length, 2);
+  model.edit(sticker, true);
+  await model.save();
+  assert.equal(writes[2], sticker.id);
+});
+
 test('only verified PNGs enter the catalog, alpha survives and private assets stay in the account', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'pdfit-sticker-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -51,6 +93,7 @@ test('only verified PNGs enter the catalog, alpha survives and private assets st
   await assert.rejects(decodePng(bytes.subarray(0, 32)));
   const id = await uploadSticker({ stickerRoots: roots, stickers: { register: async () => {} } }, bytes);
   assert.equal((await sharp(await readFile(path.join(roots.personal, id + '.png'))).metadata()).hasAlpha, true);
+  assert.equal((await sharp(await stickerImage(roots, id, false)).raw().toBuffer())[3], 0x44);
   assert.equal((await sharp(await stickerImage(roots, id, true)).metadata()).width, 144);
   assert.equal(await stickerImage({ ...roots, personal: path.join(root, 'other') }, id, false), null);
   assert.equal(await stickerImage(roots, '../catalog.json', false), null);
@@ -73,6 +116,10 @@ test('PostgreSQL groups placements by sticker and remaps pages without copying p
   const book = { folder: 'Study', filename: 'demo.pdf', size: 100, modified_at: new Date().toISOString() };
   await store.syncBooks([book]);
   await store.stickers.register(sticker);
+  assert.deepEqual((await store.stickers.list([]))[0].tags, ['b']);
+  const common = { ...sticker, id: 'public-' + 'b'.repeat(64) };
+  await store.stickers.register(common);
+  assert.equal(await store.stickers.remove(common.id), false);
   await store.stickers.tag(sticker.id, ['review']);
   const first = await store.createAnnotation(placed());
   const second = await store.createAnnotation(placed());
@@ -81,6 +128,11 @@ test('PostgreSQL groups placements by sticker and remaps pages without copying p
   assert.deepEqual((await store.stickers.list([]))[0].tags, ['review']);
   assert.deepEqual(await store.stickers.counts([documentId]), [{ documentId, count: 3 }]);
   assert.deepEqual(await store.stickers.pages(documentId), [{ ...sticker, tags: ['review'], pages: [2, 4], count: 3 }]);
+  assert.equal(await store.stickers.remove(sticker.id), true);
+  assert.deepEqual(await store.stickers.list([common]), [common]);
+  assert.deepEqual(await store.stickers.pages(documentId), [{ ...sticker, tags: ['review'], pages: [2, 4], count: 3 }]);
+  await store.stickers.register({ ...sticker, tags: [] });
+  assert.deepEqual((await store.stickers.list([]))[0].tags, ['review']);
   await store.updateAnnotation(first.id, { ...first, geometry: { ...first.geometry, angle: 37 } });
   await store.deleteAnnotation(second.id);
   const client = await pool.connect();

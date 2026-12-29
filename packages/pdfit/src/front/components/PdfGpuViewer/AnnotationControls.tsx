@@ -221,7 +221,7 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
             disabled={(props.pageSurfaceLocked && value !== 'bookmark') || (value === 'sticker' && saveState === 'loading')}
             aria-haspopup={value === 'sticker' ? 'dialog' : undefined}
             aria-label={t(label)}
-            aria-expanded={value === 'bookmark' ? clipPanelOpen : undefined}
+            aria-expanded={value === 'bookmark' ? clipPanelOpen : value === 'sticker' ? tool === value : undefined}
             aria-controls={value === 'bookmark' && clipPanelOpen ? clipPanelId : undefined}
             onClick={() => onToolChange(value)}
             sx={value === 'text' ? textToolSx : railButtonSx}

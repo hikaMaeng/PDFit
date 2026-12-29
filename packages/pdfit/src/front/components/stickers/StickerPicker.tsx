@@ -1,80 +1,94 @@
-import { useEffect, useId, useMemo, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, ButtonBase, Dialog, DialogContent, DialogTitle, IconButton, TextField, Typography } from '@mui/material';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { Alert, Box, Button, ButtonBase, Chip, IconButton, Link, Typography } from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
-import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
 import type { Sticker } from '../../../common/protocol/stickers/index.js';
 import { stickerUrl } from '../../api/stickers.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { sortedStickers, StickerPickerModel } from '../../model/stickers.js';
-import { ViewerPopupCloseButton } from '../viewer-popup/ViewerPopupCloseButton.js';
-import { useViewerPopupOffset } from '../viewer-popup/useViewerPopupOffset.js';
-import { viewerPopupTitleBarSx } from '../viewer-popup/viewerPopupTitleBar.js';
+import { sortedStickers, stickerTags, StickerPickerModel } from '../../model/stickers.js';
+import { ViewerPopupFrame } from '../viewer-popup/ViewerPopupFrame.js';
+import { StickerEditPage } from './StickerEditPage.js';
 import { RSC } from './resource.js';
 
-export function StickerPicker({ onPick, onClose }: { onPick(item: Sticker): boolean; onClose(): void }) {
+type Props = { bookKey: string; onPick(item: Sticker): boolean; onClose(): void };
+
+// Page projections change during every gesture. Only the handlers need the latest projection.
+export function StickerPicker(props: Props) {
+  const latest = useRef(props);
+  useLayoutEffect(() => { latest.current = props; });
+  const handlers = useMemo(() => ({
+    onPick: (item: Sticker) => latest.current.onPick(item),
+    onClose: () => latest.current.onClose(),
+  }), []);
+  return <StickerPopup bookKey={props.bookKey} {...handlers} />;
+}
+
+const StickerPopup = memo(function StickerPopup({ bookKey, onPick, onClose }: Props) {
   const model = useMemo(() => new StickerPickerModel(), []);
   useSyncExternalStore(model.subscribe, model.snapshot);
   useEffect(() => { void model.refresh(); }, [model]);
   const { t, language } = usePdfitI18n();
-  const title = useId();
-  const { paperRef, titleBarProps } = useViewerPopupOffset(true);
-  const { busy, editing, failed, offline } = model;
-  return <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby={title} PaperProps={{ ref: paperRef }}>
-    <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: 1 }}>
-      <Typography id={title} component="span" fontWeight={700} flex={1}>{t(RSC.title)}</Typography>
-      <ViewerPopupCloseButton onClose={onClose} />
-    </DialogTitle>
-    <DialogContent>
-      {offline && <Alert severity="warning">{t(RSC.offline)}</Alert>}
-      {failed && <Alert severity="error" action={!editing && <Button onClick={() => void model.refresh()}>{t(RSC.retry)}</Button>}>{t(RSC.error)}</Alert>}
-      {editing ? <Box component="form" onSubmit={event => {
-        event.preventDefault();
-        const input = new FormData(event.currentTarget).get('tags');
-        if (typeof input === 'string') void model.refresh({ id: editing.id, input });
-      }} sx={{ display: 'grid', gap: 2, pt: 2 }}>
-        <img src={stickerUrl(editing.id, true)} width={96} height={96} alt="" style={{ justifySelf: 'center', objectFit: 'contain' }} />
-        <TextField autoFocus name="tags" label={t(RSC.tags)} defaultValue={editing.tags?.join(', ')} />
-        <Box sx={{ display: 'flex', justifyContent: 'end', gap: 1 }}>
-          <Button disabled={busy} onClick={() => model.edit(null)}>{t(RSC.cancel)}</Button>
-          <Button disabled={busy} type="submit" variant="contained">{t(RSC.save)}</Button>
+  const { busy, editor, failed, offline, filter, items } = model;
+  const tags = useMemo(() => stickerTags(items, language), [items, language]);
+  const shown = useMemo(() => sortedStickers(model.visible(), language), [items, filter, language, model]);
+  const title = editor ? editor.remove ? RSC.delete : editor.item ? RSC.manage : RSC.add : RSC.title;
+  return <ViewerPopupFrame kind="stickers" bookKey={bookKey} testId="sticker-picker"
+    title={t(title)} onClose={onClose} closeDisabled={busy} autoFocus={!editor}
+    onEscape={() => {
+      if (busy) return;
+      if (editor) model.back();
+      else onClose();
+    }}
+    actions={!editor && <Button size="small" startIcon={<AddIcon />} disabled={busy}
+      onClick={() => model.edit()}>{t(RSC.add)}</Button>}>
+    <Box key={editor ? 'editor' : 'list'} sx={{ overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, flex: 1, p: 1.5, pb: 3 }}>
+      {offline && !editor && <Alert severity="warning">{t(RSC.offline)}</Alert>}
+      {failed && <Alert severity="error" action={!editor && <Button onClick={() => void model.refresh()}>{t(RSC.retry)}</Button>}>{t(RSC.error)}</Alert>}
+      {editor ? <StickerEditPage model={model} editor={editor} tags={tags} /> : <>
+        <Box role="group" aria-label={t(RSC.title)} sx={{ display: 'flex', flexWrap: 'wrap', gap: .625, mb: 1.5 }}>
+          {[null, ...tags].map(tag => <Chip key={tag ?? ''} size="small" label={tag ?? t(RSC.all)}
+            aria-pressed={filter === tag} title={tag ?? t(RSC.all)} onClick={() => model.select(tag)}
+            color={filter === tag ? 'primary' : 'default'} variant={filter === tag ? 'filled' : 'outlined'}
+            sx={{ fontSize: 12, height: 24, maxWidth: '100%' }} />)}
         </Box>
-      </Box> : <>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, my: 1 }}>
-          <Button component="label" startIcon={<FileUploadOutlinedIcon />} disabled={busy} variant="outlined">
-            {t(RSC.upload)}
-            <input hidden type="file" accept="image/png,.png" onChange={event => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              if (file) void model.refresh(file);
-            }} />
-          </Button>
-          <Typography variant="caption" color="text.secondary">{'PNG · 5 MiB · 4096 × 4096'}</Typography>
-        </Box>
-        <Typography variant="body2" color="text.secondary" mb={1.5}>{t(RSC.hint)}</Typography>
-        {busy ? t(RSC.loading) : !model.items.length && t(RSC.empty)}
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(112px,1fr))', gap: 1 }}>
-          {sortedStickers(model.items, language).map((item, index) => {
-            const group = t(item.id.startsWith('private-') ? RSC.personal : RSC.common);
-            const tags = item.tags.join(', ') || t(RSC.none);
-            return <Box key={item.id} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, minWidth: 0 }}>
-              <ButtonBase disabled={busy} title={group} aria-label={group + ' ' + (index + 1) + ' · ' + tags}
-                sx={{ width: '100%', height: 92, borderRadius: 2, '&:hover, &:focus-visible': { bgcolor: 'action.hover' } }}
+        {busy ? t(RSC.loading) : !shown.length && t(RSC.empty)}
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(104px,100%),1fr))', gap: 1 }}>
+          {shown.map((item, index) => {
+            const personal = item.id.startsWith('private-');
+            const group = t(personal ? RSC.personal : RSC.common);
+            const label = item.tags.join(', ') || t(RSC.none);
+            const number = ' ' + (index + 1);
+            return <Box key={item.id} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, minWidth: 0,
+              contentVisibility: 'auto', containIntrinsicHeight: 'auto 116px',
+              '&:hover, &:focus-within': { borderColor: 'primary.main' } }}>
+              <ButtonBase disabled={busy} title={group} aria-label={group + number + ' · ' + label}
+                sx={{ width: '100%', height: 88, borderRadius: 2, '&:hover, &:focus-visible': { bgcolor: 'action.hover' } }}
                 onClick={event => {
-                  const image = event.currentTarget.querySelector('img');
-                  if (!image?.naturalWidth || !onPick(item)) { model.failed = true; model.changed(); }
+                  if (!event.currentTarget.querySelector('img')?.naturalWidth || !onPick(item)) {
+                    model.failed = true;
+                    model.changed();
+                  }
                 }}>
-                <img src={stickerUrl(item.id, true)} alt="" loading="lazy" draggable={false} width={74} height={74} style={{ objectFit: 'contain' }} />
+                <img src={stickerUrl(item.id, true)} alt="" loading="lazy" draggable={false} width={72} height={72} style={{ objectFit: 'contain' }} />
               </ButtonBase>
-              <Box sx={{ display: 'flex', alignItems: 'center', pl: 1 }}>
-                <Typography noWrap flex={1} title={tags} variant="caption">{tags}</Typography>
-                <IconButton size="small" disabled={busy} title={t(RSC.manage)} aria-label={t(RSC.manage) + ' ' + (index + 1)} onClick={() => model.edit(item)}>
+              <Box sx={{ display: 'flex', alignItems: 'center', pl: .75, pr: .25, pb: .25 }}>
+                <Typography noWrap flex={1} title={label} variant="caption">{item.tags.filter(tag => tag !== filter).join(', ') || label}</Typography>
+                <IconButton size="small" disabled={busy} title={t(RSC.manage)} aria-label={t(RSC.manage) + number} onClick={() => model.edit(item)}>
                   <LocalOfferOutlinedIcon sx={{ fontSize: 16 }} />
                 </IconButton>
+                {personal && <IconButton size="small" disabled={busy} title={t(RSC.delete)} aria-label={t(RSC.delete) + number}
+                  onClick={() => model.edit(item, true)}><DeleteOutlineIcon sx={{ fontSize: 17 }} /></IconButton>}
               </Box>
             </Box>;
           })}
         </Box>
+        <Typography component="footer" variant="caption" color="text.secondary" mt={2}>
+          <Link href="https://github.com/jdecked/twemoji" target="_blank" rel="noreferrer">Twemoji</Link>
+          {' © Twitter, Inc. and other contributors · SVG → PNG · '}
+          <Link href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</Link>
+        </Typography>
       </>}
-    </DialogContent>
-  </Dialog>;
-}
+    </Box>
+  </ViewerPopupFrame>;
+});

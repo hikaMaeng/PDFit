@@ -91,13 +91,13 @@ export function loadCatalog(roots: Roots) {
   return result;
 }
 
-export async function uploadSticker(store: MetadataStore, bytes: Buffer) {
+export async function uploadSticker(store: MetadataStore, bytes: Buffer, tags: string[] = []) {
   const { width, height, png, thumb } = await decodePng(bytes);
   const id = 'private-' + digest(bytes);
   const root = store.stickerRoots.personal;
   await writeAtomic(root, id + '.png', png);
   await writeAtomic(root, id + '.thumb.png', thumb);
-  await store.stickers.register({ id, width, height, tags: [] });
+  await store.stickers.register({ id, width, height, tags });
   return id;
 }
 

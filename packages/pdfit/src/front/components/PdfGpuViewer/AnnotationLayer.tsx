@@ -1,4 +1,4 @@
-import { memo, useSyncExternalStore, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { PdfGpuViewerController } from '@pdfgpu/core';
 import type { Annotation, AnnotationPoint, AnnotationStyle, AnnotationTool } from '../../../common/protocol/annotations/index.js';
 import { annotationFromGesture, createTextAnnotation, DEFAULT_TEXT_SIZE, resizeAnnotation, translateAnnotation } from '../../annotation/model.js';
@@ -64,7 +64,6 @@ function localProjection(projection: AnnotationPageProjection): AnnotationPagePr
 
 /** The gesture owns a single draft. Persisted annotations change only on commit. */
 export function AnnotationLayer({ controller, annotations, visiblePages, viewportElement, documentId, tool, toolModel, style, selectedId, onSelect, onCommit, pageProjections, pageShellSelector = '[data-pdfgpu-page-shell="true"]' }: Props) {
-  const picker = useSyncExternalStore(toolModel.subscribe, toolModel.isStickerPickerOpen);
   const { ui } = usePdfitI18n();
   const svgRef = useRef<SVGSVGElement>(null);
   const inkRef = useRef<SVGPolylineElement | null>(null);
@@ -142,12 +141,13 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     const annotation = byPage.ids.get(handle?.dataset.annotationId ?? '');
     if (tool === 'text') svgRef.current?.querySelector('textarea')?.blur();
     if (annotation && canEditAnnotation(tool, annotation.type) && hit?.pageIndex === annotation.pageIndex) {
+      if (tool === 'sticker') svgRef.current?.focus({ preventScroll: true });
       onSelect(annotation.id);
       startGesture(event, hit, { type: 'edit', annotation, handle: (handle?.dataset.resizeHandle as 'rotate' | 'nw' | 'ne' | 'sw' | 'se' | 'start' | 'end') ?? 'move' });
       return;
     }
     onSelect(null);
-    if (tool === 'sticker') { toolModel.activate('select'); return; }
+    if (tool === 'sticker') return;
     if (!hit) return;
     if (tool === 'text') {
       event.preventDefault();
@@ -238,7 +238,7 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     cancelGesture();
     onCommit(annotations.filter((annotation) => annotation.id !== selectedId));
     onSelect(null);
-  }, [annotations, byPage.ids, cancelGesture, onCommit, onSelect, selectedId, tool, toolModel]);
+  }, [annotations, byPage.ids, cancelGesture, onCommit, onSelect, selectedId, tool]);
 
   useEffect(() => {
     const current = selectedId ? byPage.ids.get(selectedId) : null;
@@ -246,7 +246,7 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     const handleKey = (event: KeyboardEvent) => {
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (toolModel.isStickerPickerOpen() || event.defaultPrevented) return;
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape') { cancelGesture(); onSelect(null); if (tool === 'sticker') toolModel.activate('select'); }
       if ((event.key === 'Delete' || event.key === 'Backspace') && current && canEditAnnotation(tool, current.type)) {
         event.preventDefault();
@@ -300,7 +300,8 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
   const cursor = tool === 'text' ? 'text' : tool === 'bookmark' || tool === 'select' ? 'default' : 'crosshair';
   const toolHint = TOOL_HINTS[tool] ? ui(TOOL_HINTS[tool]) : null;
   return <>
-    {picker && <StickerPicker onClose={toolModel.closeStickerPicker} onPick={item => {
+    {tool === 'sticker' && <StickerPicker key={documentId} bookKey={documentId}
+      onClose={() => { onSelect(null); toolModel.closeStickerPicker(); }} onPick={item => {
       const rect = svgRef.current?.getBoundingClientRect();
       if (!rect || !viewportElement) return false;
       const pages = Array.from(viewportElement.querySelectorAll<HTMLElement>(pageShellSelector)).flatMap(shell => {
@@ -311,10 +312,10 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
       if (!placed) return false;
       onCommit([...annotations, placed]);
       onSelect(placed.id);
-      toolModel.closeStickerPicker();
+      svgRef.current?.focus({ preventScroll: true });
       return true;
     }} />}
-    <svg ref={svgRef} data-testid="annotation-layer" data-active-tool={tool} aria-label="PDF annotations"
+    <svg ref={svgRef} tabIndex={tool === 'sticker' ? -1 : undefined} data-testid="annotation-layer" data-active-tool={tool} aria-label="PDF annotations"
       onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp}
       onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture}
       onDoubleClick={(event) => editText(document.elementFromPoint(event.clientX, event.clientY))}

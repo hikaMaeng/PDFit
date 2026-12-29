@@ -183,7 +183,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
   useEffect(() => {
     if (!enabled) return;
     const handleKey = (event: KeyboardEvent) => {
-      if (toolModel.isStickerPickerOpen()) return;
+      if (event.defaultPrevented) return;
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -192,7 +192,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [enabled, redo, undo, toolModel]);
+  }, [enabled, redo, undo]);
 
   return {
     annotations: history.annotations,
