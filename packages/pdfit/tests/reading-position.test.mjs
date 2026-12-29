@@ -8,8 +8,8 @@ test('two devices resume forward and backward without sending an idle page on cl
   const writes = [];
   let saved = { page: 1 };
   const store = { read: async () => saved, save: async state => { writes.push(state.page); saved = state; } };
-  const a = new ReadingPosition(store, saved, false);
-  const b = new ReadingPosition(store, saved, false);
+  const a = new ReadingPosition(store, saved);
+  const b = new ReadingPosition(store, saved);
   a.report(saved);
   b.report(saved);
   a.report({ page: 7 });
@@ -25,13 +25,13 @@ test('two devices resume forward and backward without sending an idle page on cl
   await a.resume(page => { moved.push(page); a.report({ page }); });
   await a.flush();
   assert.deepEqual(moved, [13, 1]);
-  assert.deepEqual(writes, [7, 13, 1]);
+  assert.deepEqual(writes, [13, 1]);
 });
 
 test('a late resume cannot override a local turn, an explicit link or a hidden reader', async () => {
   for (const interrupt of [p => p.report({ page: 3 }), p => p.navigate(8), p => p.cancelRead()]) {
     const read = Promise.withResolvers();
-    const p = new ReadingPosition({ read: () => read.promise, save: async () => {} }, { page: 2 }, false);
+    const p = new ReadingPosition({ read: () => read.promise, save: async () => {} }, { page: 2 });
     p.report({ page: 2 });
     const moved = [];
     const resuming = p.resume(page => moved.push(page));
@@ -48,7 +48,7 @@ test('failed load does not reset the book and failed writes can be retried', asy
   const p = new ReadingPosition({ read: async () => null, save: async state => {
     writes.push(state.page);
     if (writes.length === 1) throw Error('offline');
-  } }, null, true);
+  } }, null);
   p.report({ page: 1 });
   p.report({ page: 1, scale: 1.5 });
   await p.flush();
@@ -58,20 +58,68 @@ test('failed load does not reset the book and failed writes can be retried', asy
   assert.deepEqual(writes, [6, 6]);
 });
 
-test('page changes start writes before tab disposal, layout changes coalesce', t => {
+test('only the final page is sent a second after turning stops, even during polling', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const writes = [];
-  const p = new ReadingPosition({ read: async () => null, save: async state => writes.push(state.page) }, null, false);
+  let reads = 0;
+  const p = new ReadingPosition({
+    read: async () => { reads++; return { page: 1 }; },
+    save: async state => writes.push(state),
+  }, null);
   p.report({ page: 1 });
-  assert.deepEqual(writes, [1]);
-  p.report({ page: 1, scale: 1.1 });
-  t.mock.timers.tick(300);
-  p.report({ page: 1, scale: 1.2 });
-  assert.deepEqual(writes, [1]);
-  t.mock.timers.tick(50);
-  assert.deepEqual(writes, [1, 1]);
+  for (let page = 2; page <= 1001; page++) {
+    p.report({ page });
+    t.mock.timers.tick(20);
+  }
+  await p.resume(() => assert.fail('poll interrupted the local turn'));
+  assert.equal(reads, 0);
+  t.mock.timers.tick(979);
+  p.report({ page: 1001, scale: 1.2 });
+  assert.deepEqual(writes, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(writes, [{ page: 1001, scale: 1.2 }]);
+  await p.flush();
+  p.report({ page: 1001, scale: 1.5 });
+  t.mock.timers.tick(1000);
+  await p.flush();
+  assert.equal(writes.length, 1);
+});
+
+test('returning to the saved page cancels the timer and closing flushes a change only once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const writes = [];
+  const p = new ReadingPosition({ read: async () => null, save: async state => writes.push(state.page) }, { page: 7 });
+  p.report({ page: 8 });
+  t.mock.timers.tick(999);
+  p.report({ page: 7 });
+  t.mock.timers.tick(1000);
+  await p.flush();
+  assert.deepEqual(writes, []);
+  p.report({ page: 3 });
   p.report({ page: 2 });
-  assert.deepEqual(writes, [1, 1, 2]);
+  p.backgroundFlush();
+  p.backgroundFlush();
+  assert.deepEqual(writes, [2]);
+  await p.flush();
+  t.mock.timers.tick(1000);
+  assert.deepEqual(writes, [2]);
+});
+
+test('closing after turning back accounts for a write still in flight', async () => {
+  const writes = [];
+  const block = Promise.withResolvers();
+  const p = new ReadingPosition({ read: async () => null, save: state => {
+    writes.push(state.page);
+    return block.promise;
+  } }, { page: 1 });
+  p.report({ page: 2 });
+  const first = p.flush();
+  p.report({ page: 1 });
+  const closing = p.flush();
+  block.resolve();
+  await Promise.all([first, closing]);
+  await p.flush();
+  assert.deepEqual(writes, [2, 1]);
 });
 
 test('repeated requests to the same numbered page are distinct navigations', () => {
@@ -110,7 +158,7 @@ test('a visible reader checks again after failure without overlapping slow reque
   const p = new ReadingPosition({
     read: () => ++calls === 1 ? blocked.promise : Promise.resolve({ page: 3 }),
     save: async () => {},
-  }, { page: 2 }, false);
+  }, { page: 2 });
   p.report({ page: 2 });
   const moved = [];
   const check = () => p.resume(page => moved.push(page));

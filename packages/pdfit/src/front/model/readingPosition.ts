@@ -8,14 +8,17 @@ export interface PositionStore<T extends Position> {
 /** One instance per open document. Only a change reported by the viewer can schedule a write. */
 export class ReadingPosition<T extends Position> {
   private timer?: ReturnType<typeof setTimeout>;
-  private pending?: T;
   private current?: T;
+  private savedPage: number;
+  private saving?: T;
   private generation = 0;
   private target?: number;
   private refreshing = false;
 
-  constructor(private readonly store: PositionStore<T>, private initial: T | null,
-    private failed: boolean) {}
+  constructor(private readonly store: PositionStore<T>, initial: T | null) {
+    // A missing or failed read opens at page 1. Never write that fallback back on first paint.
+    this.savedPage = initial?.page ?? 1;
+  }
 
   navigate = (page: number) => {
     this.generation++;
@@ -23,52 +26,47 @@ export class ReadingPosition<T extends Position> {
   };
 
   report = (state: T, immediate = false) => {
-    const previous = this.current;
-    if (!immediate && previous && JSON.stringify(previous) === JSON.stringify(state)) return;
+    const previous = this.current?.page;
     this.current = state;
+    if (!immediate && previous === state.page) return;
     this.generation++;
     this.target = undefined;
-    // The first paint reflects this device's layout. A failed read must not reset the DB to page 1.
-    if (!immediate && this.failed && state.page === 1) return;
-    this.failed = false;
-    if (!immediate && !previous && this.initial?.page === state.page) return;
-    this.pending = state;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    if (state.page === (this.saving?.page ?? this.savedPage)) return;
     if (immediate) return this.flush();
-    // A tab may be discarded without pagehide. Send a keepalive write on the page change.
-    if (previous?.page !== state.page) return this.backgroundFlush();
-    // Coalesce layout changes on the same page.
-    this.timer ??= setTimeout(this.backgroundFlush, 350);
+    this.timer = setTimeout(this.backgroundFlush, 1_000);
   };
 
   flush = async () => {
     clearTimeout(this.timer);
     this.timer = undefined;
-    const state = this.pending;
-    if (!state) return;
-    this.pending = undefined;
+    const state = this.current;
+    if (!state || state.page === (this.saving?.page ?? this.savedPage)) return;
+    // The store serializes writes per book. Include the last queued page when turning back.
+    this.saving = state;
     try {
       await this.store.save(state);
-    } catch (error) {
-      if (this.current === state) this.pending = state;
-      throw error;
+      this.savedPage = state.page;
+    } finally {
+      if (this.saving === state) this.saving = undefined;
     }
   };
 
   backgroundFlush = () => { void this.flush().catch(() => {}); };
 
   async resume(move: (page: number) => void) {
-    if (this.refreshing || !this.current || this.target !== undefined) return;
+    if (this.refreshing || !this.current || this.target !== undefined || this.timer || this.saving) return;
     this.refreshing = true;
     const generation = ++this.generation;
     try {
-      if (this.pending) await this.flush();
+      if (this.current.page !== this.savedPage) await this.flush();
       const saved = await this.store.read();
       if (generation !== this.generation) return;
-      this.failed = false;
       if (!saved || saved.page === this.current.page) return;
       this.navigate(saved.page);
       this.current = undefined;
-      this.initial = saved;
+      this.savedPage = saved.page;
       move(saved.page);
     } catch { /* Keep the visible page until the next successful read. */ }
     finally { this.refreshing = false; }

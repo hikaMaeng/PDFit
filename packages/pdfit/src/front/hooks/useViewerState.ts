@@ -20,8 +20,7 @@ export function useReadingPosition<T extends Position>(store: PositionStore<T>, 
   const stateLoaded = enabled && loaded?.read === read;
   const savedState = stateLoaded ? loaded.state : null;
   const stateLoadFailed = stateLoaded && loaded.failed;
-  const position = useMemo(() => new ReadingPosition(store, savedState, stateLoadFailed),
-    [store, savedState, stateLoadFailed]);
+  const position = useMemo(() => new ReadingPosition(store, savedState), [store, savedState]);
 
   useEffect(() => {
     if (!stateLoaded) return;
@@ -34,6 +33,7 @@ export function useReadingPosition<T extends Position>(store: PositionStore<T>, 
     window.addEventListener('focus', resume);
     window.addEventListener(VIEWER_REOPENED, resume);
     window.addEventListener('pageshow', show);
+    window.addEventListener('beforeunload', hide);
     window.addEventListener('pagehide', hide);
     window.addEventListener('online', resume);
     document.addEventListener('visibilitychange', visibility);
@@ -42,6 +42,7 @@ export function useReadingPosition<T extends Position>(store: PositionStore<T>, 
       window.removeEventListener('focus', resume);
       window.removeEventListener(VIEWER_REOPENED, resume);
       window.removeEventListener('pageshow', show);
+      window.removeEventListener('beforeunload', hide);
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('online', resume);
       document.removeEventListener('visibilitychange', visibility);
