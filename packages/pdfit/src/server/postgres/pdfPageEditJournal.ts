@@ -1,3 +1,4 @@
+import { recordPdfSource } from './pdfSources.js';
 import { lstat, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import type { Pool, PoolClient } from 'pg';
@@ -45,8 +46,9 @@ export function createPdfPageEditJournal(db: Pool, bookmarkAssetRoot: string, tr
       await db.query(`DELETE FROM pdf_page_edit_pending WHERE (folder, filename) = ($1,$2) AND entry->>'staged' = $3`,
         [book.folder, book.filename, staged]);
     },
-    async complete({ book, previous, change, staged, viewerHost }, published) {
+    async complete({ book, previous, change, staged, viewerHost, digest, nextRevision }, published) {
       const key = [book.folder, book.filename];
+      const revision = nextRevision ?? published.revision;
       await transaction(async (client) => {
         const pending = await client.query(`SELECT 1 FROM pdf_page_edit_pending
           WHERE (folder, filename) = ($1,$2) AND entry->>'staged' = $3 FOR UPDATE`, [...key, staged]);
@@ -54,7 +56,8 @@ export function createPdfPageEditJournal(db: Pool, bookmarkAssetRoot: string, tr
         await updatePdfPageEdit(client, { ...book, size: published.size, modified_at: published.modifiedAt }, previous, change, viewerHost);
         await remapLegacyChunks(client, book, previous, published, change);
         await client.query(`INSERT INTO pdf_page_edit_versions(folder, filename, revision) VALUES ($1,$2,$3)
-          ON CONFLICT (folder, filename) DO UPDATE SET revision = EXCLUDED.revision`, [...key, published.revision]);
+          ON CONFLICT (folder, filename) DO UPDATE SET revision = EXCLUDED.revision`, [...key, revision]);
+        await recordPdfSource(client, book, revision, digest, published.identity);
         await client.query('DELETE FROM pdf_page_edit_pending WHERE (folder, filename) = ($1,$2)', key);
       });
     },

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,12 +10,13 @@ import pg from 'pg';
 import { createPostgresMetadataStore } from '../dist/server/postgres/index.js';
 import { createChunkService } from '../dist/server/pdf-chunks/service.js';
 import { createPageEditCoordinator } from '../dist/server/pdf-page-edit/coordinator.js';
+import { openReaderPdf } from '../dist/server/pdf-page-edit/source.js';
 import { localPdfRevision } from '../dist/server/pdf-page-edit/localFile.js';
 import { createFilesystemService } from '../dist/server/services/filesystem.js';
 import { TaskScheduler } from '../dist/server/tasks/taskScheduler.js';
 
 const connectionString = process.env.PDFIT_TEST_DATABASE_URL;
-test('retry pins a pre-chunk edit from another host only after checking the original page count',
+test('one logical revision survives chunk retry and host changes but rejects different bytes at the same stamp',
   { skip: !connectionString, timeout: 60_000 }, async t => {
     const before = process.env.PDFIT_BACKGROUND_TASKS;
     process.env.PDFIT_BACKGROUND_TASKS = 'on';
@@ -45,6 +46,8 @@ test('retry pins a pre-chunk edit from another host only after checking the orig
     for (let i = 0; i < 21; i++) doc.addPage();
     const bytes = Buffer.from(await doc.save());
     await writeFile(source, bytes);
+    const modified = new Date(1700000000000);
+    await utimes(source, modified, modified);
     const initial = await stat(source, { bigint: true });
     const physical = localPdfRevision(initial);
     const previous = 'a'.repeat(64);
@@ -59,23 +62,68 @@ test('retry pins a pre-chunk edit from another host only after checking the orig
       await scheduler.whenIdle();
       assert.deepEqual(await chunks.states([book]), [state]);
     };
+    async function original() {
+      const opened = await openReaderPdf(filesystem, source, await catalog.book(book), previous);
+      try { return await opened.handle.readFile(); } finally { await opened.handle.close(); }
+    }
+    assert.deepEqual(await original(), bytes);
     await run('failed');
     assert.equal((await catalog.book(book)).revision, previous);
     assert.equal(await catalog.chunkPlan(book, stamp, physical), undefined);
     assert.equal(await catalog.pageCount({ ...book, stamp }), 22);
     await catalog.saveCount(book, stamp, 21);
-    const stale = { revision: previous, jobId: randomUUID() };
+    const stale = { revision: previous, jobId: randomUUID(), digest: 'b'.repeat(64), identity: 'old' };
     await assert.rejects(catalog.ensureChunkPlan(book, stamp, physical, 21, stale), { code: 'conflict' });
     await run('ready');
     const current = await catalog.book(book);
-    assert.equal(current.revision, physical);
-    assert.equal(current.alias, previous);
-    assert.equal(current.legacyStampRevision, undefined);
+    assert.equal(current.revision, previous);
+    assert.equal(current.digest, createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(current.alias, undefined);
     assert.equal((await chunks.open(book, previous, 21)).pageCount, 21);
-    assert.equal((await chunks.open(book, physical, 1)).chunks.length, 2);
-    assert.deepEqual(await readFile(source), bytes);
-    await pool.query('UPDATE pdf_page_edit_versions SET revision=$1', ['b'.repeat(64)]);
+    await assert.rejects(chunks.open(book, physical, 1), { code: 'conflict' });
+    // An existing range map alone must not bypass the first content inspection.
+    await pool.query('DELETE FROM reader_pdf_sources');
+    assert.equal(await chunks.open(book, previous, 1), undefined);
+    for (let i = 0; i < 250 && !(await catalog.book(book)).digest; i++) await delay(10);
+    await scheduler.whenIdle();
+    assert.equal((await catalog.book(book)).digest, current.digest);
+    assert.equal((await chunks.open(book, previous, 1)).pageCount, 21);
+    const move = async data => {
+      await writeFile(source + '.copy', data);
+      await utimes(source + '.copy', modified, modified);
+      await rename(source + '.copy', source);
+    };
+    await move(bytes);
+    assert.notEqual(localPdfRevision(await stat(source, { bigint: true })), physical);
+    assert.deepEqual(await original(), bytes);
+    assert.equal(await chunks.open(book, previous, 1), undefined);
+    for (let i = 0; i < 250 && (await catalog.book(book)).verifiedIdentity === current.verifiedIdentity; i++) await delay(10);
+    await scheduler.whenIdle();
+    assert.equal((await chunks.open(book, previous, 1)).chunks.length, 2);
+    assert.equal((await catalog.book(book)).revision, previous);
+    const changed = Buffer.from(bytes);
+    changed[7] = changed[7] === 55 ? 54 : 55;
+    assert.equal((await PDFDocument.load(changed)).getPageCount(), 21);
+    await move(changed);
+    await assert.rejects(original(), { code: 'conflict' });
     await assert.rejects(chunks.open(book, previous, 1), { code: 'conflict' });
+    assert.equal((await catalog.book(book)).digest, current.digest);
+
+    await move(bytes);
+    const events = [];
+    const edits = createPageEditCoordinator(filesystem, store.pageEditJournal, () => undefined,
+      event => events.push(event), undefined, catalog);
+    const pinned = localPdfRevision(await stat(source, { bigint: true }));
+    doc.removePage(0);
+    const edited = Buffer.from(await doc.save());
+    const change = { operation: 'delete', page: 1, pageCount: 20 };
+    const revision = await edits.save(book, previous, edited, change, undefined, undefined, pinned);
+    assert.notEqual(revision, localPdfRevision(await stat(source, { bigint: true })));
+    assert.equal((await catalog.book(book)).revision, revision);
+    assert.equal(events[0].revision, revision);
+    await assert.rejects(original(), { code: 'conflict' });
+    const opened = await openReaderPdf(filesystem, source, await catalog.book(book), revision);
+    try { assert.deepEqual(await opened.handle.readFile(), edited); } finally { await opened.handle.close(); }
   });
 
 test('chunk editing moves the PG map before publication and preserves the reader revision after write-back',
@@ -209,8 +257,9 @@ test('chunk editing moves the PG map before publication and preserves the reader
       assert.equal(await catalog.hasWriteback(book), false);
       assert.deepEqual(await chunks.states([book]), ['ready']);
       const published = await catalog.book(book);
-      assert.equal(published.alias, revision);
-      assert.equal(published.revision, localPdfRevision(await stat(source, { bigint: true })));
+      assert.equal(published.alias, undefined);
+      assert.equal(published.revision, revision);
+      assert.equal(published.digest, createHash('sha256').update(await readFile(source)).digest('hex'));
       assert.equal(await catalog.pageCount({ ...book, stamp: published.stamp }), count);
       const alias = await chunks.open(book, revision, 1);
       const fresh = await chunks.open(book, published.revision, 1);

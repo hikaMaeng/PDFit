@@ -14,7 +14,8 @@ import type { WatcherController } from '../services/watcher.js';
 import type { BookRecord, MetadataStore } from '../../shared/index.js';
 import type { CoverOverride, CoverOverrideStore } from '../covers/coverOverrideStore.js';
 import { editPdfPage, PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
-import { openLocalPdfVersion, readLocalPdf } from '../pdf-page-edit/localFile.js';
+import { checkViewerRevision, openReaderPdf } from '../pdf-page-edit/source.js';
+import { localPdfRevision, readOpenedPdf } from '../pdf-page-edit/localFile.js';
 import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
 import type { PdfFileCache } from '../services/pdfFileCache.js';
@@ -114,6 +115,14 @@ export function createFoldersRouter(
   chunks?: ChunkService,
 ): Router {
   const router = Router();
+  async function readerSource(folder: string, filename: string, revision?: string) {
+    if (!catalog) return;
+    const current = await catalog.book({ folder, filename });
+    if (!current) throw new PdfPageEditError('missing');
+    if (current.physicalRevision) throw new PdfPageEditError('busy');
+    checkViewerRevision(current, revision);
+    return current;
+  }
   // A cold UNC open can spend over 11 s waiting for the disk and the OnOpen scan.
   // Keep the normal volume guard and its concurrency limit for all other work.
   const uncOpenMs = filesystem.booksRoot?.startsWith('\\\\') ? 16_000 : undefined;
@@ -574,17 +583,23 @@ export function createFoldersRouter(
     }
     const source = filesystem.getFilePath(folder, filename);
     const { volume } = filesystem;
+    let physicalRevision: string;
     return {
       version: () => pageEdits.describe({ folder, filename }),
       save: (revision, input, progress) => chunks
         ? withPaths([{ folder, filename }], () => mutateFiles(() =>
           pageEdits.saveChunk(chunks, { folder, filename }, revision, input, req.get('host'), progress)))
         : editPdfPage(
-        () => readLocalPdf(volume, source, revision, filesystem.checkLocalPath), input,
-        (bytes, change) => withPaths([{ folder, filename }],
-          () => mutateFiles(() => pageEdits.save({ folder, filename }, revision, bytes, change, req.get('host'), progress))),
-        progress,
-      ),
+          async () => {
+            const current = await readerSource(folder, filename, revision);
+            const opened = await openReaderPdf(filesystem, source, current, revision);
+            physicalRevision = localPdfRevision(opened.stat);
+            return readOpenedPdf(volume, opened);
+          }, input,
+          (bytes, change) => withPaths([{ folder, filename }], () => mutateFiles(() =>
+            pageEdits.save({ folder, filename }, revision, bytes, change, req.get('host'), progress, physicalRevision))),
+          progress,
+        ),
     };
   }, (res, error) => fail(res, error, 500));
 
@@ -606,15 +621,15 @@ export function createFoldersRouter(
       const image = await preview(async () => {
         await pageEdits.originalReady({ folder, filename });
         const source = await fileOperations?.readablePath({ folder, filename }, uncOpenMs) ?? key;
-        const { handle, stat } = await openLocalPdfVersion(filesystem.volume, source, revision, filesystem.checkLocalPath, uncOpenMs);
+        const current = await readerSource(folder, filename, revision);
+        const { handle, stat } = await openReaderPdf(filesystem, source, current, revision, uncOpenMs);
         return { handle, size: Number(stat.size), page };
       }, abort.signal);
       if (abort.signal.aborted) return;
       if (read && !read.isCurrent()) { res.status(409).json({ code: 'conflict' }); return; }
       if (!image) { res.set('Retry-After', '1').status(503).json({ code: 'preview-unavailable' }); return; }
       if (catalog) {
-        const current = await catalog.book({ folder, filename });
-        if (current?.revision !== revision) { res.status(409).json({ code: 'conflict' }); return; }
+        const current = (await readerSource(folder, filename, revision))!;
         await catalog.saveCount({ folder, filename }, current.stamp, image.pageCount);
       }
       res.set({
@@ -653,9 +668,7 @@ export function createFoldersRouter(
       const key = filesystem.getFilePath(folder, filename);
       const revision = typeof req.query.pageEditRevision === 'string' ? req.query.pageEditRevision : undefined;
       try {
-        const current = await catalog?.book({ folder, filename });
-        if (catalog && !current) throw new PdfPageEditError('missing');
-        if (current && revision !== undefined && current.revision !== revision && current.alias !== revision) throw new PdfPageEditError('conflict');
+        const current = await readerSource(folder, filename, revision);
         const prepare = req.method === 'HEAD' && req.get('X-Pdfit-Open') === '1' && !!uncOpenMs;
         const timeoutMs = prepare || revision !== undefined ? uncOpenMs : undefined;
         const tag = current ? 'W/"' + createHash('sha256').update(current.tag).digest('base64url') + '"' : undefined;
@@ -671,10 +684,10 @@ export function createFoldersRouter(
           const read = pdfCache.trackRead(key);
           try {
             let source: string;
-            let opened: Awaited<ReturnType<typeof openLocalPdfVersion>>;
+            let opened: Awaited<ReturnType<typeof openReaderPdf>>;
             try {
               source = await fileOperations?.readablePath({ folder, filename }, timeoutMs) ?? requestedPath;
-              opened = await openLocalPdfVersion(filesystem.volume, source, current?.revision ?? revision, filesystem.checkLocalPath, timeoutMs);
+              opened = await openReaderPdf(filesystem, source, current, revision, timeoutMs);
             } catch (error) {
               if (error instanceof PdfPageEditError && error.code === 'missing' && attempt === 0 && fileOperations) continue;
               if (!read.isCurrent()) continue;
@@ -702,9 +715,9 @@ export function createFoldersRouter(
       catch (error) { fail(res, error, 500); return; }
     }
     const revision = typeof req.query.pageEditRevision === 'string' ? req.query.pageEditRevision : undefined;
-    if (revision !== undefined || filesystem.checkLocalPath) {
+    if (revision !== undefined || filesystem.checkLocalPath || (catalog && /\.pdf$/i.test(filename))) {
       try {
-        const { handle, stat } = await openLocalPdfVersion(filesystem.volume, filePath, revision, filesystem.checkLocalPath);
+        const { handle, stat } = await openReaderPdf(filesystem, filePath, await readerSource(folder, filename, revision), revision);
         try {
           const size = Number(stat.size);
           const rangeHeader = req.get('Range');

@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, type BigIntStats } from 'node:fs';
+import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, statfs, unlink, writeFile, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { PDF_CHUNK_SIZE, type PdfChunkManifest } from '../../common/protocol/pdfChunks.js';
 import { isLibraryFolderPath } from '../../common/protocol/library-folder/index.js';
 import type { PageEditBook } from '../pdf-page-edit/journal.js';
 import type { StoredChunk } from '../postgres/pdfChunks.js';
-import { localPdfRevision } from '../pdf-page-edit/localFile.js';
+import { fileIdentity as chunkIdentity } from '../pdf-page-edit/source.js';
 import { createLibraryPathCheck } from '../services/filesystem.js';
 
 export interface ChunkSource extends PageEditBook {
@@ -21,7 +21,8 @@ export interface ChunkSource extends PageEditBook {
   revision: string;
   pending: boolean;
   logicalRevision: string;
-  legacyEdit?: boolean;
+  digest?: string;
+  publishedEdit?: boolean;
   sizeBytes: number;
 }
 
@@ -37,7 +38,7 @@ interface ChunkMeta {
 
 export interface ChunkJob { source: ChunkSource; missing?: StoredChunk[]; pageCount?: number }
 export const checksum = (data: string) => createHash('sha256').update(data).digest('hex');
-export const chunkIdentity = (stat: BigIntStats) => localPdfRevision(stat) + ':' + stat.ctimeNs;
+export { chunkIdentity };
 
 export function validBook({ folder, filename }: PageEditBook) {
   return isLibraryFolderPath(folder) && typeof filename === 'string' && /\.pdf$/i.test(filename) &&

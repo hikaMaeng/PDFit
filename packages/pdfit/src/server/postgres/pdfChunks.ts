@@ -1,3 +1,5 @@
+import { recordPdfSource } from './pdfSources.js';
+import { catalogRevision } from '../pdf-page-edit/localFile.js';
 import { randomBytes } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { PDF_CHUNK_SIZE, findPdfChunk, type PdfChunkRange, type PdfChunkState } from '../../common/protocol/pdfChunks.js';
@@ -221,32 +223,24 @@ export class ChunkCatalog {
   }
 
   async ensureChunkPlan(book: PageEditBook, stamp: string, physicalRevision: string, pageCount: number,
-    legacy?: { revision: string; jobId: string }) {
+    inspection: { revision: string; jobId: string; digest: string; identity: string }) {
     return this.transaction(async client => {
       const [time, size] = stamp.split('-');
       const scope = [...key(book), !pdfitBackgroundTasksEnabled()];
       const locked = await client.query(`SELECT 1 FROM books WHERE folder=$1 AND filename=$2 AND available
         AND size=$3 AND modified_at=$4 FOR UPDATE`, [...key(book), size, new Date(Number(time)).toISOString()]);
       if (!locked.rowCount || await this.hasWriteback(book, client)) fail();
-      if (legacy) {
-        // Pin the new file identity and keep the old viewer revision as an alias
-        // in the same transaction. Never replace an existing production map.
-        if (!pdfitBackgroundTasksEnabled()) fail();
-        const updated = await client.query(`UPDATE pdf_page_edit_versions e SET revision=$3
-          FROM books b JOIN reader_page_counts n USING(folder,filename)
-          JOIN reader_pdf_chunk_status s USING(folder,filename)
-          WHERE b.folder=$1 AND b.filename=$2 AND e.folder=b.folder AND e.filename=b.filename
-            AND e.revision=$4 AND n.stamp=$5 AND n.pages=$6
-            AND NOT s.development AND s.job_id=$7 AND s.state='pending' AND s.source=${snapshot}
-            AND NOT EXISTS (SELECT FROM pdf_page_edit_pending WHERE folder=$1 AND filename=$2)
-            AND NOT EXISTS (SELECT FROM reader_pdf_chunks WHERE folder=$1 AND filename=$2 AND NOT development)`,
-          [...key(book), physicalRevision, legacy.revision, stamp, pageCount, legacy.jobId]);
-        if (updated.rowCount !== 1) fail();
-        const chunks = initialRanges(pageCount);
-        await client.query(`INSERT INTO reader_pdf_chunks(folder,filename,development,stamp,physical_revision,ranges,alias)
-          VALUES($1,$2,false,$3,$4,$5,$6)`, [...key(book), stamp, physicalRevision, JSON.stringify(chunks), legacy.revision]);
-        return chunks;
-      }
+      const { rows: [current] } = await client.query(`SELECT e.revision,n.pages
+        FROM books b JOIN reader_pdf_chunk_status s USING(folder,filename)
+        LEFT JOIN pdf_page_edit_versions e USING(folder,filename)
+        LEFT JOIN reader_page_counts n ON n.folder=b.folder AND n.filename=b.filename AND n.stamp=$5
+        WHERE b.folder=$1 AND b.filename=$2 AND s.development=$3 AND s.job_id=$4
+          AND s.state='pending' AND s.source=${snapshot}
+          AND NOT EXISTS (SELECT FROM pdf_page_edit_pending WHERE folder=$1 AND filename=$2)
+        FOR UPDATE OF s`, [...scope, inspection.jobId, stamp]);
+      if (!current || (current.revision ?? catalogRevision(Number(size), Number(time))) !== inspection.revision ||
+          (current.pages != null && current.pages !== pageCount)) fail();
+      await recordPdfSource(client, book, inspection.revision, inspection.digest, inspection.identity);
       const { rows: [row] } = await client.query(`SELECT ranges FROM reader_pdf_chunks WHERE folder=$1 AND filename=$2
         AND development=$3 AND stamp=$4 AND physical_revision=$5`, [...scope, stamp, physicalRevision]);
       const chunks: StoredChunk[] = row?.ranges?.at(-1)?.end === pageCount ? row.ranges : initialRanges(pageCount);
@@ -255,7 +249,8 @@ export class ChunkCatalog {
         [...key(book), stamp, pageCount]);
       if (chunks !== row?.ranges) await client.query(`INSERT INTO reader_pdf_chunks(folder,filename,development,stamp,physical_revision,ranges)
         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(folder,filename,development) DO UPDATE
-        SET stamp=excluded.stamp,physical_revision=excluded.physical_revision,ranges=excluded.ranges,alias=NULL`,
+        SET stamp=excluded.stamp,physical_revision=excluded.physical_revision,ranges=excluded.ranges,
+          alias=CASE WHEN reader_pdf_chunks.stamp=excluded.stamp THEN reader_pdf_chunks.alias END`,
         [...scope, stamp, physicalRevision, JSON.stringify(chunks)]);
       return chunks;
     });
@@ -314,7 +309,7 @@ export class ChunkCatalog {
     await this.transaction(async client => {
       const ref = key(job);
       const guard = await client.query(`DELETE FROM pdf_chunk_writeback
-        WHERE folder=$1 AND filename=$2 AND revision=$3 AND digest IS NOT NULL`, [...ref, job.revision]);
+        WHERE folder=$1 AND filename=$2 AND revision=$3 AND digest IS NOT NULL RETURNING digest`, [...ref, job.revision]);
       if (!guard.rowCount) fail();
       const stamp = stampOf(published);
       // The books trigger drops search rows still pointing at the previous stamp.
@@ -322,15 +317,15 @@ export class ChunkCatalog {
         [...ref, published.size, published.modifiedAt]);
       await client.query('UPDATE books SET size=$3,modified_at=$4 WHERE folder=$1 AND filename=$2',
         [...ref, published.size, published.modifiedAt]);
-      await client.query(`UPDATE reader_pdf_chunks SET stamp=$3, physical_revision=$4, alias=$5
-        WHERE folder=$1 AND filename=$2 AND NOT development`, [...ref, stamp, published.revision, job.revision]);
+      await client.query(`UPDATE reader_pdf_chunks SET stamp=$3, physical_revision=$4, alias=NULL
+        WHERE folder=$1 AND filename=$2 AND NOT development`, [...ref, stamp, published.revision]);
       await client.query('UPDATE reader_page_counts SET stamp=$3,pages=$4 WHERE folder=$1 AND filename=$2',
         [...ref, stamp, job.pageCount]);
       await client.query('UPDATE reader_ocr_pages SET stamp=$3 WHERE folder=$1 AND filename=$2', [...ref, stamp]);
       await client.query(`UPDATE book_outlines SET source_size=$3,source_modified_at=$4 WHERE folder=$1 AND filename=$2`,
         [...ref, published.size, published.modifiedAt]);
-      await client.query('UPDATE pdf_page_edit_versions SET revision=$3 WHERE folder=$1 AND filename=$2',
-        [...ref, published.revision]);
+      // Publishing bytes completes the same edit. The viewer token does not change.
+      await recordPdfSource(client, job, job.revision, guard.rows[0].digest, published.identity);
       await editedStatus(client, job, published.revision, job.pageCount);
     });
   }

@@ -2,11 +2,12 @@ import type { PdfPageEditChange } from '../../common/protocol/pdf-page-edit/inde
 import type { BookRecord } from '../../shared/index.js';
 
 export type PageEditBook = Pick<BookRecord, 'folder' | 'filename'>;
-export type PageEditSource = { revision: string; size: number; modifiedAt: string; cacheStamp: string };
+export type PageEditSource = { revision: string; identity?: string; size: number; modifiedAt: string; cacheStamp: string };
 export type PageEditJournalEntry = {
   book: PageEditBook;
   previous: PageEditSource;
   viewerRevision?: string;
+  nextRevision?: string;
   change: PdfPageEditChange;
   staged: string;
   digest: string;

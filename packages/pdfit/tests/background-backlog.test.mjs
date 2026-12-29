@@ -22,14 +22,16 @@ for (const mode of ['off', 'on']) test(`with background tasks ${mode}, a refresh
 });
 
 // The owning process stores a file identity that another machine cannot reproduce.
-for (const mode of ['off', 'on']) test(`with background tasks ${mode}, an edited book ${mode === 'off' ? 'opens by size and time and refuses another edit' : 'keeps its stored revision'}`, async (t) => {
+for (const mode of ['off', 'on']) test(`with background tasks ${mode}, an edited book keeps its viewer token separate from the file stamp`, async (t) => {
   const before = process.env.PDFIT_BACKGROUND_TASKS;
   process.env.PDFIT_BACKGROUND_TASKS = mode;
   t.after(() => { if (before === undefined) delete process.env.PDFIT_BACKGROUND_TASKS; else process.env.PDFIT_BACKGROUND_TASKS = before; });
   const row = { size: '800', modified_at: new Date(1700000000000).toISOString(), registered_at: null, revision: 'stored', pending: false };
   const catalog = new ReaderCatalog({ query: async () => ({ rows: [row] }) });
   const book = { folder: 'Library', filename: 'a.pdf' };
-  assert.equal((await catalog.book(book)).revision, mode === 'off' ? catalogRevision(800, 1700000000000) : 'stored');
+  const current = await catalog.book(book);
+  assert.equal(current.revision, 'stored');
+  assert.equal(current.fileRevision, catalogRevision(800, 1700000000000));
   if (mode === 'on') return;
   const untouched = () => assert.fail('a refused edit touched the library or the journal');
   const edits = createPageEditCoordinator({ volume: { run: untouched }, getFilePath: untouched }, { pending: untouched, begin: untouched },

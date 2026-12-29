@@ -61,7 +61,7 @@ export function createWritebackQueue(scheduler: TaskSchedulerPort, filesystem: F
           }, checkLocalPath);
         }
         const size = Number(stat.size), mtime = Number(stat.mtimeNs) / 1e6;
-        const source = { revision: localPdfRevision(stat), size, modifiedAt: new Date(Math.round(mtime)).toISOString(),
+        const source = { revision: localPdfRevision(stat), identity: chunkIdentity(stat), size, modifiedAt: new Date(Math.round(mtime)).toISOString(),
           cacheStamp: Math.trunc(mtime) + '-' + size };
         await catalog.finishWriteback(job, source);
         await published(book, source);

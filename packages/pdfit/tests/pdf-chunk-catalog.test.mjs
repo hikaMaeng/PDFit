@@ -66,7 +66,11 @@ test('page edit journal moves the resume page and the last chunk in the same com
   });
   let previous = source(0);
   await store.syncBooks([{ ...book, size: previous.size, modified_at: previous.modifiedAt }]);
-  const initial = await catalog.ensureChunkPlan(book, previous.cacheStamp, previous.revision, 400);
+  const { ticket } = await catalog.requestChunk(book, false);
+  const initial = await catalog.ensureChunkPlan(book, previous.cacheStamp, previous.revision, 400, {
+    revision: (await catalog.book(book)).revision, jobId: ticket.id, identity: 'first', digest: 'b'.repeat(64),
+  });
+  assert.equal(await catalog.settleChunk(ticket, 'ready', previous.revision, 400), true);
   assert.equal(initial.length, 20);
   const cancelled = { book, previous, change: {page: 20, operation: 'delete', pageCount: 399},
     staged: randomUUID(), digest: 'unused' };
@@ -76,7 +80,7 @@ test('page edit journal moves the resume page and the last chunk in the same com
   await pool.query('INSERT INTO viewer_state(folder,filename,page,scroll_top) VALUES ($1,$2,20,350)',
     [book.folder, book.filename]);
   for (const [n, operation, pageCount, resume] of [[1, 'insert-before', 401, 21], [2, 'delete', 400, 20]]) {
-    const entry = { book, previous, change: { page: 20, operation, pageCount }, staged: randomUUID(), digest: 'test' };
+    const entry = { book, previous, change: { page: 20, operation, pageCount }, staged: randomUUID(), digest: 'a'.repeat(64) };
     const published = source(n);
     await store.pageEditJournal.begin(entry);
     await assert.rejects(catalog.book(book), { code: 'conflict' });
@@ -125,7 +129,7 @@ test('page edit journal moves the resume page and the last chunk in the same com
   const final = source(3);
   await catalog.finishWriteback(job, final);
   assert.equal(await catalog.hasWriteback(book), false);
-  assert.equal((await catalog.book(book)).alias, logical);
+  assert.equal((await catalog.book(book)).revision, logical);
   const updated = await catalog.chunkPlan(book, final.cacheStamp, final.revision);
   assert.equal(updated[1].end, 41);
   assert.equal(updated[2].fileKey, initial[2].fileKey);

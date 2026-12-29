@@ -34,8 +34,7 @@ export function matchesFileRevision(stat: BigIntStats, expected: string) {
   return false;
 }
 
-// Unedited books use the catalog stamp. PDFit page edits keep their published
-// physical revision. Only a reader of actual bytes needs to check file identity.
+// The catalog stamp describes the published file, independently of the viewer revision.
 export function catalogRevision(size: number, modified: number): string {
   return createHash('sha256').update(`book:${size}:${modified}`).digest('hex');
 }
@@ -101,7 +100,10 @@ export async function openLocalPdfVersion(volume: LibraryVolumeGuard, source: st
 }
 
 export async function readLocalPdf(volume: LibraryVolumeGuard, source: string, expected: string, check?: LibraryPathCheck) {
-  const { handle, stat } = await openLocalPdfVersion(volume, source, expected, check);
+  return readOpenedPdf(volume, await openLocalPdfVersion(volume, source, expected, check));
+}
+
+export async function readOpenedPdf(volume: LibraryVolumeGuard, { handle, stat }: { handle: FileHandle; stat: BigIntStats }) {
   try {
     if (stat.size > PDF_PAGE_EDIT_MAX_BYTES) throw new PdfPageEditError('too-large');
     const bytes = Buffer.allocUnsafeSlow(Number(stat.size));

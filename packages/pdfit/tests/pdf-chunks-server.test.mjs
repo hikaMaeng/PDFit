@@ -169,10 +169,11 @@ async function fixture(t, folder = '문서/강의', data) {
       state.status = next;
       return true;
     },
-    async book() { return state.current; },
+    async book() { return { fileRevision: state.physical, ...state.current }; },
     async pageCount() { return state.count; },
     async chunkPlan(_, stamp, physical) { if (physical === state.physical && stamp === state.current.stamp) return state.plan; },
-    async ensureChunkPlan(_, stamp, physical, count) {
+    async ensureChunkPlan(_, stamp, physical, count, inspection) {
+      state.current.digest = inspection.digest;
       assert.equal(stamp, state.current.stamp);
       if (physical !== state.physical) state.plan = undefined;
       state.physical = physical;
@@ -320,7 +321,7 @@ test('inserting in a middle chunk reuses later files before and after asynchrono
   await unlink(path.join(directory(target.source), 'manifest.json'));
   await writeFile(source, await input(43));
   state.physical = localPdfRevision(await stat(source, { bigint: true }));
-  state.current = { alias: logical, revision: state.physical, stamp: 'updated' };
+  state.current = { alias: logical, revision: state.physical, stamp: 'updated', edited: true, digest: hash(await readFile(source)) };
   const saved = await service.open(book, logical, 41);
   assert.deepEqual(saved, pending);
   assert.equal((await service.open(book, state.physical, 41)).generation, pending.generation);

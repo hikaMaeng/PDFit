@@ -6,12 +6,13 @@ import type { StoredChunk } from '../postgres/pdfChunks.js';
 import { defineTask } from '../tasks/taskProtocol.js';
 import { createLibraryPathCheck } from '../services/filesystem.js';
 import { createLibraryVolumeGuard } from '../services/libraryVolume.js';
+import { pdfDigest } from '../pdf-page-edit/source.js';
 import { openLocalPdfVersion } from '../pdf-page-edit/localFile.js';
 import { PDF_PAGE_EDIT_MAX_BYTES } from '../../common/protocol/pdf-page-edit/index.js';
 import { checkDirectory, chunkIdentity, chunkPath, directory,
   publishChunk, reserveDisk, type ChunkJob, type ChunkSource } from './storage.js';
 
-export type Extraction = 'ready' | 'unsupported' | 'conflict' | { count: number };
+export type Extraction = 'ready' | 'unsupported' | 'conflict' | { count: number; digest: string };
 // The task scheduler limits concurrent readers. Keep a small page cache only for
 // this open file: PDFium often asks for consecutive tiny blocks on network drives.
 function fileReader(handle: FileHandle, size: number, pdf: Pdf) {
@@ -142,13 +143,16 @@ export default defineTask<ChunkJob, Extraction>({
         if (!Number.isSafeInteger(count) || count < 1) return 'unsupported';
         // Splitting can strip the original document's permissions dictionary.
         // Check forms even when repairing an existing plan without an inspection job.
+        let digest: string | undefined;
         if (form === 1 || (!job.missing && stat.size <= PDF_PAGE_EDIT_MAX_BYTES)) {
           const { loadEditablePdf, hasEmptyAcroForm } = await import('../pdf-page-edit/editPdfOperations.js');
-          const editable = await loadEditablePdf(await handle.readFile());
+          const data = await handle.readFile();
+          digest = createHash('sha256').update(data).digest('hex');
+          const editable = await loadEditablePdf(data);
           if ('error' in editable || editable.getPageCount() !== count ||
               (form === 1 && !hasEmptyAcroForm(editable))) return 'unsupported';
         }
-        if (!job.missing || job.pageCount !== count) return { count };
+        if (!job.missing || job.pageCount !== count) return { count, digest: digest ?? await pdfDigest(volume, handle, stat) };
         for (const range of job.missing) {
           const result = await split(pdf, doc, source, range, unchanged);
           if (reader.failed()) throw new Error('Could not read PDF source');

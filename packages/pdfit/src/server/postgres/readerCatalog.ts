@@ -1,3 +1,4 @@
+import { pdfSourceSchema } from './pdfSources.js';
 import { ChunkCatalog, pdfChunkSchema } from './pdfChunks.js';
 import { CalendarStore, calendarSchema } from '../calendar/store.js';
 import type { Pool } from 'pg';
@@ -17,6 +18,7 @@ import type { CoverOverrideRecord } from '../covers/coverOverrideStore.js';
 export const readerSchema = `
   ${calendarSchema}
   ${pdfChunkSchema}
+  ${pdfSourceSchema}
   CREATE TABLE IF NOT EXISTS reader_page_counts (
     folder text NOT NULL, filename text NOT NULL, stamp text NOT NULL, pages integer NOT NULL,
     PRIMARY KEY(folder,filename),
@@ -59,28 +61,29 @@ export class ReaderCatalog extends ChunkCatalog {
   async book({ folder, filename }: PageEditBook) {
     const { rows: [row] } = await this.pool.query(`
       SELECT b.size, b.modified_at, b.registered_at, e.revision, p.folder IS NOT NULL AS pending,
-        w.physical_revision, w.source_identity, c.alias, c.folder IS NULL AS unplanned
+        w.physical_revision, w.source_identity, c.alias, s.revision AS verified_revision, s.digest, s.identity,
+        d.revision AS dev_revision, d.digest AS dev_digest, d.identity AS dev_identity
       FROM books b LEFT JOIN pdf_page_edit_versions e USING(folder,filename)
       LEFT JOIN pdf_page_edit_pending p USING(folder,filename)
       LEFT JOIN pdf_chunk_writeback w USING(folder,filename)
       LEFT JOIN reader_pdf_chunks c ON c.folder=b.folder AND c.filename=b.filename AND NOT c.development
+      LEFT JOIN reader_pdf_sources s ON s.folder=b.folder AND s.filename=b.filename AND NOT s.development
+      LEFT JOIN reader_pdf_sources d ON d.folder=b.folder AND d.filename=b.filename AND d.development AND $3
       WHERE b.folder=$1 AND b.filename=$2 AND b.available AND b.modified_at IS NOT NULL AND b.size>0
-    `, [folder, filename]);
+    `, [folder, filename, !pdfitBackgroundTasksEnabled()]);
     if (row?.pending || (row?.physical_revision && !pdfitBackgroundTasksEnabled())) throw new PdfPageEditError('conflict');
     if (!row) return null;
     const size = Number(row.size);
     const modified = Date.parse(row.modified_at);
     const stamp = thumbnailSourceStamp(modified, size);
-    // A stored edit revision holds the file identity as the installation's own process sees it. A process that
-    // shares the library from another machine or account reads other numbers and has size and time only.
-    const revision = String((pdfitBackgroundTasksEnabled() ? row.revision : null) ?? catalogRevision(size, modified));
-    const tag = catalogRevision(size, modified) + '-' + (row.registered_at ? Date.parse(row.registered_at) : 0) + '-' + revision;
-    return { sizeBytes: size, revision, stamp, tag,
-      // Pre-chunk edits may carry a file identity from a different host.
-      ...(pdfitBackgroundTasksEnabled() && row.unplanned && row.revision && !row.physical_revision
-        ? { legacyStampRevision: catalogRevision(size, modified) } : {}),
+    const fileRevision = catalogRevision(size, modified);
+    const revision = String(row.revision ?? fileRevision);
+    const tag = fileRevision + '-' + (row.registered_at ? Date.parse(row.registered_at) : 0) + '-' + revision;
+    const confirmed = row.verified_revision === revision ? { digest: row.digest, verifiedIdentity: row.identity }
+      : row.dev_revision === revision ? { digest: row.dev_digest, verifiedIdentity: row.dev_identity } : {};
+    return { sizeBytes: size, revision, fileRevision, stamp, tag, edited: row.revision != null, ...confirmed,
       ...(row.physical_revision ? { physicalRevision: String(row.physical_revision), sourceIdentity: row.source_identity as string | undefined } : {}),
-      ...(pdfitBackgroundTasksEnabled() && row.alias ? { alias: String(row.alias) } : {}) };
+      ...(row.alias ? { alias: String(row.alias) } : {}) };
   }
 
   async listBooks() {

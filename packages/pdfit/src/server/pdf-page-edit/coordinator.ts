@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -12,6 +12,7 @@ import { thumbnailSourceStamp } from '../thumbnails/thumbnailStore.js';
 import { PdfPageEditError } from './editPdfPage.js';
 import type { PageEditBook, PageEditJournal, PageEditJournalEntry, PageEditSource } from './journal.js';
 import { chunkIdentity } from '../pdf-chunks/storage.js';
+import { checkViewerRevision } from './source.js';
 import { editChunk } from '../pdf-chunks/edit.js';
 import { createWritebackQueue } from '../pdf-chunks/writeback.js';
 import type { ChunkService } from '../pdf-chunks/service.js';
@@ -23,7 +24,7 @@ function sourceOf(stat: BigIntStats): PageEditSource {
   const size = Number(stat.size);
   const mtime = Number(stat.mtimeNs) / 1e6;
   // The library index uses the rounded Date from regular fs.Stats. Cache filenames use mtimeMs.
-  return { revision: localPdfRevision(stat), size, modifiedAt: new Date(Math.round(mtime)).toISOString(), cacheStamp: thumbnailSourceStamp(mtime, size) };
+  return { revision: localPdfRevision(stat), identity: chunkIdentity(stat), size, modifiedAt: new Date(Math.round(mtime)).toISOString(), cacheStamp: thumbnailSourceStamp(mtime, size) };
 }
 
 export function createPageEditCoordinator(filesystem: FilesystemService, journal: PageEditJournal,
@@ -49,7 +50,7 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
     await service?.remapPageEdit(entry.book, entry.previous, current, entry.change);
     await journal.complete(entry, current);
     await service?.publishPageEdit(entry.book, current).catch((error) => console.warn('[page-edit] Could not prune old OCR files:', error));
-    changed({ ...entry.book, previousRevision: entry.viewerRevision ?? entry.previous.revision, revision: current.revision, change: entry.change });
+    changed({ ...entry.book, previousRevision: entry.viewerRevision ?? entry.previous.revision, revision: entry.nextRevision ?? current.revision, change: entry.change });
     try { await journal.cleanAssets(); }
     catch (error) { console.warn('[page-edit] Clip asset cleanup will be retried:', error); }
   }
@@ -174,23 +175,29 @@ export function createPageEditCoordinator(filesystem: FilesystemService, journal
       });
     },
     async save(book: PageEditBook, revision: string, bytes: Uint8Array, change: PdfPageEditChange, viewerHost?: string,
-      progress?: PdfPageEditProgress) {
-      // The revision written here would not match what the owning installation reads: it could not open the book again.
+      progress?: PdfPageEditProgress, physicalRevision = revision) {
       if (!pdfitBackgroundTasksEnabled()) throw new PdfPageEditError('unsupported');
       return serial(book, async () => {
         await recover(book);
+        if (catalog) {
+          const row = await catalog.book(book);
+          if (!row) throw new PdfPageEditError('missing');
+          if (row.physicalRevision) throw new PdfPageEditError('busy');
+          checkViewerRevision(row, revision);
+        }
         await invalidatePdf?.(file(book));
-        return replaceLocalPdf(volume, file(book), revision, bytes, async (original, staged, publish) => {
+        return replaceLocalPdf(volume, file(book), physicalRevision, bytes, async (original, staged, publish) => {
           const service = ocr();
           const commit = async () => {
-            const entry = { book, previous: sourceOf(original), viewerRevision: revision, change, staged, digest: digest(bytes), viewerHost };
+            const entry = { book, previous: sourceOf(original), viewerRevision: revision,
+              nextRevision: catalog ? randomBytes(32).toString('hex') : undefined, change, staged, digest: digest(bytes), viewerHost };
             await journal.begin(entry);
             // A rename can succeed before the follow-up stat fails. See docs/api.md#document-scan.
             service?.scan?.invalidate(book.folder, book.filename);
             const current = sourceOf(await publish());
             progress?.('updating');
             await finish(entry, current, service);
-            return current.revision;
+            return entry.nextRevision ?? current.revision;
           };
           return service ? service.withPageEdit(commit) : commit();
         }, checkLocalPath);

@@ -69,7 +69,7 @@ async function fixture(t, { cached = {}, queued = false, unc = false, catalog } 
 
 test('only explicit UNC preparation reaches disk on HEAD and never fills the file cache', async t => {
   let revision;
-  const catalog = { async book() { return { sizeBytes: 4, revision, tag: 'current' }; } };
+  const catalog = { async book() { return { sizeBytes: 4, revision, fileRevision: revision, tag: 'current' }; } };
   const f = await fixture(t, { unc: true, queued: true, catalog });
   const source = path.join(f.library, 'one.pdf');
   await fs.writeFile(source, 'book');

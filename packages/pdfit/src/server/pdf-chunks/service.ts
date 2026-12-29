@@ -1,6 +1,7 @@
 import { findPdfChunk } from '../../common/protocol/pdfChunks.js';
 import { PDF_PAGE_EDIT_MAX_BYTES } from '../../common/protocol/pdf-page-edit/index.js';
-import { localPdfRevision, openLocalPdfVersion } from '../pdf-page-edit/localFile.js';
+import { checkViewerRevision, openReaderPdf } from '../pdf-page-edit/source.js';
+import { localPdfRevision } from '../pdf-page-edit/localFile.js';
 import { PdfPageEditError } from '../pdf-page-edit/editPdfPage.js';
 import type { PageEditBook } from '../pdf-page-edit/journal.js';
 import type { ReaderCatalog } from '../postgres/readerCatalog.js';
@@ -34,14 +35,14 @@ export function createChunkService(options: {
   let closed = false;
   const publications = new Map<string, Promise<void>>();
 
-  async function resolve(book: PageEditBook, revision?: string, inspectLegacy = false): Promise<ChunkSource> {
+  async function resolve(book: PageEditBook, revision?: string): Promise<ChunkSource> {
     if (!validBook(book)) throw new PdfPageEditError('missing');
     const current = await catalog.book(book);
     if (!current) throw new PdfPageEditError('missing');
-    if (revision && current.revision !== revision && current.alias !== revision) throw new PdfPageEditError('conflict');
     // Between commit and write-back the edited chunks are authoritative.
     // In particular a GET can straddle the source rename and PG commit.
     if (current.physicalRevision && current.sourceIdentity) {
+      checkViewerRevision(current, revision);
       return {
         folder: book.folder, filename: book.filename,
         sourcePath: filesystem.getFilePath(book.folder, book.filename), booksRoot: filesystem.booksRoot,
@@ -52,30 +53,20 @@ export function createChunkService(options: {
     }
     const sourcePath = await options.fileOperations?.readablePath(book, 16_000) ??
       filesystem.getFilePath(book.folder, book.filename);
-    // Only a queued inspection may use the catalog stamp for a pre-chunk edit.
-    // The worker still opens the exact file and checks its identity after reading.
-    const open = (expected: string) => openLocalPdfVersion(filesystem.volume, sourcePath,
-      expected, filesystem.checkLocalPath, 16_000);
-    let legacyEdit = false;
-    const { handle, stat } = await open(current.physicalRevision ?? current.revision).catch(error => {
-      if (!inspectLegacy || !current.legacyStampRevision ||
-          !(error instanceof PdfPageEditError) || error.code !== 'conflict') throw error;
-      legacyEdit = true;
-      return open(current.legacyStampRevision);
-    });
+    const { handle, stat } = await openReaderPdf(filesystem, sourcePath, current, revision, 16_000);
     await handle.close();
     return {
       folder: book.folder, filename: book.filename, sourcePath, booksRoot: filesystem.booksRoot,
       rootFolderName: filesystem.rootFolderName, physicalRevision: localPdfRevision(stat),
       generation: '', cacheRoot, identity: chunkIdentity(stat), stamp: current.stamp, revision: current.revision,
       pending: Boolean(current.physicalRevision), logicalRevision: current.alias ?? current.revision,
-      legacyEdit,
+      publishedEdit: current.edited, digest: current.digest,
       sizeBytes: Number(stat.size),
     };
   }
 
   async function verify(source: ChunkSource) {
-    const next = await resolve(source, source.revision, source.legacyEdit);
+    const next = await resolve(source, source.revision);
     if (source.pending && !next.pending && source.generation) {
       await lookup(next);
       if (next.generation === source.generation) return;
@@ -86,13 +77,15 @@ export function createChunkService(options: {
   }
 
   async function lookup(source: ChunkSource): Promise<Work> {
+    // Only a verified original or a committed edit can back a chunk map.
+    if (!source.pending && !source.digest) return { source };
     const [plan, pageCount] = await Promise.all([
       catalog.chunkPlan(source, source.stamp, source.physicalRevision), catalog.pageCount(source),
     ]);
     if (!plan?.length || !pageCount || plan[plan.length - 1].end !== pageCount) return { source };
     // Logical page edits stay valid across the subsequent physical write-back.
     source.generation = checksum(JSON.stringify(['pdf-chunks-v1', source.folder, source.filename,
-      source.logicalRevision, source.pending || source.revision !== source.logicalRevision ? null : source.identity,
+      source.logicalRevision,
       plan.map(({ fileKey, start, end }) => [fileKey, start, end])]));
     return { source, plan, pageCount };
   }
@@ -169,7 +162,7 @@ export function createChunkService(options: {
       return [];
     },
     async prepare({ payload }): Promise<ChunkJob> {
-      const source = payload.work?.source ?? await resolve(payload.ticket.book, undefined, true);
+      const source = payload.work?.source ?? await resolve(payload.ticket.book);
       if (!await catalog.currentChunkTicket(payload.ticket, source.stamp)) {
         payload.obsolete = true;
         throw new PdfPageEditError('conflict');
@@ -199,8 +192,9 @@ export function createChunkService(options: {
         } else if (typeof result.result === 'object') {
           if (plan) throw new PdfPageEditError('conflict');
           await catalog.ensureChunkPlan(source, source.stamp, source.physicalRevision, result.result.count,
-            source.legacyEdit ? { revision: source.revision, jobId: ticket.id } : undefined);
-          const next = await lookup(source.legacyEdit ? await resolve(source, source.revision) : source);
+            { revision: source.revision, jobId: ticket.id, identity: source.identity, digest: result.result.digest });
+          source.digest = result.result.digest;
+          const next = await lookup(source);
           if (!next.plan) throw new PdfPageEditError('conflict');
           continued = await submit(ticket, next);
         } else if (plan) {
@@ -229,7 +223,7 @@ export function createChunkService(options: {
       if (state !== 'ready') {
         const current = await catalog.book(book);
         if (!current) throw new PdfPageEditError('missing');
-        if (current.revision !== revision && current.alias !== revision) throw new PdfPageEditError('conflict');
+        checkViewerRevision(current, revision);
         // During write-back the edited chunks are the only up-to-date copy.
         if (!current.physicalRevision) {
           if (state === 'unsupported') throw new ChunkUnsupported();
@@ -254,7 +248,7 @@ export function createChunkService(options: {
     if (generation && plan && source.generation !== generation) throw new PdfPageEditError('conflict');
     if (plan && pageCount) {
       let manifest = await readManifest(source, plan, pageCount, all);
-      if (!manifest && (source.pending || source.logicalRevision !== source.revision)) {
+      if (!manifest && (source.pending || source.publishedEdit)) {
         // The edited chunks are authoritative until the queued original is republished.
         // Never split the old physical PDF or send a reader back to its stale pages.
         const disk = await composeManifest(source, plan).catch(error => {
