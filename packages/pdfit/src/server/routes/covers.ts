@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { raw, Router, type ErrorRequestHandler, type Request, type Response } from 'express';
 import sharp from 'sharp';
-import { isLocalCoverSource, MAX_COVER_IMAGE_BYTES, MAX_LOCAL_COVER_PIXELS, sniffCoverImageType, THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH, type BookCoverSource } from '../../common/protocol/covers/index.js';
+import { isLocalCoverSource, MAX_COVER_IMAGE_BYTES, MAX_LOCAL_COVER_PIXELS, sniffCoverImageType, THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH, type BookCoverSource, type CoverImageType } from '../../common/protocol/covers/index.js';
 import { sanitizeName } from '../services/filesystem.js';
 import { LibraryFileOperationError, type LibraryFileOperations } from '../services/libraryFileOperations.js';
 import type { FilesystemService } from '../services/types.js';
@@ -11,17 +11,21 @@ import { createCoverImageCache } from '../covers/coverImageCache.js';
 import { downloadCoverImage, findBookCoverCandidates, isAllowedCoverImageUrl } from '../covers/coverSources.js';
 import { THUMBNAIL_JPEG_QUALITY } from '../thumbnails/thumbnailStore.js';
 
-async function coverThumbnail(bytes: Buffer): Promise<Buffer> {
+async function coverThumbnail(bytes: Buffer, type: CoverImageType): Promise<{ bytes: Buffer; type: CoverImageType }> {
   const image = sharp(bytes, { limitInputPixels: MAX_LOCAL_COVER_PIXELS, failOn: 'warning' });
   const meta = await image.metadata();
-  if (meta.width <= THUMBNAIL_WIDTH && meta.height <= THUMBNAIL_HEIGHT && !meta.orientation && !meta.hasProfile && (meta.pages ?? 1) === 1) {
+  if (type !== 'image/png' && meta.width <= THUMBNAIL_WIDTH && meta.height <= THUMBNAIL_HEIGHT && !meta.orientation && !meta.hasProfile && (meta.pages ?? 1) === 1) {
     await image.stats(); // Validate the pixels even when the original already fits.
-    return bytes;
+    return { bytes, type };
   }
-  return image.autoOrient()
-    .resize({ width: THUMBNAIL_WIDTH, height: THUMBNAIL_HEIGHT, fit: 'inside', withoutEnlargement: true })
-    .jpeg({ quality: THUMBNAIL_JPEG_QUALITY, force: false })
-    .toBuffer();
+  const scaled = image.autoOrient()
+    .resize({ width: THUMBNAIL_WIDTH, height: THUMBNAIL_HEIGHT, fit: 'inside', withoutEnlargement: true });
+  if (type === 'image/png') {
+    // The card displays transparent pixels on white. JPEG has no alpha channel.
+    const jpeg = await scaled.flatten({ background: '#fff' }).jpeg({ quality: THUMBNAIL_JPEG_QUALITY, mozjpeg: true }).toBuffer();
+    return { bytes: jpeg, type: 'image/jpeg' };
+  }
+  return { bytes: await scaled.jpeg({ quality: THUMBNAIL_JPEG_QUALITY, force: false }).toBuffer(), type };
 }
 
 export interface CoversRouterOptions {
@@ -75,7 +79,7 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
 
   const images = createCoverImageCache(async (url) => {
     const image = await downloadCoverImage(url, { request });
-    return { ...image, bytes: await coverThumbnail(image.bytes) };
+    return { ...image, ...await coverThumbnail(image.bytes, image.type) };
   }, { dir: options.stagingDir });
 
   const fileExists = async (folder: string, filename: string): Promise<boolean> => {
@@ -192,15 +196,15 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
       target = options.resolveTarget ? await options.resolveTarget(req, { folder, filename }) : { folder, filename };
       if (!target || !(await fileExists(target.folder, target.filename))) { res.status(404).json({ error: 'File not found.' }); return; }
     } catch (error) { fail(res, error); return; }
-    let thumbnail: Buffer;
+    let thumbnail: Awaited<ReturnType<typeof coverThumbnail>>;
     try {
-      thumbnail = await coverThumbnail(bytes);
+      thumbnail = await coverThumbnail(bytes, type);
     } catch {
       res.status(400).json({ error: 'The cover image is unreadable or exceeds 24 megapixels.' });
       return;
     }
     try {
-      await saveCover(res, target.folder, target.filename, { bytes: thumbnail, type }, { source, title });
+      await saveCover(res, target.folder, target.filename, thumbnail, { source, title });
     } catch (error) {
       fail(res, error);
     }

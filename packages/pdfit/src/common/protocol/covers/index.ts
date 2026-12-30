@@ -3,6 +3,7 @@ export const MAX_LOCAL_COVER_PIXELS = 24_000_000;
 export const THUMBNAIL_WIDTH = 180;
 export const THUMBNAIL_HEIGHT = 240;
 export const THUMBNAIL_SIZE = `${THUMBNAIL_WIDTH}x${THUMBNAIL_HEIGHT}`;
+export const COVER_PREVIEW_KEY = THUMBNAIL_SIZE + '-jpg1';
 
 export function thumbnailScale(page: { width: number; height: number }, width = THUMBNAIL_WIDTH): number {
   return Math.min(width / page.width, THUMBNAIL_HEIGHT / page.height);

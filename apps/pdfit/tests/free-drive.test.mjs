@@ -256,7 +256,10 @@ test('Drive covers and PDFit metadata persist without writes to Google Drive', {
   assert.ok(override.version);
   assert.equal((await call(overridePath, 'GET', undefined, 'foreign')).status, 404);
   assert.equal((await putCover(randomBytes(32).toString('base64url'))).status, 404);
-  assert.deepEqual(Buffer.from(await (await call(book + '/cover')).arrayBuffer()), coverBytes);
+  const savedCover = await call(book + '/cover');
+  assert.equal(savedCover.headers.get('content-type'), 'image/jpeg');
+  const savedImage = await sharp(Buffer.from(await savedCover.arrayBuffer())).metadata();
+  assert.deepEqual([savedImage.format, savedImage.width, savedImage.height], ['jpeg', 16, 24]);
   assert.equal((await call(overridePath + '?folder=client&filename=arbitrary', 'DELETE')).status, 200);
   assert.deepEqual(await json(overridePath), { version: null });
   assert.equal((await call(book + '/cover')).headers.get('content-type'), 'image/jpeg');

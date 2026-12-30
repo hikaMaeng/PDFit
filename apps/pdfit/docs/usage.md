@@ -192,7 +192,7 @@ In list view, each row starts with the cover. In the filename column, select the
 
 Cover view shows a card grid. On phones, the grid fits two cards side by side when at least 272 px are available inside the grid. Open the card's information overlay for the last-opened time and, where supported, document info.
 
-Both views use the same thumbnail. PDFit fits each first page or replacement cover within 180 × 240 pixels without cropping. Keep your original image if you want to use it at full resolution later. The hourly task renders missing first pages and gives priority to visible books.
+Both views use the same thumbnail. PDFit fits each first page or replacement cover within 180 × 240 pixels without cropping. It saves PNG covers as JPEGs on a white background. Keep your original image if you want to use it at full resolution later. The hourly task renders missing first pages and gives priority to visible books.
 
 ### Bookstore links
 

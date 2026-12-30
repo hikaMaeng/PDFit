@@ -8,7 +8,7 @@
  * replaced cover, lives for the page session, is bounded by the number of replaced
  * covers in the library, and is replaced wholesale by `loadCoverOverrides`.
  */
-import { THUMBNAIL_SIZE, type BookCoverSource, type LocalCoverSource } from '../../common/protocol/covers/index.js';
+import { COVER_PREVIEW_KEY, THUMBNAIL_SIZE, type BookCoverSource, type LocalCoverSource } from '../../common/protocol/covers/index.js';
 import { FREE_DRIVE_COVER_OVERRIDE_SUFFIX, FREE_DRIVE_PATH, freeDriveBookPath, type FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
 
 export type { BookCoverSource };
@@ -138,7 +138,7 @@ export async function findCoverCandidates(query: string, signal?: AbortSignal, s
 
 /** Candidate image through the server, which accepts only the cover hosts. */
 export function coverPreviewUrl(imageUrl: string): string {
-  return `/api/covers/preview?url=${encodeURIComponent(imageUrl)}&thumb=${THUMBNAIL_SIZE}`;
+  return `/api/covers/preview?url=${encodeURIComponent(imageUrl)}&thumb=${COVER_PREVIEW_KEY}`;
 }
 
 const overridePath = (driveBook?: FreeDriveBookReference) => driveBook

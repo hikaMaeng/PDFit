@@ -244,7 +244,8 @@ moving the file through the folders API deletes or moves its cover.
 The [local image route](../src/server/routes/covers.ts#createCoversRouter) validates JPEG, PNG and WebP by their bytes and decodes the image before saving. It accepts up to 8 MiB and 24 megapixels per image. An invalid image returns `400` and an oversized body returns `413`. The client sends the bytes when the reader chooses the card.
 
 PDFit applies the image orientation and fits the cover within 180 × 240 px. It preserves
-the aspect ratio and file format and leaves smaller images at their native size.
+the aspect ratio and leaves smaller images at their native size. PNG input produces a
+JPEG thumbnail with a white background. JPEG and WebP keep their formats.
 The same limits apply to Drive covers. For bookstore images, PDFit resizes the preview
 once and saves those bytes when the reader selects it.
 
@@ -271,7 +272,7 @@ re-rendered all 715 cards of a library (about 3.7 s of frozen page).
 unreachable library volume (SMB `Host is down`) must neither block the server nor turn
 a known file into `404 File not found.` Only a file the index does not hold returns 404.
 A previewed candidate image is staged by `coverImageCache` as a file under
-`<thumbnailRoot>/covers-staging/<sha1(size + url)>.<jpg|png|webp>` (1 hour, 200 images, 128 MB,
+`<thumbnailRoot>/covers-staging/<sha1(preview key + url)>.<jpg|webp>` (1 hour, 200 images, 128 MB,
 oldest dropped first, pruned after each download and at start; concurrent previews share
 one download). Applying a candidate reads the staged file instead of downloading again,
 also after a restart. Without a staging directory the images are kept in memory instead.

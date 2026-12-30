@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { CoverImageType } from './coverSources.js';
-import { THUMBNAIL_SIZE } from '../../common/protocol/covers/index.js';
+import { COVER_PREVIEW_KEY } from '../../common/protocol/covers/index.js';
 
 /**
  * Downloaded cover candidates, kept so choosing one never downloads the image again:
  * the preview already brought it to the server.
  *
- * With `dir` the images are files (`<sha1(size + url)>.<jpg|png|webp>`), so they survive a restart
+ * With `dir` the images are files (`<sha1(preview key + url)>.<jpg|webp>`), so they survive a restart
  * and the server's memory holds none of them. Without `dir` they stay in memory (tests,
  * hosted runtimes without a data volume).
  *
@@ -52,7 +52,7 @@ export function createCoverImageCache(
     memory.delete(url);
   };
 
-  const hashOf = (url: string) => createHash('sha1').update(THUMBNAIL_SIZE + url).digest('hex');
+  const hashOf = (url: string) => createHash('sha1').update(COVER_PREVIEW_KEY + url).digest('hex');
 
   async function prune(): Promise<void> {
     if (!dir) return;

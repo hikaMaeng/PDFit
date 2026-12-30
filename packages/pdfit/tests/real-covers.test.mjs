@@ -354,7 +354,7 @@ test('apply uses the index when the library volume is unreachable and reuses the
     const filesystem = createFilesystemService(path.join(base, 'books'), 'Library');
     await fs.rm(path.join(base, 'books'), { recursive: true, force: true });
     const store = createCoverOverrideStore(path.join(base, 'thumbnails', 'covers'));
-    const cover = await largeCover();
+    const cover = await sharp({ create: { width: 600, height: 900, channels: 4, background: '#00559988' } }).png().toBuffer();
     const { request, calls } = fakeFetch({ 'https://image.yes24.com/goods/1/XL': () => new Response(cover, { status: 200 }) });
     const app = express();
     app.use(express.json());
@@ -366,7 +366,9 @@ test('apply uses the index when the library volume is unreachable and reuses the
     try {
       const preview = await fetch(`${origin}/api/covers/preview?url=${encodeURIComponent(imageUrl)}`);
       assert.equal(preview.status, 200);
+      assert.equal(preview.headers.get('content-type'), 'image/jpeg');
       const staged = Buffer.from(await preview.arrayBuffer());
+      assert.equal((await sharp(staged).metadata()).format, 'jpeg');
       assert.equal((await sharp(staged).metadata()).height, 240);
       const body = JSON.stringify({ folder: 'Library', filename: '가비지.pdf', imageUrl, source: 'YES24', title: '가비지' });
       const applied = await fetch(`${origin}/api/covers`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body });
@@ -423,18 +425,28 @@ test('local cover API saves supported bytes and rejects invalid, oversized and m
       assert.deepEqual(await response.json(), {
         folder: 'A B&', filename: '표지 #1.pdf', version: record.version, source, title: '표지 이미지',
       });
-      assert.equal(record.type, `image/${format}`);
+      assert.equal(record.type, format === 'png' ? 'image/jpeg' : `image/${format}`);
       assert.equal(record.imageUrl, undefined);
-      assert.deepEqual(await fs.readFile(record.path), bytes);
+      const stored = await fs.readFile(record.path);
+      if (format === 'png') {
+        assert.equal(path.extname(record.path), '.jpg');
+        const meta = await sharp(stored).metadata();
+        assert.deepEqual([meta.format, meta.width, meta.height], ['jpeg', 12, 16]);
+      } else assert.deepEqual(stored, bytes);
     }
     assert.deepEqual(events, ['covers-changed', 'covers-changed', 'covers-changed']);
+    const transparent = await sharp({ create: { ...create, channels: 4, background: '#00000000' } }).png().toBuffer();
+    assert.equal((await send(transparent)).status, 200);
+    const flattened = await fs.readFile((await store.get('A B&', '표지 #1.pdf')).path);
+    assert.equal((await sharp(flattened).metadata()).hasAlpha, false);
+    assert.ok((await sharp(flattened).raw().toBuffer()).every(value => value >= 253));
     for (const format of ['jpeg', 'png', 'webp']) {
       const large = sharp({ create: { ...create, width: 800, height: 400 } });
       if (format === 'jpeg') large.withMetadata({ orientation: 6 });
       const response = await send(await large.toFormat(format).toBuffer(), { source: 'upload' });
       assert.equal(response.status, 200);
       const saved = await sharp(await fs.readFile((await store.get('A B&', '표지 #1.pdf')).path)).metadata();
-      assert.equal(saved.format, format);
+      assert.equal(saved.format, format === 'png' ? 'jpeg' : format);
       assert.deepEqual([saved.width, saved.height], format === 'jpeg' ? [120, 240] : [180, 90]);
     }
     const listed = await (await fetch(endpoint)).json();
