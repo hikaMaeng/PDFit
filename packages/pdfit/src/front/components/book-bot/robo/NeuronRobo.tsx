@@ -106,9 +106,10 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
     width: 'clamp(72px, 11vmin, 108px)', aspectRatio: '130 / 189', userSelect: 'none' }}>
     <Box component="button" type="button" aria-label={t(ROBO.move)} title={t(ROBO.move)} aria-busy={model.generating}
       sx={{ display: 'block', width: '100%', height: '100%', border: 0, p: 0, background: 'none',
-        '@media (prefers-reduced-motion: no-preference)': {
-          '@keyframes roboSignal': { '0%, 60%, 100%': { opacity: .18 }, '25%': { opacity: 1 } },
-          '& [data-robo-light]': { animation: 'roboSignal 1.2s ease-in-out infinite' },
+        '@keyframes roboSignal': { '0%, 65%, 100%': { opacity: .22 }, '28%': { opacity: 1 } },
+        '&[aria-busy="true"] [data-robo-light]': {
+          display: 'inline', pointerEvents: 'none', animation: 'roboSignal 1.2s ease-in-out infinite',
+          '@media (prefers-reduced-motion: reduce)': { animationDuration: '2.4s' },
         },
         cursor: 'grab', '&:active': { cursor: 'grabbing' }, touchAction: 'none', filter: 'drop-shadow(0 3px 3px #061b3329)' }}
       onPointerDown={e => {
@@ -138,7 +139,7 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
         position.current = { x: rect.x + delta[e.key][0], y: rect.y + delta[e.key][1] };
         place(position.current);
       }}>
-      <Neuron generating={model.generating} speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
+      <Neuron speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
     </Box>
     <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => { play(0); model.setMinimized(true); }}
       sx={{ ...tool, position: 'absolute', top: 0, right: -hideOffset, bgcolor: 'background.paper', color: 'text.secondary',

@@ -332,6 +332,7 @@ test('hidden tab time does not count and switching tabs preserves an in-flight r
   await tick(10_000);
   model.setVisible(false);
   posts[0].finish(2);
+  await flush(); // Deliver the response before advancing past the connection watchdog.
   await tick(120_000);
   assert.equal(posts.length, 1);
   model.setVisible(true);
@@ -610,7 +611,65 @@ test('clients cannot prescribe or exclude categories', () => {
     assert.equal(parseRoboInput({ page: 1, language: 'ko', ...bad }), null);
 });
 
-test('a long generation can send keepalives before the saved bubble arrives', async () => {
+test('a silent Robo stream releases the lights and retries once without losing the displayed bubble', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  t.mock.method(performance, 'now', () => Date.now());
+  let calls = 0, cancelled = 0;
+  const model = new RoboModel('/robo', async (url, init) => {
+    if (!init.body) return Response.json({ messages: [message(2)], more: false });
+    calls++;
+    return new Response(new ReadableStream({ cancel() { cancelled++; } }), {
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  });
+  model.follow(2, 'ko');
+  model.setVisible(true);
+  await flush();
+  const tick = async ms => { t.mock.timers.tick(ms); await flush(); };
+  await tick(59_999);
+  assert.equal(model.generating, true);
+  await tick(1);
+  assert.equal(cancelled, 1);
+  assert.equal(model.current.id, '2');
+  assert.equal(model.generating, false);
+  await tick(299_999);
+  assert.equal(calls, 1);
+  await tick(1);
+  assert.equal(model.generating, true);
+  await tick(60_000);
+  assert.equal(model.generating, false);
+  await tick(600_000);
+  assert.equal(calls, 2);
+  assert.equal(cancelled, 2);
+});
+
+test('keepalives extend the wait and a single result ends loading even without EOF', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let stream;
+  const model = new RoboModel('/robo', async (_url, init) => {
+    if (!init.body) return Response.json({ messages: [message(6)], more: false });
+    return new Response(new ReadableStream({ start(controller) { stream = controller; } }), {
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  });
+  model.follow(6, 'ko');
+  model.setVisible(true);
+  await flush();
+  for (let i = 0; i < 6; i++) {
+    t.mock.timers.tick(15_000);
+    stream.enqueue(new TextEncoder().encode(': keep-alive\n\n'));
+    await flush();
+    assert.equal(model.generating, true);
+  }
+  stream.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ ...message(7), page: 6 }) + '\n\n'));
+  await flush();
+  assert.equal(model.generating, false);
+  assert.equal(model.waitingToRetry, false);
+  assert.equal(model.current.id, '6');
+});
+
+test('a long generation can send keepalives before the saved bubble arrives', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let calls = 0;
   const model = new RoboModel('/robo?folder=test', async (_url, init) => {
     if (!init.body) return Response.json({ messages: [], more: false });
