@@ -21,7 +21,6 @@ import { RSC } from './resource.js';
 import { OcrTextActions, OcrTextContent, type OcrPanelState } from './OcrTextPanel.js';
 import { PageSpeechAlert, PageSpeechButton, PageSpeechProgress, PageSpeechSettings } from './PageSpeechControls.js';
 import { PageSpeechProgressBoxes, PageSpeechScriptPanel } from './PageSpeechScriptPanel.js';
-import { BookCommentMarkdown } from './book-comments/BookCommentMarkdown.js';
 
 // See docs/usage.md#page-text-popup.
 const PageOcrDialog = memo(function PageOcrDialog({ folder, filename, viewerPage, translationEnabled, onPage }: {
@@ -52,7 +51,6 @@ function PageOcrOpening({ checking, children }: { checking: boolean; children: R
 
 const defaultRect = () => ({ x: 24, y: 84, width: 680, height: 550 });
 const minWidth = 340;
-const renderMarkdown = (text: string) => <BookCommentMarkdown body={text} wrapCodeBlocks />;
 
 function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled, onPage }: {
   bookKey: string; page: number; pageCount: number; viewerPage: number; translationEnabled?: boolean; onPage: (page: number) => void;
@@ -198,7 +196,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled
           <Button size="small" disabled={deleting} onClick={pageOcrModel.cancelDelete}>{t('cancel')}</Button>
           <Button size="small" color="error" disabled={deleting} onClick={() => void pageOcrModel.delete()}>{t('delete')}</Button>
         </Box> : null}
-        {panel ? <OcrTextContent testId="page-ocr" bookKey={bookKey} state={panel} maxHeight="none" renderText={renderMarkdown} labelledBy="page-ocr-dialog-title" /> : null}
+        {panel ? <OcrTextContent testId="page-ocr" bookKey={bookKey} state={panel} maxHeight="none" labelledBy="page-ocr-dialog-title" /> : null}
         {canMarkBlank ? <Button size="small" sx={{ alignSelf: 'flex-start', mt: 1 }} disabled={blocked}
           onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
         {editing && <OcrEditor />}

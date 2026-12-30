@@ -1,3 +1,4 @@
+import { PdfitMarkdown } from './markdown/PdfitMarkdown.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, Chip, CircularProgress, IconButton, Typography } from '@mui/material';
@@ -23,15 +24,14 @@ type Props = {
   testId: string;
   bookKey: string;
   maxHeight?: number | string;
-  renderText?: (text: string) => ReactNode;
 };
 
 type ActionProps = Pick<Props, 'state' | 'testId' | 'onRetry' | 'retrying'> & { iconOnly?: boolean };
 
 /** Shows clip OCR text with its source, copy and retry. */
-export default function OcrTextPanel({ state, onRetry, retrying, testId, bookKey, maxHeight, renderText }: Props) {
+export default function OcrTextPanel({ state, onRetry, retrying, testId, bookKey, maxHeight }: Props) {
   const { t } = usePdfitI18n();
-  return <OcrTextContent state={state} testId={testId} bookKey={bookKey} maxHeight={maxHeight} renderText={renderText} labelledBy={`${testId}-heading`}>
+  return <OcrTextContent state={state} testId={testId} bookKey={bookKey} maxHeight={maxHeight} labelledBy={`${testId}-heading`}>
     {/* A narrow clip dialog moves whole items to the next row. */}
     <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, rowGap: .5, minHeight: 30, '& > *': { flexShrink: 0 }, '& .MuiButton-root': { whiteSpace: 'nowrap' } }}>
       <Typography id={`${testId}-heading`} variant="subtitle2" component="h3" sx={{ whiteSpace: 'nowrap' }}>{t('ocrText')}</Typography>
@@ -72,7 +72,7 @@ export const OcrTextActions = memo(function OcrTextActions({ state, onRetry, ret
   </>;
 });
 
-export const OcrTextContent = memo(function OcrTextContent({ state, testId, bookKey, maxHeight = 260, renderText, children, labelledBy }: Pick<Props, 'state' | 'testId' | 'bookKey' | 'maxHeight' | 'renderText'> & { children?: ReactNode; labelledBy?: string }) {
+export const OcrTextContent = memo(function OcrTextContent({ state, testId, bookKey, maxHeight = 260, children, labelledBy }: Pick<Props, 'state' | 'testId' | 'bookKey' | 'maxHeight'> & { children?: ReactNode; labelledBy?: string }) {
   const { t } = usePdfitI18n();
   return <Box component="section" aria-labelledby={labelledBy} data-testid={testId} data-ocr-status={state.status}
     data-source={state.status === 'done' ? state.source : undefined} sx={{ display: 'grid', gap: 1 }}>
@@ -83,9 +83,9 @@ export const OcrTextContent = memo(function OcrTextContent({ state, testId, book
     </Box> : null}
     {state.status === 'done' ? (state.text
       ? <ViewerPopupText kind="ocr" bookKey={bookKey} sx={{ p: 1.25, pt: .25, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'action.hover' }}>
-        <Box component={renderText ? 'div' : 'pre'} data-testid={`${testId}-text`} tabIndex={0} sx={{ m: 0, maxHeight,
-          overflow: renderText ? 'hidden' : 'auto', whiteSpace: renderText ? 'normal' : 'pre-wrap', overflowWrap: 'anywhere',
-          font: 'inherit', fontSize: popupTextFontSize, lineHeight: 1.6, userSelect: 'text' }}>{renderText ? renderText(state.text) : state.text}</Box>
+        <Box data-testid={`${testId}-text`} tabIndex={0} sx={{ m: 0, maxHeight,
+          overflow: 'auto', overflowWrap: 'anywhere',
+          font: 'inherit', fontSize: popupTextFontSize, lineHeight: 1.6, userSelect: 'text' }}><PdfitMarkdown body={state.text} renderImages={testId === 'page-ocr'} wrapCodeBlocks /></Box>
       </ViewerPopupText>
       : <Typography role="status" variant="body2" color="text.secondary" data-testid={`${testId}-empty`}>{t('ocrEmpty')}</Typography>) : null}
     {state.status === 'unavailable' ? <DismissibleAlert severity="info" data-testid={`${testId}-unavailable`}>{t('ocrUnavailable')}</DismissibleAlert> : null}

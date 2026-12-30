@@ -1,3 +1,4 @@
+import { PdfitMarkdown } from '../markdown/PdfitMarkdown.js';
 import { Box, Typography } from '@mui/material';
 import { memo, useSyncExternalStore } from 'react';
 import type { ViewerToolModel } from '../../viewer/toolModel.js';
@@ -44,7 +45,7 @@ const BookmarkCard = memo(function BookmarkCard({ item, tools, onGoToPage }: Pic
           sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
         {item.fillColor && <Box component="span" sx={{ position: 'absolute', inset: 0, bgcolor: item.fillColor, opacity: item.fillOpacity }} />}
       </Box>
-      {item.comment && <Typography component="span" variant="caption" noWrap sx={{ display: 'block', px: 0.75, pt: 0.5 }}>{item.comment}</Typography>}
+      {item.comment && <Typography component="span" variant="caption" noWrap sx={{ display: 'block', px: 0.75, pt: 0.5 }}><PdfitMarkdown body={item.comment} inline /></Typography>}
       <Typography component="span" variant="caption" noWrap title={item.pageDeleted ? t('clipPageDeleted') : page}
         sx={{ display: 'block', lineHeight: '32px', pl: 0.75, pr: '112px' }}>
         {item.pageDeleted ? t('clipPageDeleted') : page}

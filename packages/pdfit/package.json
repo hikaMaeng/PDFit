@@ -52,6 +52,10 @@
       "types": "./dist/front/model/postAppearance.d.ts",
       "default": "./dist/front/model/postAppearance.js"
     },
+    "./front/markdown": {
+      "types": "./dist/front/components/markdown/PdfitMarkdown.d.ts",
+      "default": "./dist/front/components/markdown/PdfitMarkdown.js"
+    },
     "./front/model/languagePreference": {
       "types": "./dist/front/model/languagePreference.d.ts",
       "default": "./dist/front/model/languagePreference.js"
@@ -111,7 +115,9 @@
     "@pdfgpu/core": "file:vendor/pdfgpu-core-0.1.20.tgz",
     "cors": "2.8.5",
     "express": "4.22.2",
+    "katex": "0.19.5",
     "mdast-util-from-markdown": "2.1.0",
+    "mermaid": "13.0.0",
     "multer": "2.2.0",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.2.108",
@@ -121,7 +127,9 @@
     "react-markdown": "10.1.0",
     "react-router-dom": "7.18.2",
     "remark-breaks": "4.0.0",
+    "remark-cjk-friendly": "2.3.6",
     "remark-gfm": "4.0.1",
+    "remark-math-extended": "6.1.1",
     "sharp": "0.35.3",
     "tesseract.js": "7.0.0",
     "tesseract.js-core": "7.0.0"
@@ -134,6 +142,8 @@
     "@types/pg": "8.15.6",
     "@types/react": "18.2.79",
     "@types/react-dom": "18.2.25",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5",
     "typescript": "5.7.3"
   }
 }

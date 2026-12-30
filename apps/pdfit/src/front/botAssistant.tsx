@@ -1,4 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react';
+import { PdfitMarkdown } from '@pdfit/pdfit/front/markdown';
 import { Bot2Assistant, type Bot2Frame, type Bot2Host } from '@pdfit/bot2/front';
 import { LibrarianAssistant, type LibrarianFrame, type LibrarianHost } from '@pdfit/librarian/front';
 import { pdfitLanguagePreferenceModel as language } from '@pdfit/pdfit/front/model/languagePreference';
@@ -12,9 +13,9 @@ const atTheRight: PlaceBot = ({ width, height }) => ({ x: width - 544, y: 72, wi
 export function createBotAssistant(Frame: PlacedFrameProps<ComponentProps<Bot2Frame>>) {
   // Left of the side panels, so a panel the bot opens does not cover the conversation.
   const PlacedFrame = (props: ComponentProps<Bot2Frame>) => <Frame {...props} defaultRect={besideSidePanels} />;
-  return memo(function BotAssistant(props: Omit<ComponentProps<typeof Bot2Assistant>, 'Frame'>) {
+  return memo(function BotAssistant(props: Omit<ComponentProps<typeof Bot2Assistant>, 'Frame' | 'Markdown'>) {
     useSyncExternalStore(language.subscribe, language.getVersion, language.getVersion);
-    return <Bot2Assistant {...props} Frame={PlacedFrame} />;
+    return <Bot2Assistant {...props} Markdown={PdfitMarkdown} Frame={PlacedFrame} />;
   });
 }
 
@@ -24,7 +25,7 @@ export function createServiceAssistant(Frame: PlacedFrameProps<ComponentProps<Bo
   const LibraryFrame = (props: ComponentProps<LibrarianFrame>) => <Frame {...props} defaultRect={atTheRight} />;
   const Librarian = memo(function Librarian({ host }: { host: LibrarianHost }) {
     useSyncExternalStore(language.subscribe, language.getVersion, language.getVersion);
-    return <LibrarianAssistant host={host} Frame={LibraryFrame} />;
+    return <LibrarianAssistant host={host} Markdown={PdfitMarkdown} Frame={LibraryFrame} />;
   });
   function LibraryAssistant({ host }: { host: Bot2Host }) {
     // Keep one conversation per mount while navigation replaces the app callbacks.

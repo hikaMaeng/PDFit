@@ -7,7 +7,7 @@ import { TRANSLATION_LANGUAGE_NAMES, TRANSLATION_RESULT_LIMIT, TRANSLATION_TEXT_
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { pageTranslationModel } from '../../model/page-translation/index.js';
 import type { TranslationPageModel } from '../../model/page-translation/page.js';
-import { BookCommentMarkdown } from '../book-comments/BookCommentMarkdown.js';
+import { PdfitMarkdown } from '../markdown/PdfitMarkdown.js';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
 import { ViewerPopupText } from '../viewer-popup/ViewerPopupText.js';
 import { TRANSLATION as R } from './resource.js';
@@ -182,7 +182,7 @@ const TranslationResult = memo(function TranslationResult({ bookKey, output }: {
   const language: TranslationLanguages['target'] | undefined = output.partial ? output.targetLanguage : output.saved?.languages.target;
   return markdown ? <Box data-testid="page-translation-result" sx={{ mt: 1.5, pt: .25, borderTop: 1, borderColor: 'divider' }}>
     <ViewerPopupText kind="translation" bookKey={bookKey} dir="auto" lang={language}>
-      <BookCommentMarkdown body={markdown} renderImages={false} />
+      <PdfitMarkdown body={markdown} renderImages={false} />
     </ViewerPopupText>
   </Box> : null;
 });

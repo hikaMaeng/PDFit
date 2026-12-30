@@ -116,11 +116,37 @@ handle to resize it. Focus either handle to use the arrow keys. The browser
 remembers the size and position for each book. The window stays at least
 320 × 300 px when the available viewer area permits.
 
-The shared [comment renderer](../src/front/components/book-comments/BookCommentMarkdown.tsx#BookCommentMarkdown)
-formats existing and new posts in the reading view and delete confirmation.
+The [Markdown renderer](../src/front/components/markdown/PdfitMarkdown.tsx)
+formats existing and new comments, published posts and replies. The viewer bot,
+librarian, Neuron Robo, quizzes, OCR, translations, summaries and narration
+scripts use the same renderer. Copying a bot answer keeps its Markdown source.
 It supports line breaks, headings, emphasis, links, images, quotes, lists,
 code blocks, and GitHub-style tables, task lists, strikethrough, and footnotes.
-Task lists display their saved checked state. Raw HTML is displayed as text.
+Task lists display their saved checked state. Comments show raw HTML as text.
+
+### Page ranges, formulas and diagrams
+
+Write `11~13페이지` and `47~48쪽` without escaping the tilde. Only paired
+double tildes strike out text, as in `~~old text~~`. In `**"핵심"**입니다`,
+the closing quote stays bold and the Korean ending stays outside the emphasis.
+
+Use `$x_i^2$` or `\(x_i^2\)` within a sentence. For a separate equation, use
+`$$\sum_{i=1}^n i$$` or put `\[` and `\]` on their own lines around the formula.
+KaTeX also renders fenced `math`, `tex` and `latex` blocks. Use inline code
+to show the literal syntax.
+
+Use a `mermaid` fence for a diagram. PDFit also recognizes common diagram
+headers such as `flowchart TD` in code blocks without a language label.
+
+```mermaid
+flowchart TD
+  A["Input<br/>vector"] --> B["Output"]
+```
+
+PDFit draws the diagram locally. Scroll sideways inside a wide diagram or
+equation. If rendering fails, the source stays visible. Published posts
+and replies show the alt text of Markdown images. Attached images and
+locally drawn diagrams still appear.
 
 ### Comment quizzes
 

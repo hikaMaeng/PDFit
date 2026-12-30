@@ -1,3 +1,4 @@
+import { PdfitMarkdown } from '../markdown/PdfitMarkdown.js';
 import { Box, Popper } from '@mui/material';
 import { useEffect, useState, type RefObject } from 'react';
 
@@ -63,9 +64,9 @@ export function ClipCommentLayer({ surface }: { surface: RefObject<HTMLDivElemen
   const comment = anchor?.isConnected && anchor.dataset.clipComment;
   if (!comment) return null;
   return <Popper open anchorEl={anchor} placement="top" sx={{ zIndex: 'tooltip', pointerEvents: 'none' }}>
-    <Box role="tooltip" sx={{ m: 1, px: 1.25, py: 0.75, maxWidth: 'min(360px, 85vw)', whiteSpace: 'pre-wrap',
+    <Box role="tooltip" sx={{ m: 1, px: 1.25, py: 0.75, maxWidth: 'min(360px, 85vw)',
       overflowWrap: 'anywhere', bgcolor: 'grey.900', color: 'white', borderRadius: 1, boxShadow: 3, fontSize: 13 }}>
-      {comment}
+      <PdfitMarkdown body={comment} />
     </Box>
   </Popper>;
 }

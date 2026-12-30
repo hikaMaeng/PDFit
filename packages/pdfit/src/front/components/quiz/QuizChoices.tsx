@@ -1,3 +1,4 @@
+import { PdfitMarkdown } from '../markdown/PdfitMarkdown.js';
 import { Box, Button } from '@mui/material';
 
 export type QuizContent = { choices: string[]; correct: number; explanation?: string; feedback?: string[] };
@@ -25,12 +26,12 @@ export function QuizChoices({ quiz, selected, onSelect, correctLabel, wrongLabel
             borderColor: right || wrong ? 'currentColor' : 'divider',
           } }}>
         <Box component="span" aria-hidden sx={{ fontWeight: 700 }}>{right ? '✓' : wrong ? '×' : i + 1}</Box>
-        {label}
+        <PdfitMarkdown body={label} inline />
       </Button>;
     })}
     {selected !== undefined && <Box role="status" sx={{ mt: .5, fontSize: 13 }}>
       <Box sx={{ fontWeight: 700 }}>{selected === quiz.correct ? correctLabel : wrongLabel}</Box>
-      {note}
+      {note && <PdfitMarkdown body={note} />}
     </Box>}
   </Box>;
 }

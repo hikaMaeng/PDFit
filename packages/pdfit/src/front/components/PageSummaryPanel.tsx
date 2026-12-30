@@ -1,3 +1,4 @@
+import { PdfitMarkdown } from './markdown/PdfitMarkdown.js';
 import React, { memo, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Box, Button, CircularProgress, IconButton, Typography } from '@mui/material';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -68,14 +69,14 @@ const SummaryLine = memo(function SummaryLine({ sentence, revision, index }: { s
   const read = () => pageSpeechModel.getLine(revision, index).playback;
   const playback = useSyncExternalStore(pageSpeechModel.subscribeLines, read, read);
   const active = playback === 'playing' || playback === 'paused';
-  const ref = useRef<HTMLParagraphElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: 'nearest' });
   }, [active]);
-  return <Box component="p" dir="auto" ref={ref} aria-current={active || undefined} data-playback-state={playback}
-    sx={{ m: 0, mb: .75, borderRadius: .5, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap',
+  return <Box dir="auto" ref={ref} aria-current={active || undefined} data-playback-state={playback}
+    sx={{ m: 0, mb: .75, borderRadius: .5, overflowWrap: 'anywhere',
       px: .75, mx: -.75, bgcolor: active ? 'action.selected' : undefined,
-      borderInlineStart: '3px solid', borderColor: active ? 'primary.main' : 'transparent', color: 'text.primary' }}>{sentence}</Box>;
+      borderInlineStart: '3px solid', borderColor: active ? 'primary.main' : 'transparent', color: 'text.primary' }}><PdfitMarkdown body={sentence} /></Box>;
 });
 
 function SummaryEditor() {

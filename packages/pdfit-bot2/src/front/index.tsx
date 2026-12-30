@@ -8,7 +8,7 @@ import { BOT2_PATH, compactBot2Context, isBot2Id, isRecord, parseBot2Context, pa
 import { executeBrowserAction, readPageText } from './actions.js';
 import { botText, type BotText } from './messages.js';
 import { Composer } from './Composer.js';
-import { Transcript } from './Transcript.js';
+import { Transcript, type MarkdownView } from './Transcript.js';
 import { WorkingStatus } from './WorkingStatus.js';
 import { conversationFor, type Conversation } from './model/Conversation.js';
 import AddIcon from '@mui/icons-material/Add';
@@ -102,7 +102,7 @@ function SessionPicker({ model, t, disabled, chooseSession }: {
   );
 }
 
-export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Host; surface: Bot2Surface; launcher?: Element | null; Frame: Bot2Frame }) {
+export function Bot2Assistant({ Markdown, host, surface, launcher, Frame }: { host: Bot2Host; surface: Bot2Surface; launcher?: Element | null; Frame: Bot2Frame; Markdown: MarkdownView }) {
   const [open, setOpen] = useState(false);
   const model = useMemo(() => conversationFor(host), []);
   useSyncExternalStore(model.selection.subscribe, model.selection.getVersion, model.selection.getVersion);
@@ -449,7 +449,7 @@ export function Bot2Assistant({ host, surface, launcher, Frame }: { host: Bot2Ho
         <Box ref={content}>
           {loading && <CircularProgress size={22} />}
           {!session && !pendingQuestion && !loading && <Typography variant="body2" color="text.secondary">{t.empty}</Typography>}
-          {session && <Transcript key={session.id} model={session.transcript} t={t} onPage={onPage} />}
+          {session && <Transcript Markdown={Markdown} key={session.id} model={session.transcript} t={t} onPage={onPage} />}
           {pendingQuestion && <Box sx={{ mt: 1 }}>
             <Attachments t={t} images={model.images.value} uploads={model.pdfs.value} />
             <Paper elevation={0} sx={{ p: 1.5, mt: 1, bgcolor: 'action.selected', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>

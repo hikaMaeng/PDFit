@@ -1,3 +1,4 @@
+import type { MarkdownView } from './Transcript.js';
 import { useState } from 'react';
 import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material';
 import { BOT2_PATH, isRecord, type Bot2Artifact } from '../common/protocol/bot2/index.js';
@@ -5,20 +6,20 @@ import { botText } from './messages.js';
 
 type Question = { question: string; choices: string[]; correctIndex: number; explanation: string };
 
-function Quiz({ data }: { data: Record<string, unknown> }) {
+function Quiz({ data, Markdown }: { Markdown: MarkdownView; data: Record<string, unknown> }) {
   const questions = Array.isArray(data.questions) ? data.questions.filter((value): value is Question =>
     isRecord(value) && typeof value.question === 'string' && Array.isArray(value.choices) && value.choices.every(choice => typeof choice === 'string') &&
     typeof value.correctIndex === 'number' && value.correctIndex >= 0 && value.correctIndex < value.choices.length && typeof value.explanation === 'string') : [];
   const [selected, setSelected] = useState<Record<number, number>>({});
   const t = botText();
   return <Stack spacing={2}>{questions.map((question, index) => <Box key={index}>
-    <Typography fontWeight={600} sx={{ mb: 1 }}>{index + 1}. {question.question}</Typography>
+    <Typography component="div" fontWeight={600} sx={{ mb: 1 }}><Markdown body={String(index + 1) + '\\. ' + question.question} /></Typography>
     <Stack spacing={0.75}>{question.choices.map((choice, choiceIndex) => <Button key={choiceIndex} size="small"
       variant={selected[index] === choiceIndex ? 'contained' : 'outlined'} aria-pressed={selected[index] === choiceIndex}
       disabled={selected[index] !== undefined} sx={{ justifyContent: 'flex-start', textAlign: 'left', textTransform: 'none' }}
-      onClick={() => setSelected(previous => ({ ...previous, [index]: choiceIndex }))}>{choice}</Button>)}</Stack>
+      onClick={() => setSelected(previous => ({ ...previous, [index]: choiceIndex }))}><Markdown body={choice} inline /></Button>)}</Stack>
     {selected[index] !== undefined && <Alert sx={{ mt: 1 }} severity={selected[index] === question.correctIndex ? 'success' : 'info'}>
-      {selected[index] === question.correctIndex ? t.correct : t.correctAnswer(question.choices[question.correctIndex])} · {question.explanation}
+      <Markdown body={(selected[index] === question.correctIndex ? t.correct : t.correctAnswer(question.choices[question.correctIndex])) + ' · ' + question.explanation} />
     </Alert>}
   </Box>)}{questions.length > 0 && Object.keys(selected).length === questions.length && <Button onClick={() => setSelected({})}>{t.retryQuiz}</Button>}</Stack>;
 }
@@ -49,12 +50,12 @@ function Diagram({ data, title }: { data: Record<string, unknown>; title: string
   </Box><details><summary>{botText().relationships}</summary><ul>{edges.map((edge, index) => <li key={index}>{nodes.find(node => node.id === edge.from)?.label} → {nodes.find(node => node.id === edge.to)?.label}{edge.label && ` (${edge.label})`}</li>)}</ul></details></Box>;
 }
 
-export function Artifact({ artifact }: { artifact: Bot2Artifact }) {
+export function Artifact({ artifact, Markdown }: { Markdown: MarkdownView; artifact: Bot2Artifact }) {
   const data = isRecord(artifact.data) ? artifact.data : {};
   const assetUrl = `${BOT2_PATH}/assets/${encodeURIComponent(artifact.id)}`;
   return <Paper variant="outlined" sx={{ p: 1.5, mb: 1, maxWidth: '100%', overflow: 'hidden' }}>
-    <Typography variant="subtitle2" sx={{ mb: 1 }}>{artifact.title}</Typography>
-    {artifact.kind === 'quiz' && <Quiz data={data} />}
+    <Typography variant="subtitle2" sx={{ mb: 1 }}><Markdown body={artifact.title} inline /></Typography>
+    {artifact.kind === 'quiz' && <Quiz Markdown={Markdown} data={data} />}
     {artifact.kind === 'diagram' && <Diagram title={artifact.title} data={data} />}
     {artifact.kind === 'image' && <Box component="img" src={assetUrl} alt={artifact.title} sx={{ width: '100%', display: 'block', objectFit: 'contain' }} />}
     {artifact.kind === 'audio' && <Box component="audio" src={assetUrl} aria-label={artifact.title} controls preload="metadata" sx={{ width: '100%' }} />}

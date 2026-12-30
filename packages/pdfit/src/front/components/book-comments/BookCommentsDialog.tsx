@@ -17,7 +17,7 @@ import {
   bookCommentImageUrl, bookCommentPageCount, type BookComment, type CommentBook,
 } from '../../../common/protocol/book-comments/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { BookCommentMarkdown } from './BookCommentMarkdown.js';
+import { PdfitMarkdown } from '../markdown/PdfitMarkdown.js';
 import { bookCommentsModel, libraryCommentsModel, viewerBookCommentsModel } from './model.js';
 import { COMMENT } from './resource.js';
 import { viewerPopupBookKey } from '../../model/viewerPopupGeometry.js';
@@ -37,7 +37,7 @@ function BookCommentContent({ book, comment, model }: { book: CommentBook; comme
     {Boolean(comment.referencePages?.length) && <Typography variant="body2" color="text.secondary" sx={{ mb: .5, overflowWrap: 'anywhere' }}>
       {t(COMMENT.REFERENCE_PAGES)} · {comment.referencePages?.join(', ')}
     </Typography>}
-    {comment.body.trim() && <BookCommentMarkdown body={comment.body} />}
+    {comment.body.trim() && <PdfitMarkdown body={comment.body} renderImages />}
     {comment.quiz && <CommentQuiz quiz={comment.quiz} model={model} answerKey={`${comment.id}:${comment.updatedAt}`} />}
     {comment.images?.map(({ id, name }) => <Box component="img" key={id} alt={name}
       src={bookCommentImageUrl(book, comment.id, id)} loading="lazy"

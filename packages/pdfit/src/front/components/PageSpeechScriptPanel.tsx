@@ -1,3 +1,4 @@
+import { PdfitMarkdown } from './markdown/PdfitMarkdown.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Box, Button, CircularProgress, IconButton, TextField, Typography } from '@mui/material';
@@ -138,8 +139,8 @@ const SpeechLine = memo(function SpeechLine(props: LineProps & { sentence: strin
       color: (theme) => status === 'requested' && theme.palette.mode === 'dark' ? theme.palette.warning.light : statusStyle[status].text,
       '&::marker': { fontVariantNumeric: 'tabular-nums' } }}>
     <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-      <Box component="span" dir="auto" title={t(statusStyle[status].label)}
-        sx={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{sentence}</Box>
+      <Box dir="auto" title={t(statusStyle[status].label)}
+        sx={{ minWidth: 0, overflowWrap: 'anywhere' }}><PdfitMarkdown body={sentence} /></Box>
       <IconButton size="small" aria-label={clearLabel} title={clearLabel} disabled={!cached || locked} onClick={() => {
         if (!id) return;
         pageOcrModel.resetSpeech();

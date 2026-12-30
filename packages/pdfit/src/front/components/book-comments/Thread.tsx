@@ -7,7 +7,7 @@ import { UnpublishDialog } from './UnpublishDialog.js';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import { LIBRARY_COMMENTS_PATH, bookCommentsPath, type BookCommentQuiz, type CommentBook, type CommentDiscussionSummary } from '../../../common/protocol/book-comments/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { BookCommentMarkdown } from './BookCommentMarkdown.js';
+import { PdfitMarkdown } from '../markdown/PdfitMarkdown.js';
 import { CommentQuiz } from './CommentQuiz.js';
 import { bookCommentsModel } from './model.js';
 import { COMMENT as R } from './resource.js';
@@ -136,7 +136,7 @@ function Discussion({ url, owner = false, summary }: { url: string; owner?: bool
           {new Date(data.updatedAt!).toLocaleString(language)} · {t(access[data.visibility])}
         </Typography>
         {!!data.referencePages?.length && <Typography variant="body2">{t(R.REFERENCE_PAGES)} · {data.referencePages.join(', ')}</Typography>}
-        <BookCommentMarkdown body={data.body ?? ''} renderImages={false} />
+        <PdfitMarkdown body={data.body ?? ''} renderImages={false} />
         {data.quiz && <CommentQuiz quiz={data.quiz} model={bookCommentsModel} answerKey={url + data.updatedAt} />}
         {data.images?.map(image => <Box component="img" key={image} src={url + '/' + image}
           alt="" loading="lazy" sx={{ maxWidth: '100%', display: 'block', my: 2 }} />)}
@@ -154,7 +154,7 @@ function Discussion({ url, owner = false, summary }: { url: string; owner?: bool
         {data.replies.map(reply => <Box key={reply.id}>
           <Typography variant="caption" color="text.secondary">{t(authors[reply.author])} · {new Date(reply.createdAt).toLocaleString(language)}</Typography>
           {owner && <Button size="small" color="error" disabled={busy} onClick={() => void request('DELETE', undefined, '?reply=' + reply.id)}>{t('delete')}</Button>}
-          <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{reply.body}</Typography>
+          <PdfitMarkdown body={reply.body} />
         </Box>)}
         {data.policy !== 'none' && (data.policy === 'members' && !data.signedIn
           ? <Link href={login}>{t(R.MEMBERS)} · {t(R.LOGIN)}</Link>

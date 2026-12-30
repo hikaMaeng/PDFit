@@ -7,7 +7,7 @@ import { LIBRARIAN_PATH, isLibrarianId, isRecord, parseLibrarianContext, parseLi
 import { approvalFor, executeBrowserAction, type Approval } from './actions.js';
 import { librarianText, type LibrarianText } from './messages.js';
 import { Composer } from './Composer.js';
-import { Transcript } from './Transcript.js';
+import { Transcript, type MarkdownView } from './Transcript.js';
 import { WorkingStatus } from './WorkingStatus.js';
 import { conversationFor, type Conversation } from './model/Conversation.js';
 import AddIcon from '@mui/icons-material/Add';
@@ -112,7 +112,7 @@ function SessionPicker({ model, t, disabled, chooseSession }: {
   );
 }
 
-export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame: LibrarianFrame }) {
+export function LibrarianAssistant({ Markdown, host, Frame }: { host: LibrarianHost; Frame: LibrarianFrame; Markdown: MarkdownView }) {
   const [open, setOpen] = useState(() => stored(OPEN_KEY) === '1');
   const model = useMemo(() => conversationFor(host), []);
   useSyncExternalStore(model.selection.subscribe, model.selection.getVersion, model.selection.getVersion);
@@ -417,7 +417,7 @@ export function LibrarianAssistant({ host, Frame }: { host: LibrarianHost; Frame
         <Box ref={content}>
           {loading && <CircularProgress size={22} />}
           {!session && !pendingQuestion && !loading && <Typography variant="body2" color="text.secondary">{t.empty}</Typography>}
-          {session && <Transcript key={session.id} model={session.transcript} t={t} />}
+          {session && <Transcript Markdown={Markdown} key={session.id} model={session.transcript} t={t} />}
           {pendingQuestion && <Box sx={{ mt: 1 }}>
             <Attachments t={t} images={model.images.value} uploads={model.pdfs.value} />
             <Paper elevation={0} sx={{ p: 1.5, mt: 1, bgcolor: 'action.selected', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>

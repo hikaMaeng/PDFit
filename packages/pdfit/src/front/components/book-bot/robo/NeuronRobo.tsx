@@ -1,3 +1,4 @@
+import { PdfitMarkdown } from '../../markdown/PdfitMarkdown.js';
 import { Box, Button, IconButton } from '@mui/material';
 import ChevronLeft from '@mui/icons-material/ChevronLeft';
 import ChevronRight from '@mui/icons-material/ChevronRight';
@@ -168,7 +169,7 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
       </Box>}
       {message && <Box key={message.id} dir="auto" aria-live="polite" sx={{ fontSize: '14px', lineHeight: 1.55, fontWeight: 500,
         overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text', maxHeight: quiz ? 'min(440px, var(--room, 50dvh))' : 'max(24px, min(200px, 50dvh - 145px))', overflowY: 'auto' }}>
-        <Box sx={{ whiteSpace: 'pre-line' }}>{message.text}</Box>
+        <PdfitMarkdown body={message.text} />
         {quiz && <QuizChoices quiz={quiz} selected={selected} onSelect={i => model.answer(i)}
           correctLabel={t(ROBO.correct)} wrongLabel={t(ROBO.wrong)} />}
         {quiz && selected !== undefined && <Box sx={{ textAlign: 'end' }}><Button size="small" onClick={() => model.tryAgain()}
