@@ -152,6 +152,7 @@ test('Drive resumes by Google subject and file across authorized browser mounts'
     const position = url + '/books/pdfOne/position';
     return {
       position,
+      indicators: visible => fetch(url + '/books/pdfOne/indicators', { headers, method: 'PUT', body: JSON.stringify({ visible }) }),
       get: (target = position) => fetch(target, { headers }),
       save: page => fetch(position, { headers, method: 'PUT', body: JSON.stringify({ page }) }),
     };
@@ -165,6 +166,13 @@ test('Drive resumes by Google subject and file across authorized browser mounts'
   assert.equal((await b.save(1)).status, 204);
   assert.equal((await b.save(1.5)).status, 400);
   assert.deepEqual(await (await a.get()).json(), { page: 1 });
+  assert.equal((await a.indicators('false')).status, 400);
+  assert.equal((await a.indicators(false)).status, 204);
+  assert.deepEqual(await (await b.get()).json(), { page: 1, showIndicators: false });
+  assert.equal((await b.save(7)).status, 204);
+  assert.deepEqual(await (await a.get()).json(), { page: 7, showIndicators: false });
+  assert.equal((await b.indicators(true)).status, 204);
+  assert.deepEqual(await (await a.get()).json(), { page: 7, showIndicators: true });
 });
 
 test('Drive covers and PDFit metadata persist without writes to Google Drive', { skip: !database }, async (t) => {

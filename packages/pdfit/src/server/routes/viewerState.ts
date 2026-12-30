@@ -53,6 +53,21 @@ export function createViewerStateRouter(metadataStoreResolver: MetadataStoreReso
     }
   });
 
+  router.put('/:folder/:filename/indicators', async (req, res) => {
+    const visible = req.body?.visible;
+    if (typeof visible !== 'boolean') {
+      res.status(400).json({ error: 'Invalid indicator visibility.' });
+      return;
+    }
+    try {
+      const store = await resolveMetadataStore(metadataStoreResolver, req);
+      await store.setShowIndicators(req.params.folder, sanitizeName(req.params.filename), visible, driveFileId(req));
+      res.sendStatus(204);
+    } catch (error) {
+      if (!sendPageRevisionError(res, error)) res.status(500).json({ error: String(error) });
+    }
+  });
+
   router.put('/:folder/:filename/robo', async (req: Request, res: Response) => {
     const minimized = req.body?.minimized;
     if (typeof minimized !== 'boolean') {

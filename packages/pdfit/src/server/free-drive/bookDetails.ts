@@ -10,6 +10,8 @@ import { distinctTagColor } from '../../shared/tagColor.js';
 export const drivePositionSchema = `
   ALTER TABLE free_drive_book_details ADD COLUMN IF NOT EXISTS last_page integer;
   ALTER TABLE free_drive_book_details ADD COLUMN IF NOT EXISTS last_page_at timestamptz;
+  ALTER TABLE free_drive_book_details ADD COLUMN IF NOT EXISTS show_indicators boolean;
+  ALTER TABLE free_drive_book_details ADD COLUMN IF NOT EXISTS indicators_at timestamptz;
   CREATE INDEX IF NOT EXISTS free_drive_positions ON free_drive_book_details(filename,last_page_at DESC)
     WHERE last_page IS NOT NULL;
 `;
@@ -147,13 +149,28 @@ export function createDriveBookDetails(pool: Pool) {
     // Mount IDs and account row IDs are browser-specific. Only the verified Google
     // subject and file ID are stable across mounts in this PDFit account database.
     async position(key: DriveBookKey) {
-      const { rows } = await pool.query<{ page: number }>(`
-        SELECT d.last_page AS page FROM free_drive_book_details d
+      // A different browser may have changed the eye without turning a page.
+      const { rows } = await pool.query<{ page: number; showIndicators: boolean | null }>(`
+        SELECT COALESCE((array_agg(d.last_page ORDER BY d.last_page_at DESC NULLS LAST)
+                 FILTER (WHERE d.last_page IS NOT NULL))[1], 1) AS page,
+          (array_agg(d.show_indicators ORDER BY d.indicators_at DESC NULLS LAST)
+                 FILTER (WHERE d.show_indicators IS NOT NULL))[1] AS "showIndicators"
+        FROM free_drive_book_details d
         JOIN free_drive_accounts a ON (a.owner,a.id)=(d.owner,d.account_id)
         JOIN free_drive_accounts current_account ON current_account.subject=a.subject
-        WHERE (current_account.owner,current_account.id)=($1,$2) AND d.filename=$3 AND d.last_page IS NOT NULL
-        ORDER BY d.last_page_at DESC LIMIT 1`, [key.owner, key.accountId, key.filename]);
-      return rows[0] ?? null;
+        WHERE (current_account.owner,current_account.id)=($1,$2) AND d.filename=$3
+          AND (d.last_page IS NOT NULL OR d.show_indicators IS NOT NULL)
+        HAVING count(*) > 0`, [key.owner, key.accountId, key.filename]);
+      const row = rows[0];
+      return row ? { page: row.page, showIndicators: row.showIndicators ?? undefined } : null;
+    },
+    async saveIndicators(key: DriveBookKey, visible: boolean) {
+      const result = await pool.query(`
+        INSERT INTO free_drive_book_details(folder,filename,owner,account_id,show_indicators,indicators_at)
+        SELECT $1,$2,owner,id,$5,clock_timestamp() FROM free_drive_accounts WHERE (owner,id)=($3,$4)
+        ON CONFLICT(folder,filename) DO UPDATE SET show_indicators=EXCLUDED.show_indicators,indicators_at=clock_timestamp()`,
+        [key.folder, key.filename, key.owner, key.accountId, visible]);
+      if (!result.rowCount) throw new DriveRouteError(404);
     },
     async savePosition(key: DriveBookKey, page: number) {
       const result = await pool.query(`

@@ -3,6 +3,7 @@ import type { Theme } from '@mui/material/styles';
 import { amber, blue, cyan, deepOrange, pink, teal } from '@mui/material/colors';
 import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
 import type { OcrScanBook } from '../../api/ocr.js';
+import { IndicatorVisibility } from '../../model/indicatorVisibility.js';
 import { BookCommentPages, emptyBookCommentPages } from '../../model/bookCommentPages.js';
 import { getOcrScanModel } from '../../model/ocrScanModel.js';
 import { scanPageColor } from './scanPageAppearance.js';
@@ -39,7 +40,9 @@ export function indicatorColor(value: LaneValue | 'sticker', theme: Theme) {
 
 // Both navigation controls subscribe to the same comment request and scan watcher.
 export function usePageIndicators(bookmarks: readonly { pageIndex: number; pageDeleted?: boolean }[],
-  annotations: readonly { pageIndex: number; type: string }[], scanBook?: OcrScanBook, commentBook?: CommentBook, revision?: string): PageIndicators {
+  annotations: readonly { pageIndex: number; type: string }[], scanBook?: OcrScanBook, commentBook?: CommentBook, revision?: string,
+  preference?: IndicatorVisibility): PageIndicators {
+  const visibility = useMemo(() => preference ?? new IndicatorVisibility(), [preference]);
   const comments = useMemo(() => commentBook ? new BookCommentPages(commentBook) : emptyBookCommentPages,
     [commentBook, revision]);
   const scan = scanBook && getOcrScanModel(scanBook.folder, scanBook.filename, scanBook.revision);
@@ -53,11 +56,12 @@ export function usePageIndicators(bookmarks: readonly { pageIndex: number; pageD
       annotationPages.add(pageIndex + 1);
       (type === 'sticker' ? stickerPages : drawingPages).add(pageIndex + 1);
     }
-    return { comments, scan, clipPages, annotationPages, stickerPages, drawingPages };
-  }, [comments, scan, clipPages, annotations]);
+    return { visibility, comments, scan, clipPages, annotationPages, stickerPages, drawingPages };
+  }, [visibility, comments, scan, clipPages, annotations]);
 }
 
 export type PageIndicators = {
+  visibility: IndicatorVisibility;
   comments: Pick<BookCommentPages, 'subscribe' | 'getSnapshot'>;
   scan?: Pick<ReturnType<typeof getOcrScanModel>, 'subscribe' | 'getPageStatus'>;
   clipPages: ReadonlySet<number>;

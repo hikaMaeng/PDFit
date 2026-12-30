@@ -10,6 +10,7 @@ import DocumentExportDialog from '../components/DocumentExportDialog.js';
 import ViewerDocumentHeader, { ViewerMain } from '../components/ViewerToolbar/ViewerDocumentHeader.js';
 import { freeDriveFolderHref } from '../model/freeDriveModel.js';
 import { ViewerSessionModel } from '../viewer/sessionModel.js';
+import { IndicatorVisibility } from '../model/indicatorVisibility.js';
 import { drivePosition } from '../api/viewerState.js';
 import { useReadingPosition } from '../hooks/useViewerState.js';
 import { freeDriveClips } from '../api/freeDriveClips.js';
@@ -38,6 +39,8 @@ export default function FreeDriveReader() {
   const [request, setRequest] = useState<{ store: typeof store; page: number; version: number }>();
   const move = useCallback((page: number) => setRequest(last => ({ store, page, version: (last?.version ?? 0) + 1 })), [store]);
   const { savedState, stateLoaded, reportState } = useReadingPosition(store, move, !!url);
+  const indicatorVisibility = useMemo(() => new IndicatorVisibility(savedState?.showIndicators, store.saveIndicators),
+    [savedState, store]);
   const reportPage = useCallback(({ page }: { page: number }) => reportState({ page }), [reportState]);
   const model = useMemo(() => new ViewerSessionModel(), [url]);
   const clipModel = useMemo(() => new BookmarkModel(), [url]);
@@ -146,7 +149,7 @@ export default function FreeDriveReader() {
     {url && stateLoaded && <>
       {clipsFailed && <Alert severity="error">{t('clipLoadFailed')}</Alert>}
       <PdfGpuViewer key={url} url={url} external readOnly colorAdjustments={colorAdjustments}
-        progressHost={progressHost}
+        progressHost={progressHost} indicatorVisibility={indicatorVisibility}
         initialPage={request?.store === store ? request.page : savedState?.page}
         pageRequest={request?.version} onStateChange={reportPage}
         assistantViewer={assistantViewer}

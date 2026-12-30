@@ -52,7 +52,9 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
   const { t, language } = usePdfitI18n();
   const theme = useTheme();
   const number = useMemo(() => new Intl.NumberFormat(language, { useGrouping: false }), [language]);
-  const { comments, scan, clipPages, annotationPages } = indicators;
+  const { visibility, comments, scan, clipPages, annotationPages } = indicators;
+  useSyncExternalStore(visibility.subscribe, visibility.getVersion, visibility.getVersion);
+  const showScan = visibility.visible && !!scan;
   const commentPages = useSyncExternalStore(comments.subscribe, comments.getSnapshot, comments.getSnapshot);
   const { speech, statusAt, scanRuns } = usePageScan(scan, pageCount);
   const clipRuns = useMemo(() => runs(pageCount, (page) => clipPages.has(page) ? 'clip' : undefined), [pageCount, clipPages]);
@@ -142,17 +144,19 @@ export const PageScrollbar = memo(function PageScrollbar({ viewportId, currentPa
     <Box data-page-scrollbar-track="" aria-hidden="true" sx={{
       position: 'absolute', top: 0, bottom: 0, right: 0, width: PAGE_SCROLLBAR_WIDTH, pointerEvents: 'none',
       bgcolor: alpha(theme.palette.background.paper, 0.94), overflow: 'hidden', direction: 'ltr',
-      display: 'grid', gridTemplateColumns: scan ? 'repeat(3, 1fr) 2px' : 'repeat(3, 1fr)',
+      display: 'grid', gridTemplateColumns: showScan ? 'repeat(3, 1fr) 2px' : 'repeat(3, 1fr)',
       transition: 'width 120ms ease-out', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
     }}>
-      <PageLane name="clip" segments={clipRuns} pageCount={pageCount} />
-      <PageLane name="comment" segments={commentRuns} pageCount={pageCount} />
-      <PageLane name="annotation" segments={annotationRuns} pageCount={pageCount} />
-      {scan && <PageLane name="scan" segments={scanRuns} pageCount={pageCount} />}
-      {favorites?.pages.map(page => page <= pageCount && <span key={page} data-favorite-page={page}
-        style={{ position: 'absolute', left: 0, right: 0, top: boundedCenter(page, pageCount, 1),
-          height: 2, transform: 'translateY(-50%)', backgroundColor: favoriteInk(favorites.colors[page]) }} />)}
-      <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: scan ? '2px' : 0,
+      {visibility.visible && <>
+        <PageLane name="clip" segments={clipRuns} pageCount={pageCount} />
+        <PageLane name="comment" segments={commentRuns} pageCount={pageCount} />
+        <PageLane name="annotation" segments={annotationRuns} pageCount={pageCount} />
+        {scan && <PageLane name="scan" segments={scanRuns} pageCount={pageCount} />}
+        {favorites?.pages.map(page => page <= pageCount && <span key={page} data-favorite-page={page}
+          style={{ position: 'absolute', left: 0, right: 0, top: boundedCenter(page, pageCount, 1),
+            height: 2, transform: 'translateY(-50%)', backgroundColor: favoriteInk(favorites.colors[page]) }} />)}
+      </>}
+      <Box data-page-scrollbar-thumb="" sx={{ position: 'absolute', left: 0, right: showScan ? '2px' : 0,
         top: boundedCenter(currentPage, pageCount, THUMB_HEIGHT / 2), height: `${THUMB_HEIGHT}px`,
         transform: 'translateY(-50%)', border: `1px solid ${alpha(theme.palette.text.primary, 0.82)}`,
         borderRadius: 1, bgcolor: alpha(theme.palette.text.primary, 0.18) }} />

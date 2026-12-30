@@ -49,9 +49,9 @@ test('Robo visibility belongs to one account and book and survives independent p
   assert.equal(await store.getViewerState(bookB.folder, bookB.filename), null);
   assert.equal(await store.getViewerState('Other', bookA.filename), null);
   await store.setViewerState(...a, position);
-  assert.deepEqual(await store.getViewerState(...a), { ...position, roboMinimized: true });
+  assert.deepEqual(await store.getViewerState(...a), { ...position, roboMinimized: true, showIndicators: true });
   await store.setRoboMinimized(...a, false);
-  assert.deepEqual(await store.getViewerState(...a), { ...position, roboMinimized: false });
+  assert.deepEqual(await store.getViewerState(...a), { ...position, roboMinimized: false, showIndicators: true });
 });
 
 test('bubbles keep their meta, hide when dismissed and carry the latest rating', { skip }, async (t) => {

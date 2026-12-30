@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { viewerStateApi, type ViewerStatePayload } from '../api/viewerState.js';
+import { IndicatorVisibility } from '../model/indicatorVisibility.js';
 import { ReadingPosition, type Position, type PositionStore } from '../model/readingPosition.js';
 import { VIEWER_REOPENED } from '../viewer/openViewer.js';
 
@@ -63,5 +64,9 @@ export function useViewerState(folder: string, filename: string, driveFileId: st
     read,
     save: (state: ViewerStatePayload) => viewerStateApi.save(folder, filename, state, driveFileId, revision),
   }), [driveFileId, folder, filename, read, revision]);
-  return useReadingPosition(store, move, enabled && !!folder && !!filename);
+  const position = useReadingPosition(store, move, enabled && !!folder && !!filename);
+  const indicatorVisibility = useMemo(() => new IndicatorVisibility(position.savedState?.showIndicators,
+    visible => viewerStateApi.saveIndicators(folder, filename, visible, driveFileId)),
+    [folder, filename, driveFileId, position.savedState]);
+  return { ...position, indicatorVisibility };
 }

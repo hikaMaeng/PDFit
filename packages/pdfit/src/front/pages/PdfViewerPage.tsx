@@ -141,7 +141,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
   }, [folderName, sample]);
   const navigationModel = useMemo(() => new ViewerNavigationModel(), []);
   const pageRequest = useSyncExternalStore(navigationModel.subscribe, navigationModel.getSnapshot, navigationModel.getSnapshot);
-  const { savedState, stateLoaded, stateLoadFailed, reportState, navigate } = useViewerState(
+  const { savedState, stateLoaded, stateLoadFailed, reportState, navigate, indicatorVisibility } = useViewerState(
     folderName, fileName, driveFileId, revision, navigationModel.requestPage, !pendingUpload);
   const initialPage = navigationModel.getRequestedPage() ?? initialPageFromUrl;
   const onPageEditSaved = useCallback<OnPageEditSaved>((page, revision, change) => {
@@ -699,6 +699,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
             progressHost={progressHost}
             onRevisionConflict={onRevisionConflict}
             documentId={documentUrl}
+            indicatorVisibility={indicatorVisibility}
             pageEdit={pageEdit}
             assistantViewer={assistantViewer}
             initialPage={initialPage ?? savedState?.page ?? null}

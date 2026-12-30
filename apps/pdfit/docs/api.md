@@ -67,6 +67,10 @@ The diagnostic GET sends `X-Pdfit-Measure: 1`. The server sends durations on suc
 
 ## Reader metadata
 
+`PUT /api/viewer-state/:folder/:filename/indicators` accepts `{"visible":false}` to hide the slider icons and the colored bars on both controls. Send `true` to show them. The request updates only this book in the signed-in account. The viewer reads `showIndicators` with the saved position and defaults to `true` if the field or record is missing.
+
+Drive uses `PUT /api/drive/mounts/:id/books/:fileId/indicators` with the same body. The position response includes the latest choice for the Google account and file across authorized mounts. Both routes return 204 on success and 400 for a non-boolean value.
+
 `GET /api/folders` and `POST /api/folders/refresh` return the PostgreSQL catalog, including empty folders. Refresh also resubmits pending file operations. The account scheduler imports legacy folder names once. Changes made outside PDFit do not trigger catalog updates.
 
 The [reader catalog](../../../packages/pdfit/src/server/postgres/readerCatalog.ts) stores page counts, OCR records, blank markers, speech scripts, audio availability and cover settings. OCR writes update the search index in the same transaction. The reader can use indexed text while the scheduler imports older OCR files. Rendering, recognition and the first request for an unknown page count can still read the PDF.

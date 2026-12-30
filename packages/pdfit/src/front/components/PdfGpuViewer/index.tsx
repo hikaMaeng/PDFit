@@ -76,6 +76,7 @@ import { activePdfTextSelection, lineRects, selectedPdfText, selectPdfPhrase } f
 import { createCtrlWheelZoom, forwardPageModeWheel } from '../viewerWheel.js';
 import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
 import { DEFAULT_VIEWER_ZOOM } from '../PdfViewer/pdfDisplayScale.js';
+import type { IndicatorVisibility } from '../../model/indicatorVisibility.js';
 import { usePageIndicators } from '../ViewerToolbar/pageIndicators.js';
 import { usePageSwipe } from '../usePageSwipe.js';
 import { PageEditLayer } from '../page-edit/PageEditLayer.js';
@@ -104,6 +105,7 @@ type Props = {
   progressHost: HTMLElement | null;
   onRevisionConflict?: () => Promise<string | null | undefined>;
   documentId?: string;
+  indicatorVisibility: IndicatorVisibility;
   pageEdit?: { model: PageEditModel; onSaved: OnPageEditSaved };
   assistantViewer?: { register(host: AssistantHost): () => void; book: { folder: string; filename: string; driveFileId?: string };
     access?: 'local' | 'free-drive' | 'sample';
@@ -188,6 +190,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   progressHost,
   onRevisionConflict,
   documentId = url,
+  indicatorVisibility,
   pageEdit,
   assistantViewer,
   initialPage,
@@ -294,7 +297,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   const openingPage = opening.page;
   const pageCount = openingLocked ? 0 : state.pageCount;
   const indicators = usePageIndicators(bookmarks, annotation.annotations, pageCount ? scanBook : undefined,
-    commentBook, pageRevisionFromUrl(url));
+    commentBook, pageRevisionFromUrl(url), indicatorVisibility);
   const withDisplayController = useCallback((apply: (live: PdfGpuViewerController) => void) => {
     if (controller) apply(controller);
   }, [controller]);

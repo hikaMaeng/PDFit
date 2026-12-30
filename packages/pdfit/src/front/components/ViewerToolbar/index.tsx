@@ -6,7 +6,7 @@ import type { PageIndicators } from './pageIndicators.js';
 import { PageSlider } from './PageSlider.js';
 import { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
-import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { usePhoneViewer, ViewerToolbarTarget } from './ViewerDocumentHeader.js';
 import { Box, Portal, Divider, IconButton, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import DesktopWindowsOutlinedIcon from '@mui/icons-material/DesktopWindowsOutlined';
@@ -428,15 +428,17 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
   'indicators' | 'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onSubmitPage' |
   'currentPage' | 'coverAloneSelected' | 'onNavigateToPage' | 'pageCount' | 'onNext' | 'nextDisabled'>) {
   const { t } = usePdfitI18n();
-  const [showIndicators, setShowIndicators] = useState(true);
+  const { visibility } = props.indicators;
+  useSyncExternalStore(visibility.subscribe, visibility.getVersion, visibility.getVersion);
+  const showIndicators = visibility.visible;
   const label = t(VIEWER_SLIDER_INDICATORS_BUTTON);
   const favorites = useFavoritePages();
   const { previous, next, marks } = favoriteStops(favorites?.pages ?? [], props.currentPage, props.pageCount, props.coverAloneSelected, favorites?.colors);
   return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, gap: 0, gridColumn: '1 / -1', minWidth: 0, height: 24 }}>
-    <Tooltip title={label} arrow>
+    <Tooltip title={visibility.failed ? t('paletteSaveFailedCaption') : label} arrow>
       <IconButton size="small" aria-label={label} aria-pressed={showIndicators}
-        onClick={() => setShowIndicators(value => !value)}
-        sx={{ width: 24, height: 24, p: 0, borderRadius: 1, zIndex: 3, color: showIndicators ? 'text.primary' : 'text.secondary' }}>
+        onClick={visibility.toggle}
+        sx={{ width: 24, height: 24, p: 0, borderRadius: 1, zIndex: 3, color: visibility.failed ? 'error.main' : showIndicators ? 'text.primary' : 'text.secondary' }}>
         {showIndicators ? <VisibilityOutlinedIcon sx={{ fontSize: 16 }} /> : <VisibilityOffOutlinedIcon sx={{ fontSize: 16 }} />}
       </IconButton>
     </Tooltip>
