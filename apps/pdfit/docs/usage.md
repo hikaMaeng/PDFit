@@ -103,21 +103,9 @@ Use Free on a trusted LAN or serve it through HTTPS.
 
 [Drive connection test plan](../tests/plans/free-drive-20261202.md)
 
-## Camera gestures
+## Microphone
 
-Open **Settings → Camera & microphone**, select a camera, and use **Allow and test Camera**. In **Gesture builder**, add a gesture and give it a name. Choose a body part and its pose or movement for each condition, then choose a viewer command. For example, combine an extended left index finger with the right palm facing the camera, and assign **Next page**.
-
-The editor accepts individual fingers on either hand, either surface of a hand, canned hand shapes, head motion and tilt, mouth shapes, and blink or gaze direction for each eye. Left and right refer to your own body. Gaze options describe direction. You can assign page navigation, zoom, fit width, or fit height.
-
-Choose **Left fingers** or **Right fingers** for each finger you want to check. To require a V sign, set the index and middle fingers to **Extend** and the other three to **Fold**. Leave a finger out if its position does not matter. You can add conditions for both hands to one gesture.
-
-Use **Test** on any gesture card to check its conditions. You can leave several tests on. The panel below the cards shows the gestures that currently match and clears them when you release the pose. Testing leaves viewer commands inactive.
-
-Turn on **Camera gestures** in the viewer. With **Once**, release the pose before the command can run again. **Repeat while held** runs the command when the pose matches, then at the interval set in milliseconds. For example, at 500 ms the same pose can turn a page every half second.
-
-If several gestures match, the one with the most distinct conditions runs first. Ties follow the order in Settings. Enable **Run with other gestures** on a gesture to let it run even when another one takes priority. The browser keeps your gestures and carries over earlier hand-gesture commands.
-
-[Camera gesture test plan](../tests/plans/gesture-builder-20261207.md)
+Open **Settings → Microphone**, select a device and allow the browser to test it. PDFit saves the selection for this account in this browser.
 
 ## Home and library tools
 
@@ -238,7 +226,7 @@ The icon to the left of **Enter fullscreen** shows where the viewer read the PDF
 
 Open **Image** and turn on **Deskew** to correct a slight tilt in a scan. New documents open with Deskew off. Switching it on or off keeps your place.
 
-The toolbar below the document title uses small English captions under its icons. For a local PDF, a gray divider follows **Bot2** and marks the **OCR** and **Scan** group. The group stays together when the toolbar wraps. Select **OCR** for page text, summaries, and translation. To save the document, select **Download** immediately to the right of **Index**. Tooltips and accessible button names follow the interface language.
+The toolbar uses English captions and shows tooltips in your interface language. Select **Text** for the current page’s text, summary, translation or read-aloud controls. **Scan** appears beside **Text** when pages still need scanning. **Pages** sits between **Index** and **Download** and stays available after the scan finishes.
 
 Select **Comments** in the viewer toolbar to open the book's floating comment window. The book card and viewer share the same posts and images. [Comment attachments and window controls](../../../packages/pdfit/docs/usage.md#book-comments-markdown)
 
@@ -285,31 +273,6 @@ Select **Clips** to open the document's clip list and enable area selection. Dra
 Open **Image** for live page color adjustments. Choose **Night**, **Grayscale**, or **High contrast**, or use the invert switch and the brightness, contrast, and saturation sliders. **Reset** restores the original display. Inversion is saved with the book's reading position. The other adjustments last for the current viewer session. Downloads and clips use the original PDF colors.
 
 Under **Image → Background color**, choose one of 20 colors for the area around and between PDF pages. The default is dark gray. The browser remembers your choice across documents and reloads. Resetting the page colors leaves the background and Deskew setting unchanged.
-
-## Turn pages with hand gestures
-
-Open **Settings → Camera & microphone** on the PDFit address you use for reading.
-Select **Allow and test Camera** and grant access in the browser. To pick a
-specific camera, select it after the device names appear and test it again.
-Use the separate microphone control to save a device for future voice input.
-PDFit closes each device as soon as the check ends.
-
-Under **Hand gesture commands**, select an action for each listed gesture.
-You can move to the next, previous, first, or last page, zoom in or out, fit to
-width or height, or select **No action**. By default, the index finger advances
-one page and the index and middle fingers go back. **Restore defaults** restores
-these two commands. The choices are saved in this browser for this PDFit address.
-
-Open a document and select the hand icon in the viewer toolbar. Change to a
-different pose before repeating a gesture. Select the hand icon again to stop.
-Closing the viewer or switching to another tab also stops camera capture.
-
-PDFit processes frames in the browser with MediaPipe Gesture Recognizer. It tries
-GPU inference first and can fall back to CPU. Use HTTPS or a loopback address
-such as `http://localhost`. The camera and microphone permissions belong to the
-PDFit address in the browser.
-
-[Gesture mapping test plan](../tests/plans/gesture-bindings-20261207.md)
 
 ## Edit PDF pages
 
@@ -387,7 +350,7 @@ These actions change the viewer’s outline in the database. If a PDF is replace
 
 ## Page translation
 
-Open **OCR** and select **Translation** next to **Summary**. Choose the source and target languages at the top of the tab. PDFit saves both choices for this book on the server and defaults to English → Korean. The Translation tab follows page changes in the viewer. Use the arrows in the dialog to browse independently. Select the page number between the arrows to show that page in the viewer.
+Open **Text** and select **Translation** next to **Summary**. Choose the source and target languages at the top of the tab. PDFit saves both choices for this book on the server and defaults to English → Korean. The Translation tab follows page changes in the viewer. Use the arrows in the dialog to browse independently. Select the page number between the arrows to show that page in the viewer.
 
 Choose **OCR** to use the saved page text. If the page has no text yet, select **Run OCR** first. **Manual input** opens a text box. Once the source is ready, select **Translate**. The default LLM from **Settings → AI Servers** receives the source and streams the Markdown translation below the controls.
 
@@ -401,7 +364,7 @@ A saved clip is read in the background. The text comes from the PDF itself when 
 
 Open the paperclip beside a cover card's filename to see just that book's clips. Switch between **Date added** and **Page order** above the grid. A clip opens the same detail as **My clips**. Write in **Memo** under the capture and press **Save** to persist the text. **Reset** restores the last saved memo.
 
-In the viewer, **OCR** opens the text dialog on the current page. Use the left and right buttons to browse one page at a time. The PDF viewer keeps its reading position. The dialog shows saved results first. If the page has no saved result, PDFit reads and saves usable text embedded in the PDF. For an image-only page, select **Scan page** to ask the configured AI server to read it. An empty result, including a divider with only a watermark, shows **No OCR text** and is saved for later scans. The dialog shows a slow-scan hint after four seconds and a Settings hint when the page needs vision OCR and no AI server is configured.
+In the viewer, **Text** opens the text dialog on the current page. Use the left and right buttons to browse one page at a time. The PDF viewer keeps its reading position. The dialog shows saved results first. If the page has no saved result, PDFit reads and saves usable text embedded in the PDF. For an image-only page, select **Scan page** to ask the configured AI server to read it. An empty result, including a divider with only a watermark, shows **No OCR text** and is saved for later scans. The dialog shows a slow-scan hint after four seconds and a Settings hint when the page needs vision OCR and no AI server is configured.
 
 Page OCR wraps long lines, including indented text and Markdown code blocks, to fit the dialog width. Resizing the dialog or changing its font size reflows the text. Copying the result uses the original saved text.
 
@@ -411,7 +374,7 @@ An explicit scan keeps running when you browse another page or close the dialog.
 
 ### Summarize the current page
 
-Open **OCR** and select **Summary**. The underline marks the active tab. If the popup lists missing pages, switch to **OCR** and scan those pages first. PDFit needs the current page and its immediate neighbors. A confirmed blank counts as a neighbor. A one-page document needs only its own text.
+Open **Text** and select **Summary**. The underline marks the active tab. If the popup lists missing pages, switch to **OCR** and scan those pages first. PDFit needs the current page and its immediate neighbors. A confirmed blank counts as a neighbor. A one-page document needs only its own text.
 
 Choose **Generate** to summarize the page shown in the popup. The default LLM uses the neighboring pages to interpret references and sentences that cross a page break. Check the result against the original, especially numbers and qualifications.
 
@@ -423,7 +386,7 @@ If required OCR is missing, playback stops on the affected page and lists the pa
 
 ### Read the page aloud
 
-Open **OCR** on a scanned page and choose **Read aloud**. If the page has no saved script, PDFit shows **Generating read-aloud script…** and disables **Prepare script**. The script appears below the OCR text. **Generating audio** shows how many sentences have audio, starting at zero. Playback starts automatically.
+Open **Text** on a scanned page and choose **Read aloud**. If the page has no saved script, PDFit shows **Generating read-aloud script…** and disables **Prepare script**. The script appears below the OCR text. **Generating audio** shows how many sentences have audio, starting at zero. Playback starts automatically.
 
 Before the script appears, **Prepare script** sits beside **Read aloud**. It creates only the script. PDFit keeps passages in their original order and skips figure captions, labels, tables and parenthetical references. If you choose **Read aloud** while PDFit prepares the script, playback waits for that same script and then starts automatically once the audio is ready. Choose **Stop** while waiting to finish the script without starting playback.
 
@@ -441,19 +404,19 @@ In **Settings → AI servers**, register a speech model and choose it under **De
 
 ### Document scan
 
-Free starts a background scan when an upload or library refresh registers a new PDF. You can close the viewer. Each account scans one new book at a time, one page at a time. PDFit saves readable PDF text directly. For pages that need image recognition, it uses the default OCR model. If the model is missing or a page fails, the scan skips that page and continues. Open **Scan** to check the results or start a manual scan for missing pages.
+Free starts a background scan when an upload or library refresh registers a new PDF. You can close the viewer. Each account scans one new book at a time, one page at a time. PDFit saves readable PDF text directly. For pages that need image recognition, it uses the default OCR model. If the model is missing or a page fails, the scan skips that page and continues. Open **Pages** to check the results.
 
 Refreshing the same book, renaming it or moving it in PDFit keeps its registration. Previously registered books stay out of the automatic queue. After a restart, the account resumes at the first page it had yet to attempt. A page interrupted during processing may need a manual scan.
 
-In a local PDF viewer, enter a start page next to **Scan** in the **OCR** group, then choose **Start**. The scan runs through the last page and skips pages whose text is already in the database. Above the progress bar, a fixed-width button shows up to two in-flight page numbers and the total in flight. Open it to see every in-flight page in a grid that updates as the scan runs. You can keep reading, switch documents, or close a viewer while the server runs the scan.
+Select **Scan** to start at the first page without a saved result. PDFit skips pages with saved text or a confirmed empty result. Once every page has a result, the button disappears. Above the progress bar, a fixed-width button shows up to two in-flight page numbers and the total in flight. Open it to see every in-flight page in a grid that updates as the scan runs. You can keep reading, switch documents, or close a viewer while the server runs the scan.
 
-Beside **Scan**, the browser shows the current scan’s completion percentage and estimated time left. The percentage counts newly saved pages against the pages that needed scanning at the start. The estimate starts at `00:00`. Each time the browser sees new results, it divides elapsed time by the number saved and multiplies by the number still queued or in progress. On reload, the browser starts measuring from the pages still pending. A page that fails and leaves the queue lowers the final percentage and drops out of the time estimate. [Browser scan model](../../../packages/pdfit/src/front/model/ocrScanModel.ts)
+During a scan, the toolbar shows the current scan’s completion percentage and estimated time left. The percentage counts newly saved pages against the pages that needed scanning at the start. The estimate starts at `00:00`. Each time the browser sees new results, it divides elapsed time by the number saved and multiplies by the number still queued or in progress. On reload, the browser starts measuring from the pages still pending. A page that fails and leaves the queue lowers the final percentage and drops out of the time estimate. [Browser scan model](../../../packages/pdfit/src/front/model/ocrScanModel.ts)
 
 The **Default OCR model** row sets the number of OCR requests that can run at once. The viewer distinguishes waiting pages from active inference. When several documents are scanning, each completed page frees a slot, and books with fewer in-flight pages get the next slot first.
 
 A document has one active scan shared by every viewer of that document. In a manual scan, a retryable failure goes to the back of the queue up to three times. When the model is still loading or the connection drops, OCR briefly waits before sending more images. Invalid requests and pages that hit an OCR output or time limit leave the queue. Cancelling the scan removes waiting model calls and disconnects active ones. A restart clears active manual jobs and keeps saved OCR results for the next scan.
 
-Open **Scan** to see the status of every page. Green (**Done**) marks saved text. Purple (**No text**) marks saved empty OCR results, including pages marked manually. Gray (**Unscanned**) marks pages with no saved OCR result. Amber (**Queued**) marks pages waiting for a scan slot, retry, or AI worker. Blue (**Running**) marks active model requests. Hover over a shortened scan message to read it in full. Use the refresh button to retry loading page status. Select a page number to close the dialog and jump to that page, even while its status is loading. See the [scan API](../../../packages/pdfit/docs/api.md#document-scan).
+Open **Pages** to see the status of every page. Green (**Done**) marks saved text. Purple (**No text**) marks saved empty OCR results, including pages marked manually. Gray (**Unscanned**) marks pages with no saved OCR result. Amber (**Queued**) marks pages waiting for a scan slot, retry, or AI worker. Blue (**Running**) marks active model requests. Hover over a shortened scan message to read it in full. Use the refresh button to retry loading page status. Select a page number to close the dialog and jump to that page, even while its status is loading. See the [scan API](../../../packages/pdfit/docs/api.md#document-scan).
 
 ## Background tasks
 

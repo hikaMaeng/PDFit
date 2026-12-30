@@ -67,9 +67,6 @@ import { createReadingClock, trackReading } from '../../model/calendar/tracker.j
 import { localDate } from '../../model/calendar/clock.js';
 import type { ReadingBook } from '../../../common/protocol/calendar/index.js';
 import type { CommentBook } from '../../../common/protocol/book-comments/index.js';
-import { HandGestureButton } from '../../viewer/hand-gestures/HandGestureButton.js';
-import { HandGestureSession } from '../../viewer/hand-gestures/session.js';
-import type { GestureCommand } from '../../model/media-inputs/gestureBindings.js';
 import { useViewerSnapshot } from './viewportUpdates.js';
 import { PageTextModel } from '../../viewer/text-selection/pageTextModel.js';
 import { PageTextSource } from '../../viewer/text-selection/pageTextSource.js';
@@ -355,22 +352,6 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   }, [currentPage, goToPage, pageCount, state.spreadPairing, state.viewMode]);
   const previousPage = useCallback(() => stepPage(-1), [stepPage]);
   const nextPage = useCallback(() => stepPage(1), [stepPage]);
-  const gestureSession = useMemo(() => new HandGestureSession(), [documentId, controller]);
-  useEffect(() => () => gestureSession.stop(), [gestureSession]);
-  const runGestureCommand = useCallback((command: Exclude<GestureCommand, 'none'>) => {
-    switch (command) {
-      case 'nextPage': if (pageCount) return nextPage(); break;
-      case 'previousPage': if (pageCount) return previousPage(); break;
-      case 'firstPage': if (pageCount) return goToPage(1); break;
-      case 'lastPage': if (pageCount) return goToPage(pageCount); break;
-      case 'zoomIn': return stepDisplayZoom(1);
-      case 'zoomOut': return stepDisplayZoom(-1);
-      case 'fitWidth': return fitDisplay('width');
-      case 'fitHeight': return fitDisplay(state.viewMode === 'spread' ? 'page' : 'height');
-    }
-  }, [fitDisplay, goToPage, nextPage, pageCount, previousPage, state.viewMode, stepDisplayZoom]);
-  const gestureControl = useMemo(() => <HandGestureButton session={gestureSession} runCommand={runGestureCommand} />,
-    [gestureSession, runGestureCommand]);
   // A pairing switch lands on the new row containing the current page; switching straight
   // back returns to the page the reader switched from (see spreadPairing.ts).
   const spreadToggleMemoryRef = useRef<SpreadToggleMemory>(null);
@@ -717,12 +698,6 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       const existingClip = action === 'viewer.clip_recapture' ? bookmarks.find(item => item.id === args.id && !item.pageDeleted) : undefined;
       const page = typeof args.page === 'number' ? args.page : existingClip ? existingClip.pageIndex + 1 : current.activePage ?? 1;
       if (!Number.isInteger(page) || page < 1 || page > current.pageCount) throw new Error('Invalid PDF page.');
-      if (action === 'viewer.gesture') {
-        if (args.operation === 'start' && !gestureSession.active) await gestureSession.toggle(runGestureCommand);
-        else if (args.operation === 'stop') gestureSession.stop();
-        else if (args.operation !== 'state' && args.operation !== 'start') throw new Error('Invalid gesture control.');
-        return { active: gestureSession.active, status: gestureSession.status };
-      }
       if (action === 'viewer.index_import' || action === 'viewer.index_filter') {
         if (assistantViewer.access !== 'local') throw new Error('The book index is unavailable in this reader.');
         const index = getBookIndexModel(assistantViewer.book, documentRevision());
@@ -962,7 +937,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
     } });
     return () => { unregisterHost(); unsubscribeOutline?.(); };
   }, [assistantViewer, folder, filename, source, controller, opening, openingLocked, readOutline, outlineStorage, pageEdit, url, documentId, annotation, canvasMove, readOnly,
-    goToPage, openOutline, changePageLayout, selectSpreadCover, toggleContinuousScroll, onColorAdjustmentsChange, onBookmarkCaptured, onBookmarkUpdated, bookmarks, onBookmarkRefresh, outlinePanel, uiHidden, gestureSession, runGestureCommand]);
+    goToPage, openOutline, changePageLayout, selectSpreadCover, toggleContinuousScroll, onColorAdjustmentsChange, onBookmarkCaptured, onBookmarkUpdated, bookmarks, onBookmarkRefresh, outlinePanel, uiHidden]);
 
   const selectAnnotationTool = useCallback((tool: AnnotationTool) => {
     canvasMove.model.setEnabled(false);
@@ -1011,7 +986,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
           {documentActions?.(page, count)}
           <ClipButton toolModel={annotation.toolModel} panelId={clipPanelId} armed={clipArmed}
             disabled={!pageCount || openingLocked} selectTool={annotation.selectTool} />
-        </> : documentActions} gestureControl={pageCount ? gestureControl : undefined} pageOcrAction={pageOcrAction}
+        </> : documentActions} pageOcrAction={pageOcrAction}
         scanBook={scanBook} indicators={indicators}
         goToPage={goToPage} setZoom={setDisplayZoom} stepZoom={stepDisplayZoom} fit={fitDisplay}
         changePageLayout={changePageLayout} selectSpreadCover={selectSpreadCover} toggleContinuousScroll={toggleContinuousScroll}
@@ -1020,7 +995,6 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
       <ViewerRenderStatus controller={controller} progressHost={progressHost} unavailable={gpuUnavailable}
         startup={openingLocked} />
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative', visibility: gpuUnavailable ? 'hidden' : 'visible' }}>
-        {uiHidden && <HandGestureButton session={gestureSession} runCommand={runGestureCommand} floating />}
         <ViewerBackground>
           <Box ref={canvasFrameRef} data-testid="viewer-canvas-frame" {...canvasDragHandlers(canvasMove.model, canvasDisabled, canvasMove.beginPan)}
             sx={{ width: '100%', height: '100%', position: 'relative', overflow: 'clip',

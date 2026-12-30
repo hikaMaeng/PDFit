@@ -5,7 +5,7 @@ import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import TuneIcon from '@mui/icons-material/Tune';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
-import VideocamOutlinedIcon from '@mui/icons-material/VideocamOutlined';
+import MicOutlinedIcon from '@mui/icons-material/MicOutlined';
 import SchoolOutlinedIcon from '@mui/icons-material/SchoolOutlined';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { educationKeys } from '../study-education/resource.js';
@@ -51,7 +51,7 @@ export function PdfitSettingsPage({ onSelectTab, accountSettings, aiSettings, po
         {educationSettings && <Tab value="education" id="settings-tab-education" aria-controls="settings-panel-education"
           icon={<SchoolOutlinedIcon fontSize="small" />} iconPosition="start" label={t(educationKeys.tab)} />}
         <Tab value="media" id="settings-tab-media" aria-controls="settings-panel-media"
-          icon={<VideocamOutlinedIcon fontSize="small" />} iconPosition="start" label={t(RSC.SETTINGS_MEDIA_INPUTS_TEXT)} />
+          icon={<MicOutlinedIcon fontSize="small" />} iconPosition="start" label={t(RSC.SETTINGS_MEDIA_MICROPHONE_LABEL)} />
       </Tabs>
     </Box>
     {accountSettings && <Box role="tabpanel" hidden={tab !== 'account'} id="settings-panel-account" aria-labelledby="settings-tab-account" sx={{ pt: 3 }}>

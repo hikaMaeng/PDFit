@@ -16,13 +16,14 @@ export const toolbarLabels = {
   zoomOut: 'Zoom −',
   zoomIn: 'Zoom +',
   image: 'Image',
-  ocr: 'OCR',
+  text: 'Text',
   download: 'Download',
   comments: 'Comments',
   search: 'Search',
   contents: 'Contents',
   index: 'Index',
   scan: 'Scan',
+  pages: 'Pages',
 } as const;
 
 export const deskewKeys = {
@@ -58,7 +59,6 @@ export const backgroundKeys = {
 export const scanKeys = {
   status: 'scanStatus',
   estimate: 'scanEstimate',
-  startPage: 'scanStartPage',
   start: 'scanStart',
   preparing: 'scanPreparing',
   queued: 'scanQueued',

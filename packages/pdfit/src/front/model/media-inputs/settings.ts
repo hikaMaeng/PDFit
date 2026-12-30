@@ -1,6 +1,6 @@
 import { onPdfitBrowserAccountConfigured } from '../browserAccount.js';
 import { Emitter } from '../page-translation/Emitter.js';
-import { captureIssue, mediaDeviceKind, mediaIssue, openMediaInput, saveDevice, selectedDevice, type MediaInput, type MediaIssue } from './devices.js';
+import { captureIssue, mediaDeviceKind, mediaIssue, openMicrophone, saveDevice, selectedDevice, type MediaInput, type MediaIssue } from './devices.js';
 
 export class MediaInputSettings extends Emitter {
   deviceId: string;
@@ -39,7 +39,7 @@ export class MediaInputSettings extends Emitter {
     this.emit();
     let stream: MediaStream | undefined;
     try {
-      stream = await openMediaInput(this.input, this.deviceId);
+      stream = await openMicrophone(this.deviceId);
       saveDevice(this.input, this.deviceId);
       await this.refresh();
       this.status = 'ready';
@@ -53,7 +53,6 @@ export class MediaInputSettings extends Emitter {
 }
 
 export const mediaInputSettings = {
-  camera: new MediaInputSettings('camera'),
   microphone: new MediaInputSettings('microphone'),
 };
 

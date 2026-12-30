@@ -13,7 +13,6 @@ export { default as PdfGpuViewer } from '../../../front/components/PdfGpuViewer/
 export { default as ViewerDocumentHeader } from '../../../front/components/ViewerToolbar/ViewerDocumentHeader.js';
 export { ViewerSessionModel } from '../../../front/viewer/sessionModel.js';
 export { ViewerPopupFrame } from '../../../front/components/viewer-popup/ViewerPopupFrame.js';
-export { gestureBindings } from '../../../front/model/media-inputs/gestureBindings.js';
 export { accountScopedResourceUrl, configurePdfitBrowserAccount } from '../../../front/model/browserAccount.js';
 export type { PdfitViewerExtension } from '../../shared/runtime.js';
 export { usePdfitI18n, useTranslatedDisplayText } from '../../../front/i18n/usePdfitI18n.js';

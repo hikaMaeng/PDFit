@@ -72,7 +72,7 @@ export default function Layout() {
       if (action === 'host.invalidate') return invalidateAssistantContent(args);
       if (action === 'cover.upload') return uploadAssistantCover(args);
       if (action === 'drive.open_book') return openAssistantDriveBook(args);
-      if (['library.preferences', 'settings.media', 'host.gesture_refresh'].includes(action)) return runAssistantPreferenceAction(action, args);
+      if (['library.preferences', 'settings.media'].includes(action)) return runAssistantPreferenceAction(action, args);
       if (action === 'settings.account_open') { navigate('/settings?tab=account'); return { destination: '/settings?tab=account' }; }
       if (['drive.connect', 'drive.cancel_connect', 'drive.connection_state'].includes(action)) {
         freeDriveLibrary.initialize();

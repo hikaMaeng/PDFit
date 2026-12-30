@@ -281,9 +281,11 @@ test('scan status refreshes again after a terminal job arrives during a page-lis
   requests.pages[0](Response.json({ pages: [] }));
   await settle();
   assert.equal(requests.pages.length, 2);
+  assert.equal(model.firstUnscannedPage(2), null, 'ignore the result from before the job ended');
   requests.pages[1](Response.json({ pages: [0] }));
   await settle();
   assert.deepEqual([...model.pages], [[0, 'saved']]);
+  assert.equal(model.firstUnscannedPage(2), 2);
 
   const refresh = model.refresh();
   requests.job[1](Response.json({ job: { ...job, failure: 'source-changed' } }));

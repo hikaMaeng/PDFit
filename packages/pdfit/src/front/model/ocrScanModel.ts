@@ -44,6 +44,8 @@ class OcrScanModel {
   private changePending: 'start' | 'cancel' | null = null;
   private requestFailed = false;
   private savedPages: SavedScanPages | null = null;
+  private firstMissing = 1;
+  private awaitingFinalPages = false;
   private pagesPending = false;
   private pagesChanged = false;
   private pagesRequestFailed = false;
@@ -62,6 +64,10 @@ class OcrScanModel {
   getVersion = () => this.version;
   getControlsVersion = () => this.controlsVersion;
   getPageStatus = () => this.pageStatus;
+
+  firstUnscannedPage(pageCount: number): number | null {
+    return this.pages && !this.pagesFailed && !this.awaitingFinalPages && this.firstMissing <= pageCount ? this.firstMissing : null;
+  }
 
   get scanProgress() {
     const workload = this.workload;
@@ -180,6 +186,8 @@ class OcrScanModel {
         && previous?.pageCount === job?.pageCount && previous?.processedPages === job?.processedPages
         && previous?.startPage === job?.startPage && previous?.endPage === job?.endPage && previous?.failure === job?.failure && previous?.failedPage === job?.failedPage && !this.failed) return;
       this.setJob(job);
+      // Don't briefly offer another scan using the list from before the last page was saved.
+      if (checkPages && !isOcrScanActive(job)) this.awaitingFinalPages = true;
       if (checkPages || (job?.scanQueue && !this.workload)) void this.refreshPages();
       this.requestFailed = false;
       this.emit();
@@ -209,6 +217,8 @@ class OcrScanModel {
     try {
       const result = await listOcrScanPages(this.book);
       const saved = savedPageStatuses(result);
+      const confirmed = this.awaitingFinalPages && !this.pagesChanged;
+      if (confirmed) this.awaitingFinalPages = false;
       const speech = result.speechPages ?? [];
       const speechChanged = speech.length !== this.speech.size || speech.some(({ pageIndex, ready, total }) => {
         const prior = this.speech.get(pageIndex);
@@ -220,10 +230,13 @@ class OcrScanModel {
       this.updateWorkload(saved);
       if (!this.pagesFailed && previous?.size === saved.size && [...saved].every(([page, status]) => previous.get(page) === status)) {
         if (this.workload !== workload) this.emit();
-        else if (speechChanged) this.emit(true);
+        else if (speechChanged || confirmed) this.emit(true);
         return;
       }
       this.savedPages = saved;
+      // Stored indexes are zero-based. Both text and confirmed blank pages count.
+      this.firstMissing = 1;
+      while (saved.has(this.firstMissing - 1)) this.firstMissing += 1;
       this.pagesRequestFailed = false;
       this.emit(true);
     } catch {

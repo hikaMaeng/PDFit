@@ -563,7 +563,7 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
       if (action === 'host.invalidate') return invalidateAssistantContent(args);
       if (action === 'cover.upload') return uploadAssistantCover(args);
       if (action === 'drive.open_book') return openAssistantDriveBook(args);
-      if (['library.preferences', 'settings.media', 'host.gesture_refresh'].includes(action)) return runAssistantPreferenceAction(action, args);
+      if (['library.preferences', 'settings.media'].includes(action)) return runAssistantPreferenceAction(action, args);
       if (action === 'library.open_book') {
         const { folder, filename, driveFileId, page } = args;
         if (typeof folder !== 'string' || typeof filename !== 'string' || !filename) throw new Error('Book is required.');

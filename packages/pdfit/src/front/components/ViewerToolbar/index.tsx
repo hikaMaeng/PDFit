@@ -3,10 +3,10 @@ import { FavoriteStep, useFavoritePages } from '../page-favorites/index.js';
 import { favoriteStops } from './pageSliderScale.js';
 import type { PageIndicators } from './pageIndicators.js';
 import { PageSlider } from './PageSlider.js';
-import type { ViewerPanel } from '../../model/viewerPanel.js';
+import { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
-import { memo, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Box, IconButton, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, type IconButtonProps } from '@mui/material';
+import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Box, IconButton, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import ZoomInIcon from '@mui/icons-material/ZoomIn';
@@ -28,7 +28,9 @@ import { DEFAULT_COLOR_ADJUSTMENTS, sameColorAdjustments, type PdfGpuColorAdjust
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { toolbarLabels as labels } from './resource.js';
 import { ImageAdjustmentPopover, type ViewerDeskewControl } from './ImageAdjustmentPopover.js';
-import { ScanControls } from './ScanControls.js';
+import { ButtonContent, buttonStyle, ToolbarButton } from './ToolbarButton.js';
+export { ToolbarButton } from './ToolbarButton.js';
+import { ScanControls, ScanPagesButton } from './ScanControls.js';
 import type { OcrScanBook } from '../../api/ocr.js';
 import { COMMENT } from '../book-comments/resource.js';
 import { ViewerIndexBookContext } from '../book-index/context.js';
@@ -60,7 +62,6 @@ type Props = {
   deskew?: ViewerDeskewControl;
   documentActions?: ReactNode;
   onDownload?: () => void;
-  gestureControl?: ReactNode;
   pageOcrAction?: ReactNode;
   scanBook?: OcrScanBook;
   indicators: PageIndicators;
@@ -91,22 +92,9 @@ type Props = {
   onNavigateToPage: (page: number) => void;
 };
 
-const buttonStyle = { minWidth: 36, minHeight: 36, px: 0.75, py: 0.25, borderRadius: 1 };
 const toggleStyle = { ...buttonStyle, border: 0 };
 const groupStyle = { display: 'flex', alignItems: 'center', flexShrink: 0, gap: 0.25 };
 const dividedGroupStyle = { ...groupStyle, borderInlineStart: '1px solid', borderColor: 'divider', paddingInlineStart: 0.5 };
-
-function ButtonContent({ icon, caption }: { icon: ReactNode; caption: string }) {
-  return <Box component="span" sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', '& .MuiSvgIcon-root': { fontSize: 17 } }}>
-    {icon}
-    <Box component="span" lang="en" translate="no" aria-hidden="true" sx={{ fontSize: '0.625rem', lineHeight: 1, fontWeight: 500, textTransform: 'none', whiteSpace: 'nowrap' }}>{caption}</Box>
-  </Box>;
-}
-
-export function ToolbarButton({ icon, caption, label, tooltip = label, ...props }: IconButtonProps & { icon: ReactNode; caption: string; label: string; tooltip?: string; 'data-testid'?: string }) {
-  const button = <IconButton size="small" aria-label={label} sx={buttonStyle} {...props}><ButtonContent icon={icon} caption={caption} /></IconButton>;
-  return <Tooltip title={tooltip} describeChild arrow>{props.disabled ? <span>{button}</span> : button}</Tooltip>;
-}
 
 export function ViewerToolbarFrame({ children }: { children: ReactNode }) {
   return <Box role="toolbar" aria-label={labels.controls} sx={{
@@ -135,7 +123,7 @@ export function ViewerCommentsButton({ buttonId, panelId, open, onToggle }: {
 
 export function PageOcrToolbarButton({ onOpen, disabled }: { onOpen: () => void; disabled: boolean }) {
   const { t } = usePdfitI18n();
-  return <ToolbarButton icon={<TextSnippetOutlinedIcon />} caption={labels.ocr} label={t('ocrPage')}
+  return <ToolbarButton icon={<TextSnippetOutlinedIcon />} caption={labels.text} label={t('ocrPage')}
     data-testid="page-ocr-open" aria-haspopup="dialog" onClick={onOpen} disabled={disabled} />;
 }
 
@@ -407,6 +395,8 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
 
 export function ViewerToolbar(props: Props) {
   const scanBook = props.pageCount > 0 ? props.scanBook : undefined;
+  const scanKey = scanBook && JSON.stringify([scanBook.folder, scanBook.filename, scanBook.revision]);
+  const pagesPanel = useMemo(() => new ViewerPanel(), [scanKey]);
   return <ViewerToolbarFrame>
     <LayoutControls pageLayout={props.pageLayout} onPageLayoutChange={props.onPageLayoutChange}
       coverAloneSelected={props.coverAloneSelected} onToggleSpreadCover={props.onToggleSpreadCover}
@@ -422,7 +412,7 @@ export function ViewerToolbar(props: Props) {
     </Box>
     {(props.pageOcrAction || scanBook) && <Box sx={{ ...dividedGroupStyle, borderColor: 'action.disabled' }}>
       {props.pageOcrAction}
-      {scanBook && <ScanControls key={JSON.stringify([scanBook.folder, scanBook.filename, scanBook.revision])}
+      {scanBook && <ScanControls key={scanKey} panel={pagesPanel}
         {...scanBook} pageCount={props.pageCount} onNavigateToPage={props.onNavigateToPage} registerAssistantPanel={props.registerAssistantPanel} />}
     </Box>}
     <Box sx={{ ...groupStyle, flexShrink: 1, minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto' }}>
@@ -430,8 +420,8 @@ export function ViewerToolbar(props: Props) {
         onOpenOutline={props.onOpenOutline} outlineDisabled={props.outlineDisabled} registerAssistantPanel={props.registerAssistantPanel}
         onNavigateToPage={props.onNavigateToPage} outlinePanel={props.outlinePanel} outlineOpen={props.outlineOpen}
         onSubmitPage={props.onSubmitPage} />
+      {scanBook && <ScanPagesButton {...scanBook} panel={pagesPanel} />}
       {props.onDownload && <ViewerDownloadButton onDownload={props.onDownload} />}
-      {props.gestureControl}
     </Box>
     <PageNavigation indicators={props.indicators} onPrevious={props.onPrevious} previousDisabled={props.previousDisabled} pageInput={props.pageInput}
       currentPage={props.currentPage} coverAloneSelected={props.coverAloneSelected} onNavigateToPage={props.onNavigateToPage}

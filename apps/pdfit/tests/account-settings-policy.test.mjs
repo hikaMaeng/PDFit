@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { permitsModelUrl, relayTarget } from '../dist/server/accounts/settings.js';
 import { createComicAiImageHandler } from '../dist/server/services/comicAiImage.js';
-import { parseGestureSettings } from '@pdfit/pdfit/common/protocol/media-inputs';
 
 test('model access stays within the approved base path', () => {
   const bases = ['https://models.example/v1/'];
@@ -32,16 +31,6 @@ test('an image job cannot silently switch to a changed model or another account 
     await handler({ body: { selection, prompt: 'book', size: '1024x1024', quality: 'auto', references: [] } },
       { once() {}, off() {}, status(value) { status = value; return this; }, json() {} }, assert.fail);
     assert.equal(status, 409);
-  }
-});
-
-test('gesture data accepts empty lists and rejects invalid actions and duplicate IDs', () => {
-  const rule = { id: 'abc', name: '', trigger: 'once', mix: false, command: 'nextPage',
-    conditions: [{ target: 'handPose', action: 'Pointing_Up' }] };
-  assert.equal(parseGestureSettings({ rules: [rule] }).rules[0].command, 'nextPage');
-  assert.deepEqual(parseGestureSettings({ rules: [] }), { rules: [] });
-  for (const rules of [[rule, rule], [{ ...rule, command: 'bad' }], [{ ...rule, conditions: [{}] }], [null]]) {
-    assert.equal(parseGestureSettings({ rules }), undefined);
   }
 });
 

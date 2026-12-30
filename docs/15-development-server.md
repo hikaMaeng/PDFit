@@ -151,7 +151,7 @@ npm run dev:schema -- packages/pdfit/dist/server/postgres/bookBot.js bookBotSche
 ### 개발 결과 재사용
 
 - 준비 명령은 Node와 npm 버전, 잠금 파일, 패키지 설정과 설치 목록을 대조한다. 설치 기록이 없거나 검사에 실패하면 `npm ci`를 실행한다. 의존성 파일을 직접 수정한 경우 `node scripts/ensure-dependencies.mjs --force`로 다시 설치한다.
-- `npm run dev`와 `npm run test:integration`은 같은 빌드를 사용한다. 소스와 산출물의 해시가 맞으면 빌드를 건너뛴다. 앱 서버만 바뀌면 서버만 컴파일한다. TypeScript 증분 기록은 `.turbo/ts`에 둔다. 제스처와 얼굴 인식 모델은 SHA-256이 맞는 파일만 재사용한다.
+- `npm run dev`와 `npm run test:integration`은 같은 빌드를 사용한다. 소스와 산출물의 해시가 맞으면 빌드를 건너뛴다. 앱 서버만 바뀌면 서버만 컴파일한다. TypeScript 증분 기록은 `.turbo/ts`에 둔다.
 - `npm run test:release`는 단위 시험과 임시 PostgreSQL 시험을 병렬로 실행한다. 준비 명령만 `--reuse-passed`를 붙인다. 마지막 성공 이후 소스, 산출물, 시험 코드, 도구, PostgreSQL 이미지가 같아야 그 결과를 쓴다. 기본 명령은 매번 시험을 다시 실행한다.
 
 ### 운영으로 전환할 때

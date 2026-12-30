@@ -72,8 +72,7 @@ export function importBrowserSettings(accountId: string) {
   try {
     if (localStorage.getItem(marker)) return;
     for (const key of ['pdfit.language', 'pdfit.color-mode', 'pdfit.viewer.background', 'pdfit.viewer.spreadCover',
-      'pdfit.library.view', 'pdfit.tag-input-color', 'pdfit.media.camera.device', 'pdfit.media.microphone.device',
-      'pdfit.media.gestureRules.v2', 'pdfit.media.gestureBindings.v1']) {
+      'pdfit.library.view', 'pdfit.tag-input-color', 'pdfit.media.microphone.device']) {
       const value = localStorage.getItem(key);
       if (value !== null && localStorage.getItem(key + suffix) === null) localStorage.setItem(key + suffix, value);
     }

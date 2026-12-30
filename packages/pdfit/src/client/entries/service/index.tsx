@@ -10,7 +10,6 @@ import { PDFIT_LANGUAGES, pdfitLanguagePreferenceModel, type PdfitLanguage } fro
 import { ensureCredentialFreeBase } from '../../../front/api/credentialFreeBase.js';
 
 export { ViewerPopupFrame } from '../../../front/components/viewer-popup/ViewerPopupFrame.js';
-export { gestureBindings } from '../../../front/model/media-inputs/gestureBindings.js';
 export { accountScopedResourceUrl, configurePdfitBrowserAccount } from '../../../front/model/browserAccount.js';
 export { enableFreeDriveTags } from '../../../front/api/tags.js';
 export type { PdfitServiceExtension, PdfitSidebarItem } from '../../shared/runtime.js';
