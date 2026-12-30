@@ -204,7 +204,7 @@ for the line controls and cache colors.
 
 ## Viewer toolbar
 
-The title bar groups the tools on the right. The slider and page number field sit below it. On phones the upper-right menu contains the title and tools. Swipe to change pages. The slider and left toolbar are hidden.
+The title bar groups the tools on the right. The slider and page number field sit below it. Focus the page number field and roll the wheel up to increase the number or down to decrease it. The viewer goes to that page immediately. In two-page view, each step moves one spread. Click outside the field to resume scrolling the document. On phones the upper-right menu contains the title and tools. Swipe to change pages. The slider and left toolbar are hidden.
 
 Open **Display** to choose one or two pages, switch continuous scrolling on or off, fit the page to the width or height, or enter a zoom percentage.
 

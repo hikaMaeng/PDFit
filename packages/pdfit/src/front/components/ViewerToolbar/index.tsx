@@ -1,4 +1,5 @@
-import { currentDraft, type NumberDraft } from './numberInput.js';
+import { useNonPassiveWheel } from '../useNonPassiveWheel.js';
+import { currentDraft, wheelPage, type NumberDraft } from './numberInput.js';
 import { FavoriteStep, useFavoritePages } from '../page-favorites/index.js';
 import { favoriteStops } from './pageSliderScale.js';
 import type { PageIndicators } from './pageIndicators.js';
@@ -296,18 +297,35 @@ function ZoomField({ zoomInput, onSubmitZoom }: Pick<Props,
 
 const pageNumberStyle = { typography: 'caption', height: 16, lineHeight: '16px', fontVariantNumeric: 'tabular-nums' };
 
-function PageField({ pageInput, pageInputDisabled, onSubmitPage }: Pick<Props,
-  'pageInputDisabled' | 'onSubmitPage'> & { pageInput: string }) {
+function PageField({ pageInput, pageInputDisabled, onSubmitPage, currentPage, pageCount, coverAloneSelected }: Pick<Props,
+  'pageInputDisabled' | 'onSubmitPage' | 'currentPage' | 'pageCount' | 'coverAloneSelected'> & { pageInput: string }) {
   const { t } = usePdfitI18n();
   const field = useInputDraft(pageInput);
-  return <TextField size="small" value={field.value} disabled={pageInputDisabled}
+  const input = useRef<HTMLInputElement>(null);
+  // Capture only while focused, before the reader can pan or turn another page.
+  const listen = useNonPassiveWheel<HTMLElement>(event => {
+    if (!input.current?.matches(':focus') || pageInputDisabled || event.defaultPrevented) return;
+    const next = wheelPage(input.current.value, currentPage, pageCount, coverAloneSelected, event);
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    field.clear();
+    if (next !== currentPage) onSubmitPage(String(next), true);
+  }, true);
+  useEffect(() => () => listen(null), [listen]);
+  return <TextField size="small" inputRef={input} value={field.value} disabled={pageInputDisabled}
+    onFocus={event => listen(event.target.closest('main') ?? event.target)}
     onChange={event => field.change(event.target.value)}
     onKeyDown={event => {
       if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return;
       onSubmitPage(event.target.value, true);
       field.clear();
     }}
-    onBlur={event => { if (field.editing) onSubmitPage(event.target.value); field.clear(); }}
+    onBlur={event => {
+      listen(null);
+      if (field.editing) onSubmitPage(event.target.value);
+      field.clear();
+    }}
     inputProps={{ 'aria-label': t('pageNumber') }}
     sx={{
       '& .MuiOutlinedInput-root': { borderRadius: 1 },
@@ -427,6 +445,7 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
     <PageStepButton direction="previous" onClick={props.onPrevious} disabled={!props.pageCount || props.previousDisabled} />
     <Box data-testid="viewer-page-indicator" sx={groupStyle}>
       <PageField pageInput={props.pageInput ?? String(props.currentPage)} pageInputDisabled={props.pageInputDisabled}
+        currentPage={props.currentPage} pageCount={props.pageCount} coverAloneSelected={props.coverAloneSelected}
         onSubmitPage={props.onSubmitPage} />
       <Typography variant="caption" color="text.secondary" sx={{ ...pageNumberStyle, whiteSpace: 'nowrap' }}>/ {props.pageCount || '–'}</Typography>
     </Box>
