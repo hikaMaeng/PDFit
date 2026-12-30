@@ -1,6 +1,6 @@
 # 학습 만화 좌표와 수동 편집 검증
 
-2026-12-07 KST. [시험 계획](../../plans/study-comic-manual-20261207.md) · [사용법](../../../docs/study-comics.md)
+2026-12-07 KST. [시험 계획](https://github.com/hikaMaeng/PDFit/blob/725b9ed31b09885f85dd706e035bd05c66a6605b/apps/pdfit/tests/plans/study-comic-manual-20261207.md) · [사용법](https://github.com/hikaMaeng/PDFit/blob/725b9ed31b09885f85dd706e035bd05c66a6605b/apps/pdfit/docs/study-comics.md)
 
 ## Chrome
 

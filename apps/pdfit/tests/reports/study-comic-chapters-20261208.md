@@ -18,7 +18,7 @@ ApiBond의 NoobAI에 인물 외형과 행동을 글로 주었을 때 얼굴을 �
 
 별도 Free 서재에 같은 PDF 한 권과 136쪽의 OCR, 목차, 교육 설정을 복사했다. 1~5장의 PDF 범위는 각각 17~38, 39~62, 63~82, 83~108, 109~116쪽이다. 실제 Chrome에서 다섯 장과 소절 ‘플로란’(63~64쪽)을 각각 선택해 작업을 등록했다. 3장의 초기 시험은 원문과 학습목표를 저장한 뒤 모델의 응답 형식 오류로 중단됐다.
 
-[장과 소절 시험 계획](../plans/study-comic-chapters.md)
+[장과 소절 시험 계획](https://github.com/hikaMaeng/PDFit/blob/725b9ed31b09885f85dd706e035bd05c66a6605b/apps/pdfit/tests/plans/study-comic-chapters.md)
 
 ## 재시도와 보관
 
