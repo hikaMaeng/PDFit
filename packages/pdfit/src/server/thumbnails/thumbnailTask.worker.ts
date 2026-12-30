@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { threadId } from 'node:worker_threads';
+import { thumbnailScale } from '../../common/protocol/covers/index.js';
 import { defineTask } from '../tasks/taskProtocol.js';
 import { openLocalPdfVersion } from '../pdf-page-edit/localFile.js';
 import { createLibraryPathCheck } from '../services/filesystem.js';
@@ -80,9 +81,9 @@ export default defineTask<ThumbnailTaskPayload, ThumbnailTaskResult>({
       const document = await loading.promise;
       const page = await document.getPage(1);
       const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: payload.width / base.width });
+      const viewport = page.getViewport({ scale: thumbnailScale(base, payload.width) });
       const { canvas, context } = (document as unknown as { canvasFactory: { create(width: number, height: number): { canvas: EncodableCanvas; context: unknown } } })
-        .canvasFactory.create(Math.max(1, Math.ceil(viewport.width)), Math.max(1, Math.ceil(viewport.height)));
+        .canvasFactory.create(Math.max(1, Math.round(viewport.width)), Math.max(1, Math.round(viewport.height)));
       await page.render({ canvas: canvas as never, canvasContext: context as never, viewport, background: 'rgb(255,255,255)' }).promise;
       const jpeg = await canvas.encode('jpeg', payload.quality);
 

@@ -21,6 +21,13 @@ import { createFilesystemService } from '../dist/server/services/filesystem.js';
 
 // A JPEG large enough to pass the placeholder check: SOI marker plus padding.
 const jpeg = (fill = 0x11, size = 4096) => { const bytes = Buffer.alloc(size, fill); bytes[0] = 0xff; bytes[1] = 0xd8; bytes[2] = 0xff; return bytes; };
+const largeCover = () => sharp({ create: { width: 600, height: 1200, channels: 3, background: '#aa3322' } }).jpeg().toBuffer();
+
+test('thumbnail URLs bypass immutable images cached at the previous size', async () => {
+  const { withCoverVersion } = await import('../dist/front/api/covers.js?size');
+  assert.equal(withCoverVersion('/thumbnail?v=1-2', 'A', 'book.pdf'), '/thumbnail?v=1-2&thumb=180x240');
+  assert.equal(withCoverVersion('/thumbnail', 'A', 'book.pdf'), '/thumbnail?thumb=180x240');
+});
 
 test('local cover controls survive slow lists, gateway timeouts and malformed responses', async (t) => {
   const covers = await import('../dist/front/api/covers.js?availability');
@@ -287,7 +294,7 @@ test('API applies a cover, serves it as the thumbnail with the c version, and re
     await fs.writeFile(path.join(booksRoot, 'Shelf', 'clean code.pdf'), '%PDF-1.4\n');
     const filesystem = createFilesystemService(booksRoot, 'Library');
     const store = createCoverOverrideStore(path.join(base, 'thumbnails', 'covers'));
-    const cover = jpeg(0x33);
+    const cover = await largeCover();
     const { request } = fakeFetch({ 'https://image.yes24.com/goods/196209093/XL': () => new Response(cover, { status: 200 }) });
     const events = [];
     const rendered = path.join(base, 'rendered.jpg');
@@ -321,7 +328,10 @@ test('API applies a cover, serves it as the thumbnail with the c version, and re
 
       const unversioned = await fetch(thumbnailUrl);
       assert.equal(unversioned.headers.get('cache-control'), 'no-cache');
-      assert.equal(Buffer.from(await unversioned.arrayBuffer())[5], 0x33, 'the chosen cover replaces the rendered page');
+      const delivered = Buffer.from(await unversioned.arrayBuffer());
+      const info = await sharp(delivered).metadata();
+      assert.deepEqual([info.format, info.width, info.height], ['jpeg', 120, 240]);
+      assert.ok(delivered.length < cover.length);
       const versioned = await fetch(`${thumbnailUrl}?v=1-1&c=${version}`);
       assert.match(versioned.headers.get('cache-control'), /immutable/);
 
@@ -344,7 +354,8 @@ test('apply uses the index when the library volume is unreachable and reuses the
     const filesystem = createFilesystemService(path.join(base, 'books'), 'Library');
     await fs.rm(path.join(base, 'books'), { recursive: true, force: true });
     const store = createCoverOverrideStore(path.join(base, 'thumbnails', 'covers'));
-    const { request, calls } = fakeFetch({ 'https://image.yes24.com/goods/1/XL': () => new Response(jpeg(0x55), { status: 200 }) });
+    const cover = await largeCover();
+    const { request, calls } = fakeFetch({ 'https://image.yes24.com/goods/1/XL': () => new Response(cover, { status: 200 }) });
     const app = express();
     app.use(express.json());
     app.use('/api/covers', createCoversRouter({ filesystem, store, request, hasFile: async (folder, filename) => folder === 'Library' && filename === '가비지.pdf' }));
@@ -353,10 +364,14 @@ test('apply uses the index when the library volume is unreachable and reuses the
     const origin = `http://127.0.0.1:${server.address().port}`;
     const imageUrl = 'https://image.yes24.com/goods/1/XL';
     try {
-      assert.equal((await fetch(`${origin}/api/covers/preview?url=${encodeURIComponent(imageUrl)}`)).status, 200);
+      const preview = await fetch(`${origin}/api/covers/preview?url=${encodeURIComponent(imageUrl)}`);
+      assert.equal(preview.status, 200);
+      const staged = Buffer.from(await preview.arrayBuffer());
+      assert.equal((await sharp(staged).metadata()).height, 240);
       const body = JSON.stringify({ folder: 'Library', filename: '가비지.pdf', imageUrl, source: 'YES24', title: '가비지' });
       const applied = await fetch(`${origin}/api/covers`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body });
       assert.equal(applied.status, 200, 'the index, not the unreachable disk, decides that the file exists');
+      assert.deepEqual(await fs.readFile((await store.get('Library', '가비지.pdf')).path), staged);
       assert.equal(calls.filter((call) => call.url === imageUrl).length, 1, 'the previewed image is not downloaded again');
       const unknown = await fetch(`${origin}/api/covers`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: body.replace('가비지.pdf', '없음.pdf') });
       assert.equal(unknown.status, 404);
@@ -413,6 +428,15 @@ test('local cover API saves supported bytes and rejects invalid, oversized and m
       assert.deepEqual(await fs.readFile(record.path), bytes);
     }
     assert.deepEqual(events, ['covers-changed', 'covers-changed', 'covers-changed']);
+    for (const format of ['jpeg', 'png', 'webp']) {
+      const large = sharp({ create: { ...create, width: 800, height: 400 } });
+      if (format === 'jpeg') large.withMetadata({ orientation: 6 });
+      const response = await send(await large.toFormat(format).toBuffer(), { source: 'upload' });
+      assert.equal(response.status, 200);
+      const saved = await sharp(await fs.readFile((await store.get('A B&', '표지 #1.pdf')).path)).metadata();
+      assert.equal(saved.format, format);
+      assert.deepEqual([saved.width, saved.height], format === 'jpeg' ? [120, 240] : [180, 90]);
+    }
     const listed = await (await fetch(endpoint)).json();
     assert.equal(listed.overrides.length, 1);
     assert.equal(listed.overrides[0].source, 'upload');

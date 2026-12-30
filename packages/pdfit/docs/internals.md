@@ -553,7 +553,10 @@ Adding a job:
 
 ## Server thumbnails
 
-`src/server/thumbnails/` renders page 1 of each library PDF to a 360 px wide JPEG.
+`src/server/thumbnails/` renders page 1 directly to a JPEG that fits within 180 × 240 px.
+The worker and browser use the same scale for portrait and landscape pages.
+The card URL and the server ETag include the target size so browsers fetch the smaller
+image even when the PDF stamp and the selected cover version stay the same.
 
 * `thumbnailTask.worker.ts` is the task script. PDF.js (`pdfjs-dist` legacy build) reads
   the source in 256 KB ranges and draws on `@napi-rs/canvas`; the result is written to a

@@ -1,5 +1,12 @@
 export const MAX_COVER_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_LOCAL_COVER_PIXELS = 24_000_000;
+export const THUMBNAIL_WIDTH = 180;
+export const THUMBNAIL_HEIGHT = 240;
+export const THUMBNAIL_SIZE = `${THUMBNAIL_WIDTH}x${THUMBNAIL_HEIGHT}`;
+
+export function thumbnailScale(page: { width: number; height: number }, width = THUMBNAIL_WIDTH): number {
+  return Math.min(width / page.width, THUMBNAIL_HEIGHT / page.height);
+}
 export const COVER_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 
 export type CoverImageType = (typeof COVER_IMAGE_TYPES)[number];

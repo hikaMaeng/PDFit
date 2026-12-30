@@ -2,13 +2,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { raw, Router, type ErrorRequestHandler, type Request, type Response } from 'express';
 import sharp from 'sharp';
-import { isLocalCoverSource, MAX_COVER_IMAGE_BYTES, MAX_LOCAL_COVER_PIXELS, sniffCoverImageType, type BookCoverSource } from '../../common/protocol/covers/index.js';
+import { isLocalCoverSource, MAX_COVER_IMAGE_BYTES, MAX_LOCAL_COVER_PIXELS, sniffCoverImageType, THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH, type BookCoverSource } from '../../common/protocol/covers/index.js';
 import { sanitizeName } from '../services/filesystem.js';
 import { LibraryFileOperationError, type LibraryFileOperations } from '../services/libraryFileOperations.js';
 import type { FilesystemService } from '../services/types.js';
 import type { CoverOverrideStore } from '../covers/coverOverrideStore.js';
 import { createCoverImageCache } from '../covers/coverImageCache.js';
 import { downloadCoverImage, findBookCoverCandidates, isAllowedCoverImageUrl } from '../covers/coverSources.js';
+import { THUMBNAIL_JPEG_QUALITY } from '../thumbnails/thumbnailStore.js';
+
+async function coverThumbnail(bytes: Buffer): Promise<Buffer> {
+  const image = sharp(bytes, { limitInputPixels: MAX_LOCAL_COVER_PIXELS, failOn: 'warning' });
+  const meta = await image.metadata();
+  if (meta.width <= THUMBNAIL_WIDTH && meta.height <= THUMBNAIL_HEIGHT && !meta.orientation && !meta.hasProfile && (meta.pages ?? 1) === 1) {
+    await image.stats(); // Validate the pixels even when the original already fits.
+    return bytes;
+  }
+  return image.autoOrient()
+    .resize({ width: THUMBNAIL_WIDTH, height: THUMBNAIL_HEIGHT, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: THUMBNAIL_JPEG_QUALITY, force: false })
+    .toBuffer();
+}
 
 export interface CoversRouterOptions {
   filesystem?: FilesystemService;
@@ -59,7 +73,10 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
   const fileOperations = options.fileOperations;
   const request = options.request ?? fetch;
 
-  const images = createCoverImageCache((url) => downloadCoverImage(url, { request }), { dir: options.stagingDir });
+  const images = createCoverImageCache(async (url) => {
+    const image = await downloadCoverImage(url, { request });
+    return { ...image, bytes: await coverThumbnail(image.bytes) };
+  }, { dir: options.stagingDir });
 
   const fileExists = async (folder: string, filename: string): Promise<boolean> => {
     if (options.hasFile) {
@@ -175,14 +192,15 @@ export function createCoversRouter(options: CoversRouterOptions): Router {
       target = options.resolveTarget ? await options.resolveTarget(req, { folder, filename }) : { folder, filename };
       if (!target || !(await fileExists(target.folder, target.filename))) { res.status(404).json({ error: 'File not found.' }); return; }
     } catch (error) { fail(res, error); return; }
+    let thumbnail: Buffer;
     try {
-      await sharp(bytes, { limitInputPixels: MAX_LOCAL_COVER_PIXELS, failOn: 'warning' }).stats();
+      thumbnail = await coverThumbnail(bytes);
     } catch {
       res.status(400).json({ error: 'The cover image is unreadable or exceeds 24 megapixels.' });
       return;
     }
     try {
-      await saveCover(res, target.folder, target.filename, { bytes, type }, { source, title });
+      await saveCover(res, target.folder, target.filename, { bytes: thumbnail, type }, { source, title });
     } catch (error) {
       fail(res, error);
     }

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 /** Bump to re-render every thumbnail, for example after changing the renderer or the size. */
 export const THUMBNAIL_FORMAT_VERSION = 1;
-export const THUMBNAIL_WIDTH = 360;
+export { THUMBNAIL_WIDTH } from '../../common/protocol/covers/index.js';
 export const THUMBNAIL_JPEG_QUALITY = 82;
 /** A recorded failure is retried after this long, so a transient read error does not stick forever. */
 export const THUMBNAIL_FAILURE_RETRY_MS = 24 * 60 * 60 * 1000;

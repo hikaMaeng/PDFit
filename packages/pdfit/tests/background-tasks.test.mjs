@@ -203,8 +203,8 @@ test('thumbnail job renders missing covers, skips fresh ones, and follows source
 
     const alpha = await loadImage(path.join(lib.thumbnailRoot, alphaName));
     const beta = await loadImage(path.join(lib.thumbnailRoot, betaName));
-    assert.deepEqual([alpha.width, alpha.height], [360, 480], '300x400 page scaled to the 360px thumbnail width');
-    assert.deepEqual([beta.width, beta.height], [360, 270], '400x300 page keeps its aspect ratio');
+    assert.deepEqual([alpha.width, alpha.height], [180, 240], '300x400 page fits the card');
+    assert.deepEqual([beta.width, beta.height], [180, 135], '400x300 page keeps its aspect ratio');
     const status = lib.scheduler.status().types[0];
     assert.deepEqual([status.completedSincePlan, status.failedSincePlan, status.recentFailures[0].key.startsWith('Research/broken.pdf@')], [2, 1, true]);
     assert.equal(JSON.parse(fs.readFileSync(path.join(lib.thumbnailRoot, brokenFailure), 'utf8')).filename, 'broken.pdf');
@@ -320,7 +320,7 @@ test('a hosted runtime reuses the shared scheduler entry and render script over 
   assert.throws(() => readPdfitTaskSchedulerEnvironment({ PDFIT_TASK_CONCURRENCY: '0' }), /PDFIT_TASK_CONCURRENCY must be an integer between 1 and 16/);
 
   // Stand-in for a storage API: bearer token required, byte ranges honoured.
-  const pdf = Buffer.concat([buildPdf({ label: 'remote', rgb: [0.9, 0.5, 0.1] }), Buffer.alloc(600 * 1024, 0x20)]);
+  const pdf = Buffer.concat([buildPdf({ label: 'remote', width: 300, height: 600, rgb: [0.9, 0.5, 0.1] }), Buffer.alloc(600 * 1024, 0x20)]);
   const seen = [];
   const app = express();
   app.get('/files/:id', (request, response) => {
@@ -355,9 +355,9 @@ test('a hosted runtime reuses the shared scheduler entry and render script over 
     await scheduler.planNow();
     await scheduler.whenIdle();
     assert.equal(outcomes.get('granted').ok, true);
-    assert.deepEqual([outcomes.get('granted').result.width, outcomes.get('granted').result.height], [360, 480]);
+    assert.deepEqual([outcomes.get('granted').result.width, outcomes.get('granted').result.height], [120, 240]);
     const image = await loadImage(path.join(output, 'granted.jpg'));
-    assert.deepEqual([image.width, image.height], [360, 480]);
+    assert.deepEqual([image.width, image.height], [120, 240]);
     assert.equal(outcomes.get('denied').ok, false, 'a rejected token fails the task instead of producing an image');
     assert.equal(fs.existsSync(path.join(output, 'denied.jpg')), false);
     assert.ok(seen.length >= 2 && seen.every((request) => request.authorization !== null), 'every request to the storage API carries the task headers');

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type React from 'react';
 import { Box, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import { THUMBNAIL_SIZE, thumbnailScale } from '../../common/protocol/covers/index.js';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { coverStateKey, ensureCoverOverrides, subscribeCovers, withCoverVersion } from '../api/covers.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -50,7 +51,7 @@ export default function BookThumbnail({ book, pending, compact = false }: { book
     onCoverVisible={onCoverVisible} compact={compact} />;
 }
 
-const COVER_CACHE = 'pdfit-cover-thumbnails-v1';
+const COVER_CACHE = 'pdfit-cover-thumbnails-' + THUMBNAIL_SIZE;
 const missingDriveThumbnails = new Set<string>();
 const persistedCoverThumbnails = new Set<string>();
 // Google Drive range reads and PDF.js parsing are independent per card. Six
@@ -209,13 +210,11 @@ function FirstPageThumbnail({ url, thumbnailUrl, title, modifiedAt, driveFileId,
             const page = await document.getPage(1);
             if (cancelled || expired) { await loadingTask.destroy(); return; }
             const baseViewport = page.getViewport({ scale: 1 });
-            const cssWidth = 150;
-            const scale = cssWidth / baseViewport.width;
-            const viewport = page.getViewport({ scale: scale * Math.min(window.devicePixelRatio || 1, 1.25) });
+            const viewport = page.getViewport({ scale: thumbnailScale(baseViewport) });
             const canvas = canvasRef.current;
             if (!canvas || cancelled || expired) { await loadingTask.destroy(); return; }
-            canvas.width = Math.ceil(viewport.width);
-            canvas.height = Math.ceil(viewport.height);
+            canvas.width = Math.max(1, Math.round(viewport.width));
+            canvas.height = Math.max(1, Math.round(viewport.height));
             canvas.style.aspectRatio = `${baseViewport.width} / ${baseViewport.height}`;
             const context = canvas.getContext('2d', { alpha: false });
             if (!context) throw new Error('Canvas 2D context is unavailable.');

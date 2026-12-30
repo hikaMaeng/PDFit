@@ -18,6 +18,7 @@ import type { PageEditCoordinator } from '../pdf-page-edit/coordinator.js';
 import { mountPdfPageEdit } from '../pdf-page-edit/router.js';
 import type { WorkspaceMemoryCache } from '../services/workspaceMemoryCache.js';
 import type { ThumbnailValidators } from '../thumbnails/validators.js';
+import { THUMBNAIL_SIZE } from '../../common/protocol/covers/index.js';
 import { catalogCover } from '../covers/coverOverrideStore.js';
 import { matchesReadTag, servePdf } from './servePdf.js';
 import { mountChunkRoutes } from '../pdf-chunks/router.js';
@@ -483,7 +484,7 @@ export function createFoldersRouter(
     const filename = decodeRouteParam(req.params.filename);
     let verified: Awaited<ReturnType<ThumbnailValidators['check']>> = null;
     const validate = (version: string) => {
-      const tag = 'W/"' + createHash('sha256').update(JSON.stringify([folder, filename, version])).digest('base64url') + '"';
+      const tag = 'W/"' + createHash('sha256').update(JSON.stringify([folder, filename, version, THUMBNAIL_SIZE])).digest('base64url') + '"';
       res.set('ETag', tag);
       if (matchesReadTag(req, tag)) { res.status(304).end(); return true; }
       return false;

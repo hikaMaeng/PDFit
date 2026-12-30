@@ -190,7 +190,9 @@ A folder page lists PDFs by filename in Unicode code-point order after NFC norma
 
 In list view, each row starts with the cover. In the filename column, select the star to change favorites or the pencil to rename the PDF. The next line shows each tag with its saved icon, followed by **AI auto tagging** when available and **Manage tags**. The file size is followed by **Comments**, **View bookmarks**, **Use a real book cover** where supported, **Move to another folder**, and **Delete**. On phones, the file actions sit below the filename and file size. The folder toolbar shows the document count and switches between list and cover views. Use the controls on each book to tag, move, or delete it.
 
-Cover view shows a card grid. Open the card's information overlay for the last-opened time and, where supported, document info. Free uses the same server-rendered JPEG in both views. The hourly thumbnail task renders PDFs that need a new thumbnail, stores it in `/app/data/thumbnails`, and prioritizes missing covers requested by visible rows or cards.
+Cover view shows a card grid. On phones, the grid fits two cards side by side when at least 272 px are available inside the grid. Open the card's information overlay for the last-opened time and, where supported, document info.
+
+Both views use the same thumbnail. PDFit fits each first page or replacement cover within 180 × 240 pixels without cropping. Keep your original image if you want to use it at full resolution later. The hourly task renders missing first pages and gives priority to visible books.
 
 ### Bookstore links
 

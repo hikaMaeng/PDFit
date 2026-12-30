@@ -8,7 +8,7 @@
  * replaced cover, lives for the page session, is bounded by the number of replaced
  * covers in the library, and is replaced wholesale by `loadCoverOverrides`.
  */
-import type { BookCoverSource, LocalCoverSource } from '../../common/protocol/covers/index.js';
+import { THUMBNAIL_SIZE, type BookCoverSource, type LocalCoverSource } from '../../common/protocol/covers/index.js';
 import { FREE_DRIVE_COVER_OVERRIDE_SUFFIX, FREE_DRIVE_PATH, freeDriveBookPath, type FreeDriveBookReference } from '../../common/protocol/free-drive/index.js';
 
 export type { BookCoverSource };
@@ -68,10 +68,11 @@ export function coverStateKey(folder: string, filename: string): string {
   return coverVersion(folder, filename) ?? '';
 }
 
-/** Adds the replaced-cover version to a local thumbnail URL, or returns it unchanged. */
+/** A new size must bypass previously immutable first pages and chosen covers. */
 export function withCoverVersion(thumbnailUrl: string, folder: string, filename: string): string {
   const version = coverVersion(folder, filename);
-  return version ? `${thumbnailUrl}${thumbnailUrl.includes('?') ? '&' : '?'}c=${encodeURIComponent(version)}` : thumbnailUrl;
+  const sized = `${thumbnailUrl}${thumbnailUrl.includes('?') ? '&' : '?'}thumb=${THUMBNAIL_SIZE}`;
+  return version ? `${sized}&c=${encodeURIComponent(version)}` : sized;
 }
 
 export function loadCoverOverrides(): Promise<void> {
@@ -137,7 +138,7 @@ export async function findCoverCandidates(query: string, signal?: AbortSignal, s
 
 /** Candidate image through the server, which accepts only the cover hosts. */
 export function coverPreviewUrl(imageUrl: string): string {
-  return `/api/covers/preview?url=${encodeURIComponent(imageUrl)}`;
+  return `/api/covers/preview?url=${encodeURIComponent(imageUrl)}&thumb=${THUMBNAIL_SIZE}`;
 }
 
 const overridePath = (driveBook?: FreeDriveBookReference) => driveBook
