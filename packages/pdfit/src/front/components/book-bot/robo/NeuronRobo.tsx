@@ -18,6 +18,7 @@ import { usePdfitI18n } from '../../../i18n/usePdfitI18n.js';
 import type { CommentBook } from '../../../../common/protocol/book-comments/index.js';
 import type { RoboModel } from './model.js';
 import { Neuron } from './Neuron.js';
+import { CarryMotion } from './carry.js';
 import { RoboFeedbackPanel } from './RoboFeedbackPanel.js';
 import { RoboCardPopup } from './RoboCardPopup.js';
 import { ROBO } from './resource.js';
@@ -25,6 +26,7 @@ import { ROBO } from './resource.js';
 type Point = { x: number; y: number };
 const clamp = (value: number, max: number) => Math.max(8, Math.min(value, max - 8));
 const hideOffset = 24;
+const bubblePadding = '5px';
 const tool = { p: 0, width: 24, height: 24, flexShrink: 0, color: 'inherit', '&:hover': { bgcolor: '#67baff33' },
   '&:disabled': { color: 'inherit', opacity: .27 }, '&:focus-visible': { outline: '2px solid #3698fc' } };
 
@@ -40,12 +42,18 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
   const cardButtonId = useId();
   const small = model.minimized;
   const [trick, play] = useState(0);
+  const [carry] = useState(() => new CarryMotion());
   const root = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const position = useRef<Point>();
-  const grip = useRef<Point>();
+  const grip = useRef<Point & { id: number }>();
   const start = useRef<Point>();
   const dragged = useRef(false);
+  function release(e: { pointerId: number }) {
+    if (grip.current?.id !== e.pointerId) return;
+    grip.current = undefined;
+    carry.drop();
+  }
   useLayoutEffect(() => { model.follow(page, language); }, [model, page, language]);
   useEffect(() => {
     const sync = () => model.setVisible(!document.hidden);
@@ -118,17 +126,19 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
         const rect = e.currentTarget.getBoundingClientRect();
         start.current = { x: e.clientX, y: e.clientY };
         dragged.current = false;
-        grip.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        grip.current = { id: e.pointerId, x: e.clientX - rect.left, y: e.clientY - rect.top };
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={e => {
-        if (!grip.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-        if (!dragged.current && start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) < 5) return;
+        if (grip.current?.id !== e.pointerId || !start.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        const dx = e.clientX - start.current.x;
+        if (!dragged.current && Math.hypot(dx, e.clientY - start.current.y) < 5) return;
         dragged.current = true;
+        carry.move(dx);
         position.current = { x: e.clientX - grip.current.x, y: e.clientY - grip.current.y };
         place(position.current);
       }}
-      onLostPointerCapture={() => { grip.current = undefined; }}
+      onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}
       onClick={e => { if (!dragged.current || !e.detail) play(value => value + 1); }}
       onKeyDown={e => {
         const delta: Record<string, number[]> = { ArrowRight: [16,0], ArrowLeft: [-16,0], ArrowDown: [0,16], ArrowUp: [0,-16] };
@@ -139,7 +149,7 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
         position.current = { x: rect.x + delta[e.key][0], y: rect.y + delta[e.key][1] };
         place(position.current);
       }}>
-      <Neuron speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
+      <Neuron carry={carry} speaking={selected === undefined ? message?.id : message?.id + '-answer'} trick={trick} />
     </Box>
     <IconButton aria-label={t(ROBO.hide)} title={t(ROBO.hide)} onClick={() => { play(0); model.setMinimized(true); }}
       sx={{ ...tool, position: 'absolute', top: 0, right: -hideOffset, bgcolor: 'background.paper', color: 'text.secondary',
@@ -150,7 +160,8 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
       // Keep the current message and its measured position while the page is being edited.
       'body:has(svg[data-active-tool="sticker"]) &': { visibility: 'hidden' },
       position: 'absolute', width: quiz ? 'min(308px, calc(100vw - 16px))' : 'min(288px, calc(100vw - 16px))', boxSizing: 'border-box',
-      borderRadius: '18px', bgcolor: 'background.paper', color: 'text.primary', px: '15px', pt: '12px', pb: '6px',
+      borderRadius: '18px', bgcolor: 'background.paper', color: 'text.primary', px: bubblePadding, pt: '12px', pb: '6px',
+      '--pdfit-popup-font-size': '12px', fontSize: 'var(--pdfit-popup-font-size)',
       filter: 'drop-shadow(0 4px 14px #061d3933)', border: '1px solid', borderColor: 'divider',
       '&:after': { content: '""', position: 'absolute', left: 'var(--tip)', width: 12, height: 12,
         background: theme.palette.background.paper, transform: 'rotate(45deg)', borderColor: 'inherit' },
@@ -158,7 +169,7 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
       '&[data-side=below]:after': { top: -7, borderLeft: 'inherit', borderTop: 'inherit' },
     })}>
       {showStatus && <Box sx={{ display: 'flex', alignItems: 'center', gap: .5, pb: '6px' }}>
-        <Box role="status" sx={{ flex: 1, fontSize: 14, lineHeight: 1.55, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
+        <Box role="status" sx={{ flex: 1, lineHeight: 1.55, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
           {t(model.waitingToRetry ? ROBO.unavailable : ROBO.reading)}
         </Box>
         {model.waitingToRetry && <IconButton sx={tool} aria-label={t(ROBO.retryPage)} title={t(ROBO.retryPage)}
@@ -168,13 +179,21 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
           <TipsAndUpdatesOutlined sx={{ fontSize: 16 }}/>
         </IconButton>
       </Box>}
-      {message && <Box key={message.id} dir="auto" aria-live="polite" sx={{ fontSize: '14px', lineHeight: 1.55, fontWeight: 500,
-        overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text', maxHeight: quiz ? 'min(440px, var(--room, 50dvh))' : 'max(24px, min(200px, 50dvh - 145px))', overflowY: 'auto' }}>
-        <PdfitMarkdown body={message.text} />
-        {quiz && <QuizChoices quiz={quiz} selected={selected} onSelect={i => model.answer(i)}
-          correctLabel={t(ROBO.correct)} wrongLabel={t(ROBO.wrong)} />}
-        {quiz && selected !== undefined && <Box sx={{ textAlign: 'end' }}><Button size="small" onClick={() => model.tryAgain()}
-          sx={{ fontSize: 12, py: .25, textTransform: 'none' }}>{t(ROBO.retry)}</Button></Box>}
+      {message && <Box key={message.id} dir="ltr" aria-live="polite" sx={{
+        mx: `-${bubblePadding}`, px: bubblePadding, overflowY: 'auto',
+        maxHeight: quiz ? 'min(440px, var(--room, 50dvh))' : 'max(24px, min(200px, 50dvh - 145px))',
+        '&::-webkit-scrollbar-thumb': { border: 0 },
+      }}>
+        <Box dir="auto" sx={{ lineHeight: 1.55, fontWeight: 500, overflowWrap: 'anywhere', wordBreak: 'keep-all', userSelect: 'text',
+          '& ol:not([start]):not(:has(> li:nth-child(10)))': { paddingInlineStart: '1.25em' },
+          '& button, & [role="status"]': { fontSize: 'inherit' },
+        }}>
+          <PdfitMarkdown body={message.text} />
+          {quiz && <QuizChoices quiz={quiz} selected={selected} onSelect={i => model.answer(i)}
+            correctLabel={t(ROBO.correct)} wrongLabel={t(ROBO.wrong)} />}
+          {quiz && selected !== undefined && <Box sx={{ textAlign: 'end' }}><Button size="small" onClick={() => model.tryAgain()}
+            sx={{ py: .25, textTransform: 'none' }}>{t(ROBO.retry)}</Button></Box>}
+        </Box>
       </Box>}
       {model.commentFailed && <Box role="alert" sx={{ fontSize: 12, color: 'error.main', mt: .5 }}>{t(ROBO.commentFailed)}</Box>}
       {model.feedbackFailed && <Box role="alert" sx={{ fontSize: 12, color: 'error.main', mt: .5 }}>{t(ROBO.feedbackFailed)}</Box>}
@@ -184,7 +203,7 @@ export const NeuronRobo = memo(function NeuronRobo({ book, page, model }: { book
         <Box component="span" sx={{ flex: 1 }}>{t(ROBO.dismissed)}</Box>
         <Button size="small" onClick={() => model.undoDismiss()} sx={{ fontSize: 12, py: 0, minWidth: 0, textTransform: 'none' }}>{t(ROBO.undo)}</Button>
       </Box>}
-      {message && <Box dir="ltr" sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary', mt: .5, mr: '-5px', gap: '2px' }}>
+      {message && <Box dir="ltr" sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary', mt: .5, gap: '2px' }}>
         <Box component="span" sx={{ fontSize: 11, flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: .5, whiteSpace: 'nowrap', overflow: 'hidden' }}>
           {t(ROBO.page, { page: message.page })}
           {message.commented && <Box component="span" role="img" aria-label={t(ROBO.commented)} title={t(ROBO.commented)}

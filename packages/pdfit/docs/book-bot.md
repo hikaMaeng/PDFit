@@ -6,7 +6,11 @@ The reading companion in the Free viewer. The [viewer page](../src/front/pages/P
 
 In a Free library PDF, drag the blue robot by its body or focus it and press the arrow keys. The minus button folds it into a small face in the lower right. Click the face to return to the previous position. The robot talks when a message appears and cycles through ten gestures between messages. Click the robot to see a gesture immediately.
 
+As you drag, Robo dangles from the neck. Its feet swing behind the pointer when you change direction. Let go and Robo lands with a small bounce, then picks up where it left off.
+
 Robo's eyes and head follow the mouse or pen. On a touchscreen, Robo looks at your finger as soon as it touches the screen, even if you hold still. During a pinch, Robo follows the first finger until you lift it, then follows the remaining finger. When you lift the last finger, Robo looks straight ahead again. With reduced motion on, Robo makes smaller movements and still follows the pointer.
+
+The bubble uses 12 px text with 5 px of padding on each side. Long messages scroll along the right edge. The 5 px gap stays between the text and the scrollbar, and the controls stay in place below the message.
 
 Robo starts open the first time you read a book. Each time you minimize or restore it, PDFit saves your choice for that book in your account. Reopening a book with Robo minimized shows only the small face. Robo waits for you to restore it before asking for a message.
 

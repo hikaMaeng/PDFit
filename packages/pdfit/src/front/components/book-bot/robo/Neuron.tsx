@@ -1,8 +1,9 @@
 import { memo, useEffect, useId, useRef } from 'react';
 import { animateNeuron } from './motion.js';
+import type { CarryMotion } from './carry.js';
 
-export const Neuron = memo(function Neuron({ small = false, speaking, trick }: {
-  small?: boolean; speaking?: string; trick?: number;
+export const Neuron = memo(function Neuron({ small = false, speaking, trick, carry }: {
+  small?: boolean; speaking?: string; trick?: number; carry?: CarryMotion;
 }) {
   const id = useId().replace(/:/g, '');
   const svg = useRef<SVGSVGElement>(null);
@@ -10,10 +11,10 @@ export const Neuron = memo(function Neuron({ small = false, speaking, trick }: {
   const paint = (name: string) => 'url(#' + id + name + ')';
   useEffect(() => {
     if (small || !svg.current) return;
-    const rig = animateNeuron(svg.current);
+    const rig = animateNeuron(svg.current, carry);
     motion.current = rig;
     return () => { rig.dispose(); motion.current = undefined; };
-  }, [small]);
+  }, [small, carry]);
   useEffect(() => { if (speaking) motion.current?.speak(); }, [speaking, small]);
   useEffect(() => { if (trick) motion.current?.play(); }, [trick]);
 
@@ -60,7 +61,7 @@ export const Neuron = memo(function Neuron({ small = false, speaking, trick }: {
         <path d="M45 121 Q65 128 85 121" fill="none" stroke="#cff6ff" opacity=".6" strokeWidth="1.4"/>
         <ellipse cx="65" cy="96" rx="22" ry="6" fill={paint('shadow')}/>
         <ellipse cx="65" cy="94" rx="14" ry="4" fill={paint('rim')} stroke="#90c6ed"/>
-        <path d="M55 75 H75 V93 Q65 98 55 93Z" fill={paint('neck')} stroke="#0b1936"/>
+        <path d="M55 68 H75 V93 Q65 98 55 93Z" fill={paint('neck')} stroke="#0b1936"/>
         <path d="M55 89 Q65 93 75 89" fill="none" stroke="#88dfff" strokeWidth="2"/>
         <path d="M55 83 Q65 86 75 83" fill="none" stroke="#0d1630" strokeWidth="2"/>
       </>}
