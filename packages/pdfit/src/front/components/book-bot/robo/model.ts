@@ -16,6 +16,8 @@ import { viewerStateApi } from '../../../api/viewerState.js';
 import { publishBookCommentChange } from '../../book-comments/countModel.js';
 
 const DISPLAY = 60_000;
+// The server sends a comment every 15 seconds, including while queued for a model.
+const GENERATION_SILENCE = 60_000;
 const RETRY = 300_000;
 const SEEN_MIN = 1_500;
 const PANEL_IDLE = 20_000;
@@ -525,7 +527,13 @@ export class RoboModel extends Emitter {
       return;
     }
     const controller = new AbortController();
-    const { signal } = controller;
+    const silence = new AbortController();
+    const signal = AbortSignal.any([controller.signal, silence.signal]);
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const activity = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => silence.abort(), GENERATION_SILENCE);
+    };
     this.retryAt = 0;
     this.generation = controller;
     this.emit();
@@ -545,15 +553,20 @@ export class RoboModel extends Emitter {
         ...(this.depth !== 2 && { depth: this.depth }), ...(this.length !== 2 && { length: this.length }) };
       const manual = this.manual;
       this.manual = false;
+      activity();
       const response = await this.request(this.url, {
         signal, method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
           ...(manual && { 'X-PDFit-Robo-Retry': 'manual' }) }, body: JSON.stringify(input),
       });
       let result: unknown;
       if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
-        for await (const data of readServerSentData(response.body, signal)) result = JSON.parse(data);
+        // Robo sends exactly one result. Do not wait for a proxy to close the connection.
+        for await (const data of readServerSentData(response.body, signal, activity)) {
+          result = JSON.parse(data);
+          break;
+        }
       } else if (response.ok) result = await response.json();
-      if (signal.aborted) return;
+      signal.throwIfAborted();
       if (isRoboRedraft(result)) {
         if ('idle' in result && result.idle) this.paused = true;
         else this.retryOnce(15_000);
@@ -570,8 +583,9 @@ export class RoboModel extends Emitter {
         this.show(this.messages.length - 1);
       else if (this.cursor === this.messages.length - 2) this.schedule();
     } catch {
-      if (!signal.aborted) this.retryOnce(RETRY);
+      if (!controller.signal.aborted) this.retryOnce(RETRY);
     } finally {
+      clearTimeout(watchdog);
       this.generation = undefined;
       this.emit();
       void this.generate();

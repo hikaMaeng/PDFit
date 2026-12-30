@@ -1,8 +1,8 @@
 import { memo, useEffect, useId, useRef } from 'react';
 import { animateNeuron } from './motion.js';
 
-export const Neuron = memo(function Neuron({ small = false, speaking, trick, generating }: {
-  small?: boolean; speaking?: string; trick?: number; generating?: boolean;
+export const Neuron = memo(function Neuron({ small = false, speaking, trick }: {
+  small?: boolean; speaking?: string; trick?: number;
 }) {
   const id = useId().replace(/:/g, '');
   const svg = useRef<SVGSVGElement>(null);
@@ -73,7 +73,10 @@ export const Neuron = memo(function Neuron({ small = false, speaking, trick, gen
               <g data-joint={'ring' + i} transform={`translate(${33 + i * 32} ${i === 1 ? 10 : 18})`}>
                 <circle r="7.9" stroke="#869dbb" strokeWidth="6.5" fill="none"/>
                 <circle r="7.9" stroke={paint('onyx')} strokeWidth="5" fill="none"/>
-                {generating && <circle data-robo-light="" r="5.5" fill={paint('gold')} style={{ animationDelay: i * 180 + 'ms' }}/>}
+                {!small && <g data-robo-light="" display="none" style={{ animationDelay: i * 180 + 'ms' }}>
+                  <circle r="5.5" fill={paint('gold')}/>
+                  <circle r="12" stroke="#ffcf54" strokeWidth="1.5" fill="none" opacity=".65"/>
+                </g>}
                 <path d="M-7 -4 q2 -4 7 -4" fill="none" stroke="white" opacity=".7" strokeLinecap="round"/>
               </g>
             </g>)}

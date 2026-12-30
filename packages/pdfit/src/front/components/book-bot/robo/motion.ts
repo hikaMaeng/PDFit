@@ -118,7 +118,8 @@ export function animateNeuron(svg: SVGSVGElement) {
     set('sleep', `translate(92 ${30 - fraction * 32})`);
   }
   function sync() {
-    const active = !disposed && visible && !document.hidden && !reduced.matches;
+    // Reduced motion changes the pose and antenna travel, never the frame or input lifecycle.
+    const active = !disposed && visible && !document.hidden;
     if (running === active) return;
     running = active;
     last = 0;
@@ -133,22 +134,12 @@ export function animateNeuron(svg: SVGSVGElement) {
       release();
     }
   }
-  function motionChanged() {
-    sync();
-    if (reduced.matches) {
-      action = 'idle';
-      duration = 3;
-      x = y = aimX = aimY = elapsed = time = 0;
-      paint(0);
-    }
-  }
   const observer = visible ? null : new IntersectionObserver(entries => {
     visible = entries[entries.length - 1]?.isIntersecting ?? false;
     sync();
   });
   observer?.observe(svg);
   document.addEventListener('visibilitychange', sync);
-  reduced.addEventListener('change', motionChanged);
   sync();
   return {
     play,
@@ -158,7 +149,6 @@ export function animateNeuron(svg: SVGSVGElement) {
       sync();
       observer?.disconnect();
       document.removeEventListener('visibilitychange', sync);
-      reduced.removeEventListener('change', motionChanged);
     },
   };
 }

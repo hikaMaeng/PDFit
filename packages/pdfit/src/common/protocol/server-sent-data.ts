@@ -12,7 +12,8 @@ function abortable<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 /** Reads SSE data fields, including split UTF-8, CRLF and multi-line events. */
-export async function* readServerSentData(body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<string> {
+export async function* readServerSentData(body: ReadableStream<Uint8Array>, signal?: AbortSignal,
+  onActivity?: () => void): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
@@ -25,6 +26,7 @@ export async function* readServerSentData(body: ReadableStream<Uint8Array>, sign
       const chunk = await abortable(reader.read(), signal);
       signal?.throwIfAborted();
       ended = chunk.done;
+      if (chunk.value?.length) onActivity?.(); // Includes comment-only keepalives.
       pending += decoder.decode(chunk.value, { stream: !ended });
       const breaks = /\r\n|\r|\n/g;
       let start = 0;
