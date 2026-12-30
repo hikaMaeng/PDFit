@@ -36,12 +36,11 @@ export class CarryMotion {
     this.lag *= Math.exp(-dt * 8);
     const drop = this.held ? 0 : .42 - this.landing;
     const fall = Math.min(1, drop / .14);
-    // A quick flick may end before the first paint. Finish the lift on the first few frames.
-    if (!this.held && drop < .12) this.height = Math.min(1, this.height + dt / .13);
     const air = 1 - fall * fall;
     const impact = smooth((drop - .12) / .07) * (1 - smooth((drop - .19) / .1));
     const rebound = Math.sin(Math.PI * smooth((drop - .21) / .18));
-    const weight = Math.min(smooth(this.age / (this.held ? .13 : .07)), this.held ? 1 : smooth(this.landing / .14));
+    // A quick flick may end before the first paint. Let it lift briefly before impact.
+    const weight = this.held ? smooth(this.age / .13) : Math.min(smooth(this.age / .07), smooth(this.landing / .14));
     const scale = reduced ? .32 : 1;
     const swing = (19 * Math.tanh(this.lag / 55) + 5 * Math.sin(this.age * 5)) * scale * air;
     const kick = Math.sin(this.age * 7) * scale * air;
