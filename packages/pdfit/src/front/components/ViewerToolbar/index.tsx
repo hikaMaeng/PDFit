@@ -10,6 +10,8 @@ import { usePhoneViewer, ViewerToolbarTarget } from './ViewerDocumentHeader.js';
 import { Box, Portal, Divider, IconButton, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import DesktopWindowsOutlinedIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import CloseIcon from '@mui/icons-material/Close';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
+import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import ZoomInIcon from '@mui/icons-material/ZoomIn';
@@ -29,7 +31,7 @@ import TextSnippetOutlinedIcon from '@mui/icons-material/TextSnippetOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import { DEFAULT_COLOR_ADJUSTMENTS, sameColorAdjustments, type PdfGpuColorAdjustments, type PdfGpuColorAdjustmentState } from '@pdfgpu/core';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { toolbarLabels as labels, VIEWER_DISPLAY_SETTINGS_BUTTON } from './resource.js';
+import { toolbarLabels as labels, VIEWER_DISPLAY_SETTINGS_BUTTON, VIEWER_SLIDER_INDICATORS_BUTTON } from './resource.js';
 import { ToolbarPopover } from './ToolbarPopover.js';
 import { ImageAdjustmentPopover, type ViewerDeskewControl } from './ImageAdjustmentPopover.js';
 import { ButtonContent, buttonStyle, ToolbarButton } from './ToolbarButton.js';
@@ -401,10 +403,20 @@ const PageStepButton = memo(function PageStepButton({ direction, disabled, onCli
 const PageNavigation = memo(function PageNavigation(props: Pick<Props,
   'indicators' | 'onPrevious' | 'previousDisabled' | 'pageInput' | 'pageInputDisabled' | 'onSubmitPage' |
   'currentPage' | 'coverAloneSelected' | 'onNavigateToPage' | 'pageCount' | 'onNext' | 'nextDisabled'>) {
+  const { t } = usePdfitI18n();
+  const [showIndicators, setShowIndicators] = useState(true);
+  const label = t(VIEWER_SLIDER_INDICATORS_BUTTON);
   const favorites = useFavoritePages();
   const { previous, next, marks } = favoriteStops(favorites?.pages ?? [], props.currentPage, props.pageCount, props.coverAloneSelected, favorites?.colors);
   return <Box data-testid="viewer-page-navigation" sx={{ ...groupStyle, gap: 0, gridColumn: '1 / -1', minWidth: 0, height: 24 }}>
-    <PageSlider indicators={props.indicators} marks={marks} currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
+    <Tooltip title={label} arrow>
+      <IconButton size="small" aria-label={label} aria-pressed={showIndicators}
+        onClick={() => setShowIndicators(value => !value)}
+        sx={{ width: 24, height: 24, p: 0, borderRadius: 1, color: showIndicators ? 'text.primary' : 'text.secondary' }}>
+        {showIndicators ? <VisibilityOutlinedIcon sx={{ fontSize: 16 }} /> : <VisibilityOffOutlinedIcon sx={{ fontSize: 16 }} />}
+      </IconButton>
+    </Tooltip>
+    <PageSlider indicators={showIndicators ? props.indicators : undefined} marks={marks} currentPage={props.currentPage} pageCount={props.pageCount} coverAlone={props.coverAloneSelected}
       disabled={props.pageInputDisabled} navigate={props.onNavigateToPage} />
     {favorites && <FavoriteStep back target={previous} navigate={props.onNavigateToPage} />}
     <PageStepButton direction="previous" onClick={props.onPrevious} disabled={!props.pageCount || props.previousDisabled} />

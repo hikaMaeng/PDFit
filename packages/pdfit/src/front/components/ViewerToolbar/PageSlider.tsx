@@ -20,7 +20,7 @@ function ColorMark({ ownerState, style, className, 'data-index': index }: {
 }
 
 export const PageSlider = memo(function PageSlider({ currentPage, pageCount, coverAlone, disabled, navigate, marks, indicators }: {
-  indicators: PageIndicators;
+  indicators?: PageIndicators;
   marks?: FavoriteMark[];
   currentPage: number;
   pageCount: number;
@@ -33,7 +33,8 @@ export const PageSlider = memo(function PageSlider({ currentPage, pageCount, cov
   const scale = pageSliderScale(coverAlone);
   const last = scale.position(pageCount);
   return <Slider data-testid="viewer-page-slider" aria-label={t('pageNumber')}
-    slotProps={{ rail: { children: pageCount > 0 && <SliderIndicators indicators={indicators}
+    track={indicators ? 'normal' : false}
+    slotProps={{ rail: { children: indicators && pageCount > 0 && <SliderIndicators indicators={indicators}
       pageCount={pageCount} coverAlone={coverAlone} /> } }}
     slots={{ mark: ColorMark }} marks={marks} min={1} max={Math.max(2, last)} disabled={disabled || last < 2}
     value={last < 2 ? 1 : preview ?? scale.position(currentPage)}
@@ -51,7 +52,8 @@ export const PageSlider = memo(function PageSlider({ currentPage, pageCount, cov
       '& .MuiSlider-rail, & .MuiSlider-track': { top: 'calc(50% - 0.5px)', transform: 'none' },
       // Keep the rail out of a stacking context so only the icons sit above the thumb.
       '& .MuiSlider-rail': { opacity: 1, bgcolor: 'transparent', pointerEvents: 'none',
-        '&::before': { content: '""', position: 'absolute', inset: 0, bgcolor: 'currentColor', opacity: 0.38, borderRadius: 'inherit' } },
+        '&::before': { content: '""', position: 'absolute', inset: 0, borderRadius: 'inherit',
+          bgcolor: indicators ? 'currentColor' : 'grey.400', opacity: indicators ? 0.38 : 1 } },
       '& .MuiSlider-track': { border: 0 },
       '& .MuiSlider-thumb': { zIndex: 2, width: 16, height: 16, '&::after': { height: 24, width: 24 } },
     }}

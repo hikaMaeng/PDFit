@@ -214,7 +214,7 @@ On desktops and iPads, the title bar shows the folder, filename and tags on the 
 
 On phones, tap the translucent menu button at the top right to see the title and tools. Tap the button again or tap the page to dismiss the menu. Swipe to turn pages. The page slider, page number controls and left toolbar are unavailable on phones.
 
-Use the slider below the tools to jump through the book. The line is one pixel thick. You can click anywhere in the 24-pixel strip around it or drag the handle and release it at the page number shown above it. In two-page view, each step moves one spread. The arrows and page number field sit at the right end of the slider. To jump to an exact page, type its number and press Enter.
+Use the slider below the tools to jump through the book. The line is one pixel thick. You can click anywhere in the 24-pixel strip around it or drag the handle and release it at the page number shown above it. In two-page view, each step moves one spread. Select the eye on the left to hide clip, sticker, comment and drawing icons. The line turns light gray and favorite stars stay visible. Select the eye again to restore icons and status colors. The arrows and page number field sit at the right end of the slider. To jump to an exact page, type its number and press Enter.
 
 When Free opens the whole file, it tries to preview the requested or saved page of a local-library PDF. This also applies to small PDFs. Use the regular page controls to read the preview and up to two pages on each side. A request outside those pages shows a waiting message and keeps the current image on screen until WebGPU is ready.
 

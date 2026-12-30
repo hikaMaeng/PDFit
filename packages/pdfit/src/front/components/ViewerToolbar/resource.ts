@@ -1,6 +1,7 @@
 import type { PdfitMessageKey } from '../../i18n/messages.js';
 import type { ViewerBackgroundName } from '../../model/viewerBackgroundPreference.js';
 
+export const VIEWER_SLIDER_INDICATORS_BUTTON = 'viewer.slider.indicators.button';
 export const VIEWER_DISPLAY_SETTINGS_BUTTON = 'viewer.display.settings.button';
 
 // Visible toolbar captions are English in every UI locale.
