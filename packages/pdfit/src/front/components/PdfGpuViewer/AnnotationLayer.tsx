@@ -79,6 +79,7 @@ export function AnnotationLayer({ controller, annotations, visiblePages, viewpor
     const pages = new Map<number, Annotation[]>();
     const ids = new Map<string, Annotation>();
     for (const annotation of annotations) {
+      if (annotation.type === 'text' && annotation.geometry.margin) continue;
       ids.set(annotation.id, annotation);
       const entries = pages.get(annotation.pageIndex);
       if (entries) entries.push(annotation);

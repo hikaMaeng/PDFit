@@ -32,7 +32,7 @@ export function canvasDragHandlers(model: CanvasMoveModel, disabled: boolean, be
       if (!temporary && !model.isEnabled()) return;
       const target = event.target;
       if (!(target instanceof Element) || !event.currentTarget.contains(target) ||
-          target.closest('button, input, textarea, select, [contenteditable="true"], [role="dialog"], [role="scrollbar"]')) return;
+          target.closest('button, input, textarea, select, [data-margin-note], [contenteditable="true"], [role="dialog"], [role="scrollbar"]')) return;
       if (!model.start(event.pointerId, event.clientX, event.clientY, temporary, beginPan?.())) return;
       event.preventDefault();
       event.stopPropagation();

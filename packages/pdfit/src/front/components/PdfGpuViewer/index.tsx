@@ -60,6 +60,7 @@ import { useCanvasMove } from './useCanvasMove.js';
 import { bindCanvasTouch } from './canvasTouch.js';
 import { usePdfPan } from './usePdfPan.js';
 import { ViewerLayers } from './ViewerLayers.js';
+import { MarginNotes } from '../margin-notes/MarginNotes.js';
 import { ReaderToolbar } from './ReaderToolbar.js';
 import { PageScrollbar, PAGE_SCROLLBAR_WIDTH } from './PageScrollbar.js';
 import { createReadingClock, trackReading } from '../../model/calendar/tracker.js';
@@ -257,6 +258,7 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
   // Capture Ctrl+wheel before the core can zoom again or the select tool can scroll.
   const surfaceWheelRef = useNonPassiveWheel<HTMLDivElement>((event) => {
     if (zoomOnCtrlWheel(event, changeWheelZoom) || openingLocked) return;
+    if (event.target instanceof Element && event.target.closest('[data-margin-note] textarea')) return;
     const viewport = viewportRef.current;
     if (controller?.getState().scrollMode === 'page') forwardPageModeWheel(event, viewport, true);
     else if (viewport && event.target instanceof Element && event.target.closest('[role="scrollbar"]')) {
@@ -981,6 +983,9 @@ const PdfGpuViewer = memo(function PdfGpuViewer({
                 {annotation.tool === 'select' && !canvasMove.enabled && bookmarks.some(item => item.comment) && <ClipCommentLayer surface={surfaceRef} />}
                 <BookmarkCapturePreview previewRef={bookmark.capturePreviewRef} />
               </Box>
+              {!openingLocked && !readOnly && controller && viewportRef.current && annotation.saveState !== 'loading' &&
+                <MarginNotes key={url} controller={controller} viewport={viewportRef.current} documentId={documentId}
+                  annotations={annotation.annotations} edit={annotation.editNotes} />}
             </PositionedCanvas>
             {!phone && canvasMove.enabled && <CanvasMoveSurface />}
             {!phone && !openingLocked && controller && pageCount > 0 && <PageScrollbar viewportId={viewportId}

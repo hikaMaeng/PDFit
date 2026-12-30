@@ -89,7 +89,7 @@ function markdownText(value: string): string {
 }
 
 function annotationDescription(annotation: Annotation): string {
-  if (annotation.type === 'text') return annotation.geometry.text;
+  if (annotation.type === 'text') return [annotation.geometry.margin?.title, annotation.geometry.text].filter(Boolean).join('\n');
   if (annotation.type === 'ink') return `ink (${annotation.geometry.points.length} points)`;
   if (annotation.type === 'line' || annotation.type === 'arrow') {
     return `${annotation.type} (${annotation.geometry.start.x.toFixed(1)}, ${annotation.geometry.start.y.toFixed(1)}) -> (${annotation.geometry.end.x.toFixed(1)}, ${annotation.geometry.end.y.toFixed(1)})`;

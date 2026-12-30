@@ -9,6 +9,7 @@ import { bookIndexMessages } from './bookIndexMessages.js';
 import { outlineMessages } from './outlineMessages.js';
 import { RSC as Favorite } from '../components/page-favorites/resource.js';
 import { pageEditMessages } from './pageEditMessages.js';
+import { marginNoteMessages } from './marginNoteMessages.js';
 import { pageTranslationMessages } from './pageTranslationMessages.js';
 import { aiServerMessages } from './aiServerMessages.js';
 import { pageSummaryMessages } from './pageSummaryMessages.js';
@@ -47,6 +48,7 @@ const rows = {
   ...bookIndexMessages,
   ...outlineMessages,
   ...pageEditMessages,
+  ...marginNoteMessages,
   [Favorite.VIEWER_FAVORITE_COLOR_BUTTON]: ['Favorite color for page {page}', '{page}페이지 즐겨찾기 색상', '第 {page} 页收藏颜色', 'Color de favorito de la página {page}', 'पृष्ठ {page} के पसंदीदा चिह्न का रंग', 'لون علامة المفضلة للصفحة {page}', 'Couleur du favori de la page {page}', 'Cor do favorito da página {page}', 'Цвет избранного для страницы {page}', 'Warna kegemaran halaman {page}', 'পৃষ্ঠা {page} এর পছন্দের চিহ্নের রং', '{page}ページのお気に入りの色'],
   [Favorite.VIEWER_FAVORITE_ORANGE_BUTTON]: ['Orange', '주황색', '橙色', 'Naranja', 'नारंगी', 'برتقالي', 'Orange', 'Laranja', 'Оранжевый', 'Jingga', 'কমলা', 'オレンジ'],
   [Favorite.VIEWER_FAVORITE_RED_BUTTON]: ['Red', '빨간색', '红色', 'Rojo', 'लाल', 'أحمر', 'Rouge', 'Vermelho', 'Красный', 'Merah', 'লাল', '赤'],

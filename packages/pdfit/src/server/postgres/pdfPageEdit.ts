@@ -72,6 +72,7 @@ async function rotatePageOverlays(client: PoolClient, book: BookRecord, document
   const validPoint = (value: AnnotationPoint) => value && Number.isFinite(value.x) && Number.isFinite(value.y);
   const point = ({ x, y }: AnnotationPoint): AnnotationPoint => clockwise ? { x: height - y, y: x } : { x: y, y: width - x };
   const rotate = (geometry: Annotation['geometry']): Annotation['geometry'] => {
+    if ('margin' in geometry && geometry.margin) return geometry;
     if ('points' in geometry) return Array.isArray(geometry.points) && geometry.points.every(validPoint)
       ? { points: geometry.points.map(point) } : geometry;
     if ('start' in geometry) return validPoint(geometry.start) && validPoint(geometry.end)

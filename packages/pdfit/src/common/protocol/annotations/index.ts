@@ -37,7 +37,17 @@ export type LineAnnotation = AnnotationBase<'line', { start: AnnotationPoint; en
 export type ArrowAnnotation = AnnotationBase<'arrow', { start: AnnotationPoint; end: AnnotationPoint }>;
 export type InkAnnotation = AnnotationBase<'ink', { points: AnnotationPoint[] }>;
 export type StickerAnnotation = AnnotationBase<'sticker', AnnotationRect & { stickerId: string; angle: number }>;
-export type TextAnnotation = AnnotationBase<'text', AnnotationRect & { text: string; fontSize: number }>;
+/** Margin notes use an outward offset in CSS pixels and a fraction of page height for x/y. */
+export type NotePlacement = {
+  side: 'left' | 'right';
+  title: string;
+  order: number;
+  slot: number;
+  column: number;
+  initialY: number;
+};
+export type TextAnnotation = AnnotationBase<'text', AnnotationRect & { text: string; fontSize: number; margin?: NotePlacement }>;
+export type MarginNote = TextAnnotation & { geometry: { margin: NotePlacement } };
 
 /** Persisted, page-coordinate annotation record shared by the browser and server. */
 export type Annotation =

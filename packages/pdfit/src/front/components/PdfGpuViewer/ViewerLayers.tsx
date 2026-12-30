@@ -37,7 +37,8 @@ const ProjectedAnnotations = memo(function ProjectedAnnotations({ controller, vi
   viewport: HTMLDivElement;
   visiblePages: readonly number[];
 }) {
-  const annotated = useMemo(() => new Set(props.annotations.map(item => item.pageIndex)), [props.annotations]);
+  const annotated = useMemo(() => new Set(props.annotations.filter(item => item.type !== 'text' || !item.geometry.margin)
+    .map(item => item.pageIndex)), [props.annotations]);
   const active = (props.tool !== 'select' && props.tool !== 'bookmark') || visiblePages.some(page => annotated.has(page));
   useViewportVersion(controller, active);
   const project = active ? projectAnnotationPages(controller, visiblePages) : EMPTY_PROJECTIONS;

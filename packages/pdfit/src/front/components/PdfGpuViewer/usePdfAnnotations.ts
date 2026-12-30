@@ -1,5 +1,5 @@
 import { accountScopedName } from '../../model/browserAccount.js';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Annotation, AnnotationStyle, AnnotationTool } from '../../../common/protocol/annotations/index.js';
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from '../../api/annotations.js';
 import { useAnnotationHistory } from '../../annotation/history.js';
@@ -22,6 +22,7 @@ type AnnotationSync = {
   writes: number;
   generation: number;
   failed: Map<string, AnnotationWrite>;
+  current?: Annotation[];
   refresh?: () => void;
   invalidate?: () => Promise<void> | undefined;
 };
@@ -90,6 +91,18 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
     if (previous) history.commitPreview(previous); else history.commit(next);
     void persist(before, next);
   }, [history.annotations, history.commit, history.commitPreview, persist]);
+
+  // An editor blur and a pointer press on another note can arrive in one React batch.
+  useLayoutEffect(() => { sync.current = history.annotations; }, [history.annotations, sync]);
+  const editNotes = useCallback((edit: (items: Annotation[]) => Annotation[]) => {
+    const before = sync.current;
+    if (!before) return;
+    const next = edit(before);
+    if (next === before) return;
+    sync.current = next;
+    history.commit(next);
+    persist(before, next);
+  }, [history.commit, persist, sync]);
 
   const undo = useCallback(() => {
     if (!history.undoTarget) return;
@@ -196,6 +209,7 @@ export function usePdfAnnotations(documentId: string, revision = documentId, ena
 
   return {
     annotations: history.annotations,
+    editNotes,
     canUndo: history.canUndo,
     canRedo: history.canRedo,
     commit,
