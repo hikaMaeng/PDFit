@@ -1,4 +1,11 @@
 export enum RSC {
+  VIEWER_OUTLINE_AUTO_BUTTON = "viewer.outline.auto.button",
+  VIEWER_OUTLINE_START_LABEL = "viewer.outline.start.label",
+  VIEWER_OUTLINE_END_LABEL = "viewer.outline.end.label",
+  VIEWER_OUTLINE_RANGE_BUTTON = "viewer.outline.range.button",
+  VIEWER_OUTLINE_RANGE_ALERT = "viewer.outline.range.alert",
+  VIEWER_OUTLINE_MISSING_ALERT = "viewer.outline.missing.alert",
+  VIEWER_OUTLINE_PREVIEW_MESSAGE = "viewer.outline.preview.message",
   VIEWER_PDF_OPEN_RETRYING_STATUS = "viewer.pdf.openRetrying.status",
   VIEWER_PDF_OPEN_UNAVAILABLE_ALERT = "viewer.pdf.openUnavailable.alert",
   VIEWER_OUTLINE_REGENERATE_BUTTON = "viewer.outline.regenerate.button",

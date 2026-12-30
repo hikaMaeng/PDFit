@@ -100,7 +100,7 @@ export function outlineTextEntries(rows: OutlineTextRow[]): BookOutlineEntry[] {
   return rows.map(({ title, depth }, i) => ({ key: String(i), title, depth, page: null }));
 }
 
-async function readPage(source: OutlinePageSource, pageNumber: number): Promise<PageText> {
+export async function readPage(source: OutlinePageSource, pageNumber: number): Promise<PageText> {
   const page = await source.getPage(pageNumber);
   const viewport = page.getViewport({ scale: 1 });
   const { items } = await page.getTextContent();
@@ -138,7 +138,7 @@ function validIsbn(input: string): boolean {
   return input.length === 13 && [...input].reduce((sum, digit, i) => sum + Number(digit) * (i % 2 ? 3 : 1), 0) % 10 === 0;
 }
 
-function titleSimilarity(expected: string, found: string): number {
+export function titleSimilarity(expected: string, found: string): number {
   if (expected === found) return 1;
   if (Math.min(expected.length, found.length) < 6) return 0;
   if (found.startsWith(expected)) return 0.95;

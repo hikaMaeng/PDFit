@@ -1,4 +1,5 @@
 import { openPdfReader } from './openPdfReader.js';
+import type { AutoOutlineRequest } from '../../common/outlines/autoOutline.js';
 import { accountScopedResourceUrl } from '../model/browserAccount.js';
 import { loadPdfJs } from '../pdfjs.js';
 import { readPdfOutline, type PdfOutlineResult, type PdfOutlineSource } from '../../common/outlines/pdfOutline.js';
@@ -13,7 +14,7 @@ const OUTLINE_RANGE_CHUNK_SIZE = 256 * 1024;
  * The temporary document is destroyed before returning.
  */
 export async function readPdfOutlineFromUrl(url: string | Blob, lookup?: BookstoreOutlineLookup, signal?: AbortSignal,
-  observer?: OutlineReadObserver, imported?: OutlineTextRow[], misses?: OutlineMissCache): Promise<PdfOutlineResult> {
+  observer?: OutlineReadObserver, imported?: OutlineTextRow[] | AutoOutlineRequest, misses?: OutlineMissCache): Promise<PdfOutlineResult> {
   let task: { promise: Promise<unknown>; destroy(): Promise<void> } | null = null;
   let destroyed: Promise<void> | undefined;
   const destroyTask = () => destroyed ??= task?.destroy().catch(() => {}) ?? Promise.resolve();

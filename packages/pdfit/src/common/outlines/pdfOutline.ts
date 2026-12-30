@@ -14,6 +14,7 @@ import {
 } from '../protocol/outlines/index.js';
 import { matchOutlineText, readBookstoreOutline, type OutlineMissCache, type BookstoreOutlineLookup, type OutlinePageSource, type OutlineTextRow } from './bookstoreOutline.js';
 import type { OutlineReadObserver } from './outlineProgress.js';
+import { autoOutline, type AutoOutlineRequest } from './autoOutline.js';
 
 /** Explicit PDF destination: `[pageRef | pageIndex, /XYZ | /Fit ..., ...]`. */
 type ExplicitDestination = readonly unknown[];
@@ -130,10 +131,11 @@ async function readEmbeddedOutline(source: PdfOutlineSource, signal?: AbortSigna
 
 // The viewer and Bot use the same source selection. See docs/api.md#table-of-contents-endpoints.
 export async function readPdfOutline(source: PdfOutlineSource, lookup?: BookstoreOutlineLookup, signal?: AbortSignal,
-  observer?: OutlineReadObserver, imported?: OutlineTextRow[], misses?: OutlineMissCache): Promise<PdfOutlineResult> {
+  observer?: OutlineReadObserver, imported?: OutlineTextRow[] | AutoOutlineRequest, misses?: OutlineMissCache): Promise<PdfOutlineResult> {
   signal?.throwIfAborted();
   if (imported) {
     if (!source.getPage || !source.getPageLabels) return { status: 'failed', reason: 'error' };
+    if (!Array.isArray(imported)) return autoOutline(source as OutlinePageSource, imported, signal ?? new AbortController().signal, observer);
     const entries = await matchOutlineText(source as OutlinePageSource, imported, 'text', signal, observer);
     return { status: 'ok', entries, source: 'text' };
   }

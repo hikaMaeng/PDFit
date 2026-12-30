@@ -3,7 +3,11 @@ import type { PdfOutlineResult } from '../../common/outlines/pdfOutline.js';
 import type { OutlinePreview, OutlineReadObserver, OutlineStageUpdate } from '../../common/outlines/outlineProgress.js';
 import type { OutlineTextRow } from '../../common/outlines/bookstoreOutline.js';
 
+import type { AutoOutlineRequest } from '../../common/outlines/autoOutline.js';
+
 export interface PdfOutlineStorage {
+  cached?: AutoOutlineRequest['cached'];
+  savePreview?(entries: BookOutlineEntry[], expected: BookOutlineEntry[] | null): Promise<'saved' | 'exists' | 'failed'>;
   /** Null means missing, an empty array means deleted, undefined means unsupported. */
   load(): Promise<BookOutlineEntry[] | null | undefined>;
   initialize(entries: BookOutlineEntry[]): Promise<'saved' | 'exists' | 'failed'>;
@@ -12,7 +16,7 @@ export interface PdfOutlineStorage {
   subscribeChanges?(listener: () => void): () => void;
 }
 
-export type OutlineReader = (signal: AbortSignal, observer?: OutlineReadObserver, imported?: OutlineTextRow[], force?: boolean) => Promise<PdfOutlineResult>;
+export type OutlineReader = (signal: AbortSignal, observer?: OutlineReadObserver, imported?: OutlineTextRow[] | AutoOutlineRequest, force?: boolean) => Promise<PdfOutlineResult>;
 export type ViewerOutlineResult = PdfOutlineResult | { status: 'deleted' };
 
 const OUTLINE_READ_TIMEOUT_MS = 30_000;

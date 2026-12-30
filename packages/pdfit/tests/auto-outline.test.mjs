@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readPdfOutline } from '../dist/common/outlines/pdfOutline.js';
+import { OutlineModel } from '../dist/front/viewer/outlineModel.js';
+
+const contents = '차 례\n제1장 첫 걸음 …… 1\n1.1 설치 방법 ··· 2\n1.2 파일 열기 | 5';
+const book = { 2: contents, 3: '제2장 작업 자동화 10\n2.1 예제 실행 11\n2.2 확인 불가 15',
+  4: '제1장 첫 걸음', 5: '1.1 설치 방법', 7: '1.2 파일\n열기', 8: '제2장\n작업 자동화', 10: '2.1 예제 실행' };
+
+function reader(pages, count = 11) {
+  const source = {
+    numPages: count, getPageLabels: async () => null,
+    getPage: async page => ({
+      getViewport: () => ({ width: 100, height: 100, convertToViewportPoint: (x, y) => [x, y] }),
+      getTextContent: async () => ({ items: (pages[page] ?? '').split('\n')
+        .map((str, i) => ({ str, transform: [1, 0, 0, 1, 0, 5 * i] })) }),
+    }),
+  };
+  return (signal, observer, options) => readPdfOutline(source, undefined, signal, observer, options);
+}
+
+test('detects consecutive contents sheets and searches headings, not printed page labels', async () => {
+  let range;
+  const result = await reader(book)(undefined, undefined, { extracted: found => { range = found; } });
+  assert.deepEqual(range, { start: 2, end: 3 });
+  assert.deepEqual(result.entries.map(e => e.page), [4, 5, 7, 8, 10, null]);
+  assert.deepEqual(result.entries.map(e => e.depth), [0, 1, 1, 0, 1, 1]);
+  assert.equal(result.entries[2].title, '1.2 파일 열기');
+});
+
+test('explicit range and saved OCR work beyond the automatic search window and 600 pages', async () => {
+  const source = { 38: 'Contents\nChapter 1 Getting started ... 1\n1.1 Install tools ... 3', 601: '1.1 Install tools' };
+  const result = await reader({ 50: 'Chapter 1 Getting started' }, 601)(undefined, undefined, {
+    range: { start: 38, end: 38 }, cached: async () => async page => source[page], extracted() {},
+  });
+  assert.deepEqual(result.entries.map(e => e.page), [50, 601]);
+});
+
+test('does not link to a list, a repeated title, or the table itself', async () => {
+  const pages = { 1: '목차\n1.1 새 문서 1\n1.2 편집 도구 2\n1.3 저장하기 3',
+    2: '1.1 새 문서\n1.2 편집 도구\n1.3 저장하기', 3: '1.1 새 문서', 4: '1.1 새 문서', 6: '1.3 저장하기' };
+  const result = await reader(pages)(undefined, undefined, { extracted() {} });
+  assert.deepEqual(result.entries.map(e => e.page), [null, null, 6]);
+});
+
+test('preview stays private until save, checks the original and refuses concurrent replacement', async () => {
+  const original = [{ key: '0', title: '이전 목차', depth: 0, page: 1 }];
+  const writes = [];
+  const model = new OutlineModel(reader(book), {
+    load: async () => original,
+    savePreview: async (entries, expected) => { writes.push({ entries, expected }); return 'exists'; },
+  });
+  await model.load();
+  await model.buildFromPages(11);
+  assert.equal(model.mode, 'review');
+  assert.equal(model.visibleOutline.entries.length, 6);
+  model.cancel();
+  assert.deepEqual(model.visibleOutline.entries, original);
+  await model.buildFromPages(11, 2, 2);
+  await model.buildFromPages(11, 3, 2);
+  assert.equal(model.autoError, 'range');
+  assert.equal(model.visibleOutline.entries.length, 3);
+  assert.equal(writes.length, 0);
+  model.edit();
+  const form = new FormData();
+  for (const { id, entry } of model.draft) {
+    form.set('title-' + id, entry.title);
+    form.set('page-' + id, entry.page ?? '');
+    form.set('level-' + id, entry.depth + 1);
+  }
+  await model.save(form, 11);
+  assert.deepEqual(writes[0].expected, original);
+  assert.deepEqual(writes[0].entries.map(e => e.page), [4, 5, 7]);
+  assert.equal(model.error, 'conflict');
+  assert.equal(model.result.entries, original);
+});
+
+test('missing text, read failure and cancellation leave a deleted outline intact', async () => {
+  const model = new OutlineModel(reader({}), { load: async () => [] });
+  await model.load();
+  await model.buildFromPages(11);
+  assert.equal(model.autoError, 'missing');
+  const task = model.buildFromPages(11);
+  model.cancel();
+  await task;
+  assert.equal(model.mode, 'view');
+  assert.equal(model.result.status, 'deleted');
+  const broken = new OutlineModel(reader(book), { load: async () => [], cached: async () => { throw Error(); } });
+  await broken.load();
+  await broken.buildFromPages(11);
+  assert.equal(broken.autoError, 'read');
+  assert.equal(broken.result.status, 'deleted');
+});
+
+test('reviewed pages save once against a missing outline and reload in the same order', async () => {
+  let stored = null, writes = 0;
+  const model = new OutlineModel(reader(book), {
+    load: async () => stored,
+    savePreview: async (entries, expected) => {
+      assert.equal(expected, null);
+      stored = entries;
+      writes++;
+      return 'saved';
+    },
+  });
+  await model.load();
+  await model.buildFromPages(11);
+  model.edit();
+  const form = new FormData();
+  for (const { id, entry } of model.draft) {
+    form.set('title-' + id, entry.title);
+    form.set('page-' + id, entry.page ?? '');
+    form.set('level-' + id, entry.depth + 1);
+  }
+  await Promise.all([model.save(form, 11), model.save(form, 11)]);
+  assert.equal(writes, 1);
+  assert.equal(model.mode, 'view');
+  await model.load();
+  assert.deepEqual(model.result.entries.map(e => e.page), [4, 5, 7, 8, 10, null]);
+});

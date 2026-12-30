@@ -11,7 +11,8 @@ const outlineUrl = (folder: string, filename: string, driveFileId?: string | nul
   return driveFileId ? `${path}?driveFileId=${encodeURIComponent(driveFileId)}` : path;
 };
 
-function putOutline(url: string, entries: BookOutlineEntry[], { initialize = false, generated, revision }: {
+function putOutline(url: string, entries: BookOutlineEntry[], { initialize = false, generated, revision, expectedEntries }: {
+  expectedEntries?: BookOutlineEntry[];
   initialize?: boolean;
   generated?: boolean;
   revision?: string | null;
@@ -21,13 +22,22 @@ function putOutline(url: string, entries: BookOutlineEntry[], { initialize = fal
   return fetch(url, {
     method: 'PUT',
     headers,
-    body: JSON.stringify({ entries, generated } satisfies BookOutlinePayload),
+    body: JSON.stringify({ entries, generated, expectedEntries } satisfies BookOutlinePayload),
     signal: initialize || generated ? AbortSignal.timeout(OUTLINE_STORAGE_TIMEOUT_MS) : undefined,
   });
 }
 
 /** Stored table of contents of one book (`/api/outlines`). */
 export const outlinesApi = {
+  async savePreview(folder: string, filename: string, entries: BookOutlineEntry[], expected: BookOutlineEntry[] | null,
+    driveFileId?: string | null, revision?: string | null, origin?: string): Promise<'saved' | 'exists' | 'failed'> {
+    const response = await putOutline(outlineUrl(folder, filename, driveFileId), entries,
+      { initialize: expected === null, expectedEntries: expected ?? undefined, revision });
+    if (response.status === 412) return 'exists';
+    if (!response.ok) return 'failed';
+    publishBookContentChange({ folder, filename, driveFileId: driveFileId ?? undefined }, 'outline', origin);
+    return 'saved';
+  },
   async lookupYes24(folder: string, filename: string, isbn?: string, readSignal?: AbortSignal): Promise<BookstoreContents | null> {
     const url = `${outlineUrl(folder, filename)}/yes24${isbn ? `?isbn=${encodeURIComponent(isbn)}` : ''}`;
     const timeout = AbortSignal.timeout(25_000);

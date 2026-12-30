@@ -37,7 +37,10 @@ export class OutlineModel {
   pending: 'load' | 'generate' | 'change' | null = null;
   retained = false;
   error: 'empty' | 'read' | 'write' | 'conflict' | 'invalid' | 'invalidRaw' | 'invalidOffset' | null = null;
-  mode: 'view' | 'edit' | 'delete' | 'import' | 'review' = 'view';
+  mode: 'view' | 'edit' | 'delete' | 'import' | 'review' | 'auto' = 'view';
+  autoRange?: { start: number; end: number };
+  private autoController?: AbortController;
+  autoError?: 'range' | 'missing' | 'read';
   rawText = '';
   readonly draft: DraftRow[] = [];
 
@@ -134,6 +137,8 @@ export class OutlineModel {
 
   private resetView() {
     this.mode = 'view';
+    this.autoRange = undefined;
+    this.autoError = undefined;
     this.draft.length = 0;
     this.error = null;
     if (this.imported) {
@@ -144,6 +149,10 @@ export class OutlineModel {
   }
 
   cancel = () => {
+    if (this.autoController) {
+      this.autoController.abort();
+      return;
+    }
     if (this.pending) return;
     if (this.mode === 'edit' && this.imported) {
       this.mode = 'review';
@@ -154,6 +163,55 @@ export class OutlineModel {
     }
     this.resetView();
     this.emit();
+  };
+
+  buildFromPages = async (pageCount: number, start?: number, end?: number) => {
+    if (this.pending || !this.canSave || this.needsLoad) return;
+    if (start !== undefined || end !== undefined) {
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start! < 1 || end! < start! || end! > pageCount) {
+        this.autoError = 'range';
+        this.emit();
+        return;
+      }
+    }
+    const range = start !== undefined && end !== undefined ? { start, end } : undefined;
+    const controller = this.autoController = new AbortController();
+    const { signal } = controller;
+    this.resetView();
+    this.progress.clear();
+    this.retained = false;
+    this.mode = 'auto';
+    this.pending = 'generate';
+    this.autoRange = range;
+    this.emit();
+    try {
+      const result = await this.readPdf(signal, this.observer, {
+        range, cached: this.storage?.cached,
+        extracted: (found, rows) => {
+          if (signal.aborted) return;
+          this.autoRange = found;
+          this.importedRows = rows;
+          this.emit();
+        },
+      });
+      if (signal.aborted) return;
+      if (result.status === 'failed') {
+        this.autoError = result.reason === 'empty' ? 'missing' : 'read';
+        return;
+      }
+      this.imported = result;
+      this.mode = 'review';
+    } catch {
+      if (!signal.aborted) this.autoError = 'read';
+    } finally {
+      this.autoController = undefined;
+      this.preview = null;
+      if (signal.aborted) {
+        this.progress.clear();
+        this.resetView();
+      }
+      this.finishPending();
+    }
   };
 
   openImport = () => {
@@ -301,9 +359,18 @@ export class OutlineModel {
   });
 
   private async saveEntries(entries: BookOutlineEntry[]) {
-    if (!await this.storage?.save(entries)) throw new Error('Outline write failed');
+    if (this.autoRange && this.storage?.savePreview) {
+      const expected = this.result?.status === 'deleted' ? [] :
+        this.result?.status === 'ok' && (this.result.source === 'stored' || this.result.saved) ? this.result.entries : null;
+      const status = await this.storage.savePreview(entries, expected);
+      if (status === 'exists') {
+        this.needsLoad = true;
+        return;
+      }
+      if (status !== 'saved') throw new Error('Outline write failed');
+    } else if (!await this.storage?.save(entries)) throw new Error('Outline write failed');
     this.result = { status: 'ok', entries, source: 'stored' };
-    if (this.imported) this.rawText = '';
+    if (this.imported && !this.autoRange) this.rawText = '';
     this.progress.clear();
     this.retained = false;
     this.resetView();

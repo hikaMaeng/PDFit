@@ -5,6 +5,7 @@ import AddToDriveOutlinedIcon from '@mui/icons-material/AddToDriveOutlined';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
 import { foldersApi } from '../api/folders';
+import { getCachedPageText, listOcrScanPages } from '../api/ocr.js';
 import { useViewerState } from '../hooks/useViewerState';
 import { RSC } from './resource.js';
 import { PageFavoritesProvider } from '../components/page-favorites/index.js';
@@ -418,6 +419,12 @@ function ViewerDocument({ folderName, fileName, requestedPage, requestedDriveFil
     const book = { folder: folderName, filename: fileName, driveFileId: driveFileId ?? undefined };
     return {
       load: () => outlinesApi.getStored(folderName, fileName, driveFileId),
+      cached: driveFileId ? undefined : async signal => {
+        const pages = new Set((await listOcrScanPages(book, signal)).pages);
+        return async page => pages.has(page - 1)
+          ? (await getCachedPageText(folderName, fileName, page - 1, signal, revision))?.text : undefined;
+      },
+      savePreview: (entries, expected) => outlinesApi.savePreview(folderName, fileName, entries, expected, driveFileId, revision, origin),
       initialize: (entries) => outlinesApi.initialize(folderName, fileName, entries, driveFileId, revision, origin),
       save: (entries, generated) => outlinesApi.save(folderName, fileName, entries, driveFileId, generated, revision, origin),
       remove: () => outlinesApi.remove(folderName, fileName, driveFileId, revision, origin),

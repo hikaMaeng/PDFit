@@ -130,6 +130,8 @@ The shared tags router in [`src/server/routes/tags.ts`](../src/server/routes/tag
 
 ## Table of contents endpoints
 
+[Auto-generate](auto-outline.md) searches PDF text and cached OCR for headings. The preview stays in the viewer until the reader saves it. For a stored outline, the viewer sends the original entries as `expectedEntries` in the `PUT` body. A mismatch returns `412`. A deleted outline uses `[]` for the comparison. A book without a stored outline uses `If-None-Match: *`.
+
 [`/api/outlines/:folder/:filename[?driveFileId=]`](../src/server/routes/outlines.ts#createOutlinesRouter) keeps embedded or edited outlines. The wire types and validation are in [`src/common/protocol/outlines/index.ts`](../src/common/protocol/outlines/index.ts).
 
 * `BookOutlineEntry` has `key`, `title`, `depth` and `page`. Keys are unique within the outline. Depth starts at 0. Pages start at 1 and can be `null` for entries without a destination. The limits are 5000 rows, 32 levels and 1000 UTF-16 units per title.
