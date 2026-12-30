@@ -1,3 +1,5 @@
+import { popupPosition } from '../../model/viewerPopupGeometry.js';
+import { usePhoneViewer } from '../../hooks/usePhoneViewer.js';
 import { useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
 import { viewerPopupTitleBarProps } from './viewerPopupTitleBar.js';
 
@@ -12,37 +14,40 @@ const arrowOffsets: Partial<Record<string, Offset>> = {
 
 /** Add a session-only offset to the position chosen by MUI Dialog or Popover. */
 export function useViewerPopupOffset(open: boolean) {
+  const phone = usePhoneViewer();
   const paperRef = useRef<HTMLDivElement>(null);
   const offset = useRef(origin);
   const drag = useRef<Drag | null>(null);
 
   useLayoutEffect(() => {
-    if (open) return;
+    if (open && !phone) return;
     offset.current = origin;
     drag.current = null;
     paperRef.current?.style.removeProperty('translate');
-  }, [open]);
+  }, [open, phone]);
 
   function moveTo(next: Offset) {
     const paper = paperRef.current;
     if (!paper) return;
-    const { left, right, top, bottom } = paper.getBoundingClientRect();
-    const { clientWidth, clientHeight } = document.documentElement;
-    const x = Math.min(Math.max(next.x - offset.current.x, -left), Math.max(-left, clientWidth - right));
-    const y = Math.min(Math.max(next.y - offset.current.y, -top), Math.max(-top, clientHeight - bottom));
-    offset.current = { x: offset.current.x + x, y: offset.current.y + y };
+    const { left, top, width, height } = paper.getBoundingClientRect();
+    const root = document.documentElement;
+    const baseX = left - offset.current.x;
+    const baseY = top - offset.current.y;
+    const { x, y } = popupPosition({ x: baseX + next.x, y: baseY + next.y, width, height },
+      { width: root.clientWidth, height: root.clientHeight });
+    offset.current = { x: x - baseX, y: y - baseY };
     // MUI owns transform (Grow) and top/left (anchor positioning).
     paper.style.translate = `${offset.current.x}px ${offset.current.y}px`;
   }
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || phone) return;
     const keepInView = () => {
       if (offset.current !== origin) moveTo(offset.current);
     };
     window.addEventListener('resize', keepInView);
     return () => window.removeEventListener('resize', keepInView);
-  }, [open]);
+  }, [open, phone]);
 
   const finish = (event: PointerEvent<HTMLElement>) => {
     if (event.pointerId === drag.current?.id) drag.current = null;
@@ -80,5 +85,5 @@ export function useViewerPopupOffset(open: boolean) {
     },
   });
 
-  return { paperRef, titleBarProps };
+  return { paperRef, titleBarProps: phone ? {} : titleBarProps };
 }

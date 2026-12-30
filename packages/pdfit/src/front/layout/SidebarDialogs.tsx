@@ -1,5 +1,6 @@
+import { PopupDialog } from '../components/viewer-popup/Popup.js';
 import { useEffect, useSyncExternalStore } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Menu, MenuItem, Typography } from '@mui/material';
+import { Button, DialogActions, DialogContent, DialogTitle, Menu, MenuItem, Typography } from '@mui/material';
 import type { TagSummary } from '../api/tags.js';
 import type { FolderInfo } from '../api/folders.js';
 import { normalizeTagFolderName, TAG_FOLDER_NAME_MAX, type TagFolder } from '../../common/protocol/tagFolders/index.js';
@@ -131,7 +132,7 @@ export function SidebarDialogs({ controls, tagFolderMenuId, sidebarAccent, onCre
         pendingLabel={t('renaming')} fallbackError={ui('폴더 이름을 변경하지 못했습니다.')} initialValue={localFolderParent(renameTarget) ? libraryFolderLabel(renameTarget.name) : renameTarget.name}
         inputTestId="rename-folder-input" submitTestId="rename-folder-save"
         onSubmit={name => onRename(renameTarget, name)} onClose={() => controls.rename.set(null)} />}
-      <Dialog open={!!confirmDelete} onClose={() => controls.remove.set(null)} maxWidth="xs" fullWidth>
+      <PopupDialog open={!!confirmDelete} onClose={() => controls.remove.set(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('deleteConfirmation')}</DialogTitle>
         <DialogContent>
           <Typography translate="no" sx={{ whiteSpace: confirmDelete?.kind === 'all_tags' ? 'pre-line' : 'normal' }}>
@@ -148,7 +149,7 @@ export function SidebarDialogs({ controls, tagFolderMenuId, sidebarAccent, onCre
           <Button color="error" onClick={() => controls.remove.set(null)}>{t('cancel')}</Button>
           <Button color="error" variant="contained" sx={{ bgcolor: "error.dark", "&:hover": { bgcolor: "error.main" } }} onClick={() => confirmDelete && void onDelete(confirmDelete)}>{t('delete')}</Button>
         </DialogActions>
-      </Dialog>
+      </PopupDialog>
     </>
   );
 }

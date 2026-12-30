@@ -37,3 +37,13 @@ Node.js 22.10 이상과 로컬 Docker 엔진을 사용한다. `npm ci` 후 `npm 
 must set `PDFGPU_REFRESH=1` only when intentionally rebuilding that artifact from the
 clean sibling source repository; the resulting release contract hash must then be
 reviewed explicitly.
+
+## 팝업 공통 UI 검사
+
+서재와 뷰어의 새 대화상자는 `PopupDialog`, 버튼 옆에 여는 창은 `PopupPopover`, 이동식 창은 `ViewerPopupFrame`으로 만든다. [공통 구현](../packages/pdfit/src/front/components/viewer-popup/Popup.tsx)에서 휴대폰의 크기와 스크롤, 안전 영역을 관리한다. 독립 패키지에는 앱이 공통 컴포넌트를 전달한다.
+
+- 대화상자는 `DialogTitle`, `DialogContent`, 필요한 경우 `DialogActions`를 쓴다. 저장 버튼은 본문 밖에 둔다. 본문 안의 편집기는 `PopupEditorActions`로 버튼을 하단에 표시한다.
+- 이동식 창은 본문 한 곳에 `data-popup-body`를 지정한다. 하단은 본문과 나란히 `footer` 또는 `data-popup-footer`로 표시한다. 휴대폰에서는 이동과 크기 조절을 끈다.
+- 확인 요청과 링크 복사 안내에는 `usePopupRequest`를 쓴다. 호출자가 사라지거나 요청을 취소하면 승인을 거부한다.
+
+`npm run verify:popups`는 워크스페이스의 `src/front`와 `src/client`를 검사한다. 직접 만든 MUI 창, HTML 대화상자, 브라우저 기본 확인창, 새 포털과 고정 오버레이의 대표적인 패턴을 찾는다. 저장소 검증과 공식 빌드에서도 실행한다. 동적으로 조립한 스타일과 실제 스크롤 위치는 Chrome에서 확인한다. [시험 계획](../apps/pdfit/tests/plans/common-popup-20261230.md)

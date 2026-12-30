@@ -1,5 +1,6 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { useEffect, useState, type RefObject } from 'react';
-import { Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, ListItemButton, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, DialogContent, DialogTitle, ListItemButton, Stack, TextField, Typography } from '@mui/material';
 import { BOOK_COMMENT_LIMIT, LIBRARY_BOARD, LIBRARY_COMMENTS_PATH, bookCommentImageUrl } from '../../../common/protocol/book-comments/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { foldersApi } from '../../api/folders.js';
@@ -76,7 +77,7 @@ export function CommentAssets({ model, bodyInput }: {
       {(Object.keys(labels) as Kind[]).filter(key => key !== 'reference' || model.library).map(key =>
         <Button key={key} size="small" disabled={model.saving} onClick={() => { search(''); setKind(key); }}>{t(labels[key])}</Button>)}
     </Stack>
-    {kind && <Dialog open fullWidth maxWidth="sm" onClose={() => { if (!busy) setKind(undefined); }}>
+    {kind && <PopupDialog open fullWidth maxWidth="sm" onClose={() => { if (!busy) setKind(undefined); }}>
       <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between' }}>
         {t(labels[kind])}<Button disabled={busy} onClick={() => setKind(undefined)}>{t('close')}</Button>
       </DialogTitle>
@@ -97,6 +98,6 @@ export function CommentAssets({ model, bodyInput }: {
           </ListItemButton>;
         })}
       </DialogContent>
-    </Dialog>}
+    </PopupDialog>}
   </>;
 }

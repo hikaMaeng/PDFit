@@ -1,3 +1,4 @@
+import { PopupDialog } from '../components/viewer-popup/Popup.js';
 import { LibraryRefreshEvent, refreshLibrary } from '../model/libraryRefresh.js';
 import { libraryViewPreference } from '../model/libraryViewPreference.js';
 import type { TagIconName } from '../../shared/tagDetails.js';
@@ -6,7 +7,7 @@ import { libraryFolderLabel, normalizeNewFolderName } from '../../common/protoco
 import FolderDestinationPicker from '../components/FolderDestinationPicker';
 import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Box, Typography, IconButton, Button, CircularProgress, Alert, Dialog, DialogTitle, DialogContent, DialogActions, useTheme } from '@mui/material';
+import { Box, Typography, IconButton, Button, CircularProgress, Alert, DialogTitle, DialogContent, DialogActions, useTheme } from '@mui/material';
 import { useEventCallback } from '@mui/material/utils';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
@@ -523,7 +524,7 @@ function FolderPage({ folderName: requestedFolderName }: {
         libraryFoldersModel.add(await foldersApi.create(name, folderName));
         void libraryFoldersModel.load();
       }} />}
-    <Dialog open={!!moveDialog} onClose={() => setMoveDialog(null)} maxWidth="xs" fullWidth>
+    <PopupDialog open={!!moveDialog} onClose={() => setMoveDialog(null)} maxWidth="xs" fullWidth>
     <DialogTitle>{t('moveToFolder')}</DialogTitle>
     <DialogContent>
     <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -538,8 +539,8 @@ function FolderPage({ folderName: requestedFolderName }: {
     {moving ? t('moving') : t('move')}
     </Button>
     </DialogActions>
-    </Dialog>
-    <Dialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
+    </PopupDialog>
+    <PopupDialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
     <DialogTitle>{t('deleteConfirmation')}</DialogTitle>
     <DialogContent>
     <Typography>
@@ -550,7 +551,7 @@ function FolderPage({ folderName: requestedFolderName }: {
     <Button color="error" onClick={() => setConfirmDelete(null)}>{t('cancel')}</Button>
     <Button color="error" variant="contained" sx={{ bgcolor: "error.dark", "&:hover": { bgcolor: "error.main" } }} onClick={() => void confirmDeleteItem()}>{t('delete')}</Button>
     </DialogActions>
-    </Dialog>
+    </PopupDialog>
     {/* 태그 관리 다이얼로그 */}
     {tagDialog && <BookTagDialog key={dialogBookKey} file={tagDialog.file} currentTags={tagDialog.currentTags}
       tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy}

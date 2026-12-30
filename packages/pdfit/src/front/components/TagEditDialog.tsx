@@ -1,6 +1,7 @@
+import { PopupDialog } from './viewer-popup/Popup.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import { useId, useState, type FormEvent } from 'react';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, TextField, ToggleButton, Tooltip, Typography } from '@mui/material';
+import { Box, Button, DialogActions, DialogContent, DialogTitle, IconButton, TextField, ToggleButton, Tooltip, Typography } from '@mui/material';
 import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
 import { DEFAULT_TAG_ICON, isEditableTagName, TAG_ICON_GROUPS, type TagDetailsPatch, type TagIconGroup, type TagIconName } from '../../shared/tagDetails.js';
 import { tagsApi, type TagSummary } from '../api/tags.js';
@@ -154,7 +155,7 @@ export default function TagEditDialog({ tag, onClose, onShare }: { tag: TagSumma
   };
 
   return (
-    <Dialog open onClose={saving ? undefined : onClose} aria-labelledby={titleId} maxWidth="sm" fullWidth>
+    <PopupDialog open onClose={saving ? undefined : onClose} aria-labelledby={titleId} maxWidth="sm" fullWidth>
       <DialogTitle id={titleId} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         {t(RSC.TAG_EDITOR_TITLE_TEXT)}
         {onShare && <Tooltip title={language === 'ko' ? '공유' : 'Share'}>
@@ -204,6 +205,6 @@ export default function TagEditDialog({ tag, onClose, onShare }: { tag: TagSumma
           {saving ? t(RSC.TAG_EDITOR_SAVING_STATUS) : t('save')}
         </Button>
       </DialogActions>
-    </Dialog>
+    </PopupDialog>
   );
 }

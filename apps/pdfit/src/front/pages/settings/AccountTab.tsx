@@ -1,6 +1,7 @@
+import { PopupDialog } from '@pdfit/pdfit/client/shared';
 import { useState, useSyncExternalStore, type FormEvent } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, Stack, TextField, Typography,
+  Alert, Box, Button, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, Stack, TextField, Typography,
 } from '@mui/material';
 import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import { AuthRequestError, changePassword, deleteAccount, signOut } from '../../auth/api';
@@ -82,7 +83,7 @@ export default function AccountTab() {
         setDeleteOpen(true);
       }}>{t(RSC.ACCOUNT_SETTINGS_DELETE)}</Button>
     </Stack>
-    <Dialog open={deleteOpen} onClose={closeDelete} aria-labelledby="delete-account-title" aria-describedby="delete-account-notice" fullWidth maxWidth="xs">
+    <PopupDialog open={deleteOpen} onClose={closeDelete} aria-labelledby="delete-account-title" aria-describedby="delete-account-notice" fullWidth maxWidth="xs">
       <DialogTitle id="delete-account-title">{t(RSC.ACCOUNT_SETTINGS_DELETE)}</DialogTitle>
       <Box component="form" onSubmit={submitDeletion} aria-busy={pending}>
         <DialogContent>
@@ -98,6 +99,6 @@ export default function AccountTab() {
           <Button type="submit" color="error" variant="contained" disabled={pending}>{t(RSC.ACCOUNT_SETTINGS_DELETE)}</Button>
         </DialogActions>
       </Box>
-    </Dialog>
+    </PopupDialog>
   </Stack>;
 }

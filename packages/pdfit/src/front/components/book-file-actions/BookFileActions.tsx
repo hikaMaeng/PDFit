@@ -1,7 +1,8 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import type { BookGrant } from '../../../common/protocol/book-sharing/index.js';
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, TextField, Tooltip } from '@mui/material';
+import { Button, DialogActions, DialogContent, DialogTitle, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, TextField, Tooltip } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
 import DriveFileRenameOutlineIcon from '@mui/icons-material/DriveFileRenameOutline';
@@ -41,7 +42,7 @@ function RenameDialog({ book, onClose }: { book: Book; onClose: () => void }) {
     }
   };
 
-  return <Dialog open fullWidth maxWidth="xs" aria-labelledby={titleId} onClose={saving ? undefined : onClose}>
+  return <PopupDialog open fullWidth maxWidth="xs" aria-labelledby={titleId} onClose={saving ? undefined : onClose}>
     <DialogTitle id={titleId}>{t(FILE_ACTION.RENAME)}</DialogTitle>
     <DialogContent>
       {error && <DismissibleAlert severity="error" sx={{ mb: 2 }}>{t(error === 'conflict' ? FILE_ACTION.CONFLICT : FILE_ACTION.ERROR)}</DismissibleAlert>}
@@ -56,7 +57,7 @@ function RenameDialog({ book, onClose }: { book: Book; onClose: () => void }) {
       <Button disabled={saving} onClick={onClose}>{t('cancel')}</Button>
       <Button type="submit" form={formId} variant="contained" disabled={saving || !valid || newName === book.filename}>{t('save')}</Button>
     </DialogActions>
-  </Dialog>;
+  </PopupDialog>;
 }
 
 type BookFileActionsProps = {

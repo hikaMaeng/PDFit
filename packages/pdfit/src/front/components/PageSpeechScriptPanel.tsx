@@ -1,3 +1,4 @@
+import { PopupEditorActions } from './viewer-popup/Popup.js';
 import { PdfitMarkdown } from './markdown/PdfitMarkdown.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
@@ -158,13 +159,15 @@ function SpeechScriptEditor() {
     <Box component="ol" sx={{ display: 'grid', gap: .5, mt: .5, mb: .5, paddingInlineStart: 3 }}>
       {draft.map(({ key }, index) => <SpeechDraftLine key={key} index={index} disabled={!!pending} />)}
     </Box>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: .5 }}>
-      <IconButton size="small" aria-label={add} title={add} disabled={!!pending}
-        onClick={() => script.insertLine(draft.length)}><AddIcon fontSize="small" /></IconButton>
-      <Box sx={{ flex: 1 }} />
-      <Button size="small" disabled={!!pending} onClick={script.cancel}>{t('cancel')}</Button>
-      <SaveScript />
-    </Box>
+    <PopupEditorActions>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: .5 }}>
+        <IconButton size="small" aria-label={add} title={add} disabled={!!pending}
+          onClick={() => script.insertLine(draft.length)}><AddIcon fontSize="small" /></IconButton>
+        <Box sx={{ flex: 1 }} />
+        <Button size="small" disabled={!!pending} onClick={script.cancel}>{t('cancel')}</Button>
+        <SaveScript />
+      </Box>
+    </PopupEditorActions>
   </>;
 }
 

@@ -1,5 +1,6 @@
+import { PopupPopover } from '../viewer-popup/Popup.js';
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Alert, Box, Button, IconButton, Popover, Snackbar, Tooltip } from '@mui/material';
+import { Alert, Box, Button, IconButton, Snackbar, Tooltip } from '@mui/material';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
@@ -78,9 +79,9 @@ export function FavoriteToggle({ page, disabled, size }: { page: number; disable
         <PaletteOutlinedIcon sx={{ fontSize: 16 }} />
       </IconButton>
     </Tooltip>
-    <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)}
+    <PopupPopover popupTitle={paletteLabel} open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)}
       anchorOrigin={{ vertical: 'center', horizontal: 'left' }} transformOrigin={{ vertical: 'center', horizontal: 'right' }}
-      slotProps={{ paper: { role: 'dialog', 'aria-label': paletteLabel, sx: { display: 'flex', p: 0.75, gap: 0.25 } } }}>
+      slotProps={{ paper: { 'aria-label': paletteLabel, sx: { display: 'flex', p: 0.75, gap: 0.25 } } }}>
       {(Object.keys(favoritePalette) as FavoriteColor[]).map(color => {
         const checked = active && selected === color;
         return <IconButton key={color} aria-label={t(colorLabels[color])} aria-pressed={checked} disabled={busy}
@@ -94,7 +95,7 @@ export function FavoriteToggle({ page, disabled, size }: { page: number; disable
           </Box>
         </IconButton>;
       })}
-    </Popover>
+    </PopupPopover>
   </Box>;
 }
 

@@ -167,9 +167,7 @@ test('outline alignment skips contents and chapter lists, links chapters and cor
 test('browser executor protects stale revisions, denies an unapproved delete, and reports jobs pending', async () => {
   const original = globalThis.window;
   const requests = [];
-  let confirmed = false;
   globalThis.window = {
-    confirm: () => confirmed,
     dispatchEvent: () => true,
     fetch: async (path, options) => {
       requests.push({ path, options });
@@ -180,7 +178,20 @@ test('browser executor protects stale revisions, denies an unapproved delete, an
     const stale = { snapshot: () => ({ ...context, revision: 'r2' }), execute: async () => true };
     assert.equal((await executeBrowserAction(command('ocr.scan_document', { startPage: 1 }), context, stale, signal)).status, 'failed');
     const host = { snapshot: () => context, execute: async () => true };
-    const denied = await executeBrowserAction(command('library.delete_book'), context, host, signal);
+    let asked = false;
+    const denied = await executeBrowserAction(command('library.delete_book'), context, host, signal, async (message, abort) => {
+      assert.equal(abort, signal);
+      assert.match(message, /Test.pdf/);
+      asked = true;
+      return false;
+    });
+    assert.equal(asked, true);
+    const missing = await executeBrowserAction(command('library.delete_book'), context, host, signal);
+    assert.match(missing.message, /declined/);
+    let current = context;
+    const changed = await executeBrowserAction(command('library.delete_book'), context, { snapshot: () => current },
+      signal, async () => { current = { ...context, revision: 'r2' }; return true; });
+    assert.match(changed.message, /target changed/);
     assert.equal(denied.status, 'failed');
     assert.match(denied.message, /declined/);
     assert.equal(requests.length, 0);

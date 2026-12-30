@@ -1,6 +1,7 @@
+import { PopupDialog, usePopupRequest } from './viewer-popup/Popup.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Avatar, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Link, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Alert, Avatar, Box, Button, CircularProgress, DialogActions, DialogContent, DialogTitle, Divider, Link, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
@@ -175,15 +176,17 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
   };
   const dirty = Boolean(form) && !sameSnapshot(form, savedValue.current);
   const bookMode = form?.documentType === 'book';
-  const requestClose = () => {
-    if (dirty && !window.confirm(ui("변경사항을 저장하지 않고 닫을까요?"))) return;
+  const { ask, dialog } = usePopupRequest();
+  const requestClose = async () => {
+    if (dirty && !await ask(ui("변경사항을 저장하지 않고 닫을까요?"))) return;
     if (working === 'research') { researchAbort.current?.abort(); researchAbort.current = null; setWorking(null); }
     autoCoverAbort.current?.abort(); autoCoverAbort.current = null;
     onClose();
   };
 
-  return <Dialog open={Boolean(target)} onClose={working && working !== 'research' ? undefined : requestClose} maxWidth="md" fullWidth
+  return <PopupDialog open={Boolean(target)} onClose={working && working !== 'research' ? undefined : requestClose} maxWidth="md" fullWidth
     PaperProps={{ ref: movableTitle ? paperRef : undefined, sx: { borderRadius: 3, minHeight: { sm: bookMode ? 650 : 420 } } }}>
+    {dialog}
     <DialogTitle {...(movableTitle && titleBarProps)} sx={{ ...(movableTitle && viewerPopupTitleBarSx), pb: 1 }}><Stack direction="row" alignItems="center" spacing={1.5}><Avatar sx={{ bgcolor: 'primary.main' }}><MenuBookOutlinedIcon /></Avatar><Box minWidth={0} flex={1}><Typography component="div" variant="h6" fontWeight={850}>{ui("파일정보")}</Typography><Typography variant="caption" color="text.secondary" noWrap>{ui("파일명")}: <Box component="span" translate="no">{target?.filename}</Box></Typography></Box><ViewerPopupRefreshButton busy={loading || refreshing} disabled={!!working} onRefresh={() => session.current?.refresh()} /></Stack></DialogTitle>
     <Box sx={{ px: 3, borderBottom: 1, borderColor: 'divider' }}><Tabs value={tab} onChange={(_event, next) => setTab(next)} variant="scrollable"><Tab label={ui("기본 정보")} /><Tab label={ui("설명·요약")} />{bookMode ? <Tab label={ui("목차")} /> : null}{bookMode ? <Tab label={ui("출처 {p0}", { p0: form?.sources.length ?? 0 })} /> : null}</Tabs></Box>
     <DialogContent sx={{ pt: 2.5 }}>
@@ -217,5 +220,5 @@ export default function BookMetadataDialog({ target, onClose, onCoverChanged, ca
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{canUseAiResearch && <Button variant="outlined" color={working === 'research' ? 'warning' : 'primary'} startIcon={working === 'research' ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeIcon />} onClick={working === 'research' ? cancelResearch : () => void research()} disabled={loading || !form || (Boolean(working) && working !== 'research')}>{working === 'research' ? ui("검색 중단") : ui("파일정보 찾기")}</Button>}</Stack>
       <Stack direction="row" spacing={1}><Button onClick={requestClose} disabled={Boolean(working) && working !== 'research'}>{ui("닫기")}</Button><Button variant="contained" startIcon={working === 'save' ? <CircularProgress color="inherit" size={17} /> : <SaveOutlinedIcon />} onClick={() => void save()} disabled={loading || !form || !dirty || Boolean(working)}>{ui("변경사항 저장")}</Button></Stack>
     </DialogActions>
-  </Dialog>;
+  </PopupDialog>;
 }

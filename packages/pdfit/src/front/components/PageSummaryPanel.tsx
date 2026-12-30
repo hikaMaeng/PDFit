@@ -1,3 +1,4 @@
+import { PopupEditorActions, usePopupRequest } from './viewer-popup/Popup.js';
 import { PdfitMarkdown } from './markdown/PdfitMarkdown.js';
 import React, { memo, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Box, Button, CircularProgress, IconButton, Typography } from '@mui/material';
@@ -31,7 +32,9 @@ export function PageSummaryPanel({ bookKey }: { bookKey: string }) {
   const { t } = usePdfitI18n();
   const { pending, error, value, status } = model;
   const missing = status?.missing ?? [];
+  const { ask, dialog } = usePopupRequest();
   return <>
+    {dialog}
     {error && <DismissibleAlert severity="warning" sx={{ mb: 1 }}>
       {t(error === 'changed' ? RSC.VIEWER_SUMMARY_CHANGED_ALERT : error.startsWith('llm_')
         ? pageSpeechErrors[error] : RSC.VIEWER_SUMMARY_FAILED_ALERT)}
@@ -58,8 +61,8 @@ export function PageSummaryPanel({ bookKey }: { bookKey: string }) {
       </>}
       {status && !pending && error !== 'changed' && <Button variant="outlined" size="small" data-testid="page-summary-generate"
         sx={{ alignSelf: 'flex-start', mt: value ? 1.5 : 0, textTransform: 'none' }} disabled={!!missing.length}
-        onClick={() => {
-          if (!value || window.confirm(t(RSC.VIEWER_SUMMARY_REPLACE_MESSAGE))) void model.generate();
+        onClick={async () => {
+          if (!value || await ask(t(RSC.VIEWER_SUMMARY_REPLACE_MESSAGE))) void model.generate();
         }}>{t(value ? RSC.VIEWER_SUMMARY_REGENERATE_BUTTON : RSC.VIEWER_SUMMARY_GENERATE_BUTTON)}</Button>}
     </>}
   </>;
@@ -88,12 +91,14 @@ function SummaryEditor() {
       value={model.draft} readOnly={saving} onChange={event => model.change(event.target.value)}
       sx={{ flex: 1, minHeight: 72, p: 1.25, resize: 'none', font: 'inherit', fontSize: '.875rem', lineHeight: 1.6,
         color: 'text.primary', bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1 }} />
-    <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: .5, mt: 1 }}>
-      <Button size="small" disabled={saving} onClick={() => void pageOcrModel.finishSummaryEdit(false)}>{t('cancel')}</Button>
-      <Button size="small" variant="contained" disabled={saving || model.error === 'changed' || !model.draft?.trim()
-        || model.draft === model.value?.sentences.join('\n')} onClick={() => void pageOcrModel.finishSummaryEdit(true)}>
-        {t(saving ? 'saving' : 'save')}
-      </Button>
-    </Box>
+    <PopupEditorActions>
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: .5, mt: 1 }}>
+        <Button size="small" disabled={saving} onClick={() => void pageOcrModel.finishSummaryEdit(false)}>{t('cancel')}</Button>
+        <Button size="small" variant="contained" disabled={saving || model.error === 'changed' || !model.draft?.trim()
+          || model.draft === model.value?.sentences.join('\n')} onClick={() => void pageOcrModel.finishSummaryEdit(true)}>
+          {t(saving ? 'saving' : 'save')}
+        </Button>
+      </Box>
+    </PopupEditorActions>
   </>;
 }

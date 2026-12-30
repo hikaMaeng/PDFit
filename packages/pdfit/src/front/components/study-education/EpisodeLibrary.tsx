@@ -1,7 +1,8 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useSyncExternalStore } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Box, Button, Checkbox, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, FormGroup, List, ListItemButton, ListItemText, Stack, TextField, Typography,
 } from '@mui/material';
 import { EPISODE_TEXT_FIELDS } from '../../../common/protocol/study-comic/education.js';
@@ -58,7 +59,7 @@ function EpisodeEditor() {
   const { savedCharacters, busy, removing, episode } = model;
   if (!episode) return null;
   const { outline } = episode.draft;
-  return <Dialog fullWidth maxWidth="sm" open onClose={busy ? undefined : model.closeEpisode} aria-labelledby="study-episode-heading">
+  return <PopupDialog fullWidth maxWidth="sm" open onClose={busy ? undefined : model.closeEpisode} aria-labelledby="study-episode-heading">
     <DialogTitle id="study-episode-heading">{t(episode.id ? k.editEpisode : k.addEpisode)}</DialogTitle>
     <DialogContent dividers>
       <Stack spacing={2}>
@@ -108,5 +109,5 @@ function EpisodeEditor() {
         <Button variant="contained" disabled={busy || !model.canSaveEpisode} onClick={model.saveEpisode}>{t('save')}</Button>
       </>}
     </DialogActions>
-  </Dialog>;
+  </PopupDialog>;
 }

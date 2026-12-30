@@ -104,7 +104,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
         })}
       </Box>}
       {pending === 'save' && <LinearProgress aria-label={t('save')} />}
-      <Box ref={body} data-index-loaded={model.hasSnapshot} aria-busy={pending !== null} sx={{ p: 1.5, flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain' }}>
+      <Box data-popup-body="" ref={body} data-index-loaded={model.hasSnapshot} aria-busy={pending !== null} sx={{ p: 1.5, flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain' }}>
         {error && error !== 'offset' && <DismissibleAlert severity="error" sx={{ mb: 1 }}
           action={error === 'load' ? <Button color="inherit" onClick={() => void model.load()}>{t('retry')}</Button> : undefined}>
           {t(resetting && error === 'save' ? RSC.VIEWER_INDEX_RESET_ALERT : messages[error], { count: BOOK_INDEX_MAX_ENTRIES })}
@@ -146,7 +146,7 @@ export function BookIndexPopup({ id, bookKey, model, toolbar, pageCount, onPage,
             onEdit={editing ? model.openEntry : undefined} />
         </>}
       </Box>
-      {(mode !== 'view' || available) && <Stack direction="row" gap={0.5} sx={{
+      {(mode !== 'view' || available) && <Stack component="footer" direction="row" gap={0.5} sx={{
         borderTop: 1, borderColor: 'divider', px: 1, py: 0.75, paddingInlineEnd: 3, flexWrap: 'wrap', justifyContent: 'flex-end',
       }}>
         {resetting ? <>

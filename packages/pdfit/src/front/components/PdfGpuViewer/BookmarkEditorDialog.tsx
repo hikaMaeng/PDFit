@@ -1,5 +1,7 @@
+import { usePhoneViewer } from '../../hooks/usePhoneViewer.js';
+import { PopupPopover } from '../viewer-popup/Popup.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, IconButton, Popover, Slider, Snackbar, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, IconButton, Slider, Snackbar, TextField, Typography } from '@mui/material';
 import CheckIcon from '@mui/icons-material/Check';
 import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
 import { ViewerPopupRefreshButton } from '../viewer-popup/ViewerPopupRefreshButton.js';
@@ -55,19 +57,25 @@ function BookmarkEditorDialog({ editor: { action, anchor }, item, busy, close, r
 }) {
   const { t, ui } = usePdfitI18n();
   const [patch, setPatch] = useState<UpdateBookmarkRequest>({});
+  const phone = usePhoneViewer();
   const draft = { ...item, ...patch };
   const fill = action === 'fillInside';
   const deleting = action === 'delete';
   const selected = fill ? draft.fillColor : draft.borderColor;
   const label = deleting ? ui('북마크 삭제') : t(action);
-  return <Popover open anchorEl={anchor} onClose={busy ? undefined : close} disableScrollLock
+  return <PopupPopover popupTitle={label} titleAction={refresh && !deleting && <ViewerPopupRefreshButton onRefresh={refresh} />}
+    footer={<Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
+        <Button size="small" disabled={busy} onClick={close}>{t('cancel')}</Button>
+        <Button size="small" disabled={busy} variant="contained" color={deleting ? 'error' : 'primary'}
+          onClick={() => save(patch)}>{t(deleting ? 'delete' : 'save')}</Button>
+      </Box>} open anchorEl={anchor} onClose={busy ? undefined : close} disableScrollLock
     anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-    PaperProps={{ role: 'dialog', 'aria-label': label, sx: { p: 1.5, width: action === 'comment' ? 320 : 236 } }}>
+    PaperProps={{ 'aria-label': label, sx: { p: 1.5, width: action === 'comment' ? 320 : 236 } }}>
     <Box data-testid="bookmark-editor" sx={{ display: 'grid', gap: 1.25 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      {!phone && <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <Typography variant="subtitle2">{label}</Typography>
         {refresh && !deleting && <ViewerPopupRefreshButton onRefresh={refresh} />}
-      </Box>
+      </Box>}
       {deleting ? <Box component="img" src={item.imageUrl} alt="" sx={{ width: '100%', maxHeight: 88, objectFit: 'contain' }} />
         : action === 'comment' ? <TextField autoFocus multiline minRows={3} maxRows={8} size="small"
           inputProps={{ 'aria-label': label }} value={draft.comment ?? ''}
@@ -96,11 +104,6 @@ function BookmarkEditorDialog({ editor: { action, anchor }, item, busy, close, r
               onChange={(_, value) => setPatch({ ...patch, fillOpacity: Number(value) })} />
           </>}
         </>}
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-        <Button size="small" disabled={busy} onClick={close}>{t('cancel')}</Button>
-        <Button size="small" disabled={busy} variant="contained" color={deleting ? 'error' : 'primary'}
-          onClick={() => save(patch)}>{t(deleting ? 'delete' : 'save')}</Button>
-      </Box>
     </Box>
-  </Popover>;
+  </PopupPopover>;
 }

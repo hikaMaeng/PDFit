@@ -1,6 +1,7 @@
+import { PopupPopover } from './viewer-popup/Popup.js';
 import { accountScopedName } from '../model/browserAccount.js';
 import React, { useState } from 'react';
-import { IconButton, Popover, Box, Tooltip } from '@mui/material';
+import { IconButton, Box, Tooltip } from '@mui/material';
 import HashTagIcon from './HashTagIcon.js';
 import type { ReactNode } from 'react';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -37,10 +38,10 @@ export default function TagColorPicker({ color, onChange, size = 'small', label 
         : <HashTagIcon sx={{ fontSize: size === 'small' ? 17 : 32, color }} />)}
     </IconButton>
     </Tooltip>
-    <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }} slotProps={{ paper: { role: 'dialog', 'aria-label': displayedLabel } }}>
+    <PopupPopover popupTitle={displayedLabel} open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }} slotProps={{ paper: { 'aria-label': displayedLabel } }}>
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, 28px)', gap: 0.75, p: 1 }}>
         {TAG_COLORS.map((item) => <button key={item} data-testid="tag-color-option" type="button" aria-label={item} aria-pressed={item === color} onClick={(event) => { event.stopPropagation(); onChange(item); setAnchor(null); }} style={{ width: 26, height: 26, borderRadius: '50%', border: item === color ? '3px solid white' : '1px solid rgba(0,0,0,.2)', outline: item === color ? `2px solid ${item}` : 'none', background: item, cursor: 'pointer' }} />)}
       </Box>
-    </Popover>
+    </PopupPopover>
   </>;
 }

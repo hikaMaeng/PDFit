@@ -1,5 +1,5 @@
 import { pollAttempt } from './pollAttempt.js';
-import { Attachments } from './attachments/Attachments.js';
+import { Attachments, PreviewContext, type ImagePopup } from './attachments/Attachments.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Paper, Portal, Select, Tooltip, Typography } from '@mui/material';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
@@ -102,7 +102,7 @@ function SessionPicker({ model, t, disabled, chooseSession }: {
   );
 }
 
-export function Bot2Assistant({ Markdown, host, surface, launcher, Frame }: { host: Bot2Host; surface: Bot2Surface; launcher?: Element | null; Frame: Bot2Frame; Markdown: MarkdownView }) {
+export function Bot2Assistant({ ask, Preview, Markdown, host, surface, launcher, Frame }: { host: Bot2Host; surface: Bot2Surface; launcher?: Element | null; Frame: Bot2Frame; Markdown: MarkdownView; Preview: ImagePopup; ask: (message: string, signal: AbortSignal) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   const model = useMemo(() => conversationFor(host), []);
   useSyncExternalStore(model.selection.subscribe, model.selection.getVersion, model.selection.getVersion);
@@ -310,7 +310,7 @@ export function Bot2Assistant({ Markdown, host, surface, launcher, Frame }: { ho
             },
           };
           const heartbeat = window.setInterval(() => { void request(`/turns/${id}/heartbeat`, post({ tabId: run.context.tabId, commandId: command.id }, controller.signal)).catch(() => undefined); }, 15_000);
-          try { receipt = await executeBrowserAction(command, before, executionHost, controller.signal); }
+          try { receipt = await executeBrowserAction(command, before, executionHost, controller.signal, ask); }
           catch (reason) { receipt = { commandId: command.id, status: command.kind === 'change' || command.kind === 'job' ? 'unknown' : 'failed', message: reason instanceof Error ? reason.message : String(reason) }; }
           finally { window.clearInterval(heartbeat); }
         }
@@ -437,14 +437,14 @@ export function Bot2Assistant({ Markdown, host, surface, launcher, Frame }: { ho
       sx={toolbar ? { borderRadius: 1, gap: '3px', px: 0.75, py: 0, height: 24, '& .MuiSvgIcon-root': { fontSize: '0.625rem' } } : { position: 'fixed', right: 18, bottom: 78, zIndex: 30, width: 46, height: 46, color: 'primary.main', bgcolor: 'background.paper', border: '1px solid', borderColor: 'primary.main', boxShadow: 3 }}>
       <SmartToyOutlinedIcon fontSize={surface === 'viewer' ? 'small' : 'medium'} />{surface === 'viewer' && <Typography noWrap fontSize="0.625rem" lineHeight={1}>{t.name}</Typography>}
     </IconButton></Tooltip>;
-  return <>
+  return <PreviewContext.Provider value={Preview}>
     {launcher ? <Portal container={launcher}>{launcherButton}</Portal> : launcherButton}
     {open && <Frame kind="bot" book={book} id={panelId} testId="bot2-panel" title={t.name} icon={<SmartToyOutlinedIcon color="primary" fontSize="small" />} onClose={close}
       actions={<>
         <SessionPicker model={model} t={t} disabled={busy || loading} chooseSession={chooseSession} />
         <Tooltip title={t.newConversation}><span><IconButton size="small" disabled={busy || loading} onClick={() => { void chooseSession(''); }} aria-label={t.newConversation}><AddIcon fontSize="small" /></IconButton></span></Tooltip>
       </>}>
-      <Box ref={log} role="log" aria-label={t.name} onScroll={event => { const { scrollTop, clientHeight, scrollHeight } = event.currentTarget; followEnd.current = scrollHeight - scrollTop - clientHeight < 48; }}
+      <Box data-popup-body="" ref={log} role="log" aria-label={t.name} onScroll={event => { const { scrollTop, clientHeight, scrollHeight } = event.currentTarget; followEnd.current = scrollHeight - scrollTop - clientHeight < 48; }}
         sx={{ flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain', p: 1.5 }}>
         <Box ref={content}>
           {loading && <CircularProgress size={22} />}
@@ -465,5 +465,5 @@ export function Bot2Assistant({ Markdown, host, surface, launcher, Frame }: { ho
       <Composer model={model} t={t} busy={busy} running={!!runningId} loading={loading} setError={setError}
         submit={submit} cancel={cancel} viewer={surface === 'viewer'} />
     </Frame>}
-  </>;
+  </PreviewContext.Provider>;
 }

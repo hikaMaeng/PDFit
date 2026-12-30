@@ -37,7 +37,7 @@ export function ImageAdjustmentPopover({ anchor, colors, onChange, onClose, show
   const formatValue = (value: number) => percent.format(value / 100);
   const atDefaults = sameColorAdjustments(colors, DEFAULT_COLOR_ADJUSTMENTS);
 
-  return <ToolbarPopover anchor={anchor} onClose={onClose} title={t('imageAdjustments')} action={
+  return <ToolbarPopover reset anchor={anchor} onClose={onClose} title={t('imageAdjustments')} action={
     <Button
       size="small"
       aria-disabled={atDefaults}

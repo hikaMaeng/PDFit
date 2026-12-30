@@ -33,19 +33,33 @@ export function fitPopupRect(rect: PopupRect, bounds: PopupBounds, minimum: Popu
   };
 }
 
+// Either top corner must retain a 20 x 20 grab area, even after a viewport change.
+export function popupPosition(rect: PopupRect, bounds: PopupBounds) {
+  const grip = Math.min(20, bounds.width, bounds.height, rect.width, rect.height);
+  return {
+    x: clamp(rect.x, grip - rect.width, bounds.width - grip),
+    y: clamp(rect.y, 0, bounds.height - grip),
+  };
+}
+
+export function restorePopupRect(rect: PopupRect, bounds: PopupBounds, minimum: PopupBounds): PopupRect {
+  const size = fitPopupRect(rect, bounds, minimum);
+  return { ...size, ...popupPosition({ ...rect, width: size.width, height: size.height }, bounds) };
+}
+
 export function adjustPopupRect(rect: PopupRect, gesture: PopupGesture, dx: number, dy: number,
   bounds: PopupBounds, minimum: PopupBounds): PopupRect {
-  const start = fitPopupRect(rect, bounds, minimum);
+  const start = restorePopupRect(rect, bounds, minimum);
   if (gesture === 'move') {
-    return fitPopupRect({ ...start, x: start.x + dx, y: start.y + dy }, bounds, minimum);
+    return restorePopupRect({ ...start, x: start.x + dx, y: start.y + dy }, bounds, minimum);
   }
-  const maxWidth = bounds.width - start.x - edgeGap(bounds.width);
-  const maxHeight = bounds.height - start.y - edgeGap(bounds.height);
-  return {
+  const maxWidth = Math.max(start.width, bounds.width - Math.max(start.x, edgeGap(bounds.width)) - edgeGap(bounds.width));
+  const maxHeight = Math.max(start.height, bounds.height - start.y - edgeGap(bounds.height));
+  return restorePopupRect({
     ...start,
     width: clamp(start.width + dx, Math.min(minimum.width, maxWidth), maxWidth),
     height: clamp(start.height + dy, Math.min(minimum.height, maxHeight), maxHeight),
-  };
+  }, bounds, minimum);
 }
 
 class PopupPreference {

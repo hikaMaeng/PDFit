@@ -4,8 +4,8 @@ export class ViewerPopupStack extends Emitter {
   private readonly order: string[] = [];
 
   zIndex(id: string) {
-    // Above viewer chrome, below modal dialogs. Leave room for the palette's popper.
-    return 40 + 2 * this.order.indexOf(id);
+    // A corner must stay reachable above the permanent drawer (1200). Keep modal dialogs (1300) on top.
+    return 1202 + 2 * this.order.indexOf(id);
   }
 
   bringToFront(id: string) {

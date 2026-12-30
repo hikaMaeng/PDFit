@@ -290,7 +290,7 @@ Open **Index** beside **Contents**. Choose **Paste OCR text**, paste the text fr
 
 Set **PDF page for book page 1** to the PDF page where the printed numbering begins. If printed page 1 is PDF page 7, the link for printed page 45 opens PDF page 51. The preview updates at once. References outside the PDF remain visible and disabled.
 
-Use **Edit** to add a keyword, change its name or original page numbers, or delete it. **Save** keeps the keywords and page mapping with the book. Search by keyword and select any page link to jump there with the popup still open.
+Use **Edit** to add a keyword, change its name or original page numbers, or delete it. **Save** keeps the keywords and page mapping with the book. Select a page link to jump to that page. On phones, the index closes so you can read the page. On larger screens it stays open.
 
 The buttons below the title bar stay in place as the index scrolls. Select **#**, **a–z**, or **가–하** to jump to a section. Korean tense initials share their base section, so **가** also includes words beginning with **ㄲ**. The list shows every match, and search disables buttons for sections with no matches.
 
@@ -310,9 +310,13 @@ with multiple columns or tables can copy in a different reading order.
 
 ## Viewer popups
 
+On phones, each popup fills the screen. Scroll the middle to read more. The title and any bottom controls stay in place. If a second popup opens, close it to return to the first one. Selecting a page in **Contents** or **Index** closes the popup. Rotation between portrait and landscape keeps the full-screen layout. The phone layout leaves your desktop window positions unchanged.
+
+### Floating windows on larger screens
+
 When floating windows overlap, press the title bar of the window you want to bring to the front. You can press the title itself or an empty part of the bar. The other windows keep their order. A newly opened window starts in front.
 
-Drag anywhere on a popup or panel's title bar with a mouse or finger, including the title text and the space around it. The buttons in the bar still respond to clicks and taps. To move with the keyboard, focus the title bar and use the arrow keys. Hold Shift for larger steps.
+Drag anywhere on a popup or panel's title bar with a mouse or finger, including the title text and the space around it. The buttons in the bar still respond to clicks and taps. To move with the keyboard, focus the title bar and use the arrow keys. Hold Shift for larger steps. You can drag a window past either side or below the screen. A 20 × 20 pixel square of its upper-left or upper-right corner remains visible. Drag that corner to bring the window back.
 
 An open popup can receive changes made in another tab. For example, a clip editor keeps the comment you are typing while showing a newly saved border color. Comments, Contents, Index, and page OCR keep your draft during a refresh. Close or cancel editing to see the latest saved data.
 

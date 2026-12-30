@@ -1,6 +1,7 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useRef, useSyncExternalStore, type ChangeEvent } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
 import { isPdfPageInsertion, PDF_PAGE_EDIT_STAGES, PDF_PAGE_IMAGE_TYPES } from '../../../common/protocol/pdf-page-edit/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import type { OnPageEditSaved, PageEditModel } from './model.js';
@@ -75,7 +76,7 @@ export function PageEditDialog({ model, onSaved }: { model: PageEditModel; onSav
   const { paperRef, titleBarProps } = useViewerPopupOffset(open);
 
   return <>
-    <Dialog open={open} onClose={() => model.close()} transitionDuration={0} fullWidth maxWidth="xs" aria-labelledby={id} PaperProps={{ ref: paperRef }}
+    <PopupDialog open={open} onClose={() => model.close()} transitionDuration={0} fullWidth maxWidth="xs" aria-labelledby={id} PaperProps={{ ref: paperRef }}
       onPaste={(event) => {
         if (!inserting && !replacing) return;
         const image = Array.from(event.clipboardData.files).find((file) => file.type.startsWith('image/'));
@@ -142,7 +143,7 @@ export function PageEditDialog({ model, onSaved }: { model: PageEditModel; onSav
             disabled={saving || (replacing && !draft.image) || error === 'conflict'}>{t(saving ? 'saving' : deleting ? 'delete' : 'save')}</Button>
         </DialogActions>
       </form>}
-    </Dialog>
+    </PopupDialog>
     <Snackbar open={model.saved || (!draft && !!error)} onClose={model.clearNotice} autoHideDuration={error ? 7000 : 3000}>
       <Alert severity={error ? 'error' : 'success'} onClose={model.clearNotice}>{message ?? t(RSC.VIEWER_PAGE_EDIT_SAVED_STATUS)}</Alert>
     </Snackbar>

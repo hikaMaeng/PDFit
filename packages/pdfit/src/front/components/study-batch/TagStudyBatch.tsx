@@ -1,3 +1,4 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { scheduleVisiblePoll } from '../../model/visiblePoll.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -6,7 +7,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import PlaylistPlayIcon from '@mui/icons-material/PlaylistPlay';
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, CircularProgress,
-  Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography,
+  DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
 import {
   STUDY_COMIC_PATH, type StudyBatch, type StudyBatchBook, type StudyBatchResponse,
@@ -194,7 +195,7 @@ export default function TagStudyBatch({ tag, books, reloadBooks }: {
     <Button data-testid="tag-study-batch-open" size="small" startIcon={<PlaylistPlayIcon />} onClick={openQueue}>
       {t(RSC.LIBRARY_STUDY_BATCH_OPEN_BUTTON)}
     </Button>
-    {open && <Dialog open onClose={() => setOpen(false)} aria-labelledby={title} maxWidth="sm" fullWidth scroll="paper">
+    {open && <PopupDialog open onClose={() => setOpen(false)} aria-labelledby={title} maxWidth="sm" fullWidth scroll="paper">
       <DialogTitle id={title}>{t(RSC.LIBRARY_STUDY_BATCH_TITLE_TEXT)}</DialogTitle>
       <DialogContent dividers data-testid="tag-study-batch-panel">
         <Stack spacing={2}>
@@ -253,7 +254,7 @@ export default function TagStudyBatch({ tag, books, reloadBooks }: {
           {t(RSC.LIBRARY_STUDY_BATCH_START_BUTTON)}
         </Button>}
       </DialogActions>
-    </Dialog>}
+    </PopupDialog>}
   </>;
 }
 

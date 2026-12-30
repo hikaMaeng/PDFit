@@ -1,5 +1,6 @@
+import { PopupDialog } from '@pdfit/pdfit/client/shared';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, List, ListItem, ListItemButton, ListItemText, Typography } from '@mui/material';
+import { Button, CircularProgress, DialogActions, DialogContent, DialogTitle, List, ListItem, ListItemButton, ListItemText, Typography } from '@mui/material';
 import { DismissibleAlert, usePdfitI18n } from '@pdfit/pdfit/client/service';
 import {
   parseShareBooksResponse, parseShareRecipients, SHARE_RECIPIENTS, type BookGrant, type ShareRecipient, type ShareSource,
@@ -51,7 +52,7 @@ export default function ShareRecipientDialog({ source, grants = [], onClose }: P
     }
   }
 
-  return <Dialog open fullWidth maxWidth="xs" aria-labelledby={title} onClose={sending ? undefined : onClose}>
+  return <PopupDialog open fullWidth maxWidth="xs" aria-labelledby={title} onClose={sending ? undefined : onClose}>
     <DialogTitle id={title}>{managing ? t(SHARING.REVOKE) : korean ? '공유할 계정 선택' : 'Choose an account'}</DialogTitle>
     <DialogContent dividers aria-busy={sending || (!managing && !accounts && !failed)}>
       {failed && <DismissibleAlert severity="error">{t(SHARING.FAILED)}</DismissibleAlert>}
@@ -81,5 +82,5 @@ export default function ShareRecipientDialog({ source, grants = [], onClose }: P
       {managing && <Button disabled={sending} onClick={() => { setFailed(false); setAdding(true); }}>{t(SHARING.ADD)}</Button>}
       <Button disabled={sending} onClick={onClose}>{t('cancel')}</Button>
     </DialogActions>
-  </Dialog>;
+  </PopupDialog>;
 }

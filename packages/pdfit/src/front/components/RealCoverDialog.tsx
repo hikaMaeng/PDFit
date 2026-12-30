@@ -1,6 +1,7 @@
+import { PopupDialog } from './viewer-popup/Popup.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import { useRef, useState, useSyncExternalStore, type ClipboardEvent } from 'react';
-import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
 import { COVER_IMAGE_TYPES } from '../../common/protocol/covers/index.js';
 import { coverPreviewUrl, coverQueryFromFilename, coverVersion, driveCoverIdentity, subscribeCovers } from '../api/covers.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -31,7 +32,7 @@ export default function RealCoverDialog({ model, onClose }: Props) {
     void model.addImages(images, 'clipboard');
   };
 
-  return <Dialog open onClose={() => { if (!model.applying) onClose(); }} onPaste={paste} fullWidth maxWidth="md" aria-labelledby="real-cover-dialog-title" data-testid="real-cover-dialog">
+  return <PopupDialog open onClose={() => { if (!model.applying) onClose(); }} onPaste={paste} fullWidth maxWidth="md" aria-labelledby="real-cover-dialog-title" data-testid="real-cover-dialog">
     <DialogTitle id="real-cover-dialog-title">{t('realCover')}</DialogTitle>
     <DialogContent dividers>
       <Typography variant="body2" color="text.secondary" translate="no" sx={{ mb: 1.5, overflowWrap: 'anywhere' }}>{filename}</Typography>
@@ -78,5 +79,5 @@ export default function RealCoverDialog({ model, onClose }: Props) {
       <Box sx={{ flex: 1 }} />
       <Button onClick={onClose} disabled={applying}>{t('close')}</Button>
     </DialogActions>
-  </Dialog>;
+  </PopupDialog>;
 }

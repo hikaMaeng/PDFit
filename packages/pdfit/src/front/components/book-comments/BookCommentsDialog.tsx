@@ -1,6 +1,7 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { publishedComments } from '../../model/publishedComments.js';
 import { PublishedCommentsPanel, PublicationRefresh } from './PublishedComments.js';
 import AddIcon from '@mui/icons-material/Add';
@@ -212,8 +213,8 @@ export default function BookCommentsDialog({ book, onClose }: BoardProps) {
   const { t } = usePdfitI18n();
   const model = bookCommentsModel;
   const saving = useSyncExternalStore(model.subscribe, () => model.saving, () => model.saving);
-  return <Dialog open fullWidth maxWidth={false} onClose={() => { if (!model.saving) onClose(); }} aria-labelledby={titleId}
-    PaperProps={{ 'aria-modal': true, sx: {
+  return <PopupDialog open fullWidth maxWidth={false} onClose={() => { if (!model.saving) onClose(); }} aria-labelledby={titleId}
+    PaperProps={{ sx: {
       m: { xs: 1, sm: 2, md: 3 },
       width: { xs: 'calc(100% - 16px)', sm: 'calc(100% - 32px)', md: 'calc(100% - 48px)' },
       height: { xs: 'calc(100dvh - 16px)', sm: 'calc(100dvh - 32px)', md: 'calc(100dvh - 48px)' },
@@ -228,7 +229,7 @@ export default function BookCommentsDialog({ book, onClose }: BoardProps) {
       <ViewerPopupCloseButton size="medium" onClose={onClose} disabled={saving} />
     </DialogTitle>
     <BookCommentsBoard book={book} model={model} />
-  </Dialog>;
+  </PopupDialog>;
 }
 
 const floatingCommentsRect = ({ width }: { width: number }) => ({ x: width - 480 - 8, y: 12, width: 480, height: 620 });

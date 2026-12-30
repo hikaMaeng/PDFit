@@ -1,9 +1,9 @@
+import { PopupDialog } from '@pdfit/pdfit/client/shared';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -171,7 +171,7 @@ export default function AIServersTab({ serversOnEntry, defaultsOnEntry }: {
         if (editor.error === settingsKeys.stale) { void load(); void defaults.load(); }
         setEditor(null);
       }} />}
-      <Dialog open={deleteId !== null} onClose={() => setDeleteId(null)} maxWidth="xs" fullWidth>
+      <PopupDialog open={deleteId !== null} onClose={() => setDeleteId(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('deleteAiServer')}</DialogTitle>
         <DialogContent>
           <Typography>{t('deleteAiServerQuestion')}</Typography>
@@ -180,7 +180,7 @@ export default function AIServersTab({ serversOnEntry, defaultsOnEntry }: {
           <Button onClick={() => setDeleteId(null)}>{t('cancel')}</Button>
           <Button color="error" variant="contained" onClick={() => void handleDelete()}>{t('delete')}</Button>
         </DialogActions>
-      </Dialog>
+      </PopupDialog>
     </Box>
   );
 }

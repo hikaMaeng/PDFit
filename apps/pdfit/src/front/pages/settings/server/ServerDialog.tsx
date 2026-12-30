@@ -1,5 +1,6 @@
+import { PopupDialog } from '@pdfit/pdfit/client/shared';
 import { memo, useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, Dialog, DialogContent, DialogTitle, Divider, IconButton, MenuItem, Stack,
+import { Alert, Box, Button, DialogContent, DialogTitle, Divider, IconButton, MenuItem, Stack,
   Tab, Tabs, TextField, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import Close from '@mui/icons-material/Close';
@@ -166,7 +167,7 @@ export function ServerDialog({ editor, onClose }: { editor: ServerEditor; onClos
   const { t } = usePdfitI18n();
   useSyncExternalStore(editor.subscribe, editor.getVersion);
   const [role, setRole] = useState<ModelRole>('llm');
-  return <Dialog open maxWidth="md" fullWidth onClose={editor.pending ? undefined : onClose}
+  return <PopupDialog open maxWidth="md" fullWidth onClose={editor.pending ? undefined : onClose}
     PaperProps={{ sx: { maxWidth: 760, m: { xs: 1, sm: 3 }, width: '100%' } }}>
     <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1.5 }}>
       {t(editor.server ? 'editAiServer' : 'addAiServer')}
@@ -184,5 +185,5 @@ export function ServerDialog({ editor, onClose }: { editor: ServerEditor; onClos
         : <Typography variant="body2" color="text.secondary">{t(keys.saveFirst)}</Typography>}
     </DialogContent>
     {editor.error && <DismissibleAlert severity="error" sx={{ mx: 3, mb: 2 }}>{t(editor.error)}</DismissibleAlert>}
-  </Dialog>;
+  </PopupDialog>;
 }

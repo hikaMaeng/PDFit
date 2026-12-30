@@ -318,6 +318,7 @@ const rows = {
   addTagHint: ['Add tags to a PDF to see them here.', 'PDF에 태그를 추가하면 여기에 표시됩니다.', '为 PDF 添加标签后会显示在这里。', 'Añade etiquetas a un PDF para verlas aquí.', 'PDF में टैग जोड़ें ताकि वे यहाँ दिखें।', 'أضف وسومًا إلى ملف PDF لتظهر هنا.', 'Ajoutez des étiquettes à un PDF pour les voir ici.', 'Adicione tags a um PDF para vê-las aqui.'],
   folderName: ['Folder name', '폴더 이름', '文件夹名称', 'Nombre de carpeta', 'फ़ोल्डर का नाम', 'اسم المجلد', 'Nom du dossier', 'Nome da pasta'],
   folderNameInvalid: ['Enter a valid folder name.', '사용할 수 있는 폴더 이름을 입력해 주세요.', '请输入有效的文件夹名称。', 'Introduce un nombre de carpeta válido.', 'मान्य फ़ोल्डर नाम दर्ज करें।', 'أدخل اسم مجلد صالحًا.', 'Saisissez un nom de dossier valide.', 'Insira um nome de pasta válido.', 'Введите допустимое имя папки.', 'Masukkan nama folder yang sah.', 'একটি বৈধ ফোল্ডারের নাম লিখুন।', '有効なフォルダー名を入力してください。'],
+  'popup.confirm.button': ['Confirm', '확인', '确认', 'Confirmar', 'पुष्टि करें', 'تأكيد', 'Confirmer', 'Confirmar'],
   cancel: ['Cancel', '취소', '取消', 'Cancelar', 'रद्द करें', 'إلغاء', 'Annuler', 'Cancelar'],
   searchPdfs: ['Search PDF files', '검색', '搜索 PDF 文件', 'Buscar archivos PDF', 'PDF फ़ाइलें खोजें', 'البحث في ملفات PDF', 'Rechercher des fichiers PDF', 'Pesquisar arquivos PDF'],
   closeSearch: ['Close search', '검색 닫기', '关闭搜索', 'Cerrar búsqueda', 'खोज बंद करें', 'إغلاق البحث', 'Fermer la recherche', 'Fechar pesquisa'],

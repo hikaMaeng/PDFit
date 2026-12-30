@@ -1,6 +1,7 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { Box, Dialog, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
+import { Box, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import { STUDY_COMIC_PATH, STUDY_EDUCATION_LAYOUTS_PATH, parseComicLayoutPreview, type ComicAssembledPage, type ComicPanel, type ComicStoryboard, type ComicTask } from '../../../common/protocol/study-comic/index.js';
 import { EPISODE_TEXT_FIELDS, type PreparedEpisode } from '../../../common/protocol/study-comic/education.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
@@ -121,7 +122,7 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
     return () => controller.abort();
   }, [url, task.stage]);
   const { paperRef, titleBarProps } = useViewerPopupOffset(true);
-  return <Dialog open onClose={onClose} aria-labelledby={titleId} maxWidth={isImage ? 'md' : 'xs'} fullWidth
+  return <PopupDialog open onClose={onClose} aria-labelledby={titleId} maxWidth={isImage ? 'md' : 'xs'} fullWidth
     PaperProps={{ ref: paperRef, sx: isImage ? (theme) => ({
       m: { xs: 1, sm: 2 },
       width: { xs: `calc(100% - ${theme.spacing(2)})`, sm: `calc(100% - ${theme.spacing(4)})` },
@@ -147,5 +148,5 @@ export function ComicTaskPreview({ task, stage, onClose }: { task: ComicTask; st
         : result ? <ResultBody result={result} art={`${url}/art`} />
         : <Typography role="status" variant="body2">{t(k.loading)}</Typography>}
     </DialogContent>
-  </Dialog>;
+  </PopupDialog>;
 }

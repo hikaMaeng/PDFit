@@ -1,3 +1,4 @@
+import { PopupImage, usePopupRequest } from '@pdfit/pdfit/client/shared';
 import { memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react';
 import { PdfitMarkdown } from '@pdfit/pdfit/front/markdown';
 import { Bot2Assistant, type Bot2Frame, type Bot2Host } from '@pdfit/bot2/front';
@@ -13,9 +14,10 @@ const atTheRight: PlaceBot = ({ width, height }) => ({ x: width - 544, y: 72, wi
 export function createBotAssistant(Frame: PlacedFrameProps<ComponentProps<Bot2Frame>>) {
   // Left of the side panels, so a panel the bot opens does not cover the conversation.
   const PlacedFrame = (props: ComponentProps<Bot2Frame>) => <Frame {...props} defaultRect={besideSidePanels} />;
-  return memo(function BotAssistant(props: Omit<ComponentProps<typeof Bot2Assistant>, 'Frame' | 'Markdown'>) {
+  return memo(function BotAssistant(props: Omit<ComponentProps<typeof Bot2Assistant>, 'Frame' | 'Markdown' | 'Preview' | 'ask'>) {
     useSyncExternalStore(language.subscribe, language.getVersion, language.getVersion);
-    return <Bot2Assistant {...props} Markdown={PdfitMarkdown} Frame={PlacedFrame} />;
+    const { ask, dialog } = usePopupRequest();
+    return <><Bot2Assistant {...props} ask={ask} Preview={PopupImage} Markdown={PdfitMarkdown} Frame={PlacedFrame} />{dialog}</>;
   });
 }
 
@@ -25,7 +27,7 @@ export function createServiceAssistant(Frame: PlacedFrameProps<ComponentProps<Bo
   const LibraryFrame = (props: ComponentProps<LibrarianFrame>) => <Frame {...props} defaultRect={atTheRight} />;
   const Librarian = memo(function Librarian({ host }: { host: LibrarianHost }) {
     useSyncExternalStore(language.subscribe, language.getVersion, language.getVersion);
-    return <LibrarianAssistant host={host} Markdown={PdfitMarkdown} Frame={LibraryFrame} />;
+    return <LibrarianAssistant Preview={PopupImage} host={host} Markdown={PdfitMarkdown} Frame={LibraryFrame} />;
   });
   function LibraryAssistant({ host }: { host: Bot2Host }) {
     // Keep one conversation per mount while navigation replaces the app callbacks.

@@ -971,11 +971,13 @@ const confirmationActions = new Set([
   'tags.delete_all','speech.script_reset','drive.clip_delete','drive.comment_delete','settings.model_candidate_delete','settings.mcp_delete','settings.mcp_create','study.education_reference_remove',
 ]);
 
-async function confirmAction(command: Bot2Command, context: Bot2Context, signal: AbortSignal): Promise<boolean> {
+type Ask = (message: string, signal: AbortSignal) => Promise<boolean>;
+
+async function confirmAction(command: Bot2Command, context: Bot2Context, signal: AbortSignal, ask?: Ask): Promise<boolean | null> {
   if (!confirmationActions.has(command.action) && !(command.action === 'viewer.edit_pdf' && ['delete', 'replace'].includes(String(command.args.operation)))
       && !(command.action==='viewer.outline_import'&&command.args.save===true)
       && !(command.action==='settings.mcp_select'&&command.args.enabled===true)
-      && !(command.action==='study.manual_save'&&command.args.stopActive===true)) return true;
+      && !(command.action==='study.manual_save'&&command.args.stopActive===true)) return null;
   const args = command.args;
   const bookTarget = ['library.delete_book', 'ocr.delete', 'outline.delete', 'index.reset', 'sharing.send_book', 'study.comic_delete', 'viewer.edit_pdf'].includes(command.action);
   const targetFields = bookTarget ? [args.folder ?? context.book?.folder, args.filename ?? context.book?.filename, args.section, args.page ?? (command.action === 'ocr.delete' ? context.page : undefined)]
@@ -992,7 +994,7 @@ async function confirmAction(command: Bot2Command, context: Bot2Context, signal:
   const spec = actionFor(command.action)!;
   // Reproduce the human UI's explicit delete/share decision for irreversible or externally visible changes.
   const detail = (target + recipient).replace(/[\r\n\0]/g, ' ').slice(0, 1500);
-  return window.confirm(`Bot · ${spec.label}\n${detail}\n\n이 작업을 실행하시겠습니까?`);
+  return !!ask && ask(`Bot · ${spec.label}\n${detail}\n\n이 작업을 실행하시겠습니까?`, signal);
 }
 
 /** Saved OCR of the page on screen, attached to a new request. A missing or unreadable page is left out. */
@@ -1009,7 +1011,7 @@ export async function readPageText(context: Bot2Context, signal: AbortSignal): P
   }
 }
 
-export async function executeBrowserAction(command: Bot2Command, context: Bot2Context, host: Host, signal: AbortSignal): Promise<Bot2Receipt> {
+export async function executeBrowserAction(command: Bot2Command, context: Bot2Context, host: Host, signal: AbortSignal, ask?: Ask): Promise<Bot2Receipt> {
   const spec = actionFor(command.action);
   const failure = (message: string): Bot2Receipt => ({ commandId: command.id, status: 'failed', message });
   if (!spec || spec.kind !== command.kind || !validateActionArgs(spec, command.args) || !validateActionContext(spec,command.args,context)) {
@@ -1022,8 +1024,17 @@ export async function executeBrowserAction(command: Bot2Command, context: Bot2Co
     if (live.tabId !== context.tabId || live.surface !== context.surface || !sameBook(live.book, context.book) || live.revision !== context.revision) {
       return failure('The current PDFit tab or document changed. Refresh the task context before continuing.');
     }
-    if (!await confirmAction(command, live, signal)) return failure('The user declined the action.');
+    const decision = await confirmAction(command, live, signal, ask);
+    if (decision === false) return failure('The user declined the action.');
     signal.throwIfAborted();
+    if (decision === true) {
+      const latest = await host.snapshot();
+      signal.throwIfAborted();
+      if (latest.tabId !== live.tabId || latest.surface !== live.surface || !sameBook(latest.book, live.book)
+          || latest.revision !== live.revision || latest.page !== live.page) {
+        return failure('The target changed while waiting for approval.');
+      }
+    }
     started = true;
     const result = await runAction(command, live, host, signal);
     if (result.receiptStatus) return { commandId:command.id,status:result.receiptStatus,data:result.data,message:result.message };

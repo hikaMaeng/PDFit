@@ -112,7 +112,7 @@ export const RoboCardPopup = memo(function RoboCardPopup({ book, model, openerId
   const busy = card.reflecting;
   return <ViewerPopupFrame kind="robo-card" book={book} testId="robo-card" title={t(ROBO.card)} onClose={() => { card.close(); document.getElementById(openerId)?.focus(); }}
     minWidth={280} minHeight={260} actions={<ViewerPopupRefreshButton onRefresh={card.load} busy={card.loading} />}>
-    <Box aria-busy={card.loading || undefined} sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 1.5, display: 'grid', gap: 1.5, alignContent: 'start' }}>
+    <Box data-popup-body="" aria-busy={card.loading || undefined} sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 1.5, display: 'grid', gap: 1.5, alignContent: 'start' }}>
       <StudySettings model={model} />
       {card.error && <Alert severity="error" data-testid="robo-card-error">{t(ROBO_FAILURE[card.error])}</Alert>}
       {!data && card.loading && <CircularProgress size={22} aria-hidden="true" sx={{ justifySelf: 'center' }} />}

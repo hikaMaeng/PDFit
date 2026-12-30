@@ -1,6 +1,7 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useState } from 'react';
-import { Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, TextField, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, DialogActions, DialogContent, DialogTitle, IconButton, TextField, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import NotesIcon from '@mui/icons-material/Notes';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -63,7 +64,7 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
   };
 
   return <>
-    <Dialog open hideBackdrop={Boolean(book)} fullWidth maxWidth="sm" onClose={onClose} aria-labelledby={titleId} data-testid="bookmark-preview-dialog"
+    <PopupDialog open hideBackdrop={Boolean(book)} fullWidth maxWidth="sm" onClose={onClose} aria-labelledby={titleId} data-testid="bookmark-preview-dialog"
       PaperProps={{ ref: paperRef, sx: { m: { xs: 1.5, sm: 4 }, width: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' }, maxHeight: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' } } }}>
       <DialogTitle id={titleId} {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: { xs: .5, sm: 1 }, px: { xs: 1.5, sm: 3 }, py: 1.5 }}>
         <Typography component="span" noWrap translate="no" title={record.filename} fontWeight={700} sx={{ flex: 1, minWidth: 0 }}>{title}</Typography>
@@ -86,12 +87,12 @@ export default function ClipDetailDialog({ titleId, record, book, onClose, onDel
             onChange={(event) => setDraft(event.target.value)} />}
         </ViewerPopupText>
         {error && <DismissibleAlert severity="error">{error}</DismissibleAlert>}
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-          <Button disabled={!dirty || saving} onClick={() => { setDraft(null); setError(null); }}>{t('clipMemoReset')}</Button>
-          <Button variant="contained" disabled={!dirty || pending || saving} startIcon={saving ? <CircularProgress size={14} /> : undefined} onClick={() => void save()}>{t('save')}</Button>
-        </Box>
       </DialogContent>
-    </Dialog>
+      <DialogActions>
+        <Button disabled={!dirty || saving} onClick={() => { setDraft(null); setError(null); }}>{t('clipMemoReset')}</Button>
+        <Button variant="contained" disabled={!dirty || pending || saving} startIcon={saving ? <CircularProgress size={14} /> : undefined} onClick={() => void save()}>{t('save')}</Button>
+      </DialogActions>
+    </PopupDialog>
     {ocrOpen && <ClipOcrDialog record={record} bookKey={bookKey} onClose={() => setOcrOpen(false)} refresh={refresh} />}
   </>;
 }

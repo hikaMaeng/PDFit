@@ -1,5 +1,6 @@
+import { PopupPopover } from '../viewer-popup/Popup.js';
 import { useId, useState, type MouseEvent } from 'react';
-import { Box, Button, IconButton, Popover, Slider } from '@mui/material';
+import { Box, Button, IconButton, Slider } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -102,9 +103,9 @@ export function AnnotationToolbar({ annotation, projection, viewportHeight, onFo
     </IconButton>}
     <IconButton sx={iconSx} color="error" aria-label={deleteLabel} title={deleteLabel} onClick={onDelete}><DeleteOutlineIcon /></IconButton>
 
-    <Popover open={Boolean(palette)} anchorEl={palette?.anchor} onClose={close}
+    <PopupPopover popupTitle={paletteLabel} open={Boolean(palette)} anchorEl={palette?.anchor} onClose={close}
       anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-      slotProps={{ paper: { id: paletteId, role: 'dialog', 'aria-label': paletteLabel, sx: { p: 1.5, width: 218 } } }}>
+      slotProps={{ paper: { id: paletteId, 'aria-label': paletteLabel, sx: { p: 1.5, width: 218 } } }}>
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 0.5 }}>
         {COLORS.map((color) => <IconButton key={color} size="small" aria-label={color} title={color}
           aria-pressed={selectedColor?.toLowerCase() === color}
@@ -131,6 +132,6 @@ export function AnnotationToolbar({ annotation, projection, viewportHeight, onFo
             onFormat(background ? { fillOpacity: next } : { opacity: next });
           }} />
       </Box>
-    </Popover>
+    </PopupPopover>
   </Box>;
 }

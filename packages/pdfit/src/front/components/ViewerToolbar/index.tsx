@@ -201,6 +201,7 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, registerAssi
     });
     return () => { unregisterAssistant?.(); };
   }, [show, registerAssistantPanel, model, open]);
+  const phone = usePhoneViewer();
   const close = () => {
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
@@ -214,7 +215,7 @@ function BookIndexControl({ book, bookKey, pageCount, onSubmitPage, registerAssi
       }} />
     {open && pageCount > 0 && <BookIndexPopup id={id} bookKey={bookKey} model={model}
       toolbar={trigger.current?.closest<HTMLElement>('[role="toolbar"]') ?? null}
-      pageCount={pageCount} onPage={(page) => onSubmitPage(String(page))} close={close} />}
+      pageCount={pageCount} onPage={(page) => { onSubmitPage(String(page)); if (phone) close(); }} close={close} />}
   </>;
 }
 

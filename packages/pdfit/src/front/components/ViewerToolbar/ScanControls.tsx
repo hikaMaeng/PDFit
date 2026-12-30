@@ -1,6 +1,7 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { memo, useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
-import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, Tooltip, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, DialogActions, DialogContent, DialogTitle, LinearProgress, Tooltip, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import type { ViewerPanel } from '../../model/viewerPanel.js';
 import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
@@ -112,7 +113,7 @@ function ScanPagesDialog({ pageCount, markers, jobFailed, pagesFailed, pagesNoti
     failure === 'unavailable' ? t(scanKeys.unavailable) : null,
     failure === 'source-changed' ? t(scanKeys.sourceChanged) : null,
   ].filter(Boolean).join(' ');
-  return <Dialog open onClose={onClose} maxWidth={false} aria-labelledby={title} PaperProps={{
+  return <PopupDialog open onClose={onClose} maxWidth={false} aria-labelledby={title} PaperProps={{
     ref: paperRef,
     sx: { m: { xs: 1, sm: 4 }, width: { xs: 'calc(100% - 16px)', sm: 'calc(100% - 64px)' }, maxWidth: 'sm' },
   }}>
@@ -145,7 +146,7 @@ function ScanPagesDialog({ pageCount, markers, jobFailed, pagesFailed, pagesNoti
       </Typography>}
       <ScanPageGrid pageCount={pageCount} markers={markers} title={title} onSelectPage={onSelectPage} />
     </DialogContent>
-  </Dialog>;
+  </PopupDialog>;
 }
 
 function ActiveScanPagesDialog({ id, pages, modelPages, notice, failed, onRefresh, onClose }: {
@@ -162,7 +163,7 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, failed, onRefres
   const { paperRef, titleBarProps } = useViewerPopupOffset(true);
   const formatNumber = new Intl.NumberFormat(language, { useGrouping: false });
 
-  return <Dialog open onClose={onClose} aria-labelledby={title} PaperProps={{ id, ref: paperRef, sx: {
+  return <PopupDialog open onClose={onClose} aria-labelledby={title} PaperProps={{ id, ref: paperRef, sx: {
     width: 272, maxWidth: 'calc(100% - 32px)', maxHeight: 'min(316px, calc(100% - 32px))', m: 2,
   } }}>
     <DialogTitle id={`${title}-header`} {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, px: 2, py: 1.25, fontSize: '1rem' }}>
@@ -191,7 +192,7 @@ function ActiveScanPagesDialog({ id, pages, modelPages, notice, failed, onRefres
       </Box>}
     </DialogContent>
     <DialogActions><Button onClick={onClose}>{t('close')}</Button></DialogActions>
-  </Dialog>;
+  </PopupDialog>;
 }
 
 export const ScanPagesButton = memo(function ScanPagesButton({ folder, filename, revision, panel }: OcrScanBook & { panel: ViewerPanel }) {

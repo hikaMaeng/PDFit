@@ -1,6 +1,7 @@
+import { PopupDialog } from './viewer-popup/Popup.js';
 import React, { useCallback, useRef, useState } from 'react';
 import {
-  Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Typography,
+  Box, Button, CircularProgress, DialogActions, DialogContent, DialogTitle, Typography,
 } from '@mui/material';
 import FolderDestinationPicker from './FolderDestinationPicker.js';
 import BookTagDialog from './BookTagDialog.js';
@@ -282,7 +283,7 @@ export function useBookLibraryActions(options: {
         canUseAiResearch={bookResearchAccess?.() ?? false}
       />
 
-      <Dialog open={!!moveDialog} onClose={() => setMoveDialog(null)} maxWidth="xs" fullWidth>
+      <PopupDialog open={!!moveDialog} onClose={() => setMoveDialog(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('moveToFolder')}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -295,16 +296,16 @@ export function useBookLibraryActions(options: {
           <Button onClick={() => setMoveDialog(null)} disabled={moving}>{t('cancel')}</Button>
           <Button variant="contained" onClick={() => void handleMove()} disabled={!moveTarget || moving}>{moving ? t('moving') : t('move')}</Button>
         </DialogActions>
-      </Dialog>
+      </PopupDialog>
 
-      <Dialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
+      <PopupDialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('deleteConfirmation')}</DialogTitle>
         <DialogContent><Typography translate="no">{t('deletePdfQuestion', { name: confirmDelete?.filename ?? '' })}</Typography></DialogContent>
         <DialogActions>
           <Button color="error" onClick={() => setConfirmDelete(null)}>{t('cancel')}</Button>
           <Button color="error" variant="contained" sx={{ bgcolor: 'error.dark', '&:hover': { bgcolor: 'error.main' } }} onClick={() => void confirmDeleteBook()}>{t('delete')}</Button>
         </DialogActions>
-      </Dialog>
+      </PopupDialog>
 
       {tagDialog && <BookTagDialog key={dialogBookKey} file={tagDialog.file} currentTags={tagDialog.currentTags}
         tags={allTags} colors={tagColors} loading={tagLoading} busy={dialogBusy}

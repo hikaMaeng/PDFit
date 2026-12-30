@@ -52,7 +52,7 @@ export class RippleDownloads {
     if (key === this.observed && !immediate) return;
     this.observed = key;
     clearTimeout(this.timer);
-    const confirm = () => {
+    const applyVisiblePages = () => {
       const changed = ids[0] !== this.center;
       if (changed) {
         this.wave = { order: rippleOrder(ids[0], this.options.chunks.length), width: 2, pending: 0 };
@@ -61,8 +61,8 @@ export class RippleDownloads {
       if (changed) this.options.moved?.(ids[0]);
       this.pump();
     };
-    if (immediate) confirm();
-    else this.timer = setTimeout(confirm, 100);
+    if (immediate) applyVisiblePages();
+    else this.timer = setTimeout(applyVisiblePages, 100);
   }
 
   firstPaint() {

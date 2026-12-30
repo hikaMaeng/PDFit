@@ -13,11 +13,11 @@
     "packages/pdfit-librarian"
   ],
   "scripts": {
-    "build": "npm run verify:llm-requests && node scripts/sync-pdfgpu.mjs && node scripts/verify-release-contract.mjs && node scripts/build-workspace.mjs && npm run test:llm-requests && npm run test:integrity && npm run test:bot2 && npm run test:librarian",
+    "build": "npm run verify:popups && npm run verify:llm-requests && node scripts/sync-pdfgpu.mjs && node scripts/verify-release-contract.mjs && node scripts/build-workspace.mjs && npm run test:llm-requests && npm run test:integrity && npm run test:bot2 && npm run test:librarian",
     "dev:schema": "node scripts/dev-schema.mjs",
     "dev": "node scripts/dev-server.mjs",
     "sync:pdfgpu": "node scripts/sync-pdfgpu.mjs",
-    "build:pdfit": "npm run verify:llm-requests && node scripts/build-workspace.mjs && npm run test:llm-requests && npm run test:integrity && npm run test:bot2 && npm run test:librarian",
+    "build:pdfit": "npm run verify:popups && npm run verify:llm-requests && node scripts/build-workspace.mjs && npm run test:llm-requests && npm run test:integrity && npm run test:bot2 && npm run test:librarian",
     "build:native": "npm run build:pdfit && node scripts/stage-native.mjs",
     "deploy": "npm run deploy:standalone",
     "deploy:standalone": "node scripts/ensure-env.mjs && node scripts/ensure-docker-library-volume.mjs && npm run build:pdfit && docker compose --profile standalone up -d --build --wait pdfit && node scripts/refresh-pdfit-library.mjs",
@@ -25,7 +25,8 @@
     "verify:import-boundaries": "node packages/pdfit/scripts/check-import-boundaries.mjs && node packages/pdfit-bot2/scripts/check-boundaries.mjs && node packages/pdfit-librarian/scripts/check-boundaries.mjs",
     "verify:release-contract": "node scripts/verify-release-contract.mjs",
     "verify:shared-runtime-parity": "node scripts/verify-shared-runtime-parity.mjs apps/pdfit",
-    "verify:repo": "npm run verify:llm-requests && node scripts/verify-repo.mjs && node scripts/verify-release-contract.mjs",
+    "verify:popups": "node scripts/check-popups.mjs",
+    "verify:repo": "npm run verify:popups && npm run verify:llm-requests && node scripts/verify-repo.mjs && node scripts/verify-release-contract.mjs",
     "verify:llm-requests": "node packages/pdfit/scripts/check-llm-request-parameters.mjs",
     "test:llm-requests": "node --test packages/pdfit/tests/llm-request-policy.test.mjs",
     "test:integration": "node scripts/build-workspace.mjs && node packages/pdfit/scripts/test-integration.mjs",

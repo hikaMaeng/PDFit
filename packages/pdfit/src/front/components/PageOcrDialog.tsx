@@ -1,3 +1,4 @@
+import { PopupEditorActions } from './viewer-popup/Popup.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import React, { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Box, Button, CircularProgress, Divider, IconButton, Tab, Tabs, Typography } from '@mui/material';
@@ -159,7 +160,7 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled
       </Box>
       {translating ? <PageTranslationRefresh /> : <ViewerPopupRefreshButton onRefresh={pageOcrModel.checkPage} disabled={blocked || state.status === 'pending'} busy={summary ? !!pageSummaryModel.pending : state.status === 'checking'} />}
     </>}>
-    <Box id="page-text-panel" role="tabpanel" aria-labelledby={titleId} ref={scrollRef} data-testid="page-ocr-scroll" sx={{
+    <Box data-popup-body="" id="page-text-panel" role="tabpanel" aria-labelledby={titleId} ref={scrollRef} data-testid="page-ocr-scroll" sx={{
       display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, p: 2,
       overflow: 'auto', overscrollBehavior: 'contain',
     }}>
@@ -204,18 +205,16 @@ function PageOcrPopup({ bookKey, page, pageCount, viewerPage, translationEnabled
       </>}
       {!translating && <PageSpeechAlert />}
     </Box>
-    {!translating && <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', minHeight: 36,
+    {!translating && showSpeech && !confirming && <Box component="footer" dir="ltr" sx={{ display: 'flex', flexShrink: 0, alignItems: 'center', minHeight: 36,
       pl: 1, pr: 3, py: .25, columnGap: .5, borderTop: 1, borderColor: 'divider',
       '@container page-ocr (max-width: 460px)': { flexWrap: 'wrap' } }}>
-      {showSpeech && !confirming ? <>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: .5, minWidth: 0, flex: 1,
-          '@container page-ocr (max-width: 460px)': { flexBasis: '100%' } }}>
-          <PageSpeechButton following={continuingSpeech} onPage={onPage} />
-          {(summary || state.status === 'ready') && <PageSpeechProgressBoxes summary={summary} onPage={onPage} />}
-          <PageSpeechProgress summary={summary} />
-        </Box>
-        <PageSpeechSettings />
-      </> : null}
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: .5, minWidth: 0, flex: 1,
+        '@container page-ocr (max-width: 460px)': { flexBasis: '100%' } }}>
+        <PageSpeechButton following={continuingSpeech} onPage={onPage} />
+        {(summary || state.status === 'ready') && <PageSpeechProgressBoxes summary={summary} onPage={onPage} />}
+        <PageSpeechProgress summary={summary} />
+      </Box>
+      <PageSpeechSettings />
     </Box>}
   </ViewerPopupFrame>;
 }
@@ -234,13 +233,15 @@ const OcrEditor = memo(function OcrEditor() {
         font: 'inherit', fontSize: '.875rem', lineHeight: 1.6, color: 'text.primary', bgcolor: 'background.paper',
         border: 1, borderColor: 'divider', borderRadius: 1,
       }} />
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: .5, mt: 1 }}>
-      {editor.result.source !== 'blank' ? <Button size="small" sx={{ mr: 'auto' }}
-        disabled={editor.saving || editor.saveError === 'conflict'}
-        onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
-      <Button size="small" disabled={editor.saving} onClick={pageOcrModel.cancelEdit}>{t('cancel')}</Button>
-      <Button size="small" variant="contained" disabled={editor.saving || editor.saveError === 'conflict' || editor.draft === editor.result.text}
-        onClick={() => void pageOcrModel.save()}>{t(editor.saving ? 'saving' : 'save')}</Button>
-    </Box>
+    <PopupEditorActions>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: .5, mt: 1 }}>
+        {editor.result.source !== 'blank' ? <Button size="small" sx={{ mr: 'auto' }}
+          disabled={editor.saving || editor.saveError === 'conflict'}
+          onClick={() => void pageOcrModel.markBlank()}>{t(RSC.VIEWER_OCR_MARK_NO_RESULT_BUTTON)}</Button> : null}
+        <Button size="small" disabled={editor.saving} onClick={pageOcrModel.cancelEdit}>{t('cancel')}</Button>
+        <Button size="small" variant="contained" disabled={editor.saving || editor.saveError === 'conflict' || editor.draft === editor.result.text}
+          onClick={() => void pageOcrModel.save()}>{t(editor.saving ? 'saving' : 'save')}</Button>
+      </Box>
+    </PopupEditorActions>
   </>;
 });

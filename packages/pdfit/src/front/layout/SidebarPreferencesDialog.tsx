@@ -1,6 +1,6 @@
+import { PopupDialog } from '../components/viewer-popup/Popup.js';
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -40,7 +40,7 @@ export default function SidebarPreferencesDialog({
   language,
 }: SidebarPreferencesDialogProps) {
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth aria-labelledby="pdfit-preferences-title" data-testid="preferences-dialog">
+    <PopupDialog open={open} onClose={onClose} maxWidth="xs" fullWidth aria-labelledby="pdfit-preferences-title" data-testid="preferences-dialog">
       <DialogTitle id="pdfit-preferences-title">{t(RSC.SETTINGS)}</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         {language && (
@@ -72,6 +72,6 @@ export default function SidebarPreferencesDialog({
         </ToggleButtonGroup>
       </DialogContent>
       <DialogActions><Button onClick={onClose}>{t(RSC.CLOSE)}</Button></DialogActions>
-    </Dialog>
+    </PopupDialog>
   );
 }

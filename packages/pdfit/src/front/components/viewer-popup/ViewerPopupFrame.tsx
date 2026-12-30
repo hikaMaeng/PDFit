@@ -1,3 +1,5 @@
+import { PopupDialog } from './Popup.js';
+import { usePhoneViewer } from '../../hooks/usePhoneViewer.js';
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Box, Paper, Typography, type SxProps, type Theme } from '@mui/material';
@@ -63,35 +65,31 @@ export function ViewerPopupFrame({ kind, book, bookKey, id, testId, position = '
   title, subtitle, icon, heading, ariaLabel, labelledBy, moveLabel, headerTestId, headerSx, actions, actionsSx, sx,
   defaultRect = sidePanel, minWidth = 320, minHeight = 300, open = true, focusKey, autoFocus = true,
   closeDisabled, onClose, onEscape, children }: ViewerPopupFrameProps) {
+  const phone = usePhoneViewer();
   const titleId = useId();
   const header = useRef<HTMLElement>(null);
   const { popupRef, rect, layerId, moveHandleProps, resizeHandleProps } = useViewerPopupGeometry({
-    kind, bookKey: bookKey ?? (book ? viewerPopupBookKey(book) : 'library'), defaultRect, minWidth, minHeight, open,
+    kind, bookKey: bookKey ?? (book ? viewerPopupBookKey(book) : 'library'), defaultRect, minWidth, minHeight, open: open && !phone,
   });
   useEffect(() => {
     // A field that focused itself on opening keeps the focus.
     if (autoFocus && open && !popupRef.current?.contains(document.activeElement)) header.current?.focus({ preventScroll: true });
-  }, [autoFocus, open, focusKey, position]);
+  }, [autoFocus, open, focusKey, position, phone]);
   const panel = component === 'aside';
   const close = <ViewerPopupCloseButton onClose={onClose} disabled={closeDisabled} />;
-  const popup = <ViewerPopupLayer id={layerId}><Paper ref={popupRef} component={component} id={id} data-testid={testId}
-    role={panel ? undefined : 'dialog'} aria-modal={panel ? undefined : false} aria-label={ariaLabel}
-    aria-labelledby={ariaLabel ? undefined : labelledBy ?? (title && !heading ? titleId : undefined)} elevation={16}
-    onKeyDown={(event: KeyboardEvent) => {
-      // Viewer shortcuts must not fire while the reader works inside a popup.
-      if (!panel) event.stopPropagation();
-      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
-      event.stopPropagation();
-      if (onEscape) onEscape();
-      else if (!closeDisabled) onClose();
-    }}
-    sx={[{ position, left: rect.x, top: rect.y, width: rect.width, height: rect.height, boxSizing: 'border-box',
-      display: open ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden', borderRadius: 2, border: 1, borderColor: 'divider',
-      bgcolor: 'background.paper', backgroundImage: 'none' }, ...list(sx)]}>
-    <Box component="header" ref={header} data-testid={headerTestId} {...viewerPopupTitleBarProps(moveHandleProps, moveLabel)} dir="ltr"
+  const keyDown = (event: KeyboardEvent) => {
+    // Viewer shortcuts must not fire while the reader works inside a popup.
+    if (!panel) event.stopPropagation();
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    event.stopPropagation();
+    if (onEscape) onEscape();
+    else if (!closeDisabled) onClose();
+  };
+  const content = <>
+    <Box component="header" ref={header} data-testid={headerTestId} {...(phone ? { tabIndex: -1 } : viewerPopupTitleBarProps(moveHandleProps, moveLabel))} dir="ltr"
       sx={[{ ...viewerPopupTitleBarSx, display: 'flex', flexShrink: 0, alignItems: 'center', gap: .75, pl: 1,
         paddingRight: VIEWER_POPUP_CLOSE_INSET, py: .75, borderBottom: 1, borderColor: 'divider' }, ...list(headerSx)]}>
-      <DragIndicatorIcon fontSize="small" color="action" />
+      {!phone && <DragIndicatorIcon fontSize="small" color="action" />}
       {heading ? <>
         {heading}
         <Box sx={[{ display: 'flex', alignItems: 'center', gap: .25, marginLeft: 'auto' }, ...list(actionsSx)]}>{actions}{close}</Box>
@@ -106,6 +104,21 @@ export function ViewerPopupFrame({ kind, book, bookKey, id, testId, position = '
       </>}
     </Box>
     {children}
+  </>;
+  if (phone) {
+    const paper = { id, ref: popupRef, 'data-testid': testId, sx, onKeyDown: keyDown };
+    return <PopupDialog open={open} keepMounted transitionDuration={0} disableEscapeKeyDown
+      aria-label={ariaLabel} aria-labelledby={ariaLabel ? undefined : labelledBy ?? titleId}
+      PaperProps={paper}>{content}</PopupDialog>;
+  }
+  const popup = <ViewerPopupLayer id={layerId}><Paper ref={popupRef} component={component} id={id} data-testid={testId}
+    role={panel ? undefined : 'dialog'} aria-modal={panel ? undefined : false} aria-label={ariaLabel}
+    aria-labelledby={ariaLabel ? undefined : labelledBy ?? (title && !heading ? titleId : undefined)} elevation={16}
+    onKeyDown={keyDown}
+    sx={[{ position, left: rect.x, top: rect.y, width: rect.width, height: rect.height, boxSizing: 'border-box',
+      display: open ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden', borderRadius: 2, border: 1, borderColor: 'divider',
+      bgcolor: 'background.paper', backgroundImage: 'none' }, ...list(sx)]}>
+    {content}
     <ViewerPopupResizeHandle {...resizeHandleProps} />
   </Paper></ViewerPopupLayer>;
   return position === 'fixed' ? (typeof document === 'undefined' ? null : createPortal(popup, document.body)) : popup;

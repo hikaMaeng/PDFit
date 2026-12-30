@@ -236,3 +236,5 @@ const messages = {
 export function driveText(language: PdfitLanguage, key: DriveTextKey) {
   return messages[language][key];
 }
+
+export const driveName = 'Google Drive';

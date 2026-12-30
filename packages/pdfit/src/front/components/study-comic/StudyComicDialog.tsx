@@ -49,7 +49,7 @@ export const StudyComicDialog = memo(function StudyComicDialog({ model, bookKey,
 
   return <StudyComicPopup kind="study-comic" bookKey={bookKey} title={dialogTitle} onClose={model.close}
     subtitle={`${section.title} · ${t(k.range, { first: section.first, last: section.last })}`}>
-    <Box sx={{ p: editor ? 2 : 0, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain',
+    <Box data-popup-body="" sx={{ p: editor ? 2 : 0, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain',
       containerType: 'size' }}>
       <ComicProgress model={model} />
       {(!progress && processing || editorLoading || editorSaving) && <Typography role="status" sx={{ px: 2, py: 1.25 }}>
@@ -145,7 +145,7 @@ function ComicActions({ model, busy }: ComicControlProps) {
   const job = status?.job;
   const resumable = job?.resumable;
   return (
-    <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, p: 1, paddingInlineEnd: 3, justifyContent: 'flex-end',
+    <Stack component="footer" direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, p: 1, paddingInlineEnd: 3, justifyContent: 'flex-end',
       borderTop: 1, borderColor: 'divider' }}>
       {model.picker ? <>
         <Button onClick={model.closePicker} disabled={busy && !model.waitingForSource}>{t('cancel')}</Button>

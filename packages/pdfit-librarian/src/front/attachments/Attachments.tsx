@@ -1,10 +1,13 @@
-import { useState } from 'react';
-import { Box, ButtonBase, Dialog, IconButton, Paper, Typography } from '@mui/material';
+import { createContext, useContext, useState, type ComponentType } from 'react';
+import { Box, ButtonBase, IconButton, Paper, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import PictureAsPdfOutlinedIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import { LIBRARIAN_PATH, type LibrarianImage, type LibrarianTurn } from '../../common/protocol/librarian/index.js';
 import type { LibrarianText } from '../messages.js';
 import type { Conversation } from '../model/Conversation.js';
+
+export type ImagePopup = ComponentType<{ name: string; src: string; onClose: () => void }>;
+export const PreviewContext = createContext<ImagePopup | null>(null);
 
 type Props = {
   t: LibrarianText;
@@ -14,6 +17,7 @@ type Props = {
 };
 
 export function Attachments({ t, images, uploads, draft }: Props) {
+  const Preview = useContext(PreviewContext);
   const [preview, setPreview] = useState<{ src: string; name: string }>();
   if (!images?.length && !uploads?.length) return null;
   const size = draft ? 88 : 76;
@@ -40,10 +44,6 @@ export function Attachments({ t, images, uploads, draft }: Props) {
       {draft && <IconButton size="small" aria-label={t.remove(file.name)}
         onClick={() => draft.pdfs.set(items => items.filter((_, i) => i !== index))}><CloseIcon fontSize="small" /></IconButton>}
     </Paper>)}
-    {preview && <Dialog open maxWidth={false} aria-label={preview.name} onClose={() => setPreview(undefined)}>
-      <Box component="img" src={preview.src} alt={preview.name} sx={{ maxWidth: '90vw', maxHeight: '85vh', objectFit: 'contain' }} />
-      <IconButton aria-label={t.close} onClick={() => setPreview(undefined)}
-        sx={{ position: 'absolute', top: 4, right: 4, bgcolor: 'background.paper' }}><CloseIcon /></IconButton>
-    </Dialog>}
+    {preview && Preview && <Preview {...preview} onClose={() => setPreview(undefined)} />}
   </Box>;
 }

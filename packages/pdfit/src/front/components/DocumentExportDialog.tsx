@@ -1,9 +1,9 @@
+import { PopupDialog } from './viewer-popup/Popup.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import { useEffect, useState } from 'react';
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -60,7 +60,7 @@ export default function DocumentExportDialog(props: DocumentExportDialogProps) {
     }
   };
 
-  return <Dialog open={props.open} onClose={busy ? undefined : props.onClose} fullWidth maxWidth="sm" aria-labelledby="document-export-title"
+  return <PopupDialog open={props.open} onClose={busy ? undefined : props.onClose} fullWidth maxWidth="sm" aria-labelledby="document-export-title"
     PaperProps={{ ref: paperRef }}>
     <DialogTitle id="document-export-title" {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, pb: 1 }}>
       <Typography component="span" variant="h6" sx={{ display: 'block', fontWeight: 800 }}>{t('exportDocument')}</Typography>
@@ -80,5 +80,5 @@ export default function DocumentExportDialog(props: DocumentExportDialogProps) {
         ? <Button variant="contained" onClick={() => void runDownload()} disabled={busy}>{busy ? t('exporting') : t('export')}</Button>
         : <Button component="a" role="button" variant="contained" href={originalPdfDownloadUrl(props.documentUrl)} download={props.filename} disabled={busy}>{t('export')}</Button>}
     </DialogActions>
-  </Dialog>;
+  </PopupDialog>;
 }

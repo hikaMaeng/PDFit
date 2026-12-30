@@ -1,3 +1,4 @@
+import { usePopupRequest } from '../viewer-popup/Popup.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Box, Button, Container, CssBaseline, Divider, Link, MenuItem, Stack, TextField, ThemeProvider, Typography, createTheme } from '@mui/material';
 import { createPdfitBaseTheme } from '../../../client/shared/theme.js';
@@ -48,6 +49,7 @@ function Discussion({ url, owner = false, summary }: { url: string; owner?: bool
   const [open, setOpen] = useState(!owner);
   const [data, setData] = useState<Thread>();
   const [busy, setBusy] = useState(true);
+  const { ask, dialog } = usePopupRequest();
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(false);
   const [revocation, setRevocation] = useState<{ postId: string; policy: FormDataEntryValue | null }>();
@@ -95,6 +97,7 @@ function Discussion({ url, owner = false, summary }: { url: string; owner?: bool
   const badge = data ? { visibility: data.visibility, count: data.replies.length } : summary;
   const shared = data?.postId ? window.location.origin + '/post/' + data.postId : undefined;
   return <Stack spacing={1.5} mt={1} aria-busy={needsThread && busy}>
+    {dialog}
     {owner && <Button size="small" sx={{ alignSelf: 'start' }} startIcon={<ForumOutlinedIcon />} aria-expanded={open}
       onClick={() => setOpen(!open)}>
       {t(R.THREAD)} {badge && <> · {t(access[badge.visibility])} · {badge.count}</>}
@@ -128,7 +131,7 @@ function Discussion({ url, owner = false, summary }: { url: string; owner?: bool
           <Link href={shared} target="_blank" rel="noreferrer" sx={{ overflowWrap: 'anywhere' }}>{shared}</Link>
           <Button size="small" onClick={async () => {
             try { await navigator.clipboard.writeText(shared); setCopied(true); }
-            catch { window.prompt(t(R.COPY), shared); }
+            catch { void ask(t(R.COPY), undefined, shared); }
           }}>{t(copied ? 'ocrCopied' : R.COPY)}</Button>
         </Stack>}
       </Box> : <Box component="article">

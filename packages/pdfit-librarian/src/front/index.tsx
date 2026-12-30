@@ -1,4 +1,4 @@
-import { Attachments } from './attachments/Attachments.js';
+import { Attachments, PreviewContext, type ImagePopup } from './attachments/Attachments.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Paper, Select, Stack, Tooltip, Typography } from '@mui/material';
 import LocalLibraryOutlinedIcon from '@mui/icons-material/LocalLibraryOutlined';
@@ -112,7 +112,7 @@ function SessionPicker({ model, t, disabled, chooseSession }: {
   );
 }
 
-export function LibrarianAssistant({ Markdown, host, Frame }: { host: LibrarianHost; Frame: LibrarianFrame; Markdown: MarkdownView }) {
+export function LibrarianAssistant({ Preview, Markdown, host, Frame }: { host: LibrarianHost; Frame: LibrarianFrame; Markdown: MarkdownView; Preview: ImagePopup }) {
   const [open, setOpen] = useState(() => stored(OPEN_KEY) === '1');
   const model = useMemo(() => conversationFor(host), []);
   useSyncExternalStore(model.selection.subscribe, model.selection.getVersion, model.selection.getVersion);
@@ -401,7 +401,7 @@ export function LibrarianAssistant({ Markdown, host, Frame }: { host: LibrarianH
   };
 
   const close = () => { setOpen(false); launcherRef.current?.focus(); };
-  return <>
+  return <PreviewContext.Provider value={Preview}>
     <Tooltip title={t.name}><IconButton ref={launcherRef} data-testid="library-bot-toggle" aria-haspopup="dialog" aria-label={t.name}
         aria-controls={open ? panelId : undefined} aria-expanded={open} onClick={toggle}
         sx={{ position: 'fixed', right: 18, bottom: 78, zIndex: 30, width: 46, height: 46, color: 'primary.main', bgcolor: 'background.paper', border: '1px solid', borderColor: 'primary.main', boxShadow: 3 }}>
@@ -412,7 +412,7 @@ export function LibrarianAssistant({ Markdown, host, Frame }: { host: LibrarianH
         <SessionPicker model={model} t={t} disabled={busy || loading} chooseSession={chooseSession} />
         <Tooltip title={t.newConversation}><span><IconButton size="small" disabled={busy || loading} onClick={() => { model.accept(null); setError(''); }} aria-label={t.newConversation}><AddIcon fontSize="small" /></IconButton></span></Tooltip>
       </>}>
-      <Box ref={log} role="log" aria-label={t.name} onScroll={event => { const { scrollTop, clientHeight, scrollHeight } = event.currentTarget; followEnd.current = scrollHeight - scrollTop - clientHeight < 48; }}
+      <Box data-popup-body="" ref={log} role="log" aria-label={t.name} onScroll={event => { const { scrollTop, clientHeight, scrollHeight } = event.currentTarget; followEnd.current = scrollHeight - scrollTop - clientHeight < 48; }}
         sx={{ flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain', p: 1.5 }}>
         <Box ref={content}>
           {loading && <CircularProgress size={22} />}
@@ -443,5 +443,5 @@ export function LibrarianAssistant({ Markdown, host, Frame }: { host: LibrarianH
       <Composer model={model} t={t} busy={busy} running={!!runningId} loading={loading} setError={setError}
         submit={submit} cancel={cancel} />
     </Frame>}
-  </>;
+  </PreviewContext.Provider>;
 }

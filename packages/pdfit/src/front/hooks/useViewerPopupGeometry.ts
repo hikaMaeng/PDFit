@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react';
-import { adjustPopupRect, fitPopupRect, getPopupPreference, type PopupBounds, type PopupGesture,
+import { adjustPopupRect, fitPopupRect, restorePopupRect, getPopupPreference, type PopupBounds, type PopupGesture,
   type PopupRect, type ViewerPopupKind } from '../model/viewerPopupGeometry.js';
 export { ViewerPopupLayer } from './useViewerPopupLayer.js';
 import { useViewerPopupIdentity } from './useViewerPopupLayer.js';
@@ -73,7 +73,7 @@ export function useViewerPopupGeometry({ kind, bookKey, defaultRect, minWidth, m
   const saved = useSyncExternalStore(preference.subscribe, preference.getSnapshot, () => null);
   const preferred = saved ?? defaultRect(bounds);
   const minimum = { width: minWidth, height: minHeight };
-  const rect = fitPopupRect(preferred, bounds, minimum);
+  const rect = saved ? restorePopupRect(saved, bounds, minimum) : fitPopupRect(preferred, bounds, minimum);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -100,7 +100,7 @@ export function useViewerPopupGeometry({ kind, bookKey, defaultRect, minWidth, m
         preference.save({ ...preferred, x: start.x === next.x ? preferred.x : next.x, y: start.y === next.y ? preferred.y : next.y });
       }
     } else if (start.width !== next.width || start.height !== next.height) {
-      preference.save({ ...preferred, x: start.x, y: start.y, width: start.width === next.width ? preferred.width : next.width,
+      preference.save({ ...preferred, x: next.x, y: next.y, width: start.width === next.width ? preferred.width : next.width,
         height: start.height === next.height ? preferred.height : next.height });
     }
   }
@@ -139,7 +139,7 @@ export function useViewerPopupGeometry({ kind, bookKey, defaultRect, minWidth, m
       onPointerUp(event: PointerEvent<HTMLElement>) {
         const drag = currentDrag(event);
         if (!drag) return;
-        saveChange(gesture, fitPopupRect(drag.rect, bounds, minimum), nextRect(drag, event));
+        saveChange(gesture, restorePopupRect(drag.rect, bounds, minimum), nextRect(drag, event));
         cancel(event);
       },
       onPointerCancel: cancel,

@@ -1,5 +1,6 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { useEffect, useId, useMemo, useSyncExternalStore } from 'react';
-import { Alert, Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Typography } from '@mui/material';
+import { Alert, Box, Button, DialogContent, DialogTitle, IconButton, Typography } from '@mui/material';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { stickerUrl } from '../../api/stickers.js';
 import { BookStickers, sortedStickers, watchStickers } from '../../model/stickers.js';
@@ -24,7 +25,7 @@ export function BookStickerButton({ book, disabled }: { book: OpenViewerRequest 
       data-testid="book-stickers" onClick={model.show} sx={bookCountButtonSx}>
       <img src={bookStickerGraphic(model.count)} alt="" width={28} height={27} draggable={false} />
     </IconButton>
-    {model.open && <Dialog open fullWidth maxWidth="sm" onClose={model.close} aria-labelledby={title} PaperProps={{ ref: paperRef }}>
+    {model.open && <PopupDialog open fullWidth maxWidth="sm" onClose={model.close} aria-labelledby={title} PaperProps={{ ref: paperRef }}>
       <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: 1 }}>
         <Typography id={title} component="span" fontWeight={700} noWrap flex={1}>{label} · {book.filename}</Typography>
         <ViewerPopupCloseButton onClose={model.close} />
@@ -45,6 +46,6 @@ export function BookStickerButton({ book, disabled }: { book: OpenViewerRequest 
             </Box>
           </Box>)}
       </DialogContent>
-    </Dialog>}
+    </PopupDialog>}
   </>;
 }

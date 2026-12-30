@@ -38,3 +38,13 @@ test('closing and reopening a retained panel puts it above the other open panels
   stack.bringToFront('bot');
   assert.equal(stack.zIndex('bot'), top);
 });
+
+test('partly hidden window corners stay above the library drawer and below modal dialogs', () => {
+  const stack = new ViewerPopupStack();
+  for (let i = 0; i < 16; i++) {
+    const id = String(i);
+    stack.bringToFront(id);
+    assert.ok(stack.zIndex(id) > 1200);
+    assert.ok(stack.zIndex(id) + 1 < 1300);
+  }
+});

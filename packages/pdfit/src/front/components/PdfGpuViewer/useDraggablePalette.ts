@@ -1,3 +1,4 @@
+import { popupPosition } from '../../model/viewerPopupGeometry.js';
 import { accountScopedName } from '../../model/browserAccount.js';
 import { useViewerPopupLayer } from '../../hooks/useViewerPopupLayer.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -6,7 +7,7 @@ type PalettePosition = { x: number; y: number };
 type DragStart = PalettePosition & { clientX: number; clientY: number; pointerId: number };
 
 const DEFAULT_POSITION: PalettePosition = { x: 12, y: 12 };
-const EDGE_GAP = 8;
+
 
 export function savedPosition(storageKey: string, initialPosition: PalettePosition): PalettePosition {
   if (typeof window === 'undefined') return initialPosition;
@@ -18,7 +19,7 @@ export function savedPosition(storageKey: string, initialPosition: PalettePositi
   }
 }
 
-/** Keeps a floating viewer palette draggable, keyboard-movable, and inside its parent. */
+/** Keeps a floating viewer palette draggable, keyboard-movable, and reachable in its parent. */
 export function useDraggablePalette(storageKey: string, initialPosition = DEFAULT_POSITION) {
   const { x: initialX, y: initialY } = initialPosition;
   const paletteRef = useRef<HTMLDivElement>(null);
@@ -32,10 +33,8 @@ export function useDraggablePalette(storageKey: string, initialPosition = DEFAUL
     const palette = paletteRef.current;
     const parent = palette?.offsetParent as HTMLElement | null;
     if (!palette || !parent) return candidate;
-    return {
-      x: Math.max(EDGE_GAP, Math.min(candidate.x, Math.max(EDGE_GAP, parent.clientWidth - palette.offsetWidth - EDGE_GAP))),
-      y: Math.max(EDGE_GAP, Math.min(candidate.y, Math.max(EDGE_GAP, parent.clientHeight - palette.offsetHeight - EDGE_GAP))),
-    };
+    return popupPosition({ ...candidate, width: palette.offsetWidth, height: palette.offsetHeight },
+      { width: parent.clientWidth, height: parent.clientHeight });
   }, []);
 
   const save = useCallback((position: PalettePosition) => {

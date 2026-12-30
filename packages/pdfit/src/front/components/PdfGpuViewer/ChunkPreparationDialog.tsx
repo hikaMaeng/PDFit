@@ -1,5 +1,6 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { memo, useId, useSyncExternalStore } from 'react';
-import { Box, Dialog, DialogContent, DialogTitle, LinearProgress, Typography } from '@mui/material';
+import { Box, DialogContent, DialogTitle, LinearProgress, Typography } from '@mui/material';
 import type { ViewerOpeningModel } from '../../model/viewerOpening.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { RSC } from './resource.js';
@@ -15,7 +16,7 @@ export const ChunkPreparationDialog = memo(function ChunkPreparationDialog({ ope
   if (!progress) return null;
   const counts = 'total' in progress ? progress : undefined;
   const percent = counts && Math.floor(100 * counts.completed / counts.total);
-  return <Dialog open fullWidth maxWidth="xs" aria-labelledby={title} aria-describedby={detail}
+  return <PopupDialog open fullWidth maxWidth="xs" aria-labelledby={title} aria-describedby={detail}
     data-testid="pdf-preparation" disableEscapeKeyDown>
     <DialogTitle id={title} sx={{ pb: 0.5 }}>{t(RSC.preparing)}</DialogTitle>
     <DialogContent>
@@ -32,5 +33,5 @@ export const ChunkPreparationDialog = memo(function ChunkPreparationDialog({ ope
         </Box>}
       </Box>
     </DialogContent>
-  </Dialog>;
+  </PopupDialog>;
 });

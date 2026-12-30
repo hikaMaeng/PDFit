@@ -1,3 +1,4 @@
+import { usePhoneViewer } from '../../hooks/usePhoneViewer.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { type ReactElement, memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
@@ -95,6 +96,7 @@ const OutlineComicButton = memo(function OutlineComicButton({ comic, book, comic
 });
 
 const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, readOutline, storage, comicBook, pageCount, currentPage, onSelectPage, onClose }: Props) {
+  const phone = usePhoneViewer();
   const { t, language } = usePdfitI18n();
   const theme = useTheme();
   const editorId = useId();
@@ -210,7 +212,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     {changing && <LinearProgress aria-label={t('tableOfContents')} />}
     {error && <DismissibleAlert severity="error" sx={{ m: 2 }}>{t(messages[error])}</DismissibleAlert>}
     <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
-      <Box sx={{ height: '100%', overflow: 'auto' }}>
+      <Box data-popup-body="" sx={{ height: '100%', overflow: 'auto' }}>
       {automatic && (pending ? (
         <Box sx={{ p: 2, '& > section': { position: 'static', boxShadow: 'none', border: 0, bgcolor: 'transparent' } }}>
           <LinearProgress aria-label={t(RSC.VIEWER_OUTLINE_AUTO_BUTTON)} />
@@ -348,7 +350,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
               <button className="outline-entry" type="button" data-testid="pdf-outline-entry"
                 data-page={page ?? ''} data-depth={entry.depth} disabled={page === null || changing}
                 aria-current={entry.key === currentKey ? 'location' : undefined}
-                onClick={() => { if (page !== null) onSelectPage(page); }}
+                onClick={() => { if (page !== null) { onSelectPage(page); if (phone) close(); } }}
                 style={{ paddingInlineStart: theme.spacing(2 + Math.min(entry.depth, 8) * 2) }}>
                 <span>{entry.title || '—'}</span>
                 <span>{page ?? t('tocNoPage')}</span>
@@ -370,7 +372,7 @@ const PdfOutlineDialog = memo(function PdfOutlineDialog({ id, bookKey, open, rea
     </Box>
     {comicBook && <StudyComicEntryNotice model={comic} />}
     {/* Remount the controls so switching modes cannot submit the newly opened form. */}
-    <Box key={mode} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5, py: 0.75, paddingInlineStart: 1, paddingInlineEnd: 3, borderTop: 1, borderColor: 'divider' }}>
+    <Box component="footer" key={mode} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5, py: 0.75, paddingInlineStart: 1, paddingInlineEnd: 3, borderTop: 1, borderColor: 'divider' }}>
       {mode === 'view' ? <>
         {logButton}
         {!busy && canSave && <Button disabled={!pageCount} onClick={() => void model.buildFromPages(pageCount)}>{t(RSC.VIEWER_OUTLINE_AUTO_BUTTON)}</Button>}

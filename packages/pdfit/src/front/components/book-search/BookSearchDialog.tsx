@@ -1,5 +1,6 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { Box, Button, Dialog, DialogContent, DialogTitle, Tab, Tabs, TextField } from '@mui/material';
+import { Box, Button, DialogContent, DialogTitle, Tab, Tabs, TextField } from '@mui/material';
 import { BOOK_SEARCH_SCOPES, SEARCH_QUERY_MAX_LENGTH, type SearchBook } from '../../../common/protocol/search/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import BookCommentsDialog from '../book-comments/BookCommentsDialog.js';
@@ -74,7 +75,7 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
   });
 
   return <>
-    <Dialog open fullWidth maxWidth="sm" onClose={close} aria-labelledby={titleId} PaperProps={{ id, ref: paperRef,
+    <PopupDialog open fullWidth maxWidth="sm" onClose={close} aria-labelledby={titleId} PaperProps={{ id, ref: paperRef,
       onKeyDown: (event: KeyboardEvent) => { if (event.key !== 'Escape') event.stopPropagation(); },
       sx: { m: { xs: 1, sm: 3 }, width: { xs: 'calc(100% - 16px)', sm: 'calc(100% - 48px)' }, maxHeight: 'calc(100% - 16px)' },
     }}>
@@ -110,7 +111,7 @@ export default function BookSearchDialog({ id, book, pageCount, close, navigate,
             refreshVersion={refreshVersion} onSearchingChange={setSearching} />}
         </Box>)}
       </DialogContent>
-    </Dialog>
+    </PopupDialog>
     {preview?.scope === 'book-comment' && <CommentPreview book={book} id={preview.id} close={() => setPreview(null)} />}
     {preview && preview.scope !== 'book-comment' &&
       <BookClipsDialog book={book} initialClipId={preview.id} onClose={() => setPreview(null)} />}

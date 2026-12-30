@@ -1,7 +1,8 @@
+import { PopupDialog } from '@pdfit/pdfit/client/shared';
 
 import { Fragment, memo, useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, List,
+  Alert, Box, Button, DialogActions, DialogContent, DialogTitle, IconButton, List,
   ListItem, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import type { SxProps, Theme } from '@mui/material/styles';
@@ -17,7 +18,7 @@ import { SidebarFolderSection, usePdfitI18n } from '@pdfit/pdfit/client/service'
 import { driveBookCollections, parseDriveBookCollection, type DriveAccount, type DriveMount } from '@pdfit/pdfit/common/protocol/free-drive';
 import { freeDriveFolderHref as folderPath, freeDriveFolderModel, freeDriveLibrary } from '@pdfit/pdfit/front/model/freeDriveModel';
 import FreeDriveFolder from '@pdfit/pdfit/front/pages/FreeDriveFolder';
-import { driveText } from './resource';
+import { driveName, driveText } from './resource';
 
 const drivePath = '/drive';
 
@@ -69,7 +70,7 @@ export function DriveSidebarSections(styles: DriveSidebarStyles) {
   const state = useDriveSnapshot(() => freeDriveLibrary.state);
   const { language } = usePdfitI18n();
   if (!state?.accounts.length) {
-    return <SidebarFolderSection label="Google Drive" icon={<AddToDriveIcon sx={{ fontSize: 18, color: 'primary.main' }} />}
+    return <SidebarFolderSection label={driveName} icon={<AddToDriveIcon sx={{ fontSize: 18, color: 'primary.main' }} />}
       actions={<DriveSectionAction to={drivePath} label={driveText(language, 'add')} onNavigate={styles.onNavigate}>
         <AddToDriveIcon />
       </DriveSectionAction>} />;
@@ -92,7 +93,7 @@ const DriveAccountSection = memo(function DriveAccountSection({ account, mounts,
   const accountQuery = new URLSearchParams({ account: account.id });
   const manageHref = `${drivePath}?${accountQuery}`;
   const addFolderHref = `${manageHref}&add=folder`;
-  return <SidebarFolderSection label={account.email} ariaLabel={`Google Drive (${account.email})`} testId="lnb-drive-section" open={open}
+  return <SidebarFolderSection label={account.email} ariaLabel={`${driveName} (${account.email})`} testId="lnb-drive-section" open={open}
     onToggle={() => setOpen((value) => !value)}
     icon={<AddToDriveIcon sx={{ fontSize: 18, color: 'primary.main' }} />}
     actions={<>
@@ -263,7 +264,7 @@ export function DriveLibrary() {
       {orderedAccounts.map(account => <AccountFolders key={account.id} account={account} mounts={model.mountsFor(account.id)}
         onDisconnect={setDisconnect} focusFolderEntry={account === requestedAccount && search.get('add') === 'folder'} />)}
     </Stack>}
-    <Dialog open={disconnect !== null} onClose={() => setDisconnect(null)} aria-labelledby="drive-disconnect-title">
+    <PopupDialog open={disconnect !== null} onClose={() => setDisconnect(null)} aria-labelledby="drive-disconnect-title">
       <DialogTitle id="drive-disconnect-title">{label('disconnect')}</DialogTitle>
       <DialogContent>
         <Typography>{disconnect?.email}</Typography>
@@ -276,14 +277,14 @@ export function DriveLibrary() {
           setDisconnect(null);
         }}>{label('disconnect')}</Button>
       </DialogActions>
-    </Dialog>
+    </PopupDialog>
   </Stack>;
 }
 
 export function DriveBookCollection() {
   const [search] = useSearchParams();
   const collection = parseDriveBookCollection(search.get('collection')) ?? 'favorites';
-  return <FreeDriveFolder key={collection} collection={collection} mountName="Google Drive" renderError={(status) => <DriveError status={status} />} />;
+  return <FreeDriveFolder key={collection} collection={collection} mountName={driveName} renderError={(status) => <DriveError status={status} />} />;
 }
 
 export function DriveMountedFolder() {
@@ -293,7 +294,7 @@ export function DriveMountedFolder() {
   const { language } = usePdfitI18n();
   const name = useDriveSnapshot(() => freeDriveLibrary.state?.mounts.find(item => item.id === mountId)?.name);
   return <FreeDriveFolder key={JSON.stringify([mountId, folderId])} mountId={mountId} folderId={folderId}
-    mountName={name ?? 'Google Drive'} renderError={(status) => <>
+    mountName={name ?? driveName} renderError={(status) => <>
       <DriveError status={status} />
       {(status === 409 || status === 401) && <Button component={Link} to={drivePath}>{driveText(language, 'connect')}</Button>}
     </>} />;

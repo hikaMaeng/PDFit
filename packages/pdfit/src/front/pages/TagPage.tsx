@@ -1,3 +1,4 @@
+import { PopupDialog } from '../components/viewer-popup/Popup.js';
 import { libraryViewPreference } from '../model/libraryViewPreference.js';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ViewListIcon from '@mui/icons-material/ViewList';
@@ -11,7 +12,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, ToggleButton, ToggleButtonGroup,
   CircularProgress, Alert, Chip, IconButton, Tooltip,
-  Dialog, DialogTitle, DialogContent, DialogActions, Button,
+  DialogTitle, DialogContent, DialogActions, Button,
   MenuItem, Select, FormControl, InputLabel, Autocomplete,
 } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
@@ -588,7 +589,7 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
       />
 
       {/* 이동 다이얼로그 */}
-      <Dialog open={!!moveDialog} onClose={() => setMoveDialog(null)} maxWidth="xs" fullWidth>
+      <PopupDialog open={!!moveDialog} onClose={() => setMoveDialog(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('moveToFolder')}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -603,16 +604,16 @@ export default function TagPage({ untagged = false, favorites = false, recent = 
             {moving ? t('moving') : t('move')}
           </Button>
         </DialogActions>
-      </Dialog>
+      </PopupDialog>
 
-      <Dialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
+      <PopupDialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('deleteConfirmation')}</DialogTitle>
         <DialogContent><Typography translate="no">{t(confirmDelete?.removeFromSelection ? RSC.REMOVE_INCOMING : 'deletePdfQuestion', { name: confirmDelete?.filename ?? '' })}</Typography></DialogContent>
         <DialogActions>
           <Button color="error" onClick={() => setConfirmDelete(null)}>{t('cancel')}</Button>
           <Button color="error" variant="contained" sx={{ bgcolor: "error.dark", "&:hover": { bgcolor: "error.main" } }} onClick={() => void confirmDeleteBook()}>{t('delete')}</Button>
         </DialogActions>
-      </Dialog>
+      </PopupDialog>
 
       {/* 태그 관리 다이얼로그 */}
       {tagDialog && <BookTagDialog key={dialogBookKey} file={tagDialog.file} currentTags={tagDialog.currentTags}

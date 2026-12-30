@@ -1,6 +1,7 @@
+import { PopupDialog } from './viewer-popup/Popup.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import { useId, useRef, useState } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField } from '@mui/material';
+import { Button, DialogActions, DialogContent, DialogTitle, TextField } from '@mui/material';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
 
 export default function NameDialog({ title, label, submitLabel, pendingLabel, fallbackError, onSubmit, onClose, initialValue = '',
@@ -42,7 +43,7 @@ export default function NameDialog({ title, label, submitLabel, pendingLabel, fa
       setPending(false);
     }
   };
-  return <Dialog open onClose={() => { if (!pending) onClose(); }} maxWidth="xs" fullWidth data-testid={testId} aria-labelledby={titleId}>
+  return <PopupDialog open onClose={() => { if (!pending) onClose(); }} maxWidth="xs" fullWidth data-testid={testId} aria-labelledby={titleId}>
     <DialogTitle id={titleId}>{title}</DialogTitle>
     <DialogContent>
       <TextField autoFocus fullWidth data-testid={inputTestId} label={label} value={value} disabled={pending}
@@ -56,5 +57,5 @@ export default function NameDialog({ title, label, submitLabel, pendingLabel, fa
         {pending ? pendingLabel : submitLabel}
       </Button>
     </DialogActions>
-  </Dialog>;
+  </PopupDialog>;
 }

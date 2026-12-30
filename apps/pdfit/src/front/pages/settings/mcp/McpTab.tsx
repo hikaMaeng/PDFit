@@ -1,6 +1,7 @@
+import { PopupDialog } from '@pdfit/pdfit/client/shared';
 import { memo, useEffect, useSyncExternalStore } from 'react';
 import {
-  Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
+  Box, Button, Checkbox, DialogActions, DialogContent, DialogTitle, Divider,
   FormControlLabel, LinearProgress, Paper, Stack, Switch, TextField, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -50,7 +51,7 @@ const ServiceDialog = memo(function ServiceDialog() {
   if (!mcp.dialog) return null;
   const { service, kind } = mcp.dialog;
   const removing = kind === 'delete';
-  return <Dialog open onClose={() => mcp.open()} maxWidth="sm" fullWidth>
+  return <PopupDialog open onClose={() => mcp.open()} maxWidth="sm" fullWidth>
     <form onSubmit={event => {
       event.preventDefault();
       if (removing) void mcp.change('DELETE', service);
@@ -86,7 +87,7 @@ const ServiceDialog = memo(function ServiceDialog() {
         </Button>
       </DialogActions>
     </form>
-  </Dialog>;
+  </PopupDialog>;
 });
 
 export default function McpTab({ onEntry }: { onEntry: () => Promise<McpService[]> }) {

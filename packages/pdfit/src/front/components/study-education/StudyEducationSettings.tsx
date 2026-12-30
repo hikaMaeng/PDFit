@@ -1,8 +1,9 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { scheduleVisiblePoll } from '../../model/visiblePoll.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useEffect, useId, useSyncExternalStore } from 'react';
 import {
-  Box, Button, Card, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
+  Box, Button, Card, DialogActions, DialogContent, DialogContentText, DialogTitle,
   LinearProgress, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -87,7 +88,7 @@ export function StudyEducationSettings() {
       </Card>
     </>}
     {setNameForm && <SetNameDialog />}
-    {removing === 'set' && <Dialog open onClose={busy ? undefined : () => model.confirmRemoval(null)}
+    {removing === 'set' && <PopupDialog open onClose={busy ? undefined : () => model.confirmRemoval(null)}
       aria-labelledby={id + '-delete-title'} aria-describedby={id + '-delete-description'}>
       <DialogTitle id={id + '-delete-title'}>{t(k.deleteSet)}</DialogTitle>
       <DialogContent>
@@ -98,7 +99,7 @@ export function StudyEducationSettings() {
         <Button autoFocus disabled={busy} onClick={() => model.confirmRemoval(null)}>{t('cancel')}</Button>
         <Button color="error" disabled={busy || generating} onClick={model.deleteConfirmed}>{t(k.deleteSet)}</Button>
       </DialogActions>
-    </Dialog>}
+    </PopupDialog>}
   </Stack>;
 }
 
@@ -132,7 +133,7 @@ function SetNameDialog() {
   const id = useId();
   const { busy, error, setNameForm } = model;
   if (!setNameForm) return null;
-  return <Dialog fullWidth maxWidth="xs" open onClose={busy ? undefined : model.closeSetName} aria-labelledby={id}>
+  return <PopupDialog fullWidth maxWidth="xs" open onClose={busy ? undefined : model.closeSetName} aria-labelledby={id}>
     <Box component="form" onSubmit={event => { event.preventDefault(); void model.saveSetName(); }}>
       <DialogTitle id={id}>{t(setNameForm.mode === 'add' ? k.newSet : k.renameSet)}</DialogTitle>
       <DialogContent>
@@ -146,5 +147,5 @@ function SetNameDialog() {
         <Button type="submit" variant="contained" disabled={busy || !model.canSaveSetName}>{t('save')}</Button>
       </DialogActions>
     </Box>
-  </Dialog>;
+  </PopupDialog>;
 }

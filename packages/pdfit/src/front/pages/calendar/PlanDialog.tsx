@@ -1,5 +1,6 @@
+import { PopupDialog } from '../../components/viewer-popup/Popup.js';
 import { useState, useSyncExternalStore } from 'react';
-import { Alert, Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField,
+import { Alert, Autocomplete, Box, Button, DialogActions, DialogContent, DialogTitle, Stack, TextField,
   ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { bookKey } from '../../../common/protocol/calendar/index.js';
 import { editor } from '../../model/calendar/index.js';
@@ -13,14 +14,14 @@ function DeletePlan() {
   return <>
     <Button color="error" disabled={editor.saving} sx={{ marginInlineEnd: 'auto' }}
       onClick={() => setConfirm(true)}>{t('delete')}</Button>
-    <Dialog open={confirm} onClose={() => setConfirm(false)} maxWidth="xs">
+    <PopupDialog open={confirm} onClose={() => setConfirm(false)} maxWidth="xs">
       <DialogTitle>{t(RSC.CALENDAR_REMOVE_ALERT)}</DialogTitle>
       <DialogActions>
         <Button autoFocus color="inherit" onClick={() => setConfirm(false)}>{t('cancel')}</Button>
         <Button variant="contained" color="error" disabled={editor.saving}
           onClick={() => { setConfirm(false); void editor.submit(true); }}>{t('delete')}</Button>
       </DialogActions>
-    </Dialog>
+    </PopupDialog>
   </>;
 }
 
@@ -29,7 +30,7 @@ export function PlanDialog({ weekdays }: { weekdays: string[] }) {
   const { t, language } = usePdfitI18n();
   const { open, book, options, saving, draft, id } = editor;
   if (!open) return null;
-  return <Dialog open fullWidth maxWidth="xs" onClose={editor.close}>
+  return <PopupDialog open fullWidth maxWidth="xs" onClose={editor.close}>
     <DialogTitle>{t(RSC.CALENDAR_PLAN_BUTTON)}</DialogTitle>
     <DialogContent>
       <Stack spacing={2.5} sx={{ pt: 1 }}>
@@ -72,5 +73,5 @@ export function PlanDialog({ weekdays }: { weekdays: string[] }) {
       <Button color="inherit" disabled={saving} onClick={editor.close}>{t('cancel')}</Button>
       <Button variant="contained" disabled={saving || !draft} onClick={() => void editor.submit()}>{t('save')}</Button>
     </DialogActions>
-  </Dialog>;
+  </PopupDialog>;
 }

@@ -60,7 +60,7 @@ const StickerPopup = memo(function StickerPopup({ bookKey, onPick, onClose }: Pr
       <IconButton size="small" title={t(RSC.collapse)} aria-label={t(RSC.collapse)}
         onClick={() => model.setCollapsed(true)}><ExpandLessIcon /></IconButton>
     </>}>
-    <Box key={editor ? 'editor' : 'list'} sx={{ overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, flex: 1, p: 1.5, pb: 3 }}>
+    <Box data-popup-body="" key={editor ? 'editor' : 'list'} sx={{ overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, flex: 1, p: 1.5, pb: 3 }}>
       {offline && !editor && <Alert severity="warning">{t(RSC.offline)}</Alert>}
       {failed && <Alert severity="error" action={!editor && <Button onClick={() => void model.refresh()}>{t(RSC.retry)}</Button>}>{t(RSC.error)}</Alert>}
       {editor ? <StickerEditPage model={model} editor={editor} tags={tags} /> : <>

@@ -1,3 +1,4 @@
+import { PopupPopover } from '../viewer-popup/Popup.js';
 import type { ViewerToolModel } from '../../viewer/toolModel.js';
 import { memo, useEffect, useSyncExternalStore, useId, useRef, useState, type MouseEvent } from 'react';
 import {
@@ -6,7 +7,6 @@ import {
   Divider,
   FormControlLabel,
   IconButton,
-  Popover,
   Popper,
   Slider,
   Switch,
@@ -256,13 +256,13 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
 
       </Box>
 
-      <Popover
+      <PopupPopover popupTitle={t('annotationStyle')}
         open={showStyle && Boolean(styleAnchor)}
         anchorEl={styleAnchor}
         onClose={() => setStyleAnchor(null)}
         anchorOrigin={{ vertical: 'center', horizontal: 'right' }}
         transformOrigin={{ vertical: 'center', horizontal: 'left' }}
-        slotProps={{ paper: { ref: stylePopup.paperRef, role: 'dialog', 'aria-modal': true, 'aria-labelledby': styleTitleId,
+        slotProps={{ paper: { ref: stylePopup.paperRef, 'aria-labelledby': styleTitleId,
           sx: { ml: 1, width: 248, p: 2 } } }}
       >
         <Box {...stylePopup.titleBarProps}
@@ -290,7 +290,7 @@ export const AnnotationControls = memo(function AnnotationControls(props: Props)
           </Box>
         ) : null}
         {canRetry ? <Button fullWidth size="small" color="error" sx={{ mt: 1.5 }} onClick={onRetry}>{ui("저장 다시 시도")}</Button> : null}
-      </Popover>
+      </PopupPopover>
     </Box>
   );
 });

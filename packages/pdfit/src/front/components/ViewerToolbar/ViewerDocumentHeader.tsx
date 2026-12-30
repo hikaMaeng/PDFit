@@ -1,17 +1,12 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { alpha, Box, ClickAwayListener, IconButton, Tooltip, Typography, useMediaQuery } from '@mui/material';
+import { alpha, Box, ClickAwayListener, IconButton, Tooltip, Typography } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import MenuIcon from '@mui/icons-material/Menu';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { toolbarLabels } from './resource.js';
-
-export function usePhoneViewer() {
-  const compact = useMediaQuery('(max-width: 479.95px), (max-width: 959.95px) and (max-height: 479.95px)');
-  const ipad = typeof navigator !== 'undefined' && (/iPad/.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-  return compact && !ipad;
-}
+import { usePhoneViewer } from '../../hooks/usePhoneViewer.js';
+export { usePhoneViewer };
 
 // Keep the controls in the reader's React tree while rendering them beside the title.
 export const ViewerToolbarTarget = createContext<RefObject<HTMLDivElement> | null>(null);

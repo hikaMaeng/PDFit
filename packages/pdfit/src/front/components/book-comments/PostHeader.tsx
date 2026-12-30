@@ -1,3 +1,4 @@
+import { usePopupRequest } from '../viewer-popup/Popup.js';
 import { useEffect, useState } from 'react';
 import { Box, IconButton, Link, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import BrightnessAutoOutlined from '@mui/icons-material/BrightnessAutoOutlined';
@@ -18,6 +19,7 @@ const modes = [
 export function PostHeader({ appearance, id }: { appearance: PostAppearance; id: string }) {
   const { t } = usePdfitI18n();
   const url = window.location.origin + '/post/' + id;
+  const { ask, dialog } = usePopupRequest();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -29,10 +31,11 @@ export function PostHeader({ appearance, id }: { appearance: PostAppearance; id:
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
-    } catch { window.prompt(t(R.COPY), url); }
+    } catch { void ask(t(R.COPY), undefined, url); }
   }
 
   return <Box component="header" sx={{ pb: 1.5, mb: 2.5, borderBottom: 1, borderColor: 'divider' }}>
+    {dialog}
     <Stack direction="row" alignItems="center" justifyContent="space-between">
       <Box component="h1" sx={{ m: 0, ml: -1.25, lineHeight: 0 }}>
         <Box component="img" alt="PDFit" width={72} height={72} src={`/brand/pdfit-logo-${appearance.mode()}.png`} />

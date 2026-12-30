@@ -31,7 +31,7 @@ export function BookmarkPanel({ id, bookKey, armed, count, onClose, onRefresh, c
       actions={onRefresh && <ViewerPopupRefreshButton onRefresh={onRefresh} />}
       sx={{ borderRadius: 1, boxShadow: 4, bgcolor: (theme) => theme.palette.mode === 'light' ? '#f5efe4' : '#242426' }}
       onClose={onClose}>
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', px: 1, pt: .5, mb: '24px' }}>
+      <Box data-popup-body="" sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', px: 1, pt: .5, mb: '24px' }}>
         {showHint ? <Typography component="p" variant="caption" color="text.secondary" sx={{ px: 0.5, mb: 0.75 }}>{t(armed ? RSC.dragToCapture : RSC.clipsEmpty)}</Typography> : null}
         {children}
       </Box>

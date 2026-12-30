@@ -1,6 +1,7 @@
+import { PopupDialog } from './viewer-popup/Popup.js';
 import { DismissibleAlert } from './DismissibleAlert.js';
 import { useId, useState, type FormEvent } from 'react';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
+import { Box, Button, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import { normalizeTagFolderName, TAG_FOLDER_NAME_MAX, type EditTagFolderRequest, type TagFolder } from '../../common/protocol/tagFolders/index.js';
 import { usePdfitI18n } from '../i18n/usePdfitI18n.js';
@@ -42,7 +43,7 @@ export default function TagFolderEditDialog({ folder, defaultColor, onClose }: {
   };
 
   return (
-    <Dialog open onClose={saving ? undefined : onClose} aria-labelledby={titleId} maxWidth="xs" fullWidth>
+    <PopupDialog open onClose={saving ? undefined : onClose} aria-labelledby={titleId} maxWidth="xs" fullWidth>
       <DialogTitle id={titleId}>{t(RSC.TAGFOLDER_EDITOR_TITLE_TEXT)}</DialogTitle>
       <DialogContent>
         <Box component="form" id={formId} onSubmit={save} aria-busy={saving} sx={{ display: 'grid', gap: 2, pt: 1 }}>
@@ -68,6 +69,6 @@ export default function TagFolderEditDialog({ folder, defaultColor, onClose }: {
           {saving ? t(RSC.TAG_EDITOR_SAVING_STATUS) : t('save')}
         </Button>
       </DialogActions>
-    </Dialog>
+    </PopupDialog>
   );
 }

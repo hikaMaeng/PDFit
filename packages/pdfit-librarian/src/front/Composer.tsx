@@ -82,7 +82,7 @@ export function Composer({ model, t, busy, running, loading, submit, cancel, set
     }, setError);
   };
   return (
-    <Box component="form" onSubmit={event => { event.preventDefault(); void submit(); }} sx={{ p: 1, pr: 3, borderTop: '1px solid', borderColor: 'divider' }}>
+    <Box data-popup-footer="" component="form" onSubmit={event => { event.preventDefault(); void submit(); }} sx={{ p: 1, pr: 3, borderTop: '1px solid', borderColor: 'divider' }}>
       {!busy && <Attachments t={t} images={images} uploads={pdfs} draft={model} />}
       {reading && <CircularProgress size={18} />}
       <Stack direction="row" spacing={0.5} alignItems="flex-end">

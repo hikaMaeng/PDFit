@@ -1,6 +1,7 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useId, useState } from 'react';
-import { Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, DialogContent, DialogTitle, Typography } from '@mui/material';
 import NotesIcon from '@mui/icons-material/Notes';
 import type { BookmarkRecord } from '../../../common/protocol/bookmarks/index.js';
 import { retryBookmarkOcr } from '../../api/bookmarks.js';
@@ -45,7 +46,7 @@ export default function ClipOcrDialog({ record, bookKey, onClose, refresh }: { r
     }
   };
 
-  return <Dialog open hideBackdrop fullWidth maxWidth="sm" onClose={onClose} aria-labelledby={titleId} data-testid="clip-text-pane"
+  return <PopupDialog open hideBackdrop fullWidth maxWidth="sm" onClose={onClose} aria-labelledby={titleId} data-testid="clip-text-pane"
     PaperProps={{ ref: paperRef, sx: { maxWidth: 520, m: { xs: 2, sm: 4 }, width: { xs: 'calc(100% - 32px)', sm: 'calc(100% - 64px)' } } }}>
     <DialogTitle {...titleBarProps} sx={{ ...viewerPopupTitleBarSx, display: 'flex', alignItems: 'center', gap: 1 }}>
       <Box id={titleId} component="span" sx={{ flex: 1 }}>{t('ocrClipTextTitle')}</Box>
@@ -60,5 +61,5 @@ export default function ClipOcrDialog({ record, bookKey, onClose, refresh }: { r
           <Button variant="outlined" size="small" data-testid="clip-ocr-read" disabled={retrying} startIcon={retrying ? <CircularProgress size={14} /> : <NotesIcon fontSize="small" />} onClick={() => void retry()}>{t('ocrReadNow')}</Button>
         </Box>}
     </DialogContent>
-  </Dialog>;
+  </PopupDialog>;
 }

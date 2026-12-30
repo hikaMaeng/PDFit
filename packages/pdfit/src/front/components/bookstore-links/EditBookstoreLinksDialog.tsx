@@ -1,6 +1,7 @@
+import { PopupDialog } from '../viewer-popup/Popup.js';
 import { DismissibleAlert } from '../DismissibleAlert.js';
 import { useId, useState, type FormEvent } from 'react';
-import { Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from '@mui/material';
+import { Button, CircularProgress, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from '@mui/material';
 import { BOOKSTORES, normalizeBookstoreProductUrl, type Bookstore, type BookstoreMatches } from '../../../common/protocol/bookstore-links/index.js';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
 import { bookstoreLinksModel } from './model.js';
@@ -46,7 +47,7 @@ export function EditBookstoreLinksDialog({ url, matches, onClose }: {
     }
   }
 
-  return <Dialog open fullWidth maxWidth="xs" onClose={saving ? undefined : onClose}
+  return <PopupDialog open fullWidth maxWidth="xs" onClose={saving ? undefined : onClose}
     aria-labelledby={titleId} aria-describedby={helpId}>
     <form onSubmit={save}>
       <DialogTitle id={titleId}>{t(BOOKSTORE_LINK.EDIT)}</DialogTitle>
@@ -65,5 +66,5 @@ export function EditBookstoreLinksDialog({ url, matches, onClose }: {
         <Button type="submit" variant="contained" disabled={saving || !initial}>{t('save')}</Button>
       </DialogActions>
     </form>
-  </Dialog>;
+  </PopupDialog>;
 }
