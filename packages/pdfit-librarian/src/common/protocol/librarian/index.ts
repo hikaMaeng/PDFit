@@ -20,7 +20,7 @@ export type LibrarianStepLog = { id: string; action: string; label: string; stat
 export type LibrarianModelRound = { number: number; elapsedMs: number; queueMs?: number; firstTokenMs?: number;
   promptTokens?: number; cachedTokens?: number; completionTokens?: number; backend?: string; model?: string;
   toolset?: string; affinity?: boolean; inputCharacters: number; sharedPrefixCharacters?: number; toolCalls: number };
-export type LibrarianActivity = { phase: 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string };
+export type LibrarianActivity = { phase: 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string; elapsedMs?: number; prefill?: 'waiting' | number };
 export type LibrarianTurn = {
   id: string;
   question: string;
@@ -102,7 +102,11 @@ export function parseLibrarianSession(value: unknown): LibrarianSession | null {
         turn.images.some(image => !isRecord(image) || !isLibrarianId(image.id) || !text(image.name, 200)))) return null;
     if (turn.uploads !== undefined && !validUploads(turn.uploads)) return null;
     if (turn.activity !== undefined && (!isRecord(turn.activity) || !['queued', 'generating', 'tool', 'browser', 'waiting_job'].includes(String(turn.activity.phase)) ||
-        !nonnegative(turn.activity.startedAt) || turn.activity.label !== undefined && !text(turn.activity.label, 500))) return null;
+        !nonnegative(turn.activity.startedAt) ||
+        turn.activity.elapsedMs !== undefined && !nonnegative(turn.activity.elapsedMs) ||
+        turn.activity.prefill !== undefined && (turn.activity.phase !== 'generating' ||
+          turn.activity.prefill !== 'waiting' && (!nonnegative(turn.activity.prefill) || turn.activity.prefill > 100)) ||
+        turn.activity.label !== undefined && !text(turn.activity.label, 500))) return null;
     if (turn.rounds !== undefined && (!Array.isArray(turn.rounds) || !turn.rounds.every(round => isRecord(round) && positive(round.number) && nonnegative(round.elapsedMs) &&
         nonnegative(round.inputCharacters) && nonnegative(round.toolCalls) && ['queueMs', 'firstTokenMs', 'promptTokens', 'cachedTokens', 'completionTokens', 'sharedPrefixCharacters']
           .every(key => round[key] === undefined || nonnegative(round[key])) && (round.affinity === undefined || typeof round.affinity === 'boolean') &&

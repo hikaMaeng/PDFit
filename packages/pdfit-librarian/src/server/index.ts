@@ -275,7 +275,11 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
     if (!session) throw new LibrarianConflict('Session not found.', 404);
     const turn = session.turns.find(item => item.id === run.state.turn.id);
     const live = active.get(run.state.turn.id)?.activity;
-    if (turn?.status === 'running' && live) turn.activity = live;
+    // Sample the duration only on the outgoing copy. Time alone must not invalidate the poll cursor.
+    if (turn?.status === 'running') {
+      const activity = live ?? turn.activity;
+      if (activity) turn.activity = { ...activity, elapsedMs: Math.max(0, Date.now() - activity.startedAt) };
+    }
     const partial = active.get(run.state.turn.id)?.partial;
     if (turn?.status === 'running' && partial) turn.answer = partial;
     const connection = tabId ? run.state.context.tabId === tabId ? 'owner' : 'observer' : undefined;
@@ -353,7 +357,10 @@ export function createLibrarianRouter(options: LibrarianRouterOptions) {
           activity('queued');
           await saveOrStop(run, 'processing');
           delete worker.partial;
-          const completion = await options.complete(messages, tools, signal, next => activity(next), state.modelRouting,
+          const completion = await options.complete(messages, tools, signal, (next, prefill) => {
+            if (worker.activity?.phase !== next) activity(next);
+            if (worker.activity && next === 'generating') worker.activity.prefill = prefill;
+          }, state.modelRouting,
             delta => { worker.partial = (worker.partial ?? '') + delta; }, 'librarian-' + run.sessionId, state.turn.question);
           signal.throwIfAborted();
           state.lastModelInput = { toolset, messages: fingerprints };

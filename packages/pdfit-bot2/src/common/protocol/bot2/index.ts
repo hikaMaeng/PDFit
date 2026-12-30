@@ -33,7 +33,7 @@ export type Bot2StepLog = { id: string; action: string; label: string; status: '
 export type Bot2ModelRound = { number: number; elapsedMs: number; queueMs?: number; firstTokenMs?: number;
   promptTokens?: number; cachedTokens?: number; completionTokens?: number; backend?: string; model?: string;
   toolset?: string; affinity?: boolean; relayRef?: string; inputCharacters: number; sharedPrefixCharacters?: number; toolCalls: number };
-export type Bot2Activity = { phase: 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string };
+export type Bot2Activity = { phase: 'queued' | 'generating' | 'tool' | 'browser' | 'waiting_job'; startedAt: number; label?: string; elapsedMs?: number; prefill?: 'waiting' | number };
 const interruptionReasons = ['worker_expired', 'worker_lost', 'browser_unclaimed', 'browser_unstarted', 'browser_result', 'legacy'] as const;
 export type Bot2Interruption = { reason: typeof interruptionReasons[number]; round?: number };
 export type Bot2Turn = {
@@ -144,7 +144,11 @@ export function parseBot2Session(value: unknown): Bot2Session | null {
         !interruptionReasons.some(reason => reason === interruption.reason) ||
         interruption.round !== undefined && !positive(interruption.round))) return null;
     if (turn.activity !== undefined && (!isRecord(turn.activity) || !['queued', 'generating', 'tool', 'browser', 'waiting_job'].includes(String(turn.activity.phase)) ||
-        !nonnegative(turn.activity.startedAt) || turn.activity.label !== undefined && !text(turn.activity.label, 500))) return null;
+        !nonnegative(turn.activity.startedAt) ||
+        turn.activity.elapsedMs !== undefined && !nonnegative(turn.activity.elapsedMs) ||
+        turn.activity.prefill !== undefined && (turn.activity.phase !== 'generating' ||
+          turn.activity.prefill !== 'waiting' && (!nonnegative(turn.activity.prefill) || turn.activity.prefill > 100)) ||
+        turn.activity.label !== undefined && !text(turn.activity.label, 500))) return null;
     if (turn.rounds !== undefined && (!Array.isArray(turn.rounds) || !turn.rounds.every(round => isRecord(round) && positive(round.number) && nonnegative(round.elapsedMs) &&
         nonnegative(round.inputCharacters) && nonnegative(round.toolCalls) && ['queueMs', 'firstTokenMs', 'promptTokens', 'cachedTokens', 'completionTokens', 'sharedPrefixCharacters']
           .every(key => round[key] === undefined || nonnegative(round[key])) && (round.affinity === undefined || typeof round.affinity === 'boolean') &&

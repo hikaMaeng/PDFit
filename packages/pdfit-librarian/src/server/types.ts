@@ -27,7 +27,7 @@ export type LibrarianMedia = { bytes: Buffer; mimeType: string };
 
 export interface LibrarianRouterOptions {
   pool: Pool;
-  complete: (messages: LibrarianModelMessage[], tools: LibrarianModelTool[], signal: AbortSignal, progress?: (activity: LibrarianActivity['phase']) => void, routing?: LibrarianModelRouting, stream?: (delta: string) => void, sessionId?: string, question?: string) => Promise<LibrarianCompletion>;
+  complete: (messages: LibrarianModelMessage[], tools: LibrarianModelTool[], signal: AbortSignal, progress?: (activity: LibrarianActivity['phase'], prefill?: LibrarianActivity['prefill']) => void, routing?: LibrarianModelRouting, stream?: (delta: string) => void, sessionId?: string, question?: string) => Promise<LibrarianCompletion>;
   catalog?: LibrarianCatalog;
   generateImage?: (prompt: string, signal: AbortSignal) => Promise<LibrarianMedia>;
   synthesizeAudio?: (text: string, signal: AbortSignal) => Promise<LibrarianMedia>;

@@ -279,7 +279,7 @@ export function LibrarianAssistant({ Preview, Markdown, host, Frame }: { host: L
         if (!command) {
           const turn = step.session.turns.find(item => item.id === id);
           if (!turn || turn.status !== 'running') break;
-          model.working.set(turn.activity?.label ?? (turn.activity?.phase === 'queued' ? t.queued : turn.activity?.phase === 'generating' ? t.generating : turn.steps.find(item => item.status === 'running')?.label ?? t.working));
+          model.working.set(turn.activity?.label ?? (turn.activity?.phase === 'queued' ? t.queued : turn.activity?.phase === 'generating' ? t.generating(turn.activity.prefill) : turn.steps.find(item => item.status === 'running')?.label ?? t.working));
           // 204 means the server cursor is unchanged. Keep polling for work
           // without replaying the last response or touching any UI subscription.
           while (!controller.signal.aborted) {

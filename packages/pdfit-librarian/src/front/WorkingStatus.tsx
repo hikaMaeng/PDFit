@@ -21,8 +21,9 @@ export const WorkingStatus = memo(function WorkingStatus({ model, running, obser
   return <Stack role="status" direction="row" spacing={1} alignItems="center" sx={{ mt: 2 }}>
     <CircularProgress size={16} />
     <Typography variant="caption">
-      {working ?? activity?.label ?? (observer ? t.observing : t.checkingServer)}
-      {activity && <Elapsed startedAt={activity.startedAt} t={t} />}
+      {working ?? activity?.label ?? (activity?.phase === 'generating' ? t.generating(activity.prefill)
+        : observer ? t.observing : t.checkingServer)}
+      {activity && <Elapsed startedAt={activity.localStart} t={t} />}
     </Typography>
   </Stack>;
 });

@@ -3,7 +3,9 @@ const ko = {
   name: '사서', history: '사서 대화 기록', newConversation: '새 대화', close: '사서 닫기', question: '사서에게 부탁하기', send: '질문 보내기', cancel: '실행 중단',
   empty: '서재 정리를 맡기거나 여러 책에 걸친 주제를 물어보세요.', attachImages: '이미지 첨부', attachPdfs: '서재에 등록할 PDF 첨부',
   imageAttachment: '첨부 이미지', imageLimit: '이미지는 3개까지 첨부할 수 있습니다.', imageType: 'PNG, JPEG, WebP 이미지를 3MB 이하로 첨부해 주세요.',
-  queued: '모델 요청 대기 중', generating: '답변 작성 중', working: '작업 중', reading: '화면을 확인하는 중', checking: '실행 결과 확인 중', cancelling: '중단하는 중',
+  queued: '모델 요청 대기 중', generating: (prefill?: 'waiting' | number) => prefill === 'waiting'
+    ? '첫 응답 대기 중' : prefill === undefined ? '답변 작성 중' : `입력 처리 중 ${prefill}%`,
+  working: '작업 중', reading: '화면을 확인하는 중', checking: '실행 결과 확인 중', cancelling: '중단하는 중',
   observing: '다른 탭의 작업 상태를 확인하는 중', checkingServer: '서버 실행 상태 확인 중',
   observerNotice: '이 대화는 다른 탭에서 실행 중입니다. 결과가 갱신되면 표시합니다.', rewrite: '마지막 질문 다시 작성',
   documentChanged: '서재 화면의 탭이 바뀌었습니다.', alreadyExecuted: '이미 실행한 작업입니다. 저장된 결과를 확인한 뒤 다시 요청해 주세요.',
@@ -23,7 +25,9 @@ const en: LibrarianText = {
   name: 'Librarian', history: 'Librarian conversation history', newConversation: 'New conversation', close: 'Close the librarian', question: 'Ask the librarian', send: 'Send question', cancel: 'Stop',
   empty: 'Ask the librarian to organize your shelf, or about a topic across your books.', attachImages: 'Attach images', attachPdfs: 'Attach PDFs for library upload',
   imageAttachment: 'Image attachment', imageLimit: 'Attach up to 3 images.', imageType: 'Attach PNG, JPEG or WebP images of at most 3 MB.',
-  queued: 'Waiting for the model', generating: 'Writing the reply', working: 'Working', reading: 'Reading context', checking: 'Checking action result', cancelling: 'Cancelling',
+  queued: 'Waiting for the model', generating: prefill => prefill === 'waiting'
+    ? 'Waiting for the first token' : prefill === undefined ? 'Writing the reply' : `Processing input ${prefill}%`,
+  working: 'Working', reading: 'Reading context', checking: 'Checking action result', cancelling: 'Cancelling',
   observing: 'Checking the run in another tab', checkingServer: 'Checking the server run',
   observerNotice: 'This conversation is running in another tab. The result appears when it updates.', rewrite: 'Edit the last question',
   documentChanged: 'The library tab changed.', alreadyExecuted: 'This action was already executed. Check the saved result before retrying.',

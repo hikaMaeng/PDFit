@@ -46,7 +46,7 @@ type Selection = { transcript: TranscriptModel; id: string; title: string; runni
 export class Conversation {
   readonly history = new SliceModel<readonly Bot2SessionSummary[]>([]);
   readonly selection = new SliceModel<Selection | null>(null);
-  readonly activity = new SliceModel<Bot2Activity | undefined>(undefined);
+  readonly activity = new SliceModel<(Bot2Activity & { localStart: number }) | undefined>(undefined);
   readonly working = new SliceModel<string | undefined>(undefined);
   readonly question = new SliceModel('');
   readonly images = new SliceModel<Bot2Image[]>([]);
@@ -80,7 +80,16 @@ export class Conversation {
     transcript.accept(session.turns);
     const running = session.turns.find(turn => turn.status === 'running');
     const last = session.turns.at(-1);
-    update(this.activity, running?.activity);
+    const activity = running?.activity;
+    const previous = this.activity.value;
+    if (activity) {
+      // Server and browser wall clocks may differ. Keep one monotonic origin across deltas.
+      const { elapsedMs, ...details } = activity;
+      const continuing = previous && current?.id === session.id && current.runningId === running?.id
+        && previous.phase === activity.phase && previous.startedAt === activity.startedAt;
+      const localStart = continuing ? previous.localStart : performance.now() - (elapsedMs ?? 0);
+      update(this.activity, { ...details, localStart });
+    } else this.activity.set(undefined);
     update(this.selection, {
       id: session.id, title: session.title, transcript, runningId: running?.id,
       rewrite: last?.status === 'incomplete' ? last.question : undefined,

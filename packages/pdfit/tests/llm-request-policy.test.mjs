@@ -14,6 +14,24 @@ import { streamAiChatCompletion, streamAiCompletion } from '../dist/server/servi
 
 const url = 'http://example.test/v1/chat/completions';
 
+test('only measured prompt progress contributes percentages before the first token', async () => {
+  const events = [];
+  const frames = [
+    { prompt_progress: { processed: 0, total: 0 } },
+    { prompt_progress: { processed: '1', total: 3 } },
+    { prompt_progress: { processed: 4, total: 3 } },
+    { prompt_progress: { processed: 0, total: 3 } },
+    { prompt_progress: { processed: 2, total: 3, cache: 1 }, choices: [{ delta: { content: null } }] },
+    { prompt_progress: { processed: 3, total: 3 } },
+    { choices: [{ delta: { content: 'Answer' }, finish_reason: 'stop' }] },
+  ].map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n';
+  await streamAiChatCompletion(url, {}, {
+    request: async () => new Response(frames, { headers: { 'Content-Type': 'text/event-stream' } }),
+    onPromptProgress: percent => events.push(percent), onDelta: text => events.push(text),
+  });
+  assert.deepEqual(events, [0, 66, 100, 'Answer']);
+});
+
 test('model usage reports provider prefix cache counts without estimating missing statistics', async () => {
   const frames = [
     { choices: [{ delta: { content: 'Answer' }, finish_reason: 'stop' }] },

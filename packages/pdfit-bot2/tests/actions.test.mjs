@@ -455,12 +455,39 @@ test('session switch isolates identical turn ids and keeps corrections and incom
   assert.equal(model.activity.value, undefined);
 });
 
+test('prefill clock ignores server clock skew and survives progress, first token and repeated polls', t => {
+  let now = 300;
+  t.mock.method(performance, 'now', () => now);
+  const model = conversationFor({});
+  const accept = (startedAt, elapsedMs, prefill) => model.accept({ id: 'session', title: 'test', turns: [
+    { id: 'run', status: 'running', activity: { phase: 'generating', startedAt, elapsedMs, prefill } },
+  ] });
+  const seconds = () => elapsedClock(model.activity.value.localStart).seconds();
+  const future = Date.now() + 120000;
+  accept(future, 0, 'waiting');
+  assert.equal(seconds(), 0);
+  now += 3000;
+  assert.equal(seconds(), 3);
+  accept(future, 2900, 42);
+  assert.equal(seconds(), 3);
+  now += 1000;
+  accept(future, 3900, undefined);
+  assert.equal(seconds(), 4);
+  accept(future, 4100, undefined);
+  assert.equal(model.activity.getVersion(), 3);
+  accept(100, 12500, 'waiting');
+  assert.equal(seconds(), 12);
+  now += 500;
+  assert.equal(seconds(), 13);
+});
+
 test('visible elapsed clock stops on hide, catches up on return and stops on unsubscribe', t => {
   const previous = globalThis.document;
   const page = Object.assign(new EventTarget(), { hidden: false });
   globalThis.document = page;
   t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  t.mock.method(performance, 'now', () => Date.now());
   const clock = elapsedClock(1000);
   const ticks = [];
   const off = clock.subscribe(() => ticks.push(clock.seconds()));

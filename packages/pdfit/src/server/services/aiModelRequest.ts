@@ -43,6 +43,7 @@ type ModelOptions = AiModelQueueOptions & {
   onHttpStatus?: (status: number, backend?: string) => void;
   onRelaySession?: (session: string) => void;
   onTotalTokens?: (tokens: number) => void;
+  onPromptProgress?: (percent: number) => void;
   onTokenUsage?: (usage: AiTokenUsage) => void;
   onDelta?: (text: string) => void;
   onReasoning?: () => void;
@@ -52,6 +53,7 @@ type ModelOptions = AiModelQueueOptions & {
 
 type Reasoning = { reasoning_content?: unknown; reasoning?: unknown };
 type Completion = {
+  prompt_progress?: { processed?: unknown; total?: unknown };
   usage?: { total_tokens?: unknown; prompt_tokens?: unknown; completion_tokens?: unknown;
     prompt_tokens_details?: { cached_tokens?: unknown }; prompt_cache_hit_tokens?: unknown; cache_read_input_tokens?: unknown };
   error?: unknown;
@@ -89,7 +91,7 @@ function queueCompletion<T>(endpoint: string, options: ModelOptions,
 }
 
 async function readAiCompletion(endpoint: string, payload: object, {
-  context, headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onTotalTokens, onTokenUsage, onDelta, onHttpStatus, onRelaySession, onReasoning, onReasoningDelta, onToolCallDelta,
+  context, headers: configuredHeaders, signal, request = fetch, allowEmptyContent, onTotalTokens, onTokenUsage, onPromptProgress, onDelta, onHttpStatus, onRelaySession, onReasoning, onReasoningDelta, onToolCallDelta,
 }: ModelOptions & { signal: AbortSignal }, allowToolCalls: boolean): Promise<AiChatCompletion> {
   let content = '';
   let sawReasoning = false;
@@ -170,6 +172,11 @@ async function readAiCompletion(endpoint: string, payload: object, {
         if (!data.trim()) continue;
         const frame = JSON.parse(data) as Completion | null;
         if (!frame || frame.error) throw modelStreamFailure(frame?.error, httpStatus, backend);
+        const { processed, total } = frame.prompt_progress ?? {};
+        if (typeof processed === 'number' && Number.isSafeInteger(processed) && processed >= 0 &&
+            typeof total === 'number' && Number.isSafeInteger(total) && total > 0 && processed <= total) {
+          onPromptProgress?.(Math.floor(processed * 100 / total));
+        }
         readUsage(frame);
         const choice = frame.choices?.find((item) => (item.index ?? 0) === 0);
         keepReasoning(choice?.delta);

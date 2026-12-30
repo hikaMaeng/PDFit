@@ -193,7 +193,11 @@ export async function createAccountWorkspace(
     let firstTokenMs: number | undefined;
     let backend: string | undefined;
     let usage: { promptTokens?: number; cachedTokens?: number; completionTokens?: number } = {};
-    const firstToken = () => { firstTokenMs ??= Date.now() - started; };
+    const firstToken = () => {
+      if (firstTokenMs !== undefined) return;
+      firstTokenMs = Date.now() - started;
+      progress?.('generating');
+    };
     const key = `${model.baseUrl}\n${model.model}`;
     const endpointKey = createHash('sha256').update(key).digest('hex');
     const headers = viewerSessionId ? viewerModelHeaders(model.headers ?? {}, viewerSessionId, endpointKey) : { ...model.headers };
@@ -207,7 +211,8 @@ export async function createAccountWorkspace(
       ...(tools.length ? { tools, tool_choice: 'auto' } : {}),
     }, { context: { kind: 'chat', question }, signal, queueSignal: signal, headers, request: modelRequest,
       requestQueue: model.requestQueue, timeoutMs: model.timeoutMs, priority: AI_MODEL_PRIORITY.interactive,
-      onStarted: () => { queueMs = Date.now() - started; progress?.('generating'); },
+      onStarted: () => { queueMs = Date.now() - started; progress?.('generating', 'waiting'); },
+      onPromptProgress: percent => { if (firstTokenMs === undefined) progress?.('generating', percent); },
       onQueued: () => progress?.('queued'), onHttpStatus: (_status, value) => { backend = value; },
       onRelaySession: value => { if (!configuredSession) relaySession = value; },
       onDelta: text => { firstToken(); stream?.(text); }, onReasoningDelta: firstToken, onToolCallDelta: firstToken,
