@@ -6,7 +6,9 @@ import { PageSlider } from './PageSlider.js';
 import { ViewerPanel } from '../../model/viewerPanel.js';
 import { ViewerPanelSlot } from '../viewer-popup/ViewerPanelSlot.js';
 import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Box, IconButton, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
+import { Box, Divider, IconButton, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
+import DesktopWindowsOutlinedIcon from '@mui/icons-material/DesktopWindowsOutlined';
+import CloseIcon from '@mui/icons-material/Close';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import ZoomInIcon from '@mui/icons-material/ZoomIn';
@@ -26,7 +28,8 @@ import TextSnippetOutlinedIcon from '@mui/icons-material/TextSnippetOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import { DEFAULT_COLOR_ADJUSTMENTS, sameColorAdjustments, type PdfGpuColorAdjustments, type PdfGpuColorAdjustmentState } from '@pdfgpu/core';
 import { usePdfitI18n } from '../../i18n/usePdfitI18n.js';
-import { toolbarLabels as labels } from './resource.js';
+import { toolbarLabels as labels, VIEWER_DISPLAY_SETTINGS_BUTTON } from './resource.js';
+import { ToolbarPopover } from './ToolbarPopover.js';
 import { ImageAdjustmentPopover, type ViewerDeskewControl } from './ImageAdjustmentPopover.js';
 import { ButtonContent, buttonStyle, ToolbarButton } from './ToolbarButton.js';
 export { ToolbarButton } from './ToolbarButton.js';
@@ -92,7 +95,9 @@ type Props = {
   onNavigateToPage: (page: number) => void;
 };
 
-const toggleStyle = { ...buttonStyle, border: 0 };
+const toggleStyle = { ...buttonStyle, flex: 1, minHeight: 44, border: 0 };
+const displayRowStyle = { display: 'flex', alignItems: 'center', gap: 0.5,
+  '& .MuiIconButton-root': { flex: 1, minHeight: 44 } };
 const groupStyle = { display: 'flex', alignItems: 'center', flexShrink: 0, gap: 0.25 };
 const dividedGroupStyle = { ...groupStyle, borderInlineStart: '1px solid', borderColor: 'divider', paddingInlineStart: 0.5 };
 
@@ -268,7 +273,7 @@ function ZoomField({ zoomInput, onSubmitZoom }: Pick<Props,
     onChange={event => field.change(event.target.value.replace(/[^0-9.]/g, ''))}
     onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.target.blur(); }}
     onBlur={event => { if (field.editing) onSubmitZoom(event.target.value); field.clear(); }}
-    inputProps={{ inputMode: 'decimal', style: { textAlign: 'center', width: 34, padding: '2px', fontSize: '0.8rem' }, 'aria-label': t('zoomPercentage') }}
+    inputProps={{ inputMode: 'decimal', style: { textAlign: 'center', width: 54, padding: '6px', fontSize: '0.95rem' }, 'aria-label': t('zoomPercentage') }}
   />;
 }
 
@@ -289,47 +294,52 @@ function PageField({ pageInput, pageInputDisabled, onSubmitPage }: Pick<Props,
   />;
 }
 
-const LayoutControls = memo(function LayoutControls(props: Pick<Props,
+const DisplayControls = memo(function DisplayControls(props: Pick<Props,
   'pageLayout' | 'onPageLayoutChange' | 'coverAloneSelected' | 'onToggleSpreadCover' | 'continuousScroll' |
-  'onToggleContinuousScroll' | 'onFitWidth' | 'onFitHeight'>) {
+  'onToggleContinuousScroll' | 'onFitWidth' | 'onFitHeight' | 'onZoomOut' | 'zoomOutDisabled' |
+  'zoomInput' | 'onSubmitZoom' | 'onZoomIn' | 'zoomInDisabled'>) {
   const { t } = usePdfitI18n();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = () => setAnchor(null);
+  const title = t(VIEWER_DISPLAY_SETTINGS_BUTTON);
   return <>
-    <Box sx={groupStyle}>
-      <ToggleButtonGroup size="small" value={props.pageLayout} exclusive onChange={(_, next: PageLayout | null) => { if (next) props.onPageLayoutChange(next); }}>
-        <Tooltip title={t('singlePage')} describeChild arrow>
-          <ToggleButton value="single" aria-label={t('singlePage')} sx={toggleStyle}><ButtonContent icon={<CropPortraitIcon />} caption={labels.single} /></ToggleButton>
+    <ToolbarButton icon={<DesktopWindowsOutlinedIcon />} caption={labels.display} label={title}
+      data-testid="viewer-display-open" aria-haspopup="dialog" aria-expanded={anchor !== null}
+      color={anchor ? 'primary' : 'default'} onClick={event => setAnchor(event.currentTarget)} />
+    <ToolbarPopover anchor={anchor} title={title} onClose={close} action={
+      <IconButton size="small" aria-label={t('close')} onClick={close}><CloseIcon fontSize="small" /></IconButton>
+    }>
+      <Box sx={displayRowStyle}>
+        <ToggleButtonGroup size="small" sx={{ flex: 2 }} value={props.pageLayout} exclusive onChange={(_, next: PageLayout | null) => { if (next) props.onPageLayoutChange(next); }}>
+          <Tooltip title={t('singlePage')} describeChild arrow>
+            <ToggleButton value="single" aria-label={t('singlePage')} sx={toggleStyle}><ButtonContent icon={<CropPortraitIcon />} caption={labels.single} /></ToggleButton>
+          </Tooltip>
+          <Tooltip title={t('doublePage')} describeChild arrow>
+            <ToggleButton value="double" aria-label={t('doublePage')} sx={toggleStyle}><ButtonContent icon={<MenuBookIcon />} caption={labels.double} /></ToggleButton>
+          </Tooltip>
+        </ToggleButtonGroup>
+        {props.coverAloneSelected !== undefined && <Tooltip title={t('coverAlone')} describeChild arrow>
+          <ToggleButton value="cover-alone" selected={props.coverAloneSelected} aria-label={t('coverAlone')} data-testid="spread-cover-alone" onClick={props.onToggleSpreadCover} sx={toggleStyle}><ButtonContent icon={<AutoStoriesIcon />} caption={labels.cover} /></ToggleButton>
+        </Tooltip>}
+        <Tooltip title={t('continuousScroll')} describeChild arrow>
+          <ToggleButton value="continuous" selected={props.continuousScroll} aria-label={t('continuousScroll')} onClick={props.onToggleContinuousScroll} sx={toggleStyle}><ButtonContent icon={<ViewStreamIcon />} caption={labels.scroll} /></ToggleButton>
         </Tooltip>
-        <Tooltip title={t('doublePage')} describeChild arrow>
-          <ToggleButton value="double" aria-label={t('doublePage')} sx={toggleStyle}><ButtonContent icon={<MenuBookIcon />} caption={labels.double} /></ToggleButton>
-        </Tooltip>
-      </ToggleButtonGroup>
-      {props.coverAloneSelected !== undefined && <Tooltip title={t('coverAlone')} describeChild arrow>
-        <ToggleButton value="cover-alone" selected={props.coverAloneSelected} aria-label={t('coverAlone')} data-testid="spread-cover-alone" onClick={props.onToggleSpreadCover} sx={toggleStyle}><ButtonContent icon={<AutoStoriesIcon />} caption={labels.cover} /></ToggleButton>
-      </Tooltip>}
-      <Tooltip title={t('continuousScroll')} describeChild arrow>
-        <ToggleButton value="continuous" selected={props.continuousScroll} aria-label={t('continuousScroll')} onClick={props.onToggleContinuousScroll} sx={toggleStyle}><ButtonContent icon={<ViewStreamIcon />} caption={labels.scroll} /></ToggleButton>
-      </Tooltip>
-    </Box>
-    <Box sx={dividedGroupStyle}>
-      <ToolbarButton icon={<FitScreenIcon />} caption={labels.fitWidth} label={t('fitWidth')} onClick={props.onFitWidth} />
-      <ToolbarButton icon={<HeightIcon />} caption={labels.fitHeight} label={t('fitHeight')} onClick={props.onFitHeight} />
-    </Box>
-  </>;
-});
-
-const ZoomControls = memo(function ZoomControls(props: Pick<Props,
-  'onZoomOut' | 'zoomOutDisabled' | 'zoomInput' | 'onSubmitZoom' | 'onZoomIn' |
-  'zoomInDisabled'>) {
-  const { t } = usePdfitI18n();
-  return <>
-    <Box sx={dividedGroupStyle}>
-      <ToolbarButton icon={<ZoomOutIcon />} caption={labels.zoomOut} label={t('zoomOut')} onClick={props.onZoomOut} disabled={props.zoomOutDisabled} />
-      <Box sx={groupStyle}>
-        <ZoomField zoomInput={props.zoomInput} onSubmitZoom={props.onSubmitZoom} />
-        <Typography variant="caption" color="text.secondary">%</Typography>
       </Box>
-      <ToolbarButton icon={<ZoomInIcon />} caption={labels.zoomIn} label={t('zoomIn')} onClick={props.onZoomIn} disabled={props.zoomInDisabled} />
-    </Box>
+      <Divider />
+      <Box sx={displayRowStyle}>
+        <ToolbarButton icon={<FitScreenIcon />} caption={labels.fitWidth} label={t('fitWidth')} onClick={props.onFitWidth} />
+        <ToolbarButton icon={<HeightIcon />} caption={labels.fitHeight} label={t('fitHeight')} onClick={props.onFitHeight} />
+      </Box>
+      <Divider />
+      <Box sx={displayRowStyle}>
+        <ToolbarButton icon={<ZoomOutIcon />} caption={labels.zoomOut} label={t('zoomOut')} onClick={props.onZoomOut} disabled={props.zoomOutDisabled} />
+        <Box sx={groupStyle}>
+          <ZoomField zoomInput={props.zoomInput} onSubmitZoom={props.onSubmitZoom} />
+          <Typography variant="caption" color="text.secondary">%</Typography>
+        </Box>
+        <ToolbarButton icon={<ZoomInIcon />} caption={labels.zoomIn} label={t('zoomIn')} onClick={props.onZoomIn} disabled={props.zoomInDisabled} />
+      </Box>
+    </ToolbarPopover>
   </>;
 });
 
@@ -398,14 +408,14 @@ export function ViewerToolbar(props: Props) {
   const scanKey = scanBook && JSON.stringify([scanBook.folder, scanBook.filename, scanBook.revision]);
   const pagesPanel = useMemo(() => new ViewerPanel(), [scanKey]);
   return <ViewerToolbarFrame>
-    <LayoutControls pageLayout={props.pageLayout} onPageLayoutChange={props.onPageLayoutChange}
-      coverAloneSelected={props.coverAloneSelected} onToggleSpreadCover={props.onToggleSpreadCover}
-      continuousScroll={props.continuousScroll} onToggleContinuousScroll={props.onToggleContinuousScroll}
-      onFitWidth={props.onFitWidth} onFitHeight={props.onFitHeight} />
-    <ZoomControls onZoomOut={props.onZoomOut} zoomOutDisabled={props.zoomOutDisabled} zoomInput={props.zoomInput}
-      onSubmitZoom={props.onSubmitZoom} onZoomIn={props.onZoomIn}
-      zoomInDisabled={props.zoomInDisabled} />
-    <Box sx={{ ...dividedGroupStyle, maxWidth: '100%', flexWrap: 'wrap' }}>
+    <Box sx={{ ...groupStyle, maxWidth: '100%', flexWrap: 'wrap' }}>
+      <DisplayControls pageLayout={props.pageLayout} onPageLayoutChange={props.onPageLayoutChange}
+        coverAloneSelected={props.coverAloneSelected} onToggleSpreadCover={props.onToggleSpreadCover}
+        continuousScroll={props.continuousScroll} onToggleContinuousScroll={props.onToggleContinuousScroll}
+        onFitWidth={props.onFitWidth} onFitHeight={props.onFitHeight}
+        onZoomOut={props.onZoomOut} zoomOutDisabled={props.zoomOutDisabled} zoomInput={props.zoomInput}
+        onSubmitZoom={props.onSubmitZoom} onZoomIn={props.onZoomIn}
+        zoomInDisabled={props.zoomInDisabled} />
       <ImageControls colorAdjustments={props.colorAdjustments} onColorAdjustmentsChange={props.onColorAdjustmentsChange}
         showBackgroundControl={props.showBackgroundControl} deskew={props.deskew} pageCount={props.pageCount} />
       {props.documentActions}
