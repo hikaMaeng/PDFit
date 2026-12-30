@@ -47,7 +47,7 @@ export const PageSlider = memo(function PageSlider({ currentPage, pageCount, cov
     }}
     sx={{
       // Keep a 24px hit area around the one-pixel line.
-      flex: 1, minWidth: 0, mx: 1, height: '1px', py: '11.5px',
+      flex: 1, minWidth: 0, mx: 0.5, height: '1px', py: '11.5px',
       '@media (pointer: coarse)': { py: '11.5px' },
       '& .MuiSlider-rail, & .MuiSlider-track': { top: 'calc(50% - 0.5px)', transform: 'none' },
       // Keep the rail out of a stacking context so only the icons sit above the thumb.

@@ -294,6 +294,8 @@ function ZoomField({ zoomInput, onSubmitZoom }: Pick<Props,
   />;
 }
 
+const pageNumberStyle = { typography: 'caption', height: 16, lineHeight: '16px', fontVariantNumeric: 'tabular-nums' };
+
 function PageField({ pageInput, pageInputDisabled, onSubmitPage }: Pick<Props,
   'pageInputDisabled' | 'onSubmitPage'> & { pageInput: string }) {
   const { t } = usePdfitI18n();
@@ -306,8 +308,11 @@ function PageField({ pageInput, pageInputDisabled, onSubmitPage }: Pick<Props,
       field.clear();
     }}
     onBlur={event => { if (field.editing) onSubmitPage(event.target.value); field.clear(); }}
-    inputProps={{ style: { textAlign: 'center', width: 36, padding: '2px', fontSize: '0.8rem' }, 'aria-label': t('pageNumber') }}
-    sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1 } }}
+    inputProps={{ 'aria-label': t('pageNumber') }}
+    sx={{
+      '& .MuiOutlinedInput-root': { borderRadius: 1 },
+      '& .MuiOutlinedInput-input': { ...pageNumberStyle, width: '4ch', textAlign: 'center', p: '0 1px' },
+    }}
   />;
 }
 
@@ -392,7 +397,7 @@ const PageStepButton = memo(function PageStepButton({ direction, disabled, onCli
   const back = direction === 'previous';
   const label = back ? t('previousPage') : t('nextPage');
   const button = <IconButton size="small" aria-label={label} onClick={onClick} disabled={disabled}
-    sx={{ width: 24, height: 24, p: 0, borderRadius: 1 }}>
+    sx={{ width: 15, height: 24, p: 0, borderRadius: 1 }}>
     {back ? <NavigateBeforeIcon fontSize="small" /> : <NavigateNextIcon fontSize="small" />}
   </IconButton>;
   return <Tooltip title={label + (back ? ' (←/PageUp)' : ' (→/PageDown)')} describeChild arrow>
@@ -412,7 +417,7 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
     <Tooltip title={label} arrow>
       <IconButton size="small" aria-label={label} aria-pressed={showIndicators}
         onClick={() => setShowIndicators(value => !value)}
-        sx={{ width: 24, height: 24, p: 0, borderRadius: 1, color: showIndicators ? 'text.primary' : 'text.secondary' }}>
+        sx={{ width: 24, height: 24, p: 0, borderRadius: 1, zIndex: 3, color: showIndicators ? 'text.primary' : 'text.secondary' }}>
         {showIndicators ? <VisibilityOutlinedIcon sx={{ fontSize: 16 }} /> : <VisibilityOffOutlinedIcon sx={{ fontSize: 16 }} />}
       </IconButton>
     </Tooltip>
@@ -420,10 +425,10 @@ const PageNavigation = memo(function PageNavigation(props: Pick<Props,
       disabled={props.pageInputDisabled} navigate={props.onNavigateToPage} />
     {favorites && <FavoriteStep back target={previous} navigate={props.onNavigateToPage} />}
     <PageStepButton direction="previous" onClick={props.onPrevious} disabled={!props.pageCount || props.previousDisabled} />
-    <Box data-testid="viewer-page-indicator" sx={{ ...groupStyle, gap: 0.5 }}>
+    <Box data-testid="viewer-page-indicator" sx={groupStyle}>
       <PageField pageInput={props.pageInput ?? String(props.currentPage)} pageInputDisabled={props.pageInputDisabled}
         onSubmitPage={props.onSubmitPage} />
-      <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>/ {props.pageCount || '–'}</Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ ...pageNumberStyle, whiteSpace: 'nowrap' }}>/ {props.pageCount || '–'}</Typography>
     </Box>
     <PageStepButton direction="next" onClick={props.onNext} disabled={props.nextDisabled} />
     {favorites && <FavoriteStep target={next} navigate={props.onNavigateToPage} />}

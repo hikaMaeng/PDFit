@@ -109,9 +109,10 @@ export function FavoriteStep({ back, target, navigate }: {
     <span style={{ display: 'flex' }}>
       <IconButton size="small" aria-label={label} disabled={target === undefined}
         onClick={() => target !== undefined && navigate(target)}
-        sx={{ width: 13, height: 24, p: 0, borderRadius: 0.5, color: 'warning.main',
+        // The slider thumb extends beyond the rail on the last page.
+        sx={{ width: 13, height: 24, p: 0, borderRadius: 0.5, zIndex: 3, color: 'warning.main',
           '&::after': { content: '""', position: 'absolute', insetBlock: 0,
-            insetInlineStart: back ? -5 : 0, insetInlineEnd: back ? 0 : -5 } }}>
+            insetInlineStart: back ? -4 : 0, insetInlineEnd: back ? 0 : -5 } }}>
         <svg aria-hidden="true" width="13" height="15" viewBox="0 0 24 24" fill="currentColor">
           <path fillRule="evenodd" transform={back ? 'translate(24 0) scale(-1 1)' : undefined}
             d={favoriteStarPath + ' M9 8.5 11.1 6.4 16.7 12 11.1 17.6 9 15.5 12.5 12Z'} />
